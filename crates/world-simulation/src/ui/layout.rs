@@ -133,6 +133,11 @@ impl UiPlacement {
 }
 
 impl World {
+    /// Returns text labels and their screen-space bounds for external session control.
+    pub fn ui_labels(&self, viewport: [u32; 2]) -> Result<Vec<super::UiLabel>, WorldError> {
+        super::labels::labels(self, viewport)
+    }
+
     /// Resolves completed live state without mutating serialized local transforms.
     /// Resolves native menu rules in the same rectangle pass as authored transforms.
     pub fn ui_layout(

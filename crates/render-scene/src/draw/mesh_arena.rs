@@ -88,6 +88,8 @@ pub(super) struct MeshLod {
     pub vertices: Span,
     pub indices: Span,
     pub index_count: u32,
+    /// Whether the level's card, if it has one, keeps every fragment of the level.
+    pub card_whole: bool,
 }
 
 /// One mesh chain, uploaded level by level. Its chunks are counted while it is resident.
@@ -211,6 +213,7 @@ impl MeshArena {
                         vertices: next(),
                         indices: next(),
                         index_count: lod.index_count,
+                        card_whole: lod.card_whole,
                     })
                     .collect(),
             })

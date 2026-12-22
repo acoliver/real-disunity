@@ -164,6 +164,45 @@ fn records_keep_the_order_the_script_called_them_in() {
 }
 
 #[test]
+fn a_cancelled_keyword_pair_and_a_materialless_blit_emit_no_globals() {
+    let mut world = world();
+    let (a, b) = (
+        render_texture(&mut world, [8, 8]),
+        render_texture(&mut world, [8, 8]),
+    );
+    let shader = shader(&mut world, "Blit");
+    let material = material(&mut world, shader);
+    world
+        .record_offscreen(OffscreenWork::SetGlobalKeyword {
+            name: "FOG".to_owned(),
+            enabled: true,
+        })
+        .unwrap();
+    blit(&mut world, TextureRef::Render(a), b, Some(material), -1);
+    world
+        .record_offscreen(OffscreenWork::SetGlobalKeyword {
+            name: "FOG".to_owned(),
+            enabled: false,
+        })
+        .unwrap();
+    blit(&mut world, TextureRef::Render(a), b, None, -1);
+    let snapshot = snapshot(&mut world);
+    let adapted = adapt(&snapshot, &available(&snapshot, 0, &[]), &settings());
+    let kinds: Vec<_> = adapted
+        .frame
+        .records
+        .iter()
+        .map(|record| match record {
+            Record::Blit { .. } => "blit",
+            Record::Globals(_) => "globals",
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(kinds, ["blit"]);
+    assert_eq!(adapted.report.globals_records, 0);
+}
+
+#[test]
 fn records_that_name_what_no_longer_exists_are_skipped_by_reason_and_the_rest_stay() {
     let mut world = world();
     let (a, b) = (

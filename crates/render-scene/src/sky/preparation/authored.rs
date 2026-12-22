@@ -49,6 +49,7 @@ pub fn allocations(
 
 pub fn encode(
     device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     encoder: &mut wgpu::CommandEncoder,
     cube: &SceneSpecularCube,
     settings: EnvironmentPreparation,
@@ -89,12 +90,13 @@ pub fn encode(
         ..Default::default()
     });
     let lut = super::texture(device, settings.lut_size, 1, 1);
-    Integration::new(device, &view, settings.specular_intensity_micro).dispatch(
+    let parameters = Integration::new(device, &view, settings.specular_intensity_micro).dispatch(
+        census,
         encoder,
         &lut,
         settings,
         settings.mip_count,
-    );
+    )?;
     Ok(PreparedEnvironmentMaps {
         cube: texture,
         lut,
@@ -103,12 +105,14 @@ pub fn encode(
         authored_brdf: None,
         baked_specular_intensity_micro: settings.specular_intensity_micro,
         specular_intensity_micro: 1_000_000,
+        _integration_parameters: vec![parameters],
     })
 }
 
 /// Install authored reflection mips and authored BRDF coefficients in the same transaction.
 pub fn encode_with_authored_brdf(
     device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     encoder: &mut wgpu::CommandEncoder,
     cube: &SceneSpecularCube,
     settings: EnvironmentPreparation,
@@ -119,7 +123,7 @@ pub fn encode_with_authored_brdf(
         lut_size: table.view.texture().width(),
         ..settings
     };
-    let maps = encode(device, encoder, cube, settings, budget)?;
+    let maps = encode(device, census, encoder, cube, settings, budget)?;
     super::authored_brdf::install(device, encoder, maps, table)
 }
 

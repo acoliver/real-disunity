@@ -1,4 +1,4 @@
-use super::{ActiveEventLoop, App, Arc, Renderer, ViewerError, window_attributes};
+use super::{ActiveEventLoop, App, Arc, ViewerError, window_attributes};
 
 impl App<'_> {
     pub(super) fn create_renderer(
@@ -14,22 +14,24 @@ impl App<'_> {
             );
         }
         #[cfg(target_os = "android")]
-        if let Some(renderer) = &mut self.renderer {
-            renderer.attach_surface(window.clone())?;
+        if let Some(surface) = self.content.surface() {
+            surface.attach_surface(window.clone())?;
+            self.window = Some(window.clone());
             window.set_visible(true);
             return Ok(());
         }
-        self.renderer = Some(pollster::block_on(Renderer::from_host(
+        self.content.start_rendering(
             event_loop.owned_display_handle(),
             window.clone(),
-            self.content.host(),
             self.shared.take(),
-        ))?);
+        )?;
+        self.window = Some(window.clone());
         window.set_visible(true);
         Ok(())
     }
+
     pub(super) fn accessibility_event(&mut self, event: accesskit_winit::Event) {
-        let Some(window) = self.renderer.as_ref().and_then(|r| r.window.as_ref()) else {
+        let Some(window) = self.window.as_ref() else {
             return;
         };
         if event.window_id != window.id() {

@@ -16,6 +16,7 @@ use worldrunner_world_simulation::graphics::ShaderProperties;
 
 use super::frame::Mapper;
 use super::mesh_draw::MeshDraw;
+use super::mesh_draw::RetainedMeshList;
 use super::properties::{Reading, TextureNotes, layer, readings, readings_match};
 
 /// The passes of a plan, each shared by every draw that runs it.
@@ -46,6 +47,7 @@ pub(in crate::offscreen) struct MeshDrawMemory {
     passes: FxHashMap<MeshDraw, PassSets>,
     /// The last mapping of each mesh draw, by the number of the draw in its update.
     drawn: Vec<Option<Drawn>>,
+    pub(super) lists: Vec<Option<RetainedMeshList>>,
     empty_block: Arc<PropertyLayer>,
     empty_slot_blocks: Arc<BTreeMap<usize, PropertyLayer>>,
     empty_draw: Arc<PropertyLayer>,
@@ -207,6 +209,7 @@ impl Mapper<'_> {
         renderer: worldrunner_render_program::ids::RendererId,
         (mesh, layer): (MeshId, u32),
         (block, per_draw): (Arc<PropertyLayer>, Arc<PropertyLayer>),
+        revision: u64,
     ) {
         let materials = Arc::clone(&self.storage.empty_slots);
         let slot_blocks = self.storage.mesh_draws.empty_slot_blocks();
@@ -225,6 +228,7 @@ impl Mapper<'_> {
         self.insert_renderer(
             renderer,
             Renderer {
+                revision,
                 mesh,
                 materials,
                 layer,

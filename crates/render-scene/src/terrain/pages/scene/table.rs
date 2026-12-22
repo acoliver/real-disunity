@@ -40,19 +40,33 @@ pub(super) fn upload(
 
 pub(super) fn allocate(
     device: &wgpu::Device,
+    authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
     bytes: u64,
-) -> Result<Vec<wgpu::Buffer>, worldrunner_render_gpu::configuration::DriverAllocationError> {
+) -> Result<
+    Vec<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
+    worldrunner_render_gpu::configuration::DriverAllocationError,
+> {
     let scope = worldrunner_render_gpu::configuration::AllocationScope::new(device);
     let tables = (0..3)
         .map(|_| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("terrain page draw table"),
-                size: bytes,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
+            authority.census().create_buffer(
+                device,
+                "terrain page draw table",
+                worldrunner_render_gpu::census::ResourceClass::TerrainPage,
+                &wgpu::BufferDescriptor {
+                    label: Some("terrain page draw table"),
+                    size: bytes,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                },
+            )
         })
-        .collect();
+        .collect::<Result<_, _>>()
+        .map_err(|refusal| {
+            worldrunner_render_gpu::configuration::DriverAllocationError::OutOfMemory(
+                refusal.to_string(),
+            )
+        })?;
     scope.finish()?;
 
     Ok(tables)

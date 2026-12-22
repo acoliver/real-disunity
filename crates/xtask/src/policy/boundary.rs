@@ -23,33 +23,41 @@ use super::use_tree::use_leaves;
 use crate::metadata::{self, Dependency, Metadata, Package};
 
 /// One package whose source is split into a neutral part and a format adapter.
+#[derive(Clone, Debug)]
 pub struct Boundary {
-    package: &'static str,
+    package: String,
     /// The adapter's directory and module name, under the package's `src`.
-    adapter: &'static str,
+    adapter: String,
     /// The cargo feature that gates the adapter module.
-    feature: &'static str,
+    feature: String,
     /// The format crate only the adapter may name.
-    foreign_package: &'static str,
-    foreign_crate: &'static str,
+    foreign_package: String,
+    foreign_crate: String,
     /// The only workspace packages whose normal or build dependency on `package` may enable
     /// `feature`.
-    feature_users: &'static [&'static str],
+    feature_users: Vec<String>,
 }
 
-pub const BOUNDARIES: &[Boundary] = &[Boundary {
-    package: "worldrunner-render-program",
-    adapter: "unity",
-    feature: "unity",
-    foreign_package: "worldrunner-unity-serialized",
-    foreign_crate: "worldrunner_unity_serialized",
-    feature_users: &["worldrunner-play", "worldrunner-unity-import"],
-}];
+pub fn from_rules(entry: &crate::quality_rules::Boundary) -> Boundary {
+    Boundary {
+        package: entry.package.clone(),
+        adapter: entry.adapter.clone(),
+        feature: entry.feature.clone(),
+        foreign_package: entry.foreign_package.clone(),
+        foreign_crate: entry.foreign_crate.clone(),
+        feature_users: entry.feature_users.clone(),
+    }
+}
 
 pub fn check(data: &Metadata) -> Result<(), String> {
     let root = metadata::canonical(&data.workspace_root)?;
+    let boundaries: Vec<Boundary> = crate::quality_rules::read(&root)?
+        .boundaries
+        .iter()
+        .map(from_rules)
+        .collect();
     let mut errors = Vec::new();
-    for boundary in BOUNDARIES {
+    for boundary in boundaries {
         let Some(package) = data
             .packages
             .iter()
@@ -57,8 +65,8 @@ pub fn check(data: &Metadata) -> Result<(), String> {
         else {
             continue;
         };
-        dependency_errors(boundary, &package.dependencies, &mut errors);
-        feature_errors(boundary, data, package, &mut errors);
+        dependency_errors(&boundary, &package.dependencies, &mut errors);
+        feature_errors(&boundary, data, package, &mut errors);
         let src = metadata::canonical(
             &package
                 .manifest_path
@@ -66,7 +74,7 @@ pub fn check(data: &Metadata) -> Result<(), String> {
                 .ok_or("package manifest has no parent")?
                 .join("src"),
         )?;
-        source_errors(boundary, &root, &src, &mut errors)?;
+        source_errors(&boundary, &root, &src, &mut errors)?;
     }
     crate::finish("adapter boundary", &errors)
 }
@@ -98,7 +106,7 @@ fn feature_errors(
         .packages
         .iter()
         .filter(|p| data.workspace_members.contains(&p.id))
-        .filter(|p| !boundary.feature_users.contains(&p.name.as_str()))
+        .filter(|p| !boundary.feature_users.iter().any(|u| u == &p.name))
     {
         for dependency in &package.dependencies {
             let kind = match dependency.kind.as_deref() {
@@ -109,7 +117,7 @@ fn feature_errors(
             if dependency.name != boundary.package {
                 continue;
             }
-            let Some(through) = enables_feature(boundary.feature, foreign, dependency) else {
+            let Some(through) = enables_feature(&boundary.feature, foreign, dependency) else {
                 continue;
             };
             errors.push(format!(
@@ -166,7 +174,7 @@ fn source_errors(
         let inside = path
             .strip_prefix(src)
             .map_err(|_| format!("{} is outside {}", path.display(), src.display()))?;
-        if inside.starts_with(boundary.adapter) {
+        if inside.starts_with(boundary.adapter.as_str()) {
             continue;
         }
         let text = std::fs::read_to_string(&path)
@@ -243,7 +251,7 @@ impl Crossings<'_> {
     }
 
     fn names_adapter(&self, segments: &[String]) -> bool {
-        let adapter = self.boundary.adapter;
+        let adapter = &self.boundary.adapter;
         match segments {
             [first, second, ..] if matches!(first.as_str(), "crate" | "self" | "super") => {
                 second == adapter
@@ -313,7 +321,7 @@ impl<'ast> Visit<'ast> for Crossings<'_> {
 
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         let line = item.span().start().line;
-        if item.ident == self.boundary.adapter {
+        if item.ident == self.boundary.adapter.as_str() {
             if !self.crate_root {
                 self.report(line, "declares the adapter module outside the crate root");
             } else if !self.gated(&item.attrs) {
@@ -328,7 +336,7 @@ impl<'ast> Visit<'ast> for Crossings<'_> {
         }
         for attr in &item.attrs {
             let text = attr.meta.to_token_stream().to_string();
-            if attr.path().is_ident("path") && text.contains(self.boundary.adapter) {
+            if attr.path().is_ident("path") && text.contains(self.boundary.adapter.as_str()) {
                 self.report(line, "points a module at the adapter's files");
             }
         }
@@ -350,3 +358,23 @@ impl<'ast> Visit<'ast> for Crossings<'_> {
 
 #[cfg(test)]
 mod tests;
+
+/// Test-only constructor from explicit values (mirrors a rules-file entry).
+#[cfg(test)]
+pub fn boundary_from_rules(
+    package: &str,
+    adapter: &str,
+    feature: &str,
+    foreign_package: &str,
+    foreign_crate: &str,
+    feature_users: &[&str],
+) -> Boundary {
+    Boundary {
+        package: package.into(),
+        adapter: adapter.into(),
+        feature: feature.into(),
+        foreign_package: foreign_package.into(),
+        foreign_crate: foreign_crate.into(),
+        feature_users: feature_users.iter().map(|s| (*s).to_owned()).collect(),
+    }
+}

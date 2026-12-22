@@ -1,18 +1,20 @@
 #[cfg(test)]
 mod test_hooks;
 use super::{GpuMesh, ScenePipelines};
-use wgpu::util::DeviceExt;
 use worldrunner_render_plan::RenderScene;
 
 pub(super) fn upload(
     device: &wgpu::Device,
+    authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
     scene: &RenderScene,
     pipelines: &ScenePipelines,
     meshes: &[GpuMesh],
-) -> Option<crate::sky::meshes::Meshes> {
-    let settings = scene.effects()?.atmosphere()?;
+) -> Result<Option<crate::sky::meshes::Meshes>, super::DrawError> {
+    let Some(settings) = scene.effects().and_then(|effects| effects.atmosphere()) else {
+        return Ok(None);
+    };
     if settings.meshes.is_empty() {
-        return None;
+        return Ok(None);
     }
     let draws = settings
         .meshes
@@ -23,12 +25,17 @@ pub(super) fn upload(
             let mut bytes =
                 crate::geometry::pack_model_instance(crate::sky::meshes::model(*settings));
             crate::geometry::tint_instance(&mut bytes, settings.tint);
-            let instance = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("celestial mesh pose"),
-                contents: &bytes,
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-            crate::sky::meshes::MeshDraw {
+            let instance = authority.census().create_buffer_init(
+                device,
+                "celestial mesh pose",
+                worldrunner_render_gpu::census::ResourceClass::Mesh,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("celestial mesh pose"),
+                    contents: &bytes,
+                    usage: wgpu::BufferUsages::VERTEX,
+                },
+            )?;
+            Ok(crate::sky::meshes::MeshDraw {
                 lighting: settings.lighting,
                 anchored: settings.anchor_millimeters.is_some(),
                 vertices: lod.vertices.buffer().clone(),
@@ -39,10 +46,10 @@ pub(super) fn upload(
                 material_index: settings.material.raw() as usize,
                 instance,
                 key: crate::pipeline::PipelineKey::from_material(material),
-            }
+            })
         })
-        .collect();
-    Some(crate::sky::meshes::Meshes::new(
+        .collect::<Result<Vec<_>, super::DrawError>>()?;
+    Ok(Some(crate::sky::meshes::Meshes::new(
         device,
         pipelines,
         draws,
@@ -50,7 +57,7 @@ pub(super) fn upload(
         settings.celestial_composition
             == worldrunner_render_plan::SceneCelestialComposition::SeparateSurface,
         settings.celestial_exposure_micro.is_some(),
-    ))
+    )))
 }
 
 impl super::SceneGpu {

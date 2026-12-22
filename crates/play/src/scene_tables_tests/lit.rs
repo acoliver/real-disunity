@@ -90,7 +90,7 @@ fn draws_casters(viewer: RetainedHost) -> bool {
     let setup = crate::vulkan_setup::VulkanSetup::acquire();
     let mut run = viewer.windowless(&mut driver, Some(shared)).unwrap();
     drop(setup);
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     let drew = run
         .host()
         .statistics()

@@ -52,6 +52,14 @@ mod scene_frame;
 mod scene_light;
 mod scene_tables;
 mod scene_transform;
+mod session_driver;
+#[cfg(test)]
+#[path = "session_e2e_tests.rs"]
+mod session_e2e_tests;
+pub mod session_protocol;
+mod session_script;
+mod session_socket;
+pub use session_driver::play_player_windowless_session;
 #[cfg(test)]
 mod shader_fixture;
 pub mod storage_budget;

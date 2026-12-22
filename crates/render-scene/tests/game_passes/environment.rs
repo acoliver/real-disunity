@@ -116,6 +116,7 @@ fn environment_maps(rig: &Rig) -> (PreparedEnvironmentMaps, wgpu::Texture) {
     let mut encoder = rig.context.submission().begin(device).unwrap();
     let prepared = encode(
         device,
+        rig.context.submission().census(),
         &mut encoder,
         &source,
         EnvironmentPreparation {

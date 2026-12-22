@@ -1,5 +1,6 @@
 use super::{DepthRange, ReductionTicket, SdsmError};
 use crate::frame::metadata::{FrameProduct, MetadataMeaning, MetadataSampling};
+use worldrunner_render_gpu::census::{CensusEntry, ResourceClass};
 use worldrunner_render_gpu::submission::{Publications, TransactionStatus, capture::WriteKey};
 use worldrunner_render_post::AttachmentView;
 
@@ -19,6 +20,7 @@ pub struct DepthReducer {
     result: wgpu::Buffer,
     size: [u32; 2],
     timing: Option<worldrunner_render_post::TimingState>,
+    _counted: CensusEntry,
 }
 impl DepthReducer {
     pub(super) fn set_timing(&mut self, timing: worldrunner_render_post::TimingState) {
@@ -33,6 +35,7 @@ impl DepthReducer {
     }
 
     pub fn new(
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         device: &wgpu::Device,
         depth: ProductSource<'_>,
         coverage: ProductSource<'_>,
@@ -64,6 +67,11 @@ impl DepthReducer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
+        let counted = census.track_owned(
+            ResourceClass::Uniform,
+            "receiver depth statistics",
+            result.size(),
+        );
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("receiver depth statistics"),
             layout: &layout,
@@ -89,6 +97,7 @@ impl DepthReducer {
             result,
             size: depth.attachment.size(),
             timing: None,
+            _counted: counted,
         })
     }
     /// Allocation-local buffers prevent mapped-slot reuse and copy/map races.
@@ -109,6 +118,11 @@ impl DepthReducer {
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let counted = transaction.authority().census().track_owned(
+            ResourceClass::Staging,
+            "receiver statistics readback",
+            buffer.size(),
+        );
         for (name, pipeline, groups) in [
             ("sdsm receiver initialize", &self.initialize, [1, 1]),
             (
@@ -130,7 +144,13 @@ impl DepthReducer {
             pass.dispatch_workgroups(groups[0], groups[1], 1);
         }
         encoder.copy_buffer_to_buffer(&self.result, 0, &buffer, 0, 16);
-        Ok(PendingReduction::new(encoder, buffer, ticket, transaction))
+        Ok(PendingReduction::new(
+            encoder,
+            buffer,
+            ticket,
+            transaction,
+            Some(counted),
+        ))
     }
 }
 fn reduction_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -204,6 +224,7 @@ pub struct PendingReduction {
     pub ticket: ReductionTicket,
     transaction: Publications,
     mapping: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+    _counted: Option<CensusEntry>,
 }
 impl PendingReduction {
     /// Records the readback map in `encoder`, so it is requested by the submission that
@@ -213,6 +234,7 @@ impl PendingReduction {
         buffer: wgpu::Buffer,
         ticket: ReductionTicket,
         transaction: Publications,
+        counted: Option<CensusEntry>,
     ) -> Self {
         let (send, mapping) = std::sync::mpsc::channel();
         encoder.map_buffer_on_submit(&buffer, wgpu::MapMode::Read, .., move |result| {
@@ -223,6 +245,7 @@ impl PendingReduction {
             ticket,
             transaction,
             mapping,
+            _counted: counted,
         }
     }
     fn check_submitted(&self) -> Result<(), SdsmError> {
@@ -304,11 +327,17 @@ mod tests {
             .submission()
             .prepare(context.device(), |encoder, _| {
                 let transaction = Publications::for_encoder(encoder)?;
+                let counted = transaction.authority().census().track_owned(
+                    ResourceClass::Staging,
+                    "receiver statistics readback",
+                    16,
+                );
                 pending = Some(PendingReduction::new(
                     encoder,
                     buffer.clone(),
                     state.ticket(0),
                     transaction,
+                    Some(counted),
                 ));
                 Ok::<_, SdsmError>(())
             })

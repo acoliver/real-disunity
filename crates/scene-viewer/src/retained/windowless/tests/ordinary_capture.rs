@@ -96,7 +96,7 @@ fn show(run: &mut WindowlessRetained<'_>, look: Look) {
     // A queued edit closes capture admission until it is published.
     let mut watchdog = CaptureWatchdog::new(run, "camera publication".to_string());
     loop {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
         let published = run.host().ready_generation() == run.host().accepted_generation();
         watchdog.check(run, published);
@@ -182,8 +182,8 @@ fn await_capture(
 ) -> Delivered {
     let mut watchdog = CaptureWatchdog::new(run, format!("delayed capture {id}"));
     loop {
-        run.renderer.drain().unwrap();
-        run.poll().unwrap();
+        run.with_renderer(|renderer| renderer.drain()).unwrap();
+        run.poll_settled().unwrap();
         let result = delivered(events, id);
         watchdog.check(run, result.is_some());
         if let Some(result) = result {
@@ -217,7 +217,7 @@ fn undisturbed(
 fn submit_frame(run: &mut WindowlessRetained<'_>) {
     let mut watchdog = CaptureWatchdog::new(run, "frame submission".to_string());
     loop {
-        let submitted = run.frame().unwrap();
+        let submitted = run.frame_settled().unwrap();
         watchdog.check(run, submitted);
         if submitted {
             return;
@@ -239,7 +239,7 @@ fn submit_all_then_render_on(
     plain: bool,
     diagnostic: Option<[[u32; 2]; 2]>,
 ) -> Vec<Submitted> {
-    run.renderer.hold_capture_readback(true);
+    run.with_renderer(|renderer| renderer.hold_capture_readback(true));
     let mut submitted = Vec::new();
     for look in LOOKS {
         show(run, look);
@@ -269,8 +269,8 @@ fn submit_all_then_render_on(
         submit_frame(run);
     }
     // The GPU work and its maps are done; only delivery to the host waits.
-    run.renderer.drain().unwrap();
-    run.renderer.hold_capture_readback(false);
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
+    run.with_renderer(|renderer| renderer.hold_capture_readback(false));
     submitted
 }
 

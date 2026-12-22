@@ -34,11 +34,16 @@ pub use presentation_budget::{PresentationBudget, PresentationBudgetPolicy};
 mod window_size;
 pub use presentation::planning::{PresentationCapture, PresentationPlanning, plan_presentation};
 pub use window_size::{DisplayInfo, WindowMode, WindowSizeUnit};
+// Step 3 of the render thread work wires this to the renderer; until then only its tests build it.
+#[allow(dead_code, clippy::needless_pass_by_value)]
+mod render_thread;
+pub use render_thread::RenderDrain;
 mod renderer;
 mod retained;
 mod start;
 pub use start::{SharedGpu, ViewerStart};
 mod world_edits;
+pub(crate) use retained::RenderHost;
 pub use retained::{
     AudioCommand, AudioError, AudioReply, AudioService, AudioServiceError, AudioStatus,
     AudioUnavailable, BusConfig, CameraContinuity, CameraShadowPolicy, CancelToken, CaptureJitter,

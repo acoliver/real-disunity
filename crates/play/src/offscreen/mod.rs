@@ -82,6 +82,7 @@ mod properties;
 mod raster;
 pub(crate) mod raster_origin;
 mod record_names;
+mod record_set;
 mod record_sets;
 mod records;
 mod render_textures;

@@ -215,7 +215,7 @@ impl ShadowedScene {
             &self.gpu,
             self.settings.normal_bias_meters,
         )?;
-        scheduler.prepare_scene_inputs(context.device(), &self.gpu);
+        scheduler.prepare_scene_inputs(context.device(), &self.gpu)?;
         let depth = scheduler.forward_depth(&self.gpu, depth);
         let selected = scheduler.receiver_pipelines(&self.pipelines, depth);
         let velocity = selected.writes_velocity();
@@ -229,7 +229,7 @@ impl ShadowedScene {
         scheduler: &mut crate::compositor::FrameRenderer,
         key: worldrunner_render_gpu::submission::capture::WriteKey,
     ) -> Result<CaptureWrites, ShadowError> {
-        scheduler.prepare_scene_inputs(input.context.device(), &self.gpu);
+        scheduler.prepare_scene_inputs(input.context.device(), &self.gpu)?;
         let scene_keys = self.gpu.capture_write_keys(input.context.device())?;
         let mut suffix = scene_keys.clone();
         suffix.push(self.gpu.instance_history_key());
@@ -543,6 +543,7 @@ impl SceneDepthFitting {
         let normals = FrameProduct::normals().attachment(&metadata.normals)?;
         if let Some(fitting) = &mut self.fitting {
             if fitting.rebind(
+                context.submission().census(),
                 context.device(),
                 ReductionSources {
                     depth: &depth,
@@ -555,6 +556,7 @@ impl SceneDepthFitting {
             }
         } else {
             self.fitting = Some(DepthFitting::new(
+                context.submission().census(),
                 context.device(),
                 self.settings,
                 ReductionSources {

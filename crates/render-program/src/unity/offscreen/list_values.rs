@@ -17,6 +17,24 @@ use super::frame::Material;
 #[derive(Default)]
 pub(super) struct Changed(BTreeSet<String>);
 
+#[cfg(test)]
+thread_local! {
+    static LAYER_COMPARES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static MATERIAL_COMPARES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many `Changed::layer` calls this thread made since the last call.
+#[cfg(test)]
+pub(super) fn take_layer_compares() -> usize {
+    LAYER_COMPARES.with(|count| count.replace(0))
+}
+
+/// How many `Changed::material` calls this thread made since the last call.
+#[cfg(test)]
+pub(super) fn take_material_compares() -> usize {
+    MATERIAL_COMPARES.with(|count| count.replace(0))
+}
+
 impl Changed {
     pub(super) fn is_empty(&self) -> bool {
         self.0.is_empty()
@@ -28,6 +46,8 @@ impl Changed {
 
     /// Whether `now` is `held` but for the values of names set in both, which are noted.
     pub(super) fn layer(&mut self, held: &PropertyLayer, now: &PropertyLayer) -> bool {
+        #[cfg(test)]
+        LAYER_COMPARES.with(|count| count.set(count.get() + 1));
         held.same_bits(now)
             || (held.textures == now.textures
                 && held.none_textures == now.none_textures
@@ -38,6 +58,8 @@ impl Changed {
 
     /// Whether `now` is `held` but for the values its layers hold.
     pub(super) fn material(&mut self, held: &Material, now: &Material) -> bool {
+        #[cfg(test)]
+        MATERIAL_COMPARES.with(|count| count.set(count.get() + 1));
         held.shader == now.shader
             && held.keywords == now.keywords
             && held.render_queue == now.render_queue

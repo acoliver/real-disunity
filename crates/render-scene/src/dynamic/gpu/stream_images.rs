@@ -7,6 +7,7 @@ use std::{
     sync::{Arc, Weak},
 };
 use wgpu as gpu;
+use worldrunner_render_gpu::census::{CensusEntry, ResourceClass, texture_bytes};
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_world_simulation::ui::{UiStreamFrame, UiStreamImageId};
 
@@ -37,6 +38,7 @@ struct StreamSlot {
 pub(super) struct StreamPlaneSet {
     textures: [gpu::Texture; 3],
     pub(super) group: gpu::BindGroup,
+    _counted: [CensusEntry; 3],
 }
 
 #[derive(Debug)]
@@ -163,7 +165,13 @@ impl StreamResidency {
                     SlotChoice::Write(index) => {
                         let cell = &mut entry.slots[index];
                         let planes = cell.take().map_or_else(
-                            || Arc::new(bindings.allocate(&self.device, frame.size())),
+                            || {
+                                Arc::new(bindings.allocate(
+                                    &self.device,
+                                    self.authority.census(),
+                                    frame.size(),
+                                ))
+                            },
                             |old| old.planes,
                         );
                         planes.write(&self.authority, frame);
@@ -317,7 +325,12 @@ impl PlaneBindings {
         Self { layout, sampler }
     }
 
-    fn allocate(&self, device: &gpu::Device, size: UVec2) -> StreamPlaneSet {
+    fn allocate(
+        &self,
+        device: &gpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
+        size: UVec2,
+    ) -> StreamPlaneSet {
         let textures = plane_sizes(size).map(|size| {
             device.create_texture(&gpu::TextureDescriptor {
                 label: Some("UI stream plane"),
@@ -329,6 +342,13 @@ impl PlaneBindings {
                 usage: gpu::TextureUsages::COPY_DST | gpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             })
+        });
+        let counted = textures.each_ref().map(|texture| {
+            census.track_owned(
+                ResourceClass::Texture,
+                "UI stream plane",
+                texture_bytes(texture),
+            )
         });
         let views = textures
             .each_ref()
@@ -347,7 +367,11 @@ impl PlaneBindings {
         });
         #[cfg(all(test, feature = "test-support"))]
         super::super::gpu_work::observe(|work| work.plane_allocations += 3);
-        StreamPlaneSet { textures, group }
+        StreamPlaneSet {
+            textures,
+            group,
+            _counted: counted,
+        }
     }
 }
 

@@ -42,8 +42,17 @@ mod tests {
     use serde_json::Value;
 
     /// Stay clear of the 32,767 characters Windows allows, which also cover the program path
-    /// and rustfmt's own options.
-    const COMMAND_LINE_BUDGET: usize = 30_000;
+    /// and rustfmt's own options. The value lives in .hn/quality-rules.toml.
+    fn budget(root: &std::path::Path) -> usize {
+        crate::quality_rules::read(root)
+            .expect("quality rules must be present and valid")
+            .formatting
+            .command_line_budget
+    }
+
+    fn fits(length: usize, budget: usize) -> bool {
+        length < budget
+    }
 
     /// `cargo metadata` output: the typed form the code under test reads, and the raw form that
     /// also holds the target source paths cargo-fmt passes to rustfmt.
@@ -154,11 +163,12 @@ mod tests {
 
     fn assert_fits_and_covers(workspace: &Workspace) {
         let plan = plan(&workspace.typed);
+        let budget = crate::root().map_or(30_000, |root| budget(&root));
         for args in &plan {
             let length = workspace.rustfmt_command_line(args);
             assert!(
-                length < COMMAND_LINE_BUDGET,
-                "`cargo {}` hands rustfmt {length} characters of file names, over {COMMAND_LINE_BUDGET}",
+                fits(length, budget),
+                "`cargo {}` hands rustfmt {length} characters of file names, over {budget}",
                 args.join(" ")
             );
         }
@@ -180,5 +190,25 @@ mod tests {
     #[test]
     fn this_workspace_is_checked_without_an_oversized_rustfmt_command_line() {
         assert_fits_and_covers(&this_workspace());
+    }
+
+    #[test]
+    fn rules_file_controls_format_budget_verdict() {
+        let dir = crate::scratch::Directory::new("formatting-budget").unwrap();
+        let write_rules = |budget: usize| {
+            dir.write(
+                ".hn/quality-rules.toml",
+                &format!(
+                    "[complexity]\nallow = []\ndeny = [\"clippy::all\"]\n[source_size]\nwarn = 1\nhard = 2\n[shards]\nmax_count = 256\n[formatting]\ncommand_line_budget = {budget}\n[layers]\ncpu = [\"foundation\"]\npackages = {{ \"a\" = \"foundation\" }}\nallowed = {{ foundation = [\"foundation\"] }}\nforbidden_prefixes = [\"wgpu\"]\nforbidden_names = [\"x\"]\n[[boundaries]]\npackage = \"p\"\nadapter = \"unity\"\nfeature = \"unity\"\nforeign_package = \"f\"\nforeign_crate = \"f\"\nfeature_users = [\"u\"]\n[explicit]\nfile = \".hn/explicit.toml\"\n"
+                ),
+            )
+            .unwrap();
+        };
+        write_rules(30_000);
+        assert!(fits(29_999, budget(dir.path())));
+        assert!(!fits(30_000, budget(dir.path())));
+        write_rules(10);
+        assert!(!fits(29_999, budget(dir.path())));
+        assert!(fits(9, budget(dir.path())));
     }
 }

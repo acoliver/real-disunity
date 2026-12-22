@@ -31,7 +31,7 @@ fn shadow_metadata_ao_forward_ssr_water_resolve_and_post_have_query_pairs() {
     .unwrap();
     let mut driver = Driver::default();
     let mut run = host.windowless(&mut driver, None).unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     let Some(frame) = completed_sample(&mut run) else {
         run.shutdown().unwrap();
         return;
@@ -166,7 +166,7 @@ fn timing_is_disabled_without_a_request() {
     assert_eq!(host.gpu_timing(), GpuTiming::Disabled);
     let mut driver = Driver::default();
     let mut run = host.windowless(&mut driver, None).unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     run.poll().unwrap();
     assert_eq!(run.host().gpu_timing(), GpuTiming::Disabled);
     assert!(run.host_mut().take_gpu_timings().is_empty());
@@ -179,7 +179,7 @@ fn requested_timing_reports_capability_or_completed_frame_without_more_rendering
     host.options.gpu_timing = true;
     let mut driver = Driver::default();
     let mut run = host.windowless(&mut driver, None).unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     let Some(frame) = completed_sample(&mut run) else {
         run.shutdown().unwrap();
         return;
@@ -214,7 +214,7 @@ fn assert_resize_keeps_status_and_labels(
     let deadline = Instant::now() + Duration::from_secs(10);
     let mut ids = vec![previous.frame_id];
     loop {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
         let frames = run.host_mut().take_gpu_timings();
         ids.extend(frames.iter().map(FrameGpuTiming::frame_id));
@@ -243,7 +243,8 @@ fn assert_resize_keeps_status_and_labels(
 }
 
 fn completed_sample(run: &mut WindowlessRetained<'_>) -> Option<crate::FrameTiming> {
-    let (supported, backend) = crate::renderer::timing::adapter_timing(&run.renderer);
+    let (supported, backend) =
+        run.with_renderer(|renderer| crate::renderer::timing::adapter_timing(renderer));
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         run.poll().unwrap();

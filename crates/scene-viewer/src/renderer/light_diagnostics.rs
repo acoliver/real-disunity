@@ -1,6 +1,6 @@
 //! Opens and reads local-light captures around the viewer's own frame encode.
 use super::Renderer;
-use crate::RetainedHost;
+use crate::retained::RenderHost;
 use crate::retained::{FrameLightDiagnostics, UnmeasuredFrame};
 use worldrunner_render_scene::draw::{
     LocalLightCapture, LocalLightDiagnosticsError, PendingLocalLightDiagnostics,
@@ -92,7 +92,7 @@ impl LightCaptures {
 
     /// Hands the host every failure, unmeasured frame and finished readback. Unfinished readbacks
     /// stay for a later frame.
-    fn collect(&mut self, host: &mut RetainedHost) {
+    fn collect(&mut self, host: &mut RenderHost) {
         for (frame_id, error) in self.failed.drain(..) {
             host.light_diagnostics
                 .deliver(FrameLightDiagnostics::Unavailable { frame_id, error });
@@ -119,7 +119,7 @@ impl LightCaptures {
 
 impl Renderer {
     /// Delivers finished local-light reports. Call after polling the device.
-    pub(super) fn collect_light_diagnostics(&mut self, host: &mut RetainedHost) {
+    pub(super) fn collect_light_diagnostics(&mut self, host: &mut RenderHost) {
         self.light_capture.collect(host);
     }
 }

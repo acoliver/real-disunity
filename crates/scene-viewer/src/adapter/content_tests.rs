@@ -30,9 +30,9 @@ fn selected_effects_supply_initial_capture_readiness() {
         presentable_backends: None,
     })
     .unwrap();
-    assert!(host.readiness.metadata.capture_features[3]);
-    assert!(!host.readiness.metadata.capture_features[4]);
-    assert_eq!(host.captures.recipes[&0].frame_samples, 4);
+    assert!(host.render.readiness.metadata.capture_features[3]);
+    assert!(!host.render.readiness.metadata.capture_features[4]);
+    assert_eq!(host.render.captures.recipes[&0].frame_samples, 4);
     assert_eq!(host.accepted_generation(), 0);
 }
 
@@ -141,7 +141,7 @@ fn deferred_capture_admission_preserves_generation_and_capacity_checks() {
         presentable_backends: None,
     })
     .unwrap();
-    assert_eq!(host.captures.waiting.len(), 1);
+    assert_eq!(host.render.captures.waiting.len(), 1);
     assert!(host.view().unwrap().is_some());
 }
 
@@ -268,7 +268,7 @@ fn supplier_is_deferred_once_and_uses_selected_settings() {
         .effective_bytes(4, wgpu::TextureFormat::R32Float)
         .unwrap();
     assert_eq!(host.capture_pool_bytes(), expected);
-    assert_eq!(host.captures.recipes[&0].frame_samples, 4);
+    assert_eq!(host.render.captures.recipes[&0].frame_samples, 4);
 }
 
 fn recipe(output: CaptureOutput) -> RetainedCaptureRecipe {

@@ -291,7 +291,10 @@ memory and do not connect to either display server.
 ## Native accessibility
 
 `UiRouter::semantic_tree(world, layout)` exposes a platform-free tree from the same freshly
-resolved `UiLayout` used for input and rendering. Call it after routing input and resolving
+resolved `UiLayout` used for input and rendering. `World::ui_labels(viewport)` reads every
+Text component and reports whether it is enabled, admitted by its camera, nontransparent and
+inside its effective clip. Screen rectangles use top-left physical pixels; invisible labels
+remain in the result with `visible: false`. Call the semantic tree after routing input and resolving
 again if scrolling changed. Nodes use `UiNodeId::Object(ObjectHandle)`, including the world's
 identity and slot generation, so renaming a label or changing a value preserves identity and
 replacing a destroyed object does not reuse it. `UiNodeId::Window` is the single host root.

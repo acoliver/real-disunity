@@ -1,4 +1,34 @@
 use super::tests::{mesh, scene, transform};
+
+#[test]
+fn cascade_candidates_skip_per_instance_spatial_tests_and_camera_does_not() {
+    let source = scene();
+    let mut instances = Instances::new(&source);
+    let meshes = [MeshSelection::new(&mesh())];
+    let object = SceneObject::new(
+        transform([0, 0, -3_000]),
+        MeshHandle::from_raw(0),
+        MaterialHandle::from_raw(0),
+    );
+    instances.add(object, true).unwrap();
+    let matrix = caster_matrix(&instances, &meshes, None, Mat4::IDENTITY);
+    super::select::test_hooks::reset_spatial_tests();
+
+    let mut camera = Selection::default();
+    camera.rebuild(&instances, &meshes, matrix, [0; 3]);
+    assert_eq!(super::select::test_hooks::spatial_tests(), [1, 0]);
+
+    super::select::test_hooks::reset_spatial_tests();
+    let mut cascade = Selection {
+        casters_only: true,
+        gpu_cull_candidates: true,
+        ..Selection::default()
+    };
+    cascade.rebuild(&instances, &meshes, matrix, [0; 3]);
+    assert_eq!(super::select::test_hooks::spatial_tests(), [0, 0]);
+    assert_eq!(cascade.stats.drawn_per_lod.iter().sum::<usize>(), 1);
+}
+
 use super::*;
 use worldrunner_render_plan::{MaterialHandle, MeshHandle, SceneObject};
 

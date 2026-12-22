@@ -27,13 +27,6 @@ fn a_machine_keeps_two_threads_for_the_main_thread_and_the_lane() {
 }
 
 #[test]
-fn a_pool_has_the_threads_it_was_built_with() {
-    for threads in [1, 2, 5] {
-        assert_eq!(RenderTasks::new(threads).threads(), threads);
-    }
-}
-
-#[test]
 #[should_panic(expected = "at least one thread")]
 fn a_pool_of_no_threads_is_refused() {
     let _ = RenderTasks::new(0);

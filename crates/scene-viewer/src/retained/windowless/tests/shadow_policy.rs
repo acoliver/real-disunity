@@ -90,8 +90,8 @@ fn move_caster_while_disabled(run: &mut WindowlessRetained<'_>) {
 
 fn frame_after_completion(run: &mut WindowlessRetained<'_>) -> bool {
     // This test asserts submission, not nonblocking admission of an occupied frame slot.
-    run.renderer.drain().unwrap();
-    run.frame().unwrap()
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
+    run.frame_settled().unwrap()
 }
 
 #[test]
@@ -159,7 +159,7 @@ fn disabled_policy_survives_resource_resident_rebuild() {
         })
         .unwrap();
     assert!(frame_after_completion(&mut run));
-    while !run.host().readiness.queue.is_empty() {
+    while run.host().progress().queued != 0 {
         assert!(frame_after_completion(&mut run));
     }
     assert!(!has_shadow_draws(&run));
@@ -193,7 +193,7 @@ fn capture_recipe(
         .unwrap();
     let mut watchdog = CaptureWatchdog::new(run, format!("shadow policy recipe {id}"));
     loop {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
         let result = events.borrow().iter().find_map(|event| match event {
             RetainedEvent::Capture {

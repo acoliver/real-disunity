@@ -87,6 +87,7 @@ impl EnginePlaceholder {
 struct BrdfTable {
     convention: SceneSpecularConvention,
     texture: Tracked<wgpu::Texture>,
+    integration_parameters: Vec<Tracked<wgpu::Buffer>>,
     integration: Fill,
 }
 
@@ -186,6 +187,7 @@ impl EngineConstants {
                         "brdf table",
                         crate::sky::preparation::table_texture(&self.device, BRDF_TABLE_SIZE),
                     ),
+                    integration_parameters: Vec::new(),
                     integration: Fill::default(),
                 });
                 state.tables.len() - 1
@@ -193,11 +195,14 @@ impl EngineConstants {
         let table = &mut state.tables[at];
         let frame = context.publications();
         if table.integration.is_needed_in(&frame) {
-            crate::sky::preparation::stage_table(
-                context,
-                &table.texture,
-                (convention, BRDF_TABLE_SAMPLES),
-            );
+            table
+                .integration_parameters
+                .push(crate::sky::preparation::stage_table(
+                    context,
+                    self.authority.census(),
+                    &table.texture,
+                    (convention, BRDF_TABLE_SAMPLES),
+                ));
             table.integration.stage_in(frame);
         }
         Import::texture(

@@ -76,6 +76,7 @@ impl PreparedEnvironmentMaps {
 /// The caller owns the source table allocation. Non-neutral intensity reuses the budgeted LUT.
 pub fn encode_with_authored_brdf(
     device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     encoder: &mut wgpu::CommandEncoder,
     source: &wgpu::TextureView,
     settings: super::EnvironmentPreparation,
@@ -86,7 +87,7 @@ pub fn encode_with_authored_brdf(
         lut_size: table.view.texture().width(),
         ..settings
     };
-    let maps = super::encode(device, encoder, source, settings, budget)?;
+    let maps = super::encode(device, census, encoder, source, settings, budget)?;
     install(device, encoder, maps, table)
 }
 

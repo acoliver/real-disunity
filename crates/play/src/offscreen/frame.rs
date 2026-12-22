@@ -28,7 +28,8 @@ use super::defaults::{DefaultTexture, ShaderFill, StandInLook};
 use super::ids;
 use super::mips::AutoMips;
 use super::properties::Textures;
-use super::record_sets::RecordSet;
+use super::record_set::RecordSet;
+use super::record_sets::RendererSet;
 use super::residency::{FrameAssets, MeshLookup};
 use super::script::Script;
 use super::stand_ins::StandInReason;
@@ -295,20 +296,36 @@ pub(super) fn is_scratch_render(record: &Record) -> bool {
     matches!(record, Record::CameraRender { target, .. } if ids::is_probe_scratch(*target))
 }
 
-/// The textures a record reads or writes.
-pub(super) fn textures_of(record: &Record) -> Vec<worldrunner_render_program::ids::TextureId> {
-    match *record {
-        Record::CameraRender { target, .. } => vec![target],
+/// Visits the textures a record reads or writes, in the order named.
+pub(super) fn each_texture(
+    record: &Record,
+    mut visit: impl FnMut(worldrunner_render_program::ids::TextureId),
+) {
+    match record {
+        Record::CameraRender { target, .. } => visit(*target),
         Record::Blit { source, target, .. }
         | Record::CopyTexture { source, target, .. }
         | Record::CopyTextureRegion { source, target, .. } => {
-            vec![source, target]
+            visit(*source);
+            visit(*target);
         }
-        Record::Clear { ref target, .. } => target.textures().collect(),
-        Record::Draws(ref list) => list.target.textures().collect(),
-        Record::Procedural(ref draw) => draw.target.textures().collect(),
-        Record::GenerateMips { texture } => vec![texture],
-        Record::Globals(_) => Vec::new(),
+        Record::Clear { target, .. } => {
+            for texture in target.textures() {
+                visit(texture);
+            }
+        }
+        Record::Draws(list) => {
+            for texture in list.target.textures() {
+                visit(texture);
+            }
+        }
+        Record::Procedural(draw) => {
+            for texture in draw.target.textures() {
+                visit(texture);
+            }
+        }
+        Record::GenerateMips { texture } => visit(*texture),
+        Record::Globals(_) => {}
     }
 }
 
@@ -436,21 +453,18 @@ impl<'a> Mapper<'a> {
         };
     }
 
-    pub(super) fn record(
-        &mut self,
-        index: usize,
-        work: &OffscreenWork,
-    ) -> Result<Vec<Record>, Skip> {
+    pub(super) fn record(&mut self, index: usize, work: &OffscreenWork) -> Result<RecordSet, Skip> {
         match work {
             OffscreenWork::Dispatch { .. } => unreachable!("dispatches are placed, not mapped"),
             OffscreenWork::CameraRender { camera, target } => {
                 // The world fixes a set for every camera render whose camera it can read.
                 let set = self.record_set(index).ok_or(Skip::StaleCamera)?;
-                let mut records = vec![self.camera_render(*camera, *target, set.clone())?];
+                let mut records = Vec::new();
+                records.push(self.camera_render(*camera, *target, set.clone())?);
                 if self.probed.contains(target) {
                     records.extend(self.test_renders(*camera, *target, set)?);
                 }
-                Ok(records)
+                Ok(RecordSet::Many(records))
             }
             OffscreenWork::Blit {
                 source,
@@ -470,7 +484,7 @@ impl<'a> Mapper<'a> {
                 extent,
             } => {
                 let (source, target) = (self.source(source)?, self.work_target(target)?);
-                Ok(vec![Record::CopyTextureRegion {
+                Ok(RecordSet::One(Record::CopyTextureRegion {
                     source,
                     source_element: *source_element,
                     source_mip: *source_mip,
@@ -480,7 +494,7 @@ impl<'a> Mapper<'a> {
                     target_mip: *target_mip,
                     target_origin: *target_origin,
                     extent: *extent,
-                }])
+                }))
             }
             OffscreenWork::CopyTexture {
                 source,
@@ -491,14 +505,14 @@ impl<'a> Mapper<'a> {
                 target_mip,
             } => {
                 let (source, target) = (self.source(source)?, self.work_target(target)?);
-                Ok(vec![Record::CopyTexture {
+                Ok(RecordSet::One(Record::CopyTexture {
                     source,
                     source_element: *source_element,
                     source_mip: *source_mip,
                     target,
                     target_element: *target_element,
                     target_mip: *target_mip,
-                }])
+                }))
             }
             OffscreenWork::ReadPixels { .. } => unreachable!("pixel reads are placed, not mapped"),
             OffscreenWork::Cull {
@@ -508,7 +522,7 @@ impl<'a> Mapper<'a> {
                 ..
             } => {
                 self.cull(index, *id, *culling_mask, planes);
-                Ok(Vec::new())
+                Ok(RecordSet::None)
             }
             _ => self.command(work),
         }
@@ -566,7 +580,7 @@ impl<'a> Mapper<'a> {
         &mut self,
         handle: ComponentHandle,
         target: RenderTextureId,
-        set: RecordSet,
+        set: RendererSet,
     ) -> Result<Record, Skip> {
         let view = self
             .snapshot
@@ -605,7 +619,7 @@ impl<'a> Mapper<'a> {
         &mut self,
         handle: ComponentHandle,
         target: RenderTextureId,
-        set: RecordSet,
+        set: RendererSet,
     ) -> Result<Vec<Record>, Skip> {
         let view = self
             .snapshot
@@ -673,17 +687,17 @@ impl<'a> Mapper<'a> {
         target: &TargetRef,
         material: Option<WorldMaterialId>,
         pass: i32,
-    ) -> Result<Vec<Record>, Skip> {
+    ) -> Result<RecordSet, Skip> {
         let target = self.work_target(target)?;
         let source = self.source(source)?;
         let Some(material) = material else {
             self.frame.blit_mesh.get_or_insert(BLIT_MESH);
-            return Ok(vec![Record::Blit {
+            return Ok(RecordSet::One(Record::Blit {
                 source,
                 target,
                 material: None,
                 pass: 0,
-            }]);
+            }));
         };
         let (id, passes) = self.material_and_passes(material)?;
         self.frame.blit_mesh = Some(BLIT_MESH);
@@ -692,14 +706,16 @@ impl<'a> Mapper<'a> {
             Ok(pass) => pass..pass + 1,
             Err(_) => 0..passes,
         };
-        Ok(passes
-            .map(|pass| Record::Blit {
-                source,
-                target,
-                material: Some(id),
-                pass,
-            })
-            .collect())
+        Ok(RecordSet::Many(
+            passes
+                .map(|pass| Record::Blit {
+                    source,
+                    target,
+                    material: Some(id),
+                    pass,
+                })
+                .collect(),
+        ))
     }
 
     pub(super) fn material_queue(&self, id: WorldMaterialId) -> Option<i32> {

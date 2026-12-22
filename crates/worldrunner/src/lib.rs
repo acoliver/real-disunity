@@ -69,6 +69,25 @@ pub use worldrunner_world_simulation as simulation;
 #[cfg(feature = "ui")]
 pub use worldrunner_world_simulation::ui;
 
+/// CPU-only 3D segment queries over caller-owned axis-aligned boxes, backed by Rapier (f64).
+///
+/// ```
+/// use worldrunner::glam::DVec3;
+/// use worldrunner::physics3d::{
+///     Box3, ColliderDesc, ColliderGroup, QueryService, RapierQueries, Segment,
+/// };
+///
+/// let mut queries = RapierQueries::new();
+/// let door = Box3::try_from_min_max(DVec3::new(-1.0, 3.0, 0.0), DVec3::new(1.0, 3.2, 2.0))?;
+/// queries.replace_group(ColliderGroup(0), vec![ColliderDesc { id: "door".into(), shape: door }])?;
+/// let view = Segment::try_new(DVec3::new(0.0, 0.0, 1.0), DVec3::new(0.0, 6.0, 1.0))?;
+/// let hit = queries.cast_segment(ColliderGroup(0), view)?;
+/// assert_eq!(hit.map(|hit| hit.id), Some("door"));
+/// # Ok::<(), worldrunner::physics3d::Physics3dError>(())
+/// ```
+#[cfg(feature = "physics3d")]
+pub use worldrunner_world_simulation::physics3d;
+
 /// Pathless scene planning and GPU capture, without asset lookup or an application host.
 ///
 /// ```no_run

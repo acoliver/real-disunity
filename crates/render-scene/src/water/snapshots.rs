@@ -88,8 +88,11 @@ impl SnapshotFeature {
 #[derive(Clone, Debug)]
 pub(crate) struct Snapshots {
     pub color: wgpu::Texture,
-    pub depth: wgpu::Texture,
-    pub final_depth: wgpu::Texture,
+    /// The linear depth snapshot. Allocated when a pass writes it, so a frame that reads none
+    /// of it holds none.
+    pub(crate) linear_depth: Option<wgpu::Texture>,
+    /// The post-water depth. Allocated when a pass writes it.
+    pub(crate) post_water_depth: Option<wgpu::Texture>,
     pub before_alpha: Option<wgpu::Texture>,
     /// The depth buffer's own values, `R32Float`. Present only when a game reads them, so a frame
     /// without such a game allocates none.
@@ -118,11 +121,57 @@ pub(crate) struct DeviceDepth {
     pub pipeline: wgpu::RenderPipeline,
 }
 
+fn depth_texture(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
+    crate::ssao::passes::texture(device, size, wgpu::TextureFormat::R32Float)
+}
+
 impl Snapshots {
     pub(crate) fn ensure_before_alpha_depth(&mut self, device: &wgpu::Device, config: FrameConfig) {
         self.before_alpha.get_or_insert_with(|| {
             crate::ssao::passes::texture(device, config.size, wgpu::TextureFormat::R32Float)
         });
+    }
+
+    /// The linear depth snapshot. A pass that writes it finds it allocated by its frame.
+    pub(crate) fn depth(&self) -> &wgpu::Texture {
+        self.linear_depth
+            .as_ref()
+            .expect("the linear depth snapshot is allocated for a pass that writes it")
+    }
+
+    /// The post-water depth. A pass that writes it finds it allocated by its frame.
+    pub(crate) fn final_depth(&self) -> &wgpu::Texture {
+        self.post_water_depth
+            .as_ref()
+            .expect("the post-water depth is allocated for a pass that writes it")
+    }
+
+    /// Allocates the linear and post-water depths that a frame asks for and does not hold yet.
+    pub(crate) fn ensure_depths(
+        &mut self,
+        device: &wgpu::Device,
+        config: FrameConfig,
+        linear: bool,
+        post_water: bool,
+    ) {
+        if linear {
+            self.linear_depth
+                .get_or_insert_with(|| depth_texture(device, config.size));
+        }
+        if post_water {
+            self.post_water_depth
+                .get_or_insert_with(|| depth_texture(device, config.size));
+        }
+    }
+
+    /// A bank of the same size and format that holds the depths this one holds.
+    pub(crate) fn resized(&self, device: &wgpu::Device, config: FrameConfig) -> Self {
+        Self::with_depths(
+            device,
+            config,
+            self.linear_depth.is_some(),
+            self.post_water_depth.is_some(),
+        )
     }
 
     /// These snapshots with the device depth copies asked for, `opaque` for the opaque depth and
@@ -178,7 +227,19 @@ impl Snapshots {
         }
     }
 
+    /// A bank with both depth snapshots allocated.
     pub fn new(device: &wgpu::Device, config: FrameConfig) -> Self {
+        Self::with_depths(device, config, true, true)
+    }
+
+    /// A bank whose linear and post-water depths are allocated only when `linear` and
+    /// `post_water` ask for them. [`Self::ensure_depths`] allocates one later.
+    pub(crate) fn with_depths(
+        device: &wgpu::Device,
+        config: FrameConfig,
+        linear: bool,
+        post_water: bool,
+    ) -> Self {
         let source = snapshot_source(config.samples);
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("opaque snapshot"),
@@ -191,12 +252,8 @@ impl Snapshots {
                 config.size,
                 wgpu::TextureFormat::Rgba16Float,
             ),
-            depth: crate::ssao::passes::texture(device, config.size, wgpu::TextureFormat::R32Float),
-            final_depth: crate::ssao::passes::texture(
-                device,
-                config.size,
-                wgpu::TextureFormat::R32Float,
-            ),
+            linear_depth: linear.then(|| depth_texture(device, config.size)),
+            post_water_depth: post_water.then(|| depth_texture(device, config.size)),
             before_alpha: None,
             device_depth: None,
             final_device_depth: None,
@@ -268,12 +325,12 @@ impl Snapshots {
         let passes_to_plan = [
             (
                 (PassSlot::AfterOpaqueSnapshot, request.color),
-                (&self.color, "opaque snapshot color", color),
+                (Some(&self.color), "opaque snapshot color", color),
                 None,
             ),
             (
                 (PassSlot::AfterOpaqueDepth, request.depth),
-                (&self.depth, LINEAR_DEPTH, depth),
+                (self.linear_depth.as_ref(), LINEAR_DEPTH, depth),
                 request.device.opaque.then_some(DeviceDepthCopy {
                     name: DEVICE_DEPTH,
                     held: &self.device_depth,
@@ -281,32 +338,25 @@ impl Snapshots {
             ),
             (
                 (PassSlot::AfterWaterDepth, request.final_depth),
-                (&self.final_depth, POST_WATER_DEPTH, depth),
+                (self.post_water_depth.as_ref(), POST_WATER_DEPTH, depth),
                 request.device.post_water.then_some(DeviceDepthCopy {
                     name: POST_WATER_DEVICE_DEPTH,
                     held: &self.final_device_depth,
                 }),
             ),
         ];
-        let before_alpha = request.before_alpha.then(|| {
-            (
-                (PassSlot::BeforeAlphaDepth, true),
-                (
-                    self.before_alpha
-                        .as_ref()
-                        .expect("requested reflection depth"),
-                    BEFORE_ALPHA_DEPTH,
-                    depth,
-                ),
-                None,
-            )
-        });
+        let before_alpha = request.before_alpha.then_some((
+            (PassSlot::BeforeAlphaDepth, true),
+            (self.before_alpha.as_ref(), BEFORE_ALPHA_DEPTH, depth),
+            None,
+        ));
         for ((slot, requested), (texture, name, source), companion) in
             passes_to_plan.into_iter().chain(before_alpha)
         {
             if !requested {
                 continue;
             }
+            let texture = texture.expect("a requested snapshot is allocated by its frame");
             let resource = ResourceRef::new(name);
             let view = match name {
                 LINEAR_DEPTH => FrameProduct::opaque_depth(self.samples).attachment(texture)?,

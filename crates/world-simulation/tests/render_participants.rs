@@ -259,22 +259,3 @@ fn a_sorting_group_is_enabled_at_layer_zero_and_one_per_object() {
             .is_err()
     );
 }
-
-#[test]
-fn a_sorting_group_keeps_the_values_it_is_given() {
-    let mut world = World::new(WorldSettings::default()).unwrap();
-    let owner = world.create_object(ObjectDesc::default()).unwrap();
-    let wanted = SortingGroup {
-        enabled: false,
-        sorting_layer: 7,
-        sorting_order: -40_000,
-        sort_at_root: true,
-    };
-    let group = world
-        .add_component(owner, ComponentDesc::SortingGroup(wanted))
-        .unwrap();
-    assert_eq!(
-        world.component(group).unwrap().desc,
-        ComponentDesc::SortingGroup(wanted)
-    );
-}

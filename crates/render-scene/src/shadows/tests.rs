@@ -9,6 +9,7 @@ mod declared_casters;
 mod declared_terrain_routes;
 mod declared_water;
 mod deferred_blend;
+mod deferred_depth_reuse;
 mod deferred_gbuffer;
 mod deferred_lighting;
 mod deferred_lighting_inputs;

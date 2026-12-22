@@ -257,13 +257,16 @@ impl GameDraw {
         let target = PassTarget::of(context, entry)?;
         check_depth_write(self.name, &target, state)?;
         check_external_textures(
-            self.name,
-            context,
-            entry,
+            &ExternalTextureCheck {
+                name: self.name,
+                context,
+                entry,
+                binds: &self.reads,
+                external: &self.external,
+                resources: &self.resources,
+                writes_depth: target.writes_depth(),
+            },
             imports,
-            &self.reads,
-            self.external.layout(),
-            target.writes_depth(),
         )?;
         let group = self
             .external
@@ -459,33 +462,58 @@ where
     }
 }
 
-fn check_external_textures(
+struct ExternalTextureCheck<'a> {
     name: &'static str,
-    context: &PrepareContext<'_>,
+    context: &'a PrepareContext<'a>,
     entry: PassEntry,
-    imports: &[Import],
-    binds: &[(
+    binds: &'a [(
         worldrunner_render_program::binding::EngineSemantic,
         worldrunner_render_post::ResourceRef,
     )],
-    layout: &worldrunner_render_program::runtime::ExternalSet,
+    external: &'a GameExternalSet,
+    resources: &'a GameResources,
     writes_depth: bool,
+}
+
+fn check_external_textures(
+    check: &ExternalTextureCheck<'_>,
+    imports: &[Import],
 ) -> Result<(), FrameError> {
+    let ExternalTextureCheck {
+        name,
+        context,
+        entry,
+        binds,
+        external,
+        resources,
+        writes_depth,
+    } = *check;
     let reads = context.sampled_reads(entry)?;
     let pass = context.pass(entry)?;
-    for import in imports {
-        let is_storage = layout.bindings.bindings.iter().any(|binding| {
-            matches!(&binding.source, worldrunner_render_program::binding::BindingSource::Engine(semantic) if semantic == &import.semantic)
-                && matches!(binding.kind, worldrunner_render_program::binding::ResourceKind::StorageImage { .. })
-        });
-        if is_storage {
+    for binding in &external.layout().bindings.bindings {
+        let worldrunner_render_program::binding::BindingSource::Engine(semantic) = &binding.source
+        else {
+            continue;
+        };
+        let Some(import) = external.effective_import(imports, semantic) else {
+            if binds.iter().any(|(mapped, _)| mapped == semantic) {
+                return Err(refusal(
+                    name,
+                    entry,
+                    &format!("external binding {semantic} has no effective import"),
+                ));
+            }
+            continue;
+        };
+        if matches!(
+            binding.kind,
+            worldrunner_render_program::binding::ResourceKind::StorageImage { .. }
+        ) && matches!(import.resource, ImportedResource::Texture(_))
+        {
             return Err(refusal(
                 name,
                 entry,
-                &format!(
-                    "external binding {} imports a storage texture",
-                    import.semantic
-                ),
+                &format!("external binding {semantic} imports a storage texture"),
             ));
         }
         let ImportedResource::Texture(texture) = &import.resource else {
@@ -495,24 +523,23 @@ fn check_external_textures(
             return Err(refusal(
                 name,
                 entry,
-                &format!(
-                    "external texture binding {} aliases a writable attachment",
-                    import.semantic
-                ),
+                &format!("external texture binding {semantic} aliases a writable attachment"),
             ));
         }
         let mapped: Vec<_> = binds
             .iter()
-            .filter(|(semantic, _)| semantic == &import.semantic)
+            .filter(|(mapped, _)| mapped == semantic)
             .collect();
         if mapped.is_empty() {
-            if reads.iter().any(|read| read.texture() == &texture.texture) {
+            if reads.iter().any(|read| read.texture() == &texture.texture)
+                || resources.owns_texture(&texture.texture)
+                || context_uses_texture(context, texture)
+            {
                 return Err(refusal(
                     name,
                     entry,
                     &format!(
-                        "external texture binding {} belongs to this frame and must be mapped",
-                        import.semantic
+                        "external texture binding {semantic} belongs to this frame or target store and must be mapped"
                     ),
                 ));
             }
@@ -531,13 +558,32 @@ fn check_external_textures(
                 name,
                 entry,
                 &format!(
-                    "external texture binding {} does not match its declared sampled read",
-                    import.semantic
+                    "external texture binding {semantic} does not match its declared sampled read"
                 ),
             ));
         }
     }
     Ok(())
+}
+
+fn context_uses_texture(
+    context: &PrepareContext<'_>,
+    texture: &worldrunner_render_program::runtime::ImportedTexture,
+) -> bool {
+    context.passes().iter().any(|pass| {
+        pass.color
+            .iter()
+            .chain(&pass.additional_colors)
+            .chain(pass.depth.iter())
+            .any(|attachment| {
+                context
+                    .resource(attachment.resource)
+                    .is_ok_and(|view| view.texture() == &texture.texture)
+            })
+            || context
+                .sampled_reads(pass.entry())
+                .is_ok_and(|reads| reads.iter().any(|read| read.texture() == &texture.texture))
+    })
 }
 
 fn attachment_aliases(

@@ -252,6 +252,14 @@ impl GameResources {
         self.id
     }
 
+    pub(super) fn owns_texture(&self, texture: &wgpu::Texture) -> bool {
+        self.store
+            .read()
+            .textures
+            .iter()
+            .any(|declared| &**declared.texture == texture)
+    }
+
     /// Bytes of the declared buffers and textures.
     pub fn bytes(&self) -> u64 {
         self.store.read().bytes

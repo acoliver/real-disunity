@@ -23,6 +23,7 @@ pub(crate) struct GameExternalSet {
     groups: Vec<(Vec<Import>, ExternalGroup)>,
     store: u64,
     generation: Option<u64>,
+    #[cfg(test)]
     cache_key_allocations: u64,
 }
 
@@ -36,12 +37,21 @@ impl GameExternalSet {
             groups: Vec::new(),
             store: u64::MAX,
             generation: None,
+            #[cfg(test)]
             cache_key_allocations: 0,
         }
     }
 
     pub fn layout(&self) -> &ExternalSet {
         &self.layout
+    }
+
+    pub(super) fn effective_import<'a>(
+        &'a self,
+        current: &'a [Import],
+        semantic: &EngineSemantic,
+    ) -> Option<&'a Import> {
+        effective(&self.base, current, semantic)
     }
 
     /// The group for `current` overlaid on the base, built against `resources`' runtime when
@@ -73,7 +83,10 @@ impl GameExternalSet {
             return Ok(group.clone());
         }
         let ordered = ordered_imports(&self.layout, &self.base, current);
-        self.cache_key_allocations += 1;
+        #[cfg(test)]
+        {
+            self.cache_key_allocations += 1;
+        }
         let mut table = ImportTable::new();
         for import in &ordered {
             table.insert(import.clone());
@@ -89,8 +102,6 @@ impl GameExternalSet {
     }
 }
 
-/// The ordered effective imports: base entries, with current imports replacing any base entry
-/// of the same semantic and appending any new semantic in order.
 fn check_base_duplicates(base: &[Import]) -> Result<(), ProgramError> {
     for (index, import) in base.iter().enumerate() {
         if base[..index]
@@ -105,7 +116,7 @@ fn check_base_duplicates(base: &[Import]) -> Result<(), ProgramError> {
     Ok(())
 }
 
-fn effective<'a>(
+pub(super) fn effective<'a>(
     base: &'a [Import],
     current: &'a [Import],
     semantic: &EngineSemantic,
@@ -136,6 +147,8 @@ fn cached_matches(
     imports.next().is_none()
 }
 
+/// The ordered effective imports: base entries, with current imports replacing any base entry
+/// of the same semantic and appending any new semantic in order.
 fn ordered_imports(layout: &ExternalSet, base: &[Import], current: &[Import]) -> Vec<Import> {
     layout
         .bindings

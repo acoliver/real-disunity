@@ -126,7 +126,7 @@ impl ShadowedScene {
             },
             map,
         )?;
-        resources.encode_schedule(context, encoder, scheduler, &scene, work)?;
+        resources.encode_schedule(context, encoder, scheduler, scene, work)?;
         if let Some(map) = replacement {
             self.map = map;
         }
@@ -229,7 +229,7 @@ impl ShadowFrameResources<'_> {
         context: &GpuContext,
         encoder: &mut wgpu::CommandEncoder,
         scheduler: &mut crate::compositor::FrameRenderer,
-        scene: &SceneFrame,
+        scene: SceneFrame,
         work: ShadowScheduleWork<'_>,
     ) -> Result<(), ShadowError> {
         let offscreen = self.offscreen.take();
@@ -248,6 +248,7 @@ impl ShadowFrameResources<'_> {
                 self.effects.shadows().sampling(),
             )
         });
+        let frame = scene.frame;
         let mut feature = self.make_shadow_feature(scene, shadow, &groups, contour, map);
         scheduler.encode_authored_frame(
             context.device(),
@@ -264,7 +265,7 @@ impl ShadowFrameResources<'_> {
                 }],
                 input: &ComposedFrameInput {
                     frame: FrameInput {
-                        uniform: scene.frame,
+                        uniform: frame,
                         shadow: Some(&map.group),
                     },
                     mesh_alpha: Some(schedule.mesh_alpha),
@@ -276,7 +277,7 @@ impl ShadowFrameResources<'_> {
 
     fn make_shadow_feature<'a>(
         &'a mut self,
-        scene: &'a SceneFrame,
+        scene: SceneFrame,
         shadow: ShadowWork,
         groups: &'a crate::scene_metadata::receiver::SetTwo,
         contour: Option<crate::draw::ContourDraw>,
@@ -284,10 +285,10 @@ impl ShadowFrameResources<'_> {
     ) -> ShadowFeature<'a> {
         ShadowFeature {
             publications: crate::draw::DrawPublications::default(),
-            screen: scene.screen.clone(),
+            screen: scene.screen,
             contour,
             gpu: self.gpu,
-            pipelines: &scene.selected,
+            pipelines: scene.selected,
             object_caster: self.object_caster,
             terrain_caster: self.terrain_caster,
             depth_frames: self.depth_frames,
@@ -363,7 +364,7 @@ struct ShadowFeature<'a> {
     screen: Option<crate::scene_metadata::Geometry>,
     contour: Option<crate::draw::ContourDraw>,
     gpu: &'a mut SceneGpu,
-    pipelines: &'a ScenePipelines,
+    pipelines: ScenePipelines,
     object_caster: &'a crate::object::program::Context,
     terrain_caster: &'a terrain_caster::TerrainCaster,
     depth_frames: &'a [(wgpu::Buffer, wgpu::BindGroup)],
@@ -462,7 +463,7 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
                     pass.set_bind_group(3, group, &[]);
                 }
                 crate::draw::SceneDrawn::Blends {
-                    light_statistics: self.gpu.draw_blends(pass, self.pipelines),
+                    light_statistics: self.gpu.draw_blends(pass, &self.pipelines),
                 }
             }
             _ => self.draw_color(pass),
@@ -532,7 +533,7 @@ impl ShadowFeature<'_> {
         self.bind_receivers(pass);
         self.gpu.colour_drawn(self.gpu.draw_shadowed(
             pass,
-            self.pipelines,
+            &self.pipelines,
             &self.shadow_groups.terrain,
         ))
     }

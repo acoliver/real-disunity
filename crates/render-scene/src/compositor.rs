@@ -818,3 +818,5 @@ mod test_hooks;
 
 #[cfg(test)]
 mod procedural_tests;
+#[cfg(test)]
+mod snapshot_exact_tests;

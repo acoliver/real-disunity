@@ -229,7 +229,7 @@ impl SpriteStampPass {
             layout: None,
             module: &module,
             entry_point: Some("main"),
-            compilation_options: Default::default(),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         });
         Self { pipeline }
@@ -272,7 +272,7 @@ impl SpriteStampPass {
             let (kind, key, palette) = match sprite.mode {
                 SpriteMode::Opaque => (0, 0, 0),
                 SpriteMode::ColourKey(k) => (1, k, 0),
-                SpriteMode::Palette { key, first } => (2, key.map(u32::from).unwrap_or(256), first),
+                SpriteMode::Palette { key, first } => (2, key.map_or(256, u32::from), first),
             };
             records.extend_from_slice(&[
                 sprite.first,
@@ -341,7 +341,7 @@ fn validate_buffers(
     if !destination.usage().contains(wgpu::BufferUsages::STORAGE) {
         return Err(Integer2dError::DestinationUsage);
     }
-    let limit = device.limits().max_storage_buffer_binding_size as u64;
+    let limit = device.limits().max_storage_buffer_binding_size;
     for buffer in [source, destination] {
         if buffer.size() > limit {
             return Err(Integer2dError::BindingLimit {
@@ -393,10 +393,10 @@ fn validate_sprite(index: usize, s: &Sprite, words: u64) -> Result<(), Integer2d
     if end > words {
         return Err(Integer2dError::SourceOutside { index });
     }
-    if let SpriteMode::Palette { first, .. } = s.mode {
-        if u64::from(first) + 256 > words {
-            return Err(Integer2dError::PaletteOutside { index });
-        }
+    if let SpriteMode::Palette { first, .. } = s.mode
+        && u64::from(first) + 256 > words
+    {
+        return Err(Integer2dError::PaletteOutside { index });
     }
     Ok(())
 }
@@ -413,13 +413,15 @@ fn visible(s: &Sprite, extent: [u32; 2]) -> Option<(u32, u32, u32, u32, u32, u32
     if right <= left || bottom <= top {
         return None;
     }
+    // Edges lie inside the extent and offsets inside the sprite, both u32.
+    let word = |value: i64| u32::try_from(value).expect("visible bounds fit u32");
     Some((
-        left as u32,
-        top as u32,
-        right as u32,
-        bottom as u32,
-        (left - i64::from(s.origin[0])) as u32,
-        (top - i64::from(s.origin[1])) as u32,
+        word(left),
+        word(top),
+        word(right),
+        word(bottom),
+        word(left - i64::from(s.origin[0])),
+        word(top - i64::from(s.origin[1])),
     ))
 }
 
@@ -439,7 +441,7 @@ impl LayerCompositePass {
             layout: None,
             module: &module,
             entry_point: Some("main"),
-            compilation_options: Default::default(),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         });
         Self { pipeline }
@@ -498,35 +500,14 @@ impl LayerCompositePass {
         if pixels.size() < 4 {
             return Err(Integer2dError::EmptyPixelBuffer);
         }
-        let binding_limit = u64::from(device.limits().max_storage_buffer_binding_size);
+        let binding_limit = device.limits().max_storage_buffer_binding_size;
         if pixels.size() > binding_limit {
             return Err(Integer2dError::BindingLimit {
                 size: pixels.size(),
                 limit: binding_limit,
             });
         }
-        if layers.len() > MAX_LAYERS {
-            return Err(Integer2dError::TooManyLayers { limit: MAX_LAYERS });
-        }
-        for (index, layer) in layers.iter().enumerate() {
-            if let Layer::Image {
-                first, size, clip, ..
-            } = layer
-            {
-                if size.contains(&0) {
-                    return Err(Integer2dError::EmptyImage { index });
-                }
-                if clip[0] > clip[2] || clip[1] > clip[3] {
-                    return Err(Integer2dError::LayerClip { index });
-                }
-                let end = u64::from(size[0])
-                    .checked_mul(u64::from(size[1]))
-                    .and_then(|words| u64::from(*first).checked_add(words));
-                if end.is_none_or(|end| end > pixels.size() / 4) {
-                    return Err(Integer2dError::ImageOutside { index });
-                }
-            }
-        }
+        validate_layers(layers, pixels.size() / 4)?;
         let mut records = Vec::with_capacity(layers.len() * LAYER_WORDS);
         for layer in layers {
             records.extend_from_slice(&layer_record(layer));
@@ -566,6 +547,32 @@ impl LayerCompositePass {
     }
 }
 
+fn validate_layers(layers: &[Layer], words: u64) -> Result<(), Integer2dError> {
+    if layers.len() > MAX_LAYERS {
+        return Err(Integer2dError::TooManyLayers { limit: MAX_LAYERS });
+    }
+    for (index, layer) in layers.iter().enumerate() {
+        if let Layer::Image {
+            first, size, clip, ..
+        } = layer
+        {
+            if size.contains(&0) {
+                return Err(Integer2dError::EmptyImage { index });
+            }
+            if clip[0] > clip[2] || clip[1] > clip[3] {
+                return Err(Integer2dError::LayerClip { index });
+            }
+            let end = u64::from(size[0])
+                .checked_mul(u64::from(size[1]))
+                .and_then(|count| u64::from(*first).checked_add(count));
+            if end.is_none_or(|end| end > words) {
+                return Err(Integer2dError::ImageOutside { index });
+            }
+        }
+    }
+    Ok(())
+}
+
 fn layer_record(layer: &Layer) -> [u32; LAYER_WORDS] {
     match *layer {
         Layer::Image {
@@ -579,10 +586,10 @@ fn layer_record(layer: &Layer) -> [u32; LAYER_WORDS] {
             first,
             size[0],
             size[1],
-            clip[0] as u32,
-            clip[1] as u32,
-            clip[2] as u32,
-            clip[3] as u32,
+            clip[0].cast_unsigned(),
+            clip[1].cast_unsigned(),
+            clip[2].cast_unsigned(),
+            clip[3].cast_unsigned(),
             u32::from(low_byte_is_alpha),
             u32::from(opacity),
         ],

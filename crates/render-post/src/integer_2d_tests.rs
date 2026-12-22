@@ -344,7 +344,11 @@ fn rgba8_storage_preserves_every_integer_channel_value() {
     )
     .unwrap();
     for (value, pixel) in got.chunks_exact(4).enumerate() {
-        assert_eq!(pixel, [value as u8; 4], "channel value {value}");
+        assert_eq!(
+            pixel,
+            [u8::try_from(value).unwrap(); 4],
+            "channel value {value}"
+        );
     }
 }
 
@@ -621,6 +625,12 @@ fn stamp_rejections() {
         ),
         Err(Integer2dError::InvertedClip { index: 0 })
     );
+}
+
+#[test]
+fn stamp_rejects_bad_palettes_and_oversized_work() {
+    let (device, queue) = crate::gpu_tests::gpu();
+    let good = Sprite::opaque(0, 1, [1, 1], [0, 0], FULL_CLIP);
     assert_eq!(
         run_stamp(
             &device,
@@ -843,7 +853,17 @@ fn layer_rejections() {
         low_byte_is_alpha: false,
         opacity: 255,
     };
-    assert!(run_layers(&device, &queue, &[1; 525_000], [1, 1], &[shared; 3], false).is_ok());
+    assert!(
+        run_layers(
+            &device,
+            &queue,
+            &vec![1; 525_000],
+            [1, 1],
+            &[shared; 3],
+            false
+        )
+        .is_ok()
+    );
 }
 
 #[test]
@@ -959,6 +979,14 @@ fn reference() -> Value {
     serde_json::from_str(include_str!("../tests/data/engine-2d-reference.json")).unwrap()
 }
 
+fn word(value: &Value) -> u32 {
+    u32::try_from(value.as_u64().unwrap()).unwrap()
+}
+
+fn byte(value: &Value) -> u8 {
+    u8::try_from(value.as_u64().unwrap()).unwrap()
+}
+
 fn words(value: &Value) -> Vec<u32> {
     value
         .as_array()
@@ -973,17 +1001,12 @@ fn pairs(value: &Value) -> Vec<i32> {
         .as_array()
         .unwrap()
         .iter()
-        .map(|number| number.as_i64().unwrap() as i32)
+        .map(|number| i32::try_from(number.as_i64().unwrap()).unwrap())
         .collect()
 }
 
 fn extent(value: &Value) -> [u32; 2] {
-    let parts: Vec<u32> = value
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|number| number.as_u64().unwrap() as u32)
-        .collect();
+    let parts: Vec<u32> = value.as_array().unwrap().iter().map(word).collect();
     [parts[0], parts[1]]
 }
 
@@ -995,16 +1018,16 @@ fn sprite_from_json(value: &Value) -> Sprite {
     let size = extent(&value["size"]);
     let mode = match value["mode"].as_str().unwrap() {
         "opaque" => SpriteMode::Opaque,
-        "key" => SpriteMode::ColourKey(value["key"].as_u64().unwrap() as u32),
+        "key" => SpriteMode::ColourKey(word(&value["key"])),
         "palette" => SpriteMode::Palette {
-            key: value["key"].as_u64().map(|key| key as u8),
-            first: value["palette"].as_u64().unwrap() as u32,
+            key: value["key"].as_u64().map(|key| u8::try_from(key).unwrap()),
+            first: word(&value["palette"]),
         },
         other => panic!("unknown mode {other}"),
     };
     Sprite {
-        first: value["first"].as_u64().unwrap() as u32,
-        stride: value["stride"].as_u64().unwrap() as u32,
+        first: word(&value["first"]),
+        stride: word(&value["stride"]),
         size,
         origin,
         clip,
@@ -1017,23 +1040,18 @@ fn layer_from_json(value: &Value) -> Layer {
         "image" => {
             let clip_array = pairs(&value["clip"]);
             Layer::Image {
-                first: value["first"].as_u64().unwrap() as u32,
+                first: word(&value["first"]),
                 size: extent(&value["size"]),
                 clip: [clip_array[0], clip_array[1], clip_array[2], clip_array[3]],
                 low_byte_is_alpha: value["alpha"].as_bool().unwrap(),
-                opacity: value["opacity"].as_u64().unwrap() as u8,
+                opacity: byte(&value["opacity"]),
             }
         }
         "colour" => {
-            let rgb: Vec<u8> = value["rgb"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|number| number.as_u64().unwrap() as u8)
-                .collect();
+            let rgb: Vec<u8> = value["rgb"].as_array().unwrap().iter().map(byte).collect();
             Layer::Colour {
                 rgb: [rgb[0], rgb[1], rgb[2]],
-                opacity: value["opacity"].as_u64().unwrap() as u8,
+                opacity: byte(&value["opacity"]),
             }
         }
         other => panic!("unknown layer type {other}"),
@@ -1091,13 +1109,7 @@ fn reference_layer_cases() {
             .as_array()
             .unwrap()
             .iter()
-            .flat_map(|pixel| {
-                pixel
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|number| number.as_u64().unwrap() as u8)
-            })
+            .flat_map(|pixel| pixel.as_array().unwrap().iter().map(byte))
             .collect();
         assert_eq!(got, expected, "layer case {index}");
     }
@@ -1109,36 +1121,36 @@ fn integer_2d_pass_timing() {
     use std::time::Instant;
     let (device, queue) = crate::gpu_tests::gpu();
     let cases = [
-        ("1024 one-pixel sprites", [1u32, 1], 1024usize),
+        ("1024 one-pixel sprites", [1u32, 1], 1024u32),
         ("16 256x256 sprites", [256, 256], 16),
         ("16 320x240 layers", [320, 240], 16),
     ];
     let extent = [1280u32, 960];
     for (name, side, count) in cases {
         let is_layers = name.ends_with("layers");
-        let words_per = usize::try_from(side[0] * side[1]).unwrap();
-        let pixels = storage(&device, &vec![0xFF12_3456; words_per * count]);
+        let words_per = side[0] * side[1];
+        let pixels = storage(&device, &vec![0xFF12_3456; (words_per * count) as usize]);
         let destination = storage(&device, &vec![0; extent[0] as usize * extent[1] as usize]);
         let texture = output_texture(&device, extent);
         let sprites: Vec<Sprite> = (0..count)
             .map(|i| {
                 Sprite::opaque(
-                    (i * words_per) as u32,
+                    i * words_per,
                     side[0],
                     side,
                     [
-                        (i as u32 * 37 % (extent[0] - side[0])) as i32,
-                        (i as u32 * 53 % (extent[1] - side[1])) as i32,
+                        (i * 37 % (extent[0] - side[0])).cast_signed(),
+                        (i * 53 % (extent[1] - side[1])).cast_signed(),
                     ],
-                    [0, 0, extent[0] as i32, extent[1] as i32],
+                    [0, 0, extent[0].cast_signed(), extent[1].cast_signed()],
                 )
             })
             .collect();
         let layers: Vec<Layer> = (0..count)
             .map(|i| Layer::Image {
-                first: (i * words_per) as u32,
+                first: i * words_per,
                 size: side,
-                clip: [0, 0, extent[0] as i32, extent[1] as i32],
+                clip: [0, 0, extent[0].cast_signed(), extent[1].cast_signed()],
                 low_byte_is_alpha: false,
                 opacity: 255,
             })

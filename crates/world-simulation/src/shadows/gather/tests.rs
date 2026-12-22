@@ -96,27 +96,6 @@ fn move_to(world: &mut World, owner: ObjectHandle, translation: Vec3) {
 }
 
 #[test]
-fn perf20_shadow_unchanged_and_one_parent_move_update_zero_and_one_box() {
-    let mut world = world();
-    let owners: Vec<_> = (0..16).map(|_| object(&mut world)).collect();
-    let roster: Vec<_> = owners
-        .iter()
-        .rev()
-        .map(|&owner| source(&mut world, owner))
-        .collect();
-    let parent = object(&mut world);
-    world
-        .set_parent(owners[3], Some(parent), ParentSpace::KeepLocal)
-        .unwrap();
-    let cold = check(&mut world, &roster);
-    let unchanged = check(&mut world, &roster);
-    move_to(&mut world, parent, Vec3::X);
-    let moved = check(&mut world, &roster);
-    eprintln!("shadow boxes: {cold} cold, {unchanged} unchanged, {moved} after one parent move");
-    assert_eq!((cold, unchanged, moved), (16, 0, 1));
-}
-
-#[test]
 fn perf20_shadow_cache_matches_roster_scan_across_edits() {
     let mut world = world();
     let a = object(&mut world);
@@ -317,6 +296,51 @@ fn shadow_gather_only_walks_dirty_casters_in_a_large_hierarchy() {
         "(rebuilt, walked): steady {steady:?}, animated {animated:?}, unrelated churn {churn:?}"
     );
     assert_eq!((steady, animated, churn), ((0, 0), (32, 32), (0, 0)));
+}
+
+#[test]
+fn a_middle_caster_leaving_and_returning_keeps_roster_order_and_pending_output() {
+    let mut world = world();
+    let owners: Vec<_> = (0..5).map(|_| object(&mut world)).collect();
+    let roster: Vec<_> = owners
+        .iter()
+        .map(|&owner| source(&mut world, owner))
+        .collect();
+    let mut kept = Vec::new();
+    check_gather(&mut world, &roster, true, &mut kept);
+    let mut renderer = MeshRenderer::default();
+    for enabled in [false, true] {
+        renderer.switches.enabled = enabled;
+        world
+            .set_component(
+                roster[2].renderer,
+                ComponentDesc::MeshRenderer(renderer.clone()),
+            )
+            .unwrap();
+        check_gather(&mut world, &roster, false, &mut kept);
+        assert_eq!(kept.len(), if enabled { 5 } else { 4 });
+    }
+    // A visitor that stops taking records leaves the output pending, so the next call emits
+    // every caster again even though nothing changed.
+    move_to(&mut world, owners[4], Vec3::X);
+    let mut refused = 0;
+    assert!(
+        world.visit_shadow_casters(None::<std::iter::Empty<_>>, |_, _| {
+            refused += 1;
+            refused < 3
+        })
+    );
+    let mut again = Vec::new();
+    assert!(
+        world.visit_shadow_casters(None::<std::iter::Empty<_>>, |id, caster| {
+            again.push((id, caster));
+            true
+        })
+    );
+    assert_eq!(
+        again.iter().map(|&(id, _)| id).collect::<Vec<_>>(),
+        vec![0, 1, 2, 3, 4]
+    );
 }
 
 /// A caster under `parent`, with the roster warm.

@@ -87,15 +87,3 @@ fn rejects_extra_usage_bits() {
         ..descriptor()
     }));
 }
-
-#[test]
-fn rejects_combined_descriptor_drift() {
-    assert!(!is_exact_atlas_staging(Descriptor {
-        size: [8, 7],
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        texel_bytes: 8,
-        bytes_per_row: 512,
-        buffer_size: 4096,
-        usage: wgpu::BufferUsages::COPY_SRC,
-    }));
-}

@@ -57,6 +57,20 @@ impl DirectionalShadowSettings {
         }
     }
 
+    /// Device bytes of the cascaded depth map a shadowed scene with `effects` allocates.
+    #[must_use]
+    pub fn depth_map_bytes(self, effects: Option<&SceneEffects>) -> u64 {
+        self.depth_bytes(cascade_layers(effects))
+    }
+
+    /// Bytes of a `layers`-deep depth map at this resolution.
+    pub(crate) fn depth_bytes(self, layers: u32) -> u64 {
+        let texel = worldrunner_render_shadow::DEPTH_FORMAT
+            .block_copy_size(None)
+            .expect("depth texel size");
+        u64::from(self.resolution).pow(2) * u64::from(texel) * u64::from(layers)
+    }
+
     /// Validates all fields and the bounded texture size before GPU allocation.
     /// Construction and updates additionally validate the fit against the active
     /// sun direction, since representability depends on the light orientation.
@@ -170,4 +184,11 @@ pub(super) fn validate_scene(scene: &RenderScene) -> Result<(), ShadowError> {
         "shadows require an environmental profile",
     ))?)?;
     Ok(())
+}
+
+/// One depth layer per authored cascade extent.
+pub(super) fn cascade_layers(effects: Option<&SceneEffects>) -> u32 {
+    effects.map_or(0, |effects| {
+        u32::try_from(effects.shadows().extents_millimeters().len()).expect("four cascades")
+    })
 }

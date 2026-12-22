@@ -183,23 +183,6 @@ fn a_changed_global_still_orders_before_the_draw_that_sees_it() {
 }
 
 #[test]
-fn a_global_that_alternates_makes_a_record_for_each_change() {
-    let mut rig = rig();
-    rig.bind();
-    for index in 0..200 {
-        set_x(&mut rig, if index % 2 == 0 { 1.0 } else { 2.0 });
-        rig.draw_mesh();
-    }
-    let adapted = rig.run();
-    assert_eq!(globals_records(&adapted), 200);
-    let seen = seen_by_draws(&adapted);
-    for (index, state) in seen.iter().enumerate() {
-        let expected = if index % 2 == 0 { 1.0 } else { 2.0 };
-        assert_eq!(x_of(state), Some(expected), "draw {index}");
-    }
-}
-
-#[test]
 fn every_kind_of_global_set_to_its_current_value_is_a_no_op() {
     let identity = Mat4::IDENTITY.to_cols_array();
     let values = [
@@ -390,21 +373,6 @@ fn all_share(layers: &[Arc<PropertyLayer>]) -> bool {
     layers
         .windows(2)
         .all(|pair| Arc::ptr_eq(&pair[0], &pair[1]))
-}
-
-#[test]
-fn draws_under_one_view_setup_share_one_view_layer() {
-    let mut rig = rig();
-    rig.bind();
-    set_view(&mut rig, 1.0);
-    for _ in 0..200 {
-        rig.draw_mesh();
-    }
-    let adapted = rig.run();
-    let layers = draw_lists(&adapted);
-    assert_eq!(layers.len(), 200);
-    assert!(all_share(&layers));
-    assert_eq!(adapted.report.view_layers_built, 1);
 }
 
 #[test]

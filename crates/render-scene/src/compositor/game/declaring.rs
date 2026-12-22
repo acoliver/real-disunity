@@ -81,10 +81,6 @@ impl GameFeatureFactory for Recorder {
         "generation recorder"
     }
 
-    fn resource_budget(&self) -> AllocationBudget {
-        AllocationBudget(16)
-    }
-
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
         let tint = context.resources.declare_buffer(&GameBufferDeclaration {
             label: "recorder.tint",

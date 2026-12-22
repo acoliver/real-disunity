@@ -71,7 +71,7 @@ impl PlayerGpu {
                 let offer = match describe(id) {
                     None => UiOffer::Unavailable("destroyed"),
                     Some(sampler) => {
-                        let read = self.offscreen.borrow_mut().render_texture_for_ui(id);
+                        let read = self.host().render_texture_for_ui(id);
                         match UiTarget::new(id, read.texture, ui_sampler(&sampler)) {
                             Ok(target) if read.written => UiOffer::Written(target),
                             Ok(target) => UiOffer::Unwritten(target),

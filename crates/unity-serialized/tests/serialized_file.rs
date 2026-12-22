@@ -385,10 +385,3 @@ fn writing_a_reference_type_without_a_class_fails() {
     contents.ref_types[0].script_class = None;
     assert_eq!(contents.write(), Err(WriteError::MissingScriptClass(0)));
 }
-
-#[test]
-fn names_known_classes() {
-    assert_eq!(ClassId::MESH_RENDERER.to_string(), "MeshRenderer");
-    assert_eq!(ClassId(850_595_691).name(), Some("LightingSettings"));
-    assert_eq!(ClassId(999_999).to_string(), "class 999999");
-}

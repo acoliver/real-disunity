@@ -143,6 +143,7 @@ fn with_buffer(buffer: BufferHandle) -> Material {
     let mut properties = PropertyLayer::default();
     properties.buffers.insert(PROPERTIES.to_owned(), buffer);
     Material {
+        revision: 0,
         shader: Some(PROGRAM),
         keywords: Vec::new(),
         properties,
@@ -155,6 +156,7 @@ fn with_buffer(buffer: BufferHandle) -> Material {
 /// A material that names no buffer.
 pub(super) fn bare() -> Material {
     Material {
+        revision: 0,
         shader: Some(PROGRAM),
         keywords: Vec::new(),
         properties: PropertyLayer::default(),
@@ -169,9 +171,9 @@ fn item(material: u64, instances: u32) -> ListDraw {
         renderer: RendererId(1),
         slot: 0,
         material: Some(MaterialId(material)),
-        pass: alpha(),
+        pass: alpha().into(),
         instances: Instances::Count(instances),
-        per_draw: PropertyLayer::default(),
+        per_draw: PropertyLayer::default().into(),
     }
 }
 
@@ -199,12 +201,13 @@ pub(super) fn frame(
         renderers: BTreeMap::from([(
             RendererId(1),
             Renderer {
+                revision: 0,
                 mesh: QUAD,
                 materials: Arc::default(),
                 layer: 0,
-                block: PropertyLayer::default(),
-                slot_blocks: std::collections::BTreeMap::new(),
-                per_draw: PropertyLayer::default(),
+                block: std::sync::Arc::default(),
+                slot_blocks: std::sync::Arc::default(),
+                per_draw: std::sync::Arc::new(PropertyLayer::default()),
             },
         )]),
         records: vec![
@@ -312,7 +315,9 @@ fn a_per_draw_buffer_replaces_the_materials() {
     assert_cells(&first, [Some(FIRST), Some(SECOND), Some(THIRD)]);
     let before = rig.runtime.stats();
     let renderer = frame.renderers.get_mut(&RendererId(1)).unwrap();
-    renderer.per_draw.buffers.insert(PROPERTIES.to_owned(), own);
+    std::sync::Arc::make_mut(&mut renderer.per_draw)
+        .buffers
+        .insert(PROPERTIES.to_owned(), own);
     let image = render(&mut rig, &frame);
     assert_cells(&image, OTHER.map(Some));
     assert_eq!(
@@ -321,11 +326,7 @@ fn a_per_draw_buffer_replaces_the_materials() {
     );
     // A value no shader reads changes the renderer, so the list is planned again, and the plan the
     // draw selected is reused without comparing what it reads.
-    frame
-        .renderers
-        .get_mut(&RendererId(1))
-        .unwrap()
-        .per_draw
+    std::sync::Arc::make_mut(&mut frame.renderers.get_mut(&RendererId(1)).unwrap().per_draw)
         .values
         .set("_Unread", PropertyValue::Float(1.0));
     let metrics = worldrunner_render_program::unity::offscreen::BuildMetrics::default();

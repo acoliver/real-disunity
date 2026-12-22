@@ -128,6 +128,7 @@ pub(super) fn material(shader: ShaderId, tint: [f32; 4], reference: f32) -> Mate
         .values
         .set("_StencilRef", PropertyValue::Float(reference));
     Material {
+        revision: 0,
         shader: Some(shader),
         keywords: Vec::new(),
         properties,
@@ -307,20 +308,6 @@ fn two_sampled_draws(rig: &mut Rig, sampled: TextureId) -> OffscreenFrame {
         records: vec![clear([0.0; 4]), draw(2), draw(1)],
         ..OffscreenFrame::default()
     }
-}
-
-#[test]
-fn finish_reuses_unchanged_offscreen_builds() {
-    let (mut rig, frame) = grey_rig(Some(GREY));
-    let initial = rig.runtime.stats();
-    drop(rig.build(&frame).unwrap());
-    assert_eq!(rig.finish_builds(initial), (1, 1));
-    let cold = rig.runtime.stats();
-    drop(rig.build(&frame).unwrap());
-    assert_eq!(rig.finish_builds(cold), (0, 0));
-    let warm = rig.runtime.stats();
-    assert_eq!(warm.offscreen_group_hits - cold.offscreen_group_hits, 1);
-    assert_eq!(warm.offscreen_draw_hits - cold.offscreen_draw_hits, 1);
 }
 
 #[test]

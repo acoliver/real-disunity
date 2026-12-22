@@ -1,26 +1,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use crate::{affected, layers, metadata, run_command};
-
-const COMPLEXITY: &[&str] = &[
-    "-A",
-    "clippy::all",
-    "-A",
-    "clippy::pedantic",
-    "-A",
-    "clippy::nursery",
-    "-D",
-    "clippy::cognitive_complexity",
-    "-D",
-    "clippy::too_many_lines",
-    "-D",
-    "clippy::too_many_arguments",
-    "-D",
-    "clippy::type_complexity",
-    "-D",
-    "clippy::struct_excessive_bools",
-];
+use crate::{affected, layers, metadata, quality_rules, run_command};
 
 pub fn process(root: &Path, program: &str, args: &[&str], executable: &Path) -> Command {
     let mut target = root.join("target/validation");
@@ -50,11 +31,13 @@ pub fn selection(data: &metadata::Metadata, profile: Profile) -> Result<Vec<Stri
         return Ok(vec!["--workspace".into(), "--all-features".into()]);
     }
     let layers = layers::workspace_layers(data)?;
+    let layer_rules = crate::quality_rules::read(&data.workspace_root)?.layers;
     let mut args = Vec::new();
     for (package, layer) in layers {
         let include = match profile {
             Profile::Cpu => {
-                layer.cpu() || matches!(package.as_str(), "xtask" | "worldrunner-content-tool")
+                layer.cpu(&layer_rules)
+                    || matches!(package.as_str(), "xtask" | "worldrunner-content-tool")
             }
             Profile::Gpu => layer != layers::Layer::Managed,
             Profile::Managed => {
@@ -96,6 +79,20 @@ fn jobs_from(value: Option<&str>, hub_gate: bool, cores: usize) -> String {
     }
 }
 
+pub(super) fn complexity_lint_args(rules: &quality_rules::Complexity) -> Vec<String> {
+    rules
+        .allow
+        .iter()
+        .flat_map(|lint| ["-A".to_owned(), lint.clone()])
+        .chain(
+            rules
+                .deny
+                .iter()
+                .flat_map(|lint| ["-D".to_owned(), lint.clone()]),
+        )
+        .collect()
+}
+
 pub fn cargo_args(command: &str, selection: &[String], gpu_required: bool) -> Vec<String> {
     let cargo = if command == "lint" || command == "complexity" {
         "clippy"
@@ -118,7 +115,9 @@ pub fn cargo_args(command: &str, selection: &[String], gpu_required: bool) -> Ve
     }
     if command == "complexity" {
         args.push("--".into());
-        args.extend(COMPLEXITY.iter().map(|s| (*s).into()));
+        let rules = quality_rules::read(&crate::root().expect("xtask has a workspace root"))
+            .expect("quality rules must be present and valid");
+        args.extend(complexity_lint_args(&rules.complexity));
     }
     if matches!(command, "test" | "doc") && gpu_required {
         // A failing test binary must not stop the binaries after it, or one failure hides the

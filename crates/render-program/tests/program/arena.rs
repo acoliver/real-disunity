@@ -352,3 +352,17 @@ fn the_buffers_of_an_arena_reservation_add_up_to_the_budget_with_a_remainder() {
     let fits = ProgramRuntime::arena_allocations_within(900, &limits);
     assert_eq!(fits.validate(&limits), Ok(900));
 }
+
+/// A runtime that counts the viewer shares the device with it, but its own arena is its
+/// allotment, not something beside it: the arena the census counts must not come off the budget
+/// the arena exists to hold (the player's flushes were refused at 16 bytes over a budget of 0).
+#[test]
+fn a_runtime_that_counts_the_viewer_still_holds_its_whole_arena() {
+    let gpu = Gpu::new();
+    let mut runtime = gpu.runtime_with(AllocationBudget(ARENA));
+    runtime.count_viewer();
+    let _arena = open(&gpu, &mut runtime, ARENA).unwrap();
+    runtime.create_buffer("held", &[0; 16]).unwrap();
+    assert_eq!(runtime.live_bytes(), 16);
+    assert_eq!(runtime.viewer_bytes(), 0, "the arena is the runtime's own");
+}

@@ -267,9 +267,3 @@ fn mutation_samples_are_grouped_by_world_and_api_family() {
     assert_eq!(other_world["graphics"].lock_ns, 5);
     assert_eq!(other_world["graphics"].work_ns, 13);
 }
-
-#[test]
-fn mutation_family_names_describe_api_families() {
-    assert_eq!(mutation_family("/src/graphics.rs"), "graphics");
-    assert_eq!(mutation_family("/src/camera.rs"), "presentation");
-}

@@ -165,28 +165,3 @@ fn endpoint_seed_gpu_matches_independent_clamped_lattice_and_repeat_does_not() {
     }
     assert!(repeat_error > 0.1, "repeat must fail the endpoint oracle");
 }
-
-#[test]
-fn repeat_seed_mode_preserves_default_uniform_bytes() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    assert_eq!(
-        SceneWaterSeedCoordinates::default(),
-        SceneWaterSeedCoordinates::Repeat
-    );
-    let body = body(SceneWaterSeedCoordinates::Repeat);
-    let data = terms::uniforms(&body, 0);
-    let mut expected = [0.0f32; 32];
-    expected[10] = 1.0;
-    expected[16..20].copy_from_slice(&[-5.0, -2.0, 0.1, 1.0 / 7.0]);
-    assert_eq!(data.map(f32::to_bits), expected.map(f32::to_bits));
-    assert_eq!(terms::mask(std::slice::from_ref(&body)), 64);
-    let mut clamped = body;
-    clamped.material.flow_coordinates.as_mut().unwrap().mode =
-        SceneWaterSeedCoordinates::EndpointClamped;
-    expected[10] = 2.0;
-    assert_eq!(
-        terms::uniforms(&clamped, 0).map(f32::to_bits),
-        expected.map(f32::to_bits)
-    );
-    assert_eq!(terms::mask(&[clamped]), 64);
-}

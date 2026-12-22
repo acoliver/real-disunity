@@ -159,7 +159,7 @@ fn assert_displacement(
     let snapshot = &renderer.water.as_ref().unwrap().snapshots[0];
     upload_snapshot(context, &snapshot.color, colors, 8);
     let depths: Vec<_> = (0..1024).flat_map(|_| 50.0f32.to_le_bytes()).collect();
-    upload_snapshot(context, &snapshot.depth, &depths, 4);
+    upload_snapshot(context, snapshot.depth(), &depths, 4);
     draw_water_slot(context, &renderer, 0);
     let output = read(context, renderer.targets().texture());
     for x in [1u16, 16, 30] {
@@ -185,7 +185,7 @@ fn screen_refraction_retains_foreground_rejection_at_every_supported_sample_coun
         upload_snapshot(&context, &snapshot.color, &colors, 8);
         for foreground in [None, Some(17 * 32 + 21)] {
             let depths = foreground_depths(foreground);
-            upload_snapshot(&context, &snapshot.depth, &depths, 4);
+            upload_snapshot(&context, snapshot.depth(), &depths, 4);
             draw_water_slot(&context, &renderer, 0);
             let output = read(&context, renderer.targets().texture());
             let center = (16 * 32 + 16) * 8;
@@ -201,8 +201,8 @@ fn screen_refraction_preserves_each_sample_receiver_ownership() {
     for samples in crate::msaa_tests::supported_samples(&context) {
         let unchanged = screen_renderer(&context, samples, 0, [204, 128]);
         let displaced = screen_renderer(&context, samples, 250_000, [204, 128]);
-        let before = &unchanged.water.as_ref().unwrap().receivers[0];
-        let after = &displaced.water.as_ref().unwrap().receivers[0];
+        let before = &unchanged.water.as_ref().unwrap().receivers()[0];
+        let after = &displaced.water.as_ref().unwrap().receivers()[0];
         for sample in 0..samples {
             for index in 0..3 {
                 assert_eq!(

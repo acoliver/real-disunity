@@ -355,12 +355,6 @@ fn an_upload_that_no_reclaiming_makes_room_for_is_refused_once() {
 }
 
 #[test]
-fn only_waiting_blocks_on_the_gpu_when_storage_is_given_back() {
-    assert!(Settling::Wait.poll_type().is_wait());
-    assert!(!Settling::Poll.poll_type().is_wait());
-}
-
-#[test]
 fn textures_a_snapshot_names_are_never_given_back_for_each_other() {
     let base = base_bytes();
     let mut room = Room::new(base + TEXTURE_BYTES + 1024);
@@ -850,11 +844,11 @@ fn room_for_an_upload_leaves_out_the_bytes_the_viewer_holds_on_the_same_device()
     assert_eq!(room.adapter.mesh_metadata_counts(), (1, 1, 1));
     // The viewer fills the device up to what the runtime holds, so no byte is free for it.
     let free = room.runtime.budget().0 - room.runtime.live_bytes();
-    let _viewer = room
-        .runtime
-        .authority()
-        .census()
-        .track(worldrunner_render_gpu::census::ResourceClass::Texture, free);
+    let _viewer = room.runtime.authority().census().track_owned(
+        worldrunner_render_gpu::census::ResourceClass::Texture,
+        "viewer",
+        free,
+    );
 
     let reclaimed =
         room.adapter

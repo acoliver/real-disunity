@@ -82,9 +82,9 @@ fn finish(
     let mut watchdog = CaptureWatchdog::new(run, format!("page capture {id}"));
     loop {
         let first_ready = pages_ready(run).then_some(run.session.frame);
-        run.frame().unwrap();
-        run.renderer.drain().unwrap();
-        run.poll().unwrap();
+        run.frame_settled().unwrap();
+        run.with_renderer(|renderer| renderer.drain()).unwrap();
+        run.poll_settled().unwrap();
         let result = completed(events, id);
         watchdog.check(run, result.is_some());
         if let Some(result) = result {
@@ -101,7 +101,8 @@ fn finish(
 
 fn pages_ready(run: &mut WindowlessRetained<'_>) -> bool {
     let view = run.host().view().unwrap().unwrap();
-    run.renderer.view_pages_ready(&view).unwrap()
+    run.with_renderer(move |renderer| renderer.view_pages_ready(&view))
+        .unwrap()
 }
 
 #[test]
@@ -110,14 +111,14 @@ fn camera_jump_page_capture_waits_and_matches_first_resident_and_warm_frames() {
         let mut driver = Driver::default();
         let events = driver.events.clone();
         let mut host = paged_host();
-        host.readiness.camera.0 = worldrunner_render_scene::CameraPose {
+        host.render.readiness.camera.0 = worldrunner_render_scene::CameraPose {
             eye_millimeters: [100_000, 100_000, 2000],
             target_millimeters: [100_000, 102_000, 0],
         };
         let mut run = host.windowless(&mut driver, None).unwrap();
-        run.frame().unwrap();
-        run.renderer.drain().unwrap();
-        run.poll().unwrap();
+        run.frame_settled().unwrap();
+        run.with_renderer(|renderer| renderer.drain()).unwrap();
+        run.poll_settled().unwrap();
         let before_jump = run.session.frame;
         jump(&mut run, generation_dependency);
         let id = if generation_dependency {
@@ -125,11 +126,11 @@ fn camera_jump_page_capture_waits_and_matches_first_resident_and_warm_frames() {
         } else {
             run.host_mut().request_capture_with_pages(1).unwrap()
         };
-        assert!(run.frame().unwrap());
-        run.renderer.drain().unwrap();
-        run.poll().unwrap();
+        assert!(run.frame_settled().unwrap());
+        run.with_renderer(|renderer| renderer.drain()).unwrap();
+        run.poll_settled().unwrap();
         assert!(completed(&events, id).is_none());
-        assert_eq!(run.host().captures.waiting.len(), 1);
+        assert_eq!(run.host_mut().lent().captures.waiting.len(), 1);
         assert_eq!(
             run.host().ready_generation(),
             u64::from(!generation_dependency)
@@ -152,12 +153,12 @@ fn waiting_page_dependency_preserves_bounds_and_shutdown_cancellation() {
         let mut driver = Driver::default();
         let events = driver.events.clone();
         let mut host = paged_host().with_capture_limit(1).unwrap();
-        host.readiness.limit = 1;
+        host.preparation_limit = 1;
         let mut run = host.windowless(&mut driver, None).unwrap();
         jump(&mut run, true);
         let id = run.host_mut().request_capture_with_pages(1).unwrap();
-        run.frame().unwrap();
-        assert!(run.host().readiness.page_wait);
+        run.frame_settled().unwrap();
+        assert!(run.host_mut().lent().readiness.page_wait);
         assert_eq!(run.host().preparations_in_flight(), 1);
         assert!(matches!(
             run.host_mut().request_capture_with_pages(1),
@@ -173,7 +174,7 @@ fn waiting_page_dependency_preserves_bounds_and_shutdown_cancellation() {
         ));
         if !drop_session {
             run.host_mut().request_exit();
-            assert!(!run.frame().unwrap());
+            assert!(!run.frame_settled().unwrap());
         }
         drop(run);
         assert!(events.borrow().iter().any(|event| matches!(event, RetainedEvent::Capture { id: actual, outcome: RetainedCaptureOutcome::Cancelled, .. } if *actual == id)));
@@ -230,9 +231,9 @@ fn recipes_share_page_dependency_admission_and_accumulation_waits_for_residency(
         let id = run.host_mut().request_capture_recipe(0, recipe).unwrap();
         let mut watchdog = CaptureWatchdog::new(&run, format!("page recipe capture {id}"));
         loop {
-            run.frame().unwrap();
-            run.renderer.drain().unwrap();
-            run.poll().unwrap();
+            run.frame_settled().unwrap();
+            run.with_renderer(|renderer| renderer.drain()).unwrap();
+            run.poll_settled().unwrap();
             let delivered = events.borrow().iter().any(|event| matches!(event,
                 RetainedEvent::Capture { id: actual, outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. }, .. }
                     if *actual == id && products.srgb8.as_ref().unwrap().viewport.width == 64));
@@ -263,8 +264,22 @@ fn streamed_page_dependency_accepts_camera_work() {
     })
     .unwrap();
     assert_eq!(host.accepted_generation(), 1);
-    assert!(host.readiness.queue.front().unwrap().dependencies.pages);
-    assert!(host.readiness.queue.front().unwrap().dependencies.geometry);
+    assert!(
+        host.preparations_for_test()
+            .into_iter()
+            .next()
+            .unwrap()
+            .dependencies
+            .pages
+    );
+    assert!(
+        host.preparations_for_test()
+            .into_iter()
+            .next()
+            .unwrap()
+            .dependencies
+            .geometry
+    );
     host.request_capture_with_pages(1).unwrap();
 }
 
@@ -302,9 +317,9 @@ fn streamed_accumulation_combines_geometry_and_page_dependencies() {
         if delivered {
             break;
         }
-        run.frame().unwrap();
-        run.renderer.drain().unwrap();
-        run.poll().unwrap();
+        run.frame_settled().unwrap();
+        run.with_renderer(|renderer| renderer.drain()).unwrap();
+        run.poll_settled().unwrap();
     }
     run.shutdown().unwrap();
 }
@@ -315,17 +330,17 @@ fn observations_freeze_selected_page_readiness_at_capture_submission() {
     let events = driver.events.clone();
     let mut run = paged_host().windowless(&mut driver, None).unwrap();
     let id = run.host_mut().request_capture(0).unwrap();
-    run.frame().unwrap();
-    let first = *run.host().statistics().unwrap();
+    run.frame_settled().unwrap();
+    let first = run.host().statistics().unwrap().clone();
     assert!(first.scene.terrain_pages.pending > 0);
     let deadline = Instant::now() + Duration::from_secs(10);
     while run.host().statistics().unwrap().scene.terrain_pages.pending != 0 {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
         assert!(Instant::now() < deadline);
     }
-    run.renderer.drain().unwrap();
-    run.poll().unwrap();
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
+    run.poll_settled().unwrap();
     let settled = run.host().statistics().unwrap().scene.terrain_pages;
     assert!(settled.requested > 0);
     assert_eq!(settled.resident, settled.requested);
@@ -385,7 +400,7 @@ fn replacement_terrain_rejects_page_dependent_edits_without_accepting_work() {
     assert_eq!(host.preparations_in_flight(), 0);
     host.apply_with_geometry(camera_update).unwrap();
     assert_eq!(host.accepted_generation(), 1);
-    let front = host.readiness.queue.front().unwrap();
+    let front = host.preparations_for_test().into_iter().next().unwrap();
     assert!(front.dependencies.geometry);
     assert!(!front.dependencies.pages);
 }
@@ -454,8 +469,8 @@ fn replacement_terrain_rejects_queued_stock_page_capture() {
     let id = host.request_capture_with_geometry(1).unwrap();
     assert_eq!(host.accepted_generation(), 1);
     assert_eq!(host.ready_generation(), 0);
-    assert_eq!(host.captures.waiting.front(), Some(&(id, 1, false)));
-    assert!(host.captures.geometry.contains(&id));
+    assert_eq!(host.render.captures.waiting.front(), Some(&(id, 1, false)));
+    assert!(host.render.captures.geometry.contains(&id));
 }
 
 fn game_with_replacement(
@@ -564,7 +579,7 @@ fn deferred_startup_stock_resolution_retains_queued_request() {
     assert!(host.initial_scene.is_some());
     assert_eq!(host.accepted_generation(), 0);
     assert_eq!(host.ready_generation(), 0);
-    assert_eq!(host.captures.waiting.front(), Some(&(id, 0, true)));
+    assert_eq!(host.render.captures.waiting.front(), Some(&(id, 0, true)));
 }
 
 #[test]
@@ -604,7 +619,7 @@ fn whole_scene_dependencies_use_candidate_terrain_and_pass_inventory() {
         .unwrap();
     assert!(host.scene().terrain().is_none());
     host.publish_front(); // CPU half of an acknowledged renderer exchange.
-    assert!(host.readiness.page_wait && host.readiness.geometry_wait);
+    assert!(host.render.readiness.page_wait && host.render.readiness.geometry_wait);
     assert_eq!(host.ready_generation(), 0);
     assert!(host.request_capture_with_pages(1).is_ok());
 }

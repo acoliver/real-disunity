@@ -20,6 +20,8 @@ const TERRAIN_SIDE: u32 = 129;
 mod backing;
 #[path = "receiver_payload_coverage.rs"]
 mod coverage;
+#[path = "stock_digest_device.rs"]
+mod stock_digest_device;
 #[path = "receiver_gradient_control.rs"]
 mod streamed;
 
@@ -495,8 +497,9 @@ fn read_payload(context: &GpuContext, texture: &Texture) -> Vec<u8> {
     encoder.finish().submit().unwrap().index().unwrap();
     map_pixels(context.device(), &buffer)
         .chunks_exact(stride as usize)
-        .flat_map(|row_bytes| row_bytes[..row as usize].iter().copied())
-        .collect()
+        .map(|row_bytes| &row_bytes[..row as usize])
+        .collect::<Vec<_>>()
+        .concat()
 }
 
 #[test]

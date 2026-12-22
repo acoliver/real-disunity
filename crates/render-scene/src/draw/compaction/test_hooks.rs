@@ -2,24 +2,52 @@
 
 use super::*;
 
-impl Compaction {
-    /// Capacity in bytes of the committed view buffer.
-    pub(crate) fn committed_capacity(&self) -> u64 {
-        self.committed
-            .read()
-            .buffers
-            .as_ref()
-            .map_or(0, |buffers| buffers.current.size())
-    }
-}
+impl Compaction {}
 
 impl CompactionBytes {
     pub fn total(self) -> u64 {
-        self.mirror + self.views + self.runs + self.skin
+        self.mirror + self.views + self.runs + self.skin + self.indirect
     }
 }
 
 impl SceneGpu {
+    pub(crate) fn gathered_bounds_buffer_for_test(&self, view: usize) -> Option<Buffer> {
+        self.views[view]
+            .compaction
+            .committed
+            .read()
+            .gathered_bounds()
+            .cloned()
+    }
+
+    pub(crate) fn gathered_bounds_bytes_for_test(&self, view: usize) -> u64 {
+        let plan = Plan::new(&self.views[view].published.read().ranges).expect("compactable view");
+        u64::from(plan.total) * 32
+    }
+
+    pub(crate) fn gathered_bounds_for_test(&self, view: usize) -> Vec<[[u32; 4]; 2]> {
+        let plan = Plan::new(&self.views[view].published.read().ranges).expect("compactable view");
+        let mut expected = Vec::with_capacity(plan.total as usize);
+        for copy in &plan.copies {
+            let batch = &self.instances.batches[&copy.key];
+            let bounds = batch.bounds.read();
+            for slot in copy.source.clone() {
+                let boxes = bounds.boxes(slot as usize);
+                let mut minimum = boxes[0][0];
+                let mut maximum = boxes[0][1];
+                for bounds in &boxes[1..] {
+                    minimum = minimum.min(bounds[0]);
+                    maximum = maximum.max(bounds[1]);
+                }
+                expected.push([
+                    minimum.extend(0.0).to_array().map(f32::to_bits),
+                    maximum.extend(0.0).to_array().map(f32::to_bits),
+                ]);
+            }
+        }
+        expected
+    }
+
     /// Sizes of the committed mirror, view buffers and run lists.
     pub(crate) fn compaction_bytes(&self) -> CompactionBytes {
         let pair = |current: &Buffer, previous: Option<&Buffer>| {
@@ -36,11 +64,16 @@ impl SceneGpu {
             .as_ref()
             .map_or(0, |buffers| size(&buffers.skin));
         let mut views = 0;
+        let mut indirect = 0;
         for view in &self.views {
             let resident = view.compaction.committed.read();
             if let Some(buffers) = resident.buffers.as_ref() {
                 views += pair(&buffers.current, buffers.previous.as_deref().map(|b| &**b));
                 skin += size(&buffers.skin);
+            }
+            if let Some(indirect_resident) = resident.indirect.as_ref() {
+                indirect += indirect_resident.buffer.size() + indirect_resident.bounds.size();
+                indirect += size(&indirect_resident.cull_groups) + size(&indirect_resident.culled);
             }
         }
         let runs = self
@@ -53,6 +86,7 @@ impl SceneGpu {
             views,
             runs,
             skin,
+            indirect,
         }
     }
 
@@ -154,6 +188,10 @@ pub(crate) struct Observed {
     pub staged: crossbeam_utils::atomic::AtomicCell<usize>,
     /// Draws of the view that used the compacted groups.
     pub compacted_draws: crossbeam_utils::atomic::AtomicCell<usize>,
+    /// GPU cull dispatches recorded for this view.
+    pub cull_dispatches: crossbeam_utils::atomic::AtomicCell<usize>,
+    /// Last cascade matrix used by the view's GPU culler.
+    pub cull_matrix: crossbeam_utils::atomic::AtomicCell<Option<[u32; 16]>>,
     /// Forces the ranged path, as the reference for pixel comparisons.
     pub ranged_only: crossbeam_utils::atomic::AtomicCell<bool>,
 }
@@ -169,6 +207,8 @@ pub(crate) struct CompactionBytes {
     pub runs: u64,
     /// The skin halves of the mirror and of every view's buffers.
     pub skin: u64,
+    /// Every view's indirect argument, gathered bounds and cascade culling buffers.
+    pub indirect: u64,
 }
 
 /// What a test needs to rebuild a view's gather with plain buffer copies.

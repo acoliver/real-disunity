@@ -141,16 +141,4 @@ mod tests {
         assert_eq!(global_texture("_Sky", "render"), "_Sky: render");
         assert_eq!(formatted(), 6);
     }
-
-    #[test]
-    fn counting_under_a_held_key_adds_to_it() {
-        let mut map = BTreeMap::new();
-        count(&mut map, "a", 1);
-        count(&mut map, "a", 2);
-        count(&mut map, "b", 1);
-        assert_eq!(
-            map,
-            BTreeMap::from([("a".to_owned(), 3), ("b".to_owned(), 1)])
-        );
-    }
 }

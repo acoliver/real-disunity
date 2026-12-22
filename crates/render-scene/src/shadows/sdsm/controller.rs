@@ -16,11 +16,12 @@ pub struct DepthFitting {
 }
 impl DepthFitting {
     pub fn new(
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         device: &wgpu::Device,
         settings: SdsmSettings,
         source: ReductionSources<'_>,
     ) -> Result<Self, SdsmError> {
-        let reducer = make_reducer(device, source)?;
+        let reducer = make_reducer(census, device, source)?;
         Ok(Self {
             reducer,
             state: AdoptionState::new(settings)?,
@@ -30,13 +31,14 @@ impl DepthFitting {
     }
     pub fn rebind(
         &mut self,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         device: &wgpu::Device,
         source: ReductionSources<'_>,
     ) -> Result<bool, SdsmError> {
         if self.depth == *source.depth.texture() && self.coverage == *source.coverage.texture() {
             return Ok(false);
         }
-        let reducer = make_reducer(device, source)?;
+        let reducer = make_reducer(census, device, source)?;
         self.state.invalidate();
         self.reducer = reducer;
         self.depth = source.depth.texture().clone();
@@ -98,10 +100,12 @@ impl DepthFitting {
     }
 }
 fn make_reducer(
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     device: &wgpu::Device,
     source: ReductionSources<'_>,
 ) -> Result<DepthReducer, SdsmError> {
     DepthReducer::new(
+        census,
         device,
         ProductSource {
             product: FrameProduct::linear_depth(0),

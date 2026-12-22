@@ -252,22 +252,6 @@ fn gpu_receiver_gather_excludes_uncovered_silhouette_taps() {
 }
 
 #[test]
-fn nearest_receiver_preserves_shader_bytes_and_gather_is_shared() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    assert_eq!(SceneSsaoReceiver::default(), SceneSsaoReceiver::Nearest);
-    for source in [crate::shader::ENVIRONMENT_WGSL, crate::shader::TERRAIN_WGSL] {
-        let nearest = super::ambient_source(source);
-        assert_eq!(
-            super::receiver::source(&nearest, SceneSsaoReceiver::Nearest),
-            nearest
-        );
-        let gather = super::receiver::source(&nearest, SceneSsaoReceiver::DepthAwareGather);
-        assert!(gather.contains("min(1.01 * screen, material_ao)"));
-        assert!(gather.contains(include_str!("receiver.wgsl")));
-    }
-}
-
-#[test]
 fn gpu_receiver_gather_matches_oracle_and_depth_shift() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();

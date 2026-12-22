@@ -159,8 +159,23 @@ impl TextRow {
 #[derive(Clone, Default)]
 pub(super) struct ExtractionRows {
     pub(super) texts: Vec<(ComponentHandle, Result<TextRow, WorldError>)>,
+
     pub(super) graphics: Vec<(ComponentHandle, UiGraphicContribution)>,
     pub(super) graphic_error: Option<WorldError>,
+}
+
+pub(super) fn text_admission(
+    world: &World,
+    object: ObjectHandle,
+    rect: &RectLayout,
+    groups: &BTreeMap<ObjectHandle, super::CanvasGroup>,
+    camera: Option<&crate::presentation::Camera>,
+) -> Result<Option<f32>, WorldError> {
+    if rect.mode != CanvasMode::ScreenSpaceOverlay && !camera_admits(world, camera, object)? {
+        return Ok(None);
+    }
+    let alpha = effective_alpha(world, groups, object)?;
+    Ok((alpha > 0.).then_some(alpha))
 }
 
 struct RowContext<'a> {
@@ -212,16 +227,18 @@ impl<'a> RowContext<'a> {
         };
         let canvas = super::text_geometry::canvas(self.world, rect.canvas);
         let overlay = rect.mode == CanvasMode::ScreenSpaceOverlay;
-        if !overlay && !camera_admits(self.world, self.camera, component.object)? {
+        let Some(alpha) =
+            text_admission(self.world, component.object, rect, self.groups, self.camera)?
+        else {
             return Ok(None);
-        }
+        };
         let text = self.fonts.layout(
             run,
             rect.size.max(Vec2::ZERO),
             super::GlyphRaster::default(),
         )?;
         let mut color = run.color;
-        color[3] *= effective_alpha(self.world, self.groups, component.object)?;
+        color[3] *= alpha;
         let clip = clip::text_clip(self.clip(rect), rect);
         let underlines = underline::contributions(
             rect,

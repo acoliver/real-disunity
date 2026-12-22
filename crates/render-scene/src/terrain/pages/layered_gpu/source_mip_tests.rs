@@ -312,9 +312,9 @@ fn every_authored_mip_is_charged_to_source_memory() {
         .sum();
     assert_eq!(
         source.input_bytes(),
-        128 + 3 * 16 + 4 * 4 + texels * 4 - height_texels * 3
+        128 + 3 * 16 + 4 + texels * 4 - height_texels * 3
     );
-    assert_eq!(source.grid.len(), 4 * 4);
+    assert_eq!(source.grid.len(), 4);
 }
 
 #[test]

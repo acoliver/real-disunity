@@ -85,7 +85,7 @@ fn a_replacement_scene_with_outlined_objects_is_drawn() {
     let generation = host.accepted_generation();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        renderer.publish_retained(&mut host).unwrap();
+        host.publish_with(&mut renderer).unwrap();
         if let Some(event) = host.take_replacement_event() {
             assert_eq!(
                 event,

@@ -176,7 +176,7 @@ impl DisunityHost {
         }
     }
 }
-fn camera_state(h: native::DisunityPresentation) -> Result<CameraState, HostError> {
+pub(crate) fn camera_state(h: native::DisunityPresentation) -> Result<CameraState, HostError> {
     let lens = match h.lens {
         0 => CameraLens::Orthographic {
             half_height_meters: h.half_height,

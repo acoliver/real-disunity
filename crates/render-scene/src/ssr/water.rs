@@ -9,7 +9,7 @@ pub(crate) struct Inputs {
 impl Inputs {
     pub(crate) fn new(water: &crate::water::Water, slot: usize) -> Self {
         Self {
-            receivers: water.receivers[slot]
+            receivers: water.receivers()[slot]
                 .each_ref()
                 .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default())),
             lut: water.environment[1].clone(),

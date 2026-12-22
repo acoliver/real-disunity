@@ -6,12 +6,8 @@ mod camera;
 mod camera_tests;
 use crate::{ViewerError, ViewerOptions};
 pub use camera::{CameraContinuity, TemporalHistoryReset};
-use offscreen_slot::OffscreenSlot;
-use std::{
-    collections::{BTreeMap, VecDeque},
-    time::Duration,
-};
-use worldrunner_render_gpu::flight::CompletionTicket;
+pub(crate) use offscreen_slot::OffscreenSlot;
+use std::{collections::BTreeMap, time::Duration};
 use worldrunner_render_plan::world_procedural::WorldProceduralFrame;
 use worldrunner_render_plan::{RenderScene, SceneCamera, SceneEffects, SceneObject};
 use worldrunner_render_program::offscreen::PendingOffscreen;
@@ -20,6 +16,8 @@ use worldrunner_render_scene::{CameraPose, SceneView, Viewport};
 pub(crate) mod accessibility;
 mod audio;
 mod clipboard;
+pub(crate) mod render_host;
+pub(crate) use render_host::RenderHost;
 #[cfg(test)]
 mod clipboard_tests;
 mod startup;
@@ -65,6 +63,8 @@ pub(crate) mod resource_edits;
 pub use event_host::RetainedEventHost;
 mod windowless;
 pub use windowless::WindowlessRetained;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) mod windowed_tests;
 #[cfg(test)]
 pub(crate) use windowless::tests::opaque_overlay;
 #[cfg(test)]
@@ -323,6 +323,8 @@ pub struct RetainedTick {
 /// Application callbacks run on the host calling thread. No GPU calls are needed.
 pub trait RetainedDriver {
     fn update(&mut self, host: &mut RetainedHost, tick: &RetainedTick) -> Result<(), String>;
+    /// Installs the drain that waits for the render thread, when one starts. Default: none.
+    fn render_thread_drain(&mut self, _drain: crate::RenderDrain) {}
     /// Overrides the configured clock for the next frame.
     fn render_clock(&self) -> Option<crate::RenderClock> {
         None
@@ -387,26 +389,64 @@ pub struct RetainedHost {
 
     timers: timers::Timers,
     audio: AudioService,
-    pub(crate) gpu_timing: timing::GpuTimings,
+    /// What the renderer reads and writes during a frame; see [`RenderHost`].
+    pub(crate) render: RenderHost,
+    /// The latest generation main accepted. The renderer reads only the copy
+    /// `stage_render` writes into `render.readiness` per frame.
+    pub(crate) accepted_generation: u64,
+    /// Main's mirror of the accepted preparations the renderer has not published yet.
+    pub(crate) queued: std::collections::VecDeque<readiness::Queued>,
+    /// Preparations main accepted since the last staged frame, handed to the renderer in order.
+    pub(crate) staged_preparations: std::collections::VecDeque<readiness::Preparation>,
+    /// Main's copy of the light diagnostics request and outcomes the renderer handed over.
     pub(crate) light_diagnostics: light_diagnostics::LightDiagnosticsState,
-    pub(crate) statistics: Option<RetainedFrameStatistics>,
-    pub(crate) captures: capture::Captures,
-    pub(crate) first_drawable_generation: Option<u64>,
-    pub(crate) first_drawable_events: VecDeque<RetainedEvent>,
+    /// Main's copy of the GPU timing status and frames the renderer handed over.
+    pub(crate) gpu_timing: timing::GpuTimings,
+    /// The renderer on its own thread, when the session runs windowless. `render` then holds the
+    /// host only while main has borrowed it back.
+    pub(crate) remote: Option<crate::render_thread::remote::Remote>,
+    /// The render thread's frame admission, for tick profiling.
+    pub(crate) remote_flight: Option<worldrunner_render_gpu::flight::FrameAdmission>,
+    /// Frames the render thread finished whose returns main applied but has not finished yet.
+    pub(crate) finished_frames: std::collections::VecDeque<(
+        Result<Option<crate::renderer::FrameOutput>, ViewerError>,
+        session::FrameFacts,
+    )>,
+    /// Runs on the next preparation worker before it prepares, so tests can hold it.
+    #[cfg(test)]
+    pub(crate) preparation_hook: Option<Box<dyn FnOnce() + Send>>,
+    /// The outcome of the last collection the render thread ran between frames, not yet read.
+    pub(crate) collect_pending: Option<Result<bool, ViewerError>>,
+    /// Main's copy of the capture pool size the renderer works with.
     pub(crate) capture_pool: u64,
-    /// The player's queued offscreen work and its observable submission receipt.
-    pub(crate) offscreen: OffscreenSlot<PendingOffscreen, CompletionTicket>,
-    /// The game's screen the viewer shows in place of the stock scene, if the player offers one.
-    pub(crate) game_screen: Option<crate::GameScreen>,
-    pub(crate) world_procedural: Option<std::sync::Arc<WorldProceduralFrame>>,
-    /// The texture the player's runs of UI draws were drawn into, which the overlay shows.
-    pub(crate) ui_layers: Option<wgpu::Texture>,
-    /// The render textures of the player the UI draws read, which the overlay binds.
-    pub(crate) ui_targets: Vec<worldrunner_render_scene::simulation::UiTarget>,
+    /// The frame whose accumulated sample the renderer last submitted.
+    pub(crate) submitted_sample: Option<u64>,
+    /// A render-thread failure met while borrowing the host back, reported by the next call.
+    pub(crate) remote_failure: Option<ViewerError>,
+    /// Capture notifications the renderer handed over, not yet delivered to the driver.
+    pub(crate) capture_events: std::collections::VecDeque<capture::CaptureEvent>,
+    /// The latest submitted frame's statistics, which main builds from the frame's result.
+    pub(crate) statistics: Option<RetainedFrameStatistics>,
+    /// The generation whose first presented drawable main asked for, until its outcome arrives.
+    pub(crate) first_drawable_request: Option<u64>,
+    /// First-drawable outcomes the renderer handed over, not yet delivered to the driver.
+    pub(crate) drawable_events: render_host::DrawableEvents,
+    /// Scene replacement outcomes the renderer handed over, not yet delivered to the driver.
+    pub(crate) replacement_events: std::collections::VecDeque<(u64, SceneReplacementOutcome)>,
+    /// The player's offscreen work offered since the last staged frame.
+    pub(crate) offscreen_offer:
+        OffscreenSlot<PendingOffscreen, worldrunner_render_gpu::flight::CompletionTicket>,
+    /// Inputs main changed since the last staged frame, handed to the renderer with it.
+    pub(crate) changed_inputs: render_host::ChangedInputs,
+    /// Main's mirror of the renderer's publication progress, updated through the effect outbox.
+    pub(crate) published: readiness::Publication,
+    /// The generation whose settings the renderer refused, delivered through the effect outbox.
+    pub(crate) refused_settings: Option<u64>,
+    /// Bounds accepted updates on main; a full queue returns `ViewerError::BackPressure`.
+    pub(crate) preparation_limit: usize,
     pub(crate) scene: Option<RenderScene>,
     pub(crate) initial_scene: Option<RenderScene>,
     initial_content: Option<startup::Supplier>,
-    pub(crate) readiness: readiness::Readiness,
     pub(crate) options: ViewerOptions,
     objects: BTreeMap<ObjectId, SceneObject>,
     /// `scene`'s object list predates edits to `objects`; see `materialize_objects`.
@@ -418,6 +458,7 @@ pub struct RetainedHost {
     pub(crate) occluded: bool,
     pub(crate) keep_drawing_while_occluded: bool,
     window_level: winit::window::WindowLevel,
+    /// Test census capacity for texture tiers, set on the context before the first resident.
     #[cfg(test)]
     pub(crate) texture_tier_memory_override: Option<u64>,
 }
@@ -427,7 +468,9 @@ impl RetainedHost {
     /// Publish a fresh list after each simulation update; an empty list clears previous draws.
     /// The latest list survives a skipped presentation and is cleared on scene replacement.
     pub fn set_world_procedural_frame(&mut self, frame: WorldProceduralFrame) {
-        self.world_procedural = (!frame.draws().is_empty()).then(|| std::sync::Arc::new(frame));
+        self.changed_inputs.world_procedural = Some(render_host::Replace(
+            (!frame.draws().is_empty()).then(|| std::sync::Arc::new(frame)),
+        ));
     }
 
     /// Effective startup options, including any selected-adapter frame decision.
@@ -456,35 +499,34 @@ impl RetainedHost {
         if self.exit {
             return Err(FirstPresentedDrawableRequestError::Exiting);
         }
-        if self.first_drawable_generation.is_some() {
+        if self.first_drawable_request.is_some() {
             return Err(FirstPresentedDrawableRequestError::AlreadyPending);
         }
-        if generation > self.readiness.accepted {
+        if generation > self.progress().accepted {
             return Err(FirstPresentedDrawableRequestError::UnknownGeneration { generation });
         }
-        if generation < self.readiness.published {
+        if generation < self.progress().published {
             return Err(FirstPresentedDrawableRequestError::StaleGeneration {
                 generation,
-                published: self.readiness.published,
+                published: self.progress().published,
             });
         }
-        if generation == self.readiness.published {
+        if generation == self.progress().published {
             return Err(FirstPresentedDrawableRequestError::AlreadyPresented { generation });
         }
         if !self
-            .readiness
-            .queue
+            .queued
             .iter()
             .any(|entry| entry.generation == generation)
         {
             let by = self
-                .readiness
-                .queue
+                .queued
                 .back()
-                .map_or(self.readiness.accepted, |entry| entry.generation);
+                .map_or(self.progress().accepted, |entry| entry.generation);
             return Err(FirstPresentedDrawableRequestError::Superseded { generation, by });
         }
-        self.first_drawable_generation = Some(generation);
+        self.first_drawable_request = Some(generation);
+        self.changed_inputs.first_drawable = Some(generation);
         Ok(())
     }
 
@@ -711,7 +753,10 @@ impl RetainedHost {
         self.objects_stale = false;
         self.enqueue(update, rebuild);
         if settings {
-            let entry = self.readiness.queue.back_mut().expect("queued settings");
+            let entry = self
+                .staged_preparations
+                .back_mut()
+                .expect("queued settings");
             entry.before_settings = previous.map(Box::new);
         }
         Ok(())
@@ -824,21 +869,7 @@ impl RetainedHost {
     }
 
     pub fn view(&self) -> Result<Option<SceneView>, ViewerError> {
-        if !self.has_view_extent() {
-            return Ok(None);
-        }
-        if let Some(view) = self.readiness.world_view {
-            return Ok(Some(view));
-        }
-        Ok(Some(SceneView::with_convention(
-            self.readiness.camera.0,
-            self.readiness.camera.1,
-            Viewport {
-                width: self.size[0],
-                height: self.size[1],
-            },
-            self.readiness.camera.2,
-        )?))
+        self.published.view(self.has_view_extent(), self.size)
     }
 
     /// Hands the player's offscreen work for the next frame the viewer renders. That frame admits
@@ -848,13 +879,16 @@ impl RetainedHost {
     /// completion ticket for the submission that enqueued the offer. The operations must come from
     /// a runtime on the device the window draws on, such as one [`crate::SharedGpu::device`] made.
     pub fn offer_program_entries(&mut self, operations: PendingOffscreen) -> OffscreenReceipt {
-        self.offscreen.offer(operations).into_public()
+        self.offscreen_offer.offer(operations).into_public()
     }
 
     /// Borrows the packet awaiting a viewer frame without taking or settling its offer.
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn queued_offscreen_for_test(&self) -> Option<&PendingOffscreen> {
-        self.offscreen.as_ref()
+        // An offer not yet staged replaces the renderer's when the next frame is staged.
+        self.offscreen_offer
+            .as_ref()
+            .or_else(|| self.render.offscreen.as_ref())
     }
 
     /// Offers the game's own screen, or withdraws it with `None`, for the frames the viewer renders
@@ -868,7 +902,7 @@ impl RetainedHost {
     /// frame attachments the stock scene writes, such as depth and normals, is refused with
     /// [`crate::ViewerError::UnsupportedScene`] while the screen can replace that scene.
     pub fn show_game_screen(&mut self, screen: Option<crate::GameScreen>) {
-        self.game_screen = screen;
+        self.changed_inputs.game_screen = Some(render_host::Replace(screen));
     }
 
     /// Offers the texture that holds the runs of UI draws the player drew with a game's shader,
@@ -889,7 +923,7 @@ impl RetainedHost {
                 "UI layers that are not a single-sample sampled Rgba8UnormSrgb texture",
             )?;
         }
-        self.ui_layers = layers;
+        self.changed_inputs.ui_layers = Some(render_host::Replace(layers));
         Ok(())
     }
 
@@ -903,7 +937,7 @@ impl RetainedHost {
         &mut self,
         targets: Vec<worldrunner_render_scene::simulation::UiTarget>,
     ) {
-        self.ui_targets = targets;
+        self.changed_inputs.ui_targets = Some(targets);
     }
 
     /// Runs once on the main thread, on the event loop `start` made and on the device it made, if

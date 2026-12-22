@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use crate::metadata::{self, Metadata, Package};
+use crate::quality_rules::{self, Layers as LayerRules};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Layer {
     Foundation,
     World,
@@ -17,69 +18,52 @@ pub enum Layer {
 }
 
 impl Layer {
-    pub fn cpu(self) -> bool {
-        matches!(self, Self::Foundation | Self::World | Self::Bridge)
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Foundation => "foundation",
+            Self::World => "world",
+            Self::Bridge => "bridge",
+            Self::Graphics => "graphics",
+            Self::Facade => "facade",
+            Self::Host => "host",
+            Self::Managed => "managed",
+            Self::Tool => "tool",
+            Self::Game => "game",
+        }
     }
 
-    fn allows(self, other: Self) -> bool {
-        use Layer::{Bridge, Facade, Foundation, Game, Graphics, Host, Managed, Tool, World};
-        matches!(
-            (self, other),
-            (Foundation, Foundation)
-                | (World, Foundation | World)
-                | (Bridge, Foundation | World | Bridge)
-                | (Graphics, Foundation | Bridge | Graphics)
-                | (
-                    Facade | Host,
-                    Foundation | World | Bridge | Graphics | Host | Managed
-                )
-                | (Managed, Foundation | Managed)
-                | (
-                    Tool,
-                    Foundation | World | Bridge | Graphics | Facade | Host | Managed | Tool
-                )
-                | (Game, Facade)
-        )
+    pub fn parse(name: &str) -> Result<Self, String> {
+        Ok(match name {
+            "foundation" => Self::Foundation,
+            "world" => Self::World,
+            "bridge" => Self::Bridge,
+            "graphics" => Self::Graphics,
+            "facade" => Self::Facade,
+            "host" => Self::Host,
+            "managed" => Self::Managed,
+            "tool" => Self::Tool,
+            "game" => Self::Game,
+            other => return Err(format!("unknown layer `{other}` in quality rules")),
+        })
+    }
+
+    pub fn cpu(self, rules: &LayerRules) -> bool {
+        rules.cpu.iter().any(|name| name == self.name())
+    }
+
+    fn allows(self, other: Self, rules: &LayerRules) -> bool {
+        rules
+            .allowed
+            .get(self.name())
+            .is_some_and(|targets| targets.iter().any(|target| target == other.name()))
     }
 }
 
-const PACKAGES: &[(&str, Layer)] = &[
-    ("worldrunner-asset-id", Layer::Foundation),
-    ("worldrunner-core-types", Layer::Foundation),
-    ("worldrunner-catalog", Layer::Foundation),
-    ("worldrunner-package", Layer::Foundation),
-    ("worldrunner-texture", Layer::Foundation),
-    ("worldrunner-mesh", Layer::Foundation),
-    ("worldrunner-material", Layer::Foundation),
-    ("worldrunner-import-schema", Layer::Foundation),
-    ("worldrunner-script", Layer::Foundation),
-    ("worldrunner-camera", Layer::Foundation),
-    ("worldrunner-unity-serialized", Layer::Foundation),
-    ("worldrunner-disunity-ffi", Layer::Foundation),
-    ("worldrunner-silent-wwise", Layer::Foundation),
-    ("worldrunner-world-simulation", Layer::Foundation),
-    ("worldrunner-world-schema", Layer::World),
-    ("worldrunner-world-model", Layer::World),
-    ("worldrunner-world-generation", Layer::World),
-    ("worldrunner-save", Layer::World),
-    ("worldrunner-render-plan", Layer::Bridge),
-    ("worldrunner-render-gpu", Layer::Graphics),
-    ("worldrunner-render-scene", Layer::Graphics),
-    ("worldrunner-render-shadow", Layer::Graphics),
-    ("worldrunner-render-lighting", Layer::Graphics),
-    ("worldrunner-render-post", Layer::Graphics),
-    ("worldrunner-render-program", Layer::Graphics),
-    ("worldrunner-scene-viewer", Layer::Host),
-    ("worldrunner-disunity-runtime", Layer::Managed),
-    ("worldrunner-content-tool", Layer::Tool),
-    ("worldrunner-unity-import", Layer::Tool),
-    ("worldrunner-original-games", Layer::Tool),
-    ("worldrunner-play", Layer::Tool),
-    ("xtask", Layer::Tool),
-    ("worldrunner", Layer::Facade),
-];
+fn layer_rules(root: &Path) -> Result<LayerRules, String> {
+    Ok(quality_rules::read(root)?.layers)
+}
 
-pub fn classify(root: &Path, package: &Package) -> Result<Layer, String> {
+fn classify_with(rules: &LayerRules, root: &Path, package: &Package) -> Result<Layer, String> {
     let manifest = metadata::canonical(&package.manifest_path)?;
     let relative = manifest.strip_prefix(root).map_err(|_| {
         format!(
@@ -91,9 +75,11 @@ pub fn classify(root: &Path, package: &Package) -> Result<Layer, String> {
     if relative.starts_with("games") {
         return Ok(Layer::Game);
     }
-    PACKAGES
-        .iter()
-        .find_map(|(name, layer)| (*name == package.name).then_some(*layer))
+    rules
+        .packages
+        .get(&package.name)
+        .map(|name| Layer::parse(name))
+        .transpose()?
         .ok_or_else(|| {
             format!(
                 "unclassified workspace package `{}`; assign an explicit layer",
@@ -104,15 +90,17 @@ pub fn classify(root: &Path, package: &Package) -> Result<Layer, String> {
 
 pub fn workspace_layers(data: &Metadata) -> Result<BTreeMap<String, Layer>, String> {
     let root = metadata::canonical(&data.workspace_root)?;
+    let rules = layer_rules(&root)?;
     data.packages
         .iter()
         .filter(|p| data.workspace_members.contains(&p.id))
-        .map(|p| classify(&root, p).map(|layer| (p.name.clone(), layer)))
+        .map(|p| classify_with(&rules, &root, p).map(|layer| (p.name.clone(), layer)))
         .collect()
 }
 
 pub fn check(data: &Metadata) -> Result<(), String> {
     let root = metadata::canonical(&data.workspace_root)?;
+    let rules = layer_rules(&root)?;
     let layers = workspace_layers(data)?;
     let mut errors = Vec::new();
     for package in &data.packages {
@@ -125,7 +113,7 @@ pub fn check(data: &Metadata) -> Result<(), String> {
         if let Some(layer) = layers.get(&package.name)
             && data.workspace_members.contains(&package.id)
         {
-            check_edges(package, *layer, &layers, &mut errors);
+            check_edges(&rules, package, *layer, &layers, &mut errors);
         }
     }
     let roots: Vec<_> = data
@@ -133,10 +121,10 @@ pub fn check(data: &Metadata) -> Result<(), String> {
         .iter()
         .filter(|p| {
             data.workspace_members.contains(&p.id)
-                && layers.get(&p.name).is_some_and(|layer| layer.cpu())
+                && layers.get(&p.name).is_some_and(|layer| layer.cpu(&rules))
         })
         .collect();
-    errors.extend(cpu_graph_errors(data, &roots)?);
+    errors.extend(cpu_graph_errors(&rules, data, &roots)?);
     crate::finish("dependency/layer", &errors)
 }
 
@@ -173,6 +161,7 @@ fn check_paths(
 }
 
 fn check_edges(
+    rules: &LayerRules,
     package: &Package,
     layer: Layer,
     layers: &BTreeMap<String, Layer>,
@@ -180,17 +169,18 @@ fn check_edges(
 ) {
     for dependency in &package.dependencies {
         if let Some(other) = layers.get(&dependency.name).copied().or_else(|| {
-            PACKAGES
-                .iter()
-                .find_map(|(name, layer)| (*name == dependency.name).then_some(*layer))
-        }) && !layer.allows(other)
+            rules
+                .packages
+                .get(&dependency.name)
+                .and_then(|name| Layer::parse(name).ok())
+        }) && !layer.allows(other, rules)
         {
             errors.push(format!(
                 "layer violation: {} ({layer:?}) -> {} ({other:?})",
                 package.name, dependency.name
             ));
         }
-        if layer.cpu() && forbidden(&dependency.name) {
+        if layer.cpu(rules) && forbidden(rules, &dependency.name) {
             errors.push(format!(
                 "CPU package {} declares GPU/CLR dependency {}",
                 package.name, dependency.name
@@ -199,37 +189,19 @@ fn check_edges(
     }
 }
 
-fn forbidden(name: &str) -> bool {
-    [
-        "wgpu",
-        "winit",
-        "naga",
-        "glow",
-        "ash",
-        "vulkano",
-        "glium",
-        "gfx-hal",
-        "netcorehost",
-        "nethost",
-        "hostfxr",
-        "coreclr",
-    ]
-    .iter()
-    .any(|prefix| name == *prefix || name.starts_with(&format!("{prefix}-")))
-        || matches!(
-            name,
-            "worldrunner-render-gpu"
-                | "worldrunner-render-scene"
-                | "worldrunner-render-shadow"
-                | "worldrunner-render-lighting"
-                | "worldrunner-render-post"
-                | "worldrunner-render-program"
-                | "worldrunner-scene-viewer"
-                | "worldrunner-disunity-runtime"
-        )
+pub fn forbidden(rules: &LayerRules, name: &str) -> bool {
+    rules.forbidden_names.iter().any(|exact| exact == name)
+        || rules
+            .forbidden_prefixes
+            .iter()
+            .any(|prefix| name == prefix || name.starts_with(&format!("{prefix}-")))
 }
 
-pub fn cpu_graph_errors(data: &Metadata, roots: &[&Package]) -> Result<Vec<String>, String> {
+pub fn cpu_graph_errors(
+    rules: &LayerRules,
+    data: &Metadata,
+    roots: &[&Package],
+) -> Result<Vec<String>, String> {
     let packages: BTreeMap<_, _> = data.packages.iter().map(|p| (p.id.as_str(), p)).collect();
     let nodes: BTreeMap<_, _> = data
         .resolve
@@ -248,7 +220,7 @@ pub fn cpu_graph_errors(data: &Metadata, roots: &[&Package]) -> Result<Vec<Strin
             let package = packages
                 .get(id)
                 .ok_or_else(|| format!("metadata graph references missing package {id}"))?;
-            if forbidden(&package.name) {
+            if forbidden(rules, &package.name) {
                 errors.push(format!("CPU graph reaches GPU/CLR: {chain}"));
             }
             let node = nodes
@@ -266,6 +238,7 @@ pub fn cpu_graph_errors(data: &Metadata, roots: &[&Package]) -> Result<Vec<Strin
 }
 
 pub fn check_facade(root: &Path) -> Result<(), String> {
+    let rules = layer_rules(root)?;
     let graph = metadata::facade_graph(root)?;
     let facade: Vec<_> = graph
         .packages
@@ -275,7 +248,10 @@ pub fn check_facade(root: &Path) -> Result<(), String> {
     if facade.len() != 1 {
         return Err("facade probe must resolve exactly one worldrunner package".into());
     }
-    crate::finish("facade no-default CPU", &cpu_graph_errors(&graph, &facade)?)
+    crate::finish(
+        "facade no-default CPU",
+        &cpu_graph_errors(&rules, &graph, &facade)?,
+    )
 }
 
 #[cfg(test)]

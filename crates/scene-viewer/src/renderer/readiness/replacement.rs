@@ -1,7 +1,7 @@
 use super::{AllocationScope, PreparedResident, Presentation, QueuedUpdate, Resident, Streaming};
 use crate::presentation::{Extents, PresentationPlan, PresentationPolicy, receiver_reservation};
 use crate::renderer::{GpuContext, environment, shared::validate_scene_device};
-use crate::{CapturePoolPolicy, RetainedHost, ViewerError};
+use crate::{CapturePoolPolicy, RenderHost, ViewerError};
 use worldrunner_render_scene::{Viewport, compositor::SceneFrameConfiguration};
 
 impl Streaming {
@@ -10,7 +10,7 @@ impl Streaming {
         context: &GpuContext,
         resident: &mut Resident,
         presentation: &mut Presentation,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         viewport: Viewport,
     ) -> Result<(), ViewerError> {
         if let Err(error) = self.try_replacement(context, resident, presentation, host, viewport) {
@@ -29,7 +29,7 @@ impl Streaming {
         context: &GpuContext,
         resident: &mut Resident,
         presentation: &mut Presentation,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         viewport: Viewport,
     ) -> Result<(), ViewerError> {
         let front = host.readiness.queue.front().expect("front replacement");
@@ -61,7 +61,8 @@ impl Streaming {
             overlay.is_some_and(|overlay| overlay.needs_depth()),
         )?;
         plan.settings.validate(context)?;
-        if !self.advance_preparation(context, None, presentation, front)?
+        let beside = replacement_beside(&plan.settings, &context.device().limits());
+        if !self.advance_preparation(context, None, (presentation, beside), front)?
             || host.publication_blocked()
         {
             return Ok(());
@@ -105,7 +106,7 @@ impl Streaming {
 fn stage_scene(
     context: &GpuContext,
     pending: &mut PreparedResident,
-    host: &RetainedHost,
+    host: &RenderHost,
     plan: &PresentationPlan,
 ) -> Result<Option<worldrunner_render_scene::compositor::EnvironmentBindings>, ViewerError> {
     let scope = AllocationScope::new(context.device());
@@ -136,3 +137,17 @@ fn stage_scene(
         .map_err(worldrunner_render_post::PostError::from)?;
     result
 }
+
+/// What a scene replacement allocates beside its scene: the renderer generation built while the
+/// live one still holds its storage, game targets included (a new scene keeps none of the live
+/// store). A plan past the device limits fills it.
+fn replacement_beside(
+    settings: &worldrunner_render_scene::compositor::RendererConfiguration,
+    limits: &wgpu::Limits,
+) -> u64 {
+    settings.allocations().validate(limits).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+#[path = "replacement_tests.rs"]
+mod tests;

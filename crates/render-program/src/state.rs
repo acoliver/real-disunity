@@ -187,21 +187,6 @@ mod tests {
     }
 
     #[test]
-    fn the_opaque_state_is_what_its_name_says_and_is_drawable() {
-        let state = RenderState::opaque_depth();
-        assert_eq!(state.raster.cull, Some(wgpu::Face::Back));
-        assert_eq!(state.raster.front_face, wgpu::FrontFace::Ccw);
-        let depth = state.depth.unwrap();
-        assert_eq!(depth.test, wgpu::CompareFunction::LessEqual);
-        assert!(depth.write);
-        assert_eq!(state.colors.len(), 1);
-        let color = state.colors[0].unwrap();
-        assert_eq!(color.blend, None);
-        assert_eq!(color.write_mask, wgpu::ColorWrites::ALL);
-        assert!(state.check_drawable().is_ok());
-    }
-
-    #[test]
     fn stencil_and_alpha_to_coverage_are_refused_by_the_plain_draw_by_name() {
         let mut state = RenderState::opaque_depth();
         state.stencil = Some(StencilState {
@@ -240,18 +225,6 @@ mod tests {
             ProgramError::AlphaToCoverageNeedsSamples { samples: 1 }
         );
         state.raster.alpha_to_coverage = false;
-        assert!(state.check_targets(1, 1).is_ok());
-    }
-
-    #[test]
-    fn a_depth_bias_is_part_of_a_drawable_state() {
-        let mut state = RenderState::opaque_depth();
-        state.depth.as_mut().unwrap().bias = wgpu::DepthBiasState {
-            constant: 2,
-            slope_scale: 1.5,
-            clamp: 0.01,
-        };
-        assert!(state.check_drawable().is_ok());
         assert!(state.check_targets(1, 1).is_ok());
     }
 

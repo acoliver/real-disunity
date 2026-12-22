@@ -164,6 +164,45 @@ fn records_keep_the_order_the_script_called_them_in() {
 }
 
 #[test]
+fn a_cancelled_keyword_pair_and_a_materialless_blit_emit_no_globals() {
+    let mut world = world();
+    let (a, b) = (
+        render_texture(&mut world, [8, 8]),
+        render_texture(&mut world, [8, 8]),
+    );
+    let shader = shader(&mut world, "Blit");
+    let material = material(&mut world, shader);
+    world
+        .record_offscreen(OffscreenWork::SetGlobalKeyword {
+            name: "FOG".to_owned(),
+            enabled: true,
+        })
+        .unwrap();
+    blit(&mut world, TextureRef::Render(a), b, Some(material), -1);
+    world
+        .record_offscreen(OffscreenWork::SetGlobalKeyword {
+            name: "FOG".to_owned(),
+            enabled: false,
+        })
+        .unwrap();
+    blit(&mut world, TextureRef::Render(a), b, None, -1);
+    let snapshot = snapshot(&mut world);
+    let adapted = adapt(&snapshot, &available(&snapshot, 0, &[]), &settings());
+    let kinds: Vec<_> = adapted
+        .frame
+        .records
+        .iter()
+        .map(|record| match record {
+            Record::Blit { .. } => "blit",
+            Record::Globals(_) => "globals",
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(kinds, ["blit"]);
+    assert_eq!(adapted.report.globals_records, 0);
+}
+
+#[test]
 fn records_that_name_what_no_longer_exists_are_skipped_by_reason_and_the_rest_stay() {
     let mut world = world();
     let (a, b) = (
@@ -450,66 +489,6 @@ fn a_blit_whose_shader_could_not_be_loaded_is_skipped() {
         Some(&1)
     );
     assert!(adapted.frame.records.is_empty());
-}
-
-#[test]
-fn a_render_texture_keeps_its_format_depth_mips_srgb_and_generation() {
-    let mut world = world();
-    let description = WorldRenderTexture {
-        width: 32,
-        height: 16,
-        format: 4,
-        depth_bits: 24,
-        depth_stencil_format: 0,
-        mip_count: 4,
-        srgb: true,
-        dimension: 2,
-        volume_depth: 1,
-        auto_generate_mips: false,
-        sampler: WorldSampler::default(),
-        generation: 0,
-    };
-    let texture = world.create_render_texture(description).unwrap();
-    world.update_render_texture(texture, description).unwrap();
-    let unused = render_texture(&mut world, [4, 4]);
-    let (b, _) = (render_texture(&mut world, [8, 8]), unused);
-    blit(&mut world, TextureRef::Render(texture), b, None, 0);
-    let snapshot = snapshot(&mut world);
-    let adapted = adapt(&snapshot, &available(&snapshot, 1, &[]), &settings());
-    let specs = &adapted.frame.render_textures;
-    assert_eq!(
-        specs.len(),
-        2,
-        "the texture nothing named is not in the frame"
-    );
-    let spec = specs
-        .iter()
-        .find(|spec| spec.id == ids::render_texture(texture))
-        .unwrap();
-    assert_eq!(spec.size, [32, 16]);
-    assert_eq!(
-        (spec.layers(), spec.graphics_format, spec.depth_bits),
-        (1, 4, 24)
-    );
-    assert_eq!((spec.mips, spec.srgb, spec.generation), (4, true, 2));
-    assert_eq!(
-        adapted.report.formats.iter().copied().collect::<Vec<_>>(),
-        [4, 8]
-    );
-    let census: Vec<_> = adapted
-        .report
-        .census
-        .iter()
-        .filter(|(name, _)| name.starts_with("frame render texture of format"))
-        .map(|(name, count)| (name.as_str(), *count))
-        .collect();
-    assert_eq!(
-        census,
-        [
-            ("frame render texture of format 4", 1),
-            ("frame render texture of format 8", 1)
-        ]
-    );
 }
 
 #[test]

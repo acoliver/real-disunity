@@ -66,3 +66,33 @@ fn gpu_declared_terrain_still_writes_the_stock_cascade_depth() {
     );
     assert!(declared == stock, "the declared terrain casts as stock");
 }
+
+/// `source` lit by the shadow fixture's sun and environment, which the cascades need.
+fn lit(source: &RenderScene) -> RenderScene {
+    RenderScene::new(SceneParts {
+        resources: source.resources().clone(),
+        geometry: source.geometry().clone(),
+        terrain: source.terrain().cloned(),
+        effects: Some(super::fixture::effects(600_000)),
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_replaced_layered_terrain_casts_the_stock_cascade_depth_without_its_page_pool() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let terrain = lit(&crate::draw::tests::layered_terrain::paged(
+        worldrunner_render_plan::TerrainSplatFilter::Bilinear,
+    ));
+    let stock = cascade_depths(&terrain, StockReplacement::NONE);
+    let declared = cascade_depths(&terrain, StockReplacement::TERRAIN_SURFACE);
+    let bare = cascade_depths(&without_terrain(&terrain), StockReplacement::NONE);
+    assert!(
+        stock != bare,
+        "the layered terrain casts into the cascades, so removing it changes a texel"
+    );
+    assert!(
+        declared == stock,
+        "a declared layered terrain casts as stock, with no stock page pool"
+    );
+}

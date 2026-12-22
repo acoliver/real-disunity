@@ -10,7 +10,7 @@ const ORIGINAL_STAGE_COUNT: usize = 12;
 /// `lights_camera`) count toward the scene phase beside what `play_scene` itself still does.
 /// `presentation_prepare` and `presentation_read` are the two halves of `presentation_export`.
 /// The new render sub-spans stay at the end so the original twelve phase fields keep their place.
-const STAGES: [(&str, usize); 42] = [
+const STAGES: [(&str, usize); 43] = [
     ("adapt", 2),
     ("game_loop", 1),
     ("managed_render", 3),
@@ -53,6 +53,7 @@ const STAGES: [(&str, usize); 42] = [
     ("viewer_scene_encode", 3),
     ("viewer_submit", 3),
     ("viewer_finish", 3),
+    ("sync_render_drain", 3),
 ];
 
 pub(super) fn begin() -> CpuProfile {
@@ -485,6 +486,29 @@ mod tests {
         assert_eq!(phases[5], Duration::ZERO);
     }
     #[test]
+    fn the_update_line_shows_the_time_a_flush_waits_for_the_render_thread() {
+        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
+
+        let total = Duration::from_millis(20);
+        let (line, phases) = format_update(&UpdateSpans {
+            frame: 7,
+            total,
+            elapsed: total,
+            gap: Duration::ZERO,
+            rows: &[CpuSpan {
+                stage: "sync_render_drain",
+                frame: 7,
+                duration: Duration::from_millis(4),
+                exclusive: Duration::from_millis(4),
+                detail: None,
+            }],
+            dropped: 0,
+        });
+        assert!(line.contains(" sync_render_drain=0.004000"), "{line}");
+        assert_eq!(phases[3], Duration::from_millis(4), "counts toward render");
+    }
+
+    #[test]
     fn steady_update_report_includes_build_spans_and_cache_counts() {
         let fields = [
             "offscreen_offer_targets=0.001000",
@@ -674,6 +698,34 @@ mod tests {
             "view_layers_built=3",
         ] {
             assert!(fields.contains(&field), "{line}");
+        }
+    }
+
+    #[test]
+    fn update_report_includes_renderer_cache_counters() {
+        let detail = concat!(
+            "renderers_reused=100 renderers_remapped=12 remap_view=1 remap_mesh=2 ",
+            "remap_slots=3 remap_readings=4 remap_new=2 renderer_cache_dropped=1 ",
+            "renderer_cache_prev=112 renderer_cache_now=113 per_draw_builds=5 ",
+            "main_light_picks=6 renderer_mappings=7 light_agreements=8"
+        );
+        let (line, _) = format_update(&UpdateSpans {
+            frame: 42,
+            elapsed: Duration::ZERO,
+            total: Duration::ZERO,
+            gap: Duration::ZERO,
+            rows: &[worldrunner_scene_viewer::cpu_profile::CpuSpan {
+                frame: 42,
+                stage: "mapper_counters",
+                duration: Duration::ZERO,
+                exclusive: Duration::ZERO,
+                detail: Some(detail.into()),
+            }],
+            dropped: 0,
+        });
+        let fields: Vec<_> = line.split_whitespace().collect();
+        for field in detail.split_whitespace() {
+            assert!(fields.contains(&field), "{field} missing from {line}");
         }
     }
 

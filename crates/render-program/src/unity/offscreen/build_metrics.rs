@@ -47,13 +47,35 @@ pub struct ReplayMetrics {
     pub missing_none: usize,
     pub missing_ordinary: usize,
     pub missing_sync: usize,
+    /// Lists whose stamp matched and whose effects on the build's shared state could not be
+    /// applied again: the sum of the three counters that follow.
     pub effects: usize,
+    /// A re-import of a texture or buffer the list imported gave another allocation.
+    pub effects_imports: usize,
+    /// An allocation the list touched had other writes or versions than when it was planned.
+    pub effects_tracker: usize,
+    /// The constants plan would place the list's blocks elsewhere.
+    pub effects_constants: usize,
+    /// Lists whose stamp differs from the frame's list: the sum of the three counters that
+    /// follow.
     pub stamp_list: usize,
+    /// The record is not a draw list, or its camera UI, target, raster, front face or number of
+    /// draws differ.
+    pub stamp_list_shape: usize,
+    /// The draws are as many but one differs in renderer, slot, material override, pass or
+    /// instances, which includes a reordering.
+    pub stamp_list_draws: usize,
+    /// Shape and draws agree and values differ that more than constants read.
+    pub stamp_list_values: usize,
     pub stamp_globals: usize,
     pub stamp_state_names: usize,
     pub stamp_record: usize,
     pub stamp_draws: usize,
     pub stamp_world: usize,
+    /// Hits whose retained operation was kept and only constants that read changed values were
+    /// packed again, those of globals or of the draws' per-draw values, property blocks,
+    /// materials and view. Counted within `eligible`, not as a miss.
+    pub repacked: usize,
 }
 
 /// Additive measurements for a caller's offered build.

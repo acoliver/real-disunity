@@ -3,9 +3,14 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-pub const FILE: &str = "crates/xtask/policy/explicit.toml";
+pub fn file(root: &std::path::Path) -> Result<String, String> {
+    Ok(crate::quality_rules::read(root)?.explicit.file)
+}
 
-#[derive(Deserialize)]
+#[cfg(test)]
+pub const FILE: &str = ".hn/explicit.toml";
+
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub types: Vec<Registered>,
@@ -14,14 +19,14 @@ pub struct Config {
     pub coverage: Vec<Coverage>,
 }
 
-#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     Dto,
     Runtime,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Registered {
     pub name: String,
@@ -29,7 +34,7 @@ pub struct Registered {
     pub role: Role,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Owner {
     pub file: String,
@@ -37,7 +42,7 @@ pub struct Owner {
     pub reason: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Coverage {
     pub dto: String,
@@ -46,9 +51,10 @@ pub struct Coverage {
 }
 
 pub fn read(root: &Path) -> Result<Config, String> {
-    let text =
-        std::fs::read_to_string(root.join(FILE)).map_err(|e| format!("cannot read {FILE}: {e}"))?;
-    let config: Config = toml::from_str(&text).map_err(|e| format!("invalid {FILE}: {e}"))?;
+    let file = file(root)?;
+    let path = root.join(&file);
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {file}: {e}"))?;
+    let config: Config = toml::from_str(&text).map_err(|e| format!("invalid {file}: {e}"))?;
     if config.types.is_empty() || config.literal_scopes.is_empty() {
         return Err("explicit policy registry and literal scopes must not be empty".into());
     }

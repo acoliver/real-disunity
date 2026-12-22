@@ -13,7 +13,7 @@
 //!
 //! Readbacks are diagnostics. A game that needs a small window of a target every frame declares a
 //! ring of staging slots instead (the `window` module). Each of these copies one level into a staging buffer of its own, admitted
-//! against the factory's budget with everything else the store holds, through the program
+//! against the device budget with everything else the store holds, through the program
 //! runtime's readback; nothing waits for it. [`GameResources::take_read_back`] delivers the
 //! bytes once the frame has been submitted and completed and the host has polled the device.
 use super::{GameResourceError, GameResources, GameTexture};
@@ -177,7 +177,7 @@ impl GameResources {
     ) -> Result<(), GameResourceError> {
         let mut store = self.store.write();
         let declared = self.texture(&store, destination.texture)?;
-        let texture = (*declared.texture).clone();
+        let texture = declared.texture.resource();
         let label = declared.label.clone();
         let refuse = |reason: String| {
             Err(GameResourceError::Transfer {
@@ -225,7 +225,7 @@ impl GameResources {
     /// # Errors
     /// [`GameResourceError::Foreign`] for another store's texture,
     /// [`GameResourceError::Readback`] for a level outside the texture or a format that cannot
-    /// be copied, and [`GameResourceError::Budget`] when the staging does not fit the budget.
+    /// be copied, and [`GameResourceError::Memory`] when the staging does not fit the device budget.
     pub fn read_back_texture(
         &self,
         texture: GameTexture,
@@ -234,7 +234,7 @@ impl GameResources {
         let (label, texture) = {
             let store = self.store.read();
             let declared = self.texture(&store, texture)?;
-            (declared.label.clone(), (*declared.texture).clone())
+            (declared.label.clone(), declared.texture.resource())
         };
         self.read_back(label, texture, level.into())
     }
@@ -245,7 +245,7 @@ impl GameResources {
     ///
     /// # Errors
     /// [`GameResourceError::Readback`] for an undeclared target, a level outside it or a target
-    /// without `COPY_SRC`, and [`GameResourceError::Budget`] when the staging does not fit.
+    /// without `COPY_SRC`, and [`GameResourceError::Memory`] when the staging does not fit.
     pub fn read_back_target(
         &self,
         targets: &GameTargets,

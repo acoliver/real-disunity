@@ -258,11 +258,9 @@ fn first_drawable_has_one_terminal_notification_before_shutdown() {
         let generation = host.accepted_generation();
         host.request_first_presented_drawable(generation).unwrap();
         if let Some(failure) = prior_result {
-            host.first_drawable_events
-                .push_back(RetainedEvent::FirstPresentedDrawable {
-                    generation,
-                    outcome: Outcome::Failed(failure),
-                });
+            host.render
+                .first_drawable_events
+                .push(generation, Outcome::Failed(failure));
         }
 
         let mut session = Session::new(host, &mut driver);

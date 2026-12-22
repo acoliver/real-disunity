@@ -501,6 +501,52 @@ mod canvas {
         assert_ne!(before, after);
     }
 
+    fn node_reads() -> usize {
+        crate::ui::world_graphics::NODE_READS.with(std::cell::Cell::get)
+    }
+
+    #[test]
+    fn masks_built_in_one_drawable_epoch_read_each_canvas_ancestor_once() {
+        let mut world = world();
+        let ui = ui(&mut world);
+        world.graphics.begin_frame();
+        let start = node_reads();
+        let sets: Vec<_> = MASKS
+            .iter()
+            .map(|&mask| captured(&mut world, mask))
+            .collect();
+        assert_eq!(
+            node_reads() - start,
+            2,
+            "the root and the leaf are read once for every mask"
+        );
+        assert!(sets[1].contains(&ui.renderer) && sets[3].contains(&ui.renderer));
+        for (&mask, set) in MASKS.iter().zip(&sets) {
+            assert_eq!(*set, world.drawable_renderers(mask), "mask {mask:#x}");
+        }
+    }
+
+    #[test]
+    fn a_drawable_change_between_masks_reads_the_canvas_again() {
+        let mut world = world();
+        let ui = ui(&mut world);
+        world.graphics.begin_frame();
+        assert!(captured(&mut world, 1).contains(&ui.renderer));
+        let hidden = CanvasGroup {
+            alpha: 0.,
+            ..CanvasGroup::default()
+        };
+        world
+            .set_component(ui.group, ComponentDesc::CanvasGroup(hidden))
+            .unwrap();
+        let set = captured(&mut world, u32::MAX);
+        assert!(
+            !set.contains(&ui.renderer),
+            "a transparent group hides the leaf"
+        );
+        assert_eq!(set, world.drawable_renderers(u32::MAX));
+    }
+
     #[test]
     fn canvas_renderer_alpha_rebuilds_kept_sets() {
         ui_edit_rebuilds(|world, ui| {

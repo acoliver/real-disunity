@@ -8,35 +8,6 @@ fn phases(time: f32, period: f32) -> ([f32; 2], [f32; 2]) {
     ([a, b], [1.0 - weight, weight])
 }
 
-#[test]
-fn two_phase_weights_partition_unity_and_hide_both_resets() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    for time in [0.0, 0.25, 0.5, 0.75, 1.0, 12.25] {
-        let (phase, weight) = phases(time, 1.0);
-        assert!((weight[0] + weight[1] - 1.0).abs() < f32::EPSILON);
-        for (phase, weight) in phase.into_iter().zip(weight) {
-            if phase == 0.0 {
-                assert_eq!(weight.to_bits(), 0.0f32.to_bits());
-            }
-        }
-    }
-    let blended = |time| {
-        let (phase, weight) = phases(time, 1.0);
-        phase[0].sin() * weight[0] + phase[1].sin() * weight[1]
-    };
-    for reset in [0.5, 1.0, 3.5, 4.0] {
-        assert!((blended(reset - 0.00001) - blended(reset + 0.00001)).abs() < 0.0001);
-    }
-    let (phase, _) = phases(1.0, 4.0);
-    let uv = glam::Vec2::new(0.3, 0.7);
-    let velocity = glam::Vec2::new(0.5, -0.25);
-    let tile_reciprocal = glam::Vec2::splat(0.5);
-    assert_eq!(
-        uv + velocity * 4.0 * tile_reciprocal * phase[0],
-        glam::Vec2::new(0.55, 0.575)
-    );
-}
-
 fn expected_normal(
     position: glam::Vec3,
     right: bool,

@@ -14,12 +14,13 @@ use super::skin_stream::SkinStream;
 use super::slot_bounds::SlotBounds;
 use super::staged_uploads::StagedUploads;
 use super::totals::Totals;
-use crate::geometry::{INSTANCE_BYTES as STRIDE, pack_object};
+use crate::geometry::{INSTANCE_BYTES as STRIDE, INSTANCE_OBJECT_ID_OFFSET, pack_object};
 
 #[derive(Debug, Default)]
 pub(crate) struct InstanceBatch {
     placements: Vec<Option<(SceneObject, bool)>>,
-    object_ids: Vec<usize>,
+    object_ids: Vec<u32>,
+    declared_object_ids: bool,
     free: BTreeSet<usize>,
     dirty: BTreeSet<usize>,
     pub bytes: Vec<u8>,
@@ -115,32 +116,63 @@ impl InstanceBatch {
         self.edited();
         self.bounds.get_mut().invalidate(position);
         self.history.add(position);
-        self.pack(position);
+        self.pack(position, None);
         position
     }
 
-    pub(super) fn set_object_id(&mut self, position: usize, id: usize) {
+    pub(super) fn set_object_id(&mut self, position: usize, id: u32) {
         self.object_ids[position] = id;
+        if self.declared_object_ids {
+            self.write_object_id(position);
+        }
     }
 
     pub(super) fn set_declared_object_ids(&mut self, declared: bool) {
-        for (position, placement) in self.placements.iter().enumerate() {
-            if placement.is_some() {
-                let start = position * STRIDE + 80;
-                let id = if declared {
-                    self.object_ids[position]
-                } else {
-                    0
-                };
-                let id = u32::try_from(id).expect("instance id fits u32");
-                self.bytes[start..start + 4].copy_from_slice(&id.to_le_bytes());
-                self.dirty.insert(position);
+        if self.declared_object_ids == declared {
+            return;
+        }
+        self.declared_object_ids = declared;
+        for position in 0..self.placements.len() {
+            if self.placements[position].is_some() {
+                self.repack(position);
             }
         }
     }
 
+    fn repack(&mut self, position: usize) {
+        let mut packed = pack_object(self.get(position).0);
+        if self.declared_object_ids {
+            Self::write_id_bytes(&mut packed, self.object_ids[position]);
+        }
+        let start = position * STRIDE;
+        if self.bytes[start..start + STRIDE] != packed {
+            self.bytes[start..start + STRIDE].copy_from_slice(&packed);
+            self.dirty.insert(position);
+        }
+    }
+
+    fn write_object_id(&mut self, position: usize) {
+        let start = position * STRIDE;
+        let end = start + STRIDE;
+        let id_start = start + INSTANCE_OBJECT_ID_OFFSET;
+        let id_end = id_start + std::mem::size_of::<u32>();
+        if self.bytes[id_start..id_end] != self.object_ids[position].to_le_bytes() {
+            Self::write_id_bytes(&mut self.bytes[start..end], self.object_ids[position]);
+            self.dirty.insert(position);
+        }
+    }
+
+    fn write_id_bytes(bytes: &mut [u8], id: u32) {
+        let start = INSTANCE_OBJECT_ID_OFFSET;
+        bytes[start..start + std::mem::size_of::<u32>()].copy_from_slice(&id.to_le_bytes());
+    }
+
+    pub(crate) fn object_id_raw(&self, position: usize) -> u32 {
+        self.object_ids[position]
+    }
+
     pub(crate) fn object_id(&self, position: usize) -> u64 {
-        self.object_ids[position] as u64
+        u64::from(self.object_ids[position])
     }
 
     pub fn get(&self, position: usize) -> (SceneObject, bool) {
@@ -170,18 +202,23 @@ impl InstanceBatch {
     }
 
     pub fn set_object(&mut self, position: usize, object: SceneObject) {
-        self.placements[position].as_mut().expect("live instance").0 = object;
+        let placement = self.placements[position].as_mut().expect("live instance");
+        let previous = placement.0;
+        placement.0 = object;
         self.edited();
         self.bounds.get_mut().invalidate(position);
-        self.pack(position);
+        self.pack(position, Some(previous));
     }
 
-    fn pack(&mut self, position: usize) {
+    fn pack(&mut self, position: usize, previous: Option<SceneObject>) {
         let packed = pack_object(self.get(position).0);
         let bytes = &mut self.bytes[position * STRIDE..(position + 1) * STRIDE];
-        if *bytes != packed[..] {
-            bytes.copy_from_slice(&packed);
+        if previous.is_some_and(|old| pack_object(old) != packed) {
             self.history.edit(position);
+        }
+        bytes.copy_from_slice(&packed);
+        if self.declared_object_ids {
+            self.write_object_id(position);
         }
         self.dirty.insert(position);
     }

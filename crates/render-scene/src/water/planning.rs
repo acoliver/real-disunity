@@ -15,7 +15,6 @@ pub(crate) struct SnapshotFrame<'a> {
     pub uniform: &'a FrameUniform,
     /// The frame slot, which selects the snapshot bank the executor reads and writes.
     pub slot: usize,
-    pub raw: bool,
 }
 
 /// The scene views the snapshots are taken from. A view is present when the request
@@ -29,11 +28,15 @@ struct SnapshotSources<'a> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SnapshotRequest {
     pub color: bool,
-    pub depth: bool,
-    pub final_depth: bool,
-    pub before_alpha: bool,
-    /// The device depth copies, which only a game reads.
+    pub depths: DepthWrites,
     pub device: DeviceCopies,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DepthWrites {
+    pub linear: bool,
+    pub post_water: bool,
+    pub before_alpha: bool,
 }
 
 /// The device depth copies a frame writes beside its linear depths. Each is written by the pass
@@ -86,11 +89,26 @@ pub(crate) fn snapshot_source<'a>(
 impl SnapshotRequest {
     pub(crate) const fn any(self) -> bool {
         self.color
-            || self.depth
-            || self.final_depth
-            || self.before_alpha
+            || self.depths.linear
+            || self.depths.post_water
+            || self.depths.before_alpha
             || self.device.opaque
             || self.device.post_water
+    }
+
+    pub(crate) const fn union(self, other: Self) -> Self {
+        Self {
+            color: self.color || other.color,
+            depths: DepthWrites {
+                linear: self.depths.linear || other.depths.linear,
+                post_water: self.depths.post_water || other.depths.post_water,
+                before_alpha: self.depths.before_alpha || other.depths.before_alpha,
+            },
+            device: DeviceCopies {
+                opaque: self.device.opaque || other.device.opaque,
+                post_water: self.device.post_water || other.device.post_water,
+            },
+        }
     }
 
     pub(crate) fn ensure_depths(
@@ -100,7 +118,10 @@ impl SnapshotRequest {
         config: FrameConfig,
     ) {
         *snapshot = snapshot.with_device_depths(device, self.device.opaque, self.device.post_water);
-        snapshot.ensure_depths(device, config, self.depth, self.final_depth);
+        snapshot.ensure_depths(device, config, self.depths.linear, self.depths.post_water);
+        if self.depths.before_alpha {
+            snapshot.ensure_before_alpha_depth(device, config);
+        }
     }
 }
 
@@ -118,28 +139,31 @@ pub(crate) fn snapshot_request(
     };
     SnapshotRequest {
         color: reads_named(COLOR),
-        depth: reads_named(LINEAR_DEPTH) || device.opaque,
-        final_depth: water || reads_named(POST_WATER_DEPTH) || device.post_water || before_alpha,
-        before_alpha,
+        depths: DepthWrites {
+            linear: reads_named(LINEAR_DEPTH) || device.opaque,
+            post_water: water || reads_named(POST_WATER_DEPTH) || device.post_water,
+            before_alpha,
+        },
         device,
     }
 }
 
-/// The depth snapshots requested by configured stock reflection and water passes.
+/// The stock water and reflection passes read colour and both linear depths.
 pub(crate) fn stock_snapshot_request(
     ssr: bool,
     water: bool,
     before_alpha: bool,
 ) -> SnapshotRequest {
-    let reads = if ssr {
-        vec![
-            ResourceRef::new(LINEAR_DEPTH),
-            ResourceRef::new(DEVICE_DEPTH),
-        ]
-    } else {
-        Vec::new()
-    };
-    snapshot_request(&reads, water, before_alpha)
+    let stock = ssr || water;
+    SnapshotRequest {
+        color: stock,
+        depths: DepthWrites {
+            linear: stock,
+            post_water: stock,
+            before_alpha: ssr && before_alpha,
+        },
+        device: DeviceCopies::default(),
+    }
 }
 
 /// The colour and depth views requested by the snapshot plan.
@@ -156,7 +180,7 @@ fn sources(
         .color
         .then(|| snapshot_source(source, views, config, false).cloned())
         .transpose()?;
-    let depth = (request.depth || request.final_depth || request.before_alpha)
+    let depth = (request.depths.linear || request.depths.post_water || request.depths.before_alpha)
         .then(|| snapshot_source(source, views, config, true).cloned())
         .transpose()?;
     Ok((color, depth))
@@ -174,15 +198,11 @@ fn executor(
         config,
         uniform,
         slot,
-        raw,
     } = input;
     let snapshots =
         slots.get_or_insert_with(|| std::array::from_fn(|_| Snapshots::new(device, config)));
     let snapshot = &mut snapshots[slot];
     request.ensure_depths(snapshot, device, config);
-    if request.before_alpha && raw {
-        snapshot.ensure_before_alpha_depth(device, config);
-    }
     SnapshotFeature {
         snapshots: snapshot.clone(),
         frame: *uniform,
@@ -289,5 +309,47 @@ fn a_caller_owned_resource_name_does_not_request_pre_alpha_depth() {
         snapshot_request(&reads, false, false),
         SnapshotRequest::default()
     );
-    assert!(snapshot_request(&[], false, true).before_alpha);
+    assert!(snapshot_request(&[], false, true).depths.before_alpha);
+}
+
+#[test]
+fn snapshot_exact_stock_reads() {
+    let request = |ssr, water, alpha| stock_snapshot_request(ssr, water, alpha);
+    assert_eq!(
+        request(false, true, false),
+        SnapshotRequest {
+            color: true,
+            depths: DepthWrites {
+                linear: true,
+                post_water: true,
+                before_alpha: false
+            },
+            device: DeviceCopies::default(),
+        }
+    );
+    assert_eq!(
+        request(true, false, false),
+        SnapshotRequest {
+            color: true,
+            depths: DepthWrites {
+                linear: true,
+                post_water: true,
+                before_alpha: false
+            },
+            device: DeviceCopies::default(),
+        }
+    );
+    assert_eq!(
+        request(true, false, true),
+        SnapshotRequest {
+            color: true,
+            depths: DepthWrites {
+                linear: true,
+                post_water: true,
+                before_alpha: true
+            },
+            device: DeviceCopies::default(),
+        }
+    );
+    assert_eq!(request(false, false, false), SnapshotRequest::default());
 }

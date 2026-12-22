@@ -263,7 +263,6 @@ fn assert_only_producer(
         context.device(),
         &mut snapshots,
         SnapshotFrame {
-            raw: true,
             config,
             uniform: frame,
             slot: 0,

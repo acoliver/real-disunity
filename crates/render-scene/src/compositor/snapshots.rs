@@ -1,5 +1,5 @@
 use super::pass_plan::{OpaqueRouting, PassPlanMut};
-use crate::water::planning::{SnapshotFrame, snapshot_request};
+use crate::water::planning::{SnapshotFrame, snapshot_request, stock_snapshot_request};
 use worldrunner_render_post::{FeatureDeclaration, FrameError, ResourceRef};
 
 /// The snapshot banks a plan allocates from, and what else decides the reads it plans for.
@@ -8,6 +8,7 @@ pub(super) struct SnapshotState<'a, 'passes> {
     /// Whether depth-tested overlay geometry reads the post-water depth.
     pub overlay_depth: bool,
     pub before_alpha: bool,
+    pub stock_reflections: bool,
     pub opaque: &'a OpaqueRouting<'passes>,
 }
 
@@ -42,6 +43,7 @@ pub(super) fn plan(
         banks,
         overlay_depth,
         before_alpha,
+        stock_reflections,
         opaque,
     } = state;
     if overlay_depth {
@@ -53,6 +55,10 @@ pub(super) fn plan(
         frame,
         plan,
         opaque,
-        snapshot_request(&reads, water, before_alpha),
+        snapshot_request(&reads, false, false).union(stock_snapshot_request(
+            stock_reflections,
+            water,
+            before_alpha,
+        )),
     )
 }

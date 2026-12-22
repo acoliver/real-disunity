@@ -446,7 +446,8 @@ impl FrameRenderer {
         &mut self,
         device: &wgpu::Device,
     ) -> Result<Vec<worldrunner_render_gpu::submission::capture::WriteKey>, FrameError> {
-        self.capture_effect_keys_for_suffix(device, false, None)
+        let request = self.capture_fallback_request();
+        self.capture_effect_keys_for_suffix(device, request)
     }
 
     /// The effect writes of a stock scene suffix, including the pre-alpha reflection depth
@@ -464,39 +465,70 @@ impl FrameRenderer {
         self.validate_scene_mesh_alpha(scene)?;
         let stock_reflections = self.ssr.is_some();
         let stock_mesh_alpha = stock_reflections && scene.uses_stock_mesh_alpha();
-        let request = crate::water::planning::stock_snapshot_request(
-            stock_reflections,
-            self.water.is_some(),
-            stock_mesh_alpha,
+        let request =
+            self.capture_read_request()
+                .union(crate::water::planning::stock_snapshot_request(
+                    stock_reflections,
+                    self.stock_water().is_some(),
+                    stock_mesh_alpha,
+                ));
+        self.capture_effect_keys_for_suffix(device, request)
+    }
+
+    fn capture_read_request(&self) -> crate::water::planning::SnapshotRequest {
+        let fixed = crate::water::planning::snapshot_request(
+            &self.game.snapshot_reads.resources(),
+            false,
+            false,
         );
-        self.capture_effect_keys_for_suffix(device, stock_mesh_alpha, Some(request))
+        let overlay = self
+            .overlay
+            .needs_depth()
+            .then(|| {
+                crate::water::planning::snapshot_request(
+                    &[worldrunner_render_post::ResourceRef::new(
+                        "post-water depth",
+                    )],
+                    false,
+                    false,
+                )
+            })
+            .unwrap_or_default();
+        crate::water::planning::stock_snapshot_request(
+            self.ssr.is_some(),
+            self.stock_water().is_some(),
+            false,
+        )
+        .union(fixed)
+        .union(overlay)
+    }
+
+    fn capture_fallback_request(&self) -> crate::water::planning::SnapshotRequest {
+        let mut submitted = self.snapshot_ready.read().iter().copied().fold(
+            crate::water::planning::SnapshotRequest::default(),
+            |all, ready| all.union(ready),
+        );
+        submitted.depths.before_alpha = false;
+        self.capture_read_request().union(submitted)
     }
 
     fn capture_effect_keys_for_suffix(
         &mut self,
         device: &wgpu::Device,
-        stock_mesh_alpha: bool,
-        request: Option<crate::water::planning::SnapshotRequest>,
+        request: crate::water::planning::SnapshotRequest,
     ) -> Result<Vec<worldrunner_render_gpu::submission::capture::WriteKey>, FrameError> {
-        if self.snapshot_readers() && self.snapshots.is_none() {
+        if request.any() && self.snapshots.is_none() {
             self.snapshots = Some(std::array::from_fn(|_| {
                 crate::water::snapshots::Snapshots::new(device, self.targets().config())
             }));
         }
-        if let Some(request) = request
-            && (request.depth || request.final_depth)
-        {
+        if request.any() {
             let config = self.targets().config();
             request.ensure_depths(
-                &mut self.snapshots.as_mut().expect("reflection snapshot banks")[self.frame_slot],
+                &mut self.snapshots.as_mut().expect("requested snapshot banks")[self.frame_slot],
                 device,
                 config,
             );
-        }
-        if stock_mesh_alpha && self.configured_mesh_alpha.is_none() {
-            let config = self.targets().config();
-            let banks = self.snapshots.as_mut().expect("reflection snapshot banks");
-            banks[self.frame_slot].ensure_before_alpha_depth(device, config);
         }
         self.ensure_game_snapshots(device);
         let velocity = self.targets().velocity_texture().cloned();
@@ -515,26 +547,8 @@ impl FrameRenderer {
         if let Some(ssr) = &self.ssr {
             textures.extend(ssr.textures());
         }
-        if let Some(snapshots) = self.snapshots.as_ref().filter(|_| self.snapshots_written()) {
-            let snapshot = &snapshots[self.frame_slot];
-            textures.push(&snapshot.color);
-            textures.extend(snapshot.linear_depth.iter().map(|target| &target.texture));
-            textures.extend(
-                snapshot
-                    .post_water_depth
-                    .iter()
-                    .map(|target| &target.texture),
-            );
-            if stock_mesh_alpha {
-                textures.push(snapshot.before_alpha.as_ref().expect("reflection depth"));
-            }
-            textures.extend(snapshot.device_depth.as_ref().map(|depth| &depth.texture));
-            textures.extend(
-                snapshot
-                    .final_device_depth
-                    .as_ref()
-                    .map(|depth| &depth.texture),
-            );
+        if let Some(snapshot) = self.snapshots.as_ref().map(|banks| &banks[self.frame_slot]) {
+            textures.extend(snapshot.requested_textures(request));
         }
         let game = self.game_capture_imports();
         let imports: Vec<_> = textures

@@ -252,6 +252,59 @@ impl Snapshots {
         Self::with_depths(device, config, true, true)
     }
 
+    pub(crate) fn requested_textures(
+        &self,
+        request: super::planning::SnapshotRequest,
+    ) -> Vec<&wgpu::Texture> {
+        let mut textures = Vec::new();
+        if request.color {
+            textures.push(&self.color);
+        }
+        if request.depths.linear {
+            textures.push(
+                &self
+                    .linear_depth
+                    .as_ref()
+                    .expect("requested linear depth")
+                    .texture,
+            );
+        }
+        if request.depths.post_water {
+            textures.push(
+                &self
+                    .post_water_depth
+                    .as_ref()
+                    .expect("requested post-water depth")
+                    .texture,
+            );
+        }
+        if request.depths.before_alpha {
+            textures.push(
+                self.before_alpha
+                    .as_ref()
+                    .expect("requested before-alpha depth"),
+            );
+        }
+        if request.device.opaque {
+            textures.push(
+                &self
+                    .device_depth
+                    .as_ref()
+                    .expect("requested device depth")
+                    .texture,
+            );
+        }
+        if request.device.post_water {
+            textures.push(
+                &self
+                    .final_device_depth
+                    .as_ref()
+                    .expect("requested post-water device depth")
+                    .texture,
+            );
+        }
+        textures
+    }
     /// A bank whose linear and post-water depths are allocated only when `linear` and
     /// `post_water` ask for them. [`Self::ensure_depths`] allocates one later.
     pub(crate) fn with_depths(
@@ -350,7 +403,7 @@ impl Snapshots {
                 None,
             ),
             (
-                (PassSlot::AfterOpaqueDepth, request.depth),
+                (PassSlot::AfterOpaqueDepth, request.depths.linear),
                 (
                     self.linear_depth.as_ref().map(|target| &target.texture),
                     LINEAR_DEPTH,
@@ -362,7 +415,7 @@ impl Snapshots {
                 }),
             ),
             (
-                (PassSlot::AfterWaterDepth, request.final_depth),
+                (PassSlot::AfterWaterDepth, request.depths.post_water),
                 (
                     self.post_water_depth.as_ref().map(|target| &target.texture),
                     POST_WATER_DEPTH,
@@ -374,7 +427,7 @@ impl Snapshots {
                 }),
             ),
         ];
-        let before_alpha = request.before_alpha.then_some((
+        let before_alpha = request.depths.before_alpha.then_some((
             (PassSlot::BeforeAlphaDepth, true),
             (self.before_alpha.as_ref(), BEFORE_ALPHA_DEPTH, depth),
             None,

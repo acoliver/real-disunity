@@ -58,7 +58,6 @@ fn stock_alpha_reflections_use_stock_attachments_with_auxiliary_opaque_first() {
                 config,
                 uniform: &frame,
                 slot: 0,
-                raw: true,
             },
             PassPlanMut::new(&mut passes, &mut views),
             &opaque,

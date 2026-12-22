@@ -464,7 +464,7 @@ impl FrameRenderer {
             .as_ref()
             .filter(|_| {
                 self.snapshot_ready.read()[self.frame_slot].color
-                    && self.snapshot_ready.read()[self.frame_slot].depth
+                    && self.snapshot_ready.read()[self.frame_slot].depths.linear
             })
             .map(|snapshots| {
                 let snapshot = &snapshots[self.frame_slot];
@@ -483,7 +483,11 @@ impl FrameRenderer {
     pub fn post_water_depth(&self) -> Option<wgpu::TextureView> {
         self.snapshots
             .as_ref()
-            .filter(|_| self.snapshot_ready.read()[self.frame_slot].final_depth)
+            .filter(|_| {
+                self.snapshot_ready.read()[self.frame_slot]
+                    .depths
+                    .post_water
+            })
             .map(|snapshots| {
                 snapshots[self.frame_slot]
                     .final_depth()
@@ -709,7 +713,6 @@ impl FrameRenderer {
             slot: self.frame_slot,
             ssao: self.ssao.as_ref(),
             ssr: self.ssr.as_ref(),
-            raw: self.configured_mesh_alpha.is_none(),
             water: self.game.replaces.stock_water(self.water.as_ref()),
             velocity: self.chain.targets().velocity_texture().cloned(),
             ssao_requested: self.ssao_requested,

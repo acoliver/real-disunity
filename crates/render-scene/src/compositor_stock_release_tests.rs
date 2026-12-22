@@ -242,3 +242,64 @@ fn a_replaced_water_allocates_the_depths_its_frames_write_when_configured() {
         "the linear depth a game reads, and no post-water depth nobody reads"
     );
 }
+
+#[test]
+fn raw_ssr_capture_lists_only_the_depths_its_stock_passes_write() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
+    let mut renderer = ConfiguredFrameRenderer::new(
+        &context,
+        configuration(StockReplacement::NONE, NO_READS, false, true),
+        AllocationBudget(u64::MAX),
+    )
+    .unwrap();
+    let frame = renderer.renderer_mut();
+    let effects = frame.capture_effect_keys(context.device()).unwrap();
+    let textures = {
+        let banks = frame.snapshots.as_ref().unwrap();
+        let bank = &banks[frame.frame_slot];
+        [
+            bank.color.clone(),
+            bank.linear_depth.as_ref().unwrap().texture.clone(),
+            bank.post_water_depth.as_ref().unwrap().texture.clone(),
+        ]
+    };
+    let texture_refs = textures.iter().collect::<Vec<_>>();
+    let expected = frame.capture_texture_keys(&texture_refs).unwrap();
+    assert_eq!(expected.len(), 3);
+    for key in expected {
+        assert_eq!(effects.iter().filter(|write| **write == key).count(), 1);
+    }
+}
+
+#[test]
+fn fixed_reader_capture_uses_only_its_declared_depth_products() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
+    let reads = SnapshotReads {
+        device_depth: true,
+        ..SnapshotReads::NONE
+    };
+    let mut renderer = ConfiguredFrameRenderer::new(
+        &context,
+        configuration(StockReplacement::WATER, reads, true, false),
+        AllocationBudget(u64::MAX),
+    )
+    .unwrap();
+    let frame = renderer.renderer_mut();
+    let effects = frame.capture_effect_keys(context.device()).unwrap();
+    let textures = {
+        let bank = &frame.snapshots.as_ref().unwrap()[frame.frame_slot];
+        [
+            bank.linear_depth.as_ref().unwrap().texture.clone(),
+            bank.device_depth.as_ref().unwrap().texture.clone(),
+        ]
+    };
+    let expected = frame
+        .capture_texture_keys(&textures.iter().collect::<Vec<_>>())
+        .unwrap();
+    assert_eq!(expected.len(), 2);
+    for key in expected {
+        assert_eq!(effects.iter().filter(|write| **write == key).count(), 1);
+    }
+}

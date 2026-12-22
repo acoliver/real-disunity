@@ -313,7 +313,7 @@ impl FrameRenderer {
             color: request
                 .color
                 .then(|| SnapshotImage::from_view(bank.color.clone(), bank.color_view.clone())),
-            linear_depth: request.depth.then(|| {
+            linear_depth: request.depths.linear.then(|| {
                 let target = bank.linear_depth.as_ref().expect("planned linear snapshot");
                 SnapshotImage::from_view(target.texture.clone(), target.view.clone())
             }),
@@ -322,7 +322,7 @@ impl FrameRenderer {
                 .as_ref()
                 .filter(|_| request.device.opaque)
                 .map(|depth| SnapshotImage::from_view(depth.texture.clone(), depth.view.clone())),
-            post_water_depth: request.final_depth.then(|| {
+            post_water_depth: request.depths.post_water.then(|| {
                 let target = bank
                     .post_water_depth
                     .as_ref()

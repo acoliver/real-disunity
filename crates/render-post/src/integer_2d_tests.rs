@@ -765,7 +765,7 @@ fn stamp_rejections_use_buffer_usages_and_identity() {
 }
 
 #[test]
-fn layer_rejections() {
+fn layer_rejects_an_empty_destination() {
     let (device, queue) = crate::gpu_tests::gpu();
     let image = Layer::Image {
         first: 0,
@@ -774,10 +774,17 @@ fn layer_rejections() {
         low_byte_is_alpha: false,
         opacity: 255,
     };
-    assert_eq!(
-        run_layers(&device, &queue, &[1], [0, 1], &[image], false),
-        Err(Integer2dError::EmptyExtent { extent: [0, 1] })
-    );
+    // wgpu refuses a zero-sized texture, and the test device aborts on an
+    // error no scope catches.
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let result = run_layers(&device, &queue, &[1], [0, 1], &[image], false);
+    assert!(pollster::block_on(scope.pop()).is_some());
+    assert_eq!(result, Err(Integer2dError::EmptyExtent { extent: [0, 1] }));
+}
+
+#[test]
+fn layer_rejections() {
+    let (device, queue) = crate::gpu_tests::gpu();
     assert_eq!(
         run_layers(
             &device,
@@ -829,6 +836,11 @@ fn layer_rejections() {
         ),
         Err(Integer2dError::EmptyImage { index: 0 })
     );
+}
+
+#[test]
+fn layer_count_limit_and_shared_source_words() {
+    let (device, queue) = crate::gpu_tests::gpu();
     assert_eq!(
         run_layers(
             &device,

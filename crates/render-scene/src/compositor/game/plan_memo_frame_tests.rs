@@ -213,7 +213,10 @@ fn memoized(rig: &Rig, specs: &[GamePassSpec]) -> Planned {
 fn fresh(rig: &Rig, specs: &[GamePassSpec]) -> Planned {
     plan_frame(rig, specs, |targets, spec, passes, views| {
         targets
-            .plan_pass_uncached(spec, targets.source_pass(spec, passes)?)?
+            .plan_pass_uncached(
+                spec,
+                &*super::plan_memo::source_for_plan(targets, spec, passes)?,
+            )?
             .place(passes, views)
     })
 }
@@ -286,14 +289,14 @@ fn frame(rig: &Rig, specs: &[GamePassSpec], name: &str) -> u64 {
 fn lit_route_frame_writer_starts_with_the_frame_colour_clear() {
     let rig = Rig::new();
     let writer = GamePassSpec::new(GamePlace::BeforeOpaque, 0).writing([ColorOutput::Frame]);
-    let planned = lit_frame(&rig, &[writer], wgpu::Color::BLACK);
+    let planned = lit_frame(&rig, &[writer], wgpu::Color::RED);
     assert_eq!(schedule(&rig, &planned), Ok(()));
 }
 #[test]
 fn an_empty_game_frame_writer_preserves_the_stock_clear() {
     let rig = Rig::new();
     let writer = GamePassSpec::new(GamePlace::BeforeOpaque, 0).writing([ColorOutput::Frame]);
-    let planned = lit_frame(&rig, &[writer], wgpu::Color::BLACK);
+    let planned = lit_frame(&rig, &[writer], wgpu::Color::RED);
     let first = planned
         .passes
         .iter()
@@ -301,7 +304,7 @@ fn an_empty_game_frame_writer_preserves_the_stock_clear() {
         .unwrap();
     assert_eq!(
         first.color.as_ref().unwrap().load,
-        AttachmentLoad::ClearColor(wgpu::Color::BLACK)
+        AttachmentLoad::ClearColor(wgpu::Color::RED)
     );
     assert_eq!(schedule(&rig, &planned), Ok(()));
 }
@@ -313,19 +316,27 @@ fn a_second_game_frame_writer_loads_the_first_writer() {
         GamePassSpec::new(GamePlace::BeforeOpaque, 0).writing([ColorOutput::Frame]),
         GamePassSpec::new(GamePlace::BeforeOpaque, 1).writing([ColorOutput::Frame]),
     ];
-    let planned = lit_frame(&rig, &writers, wgpu::Color::BLACK);
+    let planned = lit_frame(&rig, &writers, wgpu::Color::RED);
     let mut game_writers = planned
         .passes
         .iter()
         .filter(|pass| pass.slot == PassSlot::Game(GamePlace::BeforeOpaque));
     assert_eq!(
         game_writers.next().unwrap().color.as_ref().unwrap().load,
-        AttachmentLoad::ClearColor(wgpu::Color::BLACK)
+        AttachmentLoad::ClearColor(wgpu::Color::RED)
     );
     assert_eq!(
         game_writers.next().unwrap().color.as_ref().unwrap().load,
         AttachmentLoad::Load
     );
+    for slot in [PassSlot::DeferredLighting, PassSlot::Opaque] {
+        let pass = planned
+            .passes
+            .iter()
+            .find(|pass| pass.slot == slot)
+            .unwrap();
+        assert_eq!(pass.color.as_ref().unwrap().load, AttachmentLoad::Load);
+    }
     assert_eq!(schedule(&rig, &planned), Ok(()));
 }
 

@@ -279,6 +279,27 @@ impl TargetShape {
 }
 
 /// Plans one pass through the memo: the memoized plan when the key matches, and the planning
+pub(super) fn source_for_plan<'a>(
+    targets: &GameTargets,
+    spec: &GamePassSpec,
+    passes: &'a [PassDeclaration],
+) -> Result<Cow<'a, PassDeclaration>, FrameError> {
+    let source = targets.source_pass(spec, passes)?;
+    if spec.place != worldrunner_render_post::GamePlace::BeforeOpaque {
+        return Ok(Cow::Borrowed(source));
+    }
+    let Some(lighting_color) = passes
+        .iter()
+        .find(|pass| pass.slot == PassSlot::DeferredLighting)
+        .and_then(|pass| pass.color.as_ref())
+    else {
+        return Ok(Cow::Borrowed(source));
+    };
+    let mut adjusted = source.clone();
+    adjusted.color = Some(lighting_color.clone());
+    Ok(Cow::Owned(adjusted))
+}
+
 /// walk, which records what it computed, otherwise. Either plan is then placed the same way. A
 /// refusal of the walk is never recorded; a refusal to place (a view the frame's table already
 /// names with another texture) depends on the table, not the key, so it is checked on every
@@ -289,18 +310,7 @@ pub(super) fn plan_pass(
     passes: &mut Vec<PassDeclaration>,
     views: &mut PlanningViews<'_>,
 ) -> Result<FeaturePass, FrameError> {
-    let source = targets.source_pass(spec, passes)?;
-    let mut frame_source = Cow::Borrowed(source);
-    if spec.place == worldrunner_render_post::GamePlace::BeforeOpaque
-        && let Some(lighting_color) = passes
-            .iter()
-            .find(|pass| pass.slot == PassSlot::DeferredLighting)
-            .and_then(|pass| pass.color.as_ref())
-    {
-        let mut adjusted = source.clone();
-        adjusted.color = Some(lighting_color.clone());
-        frame_source = Cow::Owned(adjusted);
-    }
+    let frame_source = source_for_plan(targets, spec, passes)?;
     let key = Key::of(targets, &frame_source, spec);
     let memo = targets.plan_memo();
     let hit = memo

@@ -97,15 +97,6 @@ impl CopyGame {
         GamePasses::new().with(Arc::new(Self::new(kind)))
     }
 
-    fn extent(&self) -> TargetExtent {
-        match self.kind {
-            CopyKind::Half | CopyKind::MixedMrt | CopyKind::WrongLiveExtent => {
-                TargetExtent::HalfFrame
-            }
-            _ => TargetExtent::Frame,
-        }
-    }
-
     pub fn patterned_size(&self) -> Option<[u32; 2]> {
         match self.kind {
             CopyKind::Patterned4x4 => Some([4, 4]),
@@ -135,20 +126,6 @@ impl CopyGame {
             w = size[0],
             h = size[1]
         )
-    }
-
-    fn copy_declaration(&self) -> TargetDeclaration {
-        TargetDeclaration::new(COPY, wgpu::TextureFormat::Rgba16Float, self.extent())
-            .with_usage(wgpu::TextureUsages::COPY_SRC)
-    }
-
-    fn source_declaration() -> TargetDeclaration {
-        TargetDeclaration::new(
-            SOURCE,
-            wgpu::TextureFormat::Rgba16Float,
-            TargetExtent::Frame,
-        )
-        .with_usage(wgpu::TextureUsages::COPY_SRC)
     }
 
     fn program_with(
@@ -217,7 +194,7 @@ impl GameFeatureFactory for CopyGame {
     }
 
     fn targets(&self) -> Vec<TargetDeclaration> {
-        vec![self.copy_declaration(), Self::source_declaration()]
+        vec![copy_declaration_of(self.kind), source_declaration()]
     }
 
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
@@ -227,9 +204,9 @@ impl GameFeatureFactory for CopyGame {
             Self::standard_programs(context)
         };
         let output = if self.kind == CopyKind::WrongFormat {
-            TargetDeclaration::new(COPY, wgpu::TextureFormat::Rgba8Unorm, self.extent())
+            TargetDeclaration::new(COPY, wgpu::TextureFormat::Rgba8Unorm, extent_of(self.kind))
         } else {
-            self.copy_declaration()
+            copy_declaration_of(self.kind)
         };
         let copy = OpaqueBoxCopy::new(context, &box_pass_spec(self.kind), &output)?;
         let Some(box_spec) = game_specs(self.kind)
@@ -302,14 +279,17 @@ fn copy_layer(kind: CopyKind) -> worldrunner_render_post::ResourceRef {
     copy_declaration_of(kind).layer(0)
 }
 
-fn source_layer() -> worldrunner_render_post::ResourceRef {
+fn source_declaration() -> TargetDeclaration {
     TargetDeclaration::new(
         SOURCE,
         wgpu::TextureFormat::Rgba16Float,
         TargetExtent::Frame,
     )
     .with_usage(wgpu::TextureUsages::COPY_SRC)
-    .layer(0)
+}
+
+fn source_layer() -> worldrunner_render_post::ResourceRef {
+    source_declaration().layer(0)
 }
 
 /// The single-pass spec the box copy validates against, with the kind's refusal
@@ -374,98 +354,6 @@ fn ordinary_specs(kind: CopyKind) -> Vec<GamePassSpec> {
     ]
 }
 
-/// The one-pass refusal-variation lists, one spec per kind. Kinds handled by
-/// `ordinary_specs` and `mixed_mrt_specs` yield no spec here.
-fn single_pass_specs(kind: CopyKind) -> Vec<GamePassSpec> {
-    single_pass_spec_first(kind)
-        .or_else(|| single_pass_spec_rest(kind))
-        .map_or_else(Vec::new, |spec| vec![spec])
-}
-
-fn single_pass_spec_first(kind: CopyKind) -> Option<GamePassSpec> {
-    let color_read = SnapshotReads {
-        color: true,
-        ..SnapshotReads::NONE
-    };
-    match kind {
-        CopyKind::AbsentSource => Some(
-            GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
-                .writing([ColorOutput::Target(copy_layer(kind))])
-                .reading([source_layer()])
-                .reading_snapshots(color_read),
-        ),
-        CopyKind::ExtraSnapshotRead => Some(
-            GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
-                .writing([ColorOutput::Target(copy_layer(kind))])
-                .reading_snapshots(SnapshotReads {
-                    color: true,
-                    linear_depth: true,
-                    ..SnapshotReads::NONE
-                }),
-        ),
-        CopyKind::ExtraTargetRead => Some(
-            GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
-                .writing([ColorOutput::Target(copy_layer(kind))])
-                .reading([copy_layer(kind)])
-                .reading_snapshots(color_read),
-        ),
-        CopyKind::ExtraMipRead => Some(
-            GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
-                .writing([ColorOutput::Target(copy_layer(kind))])
-                .reading_mips([copy_layer(kind)])
-                .reading_snapshots(color_read),
-        ),
-        CopyKind::ExtraFrameRead => Some(
-            GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
-                .writing([ColorOutput::Target(copy_layer(kind))])
-                .sampling_frame([source_layer()])
-                .reading_snapshots(color_read),
-        ),
-        _ => None,
-    }
-}
-
-fn single_pass_spec_rest(kind: CopyKind) -> Option<GamePassSpec> {
-    let color_read = SnapshotReads {
-        color: true,
-        ..SnapshotReads::NONE
-    };
-    match kind {
-        CopyKind::ExtraOutput => Some(
-            GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
-                .writing([
-                    ColorOutput::Target(copy_layer(kind)),
-                    ColorOutput::Target(source_layer()),
-                ])
-                .reading_snapshots(color_read),
-        ),
-        CopyKind::ExtraDepth => Some(
-            GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
-                .writing([ColorOutput::Target(copy_layer(kind))])
-                .with_depth(worldrunner_render_scene::compositor::DepthAccess::ReadWrite)
-                .reading_snapshots(color_read),
-        ),
-        CopyKind::NoColourRead => Some(
-            GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
-                .writing([ColorOutput::Target(copy_layer(kind))]),
-        ),
-        CopyKind::EarlyReader => Some(
-            GamePassSpec::new(GamePlace::AfterOpaque, 0)
-                .writing([ColorOutput::Target(copy_layer(kind))])
-                .reading_snapshots(color_read),
-        ),
-        CopyKind::WrongFormat => Some(
-            GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
-                .writing([ColorOutput::Target(
-                    TargetDeclaration::new(COPY, wgpu::TextureFormat::Rgba8Unorm, extent_of(kind))
-                        .layer(0),
-                )])
-                .reading_snapshots(color_read),
-        ),
-        _ => None,
-    }
-}
-
 /// The declared pass list for `kind`, in plan order.
 fn game_specs(kind: CopyKind) -> Vec<GamePassSpec> {
     match kind {
@@ -480,7 +368,16 @@ fn game_specs(kind: CopyKind) -> Vec<GamePassSpec> {
         | CopyKind::Patterned1x5
         | CopyKind::Patterned1x1
         | CopyKind::WrongLiveExtent => ordinary_specs(kind),
-        _ => single_pass_specs(kind),
+        CopyKind::AbsentSource => vec![box_pass_spec(kind).reading([source_layer()])],
+        CopyKind::ExtraSnapshotRead
+        | CopyKind::ExtraTargetRead
+        | CopyKind::ExtraMipRead
+        | CopyKind::ExtraFrameRead
+        | CopyKind::ExtraOutput
+        | CopyKind::ExtraDepth
+        | CopyKind::NoColourRead
+        | CopyKind::EarlyReader
+        | CopyKind::WrongFormat => vec![box_pass_spec(kind)],
     }
 }
 

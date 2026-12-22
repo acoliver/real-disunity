@@ -28,6 +28,7 @@ pub struct ReadyDraw {
     draw: Arc<PreparedProgramDraw>,
     group: Option<ExternalGroup>,
 }
+
 impl ReadyDraw {
     /// The pass entry this draw was prepared for.
     pub fn entry(&self) -> PassEntry {

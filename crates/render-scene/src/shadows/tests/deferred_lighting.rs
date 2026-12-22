@@ -142,6 +142,13 @@ fn deferred_lighting_inputs_refuse_when_the_census_has_no_room() {
     let target_bytes = u64::from(viewport.width) * u64::from(viewport.height) * 4 * 2;
     let mut fresh = lit_renderer(&context);
     let target = OffscreenTarget::new(context.device(), viewport).unwrap();
+    // The dropped renderer's resources stay counted until its submission resolves. Counting them
+    // as held would leave their bytes free for the lighting inputs once they are released.
+    context.submission().wait_submitted().unwrap();
+    context
+        .device()
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
     let held = u64::try_from(census.snapshot().total()).unwrap();
     census.set_capacity(held + target_bytes + 1);
     let mut scheduler = crate::compositor::FrameRenderer::new(context.device());

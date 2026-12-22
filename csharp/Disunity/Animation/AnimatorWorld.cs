@@ -62,8 +62,8 @@ internal static class AnimatorWorld
         {
             stateRecords[i] = new DisunityControllerState
             {
-                short_name_hash = Animator.StringToHash(states[i].Name),
-                full_path_hash = Animator.StringToHash("Base Layer." + states[i].Name),
+                short_name_hash = states[i].ShortNameHash,
+                full_path_hash = states[i].FullPathHash,
                 clip = states[i].Clip is { } clip ? RegisterClip(clip) : 0UL,
                 speed = states[i].Speed,
             };

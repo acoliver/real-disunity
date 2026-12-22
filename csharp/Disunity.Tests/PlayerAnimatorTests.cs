@@ -27,7 +27,9 @@ internal static class PlayerAnimatorTests
         var failures = new List<Exception>();
         foreach (Action test in new Action[] { AControllerWithStatesEntersItsDefaultState, PlayEntersAStateAndReportsItsClip,
                      SpeedLivesInTheWorld, RefusedCommandsWarnAndKeepTheState, ClearingTheControllerStopsPlayback,
-                     APlannedControllerWithoutStatesKeepsTodaysAnswers })
+                     APlannedControllerWithoutStatesKeepsTodaysAnswers, CliplessDefaultStateNamedJumpPlays,
+                     OverrideControllerPlaysItsBaseStatesWithReplacementClips, EveryPlayOverloadReachesItsState,
+                     EveryPlayInFixedTimeOverloadReachesItsState, SingleKeyCurvesHoldTheirValue })
         {
             try { test(); Console.WriteLine($"PASS: {test.Method.Name}"); }
             catch (Exception error) { failures.Add(new InvalidOperationException(test.Method.Name, error)); }
@@ -39,8 +41,8 @@ internal static class PlayerAnimatorTests
     private static readonly int Walk = Animator.StringToHash("Walk"), WalkPath = Animator.StringToHash("Base Layer.Walk");
 
     /// <summary>A looping two-second clip moving the animator's object from x 0 to x 2,
-    /// built through the managed clip API. The y and z curves span the same two seconds
-    /// so the clip's length reads 2, not the 0 of a single-key constant.</summary>
+    /// built through the managed clip API. The y and z curves span the same two seconds,
+    /// so the clip's length reads 2 from their keys as well as from x.</summary>
     private static AnimationClip WalkClip()
     {
         var clip = new AnimationClip { name = "Walk", legacy = true, frameRate = 60f, wrapMode = WrapMode.Loop };
@@ -56,7 +58,7 @@ internal static class PlayerAnimatorTests
     {
         var walk = WalkClip();
         var controller = new PlannedAnimatorController([walk], [],
-            [(null, Idle, IdlePath, 1f), (walk, Walk, WalkPath, 1f)], defaultState: 0);
+            [new(null, Idle, IdlePath, 1f), new(walk, Walk, WalkPath, 1f)], defaultState: 0);
         var animator = new GameObject("Walker").AddComponent<Animator>();
         animator.runtimeAnimatorController = controller;
         return (animator, walk);
@@ -155,6 +157,110 @@ internal static class PlayerAnimatorTests
         Expect.That(animator.GetCurrentAnimatorClipInfo(0).Length == 0 && !animator.HasState(0, Walk), "no clips or states");
         animator.speed = 0.5f;
         Expect.Equal(0.5f, animator.speed, "speed still round trips");
+    }
+
+    private static void CliplessDefaultStateNamedJumpPlays()
+    {
+        var walk = WalkClip();
+        var controller = new PlannedAnimatorController([walk], [],
+            [new(null, Animator.StringToHash("Jump"), Animator.StringToHash("Base Layer.Jump"), 1f),
+             new(walk, Walk, WalkPath, 1f)], defaultState: 0);
+        var animator = new GameObject("Jumper").AddComponent<Animator>();
+        var warnings = AnimationTests.Warnings(() => animator.runtimeAnimatorController = controller);
+        Expect.Equal(0, warnings.Count, $"assigning a Jump default warns nothing: {string.Join("|", warnings)}");
+        Expect.Equal(1, animator.layerCount, "the Jump controller has a layer");
+        var state = animator.GetCurrentAnimatorStateInfo(0);
+        Expect.That(state.IsName("Jump") && state.IsName("Base Layer.Jump"), "the default state is Jump");
+        Expect.That(animator.HasState(0, Animator.StringToHash("Jump"))
+            && animator.HasState(0, Animator.StringToHash("Base Layer.Jump"))
+            && animator.HasState(0, Walk), "HasState answers for Jump and Walk");
+        var playWarnings = AnimationTests.Warnings(() => animator.Play("Jump"));
+        Expect.Equal(0, playWarnings.Count, $"Play(Jump) does not warn: {string.Join("|", playWarnings)}");
+        Expect.That(animator.GetCurrentAnimatorStateInfo(0).IsName("Jump"), "Play(Jump) enters Jump");
+    }
+
+    private static void OverrideControllerPlaysItsBaseStatesWithReplacementClips()
+    {
+        var walk = WalkClip();
+        var baseController = new PlannedAnimatorController([walk], [],
+            [new(null, Idle, IdlePath, 1f), new(walk, Walk, WalkPath, 2f)], defaultState: 0);
+        var replacement = new AnimationClip { name = "ReplacementWalk", legacy = true, frameRate = 60f, wrapMode = WrapMode.Loop };
+        replacement.SetCurve("", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 2f, 4f));
+        replacement.SetCurve("", typeof(Transform), "localPosition.y", AnimationCurve.Linear(0f, 0f, 2f, 0f));
+        replacement.SetCurve("", typeof(Transform), "localPosition.z", AnimationCurve.Linear(0f, 0f, 2f, 0f));
+        var overrides = new AnimatorOverrideController(baseController);
+        overrides[walk] = replacement;
+        var animator = new GameObject("Overridden").AddComponent<Animator>();
+        var warnings = AnimationTests.Warnings(() => animator.runtimeAnimatorController = overrides);
+        Expect.Equal(0, warnings.Count, $"assigning the override warns nothing: {string.Join("|", warnings)}");
+        var state = animator.GetCurrentAnimatorStateInfo(0);
+        Expect.That(state.IsName("Idle") && state.IsName("Base Layer.Idle"), "the default state is the clipless Idle");
+        Expect.Equal(0, animator.GetCurrentAnimatorClipInfo(0).Length, "the clipless default reports no clip");
+        Expect.That(animator.HasState(0, Idle) && animator.HasState(0, IdlePath)
+            && animator.HasState(0, Walk) && animator.HasState(0, WalkPath), "HasState answers for both states");
+        animator.Play("Walk");
+        var clips = animator.GetCurrentAnimatorClipInfo(0);
+        Expect.That(clips.Length == 1 && ReferenceEquals(clips[0].clip, replacement), "Play(Walk) reports the replacement clip");
+        Expect.Equal(2f, animator.GetCurrentAnimatorStateInfo(0).speed, "the base state speed survives the override");
+    }
+
+    private static void EveryPlayOverloadReachesItsState()
+    {
+        var (animator, _) = Walker();
+        animator.Play("Idle");
+        Expect.Equal(Idle, animator.GetCurrentAnimatorStateInfo(0).shortNameHash, "Play(name)");
+        animator.Play("Walk", 0);
+        Expect.Equal(Walk, animator.GetCurrentAnimatorStateInfo(0).shortNameHash, "Play(name, layer)");
+        animator.Play("Base Layer.Idle", 0, 0.5f);
+        var state = animator.GetCurrentAnimatorStateInfo(0);
+        Expect.That(state.shortNameHash == Idle && state.normalizedTime == 0f, "Play(name, layer, time) by full path");
+        animator.Play(Walk);
+        Expect.Equal(Walk, animator.GetCurrentAnimatorStateInfo(0).shortNameHash, "Play(hash)");
+        animator.Play(Idle, 0);
+        Expect.Equal(Idle, animator.GetCurrentAnimatorStateInfo(0).shortNameHash, "Play(hash, layer)");
+        animator.Play(WalkPath, 0, 0.5f);
+        state = animator.GetCurrentAnimatorStateInfo(0);
+        Expect.That(state.shortNameHash == Walk && state.normalizedTime == 0.5f, "Play(hash, layer, time) by full-path hash");
+    }
+
+    private static void EveryPlayInFixedTimeOverloadReachesItsState()
+    {
+        var (animator, _) = Walker();
+        animator.PlayInFixedTime("Idle");
+        Expect.Equal(Idle, animator.GetCurrentAnimatorStateInfo(0).shortNameHash, "PlayInFixedTime(name)");
+        animator.PlayInFixedTime("Walk", 0);
+        Expect.Equal(Walk, animator.GetCurrentAnimatorStateInfo(0).shortNameHash, "PlayInFixedTime(name, layer)");
+        animator.PlayInFixedTime("Base Layer.Idle", 0, 1f);
+        var state = animator.GetCurrentAnimatorStateInfo(0);
+        Expect.That(state.shortNameHash == Idle && state.normalizedTime == 0f, "PlayInFixedTime(name, layer, seconds) by full path");
+        animator.PlayInFixedTime(Walk);
+        Expect.Equal(Walk, animator.GetCurrentAnimatorStateInfo(0).shortNameHash, "PlayInFixedTime(hash)");
+        animator.PlayInFixedTime(Idle, 0);
+        Expect.Equal(Idle, animator.GetCurrentAnimatorStateInfo(0).shortNameHash, "PlayInFixedTime(hash, layer)");
+        animator.PlayInFixedTime(WalkPath, 0, 1f);
+        state = animator.GetCurrentAnimatorStateInfo(0);
+        Expect.That(state.shortNameHash == Walk && state.normalizedTime == 0.5f, "PlayInFixedTime(hash, layer, seconds) by full-path hash");
+    }
+
+    private static void SingleKeyCurvesHoldTheirValue()
+    {
+        var clip = new AnimationClip { name = "SingleKey", legacy = true, frameRate = 60f, wrapMode = WrapMode.Loop };
+        clip.SetCurve("", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 2f, 2f));
+        clip.SetCurve("", typeof(Transform), "localPosition.y", new AnimationCurve(new Keyframe(0f, 3f)));
+        clip.SetCurve("", typeof(Transform), "localPosition.z", new AnimationCurve(new Keyframe(0f, -1f)));
+        Expect.Equal(2f, clip.length, "the length spans the x curve's keys");
+        var controller = new PlannedAnimatorController([clip], [],
+            [new(clip, Animator.StringToHash("SingleKey"), Animator.StringToHash("Base Layer.SingleKey"), 1f)], defaultState: 0);
+        var animator = new GameObject("SingleKey").AddComponent<Animator>();
+        animator.runtimeAnimatorController = controller;
+        animator.Play("SingleKey");
+        DisunityHost.Step(0f);
+        DisunityHost.Step(1f / 3f);
+        DisunityHost.Step(1f / 6f);
+        var position = animator.transform.localPosition;
+        Expect.That(Math.Abs(position.x - 0.5f) < 1e-4f, $"x advances half a second: {position.x}");
+        Expect.That(Math.Abs(position.y - 3f) < 1e-4f, $"a single-key y curve holds its value: {position.y}");
+        Expect.That(Math.Abs(position.z + 1f) < 1e-4f, $"a single-key z curve holds its value: {position.z}");
     }
 
     private static JsonArray Floats(params float[] values) => new(values.Select(v => (JsonNode)JsonValue.Create(v)!).ToArray());
@@ -446,7 +552,7 @@ internal static class PlayerAnimatorTests
         var definitions = Enumerable.Range(0, 200)
             .Select(i => new AnimatorControllerParameter($"Parameter{i}", 1000 + i, AnimatorControllerParameterType.Int) { defaultInt = i })
             .ToArray();
-        var animator = new Animator { runtimeAnimatorController = new PlannedAnimatorController([], definitions, [], 0) };
+        var animator = new Animator { runtimeAnimatorController = new PlannedAnimatorController([], definitions, new PlannedAnimatorState[0], 0) };
         Expect.Equal(200, animator.parameterCount, "all slots are present");
         foreach (var definition in definitions)
         {
@@ -484,7 +590,7 @@ internal static class PlayerAnimatorTests
                 new("Speed", 7, AnimatorControllerParameterType.Int) { defaultInt = 22 },
                 new("Speed", 8, AnimatorControllerParameterType.Float) { defaultFloat = 0.5f },
                 new("Rate", 7, AnimatorControllerParameterType.Float) { defaultFloat = 0.75f },
-            ], [], 0),
+            ], new PlannedAnimatorState[0], 0),
         };
         Expect.Equal(11, animator.GetInteger("Speed"), "duplicate names select the first matching slot");
         Expect.Equal(11, animator.GetInteger(7), "duplicate hashes select the first matching slot");

@@ -238,6 +238,23 @@ pub enum PlanComponent {
         #[serde(flatten)]
         renderer: crate::renderers::PlanRenderer,
     },
+    /// A particle system's authored settings in a player scene or prefab.
+    ParticleSystem(crate::player_particles::PlanParticleSystem),
+    /// A particle renderer's shared and particle-specific settings.
+    ParticleSystemRenderer {
+        #[serde(flatten)]
+        renderer: crate::renderers::PlanRenderer,
+        render_mode: u8,
+        min_particle_size: f32,
+        max_particle_size: f32,
+        camera_velocity_scale: f32,
+        velocity_scale: f32,
+        length_scale: f32,
+        sorting_fudge: f32,
+        alignment: i32,
+        pivot: [f32; 3],
+        meshes: Vec<Option<usize>>,
+    },
     /// A skinned mesh renderer of a player scene or prefab: the asset index of its mesh, and
     /// the object index of each bone and of the root bone. A mesh or a bone the plan does not
     /// hold, and a bone slot left empty, is `None`.

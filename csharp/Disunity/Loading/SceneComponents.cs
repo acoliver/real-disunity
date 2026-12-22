@@ -30,6 +30,8 @@ internal sealed partial class SceneLoader
         "Animator" => Animator(owner, value),
         "MeshRenderer" => MeshRenderer(owner, value),
         "SkinnedMeshRenderer" => SkinnedMeshRenderer(owner, value),
+        "ParticleSystem" => owner.AddComponent<ParticleSystem>(),
+        "ParticleSystemRenderer" => owner.GetComponent<ParticleSystemRenderer>() ?? owner.AddComponent<ParticleSystemRenderer>(),
         "UniversalAdditionalCameraData" => CameraData(owner, value, where),
         "Script" => Script(owner, value, where),
         "Unsupported" => Unbuilt(where, $"{value.Str("class")} components are not built yet"),

@@ -1,7 +1,8 @@
 //! GPU tests for the integer 2D passes. All expectations are hand computed
 //! from the spec; the reference file is read through `serde_json` and run
 //! case by case.
-use crate::{Integer2dError, Layer, Sprite, SpriteMode, compose_layers, stamp_sprites};
+use crate::{Integer2dError, Layer, LayerCompositePass, Sprite, SpriteMode, SpriteStampPass};
+use wgpu::util::DeviceExt;
 use serde_json::Value;
 
 const FULL_CLIP: [i32; 4] = [-1_000, -1_000, 1_000, 1_000];
@@ -11,9 +12,10 @@ fn words_to_bytes(words: &[u32]) -> Vec<u8> {
 }
 
 fn buffer(device: &wgpu::Device, words: &[u32], usage: wgpu::BufferUsages) -> wgpu::Buffer {
+    let bytes = if words.is_empty() { 0u32.to_le_bytes().to_vec() } else { words_to_bytes(words) };
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("integer 2d test buffer"),
-        contents: &words_to_bytes(words),
+        contents: &bytes,
         usage,
     })
 }
@@ -57,10 +59,7 @@ fn run_stamp(
     );
     let destination = storage(device, &destination_words);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    let result = stamp_sprites(device, &mut encoder, &source, &destination, extent, sprites);
-    if result.is_err() {
-        return result;
-    }
+    SpriteStampPass::new(device).stamp(device, &mut encoder, &source, &destination, extent, sprites)?;
     queue.submit([encoder.finish()]);
     let read = read_words(device, queue, &destination);
     Ok(read[..usize::try_from(extent[0]).unwrap() * usize::try_from(extent[1]).unwrap()].to_vec())
@@ -94,18 +93,9 @@ fn run_layers(
     let pixels = storage(device, source);
     let texture = output_texture(device, extent);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    let result = compose_layers(
-        device,
-        &mut encoder,
-        &pixels,
-        &texture,
-        extent,
-        layers,
-        flip,
-    );
-    if result.is_err() {
-        return result;
-    }
+    LayerCompositePass::new(device).compose(
+        device, &mut encoder, &pixels, &texture, extent, layers, flip,
+    )?;
     queue.submit([encoder.finish()]);
     let mut readback = crate::Readback::new(
         device,
@@ -174,12 +164,16 @@ fn colour_key_skips_exact_word_and_zeroes_low_byte_of_others() {
 #[test]
 fn palette_uses_low_byte_index_and_skips_key_index_before_lookup() {
     let (device, queue) = crate::gpu_tests::gpu();
-    // Palette at word 4: index 1 -> 0x11223344, index 2 -> 0x55667788.
+    // Palette at word 4: index 1 -> word 5 and index 2 -> word 6.
     // The key index 2 must be skipped even though a palette entry exists.
+    let mut source = vec![0u32; 260];
+    source[..4].copy_from_slice(&[1, 2, 1, 9]);
+    source[5] = 0x1122_3344;
+    source[6] = 0x5566_7788;
     let got = run_stamp(
         &device,
         &queue,
-        &[
+        &source,
             0x0000_0001,
             0x0000_0002,
             0x0000_0001,
@@ -197,15 +191,7 @@ fn palette_uses_low_byte_index_and_skips_key_index_before_lookup() {
     let got = run_stamp(
         &device,
         &queue,
-        &[
-            0x0000_0001,
-            0x0000_0002,
-            0x0000_0001,
-            0x0000_0009,
-            0xCCCC_CCCC,
-            0x1122_3344,
-            0x5566_7788,
-        ],
+        &source,
         &[0xDDDD_DDDD; 2],
         [2, 1],
         &[Sprite::palette(0, 2, [2, 1], [0, 0], FULL_CLIP, None, 4)],
@@ -311,6 +297,35 @@ fn empty_list_and_offscreen_sprite_draw_nothing() {
         .unwrap(),
         [0x5555_5555]
     );
+#[test]
+fn rgba8_storage_preserves_every_integer_channel_value() {
+    let (device, queue) = crate::gpu_tests::gpu();
+    let source: Vec<u32> = (0..=255).map(|v| (v << 24) | (v << 16) | (v << 8) | v).collect();
+    let got = run_layers(&device, &queue, &source, [256, 1], &[Layer::Image {
+        first: 0, size: [256, 1], clip: [0, 0, 256, 1], low_byte_is_alpha: true, opacity: 255,
+    }], false).unwrap();
+    for (value, pixel) in got.chunks_exact(4).enumerate() {
+        assert_eq!(pixel, [value as u8; 4], "channel value {value}");
+    }
+}
+
+#[test]
+fn sprite_and_layer_passes_share_one_encoder_submission() {
+    let (device, queue) = crate::gpu_tests::gpu();
+    let source = storage(&device, &[0xC864_32FF]);
+    let destination = storage(&device, &[0]);
+    let texture = output_texture(&device, [1, 1]);
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    SpriteStampPass::new(&device).stamp(&device, &mut encoder, &source, &destination, [1, 1],
+        &[Sprite::opaque(0, 1, [1, 1], [0, 0], [0, 0, 1, 1])]).unwrap();
+    LayerCompositePass::new(&device).compose(&device, &mut encoder, &destination, &texture, [1, 1],
+        &[Layer::Image { first: 0, size: [1, 1], clip: [0, 0, 1, 1], low_byte_is_alpha: false, opacity: 255 }], false).unwrap();
+    queue.submit([encoder.finish()]);
+    let mut readback = crate::Readback::new(&device, crate::FrameConfig::new([1, 1], wgpu::TextureFormat::Rgba8Unorm, 1), 1_000_000).unwrap();
+    let result = readback.read(&device, &crate::test_authority(&queue), &texture).unwrap();
+    assert_eq!(result, [200, 100, 50, 255]);
+}
+
 }
 
 #[test]
@@ -481,7 +496,7 @@ fn stamp_rejections() {
         let source = storage(&device, &[1]);
         let destination = storage(&device, &[0]);
         assert_eq!(
-            stamp_sprites(
+            SpriteStampPass::new(&device).stamp(
                 &device,
                 &mut encoder,
                 &source,
@@ -558,13 +573,9 @@ fn stamp_rejections() {
             &[1],
             &[0],
             [1, 1],
-            &[Sprite {
-                mode: SpriteMode::ColourKey,
-                key: None,
-                ..good
-            }],
+            &[Sprite { mode: SpriteMode::ColourKey(1), ..good }],
         ),
-        Err(Integer2dError::MissingKey { index: 0 })
+        Ok(vec![0])
     );
     assert_eq!(
         run_stamp(
@@ -573,14 +584,9 @@ fn stamp_rejections() {
             &[1],
             &[0],
             [1, 1],
-            &[Sprite {
-                mode: SpriteMode::Palette,
-                key: Some(300),
-                palette: Some(0),
-                ..good
-            }],
+            &[Sprite { mode: SpriteMode::Palette { key: Some(1), first: 0 }, ..good }],
         ),
-        Err(Integer2dError::KeyIndex { index: 0, key: 300 })
+        Err(Integer2dError::PaletteOutside { index: 0 })
     );
     assert_eq!(
         run_stamp(&device, &queue, &[1], &[0], [1, 1], &vec![good; 1_025]),
@@ -606,19 +612,20 @@ fn stamp_rejections_use_buffer_usages_and_identity() {
     let source = buffer(&device, &[1], wgpu::BufferUsages::COPY_DST);
     let destination = storage(&device, &[0]);
     assert_eq!(
-        stamp_sprites(&device, &mut encoder, &source, &destination, [1, 1], &[]),
+        SpriteStampPass::new(&device).stamp(&device, &mut encoder, &source, &destination, [1, 1], &[]),
         Err(Integer2dError::SourceUsage)
     );
     let source = storage(&device, &[1]);
     let destination = buffer(&device, &[0], wgpu::BufferUsages::COPY_DST);
     assert_eq!(
-        stamp_sprites(&device, &mut encoder, &source, &destination, [1, 1], &[]),
+        SpriteStampPass::new(&device).stamp(&device, &mut encoder, &source, &destination, [1, 1], &[]),
         Err(Integer2dError::DestinationUsage)
     );
     let shared = storage(&device, &[0]);
+    let cloned_handle = shared.clone();
     assert_eq!(
-        stamp_sprites(&device, &mut encoder, &shared, &shared, [1, 1], &[]),
-        Err(Integer2dError::SameBuffer { index: 0 })
+        SpriteStampPass::new(&device).stamp(&device, &mut encoder, &shared, &cloned_handle, [1, 1], &[]),
+        Err(Integer2dError::SameBuffer)
     );
     let _ = &queue;
 }
@@ -716,13 +723,13 @@ fn layer_rejections_use_pixel_usage_and_destination() {
     let pixels = buffer(&device, &[1], wgpu::BufferUsages::COPY_DST);
     let texture = output_texture(&device, [1, 1]);
     assert_eq!(
-        compose_layers(&device, &mut encoder, &pixels, &texture, [1, 1], &[], false),
+        LayerCompositePass::new(&device).compose(&device, &mut encoder, &pixels, &texture, [1, 1], &[], false),
         Err(Integer2dError::PixelUsage)
     );
     let pixels = storage(&device, &[1]);
     let wrong = output_texture(&device, [2, 1]);
     assert_eq!(
-        compose_layers(&device, &mut encoder, &pixels, &wrong, [1, 1], &[], false),
+        LayerCompositePass::new(&device).compose(&device, &mut encoder, &pixels, &wrong, [1, 1], &[], false),
         Err(Integer2dError::DestinationTexture {
             width: 1,
             height: 1
@@ -763,29 +770,21 @@ fn extent(value: &Value) -> [u32; 2] {
 }
 
 fn sprite_from_json(value: &Value) -> Sprite {
-    let mode = match value["mode"].as_str().unwrap() {
-        "opaque" => SpriteMode::Opaque,
-        "key" => SpriteMode::ColourKey,
-        "palette" => SpriteMode::Palette,
-        other => panic!("unknown mode {other}"),
-    };
     let clip_array = pairs(&value["clip"]);
     let clip = [clip_array[0], clip_array[1], clip_array[2], clip_array[3]];
     let origin_array = pairs(&value["origin"]);
     let origin = [origin_array[0], origin_array[1]];
     let size = extent(&value["size"]);
-    let key = value["key"].as_u64().map(|key| key as u32);
-    let palette = value["palette"].as_u64().map(|palette| palette as u32);
-    Sprite {
-        first: value["first"].as_u64().unwrap() as u32,
-        stride: value["stride"].as_u64().unwrap() as u32,
-        size,
-        origin,
-        clip,
-        mode,
-        key,
-        palette,
-    }
+    let mode = match value["mode"].as_str().unwrap() {
+        "opaque" => SpriteMode::Opaque,
+        "key" => SpriteMode::ColourKey(value["key"].as_u64().unwrap() as u32),
+        "palette" => SpriteMode::Palette {
+            key: value["key"].as_u64().map(|key| key as u8),
+            first: value["palette"].as_u64().unwrap() as u32,
+        },
+        other => panic!("unknown mode {other}"),
+    };
+    Sprite { first: value["first"].as_u64().unwrap() as u32, stride: value["stride"].as_u64().unwrap() as u32, size, origin, clip, mode }
 }
 
 fn layer_from_json(value: &Value) -> Layer {

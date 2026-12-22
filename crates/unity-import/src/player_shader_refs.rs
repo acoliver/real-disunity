@@ -23,7 +23,7 @@ use worldrunner_unity_serialized::{
 
 use crate::{
     plan::PlanAsset,
-    player_animators::{decode_animation, plan_decoded},
+    player_animators::{check_class, decode_animation, plan_decoded},
     player_compute::{decode_compute_shader, unplanned_reference as unplanned_compute_reference},
     player_files::PlayerFiles,
     player_materials::{
@@ -340,7 +340,10 @@ impl SceneSource {
         let asset = plan_decoded(
             key,
             decoded,
-            &mut |owner: &Path, pptr: PPtr| self.asset(owner, pptr),
+            &mut |owner: &Path, pptr: PPtr, expected| {
+                check_class(&mut self.files, owner, pptr, expected)?;
+                self.asset(owner, pptr)
+            },
             &mut notes,
         );
         self.differences.append(&mut notes);

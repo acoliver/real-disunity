@@ -544,6 +544,78 @@ fn a_scene_override_naming_itself_as_base_binds_null_and_is_named_without_loopin
 }
 
 #[test]
+fn a_scene_controller_listing_an_override_controller_binds_null_and_is_named() {
+    let mut objects = prefab(2, "Hero", &plain(2, ptr(0, 20)));
+    objects.push(object(
+        &TYPES,
+        20,
+        ClassId::ANIMATOR_CONTROLLER,
+        controller("Base", &[ptr(0, 30), ptr(0, 21)]),
+    ));
+    objects.push(object(
+        &TYPES,
+        21,
+        ClassId::ANIMATOR_OVERRIDE_CONTROLLER,
+        override_controller("Nets Animator", ptr(0, 20), &[(ptr(0, 30), ptr(0, 0))]),
+    ));
+    objects.push(object(&TYPES, 30, ClassId::ANIMATION_CLIP, clip("Walk")));
+    let (_dir, plan) = scene_plan(objects);
+    let (base, base_json) = scene_named(&plan, "AnimatorController", "Base");
+    let (walk, _) = scene_named(&plan, "AnimationClip", "Walk");
+    assert_eq!(scene_component(&plan, 0)["controller"], Json::from(base));
+    assert_eq!(base_json["clips"], json!([walk, Json::Null]));
+    assert_eq!(
+        plan.differences,
+        vec![
+            "animator controller Base: clip references AnimatorOverrideController object 21 of file 0, which is not an AnimationClip",
+        ]
+    );
+}
+
+#[test]
+fn a_scene_override_with_a_wrong_typed_base_and_original_binds_null_and_names_them() {
+    let mut objects = prefab(2, "Hero", &plain(2, ptr(0, 20)));
+    objects.push(object(
+        &TYPES,
+        20,
+        ClassId::ANIMATOR_OVERRIDE_CONTROLLER,
+        override_controller(
+            "Nets Animator",
+            ptr(0, 30),
+            &[(ptr(0, 21), ptr(0, 32)), (ptr(0, 32), ptr(0, 0))],
+        ),
+    ));
+    objects.push(object(
+        &TYPES,
+        21,
+        ClassId::ANIMATOR_CONTROLLER,
+        controller("Base", &[ptr(0, 32)]),
+    ));
+    objects.push(object(&TYPES, 30, ClassId::ANIMATION_CLIP, clip("Walk")));
+    objects.push(object(&TYPES, 32, ClassId::ANIMATION_CLIP, clip("Idle")));
+    let (_dir, plan) = scene_plan(objects);
+    let (_, nets) = scene_named(&plan, "AnimatorOverrideController", "Nets Animator");
+    let (idle, _) = scene_named(&plan, "AnimationClip", "Idle");
+    assert_eq!(
+        nets,
+        json!({
+            "type": "AnimatorOverrideController", "name": "Nets Animator", "base_controller": Json::Null,
+            "overrides": [
+                {"original": Json::Null, "replacement": idle},
+                {"original": idle, "replacement": Json::Null},
+            ],
+        })
+    );
+    assert_eq!(
+        plan.differences,
+        vec![
+            "animator override controller Nets Animator: base controller references AnimationClip object 30 of file 0, which is not an AnimatorController",
+            "animator override controller Nets Animator: original clip references AnimatorController object 21 of file 0, which is not an AnimationClip",
+        ]
+    );
+}
+
+#[test]
 fn a_scene_of_mutually_based_overrides_plans_both_with_the_cycle_named() {
     let mut objects = prefab(2, "Hero", &plain(2, ptr(0, 20)));
     objects.push(object(

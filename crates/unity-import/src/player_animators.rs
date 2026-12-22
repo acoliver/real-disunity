@@ -24,6 +24,7 @@ use crate::{
     plan::{PlanAsset, PlanComponent},
     player_files::PlayerFiles,
     player_resources::{ObjectKey, Registry, ResourceAsset},
+    player_shader_refs::class_of,
 };
 
 /// A clip of an override controller's base and the clip that replaces it; a null replacement
@@ -120,25 +121,56 @@ pub(crate) fn decode_animation(
     Ok(Decoded::Override(files.open_path(file)?.decode(*path_id)?))
 }
 
-/// A reference from the animation object `key`, resolved by `resolve` and noted in `notes`
-/// with `place` when it cannot be held; `None` for a null reference.
+/// The classes a clip reference may name, and those a base controller reference may name. The
+/// first of each is the one a refusal names.
+const CLIP: &[ClassId] = &[ClassId::ANIMATION_CLIP];
+const CONTROLLER: &[ClassId] = &[
+    ClassId::ANIMATOR_CONTROLLER,
+    ClassId::ANIMATOR_OVERRIDE_CONTROLLER,
+];
+
+/// Refuses a reference to an object of a class other than those in `expected`, so that a loader
+/// never receives the index of the wrong kind of asset. A reference to an object that no file
+/// holds passes, and resolving it reports why.
+pub(crate) fn check_class(
+    files: &mut PlayerFiles,
+    owner: &std::path::Path,
+    pptr: PPtr,
+    expected: &[ClassId],
+) -> Result<(), String> {
+    let Ok(file) = files.referenced_file(owner, pptr) else {
+        return Ok(());
+    };
+    match class_of(files, &(file, pptr.path_id)) {
+        Some(found) if !expected.contains(&found) => Err(format!(
+            "references {found} object {} of file {}, which is not an {}",
+            pptr.path_id, pptr.file_id, expected[0]
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// A reference from the animation object `key` to one of the `expected` classes, resolved by
+/// `resolve` and noted in `notes` with `place` when it cannot be held; `None` for a null
+/// reference.
 fn resolve_reference(
-    resolve: &mut dyn FnMut(&std::path::Path, PPtr) -> Result<usize, String>,
+    resolve: &mut dyn FnMut(&std::path::Path, PPtr, &'static [ClassId]) -> Result<usize, String>,
     key: &ObjectKey,
     pptr: PPtr,
+    expected: &'static [ClassId],
     place: &str,
     notes: &mut Vec<String>,
 ) -> Option<usize> {
     if pptr.is_null() {
         return None;
     }
-    resolve(&key.0, pptr)
+    resolve(&key.0, pptr, expected)
         .map_err(|cause| notes.push(format!("{place} {cause}")))
         .ok()
 }
 
 fn plan_clip_override(
-    resolve: &mut dyn FnMut(&std::path::Path, PPtr) -> Result<usize, String>,
+    resolve: &mut dyn FnMut(&std::path::Path, PPtr, &'static [ClassId]) -> Result<usize, String>,
     key: &ObjectKey,
     pair: (PPtr, PPtr),
     place: &str,
@@ -150,6 +182,7 @@ fn plan_clip_override(
             resolve,
             key,
             original,
+            CLIP,
             &format!("{place} original clip"),
             notes,
         ),
@@ -157,6 +190,7 @@ fn plan_clip_override(
             resolve,
             key,
             replacement,
+            CLIP,
             &format!("{place} replacement clip"),
             notes,
         ),
@@ -166,11 +200,11 @@ fn plan_clip_override(
 /// The planned controller asset for the decoded animation object `key`, resolving each
 /// reference with `resolve` and noting the ones it cannot hold in `notes`. Dependencies are
 /// resolved before the asset that names them, so a caller that plans as it resolves keeps
-/// them before it.
+/// them before it. `resolve` is given the classes a reference may name and refuses others.
 pub(crate) fn plan_decoded(
     key: &ObjectKey,
     decoded: Decoded,
-    resolve: &mut dyn FnMut(&std::path::Path, PPtr) -> Result<usize, String>,
+    resolve: &mut dyn FnMut(&std::path::Path, PPtr, &'static [ClassId]) -> Result<usize, String>,
     notes: &mut Vec<String>,
 ) -> PlanAsset {
     match decoded {
@@ -180,7 +214,7 @@ pub(crate) fn plan_decoded(
             let clips = controller
                 .clips
                 .iter()
-                .map(|&clip| resolve_reference(resolve, key, clip, &place, notes))
+                .map(|&clip| resolve_reference(resolve, key, clip, CLIP, &place, notes))
                 .collect();
             PlanAsset::AnimatorController {
                 name: controller.name,
@@ -194,6 +228,7 @@ pub(crate) fn plan_decoded(
                 resolve,
                 key,
                 controller.base_controller,
+                CONTROLLER,
                 &format!("{place} base controller"),
                 notes,
             );
@@ -234,7 +269,10 @@ pub(crate) fn plan_animation_asset(
     let asset = plan_decoded(
         key,
         decoded,
-        &mut |owner, pptr| registry.asset_index(owner, pptr),
+        &mut |owner, pptr, expected| {
+            check_class(&mut registry.files, owner, pptr, expected)?;
+            registry.asset_index(owner, pptr)
+        },
         &mut notes,
     );
     registry.notes.append(&mut notes);

@@ -144,16 +144,17 @@ fn rotation(curves: &[Option<Curve>; 4], time: f64, current: Quat) -> Option<Qua
     }
     let current = current.to_array();
     let sampled = sampled_channels(curves, time, current);
-    let (animated_sq, unanimated_sq) = curves.iter().zip(&sampled).fold(
-        (0.0, 0.0),
-        |(animated, unanimated), (curve, value)| {
-            if curve.is_some() {
-                (animated + value * value, unanimated)
-            } else {
-                (animated, unanimated + value * value)
-            }
-        },
-    );
+    let (animated_sq, unanimated_sq) =
+        curves
+            .iter()
+            .zip(&sampled)
+            .fold((0.0, 0.0), |(animated, unanimated), (curve, value)| {
+                if curve.is_some() {
+                    (animated + value * value, unanimated)
+                } else {
+                    (animated, unanimated + value * value)
+                }
+            });
     if unanimated_sq > f64::EPSILON && animated_sq < 1.0 {
         let scale = (1.0 - animated_sq).sqrt() / unanimated_sq.sqrt();
         let mut assembled = sampled;

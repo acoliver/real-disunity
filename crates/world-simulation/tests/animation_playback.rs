@@ -791,7 +791,10 @@ fn a_weighted_curve_with_extreme_slopes_stays_finite() {
     }
     let x = world.local_transform(rig.hip).unwrap().translation.x;
     assert!(x.is_finite(), "extreme weighted slopes stay finite: {x}");
-    assert!(x >= 0.0 && x <= 1.0, "the sample stays between the keys: {x}");
+    assert!(
+        x >= 0.0 && x <= 1.0,
+        "the sample stays between the keys: {x}"
+    );
     let state = world
         .animator_state(rig.animator)
         .unwrap()
@@ -856,12 +859,8 @@ fn a_sparse_quaternion_curve_holds_while_paused() {
     let mut clip = swing_clip();
     clip.wrap = WrapMode::Clamp;
     clip.curves.truncate(1);
-    clip.curves[0].target = CurveTarget::Rotation([
-        Some(line(&[(0.0, 0.0), (1.0, 0.5)])),
-        None,
-        None,
-        None,
-    ]);
+    clip.curves[0].target =
+        CurveTarget::Rotation([Some(line(&[(0.0, 0.0), (1.0, 0.5)])), None, None, None]);
     let clip = world.add_animation_clip(clip).unwrap();
     let controller = world
         .add_animator_controller(AnimatorController {
@@ -908,12 +907,8 @@ fn a_sparse_rotation_with_an_animated_channel_holds_while_paused() {
     let mut clip = swing_clip();
     clip.wrap = WrapMode::Clamp;
     clip.curves.truncate(1);
-    clip.curves[0].target = CurveTarget::Rotation([
-        Some(line(&[(0.0, 0.0), (1.0, 0.5)])),
-        None,
-        None,
-        None,
-    ]);
+    clip.curves[0].target =
+        CurveTarget::Rotation([Some(line(&[(0.0, 0.0), (1.0, 0.5)])), None, None, None]);
     let clip = world.add_animation_clip(clip).unwrap();
     let controller = world
         .add_animator_controller(AnimatorController {

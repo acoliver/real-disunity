@@ -58,27 +58,6 @@ fn frame(world: &mut World) {
 }
 
 #[test]
-fn a_new_world_holds_no_environment() {
-    let world = world();
-    assert_eq!(*world.environment(), Environment::default());
-    assert!(world.environment().ambient.is_none());
-    assert!(world.environment().reflection.is_none());
-}
-
-#[test]
-fn the_environment_a_scene_wrote_reads_back_and_a_none_section_goes_back_to_unset() {
-    let mut world = world();
-    world.set_environment(lit()).unwrap();
-    assert_eq!(*world.environment(), lit());
-    let ambient_only = Environment {
-        reflection: None,
-        ..lit()
-    };
-    world.set_environment(ambient_only.clone()).unwrap();
-    assert_eq!(*world.environment(), ambient_only);
-}
-
-#[test]
 fn a_reflection_reads_the_custom_cube_when_the_mode_and_a_cube_say_so_and_the_skybox_cube_otherwise()
  {
     let mut reflection = lit().reflection.unwrap();

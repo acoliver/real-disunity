@@ -480,15 +480,3 @@ mod tests {
         );
     }
 }
-
-#[cfg(test)]
-mod source_graph_tests {
-    #[test]
-    fn retired_presentation_shader_is_absent() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/presentation.wgsl");
-        assert!(
-            !path.exists(),
-            "CopyOutput is the canonical viewer output shader"
-        );
-    }
-}

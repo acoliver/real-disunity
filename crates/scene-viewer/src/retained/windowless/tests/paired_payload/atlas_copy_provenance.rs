@@ -6,16 +6,9 @@ mod atlas_writer;
 #[path = "original_producer.rs"]
 mod original_producer;
 
-use self::atlas_writer::AuthoredAtlasDrawExpectation;
-use super::atlas_writes;
-use worldrunner_render_post::AttachmentLoad;
-use worldrunner_render_post::contracts::{
-    AccessMode as NativeAccessMode, BufferUseKind, CheckedView, NativeOperationKind,
-    NativeOperationRow, NativeTrace, RasterId, TextureRange, UseKind,
-};
-use worldrunner_render_program::{offscreen::AdmittedRosterEntry, unity::offscreen::PairedAtlas};
+use worldrunner_render_post::contracts::{NativeOperationKind, NativeOperationRow, RasterId};
+use worldrunner_render_program::offscreen::AdmittedRosterEntry;
 
-const STAGING_SIZE: u64 = 2048;
 const ROW_BYTES: u64 = 32;
 const PITCH: u32 = 256;
 const ROWS: u32 = 8;
@@ -28,7 +21,6 @@ pub struct Occurrence {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
-    IncompleteTrace,
     MissingRole,
     DuplicateRole,
     WrongWorkKind,
@@ -40,12 +32,8 @@ pub enum Error {
     WrongTextureShape,
     WrongSourceVersion,
     WrongPitch,
-    WrongTextureUse,
-    WrongBufferShape,
     WrongBufferRows,
     AdditionalStagingWrite(Occurrence, usize),
-    WriterOccurrenceNotUnique,
-    CopyOccurrenceNotUnique,
     WriterNotBeforeCopy,
     TraceRosterMismatch,
     MissingAuthoredWriter,
@@ -53,153 +41,7 @@ pub enum Error {
     WrongAuthoredWriterIndex,
     WrongAuthoredWriterIdentity,
     MissingOrderZeroReadback,
-    WrongWriterKind,
-    WrongAuthoredDraw,
-    WrongLiveRasterFacts,
-    WrongWriterVersion,
-    WrongWriterPhysicalUse,
-    DuplicateWriterPhysicalUse,
     WrongReadbackOccurrence,
-    WriterHazard(atlas_writes::NativeError),
-    WriterState(atlas_writes::NativeError),
-}
-
-/// Proves the typed operation from the original scoped trace against separately owned inputs.
-/// Borrows the original staging buffer from the independently owned atlas bridge.
-pub fn verify_original(
-    trace: &NativeTrace,
-    expected_source: &wgpu::Texture,
-    writer_version: u32,
-    atlas: &PairedAtlas,
-) -> Result<Occurrence, Error> {
-    let staging = atlas.buffer();
-    if !trace.complete {
-        return Err(Error::IncompleteTrace);
-    }
-    let mut designated = None;
-    for (row_index, row) in trace.rows.iter().enumerate() {
-        let role = row.texture_buffer_copy.as_ref().is_some_and(|copy| {
-            copy.source.view.view().texture() == expected_source
-                || copy.destination.buffer() == staging
-        });
-        if role {
-            let is_readback = row.kind == NativeOperationKind::ReadbackTexture;
-            if designated.is_some() {
-                return Err(Error::DuplicateRole);
-            }
-            designated = Some((row_index, row, is_readback));
-        }
-    }
-    let Some((designated_index, designated, is_readback)) = designated else {
-        return Err(Error::MissingRole);
-    };
-    if !is_readback {
-        return Err(Error::WrongWorkKind);
-    }
-    verify_readback(designated, expected_source, writer_version, staging)?;
-    verify_all_staging_writes(trace, designated_index, staging)?;
-    Ok(Occurrence {
-        invocation: designated.invocation,
-        operation: designated.ordinal,
-    })
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct WriterSelection {
-    pub index: usize,
-    pub version: u32,
-}
-
-/// Joins admitted roles to the same authenticated native trace without projecting it.
-/// Requires the actual checked draw to match the independently captured authored identity.
-pub(super) fn verify_admitted_original(
-    trace: &NativeTrace,
-    roster: &[AdmittedRosterEntry],
-    authored_writer: RasterId,
-    writer: WriterSelection,
-    draw_expectation: &AuthoredAtlasDrawExpectation,
-    expected_source: &wgpu::Texture,
-    atlas: &PairedAtlas,
-) -> Result<Occurrence, Error> {
-    let WriterSelection {
-        index: writer_index,
-        version: writer_version,
-    } = writer;
-    if !trace.complete {
-        return Err(Error::IncompleteTrace);
-    }
-    verify_writer_identity(authored_writer, writer_index)?;
-    let (writer_index, copy_index) =
-        select_join_positions(&trace.rows, roster, authored_writer, writer_index)?;
-    let writer_row = &trace.rows[writer_index];
-    if writer_row.kind != NativeOperationKind::Draws {
-        return Err(Error::WrongWriterKind);
-    }
-    let actual_draw = writer_row
-        .single_checked_atlas_draw(authored_writer)
-        .ok_or(Error::WrongAuthoredDraw)?;
-    let checked_pipeline = actual_draw.checked_draw.pipeline_identity();
-    if !atlas_writer::exact_draw_identity(
-        &actual_draw.pipeline,
-        &checked_pipeline,
-        &draw_expectation.pipeline,
-        actual_draw.atlas_ranges.as_ref(),
-        &draw_expectation.attestation,
-    ) {
-        return Err(Error::WrongAuthoredDraw);
-    }
-    if writer_version != 1 {
-        return Err(Error::WrongWriterVersion);
-    }
-    let writer_range = TextureRange::single(0, 0, wgpu::TextureAspect::All);
-    let mut matching_writes = writer_row.textures.iter().enumerate().filter(|(_, usage)| {
-        usage.view.view().texture() == expected_source
-            && usage.view.range() == &writer_range
-            && exact_writer_attachment(
-                usage.access,
-                NativeAccessMode::Write,
-                usage.kind,
-                UseKind::Attachment,
-                usage.store,
-            )
-    });
-    let (writer_access, selected_write) = matching_writes
-        .next()
-        .ok_or(Error::WrongWriterPhysicalUse)?;
-    if matching_writes.next().is_some() {
-        return Err(Error::DuplicateWriterPhysicalUse);
-    }
-    if selected_write.before.is_some()
-        || selected_write.view.version() != 1
-        || selected_write.kind != UseKind::Attachment
-        || !selected_write.store
-        || !verify_live_raster(
-            writer_row,
-            authored_writer,
-            &selected_write.view,
-            writer_version,
-        )
-    {
-        return Err(Error::WrongLiveRasterFacts);
-    }
-    let writer = atlas_writes::Occurrence {
-        invocation: writer_row.invocation,
-        operation: writer_row.ordinal,
-        access: writer_access,
-    };
-    let copy = verify_same_submit(
-        trace,
-        writer,
-        &writer_range,
-        writer_version,
-        expected_source,
-        atlas,
-    )?;
-    let copy_row = &trace.rows[copy_index];
-    if copy.invocation != copy_row.invocation || copy.operation != copy_row.ordinal {
-        return Err(Error::WrongReadbackOccurrence);
-    }
-    Ok(copy)
 }
 
 trait TraceRowIdentity {
@@ -295,69 +137,6 @@ fn exact_live_raster<I: PartialEq + Copy>(
         && writer_version == 1
 }
 
-fn checked_views_match(left: &CheckedView, right: &CheckedView) -> [bool; 3] {
-    [
-        left.allocation() == right.allocation() && left.version() == right.version(),
-        left.range() == right.range(),
-        left.dimension() == right.dimension()
-            && left.format() == right.format()
-            && left.usage() == right.usage(),
-    ]
-}
-
-fn verify_live_raster(
-    row: &NativeOperationRow,
-    authored_writer: RasterId,
-    selected_write: &CheckedView,
-    writer_version: u32,
-) -> bool {
-    let (load, store) = expected_clear_store();
-    let color = match row.color_attachment(0) {
-        None => SlotObservation::CollectionUnavailable,
-        Some(None) => SlotObservation::SlotAbsent,
-        Some(Some(attachment)) => SlotObservation::Present(ColorAttachment(
-            [
-                attachment.view.view().texture() == selected_write.view().texture(),
-                attachment.view.range() == selected_write.range(),
-                checked_views_match(attachment.view, selected_write)
-                    .into_iter()
-                    .all(|matches| matches),
-            ],
-            attachment.before,
-            *attachment.load,
-            *attachment.store,
-            attachment.resolve.is_some(),
-        )),
-    };
-    let exact_color_zero = exact_color_attachment(color, &load, &store);
-    let depth = match row.depth_attachment() {
-        None => DepthObservation::Unavailable,
-        Some(None) => DepthObservation::Absent,
-        Some(Some(_)) => DepthObservation::Present,
-    };
-    exact_live_raster(
-        Some(row.raster_id()),
-        row.raster_pass_id(),
-        authored_writer,
-        row.color_attachment_count(),
-        exact_color_zero,
-        depth,
-        writer_version,
-    )
-}
-
-fn expected_clear_store() -> (AttachmentLoad, wgpu::StoreOp) {
-    (
-        AttachmentLoad::ClearColor(wgpu::Color {
-            r: 1.0,
-            g: 1.0,
-            b: 0.0,
-            a: 1.0,
-        }),
-        wgpu::StoreOp::Store,
-    )
-}
-
 fn select_join_positions<R: TraceRowIdentity>(
     rows: &[R],
     roster: &[AdmittedRosterEntry],
@@ -415,40 +194,6 @@ fn select_join_positions<R: TraceRowIdentity>(
     Ok((actual_writer_index, copy_index))
 }
 
-/// Joins the separately authenticated writer to the original typed copy in this trace.
-/// The writer occurrence, range, and version must come from the checked writer audit.
-/// This join does not authenticate the writer's checked draw or creation descriptor.
-pub(super) fn verify_same_submit(
-    trace: &NativeTrace,
-    writer: atlas_writes::Occurrence,
-    writer_range: &TextureRange,
-    writer_version: u32,
-    expected_source: &wgpu::Texture,
-    atlas: &PairedAtlas,
-) -> Result<Occurrence, Error> {
-    if !trace.complete {
-        return Err(Error::IncompleteTrace);
-    }
-    atlas_writes::verify_native_trace(trace, writer, expected_source, writer_range)
-        .map_err(Error::WriterHazard)?;
-    atlas_writes::verify_native_writer_state(trace, writer, writer_version)
-        .map_err(Error::WriterState)?;
-    let copy = verify_original(trace, expected_source, writer_version, atlas)?;
-    let row_positions = || {
-        trace
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(index, row)| (index, row.invocation, row.ordinal))
-    };
-    let writer_row = unique_row_position(row_positions(), writer.invocation, writer.operation)
-        .ok_or(Error::WriterOccurrenceNotUnique)?;
-    let copy_row = unique_row_position(row_positions(), copy.invocation, copy.operation)
-        .ok_or(Error::CopyOccurrenceNotUnique)?;
-    require_writer_precedes_copy(writer_row, copy_row)?;
-    Ok(copy)
-}
-
 fn unique_row_position(
     rows: impl Iterator<Item = (usize, u64, usize)>,
     invocation: u64,
@@ -469,129 +214,6 @@ fn require_writer_precedes_copy(writer_row: usize, copy_row: usize) -> Result<()
     } else {
         Err(Error::WriterNotBeforeCopy)
     }
-}
-
-fn verify_readback(
-    row: &worldrunner_render_post::contracts::NativeOperationRow,
-    expected_source: &wgpu::Texture,
-    writer_version: u32,
-    staging: &wgpu::Buffer,
-) -> Result<(), Error> {
-    if row.kind != NativeOperationKind::ReadbackTexture {
-        return Err(Error::WrongWorkKind);
-    }
-    let copy = row
-        .texture_buffer_copy
-        .as_ref()
-        .ok_or(Error::WrongWorkKind)?;
-    let source = &copy.source;
-    let destination = &copy.destination;
-    let bytes_per_row = copy.bytes_per_row;
-    let rows_per_image = copy.rows_per_image;
-    let source_texture = source.view.view().texture();
-    if source_texture != expected_source {
-        return Err(Error::WrongSource);
-    }
-    if source.view.dimension() != wgpu::TextureViewDimension::D2
-        || source_texture.dimension() != wgpu::TextureDimension::D2
-        || source_texture.format() != wgpu::TextureFormat::Rgba8UnormSrgb
-        || source_texture.width() != 8
-        || source_texture.height() != 8
-        || source_texture.depth_or_array_layers() != 1
-        || source_texture.mip_level_count() != 1
-        || source_texture.sample_count() != 1
-        || source.view.range().mips != (0..1)
-        || source.view.range().layers != (0..1)
-        || source.view.range().aspect != wgpu::TextureAspect::All
-        || source.origin != [0, 0]
-        || source.extent != [8, 8]
-        || source.before.is_some()
-        || !source_texture
-            .usage()
-            .contains(wgpu::TextureUsages::COPY_SRC)
-        || source.view.format() != wgpu::TextureFormat::Rgba8UnormSrgb
-    {
-        return Err(Error::WrongTextureShape);
-    }
-    if source.view.version() != writer_version {
-        return Err(Error::WrongSourceVersion);
-    }
-    if bytes_per_row != PITCH || rows_per_image != ROWS {
-        return Err(Error::WrongPitch);
-    }
-    if row.textures.len() != 1
-        || row.textures[0].view.view().texture() != expected_source
-        || row.textures[0].access != NativeAccessMode::Read
-        || row.textures[0].kind != UseKind::Copy
-        || row.textures[0].before != Some(writer_version)
-        || row.textures[0].view.version() != writer_version
-        || row.textures[0].view.range().mips != (0..1)
-        || row.textures[0].view.range().layers != (0..1)
-        || row.textures[0].view.range().aspect != wgpu::TextureAspect::All
-    {
-        return Err(Error::WrongTextureUse);
-    }
-    if destination.buffer() != staging {
-        return Err(Error::WrongDestination);
-    }
-    if destination.range() != (0..STAGING_SIZE)
-        || destination.version() != 1
-        || staging.size() != STAGING_SIZE
-        || staging.usage() != (wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST)
-        || row.staging.is_some()
-    {
-        return Err(Error::WrongBufferShape);
-    }
-    verify_buffer_rows(row, staging)
-}
-
-fn verify_buffer_rows(
-    row: &worldrunner_render_post::contracts::NativeOperationRow,
-    staging: &wgpu::Buffer,
-) -> Result<(), Error> {
-    if row.buffers.len() != ROWS as usize {
-        return Err(Error::WrongBufferRows);
-    }
-    for (ordinal, usage) in row.buffers.iter().enumerate() {
-        let start = u64::from(PITCH) * ordinal as u64;
-        if usage.view.buffer() != staging
-            || usage.view.range() != (start..start + ROW_BYTES)
-            || usage.view.version() != 1
-            || usage.before.is_some()
-            || usage.access != NativeAccessMode::Write
-            || usage.kind != BufferUseKind::Copy
-        {
-            return Err(Error::WrongBufferRows);
-        }
-    }
-    Ok(())
-}
-
-fn verify_all_staging_writes(
-    trace: &NativeTrace,
-    designated_index: usize,
-    staging: &wgpu::Buffer,
-) -> Result<(), Error> {
-    let writes = trace.rows.iter().enumerate().flat_map(|(row_index, row)| {
-        row.buffers
-            .iter()
-            .enumerate()
-            .filter(move |(_, usage)| {
-                usage.view.buffer() == staging && usage.access != NativeAccessMode::Read
-            })
-            .map(move |(ordinal, _)| (row_index, ordinal))
-    });
-    if let Some((row_index, ordinal)) = first_write_outside_selected_row(writes, designated_index) {
-        let row = &trace.rows[row_index];
-        return Err(Error::AdditionalStagingWrite(
-            Occurrence {
-                invocation: row.invocation,
-                operation: row.ordinal,
-            },
-            ordinal,
-        ));
-    }
-    Ok(())
 }
 
 fn first_write_outside_selected_row(
@@ -963,31 +585,6 @@ mod tests {
     fn rejects_ambiguous_trace_row_identity() {
         let rows = [(0, 17, 8), (1, 17, 8)];
         assert_eq!(unique_row_position(rows.into_iter(), 17, 8), None);
-    }
-
-    #[test]
-    fn adapter_binds_the_join_to_one_trace_and_the_moved_atlas_bridge() {
-        // Typed bindings pin each function's argument types, order and result.
-        type SameSubmit = fn(
-            &NativeTrace,
-            atlas_writes::Occurrence,
-            &TextureRange,
-            u32,
-            &wgpu::Texture,
-            &PairedAtlas,
-        ) -> Result<Occurrence, Error>;
-        type AdmittedOriginal = fn(
-            &NativeTrace,
-            &[AdmittedRosterEntry],
-            RasterId,
-            WriterSelection,
-            &AuthoredAtlasDrawExpectation,
-            &wgpu::Texture,
-            &PairedAtlas,
-        ) -> Result<Occurrence, Error>;
-        std::hint::black_box(atlas_writer::asymmetric_draw);
-        let _: SameSubmit = verify_same_submit;
-        let _: AdmittedOriginal = verify_admitted_original;
     }
 }
 

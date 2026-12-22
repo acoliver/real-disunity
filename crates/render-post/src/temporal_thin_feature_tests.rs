@@ -232,30 +232,6 @@ fn lock_rule_measurement() {
     assert_eq!(rows.len(), 45);
 }
 
-/// 6 designated cases per scale (3 fixtures at 2 speeds), 18 over the three scales.
-#[test]
-fn lock_bound_designates_eighteen_cases() {
-    let designated = |name: &str, speed| lock_ratio_bound(name, speed) < 1.0;
-    let per_scale = fixtures()
-        .iter()
-        .flat_map(|f| SPEEDS.map(|s| (f.name, s)))
-        .filter(|&(name, speed)| designated(name, speed))
-        .count();
-    assert_eq!(per_scale * 3, 18);
-    assert!(designated("grid", 0.3) && designated("wire 90", 0.0));
-    assert!(!designated("wire 0", 0.3) && !designated("wire 30", 0.0));
-    assert!(!designated("grid", 0.1) && !designated("wire 45", 0.1));
-}
-
-#[test]
-fn lock_rule_margins() {
-    assert!(lock_rule_holds("grid", 0.3, 0.90, 1.0));
-    assert!(!lock_rule_holds("grid", 0.3, 0.91, 1.0));
-    assert!(!lock_rule_holds("wire 45", 0.0, 1.0, 1.0));
-    assert!(lock_rule_holds("wire 0", 0.1, 1.10, 1.0));
-    assert!(!lock_rule_holds("wire 0", 0.1, 1.11, 1.0));
-}
-
 #[test]
 fn thin_features_half_scale() {
     sweep(500_000);

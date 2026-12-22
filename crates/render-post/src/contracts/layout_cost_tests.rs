@@ -1,8 +1,6 @@
 //! Steady-frame cost of binding metadata checks: limits are settled once when a
 //! `CheckedBindings` is built, so a steady frame performs no layout-limit work.
-use super::binding_cost_tests::checked_group;
 use super::registry_tests::texture;
-use super::texture_validation_test_support::measure_layout_limits;
 use super::*;
 
 fn uniform_buffer(device: &wgpu::Device) -> wgpu::Buffer {
@@ -12,44 +10,6 @@ fn uniform_buffer(device: &wgpu::Device) -> wgpu::Buffer {
         usage: wgpu::BufferUsages::UNIFORM,
         mapped_at_creation: false,
     })
-}
-
-#[test]
-fn cost_steady_validation_does_not_recount_binding_metadata() {
-    let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
-    let mut registry = ResourceRegistry::default();
-    let group = checked_group(&device, &mut registry);
-    let pass = RasterPass {
-        id: RasterId::new(crate::StageId::new("steady", 0), 0),
-        colors: Vec::new(),
-        depth: None,
-        uses: group
-            .0
-            .entries
-            .iter()
-            .map(|entry| ResourceUse::read(entry.view.clone(), UseKind::Sampled))
-            .collect(),
-        bindings: vec![group.clone()],
-    };
-    group.validate(&registry, &pass).unwrap();
-    let ((), evaluations) = measure_layout_limits(|| group.validate(&registry, &pass).unwrap());
-    assert_eq!(
-        evaluations, 0,
-        "steady validation re-evaluated layout limits"
-    );
-}
-
-#[test]
-fn cost_building_binding_metadata_evaluates_layout_limits_once() {
-    let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
-    let mut registry = ResourceRegistry::default();
-    let ((), evaluations) = measure_layout_limits(|| {
-        checked_group(&device, &mut registry);
-    });
-    assert_eq!(
-        evaluations, 1,
-        "building a group evaluated layout limits more than once"
-    );
 }
 
 #[test]

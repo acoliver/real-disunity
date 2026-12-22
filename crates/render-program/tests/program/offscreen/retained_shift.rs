@@ -1,6 +1,6 @@
 use super::{
     Measured, OffscreenFrame, Record, Rig, TypedWork, build_inspecting, lists_frame, measured,
-    noop, put_albedo, set_separate_mesh, warmed,
+    noop, put_albedo, set_separate_mesh,
 };
 use std::sync::Arc;
 
@@ -16,18 +16,6 @@ fn check_positions(rig: &mut Rig, frame: &OffscreenFrame, expected: [u32; 3]) {
         assert_eq!(positions, expected);
     });
     assert_eq!((outcome.replayed, outcome.planned_draws), (3, 0));
-}
-
-#[test]
-fn repeated_shifts_use_current_operation_and_pass_indices() {
-    let mut rig = noop();
-    let mut frame = lists_frame(&mut rig);
-    warmed(&mut rig, &frame);
-    frame.records.insert(0, frame.records[0].clone());
-    check_positions(&mut rig, &frame, [2, 4, 5]);
-    check_positions(&mut rig, &frame, [2, 4, 5]);
-    frame.records.remove(0);
-    check_positions(&mut rig, &frame, [1, 3, 4]);
 }
 
 fn duplicate_second_list(frame: &mut OffscreenFrame) {

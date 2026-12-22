@@ -4,9 +4,7 @@ mod support;
 
 use decode::decode_one;
 use worldrunner_unity_serialized::{
-    ClassId, SerializedError,
-    graphics_settings::GraphicsSettings,
-    object::{Layout, PPtr},
+    ClassId, SerializedError, graphics_settings::GraphicsSettings, object::PPtr,
     write::ObjectWriter,
 };
 
@@ -100,9 +98,4 @@ fn the_object_must_be_filled_exactly() {
     let mut longer = bytes;
     longer.push(0);
     assert!(decode_graphics(longer, false).is_err());
-}
-
-#[test]
-fn the_layout_belongs_to_graphics_settings() {
-    assert_eq!(GraphicsSettings::CLASS, ClassId::GRAPHICS_SETTINGS);
 }

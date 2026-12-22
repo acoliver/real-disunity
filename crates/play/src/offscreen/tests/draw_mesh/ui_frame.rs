@@ -50,6 +50,7 @@ mod placement;
 pub(super) mod sampling;
 pub(super) mod screen_space;
 mod shader_inputs;
+pub(super) mod stencil;
 
 fn material(world: &World, id: MaterialId) -> UiMaterial {
     UiMaterial {

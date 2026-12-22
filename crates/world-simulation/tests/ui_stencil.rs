@@ -1,0 +1,223 @@
+#![cfg(feature = "ui")]
+//! Stencil mask pops: a renderer's pop materials draw after its last descendant, with the
+//! mask's own geometry and clip rectangle, and pop slots carry world materials.
+use std::sync::Arc;
+
+use worldrunner_world_simulation::graphics::{MaterialId, ShaderSource, WorldShader};
+use worldrunner_world_simulation::ui::{
+    Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, UiExtraUv, UiGeometry, UiLimits,
+    UiVertex, contribution::extract_ui, presentation::UiPresentation,
+};
+use worldrunner_world_simulation::{
+    ComponentDesc, ObjectDesc, ObjectHandle, ParentSpace, World, WorldSettings,
+};
+
+fn game_material(world: &mut World, name: &str) -> MaterialId {
+    let shader = world
+        .create_shader(WorldShader {
+            name: name.into(),
+            source: Some(ShaderSource {
+                file: format!("{name}.assets"),
+                path_id: 1,
+            }),
+        })
+        .unwrap();
+    world.create_material(shader).unwrap()
+}
+
+fn vertex(x: f32, y: f32, u: f32, v: f32) -> UiVertex {
+    UiVertex {
+        position: [x, y, 0.],
+        normal: [0.; 3],
+        uv: [u, v],
+        color: [1.; 4],
+        extra_uv: UiExtraUv::default(),
+    }
+}
+
+fn quad_geometry() -> Arc<UiGeometry> {
+    Arc::new(
+        UiGeometry::new(
+            vec![
+                vertex(-4., -4., 0., 0.),
+                vertex(-4., 4., 0., 1.),
+                vertex(4., 4., 1., 1.),
+                vertex(4., -4., 1., 0.),
+            ],
+            vec![0, 1, 2, 2, 3, 0],
+        )
+        .unwrap(),
+    )
+}
+
+fn renderer(main: Option<MaterialId>, pop: Option<MaterialId>) -> CanvasRenderer {
+    CanvasRenderer {
+        geometry: Some(quad_geometry()),
+        material_count: u32::from(main.is_some()),
+        pop_material_count: u32::from(pop.is_some()),
+        world_material: main,
+        pop_world_materials: std::array::from_fn(|i| (i == 0).then_some(pop).flatten()),
+        ..CanvasRenderer::default()
+    }
+}
+
+fn node(world: &mut World, parent: Option<ObjectHandle>) -> ObjectHandle {
+    let object = world.create_object(ObjectDesc::default()).unwrap();
+    world
+        .add_component(
+            object,
+            ComponentDesc::RectTransform(RectTransform::default()),
+        )
+        .unwrap();
+    if let Some(parent) = parent {
+        world
+            .set_parent(object, Some(parent), ParentSpace::KeepLocal)
+            .unwrap();
+    }
+    object
+}
+
+fn canvas_root(world: &mut World) -> ObjectHandle {
+    let root = node(world, None);
+    world
+        .add_component(
+            root,
+            ComponentDesc::Canvas(Canvas {
+                mode: CanvasMode::ScreenSpaceOverlay,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    root
+}
+
+fn mask_scene() -> (World, FontBook, MaterialId, MaterialId, MaterialId) {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let push = game_material(&mut world, "ui-mask-push");
+    let child = game_material(&mut world, "ui-mask-child");
+    let pop = game_material(&mut world, "ui-mask-pop");
+    let root = canvas_root(&mut world);
+    let mask = node(&mut world, Some(root));
+    world
+        .add_component(
+            mask,
+            ComponentDesc::CanvasRenderer(renderer(Some(push), Some(pop))),
+        )
+        .unwrap();
+    let child_node = node(&mut world, Some(mask));
+    world
+        .add_component(
+            child_node,
+            ComponentDesc::CanvasRenderer(renderer(Some(child), None)),
+        )
+        .unwrap();
+    let sibling = node(&mut world, Some(root));
+    world
+        .add_component(
+            sibling,
+            ComponentDesc::CanvasRenderer(renderer(Some(child), None)),
+        )
+        .unwrap();
+    (
+        world,
+        FontBook::new(UiLimits::default()).unwrap(),
+        push,
+        child,
+        pop,
+    )
+}
+
+fn material_draws(plan: &UiPresentation) -> Vec<usize> {
+    plan.draws
+        .iter()
+        .enumerate()
+        .filter_map(|(index, draw)| draw.material.map(|_| index))
+        .collect()
+}
+
+#[test]
+fn pop_draw_comes_after_last_descendant_and_before_next_sibling() {
+    let (world, fonts, push, _child, pop) = mask_scene();
+    let plan = extract_ui(&world, &fonts, [8, 8]).unwrap();
+    let presentation = UiPresentation::from_plan(&plan);
+    let at = material_draws(&presentation);
+    assert_eq!(
+        at.len(),
+        4,
+        "push, child, pop, sibling: {:?}",
+        presentation.draws
+    );
+    let ids: Vec<_> = at
+        .iter()
+        .map(|&index| presentation.draws[index].material.unwrap().id)
+        .collect();
+    assert_eq!(ids, vec![push, _child, pop, _child]);
+    assert!(
+        presentation.draws[at[2]].hierarchy_order < presentation.draws[at[3]].hierarchy_order,
+        "pop stays before the sibling"
+    );
+}
+
+#[test]
+fn pop_draws_use_the_mask_geometry_and_clip() {
+    let (world, fonts, _push, _child, _pop) = mask_scene();
+    let plan = extract_ui(&world, &fonts, [8, 8]).unwrap();
+    let presentation = UiPresentation::from_plan(&plan);
+    let at = material_draws(&presentation);
+    let [push, child, pop, _sibling] = at.as_slice() else {
+        panic!("expected push, child, pop and sibling draws");
+    };
+    assert_eq!(
+        presentation.draws[*pop].corners, presentation.draws[*push].corners,
+        "pop reuses the mask geometry"
+    );
+    assert_eq!(
+        presentation.draws[*pop].clip_rect, presentation.draws[*push].clip_rect,
+        "pop keeps the mask clip rectangle"
+    );
+    assert_ne!(
+        presentation.draws[*pop].corners, presentation.draws[*child].corners,
+        "pop geometry is the mask's, not the child's"
+    );
+}
+
+#[test]
+fn pop_world_materials_are_stored_and_cleared_with_the_count() {
+    let id = MaterialId::from_bits(9);
+    let renderer = CanvasRenderer {
+        pop_material_count: 1,
+        ..CanvasRenderer::default()
+    }
+    .with_material(true, 0, 7, Some(id))
+    .unwrap();
+    assert_eq!(renderer.pop_world_materials[0], Some(id));
+    let emptied = CanvasRenderer {
+        pop_material_count: 0,
+        ..renderer
+    };
+    assert_eq!(emptied.normalized().unwrap().pop_world_materials[0], None);
+}
+
+#[test]
+fn unmasked_ui_draws_keep_their_material_and_geometry() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let plain = game_material(&mut world, "ui-plain");
+    let root = canvas_root(&mut world);
+    let leaf = node(&mut world, Some(root));
+    world
+        .add_component(
+            leaf,
+            ComponentDesc::CanvasRenderer(renderer(Some(plain), None)),
+        )
+        .unwrap();
+    let fonts = FontBook::new(UiLimits::default()).unwrap();
+    let plan = extract_ui(&world, &fonts, [8, 8]).unwrap();
+    let presentation = UiPresentation::from_plan(&plan);
+    let draws: Vec<_> = presentation
+        .draws
+        .iter()
+        .filter(|draw| draw.material.is_some())
+        .collect();
+    assert_eq!(draws.len(), 1, "one material draw, no pop");
+    assert_eq!(draws[0].material.unwrap().id, plain);
+}

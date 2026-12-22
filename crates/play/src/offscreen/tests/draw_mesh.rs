@@ -148,6 +148,9 @@ fn synthetic(file: &str) -> SyntheticShader {
         "ui_screen_gradient" => ui_frame::screen_space::gradient_shader(),
         "ui_screen_position" => ui_frame::screen_space::position_shader(),
         "ui_screen_mask" => ui_frame::screen_space::mask_shader(),
+        "ui_stencil_mask" | "ui_stencil_child" | "ui_stencil_pop" | "ui_stencil_plain" => {
+            ui_frame::stencil::stencil_mask_shader()
+        }
         "ui_global" => ui_frame::globals::sampling_passes(),
         "instanced" => buffers::instanced_passes(),
         name if name.starts_with("texcoords_") => texcoords::passes(name),

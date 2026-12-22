@@ -1109,21 +1109,15 @@ fn integer_2d_pass_timing() {
     use std::time::Instant;
     let (device, queue) = crate::gpu_tests::gpu();
     let cases = [
-        ("1024 one-pixel sprites", [1280, 960], 1024usize),
-        ("16 256x256 sprites", [1280, 960], 16usize),
-        ("16 320x240 layers", [1280, 960], 16usize),
+        ("1024 one-pixel sprites", [1u32, 1], 1024usize),
+        ("16 256x256 sprites", [256, 256], 16),
+        ("16 320x240 layers", [320, 240], 16),
     ];
-    for (name, extent, count) in cases {
+    let extent = [1280u32, 960];
+    for (name, side, count) in cases {
         let is_layers = name.ends_with("layers");
-        let side = if is_layers {
-            [320, 240]
-        } else if count == 1 {
-            [1, 1]
-        } else {
-            [256, 256]
-        };
         let words_per = usize::try_from(side[0] * side[1]).unwrap();
-        let pixels = storage(&device, &vec![0xFF12_3456; words_per.max(1) * count]);
+        let pixels = storage(&device, &vec![0xFF12_3456; words_per * count]);
         let destination = storage(&device, &vec![0; extent[0] as usize * extent[1] as usize]);
         let texture = output_texture(&device, extent);
         let sprites: Vec<Sprite> = (0..count)

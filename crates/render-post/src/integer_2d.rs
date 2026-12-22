@@ -17,6 +17,7 @@ const SPRITE_WORDS: usize = 11;
 const LAYER_WORDS: usize = 10;
 const WORKGROUP: u32 = 16;
 
+/// How a sprite's source words are transferred to the destination.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SpriteMode {
     /// Writes all 32 source bits.
@@ -27,6 +28,7 @@ pub enum SpriteMode {
     Palette { key: Option<u8>, first: u32 },
 }
 
+/// One sprite in a [`SpriteStampPass::stamp`] list. Later sprites draw over earlier ones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Sprite {
     /// First source word.
@@ -102,6 +104,7 @@ impl Sprite {
     }
 }
 
+/// One layer in a [`LayerCompositePass::compose`] list, ordered bottom to top.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer {
     /// Source image, clipped in destination coordinates.
@@ -126,6 +129,7 @@ pub enum Layer {
     },
 }
 
+/// Why a stamping or composition call was rejected.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum Integer2dError {
     #[error("source and destination are the same buffer")]
@@ -209,6 +213,7 @@ pub enum Integer2dError {
     DestinationTextureUsage,
 }
 
+/// Compute pass that stamps an ordered sprite list into a pixel buffer.
 pub struct SpriteStampPass {
     pipeline: wgpu::ComputePipeline,
 }
@@ -418,6 +423,7 @@ fn visible(s: &Sprite, extent: [u32; 2]) -> Option<(u32, u32, u32, u32, u32, u32
     ))
 }
 
+/// Compute pass that composites ordered layers into an `rgba8unorm` texture.
 pub struct LayerCompositePass {
     pipeline: wgpu::ComputePipeline,
 }

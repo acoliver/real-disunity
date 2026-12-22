@@ -82,16 +82,19 @@ struct ObjectSources<'a> {
     terrain: &'a str,
 }
 
-#[expect(clippy::too_many_arguments)]
+pub(super) struct PipelineInputs<'a> {
+    device: &'a Device,
+    shadow: &'a specular::ShadowLayouts,
+    screen: Option<&'a BindGroupLayout>,
+    options: specular::Options,
+}
+
 fn object_description(
-    device: &Device,
+    inputs: &PipelineInputs<'_>,
     target: SceneTarget,
     origin: &crate::object::contexts::TextOrigin,
     constants: &[(&'static str, f64)],
     frame: &BindGroupLayout,
-    shadow: Option<&BindGroupLayout>,
-    screen: Option<&BindGroupLayout>,
-    options: specular::Options,
 ) -> (
     crate::object::program::Description,
     std::sync::Arc<str>,
@@ -102,19 +105,19 @@ fn object_description(
         object_context_source,
     };
     let (stored, undiagnosed): (StoredText, std::sync::Arc<str>) = match origin {
-        TextOrigin::Inputs(inputs) => {
-            match inputs {
+        TextOrigin::Inputs(context_inputs) => {
+            match context_inputs {
                 ObjectContextInputs::Forward(forward) => assert_eq!(
-                    options.local_light_diagnostics, forward.diagnostics,
+                    inputs.options.local_light_diagnostics, forward.diagnostics,
                     "diagnostics option must match the recorded forward inputs"
                 ),
                 other => assert!(
-                    !options.local_light_diagnostics,
+                    !inputs.options.local_light_diagnostics,
                     "diagnostics option set on non-forward context: {other:?}"
                 ),
             }
-            let stored = StoredText::built(*inputs);
-            let undiagnosed = match inputs {
+            let stored = StoredText::built(*context_inputs);
+            let undiagnosed = match context_inputs {
                 ObjectContextInputs::Forward(forward) if forward.diagnostics => built_or_panic(
                     object_context_source(ObjectContextInputs::Forward(ForwardInputs {
                         diagnostics: false,
@@ -129,23 +132,23 @@ fn object_description(
         }
         #[cfg(test)]
         TextOrigin::Verbatim(undiagnosed) => (
-            StoredText::verbatim(undiagnosed, options.local_light_diagnostics),
+            StoredText::verbatim(undiagnosed, inputs.options.local_light_diagnostics),
             undiagnosed.clone(),
         ),
     };
     let targets = source_targets(&undiagnosed, target.format);
     let colors: Vec<TextureFormat> = targets.iter().flatten().map(|t| t.format).collect();
     let description = crate::object::program::Description {
-        device: device.clone(),
+        device: inputs.device.clone(),
         text: crate::object::program::DescriptionText::Object(stored),
         colors: colors.clone(),
         samples: target.samples,
-        front_face: options.front_face,
-        depth: options.depth,
+        front_face: inputs.options.front_face,
+        depth: inputs.options.depth,
         constants: constants.to_vec(),
         frame: frame.clone(),
-        shadow: shadow.cloned(),
-        screen: screen.cloned(),
+        shadow: inputs.shadow.object.clone(),
+        screen: inputs.screen.cloned(),
         entry: crate::object::program::Entry::Forward,
     };
     (description, undiagnosed, colors)
@@ -372,16 +375,14 @@ impl ScenePipelines {
             frame_bind_group_layout(device)
         };
         let material_layout = material_bind_group_layout(device);
-        let (object_description, undiagnosed, colors) = object_description(
+        let inputs = PipelineInputs {
             device,
-            target,
-            &sources.object,
-            &constants,
-            &frame_layout,
-            shadow_layout.object.as_ref(),
-            screen_layout,
+            shadow: shadow_layout,
+            screen: screen_layout,
             options,
-        );
+        };
+        let (object_description, undiagnosed, colors) =
+            object_description(&inputs, target, &sources.object, &constants, &frame_layout);
         let terrain_context = crate::terrain::program::Context::new(
             crate::terrain::program::Description {
                 device: device.clone(),
@@ -402,13 +403,10 @@ impl ScenePipelines {
         let card_reject = undiagnosed.contains("fn scene_receiver_hidden(");
         Self {
             specialization: specular::Specialization::new(
-                device,
+                &inputs,
                 sources.object,
                 undiagnosed,
                 sources.terrain,
-                shadow_layout,
-                screen_layout,
-                options,
                 family,
             ),
             terrain_context,

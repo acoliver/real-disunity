@@ -213,6 +213,9 @@ fn a_refused_segment_publishes_nothing_and_the_ordinary_lists_still_replay() {
         ReplayMetrics {
             eligible: 1,
             effects: 1,
+            // The refused build left other allocations behind, so the first check, the imports,
+            // already differs.
+            effects_imports: 1,
             ..Default::default()
         }
     );

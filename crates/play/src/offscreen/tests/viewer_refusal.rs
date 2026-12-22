@@ -98,7 +98,8 @@ fn viewer_second_list_refusal_keeps_next_pair_equal_to_cold() {
     assert!(cold.report().errors.is_empty());
     assert_lists(RuntimeStats::default(), stats(&cold), (2, 0));
 
-    // With the same effective limit and material edit, and no refused offer, list one replays.
+    // With the same effective limit and material edit, and no refused offer, list one replays and
+    // list two packs its edited constants again.
     let control = noop_player();
     let (mut fixture, baseline) = seed_pair(&control, second_offset);
     let before = stats(&control);
@@ -106,7 +107,7 @@ fn viewer_second_list_refusal_keeps_next_pair_equal_to_cold() {
     let edited = inspect(&control, offer(&control, &mut fixture));
     assert_eq!(edited.commands, expected.commands);
     assert_eq!(edited.color, baseline.color);
-    assert_lists(before, stats(&control), (1, 1));
+    assert_lists(before, stats(&control), (0, 2));
     assert!(control.report().errors.is_empty());
 }
 
@@ -150,7 +151,9 @@ fn viewer_replays_unchanged_first_list_after_cancelled_keyword_and_second_edit()
     fixture.set_second(NEXT[1]);
     let recovered = inspect(&warm, offer(&warm, &mut fixture));
     let after = stats(&warm);
-    assert_lists(before, after, (1, 1));
+    // List two's repack shares the bytes of the pushes it did not change, so it fits the same
+    // limit and replays; its commands match a cold build below.
+    assert_lists(before, after, (0, 2));
     assert_eq!(
         recovered.color, baseline.color,
         "the target allocation is preserved"
@@ -191,10 +194,13 @@ fn refuse_second_list(player: &PlayerGpu, fixture: &mut Pair, second_offset: u64
     .to_string();
     assert_final_refusal(player, &error);
     let after = stats(player);
+    // Only list two's material value changed, so it first repacks its block in place. That
+    // repack runs over the budget and is a miss, and planning list two again packs the block
+    // a second time before the build is refused with the same error.
     assert_eq!(
         after.blocks_packed - before.blocks_packed,
-        1,
-        "list two packed"
+        2,
+        "list two packed by its repack and again by its build"
     );
     assert_eq!(
         after.blocks_reused, before.blocks_reused,
@@ -287,6 +293,9 @@ pub(crate) fn noop_player() -> PlayerGpu {
             PairShader,
             Settings::cameras(),
         ));
+    // A screen is wanted from the start, as a window asks it; the retained
+    // driver re-asks at each resize but never brings a taken-away screen back.
+    player.set_screen(Some([64, 64]));
     player
 }
 

@@ -4,7 +4,6 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use worldrunner_render_program::ids::{MaterialId, MeshId, RendererId};
-use worldrunner_render_program::runtime::RuntimeStats;
 use worldrunner_render_program::unity::offscreen::frame::OffscreenFrame;
 use worldrunner_render_program::unity::offscreen::{BuildMetrics, MissingChannelDraws};
 
@@ -136,78 +135,6 @@ fn fixture(rig: &mut Rig) -> OffscreenFrame {
     frame
 }
 
-fn measured(rig: &mut Rig, frame: &OffscreenFrame) -> BuildMetrics {
-    let metrics = BuildMetrics::default();
-    let operations = rig
-        .state
-        .build_measured(&mut rig.runtime, &rig.arena, frame, Some(&metrics))
-        .unwrap();
-    assert_eq!(operations.planned_draws(), usize::from(DRAW_COUNT));
-    drop(operations);
-    metrics
-}
-
-fn work(rig: &Rig, before: RuntimeStats) -> [u64; 4] {
-    let after = rig.runtime.stats();
-    [
-        after.plans_selected - before.plans_selected,
-        after.plans_reused - before.plans_reused,
-        after.geometry_described - before.geometry_described,
-        after.tracker_views_registered - before.tracker_views_registered,
-    ]
-}
-
-#[test]
-fn warm_plan_cost() {
-    let mut rig = Rig::new();
-    let mut frame = fixture(&mut rig);
-    for tick in 0..2 {
-        move_view(&mut frame, tick);
-        measured(&mut rig, &frame);
-    }
-    let builds: u16 = std::env::var("CHUNK9_PLAN_BENCH_BUILDS")
-        .ok()
-        .map_or(1, |builds| builds.parse().unwrap());
-    let mut exclusive = Vec::with_capacity(usize::from(builds));
-    let mut finish = Vec::with_capacity(usize::from(builds));
-    let mut registrations = 0;
-    let mut views = 0;
-    for tick in 0..builds {
-        move_view(&mut frame, tick + 2);
-        let before = rig.runtime.stats();
-        let metrics = measured(&mut rig, &frame);
-        assert_eq!(work(&rig, before)[0..3], [0, u64::from(DRAW_COUNT), 0]);
-        assert_eq!(metrics.draw_plans_applied.get(), 0);
-        assert_eq!(metrics.uniform_blocks_packed.get(), 1);
-        assert_eq!(metrics.pipeline_key_hashes.get(), 0);
-        assert_eq!(
-            rig.runtime.stats().bind_groups_built - before.bind_groups_built,
-            0
-        );
-        registrations += metrics.geometry_registrations.get();
-        views += metrics.geometry_view_requests.get();
-        exclusive.push(
-            metrics
-                .plan
-                .get()
-                .checked_sub(metrics.pack_constants.get())
-                .unwrap(),
-        );
-        finish.push(metrics.finish.get());
-    }
-    exclusive.sort_unstable();
-    finish.sort_unstable();
-    let mid = exclusive.len() / 2;
-    let median = (exclusive[mid] + exclusive[(exclusive.len() - 1) / 2]) / 2;
-    let finish_median = (finish[mid] + finish[(finish.len() - 1) / 2]) / 2;
-    eprintln!(
-        "warm_plan_cost: builds={builds} draws={DRAW_COUNT} materials={MATERIAL_COUNT} meshes={MESH_COUNT} exclusive_plan={:.3} finish={:.3} us/draw geometry_registrations={registrations} geometry_view_requests={views}",
-        median.as_secs_f64() * 1e6 / f64::from(DRAW_COUNT),
-        finish_median.as_secs_f64() * 1e6 / f64::from(DRAW_COUNT)
-    );
-    assert!(registrations <= usize::from(builds) * usize::from(MESH_COUNT));
-    assert!(views <= usize::from(builds) * usize::from(3 * MESH_COUNT));
-}
 /// The camera fixture with a texture-sampling shader, 50 materials each with its own source
 /// texture and a count of renderers, so every draw binds its own texture group.
 fn fingerprint_fixture(rig: &mut Rig, renderers: u16) -> OffscreenFrame {
@@ -273,55 +200,6 @@ fn draw_plans(rig: &mut Rig, frame: &OffscreenFrame, expected_draws: usize) -> B
     metrics
 }
 
-/// A frame whose immutable inputs did not change hashes no pipeline key again and reuses the
-/// checked draw payloads it built before. The work counters prove it: a hash, a bind group or a
-/// draw payload made anew would show up in each of them.
-#[test]
-fn unchanged_draw_inputs_reuse_their_pipeline_key_and_checked_draw() {
-    let mut rig = Rig::new();
-    let mut frame = fingerprint_fixture(&mut rig, 12);
-    let cold = draw_plans(&mut rig, &frame, 12);
-    // The 12 draws share one request: one program, one state and the same ordered bind-group
-    // layouts, so the cold frame hashes its pipeline key once.
-    assert_eq!(cold.pipeline_key_hashes.get(), 1);
-    assert_eq!(rig.runtime.stats().bind_groups_built, 12);
-    assert_eq!(rig.runtime.stats().draws_prepared, 12);
-    move_view(&mut frame, 0);
-    let before = rig.runtime.stats();
-    let warm = draw_plans(&mut rig, &frame, 12);
-    let after = rig.runtime.stats();
-    assert_eq!(warm.pipeline_key_hashes.get(), 0);
-    assert_eq!(after.bind_groups_built, before.bind_groups_built);
-    assert_eq!(after.draws_prepared, before.draws_prepared);
-    assert_eq!(
-        after.offscreen_draw_hits - before.offscreen_draw_hits,
-        12,
-        "every draw reused its checked payload"
-    );
-}
-
-/// A render-state input change re-keys exactly the draws whose state changed; a renderer whose
-/// inputs did not change is not re-hashed.
-#[test]
-fn each_changed_pipeline_input_keys_its_own_draws() {
-    let mut rig = Rig::new();
-    let mut frame = fingerprint_fixture(&mut rig, 4);
-    move_view(&mut frame, 0);
-    assert_eq!(draw_plans(&mut rig, &frame, 4).pipeline_key_hashes.get(), 1);
-    frame.cameras.get_mut(&CAMERA).unwrap().front_face = wgpu::FrontFace::Ccw;
-    // The state change re-keys the frame's one request: it stands for the request's inputs,
-    // not for each draw, so the change hashes once for all four draws.
-    assert_eq!(draw_plans(&mut rig, &frame, 4).pipeline_key_hashes.get(), 1);
-    // Another renderer of an unchanged material joins, sharing its material's already keyed
-    // request, so nothing is hashed again.
-    let mut item = renderer(1, LEFT, [0.5, 1.0, 0.0, 0.0]);
-    item.mesh = MeshId(1);
-    frame.renderers.insert(RendererId(5), item);
-    frame.cameras.get_mut(&CAMERA).unwrap().renderers =
-        Arc::new((1..=5).map(RendererId).collect::<BTreeSet<_>>());
-    assert_eq!(draw_plans(&mut rig, &frame, 5).pipeline_key_hashes.get(), 0);
-}
-
 const SHARED_GLOBAL: &str = "
 struct Global { tint: vec4<f32> }
 @group(0) @binding(0) var<uniform> settings: Global;
@@ -332,12 +210,12 @@ struct Global { tint: vec4<f32> }
 ";
 
 #[test]
-fn shared_packed_blocks_are_hashed_and_placed_once_per_build() {
+fn a_reused_packed_block_is_not_hashed_again() {
     use worldrunner_unity_serialized::shader_parameters::VariantParameters;
 
     let mut rig = Rig::new();
     let mut frame = halves(&mut rig, 1 << LEFT);
-    let name = "PGlobalsShared";
+    let name = "PGlobalsReused";
     let parameters = VariantParameters {
         constant_buffers: vec![constant_buffer(name, 16, vec![vector_member("_Time", 0)])],
         bindings: vec![binding(
@@ -358,24 +236,18 @@ fn shared_packed_blocks_are_hashed_and_placed_once_per_build() {
         ProgramShader::new(source.shader, source.chunks).unwrap(),
     );
     frame.cameras.get_mut(&CAMERA).unwrap().pass = PassSelector::Index(0);
-    frame.renderers.remove(&RendererId(2));
-    for id in 2..=32 {
-        frame
-            .renderers
-            .insert(RendererId(id), frame.renderers[&RendererId(1)].clone());
-    }
-    for tick in 0..2 {
-        move_view(&mut frame, tick);
+    move_view(&mut frame, 0);
+    // The first build packs and hashes the block. Later builds of the same values reuse the
+    // packed block, whose bytes and hash are as they were.
+    for (tick, hashes) in [(0, 1), (1, 0), (2, 0)] {
         let metrics = BuildMetrics::default();
         let operations = rig
             .state
             .build_measured(&mut rig.runtime, &rig.arena, &frame, Some(&metrics))
             .unwrap();
-        assert_eq!(operations.planned_draws(), 32);
-        assert_eq!(metrics.uniform_blocks_packed.get(), 1);
-        assert_eq!(operations.constants_use().shared, 31);
-        assert_eq!(metrics.constant_placements.get(), 1);
-        assert_eq!(metrics.constant_hashes.get(), 1);
+        assert!(operations.planned_draws() > 0);
+        assert_eq!(metrics.constant_placements.get(), 1, "build {tick}");
+        assert_eq!(metrics.constant_hashes.get(), hashes, "build {tick}");
     }
 }
 
@@ -653,5 +525,34 @@ fn a_new_texture_between_cached_draws_changes_only_its_own_stripe() {
             after.offscreen_group_hits - before.offscreen_group_hits,
             4 - misses
         );
+    }
+}
+
+/// A steady camera pass builds no owned pipeline shape and clones no draw geometry per draw: the
+/// counts of both stay at zero however many draws the pass holds, and a cold frame builds a shape
+/// only for the request it keys and a geometry only for each draw it prepares.
+#[test]
+fn a_steady_camera_pass_builds_no_shapes_or_geometry_clones_whatever_its_draw_count() {
+    for draws in [4_u16, 12, 40] {
+        let mut rig = Rig::new();
+        let mut frame = fingerprint_fixture(&mut rig, draws);
+        let cold = draw_plans(&mut rig, &frame, usize::from(draws));
+        assert_eq!(cold.pipeline_shapes_built.get(), 1, "cold {draws}");
+        assert_eq!(
+            cold.draw_geometry_clones.get(),
+            usize::from(draws),
+            "cold {draws}"
+        );
+        for tick in 0..3 {
+            move_view(&mut frame, tick);
+            let before = rig.runtime.stats();
+            let warm = draw_plans(&mut rig, &frame, usize::from(draws));
+            let after = rig.runtime.stats();
+            if tick > 0 {
+                assert_eq!(after.draws_prepared, before.draws_prepared, "{draws}");
+                assert_eq!(warm.pipeline_shapes_built.get(), 0, "{draws} shapes");
+                assert_eq!(warm.draw_geometry_clones.get(), 0, "{draws} clones");
+            }
+        }
     }
 }

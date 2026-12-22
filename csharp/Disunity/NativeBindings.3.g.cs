@@ -55,7 +55,8 @@ namespace Disunity.Native
         /// <summary>
         ///  Runs the registered callback, if any, so that all pending offscreen work has executed when
         ///  this returns. Without a callback nothing happens and the compute buffers keep the contents
-        ///  the CPU wrote.
+        ///  the CPU wrote. With no pending offscreen work there is nothing to execute, so the callback is
+        ///  not called: what a graphics take would clear stays for the frame's own take.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_gpu_flush", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_gpu_flush(ulong world);
@@ -340,6 +341,17 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_offscreen_draw_mesh_instanced", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_offscreen_draw_mesh_instanced(ulong world, ulong mesh, float* matrix, ulong material, uint submesh, int pass, uint instances);
+        /// <summary>
+        ///  Records the draw of `disunity_offscreen_draw_mesh` whose instance count the compute buffer
+        ///  `args` holds: five 32-bit words of indexed draw args at `byte_offset`, which a kernel may have
+        ///  written on the GPU and the call never reads. The buffer must be live, `byte_offset` a multiple
+        ///  of 4 and 20 bytes from it inside the buffer.
+        ///
+        ///  # Safety
+        ///  `matrix` is readable for 16 floats.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_offscreen_draw_mesh_indirect", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_offscreen_draw_mesh_indirect(ulong world, ulong mesh, float* matrix, ulong material, uint submesh, int pass, ulong args, ulong byte_offset);
         /// <summary>
         ///  Records a draw of `vertex_count` generated vertices, `instance_count` times, with `matrix`
         ///  (16 floats, column-major) and the `material`'s `pass` (-1 for every pass), into the bound
@@ -637,5 +649,15 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_presentation_prepare_profile", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_presentation_prepare_profile(ulong world, DisunityPrepareProfile* output);
+        /// <summary>
+        ///  Refreshes the UI, lights, shadow switch and presented camera for `width` by
+        ///  `height`, and writes the camera header into `output`. Fails when no full
+        ///  extraction has stored a world picture to compose the UI over.
+        ///
+        ///  # Safety
+        ///  `output` is writable for one presentation header.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_presentation_screen", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_presentation_screen(ulong world, uint width, uint height, ulong glyph_floor, DisunityPresentation* output);
     }
 }

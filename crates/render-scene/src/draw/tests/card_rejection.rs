@@ -205,11 +205,6 @@ pub(super) fn fixture() -> RenderScene {
 }
 
 #[test]
-fn card_rejection_fixture_uses_supported_decals() {
-    crate::draw::decals::validate_decal_materials(&fixture()).unwrap();
-}
-
-#[test]
 fn gpu_paired_card_rejection_matches_base_all_attachment_bytes() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();

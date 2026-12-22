@@ -1,6 +1,92 @@
 #![cfg(feature = "ui")]
 
 #[test]
+fn ui_labels_keep_invisible_text_and_report_screen_bounds() {
+    use worldrunner_world_simulation::ui::{CanvasGroup, FontBook, TextRun, UiLimits};
+
+    let mut w = world();
+    let mut fonts = FontBook::new(UiLimits::default()).unwrap();
+    let font = fonts.register(ui_font::font()).unwrap();
+    let root = rect(&mut w, None, RectTransform::default());
+    w.add_component(
+        root,
+        ComponentDesc::Canvas(Canvas {
+            mode: CanvasMode::ScreenSpaceOverlay,
+            ..Canvas::default()
+        }),
+    )
+    .unwrap();
+    let hidden_parent = rect(&mut w, Some(root), RectTransform::default());
+    w.set_active(hidden_parent, false).unwrap();
+    w.add_component(
+        hidden_parent,
+        ComponentDesc::Text(TextRun {
+            text: "Hidden".into(),
+            ..TextRun::new(font)
+        }),
+    )
+    .unwrap();
+    let transparent_object = rect(&mut w, Some(root), RectTransform::default());
+    w.add_component(
+        transparent_object,
+        ComponentDesc::CanvasGroup(CanvasGroup {
+            alpha: 0.,
+            ..CanvasGroup::default()
+        }),
+    )
+    .unwrap();
+    w.add_component(
+        transparent_object,
+        ComponentDesc::Text(TextRun {
+            text: "Transparent".into(),
+            ..TextRun::new(font)
+        }),
+    )
+    .unwrap();
+    w.add_component(
+        root,
+        ComponentDesc::Text(TextRun {
+            text: "Visible".into(),
+            ..TextRun::new(font)
+        }),
+    )
+    .unwrap();
+
+    let labels = w.ui_labels([640, 480]).unwrap();
+    assert_eq!(labels.len(), 3);
+    assert_eq!(
+        labels
+            .iter()
+            .map(|label| label.text.as_str())
+            .collect::<Vec<_>>(),
+        ["Hidden", "Transparent", "Visible"]
+    );
+    assert!(
+        !labels
+            .iter()
+            .find(|label| label.text == "Hidden")
+            .unwrap()
+            .visible
+    );
+    assert!(
+        !labels
+            .iter()
+            .find(|label| label.text == "Transparent")
+            .unwrap()
+            .visible
+    );
+    let visible = labels.iter().find(|label| label.text == "Visible").unwrap();
+    assert!(visible.visible);
+    assert!(
+        visible
+            .screen_rect
+            .iter()
+            .zip([0., 0., 640., 480.])
+            .all(|(actual, expected)| (actual - expected).abs() < 0.001)
+    );
+}
+
+#[test]
 fn scaler_pivot_and_camera_resize_have_matching_pixel_corners() {
     let mut w = world();
     let camera = w.create_object(ObjectDesc::default()).unwrap();

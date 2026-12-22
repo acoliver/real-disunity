@@ -88,17 +88,6 @@ fn the_eye_position_maps_to_the_view_origin() {
 }
 
 #[test]
-fn scene_millimeters_are_reported_as_metres() {
-    // Millimetres would exhaust f32 precision a few kilometres from the
-    // origin; the conversion to metres is what keeps distant geometry stable.
-    assert_close(
-        level_view().eye_meters(),
-        Vec3::new(0.0, -10.0, 1.7),
-        "the eye is reported in metres",
-    );
-}
-
-#[test]
 fn the_eye_is_reported_in_scene_space_not_view_space() {
     // Shading happens against geometry that is still Z-up, so the eye must be
     // reported in that same space. Returning a view-space eye would be

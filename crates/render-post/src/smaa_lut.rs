@@ -31,9 +31,6 @@
 //! SOFTWARE.
 use std::sync::OnceLock;
 
-/// Area texture extent in texels (RG8, two bytes per texel, row-major).
-#[cfg(test)]
-pub(crate) const AREA_EXTENT: [u32; 2] = [160, 560];
 /// Search texture extent in texels (R8, row-major).
 pub(crate) const SEARCH_EXTENT: [u32; 2] = [64, 16];
 

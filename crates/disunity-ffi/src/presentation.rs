@@ -247,7 +247,7 @@ fn extract_prepared(
 
 /// Appends the UI to a world picture. Non-overlay UI quads sort among the world quads, so the
 /// result cannot be split back into a world part and a UI part.
-fn compose_ui(
+pub(crate) fn compose_ui(
     plan: &mut worldrunner_world_simulation::presentation::extraction::WorldRenderPlan,
     ui: &worldrunner_world_simulation::ui::PreparedUi,
     glyph_floor: u64,
@@ -437,10 +437,7 @@ fn presentation_header(
     };
     if let Some(state) = plan.camera_state {
         header.present = 1;
-        [header.eye_x, header.eye_y, header.eye_z] = state.pose.eye_meters.to_array();
-        [header.forward_x, header.forward_y, header.forward_z] = state.pose.forward.to_array();
-        [header.up_x, header.up_y, header.up_z] = state.pose.up.to_array();
-        write_lens(&mut header, state.lens);
+        write_header_camera(&mut header, &state);
     }
     Ok(header)
 }
@@ -459,6 +456,17 @@ fn next_glyph_texture(
         .filter(|id| *id < crate::textures::FIRST_PLAYER_TEXTURE)
         .max()
         .map_or(Some(floor), |n| n.checked_add(1).map(|n| n.max(floor)))
+}
+
+/// Writes a presented camera's pose and lens into a header that carries no counts.
+pub(crate) fn write_header_camera(
+    header: &mut DisunityPresentation,
+    state: &worldrunner_camera::CameraState,
+) {
+    [header.eye_x, header.eye_y, header.eye_z] = state.pose.eye_meters.to_array();
+    [header.forward_x, header.forward_y, header.forward_z] = state.pose.forward.to_array();
+    [header.up_x, header.up_y, header.up_z] = state.pose.up.to_array();
+    write_lens(header, state.lens);
 }
 
 fn write_lens(header: &mut DisunityPresentation, lens: worldrunner_camera::CameraLens) {

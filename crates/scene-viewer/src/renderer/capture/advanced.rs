@@ -1,10 +1,12 @@
 #[cfg(test)]
 mod sample_tests;
 use super::{Products, accumulation::Accumulation};
+#[cfg(test)]
+use crate::RetainedHost;
 use crate::renderer::{Renderer, game_screen::ViewMisses};
 use crate::retained::CaptureCompletion;
 use crate::retained::offscreen_slot::Settlement;
-use crate::{RetainedCaptureRecipe, RetainedHost, ViewerError};
+use crate::{RenderHost, RetainedCaptureRecipe, ViewerError};
 use std::time::Duration;
 use worldrunner_render_gpu::flight::CompletionTicket;
 use worldrunner_render_scene::{SceneView, Viewport};
@@ -25,7 +27,7 @@ pub(in crate::renderer) struct Active {
 impl Active {
     pub(super) fn collect(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
     ) -> Result<Option<crate::RetainedCaptureSample>, ViewerError> {
         let Some((image, ticket, frame)) = &mut self.pending else {
             return Ok(None);
@@ -52,7 +54,7 @@ impl Active {
         host.captures.waiting.remove(index);
         Ok(Some(sample))
     }
-    pub(super) fn finish(self, host: &mut RetainedHost, sample: crate::RetainedCaptureSample) {
+    pub(super) fn finish(self, host: &mut RenderHost, sample: crate::RetainedCaptureSample) {
         host.present_captured_pick(self.view.resolved_view());
         host.captures.complete_recipe(
             self.id,
@@ -71,7 +73,7 @@ impl Renderer {
     /// Returns None when ordinary frame execution should continue.
     pub(in crate::renderer) fn render_recipe(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
     ) -> Result<Option<bool>, ViewerError> {
         if self.streaming.captures.active.is_none() {
             match self.start_queued_recipe(host)? {
@@ -83,10 +85,7 @@ impl Renderer {
         self.submit_recipe_sample(host).map(Some)
     }
 
-    fn start_queued_recipe(
-        &mut self,
-        host: &mut RetainedHost,
-    ) -> Result<Option<bool>, ViewerError> {
+    fn start_queued_recipe(&mut self, host: &mut RenderHost) -> Result<Option<bool>, ViewerError> {
         if !host.captures.has_waiting_accumulated_recipe() {
             return Ok(None);
         }
@@ -120,7 +119,7 @@ impl Renderer {
 
     fn start_recipe(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         view: &SceneView,
         id: u64,
         recipe: RetainedCaptureRecipe,
@@ -148,7 +147,7 @@ impl Renderer {
         });
         Ok(())
     }
-    fn submit_recipe_sample(&mut self, host: &mut RetainedHost) -> Result<bool, ViewerError> {
+    fn submit_recipe_sample(&mut self, host: &mut RenderHost) -> Result<bool, ViewerError> {
         let active = self
             .streaming
             .captures
@@ -211,7 +210,7 @@ impl Renderer {
     }
     fn encode_recipe_sample(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         view: &SceneView,
         ready: crate::renderer::execution::ReadyFrame,
         outputs: &[crate::CaptureOutput],
@@ -268,7 +267,7 @@ impl Renderer {
     }
     fn warm_recipe_pages(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         view: &SceneView,
         ready: crate::renderer::execution::ReadyFrame,
         misses: ViewMisses,

@@ -222,6 +222,10 @@ fn declared_bytes_follow_format_layers_and_depth_and_an_overrun_is_refused_befor
     assert_eq!(census_total(&rig), held.1 + 128 + 8 + 128);
 
     let held = (resources.bytes(), census_total(&rig));
+    resources
+        .authority()
+        .census()
+        .set_capacity(u64::try_from(held.1).unwrap() + 65535);
     let overrun = declare(
         "budget.overrun",
         wgpu::TextureFormat::R8Unorm,
@@ -230,8 +234,8 @@ fn declared_bytes_follow_format_layers_and_depth_and_an_overrun_is_refused_befor
         None,
     );
     assert!(
-        matches!(&overrun, Err(GameResourceError::Budget { label, bytes: 65536, .. })
-            if label == "budget.overrun"),
+        matches!(&overrun, Err(GameResourceError::Memory(refusal))
+            if refusal.owner == "budget.overrun" && refusal.bytes == 65536),
         "{overrun:?}"
     );
     assert_eq!(
@@ -326,15 +330,16 @@ fn a_texture_of_any_byte_count_is_declared_and_held_in_the_runtimes_ledger() {
 }
 
 #[test]
-fn the_program_runtime_and_the_declared_resources_share_the_factorys_one_budget() {
+fn the_program_runtime_and_the_declared_resources_share_the_census() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     KEPT.with_borrow_mut(Vec::clear);
     let _clear = ClearKept;
     let (mut rig, _inventory, _controls, _seen) = single_game();
     rig.render().unwrap();
     let resources = first_resources();
-    let held = resources.bytes() + resources.runtime().live_bytes();
-    let room = (BUDGET - held) & !3;
+    let census = resources.authority().census().clone();
+    let room = BUDGET;
+    census.set_capacity(u64::try_from(census.snapshot().total()).unwrap() + room);
     resources
         .declare_buffer(&GameBufferDeclaration {
             label: "shared.fill",
@@ -347,9 +352,8 @@ fn the_program_runtime_and_the_declared_resources_share_the_factorys_one_budget(
         .create_buffer("shared.runtime", &vec![0; 8192]);
     assert!(
         refused.is_err(),
-        "{} declared bytes and {} the runtime holds pass the budget of {BUDGET}",
-        resources.bytes(),
-        resources.runtime().live_bytes() + 8192,
+        "the runtime's 8192 bytes fit beside the declarations, with {:?} free",
+        census.free(),
     );
 }
 

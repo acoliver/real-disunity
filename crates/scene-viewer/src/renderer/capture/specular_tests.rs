@@ -181,7 +181,7 @@ pub(super) fn capture_outputs(
     let Some(RetainedEvent::Capture {
         outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
         ..
-    }) = host.captures.take_event()
+    }) = host.take_capture_event()
     else {
         panic!("recipe result")
     };
@@ -439,7 +439,7 @@ fn retained_term_capture_replays_paged_terrain_in_the_fitted_transaction() {
         id: actual,
         outcome: RetainedCaptureOutcome::Completed { observation, .. },
         ..
-    }) = host.captures.take_event()
+    }) = host.take_capture_event()
     else {
         panic!("expected a completed fitted capture");
     };

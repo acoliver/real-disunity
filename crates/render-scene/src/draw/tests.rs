@@ -40,6 +40,10 @@ mod alpha_factor;
 mod anisotropy;
 mod append;
 mod append_skinning;
+mod cascade_cull;
+mod caster_depth_only;
+mod census_streaming;
+mod census_upload;
 mod compaction;
 mod compaction_gather;
 mod compaction_mirror;
@@ -57,14 +61,15 @@ pub(crate) mod fold_translucency;
 mod foliage;
 mod foliage_fixes;
 mod gather_sources;
-mod idle_flush;
+mod gathered_bounds;
 pub(crate) mod impostor;
 mod impostor_flat_mask;
 mod impostor_mip_bias;
-mod layered_terrain;
+mod indirect_args;
+pub(crate) mod layered_terrain;
 mod local_lights;
 mod lod;
-mod lod_material;
+pub(crate) mod lod_material;
 mod lod_scale;
 mod mask_mip_bias;
 mod material_channels;
@@ -100,7 +105,6 @@ mod terrain_blend;
 mod terrain_mip_bias;
 mod texture_tier;
 mod velocity;
-mod view_pins;
 
 /// The colour format every test renders into.
 const COLOR_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
@@ -724,5 +728,3 @@ mod impostor_fixes;
 mod impostor_policy;
 
 mod statistics;
-
-mod depth_eligibility;

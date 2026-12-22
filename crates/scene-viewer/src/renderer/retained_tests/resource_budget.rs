@@ -98,15 +98,27 @@ impl Budgeted {
 
     fn publish(&mut self) -> Result<(), crate::ViewerError> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
+        let result = self.publish_until_ready(deadline);
+        // Main applies the frame's effects after it, including the restore of a refused edit.
+        self.host.apply_render_effects();
+        result
+    }
+
+    fn publish_until_ready(
+        &mut self,
+        deadline: std::time::Instant,
+    ) -> Result<(), crate::ViewerError> {
         while self.host.ready_generation() != self.host.accepted_generation() {
             self.context.device().poll(wgpu::PollType::Poll).unwrap();
+            self.host.stage_render();
             self.streaming.publish(
                 &self.context,
                 &mut self.resident,
                 &mut self.presentation,
-                &mut self.host,
+                &mut self.host.render,
                 None,
             )?;
+            self.host.apply_render_effects();
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
         }
@@ -305,7 +317,7 @@ fn rejected_opaque_settings_leave_the_live_scheduler_unchanged() {
     host.apply(RetainedUpdate::Settings(Box::new(effects)))
         .unwrap();
     assert!(matches!(
-        renderer.publish_retained(&mut host),
+        host.publish_with(&mut renderer),
         Err(ViewerError::Shadow(
             worldrunner_render_scene::shadows::ShadowError::InvalidSettings
         ))

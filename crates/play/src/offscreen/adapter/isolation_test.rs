@@ -15,12 +15,13 @@ fn per_record_isolation_does_not_clone_the_renderer_table() {
                 (
                     RendererId(id),
                     Renderer {
+                        revision: 0,
                         mesh: MeshId(id),
                         materials: Arc::default(),
                         layer: 0,
-                        block: PropertyLayer::default(),
-                        slot_blocks: std::collections::BTreeMap::new(),
-                        per_draw: PropertyLayer::default(),
+                        block: Arc::default(),
+                        slot_blocks: Arc::default(),
+                        per_draw: std::sync::Arc::new(PropertyLayer::default()),
                     },
                 )
             })

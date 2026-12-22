@@ -20,7 +20,8 @@ What works today:
 What does not work yet:
 
 - **Arbitrary Unity games are not generally supported.** The [play command](crates/play/README.md) loads and plays the pinned Snake, Pong and Breakout scenes with unchanged scripts. `DisunityHost.LoadScene` builds imported plans in the existing native world. Built-player loading is available with explicit gaps; it does not establish arbitrary game compatibility.
-- 3D physics, audio, animation, particles, mouse and gamepad input, and most of `UnityEngine.UI` beyond `Canvas` and `Text` are not implemented.
+- 3D physics for imported Unity games is not implemented: C# `UnityEngine.Physics` queries report an empty world. Rust games have 3D segment queries over axis-aligned boxes through the `physics3d` feature.
+- Audio, animation, particles, mouse and gamepad input, and most of `UnityEngine.UI` beyond `Canvas` and `Text` are not implemented.
 - There is no Unreal support of any kind.
 
 Code that uses a `UnityEngine` member `Disunity.Engine` does not have fails to compile. A supported member called with an unsupported setting throws an exception that names the setting.

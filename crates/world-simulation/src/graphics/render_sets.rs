@@ -222,6 +222,13 @@ impl LayerCandidates {
 /// How many culling masks keep their renderers across frames.
 const MAX_KEPT_MASKS: usize = 64;
 
+/// What a set build reads about canvas ancestors. Without UI there is nothing to keep.
+#[cfg(feature = "ui")]
+type Ancestry = WorldGraphics;
+#[cfg(not(feature = "ui"))]
+#[derive(Clone, Default)]
+struct Ancestry {}
+
 /// The sets the frame's camera renders drew with, and which record drew with which.
 #[derive(Clone)]
 pub(crate) struct RenderSets {
@@ -237,6 +244,10 @@ pub(crate) struct RenderSets {
     /// The `drawable_epoch` that `by_mask` and `kept` belong to.
     epoch: u64,
     candidates: Option<LayerCandidates>,
+    /// The canvas ancestors the epoch's set builds have read. Whether a canvas renderer is
+    /// admitted depends only on inputs that change the drawable epoch, so the builds for every
+    /// mask of one epoch share these reads.
+    ancestry: Option<Ancestry>,
 }
 
 /// What a frame's camera renders captured, drained for the snapshot.
@@ -254,6 +265,7 @@ impl RenderSets {
             kept: BTreeMap::new(),
             epoch: 0,
             candidates: None,
+            ancestry: None,
         }
     }
 
@@ -274,6 +286,7 @@ impl RenderSets {
     fn invalidate(&mut self) {
         self.by_mask.clear();
         self.kept.clear();
+        self.ancestry = None;
     }
 
     /// Keeps `drawn` for later frames. Masks come from scripts, so the number kept is bounded.
@@ -354,6 +367,7 @@ impl World {
                 self.published_components()
                     .filter(|held| self.layer_admits(mask, held.object))
                     .filter_map(|held| self.candidate(held)),
+                &mut Ancestry::default(),
             );
             return self.graphics.render_sets.push_set(drawable);
         }
@@ -376,14 +390,21 @@ impl World {
             return set;
         }
         self.count_set(|metrics| &mut metrics.render_set_builds);
+        let mut ancestry = self
+            .graphics
+            .render_sets
+            .ancestry
+            .take()
+            .unwrap_or_default();
         let candidates = self
             .graphics
             .render_sets
             .candidates
             .as_ref()
             .expect("synced index");
-        let drawn = self.capture_candidates(candidates.selected(mask));
+        let drawn = self.capture_candidates(candidates.selected(mask), &mut ancestry);
         let state = &mut self.graphics.render_sets;
+        state.ancestry = Some(ancestry);
         state.keep(mask, &drawn);
         let set = state.push_set(drawn);
         state.by_mask.insert(mask, set);
@@ -468,10 +489,13 @@ impl World {
     fn capture_candidates(
         &self,
         selected: impl Iterator<Item = Candidate>,
+        ancestry: &mut Ancestry,
     ) -> Vec<ComponentHandle> {
         let mut drawn = Vec::new();
         #[cfg(feature = "ui")]
-        let (mut ancestry, mut canvases) = (WorldGraphics::default(), Vec::new());
+        let mut canvases = Vec::new();
+        #[cfg(not(feature = "ui"))]
+        let _: &mut Ancestry = ancestry;
         for Candidate {
             owner,
             handle,

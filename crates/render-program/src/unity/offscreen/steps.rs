@@ -3,12 +3,13 @@
 
 use std::sync::Arc;
 
-use std::collections::BTreeMap;
 use std::ops::Range;
 
+use rustc_hash::FxHashMap;
 use worldrunner_render_post::StageId;
 use worldrunner_render_post::contracts::{
-    AllocationKey, BufferUse, BufferUseKind, RasterId, RasterPass, ResourceUse, TypedOperation,
+    AllocationKey, BufferUse, BufferUseKind, BufferView, RasterId, RasterPass, ResourceUse,
+    TypedOperation,
 };
 
 use crate::ids::{MaterialId, MeshId, ShaderId, TextureId};
@@ -50,6 +51,8 @@ pub(super) struct CameraDraw {
     pub(super) plan: DrawIndex,
     pub(super) geometry: Arc<PlannedGeometry>,
     pub(super) instances: Range<u32>,
+    /// The draw args the instance count comes from, when a buffer holds them.
+    pub(super) indirect: Option<BufferView>,
     pub(super) signature: TargetSignature,
     pub(super) front_face: wgpu::FrontFace,
     /// The scissor and depth bias the record that made the draw set.
@@ -533,6 +536,7 @@ pub(super) fn camera_draw(
         topology: wgpu::PrimitiveTopology::TriangleList,
         plan,
         instances: geometry.draw.instances.clone(),
+        indirect: None,
         geometry,
         signature,
         front_face,
@@ -582,7 +586,7 @@ pub(super) fn push_buffer_use(uses: &mut Vec<BufferUse>, usage: BufferUse) {
 /// conflict, so the span stands for each of the reads in it.
 #[derive(Default)]
 pub(super) struct BufferReads {
-    places: BTreeMap<(AllocationKey, u32, u8), usize>,
+    places: FxHashMap<(AllocationKey, u32, u8), usize>,
     spans: Vec<(BufferUse, Range<u64>)>,
 }
 
@@ -601,16 +605,16 @@ impl BufferReads {
         }
     }
 
-    /// The merged uses, in the order their buffers were first read.
-    pub(super) fn finish(self, tracker: &Tracker) -> Result<Vec<BufferUse>, OffscreenError> {
-        self.spans
-            .into_iter()
-            .map(|(usage, span)| {
-                let view =
-                    tracker.buffer_view(usage.view.allocation(), span, usage.view.version())?;
-                Ok(BufferUse { view, ..usage })
-            })
-            .collect()
+    /// The merged uses, in the order their buffers were first read. The reads start empty again
+    /// and keep their capacity for the next pass.
+    pub(super) fn finish(&mut self, tracker: &Tracker) -> Result<Vec<BufferUse>, OffscreenError> {
+        self.places.clear();
+        let mut merged = Vec::with_capacity(self.spans.len());
+        for (usage, span) in self.spans.drain(..) {
+            let view = tracker.buffer_view(usage.view.allocation(), span, usage.view.version())?;
+            merged.push(BufferUse { view, ..usage });
+        }
+        Ok(merged)
     }
 }
 
@@ -621,5 +625,6 @@ fn kind_rank(kind: BufferUseKind) -> u8 {
         BufferUseKind::Vertex => 2,
         BufferUseKind::Index => 3,
         BufferUseKind::Copy => 4,
+        BufferUseKind::Indirect => 5,
     }
 }

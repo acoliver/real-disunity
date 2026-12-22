@@ -38,6 +38,26 @@ fn missing_explicit_artifacts_fail_without_claiming_the_runtime() {
     }
 }
 
+/// The parent target's `fixture` child: this test's nested FFI builds and native
+/// consumers use it so they never overwrite the unversioned FFI artifacts the
+/// outer Cargo run already compiled. A nested `cargo build` in the parent
+/// target rewrites `debug/deps/libworldrunner_disunity_ffi.rlib`, which
+/// invalidates the `--extern` fingerprints of a later rustdoc run (E0463).
+fn fixture_target(root: &Path) -> PathBuf {
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
+        || root.join("target"),
+        |dir| {
+            let dir = PathBuf::from(dir);
+            if dir.is_absolute() {
+                dir
+            } else {
+                root.join(dir)
+            }
+        },
+    );
+    target.join("fixture")
+}
+
 /// The file name of a native library this workspace builds, on this platform.
 fn native_library(crate_name: &str) -> String {
     format!(
@@ -64,6 +84,7 @@ fn private_libraries(debug: &Path) -> PathBuf {
 }
 
 fn build_fixture(root: &Path) -> ManagedHostConfig {
+    let target = fixture_target(root);
     run(
         Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
             .args([
@@ -76,10 +97,9 @@ fn build_fixture(root: &Path) -> ManagedHostConfig {
                 "-p",
                 "worldrunner-silent-wwise",
             ])
+            .env("CARGO_TARGET_DIR", &target)
             .current_dir(root),
     );
-    let target = std::env::var_os("CARGO_TARGET_DIR")
-        .map_or_else(|| root.join("target"), |dir| root.join(dir));
     let library = private_libraries(&target.join("debug"));
     let dotnet = std::env::var_os("DOTNET_HOST_PATH").unwrap_or_else(|| "dotnet".into());
     // The console build also produces its PortableFixture project reference.
@@ -87,6 +107,8 @@ fn build_fixture(root: &Path) -> ManagedHostConfig {
         .args(["build", "--warnaserror"])
         .arg(root.join("csharp/Disunity.Tests/Disunity.Tests.csproj")));
     run(Command::new(&dotnet)
+        // GraphicsTestHost launches Cargo for managed_console; it must inherit the same target.
+        .env("CARGO_TARGET_DIR", &target)
         .arg(root.join("csharp/Disunity.Tests/bin/Debug/net8.0/Disunity.Tests.dll"))
         .arg(library));
     let managed = root.join("csharp/PortableFixture/bin/Debug/net8.0");
@@ -539,12 +561,14 @@ fn answer_read(
 fn fake_executor(
     log: std::rc::Rc<std::cell::RefCell<Vec<Seen>>>,
     assets: std::rc::Rc<std::cell::RefCell<Vec<SeenAssets>>>,
+    work_log: std::rc::Rc<std::cell::RefCell<Vec<Vec<OffscreenWork>>>>,
 ) -> impl FnMut(&mut GpuFlush<'_>) -> Result<(), String> + 'static {
     move |flush| {
         assets
             .borrow_mut()
             .push(flush_assets(flush).map_err(|error| error.to_string())?);
         let snapshot = flush.snapshot().map_err(|error| error.to_string())?;
+        work_log.borrow_mut().push(snapshot.work.to_vec());
         let mut seen = Seen::new();
         for item in &snapshot.work {
             if let OffscreenWork::ReadPixels {
@@ -667,8 +691,13 @@ fn assert_gpu_flush(host: &mut DisunityHost, root: &Path) {
     let fixture = root.join("csharp/PortableFixture/compute.fixture");
     let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let assets = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    host.set_gpu_flush(Box::new(fake_executor(log.clone(), assets.clone())))
-        .unwrap();
+    let work_log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    host.set_gpu_flush(Box::new(fake_executor(
+        log.clone(),
+        assets.clone(),
+        work_log.clone(),
+    )))
+    .unwrap();
     host.run_slice(&fixture).unwrap();
     let positions: Vec<_> = host
         .export_objects()
@@ -688,7 +717,27 @@ fn assert_gpu_flush(host: &mut DisunityHost, root: &Path) {
     assert_eq!(
         flushes.len(),
         3,
-        "one flush for the group size, one for the buffer read and one for the pixel read"
+        "one flush for the group size, one for the queued blit before the buffer read and one for the pixel read"
+    );
+    let work = work_log.borrow();
+    assert!(
+        matches!(work[1].as_slice(), [OffscreenWork::Blit { .. }]),
+        "the middle flush must take the fixture's Graphics.Blit and no other work: {:?}",
+        work[1]
+    );
+    assert!(
+        matches!(
+            work[2].as_slice(),
+            [OffscreenWork::ReadPixels {
+                x: 1,
+                y: 1,
+                width: 2,
+                height: 1,
+                ..
+            }]
+        ),
+        "the final flush must take only the fixture's pixel read: {:?}",
+        work[2]
     );
     let names = vec!["_Width".to_owned(), "_Output".to_owned()];
     assert_eq!(

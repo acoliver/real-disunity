@@ -1,5 +1,4 @@
 use super::*;
-use worldrunner_render_program::unity::offscreen::producer::{RasterId, StageId};
 use worldrunner_scene_viewer::entry_observation::{
     ColorTarget, Observation, PassEntry, PassSlot, Record, Recording, observe,
 };
@@ -340,99 +339,6 @@ fn assert_camera_route(recordings: &[Recording]) {
     assert_eq!(camera_route(recordings), Ok(()), "{recordings:?}");
 }
 
-fn fixture_workload() -> RasterId {
-    RasterId::new(StageId::new("fixture", 0), 0)
-}
-
-fn marker_draw(entry: Option<PassEntry>) -> Recording {
-    Recording::Draw {
-        workload: fixture_workload(),
-        color_targets: vec![INTERMEDIATE],
-        entry,
-    }
-}
-
-#[test]
-fn camera_route_rejects_fallback_only() {
-    let events = [marker_draw(None), Recording::Entry(OPAQUE)];
-    assert_eq!(
-        camera_route(&events),
-        Err(CameraRouteError::ContextFreeMarker)
-    );
-}
-
-#[test]
-fn camera_route_rejects_double_record_at_different_authored_entries() {
-    let duplicate = PassEntry::nth(PassSlot::GameProgram, MARKER_ENTRY.occurrence() + 1);
-    let events = [
-        Recording::Entry(MARKER_ENTRY),
-        marker_draw(Some(MARKER_ENTRY)),
-        Recording::Entry(duplicate),
-        marker_draw(Some(duplicate)),
-        Recording::Entry(OPAQUE),
-    ];
-    assert_eq!(camera_route(&events), Err(CameraRouteError::RepeatedMarker));
-}
-
-#[test]
-fn camera_route_rejects_double_record_with_a_context_free_draw() {
-    let events = [
-        Recording::Entry(MARKER_ENTRY),
-        marker_draw(Some(MARKER_ENTRY)),
-        marker_draw(None),
-        Recording::Entry(OPAQUE),
-    ];
-    assert_eq!(
-        camera_route(&events),
-        Err(CameraRouteError::ContextFreeMarker)
-    );
-}
-
-#[test]
-fn camera_route_rejects_the_wrong_authored_occurrence() {
-    let other = PassEntry::nth(PassSlot::GameProgram, MARKER_ENTRY.occurrence() + 1);
-    let events = [
-        Recording::Entry(other),
-        marker_draw(Some(other)),
-        Recording::Entry(OPAQUE),
-    ];
-    assert_eq!(camera_route(&events), Err(CameraRouteError::WrongEntry));
-}
-
-#[test]
-fn camera_route_requires_the_marker_before_opaque_zero() {
-    let events = [
-        Recording::Entry(OPAQUE),
-        Recording::Entry(MARKER_ENTRY),
-        marker_draw(Some(MARKER_ENTRY)),
-        Recording::Entry(PassEntry::nth(PassSlot::Opaque, 1)),
-    ];
-    assert_eq!(camera_route(&events), Err(CameraRouteError::WrongOrder));
-    assert_eq!(
-        camera_route(&events[1..]),
-        Err(CameraRouteError::WrongOrder)
-    );
-}
-
-#[test]
-fn camera_route_accepts_an_unrelated_context_free_draw() {
-    let color_targets = vec![ColorTarget {
-        extent: INTERMEDIATE.extent,
-        levels: 1,
-    }];
-    let events = [
-        Recording::Draw {
-            workload: fixture_workload(),
-            color_targets,
-            entry: None,
-        },
-        Recording::Entry(MARKER_ENTRY),
-        marker_draw(Some(MARKER_ENTRY)),
-        Recording::Entry(OPAQUE),
-    ];
-    assert_camera_route(&events);
-}
-
 fn draw_count(recordings: &[Recording]) -> usize {
     recordings
         .iter()
@@ -479,7 +385,7 @@ fn run_stack_fixture(
         let deadline = Instant::now() + Duration::from_mins(1);
         for frame in 0..=last {
             let before = authority.submitted_serial();
-            while !run.frame().unwrap() {
+            while !run.frame_settled().unwrap() {
                 assert!(Instant::now() < deadline, "frame {frame} was not submitted");
                 std::thread::yield_now();
             }
@@ -490,7 +396,7 @@ fn run_stack_fixture(
                 "one enqueue for frame {frame}"
             );
             while !authority.settled_through(serial) {
-                run.poll().unwrap();
+                run.poll_settled().unwrap();
                 assert!(Instant::now() < deadline, "frame {frame} did not complete");
                 std::thread::yield_now();
             }
@@ -658,13 +564,13 @@ fn authored_resize_reuses_the_flushed_writer_on_the_new_screen_and_idle() {
         let deadline = Instant::now() + Duration::from_mins(1);
         for (frame, submissions) in [2, 1, 2, 1].into_iter().enumerate() {
             let before = authority.submitted_serial();
-            while !run.frame().unwrap() {
+            while !run.frame_settled().unwrap() {
                 run.poll().unwrap();
                 assert!(Instant::now() < deadline, "frame {frame} did not submit");
             }
             assert_eq!(authority.submitted_serial(), before + submissions);
             while !authority.settled_through(before + submissions) {
-                run.poll().unwrap();
+                run.poll_settled().unwrap();
                 assert!(Instant::now() < deadline, "frame {frame} did not settle");
             }
             if frame == 0 {

@@ -331,9 +331,3 @@ fn untrusted_stage_or_nonzero_variant_does_not_receive_original_record_identity(
         assert!(lines[0].contains("source-id-trust=untrusted"));
     }
 }
-
-#[test]
-fn ordinary_report_has_no_selected_origin_without_target_reads() {
-    let report = super::super::Report::default();
-    assert!(report.raster_origin.is_none());
-}

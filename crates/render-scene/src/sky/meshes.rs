@@ -90,7 +90,7 @@ pub(crate) struct MeshDraw {
     pub count: u32,
     /// The scene material the body draws with, whose prepared set the program path binds.
     pub material_index: usize,
-    pub instance: wgpu::Buffer,
+    pub instance: worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
     pub key: crate::pipeline::PipelineKey,
 }
 /// The celestial programs of each selection: specular options, winding, body lighting and
@@ -244,13 +244,14 @@ impl Meshes {
                 crate::object::program::Context::new(
                     crate::object::program::Description {
                         device: self.device.clone(),
-                        source: crate::renderer::celestial_source(composition, lighting, anchored)
-                            .into(),
+                        text: crate::object::program::DescriptionText::Celestial(
+                            crate::renderer::celestial_source(composition, lighting, anchored)
+                                .into(),
+                        ),
                         colors: vec![wgpu::TextureFormat::Rgba16Float],
                         samples: self.samples,
                         front_face,
                         depth: crate::renderer::depth::DepthMode::Independent,
-                        previous_transforms: false,
                         constants: crate::renderer::celestial_constants(raster, lighting),
                         frame: self.scene.frame_layout().clone(),
                         shadow: None,
@@ -343,7 +344,7 @@ impl Meshes {
             pass.set_bind_group(0, frame, &[]);
             let geometry = GeometryDraw::new(
                 layout,
-                &[draw.vertices.clone(), draw.instance.clone()],
+                &[draw.vertices.clone(), (*draw.instance).clone()],
                 &ImportedGeometry::Indexed(ImportedIndices {
                     buffer: draw.indices.clone(),
                     format: wgpu::IndexFormat::Uint32,

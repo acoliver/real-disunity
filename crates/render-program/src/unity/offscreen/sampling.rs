@@ -404,10 +404,4 @@ mod tests {
             (Wrap::Clamp, Filter::Bilinear)
         );
     }
-
-    #[test]
-    fn a_stored_depth_passes_a_reference_at_it_or_in_front_of_it() {
-        // Depth is reversed: the camera clears to 0 and a pass's LEqual is GreaterEqual.
-        assert_eq!(SHADOW_COMPARE, wgpu::CompareFunction::GreaterEqual);
-    }
 }

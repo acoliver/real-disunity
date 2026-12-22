@@ -27,7 +27,7 @@ use worldrunner_unity_serialized::{
 
 use crate::{
     PlayerError,
-    player_files::PlayerFiles,
+    player_files::{PlayerFiles, WorkerFiles},
     player_resources::{ObjectKey, Registry, ResourceAsset},
     player_sprites::{locate_stream, write_resource},
 };
@@ -395,22 +395,80 @@ fn indices(mesh: &Mesh, object: &[u8]) -> Result<(Vec<u32>, Vec<PlanSubMesh>), S
     Ok((list, subs))
 }
 
-/// Decodes the mesh `key` into its plan entry and resource bytes. The inner error says why the
-/// mesh is left out.
-pub(crate) fn decode_mesh(
+/// Whether the mesh `key` decodes, without building its resource bytes: admission only
+/// needs to know whether the mesh is held, so it probes with this and the pool builds
+/// the bytes at the walk. The inner error is the flaw a decode would report.
+pub(crate) fn mesh_decodable(
     files: &mut PlayerFiles,
     key: &ObjectKey,
-) -> Result<Result<DecodedMesh, String>, PlayerError> {
+) -> Result<Result<(), String>, PlayerError> {
     let (file, path_id) = key;
     let open = files.open_path(file)?;
     let mesh: Mesh = open.decode(*path_id)?;
-    let object = *open.file.object(*path_id).expect("decoded objects exist");
-    let object_bytes = open.bytes(&object)?;
     if mesh.compression != 0 {
         return Ok(Err(flaw(&mesh, "compressed meshes are not decoded yet")));
     }
+    let object = *open.file.object(*path_id).expect("decoded objects exist");
+    let mut object_bytes = Vec::new();
+    open.bytes_into(&object, &mut object_bytes)?;
     let data = vertex_bytes(file, &mesh, &object_bytes)?;
-    Ok(build(&mesh, &data, &object_bytes))
+    match build(&mesh, &data, &object_bytes) {
+        Ok(_) => Ok(Ok(())),
+        Err(flaw) => Ok(Err(flaw)),
+    }
+}
+
+/// The mesh decode as a decode-ahead worker runs it. Same result as [`decode_mesh`].
+pub(crate) fn decode_mesh_owned(
+    files: &mut WorkerFiles,
+    key: &ObjectKey,
+    scratch: &mut Vec<u8>,
+) -> Result<Result<DecodedMesh, String>, PlayerError> {
+    decode_mesh_from(files, key, scratch)
+}
+
+fn decode_mesh_from<F: MeshFile>(
+    files: &mut F,
+    key: &ObjectKey,
+    scratch: &mut Vec<u8>,
+) -> Result<Result<DecodedMesh, String>, PlayerError> {
+    let (file, path_id) = key;
+    let open = files.open_path(file)?;
+    let mesh: Mesh = open.decode_into(*path_id, scratch)?;
+    let object = *open.file.object(*path_id).expect("decoded objects exist");
+    open.bytes_into(&object, scratch)?;
+    if mesh.compression != 0 {
+        return Ok(Err(flaw(&mesh, "compressed meshes are not decoded yet")));
+    }
+    let data = vertex_bytes(file, &mesh, scratch)?;
+    Ok(build(&mesh, &data, scratch))
+}
+
+/// The file access a mesh decode needs, shared by the admitter's `PlayerFiles`
+/// and a decode worker's `WorkerFiles`.
+pub(crate) trait MeshFile {
+    fn open_path(
+        &mut self,
+        path: &Path,
+    ) -> Result<&mut crate::player_objects::OpenFile, PlayerError>;
+}
+
+impl MeshFile for PlayerFiles {
+    fn open_path(
+        &mut self,
+        path: &Path,
+    ) -> Result<&mut crate::player_objects::OpenFile, PlayerError> {
+        PlayerFiles::open_path(self, path)
+    }
+}
+
+impl MeshFile for WorkerFiles {
+    fn open_path(
+        &mut self,
+        path: &Path,
+    ) -> Result<&mut crate::player_objects::OpenFile, PlayerError> {
+        WorkerFiles::open_path(self, path)
+    }
 }
 
 /// Appends the blend weights of vertices that only a blend index binds: the first bone has all

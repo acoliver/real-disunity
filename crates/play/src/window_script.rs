@@ -330,6 +330,27 @@ impl WindowScript {
         )
     }
 
+    pub(crate) fn request_session_capture(
+        &mut self,
+        viewer: &mut RetainedHost,
+        frame: u64,
+        file: PathBuf,
+    ) -> Result<(), PlayError> {
+        let generation = viewer.accepted_generation();
+        let id = viewer
+            .request_capture(generation)
+            .map_err(|error| PlayError::Invalid(format!("capture {frame}: {error}")))?;
+        self.unwritten.push((frame, file));
+        self.requested_with_check(
+            id,
+            frame,
+            None,
+            #[cfg(feature = "test-support")]
+            None,
+        );
+        Ok(())
+    }
+
     pub(crate) fn request_capture_checked(
         &mut self,
         viewer: &mut RetainedHost,

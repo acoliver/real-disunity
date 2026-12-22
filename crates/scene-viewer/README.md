@@ -142,8 +142,16 @@ emitting `Presented`. Desktop capture-only work leaves the displayed snapshot al
 Snapshots share meshes, textures, materials and unchanged object tables through
 `Arc`. A published object edit copies the previous table only if a displayed
 snapshot still references it. Accepting an edit keeps the existing batch-sized
-cost. There is no GPU readback, physics world or spatial acceleration structure.
-Picking uses undeformed resident LOD-zero triangles and material/LOD-slot sidedness.
+cost. There is no GPU readback or physics world. Each presented snapshot owns a
+render-plan `PickIndex` (a bounding-volume hierarchy over the placements' world
+bounds), built by the first pick against that presentation and shared with later
+presentations that change neither the scene nor any object. Repeated picks of an
+unchanged presentation reuse it, a ray that misses every placement does no
+per-placement work and never consults `include`, and a presentation nobody picks
+against builds nothing. A presentation that carries object edits discards the index
+and the next pick rebuilds it in O(objects log objects); until then the previous
+presentation keeps its own index, so the displayed frame stays pickable while a
+replacement is pending. Picking uses undeformed resident LOD-zero triangles and material/LOD-slot sidedness.
 Texture alpha, shader wind, distance-fade dithering, billboard replacement, terrain,
 water and UI are outside this geometric query. This is suitable for object selection,
 but does not reproduce every shaded pixel. The retained object API has no separate
@@ -510,11 +518,15 @@ smallest count that fits the budget. Each texture retains a base of at least
 directly, without resampling. If the maximum reduction still exceeds the budget,
 the maximum is used and the reported choice has `fits: false`.
 
-The choice includes incoming fixed-size scene textures and the device census at
-preparation time. Their sum uses `u128`; a total above the `u64::MAX` budget cap
+The choice includes incoming fixed-size scene textures, the device census at
+preparation time, and what the incoming scene allocates besides its textures
+before any of it exists: meshes, environment storage, terrain layer sources, the
+terrain page pool, the shadow depth map, and what the game passes may hold: the
+sum of every `GameFeatureFactory::resource_budget` (`GamePasses::resource_budget_bytes`),
+the ceiling the engine holds each factory's runtime and declared resources to. Their sum uses `u128`; a total above the `u64::MAX` budget cap
 cannot fit. During replacement, previous textures remain counted until their
 resident generation retires. This is a texture sizing policy, separate from
-presentation allocation admission. Allocations created after the choice and driver
+presentation allocation admission. Driver
 overhead are outside its estimate. With a policy enabled, retained texture
 replacements and appends containing textures prepare a complete replacement scene,
 so the global tier and its byte totals are recalculated together. Other resource

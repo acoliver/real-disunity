@@ -104,11 +104,26 @@ Each scene mapping adds one group of counters to `[upd]`.
 A batch rejected by the layer mask counts as one mesh attempt.
 These counters describe mapping. A single call can produce several draws, and a mapped list can later be replayed.
 
+The same group reports whether the renderer cache that Play keeps from one update to the next hit.
+`renderers_reused` counts the renderers whose view, mesh, material slots and texture readings were unchanged, so only their placement was recomputed.
+`renderers_remapped` counts the renderers mapped from scratch. `remap_new`, `remap_view`, `remap_mesh`, `remap_slots` and `remap_readings` split it by reason and sum to it.
+`remap_new` is a renderer with no cache entry, `remap_view` one whose view changed apart from its placement, `remap_mesh` one whose mesh resolves differently, `remap_slots` one whose material slots map to other materials and `remap_readings` one whose texture readings changed.
+`renderer_cache_dropped` is 1 when the whole cache was discarded because the snapshot's renderer count differed from the previous update's, and `renderer_cache_prev` and `renderer_cache_now` are the previous and current renderer counts.
+The first update has nothing to drop and reports 0.
+`per_draw_builds` counts per-draw layers built, `main_light_picks` and `light_agreements` count the main-light picks and camera light agreements worked out rather than taken from the memo, and `renderer_mappings` counts renderer slot lists mapped rather than taken from the drain's cache.
+
 During the subsequent offscreen build, `renderer_list_plan_ns` and `mesh_list_plan_ns` measure attempts to plan lists that missed replay.
 Each timer includes the replay check and excludes nested constant packing.
 `renderer_list_plan_calls` and `mesh_list_plan_calls` count these attempts, including refusals in the initial offer.
 Replay hits, empty lists, camera UI and lists with mixed producers contribute to neither pair.
 Recovery uses separate measurements. The attempt counts can therefore differ from `lists_built`.
+
+Each update also reports one `encode_counters` group after the viewer has admitted and encoded its frame: `operations_validated`, `operations_reused`, `draws_validated`, `draws_recorded`, `bundles_built`, `bundles_executed`, `passes_begun`, `draw_ops_fresh`, `draw_ops_unremembered` and `draw_ops_changed`.
+`operations_reused` counts operations admitted without their own checks because the same operation was admitted unchanged before, and `operations_validated` counts those checked in full.
+A draw operation checked in full is also counted by why its remembered admission did not apply: `draw_ops_fresh` when its recording was never admitted before (the operation was authored this update), `draw_ops_unremembered` when it was admitted once and nothing is remembered yet, and `draw_ops_changed` when it differs from what its recording remembers.
+`draws_recorded` counts draws recorded one at a time. `bundles_built` and `bundles_executed` count draw lists recorded as render bundles and replayed in a pass, so a hit on the replay shows as `bundles_executed` with few `draws_recorded`.
+The counts are those of the update thread since the previous update, and a group appears only when update timers are on.
+The window report gives each key's per-update samples, sum, median and p90 under `encode_counters`; a key absent from the log has no entry.
 
 The list planning timers are part of `offscreen_offer_plan`, which also covers other records in the initial offer.
 Read `offscreen_offer_pack_constants` separately for packing. Both fields use seconds on `[upd]`.
@@ -134,13 +149,18 @@ Use `records_planned` plus `records_reused` for the total record count. Matching
 `replay_sync` identifies the current build: 0 for an ordinary frame, 1 for a synchronous segment. Check each group before summing:
 
 - `replay_eligible + replay_disabled = lists_replayed + lists_built`. Eligible lists attempted a lookup, including misses.
-- `lists_built` equals `replay_disabled` plus all `replay_missing_*`, `replay_stamp_*` and `replay_effects` counts.
+- `lists_built` equals `replay_disabled` plus all `replay_missing_*` counts, `replay_effects`, and the `replay_stamp_*` counts other than the three parts of `replay_stamp_list`.
+- `replay_effects` equals `replay_effects_imports + replay_effects_tracker + replay_effects_constants`.
+- `replay_stamp_list` equals `replay_stamp_list_shape + replay_stamp_list_draws + replay_stamp_list_values`.
 
 `replay_missing_none`, `replay_missing_ordinary` and `replay_missing_sync` count absent entries by the build kind that kept the lists a lookup consulted. An ordinary frame consults the last ordinary build and a synchronous segment the last segment. A kind that has not published yet counts as `none`, so an ordinary frame after a segment never reports `replay_missing_sync`.
 Consecutive ordinary builds with equal list counts look up lists in draw order. Other transitions use the record index.
 `list_runs` always reports current record positions, including when a list moved and replayed.
 A missing entry alone cannot establish that the preceding build of the same kind had a reusable entry there.
 For a present entry, only the first differing stamp input counts. `replay_effects` counts matching stamps whose effects could not be applied.
+Its parts name the first check that refused them: `replay_effects_imports` when a texture or buffer import gave another allocation, `replay_effects_tracker` when an allocation the list touched was at other writes or versions, and `replay_effects_constants` when the list's constant blocks would not land where they did.
+`replay_stamp_list` counts entries whose retained list differs from the frame's list. Its parts name the reason: `replay_stamp_list_shape` when the record is not a draw list or its camera UI, target, raster, front face or number of draws differ, `replay_stamp_list_draws` when the draws are as many but one differs in renderer, slot, material override, pass or instances (a reordering counts here), and `replay_stamp_list_values` when shape and draws agree but values in the draws' layers or the list's layer differ in names that more than constants read.
+`replay_repacked` counts replayed lists whose only changed inputs were values their constants read: a global, a per-draw value, a renderer property block, a material property or the list view. They kept their operation and packed those constants again. They are part of `lists_replayed` and `replay_eligible`, and are not misses.
 
 For a windowed retained update, `prior_submission` follows the oldest incomplete frame ticket at tick entry.
 Its values are `none_pending`, `completed_during_tick` and `still_pending`.
@@ -395,6 +415,8 @@ The pool skips uploads at an unchanged snapshot generation, writes changed data 
 Released storage remains held until the submission authority reports completion.
 A reference to a missing buffer retires it immediately. Since snapshots only include referenced buffers, an unreferenced buffer expires after three idle offers.
 Dispatches and draws in the same flush share GPU writes in command order. After a changed or failed readback, the next offer reconciles the buffer with the CPU snapshot.
+The synchronous flush reads back only the buffers a dispatch bound writable, which the kernel's program layout reports per binding (`Storage { read_only }`); a binding the layout does not describe counts as writable.
+A buffer a kernel only reads is neither copied back nor compared, and keeps its snapshot generation, so the next offer does not upload it again. A buffer any dispatch of the flush binds writable is read back even if another dispatch binds it read-only.
 
 A dispatch that cannot run is left out and counted as `dispatch:` and the cause (`StaleShader`, `NoCompiledCode`, `ProgramLayout`, `MissingTexture`, `TextureUnavailable`, `UnboundBuffer`, `StaleBuffer`, `BufferUpload`, `Constants`).
 
@@ -451,7 +473,7 @@ The report records, for each dispatch, the `GraphicsFormat` code of each render 
 A mesh with no vertices or with no sub-mesh that has an index to draw is skipped without a failure and counted as `mesh with nothing to draw` with its sub-mesh count, topologies and whether it has indices and vertices; a sub-mesh that draws from indices the mesh lacks is the failure `mesh:IndicesMissing`.
 
 `Report` also carries what a run needs to find out why a dispatch read back zeros.
-Each dispatch leaves a `DispatchTrace`: the shader and kernel, the variant that runs, the group counts and the thread group size the world holds, the numeric values it sets, the textures the kernel declares with what was bound to each (render, asset, global, none or unset, whether the texture is on the GPU, and how many camera renders before the dispatch wrote it, with the draws they recorded and left out), the buffers with their sizes and non-zero words before and after the flush, the outcome (`ran` or the name of the cause it was left out) and whether the buffers were read back.
+Each dispatch leaves a `DispatchTrace`: the shader and kernel, the variant that runs, the group counts and the thread group size the world holds, the numeric values it sets, the textures the kernel declares with what was bound to each (render, asset, global, none or unset, whether the texture is on the GPU, and how many camera renders before the dispatch wrote it, with the draws they recorded and left out), the buffers with their sizes and non-zero words before and after the flush (after only for a buffer the flush read back), the outcome (`ran` or the name of the cause it was left out) and whether the buffers were read back.
 The report also counts camera draws left out for want of a pass by the `LightMode` values the shader's passes have against the ones the camera selects, the partial texture reads by property and pass (`draw:SampledWrittenLevelsOnly`, which the next paragraph explains and which `Report::notes` holds and `Report::failures` does not), and the texture properties that named no texture the frame can read and got no stand-in from the layers, by name and reason.
 `play shader-census` counts the player's passes by `LightMode`.
 `Settings::cameras()` is what `PlayerGpu` uses: a camera selects `UniversalForward`, `UniversalForwardOnly`, `SRPDefaultUnlit`, `ForwardBase` and `Always`, and a pass with no `LightMode` counts as `Always`, the last choice, so any selected tagged pass wins over it and a pass tagged with another mode (`DepthOnly`, `SHADOWCASTER`, `UniversalGBuffer` and the rest) is never drawn.
@@ -916,6 +938,8 @@ Each timer contributes a sample only when present. An explicit zero counts as a 
 Both list times are already included in `adapt`. Do not add them to `adapt`, `scene` or the update total.
 `adapter_mapping` reports only the outer span's remaining time after excluding `adapt`.
 Use `counters.renderer_list_calls` and `counters.mesh_list_calls` for the number of calls across the interval.
+The renderer cache counters appear in `counters` as sums over the included updates and in `counters_per_update` with the samples, sum, median and p90 of the per-update values.
+A median `renderers_remapped` near zero with `renderer_cache_dropped` at zero shows that the cache hits.
 
 `viewer_submit` measures the CPU handoff to the submission lane. `gpu_submit` covers ordered graphics submission.
 `surface_acquire` includes time waiting for a drawable. `present` times the window's pre-present notification.

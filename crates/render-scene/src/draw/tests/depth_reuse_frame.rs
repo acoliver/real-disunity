@@ -281,15 +281,15 @@ fn frame_products(
     ];
     if renderer.water.is_some() {
         assert_ne!(
-            capture::read(context, &snapshots.depth),
-            capture::read(context, &snapshots.final_depth),
+            capture::read(context, snapshots.depth()),
+            capture::read(context, snapshots.final_depth()),
             "water fixture must write depth in front of opaque receivers"
         );
     }
-    textures.extend([&snapshots.color, &snapshots.depth, &snapshots.final_depth]);
+    textures.extend([&snapshots.color, snapshots.depth(), snapshots.final_depth()]);
     textures.extend(reflections.textures());
     if let Some(water) = &renderer.water {
-        textures.extend(water.receivers[slot].iter());
+        textures.extend(water.receivers()[slot].iter());
     }
     textures
         .iter()

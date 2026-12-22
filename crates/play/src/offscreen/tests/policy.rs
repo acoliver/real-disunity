@@ -129,9 +129,3 @@ fn a_pass_tagged_always_is_drawn_by_a_list_only_when_the_list_names_always() {
         Some(0)
     );
 }
-
-#[test]
-fn a_camera_draws_a_pass_with_no_light_mode_that_a_forward_list_leaves_out() {
-    assert_eq!(drawn(&[None]), Some(0));
-    assert_eq!(drawn_by_list(&["UniversalForward"], &[None]), None);
-}

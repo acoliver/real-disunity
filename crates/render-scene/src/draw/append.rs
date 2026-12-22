@@ -140,13 +140,43 @@ impl PreparedScene {
     /// when the scene is built and again for a full rebuild, so appended resources stay counted.
     #[must_use]
     pub fn resident_allocations(&self) -> AllocationSet {
-        let mut set = super::source_environment::resident_allocations(&self.scene);
+        let mut set = self.non_texture_allocations();
         let sources = self.scene.resources().textures();
         for (source, texture) in sources.iter().zip(&self.textures) {
             if !matches!(source.payload(), SceneTexture::SpecularCube(_)) {
                 texture_allocation(&mut set, &texture.as_prepared());
             }
         }
+        set
+    }
+
+    /// Device bytes the scene keeps, or holds during its upload, besides its material
+    /// textures: meshes, the skin palette, environment storage and its preparation, terrain
+    /// layer sources, the material page pool its terrain asks for, and what the game's own
+    /// render programs declare. A texture tier counts them before it chooses.
+    ///
+    /// # Errors
+    /// Fails when an allocation exceeds the device limits.
+    pub fn resident_bytes_besides_textures(
+        &self,
+        limits: &wgpu::Limits,
+    ) -> Result<u64, &'static str> {
+        let mut set = super::source_environment::transient_allocations(&self.scene)
+            .map_err(|_| "environment preparation allocations")?;
+        set.extend(self.non_texture_allocations());
+        if let Some(source) = self.terrain.as_ref().and_then(|t| t.layered.as_ref()) {
+            set.extend(source.allocations());
+        }
+        let pages = self
+            .scene
+            .terrain()
+            .and_then(worldrunner_render_plan::SceneTerrain::page_policy)
+            .map_or(0, worldrunner_render_plan::TerrainPagePolicy::budget_bytes);
+        Ok(set.validate(limits)?.saturating_add(pages))
+    }
+
+    fn non_texture_allocations(&self) -> AllocationSet {
+        let mut set = super::source_environment::resident_allocations(&self.scene);
         for mesh in &self.meshes {
             mesh_allocations(&mut set, mesh);
         }
@@ -527,6 +557,7 @@ impl SceneGpu {
         let texture = upload_texture(device, authority, &replacement.texture.as_prepared())?;
         let texture = authority.census().track_texture(
             worldrunner_render_gpu::census::ResourceClass::Texture,
+            "scene texture",
             texture,
         );
         let fresh = texture.create_view(&TextureViewDescriptor::default());

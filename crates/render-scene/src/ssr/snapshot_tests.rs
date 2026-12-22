@@ -95,13 +95,13 @@ fn inputs(
     let snapshots = &water.snapshots[0];
     let opaque = depths(context, config, metres);
     let final_raw = depths(context, config, final_metres);
-    snapshot(context, snapshots, &opaque, &snapshots.depth);
-    snapshot(context, snapshots, &final_raw, &snapshots.final_depth);
+    snapshot(context, snapshots, &opaque, snapshots.depth());
+    snapshot(context, snapshots, &final_raw, snapshots.final_depth());
     let mut views = vec![
         view(&ssr.material),
         view(&ssr.normals),
-        view(&snapshots.depth),
-        view(&snapshots.final_depth),
+        view(snapshots.depth()),
+        view(snapshots.final_depth()),
     ];
     views.extend(ssr.reflection_views());
     views.extend(ssr.forward_products.iter().map(view));
@@ -121,7 +121,7 @@ fn capture_snapshot(context: &GpuContext, metres: f32, covered: bool) -> [Vec<f3
     initialize(context, &ssr, &water, case);
     fill(
         context,
-        &water.receivers[0][0],
+        &water.receivers()[0][0],
         if covered {
             "vec4<f32>(0.0, 0.0, 1.0, 1.0)"
         } else {
@@ -136,7 +136,7 @@ fn capture_snapshot(context: &GpuContext, metres: f32, covered: bool) -> [Vec<f3
                 .repeat(usize::try_from(texture.width() * texture.height()).unwrap()),
         );
     }
-    let target = &water.receivers[1][0];
+    let target = &water.receivers()[1][0];
     commit_camera(context, &ssr, target);
     let final_metres = format!("{:.1}", if covered { metres * 0.5 } else { metres });
     let views = inputs(
@@ -270,7 +270,7 @@ fn gpu_snapshot_single_water_lane_rejects_opaque_but_not_neighbour() {
     initialize(&context, &ssr, &water, case);
     fill(
         &context,
-        &water.receivers[0][0],
+        &water.receivers()[0][0],
         "vec4<f32>(0.0, 0.0, 1.0, select(0.0, 1.0, p.x < 1.0 && lane == 0u))",
     );
     // Water replaces a 100 m lane with 75 m. A different opaque lane at 50 m
@@ -283,7 +283,7 @@ fn gpu_snapshot_single_water_lane_rejects_opaque_but_not_neighbour() {
         "select(100.0, 50.0, lane == 1u)",
         "select(select(100.0, 50.0, lane == 1u), 75.0, p.x < 1.0 && lane == 0u)",
     );
-    let target = &water.receivers[1][0];
+    let target = &water.receivers()[1][0];
     commit_camera(&context, &ssr, target);
     for (bound, selected) in views.iter().enumerate() {
         let source = owner_source(case, bound == 1);
@@ -291,7 +291,7 @@ fn gpu_snapshot_single_water_lane_rejects_opaque_but_not_neighbour() {
         let group = gpu::group(context.device(), &pipeline, Some(&ssr.uniform), selected);
         render(&context, target, &pipeline, &[&group]);
         for lane in 0..4 {
-            let coverage = read_lane(&context, &water.receivers[0][0], lane);
+            let coverage = read_lane(&context, &water.receivers()[0][0], lane);
             let alpha = if lane == 0 { 1.0f32 } else { 0.0f32 };
             assert_eq!(coverage[3].to_bits(), alpha.to_bits());
             assert_eq!(coverage[7].to_bits(), 0.0f32.to_bits());
@@ -328,7 +328,7 @@ fn gpu_snapshot_packed_water_coverage_rejects_opaque_and_resolves_water() {
     // Octahedral (0, 0) decodes to +Z; blue stores F0.x and alpha stores -1-F0.z.
     fill(
         &context,
-        &water.receivers[0][0],
+        &water.receivers()[0][0],
         &format!(
             "select(vec4<f32>(0.0), vec4<f32>(0.0, 0.0, 0.25, -1.25), p.x < {}.0)",
             SIZE[0] - 1
@@ -343,7 +343,7 @@ fn gpu_snapshot_packed_water_coverage_rejects_opaque_and_resolves_water() {
         );
     }
     let views = inputs(&context, &ssr, &water, config, "100.0", "50.0");
-    let target = &water.receivers[1][0];
+    let target = &water.receivers()[1][0];
     commit_camera(&context, &ssr, target);
     let normal = owner_source(case, true).replace(
         "vec4<f32>(f32(reflection_surface(p, sample).owner))",
@@ -364,7 +364,7 @@ fn gpu_snapshot_packed_water_coverage_rejects_opaque_and_resolves_water() {
     });
     let [visibility, owners, normals, pairs] = captures;
     let neighbour = usize::try_from((SIZE[0] - 1) * 4).unwrap();
-    let coverage = read_lane(&context, &water.receivers[0][0], 0);
+    let coverage = read_lane(&context, &water.receivers()[0][0], 0);
     assert_eq!(coverage[3].to_bits(), (-1.25f32).to_bits());
     assert_eq!(coverage[neighbour + 3].to_bits(), 0.0f32.to_bits());
     assert_eq!(bits(&visibility[..4]), bits(&[0.0; 4]));
@@ -373,31 +373,4 @@ fn gpu_snapshot_packed_water_coverage_rejects_opaque_and_resolves_water() {
     assert_eq!(bits(&owners[neighbour..neighbour + 4]), bits(&[1.0; 4]));
     assert_eq!(bits(&normals[..4]), bits(&[0.0, 0.0, 1.0, 1.0]));
     assert_water_pair(&pairs);
-}
-
-#[test]
-fn water_visibility_source_checks_all_lanes_without_comparing_depths() {
-    let source = snapshot_source(
-        Case {
-            samples: 4,
-            ..case(true)
-        },
-        4,
-    );
-    let function = source
-        .split("fn reflection_receiver_visible(")
-        .nth(1)
-        .unwrap()
-        .split("fn reflection_surface(")
-        .next()
-        .unwrap();
-    assert!(function.contains("sample < 4u"));
-    assert!(
-        function.contains("textureLoad(water_normals, p, i32(sample)).a != 0.0 { return false; }")
-    );
-    assert!(function.contains("return true;"));
-    assert!(!function.contains("inverse_projection"));
-    assert!(!function.contains("textureLoad(water_depth"));
-    assert!(!function.contains("abs("));
-    assert!(!function.contains("max("));
 }

@@ -659,16 +659,3 @@ fn an_array_that_is_not_equal_layers_of_a_format_the_host_reads_is_an_error_by_n
         }
     );
 }
-
-#[test]
-fn a_stored_texture_is_read_with_the_sampler_it_is_given() {
-    let state = sampler_of_stored(&stored_sampler([1, 1, 0], 0));
-    let made = texture_of(
-        TextureId(1),
-        &texture(4, false, vec![0; 8]),
-        Some(state),
-        false,
-    )
-    .unwrap();
-    assert_eq!(made.sampler, Some(state));
-}

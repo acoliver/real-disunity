@@ -234,6 +234,7 @@ CheckImport("disunity_camera_matrix_write", u64, u64, u32, f32.MakePointerType()
 CheckImport("disunity_camera_target_buffers_read", u64, u64, u64.MakePointerType(), u32.MakePointerType(), u64.MakePointerType());
 CheckImport("disunity_camera_target_buffers_write", u64, u64, u64.MakePointerType(), u32, u64);
 CheckImport("disunity_presentation_prepare", u64, u32, u32, u64, AbiType("DisunityPresentation").MakePointerType());
+CheckImport("disunity_presentation_screen", u64, u32, u32, u64, AbiType("DisunityPresentation").MakePointerType());
 CheckImport("disunity_presentation_prepare_from_base", u64, AbiType("DisunityPrepareFromBase").MakePointerType(), AbiType("DisunityPresentation").MakePointerType());
 CheckImport("disunity_presentation_prepare_profile", u64, AbiType("DisunityPrepareProfile").MakePointerType());
 CheckImport("disunity_presentation_quad", u64, u32, AbiType("DisunityQuad").MakePointerType());
@@ -339,6 +340,7 @@ CheckImport("disunity_offscreen_disable_scissor", u64);
 CheckImport("disunity_offscreen_set_depth_bias", u64, f32, f32);
 CheckImport("disunity_offscreen_draw_mesh", u64, u64, f32.MakePointerType(), u64, u32, typeof(int));
 CheckImport("disunity_offscreen_draw_mesh_instanced", u64, u64, f32.MakePointerType(), u64, u32, typeof(int), u32);
+CheckImport("disunity_offscreen_draw_mesh_indirect", u64, u64, f32.MakePointerType(), u64, u32, typeof(int), u64, u64);
 CheckImport("disunity_offscreen_draw_procedural", u64, f32.MakePointerType(), u64, typeof(int), u32, typeof(int), typeof(int));
 CheckImport("disunity_offscreen_generate_mips", u64, u64);
 CheckImport("disunity_offscreen_draw_mesh_batch", u64, AbiType("DisunityDrawBatch").MakePointerType(), bytes, u32.MakePointerType(), u32.MakePointerType(), bytes);

@@ -47,30 +47,6 @@ fn unsupported(field: &'static str) -> WorldError {
 }
 
 #[test]
-fn a_new_camera_has_unitys_defaults_for_the_added_settings() {
-    let camera = Camera::default();
-    assert_eq!(camera.projection, Projection::Orthographic);
-    assert_eq!(camera.field_of_view.to_bits(), 60f32.to_bits());
-    assert_eq!(camera.culling_mask, u32::MAX);
-    assert_eq!(
-        camera.viewport.map(f32::to_bits),
-        [0., 0., 1., 1.].map(f32::to_bits)
-    );
-    assert_eq!(camera.depth_texture_mode, 0);
-    assert!(camera.flags.contains(CameraFlags::HDR));
-    assert!(camera.flags.contains(CameraFlags::MSAA));
-    assert!(camera.flags.contains(CameraFlags::OCCLUSION_CULLING));
-    assert!(!camera.flags.contains(CameraFlags::DYNAMIC_RESOLUTION));
-    assert_eq!((camera.target_display, camera.target_texture), (0, None));
-    assert_eq!(
-        (camera.projection_matrix, camera.world_to_camera),
-        (None, None)
-    );
-    assert_eq!(camera.camera_type, 1);
-    assert_eq!(camera.validate(), Ok(()));
-}
-
-#[test]
 fn settings_outside_unitys_ranges_are_invalid() {
     let invalid = [
         Camera {

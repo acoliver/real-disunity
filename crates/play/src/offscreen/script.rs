@@ -39,6 +39,7 @@ use super::frame::Skip;
 use super::ids;
 use super::mesh_draw::MeshDraw;
 use super::raster::RasterScript;
+use super::record_set::RecordSet;
 
 mod globals;
 use globals::Globals;
@@ -166,7 +167,7 @@ pub(super) fn covers(rect: [f32; 4], size: [u32; 2]) -> bool {
 }
 
 /// The renderers a culling record sorted, as indices into the snapshot's renderers.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Culled {
     /// The renderers of the layer mask inside the view volume: what a drawing list draws from.
     pub(super) kept: Vec<usize>,
@@ -198,7 +199,7 @@ pub(super) struct Script {
     /// The renderer lists made so far.
     pub(super) lists: BTreeMap<u64, Arc<RendererListDesc>>,
     /// The renderers a list asked the frame to hold, and whether it could.
-    pub(super) renderers: BTreeMap<usize, Result<(), RendererSkip>>,
+    pub(super) renderers: Vec<Option<Result<(), RendererSkip>>>,
     /// How many mesh draws have made a renderer of their own.
     pub(super) mesh_draws: u64,
     /// The screen of the host, if it has one.
@@ -219,7 +220,7 @@ impl Script {
             culls: BTreeMap::new(),
             cull_masks: BTreeMap::new(),
             lists: BTreeMap::new(),
-            renderers: BTreeMap::new(),
+            renderers: Vec::new(),
             mesh_draws: 0,
             screen: screen.map(Screen::new),
         }
@@ -251,6 +252,7 @@ pub(super) fn kind(work: &OffscreenWork) -> &'static str {
         OffscreenWork::DisableScissor => "DisableScissor",
         OffscreenWork::SetDepthBias { .. } => "SetDepthBias",
         OffscreenWork::DrawMesh { .. } => "DrawMesh",
+        OffscreenWork::DrawMeshIndirect { .. } => "DrawMeshIndirect",
         OffscreenWork::DrawMeshBatch { .. } => "DrawMeshBatch",
         OffscreenWork::DrawProcedural { .. } => "DrawProcedural",
         OffscreenWork::GenerateMips { .. } => "GenerateMips",
@@ -259,7 +261,7 @@ pub(super) fn kind(work: &OffscreenWork) -> &'static str {
 
 impl Mapper<'_> {
     /// Runs a command that sets the running state or makes a record from it.
-    pub(super) fn command(&mut self, work: &OffscreenWork) -> Result<Vec<Record>, Skip> {
+    pub(super) fn command(&mut self, work: &OffscreenWork) -> Result<RecordSet, Skip> {
         match work {
             OffscreenWork::SetRenderTarget { .. }
             | OffscreenWork::SetGlobal(_)
@@ -274,7 +276,7 @@ impl Mapper<'_> {
             | OffscreenWork::DisableScissor
             | OffscreenWork::SetDepthBias { .. } => {
                 self.set_state(work)?;
-                Ok(Vec::new())
+                Ok(RecordSet::None)
             }
             OffscreenWork::ClearRenderTarget {
                 color,
@@ -311,6 +313,7 @@ impl Mapper<'_> {
                 block.as_deref(),
                 *instances,
             ),
+            OffscreenWork::DrawMeshIndirect { .. } => self.draw_mesh_indirect_work(work),
             OffscreenWork::DrawMeshBatch {
                 mesh,
                 material,
@@ -613,19 +616,19 @@ impl Mapper<'_> {
         value: [f32; 4],
         depth_value: f32,
         stencil_value: u32,
-    ) -> Result<Vec<Record>, Skip> {
+    ) -> Result<RecordSet, Skip> {
         let target = self.bound_target()?;
         if !(color || depth || stencil) {
-            return Ok(Vec::new());
+            return Ok(RecordSet::None);
         }
-        Ok(vec![Record::Clear {
+        Ok(RecordSet::One(Record::Clear {
             target,
             clear: Clear {
                 color: color.then(|| value.map(f64::from)),
                 depth: depth.then_some(depth_value),
                 stencil: stencil.then_some(stencil_value),
             },
-        }])
+        }))
     }
 
     /// Both setup calls supply the camera destination. Only the context setup replaces the

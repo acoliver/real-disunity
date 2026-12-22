@@ -18,6 +18,7 @@ impl ProgramAccesses {
 }
 
 pub(in crate::contracts) struct ProgramEntry {
+    device: wgpu::Device,
     staging: Option<wgpu::Buffer>,
     accesses: ProgramAccesses,
 }
@@ -35,6 +36,7 @@ impl ProgramEntry {
         staged: Option<&wgpu::Buffer>,
     ) -> Self {
         Self {
+            device: device.clone(),
             staging: staged.cloned().or_else(|| stage_upload(device, operation)),
             accesses,
         }
@@ -100,6 +102,7 @@ impl ProgramEntry {
         operation.encode(
             encoder,
             OperationEncoding {
+                device: &self.device,
                 staging: self.staging.as_ref(),
                 stamp,
                 label: label.as_ref(),

@@ -183,3 +183,228 @@ fn changed_rows_track_slot_edits_and_shared_rows_still_refresh_assets() {
     assert!(Arc::ptr_eq(&rows, &asset_rows));
     driver.host.unload_slice().unwrap();
 }
+
+fn screen_offer_driver() -> (super::RetainedHost, PlayerRetainedDriver) {
+    let mut host = booted_fixture_host();
+    let request = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../csharp/PortableFixture/screen-mesh.fixture");
+    host.run_slice(&request).unwrap();
+    let mut window = retained_screen_tests::window(&[]);
+    window.max_frames = Some(12);
+    let options = viewer_options(&window);
+    let (lighting, _) = SceneLighting::start(&[], options.camera).unwrap();
+    let viewer = super::RetainedHost::new(
+        crate::scene_tables::SceneTables::initial_scene(None).unwrap(),
+        options,
+    )
+    .unwrap();
+    let driver = PlayerRetainedDriver::new(
+        host,
+        &window,
+        lighting,
+        noop_player(),
+        &crate::GpuLaunch::default(),
+    )
+    .unwrap();
+    (viewer, driver)
+}
+
+fn advance(driver: &mut PlayerRetainedDriver, viewer: &mut super::RetainedHost, frame: u64) {
+    driver
+        .step(
+            viewer,
+            &worldrunner_scene_viewer::RetainedTick {
+                frame,
+                elapsed: std::time::Duration::ZERO,
+                dt: std::time::Duration::from_millis(16),
+            },
+        )
+        .unwrap_or_else(|error| panic!("frame {frame}: {error}"));
+}
+
+fn advance_until_offered(driver: &mut PlayerRetainedDriver, viewer: &mut super::RetainedHost) {
+    let mut frame = 0;
+    while driver.gpu.game_screen().is_none() {
+        assert!(frame < 8, "the screen was never offered");
+        advance(driver, viewer, frame);
+        frame += 1;
+    }
+    advance(driver, viewer, frame);
+    assert!(driver.screen_offered, "the viewer shows the game screen");
+}
+
+fn counter_detail(rows: &[worldrunner_scene_viewer::cpu_profile::CpuSpan]) -> String {
+    rows.iter()
+        .find(|row| row.stage == "work_counters")
+        .and_then(|row| row.detail.clone())
+        .unwrap_or_default()
+}
+struct OfferCheck {
+    name: &'static str,
+    resize: [u32; 2],
+    withdrawn: bool,
+    /// Where the game camera's own object moves between the offer and the checked update.
+    moved: Option<[f32; 3]>,
+}
+
+fn check_offer(
+    case: &OfferCheck,
+    driver: &mut PlayerRetainedDriver,
+    viewer: &mut super::RetainedHost,
+    rows: &[worldrunner_scene_viewer::cpu_profile::CpuSpan],
+    old: [i64; 3],
+) {
+    let name = case.name;
+    let stages: Vec<_> = rows.iter().map(|row| row.stage).collect();
+    let counters = counter_detail(rows);
+    if case.withdrawn {
+        assert!(
+            !driver.screen_offered,
+            "{name}: screen offer must be withdrawn before checking export"
+        );
+        assert!(
+            stages.contains(&"presentation_export"),
+            "{name}: withdrawal must export: {stages:?}"
+        );
+        assert!(
+            stages.contains(&"scene_fetch"),
+            "{name}: withdrawal must fetch"
+        );
+        assert!(
+            counters.contains("presentation=full"),
+            "{name}: full export: {counters}"
+        );
+        let base = driver.accepted_base.as_ref().expect("frame accepted");
+        assert_eq!(
+            base.objects_for_test().len(),
+            1,
+            "{name}: objects on the withdrawal update"
+        );
+        assert_eq!(
+            viewer.objects().count(),
+            1,
+            "{name}: stock scene draws again"
+        );
+        return;
+    }
+    for stage in ["presentation_export", "presentation_prepare", "scene_fetch"] {
+        assert!(
+            !stages.contains(&stage),
+            "{name}: {stage} ran on a screen frame: {stages:?}"
+        );
+    }
+    assert!(
+        counters.contains("presentation=screen"),
+        "{name}: counters: {counters}"
+    );
+    assert!(
+        driver.gpu.game_screen().is_some(),
+        "{name}: screen still offered"
+    );
+    assert!(
+        driver.start.following(),
+        "{name}: window follows the game camera"
+    );
+    let eye = queued_eye(driver);
+    let Some(to) = case.moved else {
+        assert_eq!(eye, old, "{name}: queued eye");
+        return;
+    };
+    // The camera moved along x only, so the published eye moves by exactly that much
+    // along x (either sign, as the view convention decides) and nowhere else.
+    let along_x = crate::player_meshes::round_to_i64(f64::from(to[0]) * 1000.).unwrap();
+    assert_ne!(eye, old, "{name}: queued eye follows the moved camera");
+    assert_eq!(
+        [(eye[0] - old[0]).abs(), eye[1] - old[1], eye[2] - old[2]],
+        [along_x, 0, 0],
+        "{name}: queued eye {eye:?} from {old:?}"
+    );
+}
+
+/// The eye Play last queued for the viewer. These tests run the viewer without a renderer, so
+/// its published view stays the opening one; the queued camera is what the window will show.
+fn queued_eye(driver: &PlayerRetainedDriver) -> [i64; 3] {
+    driver.publication.queued_for_test().0.eye_millimeters
+}
+
+/// While the game screen is offered an update skips the export and fetch,
+/// withdrawing it re-exports in full on that same update, and the window
+/// keeps following the game camera.
+#[test]
+fn the_offered_screen_skips_export_until_withdrawal() {
+    for case in [
+        OfferCheck {
+            name: "offered",
+            resize: [64, 64],
+            withdrawn: false,
+            moved: None,
+        },
+        OfferCheck {
+            name: "withdrawn",
+            resize: [128, 64],
+            withdrawn: true,
+            moved: None,
+        },
+        OfferCheck {
+            name: "camera",
+            resize: [64, 64],
+            withdrawn: false,
+            moved: Some([3., 0., -10.]),
+        },
+    ] {
+        let _turn = fixture_turn();
+        let (mut viewer, mut driver) = screen_offer_driver();
+        advance_until_offered(&mut driver, &mut viewer);
+        assert_eq!(viewer.objects().count(), 0, "stock scene released");
+        let old = queued_eye(&driver);
+        assert_ne!(
+            old,
+            [0, -10_000, 5_000],
+            "the window follows the game camera, not the opening view"
+        );
+        assert!(
+            driver.gpu.game_screen().is_some(),
+            "screen offered before the resize"
+        );
+        viewer.input(worldrunner_scene_viewer::RetainedInput::Resized(
+            case.resize,
+        ));
+        assert_eq!(viewer.size(), case.resize, "resize applies at once");
+        if case.withdrawn {
+            driver.gpu.set_screen(None);
+        }
+        if let Some(to) = case.moved {
+            // ScreenMeshFixture places its camera, and nothing else, at z = -10.
+            let objects = driver.host.export_objects().unwrap();
+            let cameras: Vec<_> = objects
+                .iter()
+                .filter(|o| o.z.to_bits() == (-10_f32).to_bits())
+                .collect();
+            assert_eq!(cameras.len(), 1, "one camera object: {objects:?}");
+            driver.host.set_position(cameras[0].object, to).unwrap();
+        }
+        let profile = crate::update_timing::Profile::frame_profile(6).unwrap();
+        advance(&mut driver, &mut viewer, 6);
+        let (rows, _) = profile.finish();
+        assert_eq!(driver.size, case.resize, "the update took the resize");
+        check_offer(&case, &mut driver, &mut viewer, &rows, old);
+        if case.withdrawn {
+            driver.gpu.set_screen(Some([64, 64]));
+            viewer.input(worldrunner_scene_viewer::RetainedInput::Resized([64, 64]));
+            advance(&mut driver, &mut viewer, 7);
+            assert!(driver.screen_offered, "screen re-offered after withdrawal");
+            let profile = crate::update_timing::Profile::frame_profile(8).unwrap();
+            advance(&mut driver, &mut viewer, 8);
+            let (rows, _) = profile.finish();
+            assert!(
+                counter_detail(&rows).contains("presentation=screen"),
+                "re-offer update uses the screen path: {}",
+                counter_detail(&rows)
+            );
+            assert!(
+                !rows.iter().any(|row| row.stage == "presentation_export"),
+                "re-offer update skips export"
+            );
+        }
+    }
+}

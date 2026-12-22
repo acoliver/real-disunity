@@ -235,7 +235,7 @@ fn production_absorption_matches_cpu_with_nonzero_scattering_at_every_supported_
         let surface_depth =
             f32::from_le_bytes(surface[center * 4..center * 4 + 4].try_into().unwrap());
         let snapshots = renderer.snapshots.as_ref().unwrap();
-        let opaque = read(&context, &snapshots[0].depth);
+        let opaque = read(&context, snapshots[0].depth());
         let opaque_depth =
             f32::from_le_bytes(opaque[center * 4..center * 4 + 4].try_into().unwrap());
         let output = read(&context, renderer.targets().texture());
@@ -311,7 +311,7 @@ fn animation_changes_refraction_with_identical_scene_and_frame_slot() {
             encoder.finish().submit().unwrap().index().unwrap();
             let snapshot = &renderer.snapshots.as_ref().unwrap()[0];
             upload_snapshot(&context, &snapshot.color, &colors, 8);
-            upload_snapshot(&context, &snapshot.depth, &depths, 4);
+            upload_snapshot(&context, snapshot.depth(), &depths, 4);
             draw_water_slot(&context, &renderer, 0);
             outputs.push(read(&context, renderer.targets().texture()));
         }

@@ -60,6 +60,33 @@ fn copy_variant() -> Variant {
     variant
 }
 
+/// A kernel that writes the five words of indexed draw args at byte 20 of its output, with the
+/// instance count in `_Scale.x`. It reads `_Heights` once so that the binding stays in the module.
+const ARGS_KERNEL: &str = "
+struct Params { scale: vec4<f32> }
+@group(0) @binding(0) var heights: texture_2d<f32>;
+@group(0) @binding(1) var<storage, read_write> output: array<u32>;
+@group(0) @binding(2) var<uniform> params: Params;
+@compute @workgroup_size(2, 2, 1) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x == 0u && id.y == 0u) {
+        let count = u32(params.scale.x + textureLoad(heights, vec2<i32>(0, 0), 0).x * 0.0);
+        output[5] = 6u;
+        output[6] = count;
+        output[7] = 0u;
+        output[8] = 0u;
+        output[9] = 0u;
+    }
+}";
+
+/// The compute shader whose kernel `Copy` writes draw args at byte 20 of `_Output`.
+pub(super) fn indirect_args_object() -> Vec<u8> {
+    let mut variant = Variant::new(&code(ARGS_KERNEL), [2, 2, 1]);
+    variant.constant_buffers = vec![Binding::constant_buffer("CGlobals", 0, 2)];
+    variant.textures = vec![Binding::texture("_Heights", 0, None, 2)];
+    variant.writable = vec![Binding::writable("_Output", 1)];
+    shader_bytes("IndirectArgs", vec![Kernel::single("Copy", variant)])
+}
+
 /// The paint kernel's one variant, which binds the storage texture it writes.
 pub(super) fn paint_variant() -> Variant {
     let mut variant = Variant::new(&code(PAINT), [2, 2, 1]);

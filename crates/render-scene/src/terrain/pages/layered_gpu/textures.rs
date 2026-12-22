@@ -1,5 +1,6 @@
 use super::{LayeredError, LayeredGpuError, LayeredGpuSource};
 use crate::texture::{OwnedPreparedTexture, prepare_texture};
+use worldrunner_render_gpu::census::{ResourceClass, Tracked};
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_plan::SceneTexture;
 use worldrunner_render_post::contracts::{
@@ -12,8 +13,8 @@ pub(crate) const ARRAY_LIMIT: u32 = 7;
 
 #[derive(Debug)]
 pub(crate) struct ResidentSource {
-    pub buffers: Vec<wgpu::Buffer>,
-    pub textures: Vec<wgpu::Texture>,
+    pub buffers: Vec<Tracked<wgpu::Buffer>>,
+    pub textures: Vec<Tracked<wgpu::Texture>>,
     pub views: Vec<wgpu::TextureView>,
     pub samplers: [wgpu::Sampler; 2],
     checked_samplers: [CheckedSampler; 2],
@@ -138,9 +139,11 @@ fn sampler(repeat: bool) -> wgpu::SamplerDescriptor<'static> {
 impl LayeredGpuSource {
     pub(crate) fn allocations(&self) -> worldrunner_render_gpu::configuration::AllocationSet {
         let mut set = worldrunner_render_gpu::configuration::AllocationSet::default();
+        let mut grid = self.grid.clone();
+        grid.resize(grid.len().next_multiple_of(4), 0);
         for (name, bytes) in [
             ("layered parameters", &self.parameters),
-            ("layered grid", &self.grid),
+            ("layered grid", &grid),
             ("layered image map", &self.images),
         ] {
             set.shared_buffer(name, bytes.len() as u64, 1);
@@ -194,29 +197,41 @@ impl LayeredGpuSource {
         device: &wgpu::Device,
         authority: &SubmissionAuthority,
     ) -> Result<ResidentSource, LayeredGpuError> {
-        let buffers = [&self.parameters, &self.grid, &self.images]
+        let census = authority.census();
+        let mut grid = self.grid.clone();
+        grid.resize(grid.len().next_multiple_of(4), 0);
+        let buffers = [&self.parameters[..], &grid, &self.images]
             .into_iter()
             .map(|bytes| {
-                worldrunner_render_gpu::resource::upload_buffer(
+                census.create_buffer_init(
                     device,
                     "resident layered metadata",
-                    wgpu::BufferUsages::STORAGE,
-                    bytes,
+                    ResourceClass::TerrainPage,
+                    &wgpu::util::BufferInitDescriptor {
+                        label: Some("resident layered metadata"),
+                        contents: bytes,
+                        usage: wgpu::BufferUsages::STORAGE,
+                    },
                 )
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
         let mut textures = Vec::new();
         for images in &self.arrays {
             let prepared: Vec<_> = images
                 .iter()
                 .map(OwnedPreparedTexture::as_prepared)
                 .collect();
-            textures.push(crate::upload::upload_palette_array(
+            let texture = crate::upload::upload_palette_array(
                 device,
                 authority,
                 "resident layered textures",
                 &prepared,
-            )?);
+            )?;
+            textures.push(census.track_texture(
+                ResourceClass::TerrainPage,
+                "resident layered textures",
+                texture,
+            ));
         }
         let views = (0..ARRAY_LIMIT as usize)
             .map(|index| {

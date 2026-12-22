@@ -272,43 +272,6 @@ fn lod_material_slots_override_placement_sidedness() {
 }
 
 #[test]
-fn measure_pick_cost() {
-    let base = scene();
-    let vertices = base.geometry().meshes()[0].lods()[0].vertices().to_vec();
-    let mesh = SceneMesh::new(vec![
-        SceneMeshLod::new(0, vertices, [0, 1, 2].repeat(100), None).unwrap(),
-    ])
-    .unwrap();
-    let scene = base
-        .with_resources(
-            base.resources().clone(),
-            SceneGeometry::new(vec![mesh], vec![]).unwrap(),
-            None,
-        )
-        .unwrap();
-    let objects: Vec<_> = (0..1000).map(|id| (ObjectId(id), object(0))).collect();
-    for (label, ray) in [
-        ("all bounds hit", ray()),
-        (
-            "all bounds rejected",
-            ScreenRay {
-                origin_meters: Vec3::new(10.0, 0.0, 10.0),
-                ..ray()
-            },
-        ),
-    ] {
-        let start = std::time::Instant::now();
-        for _ in 0..10 {
-            std::hint::black_box(scene.pick(ray, objects.iter().copied(), |_| true));
-        }
-        eprintln!(
-            "pick {label}: 1000 objects x 100 triangles, 10 queries: {:?}",
-            start.elapsed()
-        );
-    }
-}
-
-#[test]
 fn affine_picking_hits_the_stretched_box_past_its_local_bounds() {
     let source = scene();
     let vertices = [-1000, 1000]

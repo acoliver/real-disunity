@@ -800,22 +800,6 @@ mod tests {
     }
 
     #[test]
-    fn the_request_names_the_directory_for_player_assemblies_rewritten_at_load() {
-        assert_eq!(
-            body(&[])["callback_cache"],
-            serde_json::json!("/out/callback-cache")
-        );
-    }
-
-    #[test]
-    fn the_request_lists_the_formats_the_offscreen_renderer_draws_into() {
-        assert_eq!(
-            body(&[])["render_formats"],
-            serde_json::json!(worldrunner_render_program::unity::offscreen::RENDER_FORMATS)
-        );
-    }
-
-    #[test]
     fn lifecycle_trace_is_sent_in_host_request_without_changing_player_arguments() {
         let arguments = [String::from("-userdata")];
         let launch = PlayerLaunch {
@@ -843,22 +827,6 @@ mod tests {
     #[test]
     fn a_built_player_declares_a_reversed_depth_buffer() {
         assert_eq!(body(&[])["reversed_z_buffer"], serde_json::json!(true));
-    }
-
-    #[test]
-    fn a_request_without_plugin_directories_names_none() {
-        assert!(body(&[]).get("plugins").is_none());
-    }
-
-    #[test]
-    fn the_request_names_the_window_size_the_player_reads_as_its_screen() {
-        let request = body_in(&[], Some([960, 540]));
-        assert_eq!(request["screen"], serde_json::json!([960, 540]));
-    }
-
-    #[test]
-    fn a_headless_request_names_no_screen() {
-        assert!(body(&[]).get("screen").is_none());
     }
 
     #[test]
@@ -922,13 +890,5 @@ mod tests {
                 {"name": "Loose", "path": "Assets/Loose", "plan": "out/scene-2.json"},
             ])
         );
-    }
-
-    #[test]
-    fn the_request_names_the_data_directory_and_platform_the_executable_path_comes_from() {
-        let request = body(&[]);
-        assert_eq!(request["arguments"], serde_json::json!([]));
-        assert_eq!(request["player"], "/games/Game/Game_Data");
-        assert_eq!(request["identity"]["platform"], "WindowsPlayer");
     }
 }

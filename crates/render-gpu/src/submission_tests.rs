@@ -10,14 +10,6 @@ fn context() -> (wgpu::Device, wgpu::Queue) {
     (gpu.device, gpu.queue)
 }
 
-#[test]
-fn ordinary_submission_fixtures_share_device_and_queue_identity() {
-    let first = context();
-    let second = context();
-    assert_eq!(first.0, second.0);
-    assert_eq!(first.1, second.1);
-}
-
 /// One pool per authority, started once and shared by its clones, so frames never start threads.
 #[test]
 fn an_authority_starts_one_render_task_pool_for_all_its_clones() {

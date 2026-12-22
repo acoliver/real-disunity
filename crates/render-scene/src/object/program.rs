@@ -207,19 +207,31 @@ fn object_frame_bindings(limits: &wgpu::Limits, source: &str) -> ResourceLayout 
     ResourceLayout::new(bindings)
 }
 
+/// The set 0 bindings an object program with `source` declares, for the stock digest test.
+#[cfg(test)]
+pub(crate) fn frame_bindings_for_digest(limits: &wgpu::Limits, source: &str) -> ResourceLayout {
+    object_frame_bindings(limits, source)
+}
+
+/// The stored shader text of a [`Description`]: an object context's [`StoredText`], or the
+/// celestial mesh text, which is not an object context.
+#[derive(Clone)]
+pub(crate) enum DescriptionText {
+    Object(crate::object::contexts::StoredText),
+    Celestial(Arc<str>),
+}
+
 /// Everything a context's programs are built from.
 #[derive(Clone)]
 pub(crate) struct Description {
     pub device: Device,
-    pub source: Arc<str>,
+    pub text: DescriptionText,
     pub colors: Vec<TextureFormat>,
     pub samples: u32,
     pub front_face: FrontFace,
     /// How the pass shares its depth with the prepass: the representation, test and stencil
     /// state of every object pipeline.
     pub depth: DepthMode,
-    /// Whether the pass writes the object-motion residual, which adds the third vertex buffer.
-    pub previous_transforms: bool,
     /// The SCENE_* override constants of the fragment stage.
     pub constants: Vec<(&'static str, f64)>,
     pub frame: BindGroupLayout,
@@ -227,6 +239,24 @@ pub(crate) struct Description {
     pub screen: Option<BindGroupLayout>,
     /// Which entry points the programs use, and for the casters their depth state.
     pub entry: Entry,
+}
+
+impl Description {
+    /// The stored shader source before decal and skin composition.
+    pub(crate) fn source(&self) -> &str {
+        match &self.text {
+            DescriptionText::Object(stored) => stored.source(),
+            DescriptionText::Celestial(source) => source,
+        }
+    }
+
+    /// Whether the pass writes the object-motion residual.
+    pub(crate) fn previous_transforms(&self) -> bool {
+        match &self.text {
+            DescriptionText::Object(stored) => stored.previous_transforms(),
+            DescriptionText::Celestial(_) => false,
+        }
+    }
 }
 
 /// The entry points a context's programs are made from.
@@ -283,8 +313,11 @@ struct ContextState {
     contour: parking_lot::RwLock<Option<Context>>,
     blends: parking_lot::RwLock<BTreeMap<(SceneBlendKind, bool), Context>>,
     contour_groups: parking_lot::RwLock<BTreeMap<u8, wgpu::BindGroup>>,
+    contour_counts: parking_lot::RwLock<BTreeMap<u8, worldrunner_render_gpu::census::CensusEntry>>,
     vertex: parking_lot::RwLock<BTreeMap<GeometryLayout, StageProgram>>,
     programs: parking_lot::RwLock<BTreeMap<(GeometryLayout, FeatureSet), GraphicsProgram>>,
+    /// Set only by tests that compare depth-only casters with fragment casters.
+    keep_fragments: std::sync::atomic::AtomicBool,
 }
 
 /// A context that does not keep its programs alive.
@@ -308,10 +341,19 @@ impl std::fmt::Debug for Context {
 
 impl Context {
     pub(crate) fn new(description: Description, family: &Family) -> Self {
+        if let DescriptionText::Object(stored) = &description.text
+            && let Some(expected) = stored.entry()
+        {
+            assert_eq!(
+                crate::object::contexts::EntryClass::of(&description.entry),
+                expected,
+                "context entry must match its recorded inputs"
+            );
+        }
         let screen = description
             .screen
             .as_ref()
-            .and_then(|_| Screen::of(&description.source));
+            .and_then(|_| Screen::of(description.source()));
         Self(Arc::new(ContextState {
             id: CONTEXTS.fetch_add(1, Ordering::Relaxed),
             contour_layout: matches!(description.entry, Entry::Contour)
@@ -319,11 +361,13 @@ impl Context {
             contour: parking_lot::RwLock::default(),
             blends: parking_lot::RwLock::default(),
             contour_groups: parking_lot::RwLock::default(),
+            contour_counts: parking_lot::RwLock::default(),
             description,
             family: family.clone(),
             screen,
             vertex: parking_lot::RwLock::default(),
             programs: parking_lot::RwLock::default(),
+            keep_fragments: std::sync::atomic::AtomicBool::new(false),
         }))
     }
 
@@ -339,12 +383,71 @@ impl Context {
             .write()
             .entry((kind, depth_write))
             .or_insert_with(|| {
+                use crate::object::contexts::{ObjectContextInputs, StoredText, TextOrigin};
                 let mut description = self.0.description.clone();
+                description.text = match &description.text {
+                    DescriptionText::Object(stored) => match stored.origin() {
+                        TextOrigin::Inputs(ObjectContextInputs::Alpha(alpha)) => {
+                            DescriptionText::Object(StoredText::built(ObjectContextInputs::Blend {
+                                alpha: *alpha,
+                                kind,
+                                depth_write,
+                            }))
+                        }
+                        TextOrigin::Inputs(other) => {
+                            panic!("blend of a non-alpha context: {other:?}")
+                        }
+                        #[cfg(test)]
+                        TextOrigin::Verbatim(_) => description.text.clone(),
+                    },
+                    DescriptionText::Celestial(_) => panic!("blend of a celestial context"),
+                };
                 description.entry = Entry::Blend(kind, depth_write);
                 description.colors.truncate(1);
                 Self::new(description, &self.0.family)
             })
             .clone()
+    }
+
+    /// Makes every caster draw of the context use the coverage fragment stage.
+    #[cfg(test)]
+    pub(crate) fn keep_fragments_for_test(&self) {
+        self.0.keep_fragments.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the casters of the context may draw without a fragment stage.
+    pub(crate) fn casts_depth_only(&self) -> bool {
+        !self.0.keep_fragments.load(Ordering::Relaxed)
+    }
+
+    /// The recorded inputs of this context; panics on test verbatim texts and celestial contexts.
+    #[cfg(test)]
+    pub(crate) fn inputs(&self) -> crate::object::contexts::ObjectContextInputs {
+        match &self.0.description.text {
+            DescriptionText::Object(stored) => stored.inputs(),
+            DescriptionText::Celestial(_) => panic!("celestial contexts have no object inputs"),
+        }
+    }
+
+    /// The source this context stores, before the decal and skin composition of `vertex`.
+    #[cfg(test)]
+    pub(crate) fn stored_source(&self) -> &str {
+        self.0.description.source()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn entry(&self) -> Entry {
+        self.0.description.entry
+    }
+
+    #[cfg(test)]
+    pub(crate) fn screen(&self) -> Option<Screen> {
+        self.0.screen
+    }
+
+    #[cfg(test)]
+    pub(crate) fn writes_previous_transforms(&self) -> bool {
+        self.0.description.previous_transforms()
     }
 
     #[cfg(test)]
@@ -354,7 +457,7 @@ impl Context {
             && !self
                 .0
                 .description
-                .source
+                .source()
                 .contains(crate::draw::local_light_diagnostics::HISTOGRAM_SHADER_MARKER)
             && !self.0.programs.read().is_empty()
     }
@@ -378,7 +481,7 @@ impl Context {
     /// Whether the pass the context draws into writes the object-motion residual, so that its
     /// pipelines read the previous-instance buffer.
     pub(crate) fn previous_transforms(&self) -> bool {
-        self.0.description.previous_transforms
+        self.0.description.previous_transforms()
     }
 
     /// The pass the context draws into.
@@ -443,7 +546,7 @@ impl Context {
         let mut sets = vec![ExternalSet {
             set: 0,
             layout: description.frame.clone(),
-            bindings: object_frame_bindings(&description.device.limits(), &description.source),
+            bindings: object_frame_bindings(&description.device.limits(), description.source()),
         }];
         if let Some(layout) = &self.0.contour_layout {
             sets.push(ExternalSet {
@@ -456,7 +559,7 @@ impl Context {
             sets.push(ExternalSet {
                 set: 2,
                 layout: shadow.clone(),
-                bindings: object_shadow_bindings(&description.source),
+                bindings: object_shadow_bindings(description.source()),
             });
         }
         if let (Some(layout), Some(screen)) = (&description.screen, self.0.screen) {
@@ -475,7 +578,7 @@ impl Context {
             return Ok(vertex.clone());
         }
         let source = crate::draw::decals::shader_source(
-            &self.0.description.source,
+            self.0.description.source(),
             &self.0.description.device.limits(),
         );
         let source: Arc<str> = if geometry.is_skinned() {
@@ -498,6 +601,50 @@ impl Context {
         )?;
         self.0.vertex.write().insert(geometry, vertex.clone());
         Ok(vertex)
+    }
+
+    /// The program a pipeline index names, built on first use: the caster of a depth-only index
+    /// has no fragment stage.
+    ///
+    /// # Errors
+    /// As [`Self::program`].
+    pub(crate) fn program_at(
+        &self,
+        runtime: &ProgramRuntime,
+        index: usize,
+        geometry: GeometryLayout,
+    ) -> Result<GraphicsProgram, ProgramError> {
+        let key = crate::pipeline::material_key(index);
+        if crate::pipeline::depth_only(index) {
+            return self.depth_only_program(runtime, key, geometry);
+        }
+        self.program(runtime, key, geometry)
+    }
+
+    /// The caster of `key` for `geometry` with no fragment stage, built on first use. The vertex
+    /// stage is the one the caster with a fragment stage draws with.
+    fn depth_only_program(
+        &self,
+        runtime: &ProgramRuntime,
+        key: PipelineKey,
+        geometry: GeometryLayout,
+    ) -> Result<GraphicsProgram, ProgramError> {
+        assert!(
+            self.is_caster() && !key.masked && !key.sampling.is_impostor(),
+            "only an opaque caster has a form with no fragment stage"
+        );
+        let mut features = caster_key(key).features();
+        features.insert(FeatureId::new("DEPTH_ONLY"));
+        if let Some(program) = self.0.programs.read().get(&(geometry, features.clone())) {
+            return Ok(program.clone());
+        }
+        let vertex = self.vertex(geometry)?;
+        let program = runtime.vertex_only_program_in(&vertex, &self.external())?;
+        self.0
+            .programs
+            .write()
+            .insert((geometry, features), program.clone());
+        Ok(program)
     }
 
     /// The program of `key` for `geometry`, built on first use.

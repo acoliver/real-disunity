@@ -806,6 +806,11 @@
       "rets": "DisunityResult"
     },
     {
+      "name": "disunity_offscreen_draw_mesh_indirect",
+      "since": "34.0.0",
+      "rets": "DisunityResult"
+    },
+    {
       "name": "disunity_offscreen_draw_procedural",
       "since": "10.0.0",
       "rets": "DisunityResult"
@@ -1118,6 +1123,11 @@
     {
       "name": "disunity_presentation_prepare_profile",
       "since": "34.0.0",
+      "rets": "DisunityResult"
+    },
+    {
+      "name": "disunity_presentation_screen",
+      "since": "35.0.0",
       "rets": "DisunityResult"
     },
     {

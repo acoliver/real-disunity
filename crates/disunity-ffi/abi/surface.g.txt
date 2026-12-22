@@ -165,6 +165,7 @@ fn disunity_offscreen_cull(world: u64, id: u64, camera: u64, culling_mask: u32, 
 fn disunity_offscreen_disable_scissor(world: u64) -> DisunityResult
 fn disunity_offscreen_draw_mesh(world: u64, mesh: u64, matrix: *const f32, material: u64, submesh: u32, pass: i32) -> DisunityResult
 fn disunity_offscreen_draw_mesh_batch(world: u64, batch: *const DisunityDrawBatch, names: *const u8, words: *const u32, visible: *const u32, tags: *const u8) -> DisunityResult
+fn disunity_offscreen_draw_mesh_indirect(world: u64, mesh: u64, matrix: *const f32, material: u64, submesh: u32, pass: i32, args: u64, byte_offset: u64) -> DisunityResult
 fn disunity_offscreen_draw_mesh_instanced(world: u64, mesh: u64, matrix: *const f32, material: u64, submesh: u32, pass: i32, instances: u32) -> DisunityResult
 fn disunity_offscreen_draw_procedural(world: u64, matrix: *const f32, material: u64, pass: i32, topology: u32, vertex_count: i32, instance_count: i32) -> DisunityResult
 fn disunity_offscreen_draw_renderer_list(world: u64, list: u64) -> DisunityResult
@@ -194,6 +195,7 @@ fn disunity_presentation_prepare_profile(world: u64, output: *mut DisunityPrepar
 fn disunity_presentation_quad(world: u64, index: u32, output: *mut DisunityQuad) -> DisunityResult
 fn disunity_presentation_render_shadows(world: u64, value: *mut u32) -> DisunityResult
 fn disunity_presentation_revisions_address(address: *mut*const u64) -> DisunityResult
+fn disunity_presentation_screen(world: u64, width: u32, height: u32, glyph_floor: u64, output: *mut DisunityPresentation) -> DisunityResult
 fn disunity_presentation_ui_count(world: u64, draws: *mut u32, textures: *mut u32) -> DisunityResult
 fn disunity_presentation_ui_coverage(world: u64, index: u32, output: *mut DisunityCoverage, bytes: *mut u8, capacity: u32) -> DisunityResult
 fn disunity_presentation_ui_draw(world: u64, index: u32, output: *mut DisunityUiDraw, quad: *mut DisunityQuad) -> DisunityResult

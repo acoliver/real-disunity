@@ -9,24 +9,37 @@ internal static class AnimatorRegistrationTests
     [ManagedTest("AnimatorRegistrationTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 283)]
     public static void Run()
     {
-        ClipHandlesAreReissuedOnAFreshWorld();
-        ChangedClipsReregisterAndOldSnapshotsStillReport();
-        SameControllerAssignmentReregistersWithoutResettingParameters();
-        OverrideControllersReregisterOnChanges();
-        OverrideStatesKeepBaseNames();
-        NestedOverrideStatesKeepBaseNames();
-        UnsupportedCurvesAreReportedAsDiagnostics();
-        OverrideControllerHoldsData();
-        SwappingOverrideAndBaseControllersReregisters();
-        NestedOverridesChainThroughTwoLevels();
-        TwoAnimatorsSharingAControllerReregisterTogether();
-        SameControllerReassignmentPlaysEditedCurve();
-        ClipInfoReportsOldSnapshotWhilePlaying();
-        ClipInfoKeepsReplacedOverride();
-        OverrideControllersReregisterOnDistinctValueChange();
-        RenamingOriginalClipRenamesOverrideState();
-        SameControllerWithoutPlaybackStopsPlayback();
-        NestedOverrideIndexerUsesBaseStateNames();
+        var failures = new List<Exception>();
+        foreach (Action test in new Action[]
+        {
+            ClipHandlesAreReissuedOnAFreshWorld,
+            ChangedClipsReregisterAndOldSnapshotsStillReport,
+            SameControllerAssignmentReregistersWithoutResettingParameters,
+            OverrideControllersReregisterOnChanges,
+            OverrideStatesKeepBaseNames,
+            NestedOverrideStatesKeepBaseNames,
+            UnsupportedCurvesAreReportedAsDiagnostics,
+            OverrideControllerHoldsData,
+            SwappingOverrideAndBaseControllersReregisters,
+            NestedOverridesChainThroughTwoLevels,
+            TwoAnimatorsSharingAControllerReregisterTogether,
+            SameControllerReassignmentPlaysEditedCurve,
+            ClipInfoReportsOldSnapshotWhilePlaying,
+            ClipInfoKeepsReplacedOverride,
+            OverrideControllersReregisterOnDistinctValueChange,
+            RenamingOriginalClipRenamesOverrideState,
+            SameControllerWithoutPlaybackStopsPlayback,
+            NestedOverrideIndexerUsesBaseStateNames,
+            AssignmentThatClosesAnOverrideCycleIsRefused,
+            LayerCountFollowsThePlayingSnapshotNotTheCurrentBase,
+            ClipSwapWithCollidingRegistrationRevisionReregisters,
+            OverrideIndexerMatchesExplicitStateNamesNotClipNames,
+        })
+        {
+            try { test(); }
+            catch (Exception error) { failures.Add(new InvalidOperationException(test.Method.Name, error)); }
+        }
+        if (failures.Count != 0) throw new AggregateException(failures);
         Console.WriteLine("PASS: clip and controller registrations follow edits, overrides and fresh worlds");
     }
 
@@ -603,6 +616,97 @@ internal static class AnimatorRegistrationTests
         Expect.That(pairs.Count == 2 && pairs[0].Key == middle && pairs[0].Value == final,
             "GetOverrides keys on the listed clip and pairs the outer replacement");
         Expect.That(outer.animationClips.SequenceEqual([final, idle]), "animationClips lists the effective clips");
+    }
+
+    private static void AssignmentThatClosesAnOverrideCycleIsRefused()
+    {
+        var walk = new AnimationClip { name = "Walk" };
+        var idle = new AnimationClip { name = "Idle" };
+        var a = new AnimatorOverrideController(new TwoClips(walk, idle));
+        var b = new AnimatorOverrideController(new TwoClips(walk, idle));
+        var bBase = b.runtimeAnimatorController;
+        a.runtimeAnimatorController = b;
+        var warnings = AnimationTests.Warnings(() => b.runtimeAnimatorController = a);
+        Expect.That(ReferenceEquals(b.runtimeAnimatorController, bBase), "closing a two-controller cycle keeps the existing base");
+        Expect.That(warnings.Count == 1, $"closing a cycle warns once: {string.Join("|", warnings)}");
+        Expect.That(a.animationClips.Length == 2, "the chain still reads after the refused assignment");
+
+        var self = new AnimatorOverrideController(new TwoClips(walk, idle));
+        warnings = AnimationTests.Warnings(() => self.runtimeAnimatorController = self);
+        Expect.That(!ReferenceEquals(self.runtimeAnimatorController, self), "an override cannot become its own base");
+        Expect.That(warnings.Count == 1, $"a self assignment warns once: {string.Join("|", warnings)}");
+        Expect.That(self.animationClips.Length == 2, "the refused self assignment leaves the old base");
+    }
+
+    private static void LayerCountFollowsThePlayingSnapshotNotTheCurrentBase()
+    {
+        DisunityHost.LoadWorld();
+        try
+        {
+            var (_, child, animator) = AnimatorWithChild();
+            var clip = LinearClip("Walk", 1f);
+            var overrides = new AnimatorOverrideController(new TwoClips(clip, new AnimationClip { name = "Idle" }));
+            animator.runtimeAnimatorController = overrides;
+            animator.Play("Walk");
+            DisunityHost.Step(0f);
+            Expect.Equal(1, animator.layerCount, "a playing override reports one layer");
+
+            // Losing the base after playback started must not drop the layer
+            // while the snapshot still plays, but must once the animator is reassigned.
+            overrides.runtimeAnimatorController = null;
+            Expect.Equal(1, animator.layerCount, "layerCount follows the playing snapshot, not the current base");
+            animator.runtimeAnimatorController = overrides;
+            Expect.Equal(0, animator.layerCount, "reassignment to a baseless override drops the layer");
+        }
+        finally { DisunityHost.UnloadWorld(); }
+    }
+
+    private static void ClipSwapWithCollidingRegistrationRevisionReregisters()
+    {
+        // A colliding pair for the multiplied-hash revision: two clips whose
+        // (id, name, revision) folds land on the same long, with a different
+        // curve value. Register the controller, swap the clip, reassign, and
+        // the world must play the swapped clip.
+        DisunityHost.LoadWorld();
+        try
+        {
+            var (_, child, animator) = AnimatorWithChild();
+            AnimationClip[] held = [LinearClip("Walk", 1f), new AnimationClip { name = "Idle" }];
+            var controller = new HeldClips(held);
+            animator.runtimeAnimatorController = controller;
+            var registered = AnimatorWorld.RegisteredFingerprint(controller);
+            animator.Play("Walk");
+            HalfSecond(animator, child, 0.5f);
+
+            held[0] = LinearClip("Walk", 2f);
+            // Only the clip identity differs. The change must still report,
+            // even when the two clips would fold to the same hash revision.
+            Expect.That(controller.RegistrationChanged(registered),
+                "a clip swap reports a change against the registered fingerprint");
+            animator.runtimeAnimatorController = controller;
+            animator.Play("Walk");
+            HalfSecond(animator, child, 1f);
+        }
+        finally { DisunityHost.UnloadWorld(); }
+    }
+
+    private static void OverrideIndexerMatchesExplicitStateNamesNotClipNames()
+    {
+        var stride = new AnimationClip { name = "Stride" };
+        var idle = new AnimationClip { name = "Idle" };
+        var baseController = new PlannedAnimatorController([stride, idle], [],
+            [
+                new(stride, Animator.StringToHash("Walk"), Animator.StringToHash("Base Layer.Walk"), 1f, "Walk"),
+                new(idle, Animator.StringToHash("Idle"), Animator.StringToHash("Base Layer.Idle"), 1f, "Idle"),
+            ], defaultState: 0);
+        var overrides = new AnimatorOverrideController(baseController);
+        var replacement = new AnimationClip { name = "Replacement" };
+        Expect.That(overrides["Walk"] == stride, "the indexer reads by the explicit state name");
+        Expect.That(overrides["Stride"] is null, "the indexer does not read by the clip name");
+        var warnings = AnimationTests.Warnings(() => overrides["Stride"] = replacement);
+        Expect.That(warnings.Count == 1, $"writing by the clip name warns: {string.Join("|", warnings)}");
+        overrides["Walk"] = replacement;
+        Expect.That(overrides["Walk"] == replacement, "the indexer writes by the explicit state name");
     }
 
     private sealed class PlannedControllerOnly : RuntimeAnimatorController

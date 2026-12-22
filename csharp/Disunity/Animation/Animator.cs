@@ -85,7 +85,9 @@ public partial class Animator : Behaviour
         get
         {
             if (Handle == 0 || !Disunity.Hosting.DisunityHost.IsLoaded) return 0;
-            if (_controller is not { HasPlaybackData: true }) return 0;
+            // The layer count follows the snapshot the world is playing: a
+            // controller whose base was dropped after playback started still
+            // reports its layer until the animator is reassigned.
             var state = AnimatorWorld.ReadState(this);
             return state.present != 0 ? 1 : 0;
         }
@@ -114,18 +116,18 @@ public partial class Animator : Behaviour
     public bool IsParameterControlledByCurve(int id) => false;
     public AnimatorStateInfo GetCurrentAnimatorStateInfo(int layerIndex)
     {
-        if (layerIndex != 0) return default;
+        if (layerIndex is not 0 and not -1) return default;
         if (Handle == 0 || !Disunity.Hosting.DisunityHost.IsLoaded) return default;
         var state = AnimatorWorld.ReadState(this);
         if (state.present == 0) return default;
-        return new AnimatorStateInfo(state.short_name_hash, 0, state.full_path_hash,
+        return new AnimatorStateInfo(state.short_name_hash, StringToHash("Base Layer"), state.full_path_hash,
             (float)state.normalized_time, state.length, state.speed, speed, 0, state.looping != 0);
     }
     public AnimatorStateInfo GetNextAnimatorStateInfo(int layerIndex) => default;
     public AnimatorTransitionInfo GetAnimatorTransitionInfo(int layerIndex) => default;
     public int GetCurrentAnimatorClipInfoCount(int layerIndex)
     {
-        if (layerIndex != 0) return 0;
+        if (layerIndex is not 0 and not -1) return 0;
         if (Handle == 0 || !Disunity.Hosting.DisunityHost.IsLoaded) return 0;
         var state = AnimatorWorld.ReadState(this);
         return state.present != 0 && state.clip != 0 ? 1 : 0;
@@ -133,7 +135,7 @@ public partial class Animator : Behaviour
     public int GetNextAnimatorClipInfoCount(int layerIndex) => 0;
     public AnimatorClipInfo[] GetCurrentAnimatorClipInfo(int layerIndex)
     {
-        if (layerIndex != 0) return [];
+        if (layerIndex is not 0 and not -1) return [];
         if (Handle == 0 || !Disunity.Hosting.DisunityHost.IsLoaded) return [];
         var state = AnimatorWorld.ReadState(this);
         if (state.present == 0 || state.clip == 0) return [];

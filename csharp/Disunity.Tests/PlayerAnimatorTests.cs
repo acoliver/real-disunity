@@ -29,7 +29,8 @@ internal static class PlayerAnimatorTests
                      SpeedLivesInTheWorld, RefusedCommandsWarnAndKeepTheState, ClearingTheControllerStopsPlayback,
                      APlannedControllerWithoutStatesKeepsTodaysAnswers, CliplessDefaultStateNamedJumpPlays,
                      OverrideControllerPlaysItsBaseStatesWithReplacementClips, EveryPlayOverloadReachesItsState,
-                     EveryPlayInFixedTimeOverloadReachesItsState, SingleKeyCurvesHoldTheirValue })
+                     EveryPlayInFixedTimeOverloadReachesItsState, SingleKeyCurvesHoldTheirValue,
+                     LayerMinusOneQueriesLayerZero, CurrentStateReportsTheParentPathHash })
         {
             try { test(); Console.WriteLine($"PASS: {test.Method.Name}"); }
             catch (Exception error) { failures.Add(new InvalidOperationException(test.Method.Name, error)); }
@@ -265,6 +266,29 @@ internal static class PlayerAnimatorTests
 
     private static JsonArray Floats(params float[] values) => new(values.Select(v => (JsonNode)JsonValue.Create(v)!).ToArray());
 
+    private static void LayerMinusOneQueriesLayerZero()
+    {
+        var (animator, _) = Walker();
+        Expect.That(animator.HasState(-1, Walk) && animator.HasState(-1, Idle), "HasState at layer -1 selects layer 0");
+        animator.Play("Walk", -1);
+        var state = animator.GetCurrentAnimatorStateInfo(-1);
+        Expect.That(state.shortNameHash == Walk && state.fullPathHash == WalkPath, "GetCurrentAnimatorStateInfo at layer -1 selects layer 0");
+        Expect.Equal(1, animator.GetCurrentAnimatorClipInfoCount(-1), "GetCurrentAnimatorClipInfoCount at layer -1 selects layer 0");
+        var clips = animator.GetCurrentAnimatorClipInfo(-1);
+        Expect.That(clips.Length == 1 && clips[0].weight == 1f, "GetCurrentAnimatorClipInfo at layer -1 selects layer 0");
+        var listed = new List<AnimatorClipInfo>();
+        animator.GetCurrentAnimatorClipInfo(-1, listed);
+        Expect.That(listed.Count == 1, "the list overload at layer -1 selects layer 0");
+    }
+
+    private static void CurrentStateReportsTheParentPathHash()
+    {
+        var (animator, _) = Walker();
+        animator.Play("Walk");
+        var state = animator.GetCurrentAnimatorStateInfo(0);
+        Expect.Equal(Animator.StringToHash("Base Layer"), state.nameHash, "nameHash is the parent path hash");
+        Expect.That(state.IsName("Base Layer"), "IsName accepts the parent path");
+    }
     private static JsonObject Obj(string name, JsonNode component) => new()
     {
         ["name"] = name, ["tag"] = "Untagged", ["layer"] = 0, ["active"] = true, ["parent"] = null, ["template"] = true,

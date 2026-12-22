@@ -19,7 +19,7 @@ internal static class AnimatorWorld
     // Every handle a clip has registered with in this world. Clip info resolves a
     // playing handle through this map, so a replaced or re-registered clip still reports.
     private static readonly Dictionary<ulong, AnimationClip> HandleToClip = new();
-    private static readonly Dictionary<RuntimeAnimatorController, (ulong Handle, long Revision)> ControllerHandles = new(ReferenceEqualityComparer.Instance);
+    private static readonly Dictionary<RuntimeAnimatorController, (ulong Handle, RegistrationFingerprint Fingerprint)> ControllerHandles = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>Registers a script-built clip, or returns the handle it already has when its
     /// revision is unchanged. Only Transform curves on the local position, rotation and
@@ -33,11 +33,16 @@ internal static class AnimatorWorld
         return handle;
     }
 
-    /// <summary>True when the controller's cached handle was registered at its current revision.
+    /// <summary>True when the controller's cached handle was registered at its current data.
     /// A controller that never registered in this world reports false, so a same-reference
     /// assignment registers it.</summary>
     internal static bool ControllerIsCurrent(RuntimeAnimatorController controller) =>
-        ControllerHandles.TryGetValue(controller, out var cached) && !controller.RegistrationChanged(cached.Revision);
+        ControllerHandles.TryGetValue(controller, out var cached) && !controller.RegistrationChanged(cached.Fingerprint);
+
+    /// <summary>The fingerprint a registration last read for this controller, or a
+    /// never-registered fingerprint when it has not registered in this world.</summary>
+    internal static RegistrationFingerprint RegisteredFingerprint(RuntimeAnimatorController controller) =>
+        ControllerHandles.TryGetValue(controller, out var cached) ? cached.Fingerprint : new RegistrationFingerprint([]);
 
     /// <summary>The handle a clip most recently registered with, or 0 when it has not registered.</summary>
     internal static ulong ClipHandleOf(AnimationClip clip) =>
@@ -80,7 +85,7 @@ internal static class AnimatorWorld
                     (uint)controller.DefaultStateIndex(states.Length), &registered));
             }
         }
-        ControllerHandles[controller] = (registered, controller.RegistrationRevision);
+        ControllerHandles[controller] = (registered, controller.RegistrationFingerprint);
         return registered;
     }
 

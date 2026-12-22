@@ -2,7 +2,7 @@ namespace UnityEngine;
 
 /// <summary>A state a controller registers for playback: the clip it plays (or none),
 /// its short-name and full-path hashes and its speed.</summary>
-internal readonly record struct PlannedAnimatorState(AnimationClip? Clip, int ShortNameHash, int FullPathHash, float Speed);
+internal readonly record struct PlannedAnimatorState(AnimationClip? Clip, int ShortNameHash, int FullPathHash, float Speed, string Name = "");
 
 /// <summary>An Animator's controller. Planned controllers carry clips and parameter defaults.
 /// Only script controllers currently supply states for playback.</summary>
@@ -13,24 +13,13 @@ public class RuntimeAnimatorController : Object
     internal virtual bool HasPlaybackData => true;
 
     /// <summary>What a world registration reads from this controller, used to tell whether the
-    /// cached handle still matches the current data. Plain controllers fold in each clip's
-    /// identity, name and revision, so a swap with the same revision counts still re-registers.</summary>
-    internal virtual long RegistrationRevision
-    {
-        get
-        {
-            long total = 0;
-            foreach (var (name, clip) in StateClips())
-            {
-                total = total * 31 + clip.GetInstanceID();
-                total = total * 31 + Animator.StringToHash(name);
-                total = total * 31 + clip.Revision;
-            }
-            return total;
-        }
-    }
+    /// cached handle still matches the current data. Each state keeps its own clip identity,
+    /// name and revision, so a swap with the same revision count still re-registers.</summary>
+    internal virtual RegistrationFingerprint RegistrationFingerprint =>
+        new(StateClips().Select(state => new RegistrationEntry(state.Clip, state.Name, state.Clip.Revision)).ToArray());
 
-    internal virtual bool RegistrationChanged(long stored) => RegistrationRevision != stored;
+    internal virtual bool RegistrationChanged(RegistrationFingerprint stored) =>
+        !RegistrationFingerprint.Equals(stored);
 
     /// <summary>The state names and clips a registration stores, paired by base clip name:
     /// plain controllers name states after their clips, overrides keep the base names.</summary>
@@ -44,9 +33,38 @@ public class RuntimeAnimatorController : Object
     /// explicitly; otherwise one state per listed clip, named after the clip.</summary>
     internal virtual PlannedAnimatorState[] PlayStates() =>
         StateClips().Select(state => new PlannedAnimatorState(state.Clip,
-            Animator.StringToHash(state.Name), Animator.StringToHash("Base Layer." + state.Name), 1f)).ToArray();
+            Animator.StringToHash(state.Name), Animator.StringToHash("Base Layer." + state.Name), 1f, state.Name)).ToArray();
 
     internal virtual int DefaultStateIndex(int stateCount) => 0;
+}
+
+/// <summary>One state in a registration snapshot: its clip, state name and revision.</summary>
+internal readonly record struct RegistrationEntry(AnimationClip? Clip, string Name, long Revision);
+
+/// <summary>A snapshot of what a registration reads: one entry per state with
+/// its clip identity, name and revision, plus the base controller's snapshot
+/// for overrides. Equality compares the entries directly, so two different
+/// clips never collide.</summary>
+internal sealed record class RegistrationFingerprint(RegistrationEntry[] States)
+{
+    internal RegistrationFingerprint? Base { get; init; }
+
+    public bool Equals(RegistrationFingerprint? other)
+    {
+        if (other is null || other.States.Length != States.Length) return false;
+        if (!Equals(Base, other.Base)) return false;
+        for (var i = 0; i < States.Length; i++)
+            if (!States[i].Equals(other.States[i])) return false;
+        return true;
+    }
+
+    public override int GetHashCode()
+    {
+        var hash = new HashCode();
+        hash.Add(Base);
+        foreach (var state in States) hash.Add(state);
+        return hash.ToHashCode();
+    }
 }
 
 /// <summary>A controller built from a player's plan, with its ordered clips and parameter definitions.
@@ -152,12 +170,24 @@ public sealed class AnimatorOverrideController : RuntimeAnimatorController
         get => _baseController;
         set
         {
+            if (value is not null && ClosesCycle(value))
+            {
+                Debug.LogWarning($"AnimatorOverrideController.runtimeAnimatorController was ignored: assigning {value.name} would close a cycle.", this);
+                return;
+            }
             _baseController = value;
-            _revision++;
         }
     }
+
+    /// <summary>True when walking the candidate's base chain reaches this controller,
+    /// so assigning it as the base would close a cycle through the override chain.</summary>
+    private bool ClosesCycle(RuntimeAnimatorController candidate)
+    {
+        for (var current = candidate; current is not null; current = (current as AnimatorOverrideController)?._baseController)
+            if (ReferenceEquals(current, this)) return true;
+        return false;
+    }
     private RuntimeAnimatorController? _baseController;
-    private long _revision;
     public int overridesCount => Originals().Length;
     public override AnimationClip[] animationClips => Originals().Select(Effective).ToArray()!;
 
@@ -175,8 +205,17 @@ public sealed class AnimatorOverrideController : RuntimeAnimatorController
         }
     }
 
-    private AnimationClip? StateClipByName(string name) =>
-        runtimeAnimatorController?.StateClips().FirstOrDefault(state => state.Name == name).Clip;
+    private AnimationClip? StateClipByName(string name)
+    {
+        // Match the state names the base controller reports, paired by
+        // position with the clips it lists. A state whose name differs from
+        // its clip's name (Stride bound to Walk) is found by the state name.
+        var names = StateNames();
+        var originals = Originals();
+        for (var i = 0; i < names.Length && i < originals.Length; i++)
+            if (names[i] == name) return originals[i];
+        return null;
+    }
 
     public AnimationClip? this[AnimationClip clip]
     {
@@ -225,23 +264,18 @@ public sealed class AnimatorOverrideController : RuntimeAnimatorController
     internal override int DefaultStateIndex(int stateCount) =>
         runtimeAnimatorController?.DefaultStateIndex(stateCount) ?? base.DefaultStateIndex(stateCount);
 
-    /// <summary>Own changes plus the base controller's identity and its effective clips, so a
-    /// change to either side re-registers this controller. The base revision is folded in
-    /// before the own counter, so changing the base and then overriding back still differs.
-    /// The state names are folded in again from StateClips, so renaming a clip's state
-    /// re-registers through this controller.</summary>
-    internal override long RegistrationRevision
+    /// <summary>The base controller's fingerprint plus the effective clips, so a
+    /// change to either side re-registers this controller. Base changes fold
+    /// through the base fingerprint, and StateClips carries the state names
+    /// and effective clips, so renaming a clip's state re-registers too.</summary>
+    internal override RegistrationFingerprint RegistrationFingerprint
     {
         get
         {
-            long total = runtimeAnimatorController is { } baseController ? baseController.RegistrationRevision : 0L;
-            foreach (var clip in animationClips)
-            {
-                total = total * 31 + clip.GetInstanceID();
-                total = total * 31 + clip.Revision;
-            }
-            foreach (var (name, _) in StateClips()) total = total * 31 + Animator.StringToHash(name);
-            return total * 31 + _revision;
+            var baseFingerprint = runtimeAnimatorController?.RegistrationFingerprint;
+            var entries = StateClips()
+                .Select(state => new RegistrationEntry(state.Clip, state.Name, state.Clip.Revision)).ToArray();
+            return new RegistrationFingerprint(entries) { Base = baseFingerprint };
         }
     }
 
@@ -261,6 +295,26 @@ public sealed class AnimatorOverrideController : RuntimeAnimatorController
         return Originals().Select(original => (original.name, Effective(original))).ToArray();
     }
 
+    /// <summary>The state names the string indexer matches: the base controller's
+    /// state names, paired by position with the clips it lists. Plain
+    /// controllers name states after their clips, planned ones carry the
+    /// state names in their bindings, and nested overrides keep the ultimate
+    /// base names.</summary>
+    internal string[] StateNames()
+    {
+        if (runtimeAnimatorController is AnimatorOverrideController nested)
+            return nested.StateNames();
+        if (runtimeAnimatorController is PlannedAnimatorController planned && planned.States.Length != 0)
+        {
+            var originals = Originals();
+            return planned.States.Select((state, i) =>
+                state.Clip is not null && i < originals.Length && ReferenceEquals(state.Clip, originals[i])
+                    ? state.Name
+                    : "").ToArray();
+        }
+        return Originals().Select(original => original.name).ToArray();
+    }
+
     private AnimationClip EffectiveListed(AnimationClip listed) =>
         _overrides.GetValueOrDefault(listed) ?? listed;
 
@@ -272,7 +326,6 @@ public sealed class AnimatorOverrideController : RuntimeAnimatorController
     {
         if (replacement is null) _overrides.Remove(original);
         else _overrides[original] = replacement;
-        _revision++;
     }
 }
 

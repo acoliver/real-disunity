@@ -230,43 +230,72 @@ fn authored_globals_at_nonzero_slot_invalidate_the_replaced_draw() {
 }
 
 #[test]
-fn authored_globals_with_a_different_length_invalidate_the_split_prefix_slot() {
+fn authored_globals_with_a_different_length_leave_the_adjacent_split_slot_warm() {
     let (_directory, mut host, mut adapted) = fixture();
-    let records = adapted.frame.records.clone();
-    let Record::Globals(prefix) = &records[0] else {
-        unreachable!()
-    };
-    let draw = records[1].clone();
-    adapted
-        .frame
-        .register_split_prefixes(vec![(1..3, std::sync::Arc::clone(prefix))]);
+    let records = adapted.frame.records[..4].to_vec();
+    let globals = records[0].clone();
+    let a = records[1].clone();
+    let b = records[2].clone();
+    let ranges = parts::split(&adapted.frame, &records, 2..4, 2);
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0], 2..4);
+    let (second, second_offset) = with_globals(&records[..2], &records[2..4], 2);
+    assert_eq!(second_offset, 1);
 
-    let split = build_part(
-        &mut host,
-        &mut adapted.frame,
-        vec![records[0].clone(), draw.clone(), draw.clone()],
-        0,
-    );
-    assert_eq!(split.delta, (2, 0), "synthetic split part seeds two slots");
-    let warm = build_part(
-        &mut host,
-        &mut adapted.frame,
-        vec![records[0].clone(), draw.clone(), draw.clone()],
-        0,
-    );
-    assert_eq!(warm.delta, (0, 2), "the synthetic part is recognized");
+    let first = build_part(&mut host, &mut adapted.frame, records[..2].to_vec(), 0);
+    assert_eq!(first.delta, (1, 0), "A seeds absolute slot 1");
+    let synthetic = build_part(&mut host, &mut adapted.frame, second, second_offset);
+    assert_eq!(synthetic.delta, (2, 0), "the synthetic part seeds B and C");
+    let retained_a = build_part(&mut host, &mut adapted.frame, vec![a.clone()], 1);
+    assert_eq!(retained_a.delta, (0, 1), "the synthetic part preserves A");
 
-    let authored = build_part(
-        &mut host,
-        &mut adapted.frame,
-        vec![records[0].clone(), draw.clone()],
-        0,
-    );
+    let authored = build_part(&mut host, &mut adapted.frame, vec![globals, b.clone()], 1);
     assert_eq!(
         authored.delta,
-        (1, 0),
-        "the shorter authored segment must not inherit the split prefix's slot identity"
+        (0, 1),
+        "authored Globals leaves B at absolute slot 2 warm"
     );
+    let retained_b = build_part(&mut host, &mut adapted.frame, vec![b], 2);
+    assert_eq!(
+        retained_b.delta,
+        (0, 1),
+        "B at absolute slot 2 remains warm"
+    );
+    let replaced_a = build_part(&mut host, &mut adapted.frame, vec![a], 1);
+    assert_eq!(replaced_a.delta, (1, 0), "A at absolute slot 1 is fresh");
+    host.settle();
+}
+
+#[test]
+fn refused_copy_after_authored_globals_preserves_the_following_slot() {
+    let (_directory, mut host, mut adapted) = fixture();
+    let records = adapted.frame.records[..4].to_vec();
+    let globals = records[0].clone();
+    let b = records[2].clone();
+    let (_, source) = segment_recovery::camera_record(&adapted.frame);
+    let bad = mismatched_copy(&mut adapted.frame, source, TextureId(91));
+    let ranges = parts::split(&adapted.frame, &records, 2..4, 2);
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0], 2..4);
+    let (second, second_offset) = with_globals(&records[..2], &records[2..4], 2);
+    let seeded = build_part(&mut host, &mut adapted.frame, second, second_offset);
+    assert_eq!(
+        seeded.delta,
+        (2, 0),
+        "B and C warm at absolute slots 2 and 3"
+    );
+
+    let refusal = build_part(&mut host, &mut adapted.frame, vec![globals, bad], 1);
+    assert_eq!(refusal.report.failures.len(), 1);
+    assert_eq!(
+        refusal
+            .report
+            .failures
+            .get("record:CopyTexture:CopyMismatch"),
+        Some(&1)
+    );
+    let retained_b = build_part(&mut host, &mut adapted.frame, vec![b], 2);
+    assert_eq!(retained_b.delta, (0, 1), "refusal preserves B at slot 2");
     host.settle();
 }
 

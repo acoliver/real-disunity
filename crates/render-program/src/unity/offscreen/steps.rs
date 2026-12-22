@@ -241,20 +241,6 @@ fn plan_one<'a>(
             .map_err(|error| Refusal::at(index, error))?;
         return Ok(());
     }
-    if frame.has_mismatched_split_prefix_len(
-        index,
-        record_offset,
-        record,
-        split_original_len,
-        record_slots,
-    ) && frame.records.len() > 1
-    {
-        let first_draw_slot = record_slots.map_or(1, |slots| slots[1]);
-        let key = super::selection::RecordKey::read(svc.textures, frame, record);
-        svc.planning()
-            .begin_record(record_offset + first_draw_slot, key);
-        svc.planning().finish_record();
-    }
     if matches!(
         record,
         Record::CopyTexture { .. } | Record::CopyTextureRegion { .. } | Record::GenerateMips { .. }

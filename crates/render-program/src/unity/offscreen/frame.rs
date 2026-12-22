@@ -769,32 +769,6 @@ impl OffscreenFrame {
             })
     }
 
-    /// Whether this globals record belongs to a registered part at this offset but has a
-    /// different original record count, so its first draw cannot inherit the part's slot.
-    pub fn has_mismatched_split_prefix_len(
-        &self,
-        index: usize,
-        record_offset: usize,
-        record: &Record,
-        original_len: usize,
-        ordinals: Option<&[usize]>,
-    ) -> bool {
-        let Record::Globals(actual) = record else {
-            return false;
-        };
-        if index != 0 || ordinals.is_some_and(|slots| slots.first() != Some(&0)) {
-            return false;
-        }
-        self.split_prefix_origins
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&record_offset)
-            .is_some_and(|origin| {
-                original_len != origin.original_len && Arc::ptr_eq(actual, &origin.prefix)
-            })
-    }
-
     /// Drops split proofs before recycling any records they might have described.
     pub fn clear_split_prefixes(&self) {
         self.split_prefix_origins

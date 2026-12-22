@@ -545,8 +545,8 @@ impl FrameRenderer {
 
     /// The writes the game's passes after the depth prepass add to a capture's prefix: each
     /// target's texture, imported as [`Self::game_capture_imports`] imports it for the suffix,
-    /// since those passes may attach any of them. A renderer whose game has no depth-prefix
-    /// feature adds none. The prefix publishes none of the game's bookkeeping; the suffix, which
+    /// since those passes may attach any of them, and the route targets the game borrows. A
+    /// renderer whose game has no depth-prefix feature adds none. The prefix publishes none of the game's bookkeeping; the suffix, which
     /// lists the prefix's entries as completed, does.
     ///
     /// # Errors
@@ -557,7 +557,15 @@ impl FrameRenderer {
         if !self.chain.has_prefix_features() {
             return Ok(Vec::new());
         }
-        let game = self.game_capture_imports();
+        let mut game = self.game_capture_imports();
+        if let Some(store) = &self.game.store {
+            game.extend(
+                store
+                    .route_textures()
+                    .into_iter()
+                    .map(|route| (route, None)),
+            );
+        }
         let imports: Vec<_> = game
             .iter()
             .map(|(texture, initial)| (texture, *initial))

@@ -240,6 +240,20 @@ impl Deferred {
         self.route.formats()
     }
 
+    /// Makes the route's targets for a frame of `size`, unless they already have that size.
+    fn prepare_targets(
+        &self,
+        device: &wgpu::Device,
+        census: &MemoryCensus,
+        size: [u32; 2],
+    ) -> Result<(), MemoryRefusal> {
+        let mut targets = self.targets.write();
+        if targets.as_ref().is_none_or(|targets| targets.size != size) {
+            *targets = Some(Targets::new(device, census, &self.route, size)?);
+        }
+        Ok(())
+    }
+
     /// Adds the G-buffer pass to a frame of `size`, making its targets when the size changed.
     pub(super) fn plan(
         &self,
@@ -249,10 +263,8 @@ impl Deferred {
         views: &mut Vec<AttachmentView>,
         declaration: &mut FeatureDeclaration,
     ) -> Result<(), MemoryRefusal> {
-        let mut targets = self.targets.write();
-        if targets.as_ref().is_none_or(|targets| targets.size != size) {
-            *targets = Some(Targets::new(device, census, &self.route, size)?);
-        }
+        self.prepare_targets(device, census, size)?;
+        let targets = self.targets.read();
         let targets = targets.as_ref().expect("targets for the planned size");
         targets.schedule(passes, views, declaration);
         if self.route.lighting.is_some() {
@@ -437,6 +449,26 @@ impl super::SceneGpu {
     /// Whether this scene has a registered deferred G-buffer route.
     pub fn has_deferred_route(&self) -> bool {
         self.deferred.is_some()
+    }
+
+    /// Makes the deferred route's targets for a frame of `size` before its depth prefix is
+    /// encoded, since a game's prefix pass may write them ahead of the G-buffer pass.
+    pub(crate) fn prepare_route_targets(
+        &self,
+        device: &wgpu::Device,
+        size: [u32; 2],
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        let Some(deferred) = &self.deferred else {
+            return Ok(());
+        };
+        deferred
+            .prepare_targets(device, &self.instances.census, size)
+            .map_err(
+                |error| worldrunner_render_post::FrameError::FeaturePreparation {
+                    feature: "deferred G-buffer",
+                    reason: error.to_string(),
+                },
+            )
     }
 
     /// Adds the G-buffer pass of the scene's deferred route, when it has one, to a frame of

@@ -63,19 +63,23 @@ impl Renderer {
             context.device().limits().max_texture_dimension_2d,
         )?
         .expect("validated nonzero extent");
+        let (declared, route) = super::environment::Declared::register(&context, &options.game)?;
         let mut presentation = super::assembly::configured_presentation(
             &context,
             format,
             [extents.render, extents.surface],
             options.frame_profile,
             scene.effects(),
-            &crate::presentation::PresentationPolicy {
-                receiver_gradients: crate::presentation::receiver_reservation(options.shadows),
-                budget: options.presentation_budget,
-                capture_pool: crate::CapturePoolPolicy::Fixed(host.capture_pool_bytes()),
-                recipes: true,
-                game: options.game.clone(),
-            },
+            (
+                &crate::presentation::PresentationPolicy {
+                    receiver_gradients: crate::presentation::receiver_reservation(options.shadows),
+                    budget: options.presentation_budget,
+                    capture_pool: crate::CapturePoolPolicy::Fixed(host.capture_pool_bytes()),
+                    recipes: true,
+                    game: options.game.clone(),
+                },
+                route,
+            ),
         )?;
         let mut streaming = readiness::Streaming::with_shadow_policy(
             options.shadows,
@@ -94,7 +98,7 @@ impl Renderer {
             options.frame_profile,
             &mut presentation,
             &mut streaming.tiers,
-            &options.game,
+            declared,
         )?;
         let execution = target::Execution::offscreen(
             &context,

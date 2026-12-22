@@ -801,7 +801,7 @@ fn a_weighted_curve_with_extreme_slopes_stays_finite() {
         .expect("a state");
     assert_eq!(
         state.time.to_bits(),
-        0.5_f32.to_bits(),
+        0.5_f64.to_bits(),
         "the animator keeps advancing"
     );
 }

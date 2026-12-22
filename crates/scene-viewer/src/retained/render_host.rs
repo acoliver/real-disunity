@@ -629,10 +629,13 @@ impl super::RetainedHost {
     /// The next capture notification, whether main already holds it or the renderer still does.
     #[cfg(test)]
     pub(crate) fn take_capture_event(&mut self) -> Option<RetainedEvent> {
-        self.capture_events
+        let event = self
+            .capture_events
             .pop_front()
             .map(capture::CaptureEvent::into_event)
-            .or_else(|| self.render.captures.take_event())
+            .or_else(|| self.render.captures.take_event());
+        self.pending_capture_events -= usize::from(event.is_some());
+        event
     }
 
     /// Publishes the queue front and applies its effects on main.

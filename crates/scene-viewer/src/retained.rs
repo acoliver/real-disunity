@@ -425,6 +425,8 @@ pub struct RetainedHost {
     pub(crate) remote_failure: Option<ViewerError>,
     /// Capture notifications the renderer handed over, not yet delivered to the driver.
     pub(crate) capture_events: std::collections::VecDeque<capture::CaptureEvent>,
+    /// Captures requested on main that have not yet been delivered to the driver.
+    pub(crate) pending_capture_events: usize,
     /// The latest submitted frame's statistics, which main builds from the frame's result.
     pub(crate) statistics: Option<RetainedFrameStatistics>,
     /// The generation whose first presented drawable main asked for, until its outcome arrives.

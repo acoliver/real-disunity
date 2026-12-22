@@ -605,6 +605,10 @@ impl RetainedHost {
         Ok(())
     }
 
+    pub(crate) fn capture_pending(&self) -> bool {
+        self.pending_capture_events != 0
+    }
+
     /// Configures the bound before issuing requests. Notifications count until delivered.
     pub fn with_capture_limit(mut self, limit: usize) -> Result<Self, super::ViewerError> {
         if limit == 0
@@ -711,6 +715,7 @@ impl RetainedHost {
         let id = captures.next;
         captures.next = id.checked_add(1).expect("capture ID overflow");
         captures.outstanding.insert(id, generation);
+        self.pending_capture_events += 1;
         self.render
             .captures
             .waiting

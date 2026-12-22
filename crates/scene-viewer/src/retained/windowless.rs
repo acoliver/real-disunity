@@ -1,7 +1,7 @@
 use super::{RetainedDriver, RetainedHost, Session};
 use crate::{
     ViewerError,
-    app::Content,
+    app::{Content, surface::Surface},
     renderer::{Renderer, Shared},
 };
 use worldrunner_render_gpu::device::DeviceRequirements;
@@ -18,6 +18,8 @@ pub struct WindowlessRetained<'a> {
     viewport: bool,
     closed: bool,
     activity: Option<crate::activity::ActivityGuard>,
+    /// Drawn frames `frame` has already returned true for.
+    reported_draws: u64,
 }
 impl RetainedHost {
     /// Starts a session with no window. With `gpu`, it runs on the device `gpu` made, which another
@@ -52,6 +54,7 @@ impl RetainedHost {
             },
         )?;
         Ok(WindowlessRetained {
+            reported_draws: session.completed_draws,
             session,
             viewport,
             closed: false,
@@ -78,6 +81,7 @@ impl RetainedHost {
             |host, driver| initialize(host, driver, Some(shared), Some(expectation)),
         )?;
         Ok(WindowlessRetained {
+            reported_draws: session.completed_draws,
             session,
             viewport,
             closed: false,
@@ -205,32 +209,76 @@ impl WindowlessRetained<'_> {
         Ok(())
     }
 
-    /// The logical frame of the accumulated recipe sample submitted by the last
-    /// successful `frame` call. Admission stalls, page warmup and ordinary frames
-    /// yield `None`. Polling for readback does not change the submission.
+    /// The logical frame of a recipe sample submitted by the last successful `frame` call.
+    /// Admission stalls, ordinary frames and page warmup return `None`; polling for readback
+    /// does not change the submission.
     #[must_use]
     pub fn submitted_recipe_sample(&self) -> Option<u64> {
         self.session.host.submitted_sample
     }
 
-    /// Requests one update/submission through the same session as desktop mode.
-    /// Returns false if no ordinary frame is submitted, including capture-only subframes.
+    /// Requests one update, and returns true once for each ordinary frame that has been drawn,
+    /// including one that `poll` finished. Returns false when there is no room for a frame, when
+    /// the frame it sent is still being drawn, and for the subframes of an accumulated capture.
+    /// While a capture is outstanding, waits for the frame it sent, so that the frame's event is
+    /// delivered before the next update.
     pub fn frame(&mut self) -> Result<bool, ViewerError> {
         self.session.host.submitted_sample = None;
         if !self.begin()? {
-            return Ok(false);
+            return Ok(self.take_draw());
         }
         if !self.viewport {
             self.poll()?;
+            return Ok(self.take_draw());
+        }
+        let finished = self.session.finish_remote();
+        if self.close_on_exit(finished)? || !Surface::frame_slot_free(&self.session) {
+            return Ok(self.take_draw());
+        }
+        let sent = self.session.redraw_remote();
+        if self.close_on_exit(sent)? {
+            return Ok(self.take_draw());
+        }
+        if self.session.host.capture_pending() {
+            let settled = self.settle_session();
+            if self.close_on_exit(settled)? {
+                return Ok(self.take_draw());
+            }
+        }
+        if self.session.host.submitted_sample.is_some() {
             return Ok(false);
         }
-        let (before, sent) = (self.session.frame, self.session.frames_sent);
-        let result = self.session.redraw_remote();
-        if self.finish(result)? {
+        Ok(self.take_draw())
+    }
+
+    /// Whether a drawn frame has not been reported yet; reports one.
+    fn take_draw(&mut self) -> bool {
+        let drawn = self.reported_draws < self.session.completed_draws;
+        self.reported_draws += u64::from(drawn);
+        drawn
+    }
+
+    /// Ends the run on an error or when the driver asked to exit.
+    fn close_on_exit(&mut self, result: Result<bool, ViewerError>) -> Result<bool, ViewerError> {
+        let exit = self.finish(result)?;
+        if exit {
             self.shutdown()?;
         }
-        Ok(self.session.frame != before || self.session.frames_sent != sent)
+        Ok(exit)
     }
+
+    /// Waits for the frames sent so far, finishes them and reports a requested exit.
+    fn settle_session(&mut self) -> Result<bool, ViewerError> {
+        let host = &mut self.session.host;
+        if let Some(remote) = host.remote.as_mut() {
+            let finished = remote.settle()?;
+            host.take_all(finished);
+        }
+        self.session.finish_remote()?;
+        self.session.notifications()?;
+        Ok(self.session.host.exit)
+    }
+
     /// Completes existing work and delivers notifications, without requesting a frame.
     pub fn poll(&mut self) -> Result<bool, ViewerError> {
         if !self.begin()? {
@@ -327,6 +375,7 @@ impl WindowlessRetained<'_> {
         let before = self.session.frame;
         self.frame()?;
         self.settle()?;
+        self.reported_draws = self.session.completed_draws;
         Ok(self.session.frame != before)
     }
 
@@ -344,17 +393,7 @@ impl WindowlessRetained<'_> {
         if self.closed {
             return Ok(());
         }
-        let remote = self
-            .session
-            .host
-            .remote
-            .as_mut()
-            .expect("a remote renderer");
-        let result = remote
-            .settle()
-            .map(|finished| self.session.host.take_all(finished))
-            .and_then(|()| self.session.finish_remote())
-            .and_then(|_| self.session.notifications());
+        let result = self.settle_session().map(|_| ());
         self.finish(result)
     }
 

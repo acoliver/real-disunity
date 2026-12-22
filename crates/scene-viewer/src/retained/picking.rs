@@ -101,7 +101,10 @@ impl Picking {
             self.scene = scene;
         }
         match update {
-            RetainedUpdate::Add { id, object } | RetainedUpdate::Replace { id, object } => {
+            RetainedUpdate::Add { id, object } => {
+                self.apply_edit(SceneObjectEdit::Add { id, object });
+            }
+            RetainedUpdate::Replace { id, object } => {
                 self.apply_edit(SceneObjectEdit::Replace { id, object });
             }
             RetainedUpdate::Remove(id) => self.apply_edit(SceneObjectEdit::Remove(id)),

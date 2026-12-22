@@ -742,3 +742,210 @@ fn play_in_fixed_time_takes_seconds_on_a_two_second_clip() {
     let x = world.local_transform(rig.hip).unwrap().translation.x;
     assert!(close(x, 1.0), "half a second into the clip: {x}");
 }
+
+fn weighted_key(time: f32, value: f32, in_slope: f32, out_slope: f32, mode: WeightedMode) -> Key {
+    Key {
+        time,
+        value,
+        in_slope,
+        out_slope,
+        in_weight: 0.25,
+        out_weight: 0.25,
+        weighted_mode: mode,
+    }
+}
+
+#[test]
+fn a_weighted_curve_with_extreme_slopes_stays_finite() {
+    let mut world = world();
+    let mut clip = swing_clip();
+    clip.curves[0].target = CurveTarget::Translation([
+        Some(Curve {
+            keys: vec![
+                weighted_key(0.0, 0.0, 0.0, f32::MAX, WeightedMode::Out),
+                weighted_key(1.0, 1.0, -f32::MAX, 0.0, WeightedMode::In),
+            ],
+        }),
+        Some(constant(1.0)),
+        Some(constant(0.0)),
+    ]);
+    let clip = world.add_animation_clip(clip).unwrap();
+    let controller = world
+        .add_animator_controller(AnimatorController {
+            name: "Extreme".into(),
+            states: vec![ControllerState {
+                short_name_hash: SWING,
+                full_path_hash: SWING_PATH,
+                clip: Some(clip),
+                speed: 1.0,
+            }],
+            default_state: 0,
+        })
+        .unwrap();
+    let rig = rig(&mut world);
+    world
+        .set_animator_controller(rig.animator, Some(controller))
+        .unwrap();
+    for _ in 0..3 {
+        frame(&mut world);
+    }
+    let x = world.local_transform(rig.hip).unwrap().translation.x;
+    assert!(x.is_finite(), "extreme weighted slopes stay finite: {x}");
+    assert!(x >= 0.0 && x <= 1.0, "the sample stays between the keys: {x}");
+    let state = world
+        .animator_state(rig.animator)
+        .unwrap()
+        .expect("a state");
+    assert_eq!(state.time, 0.5, "the animator keeps advancing");
+}
+
+#[test]
+fn a_clip_whose_first_key_is_after_zero_reaches_its_final_pose() {
+    let mut world = world();
+    let mut clip = swing_clip();
+    clip.length = 1.0;
+    clip.wrap = WrapMode::Clamp;
+    clip.curves.truncate(1);
+    clip.curves[0].target = CurveTarget::Translation([
+        Some(line(&[(0.5, 0.0), (1.5, 2.0)])),
+        Some(constant(1.0)),
+        Some(constant(0.0)),
+    ]);
+    assert!(
+        world.add_animation_clip(clip.clone()).is_err(),
+        "a key past the clip length is refused"
+    );
+    clip.length = 1.5;
+    let added = world.add_animation_clip(clip.clone()).unwrap();
+    // A length of 1.0 for this clip is the span of its keys (1.5 - 0.5),
+    // but sampling covers [0, length] in absolute key time, so the final
+    // pose is reached only once the length covers the last key's time.
+    let mut span_only = clip;
+    span_only.length = 1.0;
+    assert!(
+        world.add_animation_clip(span_only).is_err(),
+        "a clip whose length is only the key span is refused"
+    );
+    let clip = added;
+    let controller = world
+        .add_animator_controller(AnimatorController {
+            name: "Offset".into(),
+            states: vec![ControllerState {
+                short_name_hash: SWING,
+                full_path_hash: SWING_PATH,
+                clip: Some(clip),
+                speed: 1.0,
+            }],
+            default_state: 0,
+        })
+        .unwrap();
+    let rig = rig(&mut world);
+    world
+        .set_animator_controller(rig.animator, Some(controller))
+        .unwrap();
+    for _ in 0..7 {
+        frame(&mut world);
+    }
+    let x = world.local_transform(rig.hip).unwrap().translation.x;
+    assert!(close(x, 2.0), "the final pose is reached: {x}");
+}
+
+#[test]
+fn a_sparse_quaternion_curve_holds_while_paused() {
+    let mut world = world();
+    let mut clip = swing_clip();
+    clip.wrap = WrapMode::Clamp;
+    clip.curves.truncate(1);
+    clip.curves[0].target = CurveTarget::Rotation([
+        Some(line(&[(0.0, 0.0), (1.0, 0.5)])),
+        None,
+        None,
+        None,
+    ]);
+    let clip = world.add_animation_clip(clip).unwrap();
+    let controller = world
+        .add_animator_controller(AnimatorController {
+            name: "Sparse Rotation".into(),
+            states: vec![ControllerState {
+                short_name_hash: SWING,
+                full_path_hash: SWING_PATH,
+                clip: Some(clip),
+                speed: 1.0,
+            }],
+            default_state: 0,
+        })
+        .unwrap();
+    let rig = rig(&mut world);
+    world
+        .set_animator_controller(rig.animator, Some(controller))
+        .unwrap();
+    frame(&mut world);
+    frame(&mut world);
+    world.pause_animator(rig.animator).unwrap();
+    let paused = world.local_transform(rig.hip).unwrap().rotation;
+    assert!(
+        paused.x.abs() > 0.0,
+        "the animated channel moves before pause: {paused:?}"
+    );
+    for _ in 0..3 {
+        frame(&mut world);
+    }
+    let held = world.local_transform(rig.hip).unwrap().rotation;
+    assert_eq!(
+        held.to_array(),
+        paused.to_array(),
+        "a paused sparse rotation holds"
+    );
+}
+
+#[test]
+fn a_sparse_rotation_with_an_animated_channel_holds_while_paused() {
+    // The animated channel is held at its paused value: the first frame after the
+    // assignment samples time 0 (hold), and the next one advances to 0.25. Pausing
+    // there keeps x at 0.125 while the unanimated channels come from the current
+    // rotation, so normalizing must not drift the held pose.
+    let mut world = world();
+    let mut clip = swing_clip();
+    clip.wrap = WrapMode::Clamp;
+    clip.curves.truncate(1);
+    clip.curves[0].target = CurveTarget::Rotation([
+        Some(line(&[(0.0, 0.0), (1.0, 0.5)])),
+        None,
+        None,
+        None,
+    ]);
+    let clip = world.add_animation_clip(clip).unwrap();
+    let controller = world
+        .add_animator_controller(AnimatorController {
+            name: "Sparse Rotation".into(),
+            states: vec![ControllerState {
+                short_name_hash: SWING,
+                full_path_hash: SWING_PATH,
+                clip: Some(clip),
+                speed: 1.0,
+            }],
+            default_state: 0,
+        })
+        .unwrap();
+    let rig = rig(&mut world);
+    world
+        .set_animator_controller(rig.animator, Some(controller))
+        .unwrap();
+    frame(&mut world);
+    frame(&mut world);
+    world.pause_animator(rig.animator).unwrap();
+    let paused = world.local_transform(rig.hip).unwrap().rotation;
+    assert!(
+        paused.x.abs() > 0.0,
+        "the animated channel has moved before pause: {paused:?}"
+    );
+    for _ in 0..3 {
+        frame(&mut world);
+    }
+    let held = world.local_transform(rig.hip).unwrap().rotation;
+    assert_eq!(
+        held.to_array(),
+        paused.to_array(),
+        "a paused sparse rotation holds"
+    );
+}

@@ -25,6 +25,7 @@ impl Curve {
 
 fn segment(left: &Key, right: &Key, time: f64) -> f64 {
     let v0 = f64::from(left.value);
+    let v1 = f64::from(right.value);
     if left.out_slope.is_infinite() || right.in_slope.is_infinite() {
         return v0;
     }
@@ -37,6 +38,12 @@ fn segment(left: &Key, right: &Key, time: f64) -> f64 {
         right.weighted_mode,
         super::WeightedMode::In | super::WeightedMode::Both
     );
+    // Slopes of +/-f32::MAX turn the segment's terms non-finite, so a segment
+    // with a huge slope falls back to a straight line between the key values.
+    // The bound is far above any slope a curve with ordinary keys would use.
+    if left.out_slope.abs() > 1.0e6 || right.in_slope.abs() > 1.0e6 {
+        return v0 + (v1 - v0) * ((time - f64::from(left.time)) / span);
+    }
     if weighted_out || weighted_in {
         return weighted_segment(left, right, time, span, weighted_out, weighted_in);
     }
@@ -126,8 +133,40 @@ fn vector(curves: &[Option<Curve>; 3], time: f64, current: Vec3) -> Vec3 {
 }
 
 /// The normalized quaternion the authored channels and current rotation give at `time`.
+/// A channel with no curve keeps the current rotation's component up to scale: the
+/// unanimated components are scaled so the assembled quaternion is already unit length,
+/// which keeps the animated components at their sampled values and makes a repeated
+/// evaluation at the same time a fixed point. When no channel is animated the current
+/// rotation is returned unchanged, so a paused evaluation does not drift.
 fn rotation(curves: &[Option<Curve>; 4], time: f64, current: Quat) -> Option<Quat> {
-    let [x, y, z, w] = sampled_channels(curves, time, current.to_array());
+    if curves.iter().all(Option::is_none) {
+        return Some(current);
+    }
+    let current = current.to_array();
+    let sampled = sampled_channels(curves, time, current);
+    let (animated_sq, unanimated_sq) = curves.iter().zip(&sampled).fold(
+        (0.0, 0.0),
+        |(animated, unanimated), (curve, value)| {
+            if curve.is_some() {
+                (animated + value * value, unanimated)
+            } else {
+                (animated, unanimated + value * value)
+            }
+        },
+    );
+    if unanimated_sq > f64::EPSILON && animated_sq < 1.0 {
+        let scale = (1.0 - animated_sq).sqrt() / unanimated_sq.sqrt();
+        let mut assembled = sampled;
+        for (value, curve) in assembled.iter_mut().zip(curves) {
+            if curve.is_none() {
+                *value *= scale;
+            }
+        }
+        return Some(
+            DQuat::from_xyzw(assembled[0], assembled[1], assembled[2], assembled[3]).as_quat(),
+        );
+    }
+    let [x, y, z, w] = sampled;
     let quat = DQuat::from_xyzw(x, y, z, w);
     let length = quat.length();
     (length > f64::EPSILON && length.is_finite()).then(|| (quat / length).as_quat())

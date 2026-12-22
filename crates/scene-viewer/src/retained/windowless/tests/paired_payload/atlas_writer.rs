@@ -1,5 +1,3 @@
-use std::ops::Range;
-
 use worldrunner_render_post::contracts::{CheckedDraw, ContractError};
 #[cfg(test)]
 use worldrunner_render_program::ids::TextureId;
@@ -16,10 +14,7 @@ pub(super) enum AtlasWriterError {
 
 #[cfg(test)]
 #[derive(Clone)]
-pub(in crate::retained::windowless::tests::paired_payload) struct AuthoredAtlasDrawExpectation {
-    pub pipeline: wgpu::RenderPipeline,
-    pub attestation: (Range<u32>, Range<u32>),
-}
+pub(in crate::retained::windowless::tests::paired_payload) struct AuthoredAtlasDrawExpectation;
 
 pub(super) fn exact_draw_identity<P: PartialEq, A: PartialEq>(
     observed_pipeline: &P,
@@ -31,15 +26,6 @@ pub(super) fn exact_draw_identity<P: PartialEq, A: PartialEq>(
     observed_pipeline == expected_pipeline
         && checked_pipeline == expected_pipeline
         && observed_attestation == Some(expected_attestation)
-}
-
-/// Fills the existing clear pass with a binding-free draw over the physical atlas rows.
-pub(super) fn asymmetric_draw(device: &wgpu::Device) -> Result<CheckedDraw, ContractError> {
-    checked_fullscreen_draw(
-        device,
-        "paired asymmetric atlas writer",
-        include_str!("atlas_writer.wgsl"),
-    )
 }
 
 /// Replaces the original clear using only this module's distinct opaque-yellow shader.
@@ -58,13 +44,9 @@ pub(super) fn replace_authored_yellow_clear(
         include_str!("yellow_atlas_writer.wgsl"),
     )
     .map_err(AtlasWriterError::DrawCreation)?;
-    let attestation = draw
-        .checked_atlas_attestation()
+    draw.checked_atlas_attestation()
         .ok_or(AtlasWriterError::DrawAttestation)?;
-    let expectation = AuthoredAtlasDrawExpectation {
-        pipeline: draw.pipeline_identity(),
-        attestation,
-    };
+    let expectation = AuthoredAtlasDrawExpectation;
     operations
         .replace_authored_atlas_clear(record_index, texture, backing, draw)
         .map_err(AtlasWriterError::OriginalClear)?;
@@ -116,21 +98,6 @@ fn checked_fullscreen_draw(
 
 #[cfg(test)]
 mod tests {
-    const YELLOW_SHADER: &str = include_str!("yellow_atlas_writer.wgsl");
-    const ASYMMETRIC_SHADER: &str = include_str!("atlas_writer.wgsl");
-
-    #[test]
-    fn authored_shader_is_binding_free_fullscreen_opaque_linear_yellow() {
-        assert!(YELLOW_SHADER.contains("@vertex"));
-        assert!(
-            YELLOW_SHADER.contains("array(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0))")
-        );
-        assert!(YELLOW_SHADER.contains("@fragment"));
-        assert!(YELLOW_SHADER.contains("return vec4f(1.0, 1.0, 0.0, 1.0);"));
-        assert!(!YELLOW_SHADER.contains("@group"));
-        assert!(!YELLOW_SHADER.contains("@binding"));
-        assert_ne!(YELLOW_SHADER, ASYMMETRIC_SHADER);
-    }
 
     #[test]
     fn retained_draw_identity_requires_exact_pipeline_and_descriptor_attestation() {

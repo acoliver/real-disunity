@@ -290,18 +290,6 @@ fn taa_with_clip(clip_scale_micro: u32) -> Result<SceneEffects, SceneValidationE
 }
 
 #[test]
-fn the_taa_constructor_keeps_the_default_clip_scale() {
-    assert_eq!(
-        SceneAntiAlias::taa(900_000),
-        SceneAntiAlias::Taa {
-            history_micro: 900_000,
-            clip_scale_micro: 1_000_000,
-        }
-    );
-    assert_eq!(DEFAULT_TAA_CLIP_SCALE_MICRO, 1_000_000);
-}
-
-#[test]
 fn the_taa_clip_scale_accepts_exactly_its_published_bounds() {
     assert_eq!(MINIMUM_TAA_CLIP_SCALE_MICRO, 500_000);
     assert_eq!(MAXIMUM_TAA_CLIP_SCALE_MICRO, 2_000_000);

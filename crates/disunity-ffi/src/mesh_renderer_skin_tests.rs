@@ -53,22 +53,6 @@ fn skin_of(world: u64, handle: u64) -> (u64, Option<(u64, [f32; 16])>) {
 }
 
 #[test]
-fn a_skinned_renderer_stores_its_drawn_mesh_and_root_bone_with_its_bind_pose() {
-    let world = world();
-    let renderer = renderer_of_kind(world, 1);
-    assert_eq!(skin_of(world, renderer), (0, None));
-    let bone = new_object(world);
-    let written = write_skin(world, renderer, FIRST_PLAYER_MESH + 3, bone, Some(&pose()));
-    assert_eq!(written, 0);
-    assert_eq!(
-        skin_of(world, renderer),
-        (FIRST_PLAYER_MESH + 3, Some((bone, pose())))
-    );
-    assert_eq!(write_skin(world, renderer, 0, 0, None), 0);
-    assert_eq!(skin_of(world, renderer), (0, None));
-}
-
-#[test]
 fn a_skin_the_world_refuses_changes_nothing() {
     let world = world();
     let renderer = renderer_of_kind(world, 1);

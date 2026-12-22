@@ -1,9 +1,6 @@
 //! Stencil masks: a mask's stencil write clips its children, a pop draw ends the mask, and
 //! stencil does not carry into the next frame.
 
-use worldrunner_render_program::unity::synthetic::shaders::POSITION_AND_UV;
-use worldrunner_world_simulation::graphics::{MaterialEdit, PropertyValue};
-
 use super::super::super::gpu::{shader, vector};
 use super::super::super::support::{available, world};
 use super::super::{
@@ -15,6 +12,8 @@ use crate::offscreen::ids;
 use crate::offscreen::ui_frame::scratch_id;
 use crate::offscreen::{FrameWork, Settings};
 use worldrunner_render_program::unity::offscreen::frame::Record;
+use worldrunner_render_program::unity::synthetic::shaders::POSITION_AND_UV;
+use worldrunner_world_simulation::graphics::{MaterialEdit, PropertyValue};
 
 const WGSL: &str = "
 struct Material { tint: vec4<f32> }
@@ -71,10 +70,17 @@ fn stencil_material(
     id
 }
 
+fn mask_material(
+    world: &mut World,
+    tint: [f32; 4],
+    properties: &[(&str, f32)],
+) -> super::MaterialId {
+    stencil_material(world, "ui_stencil_mask", tint, properties)
+}
+
 fn write_material(world: &mut World, tint: [f32; 4]) -> super::MaterialId {
-    stencil_material(
+    mask_material(
         world,
-        "ui_stencil_mask",
         tint,
         &[
             ("_ColorMask", 0.),
@@ -82,7 +88,7 @@ fn write_material(world: &mut World, tint: [f32; 4]) -> super::MaterialId {
             ("_StencilOp", 2.),
             ("_StencilComp", 8.),
             ("_StencilReadMask", 255.),
-            ("_StencilWriteMask", 255.),
+            ("_StencilWriteMask", 1.),
         ],
     )
 }
@@ -97,7 +103,7 @@ fn child_material(world: &mut World, tint: [f32; 4]) -> super::MaterialId {
             ("_Stencil", 1.),
             ("_StencilOp", 0.),
             ("_StencilComp", 3.),
-            ("_StencilReadMask", 255.),
+            ("_StencilReadMask", 3.),
             ("_StencilWriteMask", 0.),
         ],
     )
@@ -114,7 +120,7 @@ fn pop_material(world: &mut World, tint: [f32; 4]) -> super::MaterialId {
             ("_StencilOp", 1.),
             ("_StencilComp", 8.),
             ("_StencilReadMask", 255.),
-            ("_StencilWriteMask", 255.),
+            ("_StencilWriteMask", 1.),
         ],
     )
 }
@@ -129,7 +135,7 @@ fn plain_material(world: &mut World, tint: [f32; 4]) -> super::MaterialId {
             ("_Stencil", 0.),
             ("_StencilOp", 0.),
             ("_StencilComp", 8.),
-            ("_StencilReadMask", 255.),
+            ("_StencilReadMask", 3.),
             ("_StencilWriteMask", 0.),
         ],
     )
@@ -138,7 +144,18 @@ fn plain_material(world: &mut World, tint: [f32; 4]) -> super::MaterialId {
 #[test]
 fn a_mask_writes_stencil_and_clips_a_larger_child_to_the_mask() {
     let mut world = world();
-    let mask = write_material(&mut world, [1., 0., 0., 1.]);
+    let mask = mask_material(
+        &mut world,
+        [1., 0., 0., 1.],
+        &[
+            ("_ColorMask", 15.),
+            ("_Stencil", 1.),
+            ("_StencilOp", 2.),
+            ("_StencilComp", 8.),
+            ("_StencilReadMask", 255.),
+            ("_StencilWriteMask", 1.),
+        ],
+    );
     let child = child_material(&mut world, [0., 1., 0., 1.]);
     let (plan, layers) = plan(vec![
         quad(Some(material(&world, mask)), None, [2., 2., 4., 4.]),
@@ -151,6 +168,7 @@ fn a_mask_writes_stencil_and_clips_a_larger_child_to_the_mask() {
         atlas.outcome.report.failures
     );
     assert_eq!(atlas.at(3, 3), GREEN, "child inside the mask is drawn");
+    assert_eq!(atlas.at(1, 1), RED, "the visible mask keeps its own colour");
     assert_eq!(
         atlas.at(0, 0),
         [0, 0, 0, 0],
@@ -180,7 +198,7 @@ fn a_mask_with_color_mask_zero_clips_its_child_and_leaves_no_colour() {
     );
     assert_eq!(atlas.at(3, 3), GREEN, "child inside the mask is drawn");
     assert_eq!(
-        atlas.at(0, 0),
+        atlas.at(2, 2),
         [0, 0, 0, 0],
         "mask writes no colour of its own"
     );
@@ -213,14 +231,64 @@ fn a_sibling_after_the_mask_children_is_not_clipped_by_the_pop() {
 fn nested_masks_clip_to_the_intersection() {
     let mut world = world();
     let outer = write_material(&mut world, [1., 0., 0., 1.]);
-    let inner = write_material(&mut world, [1., 0., 0., 1.]);
-    let child = child_material(&mut world, [0., 1., 0., 1.]);
+    let inner = mask_material(
+        &mut world,
+        [1., 0., 0., 1.],
+        &[
+            ("_ColorMask", 0.),
+            ("_Stencil", 3.),
+            ("_StencilOp", 2.),
+            ("_StencilComp", 3.),
+            ("_StencilReadMask", 1.),
+            ("_StencilWriteMask", 2.),
+        ],
+    );
+    let child = stencil_material(
+        &mut world,
+        "ui_stencil_child",
+        [0., 1., 0., 1.],
+        &[
+            ("_ColorMask", 15.),
+            ("_Stencil", 3.),
+            ("_StencilOp", 0.),
+            ("_StencilComp", 3.),
+            ("_StencilReadMask", 3.),
+            ("_StencilWriteMask", 0.),
+        ],
+    );
     let pop = pop_material(&mut world, [1., 1., 1., 1.]);
+    let inner_pop = stencil_material(
+        &mut world,
+        "ui_stencil_pop",
+        [1., 1., 1., 1.],
+        &[
+            ("_ColorMask", 0.),
+            ("_Stencil", 0.),
+            ("_StencilOp", 1.),
+            ("_StencilComp", 3.),
+            ("_StencilReadMask", 1.),
+            ("_StencilWriteMask", 2.),
+        ],
+    );
+    let outer_child = stencil_material(
+        &mut world,
+        "ui_stencil_child",
+        [0., 0., 1., 1.],
+        &[
+            ("_ColorMask", 15.),
+            ("_Stencil", 1.),
+            ("_StencilOp", 0.),
+            ("_StencilComp", 3.),
+            ("_StencilReadMask", 1.),
+            ("_StencilWriteMask", 0.),
+        ],
+    );
     let (plan, layers) = plan(vec![
         quad(Some(material(&world, outer)), None, [1., 1., 6., 6.]),
         quad(Some(material(&world, inner)), None, [3., 3., 4., 4.]),
         quad(Some(material(&world, child)), None, [0., 0., 8., 8.]),
-        quad(Some(material(&world, pop)), None, [3., 3., 4., 4.]),
+        quad(Some(material(&world, inner_pop)), None, [3., 3., 4., 4.]),
+        quad(Some(material(&world, outer_child)), None, [0., 0., 8., 8.]),
         quad(Some(material(&world, pop)), None, [1., 1., 6., 6.]),
     ]);
     let atlas = draw(&mut world, &plan, &layers, &stored([]));
@@ -230,6 +298,7 @@ fn nested_masks_clip_to_the_intersection() {
         atlas.outcome.report.failures
     );
     assert_eq!(atlas.at(4, 4), GREEN, "inside both masks");
+    assert_eq!(atlas.at(2, 2), BLUE, "outer child draws after inner pop");
     assert_eq!(
         atlas.at(2, 2),
         [0, 0, 0, 0],
@@ -260,13 +329,18 @@ fn a_mask_and_child_in_different_runs_still_clip() {
         "{:?}",
         atlas.outcome.report.failures
     );
+    let child_run = layers
+        .runs
+        .iter()
+        .find(|run| run.draws.contains(&2))
+        .unwrap();
     assert_eq!(
-        atlas.at(3, 3),
+        atlas.at(child_run.atlas[0] + 3, child_run.atlas[1] + 3),
         GREEN,
         "child inside the mask is drawn across runs"
     );
     assert_eq!(
-        atlas.at(0, 0),
+        atlas.at(child_run.atlas[0], child_run.atlas[1]),
         [0, 0, 0, 0],
         "child outside the mask is clipped across runs"
     );
@@ -275,13 +349,54 @@ fn a_mask_and_child_in_different_runs_still_clip() {
 #[test]
 fn stencil_does_not_carry_into_the_next_frame() {
     let mut world = world();
+    let mask = write_material(&mut world, [1., 0., 0., 1.]);
     let child = child_material(&mut world, [0., 1., 0., 1.]);
-    let (plan, layers) = plan(vec![quad(
+    let (first_plan, first_layers) = plan(vec![quad(
+        Some(material(&world, mask)),
+        None,
+        [2., 2., 4., 4.],
+    )]);
+    let (second_plan, second_layers) = plan(vec![quad(
         Some(material(&world, child)),
         None,
         [0., 0., 8., 8.],
     )]);
-    let atlas = draw(&mut world, &plan, &layers, &stored([]));
+    let (first, first_snapshot, _) = frame_snapshot(&mut world, &first_plan, &first_layers);
+    let (second, second_snapshot, _) = frame_snapshot(&mut world, &second_plan, &second_layers);
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = super::host(super::PlayerKernels::new(directory.path()));
+    let meshes = stored([]);
+    let first_outcome = host
+        .flush_work(
+            FrameWork {
+                snapshot: &first_snapshot,
+                ui: Some(&first),
+                batch: crate::offscreen::UiBatch::Whole,
+            },
+            &first.assets(&meshes),
+        )
+        .unwrap();
+    assert!(
+        first_outcome.report.failures.is_empty(),
+        "{:?}",
+        first_outcome.report.failures
+    );
+    let second_outcome = host
+        .flush_work(
+            FrameWork {
+                snapshot: &second_snapshot,
+                ui: Some(&second),
+                batch: crate::offscreen::UiBatch::Whole,
+            },
+            &second.assets(&meshes),
+        )
+        .unwrap();
+    let texels = super::read_atlas(&mut host, &second, second_snapshot, &meshes);
+    let atlas = super::Atlas {
+        texels,
+        width: second.atlas_size()[0],
+        outcome: second_outcome,
+    };
     assert!(
         atlas.outcome.report.failures.is_empty(),
         "{:?}",
@@ -289,8 +404,8 @@ fn stencil_does_not_carry_into_the_next_frame() {
     );
     assert_eq!(
         atlas.at(3, 3),
-        [0, 0, 0, 0],
-        "a fresh frame starts with stencil cleared"
+        super::ZERO,
+        "a new frame clears the prior mask stencil"
     );
 }
 
@@ -310,18 +425,25 @@ fn unmasked_ui_draws_the_same_pixels_as_before() {
         atlas.outcome.report.failures
     );
     assert_eq!(atlas.at(3, 3), RED);
-    assert_eq!(atlas.at(0, 0), [0, 0, 0, 0]);
+    let run = &layers.runs[0].atlas;
+    assert_eq!(atlas.at(run[0] + 1, run[1] + 1), RED);
+    assert_eq!(atlas.at(run[0], run[1]), [0, 0, 0, 0]);
 }
 
 #[test]
 fn scratch_target_has_stencil_and_the_frame_clears_it_once() {
     let mut world = world();
     let red = flat(&mut world, [1., 0., 0., 1.]);
-    let (plan, layers) = plan(vec![quad(
-        Some(material(&world, red)),
-        None,
-        [2., 2., 4., 4.],
-    )]);
+    let green = flat(&mut world, [0., 1., 0., 1.]);
+    let (plan, layers) = plan(vec![
+        quad(Some(material(&world, red)), None, [2., 2., 4., 4.]),
+        quad(Some(material(&world, green)), None, [2., 2., 4., 4.]),
+        quad(Some(material(&world, red)), None, [2., 2., 4., 4.]),
+    ]);
+    assert!(
+        layers.runs.len() >= 2,
+        "overlapping runs split across scratch batches"
+    );
     let (mut frame, snapshot, _) = frame_snapshot(&mut world, &plan, &layers);
     let [atlas, scratch] = frame.render_textures_mut();
     assert_eq!(atlas.depth_bits, 0, "atlas needs no stencil");
@@ -356,10 +478,10 @@ fn scratch_target_has_stencil_and_the_frame_clears_it_once() {
     assert_eq!(
         clears
             .iter()
-            .filter(|(target, _)| *target == scratch_target)
+            .filter(|(target, clear)| *target == scratch_target && clear.stencil.is_some())
             .count(),
         1,
-        "stencil is cleared once per frame"
+        "stencil is cleared once per frame across multiple batches"
     );
     assert!(
         clears

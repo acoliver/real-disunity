@@ -49,6 +49,8 @@ pub struct CanvasRenderer {
     /// The world material of main slot 0, which the presentation draws a graphic with. None
     /// when slot 0 holds no live world material, and always None when `material_count` is 0.
     pub world_material: Option<MaterialId>,
+    /// World material for pop slot 0, when it holds a live world material.
+    pub pop_world_material: Option<MaterialId>,
     /// Slots at or past `pop_material_count` are always 0.
     pub pop_materials: [u64; MAX_CANVAS_MATERIALS],
 }
@@ -71,6 +73,7 @@ impl Default for CanvasRenderer {
             authored_texture: None,
             materials: [0; MAX_CANVAS_MATERIALS],
             world_material: None,
+            pop_world_material: None,
             pop_materials: [0; MAX_CANVAS_MATERIALS],
         }
     }

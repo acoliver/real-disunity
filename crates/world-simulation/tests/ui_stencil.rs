@@ -35,14 +35,14 @@ fn vertex(x: f32, y: f32, u: f32, v: f32) -> UiVertex {
     }
 }
 
-fn quad_geometry() -> Arc<UiGeometry> {
+fn quad_geometry(size: f32) -> Arc<UiGeometry> {
     Arc::new(
         UiGeometry::new(
             vec![
-                vertex(-4., -4., 0., 0.),
-                vertex(-4., 4., 0., 1.),
-                vertex(4., 4., 1., 1.),
-                vertex(4., -4., 1., 0.),
+                vertex(-size, -size, 0., 0.),
+                vertex(-size, size, 0., 1.),
+                vertex(size, size, 1., 1.),
+                vertex(size, -size, 1., 0.),
             ],
             vec![0, 1, 2, 2, 3, 0],
         )
@@ -50,13 +50,13 @@ fn quad_geometry() -> Arc<UiGeometry> {
     )
 }
 
-fn renderer(main: Option<MaterialId>, pop: Option<MaterialId>) -> CanvasRenderer {
+fn renderer(main: Option<MaterialId>, pop: Option<MaterialId>, size: f32) -> CanvasRenderer {
     CanvasRenderer {
-        geometry: Some(quad_geometry()),
+        geometry: Some(quad_geometry(size)),
         material_count: u32::from(main.is_some()),
         pop_material_count: u32::from(pop.is_some()),
         world_material: main,
-        pop_world_materials: std::array::from_fn(|i| (i == 0).then_some(pop).flatten()),
+        pop_world_material: pop,
         ..CanvasRenderer::default()
     }
 }
@@ -91,31 +91,37 @@ fn canvas_root(world: &mut World) -> ObjectHandle {
     root
 }
 
-fn mask_scene() -> (World, FontBook, MaterialId, MaterialId, MaterialId) {
+fn mask_scene() -> (
+    World,
+    FontBook,
+    MaterialId,
+    MaterialId,
+    MaterialId,
+    MaterialId,
+) {
     let mut world = World::new(WorldSettings::default()).unwrap();
     let push = game_material(&mut world, "ui-mask-push");
     let child = game_material(&mut world, "ui-mask-child");
     let pop = game_material(&mut world, "ui-mask-pop");
     let root = canvas_root(&mut world);
     let mask = node(&mut world, Some(root));
+    let mut mask_renderer = renderer(Some(push), Some(pop), 4.);
+    mask_renderer.clip_rect = Some([-3., -3., 6., 6.]);
     world
-        .add_component(
-            mask,
-            ComponentDesc::CanvasRenderer(renderer(Some(push), Some(pop))),
-        )
+        .add_component(mask, ComponentDesc::CanvasRenderer(mask_renderer))
         .unwrap();
     let child_node = node(&mut world, Some(mask));
+    let mut child_renderer = renderer(Some(child), None, 6.);
+    child_renderer.clip_rect = Some([-2., -2., 4., 4.]);
     world
-        .add_component(
-            child_node,
-            ComponentDesc::CanvasRenderer(renderer(Some(child), None)),
-        )
+        .add_component(child_node, ComponentDesc::CanvasRenderer(child_renderer))
         .unwrap();
+    let sibling_material = game_material(&mut world, "ui-mask-sibling");
     let sibling = node(&mut world, Some(root));
     world
         .add_component(
             sibling,
-            ComponentDesc::CanvasRenderer(renderer(Some(child), None)),
+            ComponentDesc::CanvasRenderer(renderer(Some(sibling_material), None, 4.)),
         )
         .unwrap();
     (
@@ -124,6 +130,7 @@ fn mask_scene() -> (World, FontBook, MaterialId, MaterialId, MaterialId) {
         push,
         child,
         pop,
+        sibling_material,
     )
 }
 
@@ -137,7 +144,7 @@ fn material_draws(plan: &UiPresentation) -> Vec<usize> {
 
 #[test]
 fn pop_draw_comes_after_last_descendant_and_before_next_sibling() {
-    let (world, fonts, push, _child, pop) = mask_scene();
+    let (world, fonts, push, child, pop, sibling) = mask_scene();
     let plan = extract_ui(&world, &fonts, [8, 8]).unwrap();
     let presentation = UiPresentation::from_plan(&plan);
     let at = material_draws(&presentation);
@@ -151,7 +158,7 @@ fn pop_draw_comes_after_last_descendant_and_before_next_sibling() {
         .iter()
         .map(|&index| presentation.draws[index].material.unwrap().id)
         .collect();
-    assert_eq!(ids, vec![push, _child, pop, _child]);
+    assert_eq!(ids, vec![push, child, pop, sibling]);
     assert!(
         presentation.draws[at[2]].hierarchy_order < presentation.draws[at[3]].hierarchy_order,
         "pop stays before the sibling"
@@ -160,7 +167,7 @@ fn pop_draw_comes_after_last_descendant_and_before_next_sibling() {
 
 #[test]
 fn pop_draws_use_the_mask_geometry_and_clip() {
-    let (world, fonts, _push, _child, _pop) = mask_scene();
+    let (world, fonts, _push, _child, _pop, _sibling) = mask_scene();
     let plan = extract_ui(&world, &fonts, [8, 8]).unwrap();
     let presentation = UiPresentation::from_plan(&plan);
     let at = material_draws(&presentation);
@@ -190,12 +197,12 @@ fn pop_world_materials_are_stored_and_cleared_with_the_count() {
     }
     .with_material(true, 0, 7, Some(id))
     .unwrap();
-    assert_eq!(renderer.pop_world_materials[0], Some(id));
+    assert_eq!(renderer.pop_world_material, Some(id));
     let emptied = CanvasRenderer {
         pop_material_count: 0,
         ..renderer
     };
-    assert_eq!(emptied.normalized().unwrap().pop_world_materials[0], None);
+    assert_eq!(emptied.normalized().unwrap().pop_world_material, None);
 }
 
 #[test]
@@ -207,7 +214,7 @@ fn unmasked_ui_draws_keep_their_material_and_geometry() {
     world
         .add_component(
             leaf,
-            ComponentDesc::CanvasRenderer(renderer(Some(plain), None)),
+            ComponentDesc::CanvasRenderer(renderer(Some(plain), None, 4.)),
         )
         .unwrap();
     let fonts = FontBook::new(UiLimits::default()).unwrap();
@@ -220,4 +227,88 @@ fn unmasked_ui_draws_keep_their_material_and_geometry() {
         .collect();
     assert_eq!(draws.len(), 1, "one material draw, no pop");
     assert_eq!(draws[0].material.unwrap().id, plain);
+}
+
+#[test]
+fn a_mask_without_children_emits_push_then_pop() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let push = game_material(&mut world, "ui-empty-mask-push");
+    let pop = game_material(&mut world, "ui-empty-mask-pop");
+    let root = canvas_root(&mut world);
+    let mask = node(&mut world, Some(root));
+    world
+        .add_component(
+            mask,
+            ComponentDesc::CanvasRenderer(renderer(Some(push), Some(pop), 4.)),
+        )
+        .unwrap();
+    let fonts = FontBook::new(UiLimits::default()).unwrap();
+    let plan = extract_ui(&world, &fonts, [8, 8]).unwrap();
+    let draws = UiPresentation::from_plan(&plan);
+    let ids: Vec<_> = draws
+        .draws
+        .iter()
+        .filter_map(|draw| draw.material.map(|material| material.id))
+        .collect();
+    assert_eq!(ids, [push, pop]);
+}
+
+#[test]
+fn a_zero_alpha_mask_emits_neither_push_nor_pop() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let push = game_material(&mut world, "ui-transparent-mask-push");
+    let pop = game_material(&mut world, "ui-transparent-mask-pop");
+    let root = canvas_root(&mut world);
+    let mask = node(&mut world, Some(root));
+    let mut transparent = renderer(Some(push), Some(pop), 4.);
+    transparent.alpha = 0.;
+    world
+        .add_component(mask, ComponentDesc::CanvasRenderer(transparent))
+        .unwrap();
+    let fonts = FontBook::new(UiLimits::default()).unwrap();
+    let plan = extract_ui(&world, &fonts, [8, 8]).unwrap();
+    let draws = UiPresentation::from_plan(&plan);
+    assert!(draws.draws.iter().all(|draw| draw.material.is_none()));
+}
+
+#[test]
+fn a_mask_root_of_a_nested_canvas_still_orders_its_child_and_pop() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let push = game_material(&mut world, "ui-nested-mask-push");
+    let child = game_material(&mut world, "ui-nested-mask-child");
+    let pop = game_material(&mut world, "ui-nested-mask-pop");
+    let root = canvas_root(&mut world);
+    let mask = node(&mut world, Some(root));
+    world
+        .add_component(
+            mask,
+            ComponentDesc::CanvasRenderer(renderer(Some(push), Some(pop), 4.)),
+        )
+        .unwrap();
+    let nested = node(&mut world, Some(mask));
+    world
+        .add_component(
+            nested,
+            ComponentDesc::Canvas(Canvas {
+                mode: CanvasMode::ScreenSpaceOverlay,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    let leaf = node(&mut world, Some(nested));
+    world
+        .add_component(
+            leaf,
+            ComponentDesc::CanvasRenderer(renderer(Some(child), None, 6.)),
+        )
+        .unwrap();
+    let fonts = FontBook::new(UiLimits::default()).unwrap();
+    let plan = extract_ui(&world, &fonts, [8, 8]).unwrap();
+    let draws = UiPresentation::from_plan(&plan);
+    let ids: Vec<_> = draws
+        .draws
+        .iter()
+        .filter_map(|draw| draw.material.map(|material| material.id))
+        .collect();
+    assert_eq!(ids, [push, child, pop]);
 }

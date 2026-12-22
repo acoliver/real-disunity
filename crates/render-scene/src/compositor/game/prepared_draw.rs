@@ -8,12 +8,12 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
     BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
-    PassEntry, PlanningViews, PrepareContext, PreparedFeature,
+    PassEntry, PlanningViews, PrepareContext, PreparedFeature, SampledRead,
 };
 use worldrunner_render_program::record::{DrawOffsets, ProgramPass};
 use worldrunner_render_program::runtime::{
-    ExternalGroup, GraphicsProgram, Import, ImportedDraw, ImportedGeometry, ImportedVertexInput,
-    PreparedProgramDraw,
+    ExternalGroup, GraphicsProgram, Import, ImportedDraw, ImportedGeometry, ImportedResource,
+    ImportedVertexInput, PreparedProgramDraw,
 };
 use worldrunner_render_program::state::RenderState;
 
@@ -24,21 +24,11 @@ pub struct ReadyDraw {
     /// The transaction the draw was prepared for, so a result prepared for one
     /// frame refuses on another.
     frame: u64,
+    store: u64,
     draw: Arc<PreparedProgramDraw>,
     group: Option<ExternalGroup>,
 }
-
 impl ReadyDraw {
-    /// A draw with no external group, for a producer that imports its own inputs.
-    pub(crate) fn ungrouped(entry: PassEntry, frame: u64, draw: PreparedProgramDraw) -> Self {
-        Self {
-            entry,
-            frame,
-            draw: Arc::new(draw),
-            group: None,
-        }
-    }
-
     /// The draw itself, for a caller that records it through its own pass.
     pub fn draw(&self) -> Arc<PreparedProgramDraw> {
         self.draw.clone()
@@ -51,7 +41,7 @@ impl ReadyDraw {
         self.entry
     }
 
-    fn record(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub fn record(&self, pass: &mut wgpu::RenderPass<'_>) {
         let mut recorder = ProgramPass::new(pass);
         if let Some(group) = &self.group {
             recorder.bind_external(group);
@@ -220,6 +210,7 @@ impl GameDraw {
     ) -> Result<ReadyDraw, FrameError> {
         let target = PassTarget::of(context, entry)?;
         check_depth_write(self.name, &target, state)?;
+        check_external_textures(self.name, context, entry, imports)?;
         let group = self
             .external
             .resolve(&self.resources, imports)
@@ -228,6 +219,7 @@ impl GameDraw {
         Ok(ReadyDraw {
             entry,
             frame: context.frame_id(),
+            store: self.resources.id(),
             draw,
             group: Some(group),
         })
@@ -288,6 +280,7 @@ impl GameBuild<'_> {
     {
         Box::new(DrawFeature {
             targets: self.targets.clone(),
+            store: self.resources.id(),
             specs,
             prepare_frame: Arc::new(Mutex::new(prepare_frame)),
         })
@@ -296,6 +289,7 @@ impl GameBuild<'_> {
 
 struct DrawFeature<F> {
     targets: super::targets::GameTargets,
+    store: u64,
     specs: Vec<GamePassSpec>,
     prepare_frame: Arc<Mutex<F>>,
 }
@@ -334,6 +328,7 @@ where
     fn build(&self, _context: &BuildContext<'_>) -> Result<Box<dyn PreparedFeature>, FrameError> {
         Ok(Box::new(DrawPrepared {
             entries: self.specs.iter().map(GamePassSpec::entry).collect(),
+            store: self.store,
             prepare_frame: self.prepare_frame.clone(),
             ready: Vec::new(),
         }))
@@ -342,6 +337,7 @@ where
 
 struct DrawPrepared<F> {
     entries: Vec<PassEntry>,
+    store: u64,
     prepare_frame: Arc<Mutex<F>>,
     ready: Vec<ReadyDraw>,
 }
@@ -373,6 +369,13 @@ where
                     "the draw was prepared for a different frame",
                 ));
             }
+            if draw.store != self.store {
+                return Err(refusal(
+                    "game draw feature",
+                    draw.entry,
+                    "the draw was prepared by a different resource store",
+                ));
+            }
         }
         let actual: Vec<_> = ready.iter().map(ReadyDraw::entry).collect();
         if self.entries != actual {
@@ -400,6 +403,81 @@ where
         }
         worldrunner_render_post::DrawRecord::none()
     }
+}
+
+fn check_external_textures(
+    name: &'static str,
+    context: &PrepareContext<'_>,
+    entry: PassEntry,
+    imports: &[Import],
+) -> Result<(), FrameError> {
+    let reads = context.sampled_reads(entry)?;
+    let pass = context.pass(entry)?;
+    for import in imports {
+        let ImportedResource::Texture(texture) = &import.resource else {
+            continue;
+        };
+        let aliases_write = pass
+            .color
+            .iter()
+            .chain(&pass.additional_colors)
+            .any(|color| {
+                context.resource(color.resource).is_ok_and(|view| {
+                    view.texture() == &texture.texture
+                        && texture.range.mips.contains(&color.resource.mip)
+                        && texture.range.layers.contains(&color.resource.layer)
+                })
+            });
+        if aliases_write {
+            return Err(refusal(
+                name,
+                entry,
+                &format!(
+                    "external texture binding {} aliases a writable attachment",
+                    import.semantic
+                ),
+            ));
+        }
+        if !matches_sampled_reads(texture, reads) {
+            return Err(refusal(
+                name,
+                entry,
+                &format!(
+                    "external texture binding {} is not a declared sampled read",
+                    import.semantic
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn matches_sampled_reads(
+    texture: &worldrunner_render_program::runtime::ImportedTexture,
+    reads: &[SampledRead],
+) -> bool {
+    let range = &texture.range;
+    if texture.dimension != wgpu::TextureViewDimension::D2
+        || range.aspect != wgpu::TextureAspect::All
+        || range.layers.start.checked_add(1) != Some(range.layers.end)
+    {
+        return false;
+    }
+    let count = reads
+        .iter()
+        .filter(|read| read.texture() == &texture.texture)
+        .count();
+    let expected = usize::try_from(range.mips.end.saturating_sub(range.mips.start));
+    expected.is_ok_and(|expected| {
+        count == expected
+            && reads
+                .iter()
+                .filter(|read| read.texture() == &texture.texture)
+                .all(|read| {
+                    range.mips.contains(&read.resource().mip)
+                        && read.resource().layer == range.layers.start
+                })
+    })
 }
 
 fn refusal(name: &'static str, entry: PassEntry, reason: &str) -> FrameError {

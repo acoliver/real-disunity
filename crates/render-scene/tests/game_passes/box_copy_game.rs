@@ -302,7 +302,12 @@ struct Game {
 }
 
 /// A prepared draw and the entry it was prepared for.
-type Draws = Arc<Mutex<Vec<(PassEntry, Arc<PreparedProgramDraw>)>>>;
+type Draws = Arc<Mutex<Vec<(PassEntry, TestDraw)>>>;
+
+enum TestDraw {
+    Plain(Arc<PreparedProgramDraw>),
+    Ready(worldrunner_render_scene::compositor::ReadyDraw),
+}
 
 const PATTERN_ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaque), 0);
 pub const BOX_ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaqueSnapshots), 0);
@@ -543,7 +548,7 @@ impl Frame {
             .draws
             .lock()
             .unwrap()
-            .push((entry, std::sync::Arc::new(draw)));
+            .push((entry, TestDraw::Plain(std::sync::Arc::new(draw))));
         Ok(())
     }
 }
@@ -563,8 +568,11 @@ impl PreparedFeature for Frame {
             BOX_ENTRY
         };
         let ready = self.game.copy.prepare(context, entry)?;
-        let draw = ready.draw();
-        self.game.draws.lock().unwrap().push((entry, draw));
+        self.game
+            .draws
+            .lock()
+            .unwrap()
+            .push((entry, TestDraw::Ready(ready)));
         let imports = [Import::texture(
             EngineSemantic::named("snapshot.color"),
             source.texture.clone(),
@@ -589,8 +597,11 @@ impl PreparedFeature for Frame {
             .iter()
             .find(|(entry, _)| *entry == context.entry)
             .expect("prepared");
-        worldrunner_render_program::record::ProgramPass::new(pass)
-            .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
+        match draw {
+            TestDraw::Plain(draw) => worldrunner_render_program::record::ProgramPass::new(pass)
+                .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE),
+            TestDraw::Ready(draw) => draw.record(pass),
+        }
         worldrunner_render_post::DrawRecord::none()
     }
 }

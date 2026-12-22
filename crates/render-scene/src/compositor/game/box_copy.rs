@@ -7,11 +7,11 @@
 //! pixel of a 2x2 block gets that mean, so odd edges repeat the last row or column. The CPU
 //! rule in [`box_mean`] is the reference the shader implements; the GPU integration test
 //! compares the two channel by channel.
-use super::engine::{EngineConstants, FULLSCREEN_TRIANGLE_WGSL};
+use super::engine::FULLSCREEN_TRIANGLE_WGSL;
 use super::pass_target::PassTarget;
 use super::plan::{ColorOutput, GamePassSpec};
+use super::prepared_draw::GameDraw;
 use super::registry::GameBuild;
-use super::resources::GameResources;
 use super::snapshots::{FrameSnapshotHandle, SnapshotImage, SnapshotReads};
 use super::targets::{TargetDeclaration, TargetExtent};
 use crate::shader::rewrite::ShaderRewrite;
@@ -23,7 +23,7 @@ use worldrunner_render_program::binding::{
 use worldrunner_render_program::module::{
     StageDeclarations, StageKind, StageModule, StageProgram, StageSource,
 };
-use worldrunner_render_program::runtime::{GraphicsProgram, Import, ImportedDraw, ProgramRuntime};
+use worldrunner_render_program::runtime::{ExternalSet, GraphicsProgram, Import, ProgramRuntime};
 use worldrunner_render_program::state::RasterState;
 
 /// The destination of the box copy: a single-layer, single-mip target.
@@ -117,9 +117,9 @@ pub fn device_depth_filterable(features: wgpu::Features) -> bool {
 #[derive(Clone)]
 pub struct OpaqueBoxCopy {
     program: GraphicsProgram,
+    draw: Arc<std::sync::Mutex<GameDraw>>,
     destination: BoxCopyDestination,
     source_origin: u32,
-    resources: GameResources,
     snapshots: FrameSnapshotHandle,
     entry: PassEntry,
 }
@@ -132,10 +132,18 @@ impl OpaqueBoxCopy {
     ) -> Result<Self, FrameError> {
         validate(build, spec, declaration)?;
         let mut runtime = build.resources.runtime();
-        let program = build_program(&mut runtime, declaration)?;
+        let (program, external) = build_program(&mut runtime, declaration)?;
         drop(runtime);
+        let draw = GameDraw::fullscreen(
+            "opaque box copy",
+            build.resources.clone(),
+            program.clone(),
+            external,
+            Vec::new(),
+        )?;
         Ok(Self {
             program,
+            draw: Arc::new(std::sync::Mutex::new(draw)),
             destination: BoxCopyDestination {
                 declaration: declaration.clone(),
                 extent: output_extent(declaration.extent, build.frame.size)
@@ -147,7 +155,6 @@ impl OpaqueBoxCopy {
             } else {
                 1
             },
-            resources: build.resources.clone(),
             snapshots: build.snapshots.clone(),
             entry: spec.entry(),
         })
@@ -190,39 +197,10 @@ impl OpaqueBoxCopy {
             source.texture.clone(),
             source.view.clone(),
         );
-        let mut runtime = self.resources.runtime();
-        let draw = runtime
-            .prepare_imported_draw(
-                &ImportedDraw {
-                    program: &self.program,
-                    state: &state,
-                    vertex_inputs: &[],
-                    bindings: &[],
-                    imports: std::slice::from_ref(&import),
-                    sets: &[],
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    geometry: &EngineConstants::fullscreen_triangle(),
-                    instances: 0..1,
-                    owners: &[],
-                },
-                target
-                    .signature()
-                    .map_err(|error| FrameError::FeaturePreparation {
-                        feature: "opaque box copy",
-                        reason: error.to_string(),
-                    })?,
-            )
-            .map_err(|error| FrameError::FeaturePreparation {
-                feature: "opaque box copy",
-                reason: error.to_string(),
-            })?;
-        drop(runtime);
-        target.admit("opaque box copy", &draw)?;
-        Ok(super::prepared_draw::ReadyDraw::ungrouped(
-            entry,
-            context.frame_id(),
-            draw,
-        ))
+        self.draw
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .prepare(context, entry, &state, &[import])
     }
 }
 
@@ -313,7 +291,7 @@ fn check_live(
 fn build_program(
     runtime: &mut ProgramRuntime,
     declaration: &TargetDeclaration,
-) -> Result<GraphicsProgram, FrameError> {
+) -> Result<(GraphicsProgram, ExternalSet), FrameError> {
     // The vertex shader writes pixel centres, so floor(position.xy) names the
     // destination texel exactly. The HalfFrame copy starts at twice the
     // destination texel; the Frame copy replicates each block mean over its
@@ -361,15 +339,23 @@ fn build_program(
         }]),
         constants: Vec::new(),
     };
-    runtime
-        .graphics_program(
+    let external = runtime
+        .external_set(fragment.resources.clone())
+        .map_err(|error| FrameError::FeaturePreparation {
+            feature: "opaque box copy",
+            reason: error.to_string(),
+        })?;
+    let program = runtime
+        .graphics_program_in(
             &stage("vs", StageKind::Vertex, StageDeclarations::default())?,
             &stage("fs", StageKind::Fragment, fragment)?,
+            std::slice::from_ref(&external),
         )
         .map_err(|error| FrameError::FeaturePreparation {
             feature: "opaque box copy",
             reason: error.to_string(),
-        })
+        })?;
+    Ok((program, external))
 }
 
 fn validate(

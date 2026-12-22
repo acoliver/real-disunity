@@ -491,4 +491,35 @@ mod layout_tests {
             );
         }
     }
+
+    #[test]
+    fn external_program_uses_larger_reflected_uniform_minimum() {
+        let vertex = stage(
+            StageKind::Vertex,
+            "struct U { value: vec4<f32> }; @group(1) @binding(0) var<uniform> shared_data: U; @vertex fn main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { return shared_data.value + vec4<f32>(f32(i)); }",
+        );
+        let fragment = stage(
+            StageKind::Fragment,
+            "struct U { first: vec4<f32>, second: vec4<f32> }; @group(1) @binding(0) var<uniform> shared_data: U; @fragment fn main() -> @location(0) vec4<f32> { return shared_data.first + shared_data.second; }",
+        );
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let runtime = crate::runtime::ProgramRuntime::new(
+            device,
+            worldrunner_render_gpu::submission::SubmissionAuthority::new(queue),
+            worldrunner_render_gpu::configuration::AllocationBudget(1 << 20),
+        );
+        let (bindings, _) =
+            super::reflected_external_layout(&[&vertex, &fragment], 1, |_, kind| {
+                (crate::binding::EngineSemantic::named("shared"), kind)
+            })
+            .expect("external binding declarations merge both stages");
+        let external = runtime.external_set(bindings).expect("external set layout");
+        assert_eq!(
+            external.bindings.bindings[0].kind,
+            crate::binding::ResourceKind::Uniform { min_size: 32 }
+        );
+        runtime
+            .graphics_program_in(&vertex, &fragment, &[external])
+            .expect("merged external layout fits both shader stages");
+    }
 }

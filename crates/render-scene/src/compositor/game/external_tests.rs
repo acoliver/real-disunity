@@ -154,6 +154,7 @@ fn groups_track_exact_imports() {
         "an exact repeat returns the same set"
     );
     assert_eq!(built(&resources), before + 1, "an exact repeat hits");
+    assert_eq!(external.cache_key_allocations, 1);
     let nearest = sampler(device, false);
     external
         .resolve(&resources, &current(&sample_view, &nearest))

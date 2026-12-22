@@ -2,6 +2,7 @@
 //! effective imports, cached per layout and evicted by store, generation and input change.
 
 use super::resources::GameResources;
+use worldrunner_render_program::binding::EngineSemantic;
 use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::runtime::{ExternalGroup, ExternalSet, Import, ImportTable};
 
@@ -21,6 +22,7 @@ pub(crate) struct GameExternalSet {
     groups: Vec<(Vec<Import>, ExternalGroup)>,
     store: u64,
     generation: Option<u64>,
+    cache_key_allocations: u64,
 }
 
 impl GameExternalSet {
@@ -31,6 +33,7 @@ impl GameExternalSet {
             groups: Vec::new(),
             store: u64::MAX,
             generation: None,
+            cache_key_allocations: 0,
         }
     }
 
@@ -52,23 +55,16 @@ impl GameExternalSet {
             self.store = store;
             self.generation = generation;
         }
-        let effective = effective_imports(&self.base, current)?;
-        let ordered = self
-            .layout
-            .bindings
-            .bindings
+        check_base_duplicates(&self.base)?;
+        if let Some((_, group)) = self
+            .groups
             .iter()
-            .filter_map(|binding| match &binding.source {
-                worldrunner_render_program::binding::BindingSource::Engine(semantic) => {
-                    effective.iter().find(|import| import.semantic == *semantic)
-                }
-                _ => None,
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-        if let Some((_, group)) = self.groups.iter().find(|(cached, _)| *cached == ordered) {
+            .find(|(cached, _)| cached_matches(cached, &self.layout, &self.base, current))
+        {
             return Ok(group.clone());
         }
+        let ordered = ordered_imports(&self.layout, &self.base, current);
+        self.cache_key_allocations += 1;
         let mut table = ImportTable::new();
         for import in &ordered {
             table.insert(import.clone());
@@ -86,30 +82,63 @@ impl GameExternalSet {
 
 /// The ordered effective imports: base entries, with current imports replacing any base entry
 /// of the same semantic and appending any new semantic in order.
-fn effective_imports(base: &[Import], current: &[Import]) -> Result<Vec<Import>, ProgramError> {
-    let mut effective = Vec::with_capacity(base.len() + current.len());
-    for import in base {
-        if effective
+fn check_base_duplicates(base: &[Import]) -> Result<(), ProgramError> {
+    for (index, import) in base.iter().enumerate() {
+        if base[..index]
             .iter()
-            .any(|entry: &Import| entry.semantic == import.semantic)
+            .any(|previous| previous.semantic == import.semantic)
         {
             return Err(ProgramError::DuplicateImport {
                 semantic: import.semantic.to_string(),
             });
         }
-        effective.push(import.clone());
     }
-    for import in current {
-        if let Some(existing) = effective
-            .iter_mut()
-            .find(|entry| entry.semantic == import.semantic)
-        {
-            *existing = import.clone();
-        } else {
-            effective.push(import.clone());
+    Ok(())
+}
+
+fn effective<'a>(
+    base: &'a [Import],
+    current: &'a [Import],
+    semantic: &EngineSemantic,
+) -> Option<&'a Import> {
+    current
+        .iter()
+        .rev()
+        .find(|import| import.semantic == *semantic)
+        .or_else(|| base.iter().find(|import| import.semantic == *semantic))
+}
+
+fn cached_matches(
+    cached: &[Import],
+    layout: &ExternalSet,
+    base: &[Import],
+    current: &[Import],
+) -> bool {
+    let mut imports = cached.iter();
+    for binding in &layout.bindings.bindings {
+        let worldrunner_render_program::binding::BindingSource::Engine(semantic) = &binding.source
+        else {
+            continue;
+        };
+        if imports.next() != effective(base, current, semantic) {
+            return false;
         }
     }
-    Ok(effective)
+    imports.next().is_none()
+}
+
+fn ordered_imports(layout: &ExternalSet, base: &[Import], current: &[Import]) -> Vec<Import> {
+    layout
+        .bindings
+        .bindings
+        .iter()
+        .filter_map(|binding| match &binding.source {
+            worldrunner_render_program::binding::BindingSource::Engine(semantic) => {
+                effective(base, current, semantic).cloned()
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]

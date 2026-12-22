@@ -512,6 +512,28 @@ fn a_tilemap_edit_reaches_the_quads() {
 }
 
 #[test]
+fn a_grouped_tilemap_sorts_with_its_group() {
+    let mut world = world();
+    let owner = world.create_object(ObjectDesc::default()).unwrap();
+    let object = world.create_object(ObjectDesc::default()).unwrap();
+    adopt(&mut world, object, owner);
+    let mut map = tilemap(2);
+    map.tiles[0].sprite.as_mut().unwrap().texture = 101;
+    world
+        .add_component(object, ComponentDesc::Tilemap(map))
+        .unwrap();
+    let (_, outside) = sprite(&mut world);
+    let mut value = renderer(SpriteLighting::Unlit);
+    value.sprite.as_mut().unwrap().texture = 102;
+    world
+        .set_component(outside, ComponentDesc::Sprite(value))
+        .unwrap();
+    assert_eq!(order(&world), [101, 101, 102]);
+    group(&mut world, owner, 5, false);
+    assert_eq!(order(&world), [102, 101, 101]);
+}
+
+#[test]
 fn a_global_light_edit_tints_lit_sprites_again() {
     let mut world = world();
     let (_, lit) = sprite_with(&mut world, SpriteLighting::Global);

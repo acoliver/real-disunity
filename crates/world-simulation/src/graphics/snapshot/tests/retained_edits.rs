@@ -439,6 +439,42 @@ fn a_sprite_edit_patches_only_that_view_and_a_pending_sprite_merges() {
 }
 
 #[test]
+fn a_group_edit_reaches_the_view_of_a_sprite_below_it() {
+    let mut pair = pair();
+    let world = &mut pair.scene.world;
+    let owner = object(world);
+    let holder = object(world);
+    world
+        .set_parent(holder, Some(owner), crate::ParentSpace::KeepLocal)
+        .unwrap();
+    let handle = world
+        .add_component(holder, ComponentDesc::Sprite(sprite()))
+        .unwrap();
+    let group = world
+        .add_component(
+            owner,
+            ComponentDesc::SortingGroup(crate::SortingGroup::default()),
+        )
+        .unwrap();
+    let key = |frame: &GraphicsSnapshot| {
+        let view = frame.renderers.iter().find(|view| view.component == handle);
+        view.expect("the sprite's view").sort_key.clone()
+    };
+    let before = key(&pair.scene.frame());
+    pair.scene
+        .world
+        .set_component(
+            group,
+            ComponentDesc::SortingGroup(crate::SortingGroup {
+                sorting_order: 5,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    assert!(key(&pair.scene.frame()) > before);
+}
+
+#[test]
 fn a_pending_object_keeps_its_views_until_it_retires() {
     let mut pair = pair();
     pair.scene
@@ -450,6 +486,14 @@ fn a_pending_object_keeps_its_views_until_it_retires() {
     pair.scene.world.finish_phase();
     assert_eq!(pair.scene.frame().renderers.len(), 1);
     assert_eq!(renderer_work(&pair.scene), ["renderer merge"]);
+}
+
+#[test]
+fn host_sibling_reorder_rebuilds_the_table() {
+    let mut pair = pair();
+    pair.scene.world.notify_sibling_order(pair.a).unwrap();
+    pair.scene.frame();
+    assert_eq!(renderer_work(&pair.scene), ["renderers"]);
 }
 
 #[test]
@@ -668,6 +712,44 @@ mod canvas {
         assert_eq!(renderer_work(scene), ["renderer entries"]);
     }
 
+    #[test]
+    fn a_group_edit_reaches_the_views_of_canvas_leaves_below_it() {
+        let mut table = canvas_table();
+        let handles = table.leaves.map(|(_, handle)| handle);
+        let scene = &mut table.pair.scene;
+        let group = scene
+            .world
+            .add_component(
+                table.root,
+                ComponentDesc::SortingGroup(crate::SortingGroup::default()),
+            )
+            .unwrap();
+        let keys = |frame: &GraphicsSnapshot| {
+            handles.map(|handle| {
+                let view = frame.renderers.iter().find(|view| view.component == handle);
+                view.expect("the leaf's view").sort_key.clone()
+            })
+        };
+        let before = keys(&scene.frame());
+        scene
+            .world
+            .set_component(
+                group,
+                ComponentDesc::SortingGroup(crate::SortingGroup {
+                    sorting_order: 5,
+                    ..Default::default()
+                }),
+            )
+            .unwrap();
+        let after = keys(&scene.frame());
+        assert!(
+            after
+                .iter()
+                .zip(&before)
+                .all(|(after, before)| after > before)
+        );
+    }
+
     // Each take is checked against a fresh read, so these only need to run.
     #[test]
     fn canvas_leaf_order_and_visibility_changes_match_a_fresh_read() {
@@ -687,14 +769,6 @@ mod canvas {
         scene.world.set_active(first, true).unwrap();
         assert_eq!(scene.frame().renderers.len(), 4);
     }
-}
-
-#[test]
-fn host_sibling_reorder_rebuilds_the_table() {
-    let mut pair = pair();
-    pair.scene.world.notify_sibling_order(pair.a).unwrap();
-    pair.scene.frame();
-    assert_eq!(renderer_work(&pair.scene), ["renderers"]);
 }
 
 #[test]

@@ -129,6 +129,35 @@ fn grouped_world_text_and_sprite_keep_order_through_ui_appends() {
     );
 }
 
+#[test]
+fn appended_grouped_text_keeps_its_group_position() {
+    let mut f = grouped_ui_fixture();
+    f.world
+        .set_component(
+            f.canvases[0],
+            ComponentDesc::Canvas(crate::ui::Canvas {
+                mode: crate::ui::CanvasMode::WorldSpace,
+                sorting_order: 7,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    let (ui, graphics) = full(&f.world, &f.fonts, SIZE).unwrap();
+    let mut plan = extract_world(&f.world, SIZE).unwrap();
+    append_graphics(&mut plan, &graphics).unwrap();
+    append_ui_from(&mut plan, &ui, 100).unwrap();
+    let position = |texture| {
+        plan.quads
+            .iter()
+            .position(|quad| quad.texture == Some(texture))
+            .unwrap()
+    };
+    assert!(
+        position(100) < position(902),
+        "appended text should keep its group position before the ungrouped sprite"
+    );
+}
+
 fn grouped_canvas_fixture() -> (Fixture, ComponentHandle, ObjectHandle) {
     use crate::ui::{Canvas, CanvasMode, TextSpan, UiLinkId};
 

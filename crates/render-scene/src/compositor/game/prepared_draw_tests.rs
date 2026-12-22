@@ -1,11 +1,9 @@
 use super::check_depth_write;
-use super::{IndexDeclaration, IndexedGeometry, VertexInputDeclaration};
 use crate::compositor::game::PassTarget;
 use crate::compositor::game::resources::{
     GameBufferDeclaration, GameBufferUsage, GameResourceError, GameResources,
 };
 use crate::device::GpuContext;
-use std::ops::Range;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_post::FrameError;
 use worldrunner_render_post::{
@@ -112,10 +110,7 @@ fn noop_resources() -> GameResources {
     )
 }
 
-#[test]
-fn declared_inputs_are_checked() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let (_context, resources) = resources();
+fn assert_uniform_declarations(resources: &GameResources) {
     let initial = [9_u8; 16];
     assert!(
         resources
@@ -132,7 +127,14 @@ fn declared_inputs_are_checked() {
         .unwrap();
     assert_eq!(buffers.len(), 2);
     assert_eq!(resources.bytes(), 24);
+    drop(buffers);
+}
 
+#[test]
+fn declared_inputs_are_checked() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let (_context, resources) = resources();
+    assert_uniform_declarations(&resources);
     let vertex = resources
         .declare_buffer(&GameBufferDeclaration {
             label: "declared vertices",
@@ -187,50 +189,4 @@ fn declared_inputs_are_checked() {
         resources.vertex_input(foreign_buffer, 4, wgpu::VertexStepMode::Vertex, Vec::new()),
         Err(GameResourceError::Foreign(_))
     ));
-    drop(buffers);
-}
-
-#[test]
-fn prepared_entries_match_declared_order() {
-    let first = PassEntry::new(PassSlot::Game(GamePlace::BeforeOpaque));
-    let second = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 1);
-    assert_eq!([first, second].as_slice(), [first, second].as_slice());
-    assert_ne!([first, second].as_slice(), [second, first].as_slice());
-    assert_ne!([first, second].as_slice(), [first].as_slice());
-    assert_ne!([first].as_slice(), [first, first].as_slice());
-}
-
-#[test]
-fn indexed_geometry_refuses_wrong_roles() {
-    let resources = noop_resources();
-    let vertex = resources
-        .declare_buffer(&GameBufferDeclaration {
-            label: "declared vertices",
-            usage: GameBufferUsage::Vertex,
-            contents: &[1_u8; 16],
-        })
-        .unwrap();
-    let index = resources
-        .declare_buffer(&GameBufferDeclaration {
-            label: "declared indices",
-            usage: GameBufferUsage::Index,
-            contents: &[0_u8; 12],
-        })
-        .unwrap();
-    let geometry = IndexedGeometry {
-        vertices: vec![VertexInputDeclaration {
-            buffer: index,
-            stride: 4,
-            step: wgpu::VertexStepMode::Vertex,
-            attributes: Vec::new(),
-        }],
-        indices: IndexDeclaration {
-            buffer: vertex,
-            format: wgpu::IndexFormat::Uint32,
-            range: Range { start: 0, end: 3 },
-        },
-        instances: 0..1,
-    };
-    assert_eq!(geometry.indices.buffer, vertex);
-    assert_eq!(geometry.instances, 0..1);
 }

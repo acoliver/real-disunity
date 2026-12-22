@@ -347,3 +347,31 @@ fn single_object_add_survives_remove_with_separate_presentations() {
     present(&mut host);
     assert_eq!(hit(&host, 0), Some((ObjectId(0), 3)));
 }
+
+#[test]
+fn an_id_added_again_after_a_hidden_removal_starts_visible_for_rebuilds_and_rollback() {
+    let mut host = host();
+    present(&mut host);
+    host.apply(RetainedUpdate::Objects(vec![SceneObjectEdit::SetVisible {
+        id: ObjectId(0),
+        visible: false,
+    }]))
+    .unwrap();
+    publish_all(&mut host);
+    assert!(!host.visible_for_test(ObjectId(0)));
+    assert_eq!(
+        host.picking.published_visibility().get(&ObjectId(0)),
+        Some(&false)
+    );
+    host.apply(RetainedUpdate::Objects(vec![
+        SceneObjectEdit::Remove(ObjectId(0)),
+        SceneObjectEdit::Add {
+            id: ObjectId(0),
+            object: object_at(0),
+        },
+    ]))
+    .unwrap();
+    publish_all(&mut host);
+    assert!(host.visible_for_test(ObjectId(0)));
+    assert_eq!(host.picking.published_visibility().get(&ObjectId(0)), None);
+}

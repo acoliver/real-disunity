@@ -694,15 +694,24 @@ fn check_depth_write(
     }
     if let Some(stencil) = &state.stencil
         && stencil.ops.write_mask != 0
-        && target
+    {
+        if !target.writes_depth() {
+            return Err(refusal(
+                name,
+                target.entry(),
+                "the draw writes stencil the pass attaches depth read-only",
+            ));
+        }
+        if target
             .depth_format()
             .is_none_or(|format| !format.has_stencil_aspect())
-    {
-        return Err(refusal(
-            name,
-            target.entry(),
-            "the draw writes stencil the pass attaches no stencil for",
-        ));
+        {
+            return Err(refusal(
+                name,
+                target.entry(),
+                "the draw writes stencil the pass attaches no stencil for",
+            ));
+        }
     }
     Ok(())
 }

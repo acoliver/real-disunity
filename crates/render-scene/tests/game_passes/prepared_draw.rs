@@ -13,7 +13,8 @@ use worldrunner_render_program::module::{
 use worldrunner_render_program::runtime::Import;
 use worldrunner_render_program::state::RasterState;
 use worldrunner_render_scene::compositor::{
-    ColorOutput, GameBuild, GameDraw, GameFeatureFactory, GamePassSpec, GamePasses, PassTarget,
+    ColorOutput, DepthAccess, GameBuild, GameDraw, GameFeatureFactory, GamePassSpec, GamePasses,
+    PassTarget,
 };
 use worldrunner_render_scene::wgpu;
 
@@ -249,7 +250,9 @@ impl GameFeatureFactory for ZeroUniformGame {
             Vec::new(),
         )?;
         let resources = build.resources.clone();
-        let spec = GamePassSpec::new(GamePlace::BeforePost, 0).writing([ColorOutput::Frame]);
+        let spec = GamePassSpec::new(GamePlace::BeforePost, 0)
+            .writing([ColorOutput::Frame])
+            .with_depth(DepthAccess::ReadOnly);
         Ok(
             build.draw_feature(vec![spec], move |context: &mut PrepareContext<'_>| {
                 let import = resources
@@ -259,10 +262,17 @@ impl GameFeatureFactory for ZeroUniformGame {
                         reason: error.to_string(),
                     })?;
                 let entry = PassEntry::new(PassSlot::Game(GamePlace::BeforePost));
-                let state = PassTarget::of(context, entry)?.render_state(RasterState {
+                let mut state = PassTarget::of(context, entry)?.render_state(RasterState {
                     cull: None,
                     front_face: wgpu::FrontFace::Ccw,
                     alpha_to_coverage: false,
+                });
+                state.stencil = Some(worldrunner_render_program::state::StencilState {
+                    ops: wgpu::StencilState {
+                        write_mask: 0xff,
+                        ..Default::default()
+                    },
+                    reference: 0,
                 });
                 draw.prepare(context, entry, &state, &[import])
                     .map(|prepared| vec![prepared])
@@ -278,10 +288,15 @@ fn submitted_draw_reads_zero_initialized_uniform_without_mapping_error() {
     let mut rig = super::fixture::Rig::new(&scene, super::fixture::SIZE, |settings| {
         settings.game_passes = GamePasses::new().with(Arc::new(ZeroUniformGame));
     });
-    let pixels = rig.render().unwrap();
-    let center = pixels[(super::fixture::SIZE[1] / 2 * super::fixture::SIZE[0]
-        + super::fixture::SIZE[0] / 2) as usize];
-    assert_eq!(center, [0, 0, 0, 0]);
+    let error = rig.render().unwrap_err();
+    assert!(
+        matches!(
+            error,
+            FrameError::FeaturePreparation { ref reason, .. }
+                if reason == "pass Game(BeforePost): the draw writes stencil the pass attaches depth read-only"
+        ),
+        "{error:?}"
+    );
 }
 
 struct EmptyDrawFeature;

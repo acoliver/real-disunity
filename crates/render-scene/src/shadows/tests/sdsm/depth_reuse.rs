@@ -222,8 +222,9 @@ fn read_ids(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
         .get_mapped_range()
         .expect("mapped after the queue drained")
         .chunks_exact(stride)
-        .flat_map(|line| line[..row].iter().copied())
-        .collect();
+        .map(|line| &line[..row])
+        .collect::<Vec<_>>()
+        .concat();
     buffer.unmap();
     bytes
 }

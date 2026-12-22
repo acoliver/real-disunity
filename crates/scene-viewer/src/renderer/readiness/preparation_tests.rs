@@ -192,9 +192,17 @@ fn wait_for_retired(
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while streaming.retired.is_empty() {
         context.device().poll(wgpu::PollType::Poll).unwrap();
+        host.stage_render();
         streaming
-            .publish(context, resident, presentation, host.lent(), Some(viewport))
+            .publish(
+                context,
+                resident,
+                presentation,
+                &mut host.render,
+                Some(viewport),
+            )
             .unwrap();
+        host.apply_render_effects();
         assert!(
             std::time::Instant::now() < deadline,
             "replacement did not publish"

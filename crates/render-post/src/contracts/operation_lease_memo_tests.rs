@@ -8,6 +8,7 @@ use crate::contracts::{
     ResourceUse, Semantic, TextureBinding, TextureBindingKind, TextureRange,
 };
 use crate::operations_draw_test_support::{Rig, geometry, quad, reads};
+use std::sync::{Arc, OnceLock, mpsc};
 use worldrunner_render_gpu::submission::{FrameOwner, SubmissionAuthority};
 
 fn refused_lease(result: Result<(), ContractError>) -> bool {
@@ -79,12 +80,12 @@ fn sampled_draw(
 
 /// A registry reusing the imported keys, with the target and vertex imported as in the
 /// original registry and the sampled texture imported leased under `owner`.
-fn registry_for_owner(
+fn registry_for_owner<T: Send + 'static>(
     keys: ResourceImportKeys,
     rig: &Rig,
     vertex: &BufferView,
     sampled: &wgpu::Texture,
-    owner: &FrameOwner<()>,
+    owner: &FrameOwner<T>,
 ) -> ResourceRegistry {
     let mut registry = ResourceRegistry::reusing_import_keys(keys);
     registry
@@ -105,11 +106,11 @@ fn registry_for_owner(
     registry
 }
 
-struct Scenario {
+struct Scenario<T: Send + 'static = ()> {
     r1: ResourceRegistry,
     keys: ResourceImportKeys,
     operation: TypedOperation,
-    owner: FrameOwner<()>,
+    owner: FrameOwner<T>,
     vertex: BufferView,
     sampled: wgpu::Texture,
 }
@@ -119,6 +120,14 @@ struct Scenario {
 /// declares the sampled read from `leased_declaration` (the R1 leased view when true, the
 /// R0 unleased view when false) over a draw whose binding is the R1 leased view.
 fn scenario(rig: &mut Rig, leased_declaration: bool) -> Scenario {
+    scenario_owning(rig, leased_declaration, ())
+}
+
+fn scenario_owning<T: Send + 'static>(
+    rig: &mut Rig,
+    leased_declaration: bool,
+    payload: T,
+) -> Scenario<T> {
     let vertex = rig.vertices(&quad([-1.0, 1.0]));
     let sampled = sampled_texture(&rig.device);
     let sampled_key = rig
@@ -141,7 +150,7 @@ fn scenario(rig: &mut Rig, leased_declaration: bool) -> Scenario {
         .unwrap();
     let keys = rig.registry.finish_imports();
     let authority = SubmissionAuthority::new(rig.queue.clone());
-    let owner = FrameOwner::new((), &authority);
+    let owner = FrameOwner::new(payload, &authority);
     let r1 = registry_for_owner(keys.clone(), rig, &vertex, &sampled, &owner);
     let leased_view = r1
         .view(
@@ -311,4 +320,114 @@ fn a_leased_declaration_keeps_the_warm_packet_memo() {
     result.unwrap();
     assert_eq!(stats.operations_reused, 1);
     assert_eq!(stats.draws_packet_reused, 1);
+}
+
+fn replace_target(
+    registry: &mut ResourceRegistry,
+    device: &wgpu::Device,
+    target: &wgpu::Texture,
+    allocation: crate::contracts::AllocationKey,
+) {
+    let replacement = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("replacement lease-order target"),
+        size: target.size(),
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: target.format(),
+        usage: target.usage(),
+        view_formats: &[],
+    });
+    registry.replace(allocation, &replacement).unwrap();
+}
+
+fn assert_lease_order(
+    registry: &ResourceRegistry,
+    device: &wgpu::Device,
+    operation: TypedOperation,
+    expected_lease: bool,
+) {
+    let (result, stats) = admit_in(registry, device, vec![operation]);
+    if expected_lease {
+        assert!(
+            matches!(result, Err(ContractError::Pass { source, .. }) if matches!(*source, ContractError::Lease(worldrunner_render_gpu::submission::LeaseError::Expired)))
+        );
+    } else {
+        assert!(
+            matches!(result, Err(ContractError::Pass { source, .. }) if matches!(*source, ContractError::StaleAllocation(_)))
+        );
+    }
+    assert_eq!(stats.operations_reused, 1);
+    assert_eq!(stats.operations_validated, 0);
+}
+
+#[test]
+fn uncovered_expired_lease_keeps_existing_stale_target_error_order_on_both_registries() {
+    let mut rig = noop_rig();
+    let mut built = scenario(&mut rig, false);
+    warm(&built.r1, &rig.device, &built.operation);
+    let allocation = rig.target_view.allocation();
+    replace_target(&mut built.r1, &rig.device, &rig.target, allocation);
+    replace_target(&mut rig.registry, &rig.device, &rig.target, allocation);
+    drop(built.owner);
+
+    assert_lease_order(&built.r1, &rig.device, built.operation.clone(), true);
+    assert_lease_order(&rig.registry, &rig.device, built.operation, false);
+}
+
+type LockProbe = Box<dyn Fn() -> bool + Send + Sync>;
+
+/// Reports, when its frame owner's last lease goes, whether the recording's lock was free.
+struct ReportsLock {
+    probe: Arc<OnceLock<LockProbe>>,
+    freed: mpsc::Sender<bool>,
+}
+
+impl Drop for ReportsLock {
+    fn drop(&mut self) {
+        let _ = self.freed.send(self.probe.get().is_some_and(|free| free()));
+    }
+}
+
+#[test]
+fn a_replaced_snapshot_frees_its_frame_owner_after_the_lock_is_released() {
+    let mut rig = noop_rig();
+    let probe = Arc::new(OnceLock::new());
+    let (freed, reports) = mpsc::channel();
+    let payload = ReportsLock {
+        probe: Arc::clone(&probe),
+        freed,
+    };
+    let built = scenario_owning(&mut rig, false, payload);
+    let lock_is_free: LockProbe = Box::new(built.operation.recording.admitted_lock_probe());
+    assert!(probe.set(lock_is_free).is_ok());
+    warm(&built.r1, &rig.device, &built.operation);
+
+    let pass = rig.pass("unleased replacement");
+    let draw = rig
+        .draw("fs_plain", Vec::new(), geometry(built.vertex.clone()))
+        .unwrap();
+    let mut replacement = TypedOperation::new(
+        pass.id,
+        TypedWork::Draws {
+            pass,
+            draws: vec![draw],
+        },
+    );
+    replacement.buffers = reads(&[], &[&built.vertex]);
+    replacement.recording = built.operation.recording.clone();
+    drop(built);
+    assert_eq!(
+        reports.try_recv(),
+        Err(mpsc::TryRecvError::Empty),
+        "the snapshot holds the last lease"
+    );
+
+    let (result, _) = admit_in(&rig.registry, &rig.device, vec![replacement.clone()]);
+    result.unwrap();
+    assert_eq!(reports.try_recv(), Ok(true), "freed with the lock released");
+    let (again, stats) = admit_in(&rig.registry, &rig.device, vec![replacement]);
+    again.unwrap();
+    assert_eq!(stats.operations_reused, 1);
+    assert_eq!(reports.try_recv(), Err(mpsc::TryRecvError::Disconnected));
 }

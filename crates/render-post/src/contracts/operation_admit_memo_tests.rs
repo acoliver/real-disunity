@@ -32,6 +32,13 @@ fn admit(rig: &Rig, operations: Vec<TypedOperation>) -> (Result<(), ContractErro
     admit_in(&rig.registry, &rig.device, operations)
 }
 
+fn fresh_recording(operation: &TypedOperation) -> TypedOperation {
+    let mut fresh = TypedOperation::new(operation.id, operation.work.clone());
+    fresh.textures.clone_from(&operation.textures);
+    fresh.buffers.clone_from(&operation.buffers);
+    fresh
+}
+
 /// Admits `operations` twice, which is what a recording takes to remember them, and checks that
 /// both admissions checked every operation in full.
 fn settle(rig: &Rig, operations: &[TypedOperation]) {
@@ -428,6 +435,123 @@ fn a_reused_operation_rechecks_a_draw_whose_geometry_backing_changed() {
     result.unwrap();
     assert_eq!(stats.operations_validated, 1, "geometry is packet-local");
     assert_eq!(stats.operations_reused, 0);
+}
+
+fn attachment(device: &wgpu::Device, size: u32, samples: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: samples,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    })
+}
+
+fn import_as(
+    registry: &mut ResourceRegistry,
+    texture: &wgpu::Texture,
+    semantic: Semantic,
+) -> crate::contracts::AllocationKey {
+    registry
+        .import(
+            texture,
+            ResourceLifetime::FrameLocal,
+            semantic,
+            Some(0),
+            &[],
+        )
+        .unwrap()
+}
+
+fn whole(
+    registry: &ResourceRegistry,
+    key: crate::contracts::AllocationKey,
+    version: u32,
+) -> crate::contracts::CheckedView {
+    let range = TextureRange::single(0, 0, wgpu::TextureAspect::All);
+    registry.view(key, range, version).unwrap()
+}
+
+fn draws_nothing(pass: crate::contracts::RasterPass) -> TypedOperation {
+    let draws = Vec::new();
+    TypedOperation::new(pass.id, TypedWork::Draws { pass, draws })
+}
+
+#[test]
+fn a_reused_draw_rechecks_resolve_semantics_after_import_metadata_changes() {
+    let mut rig = noop_rig();
+    let source = attachment(&rig.device, 16, 4);
+    let target = attachment(&rig.device, 16, 1);
+    let stale = attachment(&rig.device, 4, 1);
+    let source_key = import_as(&mut rig.registry, &source, Semantic::LinearColor);
+    let target_key = import_as(&mut rig.registry, &target, Semantic::LinearColor);
+    let stale_key = import_as(&mut rig.registry, &stale, Semantic::Unspecified);
+    let mut pass = rig.pass("resolve semantic memo");
+    pass.uses.push(ResourceUse::read(
+        whole(&rig.registry, stale_key, 0),
+        crate::contracts::UseKind::Sampled,
+    ));
+    let color = pass.colors[0].as_mut().unwrap();
+    color.view = whole(&rig.registry, source_key, 1);
+    color.resolve = Some(whole(&rig.registry, target_key, 1));
+    let operation = draws_nothing(pass);
+    settle(&rig, std::slice::from_ref(&operation));
+
+    let keys = rig.registry.finish_imports();
+    let mut next = ResourceRegistry::reusing_import_keys(keys);
+    let source_again = import_as(&mut next, &source, Semantic::LinearColor);
+    let target_again = import_as(&mut next, &target, Semantic::ExposedLinearColor);
+    let stale_again = import_as(&mut next, &stale, Semantic::Unspecified);
+    assert_eq!(
+        [source_key, target_key, stale_key],
+        [source_again, target_again, stale_again]
+    );
+    // The writer also makes the operation's sampled version stale, which a full admission
+    // reports only after the resolve.
+    let mut writer_pass = rig.pass("stale resolve memo use writer");
+    writer_pass.colors[0].as_mut().unwrap().view = whole(&next, stale_key, 1);
+    let writer = draws_nothing(writer_pass);
+    let (reused, stats) = admit_in(&next, &rig.device, vec![writer.clone(), operation.clone()]);
+    let unremembered = fresh_recording(&operation);
+    let (fresh, _) = admit_in(&next, &rig.device, vec![writer, unremembered]);
+    assert_eq!(reused, fresh);
+    assert!(
+        matches!(reused, Err(ContractError::Pass { source, .. }) if matches!(*source, ContractError::Raster(_)))
+    );
+    assert_eq!(stats.operations_reused, 1);
+}
+
+#[test]
+fn a_reused_operation_rechecks_a_draw_when_only_its_binding_changes() {
+    let mut rig = noop_rig();
+    let (operation, vertex, _group) = bound_packet(&mut rig);
+    settle(&rig, std::slice::from_ref(&operation));
+    let (result, _) = admit(&rig, vec![operation.clone()]);
+    result.unwrap();
+
+    let other = rig.fill([0.0, 1.0, 0.0, 1.0], wgpu::ShaderStages::FRAGMENT);
+    let mut changed = operation.clone();
+    let TypedWork::Draws { draws, .. } = &mut changed.work else {
+        unreachable!()
+    };
+    draws[0] = rig
+        .draw("fs", vec![other.bindings.clone()], geometry(vertex.clone()))
+        .unwrap();
+    let (result, stats) = admit(&rig, vec![changed]);
+    assert!(matches!(
+        result,
+        Err(ContractError::Pass { source, .. })
+            if matches!(*source, ContractError::Binding(_))
+    ));
+    assert_eq!(stats.operations_reused, 0);
+    assert_eq!(stats.draws_packet_reused, 0);
 }
 
 #[test]

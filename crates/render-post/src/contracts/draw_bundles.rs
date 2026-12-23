@@ -90,12 +90,21 @@ impl std::fmt::Debug for DrawRecording {
 pub(super) struct Replay(Arc<Recorded>);
 
 impl DrawRecording {
+    #[cfg(test)]
+    pub(super) fn admitted_lock_probe(&self) -> impl Fn() -> bool + Send + Sync + 'static {
+        let state = Arc::downgrade(&self.0);
+        move || {
+            state
+                .upgrade()
+                .is_some_and(|state| state.admitted.try_lock().is_ok())
+        }
+    }
+
     /// Keep the exact matching snapshot alive even if another admission replaces it.
     pub(super) fn matching_admission(
         &self,
         device: &wgpu::Device,
         operation: &TypedOperation,
-        registry: &super::ResourceRegistry,
     ) -> Option<Arc<Admitted>> {
         // A recording that was never admitted holds no snapshot. Its lock is left alone because
         // the first lock of a macOS mutex allocates, once for every new operation.
@@ -105,12 +114,7 @@ impl DrawRecording {
         }
         let snapshot = self.0.admitted.lock().ok().and_then(|slot| slot.clone());
         let reason = match snapshot {
-            Some(admitted)
-                if admitted.admits(device, operation)
-                    && admitted.uncovered_leases_live(registry) =>
-            {
-                return Some(admitted);
-            }
+            Some(admitted) if admitted.admits(device, operation) => return Some(admitted),
             Some(_) => Count::DrawsChanged,
             None => Count::DrawsUnremembered,
         };
@@ -126,9 +130,12 @@ impl DrawRecording {
             return;
         }
         let admitted = Admitted::of(device, operation).map(Arc::new);
-        if let Ok(mut slot) = self.0.admitted.lock() {
-            *slot = admitted;
-        }
+        let previous = if let Ok(mut slot) = self.0.admitted.lock() {
+            std::mem::replace(&mut *slot, admitted)
+        } else {
+            None
+        };
+        drop(previous);
     }
 
     /// The bundles that stand for `draws` when they were encoded before, recorded now if this is

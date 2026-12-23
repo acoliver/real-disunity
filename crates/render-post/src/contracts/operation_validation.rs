@@ -188,14 +188,18 @@ impl ResourceRegistry {
         let recording =
             matches!(operation.work, TypedWork::Draws { .. }).then_some(&operation.recording);
         let admitted =
-            recording.and_then(|recording| recording.matching_admission(device, operation, self));
+            recording.and_then(|recording| recording.matching_admission(device, operation));
         if let Some(admitted) = admitted {
             // Everything below that reads only the operation and the resources it names held
             // when it was last admitted. Version cells and uncovered binding leases are checked
             // again, while packet backing checks are tied to this admitted snapshot's revision.
             super::encode_stats::add(super::encode_stats::Count::OperationsReused, 1);
             let accesses = implicit_accesses(operation)?;
+            if let Some(pass) = operation.raster() {
+                super::validation::validate_resolves(self, device, pass)?;
+            }
             self.advance_versions(operation, &accesses, textures, buffers)?;
+            admitted.check_uncovered_leases(self)?;
             admitted.check_draws_fresh(self)?;
             return Ok(accesses);
         }

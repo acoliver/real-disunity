@@ -54,11 +54,15 @@ impl Admitted {
         })
     }
 
-    /// Checks the uncovered binding leases against the registry used for this admission.
-    pub(super) fn uncovered_leases_live(&self, registry: &ResourceRegistry) -> bool {
-        self.uncovered_leases
-            .iter()
-            .all(|view| registry.check_view(view).is_ok())
+    /// Checks leases missing from the declarations before packet checks can be skipped.
+    pub(super) fn check_uncovered_leases(
+        &self,
+        registry: &ResourceRegistry,
+    ) -> Result<(), super::ContractError> {
+        for view in &self.uncovered_leases {
+            registry.check_view(view)?;
+        }
+        Ok(())
     }
 
     /// Checks each distinct packet once when this exact admitted snapshot has not succeeded

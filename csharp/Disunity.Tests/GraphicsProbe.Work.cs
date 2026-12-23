@@ -50,7 +50,7 @@ internal static unsafe partial class GraphicsProbe
         1 => BlitWork(*(Blit*)row),
         2 => CopyWork(*(Copy*)row),
         3 => DispatchWork(*(Dispatch*)row),
-        6 or 26 => new() { Tag = kind },
+        6 => new() { Tag = kind },
         9 => new() { Tag = kind, NameId = *(int*)row, Line = $"Release {*(int*)row}" },
         12 => PixelWork(*(ReadPixels*)row),
         16 => MeshWork(*(Mesh*)row),

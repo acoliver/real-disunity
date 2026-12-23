@@ -44,6 +44,13 @@ internal static partial class ParticleSystemTests
 
     private static void PlannedValuesLoad()
     {
+        PlannedValuesLoadInBothOrders();
+        PlannedGradientModes();
+        AnUnknownPlannedModeFails();
+    }
+
+    private static void PlannedValuesLoadInBothOrders()
+    {
         var meshes = new[] { new Mesh { name = "first" }, new Mesh { name = "second" } };
         var material = new Material(Material.SpriteLit);
         var options = new SceneLoadOptions(typeof(ParticleSystemTests).Assembly, _ => [])
@@ -71,7 +78,11 @@ internal static partial class ParticleSystemTests
         }
         var first = loaded.Objects[0].GetComponent<ParticleSystem>()!;
         LoadedCurveModes(first);
-        PlannedGradientModes();
+    }
+
+    private static void AnUnknownPlannedModeFails()
+    {
+        var options = new SceneLoadOptions(typeof(ParticleSystemTests).Assembly, _ => []);
         var unknown = Plan(PlannedObject("unknown", SpacelessSystem(5)));
         var failure = Expect.Catch<SceneLoadException>(() => DisunityHost.LoadScene(unknown, options), "an unknown gradient mode fails the load");
         Expect.That(failure.Message.Contains("ParticleSystemGradientMode 5"), $"the failure names the mode, got {failure.Message}");
@@ -89,8 +100,8 @@ internal static partial class ParticleSystemTests
         position = new[] { 0, 0, 0 }, rotation = new[] { 0, 0, 0, 1 }, scale = new[] { 1, 1, 1 }, rect = (object?)null, components,
     };
 
-    private static object PlannedKey(float time, float value, float inSlope, float outSlope, int weightedMode, float inWeight, float outWeight) =>
-        new { time, value, in_slope = inSlope, out_slope = outSlope, weighted_mode = weightedMode, in_weight = inWeight, out_weight = outWeight };
+    private static object PlannedKey(float time, float value, (float In, float Out) slopes, int weightedMode, (float In, float Out) weights) =>
+        new { time, value, in_slope = slopes.In, out_slope = slopes.Out, weighted_mode = weightedMode, in_weight = weights.In, out_weight = weights.Out };
 
     /// <summary>The upper curve is the line 1 + 2t and the lower one 4 + 4t.</summary>
     private static object PlannedCurve(int number, ParticleSystemCurveMode mode, bool empty = false) => new
@@ -100,12 +111,12 @@ internal static partial class ParticleSystemTests
         scalar_min = mode == ParticleSystemCurveMode.TwoCurves ? 0f : number + 0.25f,
         max_curve = new
         {
-            keys = empty ? [] : new[] { PlannedKey(0f, 1f, 0.5f, 2f, 0, 0.1f, 0.2f), PlannedKey(1f, 3f, 2f, 0.75f, 1, 0.3f, 0.4f) },
+            keys = empty ? [] : new[] { PlannedKey(0f, 1f, (0.5f, 2f), 0, (0.1f, 0.2f)), PlannedKey(1f, 3f, (2f, 0.75f), 1, (0.3f, 0.4f)) },
             pre_infinity = 2, post_infinity = 2, rotation_order = number,
         },
         min_curve = new
         {
-            keys = empty ? [] : new[] { PlannedKey(0f, 4f, 0.25f, 4f, 2, 0.15f, 0.25f), PlannedKey(1f, 8f, 4f, 1.25f, 0, 0.35f, 0.45f) },
+            keys = empty ? [] : new[] { PlannedKey(0f, 4f, (0.25f, 4f), 2, (0.15f, 0.25f)), PlannedKey(1f, 8f, (4f, 1.25f), 0, (0.35f, 0.45f)) },
             pre_infinity = 2, post_infinity = 2, rotation_order = number + 100,
         },
     };
@@ -143,7 +154,7 @@ internal static partial class ParticleSystemTests
             ["initial_enabled"] = false, ["start_color"] = PlannedGradient(startColorMode, 0.31f), ["max_particles"] = 321,
             ["size_3d"] = true,
         };
-        foreach (var (number, (name, _)) in PlannedCurves.Select((curve, i) => (i + 1, curve)))
+        foreach (var (number, (name, _)) in PlannedCurves.Select((entry, i) => (i + 1, entry)))
             system[name] = PlannedCurve(number, PlannedModes.GetValueOrDefault(name), name == "size_z");
         PlanShapeAndEmission(system);
         PlanModules(system);
@@ -239,7 +250,7 @@ internal static partial class ParticleSystemTests
 
     private static void LoadedCurves(ParticleSystem system)
     {
-        foreach (var (number, (name, read)) in PlannedCurves.Select((curve, i) => (i + 1, curve)))
+        foreach (var (number, (name, read)) in PlannedCurves.Select((entry, i) => (i + 1, entry)))
         {
             var curve = read(system);
             var mode = PlannedModes.GetValueOrDefault(name);

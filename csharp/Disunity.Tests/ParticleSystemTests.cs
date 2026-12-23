@@ -174,8 +174,9 @@ internal static partial class ParticleSystemTests
     private static void EmittedAndSetParticles()
     {
         var system = NewSystem();
-        var emission = system.emission;
+        var (emission, shape) = (system.emission, system.shape);
         emission.enabled = false;
+        shape.enabled = false;
         system.Play();
         system.Emit(25);
         system.Simulate(3f, false, false);

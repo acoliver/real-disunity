@@ -49,9 +49,7 @@ public sealed partial class ParticleSystem
         particle.startSize3D = StartSize(settings, cycle, _random.Value());
         particle.rotation = settings.startRotation.Evaluate(cycle, _random.Value()) * Mathf.Rad2Deg;
         particle.startColor = settings.startColor.Evaluate(cycle, _random.Value());
-        var birth = FromShape();
-        particle.position = birth.Point;
-        particle.velocity = birth.Direction * speed;
+        (particle.position, particle.velocity) = InSimulationSpace(FromShape(), speed);
         return particle;
     }
 

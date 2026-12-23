@@ -7,8 +7,9 @@ namespace UnityEngine;
 /// particles into a system is <see cref="SetParticles(Particle[], int, int)"/>; they are kept as given, they do not
 /// age or move, and <see cref="GetParticles(Particle[], int, int)"/> returns them. The native component marks the
 /// object; settings and particles live on the managed component and a clone copies them. A new system is stopped
-/// at time 0 whatever <c>main.playOnAwake</c> says. It requires a <see cref="ParticleSystemRenderer"/>, which
-/// <see cref="GameObject.AddComponent(Type)"/> adds first.
+/// at time 0. With <c>main.playOnAwake</c> set it starts when its object goes from inactive to active in the
+/// hierarchy and stops when the object goes inactive; adding it to an active object does not start it. It requires
+/// a <see cref="ParticleSystemRenderer"/>, which <see cref="GameObject.AddComponent(Type)"/> adds first.
 /// </summary>
 [RequireComponent(typeof(ParticleSystemRenderer))]
 public sealed partial class ParticleSystem : NativeComponent
@@ -173,7 +174,7 @@ public sealed partial class ParticleSystem : NativeComponent
     internal override void CopyManagedState(NativeComponent source, Func<Object, Object> remap)
     {
         var original = (ParticleSystem)source;
-        _settings.CopyFrom(original._settings);
+        _settings.CopyFrom(original._settings, remap);
         _particles.AddRange(original._particles);
         (_state, _time) = (original._state, original._time);
     }

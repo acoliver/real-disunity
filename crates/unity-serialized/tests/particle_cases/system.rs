@@ -127,7 +127,8 @@ fn rejects_an_oversized_count() {
     w.i32(1);
     minmax_curve(&mut w, &c(0.0, 0.0));
     w.i32(1).pptr(ptr(0)).i32(0).i32(0);
-    write_initial(&mut w);
+    let spec = system_spec(Vec::new(), Vec::new(), Vec::new());
+    write_initial(&mut w, &spec);
     write_shape(&mut w);
     w.i32(1);
     minmax_curve(&mut w, &c(55.0, 10.0));

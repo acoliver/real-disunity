@@ -592,7 +592,7 @@ fn scratch_target_has_stencil_and_the_frame_clears_it_once() {
         .records
         .iter()
         .filter_map(|record| match record {
-            Record::Clear { target, clear } => Some((target.colors[0].texture, clear.clone())),
+            Record::Clear { target, clear } => Some((target.colors[0].texture, *clear)),
             _ => None,
         })
         .collect();

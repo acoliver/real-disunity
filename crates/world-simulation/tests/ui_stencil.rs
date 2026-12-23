@@ -218,13 +218,13 @@ fn pop_world_materials_are_stored_and_cleared_with_the_count() {
 #[test]
 fn unmasked_ui_draws_keep_their_material_and_geometry() {
     let mut world = World::new(WorldSettings::default()).unwrap();
-    let plain = game_material(&mut world, "ui-plain");
+    let material = game_material(&mut world, "ui-plain");
     let root = canvas_root(&mut world);
     let leaf = node(&mut world, Some(root));
     world
         .add_component(
             leaf,
-            ComponentDesc::CanvasRenderer(renderer(Some(plain), None, 4.)),
+            ComponentDesc::CanvasRenderer(renderer(Some(material), None, 4.)),
         )
         .unwrap();
     let fonts = FontBook::new(UiLimits::default()).unwrap();
@@ -236,7 +236,7 @@ fn unmasked_ui_draws_keep_their_material_and_geometry() {
         .filter(|draw| draw.material.is_some())
         .collect();
     assert_eq!(draws.len(), 1, "one material draw, no pop");
-    assert_eq!(draws[0].material.unwrap().id, plain);
+    assert_eq!(draws[0].material.unwrap().id, material);
 }
 
 #[test]

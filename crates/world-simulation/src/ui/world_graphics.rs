@@ -115,12 +115,13 @@ impl WorldGraphics {
     }
 
     /// The set fixes eligibility. Read the surviving payload and placement even if it is now hidden.
+    /// Returns the object of the leaf's outermost sorting group too, for the caller to place.
     pub(crate) fn view(
         &mut self,
         world: &World,
         component: &ComponentSnapshot,
         renderer: &CanvasRenderer,
-    ) -> Result<Option<RendererView>, WorldError> {
+    ) -> Result<Option<(RendererView, Option<ObjectHandle>)>, WorldError> {
         if world.lifetime.components.contains(&component.handle) || !has_triangles(renderer) {
             return Ok(None);
         }
@@ -144,8 +145,8 @@ impl WorldGraphics {
             return Ok(None);
         };
         let geometry = Arc::clone(geometry);
-        let sort_key = world.draw_sort_key(object, node.sorting.0, node.sorting.1)?;
-        Ok(Some(RendererView {
+        let (sort_key, holder) = world.grouped_sort_key(object, node.sorting.0, node.sorting.1)?;
+        let view = RendererView {
             component: component.handle,
             local_to_world: leaf_matrix.to_cols_array(),
             mesh: RendererMesh::Generated {
@@ -167,9 +168,11 @@ impl WorldGraphics {
             sorting_layer: node.sorting.0,
             sorting_order: node.sorting.1,
             sort_key,
+            group_origin: None,
             property_block,
             slot_blocks: BTreeMap::new(),
-        }))
+        };
+        Ok(Some((view, holder)))
     }
 }
 

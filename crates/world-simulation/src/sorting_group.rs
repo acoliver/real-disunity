@@ -1,6 +1,7 @@
 //! The sorting group of an object: its renderers and its descendants' renderers sort together
-//! as one unit under the group's layer and order. Equal-order ties use stable component order;
-//! ungrouped renderers precede groups, and groups use component-handle order.
+//! as one unit under the group's layer and order. A renderer list that sorts by distance places
+//! equal orders by the distance of the outermost group's object. What still ties uses stable
+//! component order: ungrouped renderers precede groups, and groups use component-handle order.
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -37,6 +38,15 @@ impl DrawSortKey {
             },
         }
     }
+
+    /// The layer and order that place the renderer among those outside its groups: those of its
+    /// outermost group, or its own when it has none.
+    #[must_use]
+    pub fn outermost(&self) -> (i32, i32) {
+        let outer = self.groups.as_deref().and_then(<[GroupLevel]>::first);
+        let level = outer.unwrap_or(&self.own);
+        (level.layer, level.order)
+    }
 }
 
 impl Ord for DrawSortKey {
@@ -70,7 +80,19 @@ impl World {
         layer: i32,
         order: i32,
     ) -> Result<DrawSortKey, WorldError> {
+        self.grouped_sort_key(object, layer, order)
+            .map(|(key, _)| key)
+    }
+
+    /// The sort key, and the object holding the outermost effective group when there is one.
+    pub(crate) fn grouped_sort_key(
+        &self,
+        object: ObjectHandle,
+        layer: i32,
+        order: i32,
+    ) -> Result<(DrawSortKey, Option<ObjectHandle>), WorldError> {
         let mut groups = Vec::new();
+        let mut outermost = None;
         let mut current = Some(object);
         while let Some(handle) = current {
             let candidate =
@@ -91,6 +113,7 @@ impl World {
                     order: group.sorting_order,
                     group: Some(group_handle),
                 });
+                outermost = Some(handle);
                 if group.sort_at_root {
                     break;
                 }
@@ -98,7 +121,7 @@ impl World {
             current = self.parent(handle)?;
         }
         groups.reverse();
-        Ok(DrawSortKey::new(groups, layer, order))
+        Ok((DrawSortKey::new(groups, layer, order), outermost))
     }
 }
 

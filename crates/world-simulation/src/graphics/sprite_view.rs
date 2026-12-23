@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use glam::{Mat4, UVec2};
 
+use super::draw_placement::DrawPlacement;
 use super::{
     GeneratedColour, MAIN_TEXTURE, MaterialEdit, MaterialId, PropertyValue, RendererMesh,
     RendererView, ShaderProperties, TextureRef, TextureSlot, UiExtraUv, UiGeometry, UiVertex,
@@ -48,7 +49,7 @@ pub(super) fn view(
     layer: u8,
     renderer: &SpriteRenderer,
     sprite: Sprite,
-    placement: Mat4,
+    (placements, placement): (&mut DrawPlacement, Mat4),
 ) -> Result<RendererView, WorldError> {
     let object = world.component(component)?.object;
     let geometry = geometry(sprite, renderer.flip_x, renderer.flip_y)?;
@@ -64,6 +65,8 @@ pub(super) fn view(
         Some(id) => world.material(id).is_ok().then_some(id),
         None => Some(world.default_sprite_material()?),
     };
+    let own = (renderer.sorting_layer, renderer.sorting_order);
+    let (sort_key, group_origin) = placements.sorting(world, object, own)?;
     Ok(RendererView {
         component,
         local_to_world: placement.to_cols_array(),
@@ -81,7 +84,8 @@ pub(super) fn view(
         render_queue: None,
         sorting_layer: renderer.sorting_layer,
         sorting_order: renderer.sorting_order,
-        sort_key: world.draw_sort_key(object, renderer.sorting_layer, renderer.sorting_order)?,
+        sort_key,
+        group_origin,
         property_block: None,
         slot_blocks: BTreeMap::from([(0, block)]),
     })

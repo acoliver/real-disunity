@@ -7,10 +7,6 @@
 
 mod blend;
 mod casting;
-// The composer has no production caller until the digest composes recorded contexts; the tests
-// use it.
-#[cfg_attr(not(test), expect(dead_code))]
-pub(crate) mod compose;
 pub(crate) mod contexts;
 pub(crate) mod layout;
 pub(crate) mod prepared;

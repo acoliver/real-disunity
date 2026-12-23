@@ -39,6 +39,7 @@ fn fixture() -> (UiPresentation, SpriteTextures) {
             sorting_layer: 0,
             sorting_order: 0,
             hierarchy_order: 1,
+            pop_of: None,
             clip_rect: [0, 0, 8, 8],
         }],
         ..Default::default()

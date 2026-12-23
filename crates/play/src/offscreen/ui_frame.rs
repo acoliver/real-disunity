@@ -120,7 +120,7 @@ impl UiFrame {
                 width: screen[0],
                 height: screen[1],
                 format: ATLAS_FORMAT,
-                depth_bits: 0,
+                depth_bits: 24,
                 depth_stencil_format: 0,
                 mip_count: 1,
                 auto_generate_mips: false,
@@ -262,7 +262,9 @@ fn screen_projection(screen: [u32; 2], world_per_pixel: f32) -> OffscreenWork {
     }
 }
 
-/// Sets up a depthless scratch pass in screen coordinates.
+/// Sets up the scratch pass in screen coordinates. The target carries a 24-bit depth and
+/// stencil attachment; `UiSchedule::append` clears depth and stencil once per frame, so
+/// depth-testing passes read the far plane, as a depthless pass did.
 fn scratch_setup(screen: [u32; 2]) -> [OffscreenWork; 3] {
     let [screen_width, screen_height] =
         screen.map(|side| f32::from(u16::try_from(side).unwrap_or(u16::MAX)));
@@ -466,6 +468,7 @@ mod vertex_tests {
             sorting_layer: 0,
             sorting_order: 0,
             hierarchy_order: 0,
+            pop_of: None,
             clip_rect: [0; 4],
         };
         let mut vertices = UiVertices::default();

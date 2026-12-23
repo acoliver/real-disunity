@@ -55,8 +55,8 @@ public sealed partial class CanvasRenderer
     /// destroyed one draws plain color; no texture draws plain color; any other texture (a cube, 3D or array texture,
     /// or one of no size) gives an identity with no texels, so the frame leaves its quads out. So does a one-texel alpha texture,
     /// the placeholder atlas of a dynamic font that has drawn no glyph (the engine's choice: it holds no glyph shape).
-    /// So does a renderer whose first material writes no colour channel (the graphic of a mask that is not shown),
-    /// whatever the texture. An alpha texture drawn with a material that has a <c>_GradientScale</c> above one (a
+    /// So does a renderer whose first material writes no colour channel and does not write stencil. A colourless
+    /// material that writes stencil still submits its graphic. An alpha texture drawn with a material that has a <c>_GradientScale</c> above one (a
     /// distance-field text material, whose scale is the atlas padding plus one) is marked as holding distance fields
     /// of spread scale minus one, so the renderer draws glyphs from it (the engine's choice).</summary>
     private void SendTexture(Texture? texture, Texture? authoredTexture)
@@ -64,7 +64,7 @@ public sealed partial class CanvasRenderer
         var material = GetMaterial(0);
         if (texture is Texture2D { format: TextureFormat.Alpha8 } atlas && DistanceSpreadOf(material) is { } spread)
             atlas.MarkDistanceField(spread);
-        var (identity, kind) = material is not null && WritesNoColour(material)
+        var (identity, kind) = material is not null && WritesNeitherColourNorStencil(material)
             ? (DisunityHost.UndrawnTextureIdentity(material), ImageTexture)
             : texture is Texture2D { width: 1, height: 1, format: TextureFormat.Alpha8 }
                 ? (DisunityHost.UndrawnTextureIdentity(texture), ImageTexture)
@@ -89,5 +89,11 @@ public sealed partial class CanvasRenderer
             ? (uint)MathF.Round(scale - 1f)
             : null;
 
-    private static bool WritesNoColour(Material material) => material.HasProperty("_ColorMask") && material.GetInt("_ColorMask") == 0;
+    private static bool WritesNeitherColourNorStencil(Material material)
+    {
+        if (!material.HasProperty("_ColorMask") || material.GetInt("_ColorMask") != 0)
+            return false;
+        return !material.HasProperty("_StencilOp") || material.GetInt("_StencilOp") == 0
+            || !material.HasProperty("_StencilWriteMask") || material.GetInt("_StencilWriteMask") == 0;
+    }
 }

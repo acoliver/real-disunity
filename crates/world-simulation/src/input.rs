@@ -1,4 +1,5 @@
-use crate::{TimeSpan, World, WorldError};
+use crate::clock::FixedPhase;
+use crate::{TimeError, TimeSpan, World, WorldError};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 mod pointer;
 mod text;
@@ -127,11 +128,27 @@ pub(crate) struct Input {
     pub(crate) dynamic: InputView,
 }
 impl Input {
-    pub(crate) fn project(&mut self, phase: InputPhase, cutoff: TimeSpan) {
-        let previous = match phase {
-            InputPhase::Fixed => self.fixed.cutoff,
-            InputPhase::Dynamic => self.dynamic.cutoff,
-        };
+    /// The unscaled time each projection of a planned frame covers: every fixed cutoff since the
+    /// one before it, and the dynamic cutoff since the last frame's. Two valid cutoffs can be an
+    /// interval apart that `TimeSpan` cannot hold, so the frame is admitted only if all fit.
+    pub(crate) fn intervals(
+        &self,
+        phases: &[FixedPhase],
+        dynamic: TimeSpan,
+    ) -> Result<(Vec<TimeSpan>, TimeSpan), TimeError> {
+        let mut previous = self.fixed.cutoff;
+        let fixed = phases
+            .iter()
+            .map(|phase| {
+                let elapsed = phase.cutoff.checked_sub(previous);
+                previous = phase.cutoff;
+                elapsed
+            })
+            .collect::<Result<_, _>>()?;
+        Ok((fixed, dynamic.checked_sub(self.dynamic.cutoff)?))
+    }
+    /// Projects one view up to `cutoff`, `elapsed` after its last one.
+    pub(crate) fn project(&mut self, phase: InputPhase, cutoff: TimeSpan, elapsed: TimeSpan) {
         match phase {
             InputPhase::Fixed => self.fixed.project(&self.queue, cutoff),
             InputPhase::Dynamic => self.dynamic.project(&self.queue, cutoff),
@@ -152,11 +169,7 @@ impl Input {
             .collect();
         view.axes
             .extend(view.device_axes.iter().map(|(&id, &value)| (id, value)));
-        crate::input_axes::project_named(
-            view,
-            &self.named,
-            cutoff.checked_sub(previous).expect("ordered cutoffs"),
-        );
+        crate::input_axes::project_named(view, &self.named, elapsed);
         self.published = Some(self.published.map_or(cutoff, |old| old.max(cutoff)));
         let consumed = self.fixed.cursor.min(self.dynamic.cursor);
         while self.queue.front().is_some_and(|(id, _)| *id <= consumed) {

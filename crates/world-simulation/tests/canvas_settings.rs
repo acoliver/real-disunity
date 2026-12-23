@@ -19,6 +19,26 @@ fn world_with_canvas() -> (World, worldrunner_world_simulation::ComponentHandle)
 }
 
 #[test]
+fn the_world_stores_the_canvas_settings() {
+    let (mut world, handle) = world_with_canvas();
+    let settings = Canvas {
+        override_sorting: true,
+        target_display: 3,
+        additional_shader_channels: 0b1_1111,
+        reference_pixels_per_unit: 64.,
+        sorting_layer: -7,
+        ..Canvas::default()
+    };
+    world
+        .set_component(handle, ComponentDesc::Canvas(settings))
+        .unwrap();
+    assert_eq!(
+        world.component(handle).unwrap().desc,
+        ComponentDesc::Canvas(settings)
+    );
+}
+
+#[test]
 fn the_world_rejects_unusable_reference_pixels_and_unknown_channels() {
     let (mut world, handle) = world_with_canvas();
     for bad in [

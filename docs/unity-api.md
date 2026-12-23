@@ -28,7 +28,7 @@ These cover creating, finding and destroying things, which nearly every script u
   A type outside `PrimitiveType` throws `ArgumentOutOfRangeException`.
   `AddComponent` works for scripts and for `Camera`, `Light`, `Light2D`, `UniversalAdditionalCameraData`, `SpriteRenderer`, `Tilemap`, `TilemapCollider2D`, `Canvas`, `RectTransform`, `CanvasGroup`, `Rigidbody2D`, `BoxCollider2D`, `CircleCollider2D`, `AudioListener`, `GUILayer`, `FlareLayer`, `Animator` and `SortingGroup`.
   It throws `NotSupportedException` for `AudioSource`, the 3D physics components and any other type, such as `UnityEngine.UI.Text` (a host creates text with `DisunityHost.CreateText`).
-  `AddComponent` honours `[RequireComponent]`, read on the type and its base types: before it creates the component it adds each required type the object has no component assignable to, recursively, so a required type's own requirements come first and the script's `Awake` sees the components it requires.
+  `AddComponent` honours `[RequireComponent]`, read on the type and its base types, the most derived type first: before it creates the component it adds each required type the object has no component assignable to, recursively, so a derived requirement satisfies a base requirement naming a type it derives from, a required type's own requirements come first and the script's `Awake` sees the components it requires.
   A requirement on `Transform` adds nothing, and a requirement on `RectTransform` turns the object's plain transform into a `RectTransform` that keeps the parent, children, sibling index and local pose.
   A required type that is abstract or an interface with no matching component cannot be added, so the engine logs an error naming both types and adds the requesting component anyway (the engine's choice).
   Requirements that name each other add each type once.
@@ -824,23 +824,27 @@ Each batch draw carries its split visibility mask and flags along with its layer
   Exact key times return the authored RGB without a conversion round trip.
   Alpha interpolates independently without color conversion.
   Fixed selects the next key, and PerceptualBlend uses Oklab, regardless of `colorSpace`.
-- `Animator`, `RuntimeAnimatorController`, `AnimatorOverrideController`, `Avatar`, `AvatarMask`, `Motion`, `StateMachineBehaviour`: The engine plays no animation.
-  `AddComponent<Animator>` attaches an animator whose `enabled` flag lives in the world and whose other settings and `runtimeAnimatorController` are managed state, kept by `Instantiate`.
-  Layer, state, current clip and transition queries return empty or default values, and state commands such as `Play` are ignored with a warning while `logWarnings` is set.
+- `Animator`, `RuntimeAnimatorController`, `AnimatorOverrideController`, `Avatar`, `AvatarMask`, `Motion`, `StateMachineBehaviour`: An attached animator plays script-built transform clips in the world.
+  Assigning a script-built controller registers one state per clip, with the first as the default. `Play` selects a state by name or hash on layer 0 and accepts a normalized start time. `PlayInFixedTime` selects the same state at a time in seconds. Layer -1 selects layer 0 in `Play`, `PlayInFixedTime` and `HasState`, and the overloads without a layer pass -1; other layers are ignored with a warning. A refused command keeps the current state and time and warns naming the argument the caller passed, with the world's error after the colon, unless `logWarnings` is false. `HasState` reads the controller from the world and matches a short or full-path hash. `layerCount` reads 1 while an attached animator plays a controller with states and 0 for a name-only controller or none.
+  If the world rejects an assignment, the animator keeps its current controller and parameter values. Assigning a name-only plan stops playback and loads its parameter defaults.
+  Registration reads a snapshot of the clip or controller data. Editing a clip's curves, frame rate, wrap mode or name, or changing an override controller's overrides or base controller, takes effect when the clip or controller next registers: assigning the controller again, or registering the clip directly. Assigning the same controller reference again re-registers it when its data changed, without resetting its parameter values, and animators already playing keep the snapshot they started with until then. Override controllers keep the base controller's clip names as their state names while playing the effective clips.
+  `speed` scales the playback rate, lives in the world for an attached animator and is copied by `Instantiate` with the controller. Disabling the animator holds its position. Current state and clip queries on layer 0 read the world.
+  Layer and transition queries other than `layerCount` and `HasState` return defaults. Cross-fades, playback above layer 0 and parameter-driven transitions are unsupported.
   `parameters` and `GetParameter` return copies of the controller's parameter definitions, in controller order.
   Each animator initializes its own Float, Int, Bool and Trigger values from the controller's defaults when the controller or its override base changes.
   Animators using the same controller definitions share an index for parameter names and hashes.
   Getters and setters for Float, Int and Bool and the trigger set and reset commands accept names or signed hash IDs. A missing or mismatched parameter is ignored and logs a warning while `logWarnings` is set. The damped `SetFloat` overloads remain unsupported.
   `StringToHash` and the plain settings (`speed`, `cullingMode`, `updateMode`, `applyRootMotion` and the like) work.
   `Update`, `Rebind`, `StartPlayback`, `StartRecording`, `MatchTarget`, the IK members (`SetIKPosition`, `SetLookAtWeight` and the rest) and `SetBoneLocalRotation` throw `NotSupportedException`.
-  A player's resource plan builds its animators with their planned settings and controller, and controllers with their clips (`animationClips`) and parameter definitions.
+  A player's resource plan builds its animators with their planned settings and controller, and controllers with their clips (`animationClips`) and parameter definitions. A player scene plan holds the same controller assets, with each clip, base controller and parameter set planned before the asset that names it, and builds its animators from them the same way.
   `AnimatorOverrideController` inherits its base controller's parameter definitions and stores overrides for its clips. A planned override with no replacement keeps the original clip.
   Avatars are not planned as assets, so a planned animator's `avatar` is null; the importer reads the avatar of an animator to build the bones of the skinned renderers below it that name none (see `docs/unity-projects.md`).
   `StateMachineBehaviour` messages are never sent.
   No avatar exists, so `Avatar.isValid` is false.
 - `AnimationClip`, `AnimationEvent`: A clip made by code stores `frameRate`, `wrapMode`, `localBounds`, `legacy`, events (kept in time order) and the curves set on it; `length` is the span of its curve keys.
+  On registration, a script-built clip supplies local position, quaternion rotation and scale curves by relative transform path. Missing axes keep their current values before quaternion normalization.
   `SampleAnimation` throws `NotSupportedException`, and `SetCurve` on a clip that is not legacy logs an error and changes nothing.
-  A player's resource plan builds clips by name only, with no curves or events, and no playback fires events.
+  A player's resource or scene plan builds clips by name only, with no curves or events, and no playback fires events.
 
 ## UI
 

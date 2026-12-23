@@ -6,7 +6,7 @@ using UnityEngine;
 /// scaling mode and what a clone starts with.</summary>
 internal static partial class ParticleSimulationTests
 {
-    [ManagedTest("ParticleSimulationTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 282)]
+    [ManagedTest("ParticleSimulationTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 284)]
     public static void Run()
     {
         Action[] births =

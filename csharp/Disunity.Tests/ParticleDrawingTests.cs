@@ -5,7 +5,7 @@ using UnityEngine;
 /// its camera, placed so that the object's matrix puts it where the particle is.</summary>
 internal static partial class ParticleDrawingTests
 {
-    [ManagedTest("ParticleDrawingTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 283)]
+    [ManagedTest("ParticleDrawingTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 285)]
     public static void Run()
     {
         Action[] billboards =

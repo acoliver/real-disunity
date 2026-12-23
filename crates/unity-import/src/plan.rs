@@ -373,6 +373,22 @@ pub enum PlanAsset {
         #[serde(flatten)]
         sprite: crate::player_sprites::SpriteAsset,
     },
+    /// An imported animation clip, by name only.
+    AnimationClip { name: String },
+    /// An animator controller, its parameters and the clips it lists, as asset indexes
+    /// (null where the plan cannot hold a clip). The clips plan before the controller.
+    AnimatorController {
+        name: String,
+        clips: Vec<Option<usize>>,
+        parameters: Vec<crate::player_animators::PlanAnimatorParameter>,
+    },
+    /// A controller that replaces some clips of its base controller (see
+    /// [`crate::player_animators`]). The base controller and the clips plan before it.
+    AnimatorOverrideController {
+        name: String,
+        base_controller: Option<usize>,
+        overrides: Vec<crate::player_animators::PlanClipOverride>,
+    },
 }
 
 /// A sprite of [`ScenePlan::textures`]`[texture]`. `physics_shape` is present for sprites that

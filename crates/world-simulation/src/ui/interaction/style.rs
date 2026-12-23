@@ -40,7 +40,9 @@ impl UiRouter {
                     multiply(&mut vertex.color, tint);
                 }
                 for quad in &mut graphic.graphic.quads {
-                    multiply(&mut quad.color, tint);
+                    for color in &mut quad.colors {
+                        multiply(color, tint);
+                    }
                 }
             }
         }

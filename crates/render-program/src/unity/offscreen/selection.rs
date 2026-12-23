@@ -2,7 +2,7 @@
 //! still imports resources, checks their current state and builds new tracker views.
 
 use rustc_hash::FxHashMap;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::ids::{CameraId, MaterialId, MeshId, RendererId, ShaderId, TextureId};
@@ -144,7 +144,7 @@ impl RecordKey {
 
 #[derive(Default)]
 pub(super) struct RetainedPlanning {
-    records: Vec<RetainedRecord>,
+    records: BTreeMap<usize, RetainedRecord>,
     record: usize,
 }
 
@@ -201,11 +201,8 @@ impl DrawOccurrences {
 
 impl RetainedPlanning {
     pub(super) fn begin_record(&mut self, index: usize, key: RecordKey) {
-        if self.records.len() <= index {
-            self.records.resize_with(index + 1, RetainedRecord::default);
-        }
         self.record = index;
-        let record = &mut self.records[index];
+        let record = self.records.entry(index).or_default();
         if record.key.as_ref() != Some(&key) {
             for sources in record.passes.values_mut() {
                 for draws in sources.values_mut() {
@@ -222,11 +219,19 @@ impl RetainedPlanning {
     }
 
     pub(super) fn attachment_views(&mut self) -> &mut Option<Arc<AttachmentViews>> {
-        &mut self.records[self.record].views
+        &mut self
+            .records
+            .get_mut(&self.record)
+            .expect("current record")
+            .views
     }
 
     pub(super) fn draw_slot(&mut self, spec: &DrawSpec<'_>) -> &mut RetainedDraw {
-        let passes = &mut self.records[self.record].passes;
+        let passes = &mut self
+            .records
+            .get_mut(&self.record)
+            .expect("current record")
+            .passes;
         if !passes.contains_key(spec.selector) {
             passes.insert(spec.selector.clone(), FxHashMap::default());
         }
@@ -239,14 +244,18 @@ impl RetainedPlanning {
     }
 
     pub(super) fn finish_record(&mut self) {
-        self.records[self.record].passes.retain(|_, sources| {
-            sources.retain(|_, slots| slots.finish());
-            !sources.is_empty()
-        });
+        self.records
+            .get_mut(&self.record)
+            .expect("current record")
+            .passes
+            .retain(|_, sources| {
+                sources.retain(|_, slots| slots.finish());
+                !sources.is_empty()
+            });
     }
 
     pub(super) fn finish_frame(&mut self, records: usize) {
-        self.records.truncate(records);
+        self.records.retain(|index, _| *index < records);
     }
 }
 

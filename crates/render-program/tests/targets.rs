@@ -470,3 +470,23 @@ fn a_four_sample_draw_resolves_a_partly_covered_pixel_to_its_coverage() {
         );
     }
 }
+
+#[test]
+fn a_four_sample_signature_is_part_of_the_pipeline_identity() {
+    let gpu = Gpu::new();
+    let mut runtime = gpu.runtime();
+    let opaque = state(vec![Some(plain(ColorWrites::ALL))]);
+    let area = [-1.0, -1.0, 1.0, 1.0];
+    let single = TargetSignature::attachments(&[RGBA8], None, 1).unwrap();
+    let multi = TargetSignature::attachments(&[RGBA8], None, 4).unwrap();
+    prepare(&gpu, &mut runtime, "fs_one", &opaque, (area, single)).unwrap();
+    let after_single = runtime.cached_pipelines();
+    prepare(&gpu, &mut runtime, "fs_one", &opaque, (area, multi)).unwrap();
+    assert_eq!(runtime.cached_pipelines(), after_single + 1);
+    prepare(&gpu, &mut runtime, "fs_one", &opaque, (area, multi)).unwrap();
+    assert_eq!(
+        runtime.cached_pipelines(),
+        after_single + 1,
+        "equal state and signature share one pipeline"
+    );
+}

@@ -47,6 +47,18 @@ fn descriptor_validates_the_resolve_it_carries() {
 }
 
 #[test]
+fn frame_config_takes_its_sample_count_from_the_descriptor() {
+    let aa = AntiAliasing::new(MsaaSamples::X8, PostResolve::None);
+    let config = aa.frame_config([16, 9], wgpu::TextureFormat::Rgba16Float);
+    assert_eq!(config.samples, 8);
+    assert_eq!(config.size, [16, 9]);
+    assert_eq!(
+        config,
+        FrameConfig::new([16, 9], wgpu::TextureFormat::Rgba16Float, 8)
+    );
+}
+
+#[test]
 fn resolve_selection_lives_in_hdr_settings_and_enables_the_path() {
     let off = HdrPostSettings::default();
     assert_eq!(off.resolve, PostResolve::None);

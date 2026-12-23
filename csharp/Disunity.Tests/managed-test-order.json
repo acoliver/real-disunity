@@ -298,6 +298,8 @@
     {"entry":"MenuLabelOrderTests.Run","arguments":""},
     {"entry":"MenuLabelPlanSortingTests.Run","arguments":""},
     {"entry":"MenuLabelTraceTests.Run","arguments":""},
+    {"entry":"PlayerSceneAnimatorTests.Run","arguments":""},
+    {"entry":"AnimatorRegistrationTests.Run","arguments":""},
     {"entry":"ParticleSimulationTests.Run","arguments":""}
   ],
   "cliForms": [

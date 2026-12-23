@@ -4,7 +4,8 @@ namespace UnityEngine;
 /// The forces and motion that act on a particle during its life. These rules are the engine's choice and have not
 /// been checked against the original game. A step reads each curve at the particle's age at its beginning. It first
 /// adds gravity and the force over lifetime to <see cref="Particle.velocity"/>, then moves the particle by that
-/// velocity plus the velocities that are not accumulated, times the speed modifier of velocity over lifetime.
+/// velocity plus velocity over lifetime and noise, which are not accumulated, times the speed modifier of velocity over
+/// lifetime.
 /// <list type="bullet">
 /// <item>Gravity is <see cref="Physics.gravity"/> times <c>main.gravityModifier</c>, a world direction, which a
 /// system in local space turns by the inverse of the object's rotation.</item>
@@ -24,7 +25,7 @@ public sealed partial class ParticleSystem
     private enum RandomUse : uint
     {
         GravityModifier = 1, VelocityX, VelocityY, VelocityZ, SpeedModifier, ForceX, ForceY, ForceZ,
-        RotationX, RotationY, RotationZ,
+        RotationX, RotationY, RotationZ, Noise,
     }
 
     /// <summary>A number from 0 up to, and not including, 1 that a particle's seed gives one use.</summary>
@@ -56,6 +57,7 @@ public sealed partial class ParticleSystem
         public Axes? Velocity { get; init; }
         public MinMaxCurve SpeedModifier { get; init; }
         public Axes? Rotation { get; init; }
+        public NoiseField? Noise { get; init; }
     }
 
     private Motion ReadMotion()
@@ -76,6 +78,7 @@ public sealed partial class ParticleSystem
             Velocity = moves ? new Axes(velocity.x, velocity.y, velocity.z, RandomUse.VelocityX, into) : null,
             SpeedModifier = moves ? velocity.speedModifier : 1f,
             Rotation = ReadRotation(),
+            Noise = ReadNoise(),
         };
     }
 

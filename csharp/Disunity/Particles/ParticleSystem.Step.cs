@@ -91,7 +91,7 @@ public sealed partial class ParticleSystem
         _time = 0f;
     }
 
-    private void ResetEmission() => (_time, _delay, _owed) = (0f, null, 0f);
+    private void ResetEmission() => (_time, _delay, _owed, _scrolled) = (0f, null, 0f, 0f);
 
     /// <summary>Ages and moves the live particles after the first <paramref name="held"/> and removes those whose
     /// lifetime has ended.</summary>
@@ -100,6 +100,7 @@ public sealed partial class ParticleSystem
         // A log handler may clear the system during a prewarm, which leaves fewer particles than were held.
         var live = Math.Min(held, _particles.Count);
         _motion = ReadMotion();
+        if (_motion.Noise is { } field) _scrolled += field.ScrollSpeed * seconds;
         for (var i = live; i < _particles.Count; i++)
         {
             var particle = _particles[i];
@@ -116,7 +117,8 @@ public sealed partial class ParticleSystem
         var gravity = _motion.Gravity * _motion.GravityModifier.Evaluate(age, Factor(seed, RandomUse.GravityModifier));
         var force = _motion.Force?.At(age, seed) ?? Vector3.zero;
         particle.velocity += (gravity + force) * seconds;
-        particle.animatedVelocity = _motion.Velocity?.At(age, seed) ?? Vector3.zero;
+        var noisy = _motion.Noise?.At(particle.position, age, seed) ?? Vector3.zero;
+        particle.animatedVelocity = (_motion.Velocity?.At(age, seed) ?? Vector3.zero) + noisy;
         var speed = _motion.SpeedModifier.Evaluate(age, Factor(seed, RandomUse.SpeedModifier));
         particle.position += particle.totalVelocity * (speed * seconds);
         if (_motion.Rotation is { } rotation) particle.rotation3D += rotation.At(age, seed) * (Mathf.Rad2Deg * seconds);

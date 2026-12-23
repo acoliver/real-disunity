@@ -216,6 +216,13 @@ fn a_missing_property_stays_zero_and_is_reported_once_for_all_elements() {
     }
 }
 
+#[test]
+fn the_buffer_holds_at_least_the_shaders_size_rounded_to_sixteen_bytes() {
+    let set = PropertySet::new();
+    let packed = pack_variant_buffer(&items(2), &[&set], 100).unwrap();
+    assert_eq!(packed.bytes.len(), 112);
+}
+
 fn refused(buffer: &ConstantBuffer) -> ConstantError {
     pack(buffer, &properties(vec![])).unwrap_err()
 }

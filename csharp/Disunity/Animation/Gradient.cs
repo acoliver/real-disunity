@@ -68,6 +68,13 @@ public class Gradient : IEquatable<Gradient>
         SetAlphaKeys(alphaKeys);
     }
 
+    internal Gradient Copy()
+    {
+        var copy = new Gradient { mode = mode, colorSpace = colorSpace };
+        copy.SetKeys(colorKeys, alphaKeys);
+        return copy;
+    }
+
     public override bool Equals(object? o) => o is Gradient other && Equals(other);
 
     public bool Equals(Gradient? other) =>

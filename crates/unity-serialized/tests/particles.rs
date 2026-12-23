@@ -20,8 +20,7 @@ use worldrunner_unity_serialized::{
     write::ObjectWriter,
 };
 use writer::{
-    BurstSpec, CurveSpec, GradientSpec, Key, bursts, byte_list, gradient, minmax_curve,
-    minmax_gradient, refs, renderer_base,
+    BurstSpec, CurveSpec, GradientSpec, Key, bursts, gradient, minmax_curve, minmax_gradient, refs,
 };
 
 const fn ptr(path_id: i64) -> PPtr {
@@ -122,6 +121,45 @@ fn const_curve(scalar_max: f32, scalar_min: f32) -> MinMaxCurve {
 /// The gradient every white gradient below writes.
 fn white() -> GradientSpec {
     GradientSpec::white()
+}
+
+/// Writes a length-prefixed byte list, padded to four bytes.
+fn byte_list(w: &mut ObjectWriter, bytes: &[u8]) {
+    w.byte_array(bytes).unwrap();
+}
+
+/// Writes the fields every renderer starts with, with `materials` as the material list and
+/// fixed distinct values for the rest. The expected values live in the test that uses it.
+fn renderer_base(w: &mut ObjectWriter, materials: &[PPtr]) {
+    w.pptr(PPtr {
+        file_id: 0,
+        path_id: 8,
+    })
+    .u8(1);
+    // Twelve byte-sized settings, 1 through 12, then padding.
+    w.bytes(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]).align();
+    w.i16(-1).align().f32(0.25).u32(u32::MAX).i32(-3);
+    w.u16(65_535)
+        .u16(7)
+        .floats(&[1.0, 1.0, 0.0, 0.0])
+        .floats(&[2.0, 2.0, 0.5, 0.5]);
+    w.pptrs(materials).unwrap();
+    w.u16(1)
+        .u16(2)
+        .pptr(PPtr {
+            file_id: 0,
+            path_id: 11,
+        })
+        .pptr(PPtr {
+            file_id: 0,
+            path_id: 12,
+        })
+        .pptr(PPtr {
+            file_id: 0,
+            path_id: 13,
+        })
+        .align();
+    w.i32(9).i16(-2).i16(5).i32(1);
 }
 
 /// The byte lists a renderer test writes after the scalar fields.

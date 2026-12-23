@@ -1,9 +1,35 @@
 use super::*;
 
+/// Modules that a test can switch on or off.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum OptionalModule {
+    Collision,
+    Trails,
+    RotationBySpeed,
+    ColorBySpeed,
+    Unidentified,
+    Velocity,
+    Force,
+}
+
 pub(super) struct SystemSpec {
     pub(super) bursts: Vec<BurstSpec>,
     pub(super) first_refs: Vec<PPtr>,
     pub(super) second_refs: Vec<PPtr>,
+    pub(super) enabled_modules: Vec<OptionalModule>,
+    pub(super) size_3d: bool,
+    pub(super) custom_space: PPtr,
+    pub(super) simulation_space: i32,
+    pub(super) start_rotation_x: CurveSpec,
+    pub(super) start_rotation_y: CurveSpec,
+    pub(super) start_lifetime: CurveSpec,
+    pub(super) start_color: GradientSpec,
+}
+
+impl SystemSpec {
+    fn enables(&self, module: OptionalModule) -> bool {
+        self.enabled_modules.contains(&module)
+    }
 }
 
 pub(super) fn system_spec(
@@ -15,30 +41,38 @@ pub(super) fn system_spec(
         bursts,
         first_refs,
         second_refs,
+        enabled_modules: vec![OptionalModule::Velocity],
+        size_3d: false,
+        custom_space: ptr(0),
+        simulation_space: 1,
+        start_rotation_x: c(0.0698, 0.0),
+        start_rotation_y: c(std::f32::consts::FRAC_PI_2, 0.0),
+        start_lifetime: c(5.0, 2.0),
+        start_color: white(),
     }
 }
 
-pub(super) fn write_initial(w: &mut ObjectWriter) {
+pub(super) fn write_initial(w: &mut ObjectWriter, spec: &SystemSpec) {
     w.u8(1).align();
-    minmax_curve(w, &c(5.0, 2.0));
+    minmax_curve(w, &spec.start_lifetime);
     minmax_curve(w, &c(0.0, 1.0));
     minmax_gradient(
         w,
         0,
         [1.0; 4],
         [1.0, 0.663, 0.525, 0.227],
-        &white(),
-        &white(),
+        &spec.start_color,
+        &spec.start_color,
     );
     minmax_curve(w, &c(7.0, 6.0));
     minmax_curve(w, &c(1.0, 1.0));
     minmax_curve(w, &c(1.0, 1.0));
-    minmax_curve(w, &c(0.0698, 0.0));
-    minmax_curve(w, &c(std::f32::consts::FRAC_PI_2, 0.0));
+    minmax_curve(w, &spec.start_rotation_x);
+    minmax_curve(w, &spec.start_rotation_y);
     minmax_curve(w, &c(0.0, std::f32::consts::FRAC_PI_2));
     w.f32(0.0).i32(0).i32(700);
     w.i32(0).i32(0).i32(0);
-    w.u8(0).u8(0).align();
+    w.u8(u8::from(spec.size_3d)).u8(0).align();
     minmax_curve(w, &c(0.0, 0.0));
 }
 
@@ -167,8 +201,8 @@ pub(super) fn write_texture_sheet(w: &mut ObjectWriter) {
     }
 }
 
-pub(super) fn write_velocity(w: &mut ObjectWriter) {
-    w.i32(1);
+pub(super) fn write_velocity(w: &mut ObjectWriter, enabled: bool) {
+    w.i32(i32::from(enabled));
     minmax_curve(
         w,
         &CurveSpec::curved(3, 30.0, -30.0, Vec::new(), Vec::new()),
@@ -191,8 +225,8 @@ pub(super) fn write_inherit_velocity(w: &mut ObjectWriter) {
     w.f32(3.0).f32(2.0);
 }
 
-pub(super) fn write_force(w: &mut ObjectWriter) {
-    w.i32(0);
+pub(super) fn write_force(w: &mut ObjectWriter, enabled: bool) {
+    w.i32(i32::from(enabled));
     minmax_curve(w, &c(55.0, 0.0));
     minmax_curve(w, &c(0.0, 0.0));
     minmax_curve(w, &c(0.0, 0.0));
@@ -248,8 +282,8 @@ pub(super) fn write_noise(w: &mut ObjectWriter) {
     w.i32(0).f32(1.0).i32(0);
 }
 
-pub(super) fn write_rotation_by_speed(w: &mut ObjectWriter) {
-    w.i32(0);
+pub(super) fn write_rotation_by_speed(w: &mut ObjectWriter, enabled: bool) {
+    w.i32(i32::from(enabled));
     minmax_curve(w, &c(0.0, 0.0));
     minmax_curve(w, &c(0.0, 0.0));
     minmax_curve(
@@ -259,13 +293,18 @@ pub(super) fn write_rotation_by_speed(w: &mut ObjectWriter) {
     w.i32(0).i32(0).f32(1.0);
 }
 
-pub(super) fn write_color_by_speed(w: &mut ObjectWriter) {
-    w.i32(0);
+pub(super) fn write_color_by_speed(w: &mut ObjectWriter, enabled: bool) {
+    w.i32(i32::from(enabled));
     minmax_gradient(w, 1, [1.0; 4], [1.0; 4], &white(), &white());
 }
 
-pub(super) fn write_collision(w: &mut ObjectWriter, first_refs: &[PPtr], second_refs: &[PPtr]) {
-    w.i32(0).f32(1.0);
+pub(super) fn write_collision(
+    w: &mut ObjectWriter,
+    first_refs: &[PPtr],
+    second_refs: &[PPtr],
+    enabled: bool,
+) {
+    w.i32(i32::from(enabled)).f32(1.0);
     w.i32(0).i32(0).i32(0).i32(65_536);
     w.i32(0);
     refs(w, first_refs);
@@ -286,11 +325,11 @@ pub(super) fn write_collision(w: &mut ObjectWriter, first_refs: &[PPtr], second_
     refs(w, second_refs);
 }
 
-pub(super) fn write_unknown_module_block_a(w: &mut ObjectWriter) {
+pub(super) fn write_unknown_module_block_a(w: &mut ObjectWriter, enabled: bool) {
     for _ in 0..5 {
         w.i32(0);
     }
-    w.i32(0)
+    w.i32(i32::from(enabled))
         .i32(0)
         .f32(1.0)
         .i32(0)
@@ -304,8 +343,8 @@ pub(super) fn write_unknown_module_block_a(w: &mut ObjectWriter) {
     w.i32(20);
 }
 
-pub(super) fn write_trails(w: &mut ObjectWriter) {
-    w.i32(0).i32(0).f32(1.0);
+pub(super) fn write_trails(w: &mut ObjectWriter, enabled: bool) {
+    w.i32(i32::from(enabled)).i32(0).f32(1.0);
     minmax_curve(w, &c(1.0, 1.0));
     w.f32(0.2).i32(0);
     w.f32(1.0).f32(1.0).i32(1).f32(0.5).i32(65_792).i32(1);
@@ -332,26 +371,31 @@ pub(super) fn system_bytes(spec: &SystemSpec) -> Vec<u8> {
     w.u8(1).u8(1).u8(1).u8(0).align();
     w.i32(1);
     minmax_curve(&mut w, &c(0.0, 0.0));
-    w.i32(1);
-    w.pptr(ptr(0));
+    w.i32(spec.simulation_space);
+    w.pptr(spec.custom_space);
     w.i32(0).i32(0);
-    write_initial(&mut w);
+    write_initial(&mut w, spec);
     write_shape(&mut w);
     write_emission(&mut w, &spec.bursts);
     write_size(&mut w);
     write_rotation(&mut w);
     write_color_over_lifetime(&mut w);
     write_texture_sheet(&mut w);
-    write_velocity(&mut w);
+    write_velocity(&mut w, spec.enables(OptionalModule::Velocity));
     write_inherit_velocity(&mut w);
-    write_force(&mut w);
+    write_force(&mut w, spec.enables(OptionalModule::Force));
     write_external_forces(&mut w);
     write_limit_velocity(&mut w);
     write_noise(&mut w);
-    write_rotation_by_speed(&mut w);
-    write_color_by_speed(&mut w);
-    write_collision(&mut w, &spec.first_refs, &spec.second_refs);
-    write_unknown_module_block_a(&mut w);
-    write_trails(&mut w);
+    write_rotation_by_speed(&mut w, spec.enables(OptionalModule::RotationBySpeed));
+    write_color_by_speed(&mut w, spec.enables(OptionalModule::ColorBySpeed));
+    write_collision(
+        &mut w,
+        &spec.first_refs,
+        &spec.second_refs,
+        spec.enables(OptionalModule::Collision),
+    );
+    write_unknown_module_block_a(&mut w, spec.enables(OptionalModule::Unidentified));
+    write_trails(&mut w, spec.enables(OptionalModule::Trails));
     w.finish()
 }

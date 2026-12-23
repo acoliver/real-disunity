@@ -42,7 +42,11 @@ public sealed partial class ParticleSystem : NativeComponent
 
     /// <summary>What a system has already logged as not simulated.</summary>
     [Flags]
-    private enum Warned { None = 0, RateOverDistance = 1, ShapeType = 2, BoxThickness = 4, SimulationSpace = 8 }
+    private enum Warned
+    {
+        None = 0, RateOverDistance = 1, ShapeType = 2, BoxThickness = 4, SimulationSpace = 8, Trails = 16,
+        CustomData = 32, InheritVelocity = 64, ExternalForces = 128, LimitVelocity = 256, OrbitalVelocity = 512,
+    }
 
     private Warned _warned;
 

@@ -97,6 +97,7 @@ public sealed partial class ParticleSystem
     /// lifetime has ended.</summary>
     private void AgeParticles(float seconds, int held)
     {
+        LogUnsimulatedModules();
         // A log handler may clear the system during a prewarm, which leaves fewer particles than were held.
         var live = Math.Min(held, _particles.Count);
         _motion = ReadMotion();
@@ -150,9 +151,7 @@ public sealed partial class ParticleSystem
 
     private void LogRateOverDistance()
     {
-        var rate = emission.rateOverDistance;
-        if (rate.mode == ParticleSystemCurveMode.Constant && rate.constant == 0f) return;
-        WarnOnce(Warned.RateOverDistance, "rate over distance is not simulated");
+        WarnIf(!IsConstantZero(emission.rateOverDistance), Warned.RateOverDistance, "rate over distance is not simulated");
     }
 
     private void EmitBursts(in Window window)

@@ -14,10 +14,11 @@ namespace UnityEngine;
 /// of a step come before its rate.</para>
 /// <para>Not simulated yet: prewarm; <see cref="Emit(int)"/>, which adds nothing;
 /// <see cref="Simulate(float, bool, bool, bool)"/>, which only moves <see cref="time"/>; shapes; the gravity
-/// modifier; a particle's angular velocity; velocity, rotation and noise over lifetime; inherit velocity, force, external forces and limit velocity;
-/// trails and custom data; simulation space and scaling mode, so positions stay relative to the system; and rate over
-/// distance, which is logged once for each system. Size and colour over lifetime are applied when read, by
-/// <see cref="Particle.GetCurrentSize3D"/> and <see cref="Particle.GetCurrentColor"/>.</para>
+/// modifier; a particle's angular velocity; velocity, rotation and noise over lifetime; inherit velocity, force,
+/// external forces and limit velocity; trails and custom data; simulation space and scaling mode, so positions stay
+/// relative to the system; and rate over distance, which is logged once for each system. Size and colour over
+/// lifetime are applied when read, by <see cref="Particle.GetCurrentSize3D"/> and
+/// <see cref="Particle.GetCurrentColor"/>.</para>
 /// <para>The native component marks the object; settings and particles live on the managed component. A clone copies
 /// the settings, particles, play state and time, and starts with its own random numbers, start delay and emission
 /// fraction. A new system is stopped at time 0. With <c>main.playOnAwake</c> set it starts when its object goes from

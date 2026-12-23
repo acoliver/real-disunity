@@ -37,9 +37,4 @@ impl ShadowedScene {
     pub(crate) fn receiver_pipelines_for_test(&self) -> &ScenePipelines {
         &self.pipelines
     }
-
-    /// The object casters this scene draws its shadow maps with.
-    pub(crate) fn object_caster_for_test(&self) -> &crate::object::program::Context {
-        &self.object_caster
-    }
 }

@@ -14,7 +14,7 @@ use super::shadows::FrameShadows;
 use super::snapshots::FrameSnapshotHandle;
 use super::snapshots::SnapshotReads;
 use super::targets::GameTargets;
-use super::targets::{RouteViewFn, TargetStore};
+use super::targets::{RouteViews, TargetStore};
 use super::targets::{TargetDeclaration, TargetLifetime};
 use super::terrain::FrameTerrainHandle;
 use crate::compositor::FrameRenderer;
@@ -312,7 +312,8 @@ impl GamePasses {
         } else {
             Vec::new()
         };
-        let source = route.map(|route| RouteViewFn::new(move |name| route.view(name)));
+        let source: Option<RouteViews> =
+            route.map(|route| RouteViews::new(move |name: &str| route.view(name)));
         let store = Arc::new(TargetStore::build_with_route(
             context.device(),
             previous,
@@ -372,7 +373,7 @@ impl GamePasses {
 #[derive(Clone)]
 pub struct RouteHandle {
     targets: Vec<(&'static str, wgpu::TextureFormat)>,
-    view: RouteViewFn,
+    view: RouteViews,
 }
 
 impl RouteHandle {
@@ -383,7 +384,7 @@ impl RouteHandle {
         targets: Vec<(&'static str, wgpu::TextureFormat)>,
         shared: Arc<parking_lot::RwLock<Option<crate::draw::deferred::Targets>>>,
     ) -> Self {
-        let view = RouteViewFn::new(move |name: &str| {
+        let view = RouteViews::new(move |name: &str| {
             shared.read().as_ref().and_then(|targets| {
                 targets
                     .colors()
@@ -400,7 +401,7 @@ impl RouteHandle {
     }
 
     pub(crate) fn view(&self, name: &str) -> Option<worldrunner_render_post::AttachmentView> {
-        self.view.view(name)
+        self.view.lookup(name)
     }
 }
 

@@ -1,5 +1,5 @@
-use super::fade_handoff::{assert_partition_masks, handoff_scene, mask};
-use super::foliage::geometry_sources;
+use super::fade_handoff::{assert_partition_masks, handoff_scene, mask, mask_pipelines};
+use super::pass_pipelines::PassPipelines;
 use super::*;
 use worldrunner_render_plan::{SceneFadeBand, SceneFadeDirection, SceneFadeReference};
 
@@ -51,6 +51,7 @@ fn step_bands_partition_forward_prepass_metadata_and_shadow_at_the_endpoint() {
     let context = context();
     let layouts =
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let pipelines = mask_pipelines(&context, &layouts);
     for (hashed, material_band) in [(true, false), (false, false), (false, true)] {
         for endpoint in [0, 4000] {
             let lower = step_scene(hashed, material_band, endpoint, &[SceneFadeDirection::Keep]);
@@ -69,6 +70,7 @@ fn step_bands_partition_forward_prepass_metadata_and_shadow_at_the_endpoint() {
             assert_step_partition(
                 &context,
                 &layouts,
+                &pipelines,
                 [&lower, &upper, &both],
                 hashed,
                 endpoint,
@@ -80,6 +82,7 @@ fn step_bands_partition_forward_prepass_metadata_and_shadow_at_the_endpoint() {
 fn assert_step_partition(
     context: &GpuContext,
     layouts: &ScenePipelines,
+    pipelines: &[PassPipelines; 4],
     scenes: [&RenderScene; 3],
     hashed: bool,
     endpoint: u32,
@@ -90,9 +93,8 @@ fn assert_step_partition(
         } else {
             delta <= 0
         };
-        for (pass, source) in geometry_sources().iter().enumerate() {
-            let pixels =
-                scenes.map(|scene| mask(context, layouts, scene, source, pass == 3, 4000 + delta));
+        for pass in pipelines {
+            let pixels = scenes.map(|scene| mask(context, layouts, scene, pass, 4000 + delta));
             assert_partition_masks(
                 &pixels[0],
                 &pixels[1],
@@ -110,6 +112,7 @@ fn inclusive_step_mirrors_keep_endpoint_ownership_in_forward_and_shadow() {
     let context = context();
     let layouts =
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let pipelines = mask_pipelines(&context, &layouts);
     for terminal in [false, true] {
         let base = step_scene(
             true,
@@ -137,14 +140,7 @@ fn inclusive_step_mirrors_keep_endpoint_ownership_in_forward_and_shadow() {
         .unwrap();
         for delta in [-1, 0, 1] {
             for pass in [0, 3] {
-                let pixels = mask(
-                    &context,
-                    &layouts,
-                    &scene,
-                    &geometry_sources()[pass],
-                    pass == 3,
-                    4000 + delta,
-                );
+                let pixels = mask(&context, &layouts, &scene, &pipelines[pass], 4000 + delta);
                 assert_step_pixels(&pixels, (delta <= 0) == terminal);
             }
         }

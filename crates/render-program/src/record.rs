@@ -243,56 +243,72 @@ mod tests {
         }
     }
 
-    #[test]
-    fn program_pass_elides_equal_state_and_preserves_state_at_each_draw() {
-        let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("record test"), source: wgpu::ShaderSource::Wgsl("@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { return vec4<f32>(f32(i), 0.0, 0.0, 1.0); } @fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }".into()),
-        });
-        let pipe_a = pipeline(&device, &module);
-        let pipe_b = pipeline(&device, &module);
+    const SHADER: &str = "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { return vec4<f32>(f32(i), 0.0, 0.0, 1.0); } @fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }";
+
+    fn group(device: &wgpu::Device, label: &str) -> wgpu::BindGroup {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("empty"),
             entries: &[],
         });
-        let group_a = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("group a"),
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label),
             layout: &layout,
             entries: &[],
+        })
+    }
+
+    fn buffer(device: &wgpu::Device, label: &str) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: 16,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::INDEX,
+            mapped_at_creation: false,
+        })
+    }
+
+    /// Two equal draws, one with another group and vertex buffer, and one with another pipeline
+    /// and index buffer; also the group the first draw binds.
+    fn changing_draws(device: &wgpu::Device) -> ([RecordableDraw; 4], wgpu::BindGroup) {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("record test"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
         });
-        let group_b = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("group b"),
-            layout: &layout,
-            entries: &[],
-        });
-        let buffer = |label| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: 16,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::INDEX,
-                mapped_at_creation: false,
-            })
+        let pipe_a = pipeline(device, &module);
+        let pipe_b = pipeline(device, &module);
+        let group_a = group(device, "group a");
+        let vertex_a = buffer(device, "vertex a");
+        let index_a = buffer(device, "index a");
+        let first = || {
+            draw(
+                pipe_a.clone(),
+                group_a.clone(),
+                vertex_a.clone(),
+                index_a.clone(),
+            )
         };
-        let vertex_a = buffer("vertex a");
-        let vertex_b = buffer("vertex b");
-        let index_a = buffer("index a");
-        let index_b = buffer("index b");
         let draws = [
+            first(),
+            first(),
             draw(
                 pipe_a.clone(),
-                group_a.clone(),
-                vertex_a.clone(),
+                group(device, "group b"),
+                buffer(device, "vertex b"),
                 index_a.clone(),
             ),
             draw(
-                pipe_a.clone(),
+                pipe_b,
                 group_a.clone(),
                 vertex_a.clone(),
-                index_a.clone(),
+                buffer(device, "index b"),
             ),
-            draw(pipe_a, group_b, vertex_b, index_a.clone()),
-            draw(pipe_b, group_a.clone(), vertex_a, index_b),
         ];
+        (draws, group_a)
+    }
+
+    #[test]
+    fn program_pass_elides_equal_state_and_preserves_state_at_each_draw() {
+        let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let (draws, group_a) = changing_draws(&device);
         let mut log = Log::default();
         let mut recording = ProgramPass::new(&mut log);
         for draw in &draws {
@@ -300,7 +316,7 @@ mod tests {
         }
         let external = ExternalGroup {
             set: 1,
-            group: group_a.clone(),
+            group: group_a,
         };
         recording.bind_external(&external);
         recording.record_inner(&draws[1]);

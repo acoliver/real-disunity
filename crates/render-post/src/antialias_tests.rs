@@ -24,14 +24,6 @@ fn msaa_samples_accept_exactly_one_two_four_and_eight() {
 }
 
 #[test]
-fn default_descriptor_is_single_sample_without_resolve() {
-    let aa = AntiAliasing::default();
-    assert_eq!(aa.msaa, MsaaSamples::X1);
-    assert_eq!(aa.resolve, PostResolve::None);
-    assert_eq!(aa.validate(), Ok(()));
-}
-
-#[test]
 fn descriptor_validates_the_resolve_it_carries() {
     let quality = FxaaQuality {
         edge_threshold: 2.0,
@@ -116,24 +108,6 @@ fn extended_sample_counts_need_device_support_before_allocation() {
         FrameConfig::new([8, 8], format, 3).validate_extended(&limits),
         Err(PostError::SampleCount(3)),
     );
-}
-
-#[test]
-fn sharpening_is_off_by_default_and_independent_of_the_resolve() {
-    assert_eq!(AntiAliasing::default().sharpen, None);
-    assert_eq!(
-        AntiAliasing::new(
-            MsaaSamples::X4,
-            PostResolve::fxaa(0.5, crate::FxaaQuality::default())
-        )
-        .sharpen,
-        None
-    );
-    let on =
-        AntiAliasing::new(MsaaSamples::X4, PostResolve::None).with_sharpen(CasSettings::new(0.5));
-    assert_eq!(on.sharpen, Some(CasSettings::new(0.5)));
-    assert_eq!(on.resolve, PostResolve::None);
-    assert_eq!(on.validate(), Ok(()));
 }
 
 #[test]

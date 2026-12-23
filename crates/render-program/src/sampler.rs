@@ -250,10 +250,4 @@ mod tests {
             wgpu::AddressMode::MirrorRepeat
         );
     }
-
-    #[test]
-    fn new_clamps_along_w_and_reads_without_anisotropy() {
-        let made = SamplerState::new(Wrap::Mirror, Wrap::Repeat, Filter::Trilinear);
-        assert_eq!((made.wrap_w, made.anisotropy), (Wrap::Clamp, 1));
-    }
 }

@@ -1,6 +1,7 @@
 //! Retained scene uploads, pipeline-compatible batches, and draw submission.
 use crossbeam_utils::atomic::AtomicCell;
 use std::array;
+use worldrunner_jobs::JobSystem;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 
 use wgpu::BindGroup;
@@ -426,8 +427,8 @@ pub struct SceneGpu {
     /// What every view's selection reads of each batch that holds while no placement or table
     /// changes.
     placement_rows: parking_lot::RwLock<visibility::PlacementRows>,
-    /// The render task pool a frame's view selection runs on.
-    tasks: std::sync::Arc<worldrunner_render_gpu::tasks::RenderTasks>,
+    /// The shared job system a frame's view selection runs on.
+    tasks: &'static JobSystem,
     /// The instance mirror and pipelines every view's compaction gathers with.
     gather: compaction::Shared,
     terrain: Option<GpuTerrain>,
@@ -627,7 +628,7 @@ impl SceneGpu {
             blend_summary: blend_summary::BlendSummary::default(),
             sink_scratch: object_runtime::ScratchPool::default(),
             placement_rows: parking_lot::RwLock::default(),
-            tasks: std::sync::Arc::clone(authority.tasks()),
+            tasks: JobSystem::shared(),
             gather: compaction::Shared::default(),
             terrain,
             terrain_surface_replaced: AtomicCell::new(prepared.terrain_surface_replaced),

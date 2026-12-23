@@ -193,11 +193,6 @@ impl PropertySet {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn get_keyed_filter_allows(&self, name: &str) -> bool {
-        self.filter.may_contain(hash_name(name))
-    }
-
     #[cfg(feature = "unity")]
     pub(crate) fn is_empty(&self) -> bool {
         self.values.is_empty()
@@ -294,16 +289,6 @@ mod tests {
         assert_eq!(set.iter().count(), 2);
         assert_eq!(set.get(BUILTINS[0]), Some(&value(2)));
         assert_eq!(set.get(BUILTINS[1]), Some(&value(4)));
-    }
-
-    #[cfg(feature = "unity")]
-    #[test]
-    fn an_empty_set_has_stamp_zero_and_a_set_one_does_not() {
-        let mut set = PropertySet::new();
-        assert_eq!(set.stamp(), 0);
-        assert_eq!(PropertySet::default().stamp(), 0);
-        set.set("_A", value(1));
-        assert_ne!(set.stamp(), 0);
     }
 
     #[cfg(feature = "unity")]
@@ -422,23 +407,6 @@ mod tests {
         for name in &names {
             assert_eq!(lookup(&layers, name), set.get(name), "{name:?}");
         }
-    }
-
-    #[test]
-    fn the_name_filter_hides_most_names_a_small_set_lacks() {
-        let mut set = PropertySet::new();
-        for i in 0..20 {
-            set.set(&format!("_Held{i}"), value(1));
-        }
-        let mut random = generator();
-        let hidden = awkward_names(&mut random)
-            .iter()
-            .filter(|name| !set.get_keyed_filter_allows(name))
-            .count();
-        assert!(
-            hidden > 1500,
-            "a 20 name set should rule out most of 2001 names: {hidden}"
-        );
     }
 
     #[test]

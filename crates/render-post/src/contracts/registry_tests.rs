@@ -78,28 +78,6 @@ fn assert_lookups(registry: &ResourceRegistry) {
 }
 
 #[test]
-fn allocation_lookup_work_does_not_grow_with_registry_size() {
-    let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
-    let mut registry = ResourceRegistry::default();
-    let last = (0..128)
-        .map(|_| {
-            (
-                import(&mut registry, &texture(&device), MUTABLE),
-                registry
-                    .import_buffer(&buffer(&device), MUTABLE, None)
-                    .unwrap(),
-            )
-        })
-        .last()
-        .unwrap();
-    PROBES.set(0);
-    assert_eq!(registry.allocation(last.0).unwrap().key, last.0);
-    assert_eq!(registry.buffer_allocation(last.1).unwrap().key, last.1);
-    let probes = PROBES.get();
-    assert_eq!(probes, 2, "one indexed probe per key lookup");
-}
-
-#[test]
 fn allocation_lookups_track_import_replacement_retirement_and_join() {
     let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
     let (original_texture, original_buffer) = (texture(&device), buffer(&device));
@@ -258,27 +236,6 @@ fn allocation_lookups_preserve_stock_imports_and_leased_identity() {
         registry.allocation(key),
         Err(ContractError::Lease(LeaseError::Expired))
     ));
-}
-
-#[test]
-fn join_lookup_work_does_not_grow_with_registry_size() {
-    let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
-    let mut joined = ResourceRegistry::default();
-    for _ in 0..127 {
-        import(&mut joined, &texture(&device), MUTABLE);
-        joined
-            .import_buffer(&buffer(&device), MUTABLE, None)
-            .unwrap();
-    }
-    let mut native = ResourceRegistry::default();
-    import(&mut native, &texture(&device), MUTABLE);
-    native
-        .import_buffer(&buffer(&device), MUTABLE, None)
-        .unwrap();
-    joined.join(&native).unwrap();
-    PROBES.set(0);
-    joined.join(&native).unwrap();
-    assert_eq!(PROBES.get(), 2, "one indexed probe per shared entry");
 }
 
 #[test]

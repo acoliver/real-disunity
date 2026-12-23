@@ -82,6 +82,7 @@ mod mip_end_to_end;
 mod mip_rig;
 mod mip_textures;
 mod normal_frames;
+mod pass_pipelines;
 mod program_frame;
 mod relief_mip_bias;
 mod resident_sampling;

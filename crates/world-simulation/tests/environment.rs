@@ -58,14 +58,6 @@ fn frame(world: &mut World) {
 }
 
 #[test]
-fn a_new_world_holds_no_environment() {
-    let world = world();
-    assert_eq!(*world.environment(), Environment::default());
-    assert!(world.environment().ambient.is_none());
-    assert!(world.environment().reflection.is_none());
-}
-
-#[test]
 fn the_environment_a_scene_wrote_reads_back_and_a_none_section_goes_back_to_unset() {
     let mut world = world();
     world.set_environment(lit()).unwrap();

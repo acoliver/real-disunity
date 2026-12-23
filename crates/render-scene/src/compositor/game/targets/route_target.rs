@@ -2,41 +2,42 @@ use super::TargetDeclaration;
 use std::sync::Arc;
 use worldrunner_render_post::AttachmentView;
 
-/// Finds the current view of a route target by name.
-trait RouteViews: Send + Sync {
-    fn find(&self, name: &str) -> Option<AttachmentView>;
+#[derive(Clone)]
+pub(crate) struct RouteViews(Arc<dyn RouteViewLookup + Send + Sync>);
+
+trait RouteViewLookup {
+    fn lookup(&self, name: &str) -> Option<AttachmentView>;
 }
 
-impl<F: Fn(&str) -> Option<AttachmentView> + Send + Sync> RouteViews for F {
-    fn find(&self, name: &str) -> Option<AttachmentView> {
+impl<F> RouteViewLookup for F
+where
+    F: Fn(&str) -> Option<AttachmentView> + Send + Sync,
+{
+    fn lookup(&self, name: &str) -> Option<AttachmentView> {
         self(name)
     }
 }
 
-/// A shared lookup of the route's current target views.
-#[derive(Clone)]
-pub(crate) struct RouteViewFn(Arc<dyn RouteViews>);
-
-impl RouteViewFn {
+impl RouteViews {
     pub(crate) fn new(
-        view: impl Fn(&str) -> Option<AttachmentView> + Send + Sync + 'static,
+        lookup: impl Fn(&str) -> Option<AttachmentView> + Send + Sync + 'static,
     ) -> Self {
-        Self(Arc::new(view))
+        Self(Arc::new(lookup))
     }
 
-    pub(crate) fn view(&self, name: &str) -> Option<AttachmentView> {
-        self.0.find(name)
+    pub(crate) fn lookup(&self, name: &str) -> Option<AttachmentView> {
+        self.0.lookup(name)
     }
 }
 
 #[derive(Clone)]
 pub(crate) struct RouteTarget {
     declaration: TargetDeclaration,
-    source: RouteViewFn,
+    source: RouteViews,
 }
 
 impl RouteTarget {
-    pub(crate) fn new(declaration: TargetDeclaration, source: RouteViewFn) -> Self {
+    pub(crate) fn new(declaration: TargetDeclaration, source: RouteViews) -> Self {
         Self {
             declaration,
             source,
@@ -44,7 +45,7 @@ impl RouteTarget {
     }
 
     pub(crate) fn current(&self) -> Option<AttachmentView> {
-        self.source.view(self.declaration.name)
+        self.source.lookup(self.declaration.name)
     }
 
     pub(crate) fn name(&self) -> &'static str {

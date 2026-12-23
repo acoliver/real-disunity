@@ -63,8 +63,11 @@ impl Declared {
             return Ok((None, None));
         };
         let resources = worldrunner_render_scene::compositor::GameResources::for_context(context);
-        let crate::DeclaredRendering { programs, route } =
-            register(context, &resources).map_err(ViewerError::DeclaredRegistration)?;
+        let registered = register
+            .register(context, &resources)
+            .map_err(ViewerError::DeclaredRegistration)?;
+        let programs = registered.programs;
+        let route = registered.route;
         let (route, handle) = route
             .map(|route| {
                 let (slot, handle) = route.shared_slot();

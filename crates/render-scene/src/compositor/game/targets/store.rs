@@ -1,7 +1,7 @@
 //! Storage and frame-state accounting for declared game targets.
 use super::{
     AllocationSet, AttachmentView, Backing, FrameEffect, FrameError, PassDeclaration, PlanMemo,
-    PrepareContext, ResourceRef, RouteTarget, RouteViewFn, Source, SubresourceWrite,
+    PrepareContext, ResourceRef, RouteTarget, RouteViews, Source, SubresourceWrite,
     TargetDeclaration, WriteKey,
 };
 use std::collections::BTreeMap;
@@ -118,7 +118,7 @@ impl TargetStore {
         declarations: &[TargetDeclaration],
         frame: [u32; 2],
         borrowed: &[&'static str],
-        route: Option<&RouteViewFn>,
+        route: Option<&RouteViews>,
     ) -> Self {
         let placed = Self::place(previous, declarations, frame);
         let mut created = previous.map_or(0, |store| store.created);
@@ -127,7 +127,7 @@ impl TargetStore {
         let mut route_targets = Vec::new();
         for (declaration, (source, extent)) in declarations.iter().zip(placed) {
             if Self::borrows(declaration, borrowed) {
-                let source = route.cloned().unwrap_or_else(|| RouteViewFn::new(|_| None));
+                let source = route.cloned().unwrap_or_else(|| RouteViews::new(|_| None));
                 route_targets.push(RouteTarget::new(declaration.clone(), source));
                 continue;
             }

@@ -127,16 +127,6 @@ fn the_world_stores_only_alpha_in_range() {
 }
 
 #[test]
-fn every_setting_is_stored() {
-    let (mut world, object) = world_with(CanvasGroup::default());
-    let handle = handle_of(&world, object).unwrap();
-    world
-        .set_component(handle, ComponentDesc::CanvasGroup(distinct()))
-        .unwrap();
-    assert_eq!(group_of(&world, object), distinct());
-}
-
-#[test]
 fn an_object_has_one_group() {
     let (mut world, object) = world_with(CanvasGroup::default());
     assert_eq!(

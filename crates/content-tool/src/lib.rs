@@ -54,22 +54,55 @@ impl ContentToolRegistry {
         verbs
     }
 
-    /// Runs `verb` on the plugin that owns it. Fails when no plugin owns it,
-    /// so an unregistered verb stays a usage error instead of a silent pass.
+    /// Runs `verb` when exactly one plugin owns it, returning `false` when no
+    /// plugin owns it and an error naming both plugins when ownership is ambiguous.
     pub fn run(&self, verb: &str, arguments: &[OsString]) -> Result<bool, Box<dyn Error>> {
-        for tool in &self.tools {
-            if tool.verbs().contains(&verb) {
-                tool.run(verb, arguments)?;
-                return Ok(true);
-            }
+        let mut owners = self
+            .tools
+            .iter()
+            .filter(|tool| tool.verbs().contains(&verb));
+        let Some(tool) = owners.next() else {
+            return Ok(false);
+        };
+        if let Some(other) = owners.next() {
+            return Err(std::io::Error::other(format!(
+                "verb '{verb}' is ambiguous: plugins '{}' and '{}' both own it",
+                tool.name(),
+                other.name()
+            ))
+            .into());
         }
-        Ok(false)
+
+        tool.run(verb, arguments)?;
+        Ok(true)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct SpyTool {
+        name: &'static str,
+        runs: Arc<AtomicUsize>,
+    }
+
+    impl ContentTool for SpyTool {
+        fn name(&self) -> &'static str {
+            self.name
+        }
+
+        fn verbs(&self) -> &'static [&'static str] {
+            &["shared-verb"]
+        }
+
+        fn run(&self, _verb: &str, _arguments: &[OsString]) -> Result<(), Box<dyn Error>> {
+            self.runs.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
 
     struct StubTool {
         verbs: &'static [&'static str],
@@ -125,5 +158,29 @@ mod tests {
         registry.register(Box::new(StubTool { verbs: &["fail"] }));
         let error = registry.run("fail", &[]).unwrap_err();
         assert_eq!(error.to_string(), "stub failure");
+    }
+
+    #[test]
+    fn duplicate_verb_is_reported_without_dispatch_in_either_registration_order() {
+        for names in [["first", "second"], ["second", "first"]] {
+            let run_counts = [Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0))];
+            let mut registry = ContentToolRegistry::new();
+            for (index, name) in names.into_iter().enumerate() {
+                registry.register(Box::new(SpyTool {
+                    name,
+                    runs: Arc::clone(&run_counts[index]),
+                }));
+            }
+
+            let error = registry
+                .run("shared-verb", &[])
+                .expect_err("ambiguous verb must fail before dispatch")
+                .to_string();
+            assert!(error.contains("shared-verb"), "{error}");
+            assert!(error.contains("first"), "{error}");
+            assert!(error.contains("second"), "{error}");
+            assert_eq!(run_counts[0].load(Ordering::SeqCst), 0);
+            assert_eq!(run_counts[1].load(Ordering::SeqCst), 0);
+        }
     }
 }

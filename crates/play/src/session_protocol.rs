@@ -232,6 +232,12 @@ impl Session {
         self.wait = None;
     }
 
+    /// Drops the remaining ticks of a step whose update was discarded, so the
+    /// step does not resume on the next update. The consumed tick stays counted.
+    pub fn cancel_remaining(&mut self) {
+        self.remaining_ticks = 0;
+    }
+
     pub fn next_turn(&mut self, capture_pending: bool) -> SessionTurn {
         if capture_pending {
             return SessionTurn::Held;

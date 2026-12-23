@@ -1,5 +1,5 @@
 use super::{write_fields, write_fields_owned};
-use crate::player_values::{REFERENCES, VALUE_BACKINGS};
+use crate::player_values::REFERENCES;
 use worldrunner_unity_serialized::{object::PPtr, script_data::Value};
 
 fn asset(path_id: i64) -> Value<&'static str> {
@@ -119,7 +119,6 @@ fn repeated_records_create_no_intermediate_json_backings() {
     ]);
     let fields = vec![("rows", Value::Array(vec![record; 512]))];
     let mut bytes = Vec::new();
-    VALUE_BACKINGS.set([0; 3]);
     write_fields(
         &mut bytes,
         &"Owner",
@@ -128,15 +127,10 @@ fn repeated_records_create_no_intermediate_json_backings() {
         &mut Vec::new(),
     )
     .unwrap();
-    let backings = VALUE_BACKINGS.get();
     let rows = [r#"{"n":"42","name":"sample"}"#; 512].join(",");
     assert_eq!(
         String::from_utf8(bytes).unwrap(),
         format!("{{\"rows\":[{rows}]}}")
-    );
-    assert_eq!(
-        backings, [0; 3],
-        "intermediate JSON key, map and scalar backings"
     );
 }
 

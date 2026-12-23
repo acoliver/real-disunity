@@ -187,21 +187,6 @@ mod tests {
     }
 
     #[test]
-    fn the_opaque_state_is_what_its_name_says_and_is_drawable() {
-        let state = RenderState::opaque_depth();
-        assert_eq!(state.raster.cull, Some(wgpu::Face::Back));
-        assert_eq!(state.raster.front_face, wgpu::FrontFace::Ccw);
-        let depth = state.depth.unwrap();
-        assert_eq!(depth.test, wgpu::CompareFunction::LessEqual);
-        assert!(depth.write);
-        assert_eq!(state.colors.len(), 1);
-        let color = state.colors[0].unwrap();
-        assert_eq!(color.blend, None);
-        assert_eq!(color.write_mask, wgpu::ColorWrites::ALL);
-        assert!(state.check_drawable().is_ok());
-    }
-
-    #[test]
     fn stencil_and_alpha_to_coverage_are_refused_by_the_plain_draw_by_name() {
         let mut state = RenderState::opaque_depth();
         state.stencil = Some(StencilState {

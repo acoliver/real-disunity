@@ -108,9 +108,30 @@ struct PendingDisplay {
     request: DisplayRequest,
 }
 
+/// The terminal image of a selected display offer, which needs a completed capture, a checked
+/// terminal image and no earlier selection.
+#[cfg(feature = "test-support")]
+fn selected_terminal(
+    completed: bool,
+    taken: bool,
+    capture: Option<&CheckedCapture>,
+) -> Result<&TerminalCapture, PlayError> {
+    let refuse = |why: &str| PlayError::Invalid(why.into());
+    if !completed {
+        return Err(refuse("selected display capture was not completed"));
+    }
+    let capture = capture.ok_or_else(|| refuse("selected display offer has no terminal image"))?;
+    if taken {
+        return Err(refuse("duplicate selected display capture"));
+    }
+    Ok(&capture.terminal)
+}
+
 struct PendingCapture {
     frame: u64,
     refused_from: Option<u64>,
+    // A later capture of the same frame must not write a cancelled request’s file.
+    session_file: Option<PathBuf>,
     check: Option<CaptureCheck>,
     #[cfg(feature = "test-support")]
     display: Option<PendingDisplay>,
@@ -134,6 +155,8 @@ pub(crate) struct WindowScript {
     /// Game frames lost to refused settings, reported when the run finishes.
     cancelled: BTreeSet<u64>,
     terminal_captures: Vec<CheckedCapture>,
+    /// First generation discarded by the latest settings refusal, retained across retries.
+    refused_generation: Option<u64>,
     #[cfg(feature = "test-support")]
     display_evidence: Option<crate::DisplayCaptureEvidence>,
     /// When the oldest outstanding capture was asked for.
@@ -160,6 +183,7 @@ impl WindowScript {
             captures: Vec::new(),
             cancelled: BTreeSet::new(),
             terminal_captures: Vec::new(),
+            refused_generation: None,
             #[cfg(feature = "test-support")]
             display_evidence: None,
             asked: None,
@@ -199,10 +223,22 @@ impl WindowScript {
     /// and the frame's step: the fixed one when the window has it, else the time the viewer took
     /// (none for the first frame).
     pub(crate) fn next(&mut self, tick: &RetainedTick) -> Turn {
-        let done = self.max_frames.is_some_and(|max| self.advanced >= max);
-        if done || !self.pending.is_empty() {
+        if self.holding() {
             return Turn::Held;
         }
+        let step = self.fixed_dt.unwrap_or(if self.advanced == 0 {
+            Duration::ZERO
+        } else {
+            tick.dt
+        });
+        self.scheduled_turn(step)
+    }
+
+    pub(crate) fn holding(&self) -> bool {
+        !self.pending.is_empty() || self.finished()
+    }
+
+    pub(crate) fn scheduled_turn(&mut self, step: Duration) -> Turn {
         let frame = self.advanced;
         self.advanced += 1;
         Turn::Advance {
@@ -219,9 +255,7 @@ impl WindowScript {
                 .filter(|event| event.frame == frame)
                 .map(|event| event.event)
                 .collect(),
-            step: self
-                .fixed_dt
-                .unwrap_or(if frame == 0 { Duration::ZERO } else { tick.dt }),
+            step,
         }
     }
 
@@ -286,6 +320,7 @@ impl WindowScript {
             id,
             frame,
             None,
+            None,
             #[cfg(feature = "test-support")]
             None,
         );
@@ -296,6 +331,7 @@ impl WindowScript {
         &mut self,
         id: u64,
         frame: u64,
+        session_file: Option<PathBuf>,
         check: Option<CaptureCheck>,
         #[cfg(feature = "test-support")] display: Option<PendingDisplay>,
     ) {
@@ -304,6 +340,7 @@ impl WindowScript {
             PendingCapture {
                 frame,
                 refused_from: None,
+                session_file,
                 check,
                 #[cfg(feature = "test-support")]
                 display,
@@ -336,14 +373,18 @@ impl WindowScript {
         frame: u64,
         file: PathBuf,
     ) -> Result<(), PlayError> {
-        let generation = viewer.accepted_generation();
+        let generation = self.direct_capture_generation(
+            viewer.accepted_generation(),
+            viewer.statistics().map(|stats| stats.generation),
+            viewer.preparations_in_flight(),
+        );
         let id = viewer
             .request_capture(generation)
             .map_err(|error| PlayError::Invalid(format!("capture {frame}: {error}")))?;
-        self.unwritten.push((frame, file));
         self.requested_with_check(
             id,
             frame,
+            Some(file),
             None,
             #[cfg(feature = "test-support")]
             None,
@@ -375,6 +416,7 @@ impl WindowScript {
         self.requested_with_check(
             id,
             frame,
+            None,
             check,
             #[cfg(feature = "test-support")]
             display.map(|request| PendingDisplay {
@@ -390,6 +432,21 @@ impl WindowScript {
     fn settings_refused(&mut self, first: u64) {
         for request in self.pending.values_mut() {
             request.refused_from.get_or_insert(first);
+        }
+        self.refused_generation = Some(first);
+    }
+
+    /// A refusal discards queued generations without rolling back the accepted counter.
+    /// Use the restored frame until the viewer accepts new work.
+    fn direct_capture_generation(
+        &self,
+        accepted: u64,
+        submitted: Option<u64>,
+        pending: usize,
+    ) -> u64 {
+        match (self.refused_generation, submitted, pending) {
+            (Some(first), Some(frame), 0) if frame < first && first <= accepted => frame,
+            _ => accepted,
         }
     }
 
@@ -460,8 +517,8 @@ impl WindowScript {
         }
     }
 
-    /// Keeps the capture a request got and writes it to every file asked for its frame now, so a
-    /// run that stops later has the frames it reached.
+    /// Write only the files owned by this request. A direct capture can share a frame
+    /// number with a cancelled scheduled capture of a different scene.
     fn delivered(
         &mut self,
         id: u64,
@@ -495,22 +552,7 @@ impl WindowScript {
             .map(|pending| {
                 use crate::retained_driver::display_capture::{DisplayJoin, join_display};
 
-                if !completed {
-                    return Err(PlayError::Invalid(
-                        "selected display capture was not completed".into(),
-                    ));
-                }
-                let terminal = &terminal_capture
-                    .as_ref()
-                    .ok_or_else(|| {
-                        PlayError::Invalid("selected display offer has no terminal image".into())
-                    })?
-                    .terminal;
-                if self.display_evidence.is_some() {
-                    return Err(PlayError::Invalid(
-                        "duplicate selected display capture".into(),
-                    ));
-                }
+                let taken = self.display_evidence.is_some();
                 join_display(&DisplayJoin {
                     id,
                     event_generation: generation,
@@ -519,7 +561,7 @@ impl WindowScript {
                     points: pending.request.points,
                     extent: pending.request.extent,
                     outcome,
-                    terminal,
+                    terminal: selected_terminal(completed, taken, terminal_capture.as_ref())?,
                 })
             })
             .transpose()?;
@@ -530,7 +572,7 @@ impl WindowScript {
                 height: image.viewport.height,
                 pixels: image.pixels.clone(),
             };
-            self.write_files(&capture)?;
+            self.write_owned_files(frame.session_file, &capture)?;
             if let Some(terminal_capture) = terminal_capture {
                 self.terminal_captures.push(terminal_capture);
             }
@@ -543,17 +585,34 @@ impl WindowScript {
         Ok(())
     }
 
-    fn write_files(&mut self, capture: &Capture) -> Result<(), PlayError> {
+    fn write_owned_files(
+        &mut self,
+        session_file: Option<PathBuf>,
+        capture: &Capture,
+    ) -> Result<(), PlayError> {
+        match session_file {
+            Some(file) => Self::write_file(capture, &file),
+            None => self.write_scheduled_files(capture),
+        }
+    }
+
+    fn write_scheduled_files(&mut self, capture: &Capture) -> Result<(), PlayError> {
         let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.unwritten)
             .into_iter()
             .partition(|(frame, _)| *frame == capture.frame);
         self.unwritten = later;
-        for (frame, file) in due {
-            capture
-                .write_png(&file)
-                .map_err(|error| PlayError::Invalid(format!("writing frame {frame}: {error}")))?;
-            println!("frame {frame} captured to {}", file.display());
+        for (_, file) in due {
+            Self::write_file(capture, &file)?;
         }
+        Ok(())
+    }
+
+    fn write_file(capture: &Capture, file: &std::path::Path) -> Result<(), PlayError> {
+        let frame = capture.frame;
+        capture
+            .write_png(file)
+            .map_err(|error| PlayError::Invalid(format!("writing frame {frame}: {error}")))?;
+        println!("frame {frame} captured to {}", file.display());
         Ok(())
     }
 

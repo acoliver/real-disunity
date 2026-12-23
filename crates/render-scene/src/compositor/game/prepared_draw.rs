@@ -28,12 +28,6 @@ pub struct ReadyDraw {
     draw: Arc<PreparedProgramDraw>,
     group: Option<ExternalGroup>,
 }
-impl ReadyDraw {
-    /// The draw itself, for a caller that records it through its own pass.
-    pub fn draw(&self) -> Arc<PreparedProgramDraw> {
-        self.draw.clone()
-    }
-}
 
 impl ReadyDraw {
     /// The pass entry this draw was prepared for.
@@ -41,7 +35,7 @@ impl ReadyDraw {
         self.entry
     }
 
-    pub fn record(&self, pass: &mut wgpu::RenderPass<'_>) {
+    fn record(&self, pass: &mut wgpu::RenderPass<'_>) {
         let mut recorder = ProgramPass::new(pass);
         if let Some(group) = &self.group {
             recorder.bind_external(group);
@@ -123,8 +117,9 @@ impl GameDraw {
     }
 
     /// Maps external texture bindings to frame or target layers they sample. Every frame or
-    /// target texture must be mapped; independent resident textures may remain unmapped.
-    /// Repeating a semantic maps each layer of an array texture.
+    /// target texture must be mapped; independent resident textures may remain unmapped. Each
+    /// entry stands for every mip the pass declares for that layer. Repeating a semantic maps
+    /// each layer of an array texture.
     ///
     /// # Errors
     /// [`FrameError::FeaturePreparation`] when a semantic is missing, is not a texture binding,
@@ -257,13 +252,16 @@ impl GameDraw {
         let target = PassTarget::of(context, entry)?;
         check_depth_write(self.name, &target, state)?;
         check_external_textures(
-            self.name,
-            context,
-            entry,
+            &ExternalTextureCheck {
+                name: self.name,
+                context,
+                entry,
+                binds: &self.reads,
+                external: &self.external,
+                resources: &self.resources,
+                writes_depth: target.writes_depth(),
+            },
             imports,
-            &self.reads,
-            self.external.layout(),
-            target.writes_depth(),
         )?;
         let group = self
             .external
@@ -459,85 +457,185 @@ where
     }
 }
 
-fn check_external_textures(
+struct ExternalTextureCheck<'a> {
     name: &'static str,
-    context: &PrepareContext<'_>,
+    context: &'a PrepareContext<'a>,
     entry: PassEntry,
-    imports: &[Import],
-    binds: &[(
+    binds: &'a [(
         worldrunner_render_program::binding::EngineSemantic,
         worldrunner_render_post::ResourceRef,
     )],
-    layout: &worldrunner_render_program::runtime::ExternalSet,
+    external: &'a GameExternalSet,
+    resources: &'a GameResources,
     writes_depth: bool,
+}
+
+fn check_external_textures(
+    check: &ExternalTextureCheck<'_>,
+    imports: &[Import],
 ) -> Result<(), FrameError> {
-    let reads = context.sampled_reads(entry)?;
-    let pass = context.pass(entry)?;
-    for import in imports {
-        let is_storage = layout.bindings.bindings.iter().any(|binding| {
-            matches!(&binding.source, worldrunner_render_program::binding::BindingSource::Engine(semantic) if semantic == &import.semantic)
-                && matches!(binding.kind, worldrunner_render_program::binding::ResourceKind::StorageImage { .. })
-        });
-        if is_storage {
-            return Err(refusal(
-                name,
-                entry,
-                &format!(
-                    "external binding {} imports a storage texture",
-                    import.semantic
-                ),
-            ));
-        }
-        let ImportedResource::Texture(texture) = &import.resource else {
+    let reads = check.context.sampled_reads(check.entry)?;
+    let pass = check.context.pass(check.entry)?;
+    for binding in &check.external.layout().bindings.bindings {
+        let worldrunner_render_program::binding::BindingSource::Engine(semantic) = &binding.source
+        else {
             continue;
         };
-        if attachment_aliases(context, pass, texture, writes_depth) {
-            return Err(refusal(
-                name,
-                entry,
-                &format!(
-                    "external texture binding {} aliases a writable attachment",
-                    import.semantic
-                ),
-            ));
-        }
-        let mapped: Vec<_> = binds
-            .iter()
-            .filter(|(semantic, _)| semantic == &import.semantic)
-            .collect();
-        if mapped.is_empty() {
-            if reads.iter().any(|read| read.texture() == &texture.texture) {
-                return Err(refusal(
-                    name,
-                    entry,
-                    &format!(
-                        "external texture binding {} belongs to this frame and must be mapped",
-                        import.semantic
-                    ),
-                ));
-            }
-            continue;
-        }
-        let cells: Vec<_> = reads
-            .iter()
-            .filter(|read| {
-                mapped.iter().any(|(_, resource)| {
-                    read.resource().name == resource.name && read.resource().layer == resource.layer
-                })
-            })
-            .collect();
-        if cells.is_empty() || !super::sampled::lends_exactly(texture, &cells) {
-            return Err(refusal(
-                name,
-                entry,
-                &format!(
-                    "external texture binding {} does not match its declared sampled read",
-                    import.semantic
-                ),
-            ));
-        }
+        check_external_binding(
+            check,
+            binding,
+            check.external.effective_import(imports, semantic),
+            reads,
+            pass,
+        )?;
     }
     Ok(())
+}
+
+fn check_external_binding(
+    check: &ExternalTextureCheck<'_>,
+    binding: &worldrunner_render_program::binding::ResourceBinding,
+    import: Option<&Import>,
+    reads: &[worldrunner_render_post::SampledRead],
+    pass: &worldrunner_render_post::PassDeclaration,
+) -> Result<(), FrameError> {
+    let worldrunner_render_program::binding::BindingSource::Engine(semantic) = &binding.source
+    else {
+        return Ok(());
+    };
+    let Some(import) = import else {
+        return missing_import(check, semantic);
+    };
+    if matches!(
+        binding.kind,
+        worldrunner_render_program::binding::ResourceKind::StorageImage { .. }
+    ) && matches!(import.resource, ImportedResource::Texture(_))
+    {
+        return Err(refusal(
+            check.name,
+            check.entry,
+            &format!("external binding {semantic} imports a storage texture"),
+        ));
+    }
+    let ImportedResource::Texture(texture) = &import.resource else {
+        return Ok(());
+    };
+    check_texture_binding(check, semantic, texture, reads, pass)
+}
+
+fn missing_import(
+    check: &ExternalTextureCheck<'_>,
+    semantic: &worldrunner_render_program::binding::EngineSemantic,
+) -> Result<(), FrameError> {
+    if check.binds.iter().any(|(mapped, _)| mapped == semantic) {
+        Err(refusal(
+            check.name,
+            check.entry,
+            &format!("external binding {semantic} has no effective import"),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+fn check_texture_binding(
+    check: &ExternalTextureCheck<'_>,
+    semantic: &worldrunner_render_program::binding::EngineSemantic,
+    texture: &worldrunner_render_program::runtime::ImportedTexture,
+    reads: &[worldrunner_render_post::SampledRead],
+    pass: &worldrunner_render_post::PassDeclaration,
+) -> Result<(), FrameError> {
+    if attachment_aliases(check.context, pass, texture, check.writes_depth) {
+        return Err(refusal(
+            check.name,
+            check.entry,
+            &format!("external texture binding {semantic} aliases a writable attachment"),
+        ));
+    }
+    let mapped: Vec<_> = check
+        .binds
+        .iter()
+        .filter(|(mapped, _)| mapped == semantic)
+        .map(|(_, resource)| *resource)
+        .collect();
+    if mapped.is_empty() {
+        return check_unmapped_texture(check, semantic, texture, reads);
+    }
+    check_mapped_texture(check, semantic, texture, reads, &mapped)
+}
+
+fn check_unmapped_texture(
+    check: &ExternalTextureCheck<'_>,
+    semantic: &worldrunner_render_program::binding::EngineSemantic,
+    texture: &worldrunner_render_program::runtime::ImportedTexture,
+    reads: &[worldrunner_render_post::SampledRead],
+) -> Result<(), FrameError> {
+    let belongs = reads.iter().any(|read| read.texture() == &texture.texture)
+        || check.resources.owns_target_texture(&texture.texture)
+        || context_uses_texture(check.context, texture);
+    if belongs {
+        Err(refusal(
+            check.name,
+            check.entry,
+            &format!(
+                "external texture binding {semantic} belongs to this frame or target store and must be mapped"
+            ),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+fn check_mapped_texture(
+    check: &ExternalTextureCheck<'_>,
+    semantic: &worldrunner_render_program::binding::EngineSemantic,
+    texture: &worldrunner_render_program::runtime::ImportedTexture,
+    reads: &[worldrunner_render_post::SampledRead],
+    mapped: &[worldrunner_render_post::ResourceRef],
+) -> Result<(), FrameError> {
+    let Some(cells) = super::sampled::mapped_cells(reads, mapped) else {
+        return Err(refusal(
+            check.name,
+            check.entry,
+            &format!("external binding {semantic} names a layer the pass does not read"),
+        ));
+    };
+    if super::sampled::lends_exactly(texture, &cells) {
+        Ok(())
+    } else {
+        Err(refusal(
+            check.name,
+            check.entry,
+            &format!(
+                "external texture binding {semantic} does not match its declared sampled read"
+            ),
+        ))
+    }
+}
+
+fn context_uses_texture(
+    context: &PrepareContext<'_>,
+    texture: &worldrunner_render_program::runtime::ImportedTexture,
+) -> bool {
+    context.passes().iter().any(|pass| {
+        pass.color
+            .iter()
+            .chain(&pass.additional_colors)
+            .chain(pass.depth.iter())
+            .any(|attachment| {
+                context
+                    .resource(attachment.resource)
+                    .is_ok_and(|view| view.texture() == &texture.texture)
+            })
+            || context
+                .sampled_reads(pass.entry())
+                .is_ok_and(|reads| reads.iter().any(|read| read.texture() == &texture.texture))
+            || pass.storage_writes().iter().any(|write| {
+                context
+                    .resource(write.resource)
+                    .is_ok_and(|view| view.texture() == &texture.texture)
+            })
+    })
 }
 
 fn attachment_aliases(
@@ -578,27 +676,35 @@ fn check_depth_write(
     target: &PassTarget,
     state: &RenderState,
 ) -> Result<(), FrameError> {
-    let Some(depth) = &state.depth else {
-        return Ok(());
-    };
-    if depth.write && !target.writes_depth() {
+    if state.depth.as_ref().is_some_and(|depth| depth.write) && !target.writes_depth() {
         return Err(refusal(
             name,
             target.entry(),
             "the draw writes depth the pass attaches read-only or not at all",
         ));
     }
-    if let Some(stencil) = &state.stencil
-        && stencil.ops.write_mask != 0
-        && target
+    if state
+        .stencil
+        .as_ref()
+        .is_some_and(|stencil| stencil.ops.write_mask != 0)
+    {
+        if target
             .depth_format()
             .is_none_or(|format| !format.has_stencil_aspect())
-    {
-        return Err(refusal(
-            name,
-            target.entry(),
-            "the draw writes stencil the pass attaches no stencil for",
-        ));
+        {
+            return Err(refusal(
+                name,
+                target.entry(),
+                "the draw writes stencil the pass attaches no stencil for",
+            ));
+        }
+        if !target.writes_depth() {
+            return Err(refusal(
+                name,
+                target.entry(),
+                "the draw writes stencil the pass attaches depth read-only",
+            ));
+        }
     }
     Ok(())
 }

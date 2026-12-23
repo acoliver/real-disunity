@@ -363,6 +363,21 @@ impl Rig {
             .unwrap()
     }
 
+    /// The current orthographic view, including the renderer's live viewport.
+    pub fn view(&self) -> SceneView {
+        view(self.size)
+    }
+
+    /// Reconfigures the live renderer and frame uniform for a new output extent.
+    pub fn resize(&mut self, size: [u32; 2]) {
+        let mut settings = self.renderer.configuration().clone();
+        settings.frame.size = size;
+        self.renderer.reconfigure(&self.context, settings).unwrap();
+        self.size = size;
+        self.frame = FrameUniform::unlit(&view(size));
+        self.gpu.set_frame(self.context.submission(), self.frame);
+    }
+
     /// Encodes one frame's geometry and resolve into `encoder`.
     pub fn encode(&mut self, encoder: &mut wgpu::CommandEncoder) -> Result<(), FrameError> {
         let targets = self.renderer.targets();
@@ -525,7 +540,13 @@ impl Rig {
     }
 
     pub fn pixel(image: &[[u8; 4]], column: usize, row: usize) -> [u8; 4] {
-        image[row * SIZE[0] as usize + column]
+        Self::pixel_at(image, SIZE, column, row)
+    }
+
+    /// One output texel, using the current image width as its row stride.
+    pub fn pixel_at(image: &[[u8; 4]], size: [u32; 2], column: usize, row: usize) -> [u8; 4] {
+        assert!(column < size[0] as usize && row < size[1] as usize);
+        image[row * size[0] as usize + column]
     }
 }
 

@@ -3,8 +3,8 @@
 use worldrunner_world_simulation::presentation::{Camera, mesh_objects::extract_mesh_objects};
 use worldrunner_world_simulation::shadows::{CasterSource, LocalBounds};
 use worldrunner_world_simulation::{
-    ComponentDesc, ComponentHandle, MeshRenderer, ObjectDesc, ObjectHandle,
-    RendererKind, SkinBinding, SkinRoot, World, WorldSettings,
+    ComponentDesc, ComponentHandle, MeshRenderer, ObjectDesc, ObjectHandle, RendererKind,
+    SkinBinding, SkinRoot, World, WorldSettings,
 };
 
 const MESH: u64 = (1 << 41) + 9;

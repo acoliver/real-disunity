@@ -483,6 +483,109 @@ fn a_render_texture_draw_with_a_game_material_over_an_unwritten_offer_stays_and_
     );
 }
 
+/// A default draw, and a draw without a material that reads [`read_target`].
+fn over_target_without_material() -> UiPresentation {
+    let sampling = UiDraw {
+        texture: Some(UiTexture::Target(read_target())),
+        ..draw(7, 2, [0, 0, 64, 64])
+    };
+    UiPresentation {
+        draws: vec![draw(-3, 1, [0, 0, 64, 64]), sampling],
+        ..Default::default()
+    }
+}
+
+/// One frame of `plan`: the preparation, then `offer` for [`read_target`], which answers whether
+/// or not a prepared draw reads it. Returns the number of prepared draws and the offered textures.
+fn player_frame(
+    ui: &mut PlayerUi,
+    mut plan: UiPresentation,
+    offer: UiOffer,
+    lines: &mut Vec<String>,
+) -> (usize, Vec<RenderTextureId>) {
+    ui.prepare(
+        &mut plan,
+        screen(64, 4096),
+        &SpriteTextures::default(),
+        &PlayerTextures::default(),
+        |line| lines.push(line),
+    )
+    .unwrap();
+    let prepared = plan.draws.len();
+    let offers = vec![(read_target(), offer)];
+    let shown = ui.offer_targets(&mut plan, offers, |line| lines.push(line));
+    (prepared, shown.iter().map(UiTarget::id).collect())
+}
+
+/// Four frames of `plan`, whose second draw reads an unavailable texture.
+fn assert_left_out_on_every_frame(plan: &UiPresentation) {
+    let mut ui = PlayerUi::default();
+    let mut lines = Vec::new();
+    let frames: Vec<_> = (0..4)
+        .map(|_| {
+            let offer = UiOffer::Unavailable("destroyed");
+            let (prepared, shown) = player_frame(&mut ui, plan.clone(), offer, &mut lines);
+            assert!(shown.is_empty(), "a left-out draw binds no texture");
+            (prepared, ui.frames)
+        })
+        .collect();
+    assert_eq!(
+        frames,
+        [(2, 1), (1, 2), (1, 2), (1, 2)],
+        "(prepared draws, UI frames built) by frame"
+    );
+    assert_eq!(
+        lines,
+        [format!(
+            "UI render texture {:?} is left out: destroyed",
+            read_target()
+        )]
+    );
+}
+
+#[test]
+fn a_draw_over_an_unavailable_texture_stays_out_of_every_prepared_plan() {
+    assert_left_out_on_every_frame(&over_target_without_material());
+}
+
+#[test]
+fn a_material_draw_over_an_unavailable_texture_stays_out_of_every_prepared_plan() {
+    assert_left_out_on_every_frame(&over_target());
+}
+
+#[test]
+fn a_left_out_draw_is_prepared_again_once_the_host_offers_its_texture() {
+    let mut ui = PlayerUi::default();
+    let mut lines = Vec::new();
+    let mut frame =
+        |offer| player_frame(&mut ui, over_target_without_material(), offer, &mut lines);
+    frame(UiOffer::Unavailable("destroyed"));
+    assert_eq!(
+        frame(UiOffer::Written(bare_target())),
+        (1, Vec::new()),
+        "no prepared draw reads the texture in the frame that first offers it"
+    );
+    assert_eq!(
+        frame(UiOffer::Written(bare_target())),
+        (2, vec![read_target()])
+    );
+}
+
+#[test]
+fn a_draw_that_returns_to_the_plan_is_prepared_before_its_texture_is_asked_about_again() {
+    let mut ui = PlayerUi::default();
+    let mut lines = Vec::new();
+    let mut frame = |plan| {
+        let offer = UiOffer::Unavailable("destroyed");
+        player_frame(&mut ui, plan, offer, &mut lines).0
+    };
+    let mut without = over_target_without_material();
+    without.draws.truncate(1);
+    frame(over_target_without_material());
+    frame(without);
+    assert_eq!(frame(over_target_without_material()), 2);
+}
+
 #[test]
 fn unchanged_material_runs_keep_prepared_draws_until_a_clip_edit() {
     let material = game_material();

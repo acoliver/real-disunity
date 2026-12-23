@@ -297,7 +297,8 @@
     {"entry":"MenuLabelRectTests.Run","arguments":""},
     {"entry":"MenuLabelOrderTests.Run","arguments":""},
     {"entry":"MenuLabelPlanSortingTests.Run","arguments":""},
-    {"entry":"MenuLabelTraceTests.Run","arguments":""}
+    {"entry":"MenuLabelTraceTests.Run","arguments":""},
+    {"entry":"ParticleSimulationTests.Run","arguments":""}
   ],
   "cliForms": [
     {"arguments":["<library>"],"selects":"all fullRun tests in listed order","name":null},

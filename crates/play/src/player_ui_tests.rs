@@ -1,5 +1,7 @@
 use super::*;
-use crate::player_ui::{PlayerUi, Screen};
+use crate::driver::FIRST_COVERAGE_TEXTURE;
+use crate::player_ui::{PlayerUi, Screen, graphic_textures};
+use crate::retained_driver::ui_tests::{booted_fixture_host, fixture_turn};
 use std::sync::Arc;
 use worldrunner_render_plan::{SceneTexture, TexelFormat, TextureColorSpace};
 use worldrunner_scene_viewer::RetainedUpdate;
@@ -186,6 +188,54 @@ fn conversion_failure_removes_the_image_and_later_storage_restores_it() {
     assert!(!player.failures.contains_key(&id));
     assert!(changes(&mut ui, &plan, 64, &textures, &player));
     assert!(!changes(&mut ui, &plan, 64, &textures, &player));
+}
+
+#[test]
+fn a_hidden_ui_default_stencil_mask_adds_no_quad_beside_an_ordinary_graphic() {
+    let _turn = fixture_turn();
+    let mut host = booted_fixture_host();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    host.run_slice(&root.join("csharp/PortableFixture/ui-hidden-mask.fixture"))
+        .unwrap();
+    host.export_presentation(square().size, FIRST_COVERAGE_TEXTURE)
+        .unwrap();
+    let mut plan = host.ui_presentation().unwrap();
+    assert_eq!(
+        plan.draws.len(),
+        2,
+        "the renderer submits the ordinary graphic and the mask"
+    );
+    assert!(
+        plan.draws.iter().all(|draw| draw.material.is_none()),
+        "neither draw names a game material"
+    );
+    let ordinary = plan.draws[0].texture.unwrap();
+
+    let mut textures = SpriteTextures::default();
+    let mut player = PlayerTextures::default();
+    player
+        .refresh(&host, graphic_textures(&plan), &mut textures)
+        .unwrap();
+    let mut ui = PlayerUi::default();
+    ui.prepare(&mut plan, square(), &textures, &player, |_| {})
+        .unwrap();
+    let update = ui
+        .update(plan, square(), &textures, &player, |_| {})
+        .unwrap();
+    let Some(RetainedUpdate::Ui(overlay)) = update else {
+        panic!("the first update sends an overlay");
+    };
+    assert_eq!(
+        overlay.quad_count(),
+        1,
+        "the hidden UI/Default mask adds no quad"
+    );
+    let sampled: Vec<_> = overlay.textures_for_test().map(|(key, _)| key).collect();
+    assert_eq!(
+        sampled,
+        [ordinary],
+        "the quad left is the ordinary graphic's"
+    );
 }
 
 #[test]

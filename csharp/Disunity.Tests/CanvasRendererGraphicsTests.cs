@@ -30,6 +30,7 @@ internal static class CanvasRendererGraphicsTests
             Console.WriteLine("PASS: a CanvasRenderer drawing a one-texel alpha texture (an unfilled dynamic font atlas) gets an identity with no texels");
             AMaterialThatWritesNoColourHidesTheQuads();
             AStencilWritingMaterialThatWritesNoColourKeepsItsTextureIdentity();
+            ANativelyDrawnStencilMaskIsLeftOut();
             ADistanceFieldMaterialMarksItsAtlas();
             Console.WriteLine("PASS: a CanvasRenderer whose material writes no colour (a hidden mask graphic) gets an identity with no texels");
         }
@@ -254,15 +255,47 @@ internal static class CanvasRendererGraphicsTests
     {
         var renderer = NewRenderer();
         var texture = new Texture2D(2, 2);
-        var mask = new Material(Canvas.GetDefaultCanvasMaterial());
+        renderer.materialCount = 1;
+        renderer.SetMaterial(StencilMask(GameMaskShader()), 0);
+        renderer.SetTexture(texture);
+        Ensure(Read(renderer).Info.texture == texture.RendererIdentity,
+            "a colourless game-shader material that writes stencil keeps the real texture identity so its draw is submitted");
+    }
+
+    private static Shader GameMaskShader() =>
+        DisunityHost.DeclareShader("Test/CanvasRendererGraphics/Mask", new ShaderDeclaration(3000, 1, 1, ["Pass"]), _ => { }, "shaders.bundle", 12);
+
+    private static Material StencilMask(Shader shader)
+    {
+        var mask = new Material(shader);
         mask.SetInt("_ColorMask", 0);
         mask.SetInt("_StencilOp", 2);
         mask.SetInt("_StencilWriteMask", 1);
+        return mask;
+    }
+
+    private static void ANativelyDrawnStencilMaskIsLeftOut()
+    {
+        var engine = Canvas.GetDefaultCanvasMaterial().shader;
+        EnsureMaskLeftOut(engine, "a colourless UI/Default mask that writes stencil is left out");
+        var sourceless = DisunityHost.DeclareShader("Test/CanvasRendererGraphics/Sourceless", new ShaderDeclaration(3000, 1, 1, ["Pass"]), _ => { });
+        EnsureMaskLeftOut(sourceless, "a colourless stencil mask on a shader without a source is left out");
+        // A player's UI/Default has a source. A second shader object of that name leaves the registered one without it.
+        var sourced = new Shader("UI/Default");
+        sourced.SetSource("shaders.bundle", 13);
+        EnsureMaskLeftOut(sourced, "a colourless stencil mask on a UI/Default shader that has a source is left out");
+    }
+
+    private static void EnsureMaskLeftOut(Shader shader, string expectation)
+    {
+        var renderer = NewRenderer();
+        var texture = new Texture2D(2, 2);
         renderer.materialCount = 1;
-        renderer.SetMaterial(mask, 0);
+        renderer.SetMaterial(StencilMask(shader), 0);
         renderer.SetTexture(texture);
-        Ensure(Read(renderer).Info.texture == texture.RendererIdentity,
-            "a colourless material that writes stencil keeps the real texture identity so its draw is submitted");
+        var held = Read(renderer).Info.texture;
+        Ensure(held >= DisunityHost.FirstPlayerTextureIdentity && held != texture.RendererIdentity && DisunityHost.PlayerTexture(held) is null,
+            expectation);
     }
 
     private static unsafe uint StoredSpread(ulong identity)

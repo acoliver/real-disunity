@@ -28,6 +28,14 @@ pub(crate) fn graphic_textures(plan: &UiPresentation) -> impl Iterator<Item = u6
     })
 }
 
+/// The render textures the UI's draws read.
+pub(crate) fn target_textures(plan: &UiPresentation) -> impl Iterator<Item = RenderTextureId> + '_ {
+    plan.draws.iter().filter_map(|draw| match draw.texture {
+        Some(UiTexture::Target(id)) => Some(id),
+        _ => None,
+    })
+}
+
 /// The screen the UI is drawn over.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Screen {
@@ -56,8 +64,9 @@ pub(crate) struct PlayerUi {
     /// The expanded glyph atlases of the last overlay, shared with the next one while unchanged.
     coverage: CoverageCache,
     frame: Option<UiFrame>,
-    /// The render textures the last offer could not give, whose draws the next preparation leaves
-    /// out at once so the frame's runs match the overlay's.
+    /// The render textures the last offer could not give. Each preparation whose plan reads one
+    /// leaves its draws out, so the frame's runs match the overlay's, and the host is asked about
+    /// it again every frame until it can give it.
     gone: BTreeSet<RenderTextureId>,
     #[cfg(test)]
     pub(crate) updates: u64,
@@ -72,11 +81,19 @@ impl PlayerUi {
         self.plan = None;
     }
 
-    /// Leaves out of `plan` the draws that cannot be drawn now and builds the UI frame of the
-    /// runs of those that a game's shader draws, before the player records its frame so that the
-    /// frame can carry the UI frame's work. [`Self::update`] builds the overlay from the plan
-    /// after the render textures were offered, and builds the frame again only when that plan
-    /// or screen differs from the preparation.
+    /// The render textures [`Self::offer_targets`] needs an answer for besides those the prepared
+    /// plan reads.
+    pub(crate) fn gone(&self) -> &BTreeSet<RenderTextureId> {
+        &self.gone
+    }
+
+    /// Leaves out of `plan` the draws that cannot be drawn now, those over a texture of
+    /// [`Self::gone`] among them, and builds the UI frame of the runs of those that a game's
+    /// shader draws, before the player records its frame so that the frame can carry the UI
+    /// frame's work. [`Self::update`] builds the overlay from the plan after the render textures
+    /// were offered, and builds the frame again only when that plan or screen differs from the
+    /// preparation. A texture no draw of `plan` reads is forgotten first, so a draw that returns
+    /// later is prepared and offered again.
     pub(crate) fn prepare(
         &mut self,
         plan: &mut UiPresentation,
@@ -85,6 +102,8 @@ impl PlayerUi {
         player: &PlayerTextures,
         mut report: impl FnMut(String),
     ) -> Result<(), String> {
+        self.gone
+            .retain(|id| target_textures(plan).any(|read| read == *id));
         plan.draws.retain(|draw| match draw.texture {
             Some(UiTexture::Target(id)) => !self.gone.contains(&id),
             _ => true,
@@ -171,7 +190,9 @@ impl PlayerUi {
     /// read for the viewer to bind. A draw over a missing or unavailable texture is left out and
     /// the texture named once. A draw over a texture no frame has written yet stays in, the texture
     /// is named once, and it samples as transparent until a frame draws it. Draws with and without
-    /// a material follow the same rule.
+    /// a material follow the same rule. `offers` also answers for the textures of
+    /// [`Self::gone`]: one still unavailable stays there, and the next preparation keeps the draws
+    /// of one the host can give again.
     pub(crate) fn offer_targets(
         &mut self,
         plan: &mut UiPresentation,
@@ -179,20 +200,16 @@ impl PlayerUi {
         mut report: impl FnMut(String),
     ) -> Vec<UiTarget> {
         self.materials.admit(plan);
-        let read: BTreeSet<_> = plan
-            .draws
-            .iter()
-            .filter_map(|draw| match draw.texture {
-                Some(UiTexture::Target(id)) => Some(id),
-                _ => None,
-            })
-            .collect();
+        let read: BTreeSet<_> = target_textures(plan).collect();
         let mut shown = Vec::new();
         let mut gone = BTreeMap::new();
-        for (id, offer) in offers.into_iter().filter(|(id, _)| read.contains(id)) {
+        for (id, offer) in offers {
             match offer {
-                UiOffer::Written(target) => shown.push(target),
-                UiOffer::Unwritten(target) => {
+                UiOffer::Unavailable(reason) if read.contains(&id) || self.gone.contains(&id) => {
+                    gone.insert(id, reason);
+                }
+                UiOffer::Written(target) if read.contains(&id) => shown.push(target),
+                UiOffer::Unwritten(target) if read.contains(&id) => {
                     if self.reported.insert((UiTexture::Target(id), "unwritten")) {
                         report(format!(
                             "UI render texture {id:?} shows nothing until a frame draws it"
@@ -200,9 +217,7 @@ impl PlayerUi {
                     }
                     shown.push(target);
                 }
-                UiOffer::Unavailable(reason) => {
-                    gone.insert(id, reason);
-                }
+                _ => {}
             }
         }
         plan.draws.retain(|draw| {

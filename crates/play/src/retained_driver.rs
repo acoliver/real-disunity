@@ -890,7 +890,7 @@ impl PlayerRetainedDriver {
     /// Offers the viewer the render textures the UI's draws read, as the player's device holds them
     /// now, and takes out the draws whose texture cannot be shown.
     pub(super) fn offer_ui_textures(&mut self, viewer: &mut RetainedHost, ui: &mut UiPresentation) {
-        let offers = self.gpu.ui_offers(&self.host, ui);
+        let offers = self.gpu.ui_offers(&self.host, ui, self.ui.gone());
         let targets = self
             .ui
             .offer_targets(ui, offers, |message| eprintln!("{message}"));

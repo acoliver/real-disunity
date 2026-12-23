@@ -47,6 +47,7 @@ internal static partial class ParticleSystemTests
         PlannedValuesLoadInBothOrders();
         PlannedGradientModes();
         AnUnknownPlannedModeFails();
+        AnUnknownInfinityModeFailsOnlyInACurveTheModeUses();
     }
 
     private static void PlannedValuesLoadInBothOrders()
@@ -88,6 +89,25 @@ internal static partial class ParticleSystemTests
         Expect.That(failure.Message.Contains("ParticleSystemGradientMode 5"), $"the failure names the mode, got {failure.Message}");
     }
 
+    private static void AnUnknownInfinityModeFailsOnlyInACurveTheModeUses()
+    {
+        var options = new SceneLoadOptions(typeof(ParticleSystemTests).Assembly, _ => []);
+        var system = SpacelessSystem((int)ParticleSystemGradientMode.Color);
+        system["start_delay"] = PlannedCurve(1, ParticleSystemCurveMode.Constant, infinity: 4);
+        using (var loaded = DisunityHost.LoadScene(Plan(PlannedObject("unused", system)), options))
+        {
+            var delay = loaded.Objects[0].GetComponent<ParticleSystem>()!.main.startDelay;
+            Expect.Near(1.5f, delay.Evaluate(0.5f, 0.5f), "a constant loads beside unused curves with an unknown infinity mode");
+        }
+        foreach (var mode in new[] { ParticleSystemCurveMode.Curve, ParticleSystemCurveMode.TwoCurves })
+        {
+            system["start_delay"] = PlannedCurve(1, mode, infinity: 4);
+            var used = Plan(PlannedObject("used", system));
+            var failure = Expect.Catch<SceneLoadException>(() => DisunityHost.LoadScene(used, options), $"{mode}: an unknown infinity mode in a used curve fails the load");
+            Expect.That(failure.Message.Contains("curve infinity mode 4"), $"the failure names the infinity mode, got {failure.Message}");
+        }
+    }
+
     private static string Plan(params object[] objects) => JsonSerializer.Serialize(new
     {
         scene = "particles", assets = Array.Empty<object>(), sprites = Array.Empty<object>(), textures = Array.Empty<object>(),
@@ -104,7 +124,7 @@ internal static partial class ParticleSystemTests
         new { time, value, in_slope = slopes.In, out_slope = slopes.Out, weighted_mode = weightedMode, in_weight = weights.In, out_weight = weights.Out };
 
     /// <summary>The upper curve is the line 1 + 2t and the lower one 4 + 4t.</summary>
-    private static object PlannedCurve(int number, ParticleSystemCurveMode mode, bool empty = false) => new
+    private static object PlannedCurve(int number, ParticleSystemCurveMode mode, bool empty = false, int infinity = 2) => new
     {
         mode = (int)mode,
         scalar_max = number + 0.5f,
@@ -112,12 +132,12 @@ internal static partial class ParticleSystemTests
         max_curve = new
         {
             keys = empty ? [] : new[] { PlannedKey(0f, 1f, (0.5f, 2f), 0, (0.1f, 0.2f)), PlannedKey(1f, 3f, (2f, 0.75f), 1, (0.3f, 0.4f)) },
-            pre_infinity = 2, post_infinity = 2, rotation_order = number,
+            pre_infinity = infinity, post_infinity = infinity, rotation_order = number,
         },
         min_curve = new
         {
             keys = empty ? [] : new[] { PlannedKey(0f, 4f, (0.25f, 4f), 2, (0.15f, 0.25f)), PlannedKey(1f, 8f, (4f, 1.25f), 0, (0.35f, 0.45f)) },
-            pre_infinity = 2, post_infinity = 2, rotation_order = number + 100,
+            pre_infinity = infinity, post_infinity = infinity, rotation_order = number + 100,
         },
     };
 

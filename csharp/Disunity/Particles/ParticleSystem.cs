@@ -40,6 +40,12 @@ public sealed partial class ParticleSystem : NativeComponent
 {
     private enum PlayState { Stopped, Playing, Paused }
 
+    /// <summary>What a system has already logged as not simulated.</summary>
+    [Flags]
+    private enum Warned { None = 0, RateOverDistance = 1, ShapeType = 2, BoxThickness = 4, SimulationSpace = 8 }
+
+    private Warned _warned;
+
     private readonly ParticleSettings _settings = new();
     private readonly List<Particle> _particles = [];
     private PlayState _state = PlayState.Stopped;
@@ -207,6 +213,13 @@ public sealed partial class ParticleSystem : NativeComponent
 
     private IEnumerable<ParticleSystem> Children(bool withChildren) =>
         withChildren ? GetComponentsInChildren<ParticleSystem>(true) : [this];
+
+    private void WarnOnce(Warned what, string message)
+    {
+        if ((_warned & what) != 0) return;
+        _warned |= what;
+        Debug.LogWarning($"ParticleSystem '{name}': {message}", this);
+    }
 
     private void Each(bool withChildren, Action<ParticleSystem> action)
     {

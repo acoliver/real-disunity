@@ -11,8 +11,6 @@ public sealed partial class ParticleSystem
     // The fraction of a particle that the rate over time has earned and not yet emitted.
     private float _owed;
 
-    private bool _distanceLogged;
-
     /// <summary>The emitting part of a step. It begins at system time <c>From</c> and lasts <c>Emitting</c> seconds,
     /// and the step ends <c>Left</c> seconds after <c>From</c>, later than the emission when a system that does not
     /// loop reaches its duration inside the step.</summary>
@@ -137,11 +135,9 @@ public sealed partial class ParticleSystem
 
     private void LogRateOverDistance()
     {
-        if (_distanceLogged) return;
         var rate = emission.rateOverDistance;
         if (rate.mode == ParticleSystemCurveMode.Constant && rate.constant == 0f) return;
-        _distanceLogged = true;
-        Debug.LogWarning($"ParticleSystem '{name}': rate over distance is not simulated", this);
+        WarnOnce(Warned.RateOverDistance, "rate over distance is not simulated");
     }
 
     private void EmitBursts(in Window window)

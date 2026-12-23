@@ -26,9 +26,6 @@ namespace UnityEngine;
 /// </summary>
 public sealed partial class ParticleSystem
 {
-    private bool _shapeLogged;
-    private bool _thicknessLogged;
-
     /// <summary>A birth's place and its direction of length 1.</summary>
     private readonly record struct ShapePoint(Vector3 Point, Vector3 Direction);
 
@@ -124,19 +121,13 @@ public sealed partial class ParticleSystem
 
     private ShapePoint Unsimulated(ParticleSystemShapeType type)
     {
-        if (!_shapeLogged)
-        {
-            _shapeLogged = true;
-            Debug.LogWarning($"ParticleSystem '{name}': shape type {type} is not simulated", this);
-        }
+        WarnOnce(Warned.ShapeType, $"shape type {type} is not simulated");
         return new(Vector3.zero, Vector3.forward);
     }
 
     private void LogBoxThickness(ShapeModule settings)
     {
-        if (_thicknessLogged || settings.boxThickness == Vector3.zero) return;
-        _thicknessLogged = true;
-        Debug.LogWarning($"ParticleSystem '{name}': box thickness is not simulated", this);
+        if (settings.boxThickness != Vector3.zero) WarnOnce(Warned.BoxThickness, "box thickness is not simulated");
     }
 
     /// <summary>A number from -0.5 up to 0.5.</summary>

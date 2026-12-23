@@ -15,8 +15,6 @@ namespace UnityEngine;
 /// </summary>
 public sealed partial class ParticleSystem
 {
-    private bool _customSpaceLogged;
-
     /// <summary>The scale of a particle's movement and size: 1 when the scaling mode is Shape.</summary>
     internal Vector3 ParticleScale => main.scalingMode switch
     {
@@ -35,16 +33,12 @@ public sealed partial class ParticleSystem
         {
             return (shapeOnly ? Vector3.Scale(birth.Point, transform.lossyScale) : birth.Point, velocity);
         }
-        if (space == ParticleSystemSimulationSpace.Custom) LogCustomSpace();
+        if (space == ParticleSystemSimulationSpace.Custom)
+        {
+            WarnOnce(Warned.SimulationSpace, "custom simulation space is not simulated, using world space");
+        }
         var (turn, scale) = (transform.rotation, ParticleScale);
         var offset = Vector3.Scale(birth.Point, shapeOnly ? transform.lossyScale : scale);
         return (transform.position + turn * offset, turn * Vector3.Scale(velocity, scale));
-    }
-
-    private void LogCustomSpace()
-    {
-        if (_customSpaceLogged) return;
-        _customSpaceLogged = true;
-        Debug.LogWarning($"ParticleSystem '{name}': custom simulation space is not simulated, using world space", this);
     }
 }

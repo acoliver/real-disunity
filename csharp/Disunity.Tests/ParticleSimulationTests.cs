@@ -52,6 +52,8 @@ internal static partial class ParticleSimulationTests
         Console.WriteLine("PASS: a clone starts fresh from its source's settings");
         RunShapeTests();
         RunSpaceTests();
+        RunMotionTests();
+        RunNoiseTests();
     }
 
     private static void InWorlds(Action[] tests)

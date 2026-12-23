@@ -1,6 +1,5 @@
-//! The session-driven counterpart of [`crate::window_script::WindowScript`]: turns come
-//! from a [`crate::session_protocol::Session`] queue instead of a scheduled `PlayerWindow`.
-//! `next` and `advance` mirror `WindowScript::next` and `WindowScript::advance`.
+//! Socket commands decide when to advance. The window script supplies scheduled inputs and
+//! advances the host. Only socket commands own replies.
 //!
 //! A `step {ticks}` advances that many updates at the fixed step. A command waiting on a
 //! capture holds the turn. `run_until` checks its condition after each presented update and
@@ -8,11 +7,11 @@
 //! clock (`DisunityHost::input_time`).
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 use std::time::Duration;
 
 use crate::session_protocol::{
-    Condition, KeyAction, Session, SessionCommand, SessionResult, SessionTurn,
+    Condition, KeyAction, Session, SessionCommand, SessionResult, SessionTurn, SessionWait,
 };
 use worldrunner_disunity_runtime::{DisunityHost, HostError};
 use worldrunner_scene_viewer::RetainedTick;
@@ -29,17 +28,10 @@ pub(crate) struct SessionScript {
     pending_capture: Option<PathBuf>,
     capture_requested: bool,
     pending_pointer: VecDeque<PointerEvent>,
-    pending_wait: Option<PendingWait>,
     pending_ui: Option<SessionCommand>,
     pending_step: bool,
+    outstanding: bool,
     quit: bool,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct PendingWait {
-    pub(crate) condition: Condition,
-    pub(crate) timeout_ticks: u64,
-    pub(crate) elapsed: u64,
 }
 
 impl SessionScript {
@@ -57,43 +49,10 @@ impl SessionScript {
             pending_capture: None,
             capture_requested: false,
             pending_pointer: VecDeque::new(),
-            pending_wait: None,
             pending_ui: None,
             pending_step: false,
+            outstanding: false,
             quit: false,
-        }
-    }
-
-    /// Seeds the queue with the existing `--key`, `--click` and `--capture` flags, turned
-    /// into commands for the same queue as socket commands. Keys keep their codes; the
-    /// caller maps a code back to a name before enqueueing, so the script only sees
-    /// `SessionCommand`s.
-    pub(crate) fn seed_window(
-        &mut self,
-        keys: &[(u64, u16, bool)],
-        clicks: &[(u64, f64, f64)],
-        captures: &[(u64, PathBuf)],
-    ) {
-        for (_, code, pressed) in keys {
-            self.session.enqueue(SessionCommand::Key {
-                name: format!("key{code}"),
-                action: if *pressed {
-                    KeyAction::Down
-                } else {
-                    KeyAction::Up
-                },
-            });
-        }
-        for (_, x, y) in clicks {
-            self.session.enqueue(SessionCommand::Click {
-                x: *x,
-                y: *y,
-                button: "left".into(),
-            });
-        }
-        for (_, path) in captures {
-            self.session
-                .enqueue(SessionCommand::Capture { path: path.clone() });
         }
     }
 
@@ -117,8 +76,17 @@ impl SessionScript {
         self.pending_capture.clone()
     }
 
-    pub(crate) fn pending_wait(&self) -> Option<&PendingWait> {
-        self.pending_wait.as_ref()
+    pub(crate) fn pending_wait(&self) -> Option<&Condition> {
+        self.session.active_wait().map(SessionWait::condition)
+    }
+
+    // The viewer can ask for another update before presenting the final allowed tick.
+    // A zero-tick wait expires in next_turn without an update to present.
+    fn final_wait(&self) -> Option<&Condition> {
+        self.session
+            .active_wait()
+            .filter(|wait| wait.elapsed() > 0 && wait.elapsed() >= wait.timeout_ticks())
+            .map(SessionWait::condition)
     }
 
     pub(crate) fn take_pending_ui(&mut self) -> Option<SessionCommand> {
@@ -130,13 +98,12 @@ impl SessionScript {
     /// step per update until the caller completes or times out the wait.
     pub(crate) fn next(&mut self, _tick: &RetainedTick) -> Turn {
         self.poll_inbox();
-        if self.pending_capture.is_some() || self.quit {
+        if self.pending_capture() || self.quit || self.final_wait().is_some() {
             return Turn::Held;
         }
-        if self.pending_wait.is_some() {
-            return self.advance_wait();
-        }
-        if !self.pending_pointer.is_empty() {
+        if self.session.active_wait().is_none() && !self.pending_pointer.is_empty() {
+            // A pointer turn belongs to no step or wait, so a refusal of this
+            // update must not error one queued behind it.
             let frame = self.advanced;
             self.advanced += 1;
             return Turn::Advance {
@@ -148,14 +115,13 @@ impl SessionScript {
         }
         match self.session.next_turn(false) {
             SessionTurn::Held => {
-                if self.pending_step && self.session.is_idle() {
-                    self.pending_step = false;
-                    self.reply_ok_no_host(None);
-                }
+                // A step finishes on the presentation of its final update, in
+                // `after_presented`. Replying here would acknowledge a step
+                // whose update may still be on the render thread.
                 Turn::Held
             }
             SessionTurn::Advance { .. } => {
-                self.mirror_wait();
+                self.outstanding = true;
                 let frame = self.advanced;
                 self.advanced += 1;
                 Turn::Advance {
@@ -166,75 +132,20 @@ impl SessionScript {
                 }
             }
             SessionTurn::TimedOut { condition } => {
-                self.pending_wait = None;
                 self.reply_error(format!("condition timed out: {condition}"));
                 Turn::Held
             }
         }
     }
 
-    fn advance_wait(&mut self) -> Turn {
-        let Some(wait) = &self.pending_wait else {
-            return Turn::Held;
-        };
-        if wait.elapsed >= wait.timeout_ticks {
-            let name = wait.condition.name();
-            self.pending_wait = None;
-            self.reply_error(format!("condition timed out: {name}"));
-            return Turn::Held;
-        }
-        let frame = self.advanced;
-        self.advanced += 1;
-        if let Some(wait) = &mut self.pending_wait {
-            wait.elapsed += 1;
-        }
-        Turn::Advance {
-            frame,
-            keys: Vec::new(),
-            pointer_events: Vec::new(),
-            step: self.fixed_dt,
-        }
-    }
-
-    /// Mirrors the session's own `run_until` wait into `pending_wait`, so `next` advances
-    /// one step per update and the caller can check the condition after each presentation.
-    fn mirror_wait(&mut self) {
-        if self.pending_wait.is_none()
-            && let Some(wait) = self.session.active_wait().cloned()
-        {
-            self.pending_wait = Some(PendingWait {
-                condition: wait.condition().clone(),
-                timeout_ticks: wait.timeout_ticks(),
-                elapsed: wait.elapsed(),
-            });
-        }
-    }
-
-    /// Delivers a turn to the host, mirroring `WindowScript::advance`: due commands that
-    /// carry input are pushed before the step, then the host advances by the turn's step.
-    pub(crate) fn advance(
-        &mut self,
-        host: &mut DisunityHost,
-        turn: &Turn,
-    ) -> Result<(), PlayError> {
-        let Turn::Advance { step, .. } = turn else {
-            return Ok(());
-        };
-        self.apply_pending(host)?;
-        let nanos = u64::try_from(step.as_nanos())
-            .map_err(|_| PlayError::Invalid("frame delta too long".into()))?;
-        host.advance_with_render_span(nanos, 1_000_000_000, || {
-            worldrunner_scene_viewer::cpu_profile::CpuProfile::span("managed_render")
-        })?;
-        Ok(())
-    }
-
     pub(crate) fn apply_pending(&mut self, host: &mut DisunityHost) -> Result<(), PlayError> {
-        for command in self.session.take_due() {
-            self.apply_due(host, &command)?;
-        }
+        // A newly accepted click starts on its next advancing turn. Popping its press
+        // on the held command turn would give both edges the same host timestamp.
         if let Some(event) = self.pending_pointer.pop_front() {
             push_pointer(host, event)?;
+        }
+        for command in self.session.take_due() {
+            self.apply_due(host, &command)?;
         }
         Ok(())
     }
@@ -247,7 +158,8 @@ impl SessionScript {
         match command {
             SessionCommand::Key { name, action } => {
                 let Some(code) = key_code(name) else {
-                    return Err(PlayError::Invalid(format!("unknown key `{name}`")));
+                    self.reply_error(format!("unknown key `{name}`"));
+                    return Ok(());
                 };
                 match action {
                     KeyAction::Down => push_key(host, code, true)?,
@@ -257,25 +169,32 @@ impl SessionScript {
                         push_key(host, code, false)?;
                     }
                 }
+                self.reply_ok(host, None);
             }
             SessionCommand::Text { text } => {
-                push_text(host, &TextInput::Commit(text.clone()))?;
+                match push_text(host, &TextInput::Commit(text.clone())) {
+                    Ok(()) => self.reply_ok(host, None),
+                    Err(PlayError::Host(HostError::Native { message, .. })) => {
+                        self.reply_error(message);
+                    }
+                    Err(error) => return Err(error),
+                }
             }
             SessionCommand::Pointer { x, y } => {
                 push_pointer(host, PointerEvent::Moved([*x, *y]))?;
+                self.reply_ok(host, None);
             }
             SessionCommand::Click { x, y, button } => {
-                let button = parse_button(button)?;
-                self.pending_pointer
-                    .push_back(PointerEvent::Moved([*x, *y]));
-                self.pending_pointer.push_back(PointerEvent::Button {
-                    button,
-                    pressed: true,
-                });
-                self.pending_pointer.push_back(PointerEvent::Button {
-                    button,
-                    pressed: false,
-                });
+                let Some(parsed) = parse_button(button) else {
+                    self.reply_error(format!("unknown pointer button `{button}`"));
+                    return Ok(());
+                };
+                push_pointer(host, PointerEvent::Moved([*x, *y]))?;
+                self.pending_pointer.extend(button_edges(parsed));
+                self.reply_ok(host, None);
+            }
+            SessionCommand::Capture { .. } if self.advanced == 0 => {
+                self.reply_error("capture requires a completed update".into());
             }
             SessionCommand::Capture { path } => {
                 self.pending_capture = Some(path.clone());
@@ -294,20 +213,50 @@ impl SessionScript {
         Ok(())
     }
 
-    /// Records a delivered capture and replies with the frame and clock.
-    pub(crate) fn capture_delivered(&mut self, host: &DisunityHost) {
+    /// Clears the claimed capture and replies with its result exactly once.
+    pub(crate) fn finish_capture(&mut self, host: &DisunityHost, result: Result<(), String>) {
+        if !self.capture_requested {
+            return;
+        }
         self.pending_capture = None;
         self.capture_requested = false;
-        self.reply_ok(host, None);
+        match result {
+            Ok(()) => self.reply_ok(host, None),
+            Err(error) => self.reply_error(error),
+        }
+    }
+
+    /// The viewer discarded the update in flight. If it belonged to a step or
+    /// a wait, reply with the refusal once, discard the rest of that step or
+    /// wait without replaying it, and keep the consumed tick. A refusal with
+    /// no step or wait in flight (a held frame) replies nothing.
+    pub(crate) fn refused_submission(&mut self) {
+        if !self.outstanding {
+            return;
+        }
+        self.outstanding = false;
+        if self.session.active_wait().is_some() {
+            self.session.complete_wait();
+            self.reply_error("settings refused: update discarded before presentation".into());
+            return;
+        }
+        if self.pending_step {
+            self.pending_step = false;
+            self.session.cancel_remaining();
+            self.reply_error("settings refused: update discarded before presentation".into());
+        }
     }
 
     /// Called after each presented update: completes a `run_until` wait whose condition
     /// the caller checked against the live UI tree, and reports the result.
     pub(crate) fn after_presented(&mut self, condition_met: bool) {
-        if condition_met {
-            self.pending_wait = None;
+        self.outstanding = false;
+        if condition_met && self.session.active_wait().is_some() {
             self.session.complete_wait();
             self.reply_ok_no_host(None);
+        } else if let Some(condition) = self.final_wait().map(Condition::name) {
+            self.session.complete_wait();
+            self.reply_error(format!("condition timed out: {condition}"));
         } else if self.pending_step && self.session.is_idle() {
             self.pending_step = false;
             self.reply_ok_no_host(None);
@@ -423,15 +372,25 @@ impl SessionScript {
         loop {
             match self.inbox.try_recv() {
                 Ok(SessionCommand::Quit) => {
-                    self.quit = true;
-                    self.reply_ok_no_host(None);
+                    if !self.quit {
+                        self.quit = true;
+                        self.reply_ok_no_host(None);
+                    }
                 }
                 Ok(command @ SessionCommand::Step { .. }) => {
                     self.pending_step = true;
                     self.session.enqueue(command);
                 }
                 Ok(command) => self.session.enqueue(command),
-                Err(_) => break,
+                Err(TryRecvError::Disconnected) => {
+                    // Sole-client disconnect: no sender remains, so no further
+                    // command can arrive. Request exit at this turn without
+                    // advancing or manufacturing a reply. Already-queued
+                    // commands are abandoned with the disconnect.
+                    self.quit = true;
+                    return;
+                }
+                Err(TryRecvError::Empty) => break,
             }
         }
     }
@@ -503,28 +462,22 @@ pub(crate) fn label_click(
     let centre = [f64::from(x + width / 2.0), f64::from(y + height / 2.0)];
     Ok((
         target.clone(),
-        vec![
-            PointerEvent::Moved(centre),
-            PointerEvent::Button {
-                button: PointerButton::Left,
-                pressed: true,
-            },
-            PointerEvent::Button {
-                button: PointerButton::Left,
-                pressed: false,
-            },
-        ],
+        std::iter::once(PointerEvent::Moved(centre))
+            .chain(button_edges(PointerButton::Left))
+            .collect(),
     ))
 }
 
-fn parse_button(name: &str) -> Result<PointerButton, PlayError> {
+fn button_edges(button: PointerButton) -> [PointerEvent; 2] {
+    [true, false].map(|pressed| PointerEvent::Button { button, pressed })
+}
+
+fn parse_button(name: &str) -> Option<PointerButton> {
     match name {
-        "left" => Ok(PointerButton::Left),
-        "right" => Ok(PointerButton::Right),
-        "middle" => Ok(PointerButton::Middle),
-        other => Err(PlayError::Invalid(format!(
-            "unknown pointer button `{other}`"
-        ))),
+        "left" => Some(PointerButton::Left),
+        "right" => Some(PointerButton::Right),
+        "middle" => Some(PointerButton::Middle),
+        _ => None,
     }
 }
 

@@ -78,7 +78,14 @@ fn main() {
     let mut driver = Driver::default();
     if mode.ends_with("windowless") {
         let mut run = host.windowless(&mut driver, None).unwrap();
-        assert!(run.frame().unwrap());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !run.frame().unwrap() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "windowless draw timed out"
+            );
+            std::thread::yield_now();
+        }
         run.shutdown().unwrap();
     } else if reject {
         assert!(matches!(

@@ -230,6 +230,15 @@ impl CaptureEvent {
     }
 }
 
+/// Main's counts of requested captures, readable while the render thread holds the host.
+#[derive(Default)]
+pub(crate) struct CaptureCounts {
+    /// Requested and not yet delivered to the driver.
+    pub(crate) undelivered: usize,
+    /// Requested and not yet attached to a submitted frame, as last returned by the renderer.
+    pub(crate) waiting: usize,
+}
+
 pub(crate) struct Captures {
     pub(crate) submitted_sample: Option<u64>,
     pub waiting: VecDeque<(u64, u64, bool)>,
@@ -605,6 +614,15 @@ impl RetainedHost {
         Ok(())
     }
 
+    pub(crate) fn capture_pending(&self) -> bool {
+        self.capture_counts.undelivered != 0
+    }
+
+    /// Whether a requested capture still waits for the frame that takes it.
+    pub(crate) fn capture_waiting(&self) -> bool {
+        self.capture_counts.waiting != 0
+    }
+
     /// Configures the bound before issuing requests. Notifications count until delivered.
     pub fn with_capture_limit(mut self, limit: usize) -> Result<Self, super::ViewerError> {
         if limit == 0
@@ -711,10 +729,12 @@ impl RetainedHost {
         let id = captures.next;
         captures.next = id.checked_add(1).expect("capture ID overflow");
         captures.outstanding.insert(id, generation);
+        self.capture_counts.undelivered += 1;
         self.render
             .captures
             .waiting
             .push_back((id, generation, require_pages));
+        self.capture_counts.waiting = self.render.captures.waiting.len();
         Ok(id)
     }
 

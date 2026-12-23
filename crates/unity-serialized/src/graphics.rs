@@ -91,7 +91,7 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
+    pub(crate) fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
         let game_object = r.pptr()?;
         let enabled = r.bool()?;
         let settings = RendererSettings::read(r)?;

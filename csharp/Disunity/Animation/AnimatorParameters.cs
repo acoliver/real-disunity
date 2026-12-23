@@ -7,6 +7,10 @@ namespace UnityEngine;
 public partial class Animator
 {
     private RuntimeAnimatorController? _controller;
+    // The controller handle this animator last wrote to the world, whether the
+    // assignment was the same reference or a new one. A same-reference assignment
+    // writes again when this handle no longer matches the registration.
+    private ulong _writtenControllerHandle;
     private ParameterTable _parameterTable = ParameterTable.Empty;
     // One slot per definition: integers directly, floats by bit representation, bools and triggers as 0 or 1.
     private int[] _parameterValues = [];
@@ -16,9 +20,50 @@ public partial class Animator
         get => _controller;
         set
         {
-            if (ReferenceEquals(_controller, value)) return;
+            if (ReferenceEquals(_controller, value))
+            {
+                // The same controller reference may have changed data since this
+                // animator last wrote it, so re-register and write again when the
+                // handle this animator holds no longer matches the registration.
+                // A controller without playback data writes 0 and stops playback,
+                // the same result a different name-only controller gives.
+                // Parameter values stay as they are.
+                if (Handle != 0 && Disunity.Hosting.DisunityHost.IsLoaded)
+                {
+                    try
+                    {
+                        var registered = value is { HasPlaybackData: true } ? AnimatorWorld.RegisterController(value) : 0UL;
+                        if (registered != _writtenControllerHandle)
+                        {
+                            AnimatorWorld.SetController(this, registered);
+                            _writtenControllerHandle = registered;
+                        }
+                    }
+                    catch (Disunity.Hosting.DisunityException error)
+                    {
+                        if (logWarnings) Debug.LogWarning($"Animator.runtimeAnimatorController was ignored: {error.Message}", this);
+                    }
+                }
+                return;
+            }
+            var parameters = value?.Parameters ?? ParameterTable.Empty;
+            if (Handle != 0 && Disunity.Hosting.DisunityHost.IsLoaded)
+            {
+                try
+                {
+                    // Name-only plans supply parameters but cannot keep a previous clip playing.
+                    var registered = value is { HasPlaybackData: true } ? AnimatorWorld.RegisterController(value) : 0UL;
+                    AnimatorWorld.SetController(this, registered);
+                    _writtenControllerHandle = registered;
+                }
+                catch (Disunity.Hosting.DisunityException error)
+                {
+                    if (logWarnings) Debug.LogWarning($"Animator.runtimeAnimatorController was ignored: {error.Message}", this);
+                    return;
+                }
+            }
             _controller = value;
-            ResetParameters(value?.Parameters ?? ParameterTable.Empty);
+            ResetParameters(parameters);
         }
     }
 

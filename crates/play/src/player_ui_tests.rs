@@ -161,11 +161,11 @@ fn conversion_failure_removes_the_image_and_later_storage_restores_it() {
     let id = FIRST_PLAYER_TEXTURE;
     let mut player = PlayerTextures::default();
     let mut ui = PlayerUi::default();
-    player.convert(id, &stored(1), &mut textures);
+    player.convert(id, &stored(1), None, &mut textures);
     assert!(changes(&mut ui, &plan, 64, &textures, &player));
     let mut short = stored(2);
     short.bytes.clear();
-    player.convert(id, &short, &mut textures);
+    player.convert(id, &short, None, &mut textures);
     let mut reports = vec![];
     for frame in 0..3 {
         let update = ui
@@ -181,7 +181,7 @@ fn conversion_failure_removes_the_image_and_later_storage_restores_it() {
             "UI image {id} is left out: texture conversion failed: a 1x1 RGBA32 texture holds 0 bytes but its base level needs 4"
         )]
     );
-    player.convert(id, &stored(3), &mut textures);
+    player.convert(id, &stored(3), None, &mut textures);
     assert!(!player.failures.contains_key(&id));
     assert!(changes(&mut ui, &plan, 64, &textures, &player));
     assert!(!changes(&mut ui, &plan, 64, &textures, &player));

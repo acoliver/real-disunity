@@ -1,17 +1,17 @@
 //! Test-only hooks of this module's types, kept out of the production impls.
 
 use super::*;
-use worldrunner_render_gpu::tasks::RenderTasks;
+use worldrunner_jobs::JobSystem;
 
 /// The pool the selection tests run on, as large as a frame's selection may use.
-pub(super) fn tasks() -> &'static RenderTasks {
+pub(super) fn tasks() -> &'static JobSystem {
     &pools()[2]
 }
 
 /// Pools of one, two and many threads, built once for every test.
-pub(super) fn pools() -> &'static [RenderTasks; 3] {
-    static POOLS: std::sync::OnceLock<[RenderTasks; 3]> = std::sync::OnceLock::new();
-    POOLS.get_or_init(|| [1, 2, 12].map(RenderTasks::new))
+pub(super) fn pools() -> &'static [JobSystem; 3] {
+    static POOLS: std::sync::OnceLock<[JobSystem; 3]> = std::sync::OnceLock::new();
+    POOLS.get_or_init(|| [1, 2, 12].map(JobSystem::new))
 }
 
 impl MeshSelection {

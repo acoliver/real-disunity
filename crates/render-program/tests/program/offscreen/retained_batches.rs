@@ -166,7 +166,9 @@ fn a_changed_buffer_metadata_or_exact_window_prevents_batch_replay() {
         .create_buffer("replacement", &[0; 1024])
         .unwrap();
     let replaced = check(&mut rig, &frame, (1, 1, 2));
-    last(&mut frame).metadata[0].1 += 4;
+    let mut metadata = last(&mut frame).metadata.to_vec();
+    metadata[0].1 += 4;
+    last(&mut frame).metadata = metadata.into();
     let changed = check(&mut rig, &frame, (1, 1, 2));
     assert_ne!(changed.uploads, replaced.uploads);
     let size = last(&mut frame).window.end;

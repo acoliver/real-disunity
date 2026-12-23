@@ -122,6 +122,7 @@ public static partial class DisunityHost
         }
         value.Handle = handle;
         value.gameObject = owner;
+        if (value is ParticleSystem system) system.ObserveAttachment();
         NativeComponents.Add(handle, value);
         if (value is RectTransform rect) owner.Transform = rect;
         AnnounceAttachment(value);

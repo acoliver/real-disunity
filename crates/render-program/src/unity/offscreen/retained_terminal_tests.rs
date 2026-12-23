@@ -933,5 +933,8 @@ fn physical_writer_lookup_does_not_require_an_export() {
     assert!(admitted.export_writer(resource, &texture).is_none());
 }
 
+#[path = "content_writer_test.rs"]
+mod content_writer_test;
+
 #[path = "replay_metrics_test.rs"]
 mod replay_metrics_test;

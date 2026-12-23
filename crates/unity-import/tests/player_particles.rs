@@ -65,6 +65,15 @@ fn system_bytes(spec: &system_support::SystemSpec) -> Vec<u8> {
 }
 
 fn renderer_bytes(mesh: PPtr, material: PPtr) -> Vec<u8> {
+    renderer_bytes_with_streams(mesh, material, &[], [0.0; 4])
+}
+
+fn renderer_bytes_with_streams(
+    mesh: PPtr,
+    material: PPtr,
+    streams: &[u8],
+    weights: [f32; 4],
+) -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
     w.pptr(ptr(4)).u8(1).bytes(&[0; 12]).align();
     w.i16(0).align().f32(0.0).u32(0).i32(0);
@@ -92,11 +101,15 @@ fn renderer_bytes(mesh: PPtr, material: PPtr) -> Vec<u8> {
         .u32(0)
         .f32(0.0)
         .f32(0.0);
-    w.i32(0).u32(0).i32(0);
+    w.i32(i32::try_from(streams.len()).unwrap());
+    for stream in streams {
+        w.u8(*stream);
+    }
+    w.align().u32(0).i32(0);
     for _ in 0..4 {
         w.pptr(mesh);
     }
-    w.floats(&[0.0; 4]);
+    w.floats(&weights);
     w.finish()
 }
 
@@ -189,6 +202,14 @@ fn plans_renderer_fields_and_material_slots() {
     assert_eq!(renderer["type"], "ParticleSystemRenderer");
     assert_eq!(renderer["max_particle_size"], 0.5);
     assert_eq!(renderer["materials"], json!([null]));
+}
+
+#[test]
+fn plans_renderer_vertex_streams_and_mesh_weights() {
+    let bytes = renderer_bytes_with_streams(ptr(0), ptr(0), &[3, 1, 4], [0.5, 0.25, 2.0, 4.0]);
+    let renderer = component(&planned(&default_spec(), bytes), 1);
+    assert_eq!(renderer["vertex_streams"], json!([3, 1, 4]));
+    assert_eq!(renderer["mesh_weights"], json!([0.5, 0.25, 2.0, 4.0]));
 }
 
 #[test]

@@ -590,5 +590,7 @@ pub(crate) fn plan_particle_renderer(
         alignment: renderer.alignment,
         pivot: renderer.pivot,
         meshes,
+        vertex_streams: renderer.vertex_streams.clone(),
+        mesh_weights: renderer.mesh_weights,
     }
 }

@@ -254,6 +254,9 @@ pub enum PlanComponent {
         alignment: i32,
         pivot: [f32; 3],
         meshes: Vec<Option<usize>>,
+        /// Stream codes in authored order.
+        vertex_streams: Vec<u8>,
+        mesh_weights: [f32; 4],
     },
     /// A skinned mesh renderer of a player scene or prefab: the asset index of its mesh, and
     /// the object index of each bone and of the root bone. A mesh or a bone the plan does not

@@ -17,6 +17,8 @@
 //! [`MaterialUniform`](crate::pipeline::MaterialUniform) and lent as a buffer, so there is one
 //! source of truth for its offsets.
 
+#[path = "program_bindings.rs"]
+mod bindings;
 #[path = "contour.rs"]
 mod contour;
 use std::collections::BTreeMap;
@@ -26,9 +28,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use worldrunner_render_plan::SceneBlendKind;
 
 use wgpu::{BindGroupLayout, Device, FrontFace, ShaderStages, TextureFormat};
-use worldrunner_render_program::binding::{
-    BindingAddress, ResourceBinding, ResourceKind, ResourceLayout,
-};
+use worldrunner_render_program::binding::{BindingAddress, ResourceKind, ResourceLayout};
 use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::module::{
     StageDeclarations, StageKind, StageModule, StageProgram, StageSource,
@@ -41,34 +41,12 @@ use worldrunner_render_program::variant::{FeatureId, FeatureSet};
 
 use super::game_material::GameMaterialProgram;
 use super::layout::GeometryLayout;
-use super::skin_source::{PALETTE_BINDING, skinned_source};
-use crate::pipeline::{MATERIAL_UNIFORM_BYTES, MaskCoverage, PipelineKey};
+use super::skin_source::skinned_source;
+use crate::pipeline::{MaskCoverage, PipelineKey};
 use crate::renderer::depth::DepthMode;
-use crate::skinning::PALETTE_ENTRY_BYTES;
-use crate::terrain::program::{
-    Family, Screen, declare, filtering, float, frame_bindings, object_shadow_bindings, read_only,
-};
-
-/// The engine semantics the material's bindings are filled from.
-pub(crate) mod semantic {
-    pub(crate) const MATERIAL: &str = "object.material";
-    pub(crate) const ALBEDO: &str = "object.albedo";
-    pub(crate) const NORMAL: &str = "object.normal";
-    pub(crate) const ROUGH_METAL: &str = "object.rough_metal";
-    pub(crate) const AMBIENT_OCCLUSION: &str = "object.ambient_occlusion";
-    pub(crate) const SELF_ILLUMINATION: &str = "object.self_illumination";
-    pub(crate) const SAMPLER: &str = "object.sampler";
-    pub(crate) const CONTACT_HEIGHTS: &str = "object.contact_heights";
-    pub(crate) const IMPOSTOR_DEPTH: &str = "object.impostor_depth";
-    pub(crate) const IMPOSTOR_BORDERS: &str = "object.impostor_borders";
-    pub(crate) const WIND_FIELD: &str = "object.wind_field";
-    /// The scene palette, bound in the programs of skinned geometry only.
-    pub(crate) const SKIN_PALETTE: &str = "object.skin_palette";
-    pub(crate) const DECLARED_UNPACK: &str = "scene.declared_unpack";
-    pub(crate) const INSTANCE_DATA: &str = "scene.instance_data";
-    /// Declared by the frame set in the contexts that write the object-motion residual.
-    pub(crate) const PREVIOUS_FRAME: &str = "scene.previous_frame";
-}
+use crate::terrain::program::{Family, Screen, declare, object_shadow_bindings, read_only};
+use bindings::object_frame_bindings;
+pub(crate) use bindings::{material_bindings_of, semantic};
 
 const VERTEX_ENTRY: &str = crate::shader::VERTEX_ENTRY_POINT;
 
@@ -107,107 +85,6 @@ impl PipelineKey {
             (false, masked) => crate::shader::fragment_entry_point(masked),
         }
     }
-}
-
-/// The bindings of the object's own set, the set 1 the material owns. Only the fragment stage
-/// reads the surface maps and the relief depth; the vertex stage reads the impostor borders and
-/// the wind field, and both read the material block, the sampler and the contact heights.
-pub(crate) fn material_bindings() -> Vec<ResourceBinding> {
-    use wgpu::TextureViewDimension::D2;
-    let (fragment, vertex, both) = (
-        ShaderStages::FRAGMENT,
-        ShaderStages::VERTEX,
-        ShaderStages::VERTEX_FRAGMENT,
-    );
-    let mut bindings = vec![declare(
-        BindingAddress { set: 1, binding: 0 },
-        semantic::MATERIAL,
-        both,
-        ResourceKind::Uniform {
-            min_size: MATERIAL_UNIFORM_BYTES as u64,
-        },
-    )];
-    for (binding, name) in [
-        (1, semantic::ALBEDO),
-        (2, semantic::NORMAL),
-        (3, semantic::ROUGH_METAL),
-        (4, semantic::AMBIENT_OCCLUSION),
-        (5, semantic::SELF_ILLUMINATION),
-    ] {
-        bindings.push(declare(
-            BindingAddress { set: 1, binding },
-            name,
-            fragment,
-            float(D2),
-        ));
-    }
-    bindings.push(declare(
-        BindingAddress { set: 1, binding: 6 },
-        semantic::SAMPLER,
-        both,
-        filtering(),
-    ));
-    bindings.push(declare(
-        BindingAddress { set: 1, binding: 7 },
-        semantic::CONTACT_HEIGHTS,
-        both,
-        read_only(CONTACT_HEADER_BYTES),
-    ));
-    bindings.push(declare(
-        BindingAddress { set: 1, binding: 8 },
-        semantic::IMPOSTOR_DEPTH,
-        fragment,
-        float(D2),
-    ));
-    bindings.push(declare(
-        BindingAddress { set: 1, binding: 9 },
-        semantic::IMPOSTOR_BORDERS,
-        vertex,
-        float(D2),
-    ));
-    bindings.push(declare(
-        BindingAddress {
-            set: 1,
-            binding: 10,
-        },
-        semantic::WIND_FIELD,
-        vertex,
-        float(D2),
-    ));
-    bindings
-}
-
-/// The bindings of the material set of `geometry`: the static ones, and for skinned geometry
-/// the scene palette, which only the vertex stage reads.
-pub(crate) fn material_bindings_of(geometry: GeometryLayout) -> Vec<ResourceBinding> {
-    let mut bindings = material_bindings();
-    if geometry.is_skinned() {
-        bindings.push(declare(
-            BindingAddress {
-                set: 1,
-                binding: PALETTE_BINDING,
-            },
-            semantic::SKIN_PALETTE,
-            ShaderStages::VERTEX,
-            read_only(PALETTE_ENTRY_BYTES),
-        ));
-    }
-    bindings
-}
-
-/// What the shader reads from the frame group, set 0: terrain's bindings and the previous-frame
-/// block that the velocity contexts' vertex stage reads.
-fn object_frame_bindings(limits: &wgpu::Limits, source: &str) -> ResourceLayout {
-    let mut bindings = frame_bindings(limits, source).bindings;
-    bindings.push(declare(
-        BindingAddress { set: 0, binding: 6 },
-        semantic::PREVIOUS_FRAME,
-        ShaderStages::VERTEX_FRAGMENT,
-        ResourceKind::Uniform {
-            min_size: PREVIOUS_FRAME_BYTES,
-        },
-    ));
-    ResourceLayout::new(bindings)
 }
 
 /// The stored shader text of a [`Description`]: an object context's [`StoredText`], or the

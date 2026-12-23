@@ -93,7 +93,11 @@ public sealed partial class ParticleSystem
             return module.enabled ? start * module.color.Evaluate(Age, Fixed(randomSeed)) : start;
         }
 
-        internal readonly float Age => startLifetime > 0f ? 1f - remainingLifetime / startLifetime : 0f;
+        /// <summary>The fraction of the lifetime passed, at which the modules read their curves. It is 0 when the
+        /// start lifetime is not above 0, and when the start or the remaining lifetime is not finite.</summary>
+        internal readonly float Age => startLifetime > 0f && float.IsFinite(startLifetime) && float.IsFinite(remainingLifetime)
+            ? 1f - remainingLifetime / startLifetime
+            : 0f;
 
         /// <summary>The random factor of a particle: its seed spread over [0, 1], so the same particle always evaluates the same.</summary>
         private static float Fixed(uint seed) => (seed % 1000u) / 999f;

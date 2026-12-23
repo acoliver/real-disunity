@@ -105,6 +105,15 @@ fn a_resource_the_frame_holds_is_the_view_a_pass_samples() {
 }
 
 #[test]
+fn a_reused_view_keeps_the_usages_a_created_one_has() {
+    let (device, _queue) = device();
+    let (views, raster) = compile(&device, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let attached = raster.color_views();
+    assert_eq!(attached[0].usage(), views[0].texture().usage());
+    assert_eq!(attached[0].format(), wgpu::TextureFormat::Rgba8UnormSrgb);
+}
+
+#[test]
 fn a_depth_stencil_view_hands_every_pass_the_same_depth_view_to_sample() {
     let (device, _queue) = device();
     let depth = texture(

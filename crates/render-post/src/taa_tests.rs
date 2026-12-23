@@ -76,6 +76,20 @@ fn taa_enables_the_hdr_path_but_needs_no_display_referred_intermediate() {
 }
 
 #[test]
+fn active_taa_is_only_present_for_the_taa_resolve() {
+    assert_eq!(
+        PostResolve::taa(0.9).active_taa(),
+        Some(TaaSettings::new(0.9))
+    );
+    assert_eq!(PostResolve::None.active_taa(), None);
+    assert_eq!(
+        PostResolve::fxaa(0.5, crate::FxaaQuality::default()).active_taa(),
+        None
+    );
+    assert_eq!(PostResolve::smaa(SmaaPreset::High).active_taa(), None);
+}
+
+#[test]
 fn taa_renders_with_the_default_sequence() {
     assert_eq!(
         PostResolve::taa(0.9).effective_jitter(),
@@ -96,4 +110,37 @@ fn other_resolves_render_unjittered() {
     ] {
         assert_eq!(resolve.effective_jitter(), None, "{resolve:?}");
     }
+}
+
+#[test]
+fn the_uniform_block_is_ninety_six_bytes_with_a_column_major_matrix_jitter_validity_and_depth_terms()
+ {
+    use crate::{TAA_UNIFORM_BYTES, TaaUniform};
+    let mut reprojection = [[0.0; 4]; 4];
+    for (c, column) in reprojection.iter_mut().enumerate() {
+        for (r, v) in column.iter_mut().enumerate() {
+            *v = f64::from(u8::try_from(c * 4 + r).unwrap());
+        }
+    }
+    let uniform = TaaUniform {
+        reprojection,
+        jitter_pixels: [0.25, -0.5],
+        history_valid: true,
+        depth_terms: [1.5, -0.25],
+    };
+    let bytes = uniform.to_bytes();
+    assert_eq!(TAA_UNIFORM_BYTES, 96);
+    assert_eq!(bytes.len(), 96);
+    let floats: Vec<f32> = bytes
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+        .collect();
+    let expected: Vec<f32> = (0..16u8).map(f32::from).collect();
+    assert_eq!(floats[..16], expected[..]);
+    assert_eq!(floats[16..], [0.25, -0.5, 1.0, 0.0, 1.5, -0.25, 0.0, 0.0]);
+    let none = TaaUniform {
+        history_valid: false,
+        ..uniform
+    };
+    assert_eq!(none.to_bytes()[72..76], [0; 4]);
 }

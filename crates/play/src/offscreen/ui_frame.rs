@@ -327,7 +327,8 @@ fn scratch_copies(run: &UiRun) -> (OffscreenWork, OffscreenWork) {
     )
 }
 
-/// Each span gets the run's clip and, when the player stored its image, a main texture.
+/// Each span gets the run's clip and, for a stored image or a render texture, a main texture.
+/// Both keep their rows bottom first, as the mesh's texture coordinates count them.
 /// The UI projection has no clip planes, so the view layer leaves `_ProjectionParams` unset.
 /// Supply its Y sign here before any material or global can provide the wrong row convention.
 fn span_properties(clip: [f32; 4], texture: Option<UiTexture>) -> ShaderProperties {
@@ -338,13 +339,18 @@ fn span_properties(clip: [f32; 4], texture: Option<UiTexture>) -> ShaderProperti
         ],
         ..ShaderProperties::default()
     };
-    if let Some(UiTexture::Image(identity)) = texture
-        && identity >= FIRST_PLAYER_TEXTURE
-    {
+    let bound = match texture {
+        Some(UiTexture::Image(identity)) if identity >= FIRST_PLAYER_TEXTURE => {
+            Some(TextureRef::Asset(identity))
+        }
+        Some(UiTexture::Target(id)) => Some(TextureRef::Render(id)),
+        _ => None,
+    };
+    if let Some(texture) = bound {
         block.textures.push((
             MAIN_TEXTURE.to_owned(),
             TextureSlot {
-                texture: TextureRef::Asset(identity),
+                texture,
                 ..TextureSlot::default()
             },
         ));

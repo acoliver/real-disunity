@@ -56,9 +56,9 @@ public sealed partial class CanvasRenderer
     /// or one of no size) gives an identity with no texels, so the frame leaves its quads out. So does a one-texel
     /// alpha texture, the placeholder atlas of a dynamic font that has drawn no glyph (the engine's choice: it holds no
     /// glyph shape). So does a renderer whose first material writes no colour channel, with one exception: a material
-    /// that writes stencil and whose shader the game supplies (it has a source and is not <c>UI/Default</c>) still
-    /// submits its graphic. The engine draws the other shaders' graphics itself and reads neither the colour mask nor
-    /// the stencil. An alpha texture drawn with a material that has a <c>_GradientScale</c> above one (a distance-field
+    /// that writes stencil and whose shader is <c>UI/Default</c> or has a source still submits its graphic. The engine
+    /// draws the other shaders' graphics itself and reads neither the colour mask nor the stencil. An alpha texture drawn
+    /// with a material that has a <c>_GradientScale</c> above one (a distance-field
     /// text material, whose scale is the atlas padding plus one) is marked as holding distance fields of spread scale
     /// minus one, so the renderer draws glyphs from it (the engine's choice).</summary>
     private void SendTexture(Texture? texture, Texture? authoredTexture)
@@ -96,9 +96,9 @@ public sealed partial class CanvasRenderer
         if (!material.HasProperty("_ColorMask") || material.GetInt("_ColorMask") != 0)
             return false;
         var writesStencil = material.HasProperty("_StencilOp") && material.GetInt("_StencilOp") != 0
-            && material.HasProperty("_StencilWriteMask") && material.GetInt("_StencilWriteMask") != 0;
-        // The rule of the native draws_natively: only a program the game supplies reads the stencil properties.
-        var gameShader = material.shader is { SourceFile: not null, name: not "UI/Default" };
-        return !(writesStencil && gameShader);
+            && (!material.HasProperty("_StencilWriteMask") || material.GetInt("_StencilWriteMask") != 0);
+        // The rule of the native draws_natively: a program draws these, and reads the stencil properties.
+        var readsStencil = material.shader is { name: "UI/Default" } or { SourceFile: not null };
+        return !(writesStencil && readsStencil);
     }
 }

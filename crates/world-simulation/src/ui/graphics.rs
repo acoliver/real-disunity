@@ -34,9 +34,8 @@ pub struct UiGraphic {
     /// The texture the quads sample, or none for plain colour. A `Target` is kept when the world
     /// no longer holds it; the player decides what a missing render texture draws.
     pub texture: Option<UiTexture>,
-    /// The game's own material of the renderer, or none when the engine draws the graphic with its
-    /// own look: no material, a destroyed one, or one whose shader has no source or is the
-    /// engine's UI shader.
+    /// The material of the renderer that a program draws, or none when the engine draws the
+    /// graphic with its own look (see `draws_natively`), has no material or a destroyed one.
     pub material: Option<UiMaterial>,
     pub quads: Vec<UiGraphicQuad>,
     /// Unpaired triangle-list vertices in the same drawn space as quads.

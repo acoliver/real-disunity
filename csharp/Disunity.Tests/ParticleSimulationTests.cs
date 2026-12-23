@@ -304,7 +304,7 @@ internal static class ParticleSimulationTests
     private static string[] Stepped(ParticleSystem system)
     {
         system.Step(0.5f);
-        system.Step(0.7f);
+        system.Step(0.75f);
         return Particles(system).Select(p =>
             $"{p.randomSeed} {p.startLifetime} {p.remainingLifetime} {p.position.z} {p.velocity.z} {p.startSize} {p.rotation} {p.startColor.r}")
             .ToArray();

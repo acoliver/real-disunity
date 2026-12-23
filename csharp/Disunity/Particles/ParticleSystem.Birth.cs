@@ -1,0 +1,59 @@
+namespace UnityEngine;
+
+/// <summary>A system's random numbers and the state a particle is born with. The generator is the engine's own and
+/// leaves <see cref="Random"/> alone, so simulation does not change the sequence that scripts see.</summary>
+public sealed partial class ParticleSystem
+{
+    // Systems take their first seed in the order they are built, so a run that builds them in the same order repeats.
+    private static uint _built;
+
+    private Generator _random = new(++_built);
+
+    /// <summary>Restarts this system's random numbers from <paramref name="seed"/>.</summary>
+    internal void SetSeed(uint seed) => _random = new Generator(seed);
+
+    /// <summary>A Weyl sequence passed through the MurmurHash3 finalizer, so neighbouring seeds give unrelated
+    /// numbers.</summary>
+    private struct Generator(uint seed)
+    {
+        private uint _state = seed;
+
+        public uint Next()
+        {
+            unchecked
+            {
+                var mixed = _state += 0x9E3779B9u;
+                mixed = (mixed ^ (mixed >> 16)) * 0x85EBCA6Bu;
+                mixed = (mixed ^ (mixed >> 13)) * 0xC2B2AE35u;
+                return mixed ^ (mixed >> 16);
+            }
+        }
+
+        /// <summary>A number from 0 up to, and not including, 1.</summary>
+        public float Value() => (Next() >> 8) / 16777216f;
+    }
+
+    /// <summary>A new particle at the origin, moving forward, with the start values the main module has at
+    /// <paramref name="cycle"/>, the fraction of the duration passed. The three size axes share one random
+    /// factor.</summary>
+    private Particle NewParticle(float cycle)
+    {
+        var settings = main;
+        var particle = new Particle { randomSeed = _random.Next() };
+        particle.startLifetime = settings.startLifetime.Evaluate(cycle, _random.Value());
+        particle.remainingLifetime = particle.startLifetime;
+        particle.velocity = Vector3.forward * settings.startSpeed.Evaluate(cycle, _random.Value());
+        particle.startSize3D = StartSize(settings, cycle, _random.Value());
+        particle.rotation = settings.startRotation.Evaluate(cycle, _random.Value()) * Mathf.Rad2Deg;
+        particle.startColor = settings.startColor.Evaluate(cycle, _random.Value());
+        return particle;
+    }
+
+    private static Vector3 StartSize(MainModule settings, float cycle, float factor)
+    {
+        var x = settings.startSize.Evaluate(cycle, factor);
+        return settings.startSize3D
+            ? new Vector3(x, settings.startSizeY.Evaluate(cycle, factor), settings.startSizeZ.Evaluate(cycle, factor))
+            : new Vector3(x, x, x);
+    }
+}

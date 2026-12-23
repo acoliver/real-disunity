@@ -503,11 +503,13 @@ impl super::SceneGpu {
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         pipelines: &crate::renderer::ScenePipelines,
-    ) -> super::DrawnObjects {
-        let deferred = self
-            .deferred
-            .as_ref()
-            .expect("a G-buffer pass is planned only with a route");
+    ) -> Result<super::DrawnObjects, worldrunner_render_post::FrameError> {
+        let deferred = self.deferred.as_ref().ok_or_else(|| {
+            worldrunner_render_post::FrameError::FeaturePreparation {
+                feature: "deferred G-buffer",
+                reason: "G-buffer route is absent".to_owned(),
+            }
+        })?;
         let context = pipelines.object_context().gbuffer(&deferred.formats());
         self.draw_objects_prepared(pass, &self.drawing_frame_group(), &context)
     }

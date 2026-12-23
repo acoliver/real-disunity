@@ -277,6 +277,7 @@ struct Recorder<'a, P: ?Sized> {
     transparent: bool,
     state: BoundState,
     current: Option<Arc<PreparedPipeline>>,
+    failure: Option<worldrunner_render_program::error::ProgramError>,
     /// Sends pipeline index `i` to the pipeline of key `i ^ mask`, as the capture tests do for
     /// the keys no material reaches.
     #[cfg(test)]
@@ -305,6 +306,7 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
                 state: BoundState::default(),
                 transparent: false,
                 current: None,
+                failure: None,
                 #[cfg(test)]
                 mask: 0,
             },
@@ -315,7 +317,7 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
     /// Records the draws the sink holds, those that share a pipeline, then a material, then
     /// buffers together and those that tie in the order the walk named them. Call it after the
     /// walk.
-    pub(super) fn finish(mut self) {
+    pub(super) fn finish(mut self) -> Result<(), worldrunner_render_program::error::ProgramError> {
         let SinkScratch {
             names,
             held,
@@ -344,7 +346,9 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
         }));
         let mut order = grouped(keys, grouping).iter().copied();
         let mut next = order.next();
-        while let Some(first) = next {
+        while let Some(first) = next
+            && self.recorder.failure.is_none()
+        {
             let held_first = &held[first as usize];
             let mut draw = held_first.draw.clone();
             let instances = &names.instances[held_first.instances as usize].0;
@@ -387,6 +391,18 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
             }
         }
         self.scratch.clear();
+        self.recorder.failure.take().map_or(Ok(()), Err)
+    }
+}
+
+/// The frame's error for draws of `feature` that could not record.
+pub(super) fn recording_error(
+    feature: &'static str,
+) -> impl FnOnce(worldrunner_render_program::error::ProgramError) -> worldrunner_render_post::FrameError
+{
+    move |error| worldrunner_render_post::FrameError::FeaturePreparation {
+        feature,
+        reason: error.to_string(),
     }
 }
 
@@ -510,7 +526,7 @@ impl SceneGpu {
         pass: &mut P,
         frame_group: &wgpu::BindGroup,
         context: &Context,
-    ) -> DrawnObjects {
+    ) -> Result<DrawnObjects, worldrunner_render_post::FrameError> {
         let view = self.begin_objects(pass, frame_group, None);
         let mut scratch = self.sink_scratch.take();
         let mut sink = PreparedSink::new(pass, &self.objects, context, &mut scratch);
@@ -522,9 +538,11 @@ impl SceneGpu {
             },
             &view.selection.ranges,
         );
-        sink.finish();
+        let result = sink.finish();
         self.sink_scratch.give(scratch);
-        view.drawn(objects)
+        result
+            .map(|()| view.drawn(objects))
+            .map_err(recording_error("scene objects"))
     }
 
     /// Records the objects that `cascade` selects into its shadow map, with the caster programs of
@@ -535,7 +553,7 @@ impl SceneGpu {
         frame_group: &wgpu::BindGroup,
         context: &Context,
         cascade: ShadowCascade,
-    ) -> DrawnObjects {
+    ) -> Result<DrawnObjects, worldrunner_render_post::FrameError> {
         let shadow = Some(cascade);
         let view = self.begin_objects(pass, frame_group, shadow);
         let mut scratch = self.sink_scratch.take();
@@ -548,9 +566,11 @@ impl SceneGpu {
             },
             &view.selection.ranges,
         );
-        sink.finish();
+        let result = sink.finish();
         self.sink_scratch.give(scratch);
-        view.drawn(objects)
+        result
+            .map(|()| view.drawn(objects))
+            .map_err(recording_error("shadow casters"))
     }
 
     fn record_stock_selection(

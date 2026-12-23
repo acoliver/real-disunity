@@ -6,9 +6,11 @@ use super::*;
 use crate::object::{GameMaterialProgram, GameMaterialPrograms};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use worldrunner_render_program::binding::ResourceLayout;
+use worldrunner_render_program::binding::{
+    BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
+};
 use worldrunner_render_program::module::StageSource;
-use worldrunner_render_program::runtime::ImportTable;
+use worldrunner_render_program::runtime::{Import, ImportTable};
 
 /// Places the declared position with the engine instance stream and projects it with the frame
 /// the caster pass lends at set 0, which holds the cascade's view-projection.
@@ -342,4 +344,174 @@ fn a_game_caster_displacement_widens_the_reach_of_its_materials() {
 
 fn programs_for(format_id: u16) -> GameMaterialPrograms {
     programs(format_id)
+}
+
+/// The pass whose stage of the set-1 program reads the material's uniform, which gives that
+/// pass's program a set 1.
+#[derive(Clone, Copy)]
+enum TintedPass {
+    Gbuffer,
+    Casters,
+}
+
+fn set1_source(reads: TintedPass) -> (String, wgpu::ShaderStages) {
+    let (line, tinted, stage) = match reads {
+        TintedPass::Gbuffer => (
+            "@fragment fn fs_gbuffer(input: VertexOutput) -> @location(0) vec4<f32> { return input.colour; }",
+            "@fragment fn fs_gbuffer(input: VertexOutput) -> @location(0) vec4<f32> { return input.colour * material.tint; }",
+            wgpu::ShaderStages::FRAGMENT,
+        ),
+        TintedPass::Casters => (
+            "let unpacked = position * declared_unpack.xyz;",
+            "let unpacked = position * declared_unpack.xyz * material.tint.xyz;",
+            wgpu::ShaderStages::VERTEX,
+        ),
+    };
+    assert!(
+        GAME_WGSL.contains(line),
+        "the fixture shader holds the line"
+    );
+    let uniform = "struct Material { tint: vec4<f32> }\n@group(1) @binding(0) var<uniform> material: Material;\n";
+    (
+        format!("{uniform}{}", GAME_WGSL.replace(line, tinted)),
+        stage,
+    )
+}
+
+/// The game program with a material uniform of ones, imported for material 1 when `has_import`.
+fn set1_program(context: &GpuContext, reads: TintedPass, has_import: bool) -> GameMaterialProgram {
+    use wgpu::util::DeviceExt;
+    let mut program = game_program(0);
+    let (source, visibility) = set1_source(reads);
+    program.source = StageSource::Wgsl(Arc::from(source));
+    let semantic = EngineSemantic::named("declared-test.tint");
+    program.material_layout = ResourceLayout::new(vec![ResourceBinding {
+        at: BindingAddress { set: 1, binding: 0 },
+        source: BindingSource::Engine(semantic.clone()),
+        visibility,
+        kind: ResourceKind::Uniform { min_size: 16 },
+    }]);
+    program.materials.clear();
+    if has_import {
+        let ones: Vec<u8> = [1.0_f32; 4]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        let buffer = context
+            .device()
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("declared test material tint"),
+                contents: &ones,
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        let table = ImportTable::new().with(Import::buffer(semantic, buffer));
+        program.materials.insert(1, table);
+    }
+    program
+}
+
+fn register_set1_program(
+    renderer: &mut ShadowedScene,
+    context: &GpuContext,
+    reads: TintedPass,
+    has_import: bool,
+) {
+    let mut registrations = GameMaterialPrograms::default();
+    registrations.register(set1_program(context, reads, has_import));
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&registrations)
+        .unwrap();
+}
+
+fn expected_missing_import(feature: &'static str) -> worldrunner_render_post::FrameError {
+    let error = worldrunner_render_program::error::ProgramError::UnsupportedState {
+        what: "a game material program has no set-1 imports for this material",
+    };
+    worldrunner_render_post::FrameError::FeaturePreparation {
+        feature,
+        reason: error.to_string(),
+    }
+}
+
+/// One frame of `renderer`, with the frame's own error: `ShadowError` has no equality.
+fn scheduled_frame(
+    renderer: &mut ShadowedScene,
+    scheduler: &mut crate::compositor::FrameRenderer,
+    context: &GpuContext,
+) -> Result<(), worldrunner_render_post::FrameError> {
+    let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    render_target(renderer, scheduler, context, &view(), &target).map_err(|error| match error {
+        ShadowError::Schedule(error) => error,
+        other => panic!("the frame failed outside its schedule: {other}"),
+    })
+}
+
+fn gbuffer_texels(context: &GpuContext, renderer: &mut ShadowedScene) -> Vec<[u8; 4]> {
+    let albedo = renderer.scene_mut().gbuffer_texture(0).unwrap();
+    super::deferred_gbuffer::read_rgba8(context, &albedo)
+}
+
+/// A renderer of the declared quad with the set-1 program for `reads` registered.
+fn set1_renderer(context: &GpuContext, reads: TintedPass, has_import: bool) -> ShadowedScene {
+    let mut renderer = shadowed(context, &declared_scene(), settings()).unwrap();
+    register_set1_program(&mut renderer, context, reads, has_import);
+    if matches!(reads, TintedPass::Gbuffer) {
+        renderer
+            .scene_mut()
+            .set_deferred_route(Some(super::deferred_gbuffer::route()));
+    }
+    renderer
+}
+
+#[test]
+fn a_failed_gbuffer_frame_returns_its_error_and_the_next_frame_draws() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let mut renderer = set1_renderer(&context, TintedPass::Gbuffer, false);
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    assert_eq!(
+        scheduled_frame(&mut renderer, &mut scheduler, &context),
+        Err(expected_missing_import("scene objects")),
+    );
+
+    register_set1_program(&mut renderer, &context, TintedPass::Gbuffer, true);
+    scheduled_frame(&mut renderer, &mut scheduler, &context).unwrap();
+    let recovered = gbuffer_texels(&context, &mut renderer);
+
+    let mut unfailed = set1_renderer(&context, TintedPass::Gbuffer, true);
+    let mut fresh = crate::compositor::FrameRenderer::new(context.device());
+    scheduled_frame(&mut unfailed, &mut fresh, &context).unwrap();
+    assert_eq!(recovered, gbuffer_texels(&context, &mut unfailed));
+    let drawn = recovered
+        .iter()
+        .filter(|&&texel| texel == super::deferred_gbuffer::ALBEDO)
+        .count();
+    assert!(drawn > 16, "the declared quad covers {drawn} texels");
+}
+
+#[test]
+fn a_failed_caster_frame_returns_its_error_and_the_next_frame_draws() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let mut renderer = set1_renderer(&context, TintedPass::Casters, false);
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    assert_eq!(
+        scheduled_frame(&mut renderer, &mut scheduler, &context),
+        Err(expected_missing_import("shadow casters")),
+    );
+
+    register_set1_program(&mut renderer, &context, TintedPass::Casters, true);
+    scheduled_frame(&mut renderer, &mut scheduler, &context).unwrap();
+    let recovered = depth_layers(&context, &renderer);
+
+    let mut unfailed = set1_renderer(&context, TintedPass::Casters, true);
+    let mut fresh = crate::compositor::FrameRenderer::new(context.device());
+    scheduled_frame(&mut unfailed, &mut fresh, &context).unwrap();
+    assert_eq!(recovered, depth_layers(&context, &unfailed));
+    let without_the_quad = cast(&context, &declared_scene(), None);
+    assert!(
+        largest_difference(&recovered, &without_the_quad) > 1e-3,
+        "the declared quad cast no shadow"
+    );
 }

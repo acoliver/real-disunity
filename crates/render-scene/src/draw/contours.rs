@@ -101,7 +101,11 @@ impl SceneGpu {
         Ok(ContourDraw { context, groups })
     }
 
-    pub(crate) fn draw_contours<P: PassCommands + ?Sized>(&self, pass: &mut P, draw: &ContourDraw) {
+    pub(crate) fn draw_contours<P: PassCommands + ?Sized>(
+        &self,
+        pass: &mut P,
+        draw: &ContourDraw,
+    ) -> Result<(), FrameError> {
         let frame = self.drawing_uniform();
         let selection = self.select_objects(None, &frame);
         let mut drawn = super::ObjectDraws::new(super::ObjectRecording::Ranged);
@@ -118,10 +122,12 @@ impl SceneGpu {
                 );
                 // The camera's compacted instance indices do not address original skin streams.
                 self.record_lod_range::<true>(&mut sink, &selected, &mut drawn);
-                sink.finish();
+                let result = sink.finish();
                 self.sink_scratch.give(scratch);
+                result.map_err(super::object_runtime::recording_error("contour IDs"))?;
             }
         }
+        Ok(())
     }
 }
 

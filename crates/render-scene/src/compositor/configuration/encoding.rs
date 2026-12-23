@@ -39,7 +39,7 @@ impl ConfiguredFrameRenderer {
         capture: &crate::compositor::terms::TermCapture,
         scene: &crate::draw::SceneGpu,
         shadow: Option<super::super::terms::ShadowBinding<'_>>,
-    ) {
+    ) -> Result<(), FrameError> {
         capture.encode_with_frame(
             device,
             encoder,
@@ -48,7 +48,7 @@ impl ConfiguredFrameRenderer {
                 shadow,
                 frame: Some(self.state.current()),
             },
-        );
+        )
     }
     /// Borrows an existing configured frame product without allocating a target.
     pub fn feature_target(&self, feature: super::super::FeatureTarget) -> Option<&wgpu::Texture> {

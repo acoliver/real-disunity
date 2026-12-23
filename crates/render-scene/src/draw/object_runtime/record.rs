@@ -50,7 +50,12 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
         indirect: Option<(&Buffer, u64)>,
     ) {
         if let Some(format) = draw.declared {
-            self.record_declared(draw, format, vertices, indices, instances, indirect);
+            if let Err(error) =
+                self.record_declared(draw, format, vertices, indices, instances, indirect)
+                && self.failure.is_none()
+            {
+                self.failure = Some(error);
+            }
             return;
         }
         let index = draw.pipeline;
@@ -142,7 +147,7 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
         indices: &Buffer,
         instances: &Instances,
         indirect: Option<(&Buffer, u64)>,
-    ) {
+    ) -> Result<(), worldrunner_render_program::error::ProgramError> {
         let offset = draw
             .declared_unpack_offset
             .expect("declared draw has an unpack offset");
@@ -153,14 +158,20 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
             self.state
                 .bind_declared(draw.pipeline, (draw.geometry, Some(format)), draw.material);
         if set_pipeline || set_material {
-            let pipeline = self
-                .objects
-                .declared_pipeline(self.context, draw.pipeline, draw.material, format)
-                .expect("the game material program prepares against its declared layout");
+            let pipeline = self.objects.declared_pipeline(
+                self.context,
+                draw.pipeline,
+                draw.material,
+                format,
+            )?;
             pipeline.bind(&mut self.pass);
             self.current = Some(pipeline);
         }
-        let pipeline = self.current.as_ref().expect("a draw binds its pipeline");
+        let pipeline = self.current.as_ref().ok_or(
+            worldrunner_render_program::error::ProgramError::UnsupportedState {
+                what: "a declared draw has no current pipeline",
+            },
+        )?;
         let group = self.objects.declared_unpack_group(self.context, format);
         self.pass.set_bind_group(3, &group, &[offset]);
         let indices = BorrowedGeometry::Indexed {
@@ -185,7 +196,8 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
                 pipeline.draw_borrowed(&mut self.pass, layout, &buffers, indices, draw.instances)
             }
         };
-        result.expect("a selected range fits the buffers of the declared vertex layout");
+        result?;
         self.pass.named = Named::default();
+        Ok(())
     }
 }

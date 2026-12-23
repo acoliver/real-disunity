@@ -730,12 +730,13 @@ impl SceneGpu {
         pass: &mut RenderPass<'_>,
         pipelines: &ScenePipelines,
         group: &BindGroup,
-    ) -> DrawnObjects {
+    ) -> Result<DrawnObjects, worldrunner_render_post::FrameError> {
         // Both passes consume the same camera selection, compacted instances and terrain stream.
         // The forward-only draws are appended after that paired prefix.
         pass.set_bind_group(3, group, &[]);
-        self.draw_color_pass(pass, pipelines, None, Route::Prepass)
-            .drawn
+        Ok(self
+            .draw_color_pass(pass, pipelines, None, Route::Prepass)?
+            .drawn)
     }
 
     /// The forward pass's draws after terrain and objects.
@@ -766,7 +767,7 @@ impl SceneGpu {
         pass: &mut RenderPass<'_>,
         pipelines: &ScenePipelines,
         shadow: &BindGroup,
-    ) -> ColorDraw {
+    ) -> Result<ColorDraw, worldrunner_render_post::FrameError> {
         self.draw_color(pass, pipelines, Some(shadow))
     }
 
@@ -775,8 +776,9 @@ impl SceneGpu {
         pass: &mut RenderPass<'_>,
         pipelines: &ScenePipelines,
         shadow: Option<&BindGroup>,
-    ) {
-        self.draw_color_pass(pass, pipelines, shadow, Route::Capture);
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        self.draw_color_pass(pass, pipelines, shadow, Route::Capture)?;
+        Ok(())
     }
 
     pub(crate) fn draw_color(
@@ -784,7 +786,7 @@ impl SceneGpu {
         pass: &mut RenderPass<'_>,
         pipelines: &ScenePipelines,
         shadow: Option<&BindGroup>,
-    ) -> ColorDraw {
+    ) -> Result<ColorDraw, worldrunner_render_post::FrameError> {
         self.draw_color_pass(pass, pipelines, shadow, Route::Forward)
     }
 
@@ -826,7 +828,7 @@ impl SceneGpu {
         pipelines: &ScenePipelines,
         shadow: Option<&BindGroup>,
         route: Route,
-    ) -> ColorDraw {
+    ) -> Result<ColorDraw, worldrunner_render_post::FrameError> {
         if pipelines.depth != crate::renderer::depth::DepthMode::Independent {
             pass.set_stencil_reference(crate::renderer::depth::STENCIL_REFERENCE);
         }
@@ -845,14 +847,14 @@ impl SceneGpu {
             pass,
             diagnostic_group.as_ref().unwrap_or(&frame_group),
             lit.object_context(),
-        );
+        )?;
         let (terrain, terrain_bound) = self.draw_terrain_runtime(pass, lit, shadow);
         let sky_count = if route == Route::Forward {
             self.draw_forward_tail(pass, &frame_group, &selected)
         } else {
             DrawCount::default()
         };
-        ColorDraw {
+        Ok(ColorDraw {
             drawn,
             terrain,
             sky: sky_count,
@@ -862,7 +864,7 @@ impl SceneGpu {
                 terrain_bound && lit.has_ao_receiver(),
             ),
             light_statistics,
-        }
+        })
     }
 
     /// Owned statistics from the most recently submitted main-camera pass.

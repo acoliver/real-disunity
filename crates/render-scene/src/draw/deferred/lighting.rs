@@ -46,9 +46,9 @@ impl super::super::SceneGpu {
         let Some(deferred) = &self.deferred else {
             return Ok(());
         };
-        if deferred.route.lighting.is_none() {
+        let Some(route_stage) = &deferred.route.lighting else {
             return Ok(());
-        }
+        };
         let targets = deferred.targets.read();
         let targets = targets.as_ref().ok_or_else(|| {
             ProgramError::AuthoredFrame(worldrunner_render_post::FrameError::FeaturePreparation {
@@ -84,7 +84,7 @@ impl super::super::SceneGpu {
             depth_copy(device, targets, color_format, depth_format, samples);
         let (prepared, layout) = prepare_program(
             self,
-            deferred,
+            (deferred, route_stage),
             pipelines,
             targets,
             formats,
@@ -115,10 +115,23 @@ impl super::super::SceneGpu {
             .map(|lighting| lighting.inputs.matrices().clone())
     }
 
-    pub(crate) fn draw_deferred_lighting(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let deferred = self.deferred.as_ref().expect("planned deferred lighting");
+    pub(crate) fn draw_deferred_lighting(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        let deferred = self.deferred.as_ref().ok_or_else(|| {
+            worldrunner_render_post::FrameError::FeaturePreparation {
+                feature: "deferred lighting",
+                reason: "deferred route is absent".to_owned(),
+            }
+        })?;
         let cache = deferred.lighting.read();
-        let lighting = cache.as_ref().expect("prepared deferred lighting");
+        let lighting = cache.as_ref().ok_or_else(|| {
+            worldrunner_render_post::FrameError::FeaturePreparation {
+                feature: "deferred lighting",
+                reason: "prepared lighting is absent".to_owned(),
+            }
+        })?;
         pass.set_pipeline(&lighting.depth_copy_pipeline);
         pass.set_bind_group(0, &lighting.depth_copy_group, &[]);
         if lighting.depth_format.has_stencil_aspect() {
@@ -135,7 +148,9 @@ impl super::super::SceneGpu {
                 BorrowedGeometry::Vertices { first: 0, count: 3 },
                 0..1,
             )
-            .expect("full-screen lighting draw has no vertex buffers");
+            .map_err(super::super::object_runtime::recording_error(
+                "deferred lighting",
+            ))
     }
 }
 
@@ -194,13 +209,12 @@ fn lighting_render_state(reused_prefix: bool) -> RenderState {
 
 fn prepare_program(
     scene: &super::super::SceneGpu,
-    deferred: &Deferred,
+    (deferred, route_stage): (&Deferred, &super::LightingStage),
     pipelines: &crate::renderer::ScenePipelines,
     targets: &Targets,
     formats: PassFormats,
     inputs: (&InputResources, &LightingInputs),
 ) -> Result<(PreparedPipeline, VertexLayoutSpec), ProgramError> {
-    let route_stage = deferred.route.lighting.as_ref().expect("lighting route");
     let PassFormats {
         color,
         depth,

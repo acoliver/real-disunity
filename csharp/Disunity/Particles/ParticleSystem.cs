@@ -11,16 +11,22 @@ namespace UnityEngine;
 /// whatever its play state.
 /// <para>These are the engine's choices and have not been checked against the original game. Each system has its own
 /// seeded random numbers and leaves <see cref="Random"/> alone; systems take their first seeds in the order they are
-/// built. Every particle is born at the origin and moves along +z, the system's forward axis. The rate over time is
-/// evaluated once for each step and the start delay once for each start. When the particle limit is short, the bursts
-/// of a step come before its rate. A burst that repeats without end fires once a cycle when its interval is below
-/// 0.001 s. A start, by <see cref="Play()"/> or play on awake, of a looping system with <c>main.prewarm</c> set runs
-/// it through one duration in steps of <see cref="Time.fixedDeltaTime"/> without its start delay, leaving particles
-/// that were already alive as they are.</para>
-/// <para>Not simulated yet: shapes; the gravity modifier; a particle's angular velocity; velocity, rotation and noise
-/// over lifetime; inherit velocity, force, external forces and limit velocity; trails and custom data; simulation
-/// space and scaling mode, so positions stay relative to the system; and rate over distance, which is logged once for
-/// each system. Size and colour over lifetime are applied when read, by <see cref="Particle.GetCurrentSize3D"/> and
+/// built. The shape module places a particle and gives its direction; with the module off it is born at the origin and
+/// moves along +z, the system's forward axis. The eleven shapes are box, cone, circle, sphere, rectangle, hemisphere,
+/// cone volume, donut, box shell, box edge and single-sided edge. An enabled shape of another type emits at the shape's
+/// position along its forward axis and is logged once for each system, and so is a box thickness other than 0 on a box
+/// shell or box edge, which is not simulated. A particle is stored in <c>main.simulationSpace</c>, where a custom space
+/// is treated as world space and logged once for each system, and <c>main.scalingMode</c> chooses the scale that acts
+/// on it. The rate over time is evaluated once for
+/// each step and the start delay once for each start. When the particle limit is short, the bursts of a step come before
+/// its rate. A burst that repeats without end fires once a cycle when its interval is below 0.001 s. A start, by
+/// <see cref="Play()"/> or play on awake, of a looping system with <c>main.prewarm</c> set runs it through one duration
+/// in steps of <see cref="Time.fixedDeltaTime"/> without its start delay, leaving particles that were already alive as
+/// they are.</para>
+/// <para>Not simulated yet: box thickness; mesh and sprite shapes; custom simulation spaces; the gravity modifier; a
+/// particle's angular velocity; velocity, rotation and noise over lifetime; inherit velocity, force, external forces
+/// and limit velocity; trails and custom data; and rate over distance, which is logged once for each system. Size and
+/// colour over lifetime are applied when read, by <see cref="Particle.GetCurrentSize3D"/> and
 /// <see cref="Particle.GetCurrentColor"/>.</para>
 /// <para>The native component marks the object; settings and particles live on the managed component. A clone copies
 /// the settings and none of the runtime state, which is the engine's choice: it has no particles, is stopped at time

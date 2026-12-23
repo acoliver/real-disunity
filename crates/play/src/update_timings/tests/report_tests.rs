@@ -504,21 +504,28 @@ fn update_timings_summary_uses_midpoint_median_and_nearest_rank_p90() {
 
 #[test]
 fn update_timings_are_off_by_default_and_take_no_argument() {
-    let parse = |args: &[&str]| super::super::super::parse(args.iter().map(ToString::to_string));
-    let default = parse(&["--player", "Game_Data", "--size", "1280x720"]).unwrap();
-    assert!(!default.update_phase_timers);
-    let enabled = parse(&[
-        "--player",
-        "Game_Data",
-        "--update-phase-timers",
-        "--size",
-        "1280x720",
-    ])
-    .unwrap();
-    assert!(enabled.update_phase_timers);
-    assert!(enabled.check_update_timings().is_ok());
-    let headless = parse(&["--player", "Game_Data", "--update-phase-timers"]).unwrap();
-    assert!(headless.check_update_timings().is_err());
+    let check = |args: &[&str]| {
+        super::super::super::parse(args.iter().map(ToString::to_string))
+            .unwrap()
+            .check_update_timings()
+    };
+    // Without the switch, a run with no window is accepted.
+    assert_eq!(check(&["--player", "Game_Data"]), Ok(()));
+    assert_eq!(
+        check(&["--player", "Game_Data", "--update-phase-timers"]),
+        Err("--update-phase-timers requires a windowed --player run".into())
+    );
+    // `--size` is still read as an option, so the switch took no argument.
+    assert_eq!(
+        check(&[
+            "--player",
+            "Game_Data",
+            "--update-phase-timers",
+            "--size",
+            "1280x720",
+        ]),
+        Ok(())
+    );
 }
 
 #[test]

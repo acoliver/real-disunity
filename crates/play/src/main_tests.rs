@@ -557,10 +557,21 @@ fn timing_switch_windowed_combinations_follow_the_player_window_rule() {
             "{extra:?}"
         );
     }
-    // `player_windowed` still excludes pointer events; the two rules differ only there.
-    let moved = parsed(&["--player", "Game_Data", "--move", "0", "1", "1"]).unwrap();
-    assert!(super::player_is_windowed(&moved));
-    assert!(!moved.player_windowed());
+    // Pointer events open a window, but do not by themselves allow the timers.
+    let moved = parsed(&[
+        "--player",
+        "Game_Data",
+        "--move",
+        "0",
+        "1",
+        "1",
+        "--update-phase-timers",
+    ])
+    .expect("parses");
+    assert_eq!(
+        super::play(moved, std::time::Instant::now()).unwrap_err(),
+        "--update-phase-timers requires a windowed --player run"
+    );
 }
 
 #[test]

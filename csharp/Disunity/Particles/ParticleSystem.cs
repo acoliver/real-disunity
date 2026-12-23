@@ -4,9 +4,11 @@ namespace UnityEngine;
 /// A particle system component. Once a frame, after PreLateUpdate and before the canvases render, every active system
 /// that plays or holds particles advances by the frame's delta time times <c>main.simulationSpeed</c>, or by the
 /// unscaled delta time when <c>main.useUnscaledTime</c> is set. A playing system emits by its rate over time and its
-/// bursts after its start delay. A particle takes its start values at birth, moves at its velocity and is removed
-/// when its lifetime ends. A paused system stays as it is and a stopped one only ages its particles. A system that
-/// does not loop stops emitting at its duration and becomes stopped when its last particle has died.
+/// bursts after its start delay. A particle takes its start values at birth and is removed when its lifetime ends. In
+/// each step gravity and force over lifetime accelerate it, it moves at its velocity plus velocity over lifetime and
+/// noise, times the speed modifier, and rotation over lifetime turns it. A paused system stays as it is and a stopped
+/// one only ages its particles. A system that does not loop stops emitting at its duration and becomes stopped when its
+/// last particle has died.
 /// <see cref="Emit(int)"/> adds particles at once and <see cref="Simulate(float, bool, bool, bool)"/> steps a system
 /// whatever its play state.
 /// <para>These are the engine's choices and have not been checked against the original game. Each system has its own
@@ -23,11 +25,13 @@ namespace UnityEngine;
 /// <see cref="Play()"/> or play on awake, of a looping system with <c>main.prewarm</c> set runs it through one duration
 /// in steps of <see cref="Time.fixedDeltaTime"/> without its start delay, leaving particles that were already alive as
 /// they are.</para>
-/// <para>Not simulated yet: box thickness; mesh and sprite shapes; custom simulation spaces; the gravity modifier; a
-/// particle's angular velocity; velocity, rotation and noise over lifetime; inherit velocity, force, external forces
-/// and limit velocity; trails and custom data; and rate over distance, which is logged once for each system. Size and
-/// colour over lifetime are applied when read, by <see cref="Particle.GetCurrentSize3D"/> and
-/// <see cref="Particle.GetCurrentColor"/>.</para>
+/// <para>Not simulated yet: box thickness; mesh and sprite shapes; custom simulation spaces; a particle's angular
+/// velocity; orbital, offset and radial velocity over lifetime; noise quality; inherit velocity, external forces and
+/// limit velocity over lifetime; trails and custom data; rate over distance; and modules the system does not hold, such
+/// as collision and sub emitters. An enabled module or setting of these that the system holds is logged once for each
+/// system, except a particle's angular velocity and the noise quality. Size and colour over lifetime are applied when
+/// read, by <see cref="Particle.GetCurrentSize3D"/> and <see cref="Particle.GetCurrentColor"/>, and texture sheet
+/// animation is left to drawing.</para>
 /// <para>The native component marks the object; settings and particles live on the managed component. A clone copies
 /// the settings and none of the runtime state, which is the engine's choice: it has no particles, is stopped at time
 /// 0 and has random numbers of its own. A new system is stopped at time 0 too. With <c>main.playOnAwake</c> set, a

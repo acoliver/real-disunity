@@ -49,7 +49,7 @@ public sealed partial class ParticleSystem
     }
 
     /// <summary>What a step reads once for all its particles. A module that is off is null.</summary>
-    private readonly record struct Motion
+    private readonly record struct StepMotion
     {
         public Vector3 Gravity { get; init; }
         public MinMaxCurve GravityModifier { get; init; }
@@ -60,7 +60,7 @@ public sealed partial class ParticleSystem
         public NoiseField? Noise { get; init; }
     }
 
-    private Motion ReadMotion()
+    private StepMotion ReadMotion()
     {
         var local = main.simulationSpace == ParticleSystemSimulationSpace.Local;
         var turn = transform.rotation;
@@ -70,7 +70,7 @@ public sealed partial class ParticleSystem
         var moves = velocity.enabled;
         var into = velocity.space == ParticleSystemSimulationSpace.Local ? ofObject : ofWorld;
         var force = forceOverLifetime;
-        return new Motion
+        return new StepMotion
         {
             Gravity = ofWorld.Apply(Physics.gravity),
             GravityModifier = main.gravityModifier,

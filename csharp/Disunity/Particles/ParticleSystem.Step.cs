@@ -12,7 +12,7 @@ public sealed partial class ParticleSystem
     private float _owed;
 
     // What moves the particles in the current step, read by AgeParticles, which every step runs before its births.
-    private Motion _motion;
+    private StepMotion _motion;
 
     /// <summary>The emitting part of a step. It begins at system time <c>From</c> and lasts <c>Emitting</c> seconds,
     /// and the step ends <c>Left</c> seconds after <c>From</c>, later than the emission when a system that does not

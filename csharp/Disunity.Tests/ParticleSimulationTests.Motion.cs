@@ -133,7 +133,8 @@ internal static partial class ParticleSimulationTests
             SetForce(system, 2f);
             SetVelocity(system, 4f);
             var particle = StepOne(system, 0.5f);
-            ExpectMotion(particle, new Vector3(0f, 2.5f * scale, 0f), new Vector3(0f, scale, 0f), $"force and velocity in the world, {mode} scaling");
+            ExpectMotion(particle, new Vector3(0f, 2.5f * scale, 0f), new Vector3(0f, scale, 0f),
+                $"force and velocity in the world, {mode} scaling");
             Expect.That(Close(particle.totalVelocity, new Vector3(0f, 5f * scale, 0f)), $"{mode} scaling: total velocity, got {particle.totalVelocity}");
         }
     }

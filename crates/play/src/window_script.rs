@@ -299,6 +299,12 @@ impl WindowScript {
         self.advanced
     }
 
+    /// The game frames whose captures were asked for and have not arrived.
+    #[cfg(test)]
+    pub(crate) fn pending_frames(&self) -> Vec<u64> {
+        self.pending.values().map(|pending| pending.frame).collect()
+    }
+
     /// How long each game frame took, as the window and the headless runs report it.
     pub(crate) fn times(&self) -> &[Duration] {
         &self.times
@@ -490,12 +496,13 @@ impl WindowScript {
             }
             RetainedEvent::SettingsRefused { generation, .. } => self.settings_refused(*generation),
             RetainedEvent::Presented { .. } => self.close_time(),
+            RetainedEvent::Shutdown => self.shut_down(),
             RetainedEvent::Capture {
                 id,
                 generation,
                 outcome,
             } => {
-                self.delivered(*id, outcome, *generation)
+                self.receive_capture(*id, outcome, *generation)
                     .map_err(|error| error.to_string())?;
                 self.close_time();
             }
@@ -507,6 +514,9 @@ impl WindowScript {
         Ok(())
     }
 
+    /// The viewer has shut down: `finish` names the frames whose captures it cancelled.
+    fn shut_down(&mut self) {}
+
     /// Ends the running game frame's time unless it waits for its capture.
     fn close_time(&mut self) {
         if !self.pending.is_empty() {
@@ -515,6 +525,16 @@ impl WindowScript {
         if let Some(started) = self.started.take() {
             self.times.push(started.elapsed());
         }
+    }
+
+    /// Takes the viewer's answer to one capture request.
+    fn receive_capture(
+        &mut self,
+        id: u64,
+        outcome: &RetainedCaptureOutcome,
+        generation: u64,
+    ) -> Result<(), PlayError> {
+        self.delivered(id, outcome, generation)
     }
 
     /// Write only the files owned by this request. A direct capture can share a frame
@@ -659,6 +679,10 @@ impl WindowScript {
 #[cfg(test)]
 #[path = "window_script_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "window_script_shutdown_tests.rs"]
+mod shutdown_tests;
 
 /// The window input Play forwards to the host besides keys, which go through [`WindowScript`]'s key path:
 /// pointer, focus, and committed text and IME composition, so a text field such as a save name can be typed into.

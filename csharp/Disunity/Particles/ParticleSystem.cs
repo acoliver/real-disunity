@@ -7,24 +7,27 @@ namespace UnityEngine;
 /// bursts after its start delay. A particle takes its start values at birth, moves at its velocity and is removed
 /// when its lifetime ends. A paused system stays as it is and a stopped one only ages its particles. A system that
 /// does not loop stops emitting at its duration and becomes stopped when its last particle has died.
+/// <see cref="Emit(int)"/> adds particles at once and <see cref="Simulate(float, bool, bool, bool)"/> steps a system
+/// whatever its play state.
 /// <para>These are the engine's choices and have not been checked against the original game. Each system has its own
 /// seeded random numbers and leaves <see cref="Random"/> alone; systems take their first seeds in the order they are
 /// built. Every particle is born at the origin and moves along +z, the system's forward axis. The rate over time is
 /// evaluated once for each step and the start delay once for each start. When the particle limit is short, the bursts
-/// of a step come before its rate.</para>
-/// <para>Not simulated yet: prewarm; <see cref="Emit(int)"/>, which adds nothing;
-/// <see cref="Simulate(float, bool, bool, bool)"/>, which only moves <see cref="time"/>; shapes; the gravity
-/// modifier; a particle's angular velocity; velocity, rotation and noise over lifetime; inherit velocity, force,
-/// external forces and limit velocity; trails and custom data; simulation space and scaling mode, so positions stay
-/// relative to the system; and rate over distance, which is logged once for each system. Size and colour over
-/// lifetime are applied when read, by <see cref="Particle.GetCurrentSize3D"/> and
+/// of a step come before its rate. A burst that repeats without end fires once a cycle when its interval is below
+/// 0.001 s. A start, by <see cref="Play()"/> or play on awake, of a looping system with <c>main.prewarm</c> set runs
+/// it through one duration in steps of <see cref="Time.fixedDeltaTime"/> without its start delay, leaving particles
+/// that were already alive as they are.</para>
+/// <para>Not simulated yet: shapes; the gravity modifier; a particle's angular velocity; velocity, rotation and noise
+/// over lifetime; inherit velocity, force, external forces and limit velocity; trails and custom data; simulation
+/// space and scaling mode, so positions stay relative to the system; and rate over distance, which is logged once for
+/// each system. Size and colour over lifetime are applied when read, by <see cref="Particle.GetCurrentSize3D"/> and
 /// <see cref="Particle.GetCurrentColor"/>.</para>
 /// <para>The native component marks the object; settings and particles live on the managed component. A clone copies
 /// the settings and none of the runtime state, which is the engine's choice: it has no particles, is stopped at time
-/// 0 and has random numbers of its own. A new system is stopped at time 0 too. With <c>main.playOnAwake</c> set a
-/// system starts when its object goes from inactive to active in the hierarchy, as an active clone's does, and stops
-/// when the object goes inactive; adding it to an active object does not start it. It requires a <see cref="ParticleSystemRenderer"/>, which <see cref="GameObject.AddComponent(Type)"/>
-/// adds first.</para>
+/// 0 and has random numbers of its own. A new system is stopped at time 0 too. With <c>main.playOnAwake</c> set, a
+/// system starts when its object goes from inactive to active in the hierarchy, which an active clone's object does,
+/// and stops when the object goes inactive. Adding it to an active object does not start it. It requires a
+/// <see cref="ParticleSystemRenderer"/>, which <see cref="GameObject.AddComponent(Type)"/> adds first.</para>
 /// </summary>
 [RequireComponent(typeof(ParticleSystemRenderer))]
 public sealed partial class ParticleSystem : NativeComponent

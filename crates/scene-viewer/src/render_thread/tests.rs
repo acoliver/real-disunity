@@ -60,6 +60,26 @@ fn a_panic_surfaces_on_the_next_call() {
     assert!(matches!(error, ViewerError::Driver(message) if message.contains("render thread")));
 }
 
+/// Checks that `rows` holds the counters of `thread`, where only these two counts are not zero.
+fn assert_draw_counters(
+    rows: &[(String, Option<String>)],
+    thread: &str,
+    fresh_checked: usize,
+    packet_reused: usize,
+) {
+    let expected = format!(
+        "operations_validated=0 operations_reused=0 draws_validated=0 \
+         draws_fresh_checked={fresh_checked} draws_packet_reused={packet_reused} draws_recorded=0 \
+         bundles_built=0 bundles_executed=0 passes_begun=0 \
+         draw_ops_fresh=0 draw_ops_unremembered=0 draw_ops_changed=0"
+    );
+    assert!(
+        rows.iter()
+            .any(|(_, detail)| detail.as_deref() == Some(expected.as_str())),
+        "{thread} thread row missing: {rows:?}"
+    );
+}
+
 #[test]
 fn render_thread_encode_counters_reach_the_update_and_are_taken_once() {
     type Lines = Rc<RefCell<Vec<Vec<(String, Option<String>)>>>>;
@@ -118,26 +138,8 @@ fn render_thread_encode_counters_reach_the_update_and_are_taken_once() {
     assert_eq!(lines.len(), 2);
     let first = &lines[0];
     assert_eq!(first.len(), 2, "one row per thread: {first:?}");
-    assert!(
-        first.iter().any(|(_, detail)| detail.as_deref()
-            == Some(
-                "operations_validated=0 operations_reused=0 draws_validated=0 \
-             draws_fresh_checked=41 draws_packet_reused=42 draws_recorded=0 \
-             bundles_built=0 bundles_executed=0 passes_begun=0 \
-             draw_ops_fresh=0 draw_ops_unremembered=0 draw_ops_changed=0"
-            )),
-        "main thread row missing: {first:?}"
-    );
-    assert!(
-        first.iter().any(|(_, detail)| detail.as_deref()
-            == Some(
-                "operations_validated=0 operations_reused=0 draws_validated=0 \
-             draws_fresh_checked=3 draws_packet_reused=30 draws_recorded=0 \
-             bundles_built=0 bundles_executed=0 passes_begun=0 \
-             draw_ops_fresh=0 draw_ops_unremembered=0 draw_ops_changed=0"
-            )),
-        "render thread row missing: {first:?}"
-    );
+    assert_draw_counters(first, "main", 41, 42);
+    assert_draw_counters(first, "render", 3, 30);
     assert!(
         lines[1].is_empty(),
         "a following update with no new work must not repeat the rows: {:?}",

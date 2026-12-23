@@ -523,11 +523,8 @@ fn a_reused_draw_still_refuses_when_a_uniform_backing_is_replaced_under_its_key(
     );
 }
 
-#[test]
-fn a_reused_operation_rechecks_when_a_bound_texture_version_changes() {
-    let mut rig = noop_rig();
-    // A texture only ever sampled by the operation, never attached in its pass, so a version
-    // refusal cannot hide behind a hazard between a sampled read and an attachment.
+/// Imports a texture that can be sampled, at version 1.
+fn import_sampled_texture(rig: &mut Rig) -> crate::contracts::AllocationKey {
     let sampled_texture = rig.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("memo sampled texture"),
         size: wgpu::Extent3d {
@@ -542,8 +539,7 @@ fn a_reused_operation_rechecks_when_a_bound_texture_version_changes() {
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
     });
-    let sampled_key = rig
-        .registry
+    rig.registry
         .import(
             &sampled_texture,
             ResourceLifetime::FrameLocal,
@@ -551,7 +547,15 @@ fn a_reused_operation_rechecks_when_a_bound_texture_version_changes() {
             Some(1),
             &[],
         )
-        .unwrap();
+        .unwrap()
+}
+
+#[test]
+fn a_reused_operation_rechecks_when_a_bound_texture_version_changes() {
+    let mut rig = noop_rig();
+    // A texture only ever sampled by the operation, never attached in its pass, so a version
+    // refusal cannot hide behind a hazard between a sampled read and an attachment.
+    let sampled_key = import_sampled_texture(&mut rig);
     let sampled = rig
         .registry
         .view(

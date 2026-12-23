@@ -11,8 +11,14 @@ use super::{
 use glam::Vec3;
 use std::{collections::VecDeque, sync::Arc};
 
+struct LoadedClip {
+    generation: u64,
+    clip: Clip,
+}
+
 struct Voice {
     handle: VoiceHandle,
+    clip_index: usize,
     clip: Clip,
     position: u64,
     step: u64,
@@ -30,7 +36,8 @@ struct Voice {
 pub struct AudioMixer {
     owner: Owner,
     rate: u32,
-    clips: Vec<Clip>,
+    clips: Vec<Option<LoadedClip>>,
+    clip_generation: u64,
     decoded_bytes: usize,
     voices: Vec<Voice>,
     finished: VecDeque<VoiceHandle>,
@@ -48,6 +55,7 @@ impl AudioMixer {
             owner: Owner(Arc::new(())),
             rate: output_rate,
             clips: Vec::new(),
+            clip_generation: 0,
             decoded_bytes: 0,
             voices: Vec::with_capacity(MAX_VOICES),
             finished: VecDeque::with_capacity(MAX_VOICES),
@@ -105,21 +113,67 @@ impl AudioMixer {
         self.voices.len() + self.finished.len()
     }
     pub fn load_wav(&mut self, bytes: &[u8]) -> Result<ClipHandle, AudioError> {
-        if self.clips.len() == MAX_CLIPS {
-            return Err(AudioError::ClipLimit);
-        }
-        let clip = Clip::from_wav(bytes)?;
-        let size = std::mem::size_of_val(clip.samples());
+        self.admit_clip(Clip::from_wav(bytes)?)
+    }
+    /// Loads interleaved stereo i16 samples at `rate`, with no WAV wrapper. The
+    /// samples stay 16-bit until mixing and count as four bytes per frame towards
+    /// the decoded-memory total, so a track of 5,128,708 frames costs 20,514,832 bytes.
+    pub fn load_pcm(&mut self, rate: u32, samples: &[[i16; 2]]) -> Result<ClipHandle, AudioError> {
+        self.admit_clip(Clip::from_pcm(rate, samples)?)
+    }
+    fn admit_clip(&mut self, clip: Clip) -> Result<ClipHandle, AudioError> {
+        let size = clip.byte_len();
         if self.decoded_bytes + size > MAX_DECODED_BYTES {
             return Err(AudioError::ClipLimit);
         }
+        let index = match self.clips.iter().position(Option::is_none) {
+            Some(index) => index,
+            None if self.clips.len() < MAX_CLIPS => {
+                self.clips.push(None);
+                self.clips.len() - 1
+            }
+            None => return Err(AudioError::ClipLimit),
+        };
         let handle = ClipHandle {
             owner: self.owner.clone(),
-            index: self.clips.len(),
+            index,
+            generation: self.clip_generation,
         };
-        self.clips.push(clip);
+        self.clips[index] = Some(LoadedClip {
+            generation: self.clip_generation,
+            clip,
+        });
+        self.clip_generation += 1;
         self.decoded_bytes += size;
         Ok(handle)
+    }
+    /// Removes a clip, returning its decoded byte count and freeing its slot for
+    /// reuse. A handle to an unloaded clip is refused, including after its slot
+    /// is reused. Unloading a clip that still has active voices, suspended or
+    /// not, returns `ClipInUse` and changes nothing.
+    pub fn unload(&mut self, handle: &ClipHandle) -> Result<usize, AudioError> {
+        let size = self.clip_for(handle)?.byte_len();
+        if self
+            .voices
+            .iter()
+            .any(|voice| voice.clip_index == handle.index)
+        {
+            return Err(AudioError::ClipInUse);
+        }
+        self.clips[handle.index] = None;
+        self.decoded_bytes -= size;
+        Ok(size)
+    }
+    fn clip_for(&self, handle: &ClipHandle) -> Result<&Clip, AudioError> {
+        if handle.owner != self.owner {
+            return Err(AudioError::UnknownClip);
+        }
+        self.clips
+            .get(handle.index)
+            .and_then(Option::as_ref)
+            .filter(|loaded| loaded.generation == handle.generation)
+            .map(|loaded| &loaded.clip)
+            .ok_or(AudioError::UnknownClip)
     }
     pub fn play(&mut self, clip: &ClipHandle, gain: f32) -> Result<VoiceHandle, AudioError> {
         self.play_with_options(clip, PlaybackOptions::new(gain))
@@ -161,12 +215,9 @@ impl AudioMixer {
         pitch: Pitch,
         start_frame: u64,
     ) -> Result<u64, AudioError> {
-        if clip.owner != self.owner {
-            return Err(AudioError::UnknownClip);
-        }
-        let step = self.clips[clip.index].step(pitch, start_frame)?;
-        let remaining =
-            (self.clips[clip.index].samples().len() as u64 - start_frame) * u64::from(self.rate);
+        let clip = self.clip_for(clip)?;
+        let step = clip.step(pitch, start_frame)?;
+        let remaining = (clip.frame_count() as u64 - start_frame) * u64::from(self.rate);
         Ok(remaining.div_ceil(step))
     }
     pub fn configure_bus(&mut self, name: &str, config: BusConfig) -> Result<(), AudioError> {
@@ -199,10 +250,10 @@ impl AudioMixer {
             ..
         } = *options;
         validate_gain(gain)?;
-        if clip.owner != self.owner {
-            return Err(AudioError::UnknownClip);
-        }
-        let step = self.clips[clip.index].step(pitch, start_frame)?;
+        let clip_index = clip.index;
+        let resolved = self.clip_for(clip)?;
+        let step = resolved.step(pitch, start_frame)?;
+        let clip = resolved.clone();
         let gains = self.positional_gains(positional)?;
         if self.occupied_voices() == MAX_VOICES {
             return Err(AudioError::VoiceLimit);
@@ -221,7 +272,8 @@ impl AudioMixer {
         };
         self.voices.push(Voice {
             handle: handle.clone(),
-            clip: self.clips[clip.index].clone(),
+            clip_index,
+            clip,
             position: start_frame * u64::from(self.rate),
             step,
             gain,
@@ -349,7 +401,7 @@ impl AudioMixer {
             while index < self.voices.len() {
                 let voice = &self.voices[index];
                 if !voice.suspended
-                    && voice.position >= voice.clip.samples().len() as u64 * u64::from(self.rate)
+                    && voice.position >= voice.clip.frame_count() as u64 * u64::from(self.rate)
                 {
                     self.finished.push_back(self.voices.remove(index).handle);
                 } else {
@@ -401,13 +453,12 @@ fn voice_sample(voice: &mut Voice, rate: u32) -> Option<[f32; 2]> {
         return None;
     }
     let index = usize::try_from(voice.position / u64::from(rate)).ok()?;
-    let samples = voice.clip.samples();
-    let current = samples.get(index)?;
-    let next = samples.get((index + 1).min(samples.len().saturating_sub(1)))?;
+    let next = (index + 1).min(voice.clip.frame_count() - 1);
     let fraction =
         small_float(u32::try_from(voice.position % u64::from(rate)).ok()?) / small_float(rate);
     let frame = std::array::from_fn(|channel| {
-        (current[channel] + (next[channel] - current[channel]) * fraction) * voice.gain
+        let current = voice.clip.sample(index, channel);
+        (current + (voice.clip.sample(next, channel) - current) * fraction) * voice.gain
     });
     voice.position += voice.step;
     Some(match &mut voice.positional {

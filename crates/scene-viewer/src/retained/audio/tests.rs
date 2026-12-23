@@ -221,3 +221,35 @@ fn null_device_advances_ducking_release_during_silence() {
     audio.state.lock().unwrap().mixer.render(&mut out);
     assert_eq!(out, [[0.5; 2]]);
 }
+
+#[test]
+fn pcm_load_unload_and_play_through_service() {
+    let mut audio = AudioService::default();
+    audio.null_device();
+    let samples = [[16384_i16, -16384]; 4];
+    let handle = audio.load_pcm(48000, &samples).unwrap();
+    audio.play(&handle, 1.0).unwrap();
+    assert!(matches!(
+        audio.unload(&handle),
+        Err(AudioServiceError::Audio(AudioError::ClipInUse))
+    ));
+    audio.state.lock().unwrap().mixer.clear_voices();
+    assert_eq!(audio.unload(&handle).unwrap(), 16);
+    assert!(matches!(
+        audio.unload(&handle),
+        Err(AudioServiceError::Audio(AudioError::UnknownClip))
+    ));
+    assert!(matches!(
+        audio.play(&handle, 1.0),
+        Err(AudioServiceError::Audio(AudioError::UnknownClip))
+    ));
+    let second = audio.load_pcm(48000, &samples).unwrap();
+    assert!(matches!(
+        audio.unload(&handle),
+        Err(AudioServiceError::Audio(AudioError::UnknownClip))
+    ));
+    assert_eq!(audio.unload(&second).unwrap(), 16);
+    audio.shutdown();
+    assert!(audio.load_pcm(48000, &samples).is_err());
+    assert!(audio.unload(&second).is_err());
+}

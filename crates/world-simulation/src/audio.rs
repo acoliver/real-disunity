@@ -34,6 +34,7 @@ impl Eq for Owner {}
 pub struct ClipHandle {
     owner: Owner,
     index: usize,
+    generation: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VoiceHandle {
@@ -176,7 +177,11 @@ pub enum AudioError {
     InvalidSample,
     #[error("clip count or decoded-memory limit reached")]
     ClipLimit,
-    #[error("clip handle belongs to another mixer")]
+    #[error("PCM clip has no samples")]
+    EmptyClip,
+    #[error("clip still has active voices")]
+    ClipInUse,
+    #[error("clip handle belongs to another mixer or an unloaded clip")]
     UnknownClip,
     #[error("simultaneous voice/completion limit reached (32)")]
     VoiceLimit,

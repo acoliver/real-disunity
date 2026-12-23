@@ -18,8 +18,8 @@ with `winit::window::WindowLevel::AlwaysOnTop`. This option is off by default.
 
 `RetainedHost::audio()` and `RetainedEventHost::audio()` expose the same
 `AudioService`. Call `start_device()` explicitly before playback; construction
-never opens a device. Load a bounded PCM WAV with `load_wav`, then use `play`
-with a clip handle and gain, `stop`, `set_master_gain` and `set_mute`, or typed
+never opens a device. Load a bounded PCM WAV with `load_wav` or interleaved stereo i16 samples with `load_pcm`, then use `play`
+with a clip handle and gain, `unload` to release a clip, `stop`, `set_master_gain` and `set_mute`, or typed
 `AudioCommand` controls. Natural endings deliver `RetainedEvent::AudioFinished`
 through the driver event hook, including while presentation is paused. Stop and
 shutdown cancel voices without a natural-ending notification.

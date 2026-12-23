@@ -127,6 +127,27 @@ impl AudioService {
         }
         Ok(self.lock().mixer.load_wav(bytes)?)
     }
+    /// Loads interleaved stereo i16 samples at `rate`, with no WAV wrapper.
+    /// Uses the same status check as `load_wav`.
+    pub fn load_pcm(
+        &mut self,
+        rate: u32,
+        samples: &[[i16; 2]],
+    ) -> Result<ClipHandle, AudioServiceError> {
+        if self.status == AudioStatus::Closed {
+            return Err(AudioServiceError::Unavailable(self.status));
+        }
+        Ok(self.lock().mixer.load_pcm(rate, samples)?)
+    }
+    /// Unloads a clip, returning its decoded byte count. Uses the same status
+    /// check as `load_wav`. Unloading a clip with active voices returns
+    /// `ClipInUse` and changes nothing.
+    pub fn unload(&mut self, handle: &ClipHandle) -> Result<usize, AudioServiceError> {
+        if self.status == AudioStatus::Closed {
+            return Err(AudioServiceError::Unavailable(self.status));
+        }
+        Ok(self.lock().mixer.unload(handle)?)
+    }
     /// Null-device playback is explicit simulated playback, never a Ready device.
     pub fn play(&mut self, clip: &ClipHandle, gain: f32) -> Result<VoiceHandle, AudioServiceError> {
         self.play_with_options(clip, PlaybackOptions::new(gain))

@@ -5,7 +5,34 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct Clip {
     rate: u32,
-    samples: Arc<[[f32; 2]]>,
+    storage: Storage,
+}
+
+#[derive(Clone, Debug)]
+enum Storage {
+    Float(Arc<[[f32; 2]]>),
+    Int16(Arc<[[i16; 2]]>),
+}
+
+impl Storage {
+    fn len(&self) -> usize {
+        match self {
+            Self::Float(samples) => samples.len(),
+            Self::Int16(samples) => samples.len(),
+        }
+    }
+    fn byte_len(&self) -> usize {
+        match self {
+            Self::Float(samples) => std::mem::size_of_val(&**samples),
+            Self::Int16(samples) => std::mem::size_of_val(&**samples),
+        }
+    }
+    fn sample(&self, index: usize, channel: usize) -> f32 {
+        match self {
+            Self::Float(samples) => samples[index][channel],
+            Self::Int16(samples) => f32::from(samples[index][channel]) / 32768.0,
+        }
+    }
 }
 impl Clip {
     /// Parses little-endian RIFF PCM WAV. Float samples are clamped to [-1, 1].
@@ -32,21 +59,55 @@ impl Clip {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             rate: format.rate,
-            samples: samples.into(),
+            storage: Storage::Float(samples.into()),
+        })
+    }
+    /// Builds a clip from interleaved stereo i16 samples at `rate`, with no WAV wrapper.
+    /// The samples stay 16-bit until mixing. Refuses a zero rate, an out-of-range rate
+    /// and an empty sample list.
+    pub(super) fn from_pcm(rate: u32, samples: &[[i16; 2]]) -> Result<Self, AudioError> {
+        validate_rate(rate)?;
+        if samples.is_empty() {
+            return Err(AudioError::EmptyClip);
+        }
+        Ok(Self {
+            rate,
+            storage: Storage::Int16(Arc::from(samples)),
         })
     }
     pub fn sample_rate(&self) -> u32 {
         self.rate
     }
+    /// Decoded size of this clip in bytes: 8 per frame for float clips, 4 for i16 clips.
+    pub(super) fn byte_len(&self) -> usize {
+        self.storage.byte_len()
+    }
+    /// Number of stereo frames.
+    pub(super) fn frame_count(&self) -> usize {
+        self.storage.len()
+    }
+    /// The float sample at `index`, `channel`, converting i16 storage on the fly.
+    pub(super) fn sample(&self, index: usize, channel: usize) -> f32 {
+        self.storage.sample(index, channel)
+    }
+    /// Decoded float samples of a WAV clip. PCM clips keep 16-bit storage
+    /// until mixing and have no decoded float form.
+    ///
+    /// # Panics
+    ///
+    /// On a PCM clip, which has no decoded float storage.
     pub fn samples(&self) -> &[[f32; 2]] {
-        &self.samples
+        match &self.storage {
+            Storage::Float(samples) => samples,
+            Storage::Int16(_) => panic!("PCM clips keep 16-bit samples until mixing"),
+        }
     }
     /// Exact playing time of a voice of this clip from `start_frame` at `pitch`, whatever the
     /// output rate. A voice consumes `step` source frames per second, so this is
     /// `(len - start_frame) / step` seconds; a mixer rounds it up to whole output frames.
     pub fn duration(&self, pitch: Pitch, start_frame: u64) -> Result<TimeSpan, AudioError> {
         let step = self.step(pitch, start_frame)?;
-        let remaining = self.samples.len() as u64 - start_frame;
+        let remaining = self.frame_count() as u64 - start_frame;
         Ok(TimeSpan::new(remaining, step)?)
     }
     /// Phase units a voice advances per output frame, where one source frame is `output_rate`
@@ -56,7 +117,7 @@ impl Clip {
         if step == 0 {
             return Err(AudioError::InvalidPitch);
         }
-        if start_frame >= self.samples.len() as u64 {
+        if start_frame >= self.frame_count() as u64 {
             return Err(AudioError::StartBeyondEnd);
         }
         Ok(step)

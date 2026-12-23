@@ -99,8 +99,21 @@ rate and complete nonempty frames are validated before decoding. Unknown chunks
 are skipped. Extensible WAV, compression and big-endian RIFX return typed errors.
 Nonfinite float samples fail; finite floats outside [-1, 1] are clamped. Mono is
 duplicated to stereo. Clip storage is bounded to 64 clips and 64 MiB decoded;
-clips remain resident until the mixer is dropped. Host file readers should use
+clips remain resident until unloaded or the mixer is dropped. Host file readers should use
 `save::ByteFile` with `MAX_WAV_BYTES`, rather than an unbounded read.
+
+`load_pcm(rate, samples)` loads interleaved stereo i16 samples at a rate from
+1 through 384000 Hz with no WAV wrapper. PCM clips keep their 16-bit samples
+and convert while mixing, so a track of 5,128,708 frames at 22050 Hz is
+admitted and counts as 20,514,832 bytes towards the 64 MiB decoded total. The
+8 MiB limit applies only to WAV input. Pitch, start frame, voice frame counts,
+buses and positional playback behave the same for PCM clips as for WAV clips.
+
+`unload(handle)` returns the clip's decoded byte count and frees its slot for
+reuse. A handle to an unloaded clip is refused, including after its slot is
+reused. Unloading a clip that still has active voices, suspended or not,
+returns `AudioError::ClipInUse` and changes nothing. Loading and unloading a
+long track repeatedly is not refused for memory.
 
 `render(&mut [[f32; 2]])` performs linear sample-rate conversion with an integer
 rational phase accumulator. It interpolates adjacent source frames and holds the

@@ -179,7 +179,7 @@ fn batch_scene(count: u16, tags: &[&str]) -> (GraphicsSnapshot, Available, super
         buffer,
         offset: 0,
         size: 16,
-        metadata: vec![("_Tint".into(), 0), ("_Offset".into(), 4)],
+        metadata: vec![("_Tint".into(), 0), ("_Offset".into(), 4)].into(),
         visible: vec![0],
         pass_tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
         layer: 0,

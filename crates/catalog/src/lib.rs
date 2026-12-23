@@ -1,3 +1,10 @@
+mod logical;
+
+pub use logical::{
+    CatalogId, LogicalCatalog, LogicalCatalogBuilder, LogicalCatalogError, LogicalEntry,
+    ResolvedResource,
+};
+
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
@@ -545,3 +552,6 @@ mod tests {
         std::fs::remove_file(path).unwrap();
     }
 }
+
+#[cfg(test)]
+mod logical_tests;

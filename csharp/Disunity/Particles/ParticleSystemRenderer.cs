@@ -41,6 +41,15 @@ public sealed class ParticleSystemRenderer : Renderer
     public Vector3 pivot { get => Store.Get(Vector3.zero); set => Store.Set(value); }
     public bool allowRoll { get => Store.Get(true); set => Store.Set(value); }
 
+    /// <summary>The meshes of the mesh render mode, empty slots included, in the order of <see cref="meshWeights"/>.
+    /// The first is <see cref="mesh"/> on load.</summary>
+    internal Mesh?[] meshes { get => Store.Get<Mesh?[]>([]); set => Store.Set(value); }
+
+    internal float[] meshWeights { get => Store.Get<float[]>([]); set => Store.Set(value); }
+
+    /// <summary>Authored stream codes, kept in order; their meanings are not established here.</summary>
+    internal byte[] vertexStreams { get => Store.Get<byte[]>([]); set => Store.Set(value); }
+
     internal override void CopyManagedState(NativeComponent source, Func<Object, Object> remap)
     {
         base.CopyManagedState(source, remap);

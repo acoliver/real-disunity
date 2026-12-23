@@ -206,6 +206,24 @@ impl AudioMixer {
             .transpose()?;
         self.admit_voice(clip, &options, bus)
     }
+    /// Starts every entry on the same output frame, returning handles in entry order.
+    /// If any entry is refused, none starts and no identity or slot is used.
+    pub fn play_together(
+        &mut self,
+        entries: Vec<(ClipHandle, PlaybackOptions)>,
+    ) -> Result<Vec<VoiceHandle>, AudioError> {
+        let voices = self.voices.len();
+        let generation = self.generation;
+        let started: Result<Vec<_>, _> = entries
+            .into_iter()
+            .map(|(clip, options)| self.play_with_options(&clip, options))
+            .collect();
+        if started.is_err() {
+            self.voices.truncate(voices);
+            self.generation = generation;
+        }
+        started
+    }
     /// Output frames a voice started now with these settings renders before it completes,
     /// at the current output rate: `Clip::duration` times the rate, rounded up. Frames are
     /// counted while the voice is not suspended; positional gains do not change the count.

@@ -183,6 +183,25 @@ impl AudioService {
         }
         Ok(state.mixer.play_with_options(clip, options)?)
     }
+    /// Starts every entry on the same output frame, or none if any is refused.
+    /// Uses the same status check as `play`; undelivered completions count
+    /// towards the voice limit.
+    pub fn play_together(
+        &mut self,
+        entries: Vec<(ClipHandle, PlaybackOptions)>,
+    ) -> Result<Vec<VoiceHandle>, AudioServiceError> {
+        if !matches!(
+            self.status(),
+            AudioStatus::Ready { .. } | AudioStatus::Unavailable(AudioUnavailable::NullDevice)
+        ) {
+            return Err(AudioServiceError::Unavailable(self.status()));
+        }
+        let mut state = self.lock();
+        if state.mixer.occupied_voices() + state.pending.len() + entries.len() > MAX_VOICES {
+            return Err(AudioError::VoiceLimit.into());
+        }
+        Ok(state.mixer.play_together(entries)?)
+    }
     pub fn pause_mask(&self) -> Result<u32, AudioServiceError> {
         self.require_open()?;
         Ok(self

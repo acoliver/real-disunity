@@ -115,6 +115,10 @@ reused. Unloading a clip that still has active voices, suspended or not,
 returns `AudioError::ClipInUse` and changes nothing. Loading and unloading a
 long track repeatedly is not refused for memory.
 
+`play_together(entries)` starts a list of clips with their options on the same
+output frame and returns the voice handles in list order. If any entry is
+refused, none of them starts and no voice slot is used.
+
 `render(&mut [[f32; 2]])` performs linear sample-rate conversion with an integer
 rational phase accumulator. It interpolates adjacent source frames and holds the
 last source sample until the clip duration expires. This is a short-sound

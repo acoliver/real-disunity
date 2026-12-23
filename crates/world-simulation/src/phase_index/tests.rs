@@ -133,6 +133,28 @@ fn setting_a_scripts_messages_moves_it_between_phases() {
 }
 
 #[test]
+fn scripts_of_one_type_keep_separate_sets() {
+    let mut world = world();
+    let (_, first) = ready_script(&mut world, "Actor");
+    let (_, second) = ready_script(&mut world, "Actor");
+    start_all(&mut world);
+    world
+        .set_script_messages(first, ScriptMessages::UPDATE)
+        .unwrap();
+    assert_eq!(
+        queued_scripts(&mut world, ScriptMessage::Update),
+        vec![
+            (first, ScriptMessage::Update),
+            (second, ScriptMessage::Update)
+        ]
+    );
+    assert_eq!(
+        queued_scripts(&mut world, ScriptMessage::LateUpdate),
+        vec![(second, ScriptMessage::LateUpdate)]
+    );
+}
+
+#[test]
 fn rolling_back_a_staged_script_leaves_the_index_as_before() {
     let mut world = world();
     let (object, kept) = ready_script(&mut world, "Actor");

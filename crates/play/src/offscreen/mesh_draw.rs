@@ -105,7 +105,7 @@ struct Prepared<'a> {
 
 struct BatchInput<'a> {
     identity: BatchIdentity,
-    metadata: &'a [(String, u32)],
+    metadata: &'a Arc<[(String, u32)]>,
     visible: &'a [u32],
     window: Range<u64>,
 }
@@ -117,7 +117,7 @@ impl Prepared<'_> {
             Instances::Dots(DotsBatch {
                 buffer: batch.identity.runtime_buffer,
                 window: batch.window.clone(),
-                metadata: batch.metadata.to_vec(),
+                metadata: Arc::clone(batch.metadata),
                 visible: batch.visible.to_vec(),
             })
         })
@@ -228,7 +228,7 @@ impl MeshDrawListInputs {
                             Instances::Dots(dots)
                                 if dots.buffer == now.identity.runtime_buffer
                                     && dots.window == now.window
-                                    && dots.metadata.as_slice() == now.metadata
+                                    && dots.metadata == *now.metadata
                                     && dots.visible.as_slice() == now.visible
                         )
                 }

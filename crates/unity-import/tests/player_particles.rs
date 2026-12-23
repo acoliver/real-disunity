@@ -2,17 +2,19 @@
 
 #[path = "support/player_file.rs"]
 mod player_file;
-use player_file::{object, write_file};
+use player_file::{object, ptr as external_ptr, write_file};
 
 #[path = "../../unity-serialized/tests/support/writer.rs"]
 mod particle_writer;
-use particle_writer::{BurstSpec, CurveSpec, Key};
+use particle_writer::{
+    BurstSpec, CurveSpec, GradientSpec, Key, bursts, minmax_curve, minmax_gradient, refs,
+};
 #[path = "../../unity-serialized/tests/particle_cases/system_support.rs"]
 mod system_support;
 
 #[path = "support/mesh_bytes.rs"]
 mod mesh_bytes;
-#[path = "support/shader_bytes/materials.rs"]
+#[path = "support/shader_bytes/env.rs"]
 mod particle_shader_bytes;
 
 use serde_json::{Value, json};
@@ -31,21 +33,29 @@ const fn ptr(path_id: i64) -> PPtr {
         path_id,
     }
 }
-const fn external_ptr(file_id: i32, path_id: i64) -> PPtr {
-    PPtr { file_id, path_id }
-}
 fn c(max: f32, min: f32) -> CurveSpec {
     CurveSpec::constant(max, min)
 }
-fn key(time: f32, value: f32, in_slope: f32, out_slope: f32) -> Key {
+fn white() -> GradientSpec {
+    GradientSpec::white()
+}
+fn key(
+    time: f32,
+    value: f32,
+    in_slope: f32,
+    out_slope: f32,
+    weighted_mode: i32,
+    in_weight: f32,
+    out_weight: f32,
+) -> Key {
     Key {
         time,
         value,
         in_slope,
         out_slope,
-        weighted_mode: 0,
-        in_weight: 0.0,
-        out_weight: 0.0,
+        weighted_mode,
+        in_weight,
+        out_weight,
     }
 }
 
@@ -115,7 +125,7 @@ fn scene(system: Vec<u8>, renderer: Vec<u8>) -> tempfile::TempDir {
         .unwrap()
         .pptr(ptr(0));
     write_file(
-        &dir.path(),
+        dir.path(),
         "level0",
         &types,
         None,
@@ -148,8 +158,13 @@ fn has_difference(plan: &ScenePlan, fragment: &str) -> bool {
 #[test]
 fn plans_system_fields_and_curve_values() {
     let mut spec = default_spec();
-    spec.start_lifetime =
-        CurveSpec::curved(1, 2.5, 1.5, vec![key(0.25, 0.75, -1.0, 1.0)], Vec::new());
+    spec.start_lifetime = CurveSpec::curved(
+        1,
+        2.5,
+        1.5,
+        vec![key(0.25, 0.75, -1.0, 1.0, 0, 0.0, 0.0)],
+        Vec::new(),
+    );
     let plan = planned(spec, renderer_bytes(ptr(0), ptr(0)));
     let system = component(&plan, 0);
     assert_eq!(system["type"], "ParticleSystem");

@@ -5,7 +5,8 @@
 use glam::{Mat4, Quat, Vec3};
 use worldrunner_world_simulation::graphics::{MaterialId, RendererListDesc};
 use worldrunner_world_simulation::{
-    ComponentDesc, LocalTransform, MeshFilter, MeshRenderer, ObjectDesc, World,
+    ComponentDesc, LocalTransform, MeshFilter, MeshRenderer, ObjectDesc, ParentSpace, SortingGroup,
+    World,
 };
 
 use super::super::support::world;
@@ -14,6 +15,7 @@ use super::{FORWARD, MESH, draw, drawing, lists, meshes, run, scene, shaders};
 /// The sort bits of a list that draws transparent renderers: sorting layer, render queue, back to
 /// front and state grouping.
 const COMMON_TRANSPARENT: u32 = 1 | 2 | 4 | 16;
+const QUEUE_AND_DISTANCE: u32 = 2 | 4;
 
 /// A renderer of mesh `MESH + number` at `z` along the camera's axis in `queue`, with sorting
 /// layer id `layer` and `order` within it.
@@ -23,9 +25,8 @@ fn sorted_renderer(
     z: f32,
     material: MaterialId,
     queue: i32,
-    layer: i32,
-    order: i32,
-) {
+    (layer, order): (i32, i32),
+) -> worldrunner_world_simulation::ObjectHandle {
     let desc = ObjectDesc {
         local_transform: LocalTransform {
             translation: Vec3::new(0.0, 0.0, z),
@@ -53,6 +54,52 @@ fn sorted_renderer(
     world
         .add_component(object, ComponentDesc::MeshRenderer(renderer))
         .unwrap();
+    object
+}
+
+fn group_renderer(
+    world: &mut World,
+    group: worldrunner_world_simulation::ObjectHandle,
+    member: worldrunner_world_simulation::ObjectHandle,
+) {
+    world
+        .set_parent(member, Some(group), ParentSpace::KeepLocal)
+        .unwrap();
+}
+
+fn group_order_drawn() -> Vec<u64> {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    let group = world.create_object(ObjectDesc::default()).unwrap();
+    world
+        .add_component(
+            group,
+            ComponentDesc::SortingGroup(SortingGroup {
+                sorting_order: 5,
+                ..SortingGroup::default()
+            }),
+        )
+        .unwrap();
+    let first = sorted_renderer(&mut world, 0, 4.0, lit, 3000, (0, 0));
+    let second = sorted_renderer(&mut world, 1, 1.0, lit, 3000, (0, 20));
+    group_renderer(&mut world, group, first);
+    group_renderer(&mut world, group, second);
+    sorted_renderer(&mut world, 2, 2.0, lit, 3000, (0, 10));
+    scene(&mut world, Mat4::IDENTITY, u32::MAX);
+    let mut desc = drawing(&[FORWARD]);
+    if let RendererListDesc::Draw {
+        sorting, queue_max, ..
+    } = &mut desc
+    {
+        *sorting = COMMON_TRANSPARENT;
+        *queue_max = 5000;
+    }
+    draw(&mut world, desc);
+    let adapted = run(&mut world, |_| {});
+    meshes(&adapted, lists(&adapted)[0])
+        .into_iter()
+        .map(|(mesh, _)| mesh)
+        .collect()
 }
 
 /// The meshes a list with `sorting` bits draws, in order, from renderers given as
@@ -61,15 +108,7 @@ fn drawn(sorting: u32, renderers: &[(f32, i32, (i32, i32))]) -> Vec<u64> {
     let mut world = world();
     let [lit, ..] = shaders(&mut world);
     for (number, (z, queue, sorting_key)) in (0_u64..).zip(renderers) {
-        sorted_renderer(
-            &mut world,
-            number,
-            *z,
-            lit,
-            *queue,
-            sorting_key.0,
-            sorting_key.1,
-        );
+        sorted_renderer(&mut world, number, *z, lit, *queue, *sorting_key);
     }
     scene(&mut world, Mat4::IDENTITY, u32::MAX);
     let mut desc = drawing(&[FORWARD]);
@@ -142,5 +181,95 @@ fn the_sorting_layer_comes_before_the_order_within_it() {
 #[test]
 fn the_render_queue_comes_before_the_sorting_order() {
     let renderers = [(1.0, 3000, (0, 0)), (2.0, 2000, (0, 9))];
+    assert_eq!(drawn(COMMON_TRANSPARENT, &renderers), [1, 0]);
+}
+
+#[test]
+fn group_order_keeps_members_together_across_an_outside_renderer() {
+    assert_eq!(group_order_drawn(), [0, 1, 2]);
+}
+
+fn grouped_drawn(sorting: u32, group_orders: &[(i32, f32)]) -> Vec<u64> {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    for (number, &(order, z)) in group_orders.iter().enumerate() {
+        let group = world.create_object(ObjectDesc::default()).unwrap();
+        world
+            .add_component(
+                group,
+                ComponentDesc::SortingGroup(SortingGroup {
+                    sorting_order: order,
+                    ..SortingGroup::default()
+                }),
+            )
+            .unwrap();
+        let member = sorted_renderer(&mut world, number as u64, z, lit, 3000, (0, 0));
+        group_renderer(&mut world, group, member);
+    }
+    scene(&mut world, Mat4::IDENTITY, u32::MAX);
+    let mut desc = drawing(&[FORWARD]);
+    if let RendererListDesc::Draw {
+        sorting: bits,
+        queue_max,
+        ..
+    } = &mut desc
+    {
+        *bits = sorting;
+        *queue_max = 5000;
+    }
+    draw(&mut world, desc);
+    let adapted = run(&mut world, |_| {});
+    meshes(&adapted, lists(&adapted)[0])
+        .into_iter()
+        .map(|(mesh, _)| mesh)
+        .collect()
+}
+
+#[test]
+fn a_list_without_layer_sorting_keeps_distance_order_for_grouped_renderers() {
+    let renderers = [(0, 1.0), (20, 4.0)];
+    assert_eq!(grouped_drawn(QUEUE_AND_DISTANCE, &renderers), [1, 0]);
+    assert_eq!(grouped_drawn(COMMON_TRANSPARENT, &renderers), [0, 1]);
+}
+
+#[test]
+fn equal_group_keys_follow_group_handle_order_not_distance() {
+    let renderers = [(5, 1.0), (5, 4.0)];
+    assert_eq!(grouped_drawn(COMMON_TRANSPARENT, &renderers), [0, 1]);
+}
+
+#[test]
+fn distance_orders_equal_keys_inside_one_group() {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    let group = world.create_object(ObjectDesc::default()).unwrap();
+    world
+        .add_component(group, ComponentDesc::SortingGroup(SortingGroup::default()))
+        .unwrap();
+    for (number, z) in [(0, 1.0), (1, 4.0)] {
+        let member = sorted_renderer(&mut world, number, z, lit, 3000, (0, 0));
+        group_renderer(&mut world, group, member);
+    }
+    scene(&mut world, Mat4::IDENTITY, u32::MAX);
+    let mut desc = drawing(&[FORWARD]);
+    if let RendererListDesc::Draw {
+        sorting, queue_max, ..
+    } = &mut desc
+    {
+        *sorting = COMMON_TRANSPARENT;
+        *queue_max = 5000;
+    }
+    draw(&mut world, desc);
+    let adapted = run(&mut world, |_| {});
+    let drawn = meshes(&adapted, lists(&adapted)[0])
+        .into_iter()
+        .map(|(mesh, _)| mesh)
+        .collect::<Vec<_>>();
+    assert_eq!(drawn, [1, 0]);
+}
+
+#[test]
+fn distance_orders_ungrouped_renderers_with_equal_keys() {
+    let renderers = [(1.0, 3000, (0, 5)), (4.0, 3000, (0, 5))];
     assert_eq!(drawn(COMMON_TRANSPARENT, &renderers), [1, 0]);
 }

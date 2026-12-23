@@ -42,6 +42,7 @@ use worldrunner_render_program::unity::offscreen::frame::ListDraw;
 use worldrunner_render_program::unity::offscreen::frame::Record;
 use worldrunner_render_program::unity::shader::PassSelector;
 use worldrunner_render_program::unity::shader::tag_values_match;
+use worldrunner_world_simulation::DrawSortKey;
 use worldrunner_world_simulation::graphics::RendererView;
 use worldrunner_world_simulation::graphics::{RendererListDesc, RendererMesh};
 use worldrunner_world_simulation::shadows::CASTS_NO_SHADOW;
@@ -146,8 +147,8 @@ pub(in crate::offscreen) struct Candidate {
     renderer: usize,
     slot: usize,
     queue: i32,
-    /// The renderer's sorting layer id and order within it.
-    sorting: (i32, i32),
+    /// The renderer's effective sorting-group path and own painter order.
+    sorting: DrawSortKey,
     distance: f32,
 }
 
@@ -547,7 +548,7 @@ impl<'a> Mapper<'a> {
                 renderer: index,
                 slot,
                 queue,
-                sorting: (view.sorting_layer, view.sorting_order),
+                sorting: view.sort_key.clone(),
                 distance: (sort_origin(view) - eye).length_squared(),
             });
         }
@@ -617,7 +618,7 @@ impl<'a> Mapper<'a> {
                 renderer: index,
                 slot,
                 queue,
-                sorting: (0, 0),
+                sorting: DrawSortKey::ungrouped(0, 0),
                 distance: 0.0,
             });
         }
@@ -728,12 +729,12 @@ fn sort_origin(view: &RendererView) -> Vec3 {
 }
 
 /// Orders the candidates by the sorting bits of a list: bit 2 by render queue; within a queue,
-/// bit 1 by sorting layer and then by the order within it, lower first; then bit 4 back to front
-/// or else bit 8 front to back by distance from the camera. Leaves that share a sorting canvas
-/// share its distance key and retain hierarchy order, including stencil producers before children. The
-/// world keeps a renderer's sorting layer as its id, so layers are ordered by id. The other bits
-/// (state grouping, canvas order and priority) name keys a renderer here does not have. Equal
-/// keys keep the culling order.
+/// bit 1 by the effective sorting-group path and then by the renderer's own layer and order,
+/// lower first; then bit 4 back to front or else bit 8 front to back by distance from the camera.
+/// Leaves that share a sorting canvas share its distance key and retain hierarchy order, including
+/// stencil producers before children. The world keeps a renderer's sorting layer as its id, so
+/// layers are ordered by id. The other bits (state grouping, canvas order and priority) name keys
+/// a renderer here does not have. Equal keys keep the culling order.
 fn sort(candidates: &mut [Candidate], sorting: u32) {
     let by_layer = sorting & 1 != 0;
     let by_queue = sorting & 2 != 0;

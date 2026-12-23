@@ -1,15 +1,29 @@
 namespace UnityEngine;
 
 /// <summary>
-/// A particle system component. The engine's choice for now is that nothing simulates: a system tracks its play
-/// state and its <see cref="time"/>, every module value is stored and read back as written, and no particle is
-/// ever emitted, so <see cref="Emit(int)"/> adds nothing and <see cref="particleCount"/> is 0. The one way to get
-/// particles into a system is <see cref="SetParticles(Particle[], int, int)"/>; they are kept as given, they do not
-/// age or move, and <see cref="GetParticles(Particle[], int, int)"/> returns them. The native component marks the
-/// object; settings and particles live on the managed component and a clone copies them. A new system is stopped
-/// at time 0. With <c>main.playOnAwake</c> set it starts when its object goes from inactive to active in the
-/// hierarchy and stops when the object goes inactive; adding it to an active object does not start it. It requires
-/// a <see cref="ParticleSystemRenderer"/>, which <see cref="GameObject.AddComponent(Type)"/> adds first.
+/// A particle system component. Once a frame, after PreLateUpdate and before the canvases render, every active system
+/// that plays or holds particles advances by the frame's delta time times <c>main.simulationSpeed</c>, or by the
+/// unscaled delta time when <c>main.useUnscaledTime</c> is set. A playing system emits by its rate over time and its
+/// bursts after its start delay. A particle takes its start values at birth, moves at its velocity and is removed
+/// when its lifetime ends. A paused system stays as it is and a stopped one only ages its particles. A system that
+/// does not loop stops emitting at its duration and becomes stopped when its last particle has died.
+/// <para>These are the engine's choices and have not been checked against the original game. Each system has its own
+/// seeded random numbers and leaves <see cref="Random"/> alone; systems take their first seeds in the order they are
+/// built. Every particle is born at the origin and moves along +z, the system's forward axis. The rate over time and
+/// the start delay are evaluated once for a step and once for a start. When the particle limit is short, the bursts
+/// of a step come before its rate.</para>
+/// <para>Not simulated yet: prewarm; <see cref="Emit(int)"/>, which adds nothing;
+/// <see cref="Simulate(float, bool, bool, bool)"/>, which only moves <see cref="time"/>; shapes; the gravity
+/// modifier; velocity, rotation and noise over lifetime; inherit velocity, force, external forces and limit velocity;
+/// trails and custom data; simulation space and scaling mode, so positions stay relative to the system; and rate over
+/// distance, which is logged once for each system. Size and colour over lifetime are applied when read, by
+/// <see cref="Particle.GetCurrentSize3D"/> and <see cref="Particle.GetCurrentColor"/>.</para>
+/// <para>The native component marks the object; settings and particles live on the managed component. A clone copies
+/// the settings, particles, play state and time, and starts with its own random numbers, start delay and emission
+/// fraction. A new system is stopped at time 0. With <c>main.playOnAwake</c> set it starts when its object goes from
+/// inactive to active in the hierarchy and stops when the object goes inactive; adding it to an active object does
+/// not start it. It requires a <see cref="ParticleSystemRenderer"/>, which <see cref="GameObject.AddComponent(Type)"/>
+/// adds first.</para>
 /// </summary>
 [RequireComponent(typeof(ParticleSystemRenderer))]
 public sealed partial class ParticleSystem : NativeComponent
@@ -27,7 +41,8 @@ public sealed partial class ParticleSystem : NativeComponent
 
     public bool isStopped => _state == PlayState.Stopped;
 
-    /// <summary>True while the system is playing: the engine emits nothing, so this only says new particles would be made.</summary>
+    /// <summary>True while the system plays and its emission has not ended, which for a system that does not loop is
+    /// at its duration. It is also true during the start delay and while the emission module is off.</summary>
     public bool isEmitting => _state == PlayState.Playing && !EmissionEnded;
 
     public int particleCount => _particles.Count;
@@ -95,8 +110,8 @@ public sealed partial class ParticleSystem : NativeComponent
 
     /// <summary>
     /// Advances <see cref="time"/> by <paramref name="t"/> seconds, from 0 after clearing when
-    /// <paramref name="restart"/> is set. The play state does not change. <paramref name="fixedTimeStep"/> has no
-    /// effect because nothing is simulated.
+    /// <paramref name="restart"/> is set. The play state does not change. It does not yet emit or age particles, so
+    /// <paramref name="fixedTimeStep"/> has no effect.
     /// </summary>
     public void Simulate(float t, bool withChildren, bool restart, bool fixedTimeStep)
     {
@@ -112,7 +127,7 @@ public sealed partial class ParticleSystem : NativeComponent
         });
     }
 
-    /// <summary>Emits no particles: the engine does not simulate. A negative count throws.</summary>
+    /// <summary>Does not emit yet, so it adds no particles. A negative count throws.</summary>
     public void Emit(int count)
     {
         if (count < 0) throw new ArgumentOutOfRangeException(nameof(count), count, "the emit count is not negative");

@@ -700,7 +700,7 @@ fn renderer_view(
     (mesh, layer): (u64, u32),
     world: &World,
 ) -> RendererView {
-    let slots = renderer.material_count as usize;
+    let slots = renderer.drawn_slot_count();
     RendererView {
         component,
         local_to_world: placement.to_cols_array(),

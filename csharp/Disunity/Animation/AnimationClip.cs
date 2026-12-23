@@ -3,9 +3,8 @@ using System.Collections.Concurrent;
 namespace UnityEngine;
 
 /// <summary>
-/// A clip made by code. The engine loads no clip assets and plays none, so a clip holds its settings,
-/// events and the curves set on it, and sampling it throws. Its length is the span of its curves' keys.
-/// Curves set by code never animate the root or drive motion, so a clip has no root or motion curves.
+/// The animator plays local transform curves set by code. The clip's length is the span
+/// of its keys. Imported clips hold only a name. Direct sampling and root motion are unsupported.
 /// </summary>
 public sealed class AnimationClip : Motion
 {
@@ -13,16 +12,30 @@ public sealed class AnimationClip : Motion
     private readonly List<AnimationEvent> _events = new();
     private readonly AnimationCurves _curves = new();
     private bool _legacy;
+    private long _revision;
 
     public AnimationClip() { }
 
     public float length => _curves.Length;
 
-    public float frameRate { get; set; } = 60f;
+    public float frameRate { get => _frameRate; set { _frameRate = value; _revision++; } }
+    private float _frameRate = 60f;
 
-    public WrapMode wrapMode { get; set; }
+    public WrapMode wrapMode { get => _wrapMode; set { _wrapMode = value; _revision++; } }
+    private WrapMode _wrapMode;
     public Bounds localBounds { get; set; }
     public new bool legacy { get => _legacy; set => _legacy = value; }
+
+    /// <summary>Counts every change that affects a world registration: curve edits, continuity
+    /// fixes, and the frame rate, wrap mode and name a registration reads.</summary>
+    internal long Revision => _revision;
+
+    internal override void WriteName(string value)
+    {
+        base.WriteName(value);
+        _revision++;
+    }
+
     public bool humanMotion => false;
     public bool empty => _curves.Empty;
     public bool hasGenericRootTransform => false;
@@ -75,13 +88,24 @@ public sealed class AnimationClip : Motion
             return;
         }
         _curves.Set(relativePath, type, propertyName, curve);
+        _revision++;
     }
 
-    public void ClearCurves() => _curves.Clear();
+    public void ClearCurves()
+    {
+        _curves.Clear();
+        _revision++;
+    }
 
     internal AnimationCurve? FindCurve(string path, Type type, string property) => _curves.Find(path, type, property);
 
-    public void EnsureQuaternionContinuity() => _curves.EnsureQuaternionContinuity();
+    internal List<(string Path, Type Type, string Property, AnimationCurve Curve)> SnapshotCurves() => _curves.Snapshot();
+
+    public void EnsureQuaternionContinuity()
+    {
+        _curves.EnsureQuaternionContinuity();
+        _revision++;
+    }
 
     internal static void Remember(AnimationClip clip) =>
         Known[clip.GetInstanceID()] = new WeakReference<AnimationClip>(clip);
@@ -91,7 +115,8 @@ public sealed class AnimationClip : Motion
 
     internal override Object CloneAsset()
     {
-        var copy = new AnimationClip { name = name + "(Clone)", frameRate = frameRate, _legacy = _legacy, wrapMode = wrapMode, localBounds = localBounds };
+        var copy = new AnimationClip { _frameRate = frameRate, _legacy = _legacy, _wrapMode = wrapMode, localBounds = localBounds };
+        copy.name = name + "(Clone)";
         foreach (var e in _events) copy._events.Add(e.Copy());
         _curves.CopyTo(copy._curves);
         return copy;

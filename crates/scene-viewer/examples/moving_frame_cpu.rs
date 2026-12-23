@@ -157,13 +157,12 @@ fn pose(frame: u64) -> CameraPose {
 
 /// Walks the camera, edits the streamed clutter and records how long its own update took.
 struct Walker {
-    spent: Rc<Cell<Duration>>,
+    updates: Rc<Cell<u64>>,
     clutter: edits::Clutter,
 }
 
 impl RetainedDriver for Walker {
     fn update(&mut self, host: &mut RetainedHost, tick: &RetainedTick) -> Result<(), String> {
-        let started = Instant::now();
         let pose = pose(tick.frame);
         let mut result = host.apply(RetainedUpdate::Camera {
             pose,
@@ -175,7 +174,7 @@ impl RetainedDriver for Walker {
         {
             result = host.apply(RetainedUpdate::Objects(edits));
         }
-        self.spent.set(self.spent.get() + started.elapsed());
+        self.updates.set(self.updates.get() + 1);
         result.map_err(|error| error.to_string())
     }
 }
@@ -212,33 +211,29 @@ impl Pacer {
     }
 }
 
-/// Calls `frame` until the host submits one. Only the submitting call is timed, together with
-/// the driver update when an earlier refused call ran it: refused calls wait for the GPU.
+/// Calls `frame` until a call runs the driver's update, which is the call that sends the frame.
+/// Only that call is timed: calls refused for want of room wait for the GPU.
 fn submit_one(
     host: &mut WindowlessRetained<'_>,
-    (pacer, spent): (&mut Pacer, &Cell<Duration>),
+    (pacer, updates): (&mut Pacer, &Cell<u64>),
 ) -> Result<stats::Sample, Failure> {
     pacer.pause();
     let give_up = Instant::now() + Duration::from_mins(2);
-    let mut carried = Duration::ZERO;
     let mut refused = false;
     loop {
+        let before = updates.get();
         let cpu_before = thread_cpu();
         let started = Instant::now();
-        let submitted = host.frame()?;
-        let wall = started.elapsed();
-        if submitted {
-            spent.take();
+        host.frame()?;
+        let active = started.elapsed();
+        if updates.get() != before {
             pacer.submitted(refused);
             let cpu = thread_cpu()
                 .zip(cpu_before)
-                .map(|(after, before)| after.saturating_sub(before) + carried);
-            return Ok(stats::Sample {
-                active: wall + carried,
-                cpu,
-            });
+                .map(|(after, before)| after.saturating_sub(before));
+            return Ok(stats::Sample { active, cpu });
         }
-        (refused, carried) = (true, carried + spent.take());
+        refused = true;
         host.poll()?;
         if Instant::now() > give_up {
             return Err("the host admitted no frame within 120 s".into());
@@ -251,9 +246,9 @@ fn main() -> Result<(), Failure> {
     let started = Instant::now();
     let config = Config::from_args()?;
     let scene = scene::scene(config.objects, config.clutter)?;
-    let spent = Rc::new(Cell::new(Duration::ZERO));
+    let updates = Rc::new(Cell::new(0));
     let mut walker = Walker {
-        spent: Rc::clone(&spent),
+        updates: Rc::clone(&updates),
         clutter: edits::Clutter::new(config.objects, config.clutter, config.edits),
     };
     let mut host = RetainedHost::new(scene, config.options())?.windowless(&mut walker, None)?;
@@ -267,7 +262,7 @@ fn main() -> Result<(), Failure> {
         if index == config.warmup {
             warmed = started.elapsed();
         }
-        let sample = submit_one(&mut host, (&mut pacer, &spent))?;
+        let sample = submit_one(&mut host, (&mut pacer, &updates))?;
         if index >= config.warmup {
             samples.push(sample);
         }

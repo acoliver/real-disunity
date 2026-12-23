@@ -91,6 +91,38 @@ fn a_nan_alpha_is_rejected_and_any_other_alpha_is_kept() {
 }
 
 #[test]
+fn a_clip_rectangle_is_stored_and_can_be_removed() {
+    let (mut world, object) = world_with(CanvasRenderer::default());
+    let handle = handle_of(&world, object).unwrap();
+    let clipped = CanvasRenderer {
+        clip_rect: Some([-1., 2., 30., 40.]),
+        clipping_softness: [0.5, 1.5],
+        ..CanvasRenderer::default()
+    };
+    world
+        .set_component(handle, ComponentDesc::CanvasRenderer(clipped.clone()))
+        .unwrap();
+    assert_eq!(
+        renderer_of(&world, object).clip_rect,
+        Some([-1., 2., 30., 40.])
+    );
+    assert_eq!(
+        renderer_of(&world, object)
+            .clipping_softness
+            .map(f32::to_bits),
+        [0.5f32.to_bits(), 1.5f32.to_bits()]
+    );
+    let unclipped = CanvasRenderer {
+        clip_rect: None,
+        ..clipped.clone()
+    };
+    world
+        .set_component(handle, ComponentDesc::CanvasRenderer(unclipped))
+        .unwrap();
+    assert_eq!(renderer_of(&world, object).clip_rect, None);
+}
+
+#[test]
 fn material_counts_are_limited_to_the_slots() {
     let (mut world, object) = world_with(CanvasRenderer::default());
     let handle = handle_of(&world, object).unwrap();

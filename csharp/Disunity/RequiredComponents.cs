@@ -4,7 +4,8 @@ namespace UnityEngine;
 
 /// <summary>
 /// Adds the components a type's <see cref="RequireComponent"/> attributes name before <see cref="GameObject.AddComponent(Type)"/>
-/// creates it. The attribute is read on the type and on every base type, base types first. A required type that is
+/// creates it. The attribute is read on the type and on every base type, the most derived type first, so a derived
+/// requirement satisfies a base requirement naming a type it derives from. A required type that is
 /// <see cref="Transform"/> itself is skipped because every object has a transform. A required type that is abstract, an
 /// interface or not a <see cref="Component"/> cannot be added, so the engine logs an error naming both types and carries on
 /// with the requesting component. An attribute that names a type the engine lacks cannot be read: the engine logs one error
@@ -37,7 +38,7 @@ internal static class RequiredComponents
     private static IEnumerable<Type> Required(GameObject owner, Type type)
     {
         var chain = new List<Type>();
-        for (var current = type; current is not null; current = current.BaseType) chain.Insert(0, current);
+        for (var current = type; current is not null; current = current.BaseType) chain.Add(current);
         return chain
             .SelectMany(level => RequirementsOf(owner, type, level))
             .SelectMany(attribute => new[] { attribute.m_Type0, attribute.m_Type1, attribute.m_Type2 })

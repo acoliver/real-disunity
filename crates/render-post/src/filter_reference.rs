@@ -249,3 +249,18 @@ fn reference_preserves_constants_and_prefilter_contract() {
         [0.0, 0.0, 0.0, 1.0_f32].map(f32::to_bits)
     );
 }
+
+#[test]
+fn green_luminance_vectors_use_only_the_green_channel() {
+    for (rgb, expected) in [
+        ([1.0, 0.0, 0.0, 1.0], 0.0_f32),
+        ([0.0, 1.0, 0.0, 1.0], 1.0),
+        ([0.0, 0.0, 1.0, 1.0], 0.0),
+        ([0.875, 0.25, 0.625, 0.125], 0.25),
+    ] {
+        assert_eq!(
+            luma(rgb, crate::FxaaLuminance::Green).to_bits(),
+            expected.to_bits()
+        );
+    }
+}

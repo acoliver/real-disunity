@@ -124,6 +124,13 @@ fn center(rig: &mut Rig, frame: &OffscreenFrame) -> [u8; 4] {
 }
 
 #[test]
+fn a_draws_texel_size_member_holds_the_size_of_the_texture_bound_under_its_name() {
+    let mut rig = Rig::new();
+    let frame = frame(&mut rig, [4, 2]);
+    assert_eq!(center(&mut rig, &frame), WHITE);
+}
+
+#[test]
 fn the_texel_size_follows_the_size_of_the_texture() {
     let mut rig = Rig::new();
     // 8x8: (1/8, 1/8, 8, 8) shown as (0.5, 0.25, 2, 4), of which the last two saturate.

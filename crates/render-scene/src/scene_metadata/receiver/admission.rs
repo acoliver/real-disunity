@@ -59,17 +59,6 @@ fn screen(metadata_colors: u32) -> Screen {
     }
 }
 
-/// The receiver admission for the stock digest contexts, decided from plain values with no
-/// terrain surface; the object text does not depend on the terrain surface.
-#[cfg(test)]
-pub(super) fn validate_for_digest(
-    limits: &wgpu::Limits,
-    layout: ReceiverLayout,
-    metadata_colors: u32,
-) -> Result<(), FrameError> {
-    validate(limits, layout, metadata_colors, None)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

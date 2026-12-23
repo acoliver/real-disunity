@@ -32,7 +32,7 @@ pub(super) fn contributions(
                     .to_array()
             }),
             uv_rect: [0., 0., 1., 1.],
-            color: std::array::from_fn(|i| color[i] * segment.color[i]),
+            colors: [std::array::from_fn(|i| color[i] * segment.color[i]); 4],
             extra_uv: [UiExtraUv::default(); 4],
         };
         if let Some(entry) = result.iter_mut().find(|c| c.link == Some(segment.link)) {

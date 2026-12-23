@@ -7,6 +7,8 @@
 mod capture_write_failure;
 #[path = "session_e2e_tests/late_scheduled_click.rs"]
 mod late_scheduled_click;
+#[path = "session_e2e_tests/several_scheduled_captures.rs"]
+mod several_scheduled_captures;
 
 use crate::GpuLaunch;
 use crate::retained_driver::ui_tests::{fixture_config, fixture_turn};

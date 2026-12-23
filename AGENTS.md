@@ -82,7 +82,11 @@ authenticated account, optionally followed by a human name. Internal sessions
 sharing an account use the identity of their checkout, such as
 `[mini-llxprt-branch-4]`. Do not assume there are only two sessions.
 
-Internal sessions keep at most two own worktrees and stacks no more than one
+Each internal session keeps at most four working copies of a repository
+besides its main checkout. Linked worktrees and separate clones both count.
+Each one has a branch with an open proposal or work in progress. Remove it
+within a day of its branch landing or being dropped, after pushing every
+commit and saving any run evidence. Internal sessions stack no more than one
 deep, and end each day with a merged proposal, a proposal waiting on the gate
 or on Andrew, or a blocker recorded on the issue.
 

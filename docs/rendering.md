@@ -13,6 +13,7 @@ Each section below links to the developer page with the exact contract, for when
 - **Texture sampling** is set per texture: point, bilinear or trilinear filtering, and repeat, clamp or mirror wrapping on each axis independently.
 - **Lit sprites** use global 2D lights that multiply sprite color per sorting layer, following URP's behavior for global lights. Point, spot and freeform lights and 2D shadows are not implemented.
 - **UI text** is laid out natively from a Canvas and RectTransforms, rasterized from a TrueType font the game supplies, and drawn as sprites.
+- **Pixel-art upscaling** for a game that draws a finished low-resolution screen: `XbrUpscale` in `worldrunner-render-post` scales an `Rgba8Unorm` texture by a whole factor from 2 to 6 with Hyllian's xBR-lv2 rules, which smooth diagonal and curved edges and leave flat areas unchanged. It is a compute pass: write `XbrUpscale::uniform_bytes` for an `XbrFrame` (source extent, factor, row order) to a 16-byte uniform buffer, bind the source texture and an `Rgba8Unorm` storage texture `factor` times larger, and call `record`. Then draw the result to the window with a nearest copy. Source alpha is ignored and the output is opaque. `xbr_scale` computes the same pixels on the CPU, byte for byte, for tests and offline use.
 
 Contracts: [native sprites](../dev-docs/simulation/sprites.md), [2D textures and lighting](../dev-docs/rendering/2d.md), [UI layout and text](../dev-docs/simulation/ui.md).
 

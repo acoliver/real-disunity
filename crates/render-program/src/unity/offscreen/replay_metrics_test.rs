@@ -46,6 +46,9 @@ fn measure(rig: &mut Rig, frame: &OffscreenFrame, kind: BuildKind) -> ReplayMetr
             frame,
             BuildOffer {
                 kind,
+                record_offset: 0,
+                record_slots: None,
+                retain_selections: false,
                 replay: Some(&replay),
             },
             None,

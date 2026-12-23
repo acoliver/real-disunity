@@ -1,6 +1,6 @@
 //! What each constructor of an object shader context knows when it builds the context, as
 //! plain values. A constructor passes only its own inputs; [`enumeration`] derives every
-//! constructor's value from one whole configuration, for the stock digest and admission.
+//! constructor's value from one whole configuration.
 
 use std::sync::Arc;
 

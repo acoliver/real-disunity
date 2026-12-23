@@ -6,8 +6,14 @@ namespace UnityEngine.Profiling;
 /// </summary>
 public static class Profiler
 {
-    /// <summary>The size of the managed heap in bytes, as the garbage collector last measured it.</summary>
-    public static long GetMonoHeapSizeLong() => GC.GetGCMemoryInfo().HeapSizeBytes;
+    // The collector measures its heap only when it collects, while the used figure is live. The heap
+    // reported stays at least one step above what is in use, so that a caller reading the heap and then
+    // the used figure does not see more in use than the heap holds.
+    private const long HeapStep = 4 * 1024 * 1024;
+
+    /// <summary>The size of the managed heap in bytes, more than what is in use at the call.</summary>
+    public static long GetMonoHeapSizeLong() =>
+        Math.Max(GC.GetGCMemoryInfo().HeapSizeBytes, (GetMonoUsedSizeLong() / HeapStep + 2) * HeapStep);
 
     /// <summary>The managed memory in use in bytes, without forcing a collection.</summary>
     public static long GetMonoUsedSizeLong() => GC.GetTotalMemory(forceFullCollection: false);

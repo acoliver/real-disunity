@@ -230,7 +230,9 @@ fn a_quad_on_an_overlay_canvas_has_pixel_corners_texture_rectangle_and_colour() 
         near(corner, &[centre[0] + offset[0], centre[1] + offset[1], 0.]);
     }
     near(&quad.uv_rect, &[0.25, 0., 0.75, 0.5]);
-    near(&quad.color, &[1., 0.5, 0.25, 0.4]);
+    for color in quad.colors {
+        near(&color, &[1., 0.5, 0.25, 0.4]);
+    }
 }
 
 #[test]
@@ -354,7 +356,9 @@ fn inherited_alpha_scales_the_colour_and_zero_alpha_draws_nothing() {
     let mut half = renderer(unit_quad());
     half.alpha = 0.5;
     draw(&mut world, object, half);
-    near(&graphics(&world)[0].quads[0].color, &[1., 1., 1., 0.25]);
+    for color in graphics(&world)[0].quads[0].colors {
+        near(&color, &[1., 1., 1., 0.25]);
+    }
     let clear = element(&mut world, canvas);
     let mut gone = renderer(unit_quad());
     gone.alpha = 0.;
@@ -374,7 +378,11 @@ fn a_vertex_colour_multiplies_the_renderer_colour() {
         object,
         renderer(geometry(vertices, vec![0, 1, 2, 2, 3, 0])),
     );
-    near(&graphics(&world)[0].quads[0].color, &[0.5, 1., 0., 1.]);
+    let quad = graphics(&world)[0].quads[0];
+    near(&quad.colors[0], &[0.5, 1., 0., 1.]);
+    near(&quad.colors[1], &[1.; 4]);
+    near(&quad.colors[2], &[1.; 4]);
+    near(&quad.colors[3], &[0., 0., 0., 0.]);
 }
 
 #[test]
@@ -800,5 +808,7 @@ fn a_target_graphic_adds_no_sprite_quad() {
 
 #[path = "ui_graphics/canvas_camera.rs"]
 mod canvas_camera;
+#[path = "ui_graphics/corner_colours.rs"]
+mod corner_colours;
 #[path = "ui_graphics/tint.rs"]
 mod tint;

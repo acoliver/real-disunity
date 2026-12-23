@@ -84,6 +84,7 @@ Use `run_until` to check the result after presentation. Its conditions are `labe
 
 `timeout_ticks` includes the final update. If the condition holds when Play presents that update, the wait succeeds. A limit of zero times out immediately without advancing.
 A failed wait returns an error such as `condition timed out: label_present:Clicked`. Read `ui_tree` and request a `capture` to inspect that tick before stepping again.
+A `step` or `run_until` reply arrives only after the viewer's presentation of its own final update, so the reply describes the image just presented. If the viewer refuses that update, Play replies once with `settings refused: update discarded before presentation` and discards the rest of the step or wait without replaying it; the consumed tick stays counted and later commands work normally.
 Step at least once before sending `capture`. An earlier request returns an error and leaves scheduled files untouched.
 Capture paths are relative to the player process unless absolute.
 Play reports success only after writing the PNG. If the write fails, the reply names the frame and path, then Play ends the session with the same error.
@@ -148,6 +149,9 @@ See "Player native plugins" in `docs/unity-projects.md`.
 
 Each synchronous drain lends its renderer, material and camera tables to successive segment builds.
 The `sync_build_counts` row of `[drain-phase]` includes the number of completed segment builds and the renderer and material table sizes.
+A synchronous segment's record slots use its original record extent, captured before refusal recovery prunes records, and carry surviving original ordinals through texture and record filtering.
+Recovery checks of individual textures and records do not use slot mappings; only the compacted retry build does.
+An ordinary build retried after reclaim remains unmapped because it rebuilds the full frame.
 Refusal handling can filter the segment’s records and texture inputs without altering the next segment.
 
 Each scene mapping adds one group of counters to `[upd]`.

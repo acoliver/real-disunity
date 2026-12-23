@@ -39,6 +39,10 @@ internal static class PlayerServiceTests
         Expect.That(used <= heap, $"used {used} fits in the heap {heap}");
         var block = new byte[16 * 1024 * 1024];
         Expect.That(Profiler.usedHeapSizeLong >= used + block.Length / 2, "allocating raises the used figure");
+        // No collection has run since the allocation, so the collector's own heap figure predates it.
+        var grown = Profiler.GetMonoHeapSizeLong();
+        var live = Profiler.GetMonoUsedSizeLong();
+        Expect.That(live <= grown, $"used {live} fits in the heap {grown} before the next collection");
         GC.KeepAlive(block);
     }
 

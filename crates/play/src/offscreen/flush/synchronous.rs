@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use crate::offscreen::render_textures::RenderTextures;
 use worldrunner_render_program::runtime::RuntimeStats;
-use worldrunner_render_program::unity::offscreen::BuildKind;
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
+use worldrunner_render_program::unity::offscreen::{BuildKind, BuildOffer};
 use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
 
 use super::{
@@ -33,13 +33,14 @@ fn is_state(record: &Record) -> bool {
 
 /// `segment` with the last globals record before it in front, unless it starts with one: a
 /// segment is built alone, and the globals in force at its start are set by an earlier segment.
-fn with_globals(before: &[Record], segment: &[Record]) -> Vec<Record> {
+fn with_globals(before: &[Record], segment: &[Record], offset: usize) -> (Vec<Record>, usize) {
     let mut records = Vec::with_capacity(segment.len() + 1);
-    if !segment.first().is_some_and(is_state) {
+    let prefix = !segment.first().is_some_and(is_state) && before.iter().rev().any(is_state);
+    if prefix {
         records.extend(before.iter().rev().find(|record| is_state(record)).cloned());
     }
     records.extend_from_slice(segment);
-    records
+    (records, offset.saturating_sub(usize::from(prefix)))
 }
 
 /// A flush adapted on the caller's thread, before its build: what the build thread needs to
@@ -228,6 +229,7 @@ impl OffscreenHost {
         let placements = std::mem::take(&mut adapted.placements);
         let records = std::mem::take(&mut adapted.frame.records);
         let result = self.run_parts(snapshot, render_textures, adapted, &placements, &records);
+        self.state.finish_sync_frame(records.len());
         adapted.placements = placements;
         adapted.frame.records = records;
         result
@@ -311,12 +313,17 @@ impl OffscreenHost {
         skippable: bool,
         adapted: &mut Adapted,
     ) -> Result<(Option<OffscreenOperations>, usize), FlushError> {
-        let segment = with_globals(&records[..part.start], &records[part]);
+        let (segment, record_offset) =
+            with_globals(&records[..part.start], &records[part.clone()], part.start);
         if skippable && segment.iter().all(is_state) {
             return Ok((None, 0));
         }
-        let (operations, kept) =
-            self.build_segment(&mut adapted.frame, segment, &mut adapted.report)?;
+        let (operations, kept) = self.build_segment(
+            &mut adapted.frame,
+            segment,
+            record_offset,
+            &mut adapted.report,
+        )?;
         Ok((Some(operations), kept))
     }
 
@@ -330,9 +337,14 @@ impl OffscreenHost {
     ) -> Result<usize, FlushError> {
         let mut built = 0;
         for part in parts {
-            let segment = with_globals(&records[..part.start], &records[part.clone()]);
-            let (operations, kept) =
-                self.build_segment(&mut adapted.frame, segment, &mut adapted.report)?;
+            let (segment, record_offset) =
+                with_globals(&records[..part.start], &records[part.clone()], part.start);
+            let (operations, kept) = self.build_segment(
+                &mut adapted.frame,
+                segment,
+                record_offset,
+                &mut adapted.report,
+            )?;
             built += kept;
             let submitted = Instant::now();
             self.submit(Some(operations), None, None, None)?;
@@ -345,6 +357,7 @@ impl OffscreenHost {
         &mut self,
         frame: &mut OffscreenFrame,
         segment: Vec<Record>,
+        record_offset: usize,
         report: &mut Report,
     ) -> Result<(OffscreenOperations, usize), FlushError> {
         with_segment(frame, segment, |part| {
@@ -353,7 +366,12 @@ impl OffscreenHost {
                 &mut self.runtime,
                 &self.arena,
                 part,
-                BuildKind::Sync,
+                BuildOffer {
+                    kind: BuildKind::Sync,
+                    record_offset,
+                    retain_selections: true,
+                    ..BuildOffer::default()
+                },
                 Some(Reclaiming {
                     adapter: &mut self.adapter,
                     settling: Settling::Wait,

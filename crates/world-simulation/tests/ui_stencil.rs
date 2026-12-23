@@ -458,7 +458,10 @@ fn a_focused_text_field_draws_caret_and_selection_before_the_masks_pop() {
         .graphic
         .quads
         .iter()
-        .map(|quad| quad.color)
+        .map(|quad| {
+            assert_eq!(quad.colors, [quad.colors[0]; 4], "one colour per quad");
+            quad.colors[0]
+        })
         .collect();
     assert_eq!(colors, [style.selection, style.caret]);
 }

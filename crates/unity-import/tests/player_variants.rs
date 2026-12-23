@@ -97,12 +97,32 @@ fn walk_finds_no_error_in_a_player_without_shaders() {
 }
 
 #[test]
+fn the_shader_report_names_a_player_without_vulkan() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = write_player(dir.path(), &[&[OTHER]]);
+    assert!(matches!(
+        shader_report(&paths),
+        Err(PlayerError::NoSpirvPrograms { shaders: 1 })
+    ));
+}
+
+#[test]
 fn the_shader_report_counts_the_vulkan_shaders_beside_others() {
     let dir = tempfile::tempdir().unwrap();
     let paths = write_player(dir.path(), &[&[OTHER], &[VULKAN]]);
     assert_eq!(shader_report(&paths).unwrap().shaders, 1);
     let paths = write_player(dir.path(), &[]);
     assert_eq!(shader_report(&paths).unwrap().shaders, 0);
+}
+
+#[test]
+fn the_parameter_report_names_a_player_without_vulkan() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = write_player(dir.path(), &[&[OTHER]]);
+    assert!(matches!(
+        parameter_report(&paths),
+        Err(PlayerError::NoSpirvPrograms { shaders: 1 })
+    ));
 }
 
 #[test]

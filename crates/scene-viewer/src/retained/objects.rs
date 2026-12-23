@@ -20,15 +20,25 @@ impl RetainedHost {
         }
         for edit in edits {
             match *edit {
-                SceneObjectEdit::Add { id, object } | SceneObjectEdit::Replace { id, object } => {
+                SceneObjectEdit::Add { id, object } => {
+                    self.objects.insert(id, object);
+                    self.visible.remove(&id);
+                }
+                SceneObjectEdit::Replace { id, object } => {
                     self.objects.insert(id, object);
                 }
                 SceneObjectEdit::Remove(id) => {
                     self.objects.remove(&id);
+                    self.visible.remove(&id);
+                }
+                SceneObjectEdit::SetVisible { id, visible } => {
+                    self.visible.insert(id, visible);
                 }
             }
         }
-        self.objects_stale |= !edits.is_empty();
+        self.objects_stale |= edits
+            .iter()
+            .any(|edit| !matches!(edit, SceneObjectEdit::SetVisible { .. }));
         Ok(())
     }
 
@@ -46,7 +56,7 @@ impl RetainedHost {
                 self.validate_object(object)?;
                 (id, false)
             }
-            SceneObjectEdit::Remove(id) => (id, false),
+            SceneObjectEdit::Remove(id) | SceneObjectEdit::SetVisible { id, .. } => (id, false),
         };
         let exists = present
             .get(&id)

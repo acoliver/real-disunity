@@ -311,6 +311,22 @@ fn depth_with_constant_bias(flat_depth: f32, constant: i32) -> f64 {
     f64::from(flat_depth) + f64::from(constant) * unit
 }
 
+#[test]
+fn depth32_constant_bias_uses_the_exponent_of_the_primitive_depth() {
+    // These flat primitives have exponents -2 and -1, respectively. Float32 stores 23 fraction
+    // bits, so a bias of 100 moves them by 100 * 2^-25 and 100 * 2^-24, respectively.
+    for (depth, unit) in [(0.375_f32, 2.0_f64.powi(-25)), (0.75, 2.0_f64.powi(-24))] {
+        for constant in [-100, 0, 100] {
+            let want = f64::from(depth) + f64::from(constant) * unit;
+            let got = depth_with_constant_bias(depth, constant);
+            assert!(
+                (got - want).abs() <= EXACT,
+                "depth {depth}, constant {constant}: got {got}, want {want}"
+            );
+        }
+    }
+}
+
 fn depth_with_slope_bias(x: u32, scale: f32) -> f64 {
     // With w = 1 and the default viewport, vs_slope spans [0, SIZE] in window x and
     // [1/4, 3/4] in depth. Each triangle has dz/dy = 0, so maxDepthSlope = |dz/dx|.
@@ -319,6 +335,22 @@ fn depth_with_slope_bias(x: u32, scale: f32) -> f64 {
     let dz_dx = (right_depth - left_depth) / f64::from(SIZE);
     let depth = left_depth + (f64::from(x) + 0.5) * dz_dx;
     depth + f64::from(scale) * dz_dx.abs()
+}
+
+#[test]
+fn depth32_slope_bias_uses_the_depth_change_per_pixel() {
+    // Independent dyadic reference values for the four sample centers: z = 1/4 to 3/4
+    // across four pixels, with scale 2 adding 1/4 to each interpolated depth.
+    for (scale, want) in [(2.0, [9.0, 11.0, 13.0, 15.0]), (0.0, [5.0, 7.0, 9.0, 11.0])] {
+        for (x, numerator) in (0..SIZE).zip(want) {
+            let got = depth_with_slope_bias(x, scale);
+            let want = numerator / 16.0_f64;
+            assert!(
+                (got - want).abs() <= EXACT,
+                "column {x}, scale {scale}: got {got}, want {want}"
+            );
+        }
+    }
 }
 
 #[test]

@@ -138,7 +138,7 @@ impl<T: LaneTarget> Lane<T> {
         let (running, finished) = mpsc::channel::<()>();
         let thread = Arc::new(OnceLock::new());
         let lane_thread = Arc::clone(&thread);
-        crate::threads::start(LANE_NAME.into(), move || {
+        worldrunner_jobs::start(LANE_NAME.into(), move || {
             let _running = running;
             lane_thread.get_or_init(|| std::thread::current().id());
             run(target, &jobs, &lost);

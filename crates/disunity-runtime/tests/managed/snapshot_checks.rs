@@ -380,9 +380,9 @@ fn assert_interleaved_work(frame: &GraphicsSnapshot, mesh: u64, buffer: u64) {
             (*id, buffer, 0, 256)
         );
         assert_eq!(batch.visible, [7]);
-        assert_eq!(&batch.pass_tags, pass_tags);
+        assert_eq!(batch.pass_tags[..], pass_tags[..]);
         assert_eq!(
-            batch.metadata,
+            batch.metadata[..],
             [
                 ("unity_ObjectToWorld".into(), 0x8000_0060),
                 ("_Color".into(), 0x8000_0200)

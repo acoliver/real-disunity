@@ -21,7 +21,16 @@ use std::collections::BTreeMap;
 
 use crate::{ComponentDesc, ComponentError, ComponentHandle, World, WorldError};
 
-/// One key of a curve: a value at a time, with the slopes the curve leaves and enters it by.
+/// Which sides of a key use authored Bezier weights.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WeightedMode {
+    None,
+    In,
+    Out,
+    Both,
+}
+
+/// One key of a curve: value, slopes and optional Bezier tangent weights.
 /// An infinite slope makes the segment it bounds hold its left key's value.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Key {
@@ -29,6 +38,9 @@ pub struct Key {
     pub value: f32,
     pub in_slope: f32,
     pub out_slope: f32,
+    pub in_weight: f32,
+    pub out_weight: f32,
+    pub weighted_mode: WeightedMode,
 }
 
 /// A keyed curve: cubic Hermite segments between keys in ascending time, holding the first key
@@ -39,12 +51,12 @@ pub struct Curve {
 }
 
 /// The transform channel a curve set animates: x, y, z for translation and scale, and x, y, z, w
-/// for rotation, whose sampled quaternion is normalized.
+/// for rotation, whose sampled quaternion is normalized. Missing components retain their current value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CurveTarget {
-    Translation([Curve; 3]),
-    Rotation([Curve; 4]),
-    Scale([Curve; 3]),
+    Translation([Option<Curve>; 3]),
+    Rotation([Option<Curve>; 4]),
+    Scale([Option<Curve>; 3]),
 }
 
 /// The curves of one transform channel of the object at `path` below the animator's object:
@@ -55,13 +67,22 @@ pub struct TransformCurve {
     pub target: CurveTarget,
 }
 
+/// How a clip maps state time outside its duration to a sampled time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WrapMode {
+    Clamp,
+    Loop,
+    PingPong,
+}
+
 /// A clip of `length` seconds. `unsupported` describes each curve the clip's source holds that
 /// the world cannot play; every evaluation of the clip lists them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AnimationClip {
     pub name: String,
     pub length: f32,
-    pub looping: bool,
+    pub frame_rate: f32,
+    pub wrap: WrapMode,
     pub curves: Vec<TransformCurve>,
     pub unsupported: Vec<String>,
 }
@@ -88,9 +109,27 @@ pub struct AnimatorController {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AnimationClipId(u32);
 
+impl AnimationClipId {
+    pub const fn from_u32(value: u32) -> Self {
+        Self(value)
+    }
+    pub const fn to_u32(self) -> u32 {
+        self.0
+    }
+}
+
 /// A controller stored in the world.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AnimatorControllerId(u32);
+
+impl AnimatorControllerId {
+    pub const fn from_u32(value: u32) -> Self {
+        Self(value)
+    }
+    pub const fn to_u32(self) -> u32 {
+        self.0
+    }
+}
 
 /// What kept an animator's last evaluation from moving something.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,6 +160,13 @@ pub struct AnimatorStateInfo {
     pub speed: f32,
 }
 
+/// Where Play enters a state: in clip lengths or in seconds.
+#[derive(Clone, Copy)]
+enum StateTime {
+    Normalized(f32),
+    Seconds(f32),
+}
+
 /// One animator's playback.
 #[derive(Clone, Debug)]
 pub(crate) struct Playback {
@@ -131,6 +177,7 @@ pub(crate) struct Playback {
     /// Set when the state or its time was just chosen: the next evaluation samples that time
     /// without advancing it.
     hold: bool,
+    paused: bool,
     diagnostics: Vec<AnimationDiagnostic>,
 }
 
@@ -142,6 +189,7 @@ impl Default for Playback {
             time: 0.0,
             speed: 1.0,
             hold: true,
+            paused: false,
             diagnostics: Vec::new(),
         }
     }
@@ -176,6 +224,8 @@ fn validate_curve(curve: &Curve) -> Result<(), WorldError> {
             && key.value.is_finite()
             && !key.in_slope.is_nan()
             && !key.out_slope.is_nan()
+            && (0.0..=1.0).contains(&key.in_weight)
+            && (0.0..=1.0).contains(&key.out_weight)
     });
     if !finite {
         return Err(invalid(
@@ -193,15 +243,21 @@ fn validate_curve(curve: &Curve) -> Result<(), WorldError> {
 }
 
 fn validate_clip(clip: &AnimationClip) -> Result<(), WorldError> {
-    if !clip.length.is_finite() || clip.length < 0.0 {
-        return Err(invalid("a clip's length is negative or not finite"));
+    if !clip.length.is_finite()
+        || clip.length < 0.0
+        || !clip.frame_rate.is_finite()
+        || clip.frame_rate <= 0.0
+    {
+        return Err(invalid("a clip's duration or frame rate is invalid"));
     }
     for curve in &clip.curves {
         match &curve.target {
             CurveTarget::Translation(curves) | CurveTarget::Scale(curves) => {
-                curves.iter().try_for_each(validate_curve)?;
+                curves.iter().flatten().try_for_each(validate_curve)?;
             }
-            CurveTarget::Rotation(curves) => curves.iter().try_for_each(validate_curve)?,
+            CurveTarget::Rotation(curves) => {
+                curves.iter().flatten().try_for_each(validate_curve)?;
+            }
         }
     }
     Ok(())
@@ -300,6 +356,20 @@ impl World {
             .map_or(1.0, |playback| playback.speed))
     }
 
+    /// Pauses this animator without changing its speed or state time.
+    pub fn pause_animator(&mut self, animator: ComponentHandle) -> Result<(), WorldError> {
+        self.require_animator(animator)?;
+        self.animation.playback.entry(animator).or_default().paused = true;
+        Ok(())
+    }
+
+    /// Resumes this animator at its current state time.
+    pub fn resume_animator(&mut self, animator: ComponentHandle) -> Result<(), WorldError> {
+        self.require_animator(animator)?;
+        self.animation.playback.entry(animator).or_default().paused = false;
+        Ok(())
+    }
+
     /// Enters the state of the animator's controller whose short name or full path hashes to
     /// `state_hash`, at `normalized_time` clip lengths. The next evaluation samples exactly
     /// that time; the ones after it advance from there.
@@ -309,9 +379,53 @@ impl World {
         state_hash: i32,
         normalized_time: f32,
     ) -> Result<(), WorldError> {
+        self.play_state_at(animator, state_hash, StateTime::Normalized(normalized_time))
+    }
+
+    /// Enters the state whose short name or full path hashes to `state_hash` at `seconds` into
+    /// it, as [`World::play_animator_state`] does at a normalized time.
+    pub fn play_animator_state_in_fixed_time(
+        &mut self,
+        animator: ComponentHandle,
+        state_hash: i32,
+        seconds: f32,
+    ) -> Result<(), WorldError> {
+        self.play_state_at(animator, state_hash, StateTime::Seconds(seconds))
+    }
+
+    /// Whether the animator's controller has a state whose short name or full path hashes to
+    /// `state_hash`; false when it plays no controller.
+    pub fn animator_has_state(
+        &self,
+        animator: ComponentHandle,
+        state_hash: i32,
+    ) -> Result<bool, WorldError> {
         self.require_animator(animator)?;
-        if !normalized_time.is_finite() {
-            return Err(invalid("a normalized time is not finite"));
+        let Some(controller) = self
+            .animation
+            .playback
+            .get(&animator)
+            .and_then(|playback| playback.controller)
+        else {
+            return Ok(false);
+        };
+        Ok(self
+            .controller(controller)?
+            .states
+            .iter()
+            .any(|s| s.short_name_hash == state_hash || s.full_path_hash == state_hash))
+    }
+
+    fn play_state_at(
+        &mut self,
+        animator: ComponentHandle,
+        state_hash: i32,
+        at: StateTime,
+    ) -> Result<(), WorldError> {
+        self.require_animator(animator)?;
+        let (StateTime::Normalized(value) | StateTime::Seconds(value)) = at;
+        if !value.is_finite() {
+            return Err(invalid("a state time is not finite"));
         }
         let controller = self
             .animation
@@ -325,8 +439,10 @@ impl World {
             .enumerate()
             .find(|(_, s)| s.short_name_hash == state_hash || s.full_path_hash == state_hash)
             .ok_or_else(|| invalid("the animator's controller has no state with this hash"))?;
-        let length = self.state_length(state)?;
-        let time = f64::from(normalized_time) * f64::from(length);
+        let time = match at {
+            StateTime::Normalized(value) => f64::from(value) * f64::from(self.state_length(state)?),
+            StateTime::Seconds(value) => f64::from(value),
+        };
         let playback = self.animation.playback.get_mut(&animator).expect("checked");
         playback.enter(index, time);
         Ok(())
@@ -359,7 +475,7 @@ impl World {
             time: playback.time,
             normalized_time,
             length,
-            looping: clip.is_some_and(|clip| clip.looping),
+            looping: clip.is_some_and(|clip| clip.wrap != WrapMode::Clamp),
             speed: state.speed,
         }))
     }

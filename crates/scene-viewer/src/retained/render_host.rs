@@ -135,6 +135,7 @@ pub(crate) struct RenderReturns {
     light: super::light_diagnostics::LightDiagnosticsState,
     timing: super::timing::GpuTimings,
     captures: VecDeque<capture::CaptureEvent>,
+    captures_waiting: usize,
     submitted_sample: Option<u64>,
     capture_pool: u64,
 }
@@ -330,6 +331,7 @@ impl RenderHost {
             light: self.light_diagnostics.take_return(),
             timing: self.gpu_timing.take_return(),
             captures,
+            captures_waiting: self.captures.waiting.len(),
             submitted_sample: self.captures.submitted_sample.take(),
             capture_pool: self.capture_pool,
         }
@@ -515,16 +517,16 @@ impl super::RetainedHost {
             effects,
             mut drawable,
             mut replacements,
-            light,
-            timing,
+            mut light,
+            mut timing,
             mut captures,
+            captures_waiting,
             submitted_sample,
             capture_pool,
         } = returns;
         self.capture_pool = capture_pool;
-        if submitted_sample.is_some() {
-            self.submitted_sample = submitted_sample;
-        }
+        self.capture_counts.waiting = captures_waiting;
+        self.submitted_sample = submitted_sample.or(self.submitted_sample);
         for effect in effects {
             match effect {
                 MainEffect::PublishEdit { update, pick_scene } => {
@@ -566,9 +568,7 @@ impl super::RetainedHost {
         self.drawable_events.append(&mut drawable);
         self.replacement_events.append(&mut replacements);
         let light_request = self.changed_inputs.light_diagnostics.is_some();
-        let mut light = light;
         light.hand_over(&mut self.light_diagnostics, light_request);
-        let mut timing = timing;
         timing.hand_over(&mut self.gpu_timing);
         self.capture_events.append(&mut captures);
     }
@@ -629,10 +629,13 @@ impl super::RetainedHost {
     /// The next capture notification, whether main already holds it or the renderer still does.
     #[cfg(test)]
     pub(crate) fn take_capture_event(&mut self) -> Option<RetainedEvent> {
-        self.capture_events
+        let event = self
+            .capture_events
             .pop_front()
             .map(capture::CaptureEvent::into_event)
-            .or_else(|| self.render.captures.take_event())
+            .or_else(|| self.render.captures.take_event());
+        self.capture_counts.undelivered -= usize::from(event.is_some());
+        event
     }
 
     /// Publishes the queue front and applies its effects on main.

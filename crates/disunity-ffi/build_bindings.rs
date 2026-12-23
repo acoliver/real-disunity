@@ -7,6 +7,8 @@ pub fn generate(output: &Path) {
     }
     let full = output.join("NativeBindings.full.g.cs");
     builder
+        // These nested records travel by address rather than appearing in an export signature.
+        .always_included_types(["DisunityKey", "DisunityCurve"])
         .csharp_dll_name("worldrunner_disunity_ffi")
         .csharp_namespace("Disunity.Native")
         .csharp_class_name("NativeBindings")

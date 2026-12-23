@@ -10,8 +10,8 @@ publish.workspace = true
 [dependencies]
 blake3.workspace = true
 serde.workspace = true
-worldrunner-asset-id = { path = "../asset-id" }
-worldrunner-core-types = { path = "../core-types" }
+worldrunner-asset-id = { version = "0.1.0", path = "../asset-id" }
+worldrunner-core-types = { version = "0.1.0", path = "../core-types" }
 thiserror.workspace = true
 uuid.workspace = true
 

@@ -129,6 +129,7 @@ public sealed class GameObject : Object, IDisposable
         DisunityAdvance work;
         DisunityHost.ThrowIfError(NativeBindings.disunity_gameobject_set_active(DisunityHost.WorldHandle, NativeHandle, value ? 1u : 0u, &work));
         UnityEngine.Rendering.ShadowCasterCache.InvalidateForRendererSubtree(this);
+        ParticleSystem.ActivationChanged(this);
         DisunityHost.Drain(work);
     }
 

@@ -1,6 +1,6 @@
 //! The reuse check of a packed block: what it accepts and rejects, and what it reads to decide.
 
-use crate::properties::{PropertySet, PropertyValue, same_reading};
+use crate::properties::{PropertySet, PropertyValue, lookup, same_reading};
 use crate::unity::buffers::{BufferLayout, Kind, Member, ParamName, StructArray};
 use crate::unity::constants::pack_layout;
 
@@ -246,6 +246,25 @@ fn an_index_named_member_reads_as_missing_whatever_the_layers_hold() {
     let sources = Sources::capture(&layout, &refs(&layers));
     assert!(sources.matches(&refs(&layers)));
     assert!(sources.matches(&[]));
+}
+
+#[test]
+fn the_keys_read_each_member_as_a_scan_of_the_layers_does() {
+    let layers = layers();
+    let layout = wide();
+    let sources = Sources::capture(&layout, &refs(&layers));
+    let layers = refs(&layers);
+    let names = layout
+        .members
+        .iter()
+        .chain(layout.structs.iter().flat_map(|s| &s.members))
+        .map(|member| member.name.resolve(&[]).ok());
+    let read: Vec<_> = sources.keys().readings(&layers).collect();
+    assert_eq!(read.len(), names.clone().count());
+    for (found, name) in read.into_iter().zip(names) {
+        let expected = name.and_then(|name| lookup(&layers, name));
+        assert!(same_reading(found, expected), "{name:?}");
+    }
 }
 
 /// The first value of `name` by scanning each layer's entries, independent of the lookup path.

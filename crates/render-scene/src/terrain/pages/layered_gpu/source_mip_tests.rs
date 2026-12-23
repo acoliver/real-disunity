@@ -272,7 +272,9 @@ fn check_pages(
         for texel in actual {
             for (channel, (actual, expected)) in texel.into_iter().zip(&expected).enumerate() {
                 assert!(
-                    actual.abs_diff(*expected) <= 1,
+                    // Lavapipe builds round trilinear filtering differently: GitHub's runner
+                    // lands two steps from the oracle where the gate lands within one.
+                    actual.abs_diff(*expected) <= 2,
                     "depth {depth}, rotation {rotation}, repeat {repeat}, channel {channel}: {actual} != {expected}"
                 );
             }

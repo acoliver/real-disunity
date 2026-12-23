@@ -32,6 +32,14 @@ Pending removal invalidates managed camera and canvas reads and publishes a Rend
 
 `apply_edits` and `step_with_edits` validate a batch, apply it in place and keep an undo log of the components it touched and a copy of the physics state. A failure restores component contents, arena slot identities, physics state and the journal, so no whole-world clone is needed.
 
+## Animation playback
+
+`animation::AnimationClip` stores a duration, frame rate, wrap mode and transform curves. A curve names an object by its slash-separated path below its animator and animates local translation, rotation or scale. Scalar keys use cubic Hermite interpolation, optional weighted Bezier tangents and infinite-tangent steps; sampled rotations normalize their four components. Frame rate is clip metadata and does not quantize playback time.
+
+`World::add_animation_clip` and `World::add_animator_controller` store shared assets. Each `ComponentDesc::Animator` gets independent playback when `set_animator_controller` attaches a controller. Its default state is sampled at time zero on the next frame. `play_animator_state` chooses a state by its short-name or full-path hash and samples the requested normalized time on the next frame. `set_animator_speed` changes the per-instance multiplier; `pause_animator` and `resume_animator` suspend and continue state time without changing that multiplier.
+
+The animation phase runs after `Update` and before `LateUpdate`, using the frame's scaled delta. `Loop` wraps sampled clip time, `PingPong` reverses the sampled time each duration, and `Clamp` holds the first or last pose while state time continues. Transform channels the clip does not author retain their current values. Disabled or inactive animators do not advance or write. `animator_state` reports state time, normalized time, clip duration and loop status. `animator_diagnostics` reports unsupported curves, missing object paths, degenerate rotations and states without clips.
+
 ## Spatial queries
 
 `enable_spatial_index(cell_size)` indexes the world positions of live, active, published objects in a uniform grid.

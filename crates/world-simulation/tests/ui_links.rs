@@ -114,7 +114,10 @@ fn assert_tint(p: &contribution::UiRenderPlan, color: [f32; 4]) {
         p.graphics
             .iter()
             .flat_map(|graphic| &graphic.graphic.quads)
-            .all(|q| q.color.map(f32::to_bits) == color.map(f32::to_bits))
+            .all(|q| q
+                .colors
+                .iter()
+                .all(|c| c.map(f32::to_bits) == color.map(f32::to_bits)))
     );
 }
 

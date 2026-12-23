@@ -293,6 +293,57 @@ mod tests {
 
     #[cfg(feature = "unity")]
     #[test]
+    fn every_change_gives_a_stamp_no_earlier_content_had() {
+        let mut first = PropertySet::new();
+        let mut second = PropertySet::new();
+        let mut seen = vec![first.stamp()];
+        for round in 0..4_u8 {
+            first.set("_A", value(round));
+            seen.push(first.stamp());
+            first.set_static(BUILTINS[usize::from(round)], value(round));
+            seen.push(first.stamp());
+            // The same name and value again is still a change a reader cannot tell apart.
+            first.set("_A", value(round));
+            seen.push(first.stamp());
+            second.set("_A", value(round));
+            seen.push(second.stamp());
+        }
+        let mut sorted = seen.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), seen.len(), "no stamp repeats: {seen:?}");
+    }
+
+    #[cfg(feature = "unity")]
+    #[test]
+    fn sets_with_the_same_values_print_the_same() {
+        // Structural comparisons of adapted frames print them; the stamp is identity, not content.
+        let mut first = PropertySet::new();
+        let mut second = PropertySet::new();
+        first.set("_A", value(1));
+        second.set("_A", value(1));
+        assert_ne!(first.stamp(), second.stamp());
+        assert_eq!(format!("{first:#?}"), format!("{second:#?}"));
+    }
+
+    #[cfg(feature = "unity")]
+    #[test]
+    fn a_clone_keeps_the_stamp_until_either_side_changes() {
+        let mut set = PropertySet::new();
+        set.set("_A", value(1));
+        let mut copy = set.clone();
+        assert_eq!(copy.stamp(), set.stamp());
+        assert_eq!(PropertySet::new().clone().stamp(), 0);
+        copy.set_static(BUILTINS[0], value(2));
+        assert_ne!(copy.stamp(), set.stamp());
+        let before = set.stamp();
+        set.set("_B", value(3));
+        assert_ne!(set.stamp(), before);
+        assert_ne!(set.stamp(), copy.stamp());
+    }
+
+    #[cfg(feature = "unity")]
+    #[test]
     fn equality_ignores_the_stamp() {
         let mut a = PropertySet::new();
         let mut b = PropertySet::new();

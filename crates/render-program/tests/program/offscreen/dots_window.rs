@@ -150,7 +150,8 @@ fn batch(data: &Data, transform: u32, color: u32, visible: Vec<u32>) -> ListDraw
     batch.metadata = vec![
         (METADATA.to_owned(), 0x8000_0000 | transform),
         ("_Color".to_owned(), 0x8000_0000 | color),
-    ];
+    ]
+    .into();
     item
 }
 

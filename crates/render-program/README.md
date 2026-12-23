@@ -712,6 +712,10 @@ An intervening globals record can move a list without changing its inputs. The o
 If the list counts differ or either build is synchronous, lookup uses the record index instead.
 The arena keeps one set of retained lists per build kind, so a successful synchronous segment never replaces the entries an ordinary frame left. Each kind keeps the lists of its own last successful build, even when that build kept none.
 A segment that writes a texture or replaces a buffer or shader an ordinary list reads still invalidates that list, because stamp validation is unchanged.
+A synchronous segment retry may provide sparse `RecordSlots`: `original_len` is the segment's record count before recovery pruning, and each ordinal identifies one record in the compacted retry.
+The mapping applies only to a retained synchronous retry build; diagnostic checks and ordinary full-frame builds use no mapping.
+Ordinals must increase strictly, stay below `original_len` and provide one slot per surviving record.
+The builder adds the segment offset to each ordinal for selection reuse; `Refusal::record` still indexes the compacted input.
 A missing entry alone does not establish that the previous build discarded a reusable list. The last build of that kind can have a different kind of record at that index.
 If the slot exists, the first input mismatch ends the comparison. Only a matching stamp reaches the check that applies the retained effects.
 A list can replay its packets and skip diagnostics when some draws had no matching pass, lacked a texture input, buffer input or mesh channel, or sampled an overlapping attachment.

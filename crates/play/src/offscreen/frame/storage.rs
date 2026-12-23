@@ -254,6 +254,7 @@ impl FrameStorage {
         mut frame: OffscreenFrame,
         mut placements: Vec<Placed>,
     ) {
+        frame.clear_split_prefixes();
         for renderer in frame.renderers.values_mut().rev() {
             // A mapping the renderer cache still holds stays in the frame, so that the next
             // update that reuses it finds its entry in place.
@@ -280,5 +281,63 @@ impl FrameStorage {
         placements.clear();
         self.placements = placements;
         self.frame = Some(frame);
+    }
+}
+
+#[cfg(test)]
+mod recycle_prefix_tests {
+    use std::sync::Arc;
+
+    use worldrunner_render_program::ids::TextureId;
+    use worldrunner_render_program::unity::offscreen::frame::{
+        Attachment, Attachments, DrawList, DrawRaster, GlobalState, OffscreenFrame, Record,
+    };
+
+    use super::{FrameStorage, Placed};
+
+    #[test]
+    fn recycle_releases_split_prefix_before_reclaiming_draw_lists() {
+        fn assert_send<T: Send>() {}
+        fn assert_sync<T: Sync>() {}
+        assert_send::<OffscreenFrame>();
+        assert_sync::<OffscreenFrame>();
+        let list = Arc::new(DrawList {
+            camera_ui: None,
+            target: Attachments::single(
+                Some(Attachment {
+                    texture: TextureId(1),
+                    mip: 0,
+                }),
+                None,
+            ),
+            raster: DrawRaster::default(),
+            values: Arc::default(),
+            front_face: wgpu::FrontFace::Ccw,
+            draws: Vec::new(),
+        });
+        let frame = OffscreenFrame {
+            records: vec![
+                Record::Globals(Arc::new(GlobalState::default())),
+                Record::Draws(Arc::clone(&list)),
+            ],
+            ..OffscreenFrame::default()
+        };
+        let prefix = Arc::new(GlobalState::default());
+        let prefix_weak = Arc::downgrade(&prefix);
+        frame.register_split_prefixes(vec![(1..2, prefix)]);
+        let weak = Arc::downgrade(&list);
+        drop(list);
+        let mut storage = FrameStorage::default();
+        storage.recycle(frame, Vec::<Placed>::new());
+        assert_eq!(
+            storage.draws.len(),
+            1,
+            "the split prefix must not keep the DrawList alive"
+        );
+        assert!(weak.upgrade().is_none(), "recycling releases the DrawList");
+        assert!(
+            prefix_weak.upgrade().is_none(),
+            "recycling releases the split prefix origin"
+        );
     }
 }

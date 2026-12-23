@@ -135,7 +135,8 @@ fn ids_of(edits: &[SceneObjectEdit]) -> Vec<ObjectId> {
         .map(|edit| match edit {
             SceneObjectEdit::Add { id, .. }
             | SceneObjectEdit::Replace { id, .. }
-            | SceneObjectEdit::Remove(id) => *id,
+            | SceneObjectEdit::Remove(id)
+            | SceneObjectEdit::SetVisible { id, .. } => *id,
         })
         .collect()
 }

@@ -252,6 +252,7 @@ impl Streaming {
                     .zip(next_resident.scene_mut().instance_handles())
                     .collect(),
             );
+            self.restore_visibility(next_resident.scene_mut(), &front.visibility)?;
             let mut old_resident = std::mem::replace(resident, next_resident);
             self.carried
                 .add(&old_resident.scene_mut().take_statistics());
@@ -264,6 +265,23 @@ impl Streaming {
             return Ok(());
         }
         host.publish_front();
+        Ok(())
+    }
+
+    /// Reapplies retained visibility after installing a rebuilt GPU resident.
+    fn restore_visibility(
+        &self,
+        gpu: &mut worldrunner_render_scene::draw::SceneGpu,
+        visibility: &std::collections::BTreeMap<crate::ObjectId, bool>,
+    ) -> Result<(), ViewerError> {
+        let Some(handles) = &self.objects.handles else {
+            return Ok(());
+        };
+        for (&id, &visible) in visibility {
+            if !visible {
+                gpu.set_instance_visible(*handles.get(&id).expect("validated object ID"), false)?;
+            }
+        }
         Ok(())
     }
 

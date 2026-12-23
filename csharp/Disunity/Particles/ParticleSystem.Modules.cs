@@ -20,6 +20,7 @@ public sealed partial class ParticleSystem
         public MinMaxCurve startLifetime { get => _m.Get<MinMaxCurve>(5f); set => _m.Set(value); }
         public MinMaxCurve startSpeed { get => _m.Get<MinMaxCurve>(5f); set => _m.Set(value); }
         public MinMaxCurve startSize { get => _m.Get<MinMaxCurve>(1f); set => _m.Set(value); }
+        /// <summary>In radians, the unit of the authored value; <see cref="Particle.rotation"/> is in degrees.</summary>
         public MinMaxCurve startRotation { get => _m.Get<MinMaxCurve>(0f); set => _m.Set(value); }
         public MinMaxGradient startColor { get => _m.Get<MinMaxGradient>(Color.white); set => _m.Set(value); }
         public MinMaxCurve gravityModifier { get => _m.Get<MinMaxCurve>(0f); set => _m.Set(value); }
@@ -32,6 +33,11 @@ public sealed partial class ParticleSystem
 
         /// <summary>The most particles the system holds, 1000 at first; a negative value is stored as 0.</summary>
         public int maxParticles { get => _m.Get(1000); set => _m.Set(Math.Max(0, value)); }
+
+        internal bool enabled { get => _m.Get(true); set => _m.Set(value); }
+        internal bool startSize3D { get => _m.Get(false); set => _m.Set(value); }
+        internal MinMaxCurve startSizeY { get => _m.Get<MinMaxCurve>(1f); set => _m.Set(value); }
+        internal MinMaxCurve startSizeZ { get => _m.Get<MinMaxCurve>(1f); set => _m.Set(value); }
     }
 
     public struct EmissionModule
@@ -42,6 +48,7 @@ public sealed partial class ParticleSystem
         public bool enabled { get => _m.Get(true); set => _m.Set(value); }
         public MinMaxCurve rateOverTime { get => _m.Get<MinMaxCurve>(10f); set => _m.Set(value); }
         public MinMaxCurve rateOverDistance { get => _m.Get<MinMaxCurve>(0f); set => _m.Set(value); }
+        internal Burst[] bursts { get => _m.Get<Burst[]>([]); set => _m.Set(value); }
     }
 
     public struct ShapeModule
@@ -57,6 +64,10 @@ public sealed partial class ParticleSystem
         public Vector3 position { get => _m.Get(Vector3.zero); set => _m.Set(value); }
         public Vector3 rotation { get => _m.Get(Vector3.zero); set => _m.Set(value); }
         public Vector3 scale { get => _m.Get(Vector3.one); set => _m.Set(value); }
+        internal float length { get => _m.Get(5f); set => _m.Set(value); }
+        internal Vector3 boxThickness { get => _m.Get(Vector3.zero); set => _m.Set(value); }
+        internal float radiusThickness { get => _m.Get(1f); set => _m.Set(value); }
+        internal float donutRadius { get => _m.Get(0.2f); set => _m.Set(value); }
     }
 
     public struct VelocityOverLifetimeModule
@@ -69,6 +80,14 @@ public sealed partial class ParticleSystem
         public MinMaxCurve y { get => _m.Get<MinMaxCurve>(0f); set => _m.Set(value); }
         public MinMaxCurve z { get => _m.Get<MinMaxCurve>(0f); set => _m.Set(value); }
         public ParticleSystemSimulationSpace space { get => _m.Get(ParticleSystemSimulationSpace.Local); set => _m.Set(value); }
+        internal MinMaxCurve orbitalX { get => _m.Get<MinMaxCurve>(0f); set => _m.Set(value); }
+        internal MinMaxCurve orbitalY { get => _m.Get<MinMaxCurve>(0f); set => _m.Set(value); }
+        internal MinMaxCurve orbitalZ { get => _m.Get<MinMaxCurve>(0f); set => _m.Set(value); }
+        internal MinMaxCurve orbitalOffsetX { get => _m.Get<MinMaxCurve>(0f); set => _m.Set(value); }
+        internal MinMaxCurve orbitalOffsetY { get => _m.Get<MinMaxCurve>(0f); set => _m.Set(value); }
+        internal MinMaxCurve orbitalOffsetZ { get => _m.Get<MinMaxCurve>(0f); set => _m.Set(value); }
+        internal MinMaxCurve radial { get => _m.Get<MinMaxCurve>(0f); set => _m.Set(value); }
+        internal MinMaxCurve speedModifier { get => _m.Get<MinMaxCurve>(1f); set => _m.Set(value); }
     }
 
     public struct ColorOverLifetimeModule
@@ -88,6 +107,8 @@ public sealed partial class ParticleSystem
         public bool enabled { get => _m.Get(false); set => _m.Set(value); }
         public MinMaxCurve size { get => _m.Get<MinMaxCurve>(1f); set => _m.Set(value); }
         public bool separateAxes { get => _m.Get(false); set => _m.Set(value); }
+        internal MinMaxCurve sizeY { get => _m.Get<MinMaxCurve>(1f); set => _m.Set(value); }
+        internal MinMaxCurve sizeZ { get => _m.Get<MinMaxCurve>(1f); set => _m.Set(value); }
     }
 
     public struct NoiseModule
@@ -99,6 +120,14 @@ public sealed partial class ParticleSystem
         public MinMaxCurve strength { get => _m.Get<MinMaxCurve>(1f); set => _m.Set(value); }
         public float frequency { get => _m.Get(0.5f); set => _m.Set(value); }
         public MinMaxCurve scrollSpeed { get => _m.Get<MinMaxCurve>(0f); set => _m.Set(value); }
+        internal MinMaxCurve strengthY { get => _m.Get<MinMaxCurve>(1f); set => _m.Set(value); }
+        internal MinMaxCurve strengthZ { get => _m.Get<MinMaxCurve>(1f); set => _m.Set(value); }
+        internal bool separateAxes { get => _m.Get(false); set => _m.Set(value); }
+        internal float damping { get => _m.Get(1f); set => _m.Set(value); }
+        internal int octaveCount { get => _m.Get(1); set => _m.Set(value); }
+        internal float octaveMultiplier { get => _m.Get(0.5f); set => _m.Set(value); }
+        internal float octaveScale { get => _m.Get(2f); set => _m.Set(value); }
+        internal int quality { get => _m.Get(2); set => _m.Set(value); }
     }
 
     public struct TrailModule

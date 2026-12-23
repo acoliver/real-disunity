@@ -1,5 +1,7 @@
 //! Socket commands control when the retained driver advances. Window inputs and captures
 //! stay on their game frames, including across held turns. Only the socket script replies.
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use crate::retained_driver::PlayerRetainedDriver;
@@ -12,10 +14,55 @@ use worldrunner_scene_viewer::{
     RetainedTick,
 };
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SessionAction {
+    Update,
+    Poll,
+    Retry,
+}
+
+fn session_action(outstanding: bool, needs_redraw: bool) -> SessionAction {
+    match (outstanding, needs_redraw) {
+        (true, true) => SessionAction::Retry,
+        (true, false) => SessionAction::Poll,
+        (false, _) => SessionAction::Update,
+    }
+}
+
+/// The windowless loop and its driver callbacks run on the same thread. Even a held
+/// turn submits a frame, so finish it before reading the next socket command.
+#[derive(Clone, Default)]
+struct PresentationFence(Rc<Cell<bool>>);
+
+impl PresentationFence {
+    fn mark_submitted(&self) {
+        self.0.set(true);
+    }
+
+    fn mark_presented(&self) {
+        self.0.set(false);
+    }
+
+    fn is_outstanding(&self) -> bool {
+        self.0.get()
+    }
+}
+
 pub(crate) struct SessionDriver {
     driver: PlayerRetainedDriver,
     session: SessionScript,
     awaiting_submission: bool,
+    fence: PresentationFence,
+    /// Whether the last submitted frame was held for a generation that has
+    /// not been presented yet. `drive_session` cannot see the driver while
+    /// the run borrows it, so the watchdog progress rule reads this flag
+    /// instead of the driver's private state.
+    progress_flag: PresentationFence,
+    /// The latest generation accepted by the update in flight, or `None`
+    /// when no update has accepted one. A presentation drawn before that
+    /// generation publishes still shows the previous scene, so the fence
+    /// stays up until a presentation includes it or a refusal arrives.
+    waiting_generation: Option<u64>,
 }
 
 impl SessionDriver {
@@ -24,6 +71,9 @@ impl SessionDriver {
             driver,
             session,
             awaiting_submission: false,
+            fence: PresentationFence::default(),
+            progress_flag: PresentationFence::default(),
+            waiting_generation: None,
         }
     }
 
@@ -76,6 +126,10 @@ impl SessionDriver {
             return Ok(());
         }
         let Some(condition) = self.session.pending_wait() else {
+            // A presentation still completes a finished step even when no
+            // wait is active; skipping this would reply from the next `Held`
+            // update instead of from this frame.
+            self.session.after_presented(false);
             return Ok(());
         };
         let labels = self
@@ -116,7 +170,28 @@ impl SessionDriver {
 
 impl RetainedDriver for SessionDriver {
     fn update(&mut self, viewer: &mut RetainedHost, tick: &RetainedTick) -> Result<(), String> {
-        self.step(viewer, tick).map_err(|error| error.to_string())
+        if self.waiting_generation.is_some() {
+            // The previous update accepted a generation whose presentation
+            // has not arrived yet. Draw another frame, which retries
+            // publication, without advancing the script: the step or wait
+            // replies only on a presentation that includes the generation.
+            // A refused preparation leaves `published` behind `accepted`
+            // with nothing left to wait for, but it clears this flag.
+            self.progress_flag.mark_submitted();
+            self.fence.mark_submitted();
+            return Ok(());
+        }
+        let before = viewer.accepted_generation();
+        self.step(viewer, tick).map_err(|error| error.to_string())?;
+        let after = viewer.accepted_generation();
+        if after > before {
+            self.waiting_generation = Some(after);
+        }
+        self.progress_flag.mark_presented();
+        // Held turns submit a frame too, so every successful update leaves a
+        // submission outstanding until its presentation event clears the fence.
+        self.fence.mark_submitted();
+        Ok(())
     }
 
     fn render_thread_drain(&mut self, drain: worldrunner_scene_viewer::RenderDrain) {
@@ -129,10 +204,31 @@ impl RetainedDriver for SessionDriver {
         event: &RetainedEvent,
     ) -> Result<(), String> {
         match event {
-            RetainedEvent::SettingsRefused { .. } => self.awaiting_submission = true,
+            RetainedEvent::SettingsRefused { .. } => {
+                self.awaiting_submission = true;
+                self.waiting_generation = None;
+                self.progress_flag.mark_presented();
+                self.fence.mark_presented();
+                self.session.refused_submission();
+            }
             RetainedEvent::Presented { .. } | RetainedEvent::RenderedOffscreen { .. } => {
-                self.awaiting_submission = false;
-                self.on_presented().map_err(|error| error.to_string())?;
+                if let Some(generation) = self.waiting_generation
+                    && generation > viewer.published_generation()
+                {
+                    // The frame still shows the previous scene; the update
+                    // accepted this generation has not been published yet.
+                    // The submission finished, so the fence drops and the
+                    // loop draws again, but `update` holds the script until
+                    // a presentation includes the generation.
+                    self.awaiting_submission = false;
+                    self.fence.mark_presented();
+                } else {
+                    self.waiting_generation = None;
+                    self.awaiting_submission = false;
+                    self.progress_flag.mark_presented();
+                    self.fence.mark_presented();
+                    self.on_presented().map_err(|error| error.to_string())?;
+                }
             }
             _ => {}
         }
@@ -167,147 +263,68 @@ pub fn play_player_windowless_session(
     let (viewer, driver, shared) =
         crate::retained_driver::start_driver_for_session(prepared, window)?;
     let mut session_driver = SessionDriver::new(driver, session);
-    let failed =
-        |error: worldrunner_scene_viewer::ViewerError| PlayError::Invalid(error.to_string());
+    let fence = session_driver.fence.clone();
+    let progress_flag = session_driver.progress_flag.clone();
     let mut run = viewer
         .windowless(&mut session_driver, Some(shared))
         .map_err(|error| PlayError::Invalid(format!("the viewer cannot start: {error}")))?;
-    let mut progress = std::time::Instant::now();
-    while !run.is_closed() {
-        if run.frame().map_err(failed)? {
-            progress = std::time::Instant::now();
-        } else if progress.elapsed() > Duration::from_mins(5) {
-            return Err(PlayError::Invalid(
-                "the session run submitted no frame in 300 s".into(),
-            ));
-        } else {
-            std::thread::yield_now();
-        }
-        if !run.is_closed() {
-            run.poll().map_err(failed)?;
-        }
-    }
+    let result = drive_session(&mut run, &fence, &progress_flag, Duration::from_mins(5));
     drop(run);
     socket.join();
-    crate::retained_driver::finish(session_driver.driver, Ok(()))
+    match result {
+        Ok(()) => crate::retained_driver::finish(session_driver.driver, Ok(())),
+        Err(error) => Err(error),
+    }
+}
+
+fn drive_session(
+    run: &mut worldrunner_scene_viewer::WindowlessRetained<'_>,
+    fence: &PresentationFence,
+    progress_flag: &PresentationFence,
+    limit: Duration,
+) -> Result<(), PlayError> {
+    let failed =
+        |error: worldrunner_scene_viewer::ViewerError| PlayError::Invalid(error.to_string());
+    let mut progress = std::time::Instant::now();
+    while !run.is_closed() {
+        if progress.elapsed() >= limit {
+            return Err(PlayError::Invalid(format!(
+                "the session run submitted no frame in {limit:?}"
+            )));
+        }
+        // Collection alone keeps poll busy. Only the viewer's pending bit means
+        // the same update needs another submission, without advancing the script.
+        match session_action(fence.is_outstanding(), run.needs_redraw()) {
+            SessionAction::Update => {
+                let submitted = run.frame().map_err(failed)?;
+                if frame_is_progress(submitted, progress_flag.is_outstanding()) {
+                    progress = std::time::Instant::now();
+                } else {
+                    std::thread::yield_now();
+                }
+            }
+            SessionAction::Poll => {
+                run.poll().map_err(failed)?;
+                std::thread::yield_now();
+            }
+            SessionAction::Retry => {
+                run.frame().map_err(failed)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether a submitted frame counts as watchdog progress. Every submitted
+/// frame counts, except frames drawn while the script is held for a
+/// generation that has not been presented yet; those frames only retry
+/// publication, and the watchdog must still expire if preparation stalls.
+/// The progress flag is read after the frame because the update it runs
+/// sets the flag for the held case.
+fn frame_is_progress(submitted: bool, waiting_on_presentation: bool) -> bool {
+    submitted && !waiting_on_presentation
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::retained_driver::ui_tests::fixture_turn;
-    use crate::session_e2e_tests::{prepared, window};
-    use crate::session_protocol::SessionCommand;
-    use std::sync::mpsc;
-
-    #[test]
-    fn cancelling_a_claimed_capture_replies_once_and_releases_the_next_command() {
-        let _turn = fixture_turn();
-        let (prepared, _data) = prepared("session-ui.fixture");
-        let (_viewer, driver, _gpu) =
-            crate::retained_driver::start_driver_for_session(&prepared, &window([64, 64])).unwrap();
-        let (commands, inbox) = mpsc::channel();
-        let (replies, results) = mpsc::channel();
-        let dt = Duration::from_millis(16);
-        let tick = RetainedTick {
-            frame: 0,
-            elapsed: Duration::ZERO,
-            dt,
-        };
-        let mut driver = SessionDriver::new(driver, SessionScript::new(inbox, replies, dt));
-        let cancelled = RetainedCaptureOutcome::Cancelled;
-        driver.on_capture(&cancelled, &Ok(()));
-        assert!(results.try_recv().is_err());
-        commands.send(SessionCommand::Step { ticks: 1 }).unwrap();
-        assert!(matches!(driver.session.next(&tick), Turn::Advance { .. }));
-        driver.session.after_presented(false);
-        assert!(results.try_recv().unwrap().error.is_none());
-        commands
-            .send(SessionCommand::Capture {
-                path: "cancelled.png".into(),
-            })
-            .unwrap();
-        assert_eq!(driver.session.next(&tick), Turn::Held);
-        driver
-            .session
-            .apply_pending(&mut driver.driver.host)
-            .unwrap();
-        driver.on_capture(&cancelled, &Ok(()));
-        assert!(
-            results.try_recv().is_err(),
-            "an unclaimed capture cannot reply"
-        );
-        assert!(driver.session.claim_capture_request().is_some());
-        driver.on_capture(&cancelled, &Ok(()));
-        let reply = results.try_recv().expect("cancelled capture never replied");
-        assert_eq!((reply.frame, reply.tick), (0, 1));
-        assert!(reply.error.unwrap().contains("cancelled"));
-        assert!(!driver.session.pending_capture());
-        driver.on_capture(&cancelled, &Ok(()));
-        assert!(results.try_recv().is_err());
-        commands.send(SessionCommand::Clock).unwrap();
-        assert_eq!(driver.session.next(&tick), Turn::Held);
-        driver
-            .session
-            .apply_pending(&mut driver.driver.host)
-            .unwrap();
-        let clock = results.try_recv().unwrap();
-        assert_eq!((clock.frame, clock.tick), (0, 1));
-        assert!(clock.error.is_none());
-        assert!(clock.value.unwrap()["game_time"].is_number());
-        assert!(results.try_recv().is_err());
-    }
-
-    #[cfg(feature = "test-support")]
-    #[test]
-    fn pending_capture_stays_unclaimed_until_a_submission_after_refusal() {
-        use worldrunner_render_plan::{SceneDirection, SceneSun};
-        use worldrunner_scene_viewer::RetainedUpdate;
-
-        let _turn = fixture_turn();
-        let (prepared, _data) = prepared("session-ui.fixture");
-        let (mut viewer, inner, _gpu) =
-            crate::retained_driver::start_driver_for_session(&prepared, &window([64, 64])).unwrap();
-        let (commands, inbox) = mpsc::channel();
-        let (replies, results) = mpsc::channel();
-        let dt = Duration::from_millis(16);
-        let tick = RetainedTick {
-            frame: 0,
-            elapsed: Duration::ZERO,
-            dt,
-        };
-        let mut driver = SessionDriver::new(inner, SessionScript::new(inbox, replies, dt));
-        commands.send(SessionCommand::Step { ticks: 1 }).unwrap();
-        assert!(matches!(driver.session.next(&tick), Turn::Advance { .. }));
-        driver.session.after_presented(false);
-        assert!(results.try_recv().unwrap().error.is_none());
-        let before = viewer.accepted_generation();
-        let sun = SceneSun {
-            direction: SceneDirection::new([0, 0, 1_000_000]).unwrap(),
-            irradiance_micro: 1_000_000,
-        };
-        let effects = crate::scene_light::lit_effects(sun, viewer.options().camera).unwrap();
-        viewer
-            .apply(RetainedUpdate::Settings(Box::new(effects)))
-            .unwrap();
-        assert!(viewer.accepted_generation() > before);
-        viewer.refuse_settings_for_test(&mut driver);
-        assert!(viewer.statistics().is_none());
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("held.png");
-        commands
-            .send(SessionCommand::Capture { path: path.clone() })
-            .unwrap();
-        for _ in 0..2 {
-            driver
-                .update(&mut viewer, &tick)
-                .expect("capture must wait for a new submission");
-            assert_eq!(driver.session.advanced(), 1);
-            assert!(driver.session.pending_capture());
-            assert!(!driver.driver.holding_for_capture().unwrap());
-            assert!(results.try_recv().is_err());
-            assert!(!path.exists());
-        }
-        assert_eq!(driver.session.claim_capture_request(), Some(path));
-    }
-}
+#[path = "session_driver_tests.rs"]
+mod tests;

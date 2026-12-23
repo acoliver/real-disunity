@@ -521,6 +521,7 @@ fn paired_plain_cannot_reappear_after_cancel_or_event_delivery() {
     host.take_capture_event().unwrap();
     host.render.captures.waiting.push_back(removed);
     host.render.captures.outstanding.insert(delivered, 0);
+    host.capture_counts.undelivered += 1;
     assert!(!host.render.captures.paired_plain_waiting(delivered, 0));
 }
 

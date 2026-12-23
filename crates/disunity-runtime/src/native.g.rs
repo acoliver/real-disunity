@@ -7,6 +7,59 @@ pub struct DisunityResult {
     pub detail: u64,
 }
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DisunityKey {
+    pub time: f32,
+    pub value: f32,
+    pub in_slope: f32,
+    pub out_slope: f32,
+    pub in_weight: f32,
+    pub out_weight: f32,
+    pub weighted_mode: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DisunityCurve {
+    pub channel: u32,
+    pub count: u32,
+    /// The address of `count` key records.
+    pub keys: u64,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DisunityTransformCurve {
+    pub path: u64,
+    pub target: u32,
+    pub curve_count: u32,
+    pub curves: u64,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DisunityUnsupportedCurve {
+    pub text: u64,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DisunityControllerState {
+    pub short_name_hash: i32,
+    pub full_path_hash: i32,
+    pub clip: u64,
+    pub speed: f32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DisunityAnimatorState {
+    pub present: u32,
+    pub short_name_hash: i32,
+    pub full_path_hash: i32,
+    pub clip: u64,
+    pub time: f64,
+    pub normalized_time: f64,
+    pub length: f32,
+    pub looping: u32,
+    pub speed: f32,
+}
+#[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct DisunityCamera {
     pub enabled: u32,
@@ -582,61 +635,6 @@ pub struct DisunityTextureInfo {
     pub graphics_format: u32,
     pub dimension: u32,
     pub reserved: u32,
-}
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct DisunitySampler {
-    /// Starts at 1 when the texture is first stored and rises each time a write changes a value.
-    pub generation: u64,
-    pub wrap_u: u32,
-    pub wrap_v: u32,
-    pub wrap_w: u32,
-    pub filter: u32,
-    pub aniso_level: u32,
-    pub present: u32,
-    pub changed: u32,
-    pub mip_bias: f32,
-}
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DisunityMeshInfo {
-    pub identity: u64,
-    /// Starts at 1 and rises by one each time the identity is stored again.
-    pub generation: u64,
-    /// Zero when a read names an identity nothing stored.
-    pub present: u32,
-    /// Nonzero when the stored generation is newer than the one the read passed.
-    pub changed: u32,
-    /// Nonzero when the read copied the buffers.
-    pub copied: u32,
-    pub channels: u32,
-    pub vertex_count: u32,
-    pub index_count: u32,
-    pub submesh_count: u32,
-    pub left_out: u32,
-}
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct DisunityMeshVertex {
-    pub x: f32,
-    pub y: f32,
-    pub z: f32,
-    pub nx: f32,
-    pub ny: f32,
-    pub nz: f32,
-    pub u: f32,
-    pub v: f32,
-    pub r: f32,
-    pub g: f32,
-    pub b: f32,
-    pub a: f32,
-}
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DisunityMeshSubMesh {
-    pub slot: u32,
-    pub first_index: u32,
-    pub index_count: u32,
 }
 /// The revision of an ABI surface: the 32-bit FNV-1a hash of its text. Native and managed
 /// consumers hash the same `abi/surface.g.txt`, so none of them stores the number.

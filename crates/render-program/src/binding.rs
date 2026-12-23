@@ -449,6 +449,31 @@ mod tests {
     }
 
     #[test]
+    fn a_kind_builds_the_layout_entry_a_shader_of_that_kind_reads() {
+        let uniform = ResourceKind::Uniform { min_size: 80 };
+        assert_eq!(
+            uniform.binding_type(),
+            BindingType::Buffer {
+                ty: BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: std::num::NonZeroU64::new(80),
+            }
+        );
+        assert!(uniform.matches(&uniform.binding_type()));
+        let storage = ResourceKind::Storage {
+            access: StorageAccess::ReadWrite,
+            min_size: 0,
+        };
+        assert!(storage.matches(&storage.binding_type()));
+        let image = ResourceKind::StorageImage {
+            access: wgpu::StorageTextureAccess::WriteOnly,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            dimension: wgpu::TextureViewDimension::D2,
+        };
+        assert!(image.matches(&image.binding_type()));
+    }
+
+    #[test]
     fn a_storage_image_kind_names_access_format_and_dimension() {
         let shader = BindingType::StorageTexture {
             access: wgpu::StorageTextureAccess::WriteOnly,
@@ -484,5 +509,18 @@ mod tests {
             assert!(!kind.same_class(&other), "{other:?}");
         }
         assert_eq!(kind.min_size(), 0);
+    }
+
+    #[test]
+    fn the_first_declaration_at_an_address_is_found() {
+        let at = BindingAddress { set: 1, binding: 2 };
+        let layout = ResourceLayout::new(vec![ResourceBinding {
+            at,
+            source: BindingSource::Unnamed,
+            visibility: ShaderStages::FRAGMENT,
+            kind: ResourceKind::Sampler(SamplerBindingType::Filtering),
+        }]);
+        assert!(layout.find(at).is_some());
+        assert!(layout.find(BindingAddress { set: 1, binding: 3 }).is_none());
     }
 }

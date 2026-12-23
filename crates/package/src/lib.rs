@@ -653,5 +653,29 @@ pub enum PackageError {
     BlobHashMismatch(AssetKey),
 }
 
+mod dir;
+mod error;
+mod host;
+mod mounts;
+mod paths;
+mod zip;
+
+pub use dir::{DirEntry, DirHandle, EntryKind, ReadStream, Stat, WriteStream};
+pub use error::{LookupSource, SourceError};
+pub use host::{HostDirEntry, HostFile, HostFs, HostMetadata, HostWriter, RealHostFs};
+pub use mounts::{MountAccess, MountId, MountPlacement, MountTable};
+pub use paths::VirtualPath;
+pub use zip::ZipLimits;
+
+#[cfg(test)]
+mod dir_tests;
+#[cfg(test)]
+mod host_tests;
+#[cfg(test)]
+mod mounts_tests;
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod zip_tests;

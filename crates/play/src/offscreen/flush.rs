@@ -268,6 +268,11 @@ impl OffscreenHost {
         self.runtime.peak_bytes()
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_runtime_stats(&self) -> worldrunner_render_program::runtime::RuntimeStats {
+        self.runtime.stats()
+    }
+
     /// Bytes of GPU storage the runtime holds now: the render textures and uploads it keeps, and
     /// storage released but possibly still in use.
     #[must_use]

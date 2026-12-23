@@ -229,6 +229,18 @@ mod tests {
     }
 
     #[test]
+    fn a_depth_bias_is_part_of_a_drawable_state() {
+        let mut state = RenderState::opaque_depth();
+        state.depth.as_mut().unwrap().bias = wgpu::DepthBiasState {
+            constant: 2,
+            slope_scale: 1.5,
+            clamp: 0.01,
+        };
+        assert!(state.check_drawable().is_ok());
+        assert!(state.check_targets(1, 1).is_ok());
+    }
+
+    #[test]
     fn a_depth_only_pass_takes_a_state_with_no_colour_targets() {
         let mut state = RenderState::opaque_depth();
         assert_eq!(

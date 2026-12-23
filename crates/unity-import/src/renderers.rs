@@ -138,7 +138,7 @@ pub(crate) fn plan_material_slots(
         .collect()
 }
 
-fn plan_renderer(
+pub(crate) fn plan_renderer(
     owner: &str,
     class: &str,
     renderer: &Renderer,

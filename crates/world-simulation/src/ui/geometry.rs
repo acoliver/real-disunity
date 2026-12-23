@@ -63,8 +63,8 @@ pub struct GeometryQuad {
     /// The presentation's `uv_rect`: the `u` of the first corner, the image row (counted from
     /// the top) of the third corner, the `u` of the third corner and the image row of the first.
     pub uv_rect: [f32; 4],
-    /// The colour of the quad's first vertex.
-    pub color: [f32; 4],
+    /// The colour of each vertex, in the order of `positions`.
+    pub colors: [[f32; 4]; 4],
     /// The extra texture coordinates of each vertex, in the order of `positions`.
     pub extra_uv: [UiExtraUv; 4],
 }
@@ -196,7 +196,7 @@ impl UiGeometry {
                 corners[2].uv[0],
                 1. - corners[0].uv[1],
             ],
-            color: corners[0].color,
+            colors: corners.map(|vertex| vertex.color),
             extra_uv: corners.map(|vertex| vertex.extra_uv),
         })
     }

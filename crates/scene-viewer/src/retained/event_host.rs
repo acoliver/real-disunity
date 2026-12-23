@@ -9,6 +9,14 @@ pub struct RetainedEventHost<'a> {
     pub(super) host: &'a mut RetainedHost,
 }
 
+#[cfg(feature = "test-support")]
+impl<'a> RetainedEventHost<'a> {
+    /// Builds an event host over a viewer, for tests that deliver events themselves.
+    pub fn new(host: &'a mut RetainedHost) -> Self {
+        Self { host }
+    }
+}
+
 impl RetainedEventHost<'_> {
     /// Returns the published retained camera and the CPU scene's effects. During
     /// `SettingsRefused`, these are the view and effects left in place after rollback.
@@ -17,6 +25,12 @@ impl RetainedEventHost<'_> {
         let (pose, lens, _) = self.host.published.camera;
         let effects = self.host.scene.as_ref().and_then(RenderScene::effects);
         (pose, lens, effects)
+    }
+
+    /// The generation of the latest frame published, which a frame drawn
+    /// before an accepted update still shows.
+    pub fn published_generation(&self) -> u64 {
+        self.host.published_generation()
     }
 
     pub fn request_exit(&mut self) {

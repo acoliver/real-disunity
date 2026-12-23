@@ -4,19 +4,18 @@
 //! global is reset to an asset. An overlay run without an owner camera must sample the grab when
 //! the last overlay item lies between the grab and the reset, and the reset value otherwise.
 
-use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork, TargetRef};
+use worldrunner_world_simulation::graphics::{OffscreenWork, TargetRef};
 
-use super::super::super::support::snapshot;
-use super::super::{PlayerKernels, UiFrame, World, host, plan, quad, set_ui_queue};
 use super::globals::{
     BLACK, BLUE, RED, RESET, allocate_grab, clear, filled, new_camera, sample_atlas,
-    start_with_asset, write_last,
+    sampling_frame, start_with_asset, write_last,
 };
-use super::{GREEN, TextureRef, frame_snapshot, read_atlas, world};
-use super::{material, stored};
+use super::{PlayerKernels, TextureRef, World, host, read_atlas, snapshot, world};
 
 fn overlay_item(world: &mut World) {
-    record(world, OffscreenWork::DrawUiOverlay);
+    world
+        .record_offscreen(OffscreenWork::DrawUiOverlay)
+        .unwrap();
 }
 
 #[test]
@@ -59,7 +58,7 @@ fn overlay_run_in_a_prefix_samples_the_grab_when_the_reset_is_in_the_final_batch
     let red = filled(&mut world, [1., 0., 0., 1.]);
     write_last(&mut world, TextureRef::Render(red));
     overlay_item(&mut world);
-    let (frame, prefix, assets) = overlay_frame(&mut world);
+    let (frame, prefix, assets) = sampling_frame(&mut world, &[None], BLACK);
     let directory = tempfile::tempdir().unwrap();
     let mut host = host(PlayerKernels::new(directory.path()));
     let mut progress = UiProgress::default();
@@ -104,7 +103,7 @@ fn overlay_run_with_a_prefix_and_a_final_item_uses_the_final_item_and_draws_once
     let red = filled(&mut world, [1., 0., 0., 1.]);
     write_last(&mut world, TextureRef::Render(red));
     overlay_item(&mut world);
-    let (frame, prefix, assets) = overlay_frame(&mut world);
+    let (frame, prefix, assets) = sampling_frame(&mut world, &[None], BLACK);
     let directory = tempfile::tempdir().unwrap();
     let mut host = host(PlayerKernels::new(directory.path()));
     let mut progress = UiProgress::default();
@@ -166,26 +165,6 @@ fn overlay_run_without_an_item_samples_the_reset_value() {
     assert!(atlas.is([0, 0, 2, 2], BLACK));
 }
 
-/// A one-run overlay frame over the sampling shader, built from the work recorded so far.
-fn overlay_frame(
-    world: &mut World,
-) -> (
-    UiFrame,
-    GraphicsSnapshot,
-    super::super::stored_assets::Meshes,
-) {
-    let sample = super::super::material(world, "ui_global", [1.; 4], [0.; 4]);
-    set_ui_queue(world, sample);
-    let sampler = Some(material(world, sample));
-    let (plan, layers) = plan(vec![quad(sampler, None, [0., 0., 2., 2.])]);
-    let (frame, snapshot, _) = frame_snapshot(world, &plan, &layers);
-    (frame, snapshot, stored([]))
-}
-
-fn record(world: &mut World, work: OffscreenWork) {
-    world.record_offscreen(work).unwrap();
-}
-
 #[test]
 fn overlay_capture_keeps_its_temporary_texture_after_release_and_reuse() {
     use crate::offscreen::{FrameWork, UiBatch, UiProgress};
@@ -197,14 +176,16 @@ fn overlay_capture_keeps_its_temporary_texture_after_release_and_reuse() {
     clear(&mut world, grab, [1., 0., 0., 1.]);
     write_last(&mut world, TextureRef::Temporary(42));
     overlay_item(&mut world);
-    let prefix = snapshot(&mut world);
     clear(&mut world, grab, [0., 1., 0., 1.]);
-    record(&mut world, OffscreenWork::ReleaseTemporary { name_id: 42 });
+    world
+        .record_offscreen(OffscreenWork::ReleaseTemporary { name_id: 42 })
+        .unwrap();
     allocate_grab(&mut world, 42);
     clear(&mut world, grab, [0., 0., 1., 1.]);
     write_last(&mut world, TextureRef::Temporary(42));
+    let prefix = snapshot(&mut world);
     write_last(&mut world, RESET);
-    let (frame, final_snapshot, assets) = overlay_frame(&mut world);
+    let (frame, final_snapshot, assets) = sampling_frame(&mut world, &[None], BLACK);
     let directory = tempfile::tempdir().unwrap();
     let mut host = host(PlayerKernels::new(directory.path()));
     let mut progress = UiProgress::default();
@@ -258,7 +239,7 @@ fn camera_and_overlay_captures_keep_their_separate_grabs_across_a_prefix() {
     overlay_item(&mut world);
     let prefix = snapshot(&mut world);
     write_last(&mut world, RESET);
-    let (frame, final_snapshot, assets) = overlay_frame(&mut world);
+    let (frame, final_snapshot, assets) = sampling_frame(&mut world, &[Some(camera), None], BLACK);
     let directory = tempfile::tempdir().unwrap();
     let mut host = host(PlayerKernels::new(directory.path()));
     let mut progress = crate::offscreen::UiProgress::default();
@@ -298,4 +279,67 @@ fn camera_and_overlay_captures_keep_their_separate_grabs_across_a_prefix() {
         texels[2], GREEN,
         "overlay run retains the later overlay-list grab"
     );
+}
+
+#[test]
+fn camera_and_overlay_runs_keep_pixels_at_distinct_places_in_one_whole_batch() {
+    let mut world = world();
+    start_with_asset(&mut world);
+    let camera = new_camera(&mut world);
+    let red = filled(&mut world, [1., 0., 0., 1.]);
+    let green = filled(&mut world, [0., 1., 0., 1.]);
+    write_last(&mut world, TextureRef::Render(red));
+    super::globals::draw_list(&mut world, camera, 1);
+    write_last(&mut world, TextureRef::Render(green));
+    overlay_item(&mut world);
+    write_last(&mut world, RESET);
+    let (frame, snapshot, assets) = sampling_frame(&mut world, &[Some(camera), None], BLACK);
+    let atlas = super::flush_atlas(&frame, snapshot, &assets);
+    assert_eq!(atlas.at(0, 0), RED);
+    assert_eq!(atlas.at(2, 0), GREEN);
+}
+
+#[test]
+fn later_work_samples_live_globals_after_final_captured_overlay_draw() {
+    use crate::offscreen::{FrameWork, UiBatch, UiProgress};
+
+    let mut world = world();
+    start_with_asset(&mut world);
+    let red = filled(&mut world, [1., 0., 0., 1.]);
+    write_last(&mut world, TextureRef::Render(red));
+    overlay_item(&mut world);
+    let prefix = snapshot(&mut world);
+    write_last(&mut world, RESET);
+    let (frame, final_snapshot, assets) = sampling_frame(&mut world, &[None], BLACK);
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = host(PlayerKernels::new(directory.path()));
+    let mut progress = UiProgress::default();
+    host.flush_work(
+        FrameWork {
+            snapshot: &prefix,
+            ui: Some(&frame),
+            batch: UiBatch::Prefix(&mut progress),
+        },
+        &frame.assets(&assets),
+    )
+    .unwrap();
+    let final_result = host
+        .flush_work(
+            FrameWork {
+                snapshot: &final_snapshot,
+                ui: Some(&frame),
+                batch: UiBatch::Final(&progress),
+            },
+            &frame.assets(&assets),
+        )
+        .unwrap();
+    assert_eq!(final_result.report.built_by_kind["DrawMesh"], 1);
+
+    let blue = filled(&mut world, [0., 0., 1., 1.]);
+    write_last(&mut world, TextureRef::Render(blue));
+    overlay_item(&mut world);
+    write_last(&mut world, RESET);
+    let (later_frame, later_snapshot, later_assets) = sampling_frame(&mut world, &[None], BLACK);
+    let later = super::flush_atlas(&later_frame, later_snapshot, &later_assets);
+    assert_eq!(later.at(0, 0), BLUE);
 }

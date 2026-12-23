@@ -1,6 +1,6 @@
 //! Place final camera canvases at their last matching ordinary list.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use worldrunner_render_program::ids::TextureId;
@@ -157,7 +157,7 @@ pub(super) struct UiSchedule<'a> {
     draws: BTreeMap<usize, Vec<&'a AtlasRun>>,
     drained: BTreeMap<usize, Vec<&'a AtlasRun>>,
     capture: BTreeMap<usize, ListFilter>,
-    overlay_capture: BTreeSet<usize>,
+    overlay_capture: Option<usize>,
     overlay_drained: Vec<&'a AtlasRun>,
     cleared: bool,
 }
@@ -183,13 +183,9 @@ impl<'a> UiSchedule<'a> {
             capture,
             overlay_capture: if is_prefix {
                 work.iter()
-                    .enumerate()
-                    .filter_map(|(at, item)| {
-                        matches!(item, OffscreenWork::DrawUiOverlay).then_some(at)
-                    })
-                    .collect()
+                    .rposition(|item| matches!(item, OffscreenWork::DrawUiOverlay))
             } else {
-                BTreeSet::new()
+                None
             },
             overlay_drained: Vec::new(),
             cleared: false,
@@ -281,8 +277,9 @@ impl<'a> UiSchedule<'a> {
             self.append(mapper, ui, &draws, at);
         }
         if let UiBatch::Prefix(progress) = &mut self.batch
-            && self.overlay_capture.remove(&at)
+            && self.overlay_capture == Some(at)
         {
+            self.overlay_capture = None;
             let globals = Arc::new(mapper.freeze_ui_globals(&mut progress.next_texture));
             progress.overlay = Some(DrainedOverlay { globals });
         }

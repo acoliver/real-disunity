@@ -178,7 +178,7 @@ pub(super) fn sampling_frame(
     (frame, snapshot, assets)
 }
 
-fn sample_atlas(
+pub(super) fn sample_atlas(
     world: &mut World,
     cameras: &[Option<ComponentHandle>],
     asset_color: [u8; 4],

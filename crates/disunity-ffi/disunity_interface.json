@@ -822,7 +822,7 @@
     },
     {
       "name": "disunity_offscreen_draw_ui_overlay",
-      "since": "38.0.0",
+      "since": "35.0.0",
       "rets": "DisunityResult"
     },
     {

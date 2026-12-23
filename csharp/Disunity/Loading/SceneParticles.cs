@@ -208,33 +208,38 @@ internal sealed partial class SceneLoader
     }
 
     /// <summary>The plan lists the upper value first. Every value is kept whatever the mode, so a script that changes the
-    /// mode reads the authored ones. One constant is the upper value, and the upper scalar scales both curves.</summary>
+    /// mode reads the authored ones, except an unused curve with an infinity mode the loader does not know, which is left out.
+    /// One constant is the upper value, and the upper scalar scales both curves.</summary>
     private static ParticleSystem.MinMaxCurve ParticleCurve(JsonElement owner, string name)
     {
         var value = owner.GetProperty(name);
         var (upper, lower) = (value.Float("scalar_max"), value.Float("scalar_min"));
+        var mode = ParticleMode<ParticleSystemCurveMode>(value, name);
+        var (one, two) = (mode == ParticleSystemCurveMode.Curve, mode == ParticleSystemCurveMode.TwoCurves);
         return new ParticleSystem.MinMaxCurve(upper)
         {
-            mode = ParticleMode<ParticleSystemCurveMode>(value, name),
+            mode = mode,
             constantMin = lower,
             constantMax = upper,
             curveMultiplier = upper,
-            curve = ParticleAnimationCurve(value.GetProperty("max_curve")),
-            curveMin = ParticleAnimationCurve(value.GetProperty("min_curve")),
-            curveMax = ParticleAnimationCurve(value.GetProperty("max_curve")),
+            curve = ParticleAnimationCurve(value.GetProperty("max_curve"), one),
+            curveMin = ParticleAnimationCurve(value.GetProperty("min_curve"), two),
+            curveMax = ParticleAnimationCurve(value.GetProperty("max_curve"), two),
         };
     }
 
-    private static AnimationCurve ParticleAnimationCurve(JsonElement value)
+    private static AnimationCurve? ParticleAnimationCurve(JsonElement value, bool used)
     {
+        var (before, after) = (value.Int("pre_infinity"), value.Int("post_infinity"));
+        if (!used && !(ValueReader.KnowsInfinityMode(before) && ValueReader.KnowsInfinityMode(after))) return null;
         var keys = value.GetProperty("keys").EnumerateArray()
             .Select(key => new Keyframe(key.Float("time"), key.Float("value"), key.Float("in_slope"), key.Float("out_slope"),
                 key.Float("in_weight"), key.Float("out_weight")) { weightedMode = (WeightedMode)key.Int("weighted_mode") })
             .ToArray();
         return new AnimationCurve(keys)
         {
-            preWrapMode = ValueReader.InfinityMode(value.Int("pre_infinity")),
-            postWrapMode = ValueReader.InfinityMode(value.Int("post_infinity")),
+            preWrapMode = ValueReader.InfinityMode(before),
+            postWrapMode = ValueReader.InfinityMode(after),
             rotationOrder = value.Int("rotation_order"),
         };
     }

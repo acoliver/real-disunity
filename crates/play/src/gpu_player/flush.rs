@@ -95,7 +95,9 @@ fn run(
         .count();
     {
         let _span = crate::update_timing::Profile::span("apply_cpu_results");
-        outcome.apply(flush)?;
+        outcome.apply(flush).inspect_err(|message| {
+            *report.errors.entry(message.clone()).or_default() += 1;
+        })?;
     }
     if let Some((progress, next)) = progress.zip(next) {
         *progress = next;

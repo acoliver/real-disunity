@@ -27,6 +27,7 @@ internal static partial class ParticleSystemTests
         AMoveStartsASystemThatBecomesActive();
         ReactivationStartsAgainFromZero();
         WithoutPlayOnAwakeTheStateIsKept();
+        ALogHandlerMayActivateWhileSystemsStart();
     }
 
     private static void SetPlayOnAwake(ParticleSystem system, bool value)
@@ -213,6 +214,28 @@ internal static partial class ParticleSystemTests
         system.gameObject.SetActive(false);
         system.gameObject.SetActive(true);
         ExpectState(system, (true, false), 0f, "a paused system after inactive and active again");
+    }
+
+    /// <summary>A prewarm can log, and a handler of that log may activate objects during the activation walk.</summary>
+    private static void ALogHandlerMayActivateWhileSystemsStart()
+    {
+        var root = new GameObject("logging parent");
+        root.SetActive(false);
+        var (first, second, other) = (InactiveSystem(), InactiveSystem(), InactiveSystem());
+        var (main, emission) = (first.main, first.emission);
+        main.prewarm = true;
+        emission.rateOverDistance = 1f;
+        foreach (var system in new[] { first, second })
+        {
+            system.transform.SetParent(root.transform, false);
+            system.gameObject.SetActive(true);
+        }
+        Application.LogCallback activate = (_, _, _) => other.gameObject.SetActive(true);
+        Application.logMessageReceived += activate;
+        try { root.SetActive(true); }
+        finally { Application.logMessageReceived -= activate; }
+        Expect.That(first.isPlaying && second.isPlaying && other.isPlaying,
+            "a log handler may activate objects while play on awake starts systems");
     }
 
     private static void WithoutPlayOnAwakeTheStateIsKept()

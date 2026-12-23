@@ -75,6 +75,8 @@ pub(crate) struct Session<'a> {
     start: Instant,
     previous: Instant,
     pub(super) frame: u64,
+    /// Drawn-frame events sent to the driver. `frame` also advances for capture samples.
+    pub(super) completed_draws: u64,
     pending: bool,
     failure: Option<String>,
     closed: bool,
@@ -82,8 +84,6 @@ pub(crate) struct Session<'a> {
     paired_delivery: paired_delivery_original::Delivery,
     #[cfg(all(test, feature = "test-support", target_os = "linux"))]
     paired_original: Option<OriginalGuard>,
-    /// Frames handed to the render thread; a frame counts as submitted from then on.
-    pub(super) frames_sent: u64,
     primary_touch: Option<(DeviceId, u64)>,
     /// The surface as the render thread last reported it. Only calls to the thread refresh it, so
     /// a frame that finishes late cannot put back a view an earlier call replaced.
@@ -151,6 +151,7 @@ impl<'a> Session<'a> {
             start,
             previous: start,
             frame: 0,
+            completed_draws: 0,
             pending: false,
             failure: None,
             closed: false,
@@ -158,7 +159,6 @@ impl<'a> Session<'a> {
             paired_delivery: paired_delivery_original::Delivery::new(),
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
             paired_original: None,
-            frames_sent: 0,
             primary_touch: None,
             surface: SurfaceView::default(),
             window: None,
@@ -284,10 +284,10 @@ impl<'a> Session<'a> {
             .drawable_events
             .pop_front()
             .or_else(|| {
-                self.host
-                    .capture_events
-                    .pop_front()
-                    .map(super::capture::CaptureEvent::into_event)
+                self.host.capture_events.pop_front().map(|capture| {
+                    self.host.capture_counts.undelivered -= 1;
+                    capture.into_event()
+                })
             })
             .or_else(|| self.host.take_replacement_event());
         if let Some(RetainedEvent::FirstPresentedDrawable { generation, .. }) = &event
@@ -522,6 +522,10 @@ impl Content for Session<'_> {
 }
 
 impl Session<'_> {
+    pub(super) fn needs_redraw(&self) -> bool {
+        self.pending
+    }
+
     /// Sends the next frame to the render thread and finishes the frames it already drew.
     pub(super) fn redraw_remote(&mut self) -> Result<bool, ViewerError> {
         if let Some(error) = self.failure.take() {
@@ -538,7 +542,7 @@ impl Session<'_> {
                 .clone()
                 .expect("a remote renderer's flight");
             CpuProfile::with_tick(&flight, || self.tick())?;
-            if !self.pending {
+            if !self.pending || (self.host.capture_waiting() && self.finish_remote()?) {
                 return Ok(true);
             }
         }
@@ -564,7 +568,6 @@ impl Session<'_> {
             .send_frame(&mut host.render, parked, packet, clock)?;
         // The update is on its way; a frame that comes back undrawn asks for it again.
         self.pending = false;
-        self.frames_sent += 1;
         self.finish_remote()
     }
 
@@ -705,6 +708,7 @@ impl Session<'_> {
     ) -> Result<bool, ViewerError> {
         if let Some(output) = self.frame_output(frame_drawn)? {
             let drawn = facts.drawn.expect("a drawn frame reports its facts");
+            self.completed_draws += 1;
             self.frame = drawn.submitted_frame;
             self.host.statistics = Some(super::RetainedFrameStatistics {
                 frame: self.frame,
@@ -726,9 +730,7 @@ impl Session<'_> {
         }
         Ok(self.host.exit)
     }
-}
 
-impl Session<'_> {
     /// Runs `work` on the render thread after the frames sent so far, and finishes nothing here:
     /// the frames it drew wait in the host for the next finish.
     fn call_renderer<T: Send + 'static>(

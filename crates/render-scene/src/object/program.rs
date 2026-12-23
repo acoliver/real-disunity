@@ -207,12 +207,6 @@ fn object_frame_bindings(limits: &wgpu::Limits, source: &str) -> ResourceLayout 
     ResourceLayout::new(bindings)
 }
 
-/// The set 0 bindings an object program with `source` declares, for the stock digest test.
-#[cfg(test)]
-pub(crate) fn frame_bindings_for_digest(limits: &wgpu::Limits, source: &str) -> ResourceLayout {
-    object_frame_bindings(limits, source)
-}
-
 /// The stored shader text of a [`Description`]: an object context's [`StoredText`], or the
 /// celestial mesh text, which is not an object context.
 #[derive(Clone)]

@@ -14,14 +14,14 @@ simulation = ["dep:worldrunner-world-simulation"]
 gltf = ["dep:gltf", "dep:png", "dep:miniz_oxide", "dep:crc32fast", "dep:jpeg-decoder", "dep:num-traits", "dep:num-bigint", "serde_json/float_roundtrip"]
 
 [dependencies]
-worldrunner-camera = { path = "../camera" }
+worldrunner-camera = { version = "0.1.0", path = "../camera" }
 glam.workspace = true
-worldrunner-world-simulation = { path = "../world-simulation", optional = true }
+worldrunner-world-simulation = { version = "0.1.0", path = "../world-simulation", optional = true }
 serde.workspace = true
 serde_json.workspace = true
-worldrunner-material = { path = "../material" }
-worldrunner-texture = { path = "../texture" }
-worldrunner-world-schema = { path = "../world-schema" }
+worldrunner-material = { version = "0.1.0", path = "../material" }
+worldrunner-texture = { version = "0.1.0", path = "../texture" }
+worldrunner-world-schema = { version = "0.1.0", path = "../world-schema" }
 thiserror.workspace = true
 # The loader pre-validates the index fields and validation hooks of gltf 1.4.1.
 gltf = { version = "=1.4.1", default-features = false, features = ["utils", "names", "KHR_materials_emissive_strength", "KHR_materials_specular", "extensions", "KHR_materials_transmission", "KHR_materials_ior", "KHR_texture_transform"], optional = true }

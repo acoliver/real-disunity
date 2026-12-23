@@ -11,6 +11,48 @@ using System.Runtime.InteropServices;
 namespace Disunity.Native
 {
 
+    /// <summary>
+    ///  The answer to a query. `found` is 1 when casters affect the light and 0 when none does, and
+    ///  then the rest is zero. `plane_count` planes are written to the output buffer. The box of a
+    ///  bounds query and the culling sphere of a directional split are here; the matrices and planes
+    ///  are in the output buffer.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityShadowResult
+    {
+        public uint found;
+        public uint plane_count;
+        public float min_x;
+        public float min_y;
+        public float min_z;
+        public float max_x;
+        public float max_y;
+        public float max_z;
+        public float sphere_x;
+        public float sphere_y;
+        public float sphere_z;
+        public float sphere_radius;
+    }
+
+    /// <summary>
+    ///  Managed renderer identity and the compatibility state that determines its local bounds.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityShadowSource
+    {
+        public ulong renderer;
+        public ulong filter;
+        public ulong skin_mesh;
+        public uint has_skin_bounds;
+        public uint sprite_mode;
+        public float center_x;
+        public float center_y;
+        public float center_z;
+        public float extent_x;
+        public float extent_y;
+        public float extent_z;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     internal unsafe partial struct DisunityUiDraw
     {

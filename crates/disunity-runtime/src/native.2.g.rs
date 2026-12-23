@@ -1,6 +1,61 @@
 // Generated from disunity-ffi ABI definitions. Do not edit.
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DisunitySampler {
+    /// Starts at 1 when the texture is first stored and rises each time a write changes a value.
+    pub generation: u64,
+    pub wrap_u: u32,
+    pub wrap_v: u32,
+    pub wrap_w: u32,
+    pub filter: u32,
+    pub aniso_level: u32,
+    pub present: u32,
+    pub changed: u32,
+    pub mip_bias: f32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DisunityMeshInfo {
+    pub identity: u64,
+    /// Starts at 1 and rises by one each time the identity is stored again.
+    pub generation: u64,
+    /// Zero when a read names an identity nothing stored.
+    pub present: u32,
+    /// Nonzero when the stored generation is newer than the one the read passed.
+    pub changed: u32,
+    /// Nonzero when the read copied the buffers.
+    pub copied: u32,
+    pub channels: u32,
+    pub vertex_count: u32,
+    pub index_count: u32,
+    pub submesh_count: u32,
+    pub left_out: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DisunityMeshVertex {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
+    pub nx: f32,
+    pub ny: f32,
+    pub nz: f32,
+    pub u: f32,
+    pub v: f32,
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub a: f32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DisunityMeshSubMesh {
+    pub slot: u32,
+    pub first_index: u32,
+    pub index_count: u32,
+}
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DisunityMeshChannelsInfo {
     pub identity: u64,

@@ -36,7 +36,7 @@ public sealed partial class ParticleSystem
         public float Value() => (Next() >> 8) / 16777216f;
     }
 
-    /// <summary>A new particle at the origin, moving forward, with the start values the main module has at
+    /// <summary>A new particle placed and aimed by the shape, with the start values the main module has at
     /// <paramref name="cycle"/>, the fraction of the duration passed. The three size axes share one random
     /// factor.</summary>
     private Particle NewParticle(float cycle)
@@ -45,10 +45,13 @@ public sealed partial class ParticleSystem
         var particle = new Particle { randomSeed = _random.Next() };
         particle.startLifetime = settings.startLifetime.Evaluate(cycle, _random.Value());
         particle.remainingLifetime = particle.startLifetime;
-        particle.velocity = Vector3.forward * settings.startSpeed.Evaluate(cycle, _random.Value());
+        var speed = settings.startSpeed.Evaluate(cycle, _random.Value());
         particle.startSize3D = StartSize(settings, cycle, _random.Value());
         particle.rotation = settings.startRotation.Evaluate(cycle, _random.Value()) * Mathf.Rad2Deg;
         particle.startColor = settings.startColor.Evaluate(cycle, _random.Value());
+        var birth = FromShape();
+        particle.position = birth.Point;
+        particle.velocity = birth.Direction * speed;
         return particle;
     }
 

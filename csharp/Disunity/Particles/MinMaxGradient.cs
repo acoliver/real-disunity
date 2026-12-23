@@ -65,6 +65,14 @@ public sealed partial class ParticleSystem
 
         public Gradient? gradientMax { readonly get => _mode == ParticleSystemGradientMode.TwoGradients ? _gradientMax : null; set => _gradientMax = value; }
 
+        /// <summary>This value with gradients of its own, those of the other modes included.</summary>
+        internal readonly MinMaxGradient Copy()
+        {
+            var copy = this;
+            (copy._gradient, copy._gradientMin, copy._gradientMax) = (_gradient?.Copy(), _gradientMin?.Copy(), _gradientMax?.Copy());
+            return copy;
+        }
+
         public readonly Color Evaluate(float time) => Evaluate(time, Random.value);
 
         public readonly Color Evaluate(float time, float lerpFactor) => _mode switch

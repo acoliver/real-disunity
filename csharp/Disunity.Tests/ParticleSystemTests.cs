@@ -3,7 +3,7 @@ using UnityEngine;
 
 /// <summary>ParticleSystem and ParticleSystemRenderer: module values, play state, the absence of simulation,
 /// particles set by hand, MinMaxCurve and MinMaxGradient evaluation, attaching and cloning.</summary>
-internal static class ParticleSystemTests
+internal static partial class ParticleSystemTests
 {
     [ManagedTest("ParticleSystemTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 190)]
     public static void Run()
@@ -15,6 +15,8 @@ internal static class ParticleSystemTests
         {
             ModuleValues();
             Console.WriteLine("PASS: module values read back as written, defaults are set, and a module copy writes through");
+            PlannedValuesLoad();
+            Console.WriteLine("PASS: particle components load every planned value and create one renderer in either component order");
             PlayState();
             Console.WriteLine("PASS: Play, Pause, Stop, Clear and Simulate move the play state and time");
             NoParticlesAreEmitted();
@@ -25,6 +27,10 @@ internal static class ParticleSystemTests
             Console.WriteLine("PASS: AddComponent<ParticleSystem> brings its renderer, once; the renderer stores its settings");
             Cloning();
             Console.WriteLine("PASS: Instantiate copies module values, particles and renderer settings");
+            ClonesOwnTheirValues();
+            Console.WriteLine("PASS: a clone owns its curves, gradients and bursts and remaps its custom simulation space");
+            PlayOnAwake();
+            Console.WriteLine("PASS: play on awake starts a system when its object becomes active in the hierarchy");
             Children();
             Console.WriteLine("PASS: the withChildren overloads reach child systems and false leaves them");
         }
@@ -295,6 +301,7 @@ internal static class ParticleSystemTests
         var copyRenderer = clone.GetComponent<ParticleSystemRenderer>()!;
         Expect.Near(0.75f, copyRenderer.maxParticleSize, "the clone's renderer has the particle settings");
         Expect.Equal(9, copyRenderer.sortingOrder, "the clone's renderer has the common settings");
+        Expect.That(copy.isPlaying && system.isStopped, "the clone of an active play on awake system starts and the original does not");
     }
 
     private static void Children()

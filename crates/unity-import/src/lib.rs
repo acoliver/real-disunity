@@ -31,6 +31,7 @@ pub mod player_module_resources;
 pub mod player_module_types;
 pub mod player_objects;
 pub mod player_parameters;
+mod player_particles;
 pub mod player_pipeline;
 pub mod player_plan;
 mod player_prefabs;

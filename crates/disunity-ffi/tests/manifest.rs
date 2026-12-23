@@ -172,6 +172,27 @@ fn checked_managed_records_match_the_complete_generated_records() {
 }
 
 #[test]
+fn generated_records_cover_every_layout_in_the_abi_surface() {
+    let declarations = record_parts(Path::new(env!("OUT_DIR")))
+        .into_iter()
+        .map(|(_, bytes)| String::from_utf8(bytes).expect("generated C# is UTF-8"))
+        .collect::<String>();
+    let records: BTreeSet<_> = declarations
+        .lines()
+        .filter_map(|line| line.split_once(" struct "))
+        .filter_map(|(_, rest)| rest.split_whitespace().next())
+        .collect();
+    for name in include_str!("../abi/surface.g.txt")
+        .lines()
+        .filter_map(|line| line.strip_prefix("record "))
+        .filter_map(|record| record.split_once(':'))
+        .map(|(name, _)| name)
+    {
+        assert!(records.contains(name), "missing generated record {name}");
+    }
+}
+
+#[test]
 fn checked_bindings_import_every_export() {
     let bindings = generated_bindings();
     let imported: BTreeSet<String> = bindings

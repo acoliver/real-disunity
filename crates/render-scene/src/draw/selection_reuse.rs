@@ -146,7 +146,7 @@ impl SceneGpu {
     }
 
     /// Builds the selection of every view in `views` whose inputs changed since it was last
-    /// built, on as many of the render task pool's threads as the work is worth. The views read
+    /// built, on as many shared job-system workers as the work is worth. The views read
     /// the same placements and fill a shared memo of each placement's level for the frame's eye,
     /// and each writes only its own selection, so their results do not depend on one another or
     /// on the order they run in.
@@ -194,9 +194,9 @@ impl SceneGpu {
                     .collect();
                 let threads = placements.threads_for(
                     views.len(),
-                    super::visibility::selection_threads(&self.tasks),
+                    super::visibility::selection_threads(self.tasks),
                 );
-                placements.select_each(&mut views, &self.tasks, threads);
+                placements.select_each(&mut views, self.tasks, threads);
             },
         );
         for (index, key, _, selection) in jobs {

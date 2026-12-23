@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 postcard.workspace = true
 serde.workspace = true
-worldrunner-asset-id = { path = "../asset-id" }
+worldrunner-asset-id = { version = "0.1.0", path = "../asset-id" }
 thiserror.workspace = true
 
 [lints]

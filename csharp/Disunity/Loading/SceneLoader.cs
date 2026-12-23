@@ -116,6 +116,7 @@ internal sealed partial class SceneLoader(JsonElement plan, SceneLoadOptions opt
 
     private void CreateAssets()
     {
+        UnityEngine.Object AnimationAsset(int index) => (UnityEngine.Object)PlannedAsset(index);
         foreach (var asset in plan.GetProperty("assets").EnumerateArray())
             assets.Add(asset.Str("type") switch
             {
@@ -125,6 +126,9 @@ internal sealed partial class SceneLoader(JsonElement plan, SceneLoadOptions opt
                 "Shader" => PlayerShaders.Build(asset, differences.Add),
                 "ComputeShader" => PlayerComputeShaders.Build(asset),
                 "RenderTexture" => PlayerRenderTextures.Build(asset),
+                "AnimationClip" => PlayerAnimations.Clip(asset),
+                "AnimatorController" => PlayerAnimations.Controller(asset, AnimationAsset),
+                "AnimatorOverrideController" => PlayerAnimations.Overrides(asset, AnimationAsset),
                 "Material" => PlayerMaterials.Build(asset, PlannedAsset),
                 "Texture2D" => PlayerSprites.BuildTexture(asset, ""),
                 "Cubemap" => PlayerSprites.BuildCubemap(asset, ""),

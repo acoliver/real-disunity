@@ -86,6 +86,14 @@ pub enum OffscreenError {
     /// A complete reason, rather than the name of a missing resource.
     #[error("{0}")]
     Refused(String),
+    #[error("record slots have length {slots}, but the offered frame has {records} records")]
+    RecordSlotsLength { records: usize, slots: usize },
+    #[error("record slot overflows its whole-frame offset")]
+    RecordSlotOverflow,
+    #[error("record slots are only valid for retained synchronous work")]
+    RecordSlotsWrongKind,
+    #[error("record slots must be strictly increasing and within the original segment")]
+    RecordSlotsInvalid,
     #[error("mesh {0:?} is not registered")]
     UnknownMesh(MeshId),
     #[error("texture {0:?} is not a render texture of the frame, so it cannot be written")]
@@ -223,6 +231,10 @@ impl OffscreenError {
         matches!(
             self,
             Self::Refused(_)
+                | Self::RecordSlotsLength { .. }
+                | Self::RecordSlotOverflow
+                | Self::RecordSlotsWrongKind
+                | Self::RecordSlotsInvalid
                 | Self::ConstantsTooLarge { .. }
                 | Self::ConstantsOverBudget { .. }
                 | Self::Program(ProgramError::DeviceLost(_))

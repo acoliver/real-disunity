@@ -1,6 +1,7 @@
 //! The parts a run of records is built in.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
 
@@ -30,5 +31,27 @@ pub(super) fn split(
         held = held.saturating_add(bound);
     }
     parts.push(start..run.end);
+    let mut active_globals = records[..run.start].iter().rev().find_map(|record| {
+        if let Record::Globals(state) = record {
+            Some(Arc::clone(state))
+        } else {
+            None
+        }
+    });
+    let mut prefixes = Vec::new();
+    for range in &parts {
+        let starts_with_globals = records
+            .get(range.start)
+            .is_some_and(|record| matches!(record, Record::Globals(_)));
+        if !starts_with_globals && let Some(prefix) = &active_globals {
+            prefixes.push((range.clone(), Arc::clone(prefix)));
+        }
+        for record in &records[range.clone()] {
+            if let Record::Globals(state) = record {
+                active_globals = Some(Arc::clone(state));
+            }
+        }
+    }
+    frame.register_split_prefixes(prefixes);
     parts
 }

@@ -5,7 +5,7 @@
 //! half needs, all of it owned data. [`OffscreenHost::build_pending`](super::OffscreenHost::build_pending)
 //! takes it from there: room, build, the origin's raster candidates, and the finished frame.
 
-use worldrunner_render_program::unity::offscreen::{BuildKind, OffscreenError, Refusal};
+use worldrunner_render_program::unity::offscreen::{BuildOffer, OffscreenError, Refusal};
 
 use worldrunner_render_program::unity::offscreen::producer::AuthoredProducer;
 
@@ -163,7 +163,7 @@ impl super::OffscreenHost {
                 &mut self.runtime,
                 &self.arena,
                 &mut adapted,
-                BuildKind::Ordinary,
+                BuildOffer::default(),
                 Some(Reclaiming {
                     adapter: &mut self.adapter,
                     settling,

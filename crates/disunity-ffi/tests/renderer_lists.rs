@@ -301,3 +301,10 @@ fn sixteen_tags_are_accepted() {
     let tags = b"a\0b\0c\0d\0e\0f\0g\0h\0i\0j\0k\0l\0m\0n\0o\0p";
     create_draw(world, &draw_desc(tags), tags).unwrap();
 }
+
+#[test]
+fn ui_overlay_item_is_recorded_in_command_order() {
+    let world = new_world();
+    assert_eq!(disunity_offscreen_draw_ui_overlay(world).code, 0);
+    assert_eq!(snapshot(world).work, [OffscreenWork::DrawUiOverlay]);
+}

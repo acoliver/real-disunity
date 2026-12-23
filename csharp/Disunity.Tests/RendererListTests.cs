@@ -27,8 +27,8 @@ internal static class RendererListTests
             Console.WriteLine("PASS: a list without a culling result, pass name or valid queue range, or with a destroyed override material, throws ArgumentException");
             StatusFollowsValidity();
             Console.WriteLine("PASS: QueryRendererListStatus reports invalid for the null list and populated for a list; PrepareRendererListsAsync does nothing");
-            UiOverlayListsRecordNoOffscreenWork();
-            Console.WriteLine("PASS: the camera UI request records its camera and subset between the surrounding global writes");
+            UiOverlayListsRecordOverlayWork();
+            Console.WriteLine("PASS: an overlay list with UIToolkit_UGUI records a UI overlay item between the surrounding global writes, and LowLevel records nothing");
             ListsEndWithTheirFrame();
             Console.WriteLine("PASS: a list cannot be drawn after the frame that made it, and a stale list is refused when the draw is sent");
             ParamsValidityFollowsTheCullingResult();
@@ -211,20 +211,29 @@ internal static class RendererListTests
         Expect.Equal(0, GraphicsProbe.Take().Length, "preparing records nothing");
     }
 
-    private static void UiOverlayListsRecordNoOffscreenWork()
+    private static void UiOverlayListsRecordOverlayWork()
     {
         var context = default(ScriptableRenderContext);
         var camera = DisunityHost.CreateGameObject().AddComponent<Camera>();
         GraphicsProbe.Take();
         var all = context.CreateUIOverlayRendererList(camera);
+        var ugui = context.CreateUIOverlayRendererList(camera, UISubset.UIToolkit_UGUI);
         var low = context.CreateUIOverlayRendererList(camera, UISubset.LowLevel);
-        Expect.That(all.isValid && all == low, "subsets share the empty overlay list");
-        Expect.Equal(RendererListStatus.kRendererListEmpty, context.QueryRendererListStatus(all), "overlay lists have no offscreen work");
+        Expect.That(all.isValid && ugui.isValid && low.isValid, "every subset list is valid");
+        Expect.That(all != ugui && all != low && ugui != low, "different subsets are different lists");
+        Expect.That(all == context.CreateUIOverlayRendererList(camera) && ugui == context.CreateUIOverlayRendererList(camera, UISubset.UIToolkit_UGUI), "equal subsets and cameras are equal");
+        var otherCamera = DisunityHost.CreateGameObject().AddComponent<Camera>();
+        Expect.That(all != context.CreateUIOverlayRendererList(otherCamera), "camera identity is part of list equality");
+        Expect.Equal(RendererListStatus.kRendererListPopulated, context.QueryRendererListStatus(all), "All includes UIToolkit_UGUI");
+        Expect.Equal(RendererListStatus.kRendererListPopulated, context.QueryRendererListStatus(ugui), "UIToolkit_UGUI records an overlay item");
+        Expect.Equal(RendererListStatus.kRendererListEmpty, context.QueryRendererListStatus(low), "LowLevel records nothing");
         Expect.Equal(0, GraphicsProbe.Take().Length, "creation records no draw");
         using var buffer = new CommandBuffer();
         buffer.SetGlobalFloat("_UiDrawPosition", 1);
         buffer.DrawRendererList(all);
         buffer.SetGlobalFloat("_UiDrawPosition", 2);
+        buffer.DrawRendererList(ugui);
+        buffer.SetGlobalFloat("_UiDrawPosition", 3);
         buffer.DrawRendererList(low);
         buffer.SetViewport(new Rect(1, 2, 3, 4));
         context.ExecuteCommandBuffer(buffer);
@@ -232,8 +241,10 @@ internal static class RendererListTests
         context.Submit();
         var taken = GraphicsProbe.Take();
         Expect.That(taken.SequenceEqual(new[] {
-            "SetGlobal _UiDrawPosition=float (2)", "Viewport rect=(1 2 3 4)",
-        }), $"empty overlay lists do not record work or drain the pending globals: {string.Join("; ", taken)}");
+            "SetGlobal _UiDrawPosition=float (1)", "DrawUiOverlay",
+            "SetGlobal _UiDrawPosition=float (2)", "DrawUiOverlay",
+            "SetGlobal _UiDrawPosition=float (3)", "Viewport rect=(1 2 3 4)",
+        }), $"an All list records one overlay item between the global writes and LowLevel records nothing: {string.Join("; ", taken)}");
         Expect.Throws<ArgumentNullException>(() => context.CreateUIOverlayRendererList(null!), "a null camera");
     }
 

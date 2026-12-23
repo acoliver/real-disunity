@@ -204,25 +204,25 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
         };
     }
 
-    /// <summary>The camera's screen-space overlay UI as a list. The engine's UI presentation draws that UI after the cameras,
-    /// so the list is valid, reports empty and records nothing when drawn (the engine's choice). Every subset gives the same
-    /// list. A null camera throws <see cref="ArgumentNullException"/>.</summary>
+    /// <summary>The camera's screen-space overlay UI as a list. Drawing a list whose subset includes
+    /// <see cref="UISubset.UIToolkit_UGUI"/> records the overlay UI position in offscreen work. Lists with different cameras or
+    /// subsets are distinct. A null camera throws <see cref="ArgumentNullException"/>.</summary>
     public RendererList CreateUIOverlayRendererList(Camera camera) => CreateUIOverlayRendererList(camera, UISubset.All);
 
     /// <inheritdoc cref="CreateUIOverlayRendererList(Camera)"/>
     public RendererList CreateUIOverlayRendererList(Camera camera, UISubset uiSubset)
     {
         ArgumentNullException.ThrowIfNull(camera);
-        return new RendererList { UiOverlay = true };
+        return new RendererList { UiOverlay = true, UiSubset = uiSubset, UiCameraId = camera.GetInstanceID() };
     }
 
-    /// <summary>An invalid list reports <see cref="RendererListStatus.kRendererListInvalid"/> and the overlay UI list
-    /// <see cref="RendererListStatus.kRendererListEmpty"/>. Every other list reports
+    /// <summary>An invalid list reports <see cref="RendererListStatus.kRendererListInvalid"/>. An overlay UI list without
+    /// <see cref="UISubset.UIToolkit_UGUI"/> reports <see cref="RendererListStatus.kRendererListEmpty"/>. Every other list reports
     /// <see cref="RendererListStatus.kRendererListPopulated"/>, because the engine cannot know how many renderers a list holds until
     /// the host draws it (the engine's choice).</summary>
     public readonly RendererListStatus QueryRendererListStatus(RendererList rendererList) =>
         !rendererList.isValid ? RendererListStatus.kRendererListInvalid
-        : rendererList.UiOverlay ? RendererListStatus.kRendererListEmpty
+        : rendererList.UiOverlay && (rendererList.UiSubset & UISubset.UIToolkit_UGUI) == 0 ? RendererListStatus.kRendererListEmpty
         : RendererListStatus.kRendererListPopulated;
 
     /// <summary>The world builds a renderer list when <c>CreateRendererList</c> makes it, so every list is ready before this call and

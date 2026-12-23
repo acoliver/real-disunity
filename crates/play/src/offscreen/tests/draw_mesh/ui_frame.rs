@@ -46,6 +46,7 @@ pub(super) mod clip_rect;
 pub(super) mod colour;
 pub(super) mod coverage;
 pub(super) mod globals;
+pub(super) mod overlay_globals;
 mod placement;
 pub(super) mod screen_space;
 mod shader_inputs;
@@ -201,7 +202,7 @@ fn flush_atlas(
     }
 }
 
-fn read_atlas(
+pub(super) fn read_atlas(
     host: &mut super::OffscreenHost,
     frame: &UiFrame,
     mut frame_snapshot: GraphicsSnapshot,

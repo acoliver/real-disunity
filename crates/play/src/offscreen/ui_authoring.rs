@@ -1,6 +1,6 @@
 //! Place final camera canvases at their last matching ordinary list.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use worldrunner_render_program::ids::TextureId;
@@ -94,11 +94,17 @@ pub(crate) struct UiProgress {
     draws: BTreeMap<usize, DrainedDraw>,
     work_count: usize,
     next_texture: u64,
+    overlay: Option<DrainedOverlay>,
 }
 
 #[derive(Clone)]
 struct DrainedDraw {
     filter: ListFilter,
+    globals: Arc<GlobalState>,
+}
+
+#[derive(Clone)]
+struct DrainedOverlay {
     globals: Arc<GlobalState>,
 }
 
@@ -117,17 +123,15 @@ impl UiProgress {
     }
 
     pub(crate) fn has_draws(&self) -> bool {
-        !self.draws.is_empty()
+        !self.draws.is_empty() || self.overlay.is_some()
     }
 
     pub(super) fn textures(&self) -> impl Iterator<Item = TextureId> + '_ {
-        self.draws.values().flat_map(|draw| {
-            draw.globals
-                .values
-                .textures
-                .values()
-                .map(|input| input.texture)
-        })
+        self.draws
+            .values()
+            .map(|draw| &draw.globals)
+            .chain(self.overlay.iter().map(|draw| &draw.globals))
+            .flat_map(|globals| globals.values.textures.values().map(|input| input.texture))
     }
 }
 
@@ -153,6 +157,8 @@ pub(super) struct UiSchedule<'a> {
     draws: BTreeMap<usize, Vec<&'a AtlasRun>>,
     drained: BTreeMap<usize, Vec<&'a AtlasRun>>,
     capture: BTreeMap<usize, ListFilter>,
+    overlay_capture: BTreeSet<usize>,
+    overlay_drained: Vec<&'a AtlasRun>,
     cleared: bool,
 }
 
@@ -163,6 +169,7 @@ impl<'a> UiSchedule<'a> {
         mapper: &Mapper<'_>,
     ) -> Result<Self, String> {
         let work = &mapper.snapshot.work;
+        let is_prefix = matches!(&batch, UiBatch::Prefix(_));
         let capture = if let UiBatch::Prefix(progress) = &mut batch {
             progress.plan_prefix(work)
         } else {
@@ -174,6 +181,17 @@ impl<'a> UiSchedule<'a> {
             draws: BTreeMap::new(),
             drained: BTreeMap::new(),
             capture,
+            overlay_capture: if is_prefix {
+                work.iter()
+                    .enumerate()
+                    .filter_map(|(at, item)| {
+                        matches!(item, OffscreenWork::DrawUiOverlay).then_some(at)
+                    })
+                    .collect()
+            } else {
+                BTreeSet::new()
+            },
+            overlay_drained: Vec::new(),
             cleared: false,
         };
         if !matches!(schedule.batch, UiBatch::Prefix(_))
@@ -189,9 +207,18 @@ impl<'a> UiSchedule<'a> {
         let prior = self.batch.progress();
         let mut metadata = prior.map_or_else(ListMetadata::default, |p| p.metadata.clone());
         let lists = metadata.draws(work);
+        let overlay_at = work
+            .iter()
+            .rposition(|item| matches!(item, OffscreenWork::DrawUiOverlay));
         for run in &ui.runs {
             let Some(owner) = run.owner else {
-                self.draws.entry(work.len()).or_default().push(run);
+                if let Some(at) = overlay_at {
+                    self.draws.entry(at).or_default().push(run);
+                } else if prior.is_some_and(|progress| progress.overlay.is_some()) {
+                    self.overlay_drained.push(run);
+                } else {
+                    self.draws.entry(work.len()).or_default().push(run);
+                }
                 continue;
             };
             let queue = mapper.material_queue(run.material);
@@ -225,7 +252,7 @@ impl<'a> UiSchedule<'a> {
             return;
         };
         let prior = *prior;
-        if self.drained.is_empty() {
+        if self.drained.is_empty() && self.overlay_drained.is_empty() {
             return;
         }
         let live = mapper.global_state();
@@ -236,12 +263,28 @@ impl<'a> UiSchedule<'a> {
                 .push(Record::Globals(Arc::clone(&prior.draws[&at].globals)));
             self.append(mapper, ui, &runs, 0);
         }
+        if !self.overlay_drained.is_empty() {
+            if let Some(overlay) = &prior.overlay {
+                mapper
+                    .frame
+                    .records
+                    .push(Record::Globals(Arc::clone(&overlay.globals)));
+                let runs = std::mem::take(&mut self.overlay_drained);
+                self.append(mapper, ui, &runs, 0);
+            }
+        }
         mapper.frame.records.push(Record::Globals(live));
     }
 
     pub(super) fn at(&mut self, mapper: &mut Mapper<'_>, at: usize) {
         if let (Some(draws), Some(ui)) = (self.draws.remove(&at), self.ui) {
             self.append(mapper, ui, &draws, at);
+        }
+        if let UiBatch::Prefix(progress) = &mut self.batch
+            && self.overlay_capture.remove(&at)
+        {
+            let globals = Arc::new(mapper.freeze_ui_globals(&mut progress.next_texture));
+            progress.overlay = Some(DrainedOverlay { globals });
         }
         if let (UiBatch::Prefix(progress), Some(filter)) =
             (&mut self.batch, self.capture.remove(&at))

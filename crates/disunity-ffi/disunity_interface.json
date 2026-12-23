@@ -821,6 +821,11 @@
       "rets": "DisunityResult"
     },
     {
+      "name": "disunity_offscreen_draw_ui_overlay",
+      "since": "38.0.0",
+      "rets": "DisunityResult"
+    },
+    {
       "name": "disunity_offscreen_enable_scissor",
       "since": "17.0.0",
       "rets": "DisunityResult"

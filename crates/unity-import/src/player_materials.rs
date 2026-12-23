@@ -279,4 +279,38 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn numbers_that_are_not_finite_plan_as_text_and_finite_ones_as_numbers() {
+        let mut material = material_with(&[("_Main", 2)]);
+        let properties = &mut material.properties;
+        properties.textures[0].1.scale = [f32::NAN, 2.0];
+        properties.textures[0].1.offset = [0.5, f32::INFINITY];
+        properties.floats = vec![
+            ("_Cutoff".to_owned(), 0.5),
+            ("_Far".to_owned(), f32::NEG_INFINITY),
+        ];
+        properties.colors = vec![
+            ("_Tint".to_owned(), [1.0, 0.5, 0.25, f32::INFINITY]),
+            ("_Fade".to_owned(), [0.0, f32::NAN, 0.0, 0.0]),
+        ];
+        let mut planned = plan_material(&material, resolve, &mut Vec::new());
+        planned.separate_colors(&BTreeSet::from(["_Tint".to_owned()]));
+        let json = serde_json::to_value(&planned).unwrap();
+        assert_eq!(
+            json["floats"],
+            serde_json::json!([["_Cutoff", 0.5], ["_Far", "-Infinity"]])
+        );
+        assert_eq!(
+            json["colors"],
+            serde_json::json!([["_Tint", [1.0, 0.5, 0.25, "Infinity"]]])
+        );
+        assert_eq!(
+            json["vectors"],
+            serde_json::json!([["_Fade", [0.0, "NaN", 0.0, 0.0]]])
+        );
+        let slot = &json["textures"][0];
+        assert_eq!(slot["scale"], serde_json::json!(["NaN", 2.0]));
+        assert_eq!(slot["offset"], serde_json::json!([0.5, "Infinity"]));
+    }
 }

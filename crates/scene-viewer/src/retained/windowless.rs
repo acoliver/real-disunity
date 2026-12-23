@@ -425,6 +425,13 @@ impl WindowlessRetained<'_> {
         self.session.frame
     }
 
+    /// Holds or releases delivery of capture readbacks that have already finished, so a test can
+    /// draw another frame or end the run before a capture arrives.
+    #[cfg(feature = "test-support")]
+    pub fn hold_capture_readback(&mut self, held: bool) -> Result<(), ViewerError> {
+        self.call(move |renderer| renderer.hold_capture_readback(held))
+    }
+
     /// Holds the render work of every frame at `gate`.
     #[cfg(test)]
     pub(crate) fn hold_render_work(&mut self, gate: crate::render_thread::gate::Gate) {

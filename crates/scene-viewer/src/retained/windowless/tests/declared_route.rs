@@ -84,10 +84,10 @@ fn the_first_scene_lends_its_route_targets_to_the_game() {
     host.options.game = crate::GameRendering {
         passes: GamePasses::new().with(Arc::new(RouteReader)),
         declared: Some(Arc::new(|_, _| {
-            Ok((
-                crate::GameMaterialPrograms::default(),
-                Some(crate::DeferredRoute::new(vec![(ROUTE, FORMAT)])),
-            ))
+            Ok(crate::DeclaredRendering {
+                programs: crate::GameMaterialPrograms::default(),
+                route: Some(crate::DeferredRoute::new(vec![(ROUTE, FORMAT)])),
+            })
         })),
     };
     let mut run = host.windowless(&mut driver, None).unwrap();

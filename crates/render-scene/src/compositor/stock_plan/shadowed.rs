@@ -49,12 +49,6 @@ impl ShadowSchedule {
             &mut self.views,
             &mut self.declaration,
         )
-        .map_err(
-            |error| worldrunner_render_post::FrameError::FeaturePreparation {
-                feature: "deferred G-buffer",
-                reason: error.to_string(),
-            },
-        )
     }
 
     /// Adds the velocity attachment, when the receivers write one, and the screen-space passes.

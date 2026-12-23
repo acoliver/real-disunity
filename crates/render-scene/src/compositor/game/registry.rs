@@ -312,8 +312,7 @@ impl GamePasses {
         } else {
             Vec::new()
         };
-        let source: Option<RouteViewFn> =
-            route.map(|route| Arc::new(move |name: &str| route.view(name)) as RouteViewFn);
+        let source = route.map(|route| RouteViewFn::new(move |name| route.view(name)));
         let store = Arc::new(TargetStore::build_with_route(
             context.device(),
             previous,
@@ -384,7 +383,7 @@ impl RouteHandle {
         targets: Vec<(&'static str, wgpu::TextureFormat)>,
         shared: Arc<parking_lot::RwLock<Option<crate::draw::deferred::Targets>>>,
     ) -> Self {
-        let view: RouteViewFn = Arc::new(move |name: &str| {
+        let view = RouteViewFn::new(move |name: &str| {
             shared.read().as_ref().and_then(|targets| {
                 targets
                     .colors()
@@ -401,7 +400,7 @@ impl RouteHandle {
     }
 
     pub(crate) fn view(&self, name: &str) -> Option<worldrunner_render_post::AttachmentView> {
-        (self.view)(name)
+        self.view.view(name)
     }
 }
 

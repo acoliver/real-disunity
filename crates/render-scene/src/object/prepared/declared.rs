@@ -43,11 +43,18 @@ pub(crate) struct Declared {
     unpack: Option<DeclaredUnpack>,
 }
 
+/// A pipeline index, a material and the declared format of the level drawn with them.
+pub(crate) type DeclaredPair = (usize, usize, u16);
+
+/// The offset of a declared level's unpack slot and the value written there.
+pub(crate) type UnpackSlot = (u32, [f32; 4]);
+
 /// The aligned uniform slots and their scene-wide offsets.
 #[derive(Debug)]
 pub(crate) struct DeclaredUnpack {
     buffer: worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
-    offsets: Vec<Vec<Option<u32>>>,
+    /// The offset and value of each declared level, by mesh and level.
+    slots: Vec<Vec<Option<UnpackSlot>>>,
     groups: parking_lot::RwLock<BTreeMap<(u64, u16), (WeakContext, wgpu::BindGroup)>>,
 }
 
@@ -60,7 +67,7 @@ impl DeclaredUnpack {
         let stride = 16_u64.next_multiple_of(u64::from(
             device.limits().min_uniform_buffer_offset_alignment,
         ));
-        let mut offsets = Vec::new();
+        let mut slots = Vec::new();
         let mut bytes = Vec::new();
         for mesh in scene.geometry().meshes() {
             let mut levels = Vec::new();
@@ -75,10 +82,10 @@ impl DeclaredUnpack {
                         let start = usize::try_from(offset).unwrap() + index * 4;
                         bytes[start..start + 4].copy_from_slice(&component.to_le_bytes());
                     }
-                    offset
+                    (offset, value)
                 }));
             }
-            offsets.push(levels);
+            slots.push(levels);
         }
         if bytes.is_empty() {
             bytes.resize(usize::try_from(stride).unwrap(), 0);
@@ -98,13 +105,14 @@ impl DeclaredUnpack {
         )?;
         Ok(Self {
             buffer,
-            offsets,
+            slots,
             groups: parking_lot::RwLock::default(),
         })
     }
 
-    pub(crate) fn offset(&self, mesh: usize, level: usize) -> Option<u32> {
-        self.offsets.get(mesh)?.get(level).copied().flatten()
+    /// The offset and value of the slot of `level` of `mesh`, for a declared level.
+    pub(crate) fn slot(&self, mesh: usize, level: usize) -> Option<UnpackSlot> {
+        self.slots.get(mesh)?.get(level).copied().flatten()
     }
 
     fn group(
@@ -190,8 +198,31 @@ impl PreparedObjects {
         self
     }
 
-    pub(crate) fn declared_unpack_offset(&self, mesh: usize, level: usize) -> Option<u32> {
-        self.declared.unpack.as_ref()?.offset(mesh, level)
+    /// The unpack offset and value resident for `level` of `mesh`, for a declared level.
+    pub(crate) fn declared_unpack_slot(&self, mesh: usize, level: usize) -> Option<UnpackSlot> {
+        self.declared.unpack.as_ref()?.slot(mesh, level)
+    }
+
+    /// Prepares the game pipelines of the declared levels in `pairs` that `context` draws.
+    ///
+    /// # Errors
+    /// Fails when the runtime refuses a program, set or pipeline.
+    pub(crate) fn prepare_declared_pairs(
+        &self,
+        context: &Context,
+        pairs: &[DeclaredPair],
+        filter_alpha: bool,
+    ) -> Result<(), ProgramError> {
+        for &(pipeline, material, format) in pairs {
+            if !self.draws_declared(context, format)
+                || (filter_alpha && !self.accepts(context, material))
+            {
+                continue;
+            }
+            let (pipeline, _) = self.recorded_as(context, pipeline, material, false);
+            self.declared_pipeline(context, pipeline, material, format)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn clear_declared_groups(&self) {

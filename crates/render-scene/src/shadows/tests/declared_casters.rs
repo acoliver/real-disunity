@@ -349,7 +349,7 @@ fn programs_for(format_id: u16) -> GameMaterialPrograms {
 /// The pass whose stage of the set-1 program reads the material's uniform, which gives that
 /// pass's program a set 1.
 #[derive(Clone, Copy)]
-enum TintedPass {
+pub(super) enum TintedPass {
     Gbuffer,
     Casters,
 }
@@ -379,7 +379,11 @@ fn set1_source(reads: TintedPass) -> (String, wgpu::ShaderStages) {
 }
 
 /// The game program with a material uniform of ones, imported for material 1 when `has_import`.
-fn set1_program(context: &GpuContext, reads: TintedPass, has_import: bool) -> GameMaterialProgram {
+pub(super) fn set1_program(
+    context: &GpuContext,
+    reads: TintedPass,
+    has_import: bool,
+) -> GameMaterialProgram {
     use wgpu::util::DeviceExt;
     let mut program = game_program(0);
     let (source, visibility) = set1_source(reads);
@@ -410,7 +414,7 @@ fn set1_program(context: &GpuContext, reads: TintedPass, has_import: bool) -> Ga
     program
 }
 
-fn register_set1_program(
+pub(super) fn register_set1_program(
     renderer: &mut ShadowedScene,
     context: &GpuContext,
     reads: TintedPass,
@@ -424,7 +428,9 @@ fn register_set1_program(
         .unwrap();
 }
 
-fn expected_missing_import(feature: &'static str) -> worldrunner_render_post::FrameError {
+pub(super) fn expected_missing_import(
+    feature: &'static str,
+) -> worldrunner_render_post::FrameError {
     let error = worldrunner_render_program::error::ProgramError::UnsupportedState {
         what: "a game material program has no set-1 imports for this material",
     };
@@ -435,7 +441,7 @@ fn expected_missing_import(feature: &'static str) -> worldrunner_render_post::Fr
 }
 
 /// One frame of `renderer`, with the frame's own error: `ShadowError` has no equality.
-fn scheduled_frame(
+pub(super) fn scheduled_frame(
     renderer: &mut ShadowedScene,
     scheduler: &mut crate::compositor::FrameRenderer,
     context: &GpuContext,
@@ -453,7 +459,11 @@ fn gbuffer_texels(context: &GpuContext, renderer: &mut ShadowedScene) -> Vec<[u8
 }
 
 /// A renderer of the declared quad with the set-1 program for `reads` registered.
-fn set1_renderer(context: &GpuContext, reads: TintedPass, has_import: bool) -> ShadowedScene {
+pub(super) fn set1_renderer(
+    context: &GpuContext,
+    reads: TintedPass,
+    has_import: bool,
+) -> ShadowedScene {
     let mut renderer = shadowed(context, &declared_scene(), settings()).unwrap();
     register_set1_program(&mut renderer, context, reads, has_import);
     if matches!(reads, TintedPass::Gbuffer) {
@@ -472,7 +482,7 @@ fn a_failed_gbuffer_frame_returns_its_error_and_the_next_frame_draws() {
     let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
     assert_eq!(
         scheduled_frame(&mut renderer, &mut scheduler, &context),
-        Err(expected_missing_import("scene objects")),
+        Err(expected_missing_import("objects")),
     );
 
     register_set1_program(&mut renderer, &context, TintedPass::Gbuffer, true);
@@ -498,7 +508,7 @@ fn a_failed_caster_frame_returns_its_error_and_the_next_frame_draws() {
     let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
     assert_eq!(
         scheduled_frame(&mut renderer, &mut scheduler, &context),
-        Err(expected_missing_import("shadow casters")),
+        Err(expected_missing_import("objects")),
     );
 
     register_set1_program(&mut renderer, &context, TintedPass::Casters, true);

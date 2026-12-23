@@ -23,6 +23,7 @@ use crate::frame::FrameUniform;
 use crate::geometry::GeometryError;
 use crate::geometry::pack_indices;
 use crate::geometry::pack_vertices;
+use crate::object::prepared::declared::DeclaredUnpack;
 use crate::renderer::ScenePipelines;
 use crate::terrain::TerrainError;
 use crate::terrain::build_terrain_mesh;
@@ -559,15 +560,21 @@ impl SceneGpu {
             upload_scene_materials(device, scene, &views, &placeholder_view, &contact_heights);
         let arena =
             MeshArena::new(mesh_arena::MAX_CHUNK_BYTES.min(device.limits().max_buffer_size));
-        let meshes = arena.upload(device, authority.census(), &prepared.meshes)?;
+        let unpack = DeclaredUnpack::new(device, authority.census(), scene)?;
+        let meshes = arena.upload(
+            device,
+            authority.census(),
+            &prepared.meshes,
+            |mesh, level| unpack.slot(mesh, level).map(|(offset, _)| offset),
+        )?;
         let palette = upload_skin_palette(device, &prepared.palette);
         let objects = prepared_objects(
-            device,
+            unpack,
             authority,
             (material_imports, palette),
             scene,
             pipelines,
-        )?;
+        );
         let terrain = resources::upload_terrain(device, authority, &prepared, &sampler, previous)?;
         let (decals, frame_slots) =
             decals::Decals::allocate(device, authority, &prepared, pipelines.frame_layout())?;
@@ -951,17 +958,15 @@ mod statistics_tests;
 /// The objects of an uploaded scene: what each material lends, the skin palette and the vertex
 /// formats the scene declares, with the object pipelines of `pipelines` built ahead of drawing.
 fn prepared_objects(
-    device: &Device,
+    unpack: DeclaredUnpack,
     authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
     (materials, palette): (Vec<crate::object::prepared::LentMaterial>, Option<Buffer>),
     scene: &worldrunner_render_plan::RenderScene,
     pipelines: &ScenePipelines,
-) -> Result<crate::object::prepared::PreparedObjects, DrawError> {
-    let unpack =
-        crate::object::prepared::declared::DeclaredUnpack::new(device, authority.census(), scene)?;
+) -> crate::object::prepared::PreparedObjects {
     let objects =
         crate::object::prepared::PreparedObjects::new(authority.clone(), materials, palette)
             .declaring(scene.geometry().declared_formats(), unpack);
     objects.warm(pipelines.object_context());
-    Ok(objects)
+    objects
 }

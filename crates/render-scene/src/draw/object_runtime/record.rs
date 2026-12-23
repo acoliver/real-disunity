@@ -1,4 +1,5 @@
 use super::{Draw, Instances, Named, Recorder, vertex_layout};
+use crate::draw::mesh_arena::DeclaredDraw;
 #[cfg(test)]
 use std::cell::Cell;
 use wgpu::Buffer;
@@ -49,9 +50,9 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
         instances: &Instances,
         indirect: Option<(&Buffer, u64)>,
     ) {
-        if let Some(format) = draw.declared {
+        if let Some(declared) = draw.declared {
             if let Err(error) =
-                self.record_declared(draw, format, vertices, indices, instances, indirect)
+                self.record_declared(draw, declared, vertices, indices, instances, indirect)
                 && self.failure.is_none()
             {
                 self.failure = Some(error);
@@ -137,20 +138,20 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
         self.pass.named = Named::default();
     }
 
-    /// Records a draw of a level in game-declared `format` with the game's program, over the
+    /// Records a draw of a level in a game-declared format with the game's program, over the
     /// level's vertices and the engine instance stream.
     fn record_declared(
         &mut self,
         draw: Draw,
-        format: u16,
+        DeclaredDraw {
+            format,
+            unpack_offset,
+        }: DeclaredDraw,
         vertices: &Buffer,
         indices: &Buffer,
         instances: &Instances,
         indirect: Option<(&Buffer, u64)>,
     ) -> Result<(), worldrunner_render_program::error::ProgramError> {
-        let offset = draw
-            .declared_unpack_offset
-            .expect("declared draw has an unpack offset");
         #[cfg(test)]
         DECLARED_INDIRECT_DRAW.with(|drawn| drawn.set(drawn.get() || indirect.is_some()));
 
@@ -173,7 +174,7 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
             },
         )?;
         let group = self.objects.declared_unpack_group(self.context, format);
-        self.pass.set_bind_group(3, &group, &[offset]);
+        self.pass.set_bind_group(3, &group, &[unpack_offset]);
         let indices = BorrowedGeometry::Indexed {
             buffer: indices,
             format: super::super::mesh_arena::INDEX_FORMAT,

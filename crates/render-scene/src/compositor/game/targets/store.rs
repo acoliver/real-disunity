@@ -127,7 +127,7 @@ impl TargetStore {
         let mut route_targets = Vec::new();
         for (declaration, (source, extent)) in declarations.iter().zip(placed) {
             if Self::borrows(declaration, borrowed) {
-                let source = route.cloned().unwrap_or_else(|| Arc::new(|_| None));
+                let source = route.cloned().unwrap_or_else(|| RouteViewFn::new(|_| None));
                 route_targets.push(RouteTarget::new(declaration.clone(), source));
                 continue;
             }

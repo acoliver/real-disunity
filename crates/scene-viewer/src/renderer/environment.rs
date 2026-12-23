@@ -63,7 +63,7 @@ impl Declared {
             return Ok((None, None));
         };
         let resources = worldrunner_render_scene::compositor::GameResources::for_context(context);
-        let (programs, route) =
+        let crate::DeclaredRendering { programs, route } =
             register(context, &resources).map_err(ViewerError::DeclaredRegistration)?;
         let (route, handle) = route
             .map(|route| {

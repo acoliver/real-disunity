@@ -81,7 +81,7 @@ pub(super) struct MeshLod {
     pub layout: GeometryLayout,
     /// The scene's declared format of `vertices`, for a level the game packed; no engine
     /// program draws such a level.
-    pub declared: Option<u16>,
+    pub declared: Option<DeclaredDraw>,
     /// The level before this one repacked as the complement of an authored card mask, in the
     /// vertex format of that level.
     pub transition: Option<Span>,
@@ -196,28 +196,38 @@ impl MeshArena {
         device: &Device,
         census: &MemoryCensus,
         meshes: &[PreparedMesh],
+        unpack: impl Fn(usize, usize) -> Option<u32>,
     ) -> Result<Vec<GpuMesh>, DrawError> {
         let requests = requests(meshes);
         let mut spans = self.pool_spans(device, census, &requests)?.into_iter();
         let mut next = || spans.next().expect("a span for every request");
-        Ok(meshes
+        meshes
             .iter()
-            .map(|mesh| GpuMesh {
-                lods: mesh
+            .enumerate()
+            .map(|(index, mesh)| {
+                let lods = mesh
                     .lods
                     .iter()
-                    .map(|lod| MeshLod {
-                        layout: lod.layout,
-                        declared: lod.declared.map(|format| format.id),
-                        transition: lod.transition.as_ref().map(|_| next()),
-                        vertices: next(),
-                        indices: next(),
-                        index_count: lod.index_count,
-                        card_whole: lod.card_whole,
+                    .enumerate()
+                    .map(|(level, lod)| {
+                        let declared = lod
+                            .declared
+                            .map(|format| declared_draw(index, format.id, unpack(index, level)))
+                            .transpose()?;
+                        Ok(MeshLod {
+                            layout: lod.layout,
+                            declared,
+                            transition: lod.transition.as_ref().map(|_| next()),
+                            vertices: next(),
+                            indices: next(),
+                            index_count: lod.index_count,
+                            card_whole: lod.card_whole,
+                        })
                     })
-                    .collect(),
+                    .collect::<Result<_, DrawError>>()?;
+                Ok(GpuMesh { lods })
             })
-            .collect())
+            .collect()
     }
 
     /// Packs each pool's requests into chunks and returns one span for each request, in order.
@@ -269,6 +279,29 @@ impl MeshArena {
             .map(|span| span.expect("every request belongs to a pool"))
             .collect())
     }
+}
+
+/// How a level the game packed is drawn: its declared format and the offset of its unpack slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct DeclaredDraw {
+    pub format: u16,
+    pub unpack_offset: u32,
+}
+
+fn declared_draw(
+    mesh: usize,
+    format: u16,
+    unpack_offset: Option<u32>,
+) -> Result<DeclaredDraw, DrawError> {
+    let unpack_offset = unpack_offset.ok_or(DrawError::NeedsRebuild {
+        item: "mesh",
+        index: mesh,
+        reason: "its declared levels need an unpack slot the upload did not make",
+    })?;
+    Ok(DeclaredDraw {
+        format,
+        unpack_offset,
+    })
 }
 
 /// The engine pools, then each declared format's pool in the order its first level arrives.

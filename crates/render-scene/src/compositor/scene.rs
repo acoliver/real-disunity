@@ -455,6 +455,7 @@ fn prepare_scene_draw<'a, 'b>(
         offscreen,
     } = encode_player_work(gpu, encoder, renderer, pipelines, velocity.is_some())?;
     gpu.prepare_dynamic(encoder, pipelines)?;
+    gpu.prepare_gbuffer(pipelines)?;
     let frame = renderer.prepare_uniform(*frame)?;
     gpu.prepare_terrain_geometry(device, encoder, &frame, color.size())?;
     renderer.publish_game_terrain(gpu, &frame, color.size());

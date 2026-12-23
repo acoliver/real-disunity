@@ -2,7 +2,32 @@ use super::TargetDeclaration;
 use std::sync::Arc;
 use worldrunner_render_post::AttachmentView;
 
-pub(crate) type RouteViewFn = Arc<dyn Fn(&str) -> Option<AttachmentView> + Send + Sync>;
+/// Finds the current view of a route target by name.
+trait RouteViews: Send + Sync {
+    fn find(&self, name: &str) -> Option<AttachmentView>;
+}
+
+impl<F: Fn(&str) -> Option<AttachmentView> + Send + Sync> RouteViews for F {
+    fn find(&self, name: &str) -> Option<AttachmentView> {
+        self(name)
+    }
+}
+
+/// A shared lookup of the route's current target views.
+#[derive(Clone)]
+pub(crate) struct RouteViewFn(Arc<dyn RouteViews>);
+
+impl RouteViewFn {
+    pub(crate) fn new(
+        view: impl Fn(&str) -> Option<AttachmentView> + Send + Sync + 'static,
+    ) -> Self {
+        Self(Arc::new(view))
+    }
+
+    pub(crate) fn view(&self, name: &str) -> Option<AttachmentView> {
+        self.0.find(name)
+    }
+}
 
 #[derive(Clone)]
 pub(crate) struct RouteTarget {
@@ -19,7 +44,7 @@ impl RouteTarget {
     }
 
     pub(crate) fn current(&self) -> Option<AttachmentView> {
-        (self.source)(self.declaration.name)
+        self.source.view(self.declaration.name)
     }
 
     pub(crate) fn name(&self) -> &'static str {

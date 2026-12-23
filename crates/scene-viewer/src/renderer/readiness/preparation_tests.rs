@@ -223,13 +223,13 @@ fn old_game() -> crate::GameRendering {
                     },
                 )
                 .map_err(|error| error.to_string())?;
-            Ok((
-                crate::GameMaterialPrograms::default(),
-                Some(crate::DeferredRoute::new(vec![(
+            Ok(crate::DeclaredRendering {
+                programs: crate::GameMaterialPrograms::default(),
+                route: Some(crate::DeferredRoute::new(vec![(
                     "albedo",
                     wgpu::TextureFormat::Rgba8Unorm,
                 )])),
-            ))
+            })
         })),
         ..crate::GameRendering::default()
     }
@@ -247,13 +247,13 @@ fn new_game() -> crate::GameRendering {
                     },
                 )
                 .map_err(|error| error.to_string())?;
-            Ok((
-                crate::GameMaterialPrograms::default(),
-                Some(crate::DeferredRoute::new(vec![(
+            Ok(crate::DeclaredRendering {
+                programs: crate::GameMaterialPrograms::default(),
+                route: Some(crate::DeferredRoute::new(vec![(
                     "albedo",
                     wgpu::TextureFormat::Rgba8Unorm,
                 )])),
-            ))
+            })
         })),
         ..crate::GameRendering::default()
     }
@@ -290,13 +290,13 @@ fn first_resident_registers_declared_programs_and_deferred_route() {
                 )
                 .map_err(|error| error.to_string())?;
             registration_calls.fetch_add(1, Ordering::SeqCst);
-            Ok((
-                crate::GameMaterialPrograms::default(),
-                Some(crate::DeferredRoute::new(vec![(
+            Ok(crate::DeclaredRendering {
+                programs: crate::GameMaterialPrograms::default(),
+                route: Some(crate::DeferredRoute::new(vec![(
                     "albedo",
                     wgpu::TextureFormat::Rgba8Unorm,
                 )])),
-            ))
+            })
         })),
         ..crate::GameRendering::default()
     };
@@ -478,13 +478,13 @@ fn declared_game() -> (
                 )
                 .map_err(|error| error.to_string())?;
             calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok((
-                crate::GameMaterialPrograms::default(),
-                Some(crate::DeferredRoute::new(vec![(
+            Ok(crate::DeclaredRendering {
+                programs: crate::GameMaterialPrograms::default(),
+                route: Some(crate::DeferredRoute::new(vec![(
                     "albedo",
                     wgpu::TextureFormat::Rgba8Unorm,
                 )])),
-            ))
+            })
         })),
         ..crate::GameRendering::default()
     };

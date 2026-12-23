@@ -79,11 +79,7 @@ pub(crate) fn unshadowed(
         &mut passes,
         &mut views,
         &mut declaration,
-    )
-    .map_err(|error| FrameError::FeaturePreparation {
-        feature: "deferred G-buffer",
-        reason: error.to_string(),
-    })?;
+    )?;
     Ok(Base {
         mesh_alpha: blend_depth_write.is_some(),
         declaration,

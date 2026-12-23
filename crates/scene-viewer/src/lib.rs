@@ -133,6 +133,12 @@ pub struct ViewerOptions {
     pub game: GameRendering,
 }
 
+/// What a game's registration returns: its material programs and optional deferred route.
+pub struct DeclaredRendering {
+    pub programs: worldrunner_render_scene::GameMaterialPrograms,
+    pub route: Option<worldrunner_render_scene::draw::DeferredRoute>,
+}
+
 /// A game's additions to the stock render of a retained scene.
 ///
 /// The viewer registers the inventoried factories on every renderer it builds, at startup and
@@ -142,13 +148,8 @@ pub type DeclaredRegistration = std::sync::Arc<
     dyn Fn(
             &worldrunner_render_scene::device::GpuContext,
             &worldrunner_render_scene::compositor::GameResources,
-        ) -> Result<
-            (
-                worldrunner_render_scene::GameMaterialPrograms,
-                Option<worldrunner_render_scene::draw::DeferredRoute>,
-            ),
-            String,
-        > + Send
+        ) -> Result<DeclaredRendering, String>
+        + Send
         + Sync,
 >;
 

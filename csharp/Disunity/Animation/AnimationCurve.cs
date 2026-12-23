@@ -37,6 +37,9 @@ public class AnimationCurve : IEquatable<AnimationCurve>
 
     public WrapMode postWrapMode { get; set; }
 
+    /// <summary>The authored rotation order of a loaded particle curve, kept as given. Evaluation does not use it.</summary>
+    internal int rotationOrder { get; set; }
+
     public Keyframe this[int index] => keyList[Checked(index)];
 
     public float Evaluate(float time) => CurveEvaluation.Evaluate(keyList, time, preWrapMode, postWrapMode);
@@ -120,6 +123,7 @@ public class AnimationCurve : IEquatable<AnimationCurve>
         keyList.AddRange(other.keyList);
         preWrapMode = other.preWrapMode;
         postWrapMode = other.postWrapMode;
+        rotationOrder = other.rotationOrder;
     }
 
     public override bool Equals(object? o) => o is AnimationCurve other && Equals(other);

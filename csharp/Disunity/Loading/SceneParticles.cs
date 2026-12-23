@@ -213,16 +213,15 @@ internal sealed partial class SceneLoader
     {
         var value = owner.GetProperty(name);
         var (upper, lower) = (value.Float("scalar_max"), value.Float("scalar_min"));
-        var upperCurve = ParticleAnimationCurve(value.GetProperty("max_curve"));
         return new ParticleSystem.MinMaxCurve(upper)
         {
             mode = ParticleMode<ParticleSystemCurveMode>(value, name),
             constantMin = lower,
             constantMax = upper,
             curveMultiplier = upper,
-            curve = upperCurve,
+            curve = ParticleAnimationCurve(value.GetProperty("max_curve")),
             curveMin = ParticleAnimationCurve(value.GetProperty("min_curve")),
-            curveMax = upperCurve,
+            curveMax = ParticleAnimationCurve(value.GetProperty("max_curve")),
         };
     }
 
@@ -245,15 +244,14 @@ internal sealed partial class SceneLoader
     {
         var value = owner.GetProperty(name);
         var upper = value.Rgba("max_color");
-        var upperGradient = ParticleGradientKeys(value.GetProperty("max_gradient"));
         return new ParticleSystem.MinMaxGradient(upper)
         {
             mode = ParticleMode<ParticleSystemGradientMode>(value, name),
             colorMin = value.Rgba("min_color"),
             colorMax = upper,
-            gradient = upperGradient,
+            gradient = ParticleGradientKeys(value.GetProperty("max_gradient")),
             gradientMin = ParticleGradientKeys(value.GetProperty("min_gradient")),
-            gradientMax = upperGradient,
+            gradientMax = ParticleGradientKeys(value.GetProperty("max_gradient")),
         };
     }
 

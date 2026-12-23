@@ -1,7 +1,7 @@
 namespace UnityEngine;
 
 /// <summary>The authored values of a loaded system that no script reaches yet: emission bursts and the modules the
-/// public surface lacks. Rotation values are in radians, as authored.</summary>
+/// public surface lacks. Values are stored as authored.</summary>
 public sealed partial class ParticleSystem
 {
     internal readonly record struct Burst(float time, MinMaxCurve count, int cycleCount, float repeatInterval, float probability);

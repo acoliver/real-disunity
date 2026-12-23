@@ -357,6 +357,7 @@ After a settings refusal, a direct session capture waits for the next submitted 
 If the UI plan and viewport are unchanged, Play reuses the prepared frame. Play offers new lighting when it changes.
 A resize changes the presentation peak, so Play also tries the refused lighting again at the new size.
 When the run ends, Play names requested frames lost to refused settings, including captures requested only in memory.
+It also names frames whose captures were still pending when the viewer shut down, for example when the window was closed first.
 
 The viewer renders at a fixed time (`RenderClock::Fixed`), so a frame does not depend on the wall clock.
 

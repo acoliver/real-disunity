@@ -1,5 +1,5 @@
 //! Byte layout and validation of the temporal reconstruction uniform block.
-use crate::{PostError, TaaSettings, TemporalBlock};
+use crate::{PostError, TEMPORAL_BLOCK_BYTES, TaaSettings, TemporalBlock};
 
 const REJECTED: Result<(), PostError> = Err(PostError::UnsupportedProfile(
     "temporal reconstruction block",
@@ -17,6 +17,40 @@ fn block() -> TemporalBlock {
         },
         history_valid: true,
     }
+}
+
+fn floats(bytes: &[u8]) -> Vec<f32> {
+    bytes
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect()
+}
+
+#[test]
+fn every_field_sits_at_its_documented_offset() {
+    let bytes = block().to_bytes().unwrap();
+    assert_eq!(
+        floats(&bytes),
+        [
+            13.0, 7.0, 20.0, 11.0, 0.25, -0.375, 8.0, 0.75, 1.5, 1.0, 0.0, 0.0
+        ]
+    );
+}
+
+#[test]
+fn a_reset_block_marks_the_history_invalid_and_changes_nothing_else() {
+    let valid = block().to_bytes().unwrap();
+    let reset = TemporalBlock {
+        history_valid: false,
+        ..block()
+    }
+    .to_bytes()
+    .unwrap();
+    let differing: Vec<usize> = (0..TEMPORAL_BLOCK_BYTES)
+        .filter(|i| valid[*i] != reset[*i])
+        .collect();
+    assert!(differing.iter().all(|i| (36..40).contains(i)));
+    assert_eq!(reset[36..40], 0.0_f32.to_le_bytes());
 }
 
 #[test]

@@ -144,6 +144,11 @@ schedule against its own fixed tick with it and needs no mixer or device:
 `voice_frames(clip, pitch, start_frame)` is that time at the mixer's current
 output rate, rounded up to whole output frames.
 
+`PlaybackOptions::looping` repeats the whole clip until the voice is stopped.
+The last sample blends into the first, and the phase carries over, so there is
+no gap at the join. `start_frame` applies to the first pass only. A looping
+voice never produces an ending, and its clip cannot be unloaded until it stops.
+
 Per-voice and master gains are finite in 0..=16. Voices sum in creation order;
 master gain follows the sum, then output hard-clips to [-1, 1]. Mute outputs zero
 while advancing voices. There are 32 shared voice/completion slots. Undrained
@@ -217,8 +222,8 @@ cursor without restarting. Gain, bus and mute changes never release suspension.
 An unsuspended voice still advances under master or bus mute. Stop remains
 destructive and emits no ending.
 
-`PlaybackOptions::new(gain)` is unrouted, pause-eligible, unpitched and starts at
-frame 0. Use `play_with_options` with `PlaybackOptions { pause_eligible, ..PlaybackOptions::new(gain) }`
+`PlaybackOptions::new(gain)` is unrouted, pause-eligible, unpitched, starts at
+frame 0 and plays once. Use `play_with_options` with `PlaybackOptions { pause_eligible, ..PlaybackOptions::new(gain) }`
 to choose eligibility independently of any named bus. `bus` is `Option<String>` and must
 name an existing bus when present. Ordinary `play` and `play_on_bus` use this
 same admission path with eligibility true. Admission resolves the bus, validates

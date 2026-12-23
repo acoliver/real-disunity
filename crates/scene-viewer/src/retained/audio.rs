@@ -9,6 +9,7 @@ mod ring;
 pub(super) mod test_support;
 #[cfg(test)]
 mod tests;
+pub(super) mod tracks;
 mod worker;
 use super::{RetainedEvent, RetainedEventHost, RetainedHost};
 use glam::Vec3;
@@ -82,7 +83,7 @@ impl BlockRecord {
     fn position(&self, voice: &VoiceHandle, consumed: u64) -> Option<u64> {
         let span = self.voices.iter().find(|span| &span.handle == voice)?;
         let played = consumed.min(self.end) - self.start;
-        Some((span.phase.position + span.phase.step * played).min(span.phase.end))
+        Some(span.phase.after(played))
     }
 }
 
@@ -162,6 +163,19 @@ impl State {
             .iter()
             .find(|entry| &entry.handle == voice)
             .map(|entry| entry.position / u64::from(entry.rate))
+    }
+    /// Whether a voice is live or its ending is undelivered.
+    fn holds(&self, voice: &VoiceHandle) -> bool {
+        self.mixer.voice_phases().any(|(live, _)| live == voice)
+            || self.pending.iter().any(|(ended, _)| ended == voice)
+    }
+    /// Stops a live voice, or withdraws its undelivered ending.
+    fn stop(&mut self, voice: &VoiceHandle) -> bool {
+        if let Some(index) = self.pending.iter().position(|(handle, _)| handle == voice) {
+            self.pending.remove(index);
+            return true;
+        }
+        self.mixer.stop(voice)
     }
     /// Keeps every recorded voice's played position when the device is lost.
     fn retain_played(&mut self, consumed: u64) {
@@ -357,12 +371,7 @@ impl AudioService {
     }
     /// Already queued device samples drain within the 2048-frame handoff bound.
     pub fn stop(&mut self, voice: &VoiceHandle) -> bool {
-        let mut state = self.state.lock().expect("audio mixer poisoned");
-        if let Some(index) = state.pending.iter().position(|(handle, _)| handle == voice) {
-            state.pending.remove(index);
-            return true;
-        }
-        state.mixer.stop(voice)
+        self.lock().stop(voice)
     }
     pub fn set_master_gain(&mut self, gain: f32) -> Result<(), AudioServiceError> {
         self.require_open()?;
@@ -425,7 +434,8 @@ impl AudioService {
         self.lock().mixer.set_voices_paused(handles, paused)
     }
     /// How far the device has played a voice, in whole source frames at the clip
-    /// rate. It never goes backwards. It is `None` until the voice's first block
+    /// rate. It never goes backwards, except that a looping voice returns to zero
+    /// each time the clip starts again. It is `None` until the voice's first block
     /// starts to play. After a natural end it stays at the clip's end, and after
     /// device loss at the last played frame, until 32 later voices displace it.
     /// A stopped voice reports `None` once its recorded blocks are replaced.

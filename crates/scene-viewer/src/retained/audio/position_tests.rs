@@ -347,3 +347,28 @@ fn null_device_position_tracks_rendered_frames() {
     audio.advance(Duration::from_millis(1));
     assert_eq!(audio.played_position(&voice), Some(96));
 }
+
+#[test]
+fn a_looping_voice_wraps_its_position_and_never_finishes() {
+    let (mut audio, clip) = rig(192);
+    let ring = device(&mut audio);
+    let looping = PlaybackOptions {
+        looping: true,
+        ..PlaybackOptions::new(1.0)
+    };
+    let voice = audio.play_with_options(&clip, looping).unwrap();
+    produce(&mut audio, &ring, 4);
+    consume(&ring, 191);
+    assert_eq!(audio.played_position(&voice), Some(191));
+    consume(&ring, 1);
+    assert_eq!(audio.played_position(&voice), Some(0));
+    consume(&ring, 220);
+    assert_eq!(audio.played_position(&voice), Some(28));
+    assert_eq!(audio.take_event(), None);
+    ring.lost.store(true, Ordering::Release);
+    assert!(matches!(
+        audio.take_event(),
+        Some(RetainedEvent::AudioStatusChanged { .. })
+    ));
+    assert_eq!(audio.played_position(&voice), Some(28));
+}

@@ -26,6 +26,19 @@ pub struct VoicePhase {
     pub step: u64,
     /// The clip's length in the same units.
     pub end: u64,
+    /// Whether the voice starts the clip again at `end`.
+    pub looping: bool,
+}
+impl VoicePhase {
+    /// Phase after `frames` more output frames: held at the end, or wrapped for a loop.
+    pub fn after(&self, frames: u64) -> u64 {
+        let position = self.position + self.step * frames;
+        if self.looping {
+            position % self.end
+        } else {
+            position.min(self.end)
+        }
+    }
 }
 
 struct Voice {
@@ -39,11 +52,19 @@ struct Voice {
     pause_eligible: bool,
     suspended: bool,
     paused: bool,
+    looping: bool,
     positional: Option<PositionalState>,
 }
+impl Voice {
+    /// The clip's length in phase units.
+    fn end(&self, rate: u32) -> u64 {
+        self.clip.frame_count() as u64 * u64::from(rate)
+    }
+}
 
-/// Linear interpolation with a held final sample, integer rational phase and
-/// hard clipping after summing all voices. Mute advances time normally.
+/// Linear interpolation with a held final sample (a looping voice blends into its
+/// first sample instead), integer rational phase and hard clipping after summing
+/// all voices. Mute advances time normally.
 /// Render writes caller storage without allocating. Completions occupy voice
 /// capacity until drained, so neither render nor an unattended consumer can grow it.
 pub struct AudioMixer {
@@ -93,7 +114,8 @@ impl AudioMixer {
             let phase = VoicePhase {
                 position: voice.position,
                 step: if silent { 0 } else { voice.step },
-                end: voice.clip.frame_count() as u64 * u64::from(self.rate),
+                end: voice.end(self.rate),
+                looping: voice.looping,
             };
             (&voice.handle, phase)
         })
@@ -252,6 +274,7 @@ impl AudioMixer {
     /// Output frames a voice started now with these settings renders before it completes,
     /// at the current output rate: `Clip::duration` times the rate, rounded up. Frames are
     /// counted while the voice is not suspended; positional gains do not change the count.
+    /// A looping voice never completes; for one, this is the length of its first pass.
     pub fn voice_frames(
         &self,
         clip: &ClipHandle,
@@ -289,6 +312,7 @@ impl AudioMixer {
             pause_eligible,
             pitch,
             start_frame,
+            looping,
             positional,
             ..
         } = *options;
@@ -324,6 +348,7 @@ impl AudioMixer {
             pause_eligible,
             suspended: false,
             paused: false,
+            looping,
             positional: positional
                 .zip(gains)
                 .map(|(source, gains)| PositionalState::new(source, gains)),
@@ -475,10 +500,7 @@ impl AudioMixer {
             let mut index = 0;
             while index < self.voices.len() {
                 let voice = &self.voices[index];
-                if !voice.suspended
-                    && !voice.paused
-                    && voice.position >= voice.clip.frame_count() as u64 * u64::from(self.rate)
-                {
+                if !voice.suspended && !voice.paused && voice.position >= voice.end(self.rate) {
                     self.finished.push_back(self.voices.remove(index).handle);
                 } else {
                     index += 1;
@@ -529,7 +551,14 @@ fn voice_sample(voice: &mut Voice, rate: u32) -> Option<[f32; 2]> {
         return None;
     }
     let index = usize::try_from(voice.position / u64::from(rate)).ok()?;
-    let next = (index + 1).min(voice.clip.frame_count() - 1);
+    let last = voice.clip.frame_count() - 1;
+    let next = if index < last {
+        index + 1
+    } else if voice.looping {
+        0
+    } else {
+        last
+    };
     let fraction =
         small_float(u32::try_from(voice.position % u64::from(rate)).ok()?) / small_float(rate);
     let frame = std::array::from_fn(|channel| {
@@ -537,6 +566,9 @@ fn voice_sample(voice: &mut Voice, rate: u32) -> Option<[f32; 2]> {
         (current + (voice.clip.sample(next, channel) - current) * fraction) * voice.gain
     });
     voice.position += voice.step;
+    if voice.looping {
+        voice.position %= voice.end(rate);
+    }
     Some(match &mut voice.positional {
         Some(positional) => positional.apply(frame),
         None => frame,

@@ -63,7 +63,8 @@ handles were playing and changed state. Global pause and resume do not touch
 the per-voice flag, and a resumed voice stays silent while a global pause
 suspends it. `played_position(voice)` returns whole source frames at the clip
 rate that the device has played, not what has been mixed, and it never goes
-backwards. The worker records where each voice stood at the start of every
+backwards, except that a looping voice returns to zero each time its clip starts
+again. The worker records where each voice stood at the start of every
 128-frame block and keeps the 16 blocks the ring can hold, so the callback stays
 free of locks and allocation. After a natural end the position stays at the clip
 end; after device loss it stays at the last played frame. The 32 most recent of
@@ -115,6 +116,25 @@ For an explicit audible check later, run
 `cargo run --locked -p worldrunner-scene-viewer --example tone`. It plays one
 second of 440 Hz at gain 0.15. Tests never run this example or open a device.
 See [the mixer contract](../world-simulation/README.md#short-clip-audio).
+
+## Video with sound
+
+`VideoPlayback` plays any `worldrunner_texture::video::VideoDecoder` with its
+tracks. Call `update(now, audio)` each tick and draw `current_frame()`. While the
+clip track plays, the picture follows the frames the device has played. Without a
+clip track, or after it ends or loses its device, the picture follows `now`. A
+video also plays, silently, when the service has no device.
+
+`TrackLoop` says what a track does when a looping picture starts again: `Once`
+plays through once, `Own` repeats on its own length and `WithPicture` starts again
+with the picture. The clip track cannot use `Own`. Each loop decodes the first
+picture again, and `WithPicture` tracks are silent until it is ready.
+
+`play` loads the tracks; `stop`, a failure and dropping the player stop and unload
+them. `pause` holds only this video. During a global pause a clip track stops, and
+the picture with it; a video without one runs on `now`, so hold that clock too.
+Tracks that end by themselves deliver `RetainedEvent::AudioFinished` like any
+other voice.
 
 ## Native window focus
 

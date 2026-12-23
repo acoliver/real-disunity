@@ -28,6 +28,7 @@ thiserror.workspace = true
 worldrunner-render-plan = { path = "../render-plan", features = ["simulation"] }
 worldrunner-world-simulation = { path = "../world-simulation", features = ["ui"] }
 worldrunner-render-scene = { path = "../render-scene" }
+worldrunner-texture = { path = "../texture" }
 wgpu.workspace = true
 winit.workspace = true
 
@@ -40,7 +41,6 @@ winit = { workspace = true, features = ["android-native-activity"] }
 
 [dev-dependencies]
 wgpu = { workspace = true, features = ["noop"] }
-worldrunner-texture = { path = "../texture" }
 worldrunner-render-post = { path = "../render-post", features = ["test-support"] }
 worldrunner-render-program = { path = "../render-program", features = ["test-support"] }
 worldrunner-render-scene = { path = "../render-scene", features = ["test-support"] }

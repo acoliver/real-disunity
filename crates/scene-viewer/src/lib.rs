@@ -58,6 +58,9 @@ pub use retained::{
 };
 #[cfg(feature = "test-support")]
 pub use retained::{DisplayDiagnostic, DisplayDiagnosticError, DisplayDiagnosticSignature};
+pub use retained::{
+    PcmTrack, TrackLoop, VideoPlayback, VideoPlaybackError, VideoSound, VideoState,
+};
 pub use world_edits::{ObjectIdMap, edits_from_world_changes};
 
 pub use camera::{OrbitCamera, OrbitLimits};

@@ -85,11 +85,14 @@ pub struct PlaybackOptions {
     pub pitch: Pitch,
     /// First source frame to play; must lie before the clip's end.
     pub start_frame: u64,
+    /// Repeats the whole clip without a gap until the voice is stopped.
+    pub looping: bool,
     /// Listener-relative gains for this voice; `None` plays it as an ordinary voice.
     pub positional: Option<Positional>,
 }
 impl PlaybackOptions {
-    /// Ordinary playback is unrouted, pause-eligible, unpitched and starts at the beginning.
+    /// Ordinary playback is unrouted, pause-eligible, unpitched, starts at the beginning
+    /// and plays once.
     pub fn new(gain: f32) -> Self {
         Self {
             gain,
@@ -97,6 +100,7 @@ impl PlaybackOptions {
             pause_eligible: true,
             pitch: Pitch::ONE,
             start_frame: 0,
+            looping: false,
             positional: None,
         }
     }

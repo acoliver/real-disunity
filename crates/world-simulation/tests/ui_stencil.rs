@@ -3,7 +3,9 @@
 //! mask's own geometry and clip rectangle, and pop slots carry world materials.
 use std::sync::Arc;
 
-use worldrunner_world_simulation::graphics::{MaterialId, ShaderSource, WorldShader};
+use worldrunner_world_simulation::graphics::{
+    MaterialEdit, MaterialId, PropertyValue, ShaderSource, WorldShader,
+};
 use worldrunner_world_simulation::ui::{
     Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, TextFieldStyle, TextRun,
     UiControl, UiExtraUv, UiGeometry, UiKey, UiLimits, UiRouter, UiTextField, UiVertex,
@@ -507,4 +509,74 @@ fn pop_draw_follows_a_masked_text_last_descendant() {
         push_at < text_at && text_at < pop_at,
         "push, masked text, pop order: {draws:?}"
     );
+}
+
+/// The draws of one `UI/Default` quad whose material holds `properties`, as material names.
+fn ui_default_names_a_material(
+    source: Option<ShaderSource>,
+    properties: &[(&str, f32)],
+    pop: bool,
+) -> Vec<bool> {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let shader = world
+        .create_shader(WorldShader {
+            name: "UI/Default".into(),
+            source,
+        })
+        .unwrap();
+    let material = world.create_material(shader).unwrap();
+    for (name, value) in properties {
+        let property = PropertyValue::Float((*name).into(), *value);
+        world
+            .edit_material(material, MaterialEdit::Property(property))
+            .unwrap();
+    }
+    let root = canvas_root(&mut world);
+    let leaf = node(&mut world, Some(root));
+    let drawn = renderer(Some(material), pop.then_some(material), 4.);
+    world
+        .add_component(leaf, ComponentDesc::CanvasRenderer(drawn))
+        .unwrap();
+    let fonts = FontBook::new(UiLimits::default()).unwrap();
+    let plan = extract_ui(&world, &fonts, [8, 8]).unwrap();
+    UiPresentation::from_plan(&plan)
+        .draws
+        .iter()
+        .map(|draw| draw.material.is_some())
+        .collect()
+}
+
+#[test]
+fn a_ui_default_draw_names_a_material_only_when_it_uses_the_stencil() {
+    let default = [
+        ("_StencilComp", 8.),
+        ("_Stencil", 0.),
+        ("_StencilOp", 0.),
+        ("_StencilWriteMask", 255.),
+    ];
+    let mask = [("_StencilOp", 2.), ("_StencilWriteMask", 1.)];
+    let child = [("_StencilComp", 3.), ("_StencilWriteMask", 0.)];
+    let unwritten = [("_StencilOp", 2.), ("_StencilWriteMask", 0.)];
+    let sourced = || {
+        Some(ShaderSource {
+            file: "shaders.bundle".into(),
+            path_id: 1,
+        })
+    };
+    for source in [None, sourced()] {
+        let names = |properties: &[(&str, f32)], pop| {
+            ui_default_names_a_material(source.clone(), properties, pop)
+        };
+        assert_eq!(names(&default, false), [false], "default material");
+        assert_eq!(names(&[], false), [false], "missing properties");
+        assert_eq!(names(&unwritten, false), [false], "writes no bit");
+        assert_eq!(names(&mask, false), [true], "mask");
+        assert_eq!(
+            names(&[("_StencilOp", 2.)], false),
+            [true],
+            "default write mask"
+        );
+        assert_eq!(names(&child, false), [true], "child");
+        assert_eq!(names(&mask, true), [true, true], "mask and its pop");
+    }
 }

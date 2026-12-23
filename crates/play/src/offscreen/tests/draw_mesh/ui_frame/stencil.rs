@@ -15,6 +15,9 @@ use worldrunner_render_program::unity::offscreen::frame::Record;
 use worldrunner_render_program::unity::synthetic::shaders::POSITION_AND_UV;
 use worldrunner_world_simulation::graphics::{MaterialEdit, PropertyValue};
 
+#[path = "stencil_ui_default.rs"]
+mod ui_default;
+
 fn screen_pixel(
     atlas: &super::Atlas,
     atlas_origin: [u32; 4],

@@ -191,7 +191,7 @@ fn conversion_failure_removes_the_image_and_later_storage_restores_it() {
 }
 
 #[test]
-fn a_hidden_ui_default_stencil_mask_adds_no_quad_beside_an_ordinary_graphic() {
+fn a_hidden_ui_default_stencil_mask_names_a_material_beside_an_ordinary_graphic() {
     let _turn = fixture_turn();
     let mut host = booted_fixture_host();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -206,16 +206,27 @@ fn a_hidden_ui_default_stencil_mask_adds_no_quad_beside_an_ordinary_graphic() {
         "the renderer submits the ordinary graphic and the mask"
     );
     assert!(
-        plan.draws.iter().all(|draw| draw.material.is_none()),
-        "neither draw names a game material"
+        plan.draws[0].material.is_none(),
+        "the ordinary graphic is drawn natively"
+    );
+    assert!(
+        plan.draws[1].material.is_some(),
+        "the mask names its material"
     );
     let ordinary = plan.draws[0].texture.unwrap();
+    let Some(UiTexture::Image(hidden)) = plan.draws[1].texture else {
+        panic!("the mask samples an image");
+    };
 
     let mut textures = SpriteTextures::default();
     let mut player = PlayerTextures::default();
     player
         .refresh(&host, graphic_textures(&plan), &mut textures)
         .unwrap();
+    assert!(
+        textures.textures.contains_key(&hidden),
+        "the mask keeps its image's real identity"
+    );
     let mut ui = PlayerUi::default();
     ui.prepare(&mut plan, square(), &textures, &player, |_| {})
         .unwrap();
@@ -227,14 +238,14 @@ fn a_hidden_ui_default_stencil_mask_adds_no_quad_beside_an_ordinary_graphic() {
     };
     assert_eq!(
         overlay.quad_count(),
-        1,
-        "the hidden UI/Default mask adds no quad"
+        2,
+        "the ordinary quad and the mask's run, which holds no colour"
     );
     let sampled: Vec<_> = overlay.textures_for_test().map(|(key, _)| key).collect();
     assert_eq!(
         sampled,
         [ordinary],
-        "the quad left is the ordinary graphic's"
+        "only the ordinary graphic is sampled natively"
     );
 }
 

@@ -30,7 +30,7 @@ internal static class CanvasRendererGraphicsTests
             Console.WriteLine("PASS: a CanvasRenderer drawing a one-texel alpha texture (an unfilled dynamic font atlas) gets an identity with no texels");
             AMaterialThatWritesNoColourHidesTheQuads();
             AStencilWritingMaterialThatWritesNoColourKeepsItsTextureIdentity();
-            ANativelyDrawnStencilMaskIsLeftOut();
+            AStencilMaskIsSubmittedWhenItsShaderReadsTheStencil();
             ADistanceFieldMaterialMarksItsAtlas();
             Console.WriteLine("PASS: a CanvasRenderer whose material writes no colour (a hidden mask graphic) gets an identity with no texels");
         }
@@ -274,16 +274,16 @@ internal static class CanvasRendererGraphicsTests
         return mask;
     }
 
-    private static void ANativelyDrawnStencilMaskIsLeftOut()
+    private static void AStencilMaskIsSubmittedWhenItsShaderReadsTheStencil()
     {
         var engine = Canvas.GetDefaultCanvasMaterial().shader;
-        EnsureMaskLeftOut(engine, "a colourless UI/Default mask that writes stencil is left out");
+        EnsureMaskSubmitted(engine, "a colourless UI/Default mask that writes stencil keeps the real texture identity");
         var sourceless = DisunityHost.DeclareShader("Test/CanvasRendererGraphics/Sourceless", new ShaderDeclaration(3000, 1, 1, ["Pass"]), _ => { });
         EnsureMaskLeftOut(sourceless, "a colourless stencil mask on a shader without a source is left out");
         // A player's UI/Default has a source. A second shader object of that name leaves the registered one without it.
         var sourced = new Shader("UI/Default");
         sourced.SetSource("shaders.bundle", 13);
-        EnsureMaskLeftOut(sourced, "a colourless stencil mask on a UI/Default shader that has a source is left out");
+        EnsureMaskSubmitted(sourced, "a colourless stencil mask on a UI/Default shader that has a source keeps the real texture identity");
     }
 
     private static void EnsureMaskLeftOut(Shader shader, string expectation)
@@ -296,6 +296,16 @@ internal static class CanvasRendererGraphicsTests
         var held = Read(renderer).Info.texture;
         Ensure(held >= DisunityHost.FirstPlayerTextureIdentity && held != texture.RendererIdentity && DisunityHost.PlayerTexture(held) is null,
             expectation);
+    }
+
+    private static void EnsureMaskSubmitted(Shader shader, string expectation)
+    {
+        var renderer = NewRenderer();
+        var texture = new Texture2D(2, 2);
+        renderer.materialCount = 1;
+        renderer.SetMaterial(StencilMask(shader), 0);
+        renderer.SetTexture(texture);
+        Ensure(Read(renderer).Info.texture == texture.RendererIdentity, expectation);
     }
 
     private static unsafe uint StoredSpread(ulong identity)

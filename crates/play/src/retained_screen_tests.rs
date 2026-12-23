@@ -85,9 +85,8 @@ fn run_frames(
     while !run.is_closed() {
         let drawn_before = run.drawn_frames();
         let before = authority.submitted_serial();
-        // An update window ends only once its frame has been drawn, as on main:
-        // `frame()` also reports a frame merely sent to the render thread, so
-        // `frame_settled()` is what keeps a not-yet-drawn frame in this window.
+        // An update window ends only once its frame has been drawn. `frame()` can return
+        // before that, so `frame_settled()` keeps the frame in this window.
         while !run.is_closed() {
             if run.frame_settled().unwrap() || run.is_closed() {
                 break;

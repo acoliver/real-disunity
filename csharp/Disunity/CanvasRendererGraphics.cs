@@ -53,12 +53,13 @@ public sealed partial class CanvasRenderer
     /// gives its renderer identity, which stores its bytes for the host; a <see cref="RenderTexture"/> gives the id of
     /// its render texture in the world, which the host draws from whatever the cameras have written into it, and a
     /// destroyed one draws plain color; no texture draws plain color; any other texture (a cube, 3D or array texture,
-    /// or one of no size) gives an identity with no texels, so the frame leaves its quads out. So does a one-texel alpha texture,
-    /// the placeholder atlas of a dynamic font that has drawn no glyph (the engine's choice: it holds no glyph shape).
-    /// So does a renderer whose first material writes no colour channel and does not write stencil. A colourless
-    /// material that writes stencil still submits its graphic. An alpha texture drawn with a material that has a <c>_GradientScale</c> above one (a
-    /// distance-field text material, whose scale is the atlas padding plus one) is marked as holding distance fields
-    /// of spread scale minus one, so the renderer draws glyphs from it (the engine's choice).</summary>
+    /// or one of no size) gives an identity with no texels, so the frame leaves its quads out. So does a one-texel
+    /// alpha texture, the placeholder atlas of a dynamic font that has drawn no glyph (the engine's choice: it holds no
+    /// glyph shape). So does a renderer whose first material writes no colour channel and does not write stencil. A
+    /// colourless material that writes stencil still submits its graphic. An alpha texture drawn with a material that
+    /// has a <c>_GradientScale</c> above one (a distance-field text material, whose scale is the atlas padding plus one)
+    /// is marked as holding distance fields of spread scale minus one, so the renderer draws glyphs from it (the
+    /// engine's choice).</summary>
     private void SendTexture(Texture? texture, Texture? authoredTexture)
     {
         var material = GetMaterial(0);

@@ -215,7 +215,21 @@ internal static class CanvasRendererTests
         renderer.SetMaterial(game, 0);
         renderer.SetMaterial(null, 0);
         Ensure(UiDraws().Single().material == 0, "clearing slot 0 clears the world material");
+        CheckPopMaterial(renderer, game);
         CheckCameraDrawScale(renderer);
+    }
+
+    private static void CheckPopMaterial(CanvasRenderer renderer, Material game)
+    {
+        bool Popped() => UiDraws().Any(draw => draw.material == game.WorldLink.Id && draw.material_generation != 0);
+        renderer.popMaterialCount = 1;
+        renderer.SetPopMaterial(game, 0);
+        Ensure(Popped(), "a pop material on a game shader reaches a UI draw by its world material");
+        renderer.SetPopMaterial(null, 0);
+        Ensure(!Popped(), "clearing pop slot 0 removes the pop draw");
+        renderer.SetPopMaterial(game, 0);
+        renderer.popMaterialCount = 0;
+        Ensure(!Popped(), "a pop material count of 0 removes the pop draw");
     }
 
     private static void CheckCameraDrawScale(CanvasRenderer renderer)

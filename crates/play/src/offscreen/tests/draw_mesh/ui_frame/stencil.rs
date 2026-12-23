@@ -69,13 +69,12 @@ pub(in super::super) fn stencil_mask_shader() -> SyntheticShader {
     shader
 }
 
-/// The mask shader with `ZTest LEqual` and `ZWrite Off`.
+/// The mask shader with `ZTest LEqual`, and `ZWrite Off` unless the material sets `_ZWrite`.
 pub(in super::super) fn depth_tested_shader() -> SyntheticShader {
     let mut shader = stencil_mask_shader();
-    shader.shader.parsed.sub_shaders[0].passes[0]
-        .state
-        .depth
-        .test = fixed(4.0);
+    let depth = &mut shader.shader.parsed.sub_shaders[0].passes[0].state.depth;
+    depth.test = fixed(4.0);
+    depth.write.property = Some("_ZWrite".into());
     shader
 }
 
@@ -615,4 +614,55 @@ fn scratch_target_has_stencil_and_the_frame_clears_it_once() {
         scratch_clear.1.color.is_none(),
         "stencil clear preserves scratch colour"
     );
+}
+
+/// A quad that writes depth and then an overlapping quad at the same depth, either in one
+/// scratch batch or, with a default draw between them, in two.
+fn draw_at_equal_depth(two_batches: bool) {
+    let mut world = world();
+    let [writer, tested] = [(RED, 1.), (GREEN, 0.)].map(|(colour, write)| {
+        let properties = [
+            ("_ColorMask", 15.),
+            ("_StencilComp", 8.),
+            ("_ZWrite", write),
+        ];
+        let tint = colour.map(|channel| f32::from(channel) / 255.);
+        stencil_material(&mut world, "ui_depth_tested", tint, &properties)
+    });
+    let mut draws = vec![quad(Some(material(&world, writer)), None, [0., 0., 6., 6.])];
+    if two_batches {
+        draws.push(quad(None, None, [0., 0., 1., 1.]));
+    }
+    let second = draws.len();
+    draws.push(quad(Some(material(&world, tested)), None, [2., 2., 6., 6.]));
+    let (plan, layers) = plan(draws);
+    assert_eq!(layers.runs.len(), 1 + usize::from(two_batches));
+
+    let atlas = draw(&mut world, &plan, &layers, &stored([]));
+
+    assert!(
+        atlas.outcome.report.failures.is_empty(),
+        "{:?}",
+        atlas.outcome.report.failures
+    );
+    let pixel = |index: usize, x, y| {
+        let run = layers
+            .runs
+            .iter()
+            .find(|run| run.draws.contains(&index))
+            .unwrap();
+        screen_pixel(&atlas, run.atlas, run.bounds, x, y)
+    };
+    assert_eq!(pixel(second, 3, 3), GREEN, "the second quad is visible");
+    assert_eq!(pixel(0, 0, 3), RED, "the depth-writing quad is visible");
+}
+
+#[test]
+fn a_depth_writing_material_keeps_a_later_equal_depth_draw_in_one_batch() {
+    draw_at_equal_depth(false);
+}
+
+#[test]
+fn a_depth_writing_material_keeps_a_later_equal_depth_draw_in_two_batches() {
+    draw_at_equal_depth(true);
 }

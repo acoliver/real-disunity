@@ -146,6 +146,30 @@ fn replacing_one_slot_of_a_shared_material_keeps_the_renderer_indexed() {
 }
 
 #[test]
+fn moving_from_both_slots_to_the_pop_slot_keeps_the_renderer_indexed() {
+    let mut world = world();
+    let shader = shader(&mut world, "both-to-pop");
+    let material = world.create_material(shader).unwrap();
+    let owner = world.create_object(ObjectDesc::default()).unwrap();
+    let held = |main| {
+        ComponentDesc::CanvasRenderer(CanvasRenderer {
+            material_count: 1,
+            pop_material_count: 1,
+            world_material: main,
+            pop_world_material: Some(material),
+            ..CanvasRenderer::default()
+        })
+    };
+    let handle = world.add_component(owner, held(Some(material))).unwrap();
+    world.set_component(handle, held(None)).unwrap();
+    assert_eq!(
+        world.material_renderer_owners(material),
+        [owner],
+        "the pop slot still holds the material"
+    );
+}
+
+#[test]
 fn unchanged_material_write_does_not_publish_an_invalidation() {
     let mut world = world();
     let shader = shader(&mut world, "unchanged");

@@ -5,13 +5,13 @@ use std::sync::Arc;
 
 use worldrunner_world_simulation::graphics::{MaterialId, ShaderSource, WorldShader};
 use worldrunner_world_simulation::ui::{
-    Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, TextRun, UiExtraUv, UiGeometry,
-    UiLimits, UiVertex,
-    contribution::extract_ui,
+    Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, TextFieldStyle, TextRun,
+    UiControl, UiExtraUv, UiGeometry, UiKey, UiLimits, UiRouter, UiTextField, UiVertex,
+    contribution::{extract_ui, extract_ui_layout},
     presentation::{UiDrawKind, UiPresentation},
 };
 use worldrunner_world_simulation::{
-    ComponentDesc, ObjectDesc, ObjectHandle, ParentSpace, World, WorldSettings,
+    ComponentDesc, ObjectDesc, ObjectHandle, ParentSpace, TextInput, World, WorldSettings,
 };
 
 fn game_material(world: &mut World, name: &str) -> MaterialId {
@@ -263,8 +263,9 @@ fn a_mask_without_children_emits_push_then_pop() {
     assert_eq!(ids, [push, pop]);
 }
 
-#[test]
-fn nested_masks_sharing_a_last_descendant_pop_inner_first() {
+/// An outer and an inner mask whose only leaf is the last descendant of both, with the
+/// materials in the order their draws must take.
+fn nested_mask_scene() -> (World, [MaterialId; 5]) {
     let mut world = World::new(WorldSettings::default()).unwrap();
     let outer_push = game_material(&mut world, "ui-outer-push");
     let inner_push = game_material(&mut world, "ui-inner-push");
@@ -293,6 +294,12 @@ fn nested_masks_sharing_a_last_descendant_pop_inner_first() {
             ComponentDesc::CanvasRenderer(renderer(Some(child), None, 2.)),
         )
         .unwrap();
+    (world, [outer_push, inner_push, child, inner_pop, outer_pop])
+}
+
+#[test]
+fn nested_masks_sharing_a_last_descendant_pop_inner_first() {
+    let (world, expected) = nested_mask_scene();
     let fonts = FontBook::new(UiLimits::default()).unwrap();
     let plan = UiPresentation::from_plan(&extract_ui(&world, &fonts, [8, 8]).unwrap());
     let ids: Vec<_> = plan
@@ -300,7 +307,23 @@ fn nested_masks_sharing_a_last_descendant_pop_inner_first() {
         .iter()
         .filter_map(|draw| draw.material.map(|material| material.id))
         .collect();
-    assert_eq!(ids, [outer_push, inner_push, child, inner_pop, outer_pop]);
+    assert_eq!(ids, expected);
+}
+
+#[test]
+fn nested_mask_pops_are_ordered_in_the_plan_rows() {
+    let (world, expected) = nested_mask_scene();
+    let fonts = FontBook::new(UiLimits::default()).unwrap();
+    let plan = extract_ui(&world, &fonts, [8, 8]).unwrap();
+    let ids: Vec<_> = plan
+        .graphics
+        .iter()
+        .filter_map(|row| row.graphic.material.map(|material| material.id))
+        .collect();
+    assert_eq!(
+        ids, expected,
+        "plan rows before the presentation sorts them"
+    );
 }
 
 #[test]
@@ -369,6 +392,73 @@ fn a_mask_root_of_a_nested_canvas_still_orders_its_child_and_pop() {
         .filter_map(|draw| draw.material.map(|material| material.id))
         .collect();
     assert_eq!(ids, [push, child, pop, sibling_material]);
+}
+
+/// A focused text field on `field` with "AB" typed and selected, so it draws both a
+/// selection and a caret.
+fn selected_text_field(world: &World, field: ObjectHandle) -> (UiRouter, FontBook) {
+    let mut fonts = FontBook::new(UiLimits::default()).unwrap();
+    let font = fonts.register(test_font::font()).unwrap();
+    let mut router = UiRouter::default();
+    router.controls.insert(field, UiControl::text_field());
+    router.text_fields.insert(
+        field,
+        UiTextField::new(TextRun::new(font), 10, &fonts).unwrap(),
+    );
+    let layout = world.ui_layout([400, 300].into(), &router.layout).unwrap();
+    router.key(world, &layout, UiKey::Tab, true, false).unwrap();
+    router
+        .text(world, &layout, &fonts, &TextInput::Commit("AB".into()))
+        .unwrap();
+    for key in [UiKey::Shift, UiKey::Home] {
+        router.key(world, &layout, key, true, false).unwrap();
+    }
+    assert_eq!(router.text_fields[&field].selection(), 0..2);
+    (router, fonts)
+}
+
+#[test]
+fn a_focused_text_field_draws_caret_and_selection_before_the_masks_pop() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let push = game_material(&mut world, "ui-field-mask-push");
+    let pop = game_material(&mut world, "ui-field-mask-pop");
+    let root = canvas_root(&mut world);
+    let mask = node(&mut world, Some(root));
+    world
+        .add_component(
+            mask,
+            ComponentDesc::CanvasRenderer(renderer(Some(push), Some(pop), 4.)),
+        )
+        .unwrap();
+    let field = node(&mut world, Some(mask));
+    let (router, fonts) = selected_text_field(&world, field);
+    let style = TextFieldStyle {
+        caret: [1., 0., 0., 1.],
+        selection: [0., 0., 1., 1.],
+    };
+    let layout = world.ui_layout([400, 300].into(), &router.layout).unwrap();
+    let mut plan = extract_ui_layout(&world, &fonts, layout).unwrap();
+    router
+        .text_fields_plan(&world, &fonts, &mut plan, style)
+        .unwrap();
+
+    let rows: Vec<_> = plan
+        .graphics
+        .iter()
+        .map(|row| (row.graphic.object, row.pop_of.is_some()))
+        .collect();
+    assert_eq!(
+        rows,
+        [(mask, false), (field, false), (mask, true)],
+        "push, the field's caret and selection, pop"
+    );
+    let colors: Vec<_> = plan.graphics[1]
+        .graphic
+        .quads
+        .iter()
+        .map(|quad| quad.color)
+        .collect();
+    assert_eq!(colors, [style.selection, style.caret]);
 }
 
 #[path = "../../world-simulation/tests/ui_font/mod.rs"]

@@ -1,6 +1,8 @@
 //! Row patching for edits of leaf objects: the retained output equals the full walk and
 //! rebuilds no more than the rows.
+use super::super::contribution::UiGraphicContribution;
 use super::*;
+use crate::graphics::MaterialId;
 
 #[test]
 fn render_only_edits_on_two_hosts_patch_one_warm_partition() {
@@ -328,4 +330,127 @@ fn cached_and_full_extraction_keep_pop_materials_in_sync_after_edits() {
         !has_pop(&mut f, second),
         "pop draw disappears after removing its material"
     );
+}
+
+/// `N` materials of one game shader, so their draws keep a material.
+fn game_materials<const N: usize>(f: &mut Fixture) -> [MaterialId; N] {
+    let shader = f
+        .world
+        .create_shader(WorldShader {
+            name: "mask".into(),
+            source: Some(ShaderSource {
+                file: "mask.assets".into(),
+                path_id: 1,
+            }),
+        })
+        .unwrap();
+    [(); N].map(|()| f.world.create_material(shader).unwrap())
+}
+
+fn masked(push: MaterialId, pop: Option<MaterialId>) -> CanvasRenderer {
+    CanvasRenderer {
+        material_count: 1,
+        world_material: Some(push),
+        pop_material_count: u32::from(pop.is_some()),
+        pop_world_material: pop,
+        ..renderer(mesh(false))
+    }
+}
+
+fn drawn_leaf(
+    f: &mut Fixture,
+    parent: ObjectHandle,
+    renderer: CanvasRenderer,
+) -> (ObjectHandle, ComponentHandle) {
+    let (node, _) = object(&mut f.world, Some(parent));
+    let handle = f
+        .world
+        .add_component(node, ComponentDesc::CanvasRenderer(renderer))
+        .unwrap();
+    (node, handle)
+}
+
+fn new_root(f: &mut Fixture) -> ObjectHandle {
+    let (root, _) = object(&mut f.world, None);
+    canvas(&mut f.world, root);
+    root
+}
+
+fn material_rows(rows: &[UiGraphicContribution]) -> Vec<MaterialId> {
+    rows.iter()
+        .filter_map(|row| row.graphic.material.map(|material| material.id))
+        .collect()
+}
+
+#[test]
+fn cached_rows_of_nested_masks_match_the_full_walk() {
+    let mut f = fixture();
+    let [outer_push, outer_pop, inner_push, inner_pop, child] = game_materials(&mut f);
+    let root = new_root(&mut f);
+    let (outer, _) = drawn_leaf(&mut f, root, masked(outer_push, Some(outer_pop)));
+    let (inner, _) = drawn_leaf(&mut f, outer, masked(inner_push, Some(inner_pop)));
+    drawn_leaf(&mut f, inner, masked(child, None));
+
+    let cached = prepare(&mut f.world, &f.fonts, SIZE).unwrap();
+    let (plan, graphics) = full(&f.world, &f.fonts, SIZE).unwrap();
+
+    assert_eq!(
+        material_rows(&cached.plan.graphics),
+        [outer_push, inner_push, child, inner_pop, outer_pop],
+        "cached rows hold each pop once, inner first"
+    );
+    assert_eq!(cached.plan.graphics, plan.graphics);
+    let legacy: Vec<_> = cached
+        .graphics
+        .iter()
+        .filter_map(|graphic| graphic.material.map(|material| material.id))
+        .collect();
+    assert!(
+        !legacy.contains(&inner_pop) && !legacy.contains(&outer_pop),
+        "the cached legacy list holds no pop: {legacy:?}"
+    );
+    assert_eq!(cached.graphics, graphics);
+}
+
+/// Edits only the mask's renderer after a first prepare, so its rows are patched in place.
+fn patched_mask_matches_the_full_walk(with_child: bool) {
+    let mut f = fixture();
+    let [push, pop, next_pop, child] = game_materials(&mut f);
+    let root = new_root(&mut f);
+    let (mask, handle) = drawn_leaf(&mut f, root, masked(push, Some(pop)));
+    let mut expected = vec![push];
+    if with_child {
+        drawn_leaf(&mut f, mask, masked(child, None));
+        expected.push(child);
+    }
+    expected.push(next_pop);
+    prepare(&mut f.world, &f.fonts, SIZE).unwrap();
+    let tinted = CanvasRenderer {
+        color: [0.1, 0.2, 0.3, 0.4],
+        ..masked(push, Some(next_pop))
+    };
+    f.world
+        .set_component(handle, ComponentDesc::CanvasRenderer(tinted))
+        .unwrap();
+
+    let (patched, refresh) = prepare_with_counts(&mut f);
+    let (plan, _) = full(&f.world, &f.fonts, SIZE).unwrap();
+
+    assert_eq!(refresh, [1, 0, 0], "the mask's rows are patched");
+    assert_eq!(
+        material_rows(&patched.plan.graphics),
+        expected,
+        "the patched rows hold the mask's current push and pop"
+    );
+    assert_eq!(patched.plan.graphics, plan.graphics);
+}
+
+#[test]
+fn a_patched_mask_with_a_child_matches_the_full_walk() {
+    patched_mask_matches_the_full_walk(true);
+}
+
+#[test]
+fn a_patched_mask_without_children_matches_the_full_walk() {
+    patched_mask_matches_the_full_walk(false);
 }

@@ -25,10 +25,8 @@ pub(super) fn sort_key(
 ) -> (i32, i32, usize, u8, std::cmp::Reverse<usize>) {
     let rank = if pop_of.is_some() {
         2
-    } else if is_text {
-        1
     } else {
-        0
+        u8::from(is_text)
     };
     (
         layer,

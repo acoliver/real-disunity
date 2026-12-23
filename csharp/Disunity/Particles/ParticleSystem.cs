@@ -62,15 +62,19 @@ public sealed partial class ParticleSystem : NativeComponent
         return main.loop ? Mathf.Repeat(seconds, duration) : Math.Min(seconds, duration);
     }
 
-    /// <summary>Starts a stopped system from time 0 and resumes a paused one.</summary>
+    /// <summary>Starts a stopped system from time 0, prewarmed if it is set to be, and resumes a paused one.</summary>
     public void Play() => Play(true);
 
     public void Play(bool withChildren) => Each(withChildren, system => system.StartPlaying());
 
+    /// <summary>The one start path, for <see cref="Play()"/> and play on awake.</summary>
     private void StartPlaying()
     {
-        if (_state == PlayState.Stopped) ResetEmission();
+        var starting = _state == PlayState.Stopped;
         _state = PlayState.Playing;
+        if (!starting) return;
+        ResetEmission();
+        Prewarm();
     }
 
     /// <summary>Stops emitting and keeps the particles.</summary>

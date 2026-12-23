@@ -45,7 +45,7 @@ public sealed partial class ParticleSystem
         if (!(seconds > 0f && float.IsFinite(seconds))) return;
         if (!playing)
         {
-            AgeParticles(seconds);
+            AgeParticles(seconds, 0);
             return;
         }
         Step(seconds);
@@ -54,20 +54,50 @@ public sealed partial class ParticleSystem
 
     private bool EmissionEnded => !main.loop && _time >= main.duration;
 
-    /// <summary>Advances the system by <paramref name="seconds"/>, whatever its play state.</summary>
-    internal void Step(float seconds)
+    /// <summary>Advances the system by <paramref name="seconds"/>, whatever its play state. The first
+    /// <paramref name="held"/> particles neither age nor move.</summary>
+    internal void Step(float seconds, int held = 0)
     {
-        AgeParticles(seconds);
+        AgeParticles(seconds, held);
         EmitOver(PastDelay(seconds));
+    }
+
+    /// <summary>Advances by <paramref name="seconds"/> in steps of <see cref="Time.fixedDeltaTime"/> with one
+    /// shorter last step, or in one step when the fixed step is not above 0. Each step ends on a multiple of the fixed
+    /// step, so rounding does not add up and, from time 0, the last one ends exactly at
+    /// <paramref name="seconds"/>.</summary>
+    private void StepFixed(float seconds, int held = 0)
+    {
+        var step = Time.fixedDeltaTime;
+        var done = 0f;
+        for (var i = 1; done < seconds; i++)
+        {
+            var next = step > 0f ? Math.Min(i * step, seconds) : seconds;
+            Step(next - done, held);
+            done = next;
+        }
+    }
+
+    /// <summary>Runs a looping system with prewarm through one duration without its start delay, and leaves its time
+    /// at 0. Particles that are already alive are held as they are.</summary>
+    private void Prewarm()
+    {
+        var settings = main;
+        var duration = settings.duration;
+        if (!settings.loop || !settings.prewarm || !(duration > 0f && float.IsFinite(duration))) return;
+        _delay = 0f;
+        StepFixed(duration, _particles.Count);
+        _time = 0f;
     }
 
     private void ResetEmission() => (_time, _delay, _owed) = (0f, null, 0f);
 
-    /// <summary>Ages and moves the live particles and removes those whose lifetime has ended.</summary>
-    private void AgeParticles(float seconds)
+    /// <summary>Ages and moves the live particles after the first <paramref name="held"/> and removes those whose
+    /// lifetime has ended.</summary>
+    private void AgeParticles(float seconds, int held)
     {
-        var live = 0;
-        for (var i = 0; i < _particles.Count; i++)
+        var live = held;
+        for (var i = held; i < _particles.Count; i++)
         {
             var particle = _particles[i];
             if (Survives(ref particle, seconds)) _particles[live++] = particle;
@@ -135,8 +165,9 @@ public sealed partial class ParticleSystem
             var at = burst.time + i * burst.repeatInterval;
             if (at >= window.Duration || at >= until) return;
             if (at >= from && _random.Value() < burst.probability) BirthBurst(burst, at - from, window);
-            // Endless repeats need a positive interval to advance.
-            if (burst.cycleCount <= 0 && !(burst.repeatInterval > 0f)) return;
+            // Endless repeats need an interval that advances. One below a millisecond counts as none, so the burst
+            // fires once a cycle instead of looping almost without end.
+            if (burst.cycleCount <= 0 && !(burst.repeatInterval >= 0.001f)) return;
         }
     }
 

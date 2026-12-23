@@ -149,6 +149,9 @@ See "Player native plugins" in `docs/unity-projects.md`.
 
 Each synchronous drain lends its renderer, material and camera tables to successive segment builds.
 The `sync_build_counts` row of `[drain-phase]` includes the number of completed segment builds and the renderer and material table sizes.
+A synchronous segment's record slots use its original record extent, captured before refusal recovery prunes records, and carry surviving original ordinals through texture and record filtering.
+Recovery checks of individual textures and records do not use slot mappings; only the compacted retry build does.
+An ordinary build retried after reclaim remains unmapped because it rebuilds the full frame.
 Refusal handling can filter the segment’s records and texture inputs without altering the next segment.
 
 Each scene mapping adds one group of counters to `[upd]`.

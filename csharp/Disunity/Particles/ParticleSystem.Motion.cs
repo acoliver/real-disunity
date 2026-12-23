@@ -1,0 +1,90 @@
+namespace UnityEngine;
+
+/// <summary>
+/// The forces and motion that act on a particle during its life. These rules are the engine's choice and have not
+/// been checked against the original game. A step reads each curve at the particle's age at its beginning. It first
+/// adds gravity and the force over lifetime to <see cref="Particle.velocity"/>, then moves the particle by that
+/// velocity plus the velocities that are not accumulated, times the speed modifier of velocity over lifetime.
+/// <list type="bullet">
+/// <item>Gravity is <see cref="Physics.gravity"/> times <c>main.gravityModifier</c>, a world direction, which a
+/// system in local space turns by the inverse of the object's rotation.</item>
+/// <item>Force over lifetime is an acceleration in units per second squared, local to the object, because the system
+/// holds no space for it.</item>
+/// <item>Velocity over lifetime is in the module's space, where a custom space counts as world space.</item>
+/// <item>A force or velocity that is local to the object is multiplied, for a system in world space, by
+/// <see cref="ParticleScale"/> in the object's axes and then turned by its rotation, as the start velocity is at
+/// birth. Gravity and a world velocity are not scaled. In local space every motion is stored unscaled.</item>
+/// <item>Rotation over lifetime takes its curves as radians per second, by analogy with the start rotation. That unit
+/// is the engine's assumption. Without separate axes only z turns.</item>
+/// </list>
+/// Each random factor comes from the particle's seed and a constant for its use, so a particle keeps it for life.
+/// </summary>
+public sealed partial class ParticleSystem
+{
+    private enum RandomUse : uint
+    {
+        GravityModifier = 1, VelocityX, VelocityY, VelocityZ, SpeedModifier, ForceX, ForceY, ForceZ,
+        RotationX, RotationY, RotationZ,
+    }
+
+    /// <summary>A number from 0 up to, and not including, 1 that a particle's seed gives one use.</summary>
+    private static float Factor(uint seed, RandomUse use) => Unit(Mix(unchecked(seed + (uint)use * 0x9E3779B9u)));
+
+    /// <summary>How a vector reaches the simulation space: scaled in its own axes, then turned.</summary>
+    private readonly record struct Basis(Quaternion Turn, Vector3 Scale)
+    {
+        public static Basis Same => new(Quaternion.identity, Vector3.one);
+
+        public Vector3 Apply(Vector3 vector) => Turn * Vector3.Scale(vector, Scale);
+    }
+
+    /// <summary>A module's three curves. Their random factors are the three uses from <c>First</c> on.</summary>
+    private readonly record struct Axes(MinMaxCurve X, MinMaxCurve Y, MinMaxCurve Z, RandomUse First, Basis Into)
+    {
+        public Vector3 At(float age, uint seed) => Into.Apply(new Vector3(
+            X.Evaluate(age, Factor(seed, First)),
+            Y.Evaluate(age, Factor(seed, First + 1)),
+            Z.Evaluate(age, Factor(seed, First + 2))));
+    }
+
+    /// <summary>What a step reads once for all its particles. A module that is off is null.</summary>
+    private readonly record struct Motion
+    {
+        public Vector3 Gravity { get; init; }
+        public MinMaxCurve GravityModifier { get; init; }
+        public Axes? Force { get; init; }
+        public Axes? Velocity { get; init; }
+        public MinMaxCurve SpeedModifier { get; init; }
+        public Axes? Rotation { get; init; }
+    }
+
+    private Motion ReadMotion()
+    {
+        var local = main.simulationSpace == ParticleSystemSimulationSpace.Local;
+        var turn = transform.rotation;
+        var ofObject = local ? Basis.Same : new Basis(turn, ParticleScale);
+        var ofWorld = local ? new Basis(Quaternion.Inverse(turn), Vector3.one) : Basis.Same;
+        var velocity = velocityOverLifetime;
+        var moves = velocity.enabled;
+        var into = velocity.space == ParticleSystemSimulationSpace.Local ? ofObject : ofWorld;
+        var force = forceOverLifetime;
+        return new Motion
+        {
+            Gravity = ofWorld.Apply(Physics.gravity),
+            GravityModifier = main.gravityModifier,
+            Force = force.enabled ? new Axes(force.x, force.y, force.z, RandomUse.ForceX, ofObject) : null,
+            Velocity = moves ? new Axes(velocity.x, velocity.y, velocity.z, RandomUse.VelocityX, into) : null,
+            SpeedModifier = moves ? velocity.speedModifier : 1f,
+            Rotation = ReadRotation(),
+        };
+    }
+
+    private Axes? ReadRotation()
+    {
+        var module = rotationOverLifetime;
+        if (!module.enabled) return null;
+        MinMaxCurve none = 0f;
+        var (x, y) = module.separateAxes ? (module.x, module.y) : (none, none);
+        return new Axes(x, y, module.z, RandomUse.RotationX, Basis.Same);
+    }
+}

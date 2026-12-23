@@ -11,6 +11,9 @@ public sealed partial class ParticleSystem
     // The fraction of a particle that the rate over time has earned and not yet emitted.
     private float _owed;
 
+    // What moves the particles in the current step, read by AgeParticles, which every step runs before its births.
+    private Motion _motion;
+
     /// <summary>The emitting part of a step. It begins at system time <c>From</c> and lasts <c>Emitting</c> seconds,
     /// and the step ends <c>Left</c> seconds after <c>From</c>, later than the emission when a system that does not
     /// loop reaches its duration inside the step.</summary>
@@ -96,6 +99,7 @@ public sealed partial class ParticleSystem
     {
         // A log handler may clear the system during a prewarm, which leaves fewer particles than were held.
         var live = Math.Min(held, _particles.Count);
+        _motion = ReadMotion();
         for (var i = live; i < _particles.Count; i++)
         {
             var particle = _particles[i];
@@ -104,10 +108,19 @@ public sealed partial class ParticleSystem
         _particles.RemoveRange(live, _particles.Count - live);
     }
 
-    private static bool Survives(ref Particle particle, float seconds)
+    /// <summary>Accelerates, moves, turns and ages a particle by one step, or by the rest of the step it is born
+    /// in. False when its lifetime has ended.</summary>
+    private bool Survives(ref Particle particle, float seconds)
     {
+        var (age, seed) = (particle.Age, particle.randomSeed);
+        var gravity = _motion.Gravity * _motion.GravityModifier.Evaluate(age, Factor(seed, RandomUse.GravityModifier));
+        var force = _motion.Force?.At(age, seed) ?? Vector3.zero;
+        particle.velocity += (gravity + force) * seconds;
+        particle.animatedVelocity = _motion.Velocity?.At(age, seed) ?? Vector3.zero;
+        var speed = _motion.SpeedModifier.Evaluate(age, Factor(seed, RandomUse.SpeedModifier));
+        particle.position += particle.totalVelocity * (speed * seconds);
+        if (_motion.Rotation is { } rotation) particle.rotation3D += rotation.At(age, seed) * (Mathf.Rad2Deg * seconds);
         particle.remainingLifetime -= seconds;
-        particle.position += particle.velocity * seconds;
         return particle.remainingLifetime > 0f;
     }
 

@@ -21,20 +21,25 @@ public sealed partial class ParticleSystem
         /// <summary>The seed the numbers began from.</summary>
         public uint Seed { get; } = seed;
 
-        public uint Next()
-        {
-            unchecked
-            {
-                var mixed = _state += 0x9E3779B9u;
-                mixed = (mixed ^ (mixed >> 16)) * 0x85EBCA6Bu;
-                mixed = (mixed ^ (mixed >> 13)) * 0xC2B2AE35u;
-                return mixed ^ (mixed >> 16);
-            }
-        }
+        public uint Next() => Mix(unchecked(_state += 0x9E3779B9u));
 
         /// <summary>A number from 0 up to, and not including, 1.</summary>
-        public float Value() => (Next() >> 8) / 16777216f;
+        public float Value() => Unit(Next());
     }
+
+    /// <summary>The MurmurHash3 finalizer.</summary>
+    private static uint Mix(uint value)
+    {
+        unchecked
+        {
+            value = (value ^ (value >> 16)) * 0x85EBCA6Bu;
+            value = (value ^ (value >> 13)) * 0xC2B2AE35u;
+            return value ^ (value >> 16);
+        }
+    }
+
+    /// <summary>The top 24 bits of a mixed number as a number from 0 up to, and not including, 1.</summary>
+    private static float Unit(uint mixed) => (mixed >> 8) / 16777216f;
 
     /// <summary>A new particle placed and aimed by the shape, with the start values the main module has at
     /// <paramref name="cycle"/>, the fraction of the duration passed. The three size axes share one random

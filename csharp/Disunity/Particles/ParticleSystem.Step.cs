@@ -1,3 +1,5 @@
+using Disunity.Hosting;
+
 namespace UnityEngine;
 
 /// <summary>One step of a system: particles age, move and die, then the system's time advances and it emits.</summary>
@@ -23,6 +25,34 @@ public sealed partial class ParticleSystem
             return (at > Duration ? Mathf.Repeat(at, Duration) : at) / Duration;
         }
     }
+
+    /// <summary>The frame's step of every live particle system. The list of live components is the only list of
+    /// systems, so destroyed systems and unloaded worlds are not in it.</summary>
+    internal static void StepFrame()
+    {
+        var (scaled, unscaled) = (Time.deltaTime, Time.unscaledDeltaTime);
+        foreach (var system in DisunityHost.NativeComponentsOf<ParticleSystem>()) system.StepFrame(scaled, unscaled);
+    }
+
+    /// <summary>A playing system emits and advances its time, a stopped one only ages the particles it holds, and a
+    /// paused one stays as it is.</summary>
+    private void StepFrame(float scaled, float unscaled)
+    {
+        var playing = _state == PlayState.Playing;
+        if (_state == PlayState.Paused || !playing && _particles.Count == 0 || !gameObject.activeInHierarchy) return;
+        var settings = main;
+        var seconds = (settings.useUnscaledTime ? unscaled : scaled) * settings.simulationSpeed;
+        if (!(seconds > 0f && float.IsFinite(seconds))) return;
+        if (!playing)
+        {
+            AgeParticles(seconds);
+            return;
+        }
+        Step(seconds);
+        if (EmissionEnded && _particles.Count == 0) _state = PlayState.Stopped;
+    }
+
+    private bool EmissionEnded => !main.loop && _time >= main.duration;
 
     /// <summary>Advances the system by <paramref name="seconds"/>, whatever its play state.</summary>
     internal void Step(float seconds)

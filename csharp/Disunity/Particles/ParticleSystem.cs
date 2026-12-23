@@ -28,7 +28,7 @@ public sealed partial class ParticleSystem : NativeComponent
     public bool isStopped => _state == PlayState.Stopped;
 
     /// <summary>True while the system is playing: the engine emits nothing, so this only says new particles would be made.</summary>
-    public bool isEmitting => _state == PlayState.Playing;
+    public bool isEmitting => _state == PlayState.Playing && !EmissionEnded;
 
     public int particleCount => _particles.Count;
 

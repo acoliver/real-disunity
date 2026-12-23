@@ -58,9 +58,9 @@ public sealed partial class CanvasRenderer
     /// glyph shape). So does a renderer whose first material writes no colour channel, with one exception: a material
     /// that writes stencil and whose shader is <c>UI/Default</c> or has a source still submits its graphic. The engine
     /// draws the other shaders' graphics itself and reads neither the colour mask nor the stencil. An alpha texture drawn
-    /// with a material that has a <c>_GradientScale</c> above one (a distance-field
-    /// text material, whose scale is the atlas padding plus one) is marked as holding distance fields of spread scale
-    /// minus one, so the renderer draws glyphs from it (the engine's choice).</summary>
+    /// with a material that has a <c>_GradientScale</c> above one (a distance-field text material, whose scale is the
+    /// atlas padding plus one) is marked as holding distance fields of spread scale minus one, so the renderer draws
+    /// glyphs from it (the engine's choice).</summary>
     private void SendTexture(Texture? texture, Texture? authoredTexture)
     {
         var material = GetMaterial(0);

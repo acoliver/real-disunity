@@ -28,16 +28,6 @@ pub(crate) fn graphic_textures(plan: &UiPresentation) -> impl Iterator<Item = u6
     })
 }
 
-/// The render textures that draws with a material read.
-fn material_targets(plan: &UiPresentation) -> impl Iterator<Item = RenderTextureId> + '_ {
-    plan.draws
-        .iter()
-        .filter_map(|draw| match (draw.material, draw.texture) {
-            (Some(_), Some(UiTexture::Target(id))) => Some(id),
-            _ => None,
-        })
-}
-
 /// The screen the UI is drawn over.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Screen {
@@ -69,9 +59,6 @@ pub(crate) struct PlayerUi {
     /// The render textures the last offer could not give, whose draws the next preparation leaves
     /// out at once so the frame's runs match the overlay's.
     gone: BTreeSet<RenderTextureId>,
-    /// The render textures the last offer held no written pixels of, with the reason. The
-    /// preparation leaves out their draws with a material until an offer holds some.
-    blank: BTreeMap<RenderTextureId, &'static str>,
     #[cfg(test)]
     pub(crate) updates: u64,
     /// The times the layers were packed and the UI frame built.
@@ -98,15 +85,12 @@ impl PlayerUi {
         player: &PlayerTextures,
         mut report: impl FnMut(String),
     ) -> Result<(), String> {
-        let wanted: BTreeSet<_> = material_targets(plan).collect();
-        self.blank.retain(|id, _| wanted.contains(id));
         plan.draws.retain(|draw| match draw.texture {
             Some(UiTexture::Target(id)) => !self.gone.contains(&id),
             _ => true,
         });
         clip_camera_draws(plan, screen);
         self.materials.admit(plan);
-        self.materials.withhold(plan, &self.blank, &mut report);
         check_camera_images(plan, textures, player)?;
         self.available(plan, textures, player, &mut report);
         self.stage_frame(plan, screen, report);
@@ -183,36 +167,11 @@ impl PlayerUi {
         }
     }
 
-    /// The render textures to ask for although no draw of the prepared plan reads them.
-    pub(crate) fn withheld_targets(&self) -> impl Iterator<Item = RenderTextureId> + '_ {
-        self.blank.keys().copied()
-    }
-
-    /// Leaves out the draws with a material whose render texture has no written pixels, and
-    /// remembers those textures for the next preparation.
-    fn withhold_blank_targets(
-        &mut self,
-        plan: &mut UiPresentation,
-        offers: &[(RenderTextureId, UiOffer)],
-        report: &mut impl FnMut(String),
-    ) {
-        let blank: BTreeMap<_, _> = offers
-            .iter()
-            .filter_map(|(id, offer)| offer.blank_reason().map(|reason| (*id, reason)))
-            .collect();
-        let still = material_targets(plan)
-            .chain(self.withheld_targets())
-            .filter_map(|id| blank.get(&id).map(|reason| (id, *reason)))
-            .collect();
-        self.materials.withhold(plan, &blank, report);
-        self.blank = still;
-    }
-
-    /// Keeps the draws of the render textures `offers` answer for, leaves out the others and
-    /// names each of those once, and returns the textures the remaining draws read for the viewer
-    /// to bind. A texture no frame has written yet stays in: the viewer draws it as transparent
-    /// until one does. A draw with a material is instead left out while its texture holds no
-    /// written pixels, and its material named once.
+    /// Keeps the draws of the render textures `offers` answer for and returns the textures they
+    /// read for the viewer to bind. A draw over a missing or unavailable texture is left out and
+    /// the texture named once. A draw over a texture no frame has written yet stays in, the texture
+    /// is named once, and it samples as transparent until a frame draws it. Draws with and without
+    /// a material follow the same rule.
     pub(crate) fn offer_targets(
         &mut self,
         plan: &mut UiPresentation,
@@ -220,7 +179,6 @@ impl PlayerUi {
         mut report: impl FnMut(String),
     ) -> Vec<UiTarget> {
         self.materials.admit(plan);
-        self.withhold_blank_targets(plan, &offers, &mut report);
         let read: BTreeSet<_> = plan
             .draws
             .iter()

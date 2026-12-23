@@ -488,6 +488,31 @@ fn wait_for_script(
     }
 }
 
+/// Draws `frame` and waits for the script, keeping back the frame's readback as `held` asks.
+fn play_stack_frame(
+    run: &mut worldrunner_scene_viewer::WindowlessRetained<'_>,
+    authority: &SubmissionAuthority,
+    progress: &RefCell<Progress>,
+    deadline: Instant,
+    frame: u64,
+    held: Option<Hold>,
+) {
+    if held.is_some() {
+        run.hold_capture_readback(true).unwrap();
+    }
+    draw_stack_frame(run, authority, deadline, frame);
+    if held.is_some() {
+        assert_eq!(progress.borrow().pending, [frame], "not held");
+    }
+    if held == Some(Hold::Earlier) {
+        run.hold_capture_readback(false).unwrap();
+    }
+    // The last readback stays held through shutdown, so nothing can wait for it.
+    if held != Some(Hold::Last) {
+        wait_for_script(run, progress, deadline, frame);
+    }
+}
+
 /// A stack run that has shut down, before its captures are read.
 struct StackRun {
     driver: PlayerRetainedDriver,
@@ -522,21 +547,8 @@ fn run_held_stack(
         let mut run = viewer.windowless(&mut watched, Some(gpu)).unwrap();
         let deadline = Instant::now() + Duration::from_mins(1);
         for frame in 0..=last {
-            let held = hold.filter(|hold| hold.frame(last) == frame);
-            if held.is_some() {
-                run.hold_capture_readback(true).unwrap();
-            }
-            draw_stack_frame(&mut run, &authority, deadline, frame);
-            if held.is_some() {
-                assert_eq!(progress.borrow().pending, [frame], "not held");
-            }
-            if held == Some(Hold::Earlier) {
-                run.hold_capture_readback(false).unwrap();
-            }
-            // The last readback stays held through shutdown, so nothing can wait for it.
-            if held != Some(Hold::Last) {
-                wait_for_script(&mut run, &progress, deadline, frame);
-            }
+            let active = hold.filter(|hold| hold.frame(last) == frame);
+            play_stack_frame(&mut run, &authority, &progress, deadline, frame, active);
             if resize && frame == 0 {
                 run.resize([SIZE * 2, SIZE]).unwrap();
             }

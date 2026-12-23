@@ -9,7 +9,8 @@ internal static partial class ParticleSimulationTests
         [
             NoiseOfStrengthZeroMovesNothing, NoiseStrengthBoundsTheAddedSpeed, NoiseAxesDiffer, SeparateAxesHaveTheirOwnStrength,
             DampingDividesTheStrengthByTheFrequency, TwoOctavesDifferFromOne, AFrequencyOfZeroStaysFinite,
-            NoiseIsNotScaledOrTurnedInTheWorld, TheNoiseScrollsWithoutWrappingWithTheLoop, EqualSeedsAndStepsGiveEqualNoise,
+            NoiseIsNotScaledOrTurnedInTheWorld, NoiseIsStoredUnscaledAndUnturnedInLocalSpace,
+            TheNoiseScrollsWithoutWrappingWithTheLoop, EqualSeedsAndStepsGiveEqualNoise,
         ];
         InWorlds(noises);
         Console.WriteLine("PASS: noise adds a bounded, repeatable velocity to particles");
@@ -114,6 +115,15 @@ internal static partial class ParticleSimulationTests
         moved.transform.localScale = new Vector3(3f, 2f, 1f);
         moved.transform.rotation = Quaternion.Euler(0f, 0f, 90f);
         Expect.That(Added(plain).SequenceEqual(Added(moved)), "noise in the world ignores the object's scale and rotation");
+    }
+
+    private static void NoiseIsStoredUnscaledAndUnturnedInLocalSpace()
+    {
+        var moved = Noisy(1f);
+        moved.transform.localScale = new Vector3(3f, 2f, 1f);
+        moved.transform.rotation = Quaternion.Euler(0f, 0f, 90f);
+        Expect.That(moved.main.simulationSpace == ParticleSystemSimulationSpace.Local, "a new system is in local space");
+        Expect.That(Added(Noisy(1f)).SequenceEqual(Added(moved)), "noise in local space is stored unscaled and unturned");
     }
 
     private static void TheNoiseScrollsWithoutWrappingWithTheLoop()

@@ -97,6 +97,12 @@ impl DrawRecording {
         operation: &TypedOperation,
         registry: &super::ResourceRegistry,
     ) -> Option<Arc<Admitted>> {
+        // A recording that was never admitted holds no snapshot. Its lock is left alone because
+        // the first lock of a macOS mutex allocates, once for every new operation.
+        if !self.0.admissions.load(Ordering::Relaxed) {
+            encode_stats::add(Count::DrawsFresh, 1);
+            return None;
+        }
         let snapshot = self.0.admitted.lock().ok().and_then(|slot| slot.clone());
         let reason = match snapshot {
             Some(admitted)
@@ -106,8 +112,7 @@ impl DrawRecording {
                 return Some(admitted);
             }
             Some(_) => Count::DrawsChanged,
-            None if self.0.admissions.load(Ordering::Relaxed) => Count::DrawsUnremembered,
-            None => Count::DrawsFresh,
+            None => Count::DrawsUnremembered,
         };
         encode_stats::add(reason, 1);
         None

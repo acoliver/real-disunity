@@ -429,15 +429,19 @@ fn fresh_non_overlapping_runs_share_one_scratch_pass() {
         "all four runs load and store in one batch"
     );
     assert_eq!(
-        adapted.report.built_by_kind["SetRenderTarget"], 2,
-        "one atlas bind and one shared scratch bind"
+        adapted.report.built_by_kind["SetRenderTarget"], 3,
+        "one atlas bind, one scratch bind for its clear and one shared scratch bind"
     );
     let clears: Vec<_> = records
         .iter()
         .filter(|record| matches!(record, Record::Clear { .. }))
         .map(Record::target)
         .collect();
-    assert_eq!(clears, [Some(atlas_target)], "clear only the atlas, once");
+    assert_eq!(
+        clears,
+        [Some(atlas_target), Some(scratch_target)],
+        "clear the atlas and the scratch target once each"
+    );
 
     let atlas = flush_atlas(&frame, snapshot, &stored([]));
     for (number, run) in layers.runs.iter().enumerate() {

@@ -322,18 +322,6 @@ impl<'a> UiSchedule<'a> {
                 None,
                 None,
             );
-            mapper.map_work(
-                at,
-                &OffscreenWork::SetRenderTarget {
-                    color: vec![TargetRef::Render(atlas_id())],
-                    depth: None,
-                    mip: 0,
-                    face: -1,
-                    slice: -1,
-                },
-                None,
-                None,
-            );
             self.cleared = true;
         }
         for (work, owner) in ui.scratch_work(runs) {

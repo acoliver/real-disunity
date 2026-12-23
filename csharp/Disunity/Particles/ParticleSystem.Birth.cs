@@ -18,6 +18,9 @@ public sealed partial class ParticleSystem
     {
         private uint _state = seed;
 
+        /// <summary>The seed the numbers began from.</summary>
+        public uint Seed { get; } = seed;
+
         public uint Next()
         {
             unchecked

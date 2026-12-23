@@ -114,28 +114,41 @@ public sealed partial class ParticleSystem : NativeComponent
     public void Simulate(float t, bool withChildren, bool restart) => Simulate(t, withChildren, restart, true);
 
     /// <summary>
-    /// Advances <see cref="time"/> by <paramref name="t"/> seconds, from 0 after clearing when
-    /// <paramref name="restart"/> is set. The play state does not change. It does not yet emit or age particles, so
-    /// <paramref name="fixedTimeStep"/> has no effect.
+    /// Advances the system by <paramref name="t"/> seconds: its particles age and move, its time advances and it
+    /// emits, also when it is stopped or paused. The play state does not change. With <paramref name="restart"/> it
+    /// first removes the particles and returns the time, start delay, emission and random numbers to their beginning,
+    /// so equal calls give equal particles. It does not prewarm. With <paramref name="fixedTimeStep"/> it steps by
+    /// <see cref="Time.fixedDeltaTime"/> with one shorter last step, and otherwise takes one step. A negative or
+    /// infinite time throws.
     /// </summary>
     public void Simulate(float t, bool withChildren, bool restart, bool fixedTimeStep)
     {
-        if (!(t >= 0f)) throw new ArgumentOutOfRangeException(nameof(t), t, "the simulated time is not negative");
+        if (!(t >= 0f && float.IsFinite(t))) throw new ArgumentOutOfRangeException(nameof(t), t, "the simulated time is finite and not negative");
         Each(withChildren, system =>
         {
-            if (restart)
-            {
-                system._particles.Clear();
-                system._time = 0f;
-            }
-            system._time = system.Wrap(system._time + t);
+            if (restart) system.Restart();
+            if (fixedTimeStep) system.StepFixed(t);
+            else system.Step(t);
         });
     }
 
-    /// <summary>Does not emit yet, so it adds no particles. A negative count throws.</summary>
+    private void Restart()
+    {
+        _particles.Clear();
+        ResetEmission();
+        _random = new Generator(_random.Seed);
+    }
+
+    /// <summary>Adds <paramref name="count"/> particles at once, born with the start values of the current time, up to
+    /// <c>main.maxParticles</c> in all. It does so in any play state, also while the emission module is off. A
+    /// negative count throws.</summary>
     public void Emit(int count)
     {
         if (count < 0) throw new ArgumentOutOfRangeException(nameof(count), count, "the emit count is not negative");
+        var duration = main.duration;
+        var cycle = duration > 0f ? _time / duration : 0f;
+        var added = Math.Min(count, main.maxParticles - _particles.Count);
+        for (var i = 0; i < added; i++) _particles.Add(NewParticle(cycle));
     }
 
     /// <summary>True while the system plays or is paused, or holds particles.</summary>

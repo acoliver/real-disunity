@@ -105,9 +105,12 @@ impl GraphicsState {
     /// first record of the take on.
     pub(super) fn clear_global_values(&mut self) {
         self.keep_global_start();
+        // The cleared start and the cleared state can differ in keywords, so each takes a
+        // generation that no earlier state has had.
+        self.global.generation += 1;
         if let Some(start) = &mut self.global_start {
             start.properties = super::ShaderProperties::default();
-            start.generation += 1;
+            start.generation = self.global.generation;
         }
         self.global.properties = super::ShaderProperties::default();
         self.global.generation += 1;

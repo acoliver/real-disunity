@@ -58,6 +58,31 @@ fn fixture_target(root: &Path) -> PathBuf {
     target.join("fixture")
 }
 
+/// The file name of a native library this workspace builds, on this platform.
+fn native_library(crate_name: &str) -> String {
+    format!(
+        "{}{crate_name}{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    )
+}
+
+/// Copies the engine library and its substitute plugin out of `debug` into a directory of their
+/// own and returns the engine library's copy. The managed run loads that copy while it builds the
+/// Rust console host, which links the engine library in `debug` again; Windows cannot replace a
+/// library a process holds open, and the copy keeps the two apart. The substitute sits beside it
+/// because the managed side looks for substitutes in the engine library's directory.
+fn private_libraries(debug: &Path) -> PathBuf {
+    let directory = debug.join("managed-fixture-libraries");
+    std::fs::create_dir_all(&directory).expect("create the private library directory");
+    for name in ["worldrunner_disunity_ffi", "worldrunner_silent_wwise"] {
+        let file = native_library(name);
+        std::fs::copy(debug.join(&file), directory.join(&file))
+            .unwrap_or_else(|error| panic!("copy {file}: {error}"));
+    }
+    directory.join(native_library("worldrunner_disunity_ffi"))
+}
+
 fn build_fixture(root: &Path) -> ManagedHostConfig {
     let target = fixture_target(root);
     run(
@@ -75,11 +100,7 @@ fn build_fixture(root: &Path) -> ManagedHostConfig {
             .env("CARGO_TARGET_DIR", &target)
             .current_dir(root),
     );
-    let library = format!(
-        "{}worldrunner_disunity_ffi{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_SUFFIX
-    );
+    let library = private_libraries(&target.join("debug"));
     let dotnet = std::env::var_os("DOTNET_HOST_PATH").unwrap_or_else(|| "dotnet".into());
     // The console build also produces its PortableFixture project reference.
     run(Command::new(&dotnet)
@@ -89,7 +110,7 @@ fn build_fixture(root: &Path) -> ManagedHostConfig {
         // GraphicsTestHost launches Cargo for managed_console; it must inherit the same target.
         .env("CARGO_TARGET_DIR", &target)
         .arg(root.join("csharp/Disunity.Tests/bin/Debug/net8.0/Disunity.Tests.dll"))
-        .arg(target.join("debug").join(library)));
+        .arg(library));
     let managed = root.join("csharp/PortableFixture/bin/Debug/net8.0");
     ManagedHostConfig {
         runtime_config: managed.join("PortableFixture.runtimeconfig.json"),

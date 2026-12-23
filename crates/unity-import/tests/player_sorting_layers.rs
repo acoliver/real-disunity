@@ -83,6 +83,12 @@ fn carries_authored_rendering_layer_names_separately_from_ordinary_layers() {
 }
 
 #[test]
+fn an_absent_tag_manager_leaves_rendering_names_unconfigured() {
+    let json = plan(&[], None, &[]);
+    assert!(json.get("rendering_layers").is_none());
+}
+
+#[test]
 fn carries_the_sorting_layers_in_drawing_order_with_their_ids() {
     let json = plan(
         &[],

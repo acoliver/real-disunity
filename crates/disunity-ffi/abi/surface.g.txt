@@ -3,6 +3,18 @@
 fn disunity_abi_check(revision: u32) -> DisunityResult
 fn disunity_abi_version(out_version: *mut u32) -> DisunityResult
 fn disunity_active_pass_read(world: u64, output: *mut DisunityActivePass) -> DisunityResult
+fn disunity_animation_clip_register(world: u64, name: u64, length: f32, frame_rate: f32, wrap: u32, curves: *const DisunityTransformCurve, curve_count: u32, unsupported: *const DisunityUnsupportedCurve, unsupported_count: u32, output: *mut u64) -> DisunityResult
+fn disunity_animation_controller_register(world: u64, name: u64, states: *const DisunityControllerState, state_count: u32, default_state: u32, output: *mut u64) -> DisunityResult
+fn disunity_animator_controller_write(world: u64, handle: u64, controller: u64) -> DisunityResult
+fn disunity_animator_diagnostics_count(world: u64, handle: u64, output: *mut u32) -> DisunityResult
+fn disunity_animator_has_state(world: u64, handle: u64, state_hash: i32, output: *mut u32) -> DisunityResult
+fn disunity_animator_pause(world: u64, handle: u64) -> DisunityResult
+fn disunity_animator_play(world: u64, handle: u64, state_hash: i32, normalized_time: f32) -> DisunityResult
+fn disunity_animator_play_fixed(world: u64, handle: u64, state_hash: i32, fixed_time: f32) -> DisunityResult
+fn disunity_animator_resume(world: u64, handle: u64) -> DisunityResult
+fn disunity_animator_speed_read(world: u64, handle: u64, output: *mut f32) -> DisunityResult
+fn disunity_animator_speed_write(world: u64, handle: u64, speed: f32) -> DisunityResult
+fn disunity_animator_state_read(world: u64, handle: u64, output: *mut DisunityAnimatorState) -> DisunityResult
 fn disunity_asset_activate(world: u64, identity: u64, output: *mut crate::scheduling::DisunityAdvance) -> DisunityResult
 fn disunity_asset_alive(world: u64, identity: u64, alive: *mut u32) -> DisunityResult
 fn disunity_asset_create(world: u64, identity: u64) -> DisunityResult
@@ -309,6 +321,7 @@ reason Ui = 13
 reason WrongCallback = 3
 record DisunityActivePass: size 16, align 8 { material: u64 @0, pass: u32 @8, active: u32 @12 }
 record DisunityAdvance: size 32, align 8 { kind: u32 @0, message: u32 @4, ticket: u64 @8, script: u64 @16, frame: u64 @24 }
+record DisunityAnimatorState: size 56, align 8 { present: u32 @0, short_name_hash: i32 @4, full_path_hash: i32 @8, clip: u64 @16, time: f64 @24, normalized_time: f64 @32, length: f32 @40, looping: u32 @44, speed: f32 @48 }
 record DisunityBody2d: size 40, align 4 { kind: u32 @0, enabled: u32 @4, mass: f32 @8, velocity_x: f32 @12, velocity_y: f32 @16, angular_velocity: f32 @20, gravity_scale: f32 @24, freeze_rotation: u32 @28, freeze_position: u32 @32, restitution: f32 @36 }
 record DisunityBounds: size 24, align 4 { min_x: f32 @0, min_y: f32 @4, min_z: f32 @8, max_x: f32 @12, max_y: f32 @16, max_z: f32 @20 }
 record DisunityBuffer: size 16, align 8 { handle: u64 @0, length: u32 @8 }
@@ -328,7 +341,9 @@ record DisunityComputeGlobalTexture: size 8, align 4 { name_length: u32 @0, glob
 record DisunityComputeKernel: size 20, align 4 { name_offset: u32 @0, name_length: u32 @4, size_x: u32 @8, size_y: u32 @12, size_z: u32 @16 }
 record DisunityComputeShaderDesc: size 24, align 8 { path_id: i64 @0, name_length: u32 @8, file_length: u32 @12, kernel_count: u32 @16 }
 record DisunityComputeShaderInfo: size 32, align 8 { path_id: i64 @0, name_length: u32 @8, file_length: u32 @12, kernel_count: u32 @16, text_length: u32 @20, generation: u64 @24 }
+record DisunityControllerState: size 24, align 8 { short_name_hash: i32 @0, full_path_hash: i32 @4, clip: u64 @8, speed: f32 @16 }
 record DisunityCoverage: size 24, align 8 { identity: u64 @0, width: u32 @8, height: u32 @12, length: u32 @16 }
+record DisunityCurve: size 16, align 8 { channel: u32 @0, count: u32 @4, keys: u64 @8 }
 record DisunityDrawBatch: size 88, align 8 { mesh: u64 @0, material: u64 @8, buffer: u64 @16, offset: u64 @24, size: u64 @32, submesh: u32 @40, pass: i32 @44, metadata_count: u32 @48, names_len: u32 @52, visible_count: u32 @56, tags_len: u32 @60, layer: u32 @64, list: u64 @72, split_visibility_mask: u32 @80, flags: u32 @84 }
 record DisunityDrawRendererList: size 48, align 8 { cull: u64 @0, override_material: u64 @8, queue_min: i32 @16, queue_max: i32 @20, layer_mask: u32 @24, rendering_layer_mask: u32 @28, sorting: u32 @32, per_object: u32 @36, override_pass: i32 @40, tags_len: u32 @44 }
 record DisunityDrawnMaterial: size 24, align 8 { r: f32 @0, g: f32 @4, b: f32 @8, a: f32 @12, texture: u64 @16 }
@@ -338,6 +353,7 @@ record DisunityGlyphMetrics: size 20, align 4 { width: f32 @0, height: f32 @4, b
 record DisunityGlyphPair: size 12, align 4 { first: u32 @0, second: u32 @4, x_advance: f32 @8 }
 record DisunityGlyphRender: size 36, align 4 { glyph: u32 @0, mode: u32 @4, padding: u32 @8, x: u32 @12, y: u32 @16, width: u32 @20, height: u32 @24, atlas_width: u32 @28, atlas_height: u32 @32 }
 record DisunityInputAxis: size 32, align 4 { negative: u32 @0, positive: u32 @4, alt_negative: u32 @8, alt_positive: u32 @12, gravity: f32 @16, sensitivity: f32 @20, dead: f32 @24, flags: u32 @28 }
+record DisunityKey: size 28, align 4 { time: f32 @0, value: f32 @4, in_slope: f32 @8, out_slope: f32 @12, in_weight: f32 @16, out_weight: f32 @20, weighted_mode: u32 @24 }
 record DisunityLight: size 104, align 8 { cookie_texture: u64 @0, enabled: u32 @8, kind: u32 @12, r: f32 @16, g: f32 @20, b: f32 @24, a: f32 @28, intensity: f32 @32, range: f32 @36, spot_angle: f32 @40, inner_spot_angle: f32 @44, shadows: u32 @48, shadow_strength: f32 @52, shadow_bias: f32 @56, shadow_normal_bias: f32 @60, shadow_near_plane: f32 @64, culling_mask: u32 @68, rendering_layer_mask: u32 @72, bounce_intensity: f32 @76, color_temperature: f32 @80, use_color_temperature: u32 @84, cookie_size: f32 @88, lightmap_bake_type: u32 @92, shadow_resolution: i32 @96 }
 record DisunityMaterialInfo: size 32, align 8 { shader: u64 @0, render_queue: i32 @8, keyword_count: u32 @12, disabled_pass_count: u32 @16, generation: u64 @24 }
 record DisunityMatrix: size 64, align 4 { m0: f32 @0, m1: f32 @4, m2: f32 @8, m3: f32 @12, m4: f32 @16, m5: f32 @20, m6: f32 @24, m7: f32 @28, m8: f32 @32, m9: f32 @36, m10: f32 @40, m11: f32 @44, m12: f32 @48, m13: f32 @52, m14: f32 @56, m15: f32 @60 }
@@ -380,6 +396,8 @@ record DisunityTileCell: size 12, align 4 { x: i32 @0, y: i32 @4, tile: u32 @8 }
 record DisunityTilemap: size 52, align 4 { enabled: u32 @0, sorting_layer: i32 @4, sorting_order: i32 @8, r: f32 @12, g: f32 @16, b: f32 @20, a: f32 @24, cell_x: f32 @28, cell_y: f32 @32, gap_x: f32 @36, gap_y: f32 @40, anchor_x: f32 @44, anchor_y: f32 @48 }
 record DisunityTime: size 40, align 8 { unscaled_delta: f64 @0, unscaled_time: f64 @8, smooth_delta: f64 @16, time_scale: f64 @24, maximum_delta: f64 @32 }
 record DisunityTransform: size 40, align 4 { x: f32 @0, y: f32 @4, z: f32 @8, qx: f32 @12, qy: f32 @16, qz: f32 @20, qw: f32 @24, sx: f32 @28, sy: f32 @32, sz: f32 @36 }
+record DisunityTransformCurve: size 24, align 8 { path: u64 @0, target: u32 @8, curve_count: u32 @12, curves: u64 @16 }
 record DisunityUiDraw: size 296, align 8 { kind: u32 @0, hierarchy_order: u64 @8, clip_x: u32 @16, clip_y: u32 @20, clip_width: u32 @24, clip_height: u32 @28, triangle_u0: f32 @32, triangle_v0: f32 @36, triangle_u1: f32 @40, triangle_v1: f32 @44, triangle_u2: f32 @48, triangle_v2: f32 @52, corner_colors_present: u32 @56, corner_0_r: f32 @60, corner_0_g: f32 @64, corner_0_b: f32 @68, corner_0_a: f32 @72, corner_1_r: f32 @76, corner_1_g: f32 @80, corner_1_b: f32 @84, corner_1_a: f32 @88, corner_2_r: f32 @92, corner_2_g: f32 @96, corner_2_b: f32 @100, corner_2_a: f32 @104, corner_3_r: f32 @108, corner_3_g: f32 @112, corner_3_b: f32 @116, corner_3_a: f32 @120, distance_mode: u32 @124, distance_spread: f32 @128, distance_radius: f32 @132, effect_r: f32 @136, effect_g: f32 @140, effect_b: f32 @144, effect_a: f32 @148, texture_kind: u32 @152, canvas_layer: u32 @156, material: u64 @160, material_generation: u64 @168, canvas_camera_world: u64 @176, canvas_camera_slot: u32 @184, canvas_camera_generation: u32 @188, corner_0_uv0_z: f32 @192, corner_0_uv0_w: f32 @196, corner_0_uv1_x: f32 @200, corner_0_uv1_y: f32 @204, corner_0_uv1_z: f32 @208, corner_0_uv1_w: f32 @212, corner_1_uv0_z: f32 @216, corner_1_uv0_w: f32 @220, corner_1_uv1_x: f32 @224, corner_1_uv1_y: f32 @228, corner_1_uv1_z: f32 @232, corner_1_uv1_w: f32 @236, corner_2_uv0_z: f32 @240, corner_2_uv0_w: f32 @244, corner_2_uv1_x: f32 @248, corner_2_uv1_y: f32 @252, corner_2_uv1_z: f32 @256, corner_2_uv1_w: f32 @260, corner_3_uv0_z: f32 @264, corner_3_uv0_w: f32 @268, corner_3_uv1_x: f32 @272, corner_3_uv1_y: f32 @276, corner_3_uv1_z: f32 @280, corner_3_uv1_w: f32 @284, canvas_world_per_pixel: f32 @288 }
 record DisunityUiGraphicInfo: size 24, align 8 { texture: u64 @0, vertex_count: u32 @8, index_count: u32 @12, texture_kind: u32 @16, padding: u32 @20 }
 record DisunityUiVertex: size 72, align 4 { x: f32 @0, y: f32 @4, z: f32 @8, u: f32 @12, v: f32 @16, r: f32 @20, g: f32 @24, b: f32 @28, a: f32 @32, uv0_z: f32 @36, uv0_w: f32 @40, uv1_x: f32 @44, uv1_y: f32 @48, uv1_z: f32 @52, uv1_w: f32 @56, normal_x: f32 @60, normal_y: f32 @64, normal_z: f32 @68 }
+record DisunityUnsupportedCurve: size 8, align 8 { text: u64 @0 }

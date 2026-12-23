@@ -10,23 +10,6 @@ fn context() -> (wgpu::Device, wgpu::Queue) {
     (gpu.device, gpu.queue)
 }
 
-/// One pool per authority, started once and shared by its clones, so frames never start threads.
-#[test]
-fn an_authority_starts_one_render_task_pool_for_all_its_clones() {
-    let (_, queue) = context();
-    let authority = SubmissionAuthority::new(queue);
-    let clone = authority.clone();
-    let tasks = Arc::clone(authority.tasks());
-    let logical = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-    assert_eq!(tasks.threads(), logical.saturating_sub(2).max(1));
-    for _ in 0..10 {
-        assert!(Arc::ptr_eq(authority.tasks(), &tasks));
-        assert!(Arc::ptr_eq(clone.tasks(), &tasks));
-        assert_eq!(tasks.run_indexed(5, 3, |index| index), [0, 1, 2, 3, 4]);
-    }
-    assert_eq!(tasks.threads_started(), tasks.threads());
-}
-
 #[test]
 fn frame_identity_excludes_cancelled_and_unrelated_preparations() {
     let (device, queue) = context();
@@ -620,4 +603,15 @@ fn dropping_the_last_authority_runs_every_pushed_job() {
     releaser.join().unwrap();
     assert!(copied.is_submitted());
     assert_eq!(read_mapped(&device, &readback, &copied), [9, 8, 7, 6]);
+}
+
+#[test]
+fn a_job_system_thread_has_no_transaction_to_look_up() {
+    let jobs = worldrunner_jobs::JobSystem::new(2);
+    assert!(Publications::current().is_none());
+    let refused = jobs.run_indexed(4, 2, |_| {
+        std::panic::catch_unwind(Publications::current).is_err()
+    });
+    assert_eq!(refused, [true; 4]);
+    assert!(Publications::current().is_none());
 }

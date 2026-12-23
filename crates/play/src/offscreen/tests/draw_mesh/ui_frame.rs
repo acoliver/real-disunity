@@ -48,6 +48,7 @@ pub(super) mod coverage;
 pub(super) mod globals;
 pub(super) mod overlay_globals;
 mod placement;
+pub(super) mod sampling;
 pub(super) mod screen_space;
 mod shader_inputs;
 

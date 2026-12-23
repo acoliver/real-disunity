@@ -111,6 +111,29 @@ fn references_resolve_in_layout_order_including_discarded_fields() {
     );
 }
 
+#[test]
+fn repeated_records_create_no_intermediate_json_backings() {
+    let record = Value::Struct(vec![
+        ("name", Value::String("sample".into())),
+        ("n", Value::Int(42)),
+    ]);
+    let fields = vec![("rows", Value::Array(vec![record; 512]))];
+    let mut bytes = Vec::new();
+    write_fields(
+        &mut bytes,
+        &"Owner",
+        &fields,
+        |_| unreachable!(),
+        &mut Vec::new(),
+    )
+    .unwrap();
+    let rows = [r#"{"n":"42","name":"sample"}"#; 512].join(",");
+    assert_eq!(
+        String::from_utf8(bytes).unwrap(),
+        format!("{{\"rows\":[{rows}]}}")
+    );
+}
+
 fn node(
     rid: i64,
     class: &'static str,

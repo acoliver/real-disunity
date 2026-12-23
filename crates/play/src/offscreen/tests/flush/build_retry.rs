@@ -9,7 +9,7 @@ use super::*;
 use crate::offscreen::tests::flush::{
     camera_and_renderer, half_quad, host_with_budget, record_render,
 };
-use crate::offscreen::tests::gpu::{Quad, SIDE, shader};
+use crate::offscreen::tests::gpu::{Quad, SIDE, shader, vector};
 use crate::offscreen::tests::support::{material, render_texture, snapshot, world};
 
 const BIG: u32 = 128;
@@ -22,6 +22,8 @@ struct Segment {
     report: Report,
     expected_kept: usize,
     live: u64,
+    unchanged_reused: u64,
+    unchanged_selected: u64,
 }
 
 /// Flushes a blit into a `BIG` render texture when `hold_unnamed`, so that the host holds storage
@@ -58,13 +60,48 @@ fn segment(budget: u64, hold_unnamed: bool) -> Segment {
     records.push(copy);
     let expected_kept = records.iter().filter(|record| !is_state(record)).count();
     let mut report = Report::default();
-    let built = host.build_segment(&mut adapted.frame, records, &mut report);
+    let built = host.build_segment(&mut adapted.frame, records.clone(), 11, &mut report);
     let live = host.runtime.live_bytes();
+    if built.is_err() {
+        return Segment {
+            built,
+            report,
+            expected_kept,
+            live,
+            unchanged_reused: 0,
+            unchanged_selected: 0,
+        };
+    }
+    let before_unchanged = host.test_runtime_stats();
+    let mut unchanged_report = Report::default();
+    let unchanged = host.build_segment(&mut adapted.frame, records, 11, &mut unchanged_report);
+    assert!(unchanged.is_ok(), "{:?}", unchanged_report.failures);
+    let after_unchanged = host.test_runtime_stats();
+    vector(&mut world, material, "_Tint", [0.75, 0.0, 0.0, 1.0]);
+    record_render(&mut world, camera, height);
+    let mut changed = adapt(&mut host, &snapshot(&mut world));
+    let (_, changed_source) = camera_record(&changed.frame);
+    let changed_copy = matching_copy(&mut changed.frame, changed_source, ids::ui_snapshot(10));
+    changed.frame.records.push(changed_copy);
+    let changed_records = changed.frame.records.clone();
+    let before_changed = host.test_runtime_stats();
+    let mut changed_report = Report::default();
+    let changed_build =
+        host.build_segment(&mut changed.frame, changed_records, 11, &mut changed_report);
+    assert!(changed_build.is_ok(), "{:?}", changed_report.failures);
+    let after_changed = host.test_runtime_stats();
+    assert!(
+        after_changed.blocks_packed > before_changed.blocks_packed,
+        "changed material must build fresh constants for the retained later slot: {before_changed:?} -> {after_changed:?}"
+    );
+    assert!(after_changed.plans_reused > before_changed.plans_reused);
     Segment {
         built,
         report,
         expected_kept,
         live,
+        unchanged_reused: after_unchanged.plans_reused - before_unchanged.plans_reused,
+        unchanged_selected: after_unchanged.plans_selected - before_unchanged.plans_selected,
     }
 }
 
@@ -110,6 +147,14 @@ fn a_refused_build_gives_back_what_the_snapshot_does_not_name_and_keeps_its_snap
     );
     assert_eq!(tight.report.reclaimed.targets, 1);
     assert!(tight.report.reclaimed.bytes > 0);
+    assert!(
+        tight.unchanged_reused > 0,
+        "the later slot is reused after reclaim"
+    );
+    assert_eq!(
+        tight.unchanged_selected, 0,
+        "unchanged later slot selects nothing"
+    );
 }
 
 #[test]

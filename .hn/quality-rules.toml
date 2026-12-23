@@ -42,6 +42,7 @@ forbidden_names = ["worldrunner-render-gpu", "worldrunner-render-scene", "worldr
 "worldrunner-material" = "foundation"
 "worldrunner-import-schema" = "foundation"
 "worldrunner-script" = "foundation"
+"worldrunner-jobs" = "foundation"
 "worldrunner-camera" = "foundation"
 "worldrunner-unity-serialized" = "foundation"
 "worldrunner-disunity-ffi" = "foundation"

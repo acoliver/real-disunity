@@ -1,8 +1,9 @@
 //! Test-only hooks of this module's types, kept out of the production impls.
 
-use super::*;
+use super::Renderer;
 
 impl Renderer {
+    #[cfg(test)]
     pub(crate) fn stock_plan_statistics(
         &self,
     ) -> worldrunner_render_scene::compositor::StockPlanStatistics {
@@ -17,6 +18,7 @@ impl Renderer {
 }
 
 /// What a test arranges for the next frames the renderer records.
+#[cfg(test)]
 #[derive(Default)]
 pub(crate) struct RenderHooks {
     /// Held at the start of every frame until the test opens it.
@@ -25,6 +27,7 @@ pub(crate) struct RenderHooks {
     pub(crate) panic_once: bool,
 }
 
+#[cfg(test)]
 impl RenderHooks {
     pub(super) fn run(&mut self) {
         if let Some(gate) = &self.gate {

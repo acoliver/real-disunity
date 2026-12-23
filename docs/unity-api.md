@@ -442,15 +442,17 @@ The 3D types are defined so that scripts that mention them compile, and they beh
   A player's plan gives a skinned renderer bones, from the prefab or from the avatar of its animator, so a renderer a player plans throws like any renderer with bones; a renderer the plan leaves without bones copies its mesh.
   A clone keeps the mesh and settings and points `rootBone` and `bones` at the clones of the original's where those are in the cloned hierarchy
 - `ParticleSystem`: A native component that requires a `ParticleSystemRenderer`, which `AddComponent` adds first.
-  The engine does not simulate (the engine's choice for now): the system tracks `isPlaying`, `isPaused`, `isStopped`, `isEmitting` and `time`, stores every module value, and emits no particle, so `Emit(int)` adds nothing and `particleCount` is 0.
-  `Play`, `Pause`, `Stop` (default `StopEmitting`; `StopEmittingAndClear` removes particles), `Clear`, `Simulate` (advances `time`, from 0 after clearing with `restart`, leaves the play state) and `IsAlive` take `withChildren` and reach child systems.
+  The system stores every module value and simulates birth at the origin, rate over time, bursts, start delay, ageing and movement at the start speed; the rules here are the engine's choices, and the class documentation lists what is not simulated yet.
+  A looping system with `main.prewarm` starts as if it had run for one duration, without its start delay.
+  `Emit(int)` adds particles at once, up to `main.maxParticles`, in any play state.
+  `Play`, `Pause`, `Stop` (default `StopEmitting`; `StopEmittingAndClear` removes particles), `Clear`, `Simulate` (steps the system in any play state and leaves that state; with `restart` it first returns particles, time, emission and random numbers to their beginning) and `IsAlive` take `withChildren` and reach child systems.
   A system that `AddComponent` adds is stopped at time 0 whatever `main.playOnAwake` says; `Play` from stopped starts at 0 and from paused resumes.
   A system with `main.playOnAwake` set starts when its object becomes active in the hierarchy, by loading, `SetActive`, `SetParent` or `Instantiate`, before the scripts' `Awake` and `OnEnable` run.
   It stops when the object becomes inactive, and starts again from 0 on the next activation.
   `time` wraps at `main.duration` when looping and stops there otherwise.
-  `SetParticles(array, size, offset)` stores particles (the first `offset` kept, then `size` given ones, up to `main.maxParticles`); they do not age or move and `GetParticles(array, size, offset)` returns them.
+  `SetParticles(array, size, offset)` stores particles (the first `offset` kept, then `size` given ones, up to `main.maxParticles`); they age and move like any other and `GetParticles(array, size, offset)` returns them.
   The modules `main`, `emission`, `shape`, `velocityOverLifetime`, `colorOverLifetime`, `sizeOverLifetime`, `noise`, `trails`, `customData` and `textureSheetAnimation` are structs that read and write the system's settings, so a copy writes through.
-  Settings and particles live on the managed component and a clone copies them, with curves and gradients of its own; a custom simulation space in the cloned hierarchy points at the clone's.
+  Settings and particles live on the managed component. A clone copies the settings, with curves and gradients of its own, and none of the runtime state: it has no particles, is stopped at time 0 and has random numbers of its own, until play on awake starts it. This is the engine's choice. A custom simulation space in the cloned hierarchy points at the clone's.
   A player's plan also sets values that scripts cannot reach: bursts, and the rotation, inherited velocity, force, external force and velocity limit modules.
   Those members, sub emitters and `EmitParams` are not public
 - `ParticleSystem.Particle`, `ParticleSystem.MinMaxCurve`, `ParticleSystem.MinMaxGradient`: `Particle` holds position, velocity, lifetimes, start size and color, rotation and angular velocity (the z of the 3D values), seed and `GetCurrentSize` / `GetCurrentColor`, which apply the size and color over lifetime modules at the particle's age.

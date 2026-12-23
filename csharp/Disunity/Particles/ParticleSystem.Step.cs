@@ -96,8 +96,9 @@ public sealed partial class ParticleSystem
     /// lifetime has ended.</summary>
     private void AgeParticles(float seconds, int held)
     {
-        var live = held;
-        for (var i = held; i < _particles.Count; i++)
+        // A log handler may clear the system during a prewarm, which leaves fewer particles than were held.
+        var live = Math.Min(held, _particles.Count);
+        for (var i = live; i < _particles.Count; i++)
         {
             var particle = _particles[i];
             if (Survives(ref particle, seconds)) _particles[live++] = particle;

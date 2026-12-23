@@ -20,10 +20,10 @@ namespace UnityEngine;
 /// lifetime are applied when read, by <see cref="Particle.GetCurrentSize3D"/> and
 /// <see cref="Particle.GetCurrentColor"/>.</para>
 /// <para>The native component marks the object; settings and particles live on the managed component. A clone copies
-/// the settings, particles, play state and time, and starts with its own random numbers, start delay and emission
-/// fraction. A new system is stopped at time 0. With <c>main.playOnAwake</c> set it starts when its object goes from
-/// inactive to active in the hierarchy and stops when the object goes inactive; adding it to an active object does
-/// not start it. It requires a <see cref="ParticleSystemRenderer"/>, which <see cref="GameObject.AddComponent(Type)"/>
+/// the settings and none of the runtime state, which is the engine's choice: it has no particles, is stopped at time
+/// 0 and has random numbers of its own. A new system is stopped at time 0 too. With <c>main.playOnAwake</c> set a
+/// system starts when its object goes from inactive to active in the hierarchy, as an active clone's does, and stops
+/// when the object goes inactive; adding it to an active object does not start it. It requires a <see cref="ParticleSystemRenderer"/>, which <see cref="GameObject.AddComponent(Type)"/>
 /// adds first.</para>
 /// </summary>
 [RequireComponent(typeof(ParticleSystemRenderer))]
@@ -204,13 +204,9 @@ public sealed partial class ParticleSystem : NativeComponent
         foreach (var system in Children(withChildren)) action(system);
     }
 
-    internal override void CopyManagedState(NativeComponent source, Func<Object, Object> remap)
-    {
-        var original = (ParticleSystem)source;
-        _settings.CopyFrom(original._settings, remap);
-        _particles.AddRange(original._particles);
-        (_state, _time) = (original._state, original._time);
-    }
+    /// <summary>A clone takes the settings and none of the runtime state.</summary>
+    internal override void CopyManagedState(NativeComponent source, Func<Object, Object> remap) =>
+        _settings.CopyFrom(((ParticleSystem)source)._settings, remap);
 
     public MainModule main => new(_settings);
 

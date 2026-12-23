@@ -252,6 +252,16 @@ pub enum DrawError {
         "mesh {mesh} level {level} names declared vertex format {id}, which the scene does not declare"
     )]
     UnknownDeclaredFormat { mesh: usize, level: usize, id: u16 },
+    /// A level has more indices than a draw can name.
+    #[error("mesh {mesh} level {level} has {count} indices, beyond the 32-bit index count")]
+    IndexCount {
+        mesh: usize,
+        level: usize,
+        count: usize,
+    },
+    /// The declared levels need more unpack slots than 32-bit uniform offsets reach.
+    #[error("declared level unpack slot {slot} lies beyond the 32-bit uniform offsets")]
+    DeclaredUnpackSlot { slot: usize },
     /// A game material program the scene cannot draw with.
     #[error(transparent)]
     GameProgram(#[from] crate::object::GameMaterialProgramError),

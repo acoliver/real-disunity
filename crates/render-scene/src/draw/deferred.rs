@@ -3,12 +3,13 @@
 mod lighting;
 pub(crate) mod lighting_inputs;
 use lighting::Lighting;
-use worldrunner_render_gpu::census::{MemoryCensus, MemoryRefusal, ResourceClass, Tracked};
+use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 use worldrunner_render_post::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, FeatureDeclaration, FeaturePass,
     FrameError, PassDeclaration, PassEntry, PassSlot, ResourceRef,
 };
 use worldrunner_render_program::binding::ResourceLayout;
+use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::module::StageSource;
 use worldrunner_render_program::runtime::ImportTable;
 
@@ -155,8 +156,8 @@ impl Targets {
         census: &MemoryCensus,
         route: &DeferredRoute,
         size: [u32; 2],
-    ) -> Result<Self, MemoryRefusal> {
-        let target = |name: &'static str, format, usage| -> Result<_, MemoryRefusal> {
+    ) -> Result<Self, ProgramError> {
+        let target = |name: &'static str, format, usage| -> Result<_, ProgramError> {
             let texture = census.create_texture(
                 device,
                 name,
@@ -176,8 +177,7 @@ impl Targets {
                     view_formats: &[],
                 },
             )?;
-            let view = AttachmentView::new(ResourceRef::new(name), &texture)
-                .expect("a G-buffer target is an attachment");
+            let view = AttachmentView::new(ResourceRef::new(name), &texture)?;
             Ok((view, texture))
         };
         let sampled = wgpu::TextureUsages::RENDER_ATTACHMENT
@@ -260,12 +260,31 @@ impl Deferred {
         device: &wgpu::Device,
         census: &MemoryCensus,
         size: [u32; 2],
-    ) -> Result<(), MemoryRefusal> {
-        let mut targets = self.targets.write();
-        if targets.as_ref().is_none_or(|targets| targets.size != size) {
-            *targets = Some(Targets::new(device, census, &self.route, size)?);
-        }
-        Ok(())
+    ) -> Result<(), ProgramError> {
+        self.with_targets(device, census, size, |_| ())
+    }
+
+    /// Hands `read` the route's targets for a frame of `size`, making them when the size changed.
+    /// The old targets stay when making new ones fails.
+    fn with_targets<R>(
+        &self,
+        device: &wgpu::Device,
+        census: &MemoryCensus,
+        size: [u32; 2],
+        read: impl FnOnce(&Targets) -> R,
+    ) -> Result<R, ProgramError> {
+        let mut held = self.targets.write();
+        let targets = match held.take() {
+            Some(targets) if targets.size == size => targets,
+            old => match Targets::new(device, census, &self.route, size) {
+                Ok(targets) => targets,
+                Err(error) => {
+                    *held = old;
+                    return Err(error);
+                }
+            },
+        };
+        Ok(read(held.insert(targets)))
     }
 
     /// Adds the G-buffer pass to a frame of `size`, making its targets when the size changed.
@@ -287,18 +306,16 @@ impl Deferred {
             .is_some()
             .then(|| lighting_attachments(passes))
             .transpose()?;
-        self.prepare_targets(device, census, size)
-            .map_err(|error| FrameError::FeaturePreparation {
-                feature: "deferred G-buffer",
-                reason: error.to_string(),
-            })?;
-        let targets = self.targets.read();
-        let targets = targets.as_ref().expect("targets for the planned size");
-        targets.schedule(passes, views, declaration);
-        if let Some(attachments) = lit {
-            Self::schedule_lighting(targets, attachments, passes, declaration);
-        }
-        Ok(())
+        self.with_targets(device, census, size, |targets| {
+            targets.schedule(passes, views, declaration);
+            if let Some(attachments) = lit {
+                Self::schedule_lighting(targets, attachments, passes, declaration);
+            }
+        })
+        .map_err(|error| FrameError::FeaturePreparation {
+            feature: "deferred G-buffer",
+            reason: error.to_string(),
+        })
     }
 
     /// Adds the lighting pass, which takes over the load of the opaque pass's `color` and `depth`.

@@ -12,6 +12,7 @@ use worldrunner_render_program::runtime::{
 use worldrunner_render_program::variant::FeatureSet;
 
 use super::PreparedObjects;
+use crate::draw::DrawError;
 use crate::object::declared_layout::declared_layout;
 use crate::object::program::{Context, WeakContext};
 use crate::object::{GameMaterialProgram, GameMaterialPrograms};
@@ -63,35 +64,33 @@ impl DeclaredUnpack {
         device: &wgpu::Device,
         census: &worldrunner_render_gpu::census::MemoryCensus,
         scene: &worldrunner_render_plan::RenderScene,
-    ) -> Result<Self, worldrunner_render_gpu::census::MemoryRefusal> {
-        let stride = 16_u64.next_multiple_of(u64::from(
-            device.limits().min_uniform_buffer_offset_alignment,
-        ));
+    ) -> Result<Self, DrawError> {
+        let stride = 16_u32.next_multiple_of(device.limits().min_uniform_buffer_offset_alignment);
         let mut slots = Vec::new();
-        let mut bytes = Vec::new();
+        let mut values = Vec::new();
         for mesh in scene.geometry().meshes() {
             let mut levels = Vec::new();
             for lod in mesh.lods() {
-                let unpack = lod
+                let slot = lod
                     .declared_vertices()
-                    .map(|vertices| vertices.unpack.unwrap_or([1.0; 4]));
-                levels.push(unpack.map(|value| {
-                    let offset = u32::try_from(bytes.len()).expect("uniform offsets fit u32");
-                    bytes.resize(bytes.len() + usize::try_from(stride).unwrap(), 0);
-                    for (index, component) in value.into_iter().enumerate() {
-                        let start = usize::try_from(offset).unwrap() + index * 4;
-                        bytes[start..start + 4].copy_from_slice(&component.to_le_bytes());
-                    }
-                    (offset, value)
-                }));
+                    .map(|vertices| {
+                        let value = vertices.unpack.unwrap_or([1.0; 4]);
+                        let offset = slot_offset(values.len(), stride)?;
+                        values.push(value);
+                        Ok::<_, DrawError>((offset, value))
+                    })
+                    .transpose()?;
+                levels.push(slot);
             }
             slots.push(levels);
         }
-        if bytes.is_empty() {
-            bytes.resize(usize::try_from(stride).unwrap(), 0);
-            for (index, component) in [1.0_f32; 4].into_iter().enumerate() {
-                bytes[index * 4..index * 4 + 4].copy_from_slice(&component.to_le_bytes());
-            }
+        if values.is_empty() {
+            values.push([1.0; 4]);
+        }
+        let mut bytes = Vec::new();
+        for value in values {
+            bytes.extend(value.into_iter().flat_map(f32::to_le_bytes));
+            bytes.resize(bytes.len().next_multiple_of(stride as usize), 0);
         }
         let buffer = census.create_buffer_init(
             device,
@@ -377,6 +376,12 @@ impl PreparedObjects {
     }
 }
 
+fn slot_offset(slot: usize, stride: u32) -> Result<u32, DrawError> {
+    slot.checked_mul(stride as usize)
+        .and_then(|offset| u32::try_from(offset).ok())
+        .ok_or(DrawError::DeclaredUnpackSlot { slot })
+}
+
 fn prepare(
     runtime: &mut ProgramRuntime,
     context: &Context,
@@ -412,4 +417,18 @@ fn prepare(
         },
         context.signature()?,
     )
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::slot_offset;
+
+    #[test]
+    fn unpack_offsets_cover_the_last_uniform_value_and_refuse_the_next() {
+        assert!(matches!(slot_offset(0x00ff_ffff, 256), Ok(0xffff_ff00)));
+        assert!(matches!(
+            slot_offset(0x0100_0000, 256),
+            Err(super::DrawError::DeclaredUnpackSlot { slot: 0x0100_0000 })
+        ));
+    }
 }

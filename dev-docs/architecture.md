@@ -20,7 +20,9 @@ Every behavior has exactly one owner. When something is missing, extend its owne
 
 ## Crates
 
-The layer of each crate is declared in `crates/xtask/src/layers.rs`, and `cargo xtask policy` rejects dependencies that point the wrong way. The allowed directions are listed in [quality gates](quality-gates.md#dependency-and-layer-policy).
+`.hn/quality-rules.toml` assigns each engine crate to a layer. `cargo xtask policy` enforces the [allowed dependency directions](quality-gates.md#dependency-and-layer-policy).
+
+Among engine workspace members under `crates/`, only Graphics crates, `scene-viewer` and `play` may depend directly on `wgpu`. The check uses Cargo’s package name, so it also covers renamed and inherited dependencies. It checks optional, target-specific, build and development dependencies even when the current build does not use them. Games and external shells run their own dependency checks.
 
 | Layer | Crates |
 | --- | --- |

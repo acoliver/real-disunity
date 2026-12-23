@@ -696,3 +696,33 @@ mod canvas {
         assert_eq!(scene.frame().renderers.len(), 4);
     }
 }
+
+#[test]
+fn a_view_carries_its_renderers_component_in_every_take() {
+    let mut pair = pair();
+    let first = pair.scene.frame();
+    let components: Vec<_> = first.renderers.iter().map(|view| view.component).collect();
+    assert_eq!(components, [pair.a_renderer, pair.b_renderer]);
+
+    // A patched table keeps each view's component.
+    edit_renderer(&mut pair.scene.world, pair.a_renderer, |settings| {
+        settings.sorting_order = 4;
+    });
+    let patched = pair.scene.frame();
+    assert_eq!(patched.renderers[0].component, pair.a_renderer);
+    assert_eq!(patched.renderers[1].component, pair.b_renderer);
+    // A later take of the unchanged world gives the same renderers the same components.
+    let again = pair.scene.frame();
+    assert_eq!(again.renderers[0].component, pair.a_renderer);
+    assert_eq!(again.renderers[1].component, pair.b_renderer);
+}
+
+#[test]
+fn two_views_of_different_components_differ_even_when_all_else_matches() {
+    let pair = pair();
+    let mut scene = pair.scene;
+    let frame = scene.frame();
+    let mut other = frame.renderers[0].clone();
+    other.component = frame.renderers[1].component;
+    assert_ne!(other, frame.renderers[0]);
+}

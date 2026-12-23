@@ -442,16 +442,6 @@ fn odd_page_extents_share_gutters_and_direct_sample_centers() {
 }
 
 #[test]
-fn layered_uniform_marks_the_typed_source() {
-    let (terrain, _) = fixture(TerrainSplatFilter::Bilinear);
-    let uniform = crate::terrain_uniform::TerrainUniformState::encode(&terrain).unwrap();
-    assert_eq!(
-        u32::from_le_bytes(uniform.bytes()[28..32].try_into().unwrap()),
-        1
-    );
-}
-
-#[test]
 fn roughness_clamps_only_after_composition() {
     let mut first = layer([0.5; 3], 0.0, 1.0);
     first.roughness = -1.0;

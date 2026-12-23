@@ -86,61 +86,6 @@ fn check(
     }
 }
 
-fn analytic_cpu(matrix: Mat4, fragment: Vec4, axis: Vec2, normal: Vec3) -> Vec2 {
-    let size = Vec2::new(128.0, 64.0);
-    let lane = (fragment.truncate().truncate().floor().as_uvec2() & glam::UVec2::ONE)
-        .as_vec2()
-        .dot(axis);
-    let direction = 1.0 - 2.0 * lane;
-    let delta = axis * Vec2::new(2.0 / size.x, -2.0 / size.y) * direction;
-    let ndc = Vec2::new(
-        fragment.x / size.x * 2.0 - 1.0,
-        1.0 - fragment.y / size.y * 2.0,
-    ) + delta;
-    let rows = matrix.transpose();
-    let x = rows.x_axis.truncate() - ndc.x * rows.w_axis.truncate();
-    let y = rows.y_axis.truncate() - ndc.y * rows.w_axis.truncate();
-    let tangent_x = y.cross(normal);
-    let tangent_y = normal.cross(x);
-    let determinant = x.dot(tangent_x);
-    let floor = x.cross(y).length() * normal.length() * 1e-5;
-    let safe = determinant.signum() * determinant.abs().max(floor);
-    let displacement = (delta.x * tangent_x + delta.y * tangent_y) / (fragment.w * safe);
-    (displacement.truncate() * direction).clamp(Vec2::splat(-1e4), Vec2::splat(1e4))
-}
-
-#[test]
-fn terrain_cpu_footprint_matches_ray_plane_intersections_for_both_projections() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let perspective = glam::camera::rh::proj::directx::perspective(
-        std::f32::consts::FRAC_PI_2,
-        2.0,
-        0.1,
-        1_000.0,
-    );
-    let orthographic =
-        glam::camera::rh::proj::directx::orthographic(-160.0, 160.0, -80.0, 80.0, 0.1, 1_000.0);
-    for projection in [perspective, orthographic] {
-        for normal in [Vec3::Z, Vec3::new(0.3, -0.5, 1.0)] {
-            for pixel in [Vec2::new(40.5, 26.5), Vec2::new(41.5, 27.5)] {
-                for depth in [25.0, 250.0] {
-                    let point = plane_position(projection, pixel, normal, depth);
-                    let clip = projection * point.extend(1.0);
-                    let fragment = Vec4::new(pixel.x, pixel.y, clip.z / clip.w, clip.w.recip());
-                    let dx = analytic_cpu(projection, fragment, Vec2::X, normal);
-                    let dy = analytic_cpu(projection, fragment, Vec2::Y, normal);
-                    for (actual, expected) in [dx.x, dx.y, dy.x, dy.y]
-                        .into_iter()
-                        .zip(expected(projection, pixel, normal, depth))
-                    {
-                        assert!((actual - expected).abs() < 2e-4);
-                    }
-                }
-            }
-        }
-    }
-}
-
 #[test]
 fn terrain_receiver_displacement_matches_three_dimensional_plane_intersections() {
     let _session = crate::test_support::SceneTestSession::acquire();

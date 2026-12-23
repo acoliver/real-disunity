@@ -112,6 +112,7 @@ pub(super) fn filter(
         .prepare(device, |encoder, _| {
             maps = Some(preparation::encode(
                 device,
+                authority.census(),
                 encoder,
                 &view,
                 settings,

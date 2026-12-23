@@ -1,8 +1,14 @@
 //! Presented CPU geometry. Accepted edits never mutate the displayed snapshot.
 use super::{ObjectId, PickHit, RetainedEventHost, RetainedHost, RetainedUpdate, SceneObjectEdit};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 use worldrunner_camera::ResolvedView;
-use worldrunner_render_plan::{RenderScene, SceneObject};
+use worldrunner_render_plan::{PickIndex, RenderScene, SceneObject};
 
 /// A geometric hit against the last presented (or windowless captured) generation.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,8 +21,35 @@ pub struct RetainedPickHit {
 struct Snapshot {
     scene: Arc<RenderScene>,
     objects: BTreeMap<ObjectId, SceneObject>,
+    visible: BTreeMap<ObjectId, bool>,
+    /// Shared with the next presentation when it changes neither scene nor objects.
+    index: Arc<LazyIndex>,
     view: ResolvedView,
     generation: u64,
+}
+
+/// Spatial index of one scene and object table, built by the first pick that needs it so a
+/// presentation nobody picks against costs nothing.
+#[derive(Default)]
+struct LazyIndex {
+    built: OnceLock<PickIndex>,
+    builds: Arc<AtomicUsize>,
+}
+
+impl LazyIndex {
+    fn get(
+        &self,
+        snapshot_scene: &RenderScene,
+        objects: &BTreeMap<ObjectId, SceneObject>,
+    ) -> &PickIndex {
+        self.built.get_or_init(|| {
+            self.builds.fetch_add(1, Ordering::Relaxed);
+            PickIndex::new(
+                snapshot_scene,
+                objects.iter().map(|(&id, &object)| (id, object)),
+            )
+        })
+    }
 }
 /// The newest published geometry plus the way to bring the displayed snapshot up to it.
 /// The snapshot owns its own object table, and presenting replays the edits published since
@@ -25,14 +58,23 @@ struct Snapshot {
 pub(super) struct Picking {
     scene: Option<Arc<RenderScene>>,
     objects: BTreeMap<ObjectId, SceneObject>,
+    visible: BTreeMap<ObjectId, bool>,
+    since_presented_visible: BTreeMap<ObjectId, bool>,
     /// Final state of every object edited since the presented snapshot was last brought up to
     /// date; `None` means removed. Coalescing bounds it by the object count.
     since_presented: BTreeMap<ObjectId, Option<SceneObject>>,
     presented: Option<Snapshot>,
     pub(super) windowless: bool,
+    /// Indexes built over this host's lifetime, shared with every snapshot's lazy index.
+    index_builds: Arc<AtomicUsize>,
 }
 
 impl Picking {
+    #[cfg(test)]
+    pub(super) fn index_builds(&self) -> usize {
+        self.index_builds.load(Ordering::Relaxed)
+    }
+
     pub(super) fn initialize(
         &mut self,
         scene: Arc<RenderScene>,
@@ -40,7 +82,9 @@ impl Picking {
     ) {
         self.scene = Some(scene);
         self.objects = objects.clone();
+        self.visible.clear();
         self.since_presented.clear();
+        self.since_presented_visible.clear();
         self.presented = None;
     }
 
@@ -48,12 +92,19 @@ impl Picking {
         &self.objects
     }
 
-    fn publish(&mut self, update: RetainedUpdate, scene: Option<Arc<RenderScene>>) {
+    pub(super) fn published_visibility(&self) -> &BTreeMap<ObjectId, bool> {
+        &self.visible
+    }
+
+    pub(super) fn publish(&mut self, update: RetainedUpdate, scene: Option<Arc<RenderScene>>) {
         if scene.is_some() {
             self.scene = scene;
         }
         match update {
-            RetainedUpdate::Add { id, object } | RetainedUpdate::Replace { id, object } => {
+            RetainedUpdate::Add { id, object } => {
+                self.apply_edit(SceneObjectEdit::Add { id, object });
+            }
+            RetainedUpdate::Replace { id, object } => {
                 self.apply_edit(SceneObjectEdit::Replace { id, object });
             }
             RetainedUpdate::Remove(id) => self.apply_edit(SceneObjectEdit::Remove(id)),
@@ -67,38 +118,81 @@ impl Picking {
     }
 
     fn apply_edit(&mut self, edit: SceneObjectEdit) {
-        let (id, object) = match edit {
-            SceneObjectEdit::Add { id, object } | SceneObjectEdit::Replace { id, object } => {
-                (id, Some(object))
+        match edit {
+            SceneObjectEdit::SetVisible { id, visible } => {
+                self.visible.insert(id, visible);
+                if self.presented.is_some() {
+                    self.since_presented_visible.insert(id, visible);
+                }
             }
-            SceneObjectEdit::Remove(id) => (id, None),
-        };
-        match object {
-            Some(object) => self.objects.insert(id, object),
-            None => self.objects.remove(&id),
-        };
+            SceneObjectEdit::Add { id, object } => {
+                self.visible.remove(&id);
+                if self.presented.is_some() {
+                    self.since_presented_visible.insert(id, true);
+                }
+                self.apply_object(id, Some(object));
+            }
+            SceneObjectEdit::Replace { id, object } => self.apply_object(id, Some(object)),
+            SceneObjectEdit::Remove(id) => {
+                self.visible.remove(&id);
+                self.since_presented_visible.remove(&id);
+                self.apply_object(id, None);
+            }
+        }
+    }
+
+    fn apply_object(&mut self, id: ObjectId, object: Option<SceneObject>) {
+        if let Some(object) = object {
+            self.objects.insert(id, object);
+        } else {
+            self.objects.remove(&id);
+        }
         if self.presented.is_some() {
             self.since_presented.insert(id, object);
         }
     }
 
-    fn present(&mut self, view: &ResolvedView, generation: u64) {
-        let mut objects = match self.presented.take() {
-            Some(previous) => previous.objects,
-            None => self.objects.clone(),
+    pub(super) fn present(&mut self, view: &ResolvedView, generation: u64) {
+        let scene = self.scene.clone().expect("resolved initial scene");
+        let edited = !self.since_presented.is_empty() || !self.since_presented_visible.is_empty();
+        let (mut objects, mut visible, reusable) = match self.presented.take() {
+            Some(previous) => {
+                let same_scene = Arc::ptr_eq(&previous.scene, &scene);
+                (
+                    previous.objects,
+                    previous.visible,
+                    same_scene.then_some(previous.index),
+                )
+            }
+            None => (self.objects.clone(), self.visible.clone(), None),
         };
         for (id, object) in std::mem::take(&mut self.since_presented) {
-            match object {
-                Some(object) => objects.insert(id, object),
-                None => objects.remove(&id),
-            };
+            if let Some(object) = object {
+                objects.insert(id, object);
+            } else {
+                visible.remove(&id);
+                objects.remove(&id);
+            }
         }
+        visible.extend(std::mem::take(&mut self.since_presented_visible));
+        let index = reusable
+            .filter(|_| !edited)
+            .unwrap_or_else(|| self.new_index());
         self.presented = Some(Snapshot {
-            scene: self.scene.clone().expect("resolved initial scene"),
+            scene,
             objects,
+            visible,
+            index,
             view: *view,
             generation,
         });
+    }
+
+    fn new_index(&self) -> Arc<LazyIndex> {
+        Arc::new(LazyIndex {
+            built: OnceLock::new(),
+            builds: self.index_builds.clone(),
+        })
     }
 }
 
@@ -118,7 +212,7 @@ impl RetainedHost {
     pub fn pick(
         &self,
         point: [f64; 2],
-        include: impl FnMut(ObjectId) -> bool,
+        mut include: impl FnMut(ObjectId) -> bool,
     ) -> Option<RetainedPickHit> {
         let snapshot = self.picking.presented.as_ref()?;
         let viewport = snapshot.view.viewport();
@@ -134,11 +228,12 @@ impl RetainedHost {
             .view
             .screen_ray(glam::DVec2::from_array(point).as_vec2())
             .ok()?;
-        let hit = snapshot.scene.pick(
-            ray,
-            snapshot.objects.iter().map(|(&id, &object)| (id, object)),
-            include,
-        )?;
+        let index = snapshot.index.get(&snapshot.scene, &snapshot.objects);
+        let mut visible_include =
+            |id| snapshot.visible.get(&id).copied().unwrap_or(true) && include(id);
+        let hit = snapshot
+            .scene
+            .pick_indexed(ray, index, &mut visible_include)?;
         snapshot
             .view
             .contains_point(hit.point_meters)
@@ -146,29 +241,6 @@ impl RetainedHost {
                 generation: snapshot.generation,
                 hit,
             })
-    }
-
-    /// Publishes the queue front only after its renderer update succeeded.
-    pub(crate) fn publish_front(&mut self) {
-        use super::readiness::QueuedUpdate;
-        let front = self.readiness.publish_front();
-        match front.update {
-            QueuedUpdate::Edit(update) => self.picking.publish(update, front.pick_scene),
-            QueuedUpdate::ReplaceScene(candidate) => self.install_replacement(
-                candidate,
-                front.pick_scene.expect("validated replacement scene"),
-            ),
-        }
-    }
-
-    pub(crate) fn present_captured_pick(&mut self, view: &ResolvedView) {
-        if self.picking.windowless {
-            self.present_pick(view);
-        }
-    }
-
-    pub(crate) fn present_pick(&mut self, view: &ResolvedView) {
-        self.picking.present(view, self.readiness.published);
     }
 }
 impl RetainedEventHost<'_> {

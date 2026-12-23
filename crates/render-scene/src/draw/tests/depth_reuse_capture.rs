@@ -399,6 +399,7 @@ fn copy_bytes(
 fn unpack(device: &Device, buffer: &Buffer, row: u32, stride: u32) -> Vec<u8> {
     map_pixels(device, buffer)
         .chunks_exact(stride as usize)
-        .flat_map(|row_bytes| row_bytes[..row as usize].iter().copied())
-        .collect()
+        .map(|row_bytes| &row_bytes[..row as usize])
+        .collect::<Vec<_>>()
+        .concat()
 }

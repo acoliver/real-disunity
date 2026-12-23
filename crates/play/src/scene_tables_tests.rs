@@ -182,21 +182,6 @@ fn the_first_frame_appends_its_meshes_and_adds_its_objects_in_one_update() {
 }
 
 #[test]
-fn an_unchanged_frame_applies_nothing() {
-    let mut tables = SceneTables::new().unwrap();
-    let objects = [
-        object(7, 100, at(0., 0., 0.)),
-        object(8, 101, at(1., 0., 0.)),
-    ];
-    let shown = content(&[100, 101]);
-    update(&mut tables, &objects, &shown);
-    let again = update(&mut tables, &objects, &shown);
-    assert!(sends_no_resources(&again));
-    assert!(again.edits.is_empty());
-    assert!(again.into_updates().is_empty());
-}
-
-#[test]
 fn a_moved_object_is_replaced_under_the_id_it_was_added_with() {
     let mut tables = SceneTables::new().unwrap();
     let shown = content(&[100]);

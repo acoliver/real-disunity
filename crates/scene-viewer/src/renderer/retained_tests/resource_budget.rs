@@ -98,15 +98,27 @@ impl Budgeted {
 
     fn publish(&mut self) -> Result<(), crate::ViewerError> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
+        let result = self.publish_until_ready(deadline);
+        // Main applies the frame's effects after it, including the restore of a refused edit.
+        self.host.apply_render_effects();
+        result
+    }
+
+    fn publish_until_ready(
+        &mut self,
+        deadline: std::time::Instant,
+    ) -> Result<(), crate::ViewerError> {
         while self.host.ready_generation() != self.host.accepted_generation() {
             self.context.device().poll(wgpu::PollType::Poll).unwrap();
+            self.host.stage_render();
             self.streaming.publish(
                 &self.context,
                 &mut self.resident,
                 &mut self.presentation,
-                &mut self.host,
+                &mut self.host.render,
                 None,
             )?;
+            self.host.apply_render_effects();
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
         }
@@ -305,7 +317,7 @@ fn rejected_opaque_settings_leave_the_live_scheduler_unchanged() {
     host.apply(RetainedUpdate::Settings(Box::new(effects)))
         .unwrap();
     assert!(matches!(
-        renderer.publish_retained(&mut host),
+        host.publish_with(&mut renderer),
         Err(ViewerError::Shadow(
             worldrunner_render_scene::shadows::ShadowError::InvalidSettings
         ))
@@ -457,6 +469,66 @@ fn alpha_settings_use_the_configuration_budget_before_publication() {
         fixture.retire();
         assert_eq!(fixture.reserved(), active);
     }
+}
+
+#[test]
+fn refused_settings_preserve_published_hide_and_do_not_apply_queued_hide() {
+    use worldrunner_render_gpu::configuration::ConfigurationError;
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let scene = reflection_source_with_unused_blend();
+    let probe = Budgeted::with_source(scene.clone(), 0);
+    let limits = probe.context.device().limits();
+    let candidate = worldrunner_render_scene::draw::PreparedScene::new(&scene).unwrap();
+    let resident = candidate.resident_allocations().validate(&limits).unwrap();
+    let transient =
+        worldrunner_render_scene::draw::source_environment::transient_allocations(&scene)
+            .unwrap()
+            .validate(&limits)
+            .unwrap();
+    let headroom = probe.baseline + resident + transient;
+    drop(probe);
+    let mut fixture = Budgeted::with_source(scene.clone(), headroom);
+    fixture
+        .apply(RetainedUpdate::Objects(vec![crate::SceneObjectEdit::Add {
+            id: crate::ObjectId(1),
+            object: crate::retained::resource_edits::tests::object(0, 0),
+        }]))
+        .unwrap();
+    fixture
+        .apply(RetainedUpdate::Objects(vec![
+            crate::SceneObjectEdit::SetVisible {
+                id: crate::ObjectId(0),
+                visible: false,
+            },
+        ]))
+        .unwrap();
+
+    fixture
+        .host
+        .apply(RetainedUpdate::Settings(Box::new(
+            scene.effects().unwrap().clone().with_mesh_alpha(true),
+        )))
+        .unwrap();
+    fixture
+        .host
+        .apply(RetainedUpdate::Objects(vec![
+            crate::SceneObjectEdit::SetVisible {
+                id: crate::ObjectId(1),
+                visible: false,
+            },
+        ]))
+        .unwrap();
+    assert!(matches!(
+        fixture.publish(),
+        Err(ViewerError::Configuration(
+            ConfigurationError::Budget { .. }
+        ))
+    ));
+    assert!(!fixture.host.visible_for_test(crate::ObjectId(0)));
+    assert!(fixture.host.visible_for_test(crate::ObjectId(1)));
+    let handles: Vec<_> = fixture.resident.scene_mut().instance_handles().collect();
+    assert!(!fixture.resident.scene_mut().instance(handles[0]).unwrap().1);
+    assert!(fixture.resident.scene_mut().instance(handles[1]).unwrap().1);
 }
 
 mod alpha_edits;

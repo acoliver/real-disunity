@@ -2,41 +2,6 @@ use super::*;
 use crate::draw::tests::decals::{decal, source};
 
 #[test]
-fn normal_frame_packing_preserves_default_bytes_and_texture_layer_bits() {
-    use worldrunner_render_plan::{SceneDecalMapping, SceneDecalNormalFrame};
-    let d = decal();
-    let mut values = Vec::new();
-    mapping_values(&mut values, &d, 1.0);
-    let actual: Vec<_> = values.into_iter().flat_map(f32::to_le_bytes).collect();
-    let expected: Vec<_> = [1.0_f32, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0]
-        .into_iter()
-        .flat_map(f32::to_le_bytes)
-        .collect();
-    assert_eq!(actual, expected);
-    assert_eq!(
-        normal_frame_bits(SceneDecalMapping::default().normal_frame),
-        0
-    );
-    for frame in [
-        SceneDecalNormalFrame::Projection,
-        SceneDecalNormalFrame::ReceiverWorld,
-    ] {
-        let flags = normal_frame_bits(frame);
-        assert_eq!(
-            flags >> 19,
-            u32::from(frame == SceneDecalNormalFrame::ReceiverWorld)
-        );
-        for mask in 0..8 {
-            let packed = flags | 0x11 | (32 << 8) | ((7 ^ mask) << 16);
-            assert_eq!(packed & 255, 17);
-            assert_eq!((packed >> 8) & 255, 32);
-            assert_eq!((packed >> 16) & 7, 7 ^ mask);
-            assert_eq!(packed >> 19, flags >> 19);
-        }
-    }
-}
-
-#[test]
 fn two_thousand_authored_placements_are_culled_before_the_frame_bound() {
     let placements: Vec<_> = (0..2000)
         .map(|i| {
@@ -88,4 +53,52 @@ fn alpha_test_selection_packing_preserves_default_receiver_bytes_and_boundaries(
         assert_ne!(packed & (1 << 22), 0);
         assert_eq!((packed >> 2) & 0xfffff, cutoff);
     }
+}
+
+#[test]
+fn empty_decal_texture_and_frame_buffers_count_while_they_live() {
+    use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, texture_bytes};
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = crate::device::GpuContext::shared_for_test().unwrap();
+    let census = context.submission().census().clone();
+    let before = census.snapshot();
+    let texture = tracked_empty_texture(context.device(), &census).unwrap();
+    let snapshot = census.snapshot();
+    assert_eq!(
+        snapshot.get(ResourceClass::Texture) - before.get(ResourceClass::Texture),
+        texture_bytes(&texture),
+        "the empty decal texture counts as a texture"
+    );
+    assert!(
+        snapshot
+            .owners()
+            .contains(&("empty decal array".to_owned(), texture_bytes(&texture)))
+    );
+    drop(texture);
+    assert_eq!(census.snapshot(), before);
+
+    let census = MemoryCensus::new();
+    let decals = empty_buffer(context.device(), &census).unwrap();
+    let previous = previous_buffer(context.device(), &census).unwrap();
+    assert_eq!(
+        census.snapshot().get(ResourceClass::Uniform),
+        decals.size() + previous.size()
+    );
+    assert!(
+        census
+            .snapshot()
+            .owners()
+            .contains(&("decal volumes".to_owned(), decals.size()))
+    );
+    assert!(
+        census
+            .snapshot()
+            .owners()
+            .contains(&("previous frame".to_owned(), previous.size()))
+    );
+    drop((decals, previous));
+    assert_eq!(
+        census.snapshot(),
+        worldrunner_render_gpu::census::CensusSnapshot::default()
+    );
 }

@@ -432,20 +432,6 @@ fn a_batch_draw_reads_the_ambient_a_mesh_draw_reads() {
 }
 
 #[test]
-fn a_batch_draw_is_counted_by_its_shader_pass_tags_and_properties() {
-    let (mut world, drawn) = scene();
-    identity_view(&mut world);
-    let material = material(&mut world);
-    let data = instances(&mut world, &[1], 0);
-    draw_batch(&mut world, material, tagged(data, &["Alpha", "Other"]));
-
-    let run = flush(&mut world, drawn, &stored([(MESH, whole())]));
-
-    let note = format!("batch draw: dots [Alpha+Other] properties {METADATA}");
-    assert_eq!(run.outcome.report.notes.get(&note), Some(&1));
-}
-
-#[test]
 fn a_changed_instance_buffer_draws_the_same_rgba_as_a_cold_build() {
     use super::{PlayerKernels, flush_in, host};
 

@@ -138,7 +138,7 @@ pub(super) fn encode_game_screen(
             "player program draws with the game screen",
         ));
     }
-    renderer.prepare_scene_inputs(device, scene);
+    renderer.prepare_scene_inputs(device, scene)?;
     let mut screen_view = AttachmentView::new(pass.resource, screen)?;
     if retained {
         screen_view = screen_view.with_retained_contents();

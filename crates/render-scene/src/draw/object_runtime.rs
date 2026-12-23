@@ -147,6 +147,10 @@ impl<P: PassCommands + ?Sized> PassCommands for Elided<'_, P> {
     ) {
         self.pass.draw_indexed(indices, base_vertex, instances);
     }
+
+    fn draw_indexed_indirect(&mut self, buffer: &Buffer, offset: u64) {
+        self.pass.draw_indexed_indirect(buffer, offset);
+    }
 }
 
 /// Records draws through the prepared pipelines of a context.
@@ -173,6 +177,13 @@ pub(super) struct SinkScratch {
     blended_ranges: Vec<(
         worldrunner_render_plan::SceneBlendSortKey,
         super::visibility::SelectedRange,
+    )>,
+    /// The argument buffer, group and index range for each indirect draw record.
+    indirect: Vec<(
+        Buffer,
+        super::visibility::SelectedRange,
+        std::ops::Range<u32>,
+        u64,
     )>,
 }
 
@@ -210,6 +221,7 @@ impl SinkScratch {
     fn clear(&mut self) {
         self.names.clear();
         self.held.clear();
+        self.indirect.clear();
     }
 }
 
@@ -250,6 +262,10 @@ struct Held {
     vertices: u32,
     indices: u32,
     instances: u32,
+    /// The argument record of the compacted group this draw belongs to, when the walk
+    /// named one. The sink draws the held draws of the group from the record's offset
+    /// instead of the direct ranges.
+    indirect: Option<u64>,
 }
 
 /// The pass, the pipelines and the state a draw is recorded with.
@@ -304,6 +320,7 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
             held,
             keys,
             grouping,
+            indirect,
             ..
         } = &mut *self.scratch;
         let (vertex_ranks, index_ranks, current_ranks) = (
@@ -345,12 +362,28 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
             // The walk's names say nothing about the order recorded here; the pass leaves out
             // what the buffers it holds already are.
             self.recorder.pass.named = Named::ALL;
-            self.recorder.record(
-                draw,
-                names.vertex_buffers.get(held_first.vertices),
-                names.index_buffers.get(held_first.indices),
-                instances,
-            );
+            if let Some(offset) = held_first.indirect {
+                let args = indirect
+                    .iter()
+                    .find(|(_, _, _, record)| *record == offset)
+                    .map(|(buffer, _, _, _)| buffer)
+                    .expect("a held indirect draw names its argument record");
+                self.recorder.record_indirect(
+                    draw,
+                    names.vertex_buffers.get(held_first.vertices),
+                    names.index_buffers.get(held_first.indices),
+                    instances,
+                    args,
+                    offset,
+                );
+            } else {
+                self.recorder.record(
+                    draw,
+                    names.vertex_buffers.get(held_first.vertices),
+                    names.index_buffers.get(held_first.indices),
+                    instances,
+                );
+            }
         }
         self.scratch.clear();
     }
@@ -369,6 +402,35 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
     /// Records one draw: binds its pipeline and material when they changed and draws it over
     /// the buffers, which the pass sets when they differ from the ones it holds.
     fn record(&mut self, draw: Draw, vertices: &Buffer, indices: &Buffer, instances: &Instances) {
+        self.record_at(draw, vertices, indices, instances, None);
+    }
+
+    /// Records one indirect draw of a compacted group: the same bind, buffers and pipeline as
+    /// the direct draw, with the argument record at `offset` of `args` replacing the direct
+    /// ranges. The record was written from the group's CPU counts, so the draw reads the same
+    /// indices and instances as the direct one.
+    fn record_indirect(
+        &mut self,
+        draw: Draw,
+        vertices: &Buffer,
+        indices: &Buffer,
+        instances: &Instances,
+        args: &Buffer,
+        offset: u64,
+    ) {
+        self.record_at(draw, vertices, indices, instances, Some((args, offset)));
+    }
+
+    /// Records one draw of `draw` over `vertices`, `indices` and `instances`, from the direct
+    /// ranges or from the argument record `indirect` names when given.
+    fn record_at(
+        &mut self,
+        draw: Draw,
+        vertices: &Buffer,
+        indices: &Buffer,
+        instances: &Instances,
+        indirect: Option<(&Buffer, u64)>,
+    ) {
         let index = draw.pipeline;
         #[cfg(test)]
         let index = index ^ self.mask;
@@ -427,15 +489,24 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
             count: draw.indices.end - draw.indices.start,
             base_vertex: draw.base_vertex,
         };
-        pipeline
-            .draw_borrowed(
+        let result = match indirect {
+            Some((args, offset)) => pipeline.draw_indirect(
+                &mut self.pass,
+                vertex_layout(previous, draw.geometry),
+                buffers,
+                indices,
+                args,
+                offset,
+            ),
+            None => pipeline.draw_borrowed(
                 &mut self.pass,
                 vertex_layout(previous, draw.geometry),
                 buffers,
                 indices,
                 draw.instances,
-            )
-            .expect("a selected range fits the buffers of the objects' vertex layout");
+            ),
+        };
+        result.expect("a selected range fits the buffers of the objects' vertex layout");
         self.pass.named = Named::default();
     }
 }
@@ -480,21 +551,53 @@ impl<P: PassCommands + ?Sized> DrawSink for PreparedSink<'_, P> {
     }
 
     fn draw(&mut self, mut draw: Draw) {
-        let recorded =
-            self.recorder
-                .objects
-                .recorded_as(self.recorder.context, draw.pipeline, draw.material);
+        let recorded = self.recorder.objects.recorded_as(
+            self.recorder.context,
+            draw.pipeline,
+            draw.material,
+            draw.whole,
+        );
         (draw.pipeline, draw.material) = recorded;
         let names = &self.scratch.names;
         let instances = names.current_instances.expect("a draw names its instances");
         let vertices = names.vertices.expect("a draw names its vertices");
         let indices = names.indices.expect("a draw names its indices");
+        let indirect = self
+            .scratch
+            .indirect
+            .iter()
+            .find_map(|(_, group, indices, offset)| {
+                (group.slots == draw.instances && *indices == draw.indices).then_some(*offset)
+            });
         self.scratch.held.push(Held {
             draw,
             vertices,
             indices,
             instances,
+            indirect,
         });
+    }
+
+    fn indirect(
+        &mut self,
+        buffer: &Buffer,
+        records: &[(
+            super::visibility::SelectedRange,
+            std::ops::Range<u32>,
+            super::compaction::IndirectArgs,
+        )],
+    ) {
+        self.scratch.indirect.clear();
+        self.scratch.indirect.extend(records.iter().enumerate().map(
+            |(index, (group, indices, _))| {
+                (
+                    buffer.clone(),
+                    group.clone(),
+                    indices.clone(),
+                    u64::try_from(index).unwrap() * 20,
+                )
+            },
+        ));
     }
 }
 

@@ -39,6 +39,9 @@ impl PassCommands for Recorded {
     fn draw_indexed(&mut self, _: Range<u32>, _: i32, _: Range<u32>) {
         self.0.draws += 1;
     }
+    fn draw_indexed_indirect(&mut self, _: &wgpu::Buffer, _: u64) {
+        self.0.draws += 1;
+    }
 }
 
 #[test]

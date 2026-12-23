@@ -717,7 +717,7 @@ The offscreen list is a record: the engine draws nothing in C#, and the host tha
 - `AdaptivePerformanceRenderSettings`: The static multipliers (1), biases (0) and skip flags (off) a render pipeline reads.
   The engine has no adaptive performance provider, so nothing changes them; scripts may set them.
 - `GraphicsBuffer`: `GraphicsBuffer(target, count, stride)` and `GraphicsBuffer(target, usageFlags, count, stride)` (any combination of the ten targets), `target`, `usageFlags`, `name` (readable and settable after release), `IsValid()`, `count`, `stride`, `bufferHandle` (unique for each live buffer, never 0), `SetData(array, managedStart, bufferStart, count)`, `Release`, `Dispose`.
-  The contents are the world's compute buffer for the buffer, made when it is first written, read or named by a batch draw, in the same way a `ComputeBuffer` holds its contents. `GetData` runs the host's GPU flush first and `Release` destroys the world buffer.
+  The contents are the world's compute buffer for the buffer, made when it is first written, read or named by a batch draw, in the same way a `ComputeBuffer` holds its contents. No kernel binds a `GraphicsBuffer`, so `GetData` reads the contents without a GPU flush, and `Release` destroys the world buffer.
   `SetData` takes arrays of unmanaged elements whose size is a multiple of the stride, and the buffer index counts elements of the array's own type.
   Other targets throw `ArgumentException`.
   `SetData` also takes a whole array, a `List<T>` and a `NativeArray<T>` (whole or with offsets), and `GetData(array)` and `GetData(array, managedStart, bufferStart, count)` read the contents back.
@@ -1038,7 +1038,7 @@ The others exist so that game code which references them loads, and where the en
   No TLS function is implemented, so a secured connection fails naming the first one it calls.
 - `ComputeBuffer`: The constructors `(count, stride)`, `(count, stride, type)` and `(count, stride, type, mode)` (a count or stride of zero or less throws `ArgumentException`), `count`, `stride`, `IsValid`, `Release` and `Dispose` (the same operation, repeatable; `count` and `stride` still read afterwards).
   The world holds the contents from the first use and checks the shape then: a stride that is a multiple of 4 from 4 to 2048, at most 256 MiB, otherwise `ArgumentException`.
-  `SetData` takes an array, a `List<T>` or a `NativeArray<T>`, each with or without a managed start, buffer start and count, and writes the elements' bytes; `GetData` takes an array with or without those offsets, runs the host's GPU flush first and then copies the bytes out.
+  `SetData` takes an array, a `List<T>` or a `NativeArray<T>`, each with or without a managed start, buffer start and count, and writes the elements' bytes; `GetData` takes an array with or without those offsets and copies the bytes out, running the host's GPU flush first only for a buffer a kernel binds (`ComputeShader.SetBuffer`); only kernels write buffers on the GPU, so any other buffer holds what the CPU wrote.
   A flush handler that fails does not fail `GetData`: the engine logs the handler's reason once per distinct reason and `GetData` returns what the CPU holds.
   Without a handler `GetData` returns what the CPU wrote, zeros for the rest.
   The element type of an array need not match the stride (the engine's choice is that the stride only sizes the buffer): offsets and counts are in elements of the array's type, and the byte range they name has to fit the buffer, so a buffer of one 20 byte element takes five unsigned integers.

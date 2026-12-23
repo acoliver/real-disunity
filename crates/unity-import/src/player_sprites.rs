@@ -17,7 +17,7 @@ use worldrunner_unity_serialized::{
 
 use crate::{
     PlayerError,
-    player_files::PlayerFiles,
+    player_files::{PlayerFiles, WorkerFiles},
     player_resources::{ObjectKey, Registry, ResourceAsset},
 };
 
@@ -261,6 +261,40 @@ pub(crate) fn locate_stream(
     })
 }
 
+/// The file access a sprite decode needs, shared by the admitter's
+/// `PlayerFiles` and a decode worker's `WorkerFiles`.
+pub(crate) trait SpriteFile {
+    fn open_path(
+        &mut self,
+        path: &Path,
+    ) -> Result<&mut crate::player_objects::OpenFile, PlayerError>;
+    fn referenced_file(&mut self, path: &Path, pptr: PPtr) -> Result<PathBuf, PlayerError>;
+}
+
+impl SpriteFile for PlayerFiles {
+    fn open_path(
+        &mut self,
+        path: &Path,
+    ) -> Result<&mut crate::player_objects::OpenFile, PlayerError> {
+        PlayerFiles::open_path(self, path)
+    }
+    fn referenced_file(&mut self, path: &Path, pptr: PPtr) -> Result<PathBuf, PlayerError> {
+        PlayerFiles::referenced_file(self, path, pptr)
+    }
+}
+
+impl SpriteFile for WorkerFiles {
+    fn open_path(
+        &mut self,
+        path: &Path,
+    ) -> Result<&mut crate::player_objects::OpenFile, PlayerError> {
+        WorkerFiles::open_path(self, path)
+    }
+    fn referenced_file(&mut self, path: &Path, pptr: PPtr) -> Result<PathBuf, PlayerError> {
+        WorkerFiles::referenced_file(self, path, pptr)
+    }
+}
+
 /// Plans the sprite.
 pub(crate) fn plan_sprite(
     registry: &mut Registry,
@@ -283,10 +317,10 @@ pub(crate) fn plan_sprite(
 pub(crate) struct SpriteParts {
     sprite: Sprite,
     /// `resource sprite <name>`, which names the sprite in differences.
-    place: String,
+    pub(crate) place: String,
     /// What the plan leaves out of the sprite.
     pub(crate) notes: Vec<String>,
-    placed: Placement,
+    pub(crate) placed: Placement,
 }
 
 impl SpriteParts {
@@ -322,6 +356,22 @@ pub(crate) fn read_sprite(
     files: &mut PlayerFiles,
     key: &ObjectKey,
 ) -> Result<SpriteParts, PlayerError> {
+    read_sprite_from(files, key)
+}
+
+/// The sprite decode as a decode-ahead worker runs it. Same result as
+/// [`read_sprite`].
+pub(crate) fn read_sprite_owned(
+    files: &mut WorkerFiles,
+    key: &ObjectKey,
+) -> Result<SpriteParts, PlayerError> {
+    read_sprite_from(files, key)
+}
+
+fn read_sprite_from<F: SpriteFile>(
+    files: &mut F,
+    key: &ObjectKey,
+) -> Result<SpriteParts, PlayerError> {
     let (file, path_id) = key;
     let sprite: Sprite = files.open_path(file)?.decode(*path_id)?;
     let place = format!("resource sprite {}", sprite.name);
@@ -332,7 +382,7 @@ pub(crate) fn read_sprite(
     if !sprite.render_data.secondary_textures.is_empty() {
         notes.push(format!("{place}: secondary textures are not built"));
     }
-    let placed = placement(files, file, &sprite)?;
+    let placed = placement_from(files, file, &sprite)?;
     // A sprite with bones already has a named difference above.
     if sprite.bones.is_empty()
         && let Some(reason) = placed.unsupported_geometry(&sprite)
@@ -350,10 +400,10 @@ pub(crate) fn read_sprite(
 }
 
 /// The texture a sprite's pixels are in, where in it, and the packing settings.
-struct Placement {
+pub(crate) struct Placement {
     /// The file whose references `texture` is relative to.
-    owner: PathBuf,
-    texture: PPtr,
+    pub(crate) owner: PathBuf,
+    pub(crate) texture: PPtr,
     texture_rect: [f32; 4],
     texture_rect_offset: [f32; 2],
     settings: u32,
@@ -388,8 +438,8 @@ impl Placement {
 /// The sprite's own render data, or, for a sprite packed into an atlas whose own render data
 /// names no texture, the atlas's entry for the sprite's render data key, which holds the packed
 /// texture and the sprite's place in it.
-fn placement(
-    files: &mut PlayerFiles,
+fn placement_from<F: SpriteFile>(
+    files: &mut F,
     file: &Path,
     sprite: &Sprite,
 ) -> Result<Placement, PlayerError> {
@@ -458,7 +508,12 @@ pub(crate) fn plan_atlas(
 
 /// The reference from `owner` to a planned asset, or `None` for a null reference or one the
 /// plan does not hold, which is noted at `place`.
-fn asset_ref(registry: &mut Registry, owner: &Path, pptr: PPtr, place: &str) -> Option<AssetRef> {
+pub(crate) fn asset_ref(
+    registry: &mut Registry,
+    owner: &Path,
+    pptr: PPtr,
+    place: &str,
+) -> Option<AssetRef> {
     if pptr.is_null() {
         return None;
     }

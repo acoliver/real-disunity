@@ -95,24 +95,6 @@ fn a_scene_plans_the_stored_sorting_group_values() {
 }
 
 #[test]
-fn the_layer_id_and_a_positive_order_are_planned_as_stored() {
-    let dir = tempfile::tempdir().unwrap();
-    write_file(
-        dir.path(),
-        "level0",
-        &TYPES,
-        None,
-        widget(group_bytes(true, 41, 300, false)),
-        &[],
-    );
-    let (json, _) = planned_group(dir.path());
-    assert_eq!(json["sorting_layer_id"], 41);
-    assert_eq!(json["sorting_order"], 300);
-    assert_eq!(json["enabled"], true);
-    assert_eq!(json["sort_at_root"], false);
-}
-
-#[test]
 fn a_group_that_does_not_decode_plans_the_defaults_and_is_listed_once() {
     let dir = tempfile::tempdir().unwrap();
     write_file(

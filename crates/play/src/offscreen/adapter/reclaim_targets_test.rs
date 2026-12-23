@@ -8,7 +8,7 @@ use worldrunner_world_simulation::graphics::{
 use worldrunner_world_simulation::presentation::Camera;
 use worldrunner_world_simulation::{MeshRenderer, World};
 
-use super::reclaim::{texture_references, visit_work};
+use super::reclaim::texture_references;
 use super::texture_refs::SectionReferences;
 use crate::offscreen::ids;
 use crate::offscreen::tests::support::{
@@ -209,23 +209,6 @@ fn one_work_visit_collects_draw_meshes_and_temporary_allocations() {
         [ids::temporary(-7, 0), ids::temporary(-7, 1)].into()
     );
     assert_eq!(references.draw_meshes, [1 << 61, 1 << 61]);
-}
-
-#[test]
-fn work_reference_visitor_visits_each_record_once_in_order() {
-    let work = [
-        OffscreenWork::ReleaseTemporary { name_id: -8 },
-        OffscreenWork::ReleaseTemporary { name_id: 4 },
-    ];
-    let mut names = Vec::new();
-
-    visit_work(&work, |record| {
-        if let OffscreenWork::ReleaseTemporary { name_id } = record {
-            names.push(*name_id);
-        }
-    });
-
-    assert_eq!(names, [-8, 4]);
 }
 
 fn walked(

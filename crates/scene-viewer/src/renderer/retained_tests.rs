@@ -6,6 +6,7 @@ pub(crate) mod resource_budget;
 mod resource_edits;
 mod scene_replacement;
 mod shadow_direction;
+mod visibility_edits;
 #[test]
 fn retained_lighting_settings_change_the_next_frame_without_reupload() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
@@ -459,9 +460,11 @@ fn publish(
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while host.ready_generation() != host.accepted_generation() {
         context.device().poll(wgpu::PollType::Poll).unwrap();
+        host.stage_render();
         streaming
-            .publish(context, resident, &mut presentation, host, None)
+            .publish(context, resident, &mut presentation, &mut host.render, None)
             .unwrap();
+        host.apply_render_effects();
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();
     }

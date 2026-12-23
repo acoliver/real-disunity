@@ -24,13 +24,13 @@ cargo run -p worldrunner-play -- breakout --frames 300 --fixed-dt 20 --key 30:a:
   Play writes each file when the capture arrives and prints `frame N captured to FILE` only after it finishes the PNG and flushes the output buffer.
   If a write or flush fails, the run stops with an error naming the frame and file. The failed file may be incomplete. Earlier successful files are kept.
   The run also fails if a requested frame never arrives.
-  A FRAME that is not among the `--frames` run is refused before the game starts.
+  For a windowed run, Play rejects captures outside `--frames` before the game starts.
 - `--seed N`: Seed the game's `Random` before the scene loads, so runs with `--fixed-dt` and the same keys repeat exactly.
   Without it, as in Unity, each run differs.
 - `--font FILE`: The TrueType file to use for Unity's built-in Arial.
 - `--move FRAME X Y`: move to top-left client physical pixels `(X,Y)` before game update FRAME, without pressing a button.
-- `--click FRAME X Y`: move to top-left client physical pixels `(X,Y)`, press left before game update FRAME, then release before FRAME+1. Coordinates use the client area in physical pixels, with no DPI division. FRAME+1 must be within `--frames` when specified.
-- `--wheel FRAME DX DY`: deliver a signed line-unit wheel delta before game update FRAME. Pointer scripts require a windowed run; they are rejected with `--screen` and `--read-target`.
+- `--click FRAME X Y`: move to top-left client physical pixels `(X,Y)`, press left before game update FRAME, then release before FRAME+1. Coordinates use the client area in physical pixels, with no DPI division. For a windowed run with `--frames`, the release must fall within the run.
+- `--wheel FRAME DX DY`: deliver a signed line-unit wheel delta before game update FRAME. Pointer scripts work in a window or a `--player` session. Play rejects them with `--screen` and `--read-target`.
   On Linux the default is the font `fc-match Arial` selects, usually Liberation Sans, whose metrics match Arial.
 
 With `--key`, `--move`, `--click` or `--wheel`, the script supplies all game input. Desktop
@@ -57,6 +57,59 @@ cargo run -p worldrunner-play -- --player /path/to/Game_Data --scene level0 --fr
 It writes the script layouts of the player's game assemblies with `csharp/Disunity.Layouts`, plans the scene file with `unity-import`'s `plan_player_scene`, and boots the same `Disunity.Play` bridge.
 The bridge resolves the player's assemblies in its load context, runs the player's startup hooks in Unity's phase order around the scene, loads the scene's plan and the host advances `--frames` frames (one by default) of `--fixed-dt` milliseconds (1/60 s by default).
 `--scene` names the scene file, `level0` by default.
+
+With `--player DATA --session SOCKET`, the windowless player accepts one client on a Unix socket.
+Choose an unused path in a private directory. Play refuses to bind over an existing file or socket.
+The player and viewer use `--size` or default to 1920×1080.
+Send one UTF-8 JSON command per line and read each reply before sending the next command.
+Session updates use a fixed 1/60-second step by default. `--fixed-dt` sets a positive step in milliseconds. `--session` requires `--player` and rejects `--screen`, `--read-target` and `--update-phase-timers` before loading the player.
+
+The portable `session-ui.fixture` tests use the labels `Press` and `Clicked`. This example steps once to show the controls, clicks the button, and captures the result:
+
+```jsonl
+{"command":"step","ticks":1}
+{"command":"ui_tree"}
+{"command":"find","label":"Press"}
+{"command":"click_label","label":"Press","nth":0}
+{"command":"run_until","condition":{"kind":"label_present","label":"Clicked"},"timeout_ticks":5}
+{"command":"capture","path":"clicked.png"}
+{"command":"quit"}
+```
+
+Check `error` on every reply. On success it is `null`. `tick` counts completed updates, and `frame` numbers the resulting images from zero.
+`ui_tree` lists visible labels in `value`. Each entry has `object`, `text`, `screen_rect` (`x`, `y`, width, height) and `visible`.
+`find` and `click_label` prefer exact text. If there is no exact match, they look for a case-insensitive substring.
+`nth` selects a match counting from zero and defaults to the first. A successful `click_label` reply identifies the target and queues a move, press and release at its centre.
+Use `run_until` to check the result after presentation. Its conditions are `label_present`, `label_absent`, `label_text_matches` and `tick_reached`.
+
+`timeout_ticks` includes the final update. If the condition holds when Play presents that update, the wait succeeds. A limit of zero times out immediately without advancing.
+A failed wait returns an error such as `condition timed out: label_present:Clicked`. Read `ui_tree` and request a `capture` to inspect that tick before stepping again.
+Step at least once before sending `capture`. An earlier request returns an error and leaves scheduled files untouched.
+Capture paths are relative to the player process unless absolute.
+Play reports success only after writing the PNG. If the write fails, the reply names the frame and path, then Play ends the session with the same error.
+If the viewer cancels a capture, Play replies with an error. A later capture of the same frame writes only its own file.
+
+Direct input commands acknowledge the input when Play accepts it. Use `step` or `run_until` to observe its effect.
+
+```jsonl
+{"command":"key","name":"space","action":"tap"}
+{"command":"text","text":"café"}
+{"command":"pointer","x":24,"y":16}
+{"command":"click","x":24,"y":16,"button":"left"}
+```
+
+Key actions are `down`, `up` and `tap`. Buttons are `left`, `middle` and `right`. An unknown key or button returns one error and leaves the connection open.
+
+`--key`, `--move`, `--click`, `--wheel` and `--capture` run at their scheduled game frames and produce no socket replies.
+A failed scheduled write stops Play and closes the socket without replying to the unfinished command. Play reports the frame and path.
+For example, with `--capture 0:first.png`, sending `{"command":"step","ticks":2}` writes `first.png` at frame 0 and returns one reply at frame 1, tick 2.
+
+In a session, `--frames` limits neither scheduled input nor captures. The client controls how far Play advances.
+For example, with `--frames 1 --click 1 32 32`, step three ticks to process the press at frame 1 and the release at frame 2.
+Quit or disconnect ends the session. Play reports any unwritten scheduled files after closing the socket.
+To finish, send `{"command":"quit"}` and read the final reply. Play closes the connection after that reply, so the client can read to EOF without closing its end first.
+Closing the connection during a long step ends the session without waiting for the remaining ticks. Closing only the client’s write end still lets it read the pending reply. On shutdown, Play removes the path only if it still identifies the original socket. If writing a reply takes more than one second, Play closes the connection.
+
 `--player-font NAME=FILE` supplies bytes for a built player's font with the exact plan name when that font has a zero-length embedded range, for example `--player-font LegacyRuntime=/path/to/font.ttf`. Repeat it for additional names; duplicate or empty names and missing file paths are rejected. Embedded font bytes remain authoritative. A zero-length font uses its exact-name override when supplied, otherwise the bridge's bundled Liberation Sans Regular 2.1.5 face. The font is embedded in `Disunity.Play.dll`, so built players do not depend on host font installation or font discovery. The supplied file path is read by the managed player loader. This option applies only to `--player`; project `--font FILE` behavior is unchanged.
 
 The bundled face is unmodified Liberation Sans Regular from Ubuntu `fonts-liberation` 1:2.1.5-3build1. Its copyright, reserved font names and complete SIL Open Font License 1.1 are embedded beside it in `Disunity.Play.dll` and are available as `Disunity.Play.Assets.LiberationSans-OFL-1.1.txt`; the asset provenance is in `Disunity.Play.Assets.LiberationSans-provenance.txt`.
@@ -104,11 +157,26 @@ Each scene mapping adds one group of counters to `[upd]`.
 A batch rejected by the layer mask counts as one mesh attempt.
 These counters describe mapping. A single call can produce several draws, and a mapped list can later be replayed.
 
+The same group reports whether the renderer cache that Play keeps from one update to the next hit.
+`renderers_reused` counts the renderers whose view, mesh, material slots and texture readings were unchanged, so only their placement was recomputed.
+`renderers_remapped` counts the renderers mapped from scratch. `remap_new`, `remap_view`, `remap_mesh`, `remap_slots` and `remap_readings` split it by reason and sum to it.
+`remap_new` is a renderer with no cache entry, `remap_view` one whose view changed apart from its placement, `remap_mesh` one whose mesh resolves differently, `remap_slots` one whose material slots map to other materials and `remap_readings` one whose texture readings changed.
+`renderer_cache_dropped` is 1 when the whole cache was discarded because the snapshot's renderer count differed from the previous update's, and `renderer_cache_prev` and `renderer_cache_now` are the previous and current renderer counts.
+The first update has nothing to drop and reports 0.
+`per_draw_builds` counts per-draw layers built, `main_light_picks` and `light_agreements` count the main-light picks and camera light agreements worked out rather than taken from the memo, and `renderer_mappings` counts renderer slot lists mapped rather than taken from the drain's cache.
+
 During the subsequent offscreen build, `renderer_list_plan_ns` and `mesh_list_plan_ns` measure attempts to plan lists that missed replay.
 Each timer includes the replay check and excludes nested constant packing.
 `renderer_list_plan_calls` and `mesh_list_plan_calls` count these attempts, including refusals in the initial offer.
 Replay hits, empty lists, camera UI and lists with mixed producers contribute to neither pair.
 Recovery uses separate measurements. The attempt counts can therefore differ from `lists_built`.
+
+Each update also reports one `encode_counters` group after the viewer has admitted and encoded its frame: `operations_validated`, `operations_reused`, `draws_validated`, `draws_recorded`, `bundles_built`, `bundles_executed`, `passes_begun`, `draw_ops_fresh`, `draw_ops_unremembered` and `draw_ops_changed`.
+`operations_reused` counts operations admitted without their own checks because the same operation was admitted unchanged before, and `operations_validated` counts those checked in full.
+A draw operation checked in full is also counted by why its remembered admission did not apply: `draw_ops_fresh` when its recording was never admitted before (the operation was authored this update), `draw_ops_unremembered` when it was admitted once and nothing is remembered yet, and `draw_ops_changed` when it differs from what its recording remembers.
+`draws_recorded` counts draws recorded one at a time. `bundles_built` and `bundles_executed` count draw lists recorded as render bundles and replayed in a pass, so a hit on the replay shows as `bundles_executed` with few `draws_recorded`.
+The counts are those of the update thread since the previous update, and a group appears only when update timers are on.
+The window report gives each key's per-update samples, sum, median and p90 under `encode_counters`; a key absent from the log has no entry.
 
 The list planning timers are part of `offscreen_offer_plan`, which also covers other records in the initial offer.
 Read `offscreen_offer_pack_constants` separately for packing. Both fields use seconds on `[upd]`.
@@ -134,13 +202,18 @@ Use `records_planned` plus `records_reused` for the total record count. Matching
 `replay_sync` identifies the current build: 0 for an ordinary frame, 1 for a synchronous segment. Check each group before summing:
 
 - `replay_eligible + replay_disabled = lists_replayed + lists_built`. Eligible lists attempted a lookup, including misses.
-- `lists_built` equals `replay_disabled` plus all `replay_missing_*`, `replay_stamp_*` and `replay_effects` counts.
+- `lists_built` equals `replay_disabled` plus all `replay_missing_*` counts, `replay_effects`, and the `replay_stamp_*` counts other than the three parts of `replay_stamp_list`.
+- `replay_effects` equals `replay_effects_imports + replay_effects_tracker + replay_effects_constants`.
+- `replay_stamp_list` equals `replay_stamp_list_shape + replay_stamp_list_draws + replay_stamp_list_values`.
 
 `replay_missing_none`, `replay_missing_ordinary` and `replay_missing_sync` count absent entries by the build kind that kept the lists a lookup consulted. An ordinary frame consults the last ordinary build and a synchronous segment the last segment. A kind that has not published yet counts as `none`, so an ordinary frame after a segment never reports `replay_missing_sync`.
 Consecutive ordinary builds with equal list counts look up lists in draw order. Other transitions use the record index.
 `list_runs` always reports current record positions, including when a list moved and replayed.
 A missing entry alone cannot establish that the preceding build of the same kind had a reusable entry there.
 For a present entry, only the first differing stamp input counts. `replay_effects` counts matching stamps whose effects could not be applied.
+Its parts name the first check that refused them: `replay_effects_imports` when a texture or buffer import gave another allocation, `replay_effects_tracker` when an allocation the list touched was at other writes or versions, and `replay_effects_constants` when the list's constant blocks would not land where they did.
+`replay_stamp_list` counts entries whose retained list differs from the frame's list. Its parts name the reason: `replay_stamp_list_shape` when the record is not a draw list or its camera UI, target, raster, front face or number of draws differ, `replay_stamp_list_draws` when the draws are as many but one differs in renderer, slot, material override, pass or instances (a reordering counts here), and `replay_stamp_list_values` when shape and draws agree but values in the draws' layers or the list's layer differ in names that more than constants read.
+`replay_repacked` counts replayed lists whose only changed inputs were values their constants read: a global, a per-draw value, a renderer property block, a material property or the list view. They kept their operation and packed those constants again. They are part of `lists_replayed` and `replay_eligible`, and are not misses.
 
 For a windowed retained update, `prior_submission` follows the oldest incomplete frame ticket at tick entry.
 Its values are `none_pending`, `completed_during_tick` and `still_pending`.
@@ -173,7 +246,7 @@ A frame or flush the GPU refuses whole, or whose work goes without an allocation
 The report still prints, and `refused whole` and `failures` keep counting what was refused.
 The UI is the screen-space overlay the world holds at FRAME, laid out for the screen's size (see "Windowless runs" below); a world with no overlay canvas gives the screen as it is.
 The player reads the same size as its `Screen`.
-A run without `--screen`, `--size`, `--capture`, `--key` or `--read-target` has no viewer and no screen: it advances the game and does its offscreen work on the player's own device.
+A plain `--player` run without `--session`, `--screen`, `--size`, `--capture`, `--read-target` or scripted input has no viewer and no screen. It advances the game and does its offscreen work on the player's own device.
 
 ### Reading a record's target
 
@@ -272,6 +345,7 @@ The loop calls `WindowlessRetained::frame` and `poll` until the script closes th
 The viewer holds the presentation allocations of a player's scene to `PRESENTATION_BUDGET` (`retained_driver.rs`): the scene's live allocation peak plus 64 MiB, rounded up to 64 MiB, capped at 2 GiB. A scene above the cap is refused with the viewer's typed budget error. Old World's RomeTurn42 with its units and animals drawn needs 1,115,354,872 bytes, over the viewer's fixed 1 GiB default.
 If the viewer later refuses queued settings, Play reports their generation, required peak and actual budget in bytes.
 The last published scene stays available. On the next update Play resends the UI overlay, even if the camera still has to wait for drawable geometry or a usable lens.
+After a settings refusal, a direct session capture waits for the next submitted frame without advancing the game. It captures that frame unless newer work is queued. Scheduled captures keep their accepted generation.
 If the UI plan and viewport are unchanged, Play reuses the prepared frame. Play offers new lighting when it changes.
 A resize changes the presentation peak, so Play also tries the refused lighting again at the new size.
 When the run ends, Play names requested frames lost to refused settings, including captures requested only in memory.
@@ -395,6 +469,8 @@ The pool skips uploads at an unchanged snapshot generation, writes changed data 
 Released storage remains held until the submission authority reports completion.
 A reference to a missing buffer retires it immediately. Since snapshots only include referenced buffers, an unreferenced buffer expires after three idle offers.
 Dispatches and draws in the same flush share GPU writes in command order. After a changed or failed readback, the next offer reconciles the buffer with the CPU snapshot.
+The synchronous flush reads back only the buffers a dispatch bound writable, which the kernel's program layout reports per binding (`Storage { read_only }`); a binding the layout does not describe counts as writable.
+A buffer a kernel only reads is neither copied back nor compared, and keeps its snapshot generation, so the next offer does not upload it again. A buffer any dispatch of the flush binds writable is read back even if another dispatch binds it read-only.
 
 A dispatch that cannot run is left out and counted as `dispatch:` and the cause (`StaleShader`, `NoCompiledCode`, `ProgramLayout`, `MissingTexture`, `TextureUnavailable`, `UnboundBuffer`, `StaleBuffer`, `BufferUpload`, `Constants`).
 
@@ -451,7 +527,7 @@ The report records, for each dispatch, the `GraphicsFormat` code of each render 
 A mesh with no vertices or with no sub-mesh that has an index to draw is skipped without a failure and counted as `mesh with nothing to draw` with its sub-mesh count, topologies and whether it has indices and vertices; a sub-mesh that draws from indices the mesh lacks is the failure `mesh:IndicesMissing`.
 
 `Report` also carries what a run needs to find out why a dispatch read back zeros.
-Each dispatch leaves a `DispatchTrace`: the shader and kernel, the variant that runs, the group counts and the thread group size the world holds, the numeric values it sets, the textures the kernel declares with what was bound to each (render, asset, global, none or unset, whether the texture is on the GPU, and how many camera renders before the dispatch wrote it, with the draws they recorded and left out), the buffers with their sizes and non-zero words before and after the flush, the outcome (`ran` or the name of the cause it was left out) and whether the buffers were read back.
+Each dispatch leaves a `DispatchTrace`: the shader and kernel, the variant that runs, the group counts and the thread group size the world holds, the numeric values it sets, the textures the kernel declares with what was bound to each (render, asset, global, none or unset, whether the texture is on the GPU, and how many camera renders before the dispatch wrote it, with the draws they recorded and left out), the buffers with their sizes and non-zero words before and after the flush (after only for a buffer the flush read back), the outcome (`ran` or the name of the cause it was left out) and whether the buffers were read back.
 The report also counts camera draws left out for want of a pass by the `LightMode` values the shader's passes have against the ones the camera selects, the partial texture reads by property and pass (`draw:SampledWrittenLevelsOnly`, which the next paragraph explains and which `Report::notes` holds and `Report::failures` does not), and the texture properties that named no texture the frame can read and got no stand-in from the layers, by name and reason.
 `play shader-census` counts the player's passes by `LightMode`.
 `Settings::cameras()` is what `PlayerGpu` uses: a camera selects `UniversalForward`, `UniversalForwardOnly`, `SRPDefaultUnlit`, `ForwardBase` and `Always`, and a pass with no `LightMode` counts as `Always`, the last choice, so any selected tagged pass wins over it and a pass tagged with another mode (`DepthOnly`, `SHADOWCASTER`, `UniversalGBuffer` and the rest) is never drawn.
@@ -659,7 +735,8 @@ The window's own textures (sprites, UI graphics and mesh slots, `PlayerTextures`
 Each startup snapshots host `MemAvailable` once, so repeated device requests in that startup use identical inputs while retaining the adaptive budget policy.
 The original games' driver (`play_game_window`) draws 2D worlds through `RetainedUpdate::World`, has no player GPU and runs no offscreen work.
 Both drivers share the window script (`window_script.rs`): scheduled keys and the step of each game frame, requested captures with the hold that keeps a capture to its frame, and the frame after which the window closes.
-A run with no viewer (no `--size`, `--capture`, `--key` or `--screen`, or one that only reads targets) keeps the player's own device and its submit-and-wait path (`gpu_player/frame.rs`) to measure the game and its GPU work; every run that shows a frame goes through the retained host (see "Windowless runs").
+A run with no viewer, including one that only reads targets, keeps the player's own device and its submit-and-wait path (`gpu_player/frame.rs`) to measure the game and its GPU work.
+Every run that shows a frame, including a `--session` run, goes through the retained host (see "Windowless runs").
 
 `play_player_window` draws built-player mesh objects and screen-space overlay UI
 through the retained scene renderer.
@@ -916,6 +993,8 @@ Each timer contributes a sample only when present. An explicit zero counts as a 
 Both list times are already included in `adapt`. Do not add them to `adapt`, `scene` or the update total.
 `adapter_mapping` reports only the outer span's remaining time after excluding `adapt`.
 Use `counters.renderer_list_calls` and `counters.mesh_list_calls` for the number of calls across the interval.
+The renderer cache counters appear in `counters` as sums over the included updates and in `counters_per_update` with the samples, sum, median and p90 of the per-update values.
+A median `renderers_remapped` near zero with `renderer_cache_dropped` at zero shows that the cache hits.
 
 `viewer_submit` measures the CPU handoff to the submission lane. `gpu_submit` covers ordered graphics submission.
 `surface_acquire` includes time waiting for a drawable. `present` times the window's pre-present notification.

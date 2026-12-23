@@ -39,6 +39,7 @@ crossbeam-utils = "0.8.23"
 # the WGSL here fails a build rather than a frame on a machine with a GPU.
 [dev-dependencies]
 png = "0.18.1"
+sha2.workspace = true
 wgpu = { workspace = true, features = ["noop"] }
 worldrunner-render-scene = { path = ".", features = ["test-support"] }
 worldrunner-render-gpu = { path = "../render-gpu", features = ["test-support"] }

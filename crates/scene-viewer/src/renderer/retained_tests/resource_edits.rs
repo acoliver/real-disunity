@@ -57,6 +57,81 @@ impl Fixture {
     }
 }
 
+fn shadow_coverage(resident: &Resident) -> usize {
+    match resident {
+        Resident::Shadowed(scene) => scene.shadow_view_stats().drawn_per_lod.iter().sum(),
+        Resident::Plain(_) => panic!("shadow coverage requires a shadowed resident"),
+    }
+}
+pub(super) fn camera_coverage(image: &RgbaImage) -> usize {
+    image
+        .pixels
+        .chunks_exact(4)
+        .filter(|pixel| pixel[..3] != [0, 0, 0])
+        .count()
+}
+
+#[test]
+fn rendered_visibility_covers_camera_and_shadow_views() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let mut fixture = Fixture::new(Some(shadow_settings()));
+    let visible = fixture.frame();
+    assert!(camera_coverage(&visible) > 0);
+    assert!(shadow_coverage(&fixture.resident) > 0);
+
+    fixture.apply(RetainedUpdate::Objects(vec![
+        crate::SceneObjectEdit::SetVisible {
+            id: ObjectId(0),
+            visible: false,
+        },
+    ]));
+    let hidden = fixture.frame();
+    assert_eq!(camera_coverage(&hidden), 0);
+    assert_eq!(shadow_coverage(&fixture.resident), 0);
+
+    fixture.apply(RetainedUpdate::Objects(vec![
+        crate::SceneObjectEdit::SetVisible {
+            id: ObjectId(0),
+            visible: true,
+        },
+    ]));
+    let shown = fixture.frame();
+    assert!(camera_coverage(&shown) > 0);
+    assert!(shadow_coverage(&fixture.resident) > 0);
+
+    fixture.apply(RetainedUpdate::Replace {
+        id: ObjectId(0),
+        object: fixture
+            .host
+            .object(ObjectId(0))
+            .unwrap()
+            .with_shadow_only(true),
+    });
+    let shadow_only = fixture.frame();
+    assert_eq!(camera_coverage(&shadow_only), 0);
+    assert!(shadow_coverage(&fixture.resident) > 0);
+
+    fixture.apply(RetainedUpdate::Objects(vec![
+        crate::SceneObjectEdit::SetVisible {
+            id: ObjectId(0),
+            visible: false,
+        },
+    ]));
+    let hidden_shadow_only = fixture.frame();
+    assert_eq!(camera_coverage(&hidden_shadow_only), 0);
+    assert_eq!(shadow_coverage(&fixture.resident), 0);
+
+    fixture.apply(RetainedUpdate::Objects(vec![
+        crate::SceneObjectEdit::SetVisible {
+            id: ObjectId(0),
+            visible: true,
+        },
+    ]));
+    let restored_shadow_only = fixture.frame();
+    assert_eq!(camera_coverage(&restored_shadow_only), 0);
+    assert!(shadow_coverage(&fixture.resident) > 0);
+}
+
 fn both_residents() -> [Option<DirectionalShadowSettings>; 2] {
     [None, Some(shadow_settings())]
 }
@@ -84,6 +159,79 @@ fn a_frame_after_an_append_matches_a_frame_after_the_full_replacement() {
             }
         );
     }
+}
+
+#[test]
+fn rebuilt_resident_restores_hidden_visibility() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let mut fixture = Fixture::new(None);
+    fixture.apply(RetainedUpdate::Objects(vec![
+        crate::SceneObjectEdit::SetVisible {
+            id: ObjectId(0),
+            visible: false,
+        },
+    ]));
+    let old_residents = fixture.streaming.retired.len();
+    fixture.apply(RetainedUpdate::Resources {
+        resources: fixture.host.scene().resources().clone(),
+        meshes: fixture.host.scene().geometry().meshes().to_vec(),
+    });
+    assert_eq!(fixture.streaming.retired.len(), old_residents + 1);
+    let new_handle = fixture
+        .resident
+        .scene_mut()
+        .instance_handles()
+        .next()
+        .unwrap();
+    assert!(!fixture.resident.scene_mut().instance(new_handle).unwrap().1);
+
+    fixture.apply(RetainedUpdate::Objects(vec![
+        crate::SceneObjectEdit::SetVisible {
+            id: ObjectId(0),
+            visible: true,
+        },
+    ]));
+    assert!(fixture.resident.scene_mut().instance(new_handle).unwrap().1);
+}
+
+#[test]
+fn mesh_and_material_replacements_keep_hidden_gpu_instance() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let mut fixture = Fixture::new(None);
+    fixture.apply(RetainedUpdate::Objects(vec![
+        crate::SceneObjectEdit::SetVisible {
+            id: ObjectId(0),
+            visible: false,
+        },
+    ]));
+    fixture.apply(RetainedUpdate::ReplaceMesh {
+        handle: worldrunner_render_plan::MeshHandle::from_raw(0),
+        mesh: mesh(300),
+    });
+    let handle = fixture
+        .resident
+        .scene_mut()
+        .instance_handles()
+        .next()
+        .unwrap();
+    assert!(!fixture.resident.scene_mut().instance(handle).unwrap().1);
+
+    let mut materials = fixture.host.scene().resources().materials().to_vec();
+    materials[0] = material_on(1);
+    let mut textures = fixture.host.scene().resources().textures().to_vec();
+    textures.push(texture(120));
+    let resources = worldrunner_render_plan::SceneResources::new(textures, materials).unwrap();
+    fixture.apply(RetainedUpdate::Resources {
+        resources,
+        meshes: fixture.host.scene().geometry().meshes().to_vec(),
+    });
+    let handle = fixture
+        .resident
+        .scene_mut()
+        .instance_handles()
+        .next()
+        .unwrap();
+    assert!(!fixture.resident.scene_mut().instance(handle).unwrap().1);
 }
 
 #[test]
@@ -285,16 +433,18 @@ fn an_append_over_the_budget_fails_and_changes_nothing() {
             },
         ))
         .unwrap();
+    fixture.host.stage_render();
     let error = fixture
         .streaming
         .publish(
             &fixture.context,
             &mut fixture.resident,
             &mut presentation,
-            &mut fixture.host,
+            &mut fixture.host.render,
             None,
         )
         .unwrap_err();
+    fixture.host.apply_render_effects();
     assert!(
         matches!(
             error,
@@ -323,16 +473,18 @@ fn an_append_inside_the_budget_is_admitted() {
             },
         ))
         .unwrap();
+    fixture.host.stage_render();
     fixture
         .streaming
         .publish(
             &fixture.context,
             &mut fixture.resident,
             &mut presentation,
-            &mut fixture.host,
+            &mut fixture.host.render,
             None,
         )
         .unwrap();
+    fixture.host.apply_render_effects();
     assert_eq!(fixture.resident.scene_mut().resource_base().textures, 2);
 }
 
@@ -358,7 +510,7 @@ fn the_edit_after_a_resource_edit_publishes_in_the_same_frame() {
     })
     .unwrap();
     assert_eq!(host.accepted_generation(), 3);
-    renderer.publish_retained(&mut host).unwrap();
+    host.publish_with(&mut renderer).unwrap();
     assert_eq!(
         host.ready_generation(),
         3,
@@ -387,7 +539,8 @@ fn prepared_rebuild(host: &mut RetainedHost) {
     let prepared = worldrunner_render_scene::draw::PreparedScene::new(host.scene()).unwrap();
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     send.send(Ok(prepared)).unwrap();
-    host.readiness.queue.back_mut().unwrap().scene = Some(receive);
+    host.stage_render();
+    host.render.readiness.queue.back_mut().unwrap().scene = Some(receive);
 }
 
 #[test]
@@ -425,7 +578,7 @@ fn every_ready_object_edit_publishes_in_one_frame() {
         })
         .unwrap();
     }
-    renderer.publish_retained(&mut host).unwrap();
+    host.publish_with(&mut renderer).unwrap();
     assert_eq!(host.ready_generation(), 2);
 }
 
@@ -440,7 +593,8 @@ fn a_driver_sending_two_updates_a_frame_never_meets_back_pressure() {
             })
             .unwrap();
         }
-        renderer.publish_retained(&mut host).unwrap();
+        // Publishing without a frame leaves main its effects to apply.
+        host.publish_with(&mut renderer).unwrap();
         assert_eq!(host.ready_generation(), host.accepted_generation());
     }
 }
@@ -536,16 +690,18 @@ fn an_append_prepared_for_other_tables_is_refused_and_changes_nothing() {
             height: 64,
         },
     );
+    fixture.host.stage_render();
     let error = fixture
         .streaming
         .publish(
             &fixture.context,
             &mut fixture.resident,
             &mut presentation,
-            &mut fixture.host,
+            &mut fixture.host.render,
             None,
         )
         .unwrap_err();
+    fixture.host.apply_render_effects();
     assert!(
         matches!(
             error,

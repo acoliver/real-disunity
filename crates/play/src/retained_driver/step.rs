@@ -14,7 +14,25 @@ impl PlayerRetainedDriver {
         tick: &RetainedTick,
     ) -> Result<(), PlayError> {
         let turn = self.script.next(tick);
-        let Turn::Advance { frame, .. } = turn else {
+        self.play_turn(viewer, &turn)
+    }
+
+    pub(crate) fn holding_for_capture(&self) -> Result<bool, PlayError> {
+        self.check_waiting()?;
+        Ok(self.script.holding())
+    }
+
+    pub(crate) fn step_session(
+        &mut self,
+        viewer: &mut RetainedHost,
+        step: std::time::Duration,
+    ) -> Result<(), PlayError> {
+        let turn = self.script.scheduled_turn(step);
+        self.play_turn(viewer, &turn)
+    }
+
+    fn play_turn(&mut self, viewer: &mut RetainedHost, turn: &Turn) -> Result<(), PlayError> {
+        let &Turn::Advance { frame, .. } = turn else {
             return self.check_waiting();
         };
         CpuProfile::start_update(frame);
@@ -32,7 +50,7 @@ impl PlayerRetainedDriver {
         let views = self.update_phase_timers.then(|| self.gpu.report().planner);
         let advanced = {
             let _span = CpuProfile::span("game_loop");
-            self.script.advance(&mut self.host, &turn)
+            self.script.advance(&mut self.host, turn)
         };
         if let Some(views) = views {
             self.host.report_update_timings()?;
@@ -72,6 +90,15 @@ impl PlayerRetainedDriver {
             self.host.report_graphics_profile()?;
         }
         captured
+    }
+
+    pub(crate) fn request_session_capture(
+        &mut self,
+        viewer: &mut RetainedHost,
+        frame: u64,
+        path: std::path::PathBuf,
+    ) -> Result<(), PlayError> {
+        self.script.request_session_capture(viewer, frame, path)
     }
 
     /// Exports against the viewer's last accepted frame. Keep the validated disposition until

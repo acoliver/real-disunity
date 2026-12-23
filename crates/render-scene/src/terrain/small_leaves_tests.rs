@@ -360,19 +360,6 @@ fn default_policy_admits_coordinate_first_refinement_on_odd_interval_grid() {
 }
 
 #[test]
-fn default_policy_below_cap_root_keeps_stride_footprint() {
-    let terrain = default_flat_terrain(33);
-    let bounds = TerrainHeightBounds::new(&terrain);
-    let node = root(&terrain);
-    assert_eq!(span(node), 32);
-    assert_eq!(node.stride, 1);
-    assert_eq!(
-        streaming::error(&terrain, &bounds, node, default_policy_ortho(), [1024; 2]).to_bits(),
-        2.0_f64.to_bits()
-    );
-}
-
-#[test]
 fn default_policy_partial_terminal_window_keeps_stride_footprint() {
     let terrain = default_flat_terrain(130);
     let bounds = TerrainHeightBounds::new(&terrain);

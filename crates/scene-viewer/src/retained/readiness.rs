@@ -3,7 +3,6 @@ use super::{
     BTreeMap, CameraPose, ObjectId, RenderScene, RetainedHost, RetainedUpdate, SceneCamera,
     SceneEffects, SceneObject, ViewerError, ViewerOptions,
 };
-use super::{CaptureRequestError, RetainedEvent};
 use std::{
     collections::VecDeque,
     sync::{Arc, mpsc},
@@ -36,6 +35,67 @@ impl SceneReadiness {
     }
 }
 
+/// What main knows of the renderer's publication progress, sent with each change.
+#[derive(Clone, Copy)]
+pub(crate) struct Publication {
+    pub generation: u64,
+    pub ready: u64,
+    pub metadata: SceneReadiness,
+    pub page_wait: bool,
+    pub geometry_wait: bool,
+    /// The published camera, which the view uses when no world frame names one.
+    pub camera: (CameraPose, SceneCamera, worldrunner_camera::ViewConvention),
+    /// The view of the latest published world frame.
+    pub world_view: Option<worldrunner_render_scene::SceneView>,
+}
+
+impl Publication {
+    pub(crate) fn of(readiness: &Readiness) -> Self {
+        Self {
+            generation: readiness.published,
+            ready: readiness.ready,
+            metadata: readiness.metadata,
+            page_wait: readiness.page_wait,
+            geometry_wait: readiness.geometry_wait,
+            camera: readiness.camera,
+            world_view: readiness.world_view,
+        }
+    }
+
+    /// The view drawn at `size`, or none without an extent to draw at.
+    pub(crate) fn view(
+        &self,
+        has_extent: bool,
+        size: [u32; 2],
+    ) -> Result<Option<worldrunner_render_scene::SceneView>, ViewerError> {
+        if !has_extent {
+            return Ok(None);
+        }
+        if let Some(view) = self.world_view {
+            return Ok(Some(view));
+        }
+        let (pose, lens, convention) = self.camera;
+        Ok(Some(worldrunner_render_scene::SceneView::with_convention(
+            pose,
+            lens,
+            worldrunner_render_scene::Viewport {
+                width: size[0],
+                height: size[1],
+            },
+            convention,
+        )?))
+    }
+}
+
+/// What main knows of one accepted preparation the renderer has not yet published.
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+pub(crate) struct Queued {
+    pub generation: u64,
+    pub metadata: SceneReadiness,
+    pub replacement: bool,
+}
+
 pub(crate) struct Preparation {
     pub generation: u64,
     /// The scene immediately before a settings edit, moved here until it publishes.
@@ -45,6 +105,7 @@ pub(crate) struct Preparation {
     pub scene: Option<mpsc::Receiver<Result<PreparedScene, ViewerError>>>,
     pub ids: Vec<ObjectId>,
     pub decal_ids: Vec<u64>,
+    pub visibility: BTreeMap<ObjectId, bool>,
     pub metadata: SceneReadiness,
     pub(super) dependencies: Dependencies,
     /// The prepared bytes of an in-place resource edit, until publication uploads them.
@@ -72,15 +133,24 @@ pub(super) struct Dependencies {
     pub(super) geometry: bool,
 }
 
+/// What main may know of the renderer's readiness progress.
+#[derive(Clone, Copy)]
+pub(crate) struct Progress {
+    pub accepted: u64,
+    pub ready: u64,
+    pub published: u64,
+    pub page_wait: bool,
+    pub geometry_wait: bool,
+    pub queued: usize,
+}
+
 pub(crate) struct Readiness {
     pub queue: VecDeque<Preparation>,
-    pub limit: usize,
     pub accepted: u64,
     pub ready: u64,
     pub published: u64,
     pub metadata: SceneReadiness,
-    pub(crate) refused_settings: Option<u64>,
-    pub(crate) replacement_events: VecDeque<RetainedEvent>,
+    pub(crate) replacement_events: VecDeque<(u64, super::SceneReplacementOutcome)>,
     pub(crate) overlay: Option<Arc<worldrunner_render_scene::simulation::UiOverlay>>,
     pub page_wait: bool,
     pub geometry_wait: bool,
@@ -89,8 +159,6 @@ pub(crate) struct Readiness {
     pub world_view: Option<worldrunner_render_scene::SceneView>,
     pub shadow_policy: Option<super::CameraShadowPolicy>,
     pub camera_history: super::camera::CameraHistory,
-    #[cfg(test)]
-    pub preparation_hook: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl Readiness {
@@ -98,34 +166,6 @@ impl Readiness {
         self.queue.iter().find_map(|front| {
             matches!(front.update, QueuedUpdate::ReplaceScene(_)).then_some(front.generation)
         })
-    }
-
-    pub(super) fn capture_metadata(
-        &self,
-        generation: u64,
-    ) -> Result<SceneReadiness, CaptureRequestError> {
-        if generation == self.published {
-            return Ok(self.metadata);
-        }
-        if generation < self.published {
-            return Err(CaptureRequestError::Superseded {
-                generation,
-                ready: self.published,
-            });
-        }
-        let entry = self
-            .queue
-            .iter()
-            .find(|entry| entry.generation == generation)
-            .ok_or(CaptureRequestError::UnknownGeneration { generation })?;
-        if let Some(pending) = self.pending_replacement()
-            && generation >= pending
-        {
-            return Err(CaptureRequestError::PendingScene {
-                generation: pending,
-            });
-        }
-        Ok(entry.metadata)
     }
 
     pub(super) fn rebase_ui(&mut self) {
@@ -186,22 +226,43 @@ impl RetainedHost {
             ));
         }
         let mut host = Self::new(scene, options)?;
-        host.readiness.limit = limit;
+        host.preparation_limit = limit;
         Ok(host)
     }
 
+    /// What main may know of the renderer's readiness progress.
+    pub(crate) fn progress(&self) -> Progress {
+        let published = &self.published;
+        Progress {
+            accepted: self.accepted_generation,
+            ready: published.ready,
+            published: published.generation,
+            page_wait: published.page_wait,
+            geometry_wait: published.geometry_wait,
+            queued: self.queued.len(),
+        }
+    }
+
     pub(crate) fn ready_generation(&self) -> u64 {
-        self.readiness.ready
+        self.progress().ready
     }
 
     pub fn accepted_generation(&self) -> u64 {
-        self.readiness.accepted
+        self.progress().accepted
+    }
+
+    /// The generation of the queued whole-scene replacement, from main's own mirror.
+    pub(crate) fn pending_replacement(&self) -> Option<u64> {
+        self.queued
+            .iter()
+            .find(|queued| queued.replacement)
+            .map(|queued| queued.generation)
     }
 
     /// Counts accepted updates still awaiting preparation or resource readiness.
     pub fn preparations_in_flight(&self) -> usize {
-        self.readiness.queue.len()
-            + usize::from(self.readiness.page_wait || self.readiness.geometry_wait)
+        let progress = self.progress();
+        progress.queued + usize::from(progress.page_wait || progress.geometry_wait)
     }
 
     /// Accepts an edit whose generation becomes ready only when the current view's
@@ -248,14 +309,14 @@ impl RetainedHost {
     ) -> Result<(), ViewerError> {
         self.require_initial_scene()?;
         let waits = dependencies.pages || dependencies.geometry;
-        if let Some(generation) = self.readiness.pending_replacement()
+        if let Some(generation) = self.pending_replacement()
             && (waits || !matches!(update, RetainedUpdate::Ui(_)))
         {
             return Err(ViewerError::PendingScene { generation });
         }
-        if self.preparations_in_flight() == self.readiness.limit {
+        if self.preparations_in_flight() == self.preparation_limit {
             return Err(ViewerError::BackPressure {
-                limit: self.readiness.limit,
+                limit: self.preparation_limit,
             });
         }
         if let RetainedUpdate::ReplaceScene(content) = update {
@@ -269,16 +330,13 @@ impl RetainedHost {
         let accepted = self.accepted_generation();
         self.apply_edit(update)?;
         if self.accepted_generation() != accepted {
-            let back = self.readiness.queue.back_mut().expect("accepted update");
+            let back = self
+                .staged_preparations
+                .back_mut()
+                .expect("accepted update");
             back.dependencies = dependencies;
         }
         Ok(())
-    }
-
-    pub(crate) fn publication_blocked(&self) -> bool {
-        self.readiness.page_wait
-            || self.readiness.geometry_wait
-            || self.captures.holds_generation(self.readiness.published)
     }
 
     pub(crate) fn validate_streamed_effects(effects: &SceneEffects) -> Result<(), ViewerError> {
@@ -342,8 +400,7 @@ impl RetainedHost {
         decal_ids: Vec<u64>,
     ) {
         let generation = self
-            .readiness
-            .accepted
+            .accepted_generation
             .checked_add(1)
             .expect("retained generation overflow");
         let scene = pick_scene.clone().map(|scene| {
@@ -351,7 +408,7 @@ impl RetainedHost {
             // GPU objects remain on the event thread. CPU content preparation
             // runs here; publication never joins or waits for this worker.
             #[cfg(test)]
-            let hook = self.readiness.preparation_hook.take();
+            let hook = self.preparation_hook.take();
             std::thread::spawn(move || {
                 #[cfg(test)]
                 if let Some(hook) = hook {
@@ -363,7 +420,8 @@ impl RetainedHost {
             });
             receive
         });
-        self.readiness.queue.push_back(Preparation {
+        let replacement = matches!(update, QueuedUpdate::ReplaceScene(_));
+        self.staged_preparations.push_back(Preparation {
             before_settings: None,
             generation,
             pick_scene,
@@ -373,9 +431,19 @@ impl RetainedHost {
             scene,
             ids,
             decal_ids,
+            visibility: if replacement {
+                BTreeMap::new()
+            } else {
+                self.visible.clone()
+            },
             edit: None,
         });
-        self.readiness.accepted = generation;
+        self.queued.push_back(Queued {
+            generation,
+            metadata,
+            replacement,
+        });
+        self.accepted_generation = generation;
     }
 }
 
@@ -424,57 +492,6 @@ pub(super) fn resource_settings_changed(a: Option<&SceneEffects>, b: &SceneEffec
     })
 }
 
-impl RetainedHost {
-    /// Only a settings head has a saved scene. Earlier generations have published by now,
-    /// so picking owns the matching object table and readiness owns the matching camera.
-    pub(crate) fn reject_settings(&mut self, error: &ViewerError) -> bool {
-        use worldrunner_render_gpu::configuration::ConfigurationError;
-        if !matches!(
-            error,
-            ViewerError::Configuration(ConfigurationError::Budget { .. })
-        ) {
-            return false;
-        }
-        let Some(front) = self.readiness.queue.front_mut() else {
-            return false;
-        };
-        let Some(scene) = front.before_settings.take() else {
-            return false;
-        };
-        let first = front.generation;
-        self.decals = front
-            .decal_ids
-            .iter()
-            .copied()
-            .zip(scene.decals().iter().copied())
-            .collect();
-        self.scene = Some(*scene);
-        self.objects.clone_from(self.picking.published_objects());
-        self.objects_stale = true;
-        (
-            self.options.pose,
-            self.options.camera,
-            self.options.camera_convention,
-        ) = self.readiness.camera;
-        self.cancel_preparations();
-        self.captures.cancel_from(first);
-        self.offscreen.cancel_pending();
-        if let Some(generation) = self.first_drawable_generation
-            && generation >= first
-        {
-            self.first_drawable_events
-                .push_back(RetainedEvent::FirstPresentedDrawable {
-                    generation,
-                    outcome: crate::FirstPresentedDrawableOutcome::Failed(
-                        crate::FirstPresentedDrawableFailure::Superseded,
-                    ),
-                });
-        }
-        self.readiness.refused_settings = Some(first);
-        true
-    }
-}
-
 #[cfg(test)]
 mod tests;
 
@@ -487,7 +504,7 @@ impl RetainedHost {
 
     /// Publish accepted edits through the normal CPU object and overlay tables without a renderer.
     pub fn publish_edits_for_test(&mut self) {
-        while !self.readiness.queue.is_empty() {
+        while !self.queued.is_empty() {
             self.publish_next_edit_for_test();
         }
     }
@@ -506,11 +523,11 @@ impl RetainedHost {
         else {
             unreachable!();
         };
-        let generation = self.readiness.refused_settings.take().unwrap();
+        let generation = self.refused_settings.take().unwrap();
         driver
             .event(
                 &mut super::RetainedEventHost { host: self },
-                &RetainedEvent::SettingsRefused {
+                &super::RetainedEvent::SettingsRefused {
                     generation,
                     required,
                     budget,
@@ -526,7 +543,7 @@ impl RetainedHost {
 
     /// The visible CPU scene after publication or rollback, including incremental object edits.
     pub fn published_scene_for_test(&self) -> RenderScene {
-        assert!(self.readiness.queue.is_empty());
+        assert!(self.queued.is_empty());
         self.scene_with_objects_for_test(self.picking.published_objects())
     }
 
@@ -546,7 +563,7 @@ impl RetainedHost {
     pub fn published_overlay_for_test(
         &self,
     ) -> Option<&Arc<worldrunner_render_scene::simulation::UiOverlay>> {
-        self.readiness.overlay.as_ref()
+        self.render.readiness.overlay.as_ref()
     }
 
     pub fn published_ui_quads_for_test(&self) -> usize {

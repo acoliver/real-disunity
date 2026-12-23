@@ -1,6 +1,6 @@
 //! CPU UI layout. Coordinates within a rectangle are X-right/Y-up; camera planes
 //! orient that basis into the engine world. Screen roots own their effective TRS,
-//! never rewriting the authored transform. Text supports printable ASCII, Latin-1 and LF/CR,
+//! never rewriting the authored transform. Text supports simple left-to-right scalars (see `TextRun` validation) and LF/CR,
 //! with word wrapping, structured colour spans and font kerning, without shaping or substitution.
 
 pub mod annotations;
@@ -23,6 +23,7 @@ pub use extraction_cache::PreparedUi;
 pub(crate) mod graphics;
 mod group;
 mod interaction;
+mod labels;
 mod layers;
 mod layout;
 mod layout_groups;
@@ -37,6 +38,7 @@ pub use interaction::{
     UiSemanticTree, UiSemanticUpdate, UiSemanticValue, UiSemantics, UiStyle,
 };
 pub use interaction::{UiAction, UiControl, UiControlKind, UiKey, UiResponse, UiRouter, UiSlider};
+pub use labels::UiLabel;
 pub use layout_groups::{UiAlign, UiAxis, UiGridFlow, UiLayoutGroup, UiLayoutRules, UiSize};
 pub use scroll::UiScrollView;
 mod distance;

@@ -10,7 +10,7 @@ use worldrunner_world_simulation::graphics::{
 use worldrunner_world_simulation::{MeshRenderer, ObjectHandle, World};
 
 use super::super::adapter::{Gpu, Settling, build};
-use super::super::frame::Adapted;
+use super::super::frame::{Adapted, canonical};
 use super::super::ids;
 use super::gpu::{MESH, Quad, Rig, SIDE, shader, target, vector};
 use super::lists_gpu::pipeline;
@@ -74,10 +74,14 @@ fn reserve(frame: &mut OffscreenFrame) {
     }
     for record in &mut frame.records {
         if let Record::Draws(list) = record {
-            // ListStamp holds a weak ref, so Arc::get_mut fails here; the fixture
-            // is the sole strong owner, making make_mut a clone-free reservation.
-            assert_eq!(Arc::strong_count(list), 1);
-            Arc::make_mut(list).draws.reserve(512);
+            // A retained list is shared with FrameStorage::retained_lists by
+            // design, so reserve only when the frame is the sole owner; a
+            // shared list's draws Vec is kept across updates and needs no
+            // room here. ListStamp holds a weak ref, so Arc::get_mut is the
+            // same sole-owner check the renderer slots above use.
+            if let Some(list) = Arc::get_mut(list) {
+                list.draws.reserve(512);
+            }
         }
     }
 }
@@ -137,10 +141,7 @@ fn compare(rig: &mut Rig, input: &GraphicsSnapshot, drawn: RenderTextureId) -> (
     let mut found = adapt(rig, input);
     // The frame and its nested records derive Debug over all fields. This fixture uses finite
     // floats, so its full structural representation also distinguishes different float bits.
-    assert_eq!(
-        format!("{:#?}", found.frame),
-        format!("{:#?}", expected.frame)
-    );
+    assert_eq!(canonical(&found.frame), canonical(&expected.frame));
     assert_eq!(found.placements, expected.placements);
     assert_eq!(found.authored_producer, expected.authored_producer);
     assert_eq!(found.ui_error, expected.ui_error);

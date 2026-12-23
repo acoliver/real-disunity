@@ -22,6 +22,9 @@ internal sealed class ComponentTable<T>(Predicate<T>? includeInRoster = null, Co
     {
         public readonly HashSet<T> Members = new(ReferenceEqualityComparer.Instance);
         public int Version;
+        // The members in OfKind order, built for Version; callers only read it.
+        public Array? Sorted;
+        public int SortedVersion = -1;
     }
 
     public T this[ulong key] => _byKey[key];
@@ -35,6 +38,9 @@ internal sealed class ComponentTable<T>(Predicate<T>? includeInRoster = null, Co
     public int Count => _byKey.Count;
 
     public bool ContainsKey(ulong key) => _byKey.ContainsKey(key);
+
+    public bool TryGetValue(ulong key, [System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out T value) =>
+        _byKey.TryGetValue(key, out value);
 
     public void Add(ulong key, T value)
     {
@@ -95,8 +101,17 @@ internal sealed class ComponentTable<T>(Predicate<T>? includeInRoster = null, Co
     }
 
     /// <summary>The components that are a <typeparamref name="TKind"/>, in the order they were built.</summary>
-    public TKind[] OfKind<TKind>() where TKind : class, T =>
-        Kind(typeof(TKind)).Members.Cast<TKind>().OrderByDescending(value => value.GetInstanceID()).ToArray();
+    /// <summary>The members of a kind, newest instance first. The array is shared until the kind changes, so callers
+    /// must not write to it.</summary>
+    public TKind[] OfKind<TKind>() where TKind : class, T
+    {
+        var index = Kind(typeof(TKind));
+        if (index.SortedVersion == index.Version && index.Sorted is TKind[] sorted) return sorted;
+        sorted = index.Members.Cast<TKind>().OrderByDescending(value => value.GetInstanceID()).ToArray();
+        index.Sorted = sorted;
+        index.SortedVersion = index.Version;
+        return sorted;
+    }
 
     /// <summary>A number that changes whenever a <typeparamref name="TKind"/> is added to or removed from the table.</summary>
     public int VersionOfKind<TKind>() where TKind : class, T => Kind(typeof(TKind)).Version;

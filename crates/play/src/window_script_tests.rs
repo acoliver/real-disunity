@@ -156,6 +156,95 @@ fn a_cancelled_capture_releases_the_hold_without_keeping_a_frame() {
 
     assert_eq!(frame_of(&script.next(&tick(2, 10))), Some(1));
     assert!(script.finish().unwrap().is_empty());
+
+    let directory = tempfile::tempdir().unwrap();
+    let cancelled_file = directory.path().join("cancelled.png");
+    let completed_file = directory.path().join("completed.png");
+    let open = window(4, &[], &[]);
+    let mut script = WindowScript::new(&open);
+    let mut viewer = RetainedHost::new(
+        crate::scene_tables::SceneTables::initial_scene(None).unwrap(),
+        crate::retained_driver::viewer_options(&open),
+    )
+    .unwrap();
+    script.next(&tick(0, 10));
+    script
+        .request_session_capture(&mut viewer, 0, cancelled_file.clone())
+        .unwrap();
+    assert_eq!(script.next(&tick(1, 10)), Turn::Held);
+    let cancelled_id = *script.pending.keys().next().unwrap();
+    script
+        .delivered(cancelled_id, &RetainedCaptureOutcome::Cancelled, 0)
+        .unwrap();
+    script
+        .request_session_capture(&mut viewer, 0, completed_file.clone())
+        .unwrap();
+    let completed_id = *script.pending.keys().next().unwrap();
+    assert_ne!(completed_id, cancelled_id);
+    script.delivered(completed_id, &completed(), 0).unwrap();
+
+    assert_eq!(frame_of(&script.next(&tick(1, 10))), Some(1));
+    assert!(
+        !cancelled_file.exists(),
+        "a later request cannot write a cancelled file"
+    );
+    assert!(
+        completed_file.exists(),
+        "the completed request's file is written"
+    );
+    let kept = script.finish().unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].frame, 0);
+}
+
+#[test]
+fn a_direct_capture_cannot_write_a_cancelled_scheduled_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let scheduled = directory.path().join("refused.png");
+    let direct = directory.path().join("direct.png");
+    let mut open = window(3, &[0], &[]);
+    open.capture_files = files(&[(0, &scheduled)]);
+    let mut script = WindowScript::new(&open);
+    let mut viewer = RetainedHost::new(
+        crate::scene_tables::SceneTables::initial_scene(None).unwrap(),
+        crate::retained_driver::viewer_options(&open),
+    )
+    .unwrap();
+    assert_eq!(frame_of(&script.next(&tick(0, 10))), Some(0));
+    script.request_capture(&mut viewer).unwrap();
+    let scheduled_id = *script.pending.keys().next().unwrap();
+    script.settings_refused(1);
+    script
+        .delivered(scheduled_id, &RetainedCaptureOutcome::Cancelled, 1)
+        .unwrap();
+    assert!(
+        !scheduled.exists(),
+        "a cancelled scheduled capture writes nothing"
+    );
+    assert!(script.cancelled.contains(&0));
+
+    script
+        .request_session_capture(&mut viewer, 0, direct.clone())
+        .unwrap();
+    let direct_id = *script.pending.keys().next().unwrap();
+    assert_ne!(direct_id, scheduled_id);
+    script.delivered(direct_id, &completed(), 0).unwrap();
+
+    assert!(
+        direct.exists(),
+        "the direct capture from the restored frame is written"
+    );
+    assert!(
+        !scheduled.exists(),
+        "the cancelled scheduled capture must not be written by a later direct capture"
+    );
+    assert_eq!(script.captures.len(), 1);
+    assert_eq!(script.captures[0].frame, 0);
+    let error = script.finish().unwrap_err().to_string();
+    assert!(
+        error.contains("frame 0") && error.contains("refused.png"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -225,6 +314,27 @@ fn a_capture_that_has_not_arrived_in_the_limit_names_its_frame() {
         .delivered(9, &RetainedCaptureOutcome::Cancelled, 0)
         .unwrap();
     assert_eq!(script.overdue(Duration::from_millis(1)), None, "it arrived");
+}
+
+#[test]
+fn direct_captures_reuse_the_last_submitted_generation_after_refusal() {
+    let mut script = WindowScript::new(&window(1, &[], &[]));
+    assert_eq!(script.direct_capture_generation(3, Some(1), 0), 3);
+    script.settings_refused(2);
+    assert_eq!(script.direct_capture_generation(3, Some(1), 0), 1);
+    script.requested(7, 0);
+    script.delivered(7, &completed(), 1).unwrap();
+    assert_eq!(script.direct_capture_generation(3, Some(1), 0), 1);
+}
+
+#[test]
+fn direct_captures_prefer_accepted_generations_when_work_is_queued_or_submitted() {
+    let mut script = WindowScript::new(&window(1, &[], &[]));
+    script.settings_refused(2);
+    assert_eq!(script.direct_capture_generation(3, Some(1), 1), 3);
+    assert_eq!(script.direct_capture_generation(4, Some(3), 0), 4);
+    script.settings_refused(5);
+    assert_eq!(script.direct_capture_generation(5, Some(4), 0), 4);
 }
 
 /// A delivered 2 by 1 capture: a red pixel and a blue one.
@@ -381,6 +491,7 @@ fn completed_png_is_not_written_when_a_request_local_check_fails() {
         script.requested_with_check(
             1,
             0,
+            None,
             Some(failed_check(called.clone(), reason)),
             #[cfg(feature = "test-support")]
             None,
@@ -412,6 +523,7 @@ fn an_enqueued_request_does_not_validate_another_requests_png() {
     script.requested_with_check(
         1,
         0,
+        None,
         Some(failed_check(calls.clone(), "pending")),
         #[cfg(feature = "test-support")]
         None,
@@ -419,6 +531,7 @@ fn an_enqueued_request_does_not_validate_another_requests_png() {
     script.requested_with_check(
         2,
         1,
+        None,
         Some(CaptureCheck::new(|| Ok(None))),
         #[cfg(feature = "test-support")]
         None,
@@ -453,6 +566,7 @@ fn a_cancelled_capture_drops_its_check_without_writing_a_file() {
     script.requested_with_check(
         3,
         0,
+        None,
         Some(failed_check(called.clone(), "cancelled")),
         #[cfg(feature = "test-support")]
         None,
@@ -479,6 +593,7 @@ fn an_unknown_delivery_does_not_run_or_release_another_requests_check() {
     script.requested_with_check(
         4,
         0,
+        None,
         Some(failed_check(called.clone(), "pending")),
         #[cfg(feature = "test-support")]
         None,
@@ -516,6 +631,7 @@ fn selected_display_refuses_before_saving_and_preserves_receipt_error_precedence
         script.requested_with_check(
             0,
             0,
+            None,
             Some(check),
             Some(super::PendingDisplay {
                 generation: 8,

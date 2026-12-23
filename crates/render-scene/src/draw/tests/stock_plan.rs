@@ -2,14 +2,14 @@
 //! which allocations its attachments are bound to.
 mod cache;
 mod lazy_snapshots;
-mod pins;
 mod post_water_depth;
 mod rebind;
+mod replaced_reflections;
 mod water_draws;
 
 use super::*;
 use crate::compositor::PrefixScene;
-use crate::compositor::plan_trace::{self, SubmittedPlan, assert_pinned};
+use crate::compositor::plan_trace;
 use crate::compositor::{ConfiguredFrameRenderer, RendererConfiguration};
 use crate::test_support::upload_scene;
 use worldrunner_render_gpu::configuration::AllocationBudget;
@@ -267,27 +267,4 @@ impl<'a> Rig<'a> {
         .read(self.context.device(), self.context.submission(), texture)
         .unwrap()
     }
-}
-
-fn first_frame(request: Option<SceneSsr>) -> Vec<SubmittedPlan> {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let mut rig = Rig::new(&context, request);
-    plan_trace::take();
-    rig.draw(0, viewpoint(0));
-    plan_trace::take()
-}
-
-#[test]
-fn gpu_forward_scene_frame_submits_its_pinned_plan() {
-    assert_pinned("forward scene", &first_frame(None), pins::FORWARD);
-}
-
-#[test]
-fn gpu_reflection_scene_frame_submits_its_pinned_plan() {
-    assert_pinned(
-        "reflection scene",
-        &first_frame(Some(reflections())),
-        pins::REFLECTIONS,
-    );
 }

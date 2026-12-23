@@ -1,4 +1,5 @@
-use super::foliage::{geometry_sources, pass_depth};
+use super::foliage::{geometry_sources, pass_depth, pass_readback};
+use super::pass_pipelines::PassPipelines;
 use super::*;
 use crate::test_support::upload_scene;
 use worldrunner_render_plan::{
@@ -78,12 +79,25 @@ fn threshold(x: u32, y: u32, hashed: bool) -> f64 {
     (f64::from(hash & 65535) + 0.5) / 65536.0
 }
 
+/// The opaque pipelines of every geometry pass, in [`geometry_sources`] order. Shadow is last.
+pub(super) fn mask_pipelines(context: &GpuContext, layouts: &ScenePipelines) -> [PassPipelines; 4] {
+    let sources = geometry_sources();
+    std::array::from_fn(|pass| {
+        let shadow = pass == 3;
+        let entry = if shadow {
+            "fs_depth_opaque"
+        } else {
+            "fs_opaque"
+        };
+        PassPipelines::new(context.device(), layouts, &sources[pass], entry, !shadow)
+    })
+}
+
 pub(super) fn mask(
     context: &GpuContext,
     layouts: &ScenePipelines,
     scene: &RenderScene,
-    source: &str,
-    shadow: bool,
+    pipelines: &PassPipelines,
     distance: i64,
 ) -> Vec<u8> {
     let gpu = upload_scene(context.device(), context.submission(), scene, layouts).unwrap();
@@ -94,18 +108,7 @@ pub(super) fn mask(
             target_millimeters: [0, 0, 1000],
         }),
     );
-    pass_depth(
-        context,
-        &gpu,
-        layouts,
-        source,
-        if shadow {
-            "fs_depth_opaque"
-        } else {
-            "fs_opaque"
-        },
-        !shadow,
-    )
+    pass_readback(context, &gpu, pipelines, false)
 }
 
 #[test]
@@ -114,6 +117,7 @@ fn separate_objects_partition_forward_and_shadow_without_holes_or_overlap() {
     let context = context();
     let layouts =
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let pipelines = mask_pipelines(&context, &layouts);
     for (hashed, impostor) in [(true, false), (false, false), (false, true)] {
         let lower = handoff_scene(hashed, impostor, &[SceneFadeDirection::Keep]);
         let upper = handoff_scene(hashed, impostor, &[SceneFadeDirection::Complement]);
@@ -131,30 +135,9 @@ fn separate_objects_partition_forward_and_shadow_without_holes_or_overlap() {
                 boundary
             };
             for pass in [0, 3] {
-                let a = mask(
-                    &context,
-                    &layouts,
-                    &lower,
-                    &geometry_sources()[pass],
-                    pass == 3,
-                    distance,
-                );
-                let b = mask(
-                    &context,
-                    &layouts,
-                    &upper,
-                    &geometry_sources()[pass],
-                    pass == 3,
-                    distance,
-                );
-                let union = mask(
-                    &context,
-                    &layouts,
-                    &both,
-                    &geometry_sources()[pass],
-                    pass == 3,
-                    distance,
-                );
+                let a = mask(&context, &layouts, &lower, &pipelines[pass], distance);
+                let b = mask(&context, &layouts, &upper, &pipelines[pass], distance);
+                let union = mask(&context, &layouts, &both, &pipelines[pass], distance);
                 assert_partition_masks(&a, &b, &union, hashed, boundary);
             }
         }

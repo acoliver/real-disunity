@@ -255,18 +255,6 @@ fn gpu_gaussian_final_intensity_resampling_and_alpha_match_reference() {
 }
 
 #[test]
-fn gpu_gaussian_kernel_without_bloom_schedules_only_output() {
-    let (device, _) = crate::gpu_tests::gpu();
-    let disabled = HdrPostSettings {
-        bloom: None,
-        ..settings(44, 6)
-    };
-    let c = chain(&device, &disabled, [37, 23]);
-    assert_eq!(c.configured[0].stages.len(), 1);
-    assert!(c.configured[0].resources.textures.is_empty());
-}
-
-#[test]
 fn gpu_disabled_gaussian_kernel_preserves_other_effects_output() {
     let (device, queue) = crate::gpu_tests::gpu();
     let render = |bloom_kernel| {

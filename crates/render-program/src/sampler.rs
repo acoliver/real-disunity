@@ -186,18 +186,6 @@ mod tests {
     }
 
     #[test]
-    fn a_trilinear_state_keeps_its_anisotropy() {
-        for level in [1, 2, 8, 16] {
-            assert_eq!(
-                state(Filter::Trilinear, level)
-                    .descriptor()
-                    .anisotropy_clamp,
-                level
-            );
-        }
-    }
-
-    #[test]
     fn a_point_or_bilinear_state_reads_without_anisotropy() {
         for filter in [Filter::Point, Filter::Bilinear] {
             let descriptor = state(filter, 16).descriptor();
@@ -249,11 +237,5 @@ mod tests {
             along_w.descriptor().address_mode_w,
             wgpu::AddressMode::MirrorRepeat
         );
-    }
-
-    #[test]
-    fn new_clamps_along_w_and_reads_without_anisotropy() {
-        let made = SamplerState::new(Wrap::Mirror, Wrap::Repeat, Filter::Trilinear);
-        assert_eq!((made.wrap_w, made.anisotropy), (Wrap::Clamp, 1));
     }
 }

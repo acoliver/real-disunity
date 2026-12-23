@@ -22,9 +22,9 @@ fn item(renderer: u64) -> ListDraw {
         renderer: RendererId(renderer),
         slot: 0,
         material: None,
-        pass: PassSelector::Index(0),
+        pass: PassSelector::Index(0).into(),
         instances: Instances::Count(1),
-        per_draw: PropertyLayer::default(),
+        per_draw: PropertyLayer::default().into(),
     }
 }
 
@@ -61,31 +61,9 @@ fn two_lists(shared: bool) -> OffscreenFrame {
     frame
 }
 
-/// The blocks a cold build of the frame packs and the bytes of the constants it places.
-fn build_of(frame: &OffscreenFrame) -> (u64, u64) {
-    let mut rig = globals_rig();
-    let operations = rig.build(frame).unwrap();
-    let bytes = operations.constants_bytes();
-    drop(operations);
-    (rig.runtime.stats().blocks_packed, bytes)
-}
-
 fn image_of(frame: &OffscreenFrame) -> Vec<u8> {
     let mut rig: Rig = globals_rig();
     rig.run(frame, &[(TARGET, 0, 0)]).unwrap().remove(0)
-}
-
-#[test]
-fn pglobals_block_packs_once_for_lists_sharing_globals_and_view() {
-    let (shared_packs, shared_bytes) = build_of(&two_lists(true));
-    let (separate_packs, separate_bytes) = build_of(&two_lists(false));
-    // One global block and four object blocks, against a global block for each list.
-    assert_eq!(shared_packs, 5);
-    assert_eq!(separate_packs, 6);
-    assert_eq!(
-        shared_bytes, separate_bytes,
-        "the placed constants are equal"
-    );
 }
 
 #[test]

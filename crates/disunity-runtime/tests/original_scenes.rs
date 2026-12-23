@@ -23,6 +23,16 @@ fn target(root: &Path) -> PathBuf {
     }
 }
 
+/// The parent target's `fixture` child: this test's nested FFI build and the
+/// native library it hands to the scene tests use it so the build never
+/// overwrites the unversioned FFI artifacts the outer Cargo run compiled. A
+/// nested `cargo build` in the parent target rewrites
+/// `debug/deps/libworldrunner_disunity_ffi.rlib`, which invalidates the
+/// `--extern` fingerprints of a later rustdoc run (E0463).
+fn fixture_target(root: &Path) -> PathBuf {
+    target(root).join("fixture")
+}
+
 /// Runs `command` and returns its standard output.
 fn run(command: &mut Command) -> String {
     let output = command
@@ -42,6 +52,7 @@ fn cargo(root: &Path, args: &[&str]) -> String {
         Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
             .args(["run", "--locked", "--quiet", "--jobs", "2"])
             .args(args)
+            .env("CARGO_TARGET_DIR", fixture_target(root))
             .current_dir(root),
     )
 }
@@ -100,6 +111,7 @@ fn the_original_games_load_from_their_scenes_and_play() {
                 "-p",
                 "worldrunner-disunity-ffi",
             ])
+            .env("CARGO_TARGET_DIR", fixture_target(&root))
             .current_dir(&root),
     );
     let pong = prepare(&root, &output, "pong", "Pong", "Assets/Scenes/Main.unity");
@@ -117,7 +129,7 @@ fn the_original_games_load_from_their_scenes_and_play() {
         "Snake",
         "Assets/Scenes/GameScene.unity",
     );
-    let library = target(&root).join("debug").join(format!(
+    let library = fixture_target(&root).join("debug").join(format!(
         "{}worldrunner_disunity_ffi{}",
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX

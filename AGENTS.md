@@ -82,7 +82,11 @@ authenticated account, optionally followed by a human name. Internal sessions
 sharing an account use the identity of their checkout, such as
 `[mini-llxprt-branch-4]`. Do not assume there are only two sessions.
 
-Internal sessions keep at most two own worktrees and stacks no more than one
+Each internal session keeps at most four working copies of a repository
+besides its main checkout. Linked worktrees and separate clones both count.
+Each one has a branch with an open proposal or work in progress. Remove it
+within a day of its branch landing or being dropped, after pushing every
+commit and saving any run evidence. Internal sessions stack no more than one
 deep, and end each day with a merged proposal, a proposal waiting on the gate
 or on Andrew, or a blocker recorded on the issue.
 
@@ -111,12 +115,18 @@ is answered, so use it for real defects. Ask another session for a review
 when you want a second opinion; it is not required.
 
 Changes to protected paths need Andrew's approval and acceptance: `.hn/`,
-`.github/`, `crates/xtask/`, `AGENTS.md`, `CONTRIBUTING.md`,
+`.github/`, `AGENTS.md`, `CONTRIBUTING.md`,
 `dev-docs/quality-gates.md`, `rust-toolchain.toml`, `clippy.toml`,
 `rustfmt.toml`, `.cargo/` and `LICENSE`. So do `.llxprt/`, new crates and any
 other path outside the `ordinary` rule in `.hn/policy.json`. Say so in the
 proposal and wait. Never push to the hub's `main` and never merge another
 session's proposal.
+
+Every value the gate enforces (lint lists, file size limits, the layer
+classification and dependency rules, the adapter boundary, the explicit policy
+registry, the shard and formatting limits) lives in `.hn/quality-rules.toml`
+and `.hn/explicit.toml`, so changing a rule needs Andrew. The `crates/xtask/`
+code that applies them is ordinary: gate-script changes land like any other.
 
 External contributors still open GitHub pull requests. The session Andrew
 assigns mirrors each one as a Hubnot proposal that links the pull request;

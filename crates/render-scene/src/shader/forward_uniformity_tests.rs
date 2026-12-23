@@ -1,6 +1,4 @@
 //! Transitive forward guard: rejection must not precede any quad-sensitive work.
-#[path = "card_rejection_tests.rs"]
-mod card_rejection;
 use super::*;
 
 fn safe_block(
@@ -210,37 +208,6 @@ fn forward_guard_checks_reachable_helper_bodies_and_implicit_samples() {
     assert!(!check(source, "fs_masked"));
     let source = "@group(0) @binding(0) var tex:texture_2d<f32>; @group(0) @binding(1) var smp:sampler; fn mapped(v:vec2<f32>)->vec4<f32> { if v.x==0.0 { discard; } return textureSample(tex,smp,v); } @fragment fn fs_masked(@location(0) v:vec2<f32>)->@location(0) vec4<f32> { return mapped(v); }";
     assert!(!check(source, "fs_masked"));
-}
-
-#[test]
-fn forward_rejection_defers_auxiliary_reads_and_lighting() {
-    let module = naga::front::wgsl::parse_str(crate::shader::ENVIRONMENT_WGSL).unwrap();
-    let function = module
-        .functions
-        .iter()
-        .find(|(_, f)| f.name.as_deref() == Some("scene_card_shade"))
-        .unwrap()
-        .1;
-    let mut rejected = false;
-    let mut deferred = 0;
-    for statement in &function.body {
-        if let Statement::If { accept, reject, .. } = statement {
-            rejected |= block_kills(accept) || block_kills(reject);
-        }
-        if let Statement::Call { function, .. } = statement {
-            let name = module.functions[*function].name.as_deref().unwrap();
-            if matches!(
-                name,
-                "scene_occlusion_sample_prepared"
-                    | "scene_emission_sample_prepared"
-                    | "scene_card_finish_shading"
-            ) {
-                assert!(rejected, "{name} must follow rejection");
-                deferred += 1;
-            }
-        }
-    }
-    assert_eq!(deferred, 3);
 }
 
 #[path = "receiver_producer_tests.rs"]

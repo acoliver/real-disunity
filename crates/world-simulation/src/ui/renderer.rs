@@ -48,6 +48,7 @@ pub struct CanvasRenderer {
     pub materials: [u64; MAX_CANVAS_MATERIALS],
     /// The world material of main slot 0, which the presentation draws a graphic with. None
     /// when slot 0 holds no live world material, and always None when `material_count` is 0.
+    /// Pop slot 0 holds its own world material, `pop_world_material`, for the pop draw.
     pub world_material: Option<MaterialId>,
     /// World material for pop slot 0, when it holds a live world material.
     pub pop_world_material: Option<MaterialId>,
@@ -106,6 +107,9 @@ impl CanvasRenderer {
             self.world_material = None;
         }
         self.pop_materials[pops..].fill(0);
+        if pops == 0 {
+            self.pop_world_material = None;
+        }
         Ok(self)
     }
 
@@ -119,6 +123,7 @@ impl CanvasRenderer {
         if normal.materials == self.materials
             && normal.pop_materials == self.pop_materials
             && normal.world_material == self.world_material
+            && normal.pop_world_material == self.pop_world_material
         {
             Ok(())
         } else {
@@ -127,8 +132,8 @@ impl CanvasRenderer {
     }
 
     /// Sets a main material (`pop` false) or a pop material (`pop` true). The slot must be
-    /// inside the matching count. `world` is the world material of the slot; only main slot 0
-    /// holds one, so a write to any other slot with a world material is rejected.
+    /// inside the matching count. `world` is the world material of the slot; only slot 0 of
+    /// each list holds one, so a write to any other slot with a world material is rejected.
     pub fn with_material(
         mut self,
         pop: bool,
@@ -141,13 +146,17 @@ impl CanvasRenderer {
         } else {
             (self.material_count, &mut self.materials)
         };
-        let holds_world = !pop && index == 0;
+        let holds_world = index == 0;
         if index >= count || (world.is_some() && !holds_world) {
             return Err(UiError::InvalidCanvasRenderer);
         }
         list[index as usize] = id;
         if holds_world {
-            self.world_material = world;
+            if pop {
+                self.pop_world_material = world;
+            } else {
+                self.world_material = world;
+            }
         }
         Ok(self)
     }

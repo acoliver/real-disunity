@@ -16,7 +16,8 @@ public struct RendererList : IEquatable<RendererList>
     /// <summary>The batch draws the list takes from its view, recorded after the list when it is drawn; null when the view has none to ask.</summary>
     internal BatchListDraws? Batches;
 
-    /// <summary>The camera's screen-space overlay UI draws at the last list whose subset includes UIToolkit_UGUI, or at frame end when there is none.</summary>
+    /// <summary>Marks a list of the camera's screen-space overlay UI. That UI is drawn where the last list whose subset
+    /// includes UIToolkit_UGUI is drawn, or at the end of the frame when there is none.</summary>
     internal bool UiOverlay;
 
     /// <summary>The UI subset selected when this overlay list was created.</summary>

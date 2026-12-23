@@ -306,13 +306,13 @@ fn camera_canvas_uses_the_last_of_two_synchronous_prefixes_once() {
     assert_final_canvas(&mut host, &frame, final_snapshot, &assets, &final_batch);
 }
 
-fn canvas_snapshot(world: &mut World, frame: &UiFrame) -> GraphicsSnapshot {
+pub(super) fn canvas_snapshot(world: &mut World, frame: &UiFrame) -> GraphicsSnapshot {
     let mut snapshot = super::snapshot(world);
     snapshot.include_materials(world, frame.runs.iter().map(|run| run.material));
     snapshot
 }
 
-fn flush_canvas_batch(
+pub(super) fn flush_canvas_batch(
     host: &mut crate::offscreen::OffscreenHost,
     snapshot: &GraphicsSnapshot,
     frame: &UiFrame,

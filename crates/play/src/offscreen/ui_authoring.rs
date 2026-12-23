@@ -259,15 +259,15 @@ impl<'a> UiSchedule<'a> {
                 .push(Record::Globals(Arc::clone(&prior.draws[&at].globals)));
             self.append(mapper, ui, &runs, 0);
         }
-        if !self.overlay_drained.is_empty() {
-            if let Some(overlay) = &prior.overlay {
-                mapper
-                    .frame
-                    .records
-                    .push(Record::Globals(Arc::clone(&overlay.globals)));
-                let runs = std::mem::take(&mut self.overlay_drained);
-                self.append(mapper, ui, &runs, 0);
-            }
+        if !self.overlay_drained.is_empty()
+            && let Some(overlay) = &prior.overlay
+        {
+            mapper
+                .frame
+                .records
+                .push(Record::Globals(Arc::clone(&overlay.globals)));
+            let runs = std::mem::take(&mut self.overlay_drained);
+            self.append(mapper, ui, &runs, 0);
         }
         mapper.frame.records.push(Record::Globals(live));
     }

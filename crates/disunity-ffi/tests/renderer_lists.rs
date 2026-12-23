@@ -306,5 +306,8 @@ fn sixteen_tags_are_accepted() {
 fn ui_overlay_item_is_recorded_in_command_order() {
     let world = new_world();
     assert_eq!(disunity_offscreen_draw_ui_overlay(world).code, 0);
-    assert_eq!(snapshot(world).work, [OffscreenWork::DrawUiOverlay]);
+    assert_eq!(
+        snapshot(world).work.as_slice(),
+        [OffscreenWork::DrawUiOverlay]
+    );
 }

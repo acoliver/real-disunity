@@ -10,14 +10,54 @@
 
 use std::collections::BTreeSet;
 
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use worldrunner_unity_serialized::{
     graphics::{Material, TexEnv},
     object::PPtr,
     shader::Shader,
 };
 
-use crate::{player_files::PlayerFiles, player_resources::ObjectKey};
+use crate::{player_files::PlayerFiles, player_resources::ObjectKey, player_values::FloatText};
+
+/// A saved number in the plan. JSON has no NaN or infinity and serde writes them as `null`, so
+/// one that is not finite is written as the text the loader parses.
+struct PlanNumber(f32);
+
+impl Serialize for PlanNumber {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.0.is_finite() {
+            serializer.serialize_f32(self.0)
+        } else {
+            serializer.collect_str(&FloatText(f64::from(self.0)))
+        }
+    }
+}
+
+fn number_pair<S: Serializer>(values: &[f32; 2], serializer: S) -> Result<S::Ok, S::Error> {
+    values.map(PlanNumber).serialize(serializer)
+}
+
+fn named_numbers<S: Serializer>(
+    values: &[(String, f32)],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(
+        values
+            .iter()
+            .map(|(name, value)| (name, PlanNumber(*value))),
+    )
+}
+
+fn named_vectors<S: Serializer>(
+    values: &[(String, [f32; 4])],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(
+        values
+            .iter()
+            .map(|(name, value)| (name, value.map(PlanNumber))),
+    )
+}
 
 /// A texture property of a material: the planned texture, or `None` for an empty slot or a
 /// texture the plan does not hold, with the UV scale and offset. `unsent` is set when the slot
@@ -30,7 +70,9 @@ pub struct PlanTextureSlot {
     pub texture: Option<usize>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unsent: bool,
+    #[serde(serialize_with = "number_pair")]
     pub scale: [f32; 2],
+    #[serde(serialize_with = "number_pair")]
     pub offset: [f32; 2],
 }
 
@@ -51,10 +93,15 @@ pub struct PlanMaterial {
     pub keywords: Vec<String>,
     pub tags: Vec<(String, String)>,
     pub disabled_passes: Vec<String>,
+    #[serde(serialize_with = "named_numbers")]
     pub floats: Vec<(String, f32)>,
     pub ints: Vec<(String, i32)>,
+    #[serde(serialize_with = "named_vectors")]
     pub colors: Vec<(String, [f32; 4])>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "named_vectors"
+    )]
     pub vectors: Vec<(String, [f32; 4])>,
     pub textures: Vec<PlanTextureSlot>,
 }

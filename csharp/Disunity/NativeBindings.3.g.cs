@@ -540,6 +540,11 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_offscreen_draw_renderer_list", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_offscreen_draw_renderer_list(ulong world, ulong list);
         /// <summary>
+        ///  Records the position of a UI overlay list draw in the offscreen command stream.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_offscreen_draw_ui_overlay", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_offscreen_draw_ui_overlay(ulong world);
+        /// <summary>
         ///  Enables graphics timing on the calling thread for this update.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_profile_graphics_update", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]

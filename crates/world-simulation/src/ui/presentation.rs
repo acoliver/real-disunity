@@ -93,6 +93,10 @@ pub struct UiDraw {
     pub sorting_layer: i32,
     pub sorting_order: i32,
     pub hierarchy_order: usize,
+    /// When this draw is a mask pop, the mask's own hierarchy order, which breaks ties
+    /// between pops that end at the same descendant (inner before outer). None for every
+    /// other draw.
+    pub pop_of: Option<usize>,
     pub clip_rect: [u32; 4],
 }
 
@@ -269,11 +273,12 @@ impl UiPresentation {
         result.append_graphics(plan, &cameras);
         result.append_text(plan, &cameras);
         result.draws.sort_by_key(|draw| {
-            (
+            super::contribution::sort_key(
                 draw.sorting_layer,
                 draw.sorting_order,
                 draw.hierarchy_order,
                 draw.kind == UiDrawKind::Text,
+                draw.pop_of,
             )
         });
         result
@@ -306,6 +311,7 @@ impl UiPresentation {
                     sorting_layer: graphic.sorting_layer,
                     sorting_order: graphic.sorting_order,
                     hierarchy_order: contribution.hierarchy_order,
+                    pop_of: contribution.pop_of,
                     clip_rect: contribution.clip_rect,
                 });
             }
@@ -328,6 +334,7 @@ impl UiPresentation {
                     sorting_layer: graphic.sorting_layer,
                     sorting_order: graphic.sorting_order,
                     hierarchy_order: contribution.hierarchy_order,
+                    pop_of: contribution.pop_of,
                     clip_rect: contribution.clip_rect,
                 });
             }
@@ -360,6 +367,7 @@ impl UiPresentation {
                     sorting_layer: text.sorting_layer,
                     sorting_order: text.sorting_order,
                     hierarchy_order: text.hierarchy_order,
+                    pop_of: None,
                     clip_rect: text.clip_rect,
                 });
             }

@@ -94,6 +94,7 @@ pub(super) fn plan(color: [f32; 4]) -> UiRenderPlan {
             object,
             canvas: object,
             hierarchy_order: 0,
+            pop_of: None,
             clip_rect: [0, 0, 64, 64],
             overlay: true,
             sorting_layer: 0,

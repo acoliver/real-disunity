@@ -157,6 +157,7 @@ fn draw(corners: [[f32; 3]; 4], colour: [f32; 4]) -> UiDraw {
         sorting_layer: 0,
         sorting_order: 0,
         hierarchy_order: 0,
+        pop_of: None,
         clip_rect: [0; 4],
         corner_colors: None,
         distance_field: None,

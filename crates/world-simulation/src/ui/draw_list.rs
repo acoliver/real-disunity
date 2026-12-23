@@ -226,6 +226,7 @@ impl<'fonts> UiDrawList<'fonts> {
             sorting_layer: self.order.layer,
             sorting_order: self.order.order,
             hierarchy_order: 0,
+            pop_of: None,
             clip_rect: self.clip(),
         })
     }

@@ -1,6 +1,6 @@
 use super::{Partition, PreparedUi};
 use crate::ui::UiLimits;
-use crate::ui::contribution::{FrameBudget, TextRow, UiGraphicContribution};
+use crate::ui::contribution::{FrameBudget, TextRow, UiGraphicContribution, graphic_sort_key};
 use crate::ui::{UiLayout, contribution::UiRenderPlan, presentation::UiPresentation};
 use crate::{ComponentHandle, ObjectHandle, WorldError};
 use std::{collections::BTreeMap, sync::Arc};
@@ -44,14 +44,24 @@ pub(super) fn assemble(
         for (_, graphic) in &partition.rows.graphics {
             let mut row = graphic.clone();
             row.hierarchy_order += offset;
+            if let Some(mask) = row.pop_of {
+                row.pop_of = Some(mask + offset);
+            }
             plan.graphics.push(row);
         }
-        legacy.extend(partition.rows.graphics.iter().map(|(handle, row)| {
-            let order = partition
-                .legacy_order
-                .then(|| (&partition.path, partition.preorder[&row.graphic.object]));
-            (order, *handle, &row.graphic)
-        }));
+        legacy.extend(
+            partition
+                .rows
+                .graphics
+                .iter()
+                .filter(|(_, row)| row.pop_of.is_none())
+                .map(|(handle, row)| {
+                    let order = partition
+                        .legacy_order
+                        .then(|| (&partition.path, partition.preorder[&row.graphic.object]));
+                    (order, *handle, &row.graphic)
+                }),
+        );
     }
     append_texts(&mut plan, text_rows, limits)?;
     for partition in ordered {
@@ -59,13 +69,7 @@ pub(super) fn assemble(
             return Err(error.clone());
         }
     }
-    plan.graphics.sort_by_key(|row| {
-        (
-            row.graphic.sorting_layer,
-            row.graphic.sorting_order,
-            row.hierarchy_order,
-        )
-    });
+    plan.graphics.sort_by_key(graphic_sort_key);
     plan.texts
         .sort_by_key(|row| (row.sorting_layer, row.sorting_order, row.hierarchy_order));
     // Missing raw hierarchy entries sort last and tie by component slot, not by rectangle.

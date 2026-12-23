@@ -43,6 +43,7 @@ fn draw(material: Option<UiMaterial>, rect: [f32; 4]) -> UiDraw {
         sorting_layer: 0,
         sorting_order: 0,
         hierarchy_order: 0,
+        pop_of: None,
         clip_rect: [0, 0, VIEWPORT[0], VIEWPORT[1]],
     }
 }

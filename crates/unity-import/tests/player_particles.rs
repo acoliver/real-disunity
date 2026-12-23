@@ -11,6 +11,7 @@ use particle_writer::{
 };
 #[path = "../../unity-serialized/tests/particle_cases/system_support.rs"]
 mod system_support;
+use system_support::OptionalModule;
 
 #[path = "support/mesh_bytes.rs"]
 mod mesh_bytes;
@@ -139,8 +140,8 @@ fn scene(system: Vec<u8>, renderer: Vec<u8>) -> tempfile::TempDir {
     );
     dir
 }
-fn planned(spec: system_support::SystemSpec, renderer: Vec<u8>) -> ScenePlan {
-    let dir = scene(system_bytes(&spec), renderer);
+fn planned(spec: &system_support::SystemSpec, renderer: Vec<u8>) -> ScenePlan {
+    let dir = scene(system_bytes(spec), renderer);
     plan_player_scene(dir.path(), "level0", &ScriptLayouts::new(Vec::new())).unwrap()
 }
 fn default_spec() -> system_support::SystemSpec {
@@ -165,7 +166,7 @@ fn plans_system_fields_and_curve_values() {
         vec![key(0.25, 0.75, -1.0, 1.0, 0, 0.0, 0.0)],
         Vec::new(),
     );
-    let plan = planned(spec, renderer_bytes(ptr(0), ptr(0)));
+    let plan = planned(&spec, renderer_bytes(ptr(0), ptr(0)));
     let system = component(&plan, 0);
     assert_eq!(system["type"], "ParticleSystem");
     assert_eq!(system["duration"], 2.5);
@@ -183,7 +184,7 @@ fn plans_system_fields_and_curve_values() {
 
 #[test]
 fn plans_renderer_fields_and_material_slots() {
-    let plan = planned(default_spec(), renderer_bytes(ptr(0), ptr(0)));
+    let plan = planned(&default_spec(), renderer_bytes(ptr(0), ptr(0)));
     let renderer = component(&plan, 1);
     assert_eq!(renderer["type"], "ParticleSystemRenderer");
     assert_eq!(renderer["max_particle_size"], 0.5);
@@ -200,7 +201,7 @@ fn plans_burst_fields() {
         interval: 0.5,
         probability: 0.75,
     });
-    let system = component(&planned(spec, renderer_bytes(ptr(0), ptr(0))), 0);
+    let system = component(&planned(&spec, renderer_bytes(ptr(0), ptr(0))), 0);
     assert_eq!(system["bursts"][0]["time"], 0.25);
     assert_eq!(system["bursts"][0]["count"]["scalar_max"], 7.0);
     assert_eq!(system["bursts"][0]["count"]["scalar_min"], 3.0);
@@ -211,7 +212,7 @@ fn plans_burst_fields() {
 
 #[test]
 fn missing_renderer_mesh_is_reported() {
-    let plan = planned(default_spec(), renderer_bytes(external_ptr(1, 98), ptr(0)));
+    let plan = planned(&default_spec(), renderer_bytes(external_ptr(1, 98), ptr(0)));
     assert_eq!(
         component(&plan, 1)["meshes"],
         json!([null, null, null, null])
@@ -225,73 +226,73 @@ fn missing_renderer_mesh_is_reported() {
 #[test]
 fn disabled_unplanned_modules_add_no_difference() {
     let mut spec = default_spec();
-    spec.velocity_enabled = false;
+    spec.enabled_modules.clear();
     spec.start_rotation_x = c(0.0, 0.0);
     spec.start_rotation_y = c(0.0, 0.0);
-    let plan = planned(spec, renderer_bytes(ptr(0), ptr(0)));
+    let plan = planned(&spec, renderer_bytes(ptr(0), ptr(0)));
     assert!(plan.differences.is_empty(), "{:?}", plan.differences);
 }
 
 #[test]
 fn enabled_collision_is_reported() {
     let mut spec = default_spec();
-    spec.collision_enabled = true;
+    spec.enabled_modules.push(OptionalModule::Collision);
     assert!(has_difference(
-        &planned(spec, renderer_bytes(ptr(0), ptr(0))),
+        &planned(&spec, renderer_bytes(ptr(0), ptr(0))),
         "collision module is not planned"
     ));
 }
 #[test]
 fn enabled_trails_are_reported() {
     let mut spec = default_spec();
-    spec.trails_enabled = true;
+    spec.enabled_modules.push(OptionalModule::Trails);
     assert!(has_difference(
-        &planned(spec, renderer_bytes(ptr(0), ptr(0))),
+        &planned(&spec, renderer_bytes(ptr(0), ptr(0))),
         "trails module is not planned"
     ));
 }
 #[test]
 fn enabled_rotation_by_speed_is_reported() {
     let mut spec = default_spec();
-    spec.rotation_by_speed_enabled = true;
+    spec.enabled_modules.push(OptionalModule::RotationBySpeed);
     assert!(has_difference(
-        &planned(spec, renderer_bytes(ptr(0), ptr(0))),
+        &planned(&spec, renderer_bytes(ptr(0), ptr(0))),
         "rotation by speed module is not planned"
     ));
 }
 #[test]
 fn enabled_color_by_speed_is_reported() {
     let mut spec = default_spec();
-    spec.color_by_speed_enabled = true;
+    spec.enabled_modules.push(OptionalModule::ColorBySpeed);
     assert!(has_difference(
-        &planned(spec, renderer_bytes(ptr(0), ptr(0))),
+        &planned(&spec, renderer_bytes(ptr(0), ptr(0))),
         "color by speed module is not planned"
     ));
 }
 #[test]
 fn enabled_unidentified_module_is_reported() {
     let mut spec = default_spec();
-    spec.unidentified_enabled = true;
+    spec.enabled_modules.push(OptionalModule::Unidentified);
     assert!(has_difference(
-        &planned(spec, renderer_bytes(ptr(0), ptr(0))),
+        &planned(&spec, renderer_bytes(ptr(0), ptr(0))),
         "unidentified particle module is enabled"
     ));
 }
 #[test]
 fn enabled_velocity_world_space_is_reported() {
     let mut spec = default_spec();
-    spec.velocity_enabled = true;
+    spec.enabled_modules = vec![OptionalModule::Velocity];
     assert!(has_difference(
-        &planned(spec, renderer_bytes(ptr(0), ptr(0))),
+        &planned(&spec, renderer_bytes(ptr(0), ptr(0))),
         "velocity over lifetime world space is unknown"
     ));
 }
 #[test]
 fn enabled_force_world_space_is_reported() {
     let mut spec = default_spec();
-    spec.force_enabled = true;
+    spec.enabled_modules.push(OptionalModule::Force);
     assert!(has_difference(
-        &planned(spec, renderer_bytes(ptr(0), ptr(0))),
+        &planned(&spec, renderer_bytes(ptr(0), ptr(0))),
         "force over lifetime world space is unknown"
     ));
 }
@@ -300,7 +301,7 @@ fn nonzero_start_rotation_x_is_reported() {
     let mut spec = default_spec();
     spec.start_rotation_x = c(0.25, 0.0);
     assert!(has_difference(
-        &planned(spec, renderer_bytes(ptr(0), ptr(0))),
+        &planned(&spec, renderer_bytes(ptr(0), ptr(0))),
         "start rotation x/y are not planned"
     ));
 }
@@ -309,7 +310,7 @@ fn nonzero_start_rotation_y_is_reported() {
     let mut spec = default_spec();
     spec.start_rotation_y = c(0.25, 0.0);
     assert!(has_difference(
-        &planned(spec, renderer_bytes(ptr(0), ptr(0))),
+        &planned(&spec, renderer_bytes(ptr(0), ptr(0))),
         "start rotation x/y are not planned"
     ));
 }
@@ -319,7 +320,7 @@ fn custom_space_null_reference_is_reported() {
     spec.simulation_space = 2;
     spec.custom_space = ptr(0);
     assert!(has_difference(
-        &planned(spec, renderer_bytes(ptr(0), ptr(0))),
+        &planned(&spec, renderer_bytes(ptr(0), ptr(0))),
         "custom simulation space is outside the planned hierarchy"
     ));
 }
@@ -329,7 +330,7 @@ fn custom_space_outside_hierarchy_is_reported() {
     spec.simulation_space = 2;
     spec.custom_space = external_ptr(1, 99);
     assert!(has_difference(
-        &planned(spec, renderer_bytes(ptr(0), ptr(0))),
+        &planned(&spec, renderer_bytes(ptr(0), ptr(0))),
         "custom simulation space is outside the planned hierarchy"
     ));
 }
@@ -338,13 +339,13 @@ fn custom_space_inside_hierarchy_is_planned() {
     let mut spec = default_spec();
     spec.simulation_space = 2;
     spec.custom_space = ptr(2);
-    let plan = planned(spec, renderer_bytes(ptr(0), ptr(0)));
+    let plan = planned(&spec, renderer_bytes(ptr(0), ptr(0)));
     assert_eq!(component(&plan, 0)["custom_simulation_space"], 0);
     assert!(!has_difference(&plan, "custom simulation space"));
 }
 #[test]
 fn missing_renderer_material_is_reported() {
-    let plan = planned(default_spec(), renderer_bytes(ptr(0), external_ptr(1, 77)));
+    let plan = planned(&default_spec(), renderer_bytes(ptr(0), external_ptr(1, 77)));
     assert!(has_difference(
         &plan,
         "ParticleSystemRenderer material 0 references object 77"
@@ -356,13 +357,13 @@ fn initial_size_3d_flag_is_planned() {
     let mut spec = default_spec();
     spec.size_3d = true;
     assert_eq!(
-        component(&planned(spec, renderer_bytes(ptr(0), ptr(0))), 0)["size_3d"],
+        component(&planned(&spec, renderer_bytes(ptr(0), ptr(0))), 0)["size_3d"],
         true
     );
 }
 #[test]
 fn initial_size_3d_false_is_planned() {
-    let plan = planned(default_spec(), renderer_bytes(ptr(0), ptr(0)));
+    let plan = planned(&default_spec(), renderer_bytes(ptr(0), ptr(0)));
     assert_eq!(component(&plan, 0)["size_3d"], false);
 }
 #[test]
@@ -371,7 +372,7 @@ fn gradient_key_counts_are_planned() {
     spec.start_color.color_key_count = 3;
     spec.start_color.alpha_key_count = 4;
     let gradient =
-        component(&planned(spec, renderer_bytes(ptr(0), ptr(0))), 0)["start_color"]["max_gradient"]
+        component(&planned(&spec, renderer_bytes(ptr(0), ptr(0))), 0)["start_color"]["max_gradient"]
             .clone();
     assert_eq!(gradient["color_key_count"], 3);
     assert_eq!(gradient["alpha_key_count"], 4);
@@ -383,7 +384,7 @@ fn constant_start_rotation_ignores_minimum_value() {
     spec.start_rotation_x = c(0.0, 0.0698);
     spec.start_rotation_y = c(0.0, 0.0);
     assert!(!has_difference(
-        &planned(spec, renderer_bytes(ptr(0), ptr(0))),
+        &planned(&spec, renderer_bytes(ptr(0), ptr(0))),
         "start rotation"
     ));
 }
@@ -395,7 +396,7 @@ fn two_zero_random_start_rotations_add_no_difference() {
     spec.start_rotation_y = CurveSpec::constant(0.0, 0.0);
     spec.start_rotation_y.mode = 3;
     assert!(!has_difference(
-        &planned(spec, renderer_bytes(ptr(0), ptr(0))),
+        &planned(&spec, renderer_bytes(ptr(0), ptr(0))),
         "start rotation"
     ));
 }
@@ -406,7 +407,7 @@ fn random_start_rotation_with_nonzero_value_is_reported() {
     spec.start_rotation_x.mode = 3;
     spec.start_rotation_y = c(0.0, 0.0);
     assert!(has_difference(
-        &planned(spec, renderer_bytes(ptr(0), ptr(0))),
+        &planned(&spec, renderer_bytes(ptr(0), ptr(0))),
         "start rotation x/y are not planned"
     ));
 }
@@ -424,7 +425,10 @@ const RESOURCE_TYPES: [ClassId; 8] = [
 
 fn particle_resource_manager() -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
-    w.i32(1).string("prefabs/particles").unwrap().pptr(ptr(1));
+    w.i32(1)
+        .string("prefabs/particles")
+        .unwrap()
+        .pptr(external_ptr(1, 1));
     w.i32(0);
     w.finish()
 }

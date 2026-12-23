@@ -1,16 +1,22 @@
 use super::*;
 
+/// Modules that a test can switch on or off.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum OptionalModule {
+    Collision,
+    Trails,
+    RotationBySpeed,
+    ColorBySpeed,
+    Unidentified,
+    Velocity,
+    Force,
+}
+
 pub(super) struct SystemSpec {
     pub(super) bursts: Vec<BurstSpec>,
     pub(super) first_refs: Vec<PPtr>,
     pub(super) second_refs: Vec<PPtr>,
-    pub(super) collision_enabled: bool,
-    pub(super) trails_enabled: bool,
-    pub(super) rotation_by_speed_enabled: bool,
-    pub(super) color_by_speed_enabled: bool,
-    pub(super) unidentified_enabled: bool,
-    pub(super) velocity_enabled: bool,
-    pub(super) force_enabled: bool,
+    pub(super) enabled_modules: Vec<OptionalModule>,
     pub(super) size_3d: bool,
     pub(super) custom_space: PPtr,
     pub(super) simulation_space: i32,
@@ -18,6 +24,12 @@ pub(super) struct SystemSpec {
     pub(super) start_rotation_y: CurveSpec,
     pub(super) start_lifetime: CurveSpec,
     pub(super) start_color: GradientSpec,
+}
+
+impl SystemSpec {
+    fn enables(&self, module: OptionalModule) -> bool {
+        self.enabled_modules.contains(&module)
+    }
 }
 
 pub(super) fn system_spec(
@@ -29,13 +41,7 @@ pub(super) fn system_spec(
         bursts,
         first_refs,
         second_refs,
-        collision_enabled: false,
-        trails_enabled: false,
-        rotation_by_speed_enabled: false,
-        color_by_speed_enabled: false,
-        unidentified_enabled: false,
-        velocity_enabled: true,
-        force_enabled: false,
+        enabled_modules: vec![OptionalModule::Velocity],
         size_3d: false,
         custom_space: ptr(0),
         simulation_space: 1,
@@ -375,21 +381,21 @@ pub(super) fn system_bytes(spec: &SystemSpec) -> Vec<u8> {
     write_rotation(&mut w);
     write_color_over_lifetime(&mut w);
     write_texture_sheet(&mut w);
-    write_velocity(&mut w, spec.velocity_enabled);
+    write_velocity(&mut w, spec.enables(OptionalModule::Velocity));
     write_inherit_velocity(&mut w);
-    write_force(&mut w, spec.force_enabled);
+    write_force(&mut w, spec.enables(OptionalModule::Force));
     write_external_forces(&mut w);
     write_limit_velocity(&mut w);
     write_noise(&mut w);
-    write_rotation_by_speed(&mut w, spec.rotation_by_speed_enabled);
-    write_color_by_speed(&mut w, spec.color_by_speed_enabled);
+    write_rotation_by_speed(&mut w, spec.enables(OptionalModule::RotationBySpeed));
+    write_color_by_speed(&mut w, spec.enables(OptionalModule::ColorBySpeed));
     write_collision(
         &mut w,
         &spec.first_refs,
         &spec.second_refs,
-        spec.collision_enabled,
+        spec.enables(OptionalModule::Collision),
     );
-    write_unknown_module_block_a(&mut w, spec.unidentified_enabled);
-    write_trails(&mut w, spec.trails_enabled);
+    write_unknown_module_block_a(&mut w, spec.enables(OptionalModule::Unidentified));
+    write_trails(&mut w, spec.enables(OptionalModule::Trails));
     w.finish()
 }

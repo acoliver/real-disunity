@@ -281,23 +281,18 @@ pub struct SnapshotStatistics {
 }
 
 impl FrameRenderer {
-    /// Allocates the snapshots the game's factories declared they read, in every frame slot, and
-    /// gives the slots the device depth copies when a factory reads them. It does nothing for a
-    /// renderer whose game reads none, so such a renderer allocates no snapshot of its own.
-    pub(crate) fn ensure_game_snapshots(&mut self, device: &wgpu::Device) {
-        let reads = self.game.snapshot_reads;
-        if !reads.any() {
+    pub(crate) fn ensure_snapshots(&mut self, device: &wgpu::Device, request: SnapshotRequest) {
+        let game = crate::water::planning::snapshot_request(&self.game.snapshot_reads.resources());
+        let request = request.union(game);
+        if !request.any() {
             return;
         }
         let config = self.targets().config();
         let slots = self.snapshots.get_or_insert_with(|| {
             std::array::from_fn(|_| crate::water::snapshots::Snapshots::new(device, config))
         });
-        let post_water_device = reads.post_water_depth == PostWaterDepth::LinearAndDevice;
-        if reads.device_depth || post_water_device {
-            for slot in slots.iter_mut() {
-                *slot = slot.with_device_depths(device, reads.device_depth, post_water_device);
-            }
+        for slot in slots {
+            request.ensure_depths(slot, device, config);
         }
     }
 

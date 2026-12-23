@@ -134,16 +134,6 @@ fn finish_renderer(
         .install(renderer, context, carried.game)?;
     renderer.install_water_bodies(device, context.submission(), settings.water.clone())?;
     ensure_snapshots(renderer, device, settings);
-    if settings.needs_before_alpha_depth() {
-        let banks = renderer
-            .snapshots
-            .as_mut()
-            .expect("reflection snapshot banks");
-        for bank in banks {
-            bank.ensure_before_alpha_depth(device, settings.frame);
-        }
-    }
-    renderer.ensure_game_snapshots(device);
     restore_timing(renderer, context, settings.timing, carried.timing)?;
     Ok(())
 }
@@ -153,17 +143,7 @@ fn ensure_snapshots(
     device: &wgpu::Device,
     settings: &RendererConfiguration,
 ) {
-    if (settings.ui_depth || renderer.ssr.is_some()) && renderer.snapshots.is_none() {
-        renderer.snapshots = Some(std::array::from_fn(|_| {
-            crate::water::snapshots::Snapshots::new(device, settings.frame)
-        }));
-    }
-    // Water banks hold only the stock passes' depths. The overlay and the game read others,
-    // which are allocated here so that no frame allocates one inside a capture.
-    let depths = super::snapshots::depth_snapshots(settings);
-    for bank in renderer.snapshots.iter_mut().flatten() {
-        bank.ensure_depths(device, settings.frame, depths.linear, depths.post_water);
-    }
+    renderer.ensure_snapshots(device, super::snapshots::reservation(settings));
 }
 
 fn restore_timing(

@@ -486,20 +486,16 @@ impl FrameRenderer {
         device: &wgpu::Device,
         request: crate::water::planning::SnapshotRequest,
     ) -> Result<Vec<worldrunner_render_gpu::submission::capture::WriteKey>, FrameError> {
-        if request.any() && self.snapshots.is_none() {
-            self.snapshots = Some(std::array::from_fn(|_| {
-                crate::water::snapshots::Snapshots::new(device, self.targets().config())
-            }));
-        }
         if request.any() {
             let config = self.targets().config();
             request.ensure_depths(
-                &mut self.snapshots.as_mut().expect("requested snapshot banks")[self.frame_slot],
+                &mut self.snapshots.get_or_insert_with(|| {
+                    std::array::from_fn(|_| crate::water::snapshots::Snapshots::new(device, config))
+                })[self.frame_slot],
                 device,
                 config,
             );
         }
-        self.ensure_game_snapshots(device);
         let velocity = self.targets().velocity_texture().cloned();
         let mut textures = Vec::new();
         textures.extend(velocity.as_ref());

@@ -611,3 +611,314 @@ fn scene_capture_calls_each_factory_hook_once() {
     assert!(!capture.keys().is_empty());
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
+
+#[test]
+fn snapshot_c_color_only_generation_keeps_no_depth_in_its_configured_banks() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
+    let color_settings = configuration(
+        StockReplacement::NONE,
+        SnapshotReads {
+            color: true,
+            ..SnapshotReads::NONE
+        },
+        false,
+        false,
+    );
+    let dry_settings = configuration(StockReplacement::NONE, NO_READS, false, false);
+    let limits = context.device().limits();
+    let color_bytes = color_settings.allocations().validate(&limits).unwrap();
+    let dry_bytes = dry_settings.allocations().validate(&limits).unwrap();
+    assert_eq!(color_bytes - dry_bytes, 3 * (15 * 8 + 304 + 192));
+    let mut renderer =
+        ConfiguredFrameRenderer::new(&context, color_settings, AllocationBudget(u64::MAX)).unwrap();
+    let banks = renderer
+        .renderer_mut()
+        .snapshots
+        .as_ref()
+        .expect("a colour reader reserves banks");
+    for (slot, bank) in banks.iter().enumerate() {
+        assert!(
+            bank.linear_depth.is_none(),
+            "slot {slot} retained linear depth"
+        );
+        assert!(
+            bank.post_water_depth.is_none(),
+            "slot {slot} retained post-water depth"
+        );
+    }
+}
+
+#[test]
+fn snapshot_c_replaced_water_post_water_reader_has_its_depth_before_capture() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
+    let mut renderer = ConfiguredFrameRenderer::new(
+        &context,
+        configuration(
+            StockReplacement::WATER,
+            SnapshotReads {
+                post_water_depth: crate::compositor::PostWaterDepth::Linear,
+                ..SnapshotReads::NONE
+            },
+            true,
+            false,
+        ),
+        AllocationBudget(u64::MAX),
+    )
+    .unwrap();
+    let banks = renderer
+        .renderer_mut()
+        .snapshots
+        .as_ref()
+        .expect("reserved banks");
+    for (slot, bank) in banks.iter().enumerate() {
+        assert!(
+            bank.linear_depth.is_none(),
+            "slot {slot} reserved opaque depth"
+        );
+        assert!(
+            bank.post_water_depth.is_some(),
+            "slot {slot} lacks post-water depth"
+        );
+    }
+}
+
+fn held_depths(bank: &crate::water::snapshots::Snapshots) -> [bool; 5] {
+    [
+        bank.linear_depth.is_some(),
+        bank.post_water_depth.is_some(),
+        bank.before_alpha.is_some(),
+        bank.device_depth.is_some(),
+        bank.final_device_depth.is_some(),
+    ]
+}
+
+fn depth_source_rows() -> Vec<(RendererConfiguration, [bool; 5])> {
+    let mut alpha = configuration(StockReplacement::NONE, NO_READS, false, true);
+    alpha.mesh_alpha = true;
+    let mut ui = configuration(StockReplacement::WATER, NO_READS, true, false);
+    ui.ui_depth = true;
+    vec![
+        (
+            configuration(StockReplacement::NONE, NO_READS, true, false),
+            [true, true, false, false, false],
+        ),
+        (
+            configuration(StockReplacement::NONE, NO_READS, false, true),
+            [true, true, false, false, false],
+        ),
+        (alpha, [true, true, true, false, false]),
+        (ui, [false, true, false, false, false]),
+        (
+            configuration(
+                StockReplacement::WATER,
+                SnapshotReads {
+                    linear_depth: true,
+                    ..NO_READS
+                },
+                true,
+                false,
+            ),
+            [true, false, false, false, false],
+        ),
+        (
+            configuration(
+                StockReplacement::WATER,
+                SnapshotReads {
+                    device_depth: true,
+                    ..NO_READS
+                },
+                true,
+                false,
+            ),
+            [true, false, false, true, false],
+        ),
+        (
+            configuration(
+                StockReplacement::WATER,
+                SnapshotReads {
+                    post_water_depth: crate::compositor::PostWaterDepth::Linear,
+                    ..NO_READS
+                },
+                true,
+                false,
+            ),
+            [false, true, false, false, false],
+        ),
+    ]
+}
+
+#[test]
+fn snapshot_c_each_depth_source_reserves_its_products_in_all_slots() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
+    for (settings, expected) in depth_source_rows() {
+        let mut renderer =
+            ConfiguredFrameRenderer::new(&context, settings, AllocationBudget(u64::MAX)).unwrap();
+        let banks = renderer
+            .renderer_mut()
+            .snapshots
+            .as_ref()
+            .expect("reserved banks");
+        for (slot, bank) in banks.iter().enumerate() {
+            assert_eq!(held_depths(bank), expected, "slot {slot}");
+        }
+    }
+}
+
+#[test]
+fn snapshot_c_resize_keeps_slot_products_and_rebuilds_their_extent() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
+    let mut frame = FrameRenderer::new(context.device());
+    let config = frame.targets().config();
+    let mut banks =
+        std::array::from_fn(|_| crate::water::snapshots::Snapshots::new(context.device(), config));
+    crate::water::planning::SnapshotRequest {
+        depths: crate::water::planning::DepthWrites {
+            before_alpha: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+    .ensure_depths(&mut banks[0], context.device(), config);
+    crate::water::planning::SnapshotRequest {
+        depths: crate::water::planning::DepthWrites {
+            linear: true,
+            post_water: true,
+            ..Default::default()
+        },
+        device: crate::water::planning::DeviceCopies {
+            opaque: true,
+            post_water: true,
+        },
+        ..Default::default()
+    }
+    .ensure_depths(&mut banks[1], context.device(), config);
+    banks[2].ensure_depths(context.device(), config, false, true);
+    frame.snapshots = Some(banks);
+    frame.snapshot_ready.write()[0].depths.linear = true;
+    assert!(frame.resize(context.device(), [7, 4]).unwrap());
+    let banks = frame.snapshots.as_ref().expect("resized banks");
+    let held = |bank: &crate::water::snapshots::Snapshots| {
+        [
+            bank.linear_depth.is_some(),
+            bank.post_water_depth.is_some(),
+            bank.before_alpha.is_some(),
+            bank.device_depth.is_some(),
+            bank.final_device_depth.is_some(),
+        ]
+    };
+    assert_eq!(held(&banks[0]), [false, false, true, false, false]);
+    assert_eq!(held(&banks[1]), [true, true, false, true, true]);
+    assert_eq!(held(&banks[2]), [false, true, false, false, false]);
+    let before_alpha_size = banks[0].before_alpha.as_ref().unwrap().size();
+    assert_eq!([before_alpha_size.width, before_alpha_size.height], [7, 4]);
+    let device_size = banks[1].device_depth.as_ref().unwrap().texture.size();
+    assert_eq!([device_size.width, device_size.height], [7, 4]);
+    assert_eq!(
+        frame.snapshot_ready.read()[0],
+        crate::water::planning::SnapshotRequest::default()
+    );
+}
+
+#[test]
+fn snapshot_c_raw_renderer_slots_keep_only_their_own_reads() {
+    use crate::water::planning::{DepthWrites, DeviceCopies, SnapshotRequest};
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
+    let mut frame = FrameRenderer::new(context.device());
+    assert!(frame.snapshots.is_none());
+    let linear = DepthWrites {
+        linear: true,
+        ..Default::default()
+    };
+    let requests = [
+        SnapshotRequest {
+            depths: DepthWrites {
+                before_alpha: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        SnapshotRequest {
+            depths: linear,
+            ..Default::default()
+        },
+        SnapshotRequest {
+            depths: linear,
+            device: DeviceCopies {
+                opaque: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    ];
+    let held = [
+        [false, false, true, false, false],
+        [true, false, false, false, false],
+        [true, false, false, true, false],
+    ];
+    for (slot, request) in requests.into_iter().enumerate() {
+        frame.select_frame_slot(slot);
+        frame
+            .capture_effect_keys_for_suffix(context.device(), request)
+            .unwrap();
+        let banks = frame.snapshots.as_ref().unwrap();
+        for (index, bank) in banks.iter().enumerate() {
+            let expected = if index <= slot {
+                held[index]
+            } else {
+                [false; 5]
+            };
+            assert_eq!(
+                held_depths(bank),
+                expected,
+                "bank {index} after slot {slot}"
+            );
+        }
+    }
+}
+
+#[test]
+fn snapshot_c_water_install_preserves_ui_alpha_and_device_products_per_slot() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = pollster::block_on(GpuContext::request_for_test()).unwrap();
+    let mut frame = FrameRenderer::new(context.device());
+    let config = frame.targets().config();
+    let mut banks =
+        std::array::from_fn(|_| crate::water::snapshots::Snapshots::new(context.device(), config));
+    crate::water::planning::SnapshotRequest {
+        depths: crate::water::planning::DepthWrites {
+            post_water: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+    .ensure_depths(&mut banks[0], context.device(), config);
+    crate::water::planning::SnapshotRequest {
+        depths: crate::water::planning::DepthWrites {
+            before_alpha: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+    .ensure_depths(&mut banks[1], context.device(), config);
+    crate::water::planning::SnapshotRequest {
+        device: crate::water::planning::DeviceCopies {
+            opaque: true,
+            post_water: true,
+        },
+        ..Default::default()
+    }
+    .ensure_depths(&mut banks[2], context.device(), config);
+    frame.snapshots = Some(banks);
+    frame
+        .install_water_bodies(context.device(), context.submission(), vec![water_body()])
+        .unwrap();
+    let banks = frame.snapshots.as_ref().unwrap();
+    assert_eq!(held_depths(&banks[0]), [true, true, false, false, false]);
+    assert_eq!(held_depths(&banks[1]), [true, true, true, false, false]);
+    assert_eq!(held_depths(&banks[2]), [true, true, false, true, true]);
+}

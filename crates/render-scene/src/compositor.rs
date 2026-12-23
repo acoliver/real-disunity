@@ -1,6 +1,7 @@
 //! Stock composition uses the same feature and attachment boundary as external draws.
 mod capture;
 mod contours;
+mod snapshot_resize;
 pub(crate) use contours::{ContourEncoding, ContourScene};
 #[cfg(all(test, feature = "test-support"))]
 mod overlay_pass_state_gpu_tests;
@@ -450,7 +451,7 @@ impl FrameRenderer {
         let water =
             crate::water::Water::new(device, authority, self.targets().config(), settings, stock)?;
         *self.snapshot_ready.write() = Default::default();
-        self.snapshots = Some(water.snapshots.clone());
+        snapshot_resize::adopt_water_banks(self, &water, device);
         self.register_water(device)?;
         self.water = Some(water);
         Ok(())
@@ -570,20 +571,23 @@ impl FrameRenderer {
         if let Some(reflection) = reflection {
             self.ssr = Some(reflection);
         }
-        if let Some(water) = water {
-            self.snapshots = Some(water.snapshots.clone());
-            self.water = Some(water);
-        } else if changed && self.snapshots.is_some() {
-            let config = self.targets().config();
-            self.snapshots = self
-                .snapshots
-                .as_ref()
-                .map(|banks| resized_banks(banks, device, config));
-        }
         if changed {
-            self.ensure_game_snapshots(device);
+            let config = self.targets().config();
+            if let Some(water) = water {
+                snapshot_resize::adopt_water_banks(self, &water, device);
+                self.water = Some(water);
+            } else {
+                self.snapshots = self
+                    .snapshots
+                    .as_ref()
+                    .map(|banks| snapshot_resize::resized_banks(banks, device, config));
+            }
+            self.ensure_snapshots(device, crate::water::planning::SnapshotRequest::default());
             *self.snapshot_ready.write() = Default::default();
             self.reset_temporal_history();
+        } else if let Some(water) = water {
+            snapshot_resize::adopt_water_banks(self, &water, device);
+            self.water = Some(water);
         }
         if let Some(replacement) = replacement {
             self.ssao = Some(replacement);
@@ -749,15 +753,6 @@ impl FrameRenderer {
         )?;
         self.record_game_work(encoder)
     }
-}
-
-/// The banks of a resized frame, each holding the depths it held before.
-fn resized_banks(
-    banks: &[crate::water::snapshots::Snapshots; 3],
-    device: &wgpu::Device,
-    config: FrameConfig,
-) -> [crate::water::snapshots::Snapshots; 3] {
-    banks.each_ref().map(|bank| bank.resized(device, config))
 }
 
 pub(crate) fn attachment_resource(

@@ -247,9 +247,9 @@ impl Snapshots {
         }
     }
 
-    /// A bank with both depth snapshots allocated.
+    /// A colour-only bank. Depth products are allocated from the frame's snapshot request.
     pub fn new(device: &wgpu::Device, config: FrameConfig) -> Self {
-        Self::with_depths(device, config, true, true)
+        Self::with_depths(device, config, false, false)
     }
 
     pub(crate) fn requested_textures(

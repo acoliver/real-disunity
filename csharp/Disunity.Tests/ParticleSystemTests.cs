@@ -3,7 +3,7 @@ using UnityEngine;
 
 /// <summary>ParticleSystem and ParticleSystemRenderer: module values, play state, the absence of simulation,
 /// particles set by hand, MinMaxCurve and MinMaxGradient evaluation, attaching and cloning.</summary>
-internal static class ParticleSystemTests
+internal static partial class ParticleSystemTests
 {
     [ManagedTest("ParticleSystemTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 190)]
     public static void Run()
@@ -15,6 +15,8 @@ internal static class ParticleSystemTests
         {
             ModuleValues();
             Console.WriteLine("PASS: module values read back as written, defaults are set, and a module copy writes through");
+            PlannedValuesLoad();
+            Console.WriteLine("PASS: particle components load every planned value and create one renderer in either component order");
             PlayState();
             Console.WriteLine("PASS: Play, Pause, Stop, Clear and Simulate move the play state and time");
             NoParticlesAreEmitted();

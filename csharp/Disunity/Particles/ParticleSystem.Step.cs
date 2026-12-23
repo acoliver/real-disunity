@@ -135,7 +135,8 @@ public sealed partial class ParticleSystem
             var at = burst.time + i * burst.repeatInterval;
             if (at >= window.Duration || at >= until) return;
             if (at >= from && _random.Value() < burst.probability) BirthBurst(burst, at - from, window);
-            if (!(burst.repeatInterval > 0f)) return;
+            // Endless repeats need a positive interval to advance.
+            if (burst.cycleCount <= 0 && !(burst.repeatInterval > 0f)) return;
         }
     }
 

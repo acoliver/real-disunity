@@ -223,7 +223,7 @@ fn quad(rect: &RectLayout, x: [f32; 2], color: [f32; 4]) -> UiGraphicQuad {
         corners: [min, Vec2::new(max.x, min.y), max, Vec2::new(min.x, max.y)]
             .map(|p| rect.drawn_point(p.extend(0.)).to_array()),
         uv_rect: [0., 0., 1., 1.],
-        color,
+        colors: [color; 4],
         extra_uv: [UiExtraUv::default(); 4],
     }
 }

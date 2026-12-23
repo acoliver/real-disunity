@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub mod surface;
 mod tga;
 pub mod video;
 

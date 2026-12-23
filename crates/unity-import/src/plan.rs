@@ -238,6 +238,26 @@ pub enum PlanComponent {
         #[serde(flatten)]
         renderer: crate::renderers::PlanRenderer,
     },
+    /// A particle system's authored settings in a player scene or prefab.
+    ParticleSystem(Box<crate::player_particles::PlanParticleSystem>),
+    /// A particle renderer's shared and particle-specific settings.
+    ParticleSystemRenderer {
+        #[serde(flatten)]
+        renderer: crate::renderers::PlanRenderer,
+        render_mode: u8,
+        min_particle_size: f32,
+        max_particle_size: f32,
+        camera_velocity_scale: f32,
+        velocity_scale: f32,
+        length_scale: f32,
+        sorting_fudge: f32,
+        alignment: i32,
+        pivot: [f32; 3],
+        meshes: Vec<Option<usize>>,
+        /// Stream codes in authored order.
+        vertex_streams: Vec<u8>,
+        mesh_weights: [f32; 4],
+    },
     /// A skinned mesh renderer of a player scene or prefab: the asset index of its mesh, and
     /// the object index of each bone and of the root bone. A mesh or a bone the plan does not
     /// hold, and a bone slot left empty, is `None`.
@@ -352,6 +372,22 @@ pub enum PlanAsset {
     Sprite {
         #[serde(flatten)]
         sprite: crate::player_sprites::SpriteAsset,
+    },
+    /// An imported animation clip, by name only.
+    AnimationClip { name: String },
+    /// An animator controller, its parameters and the clips it lists, as asset indexes
+    /// (null where the plan cannot hold a clip). The clips plan before the controller.
+    AnimatorController {
+        name: String,
+        clips: Vec<Option<usize>>,
+        parameters: Vec<crate::player_animators::PlanAnimatorParameter>,
+    },
+    /// A controller that replaces some clips of its base controller (see
+    /// [`crate::player_animators`]). The base controller and the clips plan before it.
+    AnimatorOverrideController {
+        name: String,
+        base_controller: Option<usize>,
+        overrides: Vec<crate::player_animators::PlanClipOverride>,
     },
 }
 

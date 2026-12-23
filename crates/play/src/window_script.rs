@@ -108,6 +108,25 @@ struct PendingDisplay {
     request: DisplayRequest,
 }
 
+/// The terminal image of a selected display offer, which needs a completed capture, a checked
+/// terminal image and no earlier selection.
+#[cfg(feature = "test-support")]
+fn selected_terminal(
+    completed: bool,
+    taken: bool,
+    capture: Option<&CheckedCapture>,
+) -> Result<&TerminalCapture, PlayError> {
+    let refuse = |why: &str| PlayError::Invalid(why.into());
+    if !completed {
+        return Err(refuse("selected display capture was not completed"));
+    }
+    let capture = capture.ok_or_else(|| refuse("selected display offer has no terminal image"))?;
+    if taken {
+        return Err(refuse("duplicate selected display capture"));
+    }
+    Ok(&capture.terminal)
+}
+
 struct PendingCapture {
     frame: u64,
     refused_from: Option<u64>,
@@ -533,22 +552,7 @@ impl WindowScript {
             .map(|pending| {
                 use crate::retained_driver::display_capture::{DisplayJoin, join_display};
 
-                if !completed {
-                    return Err(PlayError::Invalid(
-                        "selected display capture was not completed".into(),
-                    ));
-                }
-                let terminal = &terminal_capture
-                    .as_ref()
-                    .ok_or_else(|| {
-                        PlayError::Invalid("selected display offer has no terminal image".into())
-                    })?
-                    .terminal;
-                if self.display_evidence.is_some() {
-                    return Err(PlayError::Invalid(
-                        "duplicate selected display capture".into(),
-                    ));
-                }
+                let taken = self.display_evidence.is_some();
                 join_display(&DisplayJoin {
                     id,
                     event_generation: generation,
@@ -557,7 +561,7 @@ impl WindowScript {
                     points: pending.request.points,
                     extent: pending.request.extent,
                     outcome,
-                    terminal,
+                    terminal: selected_terminal(completed, taken, terminal_capture.as_ref())?,
                 })
             })
             .transpose()?;
@@ -568,11 +572,7 @@ impl WindowScript {
                 height: image.viewport.height,
                 pixels: image.pixels.clone(),
             };
-            if let Some(file) = frame.session_file {
-                Self::write_file(&capture, &file)?;
-            } else {
-                self.write_scheduled_files(&capture)?;
-            }
+            self.write_owned_files(frame.session_file, &capture)?;
             if let Some(terminal_capture) = terminal_capture {
                 self.terminal_captures.push(terminal_capture);
             }
@@ -583,6 +583,17 @@ impl WindowScript {
             self.captures.push(capture);
         }
         Ok(())
+    }
+
+    fn write_owned_files(
+        &mut self,
+        session_file: Option<PathBuf>,
+        capture: &Capture,
+    ) -> Result<(), PlayError> {
+        match session_file {
+            Some(file) => Self::write_file(capture, &file),
+            None => self.write_scheduled_files(capture),
+        }
     }
 
     fn write_scheduled_files(&mut self, capture: &Capture) -> Result<(), PlayError> {

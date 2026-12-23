@@ -6,8 +6,9 @@ namespace UnityEngine;
 /// <summary>
 /// Unity's animation component. Each Animator keeps its own parameter values, initialized from
 /// its controller's defaults. Missing or mismatched parameters are ignored with a warning when
-/// <see cref="logWarnings"/> is set. There is no playback, so layers, states and transitions are empty.
-/// An attached animator's <c>enabled</c> flag lives in the world; the rest of its state is managed.
+/// <see cref="logWarnings"/> is set.
+/// The world holds an attached animator's enabled flag, speed and current state. Script-built
+/// transform clips play on layer zero. Other layers and transitions remain unsupported.
 /// Members that would evaluate or record animation throw <see cref="NotSupportedException"/>.
 /// The <c>playableGraph</c> property is not defined, because the playable types are not.
 /// </summary>
@@ -16,7 +17,19 @@ public partial class Animator : Behaviour
     public Animator() { }
 
     public Avatar? avatar { get; set; }
-    public float speed { get; set; } = 1f;
+    private float _speed = 1f;
+
+    /// <summary>An attached animator's speed lives in the world; one made with <c>new</c> holds it.</summary>
+    public float speed
+    {
+        get => Handle != 0 && Disunity.Hosting.DisunityHost.IsLoaded ? AnimatorWorld.ReadSpeed(this) : _speed;
+        set
+        {
+            _speed = value;
+            if (Handle != 0 && Disunity.Hosting.DisunityHost.IsLoaded)
+                AnimatorWorld.SetSpeed(this, value);
+        }
+    }
     public AnimatorCullingMode cullingMode { get; set; }
     public AnimatorUpdateMode updateMode { get; set; }
     public bool applyRootMotion { get; set; }
@@ -67,7 +80,18 @@ public partial class Animator : Behaviour
     public float rightFeetBottomHeight => 0f;
     public Transform? avatarRoot => null;
     public AnimatorRecorderMode recorderMode => AnimatorRecorderMode.Offline;
-    public int layerCount => 0;
+    public int layerCount
+    {
+        get
+        {
+            if (Handle == 0 || !Disunity.Hosting.DisunityHost.IsLoaded) return 0;
+            // The layer count follows the snapshot the world is playing: a
+            // controller whose base was dropped after playback started still
+            // reports its layer until the animator is reassigned.
+            var state = AnimatorWorld.ReadState(this);
+            return state.present != 0 ? 1 : 0;
+        }
+    }
     /// <summary>The hash Unity gives names of states, layers and parameters: the CRC-32 (IEEE 802.3, as in zlib) of the name's UTF-8 bytes, as a signed int.</summary>
     public static int StringToHash(string name)
     {
@@ -78,20 +102,56 @@ public partial class Animator : Behaviour
     public string GetLayerName(int layerIndex) => "";
     public int GetLayerIndex(string layerName) => -1;
     public float GetLayerWeight(int layerIndex) => 0f;
-    public bool HasState(int layerIndex, int stateID) => false;
+    public bool HasState(int layerIndex, int stateID)
+    {
+        if (layerIndex is not 0 and not -1) return false;
+        if (Handle == 0 || !Disunity.Hosting.DisunityHost.IsLoaded) return false;
+        try { return AnimatorWorld.HasState(this, stateID); }
+        catch (Disunity.Hosting.DisunityException) { return false; }
+    }
     public bool IsInTransition(int layerIndex) => false;
     public bool IsControlled(Transform transform) => false;
     public Transform? GetBoneTransform(HumanBodyBones humanBoneId) => null;
     public bool IsParameterControlledByCurve(string name) => false;
     public bool IsParameterControlledByCurve(int id) => false;
-    public AnimatorStateInfo GetCurrentAnimatorStateInfo(int layerIndex) => default;
+    public AnimatorStateInfo GetCurrentAnimatorStateInfo(int layerIndex)
+    {
+        if (layerIndex is not 0 and not -1) return default;
+        if (Handle == 0 || !Disunity.Hosting.DisunityHost.IsLoaded) return default;
+        var state = AnimatorWorld.ReadState(this);
+        if (state.present == 0) return default;
+        return new AnimatorStateInfo(state.short_name_hash, StringToHash("Base Layer"), state.full_path_hash,
+            (float)state.normalized_time, state.length, state.speed, speed, 0, state.looping != 0);
+    }
     public AnimatorStateInfo GetNextAnimatorStateInfo(int layerIndex) => default;
     public AnimatorTransitionInfo GetAnimatorTransitionInfo(int layerIndex) => default;
-    public int GetCurrentAnimatorClipInfoCount(int layerIndex) => 0;
+    public int GetCurrentAnimatorClipInfoCount(int layerIndex)
+    {
+        if (layerIndex is not 0 and not -1) return 0;
+        if (Handle == 0 || !Disunity.Hosting.DisunityHost.IsLoaded) return 0;
+        var state = AnimatorWorld.ReadState(this);
+        return state.present != 0 && state.clip != 0 ? 1 : 0;
+    }
     public int GetNextAnimatorClipInfoCount(int layerIndex) => 0;
-    public AnimatorClipInfo[] GetCurrentAnimatorClipInfo(int layerIndex) => [];
+    public AnimatorClipInfo[] GetCurrentAnimatorClipInfo(int layerIndex)
+    {
+        if (layerIndex is not 0 and not -1) return [];
+        if (Handle == 0 || !Disunity.Hosting.DisunityHost.IsLoaded) return [];
+        var state = AnimatorWorld.ReadState(this);
+        if (state.present == 0 || state.clip == 0) return [];
+        // The world's handle-to-clip map covers every registration this world has seen,
+        // so a snapshot that still plays an older registration resolves its clip even
+        // after the clip or its override changed.
+        var clip = AnimatorWorld.ClipForHandle(state.clip);
+        return clip is null ? [] : [new AnimatorClipInfo(clip, 1f)];
+    }
     public AnimatorClipInfo[] GetNextAnimatorClipInfo(int layerIndex) => [];
-    public void GetCurrentAnimatorClipInfo(int layerIndex, List<AnimatorClipInfo> clips) => Empty(clips);
+    public void GetCurrentAnimatorClipInfo(int layerIndex, List<AnimatorClipInfo> clips)
+    {
+        ArgumentNullException.ThrowIfNull(clips);
+        clips.Clear();
+        clips.AddRange(GetCurrentAnimatorClipInfo(layerIndex));
+    }
     public void GetNextAnimatorClipInfo(int layerIndex, List<AnimatorClipInfo> clips) => Empty(clips);
     public T? GetBehaviour<T>() where T : StateMachineBehaviour => null;
     public T[] GetBehaviours<T>() where T : StateMachineBehaviour => [];

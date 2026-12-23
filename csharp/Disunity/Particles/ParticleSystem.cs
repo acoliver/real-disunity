@@ -9,12 +9,12 @@ namespace UnityEngine;
 /// does not loop stops emitting at its duration and becomes stopped when its last particle has died.
 /// <para>These are the engine's choices and have not been checked against the original game. Each system has its own
 /// seeded random numbers and leaves <see cref="Random"/> alone; systems take their first seeds in the order they are
-/// built. Every particle is born at the origin and moves along +z, the system's forward axis. The rate over time and
-/// the start delay are evaluated once for a step and once for a start. When the particle limit is short, the bursts
+/// built. Every particle is born at the origin and moves along +z, the system's forward axis. The rate over time is
+/// evaluated once for each step and the start delay once for each start. When the particle limit is short, the bursts
 /// of a step come before its rate.</para>
 /// <para>Not simulated yet: prewarm; <see cref="Emit(int)"/>, which adds nothing;
 /// <see cref="Simulate(float, bool, bool, bool)"/>, which only moves <see cref="time"/>; shapes; the gravity
-/// modifier; velocity, rotation and noise over lifetime; inherit velocity, force, external forces and limit velocity;
+/// modifier; a particle's angular velocity; velocity, rotation and noise over lifetime; inherit velocity, force, external forces and limit velocity;
 /// trails and custom data; simulation space and scaling mode, so positions stay relative to the system; and rate over
 /// distance, which is logged once for each system. Size and colour over lifetime are applied when read, by
 /// <see cref="Particle.GetCurrentSize3D"/> and <see cref="Particle.GetCurrentColor"/>.</para>

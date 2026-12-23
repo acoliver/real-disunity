@@ -1,8 +1,9 @@
 # Desktop and windowless scene host
 
-`ViewerOptions` configures the scene host, including `RetainedHost`. Presentation
-cadence controls when a frame is requested; surface present mode controls how the
-window system presents it.
+`ViewerOptions` configures the scene host, including `RetainedHost`. A frame is
+requested whenever the renderer admits it; pacing is the surface present mode's:
+a vsync mode paces frames at the display, and an uncapped mode leaves them
+uncapped.
 
 For measurement runs, call `host.with_window_on_top(true)` after either
 `RetainedHost` constructor to keep the desktop window above ordinary windows
@@ -109,6 +110,12 @@ intervals. Windowless sessions freeze the host clock at initialization; use
 and update ticks. Shader time remains independent. See the
 [delivery and clock contract](../../dev-docs/rendering/frame-executor.md#retained-host-timers).
 
+## Retained resource replacement
+
+`RetainedUpdate::Resources` validates the proposed resources and meshes against the
+live object table before publishing a new scene snapshot. A rejected replacement
+leaves the cached snapshot, pending object edits, and readiness generations unchanged.
+
 ## Picking the presented scene
 
 `RetainedHost::pick([x, y], include)` and `RetainedEventHost::pick` query the
@@ -135,8 +142,16 @@ emitting `Presented`. Desktop capture-only work leaves the displayed snapshot al
 Snapshots share meshes, textures, materials and unchanged object tables through
 `Arc`. A published object edit copies the previous table only if a displayed
 snapshot still references it. Accepting an edit keeps the existing batch-sized
-cost. There is no GPU readback, physics world or spatial acceleration structure.
-Picking uses undeformed resident LOD-zero triangles and material/LOD-slot sidedness.
+cost. There is no GPU readback or physics world. Each presented snapshot owns a
+render-plan `PickIndex` (a bounding-volume hierarchy over the placements' world
+bounds), built by the first pick against that presentation and shared with later
+presentations that change neither the scene nor any object. Repeated picks of an
+unchanged presentation reuse it, a ray that misses every placement does no
+per-placement work and never consults `include`, and a presentation nobody picks
+against builds nothing. A presentation that carries object edits discards the index
+and the next pick rebuilds it in O(objects log objects); until then the previous
+presentation keeps its own index, so the displayed frame stays pickable while a
+replacement is pending. Picking uses undeformed resident LOD-zero triangles and material/LOD-slot sidedness.
 Texture alpha, shader wind, distance-fade dithering, billboard replacement, terrain,
 water and UI are outside this geometric query. This is suitable for object selection,
 but does not reproduce every shaded pixel. The retained object API has no separate
@@ -283,6 +298,15 @@ update does not erase it.
 Capture observations freeze this field with the source frame's scene statistics;
 accumulated recipes report their first sample after warmup.
 
+## Object contours
+
+A scene whose `SceneEffects::contours()` defines at least one outline style reserves the
+contour ID targets (`RendererConfiguration::contour_ids`) and their allocation inventory. The
+viewer derives this from the effects it presents, so the host does not declare it: initial
+content, `RetainedUpdate::ReplaceScene` and `RetainedUpdate::Settings` all follow the table, and
+a table without styles releases the reservation. Objects marked with `with_contour_id` are drawn
+outlined. A scene without styles cannot carry contour members.
+
 ## Retained shadow light
 
 Submit `RetainedUpdate::Settings` with effects updated through
@@ -412,6 +436,11 @@ Creation, resize, capture recipes and retained settings changes use the selected
 policy. Rejections remain typed as `ViewerError::Configuration(ConfigurationError::Budget {
 required, budget })`. The required bytes include renderer generations that
 coexist during replacement. No rendering quality is reduced to fit the budget.
+A retained settings edit that enables pre-alpha reflection depth uses the same budget.
+`RetainedHost::apply` may refuse an invalid edit immediately, before changing CPU state or queuing GPU work.
+If a queued settings edit exceeds the presentation budget, the driver receives `RetainedEvent::SettingsRefused` with the generation, required bytes and budget.
+The published scene stays drawable. The viewer discards that edit and later queued work, cancels captures waiting on those generations and lets the next update submit new edits.
+The refused attempt submits no frame. A windowless session returns `Ok(false)` and stays open.
 
 Desktop and windowless retained hosts reserve the configured capture-recipe pool in
 the initial inventory, reducing the headroom available to renderer targets even
@@ -489,10 +518,15 @@ smallest count that fits the budget. Each texture retains a base of at least
 directly, without resampling. If the maximum reduction still exceeds the budget,
 the maximum is used and the reported choice has `fits: false`.
 
-The choice includes incoming fixed-size scene textures and the device census at
-preparation time. During replacement, previous textures remain counted until their
+The choice includes incoming fixed-size scene textures, the device census at
+preparation time, and what the incoming scene allocates besides its textures
+before any of it exists: meshes, environment storage, terrain layer sources, the
+terrain page pool, the shadow depth map, and what the game passes may hold: the
+sum of every `GameFeatureFactory::resource_budget` (`GamePasses::resource_budget_bytes`),
+the ceiling the engine holds each factory's runtime and declared resources to. Their sum uses `u128`; a total above the `u64::MAX` budget cap
+cannot fit. During replacement, previous textures remain counted until their
 resident generation retires. This is a texture sizing policy, separate from
-presentation allocation admission. Allocations created after the choice and driver
+presentation allocation admission. Driver
 overhead are outside its estimate. With a policy enabled, retained texture
 replacements and appends containing textures prepare a complete replacement scene,
 so the global tier and its byte totals are recalculated together. Other resource
@@ -532,8 +566,14 @@ Use `RetainedHost::with_initial_content(options, supplier)` when content depends
 that adapter or the physical surface size. The one-shot supplier receives
 `InitialContext { adapter: &AdapterIdentity, surface_extent: [u32; 2], display:
 Option<DisplayInfo>, presentable_backends: Option<&[wgpu::Backend]> }` and returns
-`InitialContent { scene, settings: Option<FrameSettings> }`. `display` is `None` for
+`SceneContent { scene, game, camera, settings }`. `display` is `None` for
 windowless startup and when the platform cannot identify the monitor.
+
+`game` supplies the complete `GameRendering` pass inventory, which can be empty.
+`camera` supplies the pose, lens and view convention as a `SceneStartCamera`.
+`settings: None` keeps the frame profile, shadows and presentation budget in
+`ViewerOptions`. The scene's camera and pass inventory come from the supplier.
+`RetainedHost::new` derives them from `ViewerOptions` and uses the same CPU validation.
 
 Desktop startup supplies `Some` for `presentable_backends` even without monitor
 information. The list contains distinct backends under the effective instance
@@ -579,22 +619,74 @@ reduction or budget fallback is performed. Every prequeued retained settings
 generation is revalidated against the resolved profile before presentation
 allocation, and before device creation on owned paths; incompatible effects fail
 as `ViewerError::UnsupportedScene`, even if a later generation removes them.
-Derived capture-pool capacity uses the resolved sample
-count and then remains fixed for the run. `RetainedHost::options()`
+Derived capture-pool capacity uses the resolved sample count and ambient occlusion format. `RetainedHost::options()`
 exposes the effective settings from the first driver update.
+
+## Retained scene replacement
+
+`RetainedHost::apply(RetainedUpdate::ReplaceScene(Box<SceneContent>))` validates the
+bundle and queues it in one preparation slot. Read `accepted_generation()` after
+success to identify the request. The scene, camera and pass inventory do not change at
+admission. Earlier edits run first. Only UI edits without scene dependencies can queue
+behind a pending replacement. Other edits and ordinary captures of the unresolved replacement
+or UI behind it return `PendingScene`. A rejected generation never becomes capturable.
+
+`RetainedEvent::SceneReplacement` reports the terminal outcome before the next driver
+update. `Published` means the renderer and host exchanged the scene together. It does
+not signal GPU completion. `Rejected { reason }` leaves the previous scene active, and
+`Cancelled` reports a pending request at shutdown.
+
+The renderer validates the candidate on the running device and plans it for the latest
+admitted physical extent. It waits while the surface is suspended or the old generation
+has unfinished capture samples. Readbacks already submitted can complete after publication.
+The presentation budget covers the overlapping live, staged and retiring allocations.
+A replacement starts with fresh game targets and render history, preserves the published
+UI overlay, and withdraws the offered `GameScreen`. The replacement camera starts with a cut.
+
+### First native drawable readback
+
+In `RetainedDriver::update`, queue the replacement, read `host.accepted_generation()`,
+and call `host.request_first_presented_drawable(generation)` before returning. The
+request arms that exact queued generation, including a replacement still preparing.
+The host allows one outstanding request through submission and pixel mapping.
+
+`RetainedEvent::FirstPresentedDrawable` returns the requested generation and an
+outcome. On success, `frame` uses the ordinary frame statistics sequence and `image`
+contains tightly packed, top-row-first RGBA bytes from the native drawable. The copy
+comes from the final output in the same submission that presents it. The result waits
+for the submission lane to hand off the drawable and for the buffer map to complete.
+This establishes the window system handoff. It does not establish physical scanout.
+
+A refused generation, an attempt that draws offscreen, an unsupported surface
+texture, a submission or map error, and shutdown end the request. The host never
+substitutes an offscreen image or retries on a different frame. If the device is
+lost after the presenting submission hands off the drawable, the pending readback
+reports `Failed(Mapping)` before `RetainedEvent::Shutdown`. The desktop run still
+returns the GPU error. Ordinary captures remain available through
+`RetainedHost::request_capture`.
+
+## Drawing while the window is occluded
+
+A retained desktop host stops drawing while occluded by default.
+Call `RetainedHost::set_keep_drawing_while_occluded(true)` before running an unattended session to keep driver updates and drawing on the usual cadence.
+A zero-sized or suspended surface still pauses drawing.
+An occluded window draws the same frame into a copyable offscreen color target, skipping native presentation.
+The driver receives `RenderedOffscreen` with ordinary frame statistics in place of `Presented`; the displayed picking snapshot stays unchanged.
+The capture receipt and its readback still follow the regular capture path.
 
 ## Retained frame statistics
 
 `RetainedHost::statistics()` and `RetainedEventHost::statistics()` return the
 latest `RetainedFrameStatistics`. It is absent before the first ordinary
-submission and replaced before each `Presented` callback. A snapshot identifies
+submission and replaced before each `Presented` or `RenderedOffscreen` callback. A snapshot identifies
 its renderer submission frame and published accepted scene generation. Frame IDs
 share the capture/timing sequence; capture-only subframes can leave gaps between
 ordinary snapshots. `presentation_budget_bytes` reports the
 effective presentation admission budget, including the admitted replacement peak.
 `resident_bytes` is the device's GPU memory census at submission, by resource class
 (textures, meshes, instances, shadow maps and the rest); classes the engine does not count
-yet read zero. `upload_staging` counts the device's reusable upload staging since startup:
+yet read zero. Individual class counts are `u64`, and `total()` sums them as `u128`.
+`upload_staging` counts the device's reusable upload staging since startup:
 chunks created and held, uploads and uploaded bytes. Steady frames reuse chunks, so
 `chunks_created` stops growing once the frames in flight have settled. Polling, capture-only work and queued
 CPU edits do not replace it. Storage is one snapshot, with no event backlog or
@@ -683,11 +775,26 @@ effects and terrain geometry. Page and geometry readiness remain distinct fields
 in `observation.scene`.
 The snapshot is frozen at source submission, before resource-upload statistics
 are consumed by ordinary presentation, and never reconstructed from the latest
-presentation when GPU readback completes. Accumulated recipes
-report the first rendered sample after any warmup frames, including that sample's
-readiness. Recipe products use owned boxed storage. Cancellation carries no frame
-observation. Timing retains its typed disabled, pending, unavailable or complete
-status; unavailable durations are never represented as zero.
+presentation when GPU readback completes. For an accumulated recipe, the outcome's
+`frame`, scene statistics, readiness and history reset describe the first sample
+after warmup. Recipe products use owned boxed storage. Cancellation carries no
+frame observation. Timing retains its typed disabled, pending, unavailable or
+complete status; unavailable durations are never represented as zero.
+
+Use `observation.final_sample` (`RetainedCaptureSample`) to find the last sample
+that contributed to the image. Its `frame` can differ from the outcome's `frame`.
+Its `ordinal` starts at zero and excludes warmup frames. For example, a two-sample
+recipe reports ordinal 1 even if the renderer submitted other work between samples.
+An ordinary capture reports ordinal 0.
+
+To match the image to a depth-prefix draw, compare `final_sample.scene_submission`
+with the draw's submission serial and `final_sample.renderer_generation` with the
+renderer configuration that recorded it. The observation's `generation` identifies
+the accepted scene update. In a split depth-fitted capture, `scene_submission`
+identifies the depth prefix and `submission` identifies the image readback.
+Neither identifies draws recorded only in the intervening lighting pass.
+The two serials match when one transaction draws the scene and reads the image.
+Compare serials only within one submission authority, even on a shared GPU queue.
 
 ## Moving-frame CPU measurement
 
@@ -731,16 +838,24 @@ leaves rendering commands and pixels unchanged. The host uses the existing
 `PassTimer` and the stock compositor's pass-level timestamp writes. Only
 `TIMESTAMP_QUERY` is required; inside-encoder and inside-pass writes are not used.
 
-`RetainedHost::gpu_timing()` and `RetainedEventHost::gpu_timing()` expose
-`Disabled`, `Pending`, `Unavailable(GpuTimingUnavailable)`, or `Complete(FrameTiming)`.
-Startup continues when timing is unavailable so an optional observation cannot
-prevent a game from rendering. Missing features produce `Unavailable(MissingFeatures(...))`,
-with no zero-valued measurements substituted. A backend that advertises timestamps but
-returns all-zero or reversed counters reports `Unavailable(InvalidTimestampPair { frame_id, pass_id })`.
-A map or callback failure returns `ViewerError::Timing` instead of hiding the error.
+`RetainedHost::gpu_timing()` and `RetainedEventHost::gpu_timing()` report the
+status: `Disabled`, `Enabled`, or `MissingFeatures(features)`. Startup continues when
+timing is unavailable so an optional observation cannot prevent a game from rendering;
+missing features deliver no frames, with no zero-valued measurements substituted.
 
-A completed sample identifies its source `frame_id`, independent of the latest
-submission statistics. Capture recipe timings identify each rendered subframe; later
+`RetainedHost::take_gpu_timings()` and `RetainedEventHost::take_gpu_timings()` return
+every frame whose timestamps completed since the previous call, oldest first, as
+`FrameGpuTiming::Complete(FrameTiming)` or, when a backend that advertises timestamps
+returns all-zero or reversed counters, `FrameGpuTiming::InvalidTimestampPair { frame_id, pass_id }`.
+The viewer collects completed frames while polling the event loop and before each frame,
+and several can complete between two presented frames on a GPU-bound host; the host keeps
+all of them until the driver takes them, so a driver that takes once per presented frame
+receives every timed frame. Untaken frames are bounded by `MAX_UNTAKEN_GPU_TIMINGS`
+(oldest discarded first). A map or callback failure returns `ViewerError::Timing`
+instead of hiding the error.
+
+Each delivered frame identifies its source `frame_id`, the `frame` of that frame's
+statistics and `Presented` event, independent of the latest submission statistics. Capture recipe timings identify each rendered subframe; later
 subframes have distinct IDs, while the capture result retains its initial source ID.
 Each pass retains its existing `PassId`: geometry uses `PassSlot` (shadows,
 metadata/prepass, AO, opaque, SSR and water), output stages use `StageId`, and
@@ -750,10 +865,12 @@ Depth fitting adds `sdsm receiver initialize` and `sdsm receiver reduce` stages 
 level zero to the same geometry/output sample, including same-frame captures.
 Durations are nanoseconds using the queue timestamp period. All-zero or reversed
 pairs yield `None`; wgpu does not expose the counter modulus. Equal nonzero counters
-yield zero nanoseconds because a pass can be shorter than timer resolution. The host reports that sample as typed unavailable
-instead of presenting it as a completed measurement.
+yield zero nanoseconds because a pass can be shorter than timer resolution. The host delivers a frame
+with an invalid pair as `InvalidTimestampPair` instead of presenting it as a completed measurement.
 
-The ring holds three unread frames, at most 1024 pass pairs per frame. When full,
+The ring holds seven unread frames (twice the most frames in flight, plus one), so a
+GPU-bound host with three frames in flight times every frame; at most 1024 pass pairs
+per frame. When full,
 a new measurement is dropped while rendering continues. Mapping is asynchronous;
 normal nonblocking device polls deliver completions. Reading retains only the
 newest completed sample and never waits or consumes it. Resize and settings
@@ -785,7 +902,23 @@ domain transfer, reciprocal and quantization behavior.
 
 `ViewerStart::new` makes the event loop before the window. `ViewerStart::gpu` gives its `SharedGpu`. `SharedGpu::adapter` chooses the adapter once, without a surface and without a device, so a caller can size its requirements to what the adapter offers. `SharedGpu::device(options, requirements)` then makes the one device, for the viewer's needs combined with the caller's, and returns it with its `SubmissionAuthority`; a later call returns the same device. `RetainedHost::run(start, driver)` runs the window on that device and checks that the adapter can present to the window. A start that made no device leaves the viewer to make its own.
 
-`RetainedHost::admit_offscreen(operations)` hands the caller's format-neutral `render_program::offscreen::PendingOffscreen`, built on that device, to the next frame the viewer renders. The frame admits them on its own recording and runs them before its first pass in its one submission, so the caller submits and waits for nothing. An accumulated recipe's first admitted warmup or sample consumes the packet once; later samples do not replay it. A later call replaces operations no frame took. An operation the contract refuses fails the run with `ViewerError::Offscreen`.
+`RetainedHost::offer_program_entries(operations)` offers a format-neutral
+`render_program::offscreen::PendingOffscreen` built on the shared device. The
+viewer admits and encodes it on its own recording before the scene passes. An
+ordinary frame, accumulated capture sample, or capture warmup can take the
+packet. Each offer is taken at most once.
+
+Call `OffscreenReceipt::outcome()` to check the offer without waiting. It stays
+`Pending` across preflight deferrals and refusals, becomes `Replaced` if a newer
+offer supersedes untaken work, or becomes `Cancelled` if the work is abandoned.
+A settings budget refusal abandons the pending packet and leaves the slot open for another offer.
+A failure after the viewer takes the packet settles it as `Refused(reason)` and
+still returns the original viewer error through the render path. A successful
+submit settles the receipt as `Enqueued(ticket)` with the exact
+`CompletionTicket` for the submission containing that packet. A later capture
+or presentation error cannot revoke it. Keep the receipt paired with the same
+offer's staging image. Enqueue confirms submission; wait for or check that
+ticket's completion before mapping the paired image.
 
 `RetainedHost::show_game_screen` offers a single-sample `Rgba8UnormSrgb` texture
 on the shared device. Export that same texture as `GAME_SCREEN` from the operations
@@ -796,6 +929,21 @@ viewer samples it in the same frame and draws the UI over it. With no current
 writer, the viewer uses the last submitted contents of that allocation. A host
 that filled the texture in an earlier submission can declare that when it calls
 `GameScreen::new`. An unwritten or withdrawn screen selects the stock scene.
+
+The host-written flag declares contents. A Play flush also supplies the checked
+writer of those contents. For a viewer frame, the viewer checks the admitted
+`GAME_SCREEN` export against the offered texture and records its writer only
+when the frame is submitted. Replacing or refusing pending work leaves the
+previously submitted writer intact.
+
+The writer records the allocation, subresource version, operation and its index
+in the admitted packet. Those values can repeat. The viewer distinguishes host
+and viewer writes and orders them by submission serial on their shared
+authority, independently of managed update numbers. Reoffering an older flush
+cannot displace a newer viewer write. A frame that only samples the screen
+keeps the last writer. Changing or withdrawing the allocation discards its
+pending and submitted writers. A serial establishes submission order only;
+GPU completion and display require separate evidence.
 
 Accumulated capture samples (supersampling, temporal samples, jitter or native
 RCAS) offer the screen and carry the queued operations like an ordinary frame.
@@ -828,3 +976,24 @@ If preparing an update submits GPU work, the call returns pending without taking
 the operations; a later call checks compatibility before rendering.
 
 `SharedGpu` is the same instance, adapter and device without a window: `SharedGpu::headless` makes one, and `RetainedHost::windowless(driver, Some(gpu))` runs a windowless session on its device, refusing a scene feature the device lacks as a window does. `WindowlessRetained::is_closed` says when the session has ended, because the driver asked to exit or `shutdown` ran, so a loop that calls `frame` and `poll` knows when to stop.
+
+A windowless `frame()` returns `Ok(true)` once for each ordinary frame that has
+finished drawing, including frames completed by `poll()` since the previous call.
+It returns `Ok(false)` when admission has no room, when the frame it sent is still
+being drawn and no earlier draw is left to report, or when the submitted work is a
+capture-only subframe. With no capture outstanding, a call does not wait for the
+render thread. While any capture is outstanding, `frame()` waits for its submitted
+frame so that the draw event is delivered before the next update. While a capture
+still waits for the frame that takes it, `frame()` returns `Ok(false)` and later
+calls report the draws finished before it. A caller with a stall timeout should
+count `Presented` and `RenderedOffscreen` events as progress, because they arrive
+for every drawn frame during that wait. For an accumulated recipe sample, read
+`submitted_recipe_sample()` immediately after
+`frame()`; that call returns false and the accessor gives the sample's logical
+frame number. Ordinary frames, blocked requests and page warmup return `None`.
+Polling for readback does not clear the accessor; the next `frame()` replaces it.
+
+## World-space procedural triangles
+
+- A retained driver calls `RetainedHost::set_world_procedural_frame` with the complete list from its current simulation state. The next admitted scene frame uses this list. Publish an empty list when there are no live meshes.
+  The latest list survives skipped presentations and is cleared by scene replacement. Draws go through the scene compositor and appear in scene captures. A replacement game screen does not draw stock world geometry.

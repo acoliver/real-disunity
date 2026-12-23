@@ -78,7 +78,7 @@ fn producer(
         id("texture producer"),
         TypedWork::Compute {
             pipeline,
-            bindings: vec![bindings],
+            bindings: vec![(0, bindings)],
             workgroups: [2, 2, 1],
         },
     );
@@ -167,14 +167,14 @@ fn compute_to_fullscreen_requires_declared_producer_and_preserves_bytes() {
     assert!(matches!(
         underlying(
             registry
-                .compile_operations(&device, &[second.clone(), first.clone()])
+                .compile_operations(&device, vec![second.clone(), first.clone()])
                 .err()
                 .unwrap()
         ),
         ContractError::Producer(_)
     ));
     let compiled = registry
-        .compile_operations(&device, &[first, second])
+        .compile_operations(&device, vec![first, second])
         .unwrap();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     compiled

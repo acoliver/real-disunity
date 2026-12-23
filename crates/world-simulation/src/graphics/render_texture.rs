@@ -73,6 +73,8 @@ pub struct WorldRenderTexture {
     pub format: u32,
     /// Bits of the depth buffer: 0, 16, 24 or 32.
     pub depth_bits: u32,
+    /// Explicit depth/stencil graphics format, or zero to use the depth bit count.
+    pub depth_stencil_format: u32,
     pub mip_count: u32,
     pub srgb: bool,
     /// The engine's `TextureDimension`: 2 (2D), 3 (3D), 4 (cube), 5 (2D array) or 6 (cube
@@ -130,9 +132,9 @@ impl World {
             generation: 1,
             ..texture
         };
-        Ok(RenderTextureId(
-            self.graphics.render_textures.insert(texture)?,
-        ))
+        let id = RenderTextureId(self.graphics.render_textures.insert(texture)?);
+        self.graphics.texture_revision += 1;
+        Ok(id)
     }
 
     /// Replaces a render texture's description and raises its generation by one.
@@ -151,6 +153,7 @@ impl World {
             generation: held.generation + 1,
             ..texture
         };
+        self.graphics.texture_revision += 1;
         Ok(())
     }
 
@@ -171,6 +174,7 @@ impl World {
         {
             self.graphics.retired_textures.insert(id, held);
         }
+        self.graphics.texture_revision += 1;
         Ok(())
     }
 

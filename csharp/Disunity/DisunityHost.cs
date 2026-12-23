@@ -13,7 +13,8 @@ public static partial class DisunityHost
     private static readonly List<NativeCommand> Pending = new();
     private static readonly List<GameObject> Tracked = new();
     private static readonly Dictionary<ulong, GameObject> TrackedByHandle = new();
-    private static readonly ComponentTable<MonoBehaviour> Scripts = new();
+    private static readonly ComponentTable<MonoBehaviour> Scripts = new(
+        script => ScriptMessages.Defines(script.GetType(), RenderObjectMessage));
     private static ulong _nextScript = 1;
     private static bool _faulted;
     public static ulong WorldHandle { get; private set; }
@@ -21,20 +22,32 @@ public static partial class DisunityHost
 
     public static void ConfigureNativeLibrary(string path) => NativeLibrary.Configure(path);
 
+    // Rust configures the bridge once per host boot. The CLR survives that host, and a
+    // single host can reload its world many times without starting another session.
+    internal static void BeginBridgeSession(string path)
+    {
+        if (IsLoaded) throw new InvalidOperationException("cannot start a bridge session with a loaded world");
+        ConfigureNativeLibrary(path);
+        Shader.ResetSessionGlobals();
+    }
+
     /// <summary>The directory of the configured engine library, where the engine's substitute
     /// native libraries are, or null before <see cref="ConfigureNativeLibrary"/>.</summary>
     public static string? NativeLibraryDirectory => NativeLibrary.LibraryDirectory;
     public static unsafe void LoadWorld()
     {
+        if (IsLoaded) throw new InvalidOperationException("a world is already loaded");
+        ScriptMessages.ResetLifecycleTrace();
         EnsureLoaded();
         uint actualRevision;
         ThrowIfError(NativeBindings.disunity_abi_version(&actualRevision));
         NativeAbi.VerifyRevision(actualRevision);
-        if (IsLoaded) throw new InvalidOperationException("a world is already loaded");
+        PresentationReadCache.Initialize();
         RenderingLayerMask.ClearNames();
         ulong world;
         ThrowIfError(NativeBindings.disunity_world_create(&world));
         WorldHandle = world;
+        ResetCancellationDrain();
         UnityEngine.Time.Start();
         _faulted = false;
         ResetScriptExceptions();
@@ -72,6 +85,8 @@ public static partial class DisunityHost
         return AttachComponent(CreateGameObject(), behaviour);
     }
 
+    internal static IReadOnlyList<MonoBehaviour> ScriptsOf(GameObject owner) => Scripts.Of(owner);
+
     internal static IEnumerable<Component> Components(GameObject owner) =>
         Scripts.Of(owner).Cast<Component>().Concat(NativeComponents.Of(owner)).Where(c => c.Life < ComponentLife.Hidden).Prepend(owner.transform);
 
@@ -81,6 +96,13 @@ public static partial class DisunityHost
     {
         Scripts.Add(identity, script);
         RectDimensionMessages.Register(script);
+        CanvasMessages.Register(script);
+    }
+
+    private static void ForgetScript(ulong identity)
+    {
+        RectDimensionMessages.Forget(Scripts[identity]);
+        Scripts.Remove(identity);
     }
 
     internal static unsafe T Attach<T>(GameObject owner, T behaviour) where T : MonoBehaviour
@@ -134,6 +156,13 @@ public static partial class DisunityHost
 
     public static unsafe void Dispatch(ulong identity, uint message)
     {
+        var scriptType = UpdateTiming.Enabled && Scripts.TryGetValue(identity, out var script) ? script.GetType() : null;
+        using var timing = UpdateTiming.Dispatch(scriptType, message);
+        DispatchCore(identity, message);
+    }
+
+    private static unsafe void DispatchCore(ulong identity, uint message)
+    {
         Exception? failure = null;
         try { DrainCancelled(); }
         catch (Exception error) { failure = error; }
@@ -152,7 +181,7 @@ public static partial class DisunityHost
                 var script = Scripts[identity];
                 if (message == 8) DispatchCoroutine(payload);
                 else if (message == 9) DispatchContact(script, payload);
-                else ScriptMessages.Invoke(script, message);
+                else ScriptMessages.Invoke(script, message, identity);
             }
             SubmitPending();
         }
@@ -165,6 +194,11 @@ public static partial class DisunityHost
         }
         if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
     }
+
+    internal static void ConfigureLifecycleTrace(string? filter, int maxRows = 512) =>
+        ScriptMessages.ConfigureLifecycleTrace(filter, maxRows);
+
+    internal static void ResetLifecycleTrace() => ScriptMessages.ResetLifecycleTrace();
 
     public static void ReportFault() => _faulted = true;
 
@@ -201,7 +235,7 @@ public static partial class DisunityHost
         {
             uint retained;
             ThrowIfError(NativeBindings.disunity_script_retained(WorldHandle, pair.Key, &retained));
-            if (retained == 0) Scripts.Remove(pair.Key);
+            if (retained == 0) ForgetScript(pair.Key);
         }
         foreach (var handle in NativeComponents.Where(pair => pair.Value.gameObject.IsDestroyed).Select(pair => pair.Key).ToArray()) NativeComponents.Remove(handle);
         RemoveDestroyedObjects();
@@ -210,7 +244,8 @@ public static partial class DisunityHost
     private static void PruneRetired()
     {
         RetirePendingComponents();
-        foreach (var identity in Scripts.Where(pair => pair.Value.gameObject.IsDestroyed).Select(pair => pair.Key).ToArray()) Scripts.Remove(identity);
+        ChildDestroyMessages.Retired();
+        foreach (var identity in Scripts.Where(pair => pair.Value.gameObject.IsDestroyed).Select(pair => pair.Key).ToArray()) ForgetScript(identity);
         foreach (var handle in NativeComponents.Where(pair => pair.Value.gameObject.IsDestroyed).Select(pair => pair.Key).ToArray()) NativeComponents.Remove(handle);
         RemoveDestroyedObjects();
     }
@@ -226,7 +261,15 @@ public static partial class DisunityHost
     internal static void Enqueue(NativeCommand command) => Pending.Add(command);
     internal static void RemovePendingCommands(ulong handle) => Pending.RemoveAll(c => c.Object == handle);
 
-    public static unsafe void UnloadWorld()
+    public static void UnloadWorld()
+    {
+        // Jobs may still use native memory that teardown frees. Nobody completed the ones still pending, so their failures go unreported.
+        Unity.Jobs.JobScheduler.WaitForAll();
+        try { UnloadWorldCore(); }
+        finally { ResetLifecycleTrace(); }
+    }
+
+    private static unsafe void UnloadWorldCore()
     {
         if (!IsLoaded) return;
         var sceneRoots = LoadedScenes.SelectMany(RootsOf).ToArray();
@@ -253,12 +296,13 @@ public static partial class DisunityHost
             {
                 DisposeRenderPipeline();
                 foreach (var value in Tracked) value.MarkDestroyed();
-                CurrentScene = null; LoadedScenes.Clear(); UnloadingScenes.Clear(); AxisDefinitions.Clear(); Tracked.Clear(); TrackedByHandle.Clear(); Scripts.Clear(); PendingComponents.Clear(); Pending.Clear(); NativeComponents.Clear(); Fonts.Clear(); Assets.Clear(); PhysicsMaterial2D.Clear(); ClearChangedMeshes();
+                CurrentScene = null; LoadedScenes.Clear(); UnloadingScenes.Clear(); AxisDefinitions.Clear(); Tracked.Clear(); TrackedByHandle.Clear(); Scripts.Clear(); RectDimensionMessages.Reset(); CanvasMessages.Reset(); ChildDestroyMessages.Reset(); PendingComponents.Clear(); Pending.Clear(); NativeComponents.Clear(); Fonts.Clear(); Assets.Clear(); PhysicsMaterial2D.Clear(); ClearChangedMeshes();
                 var world = WorldHandle;
                 WorldHandle = 0;
+                Shader.ForgetWorldTextures();
                 _listenerDiagnostic = null;
                 UndrawnCalls.Reset();
-                UnityEngine.Rendering.ShadowCasterCache.Invalidate();
+                UnityEngine.Rendering.ShadowCasterCache.Reset();
                 RenderSettings.Reset();
                 RenderingLayerMask.ClearNames();
                 global::UnityEngine.LowLevel.PlayerLoop.Reset();

@@ -3,8 +3,8 @@
 use super::fixture::{Rig, SIZE, quad_scene};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PrepareContext, PreparedFeature, ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PlanningViews, PrepareContext, PreparedFeature, ResourceRef,
 };
 use worldrunner_render_scene::{
     compositor::{
@@ -56,7 +56,7 @@ impl FrameFeature for ReaderFeature {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let mut declared = Vec::new();
         if self.read_stock {
@@ -93,7 +93,13 @@ impl PreparedFeature for ReaderFrame {
         Ok(())
     }
 
-    fn draw(&self, _context: &DrawContext, _pass: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        _pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 fn rig(read_stock: bool) -> (Rig, Seen) {

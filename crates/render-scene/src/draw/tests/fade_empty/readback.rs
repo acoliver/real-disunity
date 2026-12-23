@@ -151,7 +151,7 @@ pub(super) fn capture(
         eye_millimeters: [0, -4000, 1000],
         target_millimeters: [0, 0, 1000],
     });
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let colors: Vec<_> = setup
         .formats
         .iter()
@@ -211,10 +211,10 @@ pub(super) fn capture(
         if let Some(pipelines) = &setup.shadow {
             let materials = gpu.objects.material_groups(device);
             let mut sink = FixedSink::new(&mut pass, pipelines, &materials);
-            gpu.record_selection(&mut sink, view(shadow), &selected.ranges)
+            gpu.record_selection::<false>(&mut sink, view(shadow), &selected.ranges)
                 .total()
         } else {
-            let mut scratch = gpu.sink_scratch.borrow_mut();
+            let mut scratch = gpu.sink_scratch.take();
             let mut sink = PreparedSink::new(
                 &mut pass,
                 &gpu.objects,
@@ -222,9 +222,10 @@ pub(super) fn capture(
                 &mut scratch,
             );
             let total = gpu
-                .record_selection(&mut sink, view(None), &selected.ranges)
+                .record_selection::<false>(&mut sink, view(None), &selected.ranges)
                 .total();
             sink.finish();
+            gpu.sink_scratch.give(scratch);
             total
         }
     };
@@ -233,7 +234,8 @@ pub(super) fn capture(
         .chain([&depth])
         .map(|texture| copy(device, &mut encoder, texture))
         .collect();
-    context.queue().submit([encoder.finish()]);
+    let submitted = context.submission().submit_commands([encoder.finish()]);
+    submitted.unwrap().index().unwrap();
     (
         buffers
             .iter()

@@ -52,8 +52,8 @@ impl ProgramRuntime {
         })
     }
 
-    /// Admits and uploads `bytes` to a new buffer usable as uniform, storage, vertex and index
-    /// data.
+    /// Admits and uploads `bytes` to a new buffer usable as uniform, storage, vertex, index and
+    /// indirect-args data.
     fn upload(
         &self,
         label: &str,
@@ -70,16 +70,11 @@ impl ProgramRuntime {
             | wgpu::BufferUsages::STORAGE
             | wgpu::BufferUsages::VERTEX
             | wgpu::BufferUsages::INDEX
+            | wgpu::BufferUsages::INDIRECT
             | wgpu::BufferUsages::COPY_SRC
             | wgpu::BufferUsages::COPY_DST;
-        let buffer = self.guarded(|| {
-            upload_buffer(
-                &self.device,
-                self.authority.queue(),
-                label,
-                usage,
-                &contents,
-            )
+        let buffer = self.guarded_allocation(&reservation, || {
+            upload_buffer(&self.device, label, usage, &contents)
         })?;
         Ok((buffer, reservation))
     }
@@ -122,10 +117,9 @@ impl ProgramRuntime {
         let mut allocations = AllocationSet::default();
         allocations.buffer("render-program write", len, 1);
         let staged = Arc::new(self.admit(&allocations, Note::new("write staging", ""))?);
-        let staging = self.guarded(|| {
+        let staging = self.guarded_allocation(&staged, || {
             upload_buffer(
                 &self.device,
-                self.authority.queue(),
                 "render-program write",
                 wgpu::BufferUsages::COPY_SRC,
                 bytes,
@@ -136,6 +130,38 @@ impl ProgramRuntime {
             vec![self.store.buffer_reservation(handle)?, staged],
         )?;
         encoder.copy_buffer_to_buffer(&staging, 0, &entry.buffer, offset, len);
+        Ok(())
+    }
+
+    /// Queues a whole-buffer overwrite after work already enqueued and before the next
+    /// submission. Unwritten bytes at the end of the allocation are zeroed. Use `write_buffer`
+    /// instead for a copy that must land at a particular point inside a recorded frame.
+    ///
+    /// # Errors
+    /// Fails on an unknown handle, insufficient capacity, or a lost device.
+    pub fn overwrite_buffer(&self, handle: BufferHandle, bytes: &[u8]) -> Result<(), ProgramError> {
+        self.authority.check_device()?;
+        let entry = self.store.buffer(handle)?;
+        let len = bytes.len() as u64;
+        if len > entry.len {
+            return Err(ProgramError::WriteRange {
+                offset: 0,
+                len,
+                size: entry.len,
+            });
+        }
+        let contents = if len == entry.len {
+            padded(bytes)
+        } else {
+            let capacity = usize::try_from(entry.len.next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT))
+                .expect("buffer capacity was admitted from padded host bytes");
+            let mut extended = vec![0; capacity];
+            extended[..bytes.len()].copy_from_slice(bytes);
+            Cow::Owned(extended)
+        };
+        if !contents.is_empty() {
+            self.authority.write_buffer(&entry.buffer, 0, &contents);
+        }
         Ok(())
     }
 
@@ -153,12 +179,28 @@ impl ProgramRuntime {
         format: wgpu::TextureFormat,
         bytes: &[u8],
     ) -> Result<TextureHandle, ProgramError> {
-        self.create_source_texture(
-            label,
-            SourceShape::flat(TextureKind::D2, size, 1),
-            format,
-            bytes,
-        )
+        self.create_texture_2d_mips(label, size, 1, format, bytes)
+    }
+
+    /// Uploads tightly packed rows or rows of blocks in mip order, base level first.
+    /// # Errors
+    /// Fails for an invalid mip count or when the data or device cannot upload the texture,
+    /// under the same requirements as [`Self::create_texture_2d`] for each level.
+    pub fn create_texture_2d_mips(
+        &mut self,
+        label: &str,
+        size: [u32; 2],
+        mips: u32,
+        format: wgpu::TextureFormat,
+        bytes: &[u8],
+    ) -> Result<TextureHandle, ProgramError> {
+        let shape = SourceShape {
+            kind: TextureKind::D2,
+            size,
+            faces: 1,
+            mips,
+        };
+        self.create_source_texture(label, shape, format, bytes)
     }
 
     /// Uploads a cube of six `edge` by `edge` faces, each with `mips` levels, sampled through a
@@ -253,10 +295,10 @@ impl ProgramRuntime {
             format!("{}x{}x{} {format:?}", size[0], size[1], size[2]),
         );
         let reservation = self.admit(&allocations, note)?;
-        let texture = self.guarded(|| {
+        let texture = self.guarded_allocation(&reservation, || {
             upload.upload(
                 &self.device,
-                self.authority.queue(),
+                &self.authority,
                 label,
                 wgpu::TextureUsages::COPY_SRC,
             )
@@ -325,10 +367,10 @@ impl ProgramRuntime {
         );
         let note = Note::new(label, format!("{}x{} {format:?}", size[0], size[1]));
         let reservation = self.admit(&allocations, note)?;
-        let texture = self.guarded(|| {
+        let texture = self.guarded_allocation(&reservation, || {
             upload.upload(
                 &self.device,
-                self.authority.queue(),
+                &self.authority,
                 label,
                 wgpu::TextureUsages::COPY_SRC,
             )
@@ -382,13 +424,17 @@ impl ProgramRuntime {
         );
         let reservation = self.admit(&allocations, note)?;
         let attachment = wgpu::TextureUsages::RENDER_ATTACHMENT;
-        let color = self.new_texture(
-            label,
-            size,
-            color,
-            attachment | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
-        let depth = depth.map(|format| entry(self.new_texture(label, size, format, attachment)));
+        let (color, depth) = self.guarded_allocation(&reservation, || {
+            let color = self.new_texture(
+                label,
+                size,
+                color,
+                attachment | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
+            );
+            let depth = depth.map(|format| self.new_texture(label, size, format, attachment));
+            (color, depth)
+        })?;
+        let depth = depth.map(entry);
         let target = TargetEntry {
             color: entry(color),
             depth,
@@ -424,7 +470,7 @@ impl ProgramRuntime {
             ),
         );
         let reservation = self.admit(&allocations, note)?;
-        let texture = self.guarded(|| {
+        let texture = self.guarded_allocation(&reservation, || {
             self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
@@ -486,7 +532,7 @@ impl ProgramRuntime {
             ),
         );
         let reservation = self.admit(&allocations, note)?;
-        let texture = self.guarded(|| {
+        let texture = self.guarded_allocation(&reservation, || {
             self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
@@ -657,18 +703,6 @@ struct SourceShape {
     size: [u32; 2],
     faces: u32,
     mips: u32,
-}
-
-impl SourceShape {
-    /// A texture whose faces have the base level alone.
-    fn flat(kind: TextureKind, size: [u32; 2], faces: u32) -> Self {
-        Self {
-            kind,
-            size,
-            faces,
-            mips: 1,
-        }
-    }
 }
 
 /// The bytes of one face's levels, base level first, each tightly packed in blocks of `block`

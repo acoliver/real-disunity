@@ -1,8 +1,7 @@
 //! Opt-in atmospheric background in the existing opaque scene pass.
 //! All directions are scene Z-up; the shared frame owns exposure and solar direction.
 use glam::Vec3;
-use std::{cell::RefCell, collections::BTreeMap};
-use wgpu::util::DeviceExt;
+use std::collections::BTreeMap;
 use worldrunner_render_plan::{SceneAtmosphere, SceneCelestialDisc};
 
 #[cfg(test)]
@@ -106,6 +105,7 @@ impl Variant {
 pub(crate) struct DomeTextures<'a> {
     pub views: &'a [wgpu::TextureView],
     pub white: &'a wgpu::TextureView,
+    pub census: &'a worldrunner_render_gpu::census::MemoryCensus,
 }
 
 pub(crate) fn pipeline(
@@ -160,16 +160,19 @@ pub(crate) fn pipeline(
 
 #[derive(Debug)]
 pub(crate) struct Sky {
-    variants: RefCell<BTreeMap<Variant, wgpu::RenderPipeline>>,
+    variants: parking_lot::RwLock<BTreeMap<Variant, wgpu::RenderPipeline>>,
     /// The variant `new` built first, which the test draw uses.
     #[cfg(test)]
     background: Variant,
     device: wgpu::Device,
     frame_layout: wgpu::BindGroupLayout,
     target: ColorTarget,
-    groups: Vec<wgpu::BindGroup>,
+    groups: Vec<(
+        worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+        wgpu::BindGroup,
+    )>,
     lookup: Option<scattering::Lookup>,
-    identity: std::rc::Rc<()>,
+    identity: std::sync::Arc<()>,
 }
 impl Sky {
     pub fn upload(
@@ -178,6 +181,7 @@ impl Sky {
         pipelines: &crate::renderer::ScenePipelines,
         views: &[wgpu::TextureView],
         white: &wgpu::TextureView,
+        authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
     ) -> Result<Option<Self>, preparation::PreparationError> {
         scene
             .effects()
@@ -188,7 +192,7 @@ impl Sky {
                         .validate(&device.limits())
                         .map_err(|_| preparation::PreparationError::Budget)?;
                 }
-                Ok(Self::new(
+                Self::new(
                     device,
                     pipelines.frame_layout(),
                     ColorTarget {
@@ -203,8 +207,12 @@ impl Sky {
                         }
                         worldrunner_render_plan::SceneSky::ProceduralHemisphere { .. } => None,
                     },
-                    DomeTextures { views, white },
-                ))
+                    DomeTextures {
+                        views,
+                        white,
+                        census: authority.census(),
+                    },
+                )
             })
             .transpose()
     }
@@ -217,9 +225,13 @@ impl Sky {
         settings: &SceneAtmosphere,
         dome: Option<worldrunner_render_plan::TextureHandle>,
         textures: DomeTextures<'_>,
-    ) -> Self {
+    ) -> Result<Self, preparation::PreparationError> {
         settings.validate().expect("validated atmosphere");
-        let DomeTextures { views, white } = textures;
+        let DomeTextures {
+            views,
+            white,
+            census,
+        } = textures;
         let (pipeline, layout) = pipeline(device, frame, target, variant);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("celestial sampling"),
@@ -230,20 +242,26 @@ impl Sky {
         });
         let lookup = settings
             .scattering
-            .map(|s| scattering::Lookup::new(device, s));
+            .map(|s| scattering::Lookup::new(device, census, s))
+            .transpose()?;
         let columns = scattering::columns(device, lookup.as_ref());
         let groups = std::iter::once(None)
             .chain(settings.discs.iter().map(Some))
             .map(|disc| {
                 let bytes = uniform(settings, disc, disc.is_none() && dome.is_some());
-                let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("sky parameters"),
-                    contents: &bytes,
-                    usage: wgpu::BufferUsages::UNIFORM,
-                });
+                let buffer = census.create_buffer_init(
+                    device,
+                    "sky parameters",
+                    worldrunner_render_gpu::census::ResourceClass::Uniform,
+                    &wgpu::util::BufferInitDescriptor {
+                        label: Some("sky parameters"),
+                        contents: &bytes,
+                        usage: wgpu::BufferUsages::UNIFORM,
+                    },
+                )?;
                 let texture = disc.map_or(dome, |disc| disc.texture);
                 let view = texture.map_or(white, |h| &views[h.raw() as usize]);
-                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("sky parameters"),
                     layout: &layout,
                     entries: &[
@@ -264,11 +282,12 @@ impl Sky {
                             resource: wgpu::BindingResource::TextureView(&columns),
                         },
                     ],
-                })
+                });
+                Ok((buffer, group))
             })
-            .collect();
-        Self {
-            variants: RefCell::new(BTreeMap::from([(variant, pipeline)])),
+            .collect::<Result<Vec<_>, preparation::PreparationError>>()?;
+        Ok(Self {
+            variants: parking_lot::RwLock::new(BTreeMap::from([(variant, pipeline)])),
             #[cfg(test)]
             background: variant,
             device: device.clone(),
@@ -276,8 +295,8 @@ impl Sky {
             target,
             groups,
             lookup,
-            identity: std::rc::Rc::new(()),
-        }
+            identity: std::sync::Arc::new(()),
+        })
     }
     pub fn prepare(
         &self,
@@ -309,7 +328,7 @@ impl Sky {
     }
     pub fn bind_background(&self, pass: &mut wgpu::RenderPass<'_>, frame: &wgpu::BindGroup) {
         pass.set_bind_group(0, frame, &[]);
-        pass.set_bind_group(1, &self.groups[0], &[]);
+        pass.set_bind_group(1, &self.groups[0].1, &[]);
     }
     pub fn draw_targets(
         &self,
@@ -318,13 +337,13 @@ impl Sky {
         variant: Variant,
     ) -> crate::draw::DrawCount {
         let mut count = crate::draw::DrawCount::default();
-        let mut variants = self.variants.borrow_mut();
+        let mut variants = self.variants.write();
         let pipeline = variants
             .entry(variant)
             .or_insert_with(|| pipeline(&self.device, &self.frame_layout, self.target, variant).0);
         pass.set_pipeline(pipeline);
         pass.set_bind_group(0, frame, &[]);
-        for group in &self.groups {
+        for (_, group) in &self.groups {
             pass.set_bind_group(1, group, &[]);
             pass.draw(0..3, 0..1);
             count.draw(1);
@@ -461,7 +480,7 @@ pub fn allocations(
         }
         set.buffer(
             "celestial instances",
-            crate::geometry::INSTANCE_STRIDE,
+            crate::geometry::DRAW_INSTANCE_STRIDE,
             u32::try_from(settings.meshes.len()).expect("validated celestial count"),
         );
     }
@@ -484,8 +503,6 @@ mod regression_tests;
 
 #[cfg(test)]
 mod capture_tests;
-#[cfg(test)]
-mod program_tests;
 #[cfg(test)]
 mod visibility_tests;
 

@@ -3,8 +3,8 @@
 use super::*;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    PassDeclaration, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
+    PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_scene::compositor::{
     GameBuild, GameFeatureFactory, GamePasses, TargetDeclaration, TargetExtent,
@@ -15,7 +15,7 @@ struct Counting {
     builds: Arc<Mutex<u32>>,
 }
 
-struct Nothing;
+pub(crate) struct Nothing;
 impl FrameFeature for Nothing {
     fn declare(&self) -> FeatureDeclaration {
         FeatureDeclaration {
@@ -26,7 +26,7 @@ impl FrameFeature for Nothing {
     fn plan(
         &self,
         _passes: &mut Vec<PassDeclaration>,
-        _views: &mut Vec<AttachmentView>,
+        _views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         Ok(self.declare())
     }
@@ -38,7 +38,13 @@ impl PreparedFeature for Nothing {
     fn prepare(&mut self, _context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         Ok(())
     }
-    fn draw(&self, _context: &DrawContext, _pass: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        _pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 impl GameFeatureFactory for Counting {

@@ -1,9 +1,13 @@
-//! Plays Pong, Breakout and Snake in a real window and checks the captured frames.
+//! Plays a synthetic built player, Pong, Breakout and Snake in a real window.
 //!
 //! Each game runs in its own process, as one window per process is the desktop host's rule. The
 //! child processes drop `WAYLAND_DISPLAY` so the window opens on the X display `xvfb-run`
 //! provides, never on a developer's Wayland session, where an unseen window is never presented.
 //! Pixel positions follow from each game's camera at the 480x270 window size used here.
+
+#[cfg(target_os = "linux")]
+#[path = "support/player_pointer.rs"]
+mod player_pointer;
 
 #[cfg(target_os = "linux")]
 mod scenarios {
@@ -27,51 +31,23 @@ mod scenarios {
                 "pong" => pong(),
                 "breakout" => breakout(),
                 "snake" => snake(),
+                "player-pointer" => super::player_pointer::run(&workspace()),
                 other => panic!("unknown case {other}"),
             }
             return;
         }
-        let library = engine_library();
-        for case in ["pong", "breakout", "snake"] {
+        for case in ["player-pointer", "pong", "breakout", "snake"] {
             let status = Command::new(std::env::current_exe().unwrap())
                 .arg(format!("--case={case}"))
                 .env_remove("WAYLAND_DISPLAY")
-                .env("DISUNITY_FFI_LIBRARY", &library)
                 .status()
                 .unwrap();
             assert!(status.success(), "{case} failed: {status}");
         }
     }
 
-    /// Builds the engine library the games load, as the managed tests do.
-    fn engine_library() -> PathBuf {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let status = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-            .args([
-                "build",
-                "--locked",
-                "--quiet",
-                "--jobs",
-                "2",
-                "-p",
-                "worldrunner-disunity-ffi",
-            ])
-            .current_dir(&root)
-            .status()
-            .unwrap();
-        assert!(status.success(), "building the engine library failed");
-        let target =
-            std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
-        let target = if target.is_absolute() {
-            target
-        } else {
-            root.join(target)
-        };
-        target.join("debug").join(format!(
-            "{}worldrunner_disunity_ffi{}",
-            std::env::consts::DLL_PREFIX,
-            std::env::consts::DLL_SUFFIX
-        ))
+    fn workspace() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
     }
 
     fn key(frame: u64, name: &str, pressed: bool) -> ScheduledKey {
@@ -96,6 +72,7 @@ mod scenarios {
             capture_frames: captures.iter().copied().collect(),
             capture_files: Vec::new(),
             keys,
+            pointer_events: Vec::new(),
         };
         let frames_shown = play_game_window(prepared, &window).unwrap();
         let presented: Vec<u64> = frames_shown.iter().map(|capture| capture.frame).collect();

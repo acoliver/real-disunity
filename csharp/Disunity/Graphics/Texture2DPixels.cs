@@ -1,3 +1,5 @@
+using Disunity.Hosting;
+
 namespace UnityEngine;
 
 /// <summary>
@@ -33,9 +35,8 @@ public sealed partial class Texture2D
     {
         var (w, h) = (LevelWidth(level), LevelHeight(level));
         if (w == 0 || h == 0) throw new InvalidOperationException("Texture2D: an empty texture has no pixel to write");
-        var bytes = TexelFormats.BytesPerPixel(_format);
-        var index = Wrap(y, h, wrapModeV) * w + Wrap(x, w, wrapModeU);
-        TexelFormats.Write(_format, LevelBytes(level).Slice(index * bytes, bytes), color);
+        var pixel = new PixelBlock(Wrap(x, w, wrapModeU), Wrap(y, h, wrapModeV), 1, 1);
+        WriteColorBlock(pixel, level, new ReadOnlySpan<Color>(in color));
     }
 
     public Color GetPixel(int x, int y) => GetPixel(x, y, 0);
@@ -43,7 +44,9 @@ public sealed partial class Texture2D
     public Color GetPixel(int x, int y, int mipLevel)
     {
         RequirePixels(nameof(GetPixel));
-        return Fetch(x, y, CheckLevel(mipLevel, nameof(GetPixel)));
+        var level = CheckLevel(mipLevel, nameof(GetPixel));
+        ObserveMip(level);
+        return Fetch(x, y, level);
     }
 
     public Color GetPixelBilinear(float u, float v) => GetPixelBilinear(u, v, 0);
@@ -53,6 +56,7 @@ public sealed partial class Texture2D
     {
         RequirePixels(nameof(GetPixelBilinear));
         var level = CheckLevel(mipLevel, nameof(GetPixelBilinear));
+        ObserveMip(level);
         var fx = u * LevelWidth(level) - 0.5f;
         var fy = v * LevelHeight(level) - 0.5f;
         var (x0, y0) = ((int)MathF.Floor(fx), (int)MathF.Floor(fy));
@@ -87,11 +91,11 @@ public sealed partial class Texture2D
 
     public Color[] GetPixels(int x, int y, int blockWidth, int blockHeight, int miplevel)
     {
+        using var timing = UpdateTiming.Measure("texture_get_pixels");
         var (level, count) = CheckBlock(x, y, blockWidth, blockHeight, miplevel, nameof(GetPixels));
+        ObserveMip(level);
         var colors = new Color[count];
-        for (var row = 0; row < blockHeight; row++)
-            for (var column = 0; column < blockWidth; column++)
-                colors[row * blockWidth + column] = Fetch(x + column, y + row, level);
+        ReadColorBlock(new PixelBlock(x, y, blockWidth, blockHeight), level, colors);
         return colors;
     }
 
@@ -108,12 +112,11 @@ public sealed partial class Texture2D
 
     public void SetPixels(int x, int y, int blockWidth, int blockHeight, Color[] colors, int miplevel)
     {
+        using var timing = UpdateTiming.Measure("texture_set_pixels");
         ArgumentNullException.ThrowIfNull(colors);
         var (level, count) = CheckBlock(x, y, blockWidth, blockHeight, miplevel, nameof(SetPixels));
         if (colors.Length < count) throw new ArgumentException($"Texture2D.SetPixels: {colors.Length} colors given, the block needs {count}");
-        for (var row = 0; row < blockHeight; row++)
-            for (var column = 0; column < blockWidth; column++)
-                Store(x + column, y + row, level, colors[row * blockWidth + column]);
+        WriteColorBlock(new PixelBlock(x, y, blockWidth, blockHeight), level, colors);
     }
 
     public void SetPixels32(Color32[] colors) => SetPixels32(colors, 0);
@@ -139,16 +142,13 @@ public sealed partial class Texture2D
     /// <summary>Regenerates the smaller mip levels when asked, counts an update and optionally drops readability.</summary>
     public void Apply(bool updateMipmaps, bool makeNoLongerReadable)
     {
+        using var timing = UpdateTiming.Measure("texture_apply");
         RequireReadable(nameof(Apply));
-        if (updateMipmaps && TexelFormats.HasCodec(_format))
-            for (var level = 1; level < _mipCount; level++) Downsample(level);
-        if (StoredIdentity != 0) StoreForRenderer();
+        if (updateMipmaps && TexelFormats.HasCodec(_format)) RequestMips("texture_apply_mips");
+        if (StoredIdentity != 0 && (_pixelsDirty || _viewed)) StoreForRenderer();
         if (makeNoLongerReadable) _readable = false;
         IncrementUpdateCount();
     }
-
-    private void Downsample(int level) =>
-        TexelFormats.Downsample(_format, LevelBytes(level - 1), LevelWidth(level - 1), LevelHeight(level - 1), LevelBytes(level), LevelWidth(level), LevelHeight(level));
 
     /// <summary>Texture2D.Compress, PackTextures, GenerateAtlas, CopyPixels and the external
     /// texture members need a GPU or a texture compressor, which the engine does not have yet.</summary>

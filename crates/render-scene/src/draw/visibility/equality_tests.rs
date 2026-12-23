@@ -1,7 +1,6 @@
 //! The tree walk, the shared level memo, the cached level inputs, the fade estimate and the
 //! caster fit against a full scan of every slot with the level and fade tests as they were
 //! before those caches.
-use std::cell::RefCell;
 
 use glam::{Mat4, Vec3};
 use worldrunner_render_plan::{
@@ -194,7 +193,7 @@ fn frame_views(
 /// Selects every view of `frame` together, in parallel as the renderer does, and compares
 /// each with the scan.
 fn assert_frame_matches_scan(
-    rows: &RefCell<PlacementRows>,
+    rows: &parking_lot::RwLock<PlacementRows>,
     (instances, fades): (&Instances, &[Fade]),
     meshes: &[MeshSelection],
     frame: &FrameViews,
@@ -214,7 +213,7 @@ fn assert_frame_matches_scan(
 /// The views of `frame`, each with its matrix and its selection, every view selected
 /// together, in parallel as the renderer does.
 fn select_frame(
-    rows: &RefCell<PlacementRows>,
+    rows: &parking_lot::RwLock<PlacementRows>,
     instances: &Instances,
     meshes: &[MeshSelection],
     frame: &FrameViews,
@@ -244,6 +243,7 @@ fn select_frame(
                     .iter_mut()
                     .map(|(matrix, selection)| (*matrix, selection))
                     .collect::<Vec<_>>(),
+                super::test_hooks::tasks(),
                 4,
             );
         },
@@ -273,14 +273,18 @@ fn assert_camera_matches_scan(
         meshes,
         frame.eye_millimeters,
         frame.fade_eye,
-        &std::cell::RefCell::default(),
+        &parking_lot::RwLock::default(),
         |placements| {
             for casters_only in [false, true] {
                 let mut selection = Selection {
                     casters_only,
                     ..Selection::default()
                 };
-                placements.select_each(&mut [(frame.camera, &mut selection)], 1);
+                placements.select_each(
+                    &mut [(frame.camera, &mut selection)],
+                    super::test_hooks::tasks(),
+                    1,
+                );
                 assert_eq!(
                     summary(&selection),
                     summary(&scan(
@@ -427,13 +431,18 @@ fn tree_walk_shared_levels_and_caster_fit_equal_the_full_scan() {
     let fades = reference_fades(&source);
     let materials = source.resources().materials();
     let mut instances = Instances::new(&source);
-    let rows = RefCell::default();
+    let rows = parking_lot::RwLock::default();
     assert!(instances.has_skinned_batches());
     // Relief, wind and curved wind make bounds depend on the material and the view.
     instances.impostor_extents[3][1] = 0.75;
     instances.impostor_extents[6] = [0.4, 1.5, 0.2];
     instances.wind_extents[2] = Vec3::new(0.5, 0.25, 0.1);
-    instances.curved_wind[4] = Some(Vec3::new(0.0, 0.0, 0.3));
+    instances.curved_wind[4] = Some(crate::foliage_bend::FoliageBend::plain(
+        Vec3::X,
+        0.5,
+        [2.0, 1.0],
+        Vec3::new(0.0, 0.0, 0.3),
+    ));
     let meshes: Vec<_> = source
         .geometry()
         .meshes()
@@ -489,14 +498,31 @@ fn toggle_shadow_only(instances: &mut Instances, rng: &mut Rng, every: usize) {
     }
 }
 
+/// Moves a fifth of the placements by up to 30 centimetres, as walking animals do between
+/// frames, so most stay inside their leaf and some cross its edge.
+fn jitter(instances: &mut Instances, rng: &mut Rng) {
+    let handles: Vec<InstanceHandle> = instances.handles().collect();
+    for _ in 0..handles.len() / 5 {
+        let handle = handles[rng.index(handles.len())];
+        let Ok((object, _)) = instances.get(handle) else {
+            continue;
+        };
+        let mut transform: SceneTransform = *object.transform();
+        transform.position_millimeters[0] += rng.millimeters(-300, 600);
+        transform.position_millimeters[1] += rng.millimeters(-300, 600);
+        instances.set_transform(handle, transform).unwrap();
+    }
+}
+
 /// Shadow-only placements leave the camera views and stay in the cascades, in the full scan
-/// and in the tree walk alike, as placements turn shadow-only and back between frames.
+/// and in the tree walk alike, as placements turn shadow-only and back and move a little or
+/// far between frames.
 #[test]
 fn shadow_only_placements_leave_the_cameras_alike_in_the_walk_and_the_full_scan() {
     let source = world(3_000, 24, 31);
     let fades = reference_fades(&source);
     let mut instances = Instances::new(&source);
-    let rows = RefCell::default();
+    let rows = parking_lot::RwLock::default();
     let meshes: Vec<_> = source
         .geometry()
         .meshes()
@@ -525,6 +551,10 @@ fn shadow_only_placements_leave_the_cameras_alike_in_the_walk_and_the_full_scan(
         let frame = super::large_scene::walk(round * 9);
         assert_frame_matches_scan(&rows, both, &meshes, &frame, None);
         toggle_shadow_only(&mut instances, &mut rng, 10);
+        jitter(&mut instances, &mut rng);
+        let both = (&instances, fades.as_slice());
+        assert_frame_matches_scan(&rows, both, &meshes, &random_frame(&mut rng), None);
+        jitter(&mut instances, &mut rng);
         edit(&mut instances, &mut rng, &mut added);
     }
 }
@@ -534,7 +564,7 @@ fn leaf_sizes(instances: &Instances) -> std::collections::BTreeSet<usize> {
     use crate::instances::slot_bounds::Node;
     let mut sizes = std::collections::BTreeSet::new();
     for batch in instances.batches.values() {
-        let bounds = batch.bounds.borrow();
+        let bounds = batch.bounds.read();
         let tree = bounds.tree();
         let mut stack: Vec<usize> = tree.root().into_iter().collect();
         while let Some(index) = stack.pop() {
@@ -565,7 +595,7 @@ fn leaves_of_every_size_around_the_one_by_one_threshold_equal_the_full_scan() {
             .map(MeshSelection::new)
             .collect();
         let mut instances = Instances::new(&source);
-        let rows = RefCell::default();
+        let rows = parking_lot::RwLock::default();
         let mut rng = Rng::new(seed);
         let mut added = Vec::new();
         for round in 0..3_u16 {
@@ -603,7 +633,7 @@ fn rows_and_level_memos_kept_across_many_eyes_and_edits_equal_the_full_scan() {
         .map(MeshSelection::new)
         .collect();
     let mut instances = Instances::new(&source);
-    let rows = RefCell::default();
+    let rows = parking_lot::RwLock::default();
     let mut rng = Rng::new(31);
     let mut added = Vec::new();
     for step in 0..600_u16 {
@@ -636,7 +666,7 @@ fn levels_kept_while_the_eye_strides_past_ceilings_and_jumps_equal_the_full_scan
         .map(MeshSelection::new)
         .collect();
     let mut instances = Instances::new(&source);
-    let rows = RefCell::default();
+    let rows = parking_lot::RwLock::default();
     let mut rng = Rng::new(41);
     let mut added = Vec::new();
     let mut eye = Vec3::new(-300.0, -150.0, 2.0);

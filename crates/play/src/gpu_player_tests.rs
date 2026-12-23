@@ -1,11 +1,18 @@
 use super::*;
 
+#[path = "gpu_player_tests/terrain_fill.rs"]
+mod terrain_fill;
+
+#[path = "gpu_player_tests/build_thread.rs"]
+mod build_thread;
+
 use crate::gpu_device::device_requirements;
 use crate::gpu_device::{DeviceSource, PlayerStartupInputs, SharedDevice, headless};
 use crate::offscreen::Settling;
 use crate::player::window_gpu;
 use crate::retained_driver::ui_tests::{booted_fixture_host, fixture_turn};
 use crate::storage_budget;
+use crate::vulkan_setup::VulkanSetup;
 use worldrunner_render_gpu::device::DeviceRequirements;
 use worldrunner_render_program::offscreen::PendingOffscreen;
 use worldrunner_render_program::unity::offscreen::ViewCounts;
@@ -67,6 +74,29 @@ fn each_piece_of_work_lists_the_global_textures_it_saw_with_the_frame_it_belongs
             "globals at a flush of frame 3: _Height: render, _Last: none",
             "globals at a frame of frame 3: _Last: render",
         ]
+    );
+}
+
+#[test]
+fn offscreen_handoff_shares_unchanged_global_listing_input() {
+    let mut report = GpuWorkReport::default();
+    let names = ["_Albedo: asset", "_Depth: render", "_Normal: builtin"];
+    report.add(&listing(&names), "frame");
+    report.frames += 1;
+    report.add(&listing(&names), "frame");
+    report.add(
+        &listing(&["_Albedo: asset", "_Depth: none", "_Normal: builtin"]),
+        "flush",
+    );
+    let [first, second, changed] = report.global_listings.as_slice() else {
+        panic!("expected three separate listing occurrences");
+    };
+    assert_eq!(first.textures, second.textures);
+    assert_ne!(first.textures, changed.textures);
+    assert_eq!((first.frame, second.frame, changed.frame), (0, 1, 1));
+    assert!(
+        std::sync::Arc::ptr_eq(&first.textures, &second.textures),
+        "unchanged listing allocated its payload again"
     );
 }
 
@@ -206,50 +236,12 @@ fn an_adapter_whose_buffers_are_smaller_than_the_budget_still_gets_a_device() {
     assert!(limits.max_storage_textures_per_shader_stage >= 5);
 }
 
-#[test]
-fn the_headless_device_is_granted_the_storage_images_the_scene_device_is() {
-    // The window's device is the scene's, which takes the adapter's count up to sixteen.
-    let budget = storage_budget::DEFAULT_BYTES;
-    for (offered, expected) in [(1 << 20, 16), (32, 16), (16, 16), (8, 8), (5, 5), (4, 4)] {
-        assert_eq!(
-            negotiated(offered, budget * 2, budget).max_storage_textures_per_shader_stage,
-            expected,
-            "an adapter offering {offered}"
-        );
-    }
-}
-
 /// A launch that supplies `value` and asks for nothing else.
 fn launch_with(value: SuppliedGlobal) -> GpuLaunch {
     GpuLaunch {
         globals: vec![value],
         ..GpuLaunch::default()
     }
-}
-
-#[test]
-fn the_launch_sets_the_globals_and_the_stand_in_look_of_the_offscreen_settings() {
-    let value = SuppliedGlobal::parse("unity_LightData=1,1,1,1").unwrap();
-    let launch = GpuLaunch {
-        stand_ins: StandInLook::Magenta,
-        ..launch_with(value)
-    };
-    let settings = launch.settings();
-    assert_eq!(settings.stand_in_look, StandInLook::Magenta);
-    assert_eq!(settings.supplied.len(), 1);
-    let plain = GpuLaunch::default().settings();
-    assert_eq!(plain.stand_in_look, StandInLook::Declared);
-    assert!(plain.supplied.is_empty());
-}
-
-#[test]
-fn the_launch_gives_the_offscreen_settings_the_projects_colour_space() {
-    let launch = GpuLaunch {
-        linear_colour_space: true,
-        ..GpuLaunch::default()
-    };
-    assert!(launch.settings().linear_colour_space);
-    assert!(!GpuLaunch::default().settings().linear_colour_space);
 }
 
 #[test]
@@ -296,7 +288,7 @@ fn the_headless_device_takes_the_budget_the_chooser_gives_its_adapter() {
 /// yellow in its first two updates: the one while the scene loads and the first the host advances.
 fn play_screen_fixture(gpu: &PlayerGpu, frames: u64) {
     let mut host = booted_fixture_host();
-    gpu.install(&mut host).unwrap();
+    gpu.install(&mut host, false).unwrap();
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     host.run_slice(&root.join("csharp/PortableFixture/screen.fixture"))
         .unwrap();
@@ -321,7 +313,7 @@ fn a_frame_that_clears_the_screen_numbers_it_and_frames_after_it_leave_the_numbe
         Some(0),
         "both clears were in the first frame's work"
     );
-    let image = gpu.offscreen.borrow_mut().read_screen(0).unwrap();
+    let image = gpu.host().read_screen(0).unwrap();
     assert_eq!((image.width, image.height), (8, 4));
     assert!(
         image
@@ -361,14 +353,14 @@ fn a_screen_taken_away_after_a_flush_wrote_it_gives_the_next_frame_no_number() {
     let gpu = PlayerGpu::headless(data.path(), &GpuLaunch::default()).unwrap();
     gpu.set_screen(Some([8, 4]));
     let mut host = booted_fixture_host();
-    gpu.install(&mut host).unwrap();
+    gpu.install(&mut host, false).unwrap();
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     host.run_slice(&root.join("csharp/PortableFixture/screen.fixture"))
         .unwrap();
     // A flush in the middle of an update draws the screen before the frame is built.
     let snapshot = host.graphics_snapshot().unwrap();
-    gpu.offscreen.borrow_mut().flush(&snapshot, &host).unwrap();
-    assert!(gpu.offscreen.borrow().screen_written());
+    gpu.host().flush(&snapshot, &host).unwrap();
+    assert!(gpu.host().screen_written());
 
     gpu.set_screen(None);
     gpu.frame(&mut host).unwrap();
@@ -378,9 +370,11 @@ fn a_screen_taken_away_after_a_flush_wrote_it_gives_the_next_frame_no_number() {
 
 #[test]
 fn a_player_on_a_callers_device_submits_through_the_callers_authority() {
+    let setup = VulkanSetup::acquire();
     let shared =
         worldrunner_render_gpu::test_support::TestGpu::shared(&DeviceRequirements::default())
             .unwrap();
+    drop(setup);
     let authority = SubmissionAuthority::new(shared.queue.clone());
     let directory = tempfile::tempdir().unwrap();
     let budget = AllocationBudget(storage_budget::DEFAULT_BYTES);
@@ -393,15 +387,11 @@ fn a_player_on_a_callers_device_submits_through_the_callers_authority() {
     .unwrap();
     assert!(gpu.authority.same_authority(&authority));
     assert!(
-        gpu.offscreen
-            .borrow()
-            .authority()
-            .same_authority(&authority),
+        gpu.host().authority().same_authority(&authority),
         "the program runtime records and submits through the caller's authority"
     );
     assert!(
-        !gpu.offscreen
-            .borrow()
+        !gpu.host()
             .authority()
             .same_authority(&SubmissionAuthority::new(shared.queue.clone())),
         "a second authority on the same queue is a different one"
@@ -430,9 +420,9 @@ fn window_player(size: [u32; 2]) -> (SharedGpu, SubmissionAuthority, PlayerGpu, 
 }
 
 /// Boots the screen fixture on `gpu`, as `play_screen_fixture` does, and advances its first update.
-fn started_screen_fixture(gpu: &PlayerGpu) -> DisunityHost {
+fn started_screen_fixture(gpu: &PlayerGpu) -> worldrunner_disunity_runtime::DisunityHost {
     let mut host = booted_fixture_host();
-    gpu.install(&mut host).unwrap();
+    gpu.install(&mut host, false).unwrap();
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     host.run_slice(&root.join("csharp/PortableFixture/screen.fixture"))
         .unwrap();
@@ -445,8 +435,8 @@ fn started_screen_fixture(gpu: &PlayerGpu) -> DisunityHost {
 fn submit_like_the_viewer(gpu: &PlayerGpu, operations: PendingOffscreen) {
     let mut frame = gpu.authority.begin(&gpu.device).unwrap();
     let admitted = operations.admit(&frame).unwrap();
-    admitted.encode(None, &mut frame).unwrap();
-    frame.finish().submit().unwrap();
+    admitted.encode_authored(&mut frame).unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
 }
 
 #[test]
@@ -463,8 +453,14 @@ fn the_window_and_the_headless_player_ask_for_the_same_device() {
     let shared =
         PlayerGpu::shared_on_adapter(&mut viewer, &adapter, data.path(), &inputs, settings())
             .unwrap();
-    let headless =
-        PlayerGpu::headless_on_adapter(&adapter, data.path(), &inputs, settings()).unwrap();
+    let headless = PlayerGpu::headless_on_adapter(
+        &adapter,
+        data.path(),
+        &inputs,
+        settings(),
+        VulkanSetup::acquire(),
+    )
+    .unwrap();
     let (window, alone) = (shared.device.limits(), headless.device.limits());
     // The viewer asks for as many storage images in a stage as the adapter offers, up to 16, so
     // its device has at least what the player alone asks for.
@@ -621,6 +617,7 @@ fn plan_with_a_run() -> worldrunner_world_simulation::ui::presentation::UiPresen
         UiDraw, UiDrawKind, UiMaterial, UiPresentation,
     };
     let draw = UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         corner_colors: None,
@@ -630,6 +627,8 @@ fn plan_with_a_run() -> worldrunner_world_simulation::ui::presentation::UiPresen
         corners: [[1., 1., 0.], [5., 1., 0.], [5., 3., 0.], [1., 3., 0.]],
         uv_rect: [0., 0., 1., 1.],
         color: [1.; 4],
+        desaturation: 0.,
+        gamma: 1.0,
         texture: None,
         material: Some(UiMaterial {
             id: MaterialId::from_bits(0x1_0000_0063),
@@ -736,12 +735,12 @@ fn a_flush_the_player_submitted_marks_the_offered_screen_as_written() {
     let gpu = PlayerGpu::headless(data.path(), &GpuLaunch::default()).unwrap();
     gpu.set_screen(Some([8, 4]));
     let mut host = booted_fixture_host();
-    gpu.install(&mut host).unwrap();
+    gpu.install(&mut host, false).unwrap();
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     host.run_slice(&root.join("csharp/PortableFixture/screen.fixture"))
         .unwrap();
     let snapshot = host.graphics_snapshot().unwrap();
-    gpu.offscreen.borrow_mut().flush(&snapshot, &host).unwrap();
+    gpu.host().flush(&snapshot, &host).unwrap();
 
     let screen = gpu.game_screen().expect("the flush made the screen");
 
@@ -750,19 +749,33 @@ fn a_flush_the_player_submitted_marks_the_offered_screen_as_written() {
         "the flush ran in a submission of the player's own, before any frame the viewer carries"
     );
 
+    let (serial, writer) = screen.flush_writer().expect("the flush wrote this screen");
+    let offered = gpu.game_screen().unwrap();
+    assert_eq!(offered.flush_writer(), Some((serial, writer)));
+
+    gpu.host().flush(&snapshot, &host).unwrap();
+    let repeated = gpu.game_screen().unwrap();
+    let (next, overwrite) = repeated.flush_writer().expect("second flush");
+    assert_eq!(screen.texture(), repeated.texture());
+    assert!(next > serial);
+    assert_eq!(overwrite.allocation(), writer.allocation());
+    assert_eq!(overwrite.operation_index(), writer.operation_index());
+    assert_eq!(overwrite.operation(), writer.operation());
+    assert_eq!(overwrite.version(), writer.version());
+
     gpu.set_screen(Some([16, 8]));
-    let (writer, _) = gpu
-        .offscreen
-        .borrow_mut()
-        .frame(&snapshot, &host, Settling::Wait, &[])
+    let frame = gpu
+        .host()
+        .frame((&snapshot).into(), &host, Settling::Wait, &[])
         .unwrap();
-    assert!(writer.is_some());
+    assert!(frame.built.is_some());
     let resized = gpu.game_screen().expect("the frame allocated a new screen");
     assert_eq!(
         (resized.texture().width(), resized.texture().height()),
         (16, 8)
     );
     assert!(!resized.submitted(), "the flush wrote the old allocation");
+    assert_eq!(resized.flush_writer(), None);
 }
 
 fn reads(set: &[&str], read: &[&str]) -> Report {
@@ -801,4 +814,65 @@ fn the_unread_globals_line_names_the_first_thirty_and_counts_the_rest() {
             .line(TOP_UNREAD_GLOBALS),
         None
     );
+}
+
+#[test]
+fn the_summary_names_the_viewers_bytes_and_the_budget_play_is_left() {
+    let report = GpuWorkReport {
+        storage_budget: 5_368_709_120,
+        peak_viewer_bytes: 1_879_048_192,
+        ..GpuWorkReport::default()
+    };
+    assert_eq!(
+        report.viewer_budget_line(),
+        "storage budget 5368709120 bytes, viewer held up to 1879048192 bytes, effective budget 3489660928 bytes"
+    );
+}
+
+#[test]
+fn the_storage_line_and_each_work_line_say_what_came_back_and_what_waited() {
+    let reclaimed = Reclaimed {
+        textures: 3,
+        targets: 1,
+        meshes: 2,
+        bytes: 4096,
+        reuploaded_textures: 2,
+        reuploaded_meshes: 1,
+        reuploaded_bytes: 1024,
+        waits: 5,
+    };
+    let given = "given back to make room: 3 textures, 1 render textures, 2 meshes, 4096 bytes; \
+                 uploaded again after being given back: 2 textures, 1 meshes, 1024 bytes; \
+                 reclaims that waited for the GPU: 5";
+    assert_eq!(reclaimed.line(), given);
+
+    let work = WorkTrace {
+        kind: "flush",
+        reclaimed,
+        ..WorkTrace::default()
+    };
+    assert!(work.line(7).starts_with("flush 7: "));
+    assert!(
+        work.line(7).contains(&format!(", {given}")),
+        "{}",
+        work.line(7)
+    );
+
+    let mut report = GpuWorkReport::default();
+    report.add(
+        &Report {
+            reclaimed,
+            ..Report::default()
+        },
+        "flush",
+    );
+    report.add(
+        &Report {
+            reclaimed,
+            ..Report::default()
+        },
+        "frame",
+    );
+    assert_eq!(report.reclaimed.reuploaded_bytes, 2048);
+    assert_eq!(report.reclaimed.waits, 10);
 }

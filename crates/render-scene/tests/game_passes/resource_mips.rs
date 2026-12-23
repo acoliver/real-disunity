@@ -3,13 +3,11 @@
 //! textures' upload plan and the game's passes sample every level.
 use super::common::{self, array_binding, texture_binding};
 use super::fixture::{Rig, SIZE, quad_scene};
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::Arc;
-use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature, ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
+    ResourceRef,
 };
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -217,8 +215,8 @@ fn program(resources: &GameResources) -> GraphicsProgram {
 
 thread_local! {
     /// Each game's resources and shared texture handle, by its target.
-    static KEPT: RefCell<Vec<(&'static str, GameResources, GameTexture)>> =
-        const { RefCell::new(Vec::new()) };
+    static KEPT: std::cell::RefCell<Vec<(&'static str, GameResources, GameTexture)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Empties [`KEPT`] when dropped, also while a failed assertion unwinds, so the renderer's
@@ -259,22 +257,18 @@ impl GameFeatureFactory for MipGame {
         ]
     }
 
-    fn resource_budget(&self) -> AllocationBudget {
-        AllocationBudget(1 << 16)
-    }
-
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
         let resources = context.resources.clone();
         let handles = declare(&resources)?;
         KEPT.with_borrow_mut(|all| all.push((self.out, resources.clone(), handles.shared)));
-        Ok(Box::new(Game(Rc::new(Parts {
+        Ok(Box::new(Game(Arc::new(Parts {
             out: self.out,
             entry: PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), self.occurrence),
             targets: context.targets.clone(),
             program: program(&resources),
             resources,
             handles,
-            draw: RefCell::new(None),
+            draw: parking_lot::RwLock::new(None),
         }))))
     }
 }
@@ -286,11 +280,11 @@ struct Parts {
     resources: GameResources,
     handles: Handles,
     program: GraphicsProgram,
-    draw: RefCell<Option<PreparedProgramDraw>>,
+    draw: parking_lot::RwLock<Option<PreparedProgramDraw>>,
 }
 
 #[derive(Clone)]
-struct Game(Rc<Parts>);
+struct Game(Arc<Parts>);
 
 impl FrameFeature for Game {
     fn declare(&self) -> FeatureDeclaration {
@@ -303,7 +297,7 @@ impl FrameFeature for Game {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let spec = GamePassSpec::new(GamePlace::BeforeOpaque, self.0.entry.occurrence())
             .writing([ColorOutput::Target(ResourceRef::new(self.0.out))]);
@@ -321,7 +315,7 @@ impl FrameFeature for Game {
 impl PreparedFeature for Game {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         let parts = &self.0;
-        if parts.draw.borrow().is_some() {
+        if parts.draw.read().is_some() {
             return Ok(());
         }
         let resources = &parts.resources;
@@ -367,15 +361,21 @@ impl PreparedFeature for Game {
             )
             .map_err(|error| common::program_error("mip game", &error))?;
         target.admit("mip game", &draw)?;
-        *parts.draw.borrow_mut() = Some(draw);
+        *parts.draw.write() = Some(draw);
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         assert_eq!(context.entry, self.0.entry);
-        if let Some(draw) = self.0.draw.borrow().as_ref() {
-            draw.record(pass);
+        if let Some(draw) = self.0.draw.read().as_ref() {
+            worldrunner_render_program::record::ProgramPass::new(pass)
+                .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
         }
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 

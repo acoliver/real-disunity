@@ -1,6 +1,6 @@
 use super::{TargetId, UiControlKind, UiRouter};
 use crate::ui::{CanvasGroup, RectLayout, UiLayout};
-use crate::{ObjectHandle, World, WorldError};
+use crate::{ComponentDesc, ObjectHandle, World, WorldError};
 use glam::{DVec2, Vec2};
 use std::collections::BTreeMap;
 
@@ -40,6 +40,14 @@ impl<'a> Targets<'a> {
             .rev()
             .find(|(_, _, r)| router.modals.contains(&r.object))
             .map(|(_, _, r)| r.object);
+        let clip_context = crate::ui::contribution::clip::ClipContext::new(world);
+        let text_runs: BTreeMap<_, _> = world
+            .published_components()
+            .filter_map(|component| match &component.desc {
+                ComponentDesc::Text(run) => Some((component.object, run)),
+                _ => None,
+            })
+            .collect();
         let mut result = Self {
             entries: Vec::new(),
             rects: Vec::new(),
@@ -64,9 +72,14 @@ impl<'a> Targets<'a> {
                 blocking,
             };
             if control.kind == UiControlKind::Text {
-                result
-                    .entries
-                    .extend(super::links::targets(world, layout, router, &target)?);
+                result.entries.extend(super::links::targets(
+                    world,
+                    layout,
+                    router,
+                    &target,
+                    &clip_context,
+                    &text_runs,
+                )?);
             } else {
                 result.entries.push(target);
             }

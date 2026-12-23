@@ -1,12 +1,13 @@
 using UnityEngine;
 
-/// <summary>The immediate-mode GUI event record the engine never raises.</summary>
+/// <summary>The immediate-mode GUI event record and its no-world queue behavior.</summary>
 internal static class EventTests
 {
+    [ManagedTest("EventTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 97)]
     public static void Run()
     {
         Defaults();
-        Console.WriteLine("PASS: a new Event is empty, and Event.current, PopEvent and GetEventCount report no GUI events");
+        Console.WriteLine("PASS: a new Event is empty, and Event.current, PopEvent and GetEventCount report no events without a world");
         Modifiers();
         Console.WriteLine("PASS: Event modifier flags read and write the modifiers value");
         Kinds();

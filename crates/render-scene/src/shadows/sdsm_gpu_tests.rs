@@ -2,7 +2,7 @@
 mod attachment_tests;
 use super::*;
 use crate::{device::GpuContext, frame::metadata::FrameProduct};
-use std::{cell::Cell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_gpu::submission::capture::{
     CaptureError, CaptureOutcome, CaptureWrites, WriteKey,
 };
@@ -35,7 +35,7 @@ pub(crate) fn source(
     let depth = texture(wgpu::TextureFormat::R32Float);
     let normals = texture(wgpu::TextureFormat::Rgba16Float);
     let write = |texture: &wgpu::Texture, bytes: &[u8], pitch| {
-        context.queue().write_texture(
+        context.submission().write_texture(
             texture.as_image_copy(),
             bytes,
             wgpu::TexelCopyBufferLayout {
@@ -89,6 +89,7 @@ fn writes() -> CaptureWrites {
 }
 fn reducer(context: &GpuContext, source: &(AttachmentView, AttachmentView)) -> DepthReducer {
     DepthReducer::new(
+        context.submission().census(),
         context.device(),
         ProductSource {
             product: FrameProduct::linear_depth(0),
@@ -127,7 +128,7 @@ fn gpu_same_frame_capture_waits_for_metres_before_suffix_and_publishes_on_submit
             |_, _, ()| Ok::<_, SdsmError>(()),
         )
         .unwrap();
-    let published = Rc::new(Cell::new(None));
+    let published = Arc::new(crossbeam_utils::atomic::AtomicCell::new(None));
     let output = published.clone();
     let suffix = prefix
         .submit()
@@ -142,17 +143,17 @@ fn gpu_same_frame_capture_waits_for_metres_before_suffix_and_publishes_on_submit
                     far: 20.0
                 }
             );
-            edits.stage_write(WriteKey::Resident(2), move || output.set(Some(fit)))?;
+            edits.stage_write(WriteKey::Resident(2), move || output.store(Some(fit)))?;
             Ok::<_, SdsmError>(())
         })
         .unwrap();
-    assert_eq!(published.get(), None);
+    assert_eq!(published.load(), None);
     suffix
         .submit()
         .unwrap()
         .finish(context.device(), |_, _| Ok::<_, SdsmError>(()))
         .unwrap();
-    assert!(published.get().is_some());
+    assert!(published.load().is_some());
 }
 
 #[test]
@@ -265,7 +266,7 @@ fn gpu_dropped_prepared_reduction_cannot_start_mapping() {
         .unwrap();
     drop(frame);
     assert!(matches!(
-        pending.unwrap().begin_mapping(),
+        pending.unwrap().poll(context.device()),
         Err(SdsmError::NotSubmitted)
     ));
 }
@@ -310,6 +311,7 @@ fn gpu_interactive_readback_preserves_delayed_source_and_rebind_invalidates_it()
     let context = context();
     let first = source(&context, [2.7, 19.3, 4.0, 7.0], true);
     let mut fitting = DepthFitting::new(
+        context.submission().census(),
         context.device(),
         SdsmSettings {
             policy: AdoptionPolicy::Interactive {
@@ -332,7 +334,7 @@ fn gpu_interactive_readback_preserves_delayed_source_and_rebind_invalidates_it()
             Ok::<_, SdsmError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     let mut pending = pending.unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let depth = loop {
@@ -357,6 +359,7 @@ fn gpu_interactive_readback_preserves_delayed_source_and_rebind_invalidates_it()
     assert!(
         fitting
             .rebind(
+                context.submission().census(),
                 context.device(),
                 ReductionSources {
                     depth: &replacement.0,
@@ -377,6 +380,7 @@ fn failed_readback_invalidates_queued_ranges_but_empty_depth_is_successful() {
     let context = context();
     let source = source(&context, [3.0; 4], true);
     let mut fitting = DepthFitting::new(
+        context.submission().census(),
         context.device(),
         SdsmSettings {
             policy: AdoptionPolicy::Interactive {

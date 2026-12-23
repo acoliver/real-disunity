@@ -9,9 +9,9 @@ use worldrunner_render_plan::{
 };
 use worldrunner_render_scene::CameraPose;
 use worldrunner_scene_viewer::{
-    AdapterCallback, FrameProfile, FrameSettings, InitialContent, OrbitLimits, PresentationBudget,
-    RetainedDriver, RetainedEvent, RetainedEventHost, RetainedHost, RetainedTick, ToneMap,
-    ViewerError, ViewerOptions, ViewerStart,
+    AdapterCallback, FrameProfile, FrameSettings, OrbitLimits, PresentationBudget, RetainedDriver,
+    RetainedEvent, RetainedEventHost, RetainedHost, RetainedTick, SceneContent, SceneStartCamera,
+    ToneMap, ViewerError, ViewerOptions, ViewerStart,
 };
 
 fn selected_frame() -> FrameSettings {
@@ -30,6 +30,9 @@ fn selected_frame() -> FrameSettings {
     }
 }
 
+/// Frames before the first presentation may draw offscreen: the desktop draws offscreen while
+/// its window is occluded, which an unattended run cannot prevent. The settings the adapter
+/// chose must hold for every one of them, and the run ends at the first presented frame.
 #[derive(Default)]
 struct Driver {
     presented: bool,
@@ -37,7 +40,7 @@ struct Driver {
 impl RetainedDriver for Driver {
     fn update(&mut self, host: &mut RetainedHost, tick: &RetainedTick) -> Result<(), String> {
         eprintln!("adapter frame update {}", tick.frame);
-        assert_eq!(tick.frame, 0);
+        assert!(!self.presented, "an update after the presented frame");
         assert_eq!(host.options().frame_profile, selected_frame().frame_profile);
         assert_eq!(
             host.options().presentation_budget,
@@ -51,8 +54,7 @@ impl RetainedDriver for Driver {
         event: &RetainedEvent,
     ) -> Result<(), String> {
         eprintln!("adapter frame event {event:?}");
-        if let RetainedEvent::Presented { frame } = event {
-            assert_eq!(*frame, 0);
+        if let RetainedEvent::Presented { .. } = event {
             let statistics = host.statistics().unwrap();
             assert_eq!(statistics.presentation_budget_bytes, 300 * 1024 * 1024);
             self.presented = true;
@@ -76,7 +78,14 @@ fn main() {
     let mut driver = Driver::default();
     if mode.ends_with("windowless") {
         let mut run = host.windowless(&mut driver, None).unwrap();
-        assert!(run.frame().unwrap());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !run.frame().unwrap() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "windowless draw timed out"
+            );
+            std::thread::yield_now();
+        }
         run.shutdown().unwrap();
     } else if reject {
         assert!(matches!(
@@ -107,8 +116,16 @@ fn startup_host(mode: &str, calls: Arc<AtomicUsize>) -> RetainedHost {
     };
     let mut options = options();
     if mode.starts_with("supplier") {
+        let camera = SceneStartCamera {
+            pose: options.pose,
+            lens: options.camera,
+            convention: options.camera_convention,
+        };
+        let game = options.game.clone();
         RetainedHost::with_initial_content(options, move |identity| {
-            Ok(InitialContent {
+            Ok(SceneContent {
+                camera,
+                game,
                 scene: scene(),
                 settings: decide(identity.adapter)?,
             })
@@ -148,7 +165,7 @@ fn options() -> ViewerOptions {
         texture_tiers: None,
         gpu_timing: false,
         adapter_callback: None,
-        cadence: worldrunner_scene_viewer::PresentationCadence::Uncapped,
+
         ssr: None,
         render_clock: worldrunner_scene_viewer::RenderClock::default(),
         game: worldrunner_scene_viewer::GameRendering::default(),

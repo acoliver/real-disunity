@@ -1,8 +1,11 @@
 //! Pathless extraction from the sole native world into shared scene geometry.
+use super::sprite_quads::extract_sprite_quads;
 use crate::presentation::CoverageTexture as SceneTexture;
-use crate::presentation::{Projection, Sprite, sprite_corners};
+use crate::presentation::{Camera, Projection, Sprite, sprite_corners};
+use crate::world::ComponentSnapshot;
 use crate::{ComponentDesc, World, WorldError};
 use glam::{Mat4, Vec3};
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use worldrunner_camera::{
     CameraLens, CameraPose, CameraState, ResolvedView, ViewConvention, ViewHandedness, Viewport,
@@ -29,6 +32,43 @@ pub struct WorldRenderPlan {
     pub textures: BTreeMap<u64, SceneTexture>,
 }
 pub fn extract_world(world: &World, viewport: [u32; 2]) -> Result<WorldRenderPlan, WorldError> {
+    extract_world_in(&ScreenCamera::new(world), viewport)
+}
+
+/// Retargets a stored plan's camera to `viewport` by re-resolving its stored
+/// camera state there. The stored state is the authoritative pose and lens,
+/// so the retargeted view unprojects overlay corners at the new size exactly
+/// as a fresh extraction at that size would. Returns `Ok(false)` when the
+/// plan carries no camera.
+pub fn retarget_plan_camera(
+    plan: &mut WorldRenderPlan,
+    viewport: [u32; 2],
+) -> Result<bool, WorldError> {
+    let Some(mut state) = plan.camera_state else {
+        return Ok(false);
+    };
+    if plan.camera.is_some_and(|camera| {
+        (camera.viewport().width, camera.viewport().height) == (viewport[0], viewport[1])
+    }) {
+        return Ok(true);
+    }
+    state.viewport = Viewport {
+        width: viewport[0],
+        height: viewport[1],
+    };
+    plan.camera =
+        Some(resolve(&state).map_err(|_| {
+            WorldError::InvalidComponent(crate::ComponentError::InvalidPresentation)
+        })?);
+    plan.camera_state = Some(state);
+    Ok(true)
+}
+
+pub(super) fn extract_world_in(
+    screen: &ScreenCamera<'_>,
+    viewport: [u32; 2],
+) -> Result<WorldRenderPlan, WorldError> {
+    let world = screen.world;
     let lighting = super::lighting::GlobalLighting::from_world(world)?;
     let mut result = WorldRenderPlan {
         camera: None,
@@ -37,52 +77,15 @@ pub fn extract_world(world: &World, viewport: [u32; 2]) -> Result<WorldRenderPla
         quads: vec![],
         textures: BTreeMap::new(),
     };
-    let selected = selected_camera(world, world.published_components())?;
-    let culling = selected.map(|(_, camera)| camera);
-    for component in world.published_components() {
-        if !matches!(
-            component.desc,
-            ComponentDesc::Sprite(_) | ComponentDesc::Tilemap(_) | ComponentDesc::Camera(_)
-        ) {
-            continue;
-        }
-        if !world.active_in_hierarchy(component.object)? {
-            continue;
-        }
-        let basis = view_basis();
-        let matrix = basis * world.presented_matrix(component.object)?;
-        match &component.desc {
-            ComponentDesc::Sprite(renderer)
-                if renderer.enabled && camera_admits(world, culling, component.object)? =>
-            {
-                let mut renderer = renderer.clone();
-                renderer.color = lighting.color(&renderer);
-                if let Some(mut quad) =
-                    extract_sprite(&renderer, world.presented_matrix(component.object)?)
-                {
-                    quad.lighting = renderer.lighting;
-                    result.quads.push(quad);
-                }
-            }
-
-            ComponentDesc::Tilemap(map)
-                if map.enabled && camera_admits(world, culling, component.object)? =>
-            {
-                append_tiles(&mut result.quads, map, matrix, &lighting);
-            }
-            ComponentDesc::Camera(camera)
-                if selected.is_some_and(|(object, _)| object == component.object) =>
-            {
-                result.clear = camera.clear_color()?;
-                let state =
-                    camera_state(world, component.object, *camera, matrix, basis, viewport)?;
-                result.camera = Some(resolve(&state).map_err(|_| {
-                    WorldError::InvalidComponent(crate::ComponentError::InvalidPresentation)
-                })?);
-                result.camera_state = Some(state);
-            }
-            _ => {}
-        }
+    let selected = screen.selected()?;
+    let mask = selected.map_or(u32::MAX, |selected| selected.camera.culling_mask);
+    result.quads = extract_sprite_quads(world, mask, &lighting)?;
+    if let Some((selected, state)) = presented_camera(world, viewport)? {
+        result.clear = selected.camera.clear_color()?;
+        result.camera = Some(resolve(&state).map_err(|_| {
+            WorldError::InvalidComponent(crate::ComponentError::InvalidPresentation)
+        })?);
+        result.camera_state = Some(state);
     }
     result
         .quads
@@ -90,72 +93,149 @@ pub fn extract_world(world: &World, viewport: [u32; 2]) -> Result<WorldRenderPla
     Ok(result)
 }
 /// The basis change from the native world's axes to the view's.
-pub(crate) fn view_basis() -> Mat4 {
+pub fn view_basis() -> Mat4 {
     Mat4::from_cols_array(&[
         1., 0., 0., 0., 0., 0., 1., 0., 0., -1., 0., 0., 0., 0., 0., 1.,
     ])
 }
-/// The camera a frame presents: the enabled camera on an active object that draws to the screen,
-/// preferring cameras that clear and then the highest depth; the first one wins a tie. A camera
-/// that keeps a lower camera's output (clear flags Depth or Nothing) lays over the base camera, and
-/// a frame has one camera, so the engine's choice is to present the base and leave the overlay out.
-/// Only when no camera clears does an overlay camera become the choice, and it is then rejected.
-pub(crate) fn selected_camera<'a>(
+#[cfg(all(test, feature = "ui"))]
+std::thread_local! {
+    pub(super) static CAMERA_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[derive(Clone, Copy)]
+pub struct SelectedCamera<'a> {
+    pub component: &'a ComponentSnapshot,
+    pub camera: &'a Camera,
+}
+
+/// Camera selection shared by the consumers of one immutable world extraction. Resolve at the
+/// first use so extraction still reports earlier validation errors before camera errors.
+pub struct ScreenCamera<'a> {
+    pub(crate) world: &'a World,
+    selected: OnceCell<Result<Option<SelectedCamera<'a>>, WorldError>>,
+}
+
+impl<'a> ScreenCamera<'a> {
+    pub fn new(world: &'a World) -> Self {
+        Self {
+            world,
+            selected: OnceCell::new(),
+        }
+    }
+
+    pub fn selected(&self) -> Result<Option<SelectedCamera<'a>>, WorldError> {
+        self.selected
+            .get_or_init(|| selected_camera(self.world))
+            .as_ref()
+            .copied()
+            .map_err(Clone::clone)
+    }
+}
+
+/// The enabled camera on an active object that draws to the screen. A camera that clears beats
+/// one that keeps the lower camera's output; then highest depth wins, with ties in component order.
+fn selected_camera(world: &World) -> Result<Option<SelectedCamera<'_>>, WorldError> {
+    let cache = *world.camera_selection_cache.borrow();
+    if let Some((cursor, selected)) = cache
+        && let crate::FeedChanges::Changes {
+            cursor: current,
+            batch,
+        } = world.feed_changes_since(cursor, crate::ChangeChannels::CAMERA)
+        && batch.is_empty()
+    {
+        *world.camera_selection_cache.borrow_mut() = Some((current, selected));
+        if let Some(handle) = selected {
+            if let Ok(component) = world.component(handle)
+                && let ComponentDesc::Camera(camera) = &component.desc
+            {
+                return Ok(Some(SelectedCamera { component, camera }));
+            }
+        } else {
+            return Ok(None);
+        }
+    }
+    let selected = scan_selected_camera(world)?;
+    *world.camera_selection_cache.borrow_mut() = Some((
+        world.feed_cursor(),
+        selected.map(|selected| selected.component.handle),
+    ));
+    Ok(selected)
+}
+
+/// The stored camera components, in the arena order the published walk reports them. The
+/// camera index of the store keeps this off the whole-store walk.
+fn camera_components(world: &World) -> Vec<&ComponentSnapshot> {
+    world
+        .component_store()
+        .camera_ids()
+        .filter_map(|id| world.component_store().get(id))
+        .filter(|component| !world.is_unpublished(component.object))
+        .collect()
+}
+
+pub(super) fn scan_selected_camera(
     world: &World,
-    components: impl IntoIterator<Item = &'a crate::world::ComponentSnapshot>,
-) -> Result<Option<(crate::ObjectHandle, crate::presentation::Camera)>, WorldError> {
-    let mut selected: Option<(crate::ObjectHandle, crate::presentation::Camera)> = None;
-    for component in components {
-        let ComponentDesc::Camera(camera) = component.desc else {
+) -> Result<Option<SelectedCamera<'_>>, WorldError> {
+    #[cfg(all(test, feature = "ui"))]
+    CAMERA_SCANS.set(CAMERA_SCANS.get() + 1);
+    let mut selected: Option<SelectedCamera<'_>> = None;
+    for component in camera_components(world) {
+        let ComponentDesc::Camera(camera) = &component.desc else {
             continue;
         };
         if camera.enabled
             && camera.draws_to_screen()
             && world.camera_buffers(component.handle).is_none()
-            && selected.is_none_or(|(_, best)| camera.outranks(best))
+            && selected.is_none_or(|best| camera.outranks(*best.camera))
             && world.active_in_hierarchy(component.object)?
         {
-            selected = Some((component.object, camera));
+            selected = Some(SelectedCamera { component, camera });
         }
     }
     Ok(selected)
 }
 /// Whether the selected camera's culling mask admits the object's layer; without a camera
 /// nothing is culled.
+#[cfg(feature = "ui")]
 pub(crate) fn camera_admits(
     world: &World,
-    camera: Option<crate::presentation::Camera>,
+    camera: Option<&Camera>,
     object: crate::ObjectHandle,
 ) -> Result<bool, WorldError> {
     match camera {
-        Some(camera) => Ok(camera.sees_layer(world.object(object)?.layer)),
+        Some(camera) => Ok(camera.sees_layer(world.object_layer(object)?)),
         None => Ok(true),
     }
 }
-fn append_tiles(
-    quads: &mut Vec<SpriteQuad>,
-    map: &crate::tilemap::Tilemap,
-    matrix: Mat4,
-    lighting: &super::lighting::GlobalLighting,
-) {
-    for &cell in &map.cells {
-        let tile = map.tile(cell);
-        let Some(sprite) = tile.sprite else {
-            continue;
-        };
-        let color = std::array::from_fn(|i| map.color[i] * tile.color[i]);
-        let mut tile_quad = quad(
-            sprite,
-            matrix * map.tile_matrix(cell),
-            lighting.tint(color, map.lighting, map.sorting_layer),
-            false,
-            false,
-            [map.sorting_layer, map.sorting_order],
-        );
-        tile_quad.lighting = map.lighting;
-        quads.push(tile_quad);
+/// The camera the presentation presents for `viewport`, with its state: the
+/// selected camera on an active object, in the view basis. One selection for
+/// the export header and for the camera-only read, so the two cannot pick
+/// different cameras. `None` when no camera draws to the screen or the
+/// selected camera is inactive.
+pub fn presented_camera(
+    world: &World,
+    viewport: [u32; 2],
+) -> Result<Option<(SelectedCamera<'_>, CameraState)>, WorldError> {
+    let Some(selected) = ScreenCamera::new(world).selected()? else {
+        return Ok(None);
+    };
+    if !world.active_in_hierarchy(selected.component.object)? {
+        return Ok(None);
     }
+    let basis = view_basis();
+    let matrix = basis * world.presented_matrix(selected.component.object)?;
+    let state = camera_state(
+        world,
+        selected.component.object,
+        *selected.camera,
+        matrix,
+        basis,
+        viewport,
+    )?;
+    Ok(Some((selected, state)))
 }
+
 fn camera_state(
     world: &World,
     object: crate::ObjectHandle,
@@ -198,7 +278,7 @@ fn camera_lens(camera: crate::presentation::Camera) -> CameraLens {
         },
     }
 }
-fn quad(
+pub(super) fn quad(
     sprite: Sprite,
     matrix: Mat4,
     color: [f32; 4],
@@ -253,7 +333,7 @@ fn quad(
 #[cfg(feature = "ui")]
 pub fn append_ui(
     plan: &mut WorldRenderPlan,
-    ui: crate::ui::contribution::UiRenderPlan,
+    ui: &crate::ui::contribution::UiRenderPlan,
 ) -> Result<(), worldrunner_camera::ViewError> {
     let next = plan
         .textures
@@ -269,7 +349,7 @@ pub fn append_ui(
 #[cfg(feature = "ui")]
 pub fn append_ui_from(
     plan: &mut WorldRenderPlan,
-    ui: crate::ui::contribution::UiRenderPlan,
+    ui: &crate::ui::contribution::UiRenderPlan,
     mut next: u64,
 ) -> Result<(), worldrunner_camera::ViewError> {
     if let Some(camera) = plan.camera {
@@ -284,20 +364,20 @@ pub fn append_ui_from(
     {
         return Err(worldrunner_camera::ViewError::InvalidWorldPoint);
     }
-    append_text_graphics(plan, ui.graphics)?;
-    for text in ui.texts {
-        let screen = text_screen(&ui.layout, &text, plan.camera.is_some());
+    append_text_graphics(plan, &ui.graphics)?;
+    for text in &ui.texts {
+        let screen = text_screen(&ui.layout, text, plan.camera.is_some());
         let overlay = text.overlay || screen.is_some();
-        let Some(texture) = text.texture else {
+        let Some(texture) = &text.texture else {
             continue;
         };
         let id = next;
         next = next
             .checked_add(1)
             .ok_or(worldrunner_camera::ViewError::InvalidWorldPoint)?;
-        let texture = glyph_texture(&texture);
+        let texture = glyph_texture(texture);
         plan.textures.insert(id, texture);
-        for glyph in text.quads {
+        for glyph in &text.quads {
             let drawn = screen.map_or(glyph.corners, |pixels| {
                 glyph
                     .corners
@@ -325,13 +405,12 @@ pub fn append_ui_from(
 #[cfg(feature = "ui")]
 fn append_text_graphics(
     plan: &mut WorldRenderPlan,
-    graphics: Vec<crate::ui::contribution::UiGraphicContribution>,
+    graphics: &[crate::ui::contribution::UiGraphicContribution],
 ) -> Result<(), worldrunner_camera::ViewError> {
     let decorations = graphics
-        .into_iter()
+        .iter()
         .filter(|g| g.link.is_some())
-        .map(|g| g.graphic)
-        .collect();
+        .map(|g| &g.graphic);
     crate::ui::append_graphics(plan, decorations)
 }
 

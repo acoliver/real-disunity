@@ -53,7 +53,12 @@ pub(super) fn binding(
             ..Default::default()
         });
     }
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     let uniform = uniform(device, count);
     let view = depth.create_view(&TextureViewDescriptor {
         dimension: Some(wgpu::TextureViewDimension::D2Array),

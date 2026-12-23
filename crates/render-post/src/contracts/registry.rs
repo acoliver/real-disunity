@@ -1,4 +1,7 @@
+use rustc_hash::FxHashMap;
+use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use super::{AllocationKey, CheckedView, ContractError, ResourceLifetime, Semantic, TextureRange};
 
@@ -11,6 +14,7 @@ pub(super) fn next_key() -> AllocationKey {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Allocation {
     pub key: AllocationKey,
     pub texture: wgpu::Texture,
@@ -21,15 +25,240 @@ pub(super) struct Allocation {
     pub lease: Option<worldrunner_render_gpu::submission::FrameLease>,
 }
 
+/// Keys include the generation, and the slot is unchanged by replacement.
+#[derive(Clone, Default)]
+pub(super) struct AllocationIndex(FxHashMap<AllocationKey, usize>);
+
+impl AllocationIndex {
+    pub(super) fn slot(&self, key: AllocationKey) -> Result<usize, ContractError> {
+        self.find(key).ok_or(ContractError::StaleAllocation(key))
+    }
+
+    fn find(&self, key: AllocationKey) -> Option<usize> {
+        indexed_slot(&self.0, &key)
+    }
+
+    fn insert(&mut self, key: AllocationKey, slot: usize) {
+        let previous = self.0.insert(key, slot);
+        debug_assert!(previous.is_none());
+    }
+
+    pub(super) fn replace(&mut self, old: AllocationKey, new: AllocationKey, slot: usize) {
+        let previous = self.0.remove(&old);
+        debug_assert_eq!(previous, Some(slot));
+        self.insert(new, slot);
+    }
+
+    #[cfg(test)]
+    fn assert_matches(&self, keys: impl ExactSizeIterator<Item = AllocationKey>) {
+        debug_assert_eq!(self.0.len(), keys.len());
+        for (slot, key) in keys.enumerate() {
+            debug_assert_eq!(self.0.get(&key), Some(&slot));
+        }
+    }
+}
+
+/// What a cached view selects besides its texture.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ViewSelection {
+    range: TextureRange,
+    dimension: wgpu::TextureViewDimension,
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+}
+
+/// Views created for each texture, shared by every registry built from the same import keys so a
+/// steady scene creates its views once. The texture handle is part of the key, so a replaced or
+/// recreated texture never matches an older view; `retain_imported` drops the rest.
+#[derive(Clone, Default)]
+struct ViewCache(Arc<Mutex<ViewsByTexture>>);
+
+/// The views made of each texture, with what each selects.
+type ViewsByTexture = FxHashMap<wgpu::Texture, Vec<(ViewSelection, wgpu::TextureView)>>;
+
+impl ViewCache {
+    fn get_or_create(
+        &self,
+        texture: &wgpu::Texture,
+        selection: ViewSelection,
+        create: impl FnOnce(&ViewSelection) -> wgpu::TextureView,
+    ) -> wgpu::TextureView {
+        let mut cache = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let views = cache.entry(texture.clone()).or_default();
+        if let Some((_, view)) = views.iter().find(|(known, _)| *known == selection) {
+            return view.clone();
+        }
+        let view = create(&selection);
+        views.push((selection, view.clone()));
+        view
+    }
+
+    /// Drops the views of every texture `registry` did not import.
+    fn retain_imported(&self, registry: &ResourceRegistry) {
+        let mut cache = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        cache.retain(|texture, _| registry.texture_handles.contains_key(texture));
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        let cache = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        cache.values().map(Vec::len).sum()
+    }
+}
+
+/// Allocation identities from the previous build, indexed by exact GPU backing. Carries no
+/// versions, resource uses, or initialization state into the next registry.
+#[derive(Clone, Default)]
+pub struct ResourceImportKeys {
+    textures: FxHashMap<wgpu::Texture, AllocationKey>,
+    pub(super) buffers: FxHashMap<wgpu::Buffer, AllocationKey>,
+    views: ViewCache,
+}
+
 /// Physical identity is shared across cloned imports. Replacements invalidate old views.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct ResourceRegistry {
+    pub(super) prior_keys: ResourceImportKeys,
+    views: ViewCache,
     pub(super) allocations: Vec<Allocation>,
+    texture_index: AllocationIndex,
+    texture_handles: FxHashMap<wgpu::Texture, usize>,
     pub(super) buffers: Vec<super::buffers::BufferAllocation>,
+    pub(super) buffer_index: AllocationIndex,
+    pub(super) buffer_handles: FxHashMap<wgpu::Buffer, usize>,
     pub(super) retired_buffers: Vec<(AllocationKey, wgpu::Buffer)>,
     retired: Vec<(AllocationKey, wgpu::Texture)>,
 }
 impl ResourceRegistry {
+    /// Starts a fresh registry that keeps allocation identities for matching physical backing.
+    /// Each import still declares its current lifetime, lease and initial version.
+    pub fn reusing_import_keys(prior_keys: ResourceImportKeys) -> Self {
+        Self {
+            views: prior_keys.views.clone(),
+            prior_keys,
+            ..Self::default()
+        }
+    }
+
+    /// Ends import key reuse and returns the identities actually imported in this build.
+    pub fn finish_imports(&mut self) -> ResourceImportKeys {
+        self.prior_keys = ResourceImportKeys::default();
+        self.views.retain_imported(self);
+        ResourceImportKeys {
+            textures: self
+                .allocations
+                .iter()
+                .map(|a| (a.texture.clone(), a.key))
+                .collect(),
+            buffers: self
+                .buffers
+                .iter()
+                .map(|a| (a.buffer.clone(), a.key))
+                .collect(),
+            views: self.views.clone(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn cached_view_count(&self) -> usize {
+        self.views.len()
+    }
+
+    fn push_texture(&mut self, entry: Allocation) {
+        let slot = self.allocations.len();
+        self.texture_index.insert(entry.key, slot);
+        self.texture_handles.insert(entry.texture.clone(), slot);
+        self.allocations.push(entry);
+    }
+
+    pub(super) fn push_buffer(&mut self, entry: super::buffers::BufferAllocation) {
+        let slot = self.buffers.len();
+        self.buffer_index.insert(entry.key, slot);
+        self.buffer_handles.insert(entry.buffer.clone(), slot);
+        self.buffers.push(entry);
+    }
+
+    #[cfg(test)]
+    pub(super) fn assert_allocation_indices(&self) {
+        self.texture_index
+            .assert_matches(self.allocations.iter().map(|entry| entry.key));
+        self.buffer_index
+            .assert_matches(self.buffers.iter().map(|entry| entry.key));
+        assert_eq!(self.texture_handles.len(), self.allocations.len());
+        assert_eq!(self.buffer_handles.len(), self.buffers.len());
+        for (slot, entry) in self.allocations.iter().enumerate() {
+            assert_eq!(self.texture_handles.get(&entry.texture), Some(&slot));
+        }
+        for (slot, entry) in self.buffers.iter().enumerate() {
+            assert_eq!(self.buffer_handles.get(&entry.buffer), Some(&slot));
+        }
+    }
+
+    pub(super) fn import_stock(
+        &mut self,
+        texture: &wgpu::Texture,
+        initial: Option<u32>,
+        native: Option<&Self>,
+    ) -> Result<AllocationKey, ContractError> {
+        if let Some(native) = native
+            && let Some(&slot) = native.texture_handles.get(texture)
+        {
+            return self
+                .allocation(native.allocations[slot].key)
+                .map(|entry| entry.key);
+        }
+        self.import(
+            texture,
+            ResourceLifetime::FrameLocal,
+            Semantic::Unspecified,
+            initial,
+            &[],
+        )
+    }
+
+    pub(crate) fn join(&mut self, native: &Self) -> Result<(), ContractError> {
+        for entry in &native.allocations {
+            if let Some(slot) = join_slot(
+                &self.texture_handles,
+                &self.texture_index,
+                &entry.texture,
+                entry.key,
+            ) {
+                let old = &self.allocations[slot];
+                if old.key != entry.key
+                    || old.texture != entry.texture
+                    || old.initial != entry.initial
+                {
+                    return Err(ContractError::Identity(entry.key));
+                }
+            } else {
+                self.push_texture(entry.clone());
+            }
+        }
+        for entry in &native.buffers {
+            if let Some(slot) = join_slot(
+                &self.buffer_handles,
+                &self.buffer_index,
+                &entry.buffer,
+                entry.key,
+            ) {
+                let old = &self.buffers[slot];
+                if old.key != entry.key
+                    || old.buffer != entry.buffer
+                    || old.initial != entry.initial
+                {
+                    return Err(ContractError::Identity(entry.key));
+                }
+            } else {
+                self.push_buffer(entry.clone());
+            }
+        }
+        self.retired.extend(native.retired.iter().cloned());
+        self.retired_buffers
+            .extend(native.retired_buffers.iter().cloned());
+        Ok(())
+    }
+
     /// Registers a caller-owned texture. `view_formats` are the reinterpreting view formats it
     /// was created with, empty for none.
     pub fn import(
@@ -43,11 +272,8 @@ impl ResourceRegistry {
         if let Some((key, _)) = self.retired.iter().find(|(_, retired)| retired == texture) {
             return Err(ContractError::StaleAllocation(*key));
         }
-        if let Some(existing) = self
-            .allocations
-            .iter()
-            .find(|entry| entry.texture == *texture)
-        {
+        if let Some(&slot) = self.texture_handles.get(texture) {
+            let existing = &self.allocations[slot];
             if (existing.lifetime, existing.semantic, existing.initial)
                 != (lifetime, semantic, initial)
                 || existing.view_formats != view_formats
@@ -59,8 +285,13 @@ impl ResourceRegistry {
             }
             return Ok(existing.key);
         }
-        let key = next_key();
-        self.allocations.push(Allocation {
+        let key = self
+            .prior_keys
+            .textures
+            .get(texture)
+            .copied()
+            .unwrap_or_else(next_key);
+        self.push_texture(Allocation {
             key,
             texture: texture.clone(),
             lifetime,
@@ -80,16 +311,13 @@ impl ResourceRegistry {
         initial: Option<u32>,
     ) -> Result<AllocationKey, ContractError> {
         lease.check().map_err(ContractError::Lease)?;
-        if let Some(entry) = self
-            .allocations
-            .iter()
-            .find(|entry| entry.texture == *texture)
-            && !entry
+        if let Some(&slot) = self.texture_handles.get(texture)
+            && !self.allocations[slot]
                 .lease
                 .as_ref()
                 .is_some_and(|old| old.same_owner(lease))
         {
-            return Err(ContractError::Identity(entry.key));
+            return Err(ContractError::Identity(self.allocations[slot].key));
         }
         let key = self.import(
             texture,
@@ -98,11 +326,8 @@ impl ResourceRegistry {
             initial,
             &[],
         )?;
-        self.allocations
-            .iter_mut()
-            .find(|entry| entry.key == key)
-            .unwrap()
-            .lease = Some(lease.clone());
+        let slot = self.texture_index.slot(key)?;
+        self.allocations[slot].lease = Some(lease.clone());
         Ok(key)
     }
     /// New backing storage has no declared initialized contents. Read-only imports
@@ -112,47 +337,43 @@ impl ResourceRegistry {
         key: AllocationKey,
         texture: &wgpu::Texture,
     ) -> Result<AllocationKey, ContractError> {
-        if self.allocation(key)?.lease.is_some() {
+        let entry = self.allocation(key)?;
+        if entry.lease.is_some() {
             return Err(ContractError::Identity(key));
         }
-        if self.allocation(key)?.lifetime == ResourceLifetime::ImportedReadOnly {
+        if entry.lifetime == ResourceLifetime::ImportedReadOnly {
             return Err(ContractError::ReadOnlyReplacement(key));
         }
-        if self
-            .allocations
-            .iter()
-            .any(|entry| entry.texture == *texture)
+        if self.texture_handles.contains_key(texture)
             || self.retired.iter().any(|(_, retired)| retired == texture)
         {
             return Err(ContractError::Identity(key));
         }
-        let entry = self
-            .allocations
-            .iter_mut()
-            .find(|entry| entry.key == key)
-            .unwrap();
+        let slot = self.texture_index.slot(key)?;
+        let entry = &mut self.allocations[slot];
         entry.key.generation = key
             .generation
             .checked_add(1)
             .ok_or(ContractError::Identity(key))?;
         self.retired.push((key, entry.texture.clone()));
+        replace_handle(&mut self.texture_handles, &entry.texture, texture, slot);
         entry.texture = texture.clone();
         entry.initial = None;
         entry.view_formats.clear();
+        self.texture_index.replace(key, entry.key, slot);
         Ok(entry.key)
     }
     pub(super) fn allocation(&self, key: AllocationKey) -> Result<&Allocation, ContractError> {
-        let entry = self
-            .allocations
-            .iter()
-            .find(|entry| entry.key == key)
-            .ok_or(ContractError::StaleAllocation(key))?;
+        let entry = &self.allocations[self.texture_index.slot(key)?];
         if let Some(lease) = &entry.lease {
             lease.check().map_err(ContractError::Lease)?;
         }
         Ok(entry)
     }
     pub fn check_view(&self, view: &CheckedView) -> Result<(), ContractError> {
+        self.checked_view(view).map(|_| ())
+    }
+    pub(super) fn checked_view(&self, view: &CheckedView) -> Result<&Allocation, ContractError> {
         let entry = self.allocation(view.allocation)?;
         if let Some(lease) = &view.lease {
             lease.check().map_err(ContractError::Lease)?;
@@ -167,7 +388,8 @@ impl ResourceRegistry {
         if entry.texture != *view.view.texture() {
             return Err(ContractError::Identity(view.allocation));
         }
-        validate_range(entry, &view.range)
+        validate_range(entry, &view.range)?;
+        Ok(entry)
     }
     pub fn view(
         &self,
@@ -208,7 +430,7 @@ impl ResourceRegistry {
         dimension: wgpu::TextureViewDimension,
         format: wgpu::TextureFormat,
     ) -> Result<CheckedView, ContractError> {
-        self.view_format_reusing(key, range, version, (dimension, format), None)
+        self.view_format_reusing(key, range, version, dimension, format, None)
     }
     /// [`Self::view`] of a single mip and layer in the allocation's format, checked in full, that
     /// takes `held` as its native view when `held` selects exactly that range and a created view
@@ -225,7 +447,8 @@ impl ResourceRegistry {
             key,
             range,
             version,
-            (wgpu::TextureViewDimension::D2, format),
+            wgpu::TextureViewDimension::D2,
+            format,
             Some(held),
         )
     }
@@ -234,7 +457,8 @@ impl ResourceRegistry {
         key: AllocationKey,
         range: TextureRange,
         version: u32,
-        (dimension, format): (wgpu::TextureViewDimension, wgpu::TextureFormat),
+        dimension: wgpu::TextureViewDimension,
+        format: wgpu::TextureFormat,
         held: Option<&wgpu::TextureView>,
     ) -> Result<CheckedView, ContractError> {
         let entry = self.allocation(key)?;
@@ -280,19 +504,31 @@ impl ResourceRegistry {
                 && range.mips.len() == 1
                 && range.layers.len() == 1
         };
-        let view = held.filter(identical).cloned().unwrap_or_else(|| {
-            entry.texture.create_view(&wgpu::TextureViewDescriptor {
-                format: (format != entry.texture.format()).then_some(format),
-                usage: Some(usage),
-                dimension: Some(dimension),
-                aspect: range.aspect,
-                base_mip_level: range.mips.start,
-                mip_level_count: Some(range.mips.end - range.mips.start),
-                base_array_layer: range.layers.start,
-                array_layer_count: Some(range.layers.end - range.layers.start),
-                ..Default::default()
-            })
-        });
+        let view = match held.filter(identical) {
+            Some(held) => held.clone(),
+            None => self.views.get_or_create(
+                &entry.texture,
+                ViewSelection {
+                    range: range.clone(),
+                    dimension,
+                    format,
+                    usage,
+                },
+                |selection| {
+                    entry.texture.create_view(&wgpu::TextureViewDescriptor {
+                        format: (format != entry.texture.format()).then_some(format),
+                        usage: Some(selection.usage),
+                        dimension: Some(dimension),
+                        aspect: range.aspect,
+                        base_mip_level: range.mips.start,
+                        mip_level_count: Some(range.mips.end - range.mips.start),
+                        base_array_layer: range.layers.start,
+                        array_layer_count: Some(range.layers.end - range.layers.start),
+                        ..Default::default()
+                    })
+                },
+            ),
+        };
         Ok(CheckedView {
             allocation: key,
             range,
@@ -304,6 +540,38 @@ impl ResourceRegistry {
             lease: entry.lease.clone(),
         })
     }
+}
+
+fn indexed_slot<K: Eq + Hash>(index: &FxHashMap<K, usize>, key: &K) -> Option<usize> {
+    #[cfg(test)]
+    super::registry_tests::probe();
+    index.get(key).copied()
+}
+
+fn join_slot<H: Eq + Hash>(
+    handles: &FxHashMap<H, usize>,
+    keys: &AllocationIndex,
+    handle: &H,
+    key: AllocationKey,
+) -> Option<usize> {
+    let slot = indexed_slot(handles, handle);
+    // Only replacement in divergent clones can give the same key to different handles.
+    if slot.is_none() && key.generation != 0 {
+        keys.find(key)
+    } else {
+        slot
+    }
+}
+
+pub(super) fn replace_handle<H: Eq + Hash + Clone>(
+    handles: &mut FxHashMap<H, usize>,
+    old: &H,
+    new: &H,
+    slot: usize,
+) {
+    let previous = handles.remove(old);
+    debug_assert_eq!(previous, Some(slot));
+    handles.insert(new.clone(), slot);
 }
 
 fn validate_range(entry: &Allocation, range: &TextureRange) -> Result<(), ContractError> {

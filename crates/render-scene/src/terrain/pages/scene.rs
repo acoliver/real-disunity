@@ -29,24 +29,85 @@ pub struct TerrainPageSource {
     /// vertical flip. Decode normalized normal channels as `2 * value - 1`.
     /// Returned [`LayerSample::normal`] directions must already be inverse-rotated
     /// into the common east/north material frame; page composition does not rotate them.
-    pub sample: Box<dyn Fn([f64; 2]) -> Vec<LayerSample>>,
+    pub sample: Box<dyn Fn([f64; 2]) -> Vec<LayerSample> + Send + Sync>,
+}
+
+/// What a stock page pool is made from. A terrain keeps it so the pool can be made again when a
+/// game stops replacing the terrain surface. The sample is shared, since a boxed sample cannot be
+/// copied.
+#[derive(Clone)]
+pub(crate) struct PageSetup {
+    settings: TerrainPageSettings,
+    slots: u32,
+    budget: AllocationBudget,
+    sample: std::sync::Arc<dyn Fn([f64; 2]) -> Vec<LayerSample> + Send + Sync>,
+}
+
+impl std::fmt::Debug for PageSetup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PageSetup")
+            .field("slots", &self.slots)
+            .field("budget", &self.budget)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PageSetup {
+    pub(crate) fn new(source: TerrainPageSource) -> Self {
+        let TerrainPageSource {
+            settings,
+            slots,
+            budget,
+            sample,
+        } = source;
+        Self {
+            settings,
+            slots,
+            budget,
+            sample: std::sync::Arc::from(sample),
+        }
+    }
+
+    /// The setup of a scene's page policy. A layered terrain samples its layers from the source,
+    /// never from this callback, so the callback is never called.
+    pub(crate) fn from_policy(policy: worldrunner_render_plan::TerrainPagePolicy) -> Self {
+        Self {
+            settings: policy.settings(),
+            slots: policy.slots(),
+            budget: AllocationBudget(policy.budget_bytes()),
+            sample: std::sync::Arc::new(|_: [f64; 2]| -> Vec<LayerSample> {
+                unreachable!("scene page policy requires layered terrain")
+            }),
+        }
+    }
+
+    pub(crate) fn source(&self) -> TerrainPageSource {
+        let sample = std::sync::Arc::clone(&self.sample);
+        TerrainPageSource {
+            settings: self.settings,
+            slots: self.slots,
+            budget: self.budget,
+            sample: Box::new(move |point| sample(point)),
+        }
+    }
 }
 
 pub(crate) struct ScenePages {
     pub cache: ResidentPages,
-    pub statistics: std::rc::Rc<std::cell::Cell<crate::draw::TerrainPageStatistics>>,
+    pub statistics:
+        std::sync::Arc<crossbeam_utils::atomic::AtomicCell<crate::draw::TerrainPageStatistics>>,
     identity: u64,
     generation: u64,
     writer: PageWriter,
-    sample: Box<dyn Fn([f64; 2]) -> Vec<LayerSample>>,
+    sample: Box<dyn Fn([f64; 2]) -> Vec<LayerSample> + Send + Sync>,
     layered: Option<std::sync::Arc<super::layered_gpu::LayeredGpuSource>>,
     pub selection: Option<PageSelection>,
     pub bounds: [f32; 4],
     pub elevation: [f32; 2],
-    pub published_selection: std::rc::Rc<std::cell::RefCell<Option<PageSelection>>>,
+    pub published_selection: std::sync::Arc<parking_lot::RwLock<Option<PageSelection>>>,
     pub draw_residents: Vec<super::residency::ResidentPage>,
     draw_transaction: Option<worldrunner_render_gpu::submission::Publications>,
-    pub tables: Vec<wgpu::Buffer>,
+    pub tables: Vec<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
     pub frame_slot: usize,
     capture_uploads: Option<capture::CaptureUploads>,
     draw_pending: bool,
@@ -83,7 +144,7 @@ impl ScenePages {
         )?;
         Ok(Self {
             cache,
-            statistics: std::rc::Rc::default(),
+            statistics: std::sync::Arc::default(),
             identity: capture::identity(),
             generation: 1,
             writer: if layered.is_some() {
@@ -96,7 +157,7 @@ impl ScenePages {
             selection: None,
             bounds,
             elevation: [0.0; 2],
-            published_selection: std::rc::Rc::default(),
+            published_selection: std::sync::Arc::default(),
             draw_residents: Vec::new(),
             draw_transaction: None,
             tables,
@@ -256,7 +317,7 @@ impl ScenePages {
         let destination = self.published_selection.clone();
         let selection = self.selection.clone();
         crate::compositor::publication::encode(encoder, &destination.clone(), move || {
-            *destination.borrow_mut() = selection;
+            *destination.write() = selection;
         })?;
         Ok(())
     }
@@ -272,7 +333,7 @@ impl ScenePages {
         );
         let destination = self.statistics.clone();
         crate::compositor::publication::encode(encoder, &destination.clone(), move || {
-            destination.set(counts);
+            destination.store(counts);
         })?;
         Ok(())
     }
@@ -280,7 +341,7 @@ impl ScenePages {
     pub fn select(&mut self, matrix: glam::Mat4, viewport: [u32; 2]) {
         self.selection = Some(view::select_volume(
             self.cache.settings(),
-            self.published_selection.borrow().as_ref(),
+            self.published_selection.read().as_ref(),
             &view::PageView {
                 matrix,
                 viewport,
@@ -355,7 +416,13 @@ fn allocate_pages(
     slots: u32,
     budget: AllocationBudget,
     layered: Option<&super::layered_gpu::LayeredGpuSource>,
-) -> Result<(ResidentPages, Vec<wgpu::Buffer>), ConfigurationError<DriverAllocationError>> {
+) -> Result<
+    (
+        ResidentPages,
+        Vec<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
+    ),
+    ConfigurationError<DriverAllocationError>,
+> {
     let leaves = 1 + (u64::from(settings.parts().maximum_selected_pages) - 1) / 3 * 3;
     let nodes = ((leaves * 4 - 1) / 3)
         .min(((1_u64 << (2 * (u32::from(settings.parts().maximum_depth) + 1))) - 1) / 3);
@@ -400,6 +467,7 @@ fn allocate_pages(
             AllocationBudget(page_budget),
         )?
     };
-    let tables = table::allocate(device, bytes).map_err(ConfigurationError::Allocation)?;
+    let tables =
+        table::allocate(device, authority, bytes).map_err(ConfigurationError::Allocation)?;
     Ok((cache, tables))
 }

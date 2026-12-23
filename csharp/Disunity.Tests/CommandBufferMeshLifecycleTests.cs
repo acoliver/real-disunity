@@ -8,6 +8,7 @@ using static CommandBufferMeshRefreshTests;
 /// refused before anything is stored or made for it. The host's contents are read back through the mesh store exports.</summary>
 internal static class CommandBufferMeshLifecycleTests
 {
+    [ManagedTest("CommandBufferMeshLifecycleTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 138)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -27,9 +28,9 @@ internal static class CommandBufferMeshLifecycleTests
     /// <summary>Executes the buffer, which must throw <typeparamref name="TException"/> and leave no draw in the world.</summary>
     internal static void Refused<TException>(CommandBuffer buffer, string what) where TException : Exception
     {
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Expect.Throws<TException>(() => Graphics.ExecuteCommandBuffer(buffer), what);
-        Expect.That(CommandWireReader.Take().Length == 0, $"{what}: a refused draw records nothing");
+        Expect.That(GraphicsProbe.Take().Length == 0, $"{what}: a refused draw records nothing");
     }
 
     internal static Mesh TriangleWithChannels(float z, Vector4[] tangents)
@@ -139,11 +140,11 @@ internal static class CommandBufferMeshLifecycleTests
         Execute(buffer);
         var identity = mesh.RendererIdentity;
         mesh.vertices = Corners(5);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         new ScriptableRenderContext().ExecuteCommandBuffer(buffer);
         UnityEngine.Object.Destroy(mesh);
         Expect.Throws<ArgumentException>(() => new ScriptableRenderContext().Submit(), "a mesh destroyed after its buffer was queued on a context");
-        Expect.That(CommandWireReader.Take().Length == 0, "the refused draw records nothing");
+        Expect.That(GraphicsProbe.Take().Length == 0, "the refused draw records nothing");
         Expect.That(Generation(identity) == 1 && StoredZ(identity) == 0, "the refused draw did not store the destroyed mesh's edits");
         DisunityHost.StoreChangedMeshes();
         Console.WriteLine("PASS: a mesh destroyed after its buffer was queued on a context is refused at Submit, and nothing is stored");

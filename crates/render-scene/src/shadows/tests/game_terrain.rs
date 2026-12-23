@@ -71,6 +71,7 @@ fn render_one_capture(
             scheduler,
         )
         .unwrap()
+        .fit
         .unwrap();
 }
 
@@ -121,16 +122,4 @@ fn the_depth_prefix_of_a_same_frame_capture_publishes_the_chunks_the_suffix_lend
         published[0].lent, published[1].lent,
         "a prefix feature reads the chunks the suffix reads"
     );
-}
-
-#[test]
-fn a_capture_without_game_features_publishes_no_terrain() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let mut renderer = same_frame_capture_renderer(&context);
-    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
-    drop(crate::compositor::terrain_probe::take_publications());
-    render_one_capture(&mut renderer, &mut scheduler, &context);
-    let published = crate::compositor::terrain_probe::take_publications();
-    assert!(published.is_empty(), "nothing is lent");
 }

@@ -13,6 +13,7 @@ Each section below links to the developer page with the exact contract, for when
 - **Texture sampling** is set per texture: point, bilinear or trilinear filtering, and repeat, clamp or mirror wrapping on each axis independently.
 - **Lit sprites** use global 2D lights that multiply sprite color per sorting layer, following URP's behavior for global lights. Point, spot and freeform lights and 2D shadows are not implemented.
 - **UI text** is laid out natively from a Canvas and RectTransforms, rasterized from a TrueType font the game supplies, and drawn as sprites.
+- **Pixel-art upscaling** for a game that draws a finished low-resolution screen: `XbrUpscale` in `worldrunner-render-post` scales an `Rgba8Unorm` texture by a whole factor from 2 to 6 with Hyllian's xBR-lv2 rules, which smooth diagonal and curved edges and leave flat areas unchanged. It is a compute pass: write `XbrUpscale::uniform_bytes` for an `XbrFrame` (source extent, factor, row order) to a 16-byte uniform buffer, bind the source texture and an `Rgba8Unorm` storage texture `factor` times larger, and call `record`. Then draw the result to the window with a nearest copy. Source alpha is ignored and the output is opaque. `xbr_scale` computes the same pixels on the CPU, byte for byte, for tests and offline use.
 
 Contracts: [native sprites](../dev-docs/simulation/sprites.md), [2D textures and lighting](../dev-docs/rendering/2d.md), [UI layout and text](../dev-docs/simulation/ui.md).
 
@@ -20,15 +21,92 @@ Contracts: [native sprites](../dev-docs/simulation/sprites.md), [2D textures and
 
 A `RenderScene` holds meshes, materials, textures, object placements, optional terrain and an optional lighting environment. Scene coordinates are right-handed and Z-up, authored in integer millimetres.
 
-- **Materials** are metallic-roughness, opaque or alpha-masked, with optional baked or vertex ambient occlusion, tint, wind animation and thin-surface transmission.
+- **Materials** are metallic-roughness, opaque, alpha-masked or blended, with optional baked or vertex ambient occlusion, tint, wind animation and thin-surface transmission.
 - **Meshes** can have several LOD levels with distance ceilings, and any level can be a camera-facing billboard card. Objects can be added, moved, hidden and removed every frame without re-uploading the scene.
-- **Terrain** is a rectangular heightfield with blended materials. Large terrains can stream adaptive material pages based on screen-space detail.
+- **Terrain** is a rectangular heightfield with material layers blended by terrain weights. This layer blending is separate from mesh alpha blending. Large terrains can stream adaptive material pages based on screen-space detail.
+- **Local lights** are point and spot sources with linear RGB radiance, finite range, and 32-bit receiver masks.
 - **Shadows** come from one directional light with one to four cascades, as fixed coverage boxes or camera-distance splits. Far cascades can refresh less often than the near one to save GPU time.
 - **Water** bodies are rectangles, basin heightfields or authored meshes, with refraction, absorption, animated or texture-driven normals and flow, and environment reflections.
 - **Sky** can be a procedural gradient with a sun disc, or an equirectangular dome texture, plus textured discs and meshes for moons and planets. Height fog applies to geometry, sky and water.
 - **Image-based lighting** prefilters an environment cube map and a BRDF lookup table on the GPU for reflections.
 
 Contracts: [scene materials and water](../dev-docs/rendering/scene-materials.md), [terrain material pages](../dev-docs/rendering/terrain-pages.md), [atmosphere and fog](../dev-docs/rendering/atmosphere.md), and the [render-scene README](../crates/render-scene/README.md) for LOD, instance editing and shadows.
+
+### Blended meshes
+
+Use `SceneAlphaMode::Blend(SceneBlend::new(kind))` for translucent 3D meshes.
+The renderer blends in linear scene colour using the product of texture alpha and the material's alpha factor, clamped to [0, 1].
+Instance tint multiplies the base RGB per channel and does not change alpha. Zero RGB tint alone does not suppress an opt-in depth write.
+`Straight` and `Premultiplied` both composite over the destination; the latter multiplies the lit RGB by alpha in the shader, so both take straight-alpha textures.
+`Additive` adds the alpha-weighted light to the background and leaves destination alpha unchanged.
+Fog attenuates additive light without adding fog colour per layer.
+Scene validation refuses `SceneAlphaMode::Blend` on terrain surfaces with `SceneValidationError::TerrainBlendMaterial` and on celestial meshes with `SceneValidationError::CelestialBlendMaterial`.
+The fixed-function blend sum can overflow the half-float scene target.
+With MSAA, hardware resolves the scene colour without a per-sample cap.
+HDR post shaders cap positive overflow at 65,504 when they first read the resolved colour (or the stored colour at one sample), before using it for filtering, metering or temporal accumulation.
+The `QuarterTexelAfterAverage` Gaussian bloom reduction uses four additional texel loads per sample at the first reduction to check for overflow, even when none is present. The explicit-tap reduction caps the samples it already loads.
+Gaussian bloom uses half-float intermediates, which can still overflow with large tints or weights.
+
+The stock alpha pass draws after opaque and masked meshes, their snapshots, water, and the reflections of those surfaces.
+Reflections use depth captured before mesh alpha; the post-water depth available to later consumers includes opt-in mesh depth writes.
+Set `RendererConfiguration::mesh_alpha` before loading a scene with stock blended meshes.
+For a retained scene, use `SceneEffects::with_mesh_alpha(true)`; changing the setting rebuilds the configuration.
+A stock blended placement without the capability returns `FrameError::MeshAlphaNotConfigured`.
+When screen-space reflections are enabled, the configured capability costs three single-sample `R32Float` textures at the internal render extent, or 12 bytes per render pixel.
+The raw `FrameRenderer` is unbudgeted.
+A depth-writing blended surface writes depth and no velocity. Temporal anti-aliasing and temporal upscaling reproject with that surface’s depth and the motion of what is behind it. The SSR-only pre-alpha snapshot is resolved linear depth and does not preserve the device depth or MSAA sample identity that temporal motion selection needs.
+Blends use material ambient occlusion and compute shadow receiver gradients at their own surface.
+The shadow fit uses whole-mesh bounds, so a non-casting blended slot can widen the fit of a mesh with other shadow-casting slots.
+Each frame it sorts objects back to front by the camera-space depth of each transformed bounds centre, breaking ties by the retained object slot.
+Skinned blended meshes sort by their bind-pose bounds.
+Intersecting meshes and triangles within one mesh are not sorted individually.
+Blends test against the scene depth, do not enter the depth/normal prepass, and default to no forward depth write and no casting shadows.
+Set `SceneBlend::depth_write` or `SceneBlend::cast_shadows` to opt in; shadow casting uses solid geometric coverage and also requires an object that casts shadows.
+Use the material's existing `double_sided` setting when the surface must be visible from both sides.
+
+### Local lights
+
+A lit `RenderScene` accepts up to 256 point and spot lights. Positions and ranges
+are authored in millimetres, and lighting is evaluated in metres. Local lights
+use the stock forward diffuse and GGX specular BRDF for opaque, alpha-masked and blended
+meshes, including cards, skinned meshes and terrain. Each light scales its own
+specular lobe. Water, native 2D draws and custom shader programs do not receive
+these lights. Local lights cast no shadows. Foliage back-scattering and
+thin-surface transmission still use only the sun.
+
+Light and receiver positions use absolute `f32` metres. Each authored light
+position component must lie within ±8,000,000 mm (8 km), where adjacent `f32`
+values are at most 0.489 mm apart. A receiver within the maximum 1 km light
+range can be up to 9 km from the origin on each axis, where spacing reaches
+0.977 mm. These are coordinate spacing limits; transforms and interpolation
+also contribute error. Use coordinates close to the origin for sub-millimetre
+lighting detail.
+
+A mesh receives a light only when their 32-bit masks intersect. Meshes default
+to all bits, and terrain always receives all layers. A zero light mask or zero
+intensity disables the light. Zero sun and ambient irradiance are valid; use a
+black sky and no nonblack environment illumination for local lighting alone.
+
+Distance attenuation is `max(1 - (d / range)^4, 0)^2 * max(d, 0.0001)^(-decay)`.
+Spots also multiply by a cone weight that is 1 inside the inner half-angle and
+0 at and beyond the outer half-angle. Between them, the shader linearly blends
+in unit-vector chord distance (`2 * sin(angle / 2)`) and raises the result to
+the authored angular exponent. At the light's exact position the surface
+contribution is zero because the incoming direction is undefined.
+
+Before the stock mesh, card and terrain forward paths store scene colour, they
+cap the largest absolute RGB component at 65,504, the largest finite
+`Rgba16Float` channel value. The limit applies to the combined colour,
+including sun and local lights, after fog and any shader-side exposure. The
+shader scales all three channels by the same factor to preserve their ratios.
+Alpha is unchanged.
+
+The CPU bins light range bounds on each world axis into 32 slabs. A fragment
+intersects the three candidate bitsets for its world position, then checks
+mask, exact range and cone before evaluating the BRDF. The grid does not
+change as objects, skinning and the camera move. No intersecting light is
+silently dropped. If all 256 ranges overlap or slabs are very coarse, a
+fragment can still check all of them.
 
 ## Frame profiles and post-processing
 
@@ -42,7 +120,7 @@ A renderer is built with one frame profile. Every profile renders 16-bit float r
 - **SSAO**: hemisphere or spiral sampling with a depth-aware filter. It darkens ambient light only.
 - **Screen-space reflections** on opaque surfaces and water, blended with the environment reflection by confidence and roughness.
 
-Vignette, filmic tone curves, color grading beyond exposure, and sorted alpha-blended 3D geometry are not implemented. Requesting one fails with a typed error.
+`SceneHdrPost::grading` supports a linear color scale, per-channel display powers, and an optional vignette that tints and darkens the image. Omitting grading leaves the color unchanged by this stage. The legacy `ScenePostStage::Vignette` entry is rejected with `FrameError::UnsupportedEffect("post-processing")`.
 
 ### Choosing antialiasing
 
@@ -55,7 +133,7 @@ One `AntiAliasing` value holds the choice: an `MsaaSamples` count (`X1`, `X2`, `
 | SMAA 1x | Three full-screen passes after tone mapping, plus two small intermediate targets. | Edges by contrast, blended by the shape of the edge. Near-horizontal, near-vertical and diagonal lines come out cleaner and thin lines stay crisper than with FXAA. |
 | CMAA2 | A buffer clear, three compute passes and one full-screen pass after tone mapping, plus about 32 MB of storage at 1080p. | Edges by contrast, blended by shape, with extra care for text and thin detail. Needs compute shaders. |
 | TAA | One full-screen pass and one texture copy before exposure metering, one `Rgba16Float` history texture, sub-pixel camera jitter and a depth contract (see [Temporal antialiasing](#temporal-antialiasing)). | Accumulates many jittered frames, so it smooths geometry, shader and texture aliasing and thin lines over time. Moving objects soften and can ghost slightly. |
-| CAS (sharpening) | One full-screen pass after the resolve, plus one `Rgba16Float` intermediate. About 0.4 to 0.5 ms at 1920x1080 on a Radeon 780M. | Nothing is smoothed. It restores local contrast that FXAA, SMAA or a soft texture filter removed. |
+| CAS (sharpening) | One full-screen pass after the resolve, with an `Rgba16Float` intermediate. Active FXAA followed by CAS and spatial upscaling reuses the tone target. About 0.4 to 0.5 ms at 1920x1080 on a Radeon 780M. | Nothing is smoothed. It restores local contrast that FXAA, SMAA or a soft texture filter removed. |
 
 MSAA 4x with no post resolve is the usual starting point. Add FXAA when the scene has specular or alpha-tested aliasing that coverage samples do not reach. 1x and 4x work on every adapter. 2x and 8x depend on the adapter and format: a count the adapter cannot render for `Rgba16Float` color and `Depth32Float` depth fails with `PostError::SampleCount` before any target is allocated. It is never reduced to a nearby count. Mesa lavapipe supports 1x, 4x and 8x and rejects 2x.
 

@@ -1,6 +1,5 @@
 //! A render texture's shape: its dimension and volume depth, what the world accepts and what
 //! the snapshot carries to the host.
-use worldrunner_world_simulation::graphics::snapshot_wire::{decode, encode};
 use worldrunner_world_simulation::graphics::{
     GraphicsError, GraphicsSnapshot, MAX_VOLUME_DEPTH, OffscreenWork, TargetRef,
     WorldRenderTexture, WorldSampler, dimension,
@@ -13,6 +12,7 @@ fn shaped(size: [u32; 2], dimension: u32, volume_depth: u32) -> WorldRenderTextu
         height: size[1],
         format: 48,
         depth_bits: 0,
+        depth_stencil_format: 0,
         mip_count: 1,
         srgb: false,
         dimension,
@@ -100,9 +100,17 @@ fn an_update_can_reshape_and_is_checked_the_same_way() {
 #[test]
 fn the_snapshot_carries_the_shape_to_the_host() {
     let mut world = World::new(WorldSettings::default()).unwrap();
-    let id = world
-        .create_render_texture(shaped([8, 4], dimension::TEX_2D_ARRAY, 3))
-        .unwrap();
+    let sampler = WorldSampler {
+        wrap_u: 1,
+        wrap_v: 2,
+        wrap_w: 3,
+        filter: 2,
+        aniso_level: 9,
+        mip_bias: -0.75,
+    };
+    let mut desc = shaped([8, 4], dimension::TEX_2D_ARRAY, 3);
+    desc.sampler = sampler;
+    let id = world.create_render_texture(desc).unwrap();
     world
         .record_offscreen(OffscreenWork::Blit {
             source: worldrunner_world_simulation::graphics::TextureRef::Render(id),
@@ -112,8 +120,8 @@ fn the_snapshot_carries_the_shape_to_the_host() {
         })
         .unwrap();
     let taken = GraphicsSnapshot::take(&mut world).unwrap();
-    let decoded = decode(&encode(&taken).unwrap()).unwrap();
-    let held = &decoded.render_textures[&id];
+    let held = &taken.render_textures[&id];
+    assert_eq!(held.sampler, sampler);
     assert_eq!(
         [held.dimension, held.volume_depth],
         [dimension::TEX_2D_ARRAY, 3]

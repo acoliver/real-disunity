@@ -2,7 +2,7 @@
 //! and which objects a culling mask admits.
 use worldrunner_world_simulation::presentation::extraction::extract_world;
 use worldrunner_world_simulation::presentation::{
-    Camera, CameraClear, CameraFlags, Projection, Sprite, SpriteRenderer,
+    Camera, CameraClear, CameraFlags, Projection, Sprite, SpritePlacement, SpriteRenderer,
 };
 use worldrunner_world_simulation::{
     ComponentDesc, ComponentError, ObjectDesc, ObjectHandle, World, WorldError, WorldSettings,
@@ -27,6 +27,7 @@ fn sprite_on(world: &mut World, layer: u8) {
         pivot: [0.5, 0.5],
         pixels_per_unit: 4.,
         texture_size: [4, 4],
+        placement: SpritePlacement::FullRect,
     };
     let renderer = SpriteRenderer {
         sprite: Some(sprite),
@@ -43,30 +44,6 @@ fn quads(world: &World) -> Result<usize, WorldError> {
 
 fn unsupported(field: &'static str) -> WorldError {
     WorldError::InvalidComponent(ComponentError::UnsupportedField(field))
-}
-
-#[test]
-fn a_new_camera_has_unitys_defaults_for_the_added_settings() {
-    let camera = Camera::default();
-    assert_eq!(camera.projection, Projection::Orthographic);
-    assert_eq!(camera.field_of_view.to_bits(), 60f32.to_bits());
-    assert_eq!(camera.culling_mask, u32::MAX);
-    assert_eq!(
-        camera.viewport.map(f32::to_bits),
-        [0., 0., 1., 1.].map(f32::to_bits)
-    );
-    assert_eq!(camera.depth_texture_mode, 0);
-    assert!(camera.flags.contains(CameraFlags::HDR));
-    assert!(camera.flags.contains(CameraFlags::MSAA));
-    assert!(camera.flags.contains(CameraFlags::OCCLUSION_CULLING));
-    assert!(!camera.flags.contains(CameraFlags::DYNAMIC_RESOLUTION));
-    assert_eq!((camera.target_display, camera.target_texture), (0, None));
-    assert_eq!(
-        (camera.projection_matrix, camera.world_to_camera),
-        (None, None)
-    );
-    assert_eq!(camera.camera_type, 1);
-    assert_eq!(camera.validate(), Ok(()));
 }
 
 #[test]

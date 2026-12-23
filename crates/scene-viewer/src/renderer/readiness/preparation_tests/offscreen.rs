@@ -42,7 +42,8 @@ fn offscreen_preparation_pending_rejects_fitted_generation_without_frame_submiss
     )
     .unwrap()))
         .unwrap();
-    host.readiness.queue.front_mut().unwrap().scene = Some(receive);
+    host.stage_render();
+    host.render.readiness.queue.front_mut().unwrap().scene = Some(receive);
     host.apply(RetainedUpdate::Settings(Box::new(
         crate::renderer::sdsm_tests::fitted_scene()
             .effects()
@@ -54,8 +55,10 @@ fn offscreen_preparation_pending_rejects_fitted_generation_without_frame_submiss
     let device = renderer.context.device().clone();
     let authority = renderer.context.submission().clone();
     let (operations, _image, _runtime) = clearing_operations(&device, &authority);
-    host.admit_offscreen(operations);
-    let packet = std::ptr::from_ref(host.offscreen.as_ref().unwrap());
+    host.offer_program_entries(operations);
+    // The offer moves into the renderer's slot when a frame is staged; the packet stays put there.
+    host.stage_render();
+    let packet = std::ptr::from_ref(host.queued_offscreen_for_test().unwrap());
     let serial = authority.submitted_serial();
     let capture_frame = renderer.streaming.captures.next_frame();
 
@@ -71,14 +74,18 @@ fn assert_preparation_pending(
     serial: u64,
     capture_frame: u64,
 ) {
-    assert!(matches!(renderer.render_retained(host), Ok(false)));
+    assert!(matches!(renderer.render_retained(host), Ok(None)));
     // The new resident flushes its instances, then preparation uploads one terrain batch.
     assert_eq!(renderer.context.submission().submitted_serial(), serial + 2);
     assert_eq!(host.accepted_generation(), 2);
-    assert_eq!(host.readiness.published, 0);
-    assert_eq!(host.readiness.queue.front().unwrap().generation, 1);
+    assert_eq!(host.render.readiness.published, 0);
+    host.stage_render();
+    assert_eq!(host.render.readiness.queue.front().unwrap().generation, 1);
     assert!(renderer.streaming.preparing.is_some());
-    assert!(std::ptr::eq(packet, host.offscreen.as_ref().unwrap()));
+    assert!(std::ptr::eq(
+        packet,
+        host.queued_offscreen_for_test().unwrap()
+    ));
     assert_eq!(renderer.streaming.captures.next_frame(), capture_frame);
     assert!(!renderer.streaming.captures.is_pending());
 }
@@ -99,7 +106,10 @@ fn assert_fitted_rejection(
     assert_eq!(host.ready_generation(), 2);
     assert!(renderer.resident.depth_fitting_enabled());
     assert_eq!(renderer.context.submission().submitted_serial(), serial);
-    assert!(std::ptr::eq(packet, host.offscreen.as_ref().unwrap()));
+    assert!(std::ptr::eq(
+        packet,
+        host.queued_offscreen_for_test().unwrap()
+    ));
     assert_eq!(renderer.streaming.captures.next_frame(), capture_frame);
     assert!(!renderer.streaming.captures.is_pending());
 }

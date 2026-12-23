@@ -77,7 +77,7 @@ pub fn submit<T>(
     let mut frame = authority.begin(&device)?;
     let value = record(runtime, &mut frame)?;
     let index = frame.finish().submit()?;
-    Ok((value, index))
+    Ok((value, index.index().unwrap()))
 }
 
 /// The source image's format for blocks of `bytes` bytes.

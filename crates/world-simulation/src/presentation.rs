@@ -12,7 +12,21 @@ pub struct Sprite {
     pub pivot: [f32; 2],
     pub pixels_per_unit: f32,
     pub texture_size: [u32; 2],
+    /// Placement for authored lists; the stock path uses `rect` as before.
+    pub placement: SpritePlacement,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum SpritePlacement {
+    #[default]
+    FullRect,
+    /// Original pixel size and the texture rect’s offset within it.
+    Trimmed {
+        size: [f32; 2],
+        offset: [f32; 2],
+    },
+    Unsupported,
+}
+
 impl Sprite {
     /// Registers immutable content before sharing it between native renderers.
     pub fn register(mut self) -> Result<Self, WorldError> {
@@ -48,6 +62,12 @@ impl Sprite {
         {
             return Err(invalid());
         }
+        if let SpritePlacement::Trimmed { size, offset } = self.placement
+            && (!size.into_iter().all(|v| v.is_finite() && v > 0.)
+                || !offset.into_iter().all(f32::is_finite))
+        {
+            return Err(invalid());
+        }
         Ok(())
     }
 }
@@ -62,6 +82,10 @@ pub struct SpriteRenderer {
     pub flip_y: bool,
     pub sorting_layer: i32,
     pub sorting_order: i32,
+    pub material: Option<crate::graphics::MaterialId>,
+    pub rendering_layer_mask: u32,
+    pub draw_mode: u32,
+    pub force_rendering_off: bool,
 }
 impl Default for SpriteRenderer {
     fn default() -> Self {
@@ -74,12 +98,29 @@ impl Default for SpriteRenderer {
             flip_y: false,
             sorting_layer: 0,
             sorting_order: 0,
+            material: None,
+            rendering_layer_mask: 1,
+            draw_mode: 0,
+            force_rendering_off: false,
         }
     }
 }
 impl SpriteRenderer {
+    pub(crate) fn shows_in_lists(&self) -> bool {
+        self.enabled && !self.force_rendering_off && self.authored_sprite().is_some()
+    }
+
+    pub(crate) fn authored_sprite(&self) -> Option<Sprite> {
+        self.sprite.filter(|sprite| {
+            self.draw_mode == 0 && sprite.placement != SpritePlacement::Unsupported
+        })
+    }
+
     pub(crate) fn validate(&self) -> Result<(), WorldError> {
         color(self.color)?;
+        if self.draw_mode > 2 {
+            return Err(invalid());
+        }
         if let Some(sprite) = self.sprite {
             sprite.validate()?;
         }
@@ -110,7 +151,15 @@ fn invalid() -> WorldError {
     WorldError::InvalidComponent(ComponentError::InvalidPresentation)
 }
 
+#[cfg(all(test, feature = "ui"))]
+#[path = "presentation/camera_cache_tests.rs"]
+mod camera_cache_tests;
 pub mod extraction;
+#[cfg(feature = "ui")]
+pub mod frame;
+#[cfg(test)]
+#[path = "presentation/presented_camera_tests.rs"]
+mod presented_camera_tests;
 /// Owned linear texels: single-channel coverage/distance bytes or prepared RGBA coverage.
 /// Detached UI draws carry the interpretation of their single-channel texture.
 #[derive(Clone, Debug, PartialEq)]
@@ -142,7 +191,9 @@ impl crate::ComponentDesc {
 
 pub mod camera;
 pub mod camera_data;
+mod dirty_owners;
 pub mod mesh_objects;
+pub(crate) mod sprite_quads;
 pub use camera::{Camera, CameraClear, CameraFlags, Projection};
 pub mod light;
 pub mod light_views;
@@ -150,3 +201,19 @@ pub mod lighting;
 pub use camera_data::UniversalAdditionalCameraData;
 pub use light::{Light, LightBakeType, LightKind, LightSettings, LightShadowMode};
 pub use lighting::{GlobalLight2d, Light2dType, SpriteLighting};
+
+impl crate::World {
+    pub(crate) fn validate_sprite_material(
+        &self,
+        desc: &crate::ComponentDesc,
+        previous: Option<&crate::ComponentDesc>,
+    ) -> Result<(), WorldError> {
+        if let crate::ComponentDesc::Sprite(renderer) = desc
+            && let Some(material) = renderer.material
+            && !matches!(previous, Some(crate::ComponentDesc::Sprite(old)) if old.material == renderer.material)
+        {
+            self.material(material)?;
+        }
+        Ok(())
+    }
+}

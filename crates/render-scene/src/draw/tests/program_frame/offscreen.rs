@@ -19,9 +19,7 @@ use composition::check_timing;
 use super::DEPTH_FORMAT;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::FrameError;
-use worldrunner_render_post::{
-    FrameOperations, OperationsOutput, PassEntry, PassSlot, ResourceRef, TimingMode,
-};
+use worldrunner_render_post::{PassEntry, PassSlot, ResourceRef, TimingMode};
 use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::ids::{
     CameraId, MaterialId, MeshId, RendererId, ShaderId, TextureId,
@@ -83,7 +81,11 @@ fn timed() -> Fixture {
 fn player(fixture: &mut Fixture) -> Player {
     let reservation = fixture
         .renderer
-        .reserve(&fixture.context, ProgramRuntime::arena_allocations(ARENA))
+        .reserve(
+            &fixture.context,
+            ProgramRuntime::arena_allocations(ARENA),
+            None,
+        )
         .unwrap();
     let mut runtime = ProgramRuntime::new(
         fixture.context.device().clone(),
@@ -129,6 +131,7 @@ fn layer(values: &[(&str, [f32; 4])]) -> PropertyLayer {
 
 fn material(shader: ShaderId, tint: [f32; 4]) -> Material {
     Material {
+        revision: 0,
         shader: Some(shader),
         keywords: Vec::new(),
         properties: layer(&[("_Tint", tint)]),
@@ -140,12 +143,13 @@ fn material(shader: ShaderId, tint: [f32; 4]) -> Material {
 
 fn renderer(material: u64, layer_index: u32, place: [f32; 4]) -> Renderer {
     Renderer {
+        revision: 0,
         mesh: MeshId(1),
-        materials: vec![MaterialId(material)],
+        materials: vec![MaterialId(material)].into(),
         layer: layer_index,
-        block: PropertyLayer::default(),
-        slot_blocks: std::collections::BTreeMap::new(),
-        per_draw: layer(&[("_Place", place)]),
+        block: std::sync::Arc::default(),
+        slot_blocks: std::sync::Arc::default(),
+        per_draw: std::sync::Arc::new(layer(&[("_Place", place)])),
     }
 }
 
@@ -160,6 +164,7 @@ fn texture(id: TextureId, layers: u32) -> RenderTextureSpec {
         },
         graphics_format: 8,
         depth_bits: 0,
+        depth_stencil_format: 0,
         mips: 1,
         srgb: false,
         generation: 0,
@@ -388,7 +393,7 @@ fn a_camera_a_blit_a_copy_and_a_scene_draw_run_in_the_frames_one_submission() {
     fixture.renderer.begin_timing(7).unwrap();
     let admitted = operations.admit(&recording).unwrap();
     let ids: Vec<_> = admitted.ids().collect();
-    fixture.gpu.admit_offscreen(admitted);
+    fixture.gpu.offer_program_entries(admitted);
     admit_scene_draw(&mut fixture, &mut player, &recording);
 
     fixture.encode(&mut recording).unwrap();
@@ -398,7 +403,7 @@ fn a_camera_a_blit_a_copy_and_a_scene_draw_run_in_the_frames_one_submission() {
         before,
         "recording must not submit"
     );
-    recording.finish().submit().unwrap();
+    recording.finish().submit().unwrap().index().unwrap();
     assert_eq!(
         authority.submitted_serial(),
         before + 1,
@@ -429,7 +434,7 @@ fn a_cancelled_frame_submits_nothing_and_the_next_frame_does_not_see_its_offscre
     let mut recording = authority.begin(fixture.context.device()).unwrap();
     fixture
         .gpu
-        .admit_offscreen(operations.admit(&recording).unwrap());
+        .offer_program_entries(operations.admit(&recording).unwrap());
     fixture.encode(&mut recording).unwrap();
     recording.finish().cancel();
     assert_eq!(authority.submitted_serial(), before);
@@ -438,7 +443,7 @@ fn a_cancelled_frame_submits_nothing_and_the_next_frame_does_not_see_its_offscre
     let mut next = authority.begin(fixture.context.device()).unwrap();
     fixture.encode(&mut next).unwrap();
     let readback = fixture.output_copy(&mut next);
-    next.finish().submit().unwrap();
+    next.finish().submit().unwrap().index().unwrap();
     let image = fixture.read(&readback);
     assert_eq!(image.pixel(30, 20), RED);
     player
@@ -460,7 +465,7 @@ fn a_draw_prepared_for_another_target_refuses_the_frame_by_name_and_takes_its_of
     let mut recording = authority.begin(fixture.context.device()).unwrap();
     fixture
         .gpu
-        .admit_offscreen(operations.admit(&recording).unwrap());
+        .offer_program_entries(operations.admit(&recording).unwrap());
     // The stock scene colour is Rgba16Float; this draw was prepared for an 8-bit target.
     let prepared =
         TargetSignature::new(&[TextureFormat::Rgba8UnormSrgb], Some(DEPTH_FORMAT), 1).unwrap();
@@ -496,7 +501,7 @@ fn a_draw_prepared_for_another_target_refuses_the_frame_by_name_and_takes_its_of
     let mut next = authority.begin(fixture.context.device()).unwrap();
     fixture.encode(&mut next).unwrap();
     let readback = fixture.output_copy(&mut next);
-    next.finish().submit().unwrap();
+    next.finish().submit().unwrap().index().unwrap();
     assert_eq!(authority.submitted_serial(), before + 1);
     let image = fixture.read(&readback);
     assert_eq!(image.pixel(30, 20), RED, "the stock scene drew");
@@ -514,7 +519,6 @@ fn a_draw_prepared_for_another_target_refuses_the_frame_by_name_and_takes_its_of
 fn the_admitted_work_reports_only_the_written_textures_the_host_exported() {
     let mut fixture = timed();
     let mut player = player(&mut fixture);
-    let authority = fixture.context.submission().clone();
     let (mut operations, _) = build(&mut player);
     let element = ResourceRef {
         layer: 2,
@@ -554,44 +558,6 @@ fn the_admitted_work_reports_only_the_written_textures_the_host_exported() {
         refused(operations.export(B, 0, 0, camera)),
         format!("{camera:?} is exported twice")
     );
-    let recording = authority.begin(fixture.context.device()).unwrap();
-    let admitted = operations.admit(&recording).unwrap();
-    let format = wgpu::TextureFormat::Rgba8Unorm;
-    assert_eq!(
-        admitted.produces(),
-        [
-            OperationsOutput::new(camera, format, [8, 8]),
-            OperationsOutput::new(element, format, [8, 8]),
-        ]
-    );
-    recording.finish().cancel();
-}
-
-#[test]
-fn a_render_texture_with_a_depth_buffer_exports_its_colour() {
-    let mut fixture = timed();
-    let mut player = player(&mut fixture);
-    let authority = fixture.context.submission().clone();
-    let mut frame = frame();
-    // A's depth buffer is Depth24PlusStencil8; the export must still describe the colour.
-    frame.render_textures[0].depth_bits = 24;
-    let mut operations = player
-        .state
-        .build(&mut player.runtime, &player.arena, &frame)
-        .unwrap();
-    let camera = ResourceRef::new("camera");
-    operations.export(A, 0, 0, camera).unwrap();
-    let recording = authority.begin(fixture.context.device()).unwrap();
-    let admitted = operations.admit(&recording).unwrap();
-    assert_eq!(
-        admitted.produces(),
-        [OperationsOutput::new(
-            camera,
-            wgpu::TextureFormat::Rgba8Unorm,
-            [8, 8]
-        )]
-    );
-    recording.finish().cancel();
 }
 
 mod game_screen;

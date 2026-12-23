@@ -15,8 +15,6 @@ use std::sync::Arc;
 
 use glam::Mat4;
 use worldrunner_render_program::ids::TextureId;
-use worldrunner_render_program::layers::PropertyLayer;
-use worldrunner_render_program::layers::TextureInput;
 use worldrunner_render_program::unity::offscreen::frame::Attachment;
 use worldrunner_render_program::unity::offscreen::frame::Attachments;
 use worldrunner_render_program::unity::offscreen::frame::Clear;
@@ -28,37 +26,53 @@ use worldrunner_world_simulation::ComponentHandle;
 use worldrunner_world_simulation::graphics::CameraBuffers;
 use worldrunner_world_simulation::graphics::MAX_COLOR_TARGETS;
 use worldrunner_world_simulation::graphics::OffscreenWork;
-use worldrunner_world_simulation::graphics::PropertyValue as WorldValue;
 use worldrunner_world_simulation::graphics::RendererListDesc;
 use worldrunner_world_simulation::graphics::TargetRef;
-use worldrunner_world_simulation::graphics::TextureRef;
 use worldrunner_world_simulation::graphics::WorldRenderTexture;
 use worldrunner_world_simulation::graphics::WorldSampler;
 use worldrunner_world_simulation::graphics::dimension;
 
-use super::assets::sampler_of_world;
+use super::builtins::ProjectionTarget;
 use super::frame::Mapper;
 use super::frame::RendererSkip;
 use super::frame::Skip;
 use super::ids;
-use super::properties::set_value;
+use super::mesh_draw::MeshDraw;
 use super::raster::RasterScript;
+use super::record_set::RecordSet;
+
+mod globals;
+use globals::Globals;
+mod view_cache;
+use view_cache::ViewCache;
 
 /// The temporary render textures of a frame: the live one under each property name id, and every
 /// allocation's description. An id is the name id and the number of allocations of that name before
 /// it in the frame, so a name allocated again gets another texture.
 #[derive(Default)]
+pub(super) struct TemporaryIds {
+    allocations: BTreeMap<i32, u32>,
+}
+
+impl TemporaryIds {
+    pub(super) fn allocate(&mut self, name_id: i32) -> TextureId {
+        let count = self.allocations.entry(name_id).or_default();
+        let id = ids::temporary(name_id, *count);
+        *count += 1;
+        id
+    }
+}
+
+#[derive(Default)]
 pub(super) struct Temporaries {
     live: BTreeMap<i32, TextureId>,
-    allocations: BTreeMap<i32, u32>,
+    ids: TemporaryIds,
     pub(super) described: BTreeMap<TextureId, WorldRenderTexture>,
 }
 
 impl Temporaries {
     fn allocate(&mut self, name_id: i32, desc: WorldRenderTexture) -> TextureId {
-        let count = self.allocations.entry(name_id).or_default();
-        let id = ids::temporary(name_id, *count);
-        *count += 1;
+        let id = self.ids.allocate(name_id);
         self.live.insert(name_id, id);
         self.described.insert(id, desc);
         id
@@ -76,13 +90,13 @@ impl Temporaries {
 /// The temporary render textures that `work` allocates, which the host keeps for the frame.
 #[must_use]
 pub fn temporary_ids(work: &[OffscreenWork]) -> BTreeSet<TextureId> {
-    let mut temporaries = Temporaries::default();
-    for command in work {
-        if let OffscreenWork::AllocateTemporary { name_id, desc } = command {
-            temporaries.allocate(*name_id, *desc);
-        }
-    }
-    temporaries.described.into_keys().collect()
+    let mut ids = TemporaryIds::default();
+    work.iter()
+        .filter_map(|command| match command {
+            OffscreenWork::AllocateTemporary { name_id, .. } => Some(ids.allocate(*name_id)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The `GraphicsFormat` of the screen's colour: four 8-bit channels stored sRGB.
@@ -104,6 +118,7 @@ impl Screen {
             height,
             format: SCREEN_COLOR_FORMAT,
             depth_bits: SCREEN_DEPTH_BITS,
+            depth_stencil_format: 0,
             mip_count: 1,
             auto_generate_mips: false,
             srgb: true,
@@ -125,7 +140,8 @@ impl Screen {
 /// and the projection (column-major OpenGL matrices, as the world holds them) the draws use, and
 /// the camera's rectangle of its target.
 pub(super) struct CameraSetup {
-    pub(super) target: TargetRef,
+    target: TargetRef,
+    pub(super) destination: ProjectionTarget,
     /// The buffers the camera drew into when the script set it up, which are its target when it
     /// has them.
     pub(super) buffers: Option<CameraBuffers>,
@@ -150,16 +166,8 @@ pub(super) fn covers(rect: [f32; 4], size: [u32; 2]) -> bool {
     x <= 0.0 && y <= 0.0 && x + width >= target_width && y + height >= target_height
 }
 
-/// The global values and keywords as the commands left them, and whether a record has yet to
-/// carry the change.
-struct Globals {
-    layer: PropertyLayer,
-    keywords: BTreeSet<String>,
-    dirty: bool,
-}
-
 /// The renderers a culling record sorted, as indices into the snapshot's renderers.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Culled {
     /// The renderers of the layer mask inside the view volume: what a drawing list draws from.
     pub(super) kept: Vec<usize>,
@@ -179,6 +187,7 @@ pub(super) struct Script {
     /// The scissor and the depth bias of the draws that follow.
     pub(super) raster: RasterScript,
     pub(super) camera: Option<CameraSetup>,
+    views: ViewCache,
     globals: Globals,
     pub(super) temporaries: Temporaries,
     /// The renderers each culling record's layer mask kept, as indices into the snapshot's
@@ -188,9 +197,9 @@ pub(super) struct Script {
     /// The culling mask each culling record gave, which picks the main light of its draws.
     pub(super) cull_masks: BTreeMap<u64, u32>,
     /// The renderer lists made so far.
-    pub(super) lists: BTreeMap<u64, RendererListDesc>,
+    pub(super) lists: BTreeMap<u64, Arc<RendererListDesc>>,
     /// The renderers a list asked the frame to hold, and whether it could.
-    pub(super) renderers: BTreeMap<usize, Result<(), RendererSkip>>,
+    pub(super) renderers: Vec<Option<Result<(), RendererSkip>>>,
     /// How many mesh draws have made a renderer of their own.
     pub(super) mesh_draws: u64,
     /// The screen of the host, if it has one.
@@ -199,26 +208,19 @@ pub(super) struct Script {
 
 impl Script {
     /// The state at the start of a frame, with the globals the world holds.
-    pub(super) fn new(
-        globals: PropertyLayer,
-        keywords: &[String],
-        screen: Option<[u32; 2]>,
-    ) -> Self {
+    pub(super) fn new(globals: Arc<GlobalState>, screen: Option<[u32; 2]>) -> Self {
         Self {
             target: None,
             viewport: None,
             raster: RasterScript::default(),
             camera: None,
-            globals: Globals {
-                layer: globals,
-                keywords: keywords.iter().cloned().collect(),
-                dirty: false,
-            },
+            views: ViewCache::default(),
+            globals: Globals::new(globals),
             temporaries: Temporaries::default(),
             culls: BTreeMap::new(),
             cull_masks: BTreeMap::new(),
             lists: BTreeMap::new(),
-            renderers: BTreeMap::new(),
+            renderers: Vec::new(),
             mesh_draws: 0,
             screen: screen.map(Screen::new),
         }
@@ -231,6 +233,7 @@ pub(super) fn kind(work: &OffscreenWork) -> &'static str {
         OffscreenWork::CameraRender { .. } => "CameraRender",
         OffscreenWork::Blit { .. } => "Blit",
         OffscreenWork::CopyTexture { .. } => "CopyTexture",
+        OffscreenWork::CopyTextureRegion { .. } => "CopyTextureRegion",
         OffscreenWork::Dispatch { .. } => "Dispatch",
         OffscreenWork::SetRenderTarget { .. } => "SetRenderTarget",
         OffscreenWork::ClearRenderTarget { .. } => "ClearRenderTarget",
@@ -249,6 +252,7 @@ pub(super) fn kind(work: &OffscreenWork) -> &'static str {
         OffscreenWork::DisableScissor => "DisableScissor",
         OffscreenWork::SetDepthBias { .. } => "SetDepthBias",
         OffscreenWork::DrawMesh { .. } => "DrawMesh",
+        OffscreenWork::DrawMeshIndirect { .. } => "DrawMeshIndirect",
         OffscreenWork::DrawMeshBatch { .. } => "DrawMeshBatch",
         OffscreenWork::DrawProcedural { .. } => "DrawProcedural",
         OffscreenWork::GenerateMips { .. } => "GenerateMips",
@@ -257,7 +261,7 @@ pub(super) fn kind(work: &OffscreenWork) -> &'static str {
 
 impl Mapper<'_> {
     /// Runs a command that sets the running state or makes a record from it.
-    pub(super) fn command(&mut self, work: &OffscreenWork) -> Result<Vec<Record>, Skip> {
+    pub(super) fn command(&mut self, work: &OffscreenWork) -> Result<RecordSet, Skip> {
         match work {
             OffscreenWork::SetRenderTarget { .. }
             | OffscreenWork::SetGlobal(_)
@@ -272,7 +276,7 @@ impl Mapper<'_> {
             | OffscreenWork::DisableScissor
             | OffscreenWork::SetDepthBias { .. } => {
                 self.set_state(work)?;
-                Ok(Vec::new())
+                Ok(RecordSet::None)
             }
             OffscreenWork::ClearRenderTarget {
                 color,
@@ -282,9 +286,12 @@ impl Mapper<'_> {
                 depth_value,
                 stencil_value,
             } => self.clear(
-                (*color, *depth, *stencil),
+                *color,
+                *depth,
+                *stencil,
                 *value,
-                (*depth_value, *stencil_value),
+                *depth_value,
+                *stencil_value,
             ),
             OffscreenWork::DrawRendererList { list } => self.draw_list(*list),
             OffscreenWork::DrawMesh {
@@ -296,18 +303,24 @@ impl Mapper<'_> {
                 block,
                 instances,
             } => self.draw_mesh(
-                (*mesh, *submesh),
+                MeshDraw {
+                    mesh: *mesh,
+                    submesh: *submesh,
+                    material: *material,
+                    pass: *pass,
+                },
                 matrix,
-                (*material, *pass),
-                (block.as_deref(), *instances),
+                block.as_deref(),
+                *instances,
             ),
+            OffscreenWork::DrawMeshIndirect { .. } => self.draw_mesh_indirect_work(work),
             OffscreenWork::DrawMeshBatch {
                 mesh,
                 material,
                 submesh,
                 pass,
                 batch,
-            } => self.draw_mesh_batch((*mesh, *submesh), (*material, *pass), batch),
+            } => self.draw_mesh_batch(*mesh, *submesh, *material, *pass, batch),
             OffscreenWork::DrawProcedural {
                 matrix,
                 material,
@@ -326,6 +339,7 @@ impl Mapper<'_> {
             | OffscreenWork::Cull { .. }
             | OffscreenWork::Blit { .. }
             | OffscreenWork::CopyTexture { .. }
+            | OffscreenWork::CopyTextureRegion { .. }
             | OffscreenWork::Dispatch { .. }
             | OffscreenWork::ReadPixels { .. } => {
                 unreachable!("{} is mapped elsewhere", kind(work))
@@ -343,29 +357,9 @@ impl Mapper<'_> {
                 face,
                 slice,
             } => self.set_render_target(color, depth.as_ref(), (*mip, *face, *slice))?,
-            OffscreenWork::SetGlobal(value) => {
-                if let WorldValue::Texture(name, _) = value {
-                    self.report.global_reads.set.insert(name.clone());
-                }
-                let temporary = self.temporary_global(value)?;
-                let globals = &mut self.script.globals;
-                match temporary {
-                    Some((name, input)) => {
-                        globals.layer.none_textures.remove(&name);
-                        globals.layer.textures.insert(name, input);
-                    }
-                    None => set_value(&mut globals.layer, value, &mut self.textures),
-                }
-                globals.dirty = true;
-            }
+            OffscreenWork::SetGlobal(value) => self.set_global(value)?,
             OffscreenWork::SetGlobalKeyword { name, enabled } => {
-                let globals = &mut self.script.globals;
-                let changed = if *enabled {
-                    globals.keywords.insert(name.clone())
-                } else {
-                    globals.keywords.remove(name)
-                };
-                globals.dirty |= changed;
+                self.set_global_keyword(name, *enabled);
             }
             OffscreenWork::AllocateTemporary { name_id, desc } => {
                 self.script.temporaries.allocate(*name_id, *desc);
@@ -381,7 +375,14 @@ impl Mapper<'_> {
                 projection,
                 target,
                 buffers,
-            } => self.setup_camera(*camera, (view, projection), (*target, *buffers))?,
+                bind_targets,
+            } => self.setup_camera(
+                *camera,
+                (view, projection),
+                *target,
+                *buffers,
+                *bind_targets,
+            )?,
             OffscreenWork::CreateRendererList { id, desc } => self.create_list(*id, desc),
             OffscreenWork::SetViewProjection { view, projection } => {
                 self.set_view_projection(view, projection);
@@ -393,42 +394,6 @@ impl Mapper<'_> {
         Ok(())
     }
 
-    /// The globals record that carries the changes since the last one, if there are any.
-    pub(super) fn pending_globals(&mut self) -> Option<Record> {
-        let globals = &mut self.script.globals;
-        if !globals.dirty {
-            return None;
-        }
-        globals.dirty = false;
-        Some(Record::Globals(Arc::new(GlobalState {
-            values: globals.layer.clone(),
-            keywords: globals.keywords.iter().cloned().collect(),
-        })))
-    }
-
-    /// The name and input of a global texture that names a temporary render texture, read with the
-    /// sampler it was allocated with; `None` for any other value.
-    fn temporary_global(&self, value: &WorldValue) -> Result<Option<(String, TextureInput)>, Skip> {
-        let WorldValue::Texture(name, slot) = value else {
-            return Ok(None);
-        };
-        let TextureRef::Temporary(name_id) = slot.texture else {
-            return Ok(None);
-        };
-        let texture = self
-            .script
-            .temporaries
-            .resolve(name_id)
-            .ok_or(Skip::UnknownTemporary)?;
-        let sampler = self
-            .script
-            .temporaries
-            .described
-            .get(&texture)
-            .map(|desc| sampler_of_world(&desc.sampler));
-        Ok(Some((name.clone(), TextureInput { texture, sampler })))
-    }
-
     /// The texture a target names for `role`, or `None` for no target. The camera target is the
     /// target of the camera set up, and the screen when that camera has no texture or none is set
     /// up.
@@ -436,7 +401,7 @@ impl Mapper<'_> {
         match *target {
             TargetRef::None => Ok(None),
             TargetRef::Render(id) => {
-                if self.snapshot.render_textures.contains_key(&id) {
+                if self.textures.render.get(id).is_some() {
                     Ok(Some(ids::render_texture(id)))
                 } else {
                     Err(Skip::StaleTarget)
@@ -540,9 +505,8 @@ impl Mapper<'_> {
     /// What a texture of the frame is: a temporary the commands allocated, the screen or a render
     /// texture of the snapshot.
     pub(super) fn described(&self, texture: TextureId) -> Option<&WorldRenderTexture> {
-        self.held(texture).or_else(|| {
-            ids::render_texture_of(texture).and_then(|id| self.snapshot.render_textures.get(&id))
-        })
+        self.held(texture)
+            .or_else(|| ids::render_texture_of(texture).and_then(|id| self.textures.render.get(id)))
     }
 
     /// What a texture the frame holds is: a temporary the commands allocated or the screen.
@@ -646,45 +610,58 @@ impl Mapper<'_> {
 
     fn clear(
         &self,
-        (color, depth, stencil): (bool, bool, bool),
+        color: bool,
+        depth: bool,
+        stencil: bool,
         value: [f32; 4],
-        (depth_value, stencil_value): (f32, u32),
-    ) -> Result<Vec<Record>, Skip> {
+        depth_value: f32,
+        stencil_value: u32,
+    ) -> Result<RecordSet, Skip> {
         let target = self.bound_target()?;
         if !(color || depth || stencil) {
-            return Ok(Vec::new());
+            return Ok(RecordSet::None);
         }
-        Ok(vec![Record::Clear {
+        Ok(RecordSet::One(Record::Clear {
             target,
             clear: Clear {
                 color: color.then(|| value.map(f64::from)),
                 depth: depth.then_some(depth_value),
                 stencil: stencil.then_some(stencil_value),
             },
-        }])
+        }))
     }
 
-    /// Sets up the camera. When its target is a texture, or it has buffers, the draws after this go
-    /// to it; buffers that cannot be drawn into together refuse the setup and leave the draws
-    /// with no target.
+    /// Both setup calls supply the camera destination. Only the context setup replaces the
+    /// attachments and the state used to bind `CameraTarget` later.
     fn setup_camera(
         &mut self,
         camera: ComponentHandle,
         (view, projection): (&[f32; 16], &[f32; 16]),
-        (target, buffers): (TargetRef, Option<CameraBuffers>),
+        target: TargetRef,
+        buffers: Option<CameraBuffers>,
+        bind_targets: bool,
     ) -> Result<(), Skip> {
-        // The world copies the cameras that camera renders name, so a camera set up alone may be
-        // absent; it then has the whole target.
-        let held = self.snapshot.cameras.get(&camera);
-        let viewport = held.map_or([0.0, 0.0, 1.0, 1.0], |held| held.settings.viewport);
-        self.script.camera = Some(CameraSetup {
-            target,
-            buffers,
-            view: Mat4::from_cols_array(view),
-            projection: Mat4::from_cols_array(projection),
-            viewport,
-            half_height: held.map(|held| held.settings.half_height),
-        });
+        let destination = if buffers.is_some()
+            || matches!(target, TargetRef::Render(_) | TargetRef::Temporary(_))
+        {
+            ProjectionTarget::Texture
+        } else {
+            ProjectionTarget::Screen
+        };
+        let held = self.snapshot.cameras.get(&camera).map(|held| held.settings);
+        let setup = self.set_view_projection(view, projection);
+        setup.destination = destination;
+        if !bind_targets {
+            return Ok(());
+        }
+        setup.target = target;
+        setup.buffers = buffers;
+        setup.viewport = held.map_or([0.0, 0.0, 1.0, 1.0], |camera| camera.viewport);
+        setup.half_height = held.map(|camera| camera.half_height);
+        self.bind_camera_target(target, buffers.is_some())
+    }
+
+    fn bind_camera_target(&mut self, target: TargetRef, has_buffers: bool) -> Result<(), Skip> {
         self.script.viewport = None;
         self.script.raster.end_scissor();
         // A target that cannot be named leaves nothing bound, so the next clear or draw is refused
@@ -695,7 +672,7 @@ impl Mapper<'_> {
                 self.script.target = None;
                 // A camera of a screen the host lacks or of a texture that is gone has no target
                 // to bind; only buffers that cannot be named refuse the setup.
-                return if buffers.is_none() { Ok(()) } else { Err(skip) };
+                return if has_buffers { Err(skip) } else { Ok(()) };
             }
         };
         if let Err(skip) = self.check_colors(&set.colors, 0) {
@@ -717,27 +694,27 @@ impl Mapper<'_> {
 
     /// Replaces the view and projection of the camera set up, keeping its target and viewport.
     /// Before any setup the matrices go with the camera target and the whole viewport.
-    fn set_view_projection(&mut self, view: &[f32; 16], projection: &[f32; 16]) {
+    fn set_view_projection(
+        &mut self,
+        view: &[f32; 16],
+        projection: &[f32; 16],
+    ) -> &mut CameraSetup {
         let (view, projection) = (
             Mat4::from_cols_array(view),
             Mat4::from_cols_array(projection),
         );
-        match &mut self.script.camera {
-            Some(setup) => {
-                setup.view = view;
-                setup.projection = projection;
-            }
-            none => {
-                *none = Some(CameraSetup {
-                    target: TargetRef::CameraTarget,
-                    buffers: None,
-                    view,
-                    projection,
-                    viewport: [0.0, 0.0, 1.0, 1.0],
-                    half_height: None,
-                });
-            }
-        }
+        let setup = self.script.camera.get_or_insert(CameraSetup {
+            target: TargetRef::CameraTarget,
+            destination: ProjectionTarget::Screen,
+            buffers: None,
+            view,
+            projection,
+            viewport: [0.0, 0.0, 1.0, 1.0],
+            half_height: None,
+        });
+        setup.view = view;
+        setup.projection = projection;
+        setup
     }
 
     /// The specs of the render textures the frame holds (its temporaries and the screen) that
@@ -747,14 +724,9 @@ impl Mapper<'_> {
             .filter_map(|id| {
                 let desc = self.held(*id)?;
                 Some(RenderTextureSpec {
-                    id: *id,
-                    size: [desc.width, desc.height],
                     dimension: RenderDimension::D2,
-                    graphics_format: desc.format,
-                    depth_bits: u8::try_from(desc.depth_bits).unwrap_or(u8::MAX),
-                    mips: desc.mip_count,
-                    srgb: desc.srgb,
                     generation: 0,
+                    ..super::frame::texture_spec(*id, desc)
                 })
             })
             .collect()

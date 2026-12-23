@@ -11,7 +11,7 @@ fn live_2d_text_append_includes_generated_underlines() {
         .unwrap();
     let ui = plan(&world, &router, &fonts);
     let mut frame = extract_world(&world, [100, 100]).unwrap();
-    append_ui(&mut frame, ui).unwrap();
+    append_ui(&mut frame, &ui).unwrap();
     assert_eq!(frame.quads.len(), 6);
     assert_eq!(
         frame.quads.iter().filter(|q| q.texture.is_none()).count(),
@@ -185,7 +185,13 @@ fn link_ids_invalidate_the_layout_cache_and_duplicate_ids_fail() {
             _ => None,
         })
         .unwrap();
-    let first = fonts.layout(&run, Vec2::new(30., 60.)).unwrap();
+    let first = fonts
+        .layout(
+            &run,
+            Vec2::new(30., 60.),
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     let stats = fonts.cache_stats();
     for _ in 0..3 {
         plan(&w, &r, &fonts);
@@ -193,7 +199,13 @@ fn link_ids_invalidate_the_layout_cache_and_duplicate_ids_fail() {
     assert_eq!(fonts.cache_stats(), stats);
     let mut changed = run;
     changed.spans[0].link = Some(UiLinkId(8));
-    let next = fonts.layout(&changed, Vec2::new(30., 60.)).unwrap();
+    let next = fonts
+        .layout(
+            &changed,
+            Vec2::new(30., 60.),
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     assert!(!Arc::ptr_eq(&first, &next));
     assert_eq!(next.glyphs[0].link, Some(UiLinkId(8)));
     changed.spans[0].range = 0..2;
@@ -203,7 +215,11 @@ fn link_ids_invalidate_the_layout_cache_and_duplicate_ids_fail() {
         link: Some(UiLinkId(8)),
     });
     assert_eq!(
-        fonts.layout(&changed, Vec2::new(30., 60.)),
+        fonts.layout(
+            &changed,
+            Vec2::new(30., 60.),
+            worldrunner_world_simulation::ui::GlyphRaster::default()
+        ),
         Err(UiError::InvalidText)
     );
     assert!(r.controls.contains_key(&text));

@@ -1,12 +1,20 @@
 //! The mesh renderers a frame shows, for a host that draws 3D objects next to the sprites.
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
-use super::extraction::{selected_camera, view_basis};
+use glam::Mat4;
+
+use super::extraction::{ScreenCamera, view_basis};
+use crate::graphics::draw_placement::DrawPlacement;
 use crate::graphics::{
     BASE_COLOR, MAIN_COLOR, MAIN_TEXTURE, MaterialId, ShaderProperties, TextureRef,
 };
 use crate::shadows::SHADOWS_ONLY;
-use crate::{ComponentDesc, DrawnMaterial, ObjectHandle, World, WorldError};
+use crate::{
+    ComponentDesc, ComponentSnapshot, DrawnMaterial, MeshRenderer, ObjectHandle, World, WorldError,
+};
+
+mod cache;
+pub(crate) use cache::MeshObjectCache;
 
 /// One mesh renderer a frame shows.
 #[derive(Clone, Debug, PartialEq)]
@@ -21,7 +29,8 @@ pub struct MeshObject {
     /// live material draws with that material's current colour and main texture, as the slot's
     /// own property block and then the renderer's property block override them; any other slot
     /// draws white with no texture.
-    pub slots: Vec<DrawnMaterial>,
+    /// Shared, so a reader that copies the row out copies no slots.
+    pub slots: std::sync::Arc<[DrawnMaterial]>,
     /// The layer of the renderer's object, which a camera's culling mask tests.
     pub layer: u32,
     /// The world material of each slot, one per slot in the order of `slots`. A slot has none
@@ -45,48 +54,99 @@ pub struct MeshObject {
 /// where its root bone puts it, and is left out when its skin names no root bone that is in the
 /// world.
 pub fn extract_mesh_objects(world: &World) -> Result<Vec<MeshObject>, WorldError> {
-    let camera = selected_camera(world, world.published_components())?.map(|(_, camera)| camera);
-    let basis = view_basis();
-    let mut objects = Vec::new();
-    for component in world.published_components() {
-        let ComponentDesc::MeshRenderer(renderer) = &component.desc else {
-            continue;
-        };
-        let shown = renderer.shows() && renderer.shadow_casting_mode != SHADOWS_ONLY;
-        let Some(mesh) = world
-            .renderer_mesh(component.object, renderer)
-            .filter(|_| shown)
-        else {
-            continue;
-        };
-        let Some(placement) = world.renderer_placement(component.object, renderer)? else {
-            continue;
-        };
-        let layer = world.object(component.object)?.layer;
-        if !world.active_in_hierarchy(component.object)?
-            || camera.is_some_and(|camera| !camera.sees_layer(layer))
-        {
-            continue;
+    Ok(extract_mesh_objects_in(&ScreenCamera::new(world))?
+        .into_iter()
+        .map(Arc::unwrap_or_clone)
+        .collect())
+}
+
+pub(super) fn extract_mesh_objects_in(
+    screen: &ScreenCamera<'_>,
+) -> Result<Vec<Arc<MeshObject>>, WorldError> {
+    let mask = screen
+        .selected()?
+        .map_or(u32::MAX, |selected| selected.camera.culling_mask);
+    let world = screen.world;
+    let mut extraction = MeshExtraction::new(world, mask);
+    // Staged edits have no committed events. Interpolated poses can change with the clock
+    // alone. Neither observation can populate the committed cache.
+    if world.staging.is_some() || world.has_step_poses() {
+        return Ok(extraction.read_all()?.into_iter().map(Arc::new).collect());
+    }
+    let objects = world.mesh_objects.extract(&mut extraction)?;
+    #[cfg(any(test, all(debug_assertions, feature = "verify-mesh-extraction")))]
+    if verify_mesh_extraction() {
+        let full = extraction.read_all()?;
+        assert!(
+            objects.iter().map(Arc::as_ref).eq(&full),
+            "incremental mesh extraction diverged: cached {objects:?}, fresh {full:?}"
+        );
+    }
+    Ok(objects)
+}
+
+#[cfg(any(test, all(debug_assertions, feature = "verify-mesh-extraction")))]
+fn verify_mesh_extraction() -> bool {
+    #[cfg(test)]
+    if RECOMPUTED.get().is_some() {
+        return false;
+    }
+    true
+}
+
+struct MeshExtraction<'a> {
+    world: &'a World,
+    mask: u32,
+    basis: Mat4,
+    placements: DrawPlacement,
+}
+
+impl<'a> MeshExtraction<'a> {
+    fn new(world: &'a World, mask: u32) -> Self {
+        Self {
+            world,
+            mask,
+            basis: view_basis(),
+            placements: DrawPlacement::new(),
         }
-        let materials: Vec<Option<MaterialId>> = (0..renderer.material_count as usize)
-            .map(|slot| live_material(world, renderer.slot_materials.get(slot).copied().flatten()))
-            .collect();
-        let slots = materials
-            .iter()
-            .enumerate()
-            .map(|(slot, material)| {
-                let blocks = [
-                    u32::try_from(slot)
-                        .ok()
-                        .and_then(|slot| renderer.slot_blocks.get(&slot)),
-                    renderer.property_block.as_ref(),
-                ];
-                drawn_slot(world, *material, blocks)
-            })
-            .collect();
-        objects.push(MeshObject {
-            object: component.object,
-            local_to_world: (basis * placement).to_cols_array(),
+    }
+
+    fn read_all(&self) -> Result<Vec<MeshObject>, WorldError> {
+        let mut fresh = Self::new(self.world, self.mask);
+        let mut objects = Vec::new();
+        for (component, renderer) in renderers(self.world.published_components()) {
+            objects.extend(fresh.entry(component.object, renderer)?);
+        }
+        Ok(objects)
+    }
+
+    fn entry(
+        &mut self,
+        object: ObjectHandle,
+        renderer: &MeshRenderer,
+    ) -> Result<Option<MeshObject>, WorldError> {
+        #[cfg(test)]
+        if let Some(count) = RECOMPUTED.get() {
+            RECOMPUTED.set(Some(count + 1));
+        }
+        if !renderer.shows() || renderer.shadow_casting_mode == SHADOWS_ONLY {
+            return Ok(None);
+        }
+        let world = self.world;
+        let Some(mesh) = world.renderer_mesh(object, renderer) else {
+            return Ok(None);
+        };
+        let Some(placement) = self.placements.mesh(world, object, renderer)? else {
+            return Ok(None);
+        };
+        let layer = world.object(object)?.layer;
+        if !world.active_in_hierarchy(object)? || self.mask & (1 << layer) == 0 {
+            return Ok(None);
+        }
+        let (materials, slots) = drawn_slots(world, renderer);
+        Ok(Some(MeshObject {
+            object,
+            local_to_world: (self.basis * placement).to_cols_array(),
             mesh,
             slots,
             layer: u32::from(layer),
@@ -94,9 +154,40 @@ pub fn extract_mesh_objects(world: &World) -> Result<Vec<MeshObject>, WorldError
             render_queue: renderer.render_queue,
             property_block: renderer.property_block.clone(),
             slot_blocks: renderer.slot_blocks.clone(),
-        });
+        }))
     }
-    Ok(objects)
+}
+
+fn renderers<'a>(
+    components: impl Iterator<Item = &'a ComponentSnapshot>,
+) -> impl Iterator<Item = (&'a ComponentSnapshot, &'a MeshRenderer)> {
+    components.filter_map(|component| match &component.desc {
+        ComponentDesc::MeshRenderer(renderer) => Some((component, renderer)),
+        _ => None,
+    })
+}
+
+fn drawn_slots(
+    world: &World,
+    renderer: &MeshRenderer,
+) -> (Vec<Option<MaterialId>>, std::sync::Arc<[DrawnMaterial]>) {
+    let materials: Vec<_> = (0..renderer.material_count as usize)
+        .map(|slot| live_material(world, renderer.slot_materials.get(slot).copied().flatten()))
+        .collect();
+    let slots = materials
+        .iter()
+        .enumerate()
+        .map(|(slot, material)| {
+            let blocks = [
+                u32::try_from(slot)
+                    .ok()
+                    .and_then(|slot| renderer.slot_blocks.get(&slot)),
+                renderer.property_block.as_ref(),
+            ];
+            drawn_slot(world, *material, blocks)
+        })
+        .collect();
+    (materials, slots)
 }
 
 fn live_material(world: &World, material: Option<MaterialId>) -> Option<MaterialId> {
@@ -136,3 +227,12 @@ fn drawn_slot(
     };
     DrawnMaterial { color, texture }
 }
+
+#[cfg(test)]
+std::thread_local! {
+    static RECOMPUTED: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+#[path = "mesh_objects_tests.rs"]
+mod tests;

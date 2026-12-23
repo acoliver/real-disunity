@@ -15,7 +15,7 @@ pub enum SceneContourBlend {
     Additive,
 }
 
-/// Optional interior effect, with linear RGBA and ratios in millionths.
+/// Optional interior effect, with display sRGB/alpha and ratios in millionths.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SceneContourFill {
     pub filler_color_micro: [u32; 4],
@@ -65,7 +65,8 @@ impl SceneContourFill {
 pub struct SceneContourStyle {
     /// Outer radius in reference pixels, in millionths, within 0..=32 pixels.
     pub size_micro: u32,
-    /// Linear RGB within 0..=16 and alpha within 0..=1, all in millionths.
+    /// Display sRGB within 0..=16 and alpha within 0..=1, all in millionths.
+    /// RGB above one supports additive display headroom; output formats may clamp it.
     pub color_micro: [u32; 4],
     pub blend: SceneContourBlend,
     /// Zero means steady. Nonzero periods use the frame animation clock.
@@ -107,7 +108,8 @@ impl SceneContourStyle {
     }
 }
 
-/// Owned style table. Entry zero is always absent; unreferenced styles cost no GPU work.
+/// Owned style table. Entry zero is absent. Without live member objects, the table alone
+/// allocates no contour targets and schedules no contour passes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneContours {
     reference_extent: [u32; 2],
@@ -148,6 +150,11 @@ impl SceneContours {
     }
     pub fn styles(&self) -> &[Option<SceneContourStyle>; 256] {
         &self.styles
+    }
+
+    /// Whether any nonzero ID has a style, which is the only way an object can carry one.
+    pub fn defines_styles(&self) -> bool {
+        self.styles.iter().any(Option::is_some)
     }
 
     pub fn validate(&self) -> Result<(), SceneValidationError> {
@@ -195,7 +202,7 @@ impl SceneEffects {
 
 fn color(value: [u32; 4]) -> Result<(), SceneValidationError> {
     for component in &value[..3] {
-        require_range("contour linear RGB", u64::from(*component), 0, 16 * UNIT)?;
+        require_range("contour display RGB", u64::from(*component), 0, 16 * UNIT)?;
     }
     require_range("contour alpha", u64::from(value[3]), 0, UNIT)
 }

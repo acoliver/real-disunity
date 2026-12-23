@@ -79,32 +79,16 @@ fn made(
     let mut adapted = rig.adapter.adapt(
         &snapshot,
         &Quad,
-        (&mut rig.state, &mut rig.runtime),
-        (false, &std::collections::BTreeMap::new()),
+        &mut super::super::adapter::Gpu {
+            state: &mut rig.state,
+            runtime: &mut rig.runtime,
+        },
+        false,
+        &std::collections::BTreeMap::new(),
         Settling::Wait,
     );
     build(&mut rig.state, &mut rig.runtime, &rig.arena, &mut adapted).unwrap();
     adapted
-}
-
-#[test]
-fn an_array_record_of_four_layers_is_made_with_four_layers_before_a_kernel_touches_it() {
-    let mut rig = Rig::new();
-    let mut world = world();
-    let layers = shaped_target(&mut world, (RGBA8, 1), (dimension::TEX_2D_ARRAY, 4));
-    let plain = target(&mut world, RGBA8);
-    world
-        .request_texture_pixels(layers, 0, 0, SIDE, SIDE)
-        .unwrap();
-    world
-        .request_texture_pixels(plain, 0, 0, SIDE, SIDE)
-        .unwrap();
-
-    made(&mut rig, &mut world);
-
-    let dimension_of = |id| rig.state.texture_dimension(ids::render_texture(id));
-    assert_eq!(dimension_of(layers), Some(RenderDimension::D2Array(4)));
-    assert_eq!(dimension_of(plain), Some(RenderDimension::D2));
 }
 
 #[test]
@@ -147,12 +131,21 @@ fn a_dimension_code_the_world_does_not_define_is_refused_by_name_and_the_rest_is
         .request_texture_pixels(plain, 0, 0, SIDE, SIDE)
         .unwrap();
     let mut snapshot = snapshot(&mut world);
-    snapshot.render_textures.get_mut(&odd).unwrap().dimension = 9;
+    snapshot
+        .render_textures
+        .make_mut()
+        .get_mut(&odd)
+        .unwrap()
+        .dimension = 9;
     let mut adapted = rig.adapter.adapt(
         &snapshot,
         &Quad,
-        (&mut rig.state, &mut rig.runtime),
-        (false, &std::collections::BTreeMap::new()),
+        &mut super::super::adapter::Gpu {
+            state: &mut rig.state,
+            runtime: &mut rig.runtime,
+        },
+        false,
+        &std::collections::BTreeMap::new(),
         Settling::Wait,
     );
 

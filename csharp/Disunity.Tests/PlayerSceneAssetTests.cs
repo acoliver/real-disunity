@@ -29,6 +29,8 @@ internal static class PlayerSceneAssetTests
         private void OnEnable() { Seen = this; instanceAtEnable = Settings.Instance; }
     }
 
+    [ManagedTest("PlayerSceneAssetTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 53)]
+
     public static void Run()
     {
         var directory = Directory.CreateTempSubdirectory("disunity-scene-assets-");
@@ -46,8 +48,63 @@ internal static class PlayerSceneAssetTests
                 finally { scene.Dispose(); }
             }
             finally { DisunityHost.UnloadWorld(); }
+            VerifyMappedPlayerFont(font, bytes);
+            VerifyEmbeddedPlayerFontWins(font, bytes);
+            VerifyUnmatchedPlayerFont(font);
         }
         finally { directory.Delete(recursive: true); }
+    }
+
+    private static void VerifyMappedPlayerFont(string path, byte[] bytes)
+    {
+        var assembly = typeof(PlayerSceneAssetTests).Assembly;
+        DisunityHost.LoadWorld();
+        try
+        {
+            var options = new SceneLoadOptions(assembly, _ => [])
+            {
+                Assemblies = _ => assembly,
+                PlayerFontBytes = name => name == "Sans" ? bytes : null,
+            };
+            using var scene = DisunityHost.LoadScene(ScenePlan(path, 0), options);
+            Expect.That(Settings.Instance!.face!.GetCharacterInfo('A', out _),
+                "an exact-name mapped font supplies a zero-length player's font asset");
+            Expect.Equal("Sans", Settings.Instance.face.name, "the mapped font keeps the plan's identity");
+        }
+        finally { DisunityHost.UnloadWorld(); }
+    }
+
+    private static void VerifyEmbeddedPlayerFontWins(string path, byte[] bytes)
+    {
+        File.WriteAllBytes(path, [7, 7, .. bytes, 9]);
+        var assembly = typeof(PlayerSceneAssetTests).Assembly;
+        DisunityHost.LoadWorld();
+        try
+        {
+            var options = new SceneLoadOptions(assembly, _ => [])
+            {
+                Assemblies = _ => assembly,
+                PlayerFontBytes = _ => [0],
+            };
+            using var scene = DisunityHost.LoadScene(ScenePlan(path, bytes.Length), options);
+            Expect.That(Settings.Instance!.face!.GetCharacterInfo('A', out _),
+                "the embedded font range remains authoritative over a mapped file");
+        }
+        finally { DisunityHost.UnloadWorld(); }
+    }
+
+    private static void VerifyUnmatchedPlayerFont(string path)
+    {
+        var assembly = typeof(PlayerSceneAssetTests).Assembly;
+        DisunityHost.LoadWorld();
+        try
+        {
+            using var scene = DisunityHost.LoadScene(ScenePlan(path, 0),
+                new SceneLoadOptions(assembly, _ => []) { Assemblies = _ => assembly, PlayerFontBytes = _ => null });
+            Expect.That(!Settings.Instance!.face!.GetCharacterInfo('A', out _),
+                "an unmatched empty player font remains undrawable");
+        }
+        finally { DisunityHost.UnloadWorld(); }
     }
 
     private static void SceneHoldsTheAssets()

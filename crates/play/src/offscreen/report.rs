@@ -22,6 +22,15 @@ pub struct Reclaimed {
     pub targets: usize,
     /// Their bytes, as the budget counted them.
     pub bytes: u64,
+    /// Textures and meshes uploaded again after an earlier reclaim gave them back, and their
+    /// bytes as the budget counted them when they were given back. A fresh identity, or one
+    /// nothing names again, is not counted.
+    pub reuploaded_textures: usize,
+    pub reuploaded_meshes: usize,
+    pub reuploaded_bytes: u64,
+    /// The reclaims that waited for the GPU to finish with what they gave back. A reclaim that
+    /// takes only what the GPU has already finished is not counted.
+    pub waits: usize,
 }
 
 impl Reclaimed {
@@ -31,20 +40,98 @@ impl Reclaimed {
         self.meshes += other.meshes;
         self.targets += other.targets;
         self.bytes += other.bytes;
+        self.reuploaded_textures += other.reuploaded_textures;
+        self.reuploaded_meshes += other.reuploaded_meshes;
+        self.reuploaded_bytes += other.reuploaded_bytes;
+        self.waits += other.waits;
+    }
+
+    /// The counts as the report's line about storage given back: what went, what came back
+    /// again, and how many reclaims waited for the GPU.
+    #[must_use]
+    pub fn line(&self) -> String {
+        format!(
+            "given back to make room: {} textures, {} render textures, {} meshes, {} bytes; \
+             uploaded again after being given back: {} textures, {} meshes, {} bytes; \
+             reclaims that waited for the GPU: {}",
+            self.textures,
+            self.targets,
+            self.meshes,
+            self.bytes,
+            self.reuploaded_textures,
+            self.reuploaded_meshes,
+            self.reuploaded_bytes,
+            self.waits
+        )
     }
 }
 
 /// What the mapping did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Report {
+    #[cfg(test)]
+    pub(crate) material_rebuilds: usize,
+    /// The renderer slot lists mapped from scratch, not taken from the drain's cache.
+    pub(crate) renderer_mappings: usize,
+    /// The reused renderers whose slot lists were checked slot by slot against the materials they
+    /// map to.
+    pub(crate) slot_checks: usize,
+    /// The reused renderers that kept their slot lists because the materials and the available
+    /// shaders are those of the update before.
+    pub(crate) slots_kept: usize,
+    /// The renderers of the frame mapped from their views, not reused from the update before.
+    /// The `remap_*` counts below split it by why; they sum to it.
+    pub(crate) renderer_remaps: usize,
+    /// The renderers reused from the update before with at most their placement recomputed.
+    pub(crate) renderers_reused: usize,
+    /// Remapped because the cache had no entry for the renderer: the first update, a cache
+    /// dropped for a changed renderer count, or the renderer was skipped last time.
+    pub(crate) remap_new: usize,
+    /// Remapped because the view changed apart from its placement.
+    pub(crate) remap_view: usize,
+    /// Remapped because the mesh the view names resolves to another mesh or none.
+    pub(crate) remap_mesh: usize,
+    /// Remapped because the material slots map to other materials.
+    pub(crate) remap_slots: usize,
+    /// Remapped because the textures its blocks name read differently.
+    pub(crate) remap_readings: usize,
+    /// 1 when the renderer cache was dropped because the snapshot's renderer count changed, and
+    /// the counts it was kept for and was asked for.
+    pub(crate) renderer_cache_dropped: usize,
+    pub(crate) renderer_cache_prev: usize,
+    pub(crate) renderer_cache_now: usize,
+    pub(crate) main_light_picks: usize,
+    /// The main-light agreements of the cameras worked out, not taken from the memo.
+    pub(crate) agreements: usize,
+    /// The per-draw layers of renderers built, not reused from the update before.
+    pub(crate) per_draw_builds: usize,
+    #[cfg(test)]
+    pub(crate) mesh_resolutions: usize,
+    /// The renderer entries the frame held that a mapping put another in place of.
+    #[cfg(test)]
+    pub(crate) renderer_entries_replaced: usize,
+    #[cfg(test)]
+    pub(crate) global_work: [usize; 2],
     /// The records the world listed.
     pub records: usize,
+    /// The `Record::Globals` the frame holds.
+    pub globals_records: usize,
+    /// The edits of the global state that copied it because a record still shared it.
+    pub globals_clones: usize,
+    /// The view layers built for draws, lists and procedural draws.
+    pub view_layers_built: usize,
+    pub(crate) renderer_list_ns: u128,
+    pub(crate) renderer_list_calls: usize,
+    pub(crate) mesh_list_ns: u128,
+    pub(crate) mesh_list_calls: usize,
     /// The records of the frame, after a blit of every pass became one for each pass.
     pub built: usize,
     /// The dispatches among the records. They are not frame records; see [`Placed`].
     pub dispatches: usize,
     /// The record and what it is, for each `--read-target` the frame was asked for.
     pub reads: Vec<(usize, String)>,
+    /// Frame-qualified source record mapping used only by selected target reads.
+    pub(crate) raster_origin: Option<super::raster_origin::OriginContext>,
     pub skipped: BTreeMap<Skip, usize>,
     pub renderers_skipped: BTreeMap<RendererSkip, usize>,
     /// The `GraphicsFormat` codes of the render textures the frame uses.
@@ -120,10 +207,9 @@ pub struct Report {
 }
 
 impl ListReport {
-    /// The counts as named lines, for a report that sums frames.
-    #[must_use]
-    pub fn named(&self) -> Vec<(String, usize)> {
-        let mut lines: Vec<(String, usize)> = [
+    /// Accumulates the named counts without building a frame-local list of names.
+    pub(crate) fn accumulate_named(&self, totals: &mut BTreeMap<String, usize>) {
+        for (name, count) in [
             ("culling records", self.culls),
             ("renderers kept by culling", self.kept),
             ("renderers culled by planes", self.out_by_planes),
@@ -135,21 +221,21 @@ impl ListReport {
                 self.shadow_outside_view,
             ),
             ("lists with nothing to draw", self.empty),
-        ]
-        .into_iter()
-        .map(|(name, count)| (name.to_owned(), count))
-        .collect();
-        lines.extend(
-            self.draws_by_tag
-                .iter()
-                .map(|(tag, count)| (format!("planned draws with pass tag {tag}"), *count)),
-        );
-        lines.extend(
-            self.left_out
-                .iter()
-                .map(|(reason, count)| (format!("left out: {reason}"), *count)),
-        );
-        lines
+        ] {
+            if let Some(total) = totals.get_mut(name) {
+                *total += count;
+            } else {
+                totals.insert(name.to_owned(), count);
+            }
+        }
+        for (tag, count) in &self.draws_by_tag {
+            *totals
+                .entry(format!("planned draws with pass tag {tag}"))
+                .or_default() += count;
+        }
+        for (reason, count) in &self.left_out {
+            *totals.entry(format!("left out: {reason}")).or_default() += count;
+        }
     }
 }
 

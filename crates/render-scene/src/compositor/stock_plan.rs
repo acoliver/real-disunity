@@ -14,7 +14,7 @@
 //! those ([`shape`]) and rebuilt only when they change. The **binding table** is the checked
 //! views those attachments select this frame. It is a function of the frame slot, the
 //! allocations behind the renderer and the caller views' retained-content permissions. Each
-//! schedule keeps the tables it has met and selects one by those inputs. A moving camera, a
+//! schedule keeps the tables it has met in the current generation and selects one by those inputs. A moving camera, a
 //! rotating frame slot or a renderer replaced by an identical configuration therefore reuses
 //! the schedule and only changes the binding table.
 //!
@@ -34,7 +34,7 @@ pub(super) use frame::{Authored, Environment, Parts, plan_frame};
 pub(crate) use shadowed::{ScheduleCompletion, ShadowSchedule};
 
 use crate::water::planning::SnapshotRequest;
-use worldrunner_render_post::{FeatureDeclaration, FeaturePass, PassDeclaration, PassEntry};
+use worldrunner_render_post::{FeatureDeclaration, FeaturePass, PassDeclaration};
 
 /// The schedule of a frame: what every frame with the same key submits.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,8 +49,6 @@ pub(crate) struct LogicalSchedule {
     /// What the retained features declared when they planned.
     pub retained: Vec<FeatureDeclaration>,
     pub request: SnapshotRequest,
-    /// The entry an operations group runs immediately before.
-    pub first: Option<PassEntry>,
 }
 
 /// The schedule of a depth prefix.

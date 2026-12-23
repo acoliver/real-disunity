@@ -37,7 +37,13 @@ fn pair_formats_extensions_and_precedence_share_measured_advances() {
                 assert_eq!(fonts.cache_stats().atlas_builds, 0);
             }
             let m = fonts.measure(&run, Vec2::new(100., 100.)).unwrap();
-            let layout = fonts.layout(&run, Vec2::new(100., 100.)).unwrap();
+            let layout = fonts
+                .layout(
+                    &run,
+                    Vec2::new(100., 100.),
+                    worldrunner_world_simulation::ui::GlyphRaster::default(),
+                )
+                .unwrap();
             assert_eq!(layout.lines, m.lines);
             assert_eq!(layout.glyphs[1].origin.x.to_bits(), 10_f32.to_bits());
         }

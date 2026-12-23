@@ -351,9 +351,11 @@ fn capture(context: &GpuContext, renderer: &mut ConfiguredFrameRenderer) -> (Vec
     device.poll(wgpu::PollType::Poll).unwrap();
     (
         image
-            .read_encoded(device, Some(submission.clone()))
+            .read_encoded(device, Some(submission.clone().index().unwrap()))
             .unwrap(),
-        exposure.read_encoded(device, Some(submission)).unwrap(),
+        exposure
+            .read_encoded(device, Some(submission.index().unwrap()))
+            .unwrap(),
     )
 }
 
@@ -453,13 +455,14 @@ fn reflection_maps(
     let mut encoder = context.submission().begin(context.device()).unwrap();
     let maps = encode(
         context.device(),
+        context.submission().census(),
         &mut encoder,
         &source[0],
         preparation,
         AllocationBudget(4096),
     )
     .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     maps
 }
 
@@ -525,7 +528,7 @@ fn ssr_intensity(renderer: &FrameRenderer) -> u32 {
 }
 
 #[test]
-fn contour_id_reservation_is_opt_in_and_counts_three_multisampled_slots() {
+fn contour_reservation_counts_three_slots_of_ids_and_composite_resources() {
     let limits = wgpu::Limits::default();
     for samples in [1, 4] {
         let mut settings = RendererConfiguration::new(
@@ -538,7 +541,9 @@ fn contour_id_reservation_is_opt_in_and_counts_three_multisampled_slots() {
         let disabled = settings.allocations().validate(&limits).unwrap();
         settings.contour_ids = true;
         let enabled = settings.allocations().validate(&limits).unwrap();
-        assert_eq!(enabled - disabled, 32 * 24 * u64::from(samples) * 3);
+        let ids = 32 * 24 * u64::from(samples) * 3;
+        let composite = (32 * 24 * 16 + 96 * 256 + 32 + 32 + 16) * 3;
+        assert_eq!(enabled - disabled, ids + composite);
         settings.contour_ids = false;
         assert_eq!(settings.allocations().validate(&limits).unwrap(), disabled);
     }
@@ -566,6 +571,7 @@ fn frame_targets_count_as_render_targets_through_a_resize_until_the_renderer_dro
     assert!(small <= renderer.resident_bytes(&limits).unwrap());
     settings.frame.size = [128, 64];
     renderer.reconfigure(&context, settings).unwrap();
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::wait_indefinitely())

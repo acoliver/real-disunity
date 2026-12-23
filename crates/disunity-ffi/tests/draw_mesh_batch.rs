@@ -96,6 +96,10 @@ fn description(buffer: u64, material: u64) -> DisunityDrawBatch {
         names_len: NAMES.len() as u32,
         visible_count: 3,
         tags_len: TAGS.len() as u32,
+        layer: 17,
+        list: 0,
+        split_visibility_mask: 3,
+        flags: 2,
     }
 }
 
@@ -157,6 +161,8 @@ fn every_field_reaches_the_frame_as_one_batch_draw() {
             batch: DrawBatch {
                 buffer: ComputeBufferId::from_bits(buffer),
                 offset: 16,
+                layer: 17,
+                list: 0,
                 size: 48,
                 metadata: vec![
                     ("unity_ObjectToWorld".into(), 0x8000_0010),
@@ -164,6 +170,8 @@ fn every_field_reaches_the_frame_as_one_batch_draw() {
                 ],
                 visible: vec![2, 0, 1],
                 pass_tags: vec!["UniversalForward".into(), "SRPDefaultUnlit".into()],
+                split_visibility_mask: 3,
+                flags: 2,
             },
         }
     );

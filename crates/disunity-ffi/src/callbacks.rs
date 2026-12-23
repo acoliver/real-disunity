@@ -1,5 +1,12 @@
 //! Callback payloads and native-owned coroutine waits.
-use crate::{DisunityResult, abi, store::Session};
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Instant,
+};
+
+use crate::{DisunityResult, abi, profile::record_mutation_sample, store::Session};
+
+static MUTATE_CALLS: AtomicU64 = AtomicU64::new(0);
 use worldrunner_world_simulation::{CoroutineId, ScriptMessage, TimeSpan, WaitCondition};
 
 #[repr(C)]
@@ -19,14 +26,66 @@ pub struct DisunityCallback {
     pub normal_y: f32,
 }
 
+pub(crate) fn read(
+    world: u64,
+    f: impl FnOnce(&Session) -> Result<(), crate::errors::AbiError>,
+) -> DisunityResult {
+    let result = {
+        let store = crate::lock_store();
+        store.session(world).and_then(f)
+    };
+    result.map_or_else(
+        |error| abi::translate_error(Some(world), &error),
+        |()| DisunityResult::ok(),
+    )
+}
+
+#[track_caller]
 pub(crate) fn mutate(
     world: u64,
     f: impl FnOnce(&mut Session) -> Result<(), crate::errors::AbiError>,
 ) -> DisunityResult {
-    let result = {
-        let mut store = crate::lock_store();
-        store.session_mut(world).and_then(f)
-    };
+    let sampled = crate::graphics_snapshot::profile_active()
+        && MUTATE_CALLS
+            .fetch_add(1, Ordering::Relaxed)
+            .is_multiple_of(1024);
+    let wait_start = sampled.then(Instant::now);
+    let mut store = crate::lock_store();
+    let lock_ns = wait_start.map_or(0, |started| started.elapsed().as_nanos());
+    let work_start = sampled.then(Instant::now);
+    let result = store.session_mut(world).and_then(f);
+    let work_ns = work_start.map_or(0, |started| started.elapsed().as_nanos());
+    drop(store);
+    if sampled {
+        let family = crate::profile::mutation_family(std::panic::Location::caller().file());
+        record_mutation_sample(world, family, lock_ns, work_ns);
+    }
+    result.map_or_else(
+        |e| abi::translate_error(Some(world), &e),
+        |()| DisunityResult::ok(),
+    )
+}
+
+#[track_caller]
+pub(crate) fn observe(
+    world: u64,
+    f: impl FnOnce(&mut Session) -> Result<(), crate::errors::AbiError>,
+) -> DisunityResult {
+    let sampled = crate::graphics_snapshot::profile_active()
+        && MUTATE_CALLS
+            .fetch_add(1, Ordering::Relaxed)
+            .is_multiple_of(1024);
+    let wait_start = sampled.then(Instant::now);
+    let mut store = crate::lock_store();
+    let lock_ns = wait_start.map_or(0, |started| started.elapsed().as_nanos());
+    let work_start = sampled.then(Instant::now);
+    let result = store.session_mut(world).and_then(f);
+    let work_ns = work_start.map_or(0, |started| started.elapsed().as_nanos());
+    drop(store);
+    if sampled {
+        let family = crate::profile::mutation_family(std::panic::Location::caller().file());
+        record_mutation_sample(world, family, lock_ns, work_ns);
+    }
     result.map_or_else(
         |e| abi::translate_error(Some(world), &e),
         |()| DisunityResult::ok(),
@@ -150,7 +209,7 @@ pub unsafe extern "C" fn disunity_callback_read(
     if output.is_null() {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |session| {
+    observe(world, |session| {
         let value = session
             .dispatch
             .payloads
@@ -242,6 +301,7 @@ pub extern "C" fn disunity_coroutine_stop(world: u64, routine: u64) -> DisunityR
 }
 
 /// # Safety
+/// Success detail is 1 if more cancellations are queued, 0 otherwise.
 /// `output` is writable for one identity, or zero when the queue is empty.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn disunity_coroutine_cancelled(
@@ -251,22 +311,32 @@ pub unsafe extern "C" fn disunity_coroutine_cancelled(
     if output.is_null() {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |session| {
-        let cancelled: Vec<CoroutineId> = session.native.take_cancelled_coroutines();
-        for native in cancelled {
-            if let Some(id) = session
-                .dispatch
-                .routines
-                .iter()
-                .find_map(|(&id, &(n, _))| (n == native).then_some(id))
-            {
-                session.dispatch.routines.remove(&id);
-                session.dispatch.cancelled.push_back(id);
-            }
-        }
-        unsafe { *output = session.dispatch.cancelled.pop_front().unwrap_or(0) };
+    let mut more = false;
+    let mut result = mutate(world, |session| {
+        unsafe { *output = dequeue_cancelled(session) };
+        more = !session.dispatch.cancelled.is_empty();
         Ok(())
-    })
+    });
+    if more {
+        result.detail = 1;
+    }
+    result
+}
+
+fn dequeue_cancelled(session: &mut crate::store::Session) -> u64 {
+    let cancelled: Vec<CoroutineId> = session.native.take_cancelled_coroutines();
+    for native in cancelled {
+        if let Some(id) = session
+            .dispatch
+            .routines
+            .iter()
+            .find_map(|(&id, &(n, _))| (n == native).then_some(id))
+        {
+            session.dispatch.routines.remove(&id);
+            session.dispatch.cancelled.push_back(id);
+        }
+    }
+    session.dispatch.cancelled.pop_front().unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]

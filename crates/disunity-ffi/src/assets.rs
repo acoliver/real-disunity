@@ -50,7 +50,7 @@ pub unsafe extern "C" fn disunity_asset_alive(
     if alive.is_null() {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |s| {
+    crate::callbacks::observe(world, |s| {
         unsafe { *alive = u32::from(s.native.script_asset_alive(identity)) };
         Ok(())
     })

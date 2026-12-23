@@ -1,4 +1,5 @@
 use super::*;
+use crate::RetainedEvent;
 use std::time::Duration;
 
 fn host(limit: usize) -> RetainedHost {
@@ -35,7 +36,7 @@ fn pressure_is_typed_and_leaves_all_state_unchanged() {
     assert_eq!(host.accepted_generation(), 2);
     assert_eq!(host.ready_generation(), 0);
     assert_eq!(host.scene(), &scene);
-    assert_eq!(host.readiness.queue.len(), 2);
+    assert_eq!(host.preparations_for_test().len(), 2);
 }
 
 #[test]
@@ -47,10 +48,10 @@ fn generation_order_is_acceptance_order_even_when_later_preparation_finishes_fir
     };
     host.apply(update).unwrap();
     host.apply(camera()).unwrap();
-    assert_eq!(host.readiness.queue[0].generation, 1);
-    assert_eq!(host.readiness.queue[1].generation, 2);
-    assert!(host.readiness.queue[1].scene.is_none());
-    let prepared = host.readiness.queue[0]
+    assert_eq!(host.preparations_for_test()[0].generation, 1);
+    assert_eq!(host.preparations_for_test()[1].generation, 2);
+    assert!(host.preparations_for_test()[1].scene.is_none());
+    let prepared = host.preparations_for_test()[0]
         .scene
         .as_ref()
         .unwrap()
@@ -60,11 +61,29 @@ fn generation_order_is_acceptance_order_even_when_later_preparation_finishes_fir
     assert_eq!(prepared.scene(), host.scene());
     assert_eq!(host.ready_generation(), 0);
     assert_eq!(host.preparations_in_flight(), 2);
-    host.readiness.publish_front();
+    // Publishing is the renderer's; main's mirror keeps step through the effect it reports.
+    host.publish_front();
+    host.apply_render_effects();
     assert_eq!(host.ready_generation(), 1);
-    host.readiness.publish_front();
+    host.publish_front();
+    host.apply_render_effects();
     assert_eq!(host.ready_generation(), 2);
     assert_eq!(host.preparations_in_flight(), 0);
+}
+
+#[test]
+fn main_mirror_tracks_the_renderer_queue_through_publication() {
+    let mut host = host(3);
+    host.apply(camera()).unwrap();
+    host.apply(camera()).unwrap();
+    assert_eq!(host.queued.len(), 2);
+    assert_eq!(host.queued[0].generation, 1);
+    assert_eq!(host.queued[1].generation, 2);
+    host.publish_front();
+    assert_eq!(host.queued.len(), 1);
+    assert_eq!(host.queued[0].generation, 2);
+    assert!(!host.queued[0].replacement);
+    assert_eq!(host.progress().queued, host.preparations_for_test().len());
 }
 
 #[test]
@@ -108,4 +127,81 @@ fn zero_preparation_limit_is_rejected() {
         )
         .is_err()
     );
+}
+
+mod scene_replacement;
+
+#[test]
+fn budget_refusal_drops_the_settings_suffix_and_allows_a_fresh_publication() {
+    use crate::{
+        FirstPresentedDrawableFailure, FirstPresentedDrawableOutcome, RetainedCaptureOutcome,
+    };
+    use worldrunner_render_gpu::configuration::{
+        AllocationBudget, AllocationBudgetPolicy, ConfigurationError,
+    };
+    use worldrunner_render_plan::SceneSsr;
+
+    for rebuild in [false, true] {
+        let mut host = host(6);
+        let scene = host.scene().clone();
+        let object = host.object(ObjectId(0)).unwrap();
+        let effects = scene
+            .effects()
+            .unwrap()
+            .clone()
+            .with_ssr(SceneSsr {
+                enabled: rebuild,
+                ..Default::default()
+            })
+            .unwrap();
+        host.apply(camera()).unwrap();
+        host.apply(RetainedUpdate::Settings(Box::new(effects)))
+            .unwrap();
+        host.apply(RetainedUpdate::Remove(ObjectId(0))).unwrap();
+        host.publish_front();
+        assert_eq!(host.preparations_for_test()[0].scene.is_some(), rebuild);
+        let id = host.request_capture(3).unwrap();
+        host.request_first_presented_drawable(2).unwrap();
+        let refused = AllocationBudgetPolicy::Fixed(AllocationBudget(268_615_936))
+            .resolve(269_247_480)
+            .unwrap_err();
+        let error = ViewerError::Configuration(refused);
+        assert!(host.reject_settings(&error));
+        assert!(matches!(
+            error,
+            ViewerError::Configuration(ConfigurationError::Budget {
+                required: 269_247_480,
+                budget: 268_615_936
+            })
+        ));
+        assert_eq!(host.refused_settings, Some(2));
+        assert_eq!(host.preparations_in_flight(), 0);
+        assert_eq!(host.ready_generation(), 1);
+        assert_eq!(host.scene(), &scene);
+        assert_eq!(host.object(ObjectId(0)), Some(object));
+        assert_eq!(
+            host.take_capture_event(),
+            Some(RetainedEvent::Capture {
+                id,
+                generation: 3,
+                outcome: RetainedCaptureOutcome::Cancelled,
+            })
+        );
+        assert!(host.take_capture_event().is_none());
+        assert_eq!(
+            host.drawable_events.pop_front(),
+            Some(RetainedEvent::FirstPresentedDrawable {
+                generation: 2,
+                outcome: FirstPresentedDrawableOutcome::Failed(
+                    FirstPresentedDrawableFailure::Superseded
+                ),
+            })
+        );
+        assert!(host.request_capture(3).is_err());
+        host.apply(RetainedUpdate::Remove(ObjectId(0))).unwrap();
+        assert!(!host.reject_settings(&error));
+        host.publish_front();
+        assert_eq!(host.ready_generation(), 4);
+        assert_eq!(host.object(ObjectId(0)), None);
+    }
 }

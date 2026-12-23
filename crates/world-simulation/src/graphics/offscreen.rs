@@ -5,9 +5,9 @@ use super::draw_batch::DrawBatch;
 use super::readback::Rect;
 use super::renderer_lists::RendererListDesc;
 use super::{
-    CameraBuffers, ComputeBindings, ComputeShaderId, GlobalShaderState, GraphicsError, MaterialId,
-    PropertyValue, RenderTextureId, ShaderProperties, TargetRef, TextureRef, WorldMaterial,
-    WorldRenderTexture,
+    CameraBuffers, ComputeBindings, ComputeBufferId, ComputeShaderId, GlobalShaderState,
+    GraphicsError, MaterialId, PropertyValue, RenderTextureId, ShaderProperties, TargetRef,
+    TextureRef, WorldMaterial, WorldRenderTexture,
 };
 use crate::{ComponentDesc, ComponentHandle, World, WorldError};
 
@@ -44,6 +44,18 @@ pub enum OffscreenWork {
         target: TargetRef,
         target_element: u32,
         target_mip: u32,
+    },
+    /// Copies a rectangle between one mip and element of two textures.
+    CopyTextureRegion {
+        source: TextureRef,
+        source_element: u32,
+        source_mip: u32,
+        source_origin: [u32; 2],
+        target: TargetRef,
+        target_element: u32,
+        target_mip: u32,
+        target_origin: [u32; 2],
+        extent: [u32; 2],
     },
     /// A dispatch of one kernel of a compute shader over `groups` thread groups. `bindings` is
     /// the snapshot of the values the kernel ran with when the script called it; a script's
@@ -88,8 +100,8 @@ pub enum OffscreenWork {
     /// Releases the temporary render texture of a name id.
     ReleaseTemporary { name_id: i32 },
     /// Draws after this record use the camera's view and projection (column-major, as the world
-    /// holds them) and go to `target`, as the script's setup of the camera properties asked. The
-    /// camera supplies the viewport and clear settings when the host executes the record.
+    /// holds them). The setup-time destination selects the projection convention. Only a setup
+    /// with `bind_targets` also installs the camera target, viewport and attachments.
     ///
     /// `buffers` are the camera's target buffers as the script set them when it made the call,
     /// which the target is [`TargetRef::CameraTarget`] for: the camera's own target then is these
@@ -101,6 +113,7 @@ pub enum OffscreenWork {
         projection: [f32; 16],
         target: TargetRef,
         buffers: Option<CameraBuffers>,
+        bind_targets: bool,
     },
     /// A culling of the world's renderers for a camera. `id` names the result for later records of
     /// the frame (see [`World::record_offscreen`]); the host culls with the camera's `culling_mask`
@@ -174,6 +187,21 @@ pub enum OffscreenWork {
         block: Option<Box<ShaderProperties>>,
         instances: u32,
     },
+    /// Draws the mesh the identity `mesh` names as [`DrawMesh`](Self::DrawMesh) does, with an
+    /// instance count the five 32-bit words of indexed draw args at byte `offset` of the compute
+    /// buffer `args` hold, which a kernel may have written on the GPU: the world never reads
+    /// them. The world checks that the buffer is live, that `offset` is a multiple of 4 and that 20
+    /// bytes from it lie inside the buffer.
+    DrawMeshIndirect {
+        mesh: u64,
+        matrix: [f32; 16],
+        material: MaterialId,
+        submesh: u32,
+        pass: i32,
+        block: Option<Box<ShaderProperties>>,
+        args: ComputeBufferId,
+        offset: u64,
+    },
     /// Draws instances of one sub-mesh of the mesh the identity `mesh` names, with the material's
     /// pass (-1 for every pass), into the bound targets with the current view and projection. The
     /// shader reads each instance's data from `batch`: the world checks that the buffer is live,
@@ -218,37 +246,81 @@ impl OffscreenWork {
     /// Whether the record reads or draws into the render texture, directly or through a texture
     /// property it sets.
     pub fn names_render_texture(&self, id: RenderTextureId) -> bool {
-        let texture = |texture: &TextureRef| *texture == TextureRef::Render(id);
-        let target = |target: &TargetRef| *target == TargetRef::Render(id);
+        self.any_render_texture(|named| named == id)
+    }
+
+    /// Visits the render textures named directly by the command or by the properties it sets.
+    pub fn visit_render_textures(&self, mut visit: impl FnMut(RenderTextureId)) {
+        self.any_render_texture(|id| {
+            visit(id);
+            false
+        });
+    }
+
+    fn any_render_texture(&self, mut matches: impl FnMut(RenderTextureId) -> bool) -> bool {
         match self {
-            Self::CameraRender { target, .. } => *target == id,
+            Self::CameraRender { target, .. } => matches(*target),
             Self::Blit { source, target, .. } | Self::CopyTexture { source, target, .. } => {
-                *target == TargetRef::Render(id) || texture(source)
+                render_target(target).is_some_and(&mut matches)
+                    || render_source(source).is_some_and(matches)
             }
-            Self::Dispatch { bindings, .. } => bindings
-                .properties
-                .textures
-                .iter()
-                .any(|(_, slot)| texture(&slot.texture)),
+            Self::Dispatch { bindings, .. } => {
+                property_render_textures(&bindings.properties).any(matches)
+            }
             Self::DrawMesh {
                 block: Some(block), ..
-            } => block
-                .textures
-                .iter()
-                .any(|(_, slot)| texture(&slot.texture)),
-            Self::SetRenderTarget { color, depth, .. } => {
-                color.iter().any(target) || depth.as_ref().is_some_and(target)
             }
-            Self::SetGlobal(PropertyValue::Texture(_, slot)) => texture(&slot.texture),
+            | Self::DrawMeshIndirect {
+                block: Some(block), ..
+            } => property_render_textures(block).any(matches),
+            Self::SetRenderTarget { color, depth, .. } => color
+                .iter()
+                .chain(depth)
+                .filter_map(render_target)
+                .any(matches),
+            Self::SetGlobal(PropertyValue::Texture(_, slot)) => {
+                render_source(&slot.texture).is_some_and(matches)
+            }
             Self::SetupCamera {
-                target: named,
-                buffers,
-                ..
-            } => target(named) || buffers.is_some_and(|buffers| buffers.names(id)),
-            Self::ReadPixels { texture, .. } | Self::GenerateMips { texture } => *texture == id,
+                target, buffers, ..
+            } => {
+                render_target(target).is_some_and(&mut matches)
+                    || buffers.as_ref().is_some_and(|buffers| {
+                        buffers
+                            .colors()
+                            .iter()
+                            .copied()
+                            .chain(buffers.depth())
+                            .any(matches)
+                    })
+            }
+            Self::ReadPixels { texture, .. } | Self::GenerateMips { texture } => matches(*texture),
             _ => false,
         }
     }
+}
+
+fn render_target(target: &TargetRef) -> Option<RenderTextureId> {
+    match *target {
+        TargetRef::Render(id) => Some(id),
+        _ => None,
+    }
+}
+
+fn render_source(source: &TextureRef) -> Option<RenderTextureId> {
+    match *source {
+        TextureRef::Render(id) => Some(id),
+        _ => None,
+    }
+}
+
+fn property_render_textures(
+    properties: &ShaderProperties,
+) -> impl Iterator<Item = RenderTextureId> + '_ {
+    properties
+        .textures
+        .iter()
+        .filter_map(|(_, slot)| render_source(&slot.texture))
 }
 
 impl World {

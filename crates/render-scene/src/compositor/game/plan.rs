@@ -1,14 +1,16 @@
 //! Placing a game's passes in the frame's pass list.
+use super::plan_memo;
 use super::snapshots::SnapshotReads;
 use super::targets::GameTargets;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use crate::compositor::pass_plan::OpaqueRouting;
+use std::collections::{BTreeSet, HashSet};
 use worldrunner_render_post::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, FeaturePass, FrameError, GamePlace,
-    PassDeclaration, PassEntry, PassSlot, ResourceRef,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, ResourceRef,
 };
 
 /// One colour output of a game pass.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ColorOutput {
     /// One mip of one layer of a declared target, named with
     /// [`TargetDeclaration::mip`](super::TargetDeclaration::mip) (`layer(n)` is mip 0, which is the
@@ -34,7 +36,7 @@ pub enum ColorOutput {
 }
 
 /// How a game pass attaches the frame's depth.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DepthAccess {
     /// Tests and writes the frame's depth. The first pass to write it clears it; Opaque then
     /// loads it, so stock objects are depth-tested against what the game drew. At
@@ -54,10 +56,11 @@ pub enum DepthAccess {
 }
 
 /// A game pass: where it sits, what it writes and which declared targets it samples.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GamePassSpec {
     pub place: GamePlace,
-    /// Tells apart the game's passes in one place; they run in this order.
+    /// Tells apart the game's passes in one place; they run in this order. Stable IDs let the
+    /// target store reuse recent plans across frames, even when other passes are omitted.
     pub occurrence: u32,
     /// The colour attachments in location order. The first is the pass's colour, the rest its
     /// additional colours.
@@ -148,6 +151,34 @@ impl GamePassSpec {
     }
 }
 
+/// What the planning walk computes for one pass: the declaration it lists, the views of the
+/// targets it attaches and samples, and the feature pass that draws in it. The views carry the
+/// written state the frame started with, so a pass that samples a target a submitted frame wrote
+/// finds its contents in the frame's binding table.
+#[derive(Clone)]
+pub(super) struct PlannedPass {
+    declared: PassDeclaration,
+    views: Vec<AttachmentView>,
+    feature: FeaturePass,
+}
+
+impl PlannedPass {
+    /// Adds the plan to the frame: its views to the binding table, then its pass to the list.
+    ///
+    /// # Errors
+    /// [`FrameError::AttachmentHazard`] when the table already names one of the views with
+    /// another texture; nothing is added then.
+    pub(super) fn place(
+        self,
+        passes: &mut Vec<PassDeclaration>,
+        views: &mut PlanningViews<'_>,
+    ) -> Result<FeaturePass, FrameError> {
+        views.extend_checked(self.views)?;
+        passes.push(self.declared);
+        Ok(self.feature)
+    }
+}
+
 impl GameTargets {
     /// Adds the pass `spec` describes to the frame's pass list and the views it names to the
     /// binding table, and returns the declaration of the feature that draws in it.
@@ -161,13 +192,14 @@ impl GameTargets {
     /// depth/normal prepass from the prepass's own attachments, and is planned only by the
     /// feature a factory returns from
     /// [`GameFeatureFactory::build_depth_prefix`](super::GameFeatureFactory::build_depth_prefix);
-    /// every other place takes the frame's attachments from Opaque and is planned by the
-    /// factory's ordinary feature.
+    /// the ordinary feature takes its attachments from `Opaque#0`. Without stock mesh alpha,
+    /// a lone Opaque entry can have another occurrence.
     ///
     /// # Errors
-    /// [`FrameError::MissingPass`] when the frame has no Opaque pass to take the frame's
-    /// attachments from (no depth prepass, at [`GamePlace::AfterDepthPrepass`]),
-    /// [`FrameError::AttachmentContract`] for a pass with no attachment,
+    /// [`FrameError::MissingPass`] when the scene Opaque entry is absent or ambiguous
+    /// (no depth prepass at [`GamePlace::AfterDepthPrepass`]),
+    /// [`FrameError::AttachmentContract`] for a pass with no attachment or when stock mesh
+    /// alpha and `Opaque#0` name different colour or depth resources,
     /// [`FrameError::AttachmentView`] for a target or layer that is not declared, a copy target
     /// written as a colour output or a prepass product the frame lacks,
     /// [`FrameError::AttachmentHazard`] for a target that shares its name with another
@@ -181,21 +213,31 @@ impl GameTargets {
         &self,
         spec: &GamePassSpec,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeaturePass, FrameError> {
-        let source = self.source_pass(spec, passes)?;
+        plan_memo::plan_pass(self, spec, passes, views)
+    }
+
+    /// The planning walk itself, which [`Self::plan_pass`] runs only when its memo holds no plan
+    /// for this spec, source attachments and target state. It changes nothing: what it returns is
+    /// placed in the frame by [`PlannedPass::place`].
+    pub(super) fn plan_pass_uncached(
+        &self,
+        spec: &GamePassSpec,
+        source: &PassDeclaration,
+    ) -> Result<PlannedPass, FrameError> {
         let mut pass = PassDeclaration::nth(PassSlot::Game(spec.place), spec.occurrence);
         let mut added = Vec::new();
         let mut colors = Vec::new();
         for output in &spec.colors {
-            colors.push(self.color_attachment(spec, *output, &source, &mut added)?);
+            colors.push(self.color_attachment(spec, *output, source, &mut added)?);
         }
         let mut colors = colors.into_iter();
         pass.color = colors.next();
         pass.additional_colors = colors.collect();
         let depth = spec
             .depth
-            .map(|access| depth_attachment(spec, access, &source))
+            .map(|access| depth_attachment(spec, access, source))
             .transpose()?;
         let sampled_depth = sampled_depth(spec, depth.as_ref())?;
         pass.depth = depth;
@@ -205,13 +247,14 @@ impl GameTargets {
         }
         self.check_snapshot_reads(spec.entry(), spec.snapshots)?;
         let feature = feature_pass(&pass)?;
-        let fresh = new_views(views, added)?;
-        views.extend(fresh);
-        passes.push(pass);
         reads.extend(sampled_depth);
         reads.extend(spec.frame_reads.iter().copied());
         reads.extend(spec.snapshots.resources());
-        Ok(FeaturePass { reads, ..feature })
+        Ok(PlannedPass {
+            declared: pass,
+            views: added,
+            feature: FeaturePass { reads, ..feature },
+        })
     }
 
     /// The subresources a pass samples: every mip of each layer of `layers`, then the single
@@ -221,13 +264,21 @@ impl GameTargets {
         layers: &[ResourceRef],
         mips: &[ResourceRef],
     ) -> Vec<ResourceRef> {
-        let mut reads = self.layer_reads(layers);
-        let mut seen: HashSet<ResourceRef> = reads.iter().copied().collect();
-        for mip in mips {
-            if seen.insert(*mip) {
-                reads.push(*mip);
-            }
+        let mut reads = Vec::new();
+        let mut seen = HashSet::new();
+        for resource in layers {
+            let expanded = match self.mips(resource.name) {
+                Some(count) if resource.mip < count => 0..count,
+                // Leave invalid reads for the view check to refuse by resource.
+                _ => resource.mip..resource.mip + 1,
+            };
+            reads.extend(
+                expanded
+                    .map(|mip| ResourceRef { mip, ..*resource })
+                    .filter(|&read| seen.insert(read)),
+            );
         }
+        reads.extend(mips.iter().copied().filter(|&mip| seen.insert(mip)));
         reads
     }
 
@@ -251,11 +302,11 @@ impl GameTargets {
 
     /// The stock pass whose attachments a pass in `spec`'s place takes: the depth/normal prepass
     /// after it, Opaque everywhere else.
-    fn source_pass(
+    pub(super) fn source_pass<'a>(
         &self,
         spec: &GamePassSpec,
-        passes: &[PassDeclaration],
-    ) -> Result<PassDeclaration, FrameError> {
+        passes: &'a [PassDeclaration],
+    ) -> Result<&'a PassDeclaration, FrameError> {
         let in_prefix = spec.place == GamePlace::AfterDepthPrepass;
         if in_prefix != self.depth_prefix() {
             return Err(FrameError::UnsupportedEffect(if in_prefix {
@@ -264,15 +315,13 @@ impl GameTargets {
                 "a game's depth-prefix feature plans passes only after the depth prepass"
             }));
         }
-        let slot = if in_prefix {
-            PassSlot::DepthNormalPrepass
-        } else {
-            PassSlot::Opaque
-        };
+        if !in_prefix {
+            return Ok(OpaqueRouting::new(passes, None).select()?.pass);
+        }
+        let slot = PassSlot::DepthNormalPrepass;
         passes
             .iter()
             .find(|pass| pass.slot == slot)
-            .cloned()
             .ok_or(FrameError::MissingPass(PassEntry::new(slot)))
     }
 
@@ -334,27 +383,6 @@ impl GameTargets {
                 .ok_or(FrameError::AttachmentView(resource)),
         }
     }
-
-    /// The subresources a pass's reads sample: every mip of each layer read, once each, in the
-    /// order the reads name them. A read of a mip past the chain, or of a name no declaration
-    /// made, is left as it is for the view check to refuse.
-    fn layer_reads(&self, reads: &[ResourceRef]) -> Vec<ResourceRef> {
-        let mut expanded: Vec<ResourceRef> = Vec::new();
-        let mut seen: HashSet<ResourceRef> = HashSet::new();
-        for resource in reads {
-            let mips = match self.mips(resource.name) {
-                Some(mips) if resource.mip < mips => 0..mips,
-                _ => resource.mip..resource.mip + 1,
-            };
-            for mip in mips {
-                let read = ResourceRef { mip, ..*resource };
-                if seen.insert(read) {
-                    expanded.push(read);
-                }
-            }
-        }
-        expanded
-    }
 }
 
 /// The frame's depth as a pass in `spec`'s place attaches it: loaded after the depth prepass,
@@ -414,14 +442,19 @@ fn sampled_depth(
 /// whose prepass keeps a depth of its own, or one with no prepass), what such a pass writes
 /// reaches only the readers of the prepass, and the frame's depth needs its own writer.
 pub fn prepass_writes_frame_depth(passes: &[PassDeclaration]) -> bool {
-    let depth = |slot| {
-        passes
-            .iter()
-            .find(|pass| pass.slot == slot)
-            .and_then(|pass| pass.depth.as_ref())
+    let Some(prepass) = passes
+        .iter()
+        .find(|pass| pass.slot == PassSlot::DepthNormalPrepass)
+        .and_then(|pass| pass.depth.as_ref())
+        .filter(|depth| !depth.read_only)
+    else {
+        return false;
     };
-    let prepass = depth(PassSlot::DepthNormalPrepass).filter(|depth| !depth.read_only);
-    matches!((prepass, depth(PassSlot::Opaque)), (Some(prepass), Some(opaque)) if prepass.resource == opaque.resource)
+    OpaqueRouting::new(passes, None)
+        .select()
+        .ok()
+        .and_then(|source| source.pass.depth.as_ref())
+        .is_some_and(|depth| depth.resource == prepass.resource)
 }
 
 impl GameTargets {
@@ -449,7 +482,7 @@ impl GameTargets {
         &self,
         reads: &[ResourceRef],
         writes: &[ResourceRef],
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<(), FrameError> {
         let mut added = Vec::new();
         for resource in reads {
@@ -463,15 +496,9 @@ impl GameTargets {
             added.push(view);
         }
         let written = self.prepared_views(writes, views)?;
-        views.extend(new_views(views, added)?);
+        views.extend_checked(added)?;
         for view in written {
-            match views
-                .iter_mut()
-                .find(|known| known.resource() == view.resource())
-            {
-                Some(known) => *known = known.clone().with_prepared_contents(),
-                None => views.push(view.with_prepared_contents()),
-            }
+            views.mark_prepared(view);
         }
         Ok(())
     }
@@ -500,38 +527,6 @@ impl GameTargets {
         }
         Ok(written)
     }
-}
-
-/// The views of `added` the table lacks. A view the table already holds for the same resource is
-/// left out when it is the same texture, and refused when it is not: a game's target that shares
-/// a name with another attachment of the frame, such as a stock one, would otherwise stand in
-/// for it and the pass would use the wrong texture.
-pub(super) fn new_views(
-    views: &[AttachmentView],
-    added: Vec<AttachmentView>,
-) -> Result<Vec<AttachmentView>, FrameError> {
-    let mut fresh: Vec<AttachmentView> = Vec::new();
-    let known: HashMap<ResourceRef, &AttachmentView> =
-        views.iter().map(|view| (view.resource(), view)).collect();
-    let mut known_fresh: HashMap<ResourceRef, AttachmentView> = HashMap::new();
-    for view in added {
-        let resource = view.resource();
-        if let Some(known_view) = known.get(&resource) {
-            if known_view.texture() != view.texture() {
-                return Err(FrameError::AttachmentHazard(view.resource()));
-            }
-            continue;
-        }
-        if let Some(known_view) = known_fresh.get(&resource) {
-            if known_view.texture() != view.texture() {
-                return Err(FrameError::AttachmentHazard(view.resource()));
-            }
-            continue;
-        }
-        known_fresh.insert(resource, view.clone());
-        fresh.push(view);
-    }
-    Ok(fresh)
 }
 
 fn feature_pass(pass: &PassDeclaration) -> Result<FeaturePass, FrameError> {

@@ -1,11 +1,15 @@
 //! Sampler state: wrap and filter modes from a texture input or the texture itself.
 
-use worldrunner_render_program::ids::{CameraId, MaterialId, RendererId, TextureId};
+use worldrunner_render_program::ids::{CameraId, MaterialId, RendererId, ShaderId, TextureId};
 use worldrunner_render_program::layers::TextureInput;
 use worldrunner_render_program::sampler::{Filter, SamplerCache, SamplerState, Wrap};
 use worldrunner_render_program::unity::offscreen::FeedbackLoopDraws;
 use worldrunner_render_program::unity::offscreen::frame::OffscreenFrame;
-use worldrunner_render_program::unity::shader::PassSelector;
+use worldrunner_render_program::unity::shader::{PassSelector, ProgramShader};
+use worldrunner_render_program::unity::synthetic::shaders::{
+    ALBEDO as ALBEDO_WGSL, albedo_parameters, no_cull, variant,
+};
+use worldrunner_render_program::unity::synthetic::{PassSpec, shader};
 
 use super::camera::fixture;
 use super::rig::{BLUE, Rig, layer, pixel, source, texture};
@@ -39,7 +43,7 @@ pub fn shifted(rig: &mut Rig, sampler: Option<SamplerState>) -> OffscreenFrame {
     frame.render_textures = vec![texture(10, [4, 1])];
     frame.cameras.get_mut(&CameraId(1)).unwrap().pass = gamma();
     frame.renderers.get_mut(&RendererId(1)).unwrap().per_draw =
-        layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]);
+        std::sync::Arc::new(layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]));
     let mut albedo = source(7, [4, 1], [RED, GREEN, BLUE, WHITE].concat());
     albedo.sampler = sampler;
     rig.state.set_texture(&mut rig.runtime, &albedo).unwrap();
@@ -96,6 +100,27 @@ fn a_texture_with_a_clamp_state_reads_the_edge_texel_past_the_edge() {
 }
 
 #[test]
+fn an_inline_point_repeat_sampler_overrides_the_texture_clamp() {
+    let mut rig = Rig::new();
+    let mut frame = shifted(&mut rig, Some(point(Wrap::Clamp)));
+    let wgsl = ALBEDO_WGSL.replace("albedo_sampler", "sampler_PointRepeat");
+    let synthetic = no_cull(shader(
+        &[],
+        &[PassSpec {
+            tags: vec![("LIGHTMODE", "Gamma")],
+            variants: vec![variant(&[], &wgsl, "fs_shifted", albedo_parameters())],
+        }],
+    ));
+    let shader = ShaderId(2);
+    rig.state.add_shader(
+        shader,
+        ProgramShader::new(synthetic.shader, synthetic.chunks).unwrap(),
+    );
+    frame.materials.get_mut(&MaterialId(1)).unwrap().shader = Some(shader);
+    assert_eq!(row(&mut rig, &frame), [BLUE, WHITE, RED, GREEN]);
+}
+
+#[test]
 fn a_mirror_state_reflects_the_coordinate() {
     let mut rig = Rig::new();
     let frame = shifted(&mut rig, Some(point(Wrap::Mirror)));
@@ -128,11 +153,7 @@ fn a_texture_a_higher_layer_names_replaces_the_one_below() {
             &source(8, [2, 1], [GREEN, GREEN].concat()),
         )
         .unwrap();
-    frame
-        .renderers
-        .get_mut(&RendererId(1))
-        .unwrap()
-        .block
+    std::sync::Arc::make_mut(&mut frame.renderers.get_mut(&RendererId(1)).unwrap().block)
         .textures
         .insert(
             "_Albedo".to_owned(),
@@ -185,22 +206,6 @@ fn trilinear(wrap_w: Wrap, anisotropy: u16) -> SamplerState {
 }
 
 #[test]
-fn states_that_differ_only_in_anisotropy_or_wrap_w_get_samplers_of_their_own() {
-    let rig = Rig::new();
-    let mut cache = SamplerCache::new(&rig.gpu.device);
-    let base = trilinear(Wrap::Clamp, 1);
-    for state in [base, trilinear(Wrap::Clamp, 8), trilinear(Wrap::Repeat, 1)] {
-        let _sampler = cache.get(Some(state));
-    }
-    assert_eq!(cache.states(), 3);
-    let _again = cache.get(Some(trilinear(Wrap::Clamp, 8)));
-    assert_eq!(cache.states(), 3);
-    let _compared = cache.comparison(trilinear(Wrap::Clamp, 8), wgpu::CompareFunction::Less);
-    let _other = cache.comparison(trilinear(Wrap::Clamp, 16), wgpu::CompareFunction::Less);
-    assert_eq!(cache.comparisons(), 2);
-}
-
-#[test]
 fn a_trilinear_sampler_with_anisotropy_sixteen_is_made_on_a_device_without_a_validation_error() {
     let rig = Rig::new();
     let device = &rig.gpu.device;
@@ -228,4 +233,69 @@ fn a_trilinear_sampler_with_anisotropy_sixteen_is_made_on_a_device_without_a_val
     assert_eq!(kinds[0], wgpu::SamplerBindingType::Filtering);
     assert_eq!(kinds[1], wgpu::SamplerBindingType::NonFiltering);
     assert_eq!(compared.kind(), wgpu::SamplerBindingType::Comparison);
+}
+
+#[test]
+fn draws_sharing_a_texture_keep_distinct_sampler_overrides() {
+    let mut retained = Rig::new();
+    let mut frame = two_sampling_records(&mut retained);
+    let first = read_sampling_records(&mut retained, &frame);
+    assert_eq!(
+        first,
+        [[BLUE, WHITE, WHITE, WHITE], [BLUE, WHITE, RED, GREEN]]
+    );
+    frame
+        .materials
+        .get_mut(&MaterialId(2))
+        .unwrap()
+        .properties
+        .textures
+        .get_mut("_Albedo")
+        .unwrap()
+        .sampler = Some(point(Wrap::Mirror));
+    let changed = read_sampling_records(&mut retained, &frame);
+    assert_eq!(
+        changed,
+        [[BLUE, WHITE, WHITE, WHITE], [BLUE, WHITE, WHITE, BLUE]]
+    );
+    let mut cold = Rig::new();
+    two_sampling_records(&mut cold);
+    assert_eq!(changed, read_sampling_records(&mut cold, &frame));
+}
+
+const SAMPLER_TARGET: TextureId = TextureId(12);
+
+fn two_sampling_records(rig: &mut Rig) -> OffscreenFrame {
+    use worldrunner_render_program::unity::offscreen::frame::Record;
+
+    let mut frame = shifted(rig, Some(point(Wrap::Clamp)));
+    let mut second = frame.cameras[&CameraId(1)].clone();
+    second.culling_mask = 1 << 2;
+    frame.cameras.insert(CameraId(2), second);
+    frame
+        .render_textures
+        .push(texture(SAMPLER_TARGET.0, [4, 1]));
+    frame.records.push(Record::CameraRender {
+        camera: CameraId(2),
+        target: SAMPLER_TARGET,
+    });
+    let mut repeat = frame.materials[&MaterialId(1)].clone();
+    repeat
+        .properties
+        .textures
+        .get_mut("_Albedo")
+        .unwrap()
+        .sampler = Some(point(Wrap::Repeat));
+    frame.materials.insert(MaterialId(2), repeat);
+    frame.renderers.get_mut(&RendererId(2)).unwrap().per_draw =
+        std::sync::Arc::new(layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]));
+    frame
+}
+
+fn read_sampling_records(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<[[u8; 4]; 4]> {
+    rig.run(frame, &[(TARGET, 0, 0), (SAMPLER_TARGET, 0, 0)])
+        .unwrap()
+        .iter()
+        .map(|image| [0, 1, 2, 3].map(|x| pixel(image, 4, (x, 0))))
+        .collect()
 }

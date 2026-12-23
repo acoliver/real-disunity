@@ -1,3 +1,4 @@
+using Stopwatch = System.Diagnostics.Stopwatch;
 using System.Text.Json;
 using UnityEngine;
 
@@ -23,6 +24,7 @@ internal sealed partial class SceneLoader(JsonElement plan, SceneLoadOptions opt
 
     public LoadedScene Load()
     {
+        var start = Stopwatch.GetTimestamp();
         var scene = DisunityHost.BeginConstruction();
         var templates = DisunityHost.BeginConstruction();
         try
@@ -34,11 +36,14 @@ internal sealed partial class SceneLoader(JsonElement plan, SceneLoadOptions opt
             CreateObjects(scene, templates);
             CreateComponents();
             ApplyEnvironmentValues();
+            start = StartupPhase("scene_construct", start);
             BindFields();
+            start = StartupPhase("scene_bind", start);
             ActivateAssets();
             var unregistered = InputAxes.Register(plan.GetProperty("axes"));
             ApplyLayerNames();
             scene.Activate();
+            StartupPhase("scene_activate", start);
             return new LoadedScene(templates, objects, textures, unregistered, differences, templateObjects);
         }
         catch (Exception failure)
@@ -49,6 +54,12 @@ internal sealed partial class SceneLoader(JsonElement plan, SceneLoadOptions opt
             var cause = Cause(failure);
             throw new SceneLoadException($"{plan.Str("scene")}: {Describe(cause)}", cause);
         }
+    }
+
+    private long StartupPhase(string stage, long start)
+    {
+        if (options.Startup) HostingStartup.Report(stage, start);
+        return Stopwatch.GetTimestamp();
     }
 
     /// <summary>Builds a plan of template objects only: a player's prefab. Nothing is activated, so the
@@ -110,7 +121,7 @@ internal sealed partial class SceneLoader(JsonElement plan, SceneLoadOptions opt
             {
                 "PhysicsMaterial2D" => Material(asset),
                 "Script" => Asset(asset),
-                "Font" => PlayerFonts.Build(asset),
+                "Font" => PlayerFonts.Build(asset, options.PlayerFontBytes),
                 "Shader" => PlayerShaders.Build(asset, differences.Add),
                 "ComputeShader" => PlayerComputeShaders.Build(asset),
                 "RenderTexture" => PlayerRenderTextures.Build(asset),
@@ -242,12 +253,9 @@ internal sealed partial class SceneLoader(JsonElement plan, SceneLoadOptions opt
             var p = value.Floats("position");
             var r = value.Floats("rotation");
             var s = value.Floats("scale");
-            // A rectangle is placed by the anchored position it was just given; its serialized x and y only repeat
-            // where the editor last laid it out, so only z is taken.
-            var local = created.transform.localPosition;
-            created.transform.localPosition = created.transform is RectTransform && value.GetProperty("rect").ValueKind != JsonValueKind.Null
-                ? new Vector3(local.x, local.y, p[2])
-                : new Vector3(p[0], p[1], p[2]);
+            // The anchor supplies x and y only in a parent rectangle's layout space.
+            var xy = (created.transform as RectTransform)?.LayoutPosition(created.transform.parent);
+            created.transform.localPosition = new Vector3(xy?.x ?? p[0], xy?.y ?? p[1], p[2]);
             created.transform.localRotation = new Quaternion(r[0], r[1], r[2], r[3]);
             created.transform.localScale = new Vector3(s[0], s[1], s[2]);
             if (!value.Bool("active")) created.SetActive(false);
@@ -333,19 +341,21 @@ internal sealed partial class SceneLoader(JsonElement plan, SceneLoadOptions opt
     }
 
     /// <summary>The object a plan reference names: <c>{"$object": i}</c> and its kin.</summary>
-    private object Resolve(JsonProperty reference) => reference.Name switch
+    private object Resolve(JsonProperty reference, Type type) => reference.Name switch
     {
         "$object" => objects[reference.Value.GetInt32()],
         "$transform" => objects[reference.Value.GetInt32()].transform,
         "$component" => ComponentReference(reference.Value[0].GetInt32(), reference.Value[1].GetInt32()),
-        "$asset" => PlannedAsset(reference.Value.GetInt32()),
+        "$asset" => PlannedAsset(reference.Value.GetInt32(), type),
         "$sprite" => sprites[reference.Value.GetInt32()],
         "$font" => Font(reference.Value.GetString() ?? ""),
         var other => throw new SceneLoadException($"references {other}, which scripts cannot hold"),
     };
 
     /// <summary>The object built for a planned asset: a resource when this plan is a prefab's, else one of the plan's own assets.</summary>
-    private object PlannedAsset(int index) => options.ResourceAsset is { } resource ? resource(index) : assets[index];
+    private object PlannedAsset(int index) => PlannedAsset(index, typeof(UnityEngine.Object));
+
+    private object PlannedAsset(int index, Type type) => options.ResourceAsset is { } resource ? resource(index, type) : assets[index];
 
     /// <summary>A built component, or for one the player's plan marks Unsupported, a stand-in
     /// the binder turns into a null reference with a difference. Other unbuilt components, such as
@@ -361,7 +371,11 @@ internal sealed partial class SceneLoader(JsonElement plan, SceneLoadOptions opt
     private Font Font(string name)
     {
         if (!fonts.TryGetValue(name, out var font))
-            fonts[name] = font = DisunityHost.RegisterFont(options.Font(name));
+        {
+            font = DisunityHost.RegisterFont(options.Font(name));
+            if (options.PlayerFontBytes is not null) font.name = name;
+            fonts[name] = font;
+        }
         return font;
     }
 }

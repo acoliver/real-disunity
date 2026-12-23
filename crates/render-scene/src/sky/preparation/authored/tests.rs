@@ -38,6 +38,7 @@ fn authored_cube_budget_and_publication_fail_before_binding() {
             assert!(matches!(
                 encode(
                     device,
+                    context.submission().census(),
                     encoder,
                     &cube,
                     settings(),
@@ -47,6 +48,7 @@ fn authored_cube_budget_and_publication_fail_before_binding() {
             ));
             maps = Some(encode(
                 device,
+                context.submission().census(),
                 encoder,
                 &cube,
                 settings(),
@@ -92,6 +94,7 @@ fn assert_uploaded_cube(settings: EnvironmentPreparation) {
         .prepare(device, |encoder, _| {
             let environment = encode(
                 device,
+                context.submission().census(),
                 encoder,
                 &cube,
                 settings,
@@ -131,7 +134,7 @@ fn assert_uploaded_cube(settings: EnvironmentPreparation) {
             Ok::<_, PreparationError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     assert!(maps.unwrap().views().is_ok());
     let data = crate::sky::scene_tests::read(device, &buffer);
     assert_subresources(&data);

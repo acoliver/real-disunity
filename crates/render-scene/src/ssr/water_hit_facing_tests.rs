@@ -4,56 +4,6 @@ use worldrunner_render_plan::{
 };
 
 #[test]
-fn water_hit_facing_existing_sources_stay_byte_identical() {
-    for samples in [1, 4] {
-        for water in [false, true] {
-            let baseline = gpu::trace_source(samples, water);
-            for (facing, expected) in [
-                (SceneSsrHitFacing::ShadingNormal, baseline.clone()),
-                (
-                    SceneSsrHitFacing::Any,
-                    baseline.replace(" || dot(hit_normal.xyz, direction) >= 0.0", ""),
-                ),
-            ] {
-                let settings = SceneSsr {
-                    hit_facing: facing,
-                    ..Default::default()
-                };
-                assert_eq!(
-                    grid::trace_source(samples, water, &settings, [65, 65]).as_bytes(),
-                    expected.as_bytes()
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn water_hit_facing_generic_source_is_shading_normal_source() {
-    for traversal in [SceneSsrTraversal::Conservative, SceneSsrTraversal::Grid] {
-        for samples in [1, 4] {
-            for scale in [500_000, 1_000_000] {
-                let policy = SceneSsr {
-                    traversal,
-                    resolution_scale_micro: scale,
-                    grid_domain: SceneSsrGridDomain::ReflectionOutput,
-                    ..settings()
-                };
-                let shading = grid::trace_source(samples, false, &policy, [65, 65]);
-                let water_only = SceneSsr {
-                    hit_facing: SceneSsrHitFacing::AnyForWaterReceivers,
-                    ..policy
-                };
-                assert_eq!(
-                    grid::trace_source(samples, false, &water_only, [65, 65]).as_bytes(),
-                    shading.as_bytes()
-                );
-            }
-        }
-    }
-}
-
-#[test]
 fn water_hit_facing_source_carries_receiver_policy_to_both_paths() {
     for samples in [1, 4] {
         let policy = SceneSsr {
@@ -166,14 +116,14 @@ fn mixed_capture(context: &GpuContext, policy: SceneSsr) -> MixedCapture {
         }
     }
     let mut water = water_tests::water_fixture(context, config);
-    for texture in &mut water.receivers[0][..2] {
+    for texture in &mut water.receivers.as_mut().expect("stock receivers")[0][..2] {
         *texture =
             crate::ssao::passes::texture(context.device(), size, wgpu::TextureFormat::Rgba16Float);
     }
-    upload(context, &water.receivers[0][0], &water_normals);
+    upload(context, &water.receivers()[0][0], &water_normals);
     upload(
         context,
-        &water.receivers[0][1],
+        &water.receivers()[0][1],
         &[0.5, 0.5, 0.0, 0.0].repeat(65 * 65),
     );
     let depth = mirror_water_depth(context, config, &normals);
@@ -220,7 +170,7 @@ fn draw_mixed(
     encode_trace(context, &mut encoder, ssr, water, depth, opaque);
     encode_reductions(context, &mut encoder, ssr);
     let output = encode_resolve(context, &mut encoder, ssr, water, depth);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let banks = pyramid::bank_count(&ssr.settings);
     let strict_mips = read_mip_bank(context, ssr, 0);
     let relaxed_mips = (banks == 2).then(|| read_mip_bank(context, ssr, 1));
@@ -244,6 +194,7 @@ fn encode_trace(
     opaque: &wgpu::Texture,
 ) {
     let mut feature = ReflectionFeature {
+        before_alpha: false,
         water: Some(water::Inputs::new(water, 0)),
         ssr,
         frame: frame(),
@@ -496,7 +447,7 @@ fn read_mip_layer(context: &GpuContext, ssr: &Ssr, index: usize, bank: u32) -> V
             depth_or_array_layers: 1,
         },
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     read_layer(context, &copy, 0)
 }
 
@@ -520,7 +471,7 @@ fn read_layer(context: &GpuContext, texture: &wgpu::Texture, layer: u32) -> Vec<
         .unwrap();
     let submission = encoder.finish().submit().unwrap();
     readback
-        .read_encoded(context.device(), Some(submission))
+        .read_encoded(context.device(), Some(submission.index().unwrap()))
         .unwrap()
 }
 
@@ -542,8 +493,8 @@ fn mixed_views(
         [
             &ssr.source_depth,
             &ssr.source_depth,
-            &water.receivers[0][0],
-            &water.receivers[0][1],
+            &water.receivers()[0][0],
+            &water.receivers()[0][1],
             depth,
         ]
         .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default())),

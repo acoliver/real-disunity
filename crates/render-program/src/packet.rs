@@ -16,6 +16,7 @@ use crate::error::{ProgramError, UnsupportedTarget};
 use crate::pipeline_key::Key;
 use crate::primitive::Primitive;
 use crate::program::GraphicsProgram;
+use crate::record::DrawOffsets;
 use crate::resources::{BoundResource, Pins, Resource, TargetHandle};
 use crate::runtime::ProgramRuntime;
 use crate::state::{ColorState, DepthState, RenderState};
@@ -283,7 +284,7 @@ impl Bound {
     pub(crate) fn bind<P: PassCommands + ?Sized>(&self, pass: &mut P) {
         pass.set_pipeline(&self.pipeline);
         for (set, group) in &self.groups {
-            pass.set_bind_group(*set, group);
+            pass.set_bind_group(*set, group, &[]);
         }
     }
 }
@@ -294,13 +295,6 @@ impl Bound {
 pub(crate) struct RecordableDraw {
     pub(crate) bound: Bound,
     pub(crate) geometry: GeometryDraw,
-}
-
-impl RecordableDraw {
-    pub(crate) fn record<P: PassCommands + ?Sized>(&self, pass: &mut P) {
-        self.bound.bind(pass);
-        self.geometry.record(pass);
-    }
 }
 
 /// A draw whose pipeline, bind groups and buffers are ready. Recording it touches no runtime
@@ -354,10 +348,14 @@ impl PreparedProgramDraw {
         self.pins.retain(encoder)
     }
 
-    /// Records the draw into `pass`, whose attachments must match [`signature`](Self::signature).
-    /// A pass that does not match is a GPU validation error when the frame is finished.
-    pub fn record<P: PassCommands + ?Sized>(&self, pass: &mut P) {
-        self.draw.record(pass);
+    /// Checks the dynamic offsets for this draw. Dynamic bindings are not yet supported.
+    pub fn offsets(&self, offsets: &[u32]) -> Result<DrawOffsets, ProgramError> {
+        if !offsets.is_empty() {
+            return Err(ProgramError::DynamicOffsetsUnsupported {
+                offsets: offsets.len(),
+            });
+        }
+        Ok(DrawOffsets::NONE)
     }
 }
 
@@ -530,9 +528,11 @@ impl ProgramRuntime {
             request.key()
         });
         if let Some(pipeline) = self.render_pipelines.get(&key) {
+            self.counters.pipeline_hit();
             return Ok(pipeline.clone());
         }
         let modules = self.program_modules(request.program)?;
+        let started = std::time::Instant::now();
         let pipeline = self.guarded(|| {
             with_pipeline_descriptor(
                 request,
@@ -541,7 +541,7 @@ impl ProgramRuntime {
                 |descriptor| self.device.create_render_pipeline(descriptor),
             )
         })?;
-        self.counters.pipeline_built();
+        self.counters.pipeline_built(started.elapsed());
         self.render_pipelines.insert(key, pipeline.clone());
         Ok(pipeline)
     }
@@ -698,12 +698,12 @@ impl PipelineRequest<'_> {
     }
 
     /// The pipeline's content key: the program's identity (stage sources, layout and lent sets), the
-    /// whole state, the target signature, the vertex layouts and the primitive: topology and strip
-    /// index format.
+    /// whole state, the effective color targets, the target signature, the vertex layouts and the
+    /// primitive: topology and strip index format.
     pub(crate) fn key(&self) -> blake3::Hash {
         let mut key = Key::new("render");
         key.hash(self.program.identity);
-        key.value(&(self.state, self.signature));
+        key.value(&(self.state, self.signature, self.colors));
         for layout in self.layouts {
             key.value(&(layout.stride, layout.step, layout.attributes));
         }

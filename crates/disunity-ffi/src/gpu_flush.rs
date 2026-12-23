@@ -2,10 +2,10 @@
 //! offscreen work, dispatches included, and the managed engine calls the flush when a script
 //! reads a result back.
 //!
-//! The callback runs with no world lock or borrow held. It can call the ABI on the world being
-//! flushed: take the pending work with `disunity_graphics_snapshot`, which carries each dispatch
-//! with the values it ran with, and write the results into compute buffers. A flush started from
-//! inside the callback is refused.
+//! The callback runs with no world lock or borrow held. The linked Rust host takes the pending work
+//! with [`crate::graphics_snapshot::take_graphics_snapshot`], which carries each dispatch with the
+//! values it ran with. The host can call the ABI to write the results into compute buffers. A
+//! flush started inside the callback is refused.
 use crate::{DisunityResult, abi::translate_error, lock_store};
 
 /// The host's flush: called with the world and the `user` word it was registered with, it fills
@@ -68,7 +68,8 @@ pub unsafe extern "C" fn disunity_gpu_flush_register_default(
 
 /// Runs the registered callback, if any, so that all pending offscreen work has executed when
 /// this returns. Without a callback nothing happens and the compute buffers keep the contents
-/// the CPU wrote.
+/// the CPU wrote. With no pending offscreen work there is nothing to execute, so the callback is
+/// not called: what a graphics take would clear stays for the frame's own take.
 #[unsafe(no_mangle)]
 pub extern "C" fn disunity_gpu_flush(world: u64) -> DisunityResult {
     let hook = {
@@ -79,6 +80,7 @@ pub extern "C" fn disunity_gpu_flush(world: u64) -> DisunityResult {
         match session.gpu_flush {
             None => return DisunityResult::ok(),
             Some(_) if session.flushing => None,
+            Some(_) if session.native.offscreen_work().is_empty() => return DisunityResult::ok(),
             Some(hook) => {
                 session.flushing = true;
                 Some(hook)

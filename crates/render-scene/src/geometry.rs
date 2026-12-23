@@ -18,14 +18,8 @@
 //!
 //! # Why there is no normal matrix
 //!
-//! Transforming a normal correctly generally needs the inverse transpose of
-//! the model matrix, because non-uniform scale shears normals away from their
-//! surface. [`SceneTransform`] carries a single `scale_millionths` applied to
-//! all three axes, and the inverse transpose of a rotation composed with a
-//! uniform scale is that same rotation scaled by a positive constant — which
-//! renormalising discards. So the model matrix transforms normals correctly on
-//! its own, and shipping a second matrix per instance would cost bandwidth to
-//! deliver a value already present.
+//! The vertex shader derives the inverse transpose from the packed linear
+//! basis. No second matrix or extra instance bytes are required.
 //!
 //! # Why billboard mode travels per vertex
 //!
@@ -44,20 +38,23 @@ const MILLIMETERS_PER_METER: f64 = 1_000.0;
 /// Micro-units in one whole unit.
 const MICRO_SCALE: f64 = 1_000_000.0;
 
-/// Frames with sin(angle) <= 1e-6 are unusable at f32 precision, regardless of scale.
-const MIN_FRAME_SINE: f32 = 1e-6;
-
 /// Bytes occupied by one packed vertex, as a buffer length.
 pub(crate) const VERTEX_BYTES: usize = 56;
 
 /// Bytes occupied by one packed instance, as a buffer length.
-pub(crate) const INSTANCE_BYTES: usize = 80;
+pub(crate) const INSTANCE_BYTES: usize = 96;
 
 /// Bytes occupied by one packed vertex: position, normal, UV, billboard mode, AO and optional tangent.
 pub const VERTEX_STRIDE: u64 = VERTEX_BYTES as u64;
 
-/// Bytes occupied by one packed instance: a column-major `mat4` and linear tint.
-pub const INSTANCE_STRIDE: u64 = INSTANCE_BYTES as u64;
+/// Bytes occupied by a standalone packed transform and tint, as a buffer length.
+const STANDALONE_INSTANCE_BYTES: usize = 80;
+
+/// Bytes occupied by a standalone packed transform and tint.
+pub const INSTANCE_STRIDE: u64 = STANDALONE_INSTANCE_BYTES as u64;
+pub(crate) const DRAW_INSTANCE_STRIDE: u64 = INSTANCE_BYTES as u64;
+
+pub(crate) const UNLIT_TINT_LOCATION: u32 = 13;
 
 /// Billboard mode for geometry drawn exactly as authored.
 ///
@@ -91,6 +88,11 @@ pub enum GeometryError {
     },
 }
 
+/// The coverage of a card that keeps every fragment of its level, in millionths. Vertices carry the
+/// uncovered remainder, so a level without a card and one with this coverage both carry zero and
+/// the fragment stage's card test keeps every fragment.
+pub(crate) const FULL_COVERAGE_MICRO: u32 = 1_000_000;
+
 /// Packs one mesh LOD's vertices into a GPU vertex buffer.
 ///
 /// # Errors
@@ -109,7 +111,7 @@ pub fn pack_vertices(lod: &SceneMeshLod) -> Result<Vec<u8>, GeometryError> {
         let mode = billboard_mode(lod.billboard());
         let coverage = lod
             .card()
-            .map_or(0, |card| (1_000_000 - card.coverage_micro()) << 2);
+            .map_or(0, |card| (FULL_COVERAGE_MICRO - card.coverage_micro()) << 2);
         bytes.extend_from_slice(&(mode | coverage).to_le_bytes());
         let ao = lod
             .vertex_occlusion_micro()
@@ -158,18 +160,11 @@ fn pack_tangent(
         return Ok(());
     };
     let invalid = GeometryError::InvalidTangent { index };
-    if w != -1_000_000 && w != 1_000_000 {
+    if !SceneVertex::tangent_frame_is_valid(vertex.normal_micro, [x, y, z, w]) {
         return Err(invalid);
     }
     let normal = Vec3::from_array(vertex.normal_micro.map(micro_to_unit));
     let tangent = Vec3::new(micro_to_unit(x), micro_to_unit(y), micro_to_unit(z));
-    let tangent_direction = tangent.try_normalize().ok_or(invalid)?;
-    // Test authored directions before the fit can make a parallel pair appear independent.
-    if normal.normalize().cross(tangent_direction).length_squared()
-        <= MIN_FRAME_SINE * MIN_FRAME_SINE
-    {
-        return Err(invalid);
-    }
     let normal = (normal * normal_scale).normalize();
     let tangent = tangent / normal_scale;
     let tangent = (tangent - normal * normal.dot(tangent))
@@ -208,22 +203,46 @@ pub fn model_matrix(transform: &SceneTransform) -> Mat4 {
 /// The matrix is column-major.
 #[must_use]
 pub fn pack_instance(transform: &SceneTransform) -> Vec<u8> {
-    pack_model_instance(model_matrix(transform))
+    pack_model(model_matrix(transform), STANDALONE_INSTANCE_BYTES)
+}
+
+pub(crate) fn max_column_length(model: Mat4) -> f32 {
+    model
+        .x_axis
+        .truncate()
+        .length()
+        .max(model.y_axis.truncate().length())
+        .max(model.z_axis.truncate().length())
+}
+
+// The maximum row sum of |A^T A| bounds the squared spectral norm.
+pub(crate) fn linear_stretch(model: Mat4) -> f32 {
+    let [a, b, c] = [model.x_axis, model.y_axis, model.z_axis].map(glam::Vec4::truncate);
+    [a, b, c]
+        .map(|axis| axis.dot(a).abs() + axis.dot(b).abs() + axis.dot(c).abs())
+        .into_iter()
+        .fold(0.0, f32::max)
+        .sqrt()
 }
 
 pub(crate) fn pack_model_instance(matrix: Mat4) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(INSTANCE_BYTES);
+    pack_model(matrix, INSTANCE_BYTES)
+}
+
+fn pack_model(matrix: Mat4, stride: usize) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(stride);
     for column in matrix.to_cols_array() {
         push_f32(&mut bytes, column);
     }
     for _ in 0..4 {
         push_f32(&mut bytes, 1.0);
     }
+    bytes.resize(stride, 0);
     bytes
 }
 
 pub(crate) fn pack_object(object: worldrunner_render_plan::SceneObject) -> Vec<u8> {
-    let mut bytes = pack_instance(object.transform());
+    let mut bytes = pack_model_instance(model_matrix(object.transform()));
     if let Some(band) = object.fade() {
         let [start, end] = fade_band_meters(band);
         bytes[12..16].copy_from_slice(&start.to_le_bytes());
@@ -234,7 +253,27 @@ pub(crate) fn pack_object(object: worldrunner_render_plan::SceneObject) -> Vec<u
         bytes[44..48].copy_from_slice(&scale.to_le_bytes());
     }
     tint_instance(&mut bytes, object.tint());
+    bytes[92..96].copy_from_slice(&object.light_layer_mask().to_le_bytes());
+    if let Some(shape) = object.foliage_wind_shape() {
+        let [axial, radial] = shape.extents_millimeters();
+        let wind = foliage_parameters(axial, radial, shape.strength_micro());
+        for (value, word) in wind.into_iter().zip(bytes[80..92].chunks_exact_mut(4)) {
+            word.copy_from_slice(&value.to_le_bytes());
+        }
+    }
     bytes
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "quantized wind inputs become GPU floats"
+)]
+pub(crate) fn foliage_parameters(axial_mm: u32, radial_mm: u32, strength_micro: u32) -> [f32; 3] {
+    [
+        axial_mm as f32 / 1000.0,
+        radial_mm as f32 / 1000.0,
+        strength_micro as f32 / 1_000_000.0,
+    ]
 }
 
 pub(crate) fn fade_band_meters(band: worldrunner_render_plan::SceneFadeBand) -> [f32; 2] {
@@ -339,6 +378,22 @@ pub const fn instance_attributes() -> [wgpu::VertexAttribute; 5] {
     ]
 }
 
+pub(crate) const fn draw_instance_attributes() -> [wgpu::VertexAttribute; 6] {
+    let [x, y, z, t, tint] = instance_attributes();
+    [
+        x,
+        y,
+        z,
+        t,
+        tint,
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Uint32x4,
+            offset: INSTANCE_STRIDE,
+            shader_location: 9,
+        },
+    ]
+}
+
 /// Describes the previous-frame model matrix of velocity pipelines, at the free locations 12..15.
 ///
 /// The buffer has the instance layout, so the w lanes of the first three columns hold the current
@@ -420,7 +475,7 @@ pub(crate) fn pack_transition(
     let mut bytes = pack_vertices(lod)?;
     for vertex in bytes.chunks_exact_mut(VERTEX_BYTES) {
         let mode = u32::from_le_bytes(vertex[32..36].try_into().expect("mode")) & 3;
-        let flags = mode | ((1_000_000 - coverage_micro) << 2) | (1 << 31);
+        let flags = mode | ((FULL_COVERAGE_MICRO - coverage_micro) << 2) | (1 << 31);
         vertex[32..36].copy_from_slice(&flags.to_le_bytes());
     }
     Ok(bytes)

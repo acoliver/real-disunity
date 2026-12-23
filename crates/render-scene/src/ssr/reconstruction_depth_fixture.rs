@@ -46,7 +46,7 @@ pub(in crate::ssr::tests) fn projected_texture(
         pass.set_pipeline(&pipeline);
         pass.draw(0..3, 0..1);
     }
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     texture
 }
 

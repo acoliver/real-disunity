@@ -17,6 +17,8 @@ fn frame(mode: UiSliceMode, flip: UiFlip) -> UiNineSlice {
         center: UiSliceCenter::Draw,
         color: [1.; 4],
         flip,
+        desaturation: 0.,
+        gamma: 1.0,
     }
 }
 
@@ -189,6 +191,95 @@ fn asymmetric_tiles_mirror_partial_phase_and_border_widths() {
             assert_eq!(f32::to_bits(p.draws[0].uv_rect[0]), f32::to_bits(1.));
             assert_eq!(f32::to_bits(p.draws[4].uv_rect[2]), f32::to_bits(0.));
         }
+    }
+}
+
+#[test]
+fn image_and_nine_slice_desaturation_are_captured_per_draw() {
+    let fonts = fonts();
+    let mut list = list(&fonts);
+    list.image(
+        image(),
+        UiRect::new(0., 0., 16., 12.),
+        UiImageOptions {
+            desaturation: 0.5,
+            gamma: 1.0,
+            ..UiImageOptions::default()
+        },
+    )
+    .unwrap();
+    let mut style = frame(UiSliceMode::Stretch, UiFlip::None);
+    style.desaturation = 1.;
+    list.nine_slice(image(), UiRect::new(20., 0., 16., 12.), style)
+        .unwrap();
+    let presentation = list.finish().unwrap();
+    assert_eq!(
+        presentation.draws[0].desaturation.to_bits(),
+        0.5f32.to_bits()
+    );
+    assert!(
+        presentation.draws[1..]
+            .iter()
+            .all(|draw| draw.desaturation.to_bits() == 1f32.to_bits())
+    );
+}
+
+#[test]
+fn invalid_desaturation_is_rejected() {
+    let fonts = fonts();
+    let mut list = list(&fonts);
+    assert_eq!(
+        list.image(
+            image(),
+            UiRect::new(0., 0., 16., 12.),
+            UiImageOptions {
+                desaturation: 1.01,
+                gamma: 1.0,
+                ..UiImageOptions::default()
+            },
+        ),
+        Err(UiError::InvalidDesaturation)
+    );
+    let mut style = frame(UiSliceMode::Stretch, UiFlip::None);
+    style.desaturation = -0.01;
+    assert_eq!(
+        list.nine_slice(image(), UiRect::new(0., 0., 16., 12.), style),
+        Err(UiError::InvalidDesaturation)
+    );
+}
+
+#[test]
+fn image_gamma_is_captured_and_invalid_values_are_rejected() {
+    let fonts = fonts();
+    for gamma in [1.0, 1.7] {
+        let mut list = list(&fonts);
+        list.image(
+            image(),
+            UiRect::new(0., 0., 16., 12.),
+            UiImageOptions {
+                gamma,
+                ..UiImageOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            list.finish().unwrap().draws[0].gamma.to_bits(),
+            gamma.to_bits()
+        );
+    }
+    for gamma in [f32::NAN, f32::INFINITY, 0.0, -0.1] {
+        let mut list = list(&fonts);
+        assert_eq!(
+            list.image(
+                image(),
+                UiRect::new(0., 0., 16., 12.),
+                UiImageOptions {
+                    gamma,
+                    ..UiImageOptions::default()
+                },
+            ),
+            Err(UiError::InvalidGamma)
+        );
     }
 }
 

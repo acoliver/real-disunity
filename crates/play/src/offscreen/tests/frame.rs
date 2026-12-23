@@ -2,7 +2,7 @@
 
 use glam::{Quat, Vec3};
 use std::collections::BTreeMap;
-use worldrunner_render_program::ids::{CameraId, MeshId, RendererId, ShaderId};
+use worldrunner_render_program::ids::{CameraId, ShaderId};
 use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_render_program::unity::offscreen::frame::Record;
 use worldrunner_render_program::unity::shader::PassSelector;
@@ -11,15 +11,17 @@ use worldrunner_world_simulation::graphics::{
     TargetRef, TextureRef, WorldRenderTexture, WorldSampler,
 };
 use worldrunner_world_simulation::presentation::{Camera, CameraClear};
-use worldrunner_world_simulation::{ComponentHandle, MeshRenderer, World};
+use worldrunner_world_simulation::{ComponentHandle, World};
 
 use super::super::defaults::StandInLook;
-use super::super::frame::{BLIT_MESH, Placed, RendererSkip, Settings, Skip, adapt};
+use super::super::frame::{BLIT_MESH, Placed, Settings, Skip, adapt};
 use super::super::ids;
 use super::support::{
-    available, camera, compute_buffer, compute_shader, dispatch, material, render_texture,
-    renderer, renderer_with, set, shader, snapshot, texture_slot, world,
+    available, camera, compute_buffer, compute_shader, dispatch, material, render_texture, set,
+    shader, snapshot, texture_slot, world,
 };
+
+mod renderers;
 
 const MESH: u64 = (1 << 41) + 3;
 
@@ -31,6 +33,7 @@ pub(super) fn settings() -> Settings {
         supplied: Vec::new(),
         stand_in_look: StandInLook::Declared,
         linear_colour_space: false,
+        authored_producer: None,
     }
 }
 
@@ -147,7 +150,7 @@ fn records_keep_the_order_the_script_called_them_in() {
         .map(|record| match record {
             Record::CameraRender { .. } => "camera",
             Record::Blit { .. } => "blit",
-            Record::CopyTexture { .. } => "copy",
+            Record::CopyTexture { .. } | Record::CopyTextureRegion { .. } => "copy",
             Record::GenerateMips { .. } => "mips",
             Record::Clear { .. } => "clear",
             Record::Draws(_) => "draws",
@@ -158,6 +161,45 @@ fn records_keep_the_order_the_script_called_them_in() {
     assert_eq!(kinds, ["camera", "blit", "copy", "camera"]);
     // The camera draws into targets of one size, so it is one camera of the frame.
     assert_eq!(adapted.frame.cameras.len(), 1);
+}
+
+#[test]
+fn a_cancelled_keyword_pair_and_a_materialless_blit_emit_no_globals() {
+    let mut world = world();
+    let (a, b) = (
+        render_texture(&mut world, [8, 8]),
+        render_texture(&mut world, [8, 8]),
+    );
+    let shader = shader(&mut world, "Blit");
+    let material = material(&mut world, shader);
+    world
+        .record_offscreen(OffscreenWork::SetGlobalKeyword {
+            name: "FOG".to_owned(),
+            enabled: true,
+        })
+        .unwrap();
+    blit(&mut world, TextureRef::Render(a), b, Some(material), -1);
+    world
+        .record_offscreen(OffscreenWork::SetGlobalKeyword {
+            name: "FOG".to_owned(),
+            enabled: false,
+        })
+        .unwrap();
+    blit(&mut world, TextureRef::Render(a), b, None, -1);
+    let snapshot = snapshot(&mut world);
+    let adapted = adapt(&snapshot, &available(&snapshot, 0, &[]), &settings());
+    let kinds: Vec<_> = adapted
+        .frame
+        .records
+        .iter()
+        .map(|record| match record {
+            Record::Blit { .. } => "blit",
+            Record::Globals(_) => "globals",
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(kinds, ["blit"]);
+    assert_eq!(adapted.report.globals_records, 0);
 }
 
 #[test]
@@ -184,8 +226,8 @@ fn records_that_name_what_no_longer_exists_are_skipped_by_reason_and_the_rest_st
     let mut snapshot = snapshot(&mut world);
     // The world keeps a texture its frame's records name until the snapshot, so a snapshot that
     // lacks one comes from elsewhere (the wire); the adapter skips the records that name it.
-    snapshot.render_textures.remove(&gone_target);
-    snapshot.render_textures.remove(&gone_source);
+    snapshot.render_textures.make_mut().remove(&gone_target);
+    snapshot.render_textures.make_mut().remove(&gone_source);
     let adapted = adapt(&snapshot, &available(&snapshot, 1, &[]), &settings());
     let skipped: Vec<_> = adapted
         .report
@@ -254,6 +296,7 @@ fn every_script_command(world: &mut World, camera: ComponentHandle, target: Rend
         height: 4,
         format: 8,
         depth_bits: 0,
+        depth_stencil_format: 0,
         mip_count: 1,
         srgb: false,
         dimension: 2,
@@ -308,6 +351,7 @@ fn every_script_command(world: &mut World, camera: ComponentHandle, target: Rend
             projection: glam::Mat4::IDENTITY.to_cols_array(),
             target: TargetRef::Render(target),
             buffers: None,
+            bind_targets: true,
         },
         OffscreenWork::Cull {
             id: 5,
@@ -420,7 +464,7 @@ fn a_camera_render_the_world_made_no_set_for_is_skipped() {
         .unwrap();
     draw(&mut world, handle, target);
     let mut snapshot = snapshot(&mut world);
-    snapshot.record_sets.clear();
+    snapshot.record_sets.make_mut().clear();
     let adapted = adapt(&snapshot, &available(&snapshot, 1, &[]), &settings());
     assert_eq!(adapted.report.skipped.get(&Skip::StaleCamera), Some(&1));
     assert!(adapted.frame.records.is_empty());
@@ -445,65 +489,6 @@ fn a_blit_whose_shader_could_not_be_loaded_is_skipped() {
         Some(&1)
     );
     assert!(adapted.frame.records.is_empty());
-}
-
-#[test]
-fn a_render_texture_keeps_its_format_depth_mips_srgb_and_generation() {
-    let mut world = world();
-    let description = WorldRenderTexture {
-        width: 32,
-        height: 16,
-        format: 4,
-        depth_bits: 24,
-        mip_count: 4,
-        srgb: true,
-        dimension: 2,
-        volume_depth: 1,
-        auto_generate_mips: false,
-        sampler: WorldSampler::default(),
-        generation: 0,
-    };
-    let texture = world.create_render_texture(description).unwrap();
-    world.update_render_texture(texture, description).unwrap();
-    let unused = render_texture(&mut world, [4, 4]);
-    let (b, _) = (render_texture(&mut world, [8, 8]), unused);
-    blit(&mut world, TextureRef::Render(texture), b, None, 0);
-    let snapshot = snapshot(&mut world);
-    let adapted = adapt(&snapshot, &available(&snapshot, 1, &[]), &settings());
-    let specs = &adapted.frame.render_textures;
-    assert_eq!(
-        specs.len(),
-        2,
-        "the texture nothing named is not in the frame"
-    );
-    let spec = specs
-        .iter()
-        .find(|spec| spec.id == ids::render_texture(texture))
-        .unwrap();
-    assert_eq!(spec.size, [32, 16]);
-    assert_eq!(
-        (spec.layers(), spec.graphics_format, spec.depth_bits),
-        (1, 4, 24)
-    );
-    assert_eq!((spec.mips, spec.srgb, spec.generation), (4, true, 2));
-    assert_eq!(
-        adapted.report.formats.iter().copied().collect::<Vec<_>>(),
-        [4, 8]
-    );
-    let census: Vec<_> = adapted
-        .report
-        .census
-        .iter()
-        .filter(|(name, _)| name.starts_with("frame render texture of format"))
-        .map(|(name, count)| (name.as_str(), *count))
-        .collect();
-    assert_eq!(
-        census,
-        [
-            ("frame render texture of format 4", 1),
-            ("frame render texture of format 8", 1)
-        ]
-    );
 }
 
 #[test]
@@ -586,14 +571,14 @@ fn globals_and_global_keywords_are_in_the_frame() {
     let snapshot = snapshot(&mut world);
     let adapted = adapt(&snapshot, &available(&snapshot, 1, &[]), &settings());
     assert_eq!(
-        adapted.frame.globals.values.get("_Fog"),
+        adapted.frame.globals.values.values.get("_Fog"),
         Some(&PropertyValue::Float(0.25))
     );
     assert_eq!(
-        adapted.frame.globals.textures["_Noise"].texture,
+        adapted.frame.globals.values.textures["_Noise"].texture,
         ids::render_texture(a)
     );
-    assert_eq!(adapted.frame.global_keywords, ["FOG_ON"]);
+    assert_eq!(adapted.frame.globals.keywords, ["FOG_ON"]);
 }
 
 #[test]
@@ -695,184 +680,6 @@ fn a_camera_with_a_partial_viewport_is_skipped() {
     let snapshot = snapshot(&mut world);
     let adapted = adapt(&snapshot, &available(&snapshot, 1, &[]), &settings());
     assert_eq!(adapted.report.skipped.get(&Skip::PartialViewport), Some(&1));
-}
-
-struct Drawn {
-    snapshot: worldrunner_world_simulation::graphics::GraphicsSnapshot,
-}
-
-/// A camera that sees layers 1 and 2 and three renderers: one on layer 1 with a property block
-/// and a render queue of its own, one on layer 3, which the camera does not see, and one on layer
-/// 2 whose first slot has no material.
-fn scene() -> (
-    Drawn,
-    Vec<worldrunner_world_simulation::graphics::MaterialId>,
-) {
-    let mut world = world();
-    let target = render_texture(&mut world, [8, 8]);
-    let camera = camera(
-        &mut world,
-        Camera {
-            culling_mask: 0b110,
-            ..Camera::default()
-        },
-        Vec3::ZERO,
-        Quat::IDENTITY,
-    );
-    let shader = shader(&mut world, "Draw");
-    let (first, second) = (material(&mut world, shader), material(&mut world, shader));
-    let mut block = ShaderProperties::default();
-    block
-        .set(WorldValue::Vector("_Tint".into(), [0.0, 1.0, 0.0, 1.0]))
-        .unwrap();
-    let with_block = MeshRenderer {
-        material_count: 3,
-        slot_materials: vec![Some(first), Some(second), None],
-        property_block: Some(block),
-        slot_blocks: std::collections::BTreeMap::new(),
-        render_queue: Some(2600),
-        ..MeshRenderer::default()
-    };
-    renderer_with(&mut world, (1, true), MESH, with_block);
-    renderer(&mut world, 3, MESH + 1, vec![Some(first)]);
-    renderer(&mut world, 2, MESH + 2, vec![None, Some(first)]);
-    draw(&mut world, camera, target);
-    (
-        Drawn {
-            snapshot: snapshot(&mut world),
-        },
-        vec![first, second],
-    )
-}
-
-#[test]
-fn a_renderer_carries_its_mesh_slots_layer_block_and_per_draw_values() {
-    let (scene, materials) = scene();
-    let adapted = adapt(
-        &scene.snapshot,
-        &available(&scene.snapshot, 1, &[]),
-        &settings(),
-    );
-    let renderer = &adapted.frame.renderers[&RendererId(0)];
-    assert_eq!(renderer.mesh, MeshId(MESH));
-    assert_eq!(renderer.layer, 1);
-    assert_eq!(
-        renderer.materials.len(),
-        2,
-        "the slot after the last drawn one is not listed"
-    );
-    assert_eq!(
-        renderer.block.values.get("_Tint"),
-        Some(&PropertyValue::Vector([0.0, 1.0, 0.0, 1.0]))
-    );
-    assert!(
-        renderer
-            .per_draw
-            .values
-            .get("unity_ObjectToWorld")
-            .is_some()
-    );
-    // The renderer's own queue is on its materials, not on the plain ones.
-    let queues: Vec<_> = renderer
-        .materials
-        .iter()
-        .map(|id| adapted.frame.materials[id].render_queue)
-        .collect();
-    assert_eq!(queues, [2600, 2600]);
-    assert!(
-        renderer
-            .materials
-            .iter()
-            .all(|id| !materials.iter().any(|plain| *id == ids::material(*plain)))
-    );
-}
-
-#[test]
-fn renderers_the_cameras_do_not_see_are_not_in_the_frame_and_a_gap_before_a_slot_is_named() {
-    let (scene, _) = scene();
-    let adapted = adapt(
-        &scene.snapshot,
-        &available(&scene.snapshot, 1, &[]),
-        &settings(),
-    );
-    let listed: Vec<_> = adapted.frame.renderers.keys().copied().collect();
-    assert_eq!(
-        listed,
-        [RendererId(0)],
-        "layer 3 is outside the mask and layer 2 has a gap"
-    );
-    assert_eq!(
-        adapted
-            .report
-            .renderers_skipped
-            .iter()
-            .map(|(k, n)| (*k, *n))
-            .collect::<Vec<_>>(),
-        [(RendererSkip::EmptySlot, 1)]
-    );
-}
-
-#[test]
-fn a_renderer_whose_mesh_the_host_does_not_have_is_skipped() {
-    let (scene, _) = scene();
-    let mut offered = available(&scene.snapshot, 1, &[]);
-    offered.meshes.clear();
-    let adapted = adapt(&scene.snapshot, &offered, &settings());
-    assert!(adapted.frame.renderers.is_empty());
-    assert_eq!(
-        adapted
-            .report
-            .renderers_skipped
-            .get(&RendererSkip::MeshUnavailable),
-        Some(&2)
-    );
-}
-
-#[test]
-fn a_renderer_with_no_material_at_all_is_skipped() {
-    let mut world = world();
-    let target = render_texture(&mut world, [8, 8]);
-    let camera = camera(&mut world, Camera::default(), Vec3::ZERO, Quat::IDENTITY);
-    renderer(&mut world, 0, MESH, vec![None, None]);
-    draw(&mut world, camera, target);
-    let snapshot = snapshot(&mut world);
-    let adapted = adapt(&snapshot, &available(&snapshot, 1, &[]), &settings());
-    assert_eq!(
-        adapted
-            .report
-            .renderers_skipped
-            .get(&RendererSkip::NoMaterial),
-        Some(&1)
-    );
-}
-
-#[test]
-fn a_renderer_whose_only_material_has_no_shader_is_skipped_for_the_shader_not_for_no_material() {
-    let mut world = world();
-    let target = render_texture(&mut world, [8, 8]);
-    let camera = camera(&mut world, Camera::default(), Vec3::ZERO, Quat::IDENTITY);
-    let shader = shader(&mut world, "Draw");
-    let broken = material(&mut world, shader);
-    renderer(&mut world, 0, MESH, vec![Some(broken)]);
-    renderer(&mut world, 0, MESH + 1, vec![None]);
-    draw(&mut world, camera, target);
-    let snapshot = snapshot(&mut world);
-    let mut offered = available(&snapshot, 1, &[]);
-    offered.shaders.clear();
-    let adapted = adapt(&snapshot, &offered, &settings());
-    assert!(adapted.frame.renderers.is_empty());
-    assert_eq!(
-        adapted
-            .report
-            .renderers_skipped
-            .iter()
-            .map(|(k, n)| (*k, *n))
-            .collect::<Vec<_>>(),
-        [
-            (RendererSkip::NoMaterial, 1),
-            (RendererSkip::ShaderUnavailable, 1)
-        ]
-    );
 }
 
 #[test]

@@ -9,8 +9,8 @@ use super::shadowed::{capture_fit, effects_with, shadowed};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::StageDeclarations;
@@ -192,7 +192,8 @@ fn record(parts: &Mutex<Parts>, entry: PassEntry, pass: &mut wgpu::RenderPass<'_
         .iter()
         .find(|(known, _)| *known == entry)
         .expect("prepared");
-    draw.record(pass);
+    worldrunner_render_program::record::ProgramPass::new(pass)
+        .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
 }
 
 fn prepare_draw(
@@ -248,7 +249,7 @@ impl FrameFeature for Reader {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         if !self.seen.lock().unwrap().read {
             return Ok(empty());
@@ -286,8 +287,13 @@ impl PreparedFeature for Reader {
         prepare_draw(&mut parts, context, (READER, 0, 3), &imports)
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         record(&self.parts, context.entry, pass);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -311,7 +317,7 @@ impl FrameFeature for Prefix {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         if !passes
             .iter()
@@ -383,8 +389,13 @@ impl PreparedFeature for Prefix {
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         record(&self.parts, context.entry, pass);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -465,7 +476,7 @@ fn inside_a_separate_prefix_the_prefix_feature_reads_the_lent_terrain_and_textur
         .begin(rig.context.device())
         .unwrap();
     rig.encode(&mut encoder).unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let whole = std::mem::take(&mut whole_seen.lock().unwrap().lent);
     let (captured_game, captured_seen) = inventory(true, false, false);
     let (mut rig, mut scene) = shadowed(captured_game);

@@ -35,17 +35,18 @@ pub fn item(renderer: u64, material: Option<u64>) -> ListDraw {
         renderer: RendererId(renderer),
         slot: 0,
         material: material.map(MaterialId),
-        pass: alpha(),
+        pass: alpha().into(),
         instances: Instances::Count(1),
-        per_draw: PropertyLayer::default(),
+        per_draw: PropertyLayer::default().into(),
     }
 }
 
 pub fn list(target: Attachments, draws: Vec<ListDraw>) -> Record {
     Record::Draws(Arc::new(DrawList {
+        camera_ui: None,
         raster: DrawRaster::default(),
         target,
-        values: PropertyLayer::default(),
+        values: Arc::default(),
         front_face: wgpu::FrontFace::Cw,
         draws,
     }))
@@ -127,7 +128,8 @@ fn items_draw_in_the_order_the_list_gives_them() {
     let mut rig = Rig::new();
     let mut frame = frame_of(&mut rig, Vec::new());
     for id in [RendererId(1), RendererId(2)] {
-        frame.renderers.get_mut(&id).unwrap().per_draw = layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]);
+        frame.renderers.get_mut(&id).unwrap().per_draw =
+            std::sync::Arc::new(layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]));
     }
     frame.records = vec![list(whole(TARGET), vec![item(1, None), item(2, None)])];
     assert_eq!(pixel(&render(&mut rig, &frame), 8, (4, 4)), BLUE);
@@ -141,7 +143,7 @@ fn a_list_items_own_values_win_over_its_renderers_for_that_item_only() {
     // Renderer 1 sits over the left half. An item with values moves it over the whole target and
     // an item with none draws it where the renderer puts it.
     let moved = ListDraw {
-        per_draw: layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]),
+        per_draw: layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]).into(),
         ..item(1, None)
     };
     let frame = frame_of(&mut rig, vec![list(whole(TARGET), vec![moved])]);
@@ -162,6 +164,7 @@ fn a_globals_record_gives_the_draws_after_it_the_values_it_holds() {
     frame.materials.insert(
         MaterialId(3),
         worldrunner_render_program::unity::offscreen::frame::Material {
+            revision: 0,
             properties: PropertyLayer::default(),
             ..bare
         },
@@ -244,7 +247,8 @@ fn a_list_uses_the_depth_of_another_texture_than_its_color() {
         .unwrap();
     frame.renderers.get_mut(&RendererId(2)).unwrap().mesh = super::rig::NEAR_QUAD;
     for id in [RendererId(1), RendererId(2)] {
-        frame.renderers.get_mut(&id).unwrap().per_draw = layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]);
+        frame.renderers.get_mut(&id).unwrap().per_draw =
+            std::sync::Arc::new(layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]));
     }
     let target = Attachments::single(
         Some(Attachment {
@@ -318,7 +322,7 @@ fn self_sampling(rig: &mut Rig, mips: u32) -> OffscreenFrame {
 
 fn gamma_item(renderer: u64) -> ListDraw {
     ListDraw {
-        pass: gamma(),
+        pass: gamma().into(),
         ..item(renderer, None)
     }
 }

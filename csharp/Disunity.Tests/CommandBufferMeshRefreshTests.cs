@@ -9,6 +9,8 @@ internal static class CommandBufferMeshRefreshTests
 {
     internal static readonly float[] ValidTangents = [0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, -1];
 
+    [ManagedTest("CommandBufferMeshRefreshTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 137)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -52,9 +54,9 @@ internal static class CommandBufferMeshRefreshTests
     /// <summary>Runs the buffer through the public entry point and returns what reached the world's offscreen list.</summary>
     internal static string[] Execute(CommandBuffer buffer)
     {
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Graphics.ExecuteCommandBuffer(buffer);
-        return CommandWireReader.Take();
+        return GraphicsProbe.Take();
     }
 
     internal static ulong Generation(ulong identity) => PlayerMeshStoreTests.Read(identity).Info.generation;
@@ -213,12 +215,12 @@ internal static class CommandBufferMeshRefreshTests
         var buffer = Drawing(mesh, NewMaterial());
         Execute(buffer);
         var identity = mesh.RendererIdentity;
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         new ScriptableRenderContext().ExecuteCommandBuffer(buffer);
         mesh.vertices = Corners(9);
         Expect.That(StoredZ(identity) == 0, "queueing the buffer on a context stores nothing");
         new ScriptableRenderContext().Submit();
-        var records = CommandWireReader.Take();
+        var records = GraphicsProbe.Take();
         Expect.That(records.Length == 1 && records[0].StartsWith($"DrawMesh mesh={identity} "), "the submitted draw names the same mesh");
         Expect.That(StoredZ(identity) == 9 && Generation(identity) == 2, "Submit runs the draw, which stores the edit made after the buffer was queued");
         Console.WriteLine("PASS: a buffer submitted through a context stores the mesh's edits when it runs");

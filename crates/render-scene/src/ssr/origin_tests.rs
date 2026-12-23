@@ -18,7 +18,7 @@ fn clear_color(context: &GpuContext, texture: &wgpu::Texture, color: wgpu::Color
         occlusion_query_set: None,
         multiview_mask: None,
     }));
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 fn sample_depth(context: &GpuContext, config: FrameConfig) -> wgpu::Texture {
     let texture = context.device().create_texture(&wgpu::TextureDescriptor {
@@ -51,7 +51,7 @@ fn sample_depth(context: &GpuContext, config: FrameConfig) -> wgpu::Texture {
         occlusion_query_set: None,
         multiview_mask: None,
     }));
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     texture
 }
 fn probe_source(samples: u32, incident: bool) -> String {
@@ -88,7 +88,7 @@ fn probe(
     let water = water_tests::water_fixture(context, config);
     clear_color(
         context,
-        &water.receivers[0][1],
+        &water.receivers()[0][1],
         wgpu::Color {
             r: 0.25,
             g: 0.75,
@@ -104,6 +104,7 @@ fn probe(
     }
     let color = AttachmentView::new(ResourceRef::new("scene color"), &ssr.material).unwrap();
     let mut feature = ReflectionFeature {
+        before_alpha: false,
         ssr: &ssr,
         water: None,
         frame,
@@ -132,7 +133,7 @@ fn probe(
         &pipeline,
         &[&group],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     read(context, &ssr.reflections[0])
 }
 #[test]
@@ -191,7 +192,7 @@ fn probe_views(
         .into_iter()
         .chain(ssr.hierarchy.iter())
         .chain([&ssr.source_depth, &ssr.source_depth])
-        .chain([&water.receivers[0][0], &water.receivers[0][1], depth])
+        .chain([&water.receivers()[0][0], &water.receivers()[0][1], depth])
         .collect();
     textures
         .iter()

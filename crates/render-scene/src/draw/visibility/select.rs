@@ -6,10 +6,10 @@
 //! outcome depend on the eye and not on the view, so every view of a frame shares them
 //! through each batch's level memo, which keeps a level while the eye stays near where it
 //! was computed.
-use std::cell::RefCell;
 use std::ops::Range;
 
 use glam::{Mat4, Vec3};
+use worldrunner_render_gpu::tasks::RenderTasks;
 use worldrunner_render_plan::SceneObject;
 
 use super::fade::FadeReach;
@@ -23,7 +23,7 @@ use crate::instances::fade::Fade;
 use crate::instances::slot_bounds::{Computed, Level, LevelKey, Node, SlotBounds};
 use crate::instances::{BatchKey, Instances, LayoutStamp};
 #[cfg(test)]
-mod test_hooks;
+pub(super) mod test_hooks;
 #[cfg(test)]
 use test_hooks::fade_cull_disabled;
 
@@ -53,6 +53,8 @@ struct IndexedBatch<'a> {
     placements: &'a [Option<(SceneObject, bool)>],
     /// What each slot is to a view, in one byte per slot (see `CAMERA` and `CASTER`).
     flags: &'a [u8],
+    /// The union of `flags` for slots in this batch.
+    view_flags: u8,
     bounds: &'a SlotBounds,
     largest_relief: f32,
     /// What can fade out a placement of the batch.
@@ -77,32 +79,34 @@ fn flags(placement: Option<&(SceneObject, bool)>) -> u8 {
 }
 
 /// What a view reads of each batch besides its placements and bounds, in the order of the
-/// batches. None of it depends on the eye or the view, so it holds from one frame to the next
-/// until a placement or a table changes, and a frame then reads it from one dense list instead
-/// of deriving it from every batch.
+/// batches. None of it depends on the eye or the view, so a batch's row holds from one frame to
+/// the next until one of its placements or a table changes, and a frame then reads it from one
+/// list instead of deriving it from every placement.
 #[derive(Debug, Default)]
 pub(in crate::draw) struct PlacementRows {
     at: Option<LayoutStamp>,
     rows: Vec<Row>,
     live: usize,
-    /// The flags of every batch's slots, one batch after another.
-    flags: Vec<u8>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 struct Row {
     key: BatchKey,
-    /// Where this batch's flags start in the list of every batch's, and how many it has.
-    flags_at: usize,
-    slots: usize,
+    /// The edit count of the batch the row was derived from.
+    edits: u64,
+    /// The flags of the batch's slots.
+    flags: Vec<u8>,
+    live: usize,
     largest_relief: f32,
     fade_reach: FadeReach,
     small: bool,
+    view_flags: u8,
 }
 
 impl PlacementRows {
     /// Makes the rows those of `instances` in the state `stamp` names, from the bounds and
-    /// placements of its batches in order, which `refresh_all` has made current.
+    /// placements of its batches in order, which `refresh_all` has made current. Only the rows
+    /// of batches edited since are derived again, unless the tables or meshes changed.
     fn refresh<'b>(
         &mut self,
         stamp: LayoutStamp,
@@ -120,30 +124,63 @@ impl PlacementRows {
             );
             return;
         }
+        if !self.at.is_some_and(|at| at.same_tables(stamp)) {
+            self.rows.clear();
+        }
         // A mesh's slots fade placements the same whichever material the placement draws with.
         let mut slot_reaches: Vec<Option<FadeReach>> = vec![None; meshes.len()];
-        self.rows.clear();
-        self.flags.clear();
-        self.live = 0;
-        for ((&key, _), (bounds, placements)) in instances.batches.iter().zip(batches) {
+        for (index, ((&key, batch), (bounds, placements))) in
+            instances.batches.iter().zip(batches).enumerate()
+        {
+            let edits = batch.edits();
+            if self
+                .rows
+                .get(index)
+                .is_some_and(|row| row.key == key && row.edits == edits)
+            {
+                continue;
+            }
+            #[cfg(test)]
+            ROW_WORK.with(|work| work.set([work.get()[0] + placements.len(), work.get()[1]]));
             let slot_reach = *slot_reaches[key.1]
                 .get_or_insert_with(|| meshes[key.1].slot_fade_reach(&instances.fades));
             let live = bounds.tree().len();
-            self.live += live;
-            self.rows.push(Row {
+            let flags: Vec<u8> = placements.iter().map(Option::as_ref).map(flags).collect();
+            let row = Row {
                 key,
-                flags_at: self.flags.len(),
-                slots: placements.len(),
+                edits,
+                view_flags: flags
+                    .iter()
+                    .copied()
+                    .fold(0, |union, slot_flags| union | slot_flags),
+                flags,
+                live,
                 largest_relief: largest_relief(bounds.reliefs()),
                 fade_reach: slot_reach.with(instances.fades[key.2]),
                 small: live <= SMALL_LEAF,
-            });
-            self.flags
-                .extend(placements.iter().map(Option::as_ref).map(flags));
+            };
+            match self.rows.get_mut(index) {
+                Some(kept) => *kept = row,
+                None => self.rows.push(row),
+            }
         }
+        self.live = self.rows.iter().map(|row| row.live).sum();
         self.at = Some(stamp);
     }
 }
+
+#[cfg(test)]
+thread_local! {
+    /// Slots whose flags `PlacementRows::refresh` has derived on this thread, and chunks
+    /// `select_chunk` has selected on it.
+    pub(super) static ROW_WORK: std::cell::Cell<[usize; 2]> = const { std::cell::Cell::new([0; 2]) };
+}
+
+#[cfg(test)]
+static SPATIAL_TESTS: [std::sync::atomic::AtomicUsize; 2] = [
+    std::sync::atomic::AtomicUsize::new(0),
+    std::sync::atomic::AtomicUsize::new(0),
+];
 
 #[cfg(not(test))]
 fn fade_cull_disabled(_: &Instances) -> bool {
@@ -157,7 +194,7 @@ pub(in crate::draw) fn with_placements<R>(
     meshes: &[MeshSelection],
     eye_millimeters: [i64; 3],
     fade_eye: Vec3,
-    rows: &RefCell<PlacementRows>,
+    rows: &parking_lot::RwLock<PlacementRows>,
     select: impl FnOnce(&Placements<'_>) -> R,
 ) -> R {
     let fade_cull_disabled = fade_cull_disabled(instances);
@@ -171,9 +208,9 @@ pub(in crate::draw) fn with_placements<R>(
     let borrowed: Vec<_> = instances
         .batches
         .values()
-        .map(|batch| (batch.bounds.borrow(), batch.slots()))
+        .map(|batch| (batch.bounds.read(), batch.slots()))
         .collect();
-    let mut rows = rows.borrow_mut();
+    let mut rows = rows.write();
     rows.refresh(
         instances.layout_stamp(meshes.len()),
         instances,
@@ -187,7 +224,8 @@ pub(in crate::draw) fn with_placements<R>(
             .map(|((bounds, placements), row)| IndexedBatch {
                 key: row.key,
                 placements,
-                flags: &rows.flags[row.flags_at..row.flags_at + row.slots],
+                flags: &row.flags,
+                view_flags: row.view_flags,
                 bounds,
                 largest_relief: row.largest_relief,
                 fade_reach: row.fade_reach,
@@ -218,11 +256,24 @@ impl Selection {
         view: ViewTests<'_>,
         batches: Range<usize>,
     ) -> Selection {
+        #[cfg(test)]
+        ROW_WORK.with(|work| work.set([work.get()[0], work.get()[1] + 1]));
         let mut chosen = Selection::default();
         chosen.stats.drawn_per_lod = vec![0; self.stats.drawn_per_lod.len()];
         let mut admitted = Admitted::default();
         let mut stack = Vec::new();
         for batch in &placements.batches[batches] {
+            if batch.view_flags & view.flag == 0 {
+                continue;
+            }
+            if view.gpu_cull_candidates {
+                admitted.reset(batch.flags.len());
+                self.admit_caster_candidates(batch, view, &mut stack, &mut admitted);
+                for slot in admitted.slots() {
+                    chosen.push_level(placements, batch, slot);
+                }
+                continue;
+            }
             if batch.small {
                 // The slots of a lone small leaf ascend, so they are tested and emitted in
                 // place, without the list and sort of a walk.
@@ -278,10 +329,48 @@ impl Selection {
         view: ViewTests<'_>,
         passed: Passed,
     ) -> bool {
-        batch.flags[slot as usize] & view.flag != 0
-            && self.admits(view.frustum, view.light, passed, || {
-                placement::placement(boxes, batch.bounds.reliefs(), view.stretch)
-            })
+        if batch.flags[slot as usize] & view.flag == 0 {
+            return false;
+        }
+        #[cfg(test)]
+        SPATIAL_TESTS[usize::from(view.flag == CASTER)]
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.admits(view.frustum, view.light, passed, || {
+            placement::placement(boxes, batch.bounds.reliefs(), view.stretch)
+        })
+    }
+
+    fn admit_caster_candidates(
+        &self,
+        batch: &IndexedBatch<'_>,
+        view: ViewTests<'_>,
+        stack: &mut Vec<(usize, Passed)>,
+        admitted: &mut Admitted,
+    ) {
+        let tree = batch.bounds.tree();
+        let growth = Vec3::splat(batch.largest_relief * view.stretch);
+        stack.clear();
+        stack.extend(tree.root().map(|root| (root, Passed::default())));
+        while let Some((index, passed)) = stack.pop() {
+            let node = tree.node(index);
+            let [min, max] = node.bounds();
+            let group = Bounds { min, max }.expanded(growth);
+            let Some(passed) = self.classify(view.frustum, view.light, group, passed) else {
+                continue;
+            };
+            match node {
+                Node::Inner { children, .. } => {
+                    stack.extend(children.map(|child| (child, passed)));
+                }
+                Node::Leaf { slots, .. } => {
+                    for &slot in slots {
+                        if batch.flags[slot as usize] & view.flag != 0 {
+                            admitted.insert(slot);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Collects the slots of `batch` that are visible, cast when only casters count, are not
@@ -373,6 +462,7 @@ struct ViewTests<'a> {
     stretch: f32,
     /// The flag a slot must have for the view to draw it.
     flag: u8,
+    gpu_cull_candidates: bool,
 }
 
 impl Placements<'_> {
@@ -381,13 +471,19 @@ impl Placements<'_> {
         workers::threads_for(self.live * views, available)
     }
 
-    /// Selects each view with its matrix on `threads` threads, the caller's among them.
+    /// Selects each view with its matrix in `threads` streams on the pool's threads, while the
+    /// caller waits.
     ///
-    /// The views' batches are divided into chunks of about equal work, which the threads take
+    /// The views' batches are divided into chunks of about equal work, which the streams take
     /// as they finish the last. A chunk only reads the placements and fills the shared memo of
     /// levels, which every view of the frame computes the same, and returns what it selected,
     /// so the selections equal those of one view after another whatever the threads do.
-    pub fn select_each(&self, views: &mut [(Mat4, &mut Selection)], threads: usize) {
+    pub fn select_each(
+        &self,
+        views: &mut [(Mat4, &mut Selection)],
+        tasks: &RenderTasks,
+        threads: usize,
+    ) {
         let tests: Vec<_> = views
             .iter_mut()
             .map(|(matrix, selection)| {
@@ -409,7 +505,7 @@ impl Placements<'_> {
             .map(|batch| batch.bounds.tree().len())
             .collect();
         let chunks = workers::chunks(&work, views.len(), threads);
-        let selected = workers::run(chunks.len(), threads, |index| {
+        let selected = tasks.run_indexed(chunks.len(), threads, |index| {
             let chunk = &chunks[index];
             let selection: &Selection = &*views[chunk.view].1;
             let (frustum, light, stretch) = &tests[chunk.view];
@@ -422,6 +518,7 @@ impl Placements<'_> {
                 } else {
                     CAMERA
                 },
+                gpu_cull_candidates: selection.gpu_cull_candidates,
             };
             selection.select_chunk(self, view, chunk.batches.clone())
         });

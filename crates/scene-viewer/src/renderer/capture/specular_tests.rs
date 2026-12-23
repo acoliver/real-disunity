@@ -175,13 +175,13 @@ pub(super) fn capture_outputs(
     let recipe =
         RetainedCaptureRecipe::new(1, 1, CaptureJitter::None, false, outputs, 1024 * 1024).unwrap();
     host.request_capture_recipe(0, recipe).unwrap();
-    assert!(renderer.render_retained(host).unwrap());
+    assert!(renderer.render_retained(host).unwrap().is_some());
     renderer.drain().unwrap();
     renderer.collect_retained(host).unwrap();
     let Some(RetainedEvent::Capture {
         outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
         ..
-    }) = host.captures.take_event()
+    }) = host.take_capture_event()
     else {
         panic!("recipe result")
     };
@@ -418,4 +418,34 @@ fn retained_term_capture_replays_paged_terrain_in_the_fitted_transaction() {
     };
     let fit = scene.last_depth_fit().unwrap();
     assert_eq!((fit.source_frame, fit.adopted_frame), (0, 0));
+
+    // With the pages resident, this private lane runs only the depth prefix,
+    // lighting suffix and image readback before the unrelated submission.
+    let lane = renderer.context.submission().clone();
+    let generation = renderer.presentation.scheduler.generation();
+    let id = host.request_capture(0).unwrap();
+    let prefix = lane.submitted_serial() + 1;
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
+    let [pending] = renderer.streaming.captures.pending.as_slice() else {
+        panic!("expected a pending fitted capture");
+    };
+    let readback = pending.ticket.submitted().serial();
+    assert_eq!(readback, prefix + 2);
+    let later = lane.submit_commands([]).unwrap();
+    assert!(later.serial() > readback);
+    renderer.drain().unwrap();
+    renderer.collect_retained(&mut host).unwrap();
+    let Some(RetainedEvent::Capture {
+        id: actual,
+        outcome: RetainedCaptureOutcome::Completed { observation, .. },
+        ..
+    }) = host.take_capture_event()
+    else {
+        panic!("expected a completed fitted capture");
+    };
+    assert_eq!(actual, id);
+    let sample = observation.final_sample;
+    assert_eq!(sample.renderer_generation, generation);
+    assert_eq!(sample.scene_submission, prefix);
+    assert_eq!(sample.submission, readback);
 }

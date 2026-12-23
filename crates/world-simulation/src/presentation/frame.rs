@@ -1,0 +1,178 @@
+//! Extracts the native picture and its UI, meshes, and lights from one world observation.
+use super::camera_data::presented_render_shadows_in;
+use super::extraction::{ScreenCamera, WorldRenderPlan, extract_world_in};
+use super::light_views::{LightView, extract_lights};
+use super::mesh_objects::{MeshObject, extract_mesh_objects_in};
+use crate::ui::{CanvasOrders, FontBook, PrepareTimes, PreparedUi};
+use crate::{World, WorldError};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+/// Native contributions for a single frame, before host-side composition.
+pub struct PresentationFrame {
+    pub plan: WorldRenderPlan,
+    pub ui: Arc<PreparedUi>,
+    /// Immutable renderer payloads that unchanged frames can share.
+    pub mesh_objects: Vec<Arc<MeshObject>>,
+    pub lights: Vec<LightView>,
+    pub render_shadows: Option<bool>,
+}
+
+/// Work performed while refreshing canvas partitions in a profiled extraction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UiRefreshCounts {
+    /// Distinct objects per successful patch. A failed patch contributes no objects.
+    pub leaf_patches: u64,
+    /// Whole partition refreshes, including fallbacks.
+    pub whole_refreshes: u64,
+    /// Whole refreshes caused by failed patches.
+    pub fallbacks: u64,
+}
+
+impl std::ops::AddAssign for UiRefreshCounts {
+    fn add_assign(&mut self, other: Self) {
+        self.leaf_patches += other.leaf_patches;
+        self.whole_refreshes += other.whole_refreshes;
+        self.fallbacks += other.fallbacks;
+    }
+}
+
+/// Where [`extract_frame_timed`] spent its time, part by part.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameTimings {
+    /// The world render plan.
+    pub world: Duration,
+    /// The UI: canvas orders, layout and text.
+    pub ui: Duration,
+    /// The change sync inside `ui`.
+    pub ui_sync: Duration,
+    /// The partition refresh inside `ui`.
+    pub ui_refresh: Duration,
+    /// Work counted inside `ui_refresh`.
+    pub ui_counts: UiRefreshCounts,
+    /// The assemble inside `ui`.
+    pub ui_assemble: Duration,
+    /// The mesh objects.
+    pub meshes: Duration,
+    /// The lights and the shadow switch.
+    pub lights: Duration,
+}
+
+/// Runs `work` and adds its time to `slot` when there is one, so an unmeasured extraction reads
+/// no clock.
+fn timed<T>(slot: Option<&mut Duration>, work: impl FnOnce() -> T) -> T {
+    let Some(slot) = slot else { return work() };
+    let started = Instant::now();
+    let result = work();
+    *slot += started.elapsed();
+    result
+}
+
+/// Extracts all contributions with the same screen camera and viewport.
+pub fn extract_frame(
+    world: &mut World,
+    fonts: &FontBook,
+    viewport: [u32; 2],
+) -> Result<PresentationFrame, WorldError> {
+    extract_frame_timed(world, fonts, viewport, None)
+}
+
+/// [`extract_frame`], adding the time of each part to `timings` when given.
+pub fn extract_frame_timed(
+    world: &mut World,
+    fonts: &FontBook,
+    viewport: [u32; 2],
+    mut timings: Option<&mut FrameTimings>,
+) -> Result<PresentationFrame, WorldError> {
+    world.with_ui_orders(|world, orders| {
+        let screen = ScreenCamera::new(world);
+        let plan = timed(timings.as_mut().map(|t| &mut t.world), || {
+            extract_world_in(&screen, viewport)
+        })?;
+        let ui = prepare_ui(
+            world,
+            orders,
+            &screen,
+            fonts,
+            viewport,
+            timings.as_deref_mut(),
+        )?;
+        let mesh_objects = timed(timings.as_mut().map(|t| &mut t.meshes), || {
+            extract_mesh_objects_in(&screen)
+        })?;
+        let (lights, render_shadows) = timed(timings.as_mut().map(|t| &mut t.lights), || {
+            Ok::<_, WorldError>((
+                extract_lights(world)?,
+                presented_render_shadows_in(&screen)?,
+            ))
+        })?;
+        Ok(PresentationFrame {
+            plan,
+            ui,
+            mesh_objects,
+            lights,
+            render_shadows,
+        })
+    })
+}
+
+/// Prepares just the UI with the same screen camera selection [`extract_frame`] uses, for a
+/// frame whose world picture the host already holds.
+#[cfg(feature = "ui")]
+pub fn extract_ui_frame(
+    world: &mut World,
+    fonts: &FontBook,
+    viewport: [u32; 2],
+) -> Result<Arc<PreparedUi>, WorldError> {
+    extract_ui_frame_timed(world, fonts, viewport, None)
+}
+
+/// [`extract_ui_frame`], adding the time of the UI prepare and of its phases to `timings` when
+/// given.
+#[cfg(feature = "ui")]
+pub fn extract_ui_frame_timed(
+    world: &mut World,
+    fonts: &FontBook,
+    viewport: [u32; 2],
+    timings: Option<&mut FrameTimings>,
+) -> Result<Arc<PreparedUi>, WorldError> {
+    world.with_ui_orders(|world, orders| {
+        let screen = ScreenCamera::new(world);
+        prepare_ui(world, orders, &screen, fonts, viewport, timings)
+    })
+}
+
+/// Prepares the UI against the screen camera, adding its time to `timings.ui` and the time of
+/// each prepare phase to the phase slots.
+fn prepare_ui(
+    world: &World,
+    orders: &mut CanvasOrders,
+    screen: &ScreenCamera<'_>,
+    fonts: &FontBook,
+    viewport: [u32; 2],
+    mut timings: Option<&mut FrameTimings>,
+) -> Result<Arc<PreparedUi>, WorldError> {
+    let mut phases = timings.is_some().then(PrepareTimes::default);
+    let ui = timed(timings.as_mut().map(|t| &mut t.ui), || {
+        orders.prepare(
+            world,
+            phases.as_mut(),
+            fonts,
+            viewport,
+            screen.selected()?.map(|selected| selected.camera),
+        )
+    })?;
+    if let (Some(timings), Some(phases)) = (timings, phases) {
+        timings.ui_sync += phases.sync;
+        timings.ui_refresh += phases.refresh;
+        timings.ui_counts += phases.counts;
+        timings.ui_assemble += phases.assemble;
+    }
+    Ok(ui)
+}
+
+#[cfg(test)]
+#[path = "frame_tests.rs"]
+mod tests;

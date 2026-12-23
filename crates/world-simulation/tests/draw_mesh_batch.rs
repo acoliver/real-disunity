@@ -1,11 +1,8 @@
 //! A command buffer's batch draw: the instances a shader reads from a raw buffer. The record is
 //! refused unless the mesh identity, the material and the buffer are live, the window lies inside
 //! the buffer and the names and lists are within their limits. A refused record changes nothing.
-//! An accepted one keeps its place among the frame's records, is carried by the wire unchanged
+//! An accepted one keeps its place among the frame's records, is taken unchanged
 //! and brings its buffer's contents into the frame's snapshot.
-use worldrunner_world_simulation::graphics::snapshot_wire::{
-    decode, decode_work, encode, encode_work,
-};
 use worldrunner_world_simulation::graphics::{
     ComputeBufferId, DrawBatch, GraphicsError, GraphicsSnapshot, MAX_BATCH_PASS_TAGS,
     MAX_BATCH_VISIBLE, MAX_NAME_BYTES, MAX_PROPERTIES_PER_KIND, MaterialId, OffscreenWork,
@@ -41,6 +38,8 @@ fn batch(buffer: ComputeBufferId) -> DrawBatch {
     DrawBatch {
         buffer,
         offset: 16,
+        layer: 0,
+        list: 0,
         size: 48,
         metadata: vec![
             ("unity_ObjectToWorld".into(), 0x8000_0010),
@@ -48,6 +47,8 @@ fn batch(buffer: ComputeBufferId) -> DrawBatch {
         ],
         visible: vec![2, 0, 1],
         pass_tags: vec!["UniversalForward".into(), "SRPDefaultUnlit".into()],
+        split_visibility_mask: 3,
+        flags: 7,
     }
 }
 
@@ -94,20 +95,6 @@ fn a_recorded_batch_reaches_the_snapshot_unchanged_with_its_buffer() {
         1,
         "the material is copied for the host"
     );
-    assert_eq!(decode(&encode(&snapshot).unwrap()).unwrap(), snapshot);
-}
-
-#[test]
-fn a_batch_record_round_trips_through_the_wire_under_its_own_tag() {
-    let mut world = world();
-    let material = material(&mut world);
-    let work = record(material, batch(buffer(&mut world)));
-
-    let bytes = encode_work(&work).unwrap();
-
-    assert_eq!(bytes[0], 23);
-    assert_eq!(decode_work(&bytes).unwrap(), work);
-    assert!(decode_work(&bytes[..bytes.len() - 1]).is_err());
 }
 
 #[test]

@@ -152,11 +152,9 @@ pub fn append(device: &wgpu::Device, set: &mut StageSet, inputs: &Inputs<'_>) ->
     set.stages.push(resolve_stage(
         device,
         inputs,
-        (
-            &reconstructed,
-            candidate_view.as_ref(),
-            prepared_view.as_ref(),
-        ),
+        &reconstructed,
+        candidate_view.as_ref(),
+        prepared_view.as_ref(),
     ));
     if let Some(locks) = &inputs.locks {
         set.stages.push(Stage::copy_texture(
@@ -183,16 +181,15 @@ fn view(texture: &wgpu::Texture) -> wgpu::TextureView {
 fn resolve_stage(
     device: &wgpu::Device,
     inputs: &Inputs<'_>,
-    (reconstructed, candidates, prepared): (
-        &taa_reconstruct_gpu::Outputs,
-        Option<&wgpu::TextureView>,
-        Option<&wgpu::TextureView>,
-    ),
+    reconstructed: &taa_reconstruct_gpu::Outputs,
+    candidates: Option<&wgpu::TextureView>,
+    prepared: Option<&wgpu::TextureView>,
 ) -> Stage {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("temporal upscale"),
         source: wgpu::ShaderSource::Wgsl(
             concat!(
+                include_str!("hdr_input.wgsl"),
                 include_str!("taa_common.wgsl"),
                 include_str!("taa_upscale.wgsl")
             )
@@ -202,7 +199,9 @@ fn resolve_stage(
     let pipeline = pipeline(
         device,
         &module,
-        (inputs.locks.is_some(), prepared.is_some()),
+        inputs.history[0].format(),
+        inputs.locks.is_some(),
+        prepared.is_some(),
     );
     let (motion, confidence) = (view(&reconstructed.motion), view(&reconstructed.confidence));
     let zero_mask = view(&zero_mask_texture(device));
@@ -221,7 +220,7 @@ fn resolve_stage(
     let bank = inputs.locks.as_ref().map(|locks| view(locks.bank));
     // Variant `odd` writes history `odd` and reads the other one.
     let variant = |odd: usize| {
-        let group = bind_group(device, &pipeline, (&fixed, &histories[1 - odd]), inputs);
+        let group = bind_group(device, &pipeline, &fixed, &histories[1 - odd], inputs);
         let written = histories[odd].clone();
         let target = match &bank {
             Some(bank) => StageTarget::Pair(written, bank.clone()),
@@ -253,7 +252,8 @@ fn resolve_stage(
 fn bind_group(
     device: &wgpu::Device,
     pipeline: &wgpu::RenderPipeline,
-    (fixed, history): (&[(u32, &wgpu::TextureView)], &wgpu::TextureView),
+    fixed: &[(u32, &wgpu::TextureView)],
+    history: &wgpu::TextureView,
     inputs: &Inputs<'_>,
 ) -> wgpu::BindGroup {
     let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
@@ -353,44 +353,30 @@ impl Drop for WithLocks {
 fn pipeline(
     device: &wgpu::Device,
     module: &wgpu::ShaderModule,
-    (locks, masks): (bool, bool),
+    history_format: wgpu::TextureFormat,
+    locks: bool,
+    masks: bool,
 ) -> wgpu::RenderPipeline {
     let masks = ("masks", f64::from(u8::from(masks)));
     let (entry_point, overrides, targets) = if locks {
         (
             "taa_upscale",
             [("locks", 1.0), masks],
-            vec![Some(FORMAT.into()); 2],
+            vec![Some(history_format.into()), Some(FORMAT.into())],
         )
     } else {
         (
             "taa_upscale_unlocked",
             [("locks", 0.0), masks],
-            vec![Some(FORMAT.into()); 1],
+            vec![Some(history_format.into())],
         )
     };
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("taa_upscale"),
-        layout: None,
-        vertex: wgpu::VertexState {
-            module,
-            entry_point: Some("vertex"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[],
-        },
-        fragment: Some(wgpu::FragmentState {
-            module,
-            entry_point: Some(entry_point),
-            compilation_options: wgpu::PipelineCompilationOptions {
-                constants: &overrides,
-                ..Default::default()
-            },
-            targets: &targets,
-        }),
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        multiview_mask: None,
-        cache: None,
-    })
+    crate::fullscreen_pipeline::build(
+        device,
+        module,
+        "taa_upscale",
+        entry_point,
+        &overrides,
+        &targets,
+    )
 }

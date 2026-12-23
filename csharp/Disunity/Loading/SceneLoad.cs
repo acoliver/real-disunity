@@ -10,6 +10,11 @@ namespace Disunity.Hosting;
 /// Texture <c>i</c> of the plan gets identity <see cref="FirstTextureIdentity"/> + i.</summary>
 public sealed record SceneLoadOptions(Assembly Scripts, Func<string, byte[]> Font)
 {
+    internal bool Startup { get; init; }
+
+    /// <summary>Bytes for an exact-name built-player font when its plan has no embedded range.</summary>
+    internal Func<string, byte[]?>? PlayerFontBytes { get; init; }
+
     public ulong FirstTextureIdentity { get; init; } = 1;
 
     /// <summary>The assembly with a given name, for scripts a player's plan names by assembly
@@ -18,7 +23,7 @@ public sealed record SceneLoadOptions(Assembly Scripts, Func<string, byte[]> Fon
 
     /// <summary>The object a resource plan's asset index names, for the prefab plans of a player's
     /// resources, which refer to the resources plan's assets as <c>{"$asset": i}</c>.</summary>
-    internal Func<int, object>? ResourceAsset { get; init; }
+    internal Func<int, Type, object>? ResourceAsset { get; init; }
 }
 
 /// <summary>A plan texture with the identity its sprites use, for the host to upload.</summary>
@@ -68,7 +73,7 @@ public static partial class DisunityHost
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(options);
-        _sceneOptions = options;
+        _sceneOptions = options with { Startup = false };
         return LoadPlan(plan, options, null, LoadSceneMode.Single);
     }
 

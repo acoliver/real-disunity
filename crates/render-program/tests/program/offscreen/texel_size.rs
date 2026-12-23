@@ -93,7 +93,7 @@ fn base(
     );
     frame.render_textures = vec![texture(10, [4, 4])];
     frame.renderers.get_mut(&RendererId(1)).unwrap().per_draw =
-        layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]);
+        std::sync::Arc::new(layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]));
     let bytes = vec![0; (size[0] * size[1] * 4) as usize];
     rig.state
         .set_texture(&mut rig.runtime, &source(7, size, bytes))
@@ -121,13 +121,6 @@ fn frame(rig: &mut Rig, size: [u32; 2]) -> OffscreenFrame {
 fn center(rig: &mut Rig, frame: &OffscreenFrame) -> [u8; 4] {
     let image = rig.run(frame, &[(TARGET, 0, 0)]).unwrap().remove(0);
     pixel(&image, 4, (2, 2))
-}
-
-#[test]
-fn a_draws_texel_size_member_holds_the_size_of_the_texture_bound_under_its_name() {
-    let mut rig = Rig::new();
-    let frame = frame(&mut rig, [4, 2]);
-    assert_eq!(center(&mut rig, &frame), WHITE);
 }
 
 #[test]
@@ -170,13 +163,16 @@ fn unsampled(rig: &mut Rig) -> OffscreenFrame {
 }
 
 fn global_g(frame: &mut OffscreenFrame) {
-    frame.globals.textures.insert(
-        "_G".to_owned(),
-        TextureInput {
-            texture: ALBEDO,
-            sampler: None,
-        },
-    );
+    std::sync::Arc::make_mut(&mut frame.globals)
+        .values
+        .textures
+        .insert(
+            "_G".to_owned(),
+            TextureInput {
+                texture: ALBEDO,
+                sampler: None,
+            },
+        );
 }
 
 #[test]
@@ -224,7 +220,7 @@ fn none_g() -> PropertyLayer {
 fn a_texture_set_to_none_has_the_texel_size_of_the_stand_in_the_draw_reads() {
     let mut rig = Rig::new();
     let mut frame = unsampled(&mut rig);
-    frame.globals = none_g();
+    std::sync::Arc::make_mut(&mut frame.globals).values = none_g();
     assert_eq!(center(&mut rig, &frame), WHITE);
 }
 

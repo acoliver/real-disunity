@@ -106,7 +106,7 @@ fn compute(device: &wgpu::Device, f: &Fixture, version: u32) -> TypedOperation {
         crate::contracts::RasterId::new(crate::StageId::new("scratch dispatch", 0), version),
         TypedWork::Compute {
             pipeline,
-            bindings: vec![group],
+            bindings: vec![(0, group)],
             workgroups: [1, 1, 1],
         },
     );
@@ -160,7 +160,7 @@ fn dynamic_offsets_and_interleaved_uniform_updates_reach_correct_dispatch() {
             destination: f.registry.buffer_view(f.staging_key, 0..8, 1).unwrap(),
         },
     ));
-    let compiled = f.registry.compile_operations(&device, &operations).unwrap();
+    let compiled = f.registry.compile_operations(&device, operations).unwrap();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     compiled
         .encode(&f.registry, &mut encoder, None, |_, _| {})
@@ -177,7 +177,7 @@ fn compute_rejects_missing_declarations_producers_hazards_and_dispatch() {
     assert!(matches!(
         underlying(
             f.registry
-                .compile_operations(&device, std::slice::from_ref(&operation))
+                .compile_operations(&device, vec![operation.clone()])
                 .err()
                 .unwrap()
         ),
@@ -192,7 +192,7 @@ fn compute_rejects_missing_declarations_producers_hazards_and_dispatch() {
     assert!(matches!(
         underlying(
             f.registry
-                .compile_operations(&device, &[write.clone(), missing])
+                .compile_operations(&device, vec![write.clone(), missing])
                 .err()
                 .unwrap()
         ),
@@ -203,7 +203,7 @@ fn compute_rejects_missing_declarations_producers_hazards_and_dispatch() {
     assert!(matches!(
         underlying(
             f.registry
-                .compile_operations(&device, &[write.clone(), hazard])
+                .compile_operations(&device, vec![write.clone(), hazard])
                 .err()
                 .unwrap()
         ),
@@ -216,7 +216,7 @@ fn compute_rejects_missing_declarations_producers_hazards_and_dispatch() {
     assert!(matches!(
         underlying(
             f.registry
-                .compile_operations(&device, &[write, dispatch])
+                .compile_operations(&device, vec![write, dispatch])
                 .err()
                 .unwrap()
         ),
@@ -239,17 +239,59 @@ fn disjoint_buffer_ranges_are_allowed_but_overlaps_fail() {
     ));
     assert!(
         f.registry
-            .compile_operations(&device, &[write.clone(), dispatch.clone()])
+            .compile_operations(&device, vec![write.clone(), dispatch.clone()])
             .is_ok()
     );
     dispatch.buffers.last_mut().unwrap().view = f.registry.buffer_view(f.output, 4..12, 0).unwrap();
     assert!(matches!(
         underlying(
             f.registry
-                .compile_operations(&device, &[write, dispatch])
+                .compile_operations(&device, vec![write, dispatch])
                 .err()
                 .unwrap()
         ),
         ContractError::Hazard(_)
     ));
+}
+
+#[test]
+fn a_read_only_buffer_import_can_be_upgraded_for_a_later_dispatch_write() {
+    let (device, _) = device();
+    let buffer = buffer(
+        &device,
+        16,
+        wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+    );
+    let mut registry = ResourceRegistry::default();
+    let draw_key = registry
+        .import_buffer(&buffer, ResourceLifetime::ImportedReadOnly, Some(0))
+        .unwrap();
+    let binding = BufferBinding {
+        binding: 0,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        view: registry.buffer_view(draw_key, 0..16, 1).unwrap(),
+        kind: BufferBindingKind::Storage(AccessMode::ReadWrite),
+        dynamic_offset: None,
+    };
+    assert!(matches!(
+        CheckedBindings::build_with_buffers(
+            &device,
+            &registry,
+            &[],
+            std::slice::from_ref(&binding)
+        ),
+        Err(ContractError::ReadOnly(_))
+    ));
+
+    registry
+        .upgrade_buffer_lifetime(draw_key, ResourceLifetime::PersistentMutable)
+        .unwrap();
+    let dispatch_key = registry
+        .import_buffer(&buffer, ResourceLifetime::PersistentMutable, Some(0))
+        .unwrap();
+    assert_eq!(
+        dispatch_key, draw_key,
+        "one backing buffer keeps one identity"
+    );
+    assert!(CheckedBindings::build_with_buffers(&device, &registry, &[], &[binding],).is_ok());
 }

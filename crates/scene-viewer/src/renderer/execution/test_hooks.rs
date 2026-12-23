@@ -4,22 +4,29 @@ use super::*;
 
 impl SurfaceExecution {
     pub(in super::super) fn submit_with_completion(
-        &self,
+        &mut self,
         ready: ReadyFrame,
         commands: wgpu::CommandBuffer,
         context: &GpuContext,
-        register: impl FnOnce(Box<dyn FnOnce() + Send>),
+        acknowledge: impl FnOnce(worldrunner_render_gpu::submission::Completion) + Send + 'static,
     ) -> worldrunner_render_gpu::flight::CompletionTicket {
+        assert!(ready.frame.presents, "a presenting frame");
+        let mut surface = NativeSurface {
+            execution: self,
+            context,
+            output: SurfaceOutput::Drawable,
+        };
+        let AcquiredFrame::Frame(drawable) = surface.acquire_drawable().unwrap() else {
+            panic!("native surface must supply a drawable");
+        };
         let ticket = self.flight.submit_with_completion(
             ready.admission,
             context.submission(),
             [commands],
-            register,
+            Some(drawable),
+            acknowledge,
         );
-        self.window.pre_present_notify();
-        context
-            .queue()
-            .present(ready.frame.surface.expect("surface frame"));
+        self.presenting = Some(ticket.submitted().clone());
         ticket
     }
 }

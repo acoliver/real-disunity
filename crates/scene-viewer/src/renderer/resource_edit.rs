@@ -15,16 +15,11 @@ impl Resident {
     }
 }
 
-/// Reserves the edit's storage against the presentation budget, then uploads it. Nothing is
-/// uploaded when the device lacks a feature the new textures need or the budget refuses the
-/// bytes, and the resident scene is unchanged when either fails.
-pub(super) fn publish(
+fn admit(
     context: &GpuContext,
-    resident: &mut Resident,
     presentation: &mut Presentation,
-    edit: PreparedEdit,
-    update: &RetainedUpdate,
-) -> Result<(), ViewerError> {
+    edit: &PreparedEdit,
+) -> Result<worldrunner_render_gpu::configuration::AllocationReservation, ViewerError> {
     if !context
         .device()
         .features()
@@ -34,9 +29,22 @@ pub(super) fn publish(
             "streamed textures require unavailable device features",
         ));
     }
-    let reservation = presentation
+    Ok(presentation
         .scheduler
-        .reserve(context, edit.allocations())?;
+        .reserve(context, edit.allocations(), None)?)
+}
+
+/// Reserves the edit's storage against the presentation budget before uploading it.
+pub(super) fn publish(
+    context: &GpuContext,
+    resident: &mut Resident,
+    presentation: &mut Presentation,
+    pending: &mut Option<PreparedEdit>,
+    update: &RetainedUpdate,
+) -> Result<(), ViewerError> {
+    let edit = pending.as_ref().expect("prepared resource edit");
+    let reservation = admit(context, presentation, edit)?;
+    let edit = pending.take().expect("admitted resource edit");
     let (gpu, pipelines) = resident.scene_and_pipelines_mut();
     let (device, authority) = (context.device(), context.submission());
     match (edit, update) {

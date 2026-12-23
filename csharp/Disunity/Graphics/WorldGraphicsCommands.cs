@@ -38,9 +38,18 @@ internal static unsafe partial class WorldGraphics
 
     internal static void RecordReleaseTemporary(int nameId) => Check(NativeBindings.disunity_offscreen_release_temporary(World, nameId));
 
-    /// <summary>Records the camera's setup: its view and projection, column by column as the world holds them, and its target,
-    /// with the buffers the camera had when the script made the call, if any.</summary>
-    internal static void RecordSetupCamera(ulong camera, Matrix4x4 view, Matrix4x4 projection, CommandTarget target, CameraBuffers? buffers)
+    /// <summary>Captures camera properties before the queued setup runs.</summary>
+    internal static Action CaptureCameraSetup(Camera camera, bool bindTargets)
+    {
+        var (view, projection, target, buffers) = camera.SetupValues();
+        var handle = camera.Handle;
+        var native = target.ToNative();
+        ulong[] ids = buffers is { } set ? [(ulong)set.Colors.Length, set.Depth, ..set.Colors] : [];
+        return () => RecordSetupCamera(handle, view, projection, native, ids, bindTargets);
+    }
+
+    private static void RecordSetupCamera(ulong camera, Matrix4x4 view, Matrix4x4 projection,
+        DisunityTargetRef target, ulong[] buffers, bool bindTargets)
     {
         var matrices = stackalloc float[32];
         for (var column = 0; column < 4; column++)
@@ -49,11 +58,8 @@ internal static unsafe partial class WorldGraphics
                 matrices[column * 4 + row] = view[row, column];
                 matrices[16 + column * 4 + row] = projection[row, column];
             }
-        var native = target.ToNative();
-        var colors = buffers?.Colors ?? [];
-        fixed (ulong* list = colors)
-            Check(NativeBindings.disunity_offscreen_setup_camera(World, camera, matrices, &native,
-                colors.Length == 0 ? null : list, (uint)colors.Length, buffers?.Depth ?? 0));
+        fixed (ulong* list = buffers)
+            Check(NativeBindings.disunity_offscreen_setup_camera(World, camera, matrices, &target, list, bindTargets ? 1u : 0u));
     }
 
     /// <summary>Records a view and projection change, each matrix column by column as the world holds it.</summary>
@@ -111,6 +117,17 @@ internal static unsafe partial class WorldGraphics
             for (var row = 0; row < 4; row++)
                 columns[column * 4 + row] = matrix[row, column];
         Check(NativeBindings.disunity_offscreen_draw_mesh_instanced(World, mesh, columns, material, (uint)draw.Submesh, draw.Pass, instances));
+    }
+
+    /// <summary>Records a draw of a stored mesh whose instance count the five 32-bit draw args at <paramref name="byteOffset"/> of the
+    /// compute buffer <paramref name="args"/> hold, which a kernel may have written on the GPU and the call never reads.</summary>
+    internal static void RecordDrawMeshIndirect(ulong mesh, Matrix4x4 matrix, ulong material, (int Submesh, int Pass) draw, Link args, ulong byteOffset)
+    {
+        var columns = stackalloc float[16];
+        for (var column = 0; column < 4; column++)
+            for (var row = 0; row < 4; row++)
+                columns[column * 4 + row] = matrix[row, column];
+        Check(NativeBindings.disunity_offscreen_draw_mesh_indirect(World, mesh, columns, material, (uint)draw.Submesh, draw.Pass, args.Id, byteOffset));
     }
 
     /// <summary>Records a draw of generated vertices with the matrix column by column, as the world holds it. Topology 0 is a

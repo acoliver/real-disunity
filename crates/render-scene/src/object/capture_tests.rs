@@ -34,8 +34,10 @@ use crate::pipeline::PipelineKey;
 use crate::renderer::ScenePipelines;
 
 mod casters;
+mod depth_only;
 mod gather;
 mod grid;
+mod indirect;
 pub(in crate::object) mod prepass;
 pub(in crate::object) mod scenes;
 mod shadow;
@@ -91,7 +93,7 @@ impl<'a> Rig<'a> {
             }
         });
         let frame = scenes::frame(scenes::pose());
-        gpu.set_frame(context.queue(), frame);
+        gpu.set_frame(context.submission(), frame);
         let mut rig = Self {
             context,
             gpu,
@@ -130,7 +132,7 @@ impl<'a> Rig<'a> {
     /// Draws the rig's frame at `milliseconds` of the animation clock, which periodic wind reads.
     pub(in crate::object) fn at_clock(mut self, milliseconds: u32) -> Self {
         self.frame.animation_time_milliseconds = milliseconds;
-        self.gpu.set_frame(self.context.queue(), self.frame);
+        self.gpu.set_frame(self.context.submission(), self.frame);
         self
     }
 
@@ -276,7 +278,7 @@ pub(in crate::object) fn render_with_depth(
         }
     }
     let index = encoder.finish().submit().unwrap();
-    read_results(device, index, staging)
+    read_results(device, index.index().unwrap(), staging)
 }
 
 /// Copies the depth plane into a mappable buffer, as [`copy_results`] does for colour.

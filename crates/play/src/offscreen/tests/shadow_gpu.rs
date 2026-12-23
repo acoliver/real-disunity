@@ -141,6 +141,7 @@ fn shadow_map(world: &mut World) -> RenderTextureId {
             height: SIDE,
             format: 0,
             depth_bits: 32,
+            depth_stencil_format: 0,
             mip_count: 1,
             srgb: false,
             dimension: dimension::TEX_2D,
@@ -164,7 +165,7 @@ fn bind(world: &mut World, color: Option<RenderTextureId>, depth: Option<RenderT
         .unwrap();
 }
 
-fn clear(world: &mut World, (color, depth): (bool, bool)) {
+fn clear(world: &mut World, color: bool, depth: bool) {
     world
         .record_offscreen(OffscreenWork::ClearRenderTarget {
             color,
@@ -216,11 +217,12 @@ fn pipeline(world: &mut World, (map, out): (RenderTextureId, RenderTextureId)) {
                 projection: Mat4::IDENTITY.to_cols_array(),
                 target: TargetRef::Render(into),
                 buffers: None,
+                bind_targets: true,
             })
             .unwrap();
     };
     bind(world, None, Some(map));
-    clear(world, (false, true));
+    clear(world, false, true);
     setup(world, map);
     world
         .record_offscreen(OffscreenWork::Cull {
@@ -236,7 +238,7 @@ fn pipeline(world: &mut World, (map, out): (RenderTextureId, RenderTextureId)) {
         .record_offscreen(OffscreenWork::DrawRendererList { list: casters })
         .unwrap();
     bind(world, Some(out), None);
-    clear(world, (true, false));
+    clear(world, true, false);
     setup(world, out);
     let receivers = world.create_renderer_list(forward_list()).unwrap();
     world

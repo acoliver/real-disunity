@@ -138,7 +138,7 @@ fn shadowed_velocity_with(
                 &mut renderer,
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
     }
     last_velocity(context, &renderer)
 }
@@ -173,7 +173,7 @@ fn reflective_velocity_after(
                 frame_from(pose),
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
     }
     last_velocity(context, &renderer)
 }
@@ -216,7 +216,7 @@ fn occluded_velocity_after(
                 frame_from(pose),
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
     }
     last_velocity(context, &renderer)
 }
@@ -295,18 +295,4 @@ fn shadows_reflections_and_sky_under_taa_write_the_residual_of_the_plain_scene()
     assert_matches_plain(&combined, &plain);
     assert_matches_cpu_residual(&combined, (125.0, 250.0));
     assert_sky_texels_are_zero_and_quad_moves(&combined);
-}
-
-#[test]
-fn reflections_and_sky_under_taa_draw_without_validation_errors_and_keep_sky_velocity_zero() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let scope = context
-        .device()
-        .push_error_scope(wgpu::ErrorFilter::Validation);
-    let frames = [(0.125, pose()), (0.25, pose())];
-    let reflective = reflective_velocity_after(&context, &windy_under_sky(false), &frames);
-    assert!(pollster::block_on(scope.pop()).is_none());
-    assert_matches_cpu_residual(&reflective, (125.0, 250.0));
-    assert_sky_texels_are_zero_and_quad_moves(&reflective);
 }

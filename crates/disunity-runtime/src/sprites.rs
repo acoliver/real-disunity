@@ -1,6 +1,7 @@
 //! Typed observations of the same native image used by managed SpriteRenderer.
 use crate::{DisunityHost, HostError, native};
-use worldrunner_world_simulation::presentation::{Sprite, SpriteRenderer};
+use worldrunner_world_simulation::graphics::MaterialId;
+use worldrunner_world_simulation::presentation::{Sprite, SpritePlacement, SpriteRenderer};
 
 impl DisunityHost {
     pub fn export_sprites(&self) -> Result<Vec<(SpriteRenderer, glam::Mat4)>, HostError> {
@@ -13,12 +14,7 @@ impl DisunityHost {
             *mut u32,
         ) -> native::DisunityResult;
         // The image stays loaded for the host's lifetime; its scalar ABI is generated.
-        let export: Export = unsafe {
-            *self
-                ._library
-                .get(b"disunity_world_export_sprites\0")
-                .map_err(|_| HostError::MissingSymbol("disunity_world_export_sprites".into()))?
-        };
+        let export: Export = crate::ffi::presentation::disunity_world_export_sprites;
         let mut count = 0;
         let result = unsafe {
             export(
@@ -71,6 +67,15 @@ fn decode(
         pivot: [v.pivot_x, v.pivot_y],
         pixels_per_unit: v.pixels_per_unit,
         texture_size: [v.width, v.height],
+        placement: match v.placement {
+            0 => SpritePlacement::FullRect,
+            1 => SpritePlacement::Trimmed {
+                size: [v.original_width, v.original_height],
+                offset: [v.trim_x, v.trim_y],
+            },
+            2 => SpritePlacement::Unsupported,
+            _ => unreachable!("native sprite placement is validated"),
+        },
     });
     let renderer = SpriteRenderer {
         sprite,
@@ -82,6 +87,10 @@ fn decode(
         sorting_order: v.sorting_order,
         lighting: worldrunner_world_simulation::presentation::SpriteLighting::try_from(v.lighting)
             .expect("native sprite material is validated"),
+        material: (v.material != 0).then(|| MaterialId::from_bits(v.material)),
+        draw_mode: v.draw_mode,
+        rendering_layer_mask: v.rendering_layer_mask,
+        force_rendering_off: v.force_rendering_off == 1,
     };
     let matrix = glam::Mat4::from_cols_array(&[
         matrix.m0, matrix.m1, matrix.m2, matrix.m3, matrix.m4, matrix.m5, matrix.m6, matrix.m7,

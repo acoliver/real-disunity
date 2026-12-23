@@ -20,20 +20,26 @@ use worldrunner_render_program::runtime::BufferHandle;
 use worldrunner_render_program::sampler::SamplerState;
 use worldrunner_world_simulation::graphics::{
     ComputeBufferId, PropertyValue as WorldValue, RenderTextureId, ShaderProperties, TextureRef,
-    WorldRenderTexture,
+    TextureSlot,
 };
 
 use super::assets::sampler_of_world;
 use super::defaults::ShaderFill;
 use super::ids;
+use super::render_textures::RenderTextures;
+use super::residency::TextureLookup;
 use super::stand_ins::StandInReason;
 
 /// Which textures a frame can name, and which render textures its properties did.
 pub struct Textures<'a> {
-    render: &'a BTreeMap<RenderTextureId, WorldRenderTexture>,
-    stored: &'a BTreeSet<u64>,
-    /// The stored textures the host could not upload, by why.
-    refused: &'a BTreeMap<u64, StandInReason>,
+    pub(super) render: RenderTextures<'a>,
+    pub(super) stored: TextureLookup<'a>,
+    notes: TextureNotes,
+}
+
+/// Texture and fallback accounting for one material or an entire frame.
+#[derive(Default)]
+pub(super) struct TextureNotes {
     used: BTreeSet<RenderTextureId>,
     /// Properties that named no texture the frame can read, by `name: reason`.
     unresolved: BTreeMap<String, usize>,
@@ -42,22 +48,52 @@ pub struct Textures<'a> {
 }
 
 impl<'a> Textures<'a> {
-    /// `render` are the live render textures, `stored` the identities of the textures the player
-    /// stored that the frame can read, and `refused` the stored textures the host could not
-    /// upload and why, so that a property that names one says so.
-    #[must_use]
-    pub fn new(
-        render: &'a BTreeMap<RenderTextureId, WorldRenderTexture>,
-        stored: &'a BTreeSet<u64>,
-        refused: &'a BTreeMap<u64, StandInReason>,
-    ) -> Self {
+    pub(super) fn with_render(render: RenderTextures<'a>, stored: TextureLookup<'a>) -> Self {
         Self {
             render,
             stored,
-            refused,
-            used: BTreeSet::new(),
-            unresolved: BTreeMap::new(),
-            filled: BTreeMap::new(),
+            notes: TextureNotes::default(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn new(
+        render: &'a BTreeMap<
+            RenderTextureId,
+            worldrunner_world_simulation::graphics::WorldRenderTexture,
+        >,
+        stored: &'a BTreeSet<u64>,
+        refused: &'a BTreeMap<u64, StandInReason>,
+    ) -> Self {
+        Self::with_render(
+            RenderTextures::new(render, None),
+            TextureLookup::Supplied {
+                usable: stored,
+                refused,
+                revisions: None,
+            },
+        )
+    }
+
+    pub(super) fn without_notes(&self) -> Self {
+        Self::with_render(self.render, self.stored)
+    }
+
+    pub(super) fn into_notes(self) -> TextureNotes {
+        self.notes
+    }
+
+    pub(super) fn apply_notes(&mut self, notes: &TextureNotes) {
+        self.notes.used.extend(notes.used.iter().copied());
+        for (name, count) in &notes.unresolved {
+            if let Some(total) = self.notes.unresolved.get_mut(name) {
+                *total += count;
+            } else {
+                self.notes.unresolved.insert(name.clone(), *count);
+            }
+        }
+        for (rule, count) in &notes.filled {
+            *self.notes.filled.entry(rule).or_default() += count;
         }
     }
 
@@ -71,8 +107,8 @@ impl<'a> Textures<'a> {
             | TextureRef::Unsent
             | TextureRef::Global(_)
             | TextureRef::Temporary(_) => None,
-            TextureRef::Render(id) => self.render.get(&id).map(|description| {
-                self.used.insert(id);
+            TextureRef::Render(id) => self.render.get(id).map(|description| {
+                self.notes.used.insert(id);
                 (
                     ids::render_texture(id),
                     Some(sampler_of_world(&description.sampler)),
@@ -80,7 +116,7 @@ impl<'a> Textures<'a> {
             }),
             TextureRef::Asset(identity) => self
                 .stored
-                .contains(&identity)
+                .is_usable(identity)
                 .then(|| ids::stored_texture(identity))
                 .flatten()
                 .map(|id| (id, None)),
@@ -110,9 +146,8 @@ impl<'a> Textures<'a> {
             TextureRef::None => None,
             TextureRef::Unsent => Some(StandInReason::NotLoaded),
             TextureRef::Asset(identity) => Some(
-                self.refused
-                    .get(identity)
-                    .copied()
+                self.stored
+                    .refusal(*identity)
                     .unwrap_or(StandInReason::ExistsNotLoaded),
             ),
             TextureRef::Global(_) | TextureRef::Temporary(_) | TextureRef::Render(_) => {
@@ -124,6 +159,7 @@ impl<'a> Textures<'a> {
     /// Counts a property under `reason`, the text of why it names no texture the frame can read.
     fn count_unresolved(&mut self, name: &str, reason: &str) {
         *self
+            .notes
             .unresolved
             .entry(format!("{name}: {reason}"))
             .or_default() += 1;
@@ -132,19 +168,19 @@ impl<'a> Textures<'a> {
     /// The properties that named no texture the frame can read, by `name: reason`.
     #[must_use]
     pub fn unresolved(&self) -> &BTreeMap<String, usize> {
-        &self.unresolved
+        &self.notes.unresolved
     }
 
     /// The values the fallback layers were given so far, by the rule that gave them.
     #[must_use]
     pub fn filled(&self) -> &BTreeMap<&'static str, usize> {
-        &self.filled
+        &self.notes.filled
     }
 
     /// The render textures named so far.
     #[must_use]
     pub fn used(&self) -> &BTreeSet<RenderTextureId> {
-        &self.used
+        &self.notes.used
     }
 }
 
@@ -233,6 +269,50 @@ fn stand_in(layer: &mut PropertyLayer, name: &str, texture: TextureId, reason: S
     layer
         .stand_ins
         .insert(name.to_owned(), reason.label().to_owned());
+}
+
+/// What one texture slot of a property block reads: the texture and sampler it resolves to, or
+/// why it names none. Equal readings of equal blocks make equal layers.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Reading {
+    found: Option<(TextureId, Option<SamplerState>)>,
+    missing: Option<StandInReason>,
+}
+
+/// The readings of every texture slot of `blocks`, in order. Reading on a `textures` that keeps its
+/// own notes leaves the notes of the frame alone.
+pub(super) fn readings<'p>(
+    blocks: impl Iterator<Item = &'p ShaderProperties>,
+    textures: &mut Textures<'_>,
+) -> Vec<Reading> {
+    blocks
+        .flat_map(|block| &block.textures)
+        .map(|(_, slot)| read_slot(slot, textures))
+        .collect()
+}
+
+fn read_slot(slot: &TextureSlot, textures: &mut Textures<'_>) -> Reading {
+    let found = textures.resolve(&slot.texture);
+    let missing = found
+        .is_none()
+        .then(|| textures.why_missing(&slot.texture))
+        .flatten();
+    Reading { found, missing }
+}
+
+/// Whether [`readings`] of `blocks` is `known`, without building the list.
+pub(super) fn readings_match<'p>(
+    blocks: impl Iterator<Item = &'p ShaderProperties>,
+    textures: &mut Textures<'_>,
+    known: &[Reading],
+) -> bool {
+    let mut known = known.iter();
+    for (_, slot) in blocks.flat_map(|block| &block.textures) {
+        if known.next() != Some(&read_slot(slot, textures)) {
+            return false;
+        }
+    }
+    known.next().is_none()
 }
 
 /// The layer of `properties`.
@@ -356,7 +436,7 @@ pub fn fallback_layer(
 ) -> PropertyLayer {
     let held = values(properties);
     let mut layer = PropertyLayer::default();
-    let mut note = |rule: &'static str| *textures.filled.entry(rule).or_default() += 1;
+    let mut note = |rule: &'static str| *textures.notes.filled.entry(rule).or_default() += 1;
     let slots = properties
         .textures
         .iter()

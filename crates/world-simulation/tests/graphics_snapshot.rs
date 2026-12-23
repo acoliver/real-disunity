@@ -1,10 +1,9 @@
 //! What the graphics snapshot copies out of a world.
 
 use glam::{Quat, Vec3};
-use worldrunner_world_simulation::graphics::snapshot_wire::{decode, encode};
 use worldrunner_world_simulation::graphics::{
-    ComputeKernel, MaterialEdit, OffscreenWork, PropertyValue, ShaderSource, TargetRef, TextureRef,
-    WorldComputeShader,
+    ComputeKernel, MaterialEdit, OffscreenWork, PropertyValue, RendererMesh, ShaderSource,
+    TargetRef, TextureRef, WorldComputeShader,
 };
 use worldrunner_world_simulation::presentation::{
     Camera, Light, LightBakeType, LightKind, LightSettings, LightShadowMode,
@@ -53,7 +52,6 @@ fn a_frame_with_no_work_still_lists_every_live_render_texture() {
         idle.render_textures[&kept],
         *world.render_texture(kept).unwrap()
     );
-    assert_eq!(decode(&encode(&idle).unwrap()).unwrap(), idle);
 }
 
 #[test]
@@ -113,7 +111,7 @@ fn renderers_on_layers_the_screen_camera_does_not_draw_reach_the_offscreen_camer
     let snapshot = snapshot(&mut world);
     assert_eq!(snapshot.renderers.len(), 1);
     assert_eq!(snapshot.renderers[0].layer, 5);
-    assert_eq!(snapshot.renderers[0].mesh, MESH);
+    assert_eq!(snapshot.renderers[0].mesh, RendererMesh::Asset(MESH));
 }
 
 #[test]
@@ -136,8 +134,12 @@ fn renderers_that_no_camera_of_the_frame_can_draw_are_not_copied() {
         .record_offscreen(OffscreenWork::CameraRender { camera, target })
         .unwrap();
     let snapshot = snapshot(&mut world);
-    let meshes: Vec<u64> = snapshot.renderers.iter().map(|r| r.mesh).collect();
-    assert_eq!(meshes, [MESH, MESH + 2], "layer 3 is outside the mask");
+    let meshes: Vec<_> = snapshot.renderers.iter().map(|r| r.mesh.clone()).collect();
+    assert_eq!(
+        meshes,
+        [RendererMesh::Asset(MESH), RendererMesh::Asset(MESH + 2)],
+        "layer 3 is outside the mask"
+    );
 }
 
 #[test]
@@ -166,12 +168,12 @@ fn a_renderer_that_is_off_or_on_an_inactive_object_is_not_copied() {
     world
         .record_offscreen(OffscreenWork::CameraRender { camera, target })
         .unwrap();
-    let meshes: Vec<u64> = snapshot(&mut world)
+    let meshes: Vec<_> = snapshot(&mut world)
         .renderers
         .iter()
-        .map(|r| r.mesh)
+        .map(|r| r.mesh.clone())
         .collect();
-    assert_eq!(meshes, [MESH + 3]);
+    assert_eq!(meshes, [RendererMesh::Asset(MESH + 3)]);
 }
 
 #[test]
@@ -403,17 +405,6 @@ fn a_frame_without_camera_work_copies_no_lights() {
 }
 
 #[test]
-fn lights_round_trip_through_the_byte_encoding_exactly() {
-    let mut world = rendering_world();
-    for kind in [LightKind::Directional, LightKind::Tube, LightKind::Spot] {
-        light(&mut world, true, settings(kind), Vec3::new(0.5, -0.0, 9.0));
-    }
-    let taken = snapshot(&mut world);
-    assert_eq!(taken.lights.len(), 3);
-    assert_eq!(decode(&encode(&taken).unwrap()).unwrap(), taken);
-}
-
-#[test]
 fn a_frame_with_no_work_copies_the_materials_it_is_asked_to_include() {
     let mut world = world();
     let shader = shader(&mut world, "Game/Panel");
@@ -424,13 +415,12 @@ fn a_frame_with_no_work_copies_the_materials_it_is_asked_to_include() {
 
     idle.include_materials(&world, [panel]);
 
-    assert_eq!(idle.materials[&panel], *world.material(panel).unwrap());
+    assert_eq!(*idle.materials[&panel], *world.material(panel).unwrap());
     assert_eq!(idle.shaders[&shader], *world.shader(shader).unwrap());
     assert!(
         idle.global.is_some(),
         "the draws that read the material start from the world's globals"
     );
-    assert_eq!(decode(&encode(&idle).unwrap()).unwrap(), idle);
 }
 
 #[test]
@@ -470,3 +460,7 @@ fn a_destroyed_material_is_not_included() {
     assert!(idle.materials.is_empty());
     assert!(idle.global.is_none(), "nothing was included");
 }
+
+#[cfg(feature = "ui")]
+#[path = "graphics_world/world_canvas.rs"]
+mod world_canvas;

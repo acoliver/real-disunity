@@ -19,6 +19,7 @@ fn setup(camera: ComponentHandle, target: RenderTextureId) -> OffscreenWork {
         projection: std::array::from_fn(|index| if index % 5 == 0 { 1.0 } else { 0.0 }),
         target: TargetRef::Render(target),
         buffers: None,
+        bind_targets: true,
     }
 }
 
@@ -47,6 +48,7 @@ fn render_texture(world: &mut World, [width, height]: [u32; 2]) -> RenderTexture
             height,
             format: 8,
             depth_bits: 0,
+            depth_stencil_format: 0,
             mip_count: 1,
             srgb: false,
             dimension: 2,

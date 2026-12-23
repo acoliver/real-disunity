@@ -187,10 +187,20 @@ const GUI_STYLE: &[Native] = &[
 /// # Errors
 /// Fails when the data ends early or a value is malformed.
 pub fn read_builtin(r: &mut ObjectReader<'_>, builtin: Builtin) -> Result<Value, SerializedError> {
+    read_builtin_with_names(r, builtin)
+}
+
+pub(crate) fn read_builtin_with_names<'l, Name: crate::script_data::NameFrom<'l>>(
+    r: &mut ObjectReader<'_>,
+    builtin: Builtin,
+) -> Result<Value<Name>, SerializedError> {
     read_native(r, builtin.layout())
 }
 
-fn read_native(r: &mut ObjectReader<'_>, layout: &[Native]) -> Result<Value, SerializedError> {
+fn read_native<'l, Name: crate::script_data::NameFrom<'l>>(
+    r: &mut ObjectReader<'_>,
+    layout: &[Native],
+) -> Result<Value<Name>, SerializedError> {
     let mut fields = Vec::with_capacity(layout.len());
     for native in layout {
         let (name, value) = match native {
@@ -203,7 +213,7 @@ fn read_native(r: &mut ObjectReader<'_>, layout: &[Native]) -> Result<Value, Ser
             Native::Bool(name) => (*name, Value::Bool(r.bool()?)),
             Native::String(name) => (*name, Value::String(r.string()?)),
             Native::Object(name) => (*name, Value::Object(r.pptr()?)),
-            Native::Nested(name, nested) => (*name, read_builtin(r, *nested)?),
+            Native::Nested(name, nested) => (*name, read_builtin_with_names(r, *nested)?),
             Native::Keyframes(name) => {
                 let keys = r.array("keyframe", 28, |r| read_native(r, KEYFRAME))?;
                 (*name, Value::Array(keys))
@@ -213,7 +223,7 @@ fn read_native(r: &mut ObjectReader<'_>, layout: &[Native]) -> Result<Value, Ser
                 continue;
             }
         };
-        fields.push((name.to_owned(), value));
+        fields.push((Name::static_name(name), value));
     }
     Ok(Value::Struct(fields))
 }

@@ -84,7 +84,7 @@ fn asymmetric_border_map_crops_instead_of_rescaling_source_image() {
             target_millimeters: [0; 3],
         });
         frame.unlit = true;
-        gpu.set_frame(context.queue(), frame);
+        gpu.set_frame(context.submission(), frame);
         images.push(super::foliage::pass_color(
             &context,
             &gpu,
@@ -108,7 +108,7 @@ fn pitched_relief_instance_normals_match_inverse_capture_rotation() {
     let source = pitched_scene();
     let gpu = upload_scene(context.device(), context.submission(), &source, &layouts).unwrap();
     gpu.set_frame(
-        context.queue(),
+        context.submission(),
         frame_from(CameraPose {
             eye_millimeters: [0, -4000, 1000],
             target_millimeters: [0, 0, 1000],
@@ -186,12 +186,17 @@ fn pitched_scene() -> RenderScene {
             .unwrap(),
     );
     let mut transform = identity();
-    transform.rotation = SceneRotation {
-        x: 707_107,
-        y: 0,
-        z: 0,
-        w: 707_107,
-    };
+    transform = SceneTransform::from_rotation_scale(
+        transform.position_millimeters,
+        SceneRotation {
+            x: 707_107,
+            y: 0,
+            z: 0,
+            w: 707_107,
+        },
+        1_000_000,
+    )
+    .unwrap();
     RenderScene::new(SceneParts {
         resources: SceneResources::new(base.resources().textures().to_vec(), materials).unwrap(),
         geometry: SceneGeometry::new(

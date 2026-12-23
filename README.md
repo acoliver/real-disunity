@@ -20,7 +20,8 @@ What works today:
 What does not work yet:
 
 - **Arbitrary Unity games are not generally supported.** The [play command](crates/play/README.md) loads and plays the pinned Snake, Pong and Breakout scenes with unchanged scripts. `DisunityHost.LoadScene` builds imported plans in the existing native world. Built-player loading is available with explicit gaps; it does not establish arbitrary game compatibility.
-- 3D physics, audio, animation, particles, mouse and gamepad input, and most of `UnityEngine.UI` beyond `Canvas` and `Text` are not implemented.
+- 3D physics for imported Unity games is not implemented: C# `UnityEngine.Physics` queries report an empty world. Rust games have 3D segment queries over axis-aligned boxes through the `physics3d` feature.
+- Audio, animation, particles, mouse and gamepad input, and most of `UnityEngine.UI` beyond `Canvas` and `Text` are not implemented.
 - There is no Unreal support of any kind.
 
 Code that uses a `UnityEngine` member `Disunity.Engine` does not have fails to compile. A supported member called with an unsupported setting throws an exception that names the setting.
@@ -35,7 +36,7 @@ There are three entry points, and they all share one world implementation.
 
 ## Quick start
 
-You need the Rust toolchain from `rust-toolchain.toml` (rustup installs it automatically), Git, and a Vulkan, Metal or DX12 capable GPU driver. C# work also needs the .NET 8 SDK.
+You need the Rust toolchain from `rust-toolchain.toml` (rustup installs it automatically), Git, and a Vulkan, Metal or DX12 capable GPU driver. C# work, the `play` tool, and full workspace builds also need a [local .NET SDK apphost pack](docs/getting-started.md#prerequisites).
 
 ```sh
 git clone https://github.com/acoliver/real-disunity.git
@@ -49,6 +50,8 @@ cargo xtask ci-cpu
 ```
 
 In the viewer, drag with the left mouse button to orbit, use the wheel to zoom, press R to reset and Escape to quit. [Getting started](docs/getting-started.md) lists the other viewer options and the remaining test commands.
+
+A retained Rust driver can [read back the first native drawable of a queued scene generation](crates/scene-viewer/README.md#first-native-drawable-readback).
 
 ## Architecture
 

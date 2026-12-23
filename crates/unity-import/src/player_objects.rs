@@ -5,6 +5,7 @@ use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use worldrunner_unity_serialized::{
@@ -45,8 +46,9 @@ use crate::{PlayerError, read_metadata};
 /// One serialized file opened for reading objects.
 pub struct OpenFile {
     pub path: PathBuf,
-    pub file: SerializedFile,
+    pub file: Arc<SerializedFile>,
     handle: File,
+    io: Option<crate::plan_io::PlanIo>,
 }
 
 impl OpenFile {
@@ -55,7 +57,49 @@ impl OpenFile {
     /// # Errors
     /// Fails if the file cannot be read or is not a supported serialized file.
     pub fn open(path: &Path) -> Result<Self, PlayerError> {
-        let file = read_metadata(path)?;
+        Self::open_with_io(path, None)
+    }
+
+    pub(crate) fn open_with_io(
+        path: &Path,
+        io: Option<crate::plan_io::PlanIo>,
+    ) -> Result<Self, PlayerError> {
+        let file = if let Some(io) = &io {
+            io.read(|| read_metadata(path))
+        } else {
+            read_metadata(path)
+        }?;
+        Self::from_metadata(path, Arc::new(file), io)
+    }
+
+    /// Opens `path` with metadata from a shared cache, re-reading only when the cache
+    /// does not hold it. A parallel decoder keeps one handle per worker, so the cache
+    /// carries the metadata and each worker opens its own handle. A cache miss is
+    /// recorded, and the caller stores the fresh metadata for later opens.
+    pub(crate) fn open_with_metadata(
+        path: &Path,
+        metadata: Option<Arc<SerializedFile>>,
+        io: Option<crate::plan_io::PlanIo>,
+    ) -> Result<(Self, Option<Arc<SerializedFile>>), PlayerError> {
+        let (file, fresh) = if let Some(file) = metadata {
+            (file, None)
+        } else {
+            let read = if let Some(io) = &io {
+                io.read(|| read_metadata(path))
+            } else {
+                read_metadata(path)
+            }?;
+            let file = Arc::new(read);
+            (file.clone(), Some(file))
+        };
+        Ok((Self::from_metadata(path, file, io)?, fresh))
+    }
+
+    fn from_metadata(
+        path: &Path,
+        file: Arc<SerializedFile>,
+        io: Option<crate::plan_io::PlanIo>,
+    ) -> Result<Self, PlayerError> {
         let handle = File::open(path).map_err(|source| PlayerError::Io {
             path: path.to_owned(),
             source,
@@ -64,7 +108,27 @@ impl OpenFile {
             path: path.to_owned(),
             file,
             handle,
+            io,
         })
+    }
+
+    /// The bytes of one object, read into a caller-supplied buffer.
+    /// The buffer is sized to the object's range and left holding the
+    /// bytes, so a caller that needs the bytes twice can keep one copy
+    /// instead of reading the object once per use. The buffer is reused
+    /// across calls, so its capacity survives the read.
+    ///
+    /// # Errors
+    /// Fails if the object's range cannot be read.
+    pub fn bytes_into(
+        &mut self,
+        object: &ObjectInfo,
+        buffer: &mut Vec<u8>,
+    ) -> Result<(), PlayerError> {
+        if let Some(io) = self.io.clone() {
+            return io.read(|| self.read_bytes_into(object, buffer));
+        }
+        self.read_bytes_into(object, buffer)
     }
 
     /// The bytes of one object.
@@ -72,6 +136,38 @@ impl OpenFile {
     /// # Errors
     /// Fails if the object's range cannot be read.
     pub fn bytes(&mut self, object: &ObjectInfo) -> Result<Vec<u8>, PlayerError> {
+        let mut buffer = Vec::new();
+        self.bytes_into(object, &mut buffer)?;
+        Ok(buffer)
+    }
+
+    /// Decodes the object at `path_id` into `buffer`, keeping the bytes in
+    /// the caller's buffer instead of allocating a fresh `Vec` per decode.
+    /// The buffer holds the object bytes when the call returns; a caller
+    /// that reuses the buffer for the next decode frees the previous
+    /// object's bytes on the thread that read them.
+    pub(crate) fn decode_into<T: Layout>(
+        &mut self,
+        path_id: i64,
+        buffer: &mut Vec<u8>,
+    ) -> Result<T, PlayerError> {
+        let object = *self
+            .file
+            .object(path_id)
+            .ok_or_else(|| PlayerError::MissingObject {
+                path: self.path.clone(),
+                path_id,
+            })?;
+        self.bytes_into(&object, buffer)?;
+        self.measure_decode(|| decode(buffer, &object, self.file.header.big_endian))
+            .map_err(|source| self.error(source))
+    }
+
+    fn read_bytes_into(
+        &mut self,
+        object: &ObjectInfo,
+        buffer: &mut Vec<u8>,
+    ) -> Result<(), PlayerError> {
         let io_error = |source| PlayerError::Io {
             path: self.path.clone(),
             source,
@@ -89,12 +185,13 @@ impl OpenFile {
                 file_size: len,
             }));
         }
-        let mut bytes = vec![0; object.size as usize];
+        buffer.clear();
+        buffer.resize(object.size as usize, 0);
         self.handle
             .seek(SeekFrom::Start(object.offset))
             .map_err(io_error)?;
-        self.handle.read_exact(&mut bytes).map_err(io_error)?;
-        Ok(bytes)
+        self.handle.read_exact(buffer).map_err(io_error)?;
+        Ok(())
     }
 
     /// Decodes the object with this path ID using `T`'s layout.
@@ -110,7 +207,16 @@ impl OpenFile {
                 path_id,
             })?;
         let bytes = self.bytes(&object)?;
-        decode(&bytes, &object, self.file.header.big_endian).map_err(|source| self.error(source))
+        self.measure_decode(|| decode(&bytes, &object, self.file.header.big_endian))
+            .map_err(|source| self.error(source))
+    }
+
+    pub(crate) fn measure_decode<T>(&self, work: impl FnOnce() -> T) -> T {
+        if let Some(io) = &self.io {
+            io.decode(work)
+        } else {
+            work()
+        }
     }
 
     pub(crate) fn error(&self, source: SerializedError) -> PlayerError {
@@ -216,7 +322,8 @@ fn decode_shader(open: &mut OpenFile, path_id: i64) -> Result<(Shader, Vec<u8>),
             path_id,
         })?;
     let bytes = open.bytes(&object)?;
-    let shader = decode::<Shader>(&bytes, &object, open.file.header.big_endian)
+    let shader = open
+        .measure_decode(|| decode::<Shader>(&bytes, &object, open.file.header.big_endian))
         .map_err(|source| open.error(source))?;
     Ok((shader, bytes))
 }

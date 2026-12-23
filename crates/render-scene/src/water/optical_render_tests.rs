@@ -37,7 +37,7 @@ fn renderer(
         &frame,
         0.25,
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     wait(context.device());
     renderer
 }
@@ -98,12 +98,12 @@ fn authored_optics_publish_fresnel_and_squared_specular_for_ssr() {
         for sample in 0..samples {
             let material = lighting_tests::environment_tests::sample_read(
                 &context,
-                &water.receivers[1][1],
+                &water.receivers()[1][1],
                 sample,
             );
             let environment = lighting_tests::environment_tests::sample_read(
                 &context,
-                &water.receivers[1][2],
+                &water.receivers()[1][2],
                 sample,
             );
             let base = (16 * 32 + 16) * 8;
@@ -225,7 +225,7 @@ pub(super) fn upload_checker_snapshot(
         .collect();
     upload_snapshot(context, &snapshot.color, &colors, 8);
     let depths: Vec<_> = (0..32 * 32).flat_map(|_| 10.0f32.to_le_bytes()).collect();
-    upload_snapshot(context, &snapshot.depth, &depths, 4);
+    upload_snapshot(context, snapshot.depth(), &depths, 4);
     colors
 }
 
@@ -273,7 +273,7 @@ fn receiver_bytes(
 ) -> Vec<Vec<u8>> {
     (0..samples)
         .flat_map(|sample| {
-            renderer.water.as_ref().unwrap().receivers[1]
+            renderer.water.as_ref().unwrap().receivers()[1]
                 .iter()
                 .map(move |receiver| {
                     lighting_tests::environment_tests::sample_read(context, receiver, sample)

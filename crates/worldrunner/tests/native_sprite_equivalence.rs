@@ -8,7 +8,7 @@ use worldrunner::scene::plan::simulation::SpriteTextures;
 use worldrunner::simulation::{
     ComponentDesc, LocalTransform, ObjectDesc, World, WorldSettings,
     presentation::{
-        Sprite, SpriteRenderer,
+        Sprite, SpritePlacement, SpriteRenderer,
         extraction::{WorldRenderPlan, append_ui, extract_world},
     },
     ui::contribution::extract_ui,
@@ -56,18 +56,6 @@ fn setup() -> (ManagedHostConfig, PathBuf) {
         .canonicalize()
         .unwrap();
     run(
-        Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-            .args([
-                "build",
-                "--locked",
-                "--jobs",
-                "2",
-                "-p",
-                "worldrunner-disunity-ffi",
-            ])
-            .current_dir(&root),
-    );
-    run(
         Command::new(std::env::var_os("DOTNET_HOST_PATH").unwrap_or_else(|| "dotnet".into()))
             .args(["build", "--warnaserror"])
             .arg(root.join("csharp/PortableFixture/PortableFixture.csproj")),
@@ -81,11 +69,6 @@ fn setup() -> (ManagedHostConfig, PathBuf) {
     };
     let managed = root.join("csharp/PortableFixture/bin/Debug/net8.0");
     let config = ManagedHostConfig {
-        ffi_library: target.join("debug").join(format!(
-            "{}worldrunner_disunity_ffi{}",
-            std::env::consts::DLL_PREFIX,
-            std::env::consts::DLL_SUFFIX
-        )),
         runtime_config: managed.join("PortableFixture.runtimeconfig.json"),
         assembly: managed.join("PortableFixture.dll"),
         bridge_type: "PortableFixture.NativeBridge, PortableFixture".into(),
@@ -100,7 +83,7 @@ fn native_world() -> WorldRenderPlan {
     let fonts = add_ui(&mut world);
     let mut plan = extract_world(&world, [80, 40]).unwrap();
     let ui = extract_ui(&world, &fonts, [80, 40]).unwrap();
-    append_ui(&mut plan, ui).unwrap();
+    append_ui(&mut plan, &ui).unwrap();
     plan
 }
 fn add_sprites(world: &mut World) {
@@ -127,6 +110,7 @@ fn add_sprites(world: &mut World) {
                         pivot: [0.5, 0.5],
                         pixels_per_unit: 2.,
                         texture_size: [8, 8],
+                        placement: SpritePlacement::FullRect,
                     }),
                     color: [0.2, 0.4, 0.6, 0.5],
                     flip_x: true,
@@ -212,14 +196,14 @@ fn textures() -> SpriteTextures {
     SpriteTextures {
         textures: std::collections::BTreeMap::from([(
             7,
-            SceneTexture::Texels {
+            std::sync::Arc::new(SceneTexture::Texels {
                 format: TexelFormat::Rgba8Unorm,
                 color_space: TextureColorSpace::Srgb,
                 width: 8,
                 height: 8,
                 mips: 1,
                 bytes: vec![255; 8 * 8 * 4].into_boxed_slice(),
-            },
+            }),
         )]),
     }
 }

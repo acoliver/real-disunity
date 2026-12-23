@@ -1,5 +1,4 @@
 //! The compute dispatch that gathers a view's runs from the mirror into the view buffer.
-use std::cell::{OnceCell, RefCell};
 
 use wgpu::Buffer;
 use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
@@ -113,10 +112,10 @@ impl Pipelines {
 #[derive(Debug, Default)]
 pub(in crate::draw) struct Shared {
     pub(super) mirror: mirror::Mirror,
-    pipelines: OnceCell<Pipelines>,
+    pipelines: std::sync::OnceLock<Pipelines>,
     /// How many batches `gather_sources` checked one by one.
     #[cfg(test)]
-    pub(super) source_checks: std::cell::Cell<usize>,
+    pub(super) source_checks: crossbeam_utils::atomic::AtomicCell<usize>,
 }
 
 /// The buffers one gather binds, in binding order.
@@ -177,7 +176,7 @@ impl Shared {
     pub(super) fn dispatch(
         &self,
         context: &mut PrepareContext<'_>,
-        scratch: &RefCell<Scratch>,
+        scratch: &parking_lot::RwLock<Scratch>,
         census: &MemoryCensus,
         runs: &[Run],
         bindings: &Bindings<'_>,
@@ -185,7 +184,7 @@ impl Shared {
         let device = context.device().clone();
         let pipelines = self.pipelines.get_or_init(|| Pipelines::new(&device));
         let pipeline = &pipelines.entries[entry(bindings)];
-        let mut scratch = scratch.borrow_mut();
+        let mut scratch = scratch.write();
         let mut bytes = std::mem::take(&mut scratch.bytes);
         write_run_bytes(runs, &mut bytes);
         let list = scratch.runs_holding(&device, census, bytes.len() as u64);
@@ -217,16 +216,19 @@ impl Scratch {
             size <= limits.max_buffer_size && size <= limits.max_storage_buffer_binding_size,
             "gather run list of {size} bytes exceeds the device's storage buffer limits"
         );
-        let buffer = census.create_buffer(
-            device,
-            ResourceClass::Instance,
-            &wgpu::BufferDescriptor {
-                label: Some("gather runs"),
-                size,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            },
-        );
+        let buffer = census
+            .create_buffer(
+                device,
+                "gather runs",
+                ResourceClass::Instance,
+                &wgpu::BufferDescriptor {
+                    label: Some("gather runs"),
+                    size,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                },
+            )
+            .expect("gather run list fits the device memory");
         let list = Buffer::clone(&buffer);
         self.runs = Some(buffer);
         list

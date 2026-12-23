@@ -68,7 +68,7 @@ fn walk(budget: u32) {
             budget,
             &format!("budget {budget} step {index} prepared"),
         ));
-        prepared.submit().unwrap();
+        prepared.submit().unwrap().index().unwrap();
         most = most.max(check(
             &gpu,
             budget,
@@ -87,7 +87,7 @@ fn walk(budget: u32) {
         budget,
         &format!("budget {budget} after completion prepared"),
     );
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     let held = check(
         &gpu,
         budget,
@@ -111,7 +111,7 @@ fn walk(budget: u32) {
         budget,
         &format!("budget {budget} after cancellation prepared"),
     );
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     wait(&context);
 }
 
@@ -137,7 +137,7 @@ fn walk_with_worker(budget: u32) {
         frame.view_projection = if (index / 3) % 2 == 0 { near } else { far };
         if index % 3 != 0 {
             finish_builds(&gpu);
-            saw_built_unadmitted |= streaming(&gpu).builds.borrow().finished_count() > 0;
+            saw_built_unadmitted |= streaming(&gpu).builds.read().finished_count() > 0;
             check(&gpu, budget, &format!("budget {budget} step {index} built"));
         }
         let prepared = prepare(&context, &gpu, &frame, 0);
@@ -146,7 +146,7 @@ fn walk_with_worker(budget: u32) {
             budget,
             &format!("budget {budget} step {index} prepared"),
         ));
-        prepared.submit().unwrap();
+        prepared.submit().unwrap().index().unwrap();
         most = most.max(check(
             &gpu,
             budget,
@@ -164,7 +164,11 @@ fn walk_with_worker(budget: u32) {
     let completed = context.submission().completed_serial();
     frame.view_projection = far;
     finish_builds(&gpu);
-    prepare(&context, &gpu, &frame, completed).submit().unwrap();
+    prepare(&context, &gpu, &frame, completed)
+        .submit()
+        .unwrap()
+        .index()
+        .unwrap();
     let held = check(
         &gpu,
         budget,

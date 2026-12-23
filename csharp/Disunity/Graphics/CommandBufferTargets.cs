@@ -59,6 +59,7 @@ public sealed partial class CommandBuffer
 
     private void SetTargets(string member, RenderTargetIdentifier[] colors, RenderTargetIdentifier? depth, int? mip, CubemapFace? face, int? slice)
     {
+        using var timing = Disunity.Hosting.UpdateTiming.Api("CommandBufferTargets.SetTargets");
         ArgumentNullException.ThrowIfNull(colors);
         ThrowIfReleased();
         if (ThrowOnSetRenderTarget)
@@ -70,7 +71,12 @@ public sealed partial class CommandBuffer
     private void BindTargets(string member, RenderTargetIdentifier[] colors, RenderTargetIdentifier? depth, int? mip, CubemapFace? face, int? slice)
     {
         var member2 = $"CommandBuffer.{member}";
-        var targets = colors.Select(color => CommandTarget.Of(color, member2).AsTarget(member2)).ToArray();
+        var targets = new CommandTarget[colors.Length];
+        for (var index = 0; index < colors.Length; index++)
+        {
+            var target = depth is null ? CommandTarget.Of(colors[index], member2) : CommandTarget.OfColor(colors[index], member2);
+            targets[index] = target.AsTarget(member2);
+        }
         var depthTarget = depth is { } d ? CommandTarget.OfDepth(d, member2).AsTarget(member2) : (CommandTarget?)null;
         var first = targets.Length > 0 ? targets[0] : depthTarget ?? default;
         var (useMip, useFace, useSlice) = (mip ?? first.Mip, face is { } f ? (int)f : first.Face, slice ?? first.Slice);

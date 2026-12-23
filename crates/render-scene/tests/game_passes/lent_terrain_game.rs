@@ -3,11 +3,8 @@
 use super::common::{self, array_binding};
 use super::fixture::{Rig, SIZE, view};
 use super::lent::{near, semantic};
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::census::ResourceClass;
-use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::{
     MaterialHandle, RenderScene, SceneAlphaMode, SceneAppend, SceneGeometry, SceneMaterial,
     SceneMaterialParts, SceneNormalEncoding, SceneParts, SceneResources, SceneTerrain,
@@ -16,8 +13,9 @@ use worldrunner_render_plan::{
     TextureAnisotropy, TextureColorSpace, TextureHandle,
 };
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature, ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
+    ResourceRef,
 };
 use worldrunner_render_program::binding::ResourceLayout;
 use worldrunner_render_program::module::StageDeclarations;
@@ -249,7 +247,7 @@ pub(super) struct Kept {
 }
 
 thread_local! {
-    pub(super) static KEPT: RefCell<Kept> = RefCell::new(Kept::default());
+    pub(super) static KEPT: std::cell::RefCell<Kept> = std::cell::RefCell::new(Kept::default());
 }
 
 /// Empties [`KEPT`] when dropped, so the renderer's resources it holds drop before the thread's
@@ -266,7 +264,6 @@ pub(super) struct Factory {
     pub(super) name: &'static str,
     /// Whether this factory declares the output target; only one factory of a renderer may.
     pub(super) owns_target: bool,
-    pub(super) budget: u64,
     pub(super) ask: Ask,
     pub(super) script: Arc<Mutex<Script>>,
     pub(super) seen: Arc<Mutex<Seen>>,
@@ -287,16 +284,12 @@ impl GameFeatureFactory for Factory {
         ]
     }
 
-    fn resource_budget(&self) -> AllocationBudget {
-        AllocationBudget(self.budget)
-    }
-
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
         KEPT.with_borrow_mut(|kept| {
             kept.engine = Some(context.engine.clone());
             kept.resources.push(context.resources.clone());
         });
-        Ok(Box::new(Game(Rc::new(Parts {
+        Ok(Box::new(Game(Arc::new(Parts {
             ask: self.ask,
             targets: context.targets.clone(),
             resources: context.resources.clone(),
@@ -304,7 +297,7 @@ impl GameFeatureFactory for Factory {
             program: program(&context.resources),
             script: self.script.clone(),
             seen: self.seen.clone(),
-            draw: RefCell::new(None),
+            draw: parking_lot::RwLock::new(None),
         }))))
     }
 }
@@ -337,11 +330,11 @@ struct Parts {
     program: GraphicsProgram,
     script: Arc<Mutex<Script>>,
     seen: Arc<Mutex<Seen>>,
-    draw: RefCell<Option<PreparedProgramDraw>>,
+    draw: parking_lot::RwLock<Option<PreparedProgramDraw>>,
 }
 
 #[derive(Clone)]
-struct Game(Rc<Parts>);
+struct Game(Arc<Parts>);
 
 impl FrameFeature for Game {
     fn declare(&self) -> FeatureDeclaration {
@@ -354,7 +347,7 @@ impl FrameFeature for Game {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         if self.0.ask == Ask::Refusals {
             return Ok(self.declare());
@@ -482,16 +475,22 @@ impl PreparedFeature for Game {
         }
         // A game whose request was refused draws nothing; the frame goes on.
         if let Some(imports) = imports {
-            *self.0.draw.borrow_mut() = Some(self.prepare_draw(context, &imports)?);
+            *self.0.draw.write() = Some(self.prepare_draw(context, &imports)?);
         }
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         assert_eq!(context.entry, ENTRY);
-        if let Some(draw) = self.0.draw.borrow().as_ref() {
-            draw.record(pass);
+        if let Some(draw) = self.0.draw.read().as_ref() {
+            worldrunner_render_program::record::ProgramPass::new(pass)
+                .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
         }
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -502,17 +501,11 @@ pub(super) struct Run {
 }
 
 pub(super) fn run(scene: &RenderScene, ask: Ask) -> Run {
-    run_with_budget(scene, ask, 1 << 20)
-}
-
-/// As [`run`], with a game resource budget of `budget` bytes.
-pub(super) fn run_with_budget(scene: &RenderScene, ask: Ask, budget: u64) -> Run {
     let script = Arc::new(Mutex::new(Script::default()));
     let seen = Arc::new(Mutex::new(Seen::default()));
     let factory = Factory {
         name: OUT,
         owns_target: true,
-        budget,
         ask,
         script: script.clone(),
         seen: seen.clone(),
@@ -555,7 +548,7 @@ impl Run {
         )
         .unwrap();
         let frame = FrameUniform::unlit(&view(SIZE));
-        self.rig.gpu.set_frame(self.rig.context.queue(), frame);
+        self.rig.gpu.set_frame(self.rig.context.submission(), frame);
     }
 
     pub(super) fn append_texture(&mut self) {

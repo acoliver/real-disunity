@@ -3,10 +3,14 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-#[path = "common/frame.rs"]
-mod frame;
-
-use worldrunner_disunity_ffi::{abi::*, buffers::*, compute::*, gpu_flush::*};
+use worldrunner_disunity_ffi::{
+    abi::*,
+    buffers::*,
+    compute::*,
+    gpu_flush::*,
+    graphics_snapshot::take_graphics_snapshot,
+    scheduling::{DisunityAdvance, disunity_world_advance},
+};
 use worldrunner_world_simulation::graphics::OffscreenWork;
 
 fn new_world() -> u64 {
@@ -125,9 +129,7 @@ fn write_message(text: &str, message: *mut u8, capacity: u32, length: *mut u32) 
     }
 }
 
-/// Plays the host executor: takes the pending work with the graphics snapshot, as the player does,
-/// grows the kernel size and fills the bound buffer with the dispatch's group count, all through the ABI
-/// on the world being flushed.
+/// Takes the work in-process and executes it without holding the store lock.
 unsafe extern "C" fn executor(
     world: u64,
     user: u64,
@@ -146,7 +148,26 @@ unsafe extern "C" fn executor(
         };
     }
     state.nested = Some(disunity_gpu_flush(world).code);
-    for record in frame::snapshot(world).work {
+    match take_graphics_snapshot(world) {
+        Ok(snapshot) => execute(world, state, snapshot.work),
+        Err(error) => {
+            write_message(&error.to_string(), message, capacity, length);
+            DisunityResult {
+                code: result_code::ERROR,
+                detail: 0,
+            }
+        }
+    }
+}
+
+/// Runs the records a flush took: each is kept for the test, and a dispatch grows its kernel and
+/// writes the group count into the bound buffer.
+fn execute(
+    world: u64,
+    state: &mut Probe,
+    work: impl IntoIterator<Item = OffscreenWork>,
+) -> DisunityResult {
+    for record in work {
         state.taken.push(record.clone());
         let OffscreenWork::Dispatch {
             shader,
@@ -295,7 +316,7 @@ fn a_flush_started_inside_the_flush_is_refused_and_the_outer_flush_still_complet
 }
 
 #[test]
-fn the_work_is_taken_once_so_a_second_flush_finds_none() {
+fn the_work_is_taken_once_so_a_second_flush_does_not_call_the_host() {
     let world = new_world();
     let id = buffer(world, 2);
     let compute = shader(world);
@@ -307,14 +328,41 @@ fn the_work_is_taken_once_so_a_second_flush_finds_none() {
     register(world, &mut state);
     assert_eq!(flush_with_timeout(world).code, 0);
     assert_eq!(flush_with_timeout(world).code, 0);
-    assert_eq!(state.calls, 2);
+    assert_eq!(state.calls, 1);
+    assert_one_dispatch(&state.taken, compute);
+}
+
+#[test]
+fn a_flush_with_no_pending_work_does_not_call_the_host() {
+    let world = new_world();
+    let id = buffer(world, 2);
+    let compute = shader(world);
+    let mut state = Probe {
+        buffer: id,
+        ..Default::default()
+    };
+    register(world, &mut state);
+    assert_eq!(flush_with_timeout(world).code, 0);
+    assert_eq!(
+        state.calls, 0,
+        "nothing was recorded, so the host has nothing to run"
+    );
+    dispatch(world, compute, id);
+    assert_eq!(flush_with_timeout(world).code, 0);
+    assert_eq!(state.calls, 1, "a recorded dispatch runs the host");
+    assert_eq!(flush_with_timeout(world).code, 0);
+    assert_eq!(state.calls, 1, "the dispatch was taken by the first flush");
     assert_one_dispatch(&state.taken, compute);
 }
 
 #[test]
 fn a_failing_callback_fails_the_flush_with_its_message() {
     let world = new_world();
+    let id = buffer(world, 2);
+    let compute = shader(world);
+    dispatch(world, compute, id);
     let mut state = Probe {
+        buffer: id,
         fail_with: Some("the executor lost the device"),
         ..Default::default()
     };
@@ -334,7 +382,13 @@ fn a_failing_callback_fails_the_flush_with_its_message() {
 #[test]
 fn registering_nothing_removes_the_callback() {
     let world = new_world();
-    let mut state = Probe::default();
+    let id = buffer(world, 2);
+    let compute = shader(world);
+    dispatch(world, compute, id);
+    let mut state = Probe {
+        buffer: id,
+        ..Default::default()
+    };
     register(world, &mut state);
     unsafe { assert_eq!(disunity_gpu_flush_register(world, None, 0).code, 0) };
     assert_eq!(flush_with_timeout(world).code, 0);
@@ -345,10 +399,68 @@ fn registering_nothing_removes_the_callback() {
 fn a_callback_belongs_to_the_world_it_was_registered_on() {
     let first = new_world();
     let second = new_world();
-    let mut state = Probe::default();
+    let ids = [first, second].map(|world| {
+        let id = buffer(world, 2);
+        let compute = shader(world);
+        dispatch(world, compute, id);
+        id
+    });
+    let mut state = Probe {
+        buffer: ids[0],
+        ..Default::default()
+    };
     register(first, &mut state);
     assert_eq!(flush_with_timeout(second).code, 0);
     assert_eq!(state.calls, 0);
     assert_eq!(flush_with_timeout(first).code, 0);
     assert_eq!((state.calls, state.world), (1, first));
+}
+
+/// Moves the world to its next frame, as the managed update does, so the next flush sees only the
+/// work recorded since the last one.
+fn advance(world: u64) {
+    let mut output = DisunityAdvance::default();
+    unsafe { assert_eq!(disunity_world_advance(world, 0, 1, &mut output).code, 0) };
+}
+
+#[test]
+fn a_typed_take_inside_the_flush_drains_each_frames_work_once() {
+    let world = new_world();
+    let id = buffer(world, 2);
+    let compute = shader(world);
+    let mut state = Probe {
+        buffer: id,
+        ..Default::default()
+    };
+    register(world, &mut state);
+
+    advance(world);
+    dispatch(world, compute, id);
+    assert_eq!(flush_with_timeout(world).code, 0);
+    assert_one_dispatch(&state.taken, compute);
+    assert_eq!(read_buffer(world, id, 8), [0, 0, 0, 0, 3, 0, 0, 0]);
+    assert!(
+        take_graphics_snapshot(world).unwrap().work.is_empty(),
+        "the flush already took the frame's work"
+    );
+
+    advance(world);
+    dispatch(world, compute, id);
+    assert_eq!(flush_with_timeout(world).code, 0);
+    assert_eq!(state.calls, 2);
+    let dispatched: Vec<_> = state
+        .taken
+        .iter()
+        .map(|record| match record {
+            OffscreenWork::Dispatch {
+                shader,
+                kernel,
+                groups,
+                ..
+            } => (shader.to_bits(), *kernel, *groups),
+            other => panic!("unexpected {other:?}"),
+        })
+        .collect();
+    assert_eq!(dispatched, [(compute, 0, [3, 1, 1]); 2]);
+    assert!(take_graphics_snapshot(world).unwrap().work.is_empty());
 }

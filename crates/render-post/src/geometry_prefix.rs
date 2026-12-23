@@ -7,18 +7,23 @@ pub(crate) struct GeometryPrefix {
     views: Vec<AttachmentView>,
 }
 impl GeometryPrefix {
-    pub(crate) fn new(frame: Publications, plan: &FramePlan<'_>) -> Self {
+    pub(crate) fn new(
+        frame: Publications,
+        passes: &[PassDeclaration],
+        views: &[AttachmentView],
+    ) -> Self {
         Self {
             frame,
-            passes: plan.passes.to_vec(),
-            views: plan.views.to_vec(),
+            passes: passes.to_vec(),
+            views: views.to_vec(),
         }
     }
 
     pub(crate) fn completed_entries(
         self,
         frame: &Publications,
-        plan: &FramePlan<'_>,
+        passes: &[PassDeclaration],
+        views: &[AttachmentView],
     ) -> Result<Vec<PassEntry>, FrameError> {
         if !self.frame.same_frame(frame) {
             return Ok(Vec::new());
@@ -26,11 +31,7 @@ impl GeometryPrefix {
         let mut entries = Vec::new();
         for produced in self.passes {
             // A depth-only consumer need not include metadata in its suffix plan.
-            let Some(pass) = plan
-                .passes
-                .iter()
-                .find(|pass| pass.entry() == produced.entry())
-            else {
+            let Some(pass) = passes.iter().find(|pass| pass.entry() == produced.entry()) else {
                 continue;
             };
             if pass.color != produced.color
@@ -49,8 +50,7 @@ impl GeometryPrefix {
                     .views
                     .iter()
                     .find(|view| view.resource() == attachment.resource);
-                let new = plan
-                    .views
+                let new = views
                     .iter()
                     .find(|view| view.resource() == attachment.resource);
                 if !matches!((old, new), (Some(old), Some(new)) if old.texture() == new.texture()) {
@@ -67,12 +67,13 @@ impl<F: super::StageFactory> super::PostChain<F> {
     pub(super) fn completed_geometry_prefix(
         &mut self,
         encoder: &wgpu::CommandEncoder,
-        plan: &FramePlan<'_>,
+        passes: &[PassDeclaration],
+        views: &[AttachmentView],
     ) -> Result<Vec<PassEntry>, FrameError> {
         let frame = Publications::for_encoder(encoder)?;
         self.geometry_prefix
             .take()
-            .map(|prefix| prefix.completed_entries(&frame, plan))
+            .map(|prefix| prefix.completed_entries(&frame, passes, views))
             .transpose()
             .map(Option::unwrap_or_default)
     }
@@ -92,10 +93,9 @@ impl<F: super::StageFactory> super::PostChain<F> {
             .as_ref()
             .filter(|prefix| prefix.frame.same_frame(&frame))
             .map(|prefix| FramePlan {
-                passes: &prefix.passes,
+                entries: crate::FrameEntries::Declared(&prefix.passes),
                 views: &prefix.views,
                 requested: &[],
-                operations: &[],
             }))
     }
 }
@@ -150,10 +150,11 @@ impl<F: super::StageFactory> super::PostChain<F> {
         views: &mut Vec<AttachmentView>,
     ) -> Result<(), FrameError> {
         self.planned_prefix = None;
+        let mut views = crate::PlanningViews::new(views);
         let mut planned = Vec::new();
         for (index, feature) in self.features.iter().enumerate() {
             if feature.prefix {
-                let declaration = feature.source.plan(passes, views)?;
+                let declaration = feature.source.plan(passes, &mut views)?;
                 if !declaration.passes.is_empty() {
                     planned.push((index, declaration));
                 }

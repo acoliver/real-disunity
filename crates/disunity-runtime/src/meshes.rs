@@ -28,24 +28,7 @@ pub struct PlayerMesh {
     pub left_out: u32,
 }
 
-/// What one material slot of a mesh renderer draws with.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MeshSlot {
-    pub color: [f32; 4],
-    /// The renderer identity of the slot's texture, 0 for none.
-    pub texture: u64,
-}
-
-/// One mesh renderer the last prepared frame shows.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MeshObjectView {
-    pub object: u64,
-    /// The renderer identity of the mesh contents, the one [`DisunityHost::player_mesh`] takes.
-    pub mesh: u64,
-    /// Column-major matrix from the mesh's own coordinates to the frame's view basis.
-    pub local_to_world: [f32; 16],
-    pub slots: Vec<MeshSlot>,
-}
+pub use crate::ffi::presentation::{MeshObjectView, MeshSlot};
 
 type Read = unsafe extern "C" fn(
     u64,
@@ -54,15 +37,6 @@ type Read = unsafe extern "C" fn(
     *mut native::DisunityMeshVertex,
     *mut u32,
     *mut native::DisunityMeshSubMesh,
-) -> native::DisunityResult;
-
-type ObjectRead = unsafe extern "C" fn(
-    u64,
-    u32,
-    *mut native::DisunityMeshObject,
-    *mut native::DisunityMatrix,
-    *mut native::DisunityDrawnMaterial,
-    u32,
 ) -> native::DisunityResult;
 
 impl DisunityHost {
@@ -75,13 +49,7 @@ impl DisunityHost {
         known_generation: u64,
     ) -> Result<Option<PlayerMesh>, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        // The symbol belongs to the image this host retains.
-        let read: Read = unsafe {
-            *self
-                ._library
-                .get(b"disunity_mesh_read\0")
-                .map_err(|_| HostError::MissingSymbol("disunity_mesh_read".into()))?
-        };
+        let read: Read = crate::ffi::meshes::disunity_mesh_read;
         let mut info = native::DisunityMeshInfo {
             generation: known_generation,
             ..Default::default()
@@ -122,55 +90,8 @@ impl DisunityHost {
     /// The mesh renderers the last call of `export_presentation` shows, in the world's order.
     pub fn mesh_objects(&self) -> Result<Vec<MeshObjectView>, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        let read: ObjectRead = unsafe {
-            *self
-                ._library
-                .get(b"disunity_presentation_mesh_object\0")
-                .map_err(|_| HostError::MissingSymbol("disunity_presentation_mesh_object".into()))?
-        };
-        let mut views = Vec::new();
-        for index in 0..self.last_mesh_objects {
-            views.push(self.mesh_object(world, read, index)?);
-        }
-        Ok(views)
-    }
-
-    fn mesh_object(
-        &self,
-        world: u64,
-        read: ObjectRead,
-        index: u32,
-    ) -> Result<MeshObjectView, HostError> {
-        let mut record = native::DisunityMeshObject::default();
-        let mut matrix = native::DisunityMatrix::default();
-        let null = std::ptr::null_mut();
-        self.check(unsafe { read(world, index, &mut record, &mut matrix, null, 0) })?;
-        let mut drawn = vec![native::DisunityDrawnMaterial::default(); record.slot_count as usize];
-        if record.slot_count != 0 {
-            let capacity = record.slot_count;
-            self.check(unsafe {
-                read(
-                    world,
-                    index,
-                    &mut record,
-                    &mut matrix,
-                    drawn.as_mut_ptr(),
-                    capacity,
-                )
-            })?;
-        }
-        Ok(MeshObjectView {
-            object: record.object,
-            mesh: record.mesh,
-            local_to_world: matrix_array(&matrix),
-            slots: drawn
-                .iter()
-                .map(|slot| MeshSlot {
-                    color: [slot.r, slot.g, slot.b, slot.a],
-                    texture: slot.texture,
-                })
-                .collect(),
-        })
+        crate::ffi::presentation::prepared_mesh_objects(world, self.last_mesh_objects)
+            .map_err(|result| self.native_error(result))
     }
 }
 

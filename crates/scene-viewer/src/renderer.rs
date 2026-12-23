@@ -2,6 +2,7 @@
 mod budget_tests;
 mod texture_tiers;
 
+use crate::retained::offscreen_slot::Settlement;
 use std::sync::{Arc, mpsc};
 use worldrunner_render_scene::compositor::PrefixScene;
 use worldrunner_render_scene::shadows::ShadowedTarget;
@@ -13,19 +14,40 @@ mod assembly;
 mod startup;
 use startup::Resolved;
 mod capture;
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) use capture::ExpectedPending;
+mod encoding;
 mod environment;
 mod execution;
 mod game_screen;
+#[cfg(all(test, feature = "test-support"))]
+mod paired_finish;
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+mod paired_output;
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+mod paired_overlay_roles;
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+mod paired_preparation;
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+pub(crate) use paired_preparation::OriginalGuard;
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+pub(crate) use {game_screen::ScreenRoute, paired_overlay_roles::ExpectedRoute};
 mod readback;
 mod readiness;
 mod resource_edit;
 mod retained;
 mod shared;
 pub(crate) use shared::Shared;
+mod drawable_blit;
+#[cfg(test)]
+mod drawable_blit_tests;
+mod light_diagnostics;
+mod surface_lifecycle;
 mod target;
 pub(crate) mod timing;
 mod ui_targets;
 mod windowless;
+pub(crate) use windowless::WindowlessStart;
 use worldrunner_render_plan::{RenderScene, SceneEffects, SceneTexture};
 use worldrunner_render_program::offscreen::PendingOffscreen;
 use worldrunner_render_scene::{
@@ -42,12 +64,17 @@ use crate::{
     presentation::{Extents, Presentation},
 };
 
+#[derive(Clone, Copy)]
+pub(crate) enum FrameOutput {
+    Presented,
+    Offscreen,
+}
+
 pub(super) struct Renderer {
-    // Surface is dropped before its instance/window; it also owns an Arc<Window>.
+    // The surface is dropped before the instance it was made on.
     execution: target::Execution,
     #[cfg(all(test, target_os = "linux"))]
     instance: wgpu::Instance,
-    pub window: Option<Arc<Window>>,
     context: GpuContext,
     presentation: Presentation,
     resident: Resident,
@@ -57,6 +84,11 @@ pub(super) struct Renderer {
     pub(crate) frame_time: std::time::Duration,
     streaming: readiness::Streaming,
     game_screen: game_screen::Frames,
+    first_drawable_capture: Option<readback::Capture>,
+    first_drawable_pending: Option<readback::FirstDrawable>,
+    light_capture: light_diagnostics::LightCaptures,
+    #[cfg(test)]
+    pub(crate) test_hooks: retained::test_hooks::RenderHooks,
 }
 
 enum Resident {
@@ -70,16 +102,58 @@ struct PlainScene {
     clear: Option<wgpu::Color>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum HostDispatch<'a> {
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    Ordinary,
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    Guarded(&'a dyn paired_preparation::GuardedCapture),
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    Refuse,
+    #[cfg(not(all(test, feature = "test-support", target_os = "linux")))]
+    Scope(std::marker::PhantomData<&'a ()>),
+}
+
+impl HostDispatch<'_> {
+    fn ordinary() -> Self {
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        {
+            Self::Ordinary
+        }
+        #[cfg(not(all(test, feature = "test-support", target_os = "linux")))]
+        {
+            Self::Scope(std::marker::PhantomData)
+        }
+    }
+}
+
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+pub(super) fn paired_recipe_waiting(active: bool, waiting_accumulated: bool) -> bool {
+    active || waiting_accumulated
+}
+
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+fn paired_pre_take_matches(
+    expected: (u64, u64),
+    selected_id: Option<u64>,
+    paired_plain_waiting: bool,
+    renderer_pending: bool,
+) -> bool {
+    selected_id == Some(expected.0) && paired_plain_waiting && !renderer_pending
+}
+
 impl Renderer {
-    /// A renderer for the window of `host`, whose initial scene and options decide the startup.
-    pub async fn from_host(
+    /// What the event loop resolves for the window of `host`: its surface and device, and the
+    /// startup `host`'s initial scene and options decide. The renderer is built from it on the
+    /// render thread.
+    pub(crate) async fn windowed_start(
         display: OwnedDisplayHandle,
         window: Arc<Window>,
         host: &mut crate::RetainedHost,
         shared: Option<Shared>,
-    ) -> Result<Self, ViewerError> {
+    ) -> Result<WindowedStart, ViewerError> {
         let monitor = crate::window_size::display_info(&window);
-        Self::surface(
+        let start = WindowedStart::of(
             display,
             window,
             shared,
@@ -87,9 +161,12 @@ impl Renderer {
                 startup::resolve(host, adapter, surface_extent, monitor, census)
             },
         )
-        .await
+        .await?;
+        host.initial_scene = None;
+        Ok(start)
     }
 
+    #[cfg(all(test, target_os = "linux"))]
     async fn surface<'a>(
         display: OwnedDisplayHandle,
         window: Arc<Window>,
@@ -100,8 +177,23 @@ impl Renderer {
             Option<&[wgpu::Backend]>,
         ) -> Result<Resolved<'a>, ViewerError>,
     ) -> Result<Self, ViewerError> {
-        let (instance, surface, context, policy, resolved) =
-            shared::surface_context(display, window.clone(), shared, resolve).await?;
+        let start = WindowedStart::of(display, window, shared, resolve).await?;
+        Self::build_windowed(start)
+    }
+
+    /// Builds the windowed renderer from what the event loop resolved: the surface, the device
+    /// and the startup scene and options. Nothing here needs the event-loop thread.
+    pub(crate) fn build_windowed(start: WindowedStart) -> Result<Self, ViewerError> {
+        #[cfg(all(test, target_os = "linux"))]
+        let test_instance = start.instance();
+        let WindowedStart {
+            surface,
+            context,
+            policy,
+            resolved,
+            ..
+        } = start;
+        shared::validate_scene_device(&context, &resolved.scene, resolved.shadows)?;
         let errors = device_errors(context.device(), context.submission());
         let extents = Extents::for_device(policy.size, context.device())?;
         let initial = extents.unwrap_or_else(Extents::placeholder);
@@ -131,19 +223,15 @@ impl Renderer {
             &mut presentation,
             &mut streaming.tiers,
         )?;
-        #[cfg(all(test, target_os = "linux"))]
-        let test_instance = instance.clone();
         let execution = execution::SurfaceExecution::new(
             presenter,
-            instance,
-            window.clone(),
             startup.frames_in_flight,
+            context.submission().clone(),
         )?;
         Self::assemble(assembly::RendererParts {
             execution: target::Execution::Surface(Box::new(execution)),
             #[cfg(all(test, target_os = "linux"))]
             instance: test_instance,
-            window: Some(window),
             context,
             presentation,
             resident,
@@ -151,34 +239,6 @@ impl Renderer {
             errors,
             streaming,
         })
-    }
-
-    pub(crate) fn surface_extent(&self) -> [u32; 2] {
-        let target::Execution::Surface(surface) = &self.execution else {
-            panic!("windowed renderer");
-        };
-        let configuration = surface.presenter.configuration();
-        [configuration.width, configuration.height]
-    }
-
-    pub fn resize(&mut self, size: [u32; 2]) -> Result<(), ViewerError> {
-        let extents = Extents::for_device(size, self.context.device())?;
-        if let Some(extents) = extents {
-            let [width, height] = self
-                .presentation
-                .scheduler
-                .configuration()
-                .frame
-                .output_extent();
-            self.presentation
-                .resize(&self.context, Viewport { width, height }, extents.surface)?;
-        }
-        self.execution.resize(self.context.device(), size)?;
-        self.viewport = extents.map(|extents| extents.surface);
-        if let Some(window) = &self.window {
-            window.request_redraw();
-        }
-        Ok(())
     }
 
     pub fn check_errors(&self) -> Result<(), ViewerError> {
@@ -196,22 +256,33 @@ impl Renderer {
         self.check_errors()
     }
 
-    /// Whether a frame would be admitted now. Completed submissions retire only when the device
-    /// is polled, so call this after [`Self::poll`].
-    pub(crate) fn frame_slot_free(&self) -> bool {
-        self.execution.flight().has_free_slot()
+    /// The frames in flight, whose oldest incomplete submission the CPU profile observes without
+    /// waiting or polling the device.
+    pub(crate) fn flight(&self) -> &worldrunner_render_gpu::flight::FrameAdmission {
+        self.execution.flight()
     }
 
     /// Draws the host's view when a frame is admitted. The view is resolved once, after admission
     /// and publication, so a frame that is not admitted resolves no camera.
     fn render_admitted(
         &mut self,
-        host: &mut crate::RetainedHost,
-    ) -> Result<Option<worldrunner_render_gpu::flight::CompletionTicket>, ViewerError> {
+        host: &mut crate::RenderHost,
+        dispatch: HostDispatch<'_>,
+    ) -> Result<Option<FrameOutput>, ViewerError> {
+        use execution::SurfaceOutput;
         if host.offscreen.is_some() && !self.admit_retained_offscreen(host)? {
             return Ok(None);
         }
-        let Some(ready) = self.acquire_render_frame()? else {
+        let output = if host.staged.keep_drawing_while_occluded && host.staged.occluded {
+            SurfaceOutput::Offscreen
+        } else {
+            SurfaceOutput::Drawable
+        };
+        let admitted = {
+            let _acquire = crate::cpu_profile::CpuProfile::span("viewer_acquire");
+            self.acquire_render_frame(output)?
+        };
+        let Some(admitted) = admitted else {
             return Ok(None);
         };
         if host.offscreen.is_none() {
@@ -219,51 +290,162 @@ impl Renderer {
         }
         self.apply_retained_shadow_policy(host)?;
         let view = host.view()?.expect("admitted retained extent");
-        self.draw_admitted(ready, &view, Some(host)).map(Some)
+        self.draw_admitted(admitted, &view, Some(host), dispatch)
+            .map(Some)
     }
 
+    /// Shows the game's screen and UI layers the host offered, if any.
+    fn offer_host_screens(&mut self, host: Option<&crate::RenderHost>) -> Result<(), ViewerError> {
+        let render = host;
+        self.game_screen
+            .offer(render.and_then(|render| render.game_screen.as_ref()));
+        self.bind_ui_layers(render.and_then(|render| render.ui_layers.as_ref()))
+    }
+
+    /// Records the admitted frame. A surface frame acquires its drawable while encoding, after
+    /// every pass that does not draw into it: only then does it wait for the lane to present the
+    /// previous drawable.
     fn draw_admitted(
         &mut self,
-        ready: execution::ReadyFrame,
+        admitted: execution::AdmittedFrame,
         view: &SceneView,
-        mut host: Option<&mut crate::RetainedHost>,
-    ) -> Result<worldrunner_render_gpu::flight::CompletionTicket, ViewerError> {
-        if let Some(host) = host.as_deref() {
-            self.reject_offscreen_depth_fitting(host)?;
-        }
-        self.prepare_frame(view, ready.admission.slot())?;
-        if let Some(host) = host.as_deref() {
-            self.prepare_camera_history(host);
-        }
-        let output = ready
-            .frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
+        mut host: Option<&mut crate::RenderHost>,
+        dispatch: HostDispatch<'_>,
+    ) -> Result<FrameOutput, ViewerError> {
+        let execution::AdmittedFrame { admission, output } = admitted;
+        let _ = &dispatch;
+        self.prepare_admitted_scene(view, admission.slot(), host.as_deref())?;
+        let (shape, frame) = output.into_parts();
+        let output = frame.view();
         // The offer comes first: capture preparation refuses what a screen frame cannot supply,
         // and it does so before the frame takes the host's queued operations.
         if let Some(host) = host.as_deref() {
             self.streaming.ui.offer(
                 &self.context,
-                (&mut self.resident, &mut self.presentation),
+                &mut self.resident,
+                &mut self.presentation,
                 &host.ui_targets,
+                host.readiness.overlay.as_ref(),
             )?;
         }
-        self.game_screen
-            .offer(host.as_deref().and_then(|host| host.game_screen.as_ref()));
-        self.bind_ui_layers(host.as_deref().and_then(|host| host.ui_layers.as_ref()))?;
+        self.offer_host_screens(host.as_deref())?;
         let capture::HostCapture {
             request: mut retained_capture,
             misses,
-        } = self.prepare_host_capture(host.as_deref_mut(), view, &ready.frame.texture)?;
-        let image = retained_capture.as_mut().map(|(_, image)| image);
-        let offscreen = host.as_deref_mut().and_then(|host| host.offscreen.take());
-        let prepared = self.encode_frame(view, offscreen, &output, image, misses)?;
-        let ticket = self
-            .execution
-            .submit_prepared(ready, prepared, &self.context)?;
-        self.game_screen.submitted();
-        retained::finish_admitted_frame(self, host, view, retained_capture, ticket.clone())?;
-        Ok(ticket)
+        } = self.prepare_host_capture(host.as_deref_mut(), view, shape)?;
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        let pre_take = match dispatch {
+            HostDispatch::Guarded(guarded) => {
+                self.validate_paired_output_geometry(view, &frame, &output, guarded)?;
+                Some(self.pre_take(
+                    &frame,
+                    &output,
+                    host.as_deref(),
+                    retained_capture.as_ref(),
+                    guarded,
+                )?)
+            }
+            HostDispatch::Ordinary => None,
+            HostDispatch::Refuse => {
+                return Err(ViewerError::Driver(
+                    "paired delivery dispatch refusal".into(),
+                ));
+            }
+        };
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        let mut evidence = None;
+        let drawable_generation = host
+            .as_deref_mut()
+            .and_then(|host| self.prepare_first_drawable(host, !frame.presents, shape));
+        let (offscreen, settlement) = host
+            .as_deref_mut()
+            .map_or((None, None), |host| host.offscreen.take());
+        self.light_capture.arm(
+            host.as_deref()
+                .is_some_and(|host| host.light_diagnostics.has_request()),
+            self.streaming.captures.next_frame(),
+        );
+        let prepared = self.encode_prepared(
+            view,
+            target::FrameTarget {
+                view: &output,
+                presents: frame.presents,
+            },
+            game_screen::ScreenWork {
+                operations: offscreen,
+                misses,
+            },
+            retained_capture.as_mut().map(|(_, image)| image),
+            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+            pre_take.as_ref(),
+            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+            &mut evidence,
+        );
+        if self.light_capture.take_spent(prepared.is_ok())
+            && let Some(host) = host.as_deref_mut()
+        {
+            host.light_diagnostics.consume();
+        }
+        let windowed = matches!(self.execution, target::Execution::Surface(_));
+        let submit_span = crate::cpu_profile::CpuProfile::span("viewer_submit");
+        let submitted = prepared.and_then(|prepared| {
+            self.execution
+                .submit_frame(windowed, admission, frame, prepared, &self.context)
+        });
+        let native_drawable = windowed
+            && submitted
+                .as_ref()
+                .is_ok_and(|(_, output)| matches!(output, FrameOutput::Presented));
+        drop(submit_span);
+        let frame_output = submitted
+            .as_ref()
+            .map_or(FrameOutput::Presented, |(_, output)| *output);
+        let _finish = crate::cpu_profile::CpuProfile::span("viewer_finish");
+        if let (Some(host), Some(generation)) = (host.as_deref_mut(), drawable_generation) {
+            self.settle_first_drawable(host, generation, native_drawable, submitted.as_ref());
+        }
+        let ticket = Settlement::finish(settlement, submitted.map(|(ticket, _)| ticket))?;
+        self.game_screen.submitted(ticket.submitted().serial());
+        retained::finish_admitted_frame(self, host, view, retained_capture, ticket, frame_output)?;
+        Ok(frame_output)
+    }
+
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    fn validate_paired_output_geometry(
+        &self,
+        view: &SceneView,
+        frame: &execution::OutputFrame,
+        output: &wgpu::TextureView,
+        guarded: &dyn paired_preparation::GuardedCapture,
+    ) -> Result<(), ViewerError> {
+        let configuration = self.presentation.scheduler.configuration();
+        let backing = &frame.texture;
+        let original = guarded.original().ok_or_else(|| {
+            ViewerError::Driver("paired delivery lock has no original preparation guard".into())
+        })?;
+        paired_output::validate(paired_output::Geometry {
+            scene_view: view,
+            expected_scene_view: original.expected_view(),
+            view_extent: [view.viewport().width, view.viewport().height],
+            expected_view_extent: [
+                guarded.expectation().viewport.width,
+                guarded.expectation().viewport.height,
+            ],
+            output_extent: configuration.frame.output_extent(),
+            expected_output_extent: [
+                guarded.expectation().viewport.width,
+                guarded.expectation().viewport.height,
+            ],
+            internal_extent: configuration.frame.size,
+            actual_format: self.presentation.output_format(),
+            expected_format: crate::presentation::COLOR,
+            exact_offscreen_backing: self.execution.owns_offscreen_texture(backing),
+            original_view_backing: output.texture() == backing,
+            no_surface_frame: !frame.presents,
+        })
+        .map_err(|reason| {
+            ViewerError::Driver(format!("paired output geometry refusal: {reason:?}"))
+        })
     }
 
     /// Points the overlay's runs of UI draws at the texture the host offers for them.
@@ -276,60 +458,70 @@ impl Renderer {
 
     fn apply_retained_shadow_policy(
         &mut self,
-        host: &crate::RetainedHost,
+        host: &crate::RenderHost,
     ) -> Result<(), ViewerError> {
         let policy = self
             .streaming
             .shadow_policy
-            .unwrap_or(match host.options.shadows {
+            .unwrap_or(match host.staged.shadows {
                 Some(_) => crate::CameraShadowPolicy::Enabled,
                 None => crate::CameraShadowPolicy::Disabled,
             });
         self.resident.apply_shadow_policy(policy)
     }
 
-    fn acquire_render_frame(&mut self) -> Result<Option<execution::ReadyFrame>, ViewerError> {
+    fn acquire_render_frame(
+        &mut self,
+        output: execution::SurfaceOutput,
+    ) -> Result<Option<execution::AdmittedFrame>, ViewerError> {
         self.poll()?;
-        self.execution.acquire(&self.context)
+        self.execution.acquire(&self.context, output)
     }
 
     fn encode_frame(
         &mut self,
         view: &SceneView,
-        mut offscreen: Option<PendingOffscreen>,
+        offscreen: Option<PendingOffscreen>,
         output: &wgpu::TextureView,
         retained: Option<&mut capture::Products>,
         misses: game_screen::ViewMisses,
     ) -> Result<worldrunner_render_gpu::submission::PreparedFrame, ViewerError> {
-        let fitted = self.fit_stock_scene(view, retained.as_deref())?;
-        self.context
-            .submission()
-            .prepare(self.context.device(), |encoder, _| {
-                if !fitted {
-                    self.presentation
-                        .scheduler
-                        .begin_timing(self.streaming.captures.next_frame())
-                        .map_err(|error| ViewerError::Gpu(error.to_string()))?;
-                    self.game_screen.render(
-                        &mut self.resident,
-                        (&self.context, view, &self.presentation.targets),
-                        encoder,
-                        self.presentation.scheduler.encoding(),
-                        game_screen::ScreenWork {
-                            operations: offscreen.take(),
-                            misses,
-                        },
-                    )?;
-                }
-                self.presentation.present(encoder, output)?;
-                capture::Encoding {
-                    device: self.context.device(),
-                    resident: &self.resident,
-                    presentation: &self.presentation,
-                }
-                .encode(encoder, output, retained, fitted)
-            })
-            .map_err(|error| ViewerError::Gpu(error.to_string()))
+        self.encode_frame_preparation(
+            view,
+            target::FrameTarget {
+                view: output,
+                presents: false,
+            },
+            retained,
+            game_screen::ScreenWork {
+                operations: offscreen,
+                misses,
+            },
+            #[cfg(all(test, feature = "test-support", not(target_os = "linux")))]
+            None,
+            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+            None,
+        )
+    }
+
+    fn prepare_admitted_scene(
+        &mut self,
+        view: &SceneView,
+        slot: usize,
+        host: Option<&crate::RenderHost>,
+    ) -> Result<(), ViewerError> {
+        if let Some(host) = host {
+            self.reject_offscreen_depth_fitting(host)?;
+        }
+        self.prepare_frame(view, slot)?;
+        self.presentation
+            .scheduler
+            .encoding()
+            .set_world_procedural_frame(host.and_then(|host| host.world_procedural.clone()));
+        if let Some(host) = host {
+            self.prepare_camera_history(host);
+        }
+        Ok(())
     }
 
     /// Sizes the presentation targets and selects the admitted slot, clear and frame time.
@@ -416,7 +608,8 @@ pub(crate) fn surface_policy(
     let policy = SurfacePolicy {
         format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-            | (capabilities.usages & wgpu::TextureUsages::COPY_SRC),
+            | (capabilities.usages
+                & (wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST)),
         size,
         present_mode: startup.present_mode,
         desired_maximum_frame_latency: startup.desired_maximum_frame_latency,
@@ -469,15 +662,6 @@ impl Resident {
     }
 
     fn from_prepared(
-        context: &GpuContext,
-        prepared: worldrunner_render_scene::draw::PreparedScene,
-        shadows: Option<DirectionalShadowSettings>,
-        profile: crate::FrameProfile,
-    ) -> Result<Self, ViewerError> {
-        Self::from_prepared_reusing(context, prepared, shadows, profile, None)
-    }
-
-    fn from_prepared_reusing(
         context: &GpuContext,
         prepared: worldrunner_render_scene::draw::PreparedScene,
         shadows: Option<DirectionalShadowSettings>,
@@ -539,24 +723,24 @@ impl Resident {
         targets: &crate::presentation::Targets,
         mut scheduler: worldrunner_render_scene::compositor::FrameEncoding<'_>,
         frame: worldrunner_render_scene::shadows::sdsm::HostFrame<'_>,
-    ) -> Result<bool, ViewerError> {
+    ) -> Result<Option<worldrunner_render_gpu::submission::Submitted>, ViewerError> {
         let Self::Shadowed(scene) = self else {
-            return Ok(false);
+            return Ok(None);
         };
         if scene.depth_fitting_settings().is_none() {
-            return Ok(false);
+            return Ok(None);
         }
         let (color, depth) = targets
             .scene_attachments()
             .map_err(worldrunner_render_scene::shadows::ShadowError::from)?;
-        scheduler.render_depth_fitted(
+        let rendered = scheduler.render_depth_fitted(
             context,
             view,
             worldrunner_render_scene::compositor::ColorDepth { color, depth },
             frame,
             scene,
         )?;
-        Ok(true)
+        Ok(Some(rendered.scene))
     }
     fn render(
         &mut self,
@@ -599,6 +783,9 @@ impl Resident {
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+mod ordinary_host_guard_tests;
+
 #[cfg(test)]
 pub(crate) mod retained_tests;
 
@@ -613,6 +800,51 @@ mod backend_census_tests;
 
 #[cfg(test)]
 pub(crate) mod sdsm_tests;
+
+/// What the event loop resolves before a windowed renderer is built. It is `Send`, so the build
+/// can run on the render thread.
+pub(crate) struct WindowedStart {
+    instance: wgpu::Instance,
+    surface: wgpu::Surface<'static>,
+    context: GpuContext,
+    policy: SurfacePolicy,
+    resolved: startup::Resolved<'static>,
+}
+
+impl WindowedStart {
+    /// The instance the surface and its replacements are made on. Main keeps it: the render
+    /// thread never makes a surface.
+    pub(crate) fn instance(&self) -> wgpu::Instance {
+        self.instance.clone()
+    }
+
+    /// Creates the window's surface and device and resolves the startup against the adapter.
+    async fn of<'a>(
+        display: OwnedDisplayHandle,
+        window: Arc<Window>,
+        shared: Option<Shared>,
+        resolve: impl FnOnce(
+            &wgpu::Adapter,
+            [u32; 2],
+            Option<&[wgpu::Backend]>,
+        ) -> Result<startup::Resolved<'a>, ViewerError>,
+    ) -> Result<Self, ViewerError> {
+        let (instance, surface, context, policy, resolved) =
+            shared::surface_context(display, window, shared, resolve).await?;
+        Ok(Self {
+            instance,
+            surface,
+            context,
+            policy,
+            resolved: resolved.into_owned(),
+        })
+    }
+}
+
+const _: () = {
+    const fn send<T: Send>() {}
+    send::<WindowedStart>();
+};
 
 #[derive(Clone, Debug)]
 pub(crate) struct Startup {

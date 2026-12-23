@@ -1,8 +1,7 @@
 //! A command buffer's mesh draw: recorded in call order with the frame's other work, refused when
 //! the identity is zero, the matrix is not finite, the material is gone or the pass is below -1,
-//! carried by the wire under tag sixteen with its property block, if it has one, and copied into
+//! kept with its property block, if it has one, and copied into
 //! the frame's snapshot with its material.
-use worldrunner_world_simulation::graphics::snapshot_wire::{decode_work, encode_work};
 use worldrunner_world_simulation::graphics::{
     GraphicsError, GraphicsSnapshot, MaterialId, OffscreenWork, PropertyValue, ShaderProperties,
     TextureRef, TextureSlot, WorldShader,
@@ -156,24 +155,6 @@ fn a_zero_mesh_identity_and_a_pass_below_minus_one_are_refused() {
 }
 
 #[test]
-fn the_wire_carries_every_field_under_tag_sixteen() {
-    let record = OffscreenWork::DrawMesh {
-        mesh: (1 << 41) + 5,
-        matrix: matrix(-1.5),
-        material: MaterialId::from_bits(0x0000_0003_0000_0002),
-        submesh: 9,
-        pass: -1,
-        block: None,
-        instances: 7,
-    };
-    let bytes = encode_work(&record).unwrap();
-    assert_eq!(bytes[0], 16);
-    assert_eq!(bytes.len(), 1 + 8 + 16 * 4 + 8 + 4 + 4 + 4 + 1);
-    assert_eq!(decode_work(&bytes).unwrap(), record);
-    assert!(decode_work(&bytes[..bytes.len() - 1]).is_err());
-}
-
-#[test]
 fn the_snapshot_copies_the_material_a_mesh_draw_names_with_its_shader() {
     let mut world = world();
     let material = material(&mut world);
@@ -224,16 +205,6 @@ fn a_draw_with_a_property_block_is_recorded_and_carried_with_every_value() {
     };
     world.record_offscreen(record.clone()).unwrap();
     assert_eq!(world.offscreen_work(), std::slice::from_ref(&record));
-    let bytes = encode_work(&record).unwrap();
-    assert_eq!(bytes[0], 16);
-    assert_eq!(decode_work(&bytes).unwrap(), record);
-    let plain = encode_work(&draw(material)).unwrap();
-    assert_eq!(
-        *plain.last().unwrap(),
-        0,
-        "a draw without a block ends with none"
-    );
-    assert!(decode_work(&bytes[..bytes.len() - 1]).is_err());
     let snapshot = GraphicsSnapshot::take(&mut world).unwrap();
     assert_eq!(snapshot.work, vec![record]);
 }
@@ -338,14 +309,13 @@ fn a_draw_records_how_many_instances_it_makes_and_a_zero_count_keeps_its_place()
 }
 
 #[test]
-fn the_wire_round_trips_the_instance_count_of_a_draw() {
-    let material = MaterialId::from_bits(0x0000_0003_0000_0002);
+fn a_take_keeps_the_full_range_of_instance_counts() {
+    let mut world = world();
+    let material = material(&mut world);
     for count in [0, 1, 7, u32::MAX] {
         let record = instanced(material, count);
-        let bytes = encode_work(&record).unwrap();
-        assert_eq!(decode_work(&bytes).unwrap(), record, "{count} instances");
+        world.record_offscreen(record.clone()).unwrap();
+        let taken = GraphicsSnapshot::take(&mut world).unwrap();
+        assert_eq!(taken.work.as_slice(), [record], "{count} instances");
     }
-    let one = encode_work(&instanced(material, 1)).unwrap();
-    let many = encode_work(&instanced(material, 0x0102_0304)).unwrap();
-    assert_ne!(one, many, "the count is part of the encoding");
 }

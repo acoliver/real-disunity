@@ -1,7 +1,7 @@
 //! Contour entry points in the same object program context as the opaque producer.
 use super::{
-    BindGroupLayout, Context, Device, Entry, PipelineKey, RenderState, ResourceKind,
-    ResourceLayout, ShaderStages, TextureFormat, declare,
+    BindGroupLayout, Context, DescriptionText, Device, Entry, PipelineKey, RenderState,
+    ResourceKind, ResourceLayout, ShaderStages, TextureFormat, declare,
 };
 use worldrunner_render_program::binding::BindingAddress;
 
@@ -42,19 +42,30 @@ impl Context {
     pub(crate) fn contour(&self) -> Self {
         self.0
             .contour
-            .borrow_mut()
+            .write()
             .get_or_insert_with(|| {
+                use crate::object::contexts::{ObjectContextInputs, StoredText, TextOrigin};
                 let mut description = self.0.description.clone();
-                assert!(
-                    description.source.contains("@invariant @builtin(position)"),
-                    "contour producers must keep invariant raster positions"
-                );
-                description.source = format!(
-                    "{}\n{}",
-                    description.source,
-                    include_str!("../shader/contour.wgsl")
-                )
-                .into();
+                description.text = match &description.text {
+                    DescriptionText::Object(stored) => match stored.origin() {
+                        TextOrigin::Inputs(ObjectContextInputs::Forward(forward)) => {
+                            DescriptionText::Object(StoredText::built(
+                                ObjectContextInputs::Contour(*forward),
+                            ))
+                        }
+                        TextOrigin::Inputs(other) => {
+                            panic!("contour of a non-forward context: {other:?}")
+                        }
+                        #[cfg(test)]
+                        TextOrigin::Verbatim(_) => {
+                            let source = crate::object::contexts::built_or_panic(
+                                crate::object::contexts::step::contour(description.source()),
+                            );
+                            DescriptionText::Object(StoredText::verbatim(&source, false))
+                        }
+                    },
+                    DescriptionText::Celestial(_) => panic!("contour of a celestial context"),
+                };
                 description.colors = vec![TextureFormat::R8Uint];
                 description.shadow = None;
                 description.screen = None;
@@ -64,11 +75,15 @@ impl Context {
             .clone()
     }
 
-    pub(crate) fn contour_group(&self, id: u8) -> wgpu::BindGroup {
+    pub(crate) fn contour_group(
+        &self,
+        id: u8,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
+    ) -> wgpu::BindGroup {
         use wgpu::util::DeviceExt;
         self.0
             .contour_groups
-            .borrow_mut()
+            .write()
             .entry(id)
             .or_insert_with(|| {
                 let buffer = self
@@ -78,6 +93,14 @@ impl Context {
                         contents: &[u32::from(id).to_le_bytes(), [0; 4], [0; 4], [0; 4]].concat(),
                         usage: wgpu::BufferUsages::UNIFORM,
                     });
+                self.0.contour_counts.write().insert(
+                    id,
+                    census.track_owned(
+                        worldrunner_render_gpu::census::ResourceClass::Uniform,
+                        "immutable contour ID",
+                        buffer.size(),
+                    ),
+                );
                 self.device().create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("contour ID only"),
                     layout: self.contour_layout(),

@@ -54,7 +54,7 @@ fn fixture(max: usize) -> (World, UiRouter, FontBook, ObjectHandle) {
     (w, r, fonts, object)
 }
 fn layout(w: &World, r: &UiRouter) -> UiLayout {
-    w.ui_layout_with([400, 300].into(), &r.layout).unwrap()
+    w.ui_layout([400, 300].into(), &r.layout).unwrap()
 }
 fn key(w: &World, r: &mut UiRouter, key: UiKey) -> UiResponse {
     r.key(w, &layout(w, r), key, false, false).unwrap();
@@ -164,7 +164,7 @@ fn rejects_length_unsupported_and_missing_glyph_atomically_and_submits() {
     let (w, mut r, fonts, object) = fixture(2);
     for (value, reason) in [
         ("AAA", TextReject::MaxLength),
-        ("é", TextReject::Font(UiError::UnsupportedShaping('é'))),
+        ("é", TextReject::Font(UiError::MissingGlyph('é'))),
         ("Z", TextReject::Font(UiError::MissingGlyph('Z'))),
     ] {
         assert_eq!(

@@ -439,7 +439,7 @@ let mut frame = authority.begin(&device)?;      // SubmitError::Busy or DeviceLo
 runtime.clear_target(&mut frame, target, [0.0; 4], 1.0)?;
 runtime.draw(&mut frame, &request)?;
 let pending = runtime.read_target(&mut frame, target)?;
-let submission = frame.finish().submit()?;       // the one submission
+let submission = frame.finish().submit()?.index()?; // the one submission, once on the queue
 let image = pending.resolve(submission)?;        // waits for that submission, bounded
 ```
 
@@ -476,6 +476,9 @@ Several runtimes and other renderer crates can record into the same frame; `test
   `PendingTargetRead::begin` starts the map without waiting through render-post's `AsyncReadback`, and `MappingTargetRead::try_finish` returns the image once the host has polled the device after the GPU completed the frame, `None` before; the blocking `resolve` and the non-blocking map share the copy, the staging and the unpadding.
 - **Budget.** Buffers, textures, render targets and their depth attachments, readback staging buffers and the staging of a recorded write are preflighted with `AllocationSet::validate` and added to the bytes already live.
   Over the budget is `ProgramError::OverBudget`, and nothing is created.
+  A runtime built with `count_viewer()` (Play's) has the device's budget, shared with the viewer on the same device: admission subtracts the bytes the authority's `MemoryCensus` counts that this runtime does not hold itself (`ProgramRuntime::viewer_bytes`), so `OverBudget { budget }` reports the budget less those bytes, while `budget()` stays the configured one.
+  The runtime never records into the census itself, and a viewer that releases its census entries gives the room back to the next admission.
+  A runtime without it has an allotment of its own (render-scene's runtimes for games and scene programs): its budget bounds what it and its owners hold, whatever else the renderer counts in the census.
   Pipelines, shader modules, bind groups and the sampler are not counted, because an `AllocationSet` describes buffer, texture and readback storage only.
   `live_bytes` reports the total.
 - **Release.** `release_buffer`, `release_texture` and `release_target` fail with `ProgramError::Busy` while a frame is being recorded.
@@ -514,8 +517,7 @@ frame.finish().submit()?;
 
 - **Preparation and recording.** `prepare_draw` takes a `DrawPacket`, which is a `DrawRequest` without its target, and a `TargetSignature`.
   It builds the pipeline for the signature's formats and sample count, the bind groups and the buffer references, and returns a `PreparedProgramDraw`.
-  `PreparedProgramDraw::record` only sets state and draws, so it cannot fail inside a pass.
-  `draw` is `prepare_draw` followed by `record` into a pass over the target.
+  `ProgramPass` records the prepared draw while eliding state already set on that pass, so recording cannot fail inside a pass. `draw` is `prepare_draw` followed by recording through `ProgramPass` into a pass over the target.
 - **Target signature.** A `TargetSignature` is one to eight color formats (none for a depth-only pass, which `TargetSignature::depth_only(format, samples)` makes), an optional depth format and a sample count.
   `TargetSignature::new` refuses what the runtime does not draw into, by name: more than one sample (`UnsupportedTarget::Multisampled`), other than one color attachment (`ColorAttachments`), a depth format with a stencil aspect (`Stencil`) and a depth attachment without depth (`NotDepth`).
   The pipeline cache key includes the signature.
@@ -607,7 +609,7 @@ A renderer that already owns buffers, textures and samplers can have a program d
   A draw that is recorded once and forgotten, as a scene object walk does for each object, skips the `GeometryDraw`: `PreparedPipeline::draw_borrowed(pass, &layout, &[&Buffer], BorrowedGeometry, instances)` makes the same checks in the same order (`VertexBufferCount`, `InstanceRange`, the extents, then `GeometryLayoutMismatch`), records the same commands and allocates nothing, because the buffers and the index buffer are borrowed for the call (`BorrowedGeometry` is `ImportedGeometry` with a borrowed index buffer, and `From<&ImportedGeometry>` converts).
   `GeometryDraw::new` and `draw_borrowed` share one check, so they cannot disagree.
   `tests/lent/borrowed.rs` compares the two paths command by command and error by error.
-  `PreparedProgramDraw::record` is `bind` then `draw`, and `bind`, `draw` and `record` take any `PassCommands`, which `wgpu::RenderPass` implements.
+  `ProgramPass` owns `&mut PassCommands` and elides consecutive pipeline, group-plus-offset and buffer state that is already bound. It records prepared draws with `record(&draw, &DrawOffsets::NONE)`, binds pass-owned groups with `bind_external`, and reports emitted command counts. `wgpu::RenderPass` implements `PassCommands`.
   `tests/lent/batch.rs` counts the commands, draws four geometries from one instance buffer and checks that steady-state frames add nothing to `RuntimeStats`. [The guide](../../docs/render-program-native.md#many-geometries-through-one-pipeline) has a compiled example.
 - **Stencil.** A `RenderState` given to `prepare_pipeline` or `prepare_imported_draw` may carry `StencilState { ops, reference }`, for a pass whose depth attachment has a stencil aspect (`TargetSignature::has_stencil`).
   `ops` (compare, operations, masks, per face) become the pipeline's stencil state and are part of its cache key, so states that differ only in stencil are distinct pipelines.
@@ -644,12 +646,15 @@ A renderer that already owns buffers, textures and samplers can have a program d
 - **Groups for external sets.** `ProgramRuntime::prepare_external_set(&ExternalSet, &ImportTable)` builds the group of a set the pass owner binds, from imports by engine semantic, so an owner that keeps its resources elsewhere (a game whose resources the renderer owns) never builds a bind group itself.
   Every declared binding must name an engine semantic (`MissingBinding` otherwise) with an entry in the table (`MissingImport` naming the semantic, set and binding); entries the set does not declare are ignored.
   Each import is checked as a draw's imports are (kind, sample type, view dimension, sample count, buffer size: `WrongResource`, `BufferTooSmall`).
-  The returned `ExternalGroup` binds itself with `bind(pass)` at its `set()`.
+  The returned `ExternalGroup` is bound through `ProgramPass::bind_external`, at its `set()`.
   `Import`, `ImportedResource`, `ImportedTexture` and `ImportTable` compare equal when they lend the same wgpu objects the same way (wgpu compares handles by identity), so an owner can key a cached group on the imports it was made from.
   A depth texture, or the depth aspect of a depth-stencil texture, suits a binding declared `Float { filterable: false }`, as wgpu allows.
   `tests/lent/set_layout.rs` draws through a group the runtime built from imports and reads the channels back bitwise, and checks the refusals and the depth case.
 - **External holds.** `ProgramRuntime::hold_external(label, bytes)` counts the bytes of a resource its owner creates and keeps itself in `live_bytes` and against the runtime's budget until the returned `ExternalHold` drops, and refuses by name (`OverBudget`) with nothing counted when they do not fit.
   An owner calls it before it creates the resource, so one budget bounds what the owner holds and what the runtime allocates.
+  `hold_counted_external(label, bytes)` is the same hold for bytes the owner also counts in the authority's census (render-scene's `GameResources` counts every declared buffer, texture and staging ring that way): the ledger remembers that part of its holds and the census bytes admission subtracts from the budget of a `count_viewer()` runtime are the census total less it, so those bytes count once.
+  Call it before the census counts the resource, as with `hold_external`. `hold_external` bytes are not in the census and nothing of them is taken out of it.
+  `tests/program/budget.rs` tracks viewer bytes in the census and shows a runtime without `count_viewer()` ignoring them, an allocation that fits the budget alone refused at the smaller budget and admitted when the entry drops, and a counted hold subtracted once.
   The bytes count as given (render-gpu `AllocationSet::external`): the owner has checked its resource against the device, so no buffer rule applies, and a texture of three one-byte texels or one larger than `max_buffer_size` is held like any other; zero bytes are refused.
   `tests/program/budget.rs` fills the budget from outside and shows the runtime's own allocation refused, then admitted after the hold drops, and holds byte counts no buffer could have.
 - **Lent sets for vertex-only programs.** `ProgramRuntime::vertex_only_program_in(vertex, &[ExternalSet])` lends sets to a program with no fragment stage, under the rules of `graphics_program_in` (`ExternalSetConflict` for a set lent twice, `UndeclaredResource` and `Mismatch` for a resource the declaration misses).
@@ -674,13 +679,75 @@ The offscreen module is Unity's: it resolves the player's passes and variants fr
 It lives in the adapter as `unity::offscreen` (with `unity::shader` for `ProgramShader`), behind the `unity` feature.
 `OffscreenOperations::into_pending` hands the operations and their exports to the viewer as a format-neutral `offscreen::PendingOffscreen`.
 The viewer admits them on its frame's recording and `render-scene` encodes the resulting `offscreen::AdmittedOffscreen`.
+When the original packet is consumed or discarded, its operation list releases its payload and returns empty backing storage for reuse by the producer.
+This does not change how the admitted frame retains resources through submission completion.
 Neither consumer needs the adapter feature in production.
+`AdmittedOffscreen::texture_writer` resolves the final checked writer of a texture mip and layer, including the admitted operation index.
+`export_writer` additionally requires the exact resource/texture export.
+A discarded final write has no export writer.
 `ids`, `layers` and `sampler` (mesh, texture and shader ids, property layers and sampler states) are neutral too.
+
+For a standalone target diagnostic, call `OffscreenOperations::diagnostic_external_keys` before admission to include the staging buffers that the host reads after submission.
+An export or terminal capture makes that list incomplete. In that case the method returns `None` and the caller must withhold the unused-output count.
 
 A build makes the texture view of a range, version and view dimension of an allocation once and gives every later draw that binds it a clone (`OffscreenOperations::view_counts` counts the views made and the views reused).
 The cache belongs to the build's tracker and goes with it, and its key holds the allocation's generation, so a view never outlives the allocation or survives a replacement of its storage; a write of a texture takes a new version, so draws after the write get a view of their own.
 `OffscreenOperations::planned_draws` is the number of draws the build held planned, and `OffscreenFrame::planned_draw_bound` is the most a record plans, which a host uses to build a frame in parts of a bounded number of draws.
 `tests/program/offscreen/views.rs` pins these.
+Hosts can pass a `BuildMetrics` accumulator to `build_measured` and `check_measured` to collect CPU build timings and counts.
+Without an accumulator, the calls skip these diagnostic clocks and counters.
+`plan` includes `pack_constants`; subtract the latter when reporting exclusive times.
+The packing counters count newly packed uniform blocks, and the prototype counters count camera pipeline lookups that could not reuse a complete checked draw.
+
+The `RuntimeStats` counters `lists_built`, `lists_replayed` and `draws_replayed` tally the attempt that finishes offscreen build assembly, even when no `BuildMetrics` accumulator is supplied.
+`lists_built` includes lists planned for tapped and terminal builds, including builds that observe a selected producer.
+An unchanged shared draw list skips the comparison of its own draw values.
+Replay still checks external dependencies once per distinct renderer, slot and material override in the list, including mesh and texture revisions.
+Separately allocated lists compare the ordered draws and their property values before using those dependency checks.
+When replay is stale, only the successful retry contributes to these list counters.
+Diagnostic `check` and `check_measured` calls leave all three totals unchanged.
+
+When consecutive ordinary builds in an arena have the same number of draw lists, replay compares them in draw order.
+An intervening globals record can move a list without changing its inputs. The operation and draw pass both use the current record index.
+If the list counts differ or either build is synchronous, lookup uses the record index instead.
+The arena keeps one set of retained lists per build kind, so a successful synchronous segment never replaces the entries an ordinary frame left. Each kind keeps the lists of its own last successful build, even when that build kept none.
+A segment that writes a texture or replaces a buffer or shader an ordinary list reads still invalidates that list, because stamp validation is unchanged.
+A synchronous segment retry may provide sparse `RecordSlots`: `original_len` is the segment's record count before recovery pruning, and each ordinal identifies one record in the compacted retry.
+The mapping applies only to a retained synchronous retry build; diagnostic checks and ordinary full-frame builds use no mapping.
+Ordinals must increase strictly, stay below `original_len` and provide one slot per surviving record.
+The builder adds the segment offset to each ordinal for selection reuse; `Refusal::record` still indexes the compacted input.
+A missing entry alone does not establish that the previous build discarded a reusable list. The last build of that kind can have a different kind of record at that index.
+If the slot exists, the first input mismatch ends the comparison. Only a matching stamp reaches the check that applies the retained effects.
+A list can replay its packets and skip diagnostics when some draws had no matching pass, lacked a texture input, buffer input or mesh channel, or sampled an overlapping attachment.
+The partial list compares the full globals, and replacing a shader invalidates any list that names it, including lists that only name it in skipped draws.
+A texture input that names nonresident storage still refuses the build at its record when binding reaches that input.
+
+For a complete list, the globals check covers the active pass's keyword choices, render state, bound uniform blocks (including PGlobals and derived texel sizes), sampled textures and structured buffers.
+It ignores unrelated global entries and reads shadowed by higher layers; property values compare bit for bit, including signed zeros and NaN payloads.
+A DOTS batch can produce several draws. Replay needs coverage of every item, since one batch's extra draws can hide a skipped item in the total draw count.
+Without that coverage, the full globals in force at the list's record must match exactly.
+The check follows the same ambient inputs as constant packing. For example, a draw that supplies `unity_SHAr` overrides the global value used for `unity_DOTS_SHAr`.
+
+Retained draw selection compares interned keyword sets; each material's keywords are combined with an active global keyword layer once per build.
+Each immutable property layer is prepared once per build for fixed-function state and resource bindings.
+Unchanged input generations skip per-binding validation; a changed generation checks the effective reads so that shadowed and unused changes preserve the selection.
+A DOTS storage slot retains the window's size class for draw selection. Planning binds the current buffer and validates the exact window.
+Whole-list replay requires the same buffer handle, byte range, metadata and ordered visible indices. It reimports each buffer the draws used and checks its allocation and version.
+A complete batch list keeps its record index even when the scissor clips every draw. A changed scissor or batch sends the list back through planning.
+Draws with the same PGlobals layout, global layer and view can share packed constants when their effective property readings agree.
+Each sharer retains the packed block for the next build, and one pack supplies the shared block when its effective readings change.
+Other blocks, including object constants, reuse their retained bytes when the layout and the properties they read are unchanged.
+A build resolves the placement of each validated packed block once and shares bytes across distinct blocks only after exact comparison.
+Taking back a skipped draw releases its added placements and invalidates references to those placements.
+Replay checks the skipped draw's tentative pushes against the current prefix and constants limits before taking them back, preserving both the push and sharing counts.
+A sampled texture's generation can invalidate its read description without invalidating a write-only attachment that still has the same allocation.
+Draws can share checked geometry and sampled binding data within one build.
+The planner reads the tracker in record order, so a write between two draws can change which mip levels the later draw binds and the versions it declares.
+The planner checks feedback against the current record's attachments even when a sampled binding is shared.
+
+Camera draw prototypes are retained for each pipeline request and ordered checked bind-group layout.
+Different storage-buffer binding sizes can produce different layouts for the same program and render state.
+Each layout gets its own pipeline, so alternating between those layouts rebinds the draws without recreating the pipelines.
 
 Unity player offscreen work is a camera rendering into a render texture, `Graphics.Blit` with a material pass and `Graphics.CopyTexture`.
 This crate turns a frame's records of it into `worldrunner_render_post::contracts::TypedOperation`s that run the player's own programs.
@@ -693,17 +760,16 @@ A second scheduler writing into the encoder before `encode_scene` is excluded by
 host adapter       maps the world export to an OffscreenFrame (`play`'s `offscreen` module; this crate does not read world-simulation)
 unity::offscreen::OffscreenState::build(runtime, arena, frame)       the one entry point: resolution, packing, versions
    -> OffscreenOperations { operations, later_reads, .. }    typed operations in call order, before the scene
-OffscreenOperations::admit(encoder)                ResourceRegistry::compile_operations_with_reads
+PendingOffscreen::admit(encoder)                   validate and retain the packet
    -> AdmittedOffscreen
-SceneGpu::admit_offscreen(admitted)                next to admit_programs
-FrameEncoding::encode_scene(..)                    encodes the operations with the frame's pass timer, then the stock scene
+retained: mix packet entries into the scene plan  record in authored order with frame timing
+local: encode_program_segment                     record on the player's encoder
 frame.finish().submit()                            the frame's one submission
 ```
 
-`render-scene`'s `FrameEncoding::encode_scene` already calls `FrameRenderer::encode_frame` after it has encoded other preparation work into the same encoder (terrain geometry, sky, terrain pages).
-The offscreen operations are encoded in the same place, before the stock operations.
-The pass timer lives in the post chain (`TimingState`), so the contract gets one entry point that encodes a compiled list with the frame's timer (`TimingState::encode_checked`).
-The passes then appear in `FrameTiming::passes` as `PassId::Operation`.
+Individual `GameProgram` entries contribute to `FrameTiming::passes` as `PassId::Geometry`.
+A synchronous flush appends checked dispatches and readbacks to its packets before admission.
+See [the frame executor](../../dev-docs/rendering/frame-executor.md) for submission boundaries.
 
 ### Mapping to the contract
 
@@ -720,8 +786,8 @@ The passes then appear in `FrameTiming::passes` as `PassId::Operation`.
   - Operation: `TypedWork::CopyTexture` when the sizes and formats agree, else `TypedWork::Fullscreen` of a built-in sampling program
   - Resource uses: Copy or sampled read, and write
 - `CopyTexture`
-  - Operation: `TypedWork::CopyTexture` with element and mip in the `TextureRange` of each view
-  - Resource uses: Copy read of the source range, copy write of the destination range
+  - Operation: `TypedWork::CopyTexture` with element and mip in the `TextureRange` of each view, or `TypedWork::Fullscreen` for depth format conversion
+  - Resource uses: Copy read and write, or sampled depth read and depth attachment write
 - `GenerateMips`
   - Operation: One `TypedWork::Fullscreen` of the built-in sampling program for each layer of each level from 1
   - Resource uses: Sampled read of the layer's level above, attachment write of its level, every layer of a level at one new version
@@ -743,8 +809,6 @@ A runtime-owned texture is imported with `import_leased` and the arena's lease, 
   `Fullscreen` drew three vertices with no vertex buffer, which a pipeline whose vertex stage has inputs cannot use
 - `ResourceRegistry::compile_operations_with_reads`: A scene draw that samples a render texture is recorded by the stock pass, which is not an operation.
   The host declares its reads, and the same version rules that check operations check them: a read before any write, a read of a stale version and a read of a range a later operation writes are errors
-- `TimingState::encode_checked`: The frame's pass timer is inside the post chain.
-  A host outside render-post had no way to give `CompiledOperations::encode` the frame's timer
 
 Each has its own test in `crates/render-post`; see the [render-post README](../render-post/README.md).
 
@@ -762,13 +826,15 @@ The walk is the one `unity-import`'s `player_variants` does (this crate does not
   No match is `ResolveError::NoPass`, never another pass.
   `OffscreenOperations` reports what the camera draws did: `camera_draws()` lists each camera render with the draws it recorded and the ones left out for want of a pass, `unmatched_passes()` counts the left-out draws by the tag values the shader's passes have against the ones selected, and `partial_mip_reads_by_pass()` counts the reads that bound only the levels written with the base level by texture property, levels and drawing pass.
 - **Keywords.** The material's keywords and the enabled global keywords are mapped to the shader's keyword indices by name.
-  `unity::variant::select_variant` then matches them exactly among the variants of the Vulkan platform.
+  The pass matches the resulting keyword set exactly against its Vulkan variants.
   A keyword the shader does not list cannot change a variant and is ignored.
   The keywords a pass's variants differ by are the ones those variants use (`declared_player_keywords`); the vertex program's keyword state mask is not consulted, because in the Unity 6 player it names stereo keywords that no variant uses, and declaring it would select the variant with no keywords for every draw of such a pass.
   A pass whose variants all take one keyword of an exclusive group, such as the terrain passes' `_MAIN_LIGHT_SHADOWS` and `_MAIN_LIGHT_SHADOWS_CASCADE`, has no variant for a draw that enables neither; that draw takes the group's first (lowest-indexed) keyword, which is the keyword of the last variant in each such list of 128 or more variants in the Old World player.
   No match is `ResolveError::NoVariant`.
   `tests/program/variant_state_mask.rs` covers a mask that names keywords the variants do not use and `tests/program/variant_required_group.rs` covers the required groups.
-- **Cache.** A prepared variant is cached by the content of its record (the SPIR-V, the entry points and the parameters), so two shaders or passes with the same variant share one program.
+- **Cache.** The first resolve of a pass indexes its Vulkan variant records by keyword set and computes its required groups.
+  If the variant and parameter lists cannot be paired, the pass keeps the parse error and reports it with the keywords of each resolve.
+  A prepared variant is cached by the content of its record (the SPIR-V, the entry points and the parameters), so two shaders or passes with the same variant share one program.
   Render pipelines are cached by program, state, target signature, vertex layout and bind group layouts.
 
 ### Property layers and samplers
@@ -790,6 +856,10 @@ The layers are asked in the order textures are: per-draw values, the camera's or
 A draw whose buffer no layer names is left out and counted by property in `missing_buffer_draws()` (a blit with such a material fails with `MissingBuffer`).
 A writable storage slot, a buffer shorter than the shader reads, and a stage the device binds fewer storage buffers to than the shader declares (a vertex stage with none, on some adapters) are refused by name as `UnsupportedBuffer`.
 `ListDraw::instances` is the number of instances a list item draws, as `DrawMeshInstancedIndirect` does with the instance count of its arguments; 0 draws nothing and plans nothing, and camera renders draw one.
+A DOTS batch supplies `unity_DOTSInstanceData` at its window offset, including when the player shader declares it as a uniform block.
+When the stages sharing a binding declare fixed arrays, the draw binds the largest declared span in bytes (element count times stride).
+If any stage using that binding declares a runtime-sized array, the draw binds the full batch window.
+Loads beyond a stage's own fixed array return zero even when the other stage reads farther.
 
 A `TextureInput` may carry a `SamplerState` (wrap along U, V and W, a filter mode and an anisotropy).
 `SamplerState::new(u, v, filter)` wraps W by clamping to the edge and reads without anisotropy.
@@ -801,28 +871,25 @@ A split combined sampler takes the state of the texture it was split from.
 
 ### Render textures
 
-A `RenderTexture` has a caller id, a size, a `GraphicsFormat` code, depth bits, a mip count, an sRGB flag and a generation.
+A `RenderTexture` has a caller id, a size, a `GraphicsFormat` code, a depth/stencil format or depth bits, a mip count, an sRGB flag and a generation.
 `OffscreenState` creates it through the runtime, so it counts against the runtime's budget and the renderer's arena, and creates it again when the generation or any of the other fields change.
 The old texture is released when the runtime is not recording, and a release that finds a frame being recorded is retried at the next build.
-The `GraphicsFormat` codes are the engine's own managed `GraphicsFormat` values; the table has 4 (`Rgba8UnormSrgb`), 5 (`R8Unorm`), 8 (`Rgba8Unorm`), 45 (`R16Float`), 48 (`Rgba16Float`) and 52 (`Rgba32Float`), and any other is `OffscreenError::UnsupportedFormat`.
-Depth is 16 bits (`Depth16Unorm`), 24 or 32; any other count is a named error.
-A render texture with color and 24 depth bits has a `Depth24PlusStencil8` depth buffer, and one with 32 bits has `Depth32FloatStencil8` on a device with that feature and `Depth32Float`, without stencil, on one without.
-So a draw into a render texture with color and 24 or 32 depth bits can test and write 8 bits of stencil where the device allows it, and a 16-bit one has none.
-A depth-only render texture is the depth alone (`Depth16Unorm`, `Depth24Plus`, `Depth32Float`) so that it can be sampled and copied, and has no stencil.
+The color `GraphicsFormat` table contains 4 (`Rgba8UnormSrgb`), 5 (`R8Unorm`), 8 (`Rgba8Unorm`), 45 (`R16Float`), 48 (`Rgba16Float`) and 52 (`Rgba32Float`). A render texture specified with format 0 is pure depth (`Depth16Unorm`, `Depth24Plus` or `Depth32Float`). A depth/stencil `GraphicsFormat` can name the whole render texture or its separate depth attachment; an unsupported code is `OffscreenError::UnsupportedFormat`.
+Explicit depth-only formats preserve their depth-only aspect. `D16_UNorm_S8_UInt`, `D24_UNorm_S8_UInt` and `S8_UInt` use `Depth24PlusStencil8` backing. `D32_SFloat_S8_UInt` uses `Depth32FloatStencil8` where enabled, otherwise `Depth24PlusStencil8` to preserve stencil at reduced depth precision. With only a legacy depth bit count, a color texture gets stencil for 24 or 32 bits; a depth-only texture gets depth alone. A separate D24/S8 (92) or D32/S8 (94) attachment keeps its stencil aspect, and shaders sampling its depth use a depth-aspect view.
 
 **Stencil on camera draws.** A pass's `Stencil` state is resolved per draw into the draw's state: the comparison, pass, fail and depth-fail operations (the serialized state carries each operation as a number from 0 to 7, which this engine maps to `Keep`, `Zero`, `Replace`, `IncrementClamp`, `DecrementClamp`, `Invert`, `IncrementWrap`, `DecrementWrap` in that order), the read and write masks and the reference, each of which may name a material property (`Ref [_StencilRef]`).
 A face takes its own value of a setting unless it holds the unset one (keep, `Disabled` or `Always`), and then the value set for both faces.
 A state that keeps the buffer and always passes is no stencil.
 The pipeline takes the operations and masks and is keyed without the reference; each draw sets its own reference on the pass (`CheckedDraw::with_stencil_reference`), so draws of one pipeline with different `Ref` values each write their own.
 The stencil is kept between passes and cleared to 0 with the depth.
-A draw whose pass has no stencil aspect (no depth buffer, 16 bits, a depth-only render texture, or 32 bits without the device feature) ignores its stencil state: the test passes and nothing is written, because there is no stencil buffer to test or write.
+A draw whose pass has no stencil aspect (for example, no depth buffer or a depth-only format) ignores its stencil state: the test passes and nothing is written, because there is no stencil buffer to test or write.
 A value outside the numbers the engine maps (0 to 7 for an operation, 0 to 8 for a comparison) or past 255 for a mask or the reference is a named `StateError::UnknownValue`.
 A `Clear` record's stencil value is not drawn; only the depth clear's reset to 0.
 
 A source texture takes the render table's codes and 106 (`Bc6hRgbUfloat`), the unsigned-float form of BC6H, which the player stores some of its maps in.
-A BC6H source is uploaded as its blocks (`create_texture_2d` takes whole 4x4 blocks of 16 bytes for a block-compressed format) and the draw samples decoded floats, so the device needs `TEXTURE_COMPRESSION_BC`; without it the upload is the named `ProgramError`.
+A BC6H source is uploaded as its blocks (whole 4x4 blocks of 16 bytes at each level) and the draw samples decoded floats, so the device needs `TEXTURE_COMPRESSION_BC`; without it the upload is the named `ProgramError`.
 A render texture may not be 106.
-A plain 2D source uploads its base level only.
+A plain 2D source uploads `SourceTexture::mips` tightly packed levels in order from the base level (`create_texture_2d_mips(label, size, mips, format, bytes)`) and samples them through a 2D view of the source format.
 An array, a cube and a volume upload every level they state in `SourceTexture::mips`: `SourceDimension::Cube` is a cube of six square faces in the order +X, -X, +Y, -Y, +Z, -Z, each followed by the rest of its mip chain (`create_texture_cube(label, edge, mips, format, bytes)`), which a draw samples through a cube view, and `SourceDimension::D3(depth)` is a 3D texture of `depth` slices whose `bytes` are its mip levels from the base level down, each holding its slices one after the other and as wide, as high and as deep as the base level shifted down, at least one texel (`create_texture_3d(label, [width, height, depth], mips, format, bytes)`), which a draw samples through a 3D view.
 A block-compressed format is not uploaded as a volume.
 A DXT1 or DXT5 array (codes 96, 97, 100 and 101) takes whole 4x4 blocks for each level, needs `TEXTURE_COMPRESSION_BC` as a 2D source does, and must have a base level of whole blocks.
@@ -839,7 +906,10 @@ A camera renders into it in a `RasterPass` with no color attachment (`colors` is
 `TargetSignature::depth_only` is the crate-internal signature of that pass, and `TargetSignature::color` is `None` for it.
 `TargetSignature::new` still refuses anything but one color attachment.
 A blit with a material needs a color attachment to draw over and refuses a depth-only target with `OffscreenError::NoColorAttachment`.
-`CopyTexture` between two depth-only textures of the same format is a texture copy, and a blit with a material samples the depth as a non-filterable float through a point sampler (the rule for textures the device cannot filter).
+`CopyTexture` between two depth textures of the same format uses a native copy and preserves stencil when both have it.
+A whole-level copy or same-size plain blit from another depth format into `Depth32Float` loads the source depth aspect per texel and writes it through a raster pass with the destination format.
+Sampled depth textures use depth-aspect views, including for textures that also carry stencil.
+A float slot reads depth as a non-filterable float through a point sampler.
 A readback copies into a buffer, which `Depth24Plus` does not allow, so `read_back` of it is `OffscreenError::UnreadableFormat`; `Depth32Float` reads back.
 GraphicsFormat 0 with no depth bits is `OffscreenError::UnsupportedFormat { code: 0 }`.
 
@@ -896,7 +966,8 @@ A source that holds depth, is not a floating-point color format, or is the targe
 
 ### Copies
 
-`CopyTexture` checks the source and destination before the executor does: the mip and the element exist, the sizes at those mips are equal and the formats are equal up to sRGB.
+`CopyTexture` checks that the source and destination mips and elements exist and that their extents agree.
+Formats must match up to sRGB, except for a whole-level depth conversion into `Depth32Float`.
 Anything else is `OffscreenError::CopyMismatch` (size or format) or `OffscreenError::NoSuchSubresource`.
 
 ### Generating mips
@@ -1007,7 +1078,7 @@ The alpha-blend test adds 0.5 step because lavapipe's fixed-point blend measured
     Mirrored transforms do not flip the winding.
     Multisampled, cube and 3D render textures are not covered.
     A camera or a blit draws into mip 0 of element 0; other mips and elements are reached by `CopyTexture`, which the array test does.
-  - The GraphicsFormat table has 4, 5, 8, 45, 48, 49 and 52, format 0 with depth bits as a depth-only target, and the depth sizes 16, 24 and 32; any other code is `OffscreenError::UnsupportedFormat`.
+  - The GraphicsFormat table has 4, 5, 8, 45, 48, 49 and 52, format 0 with depth bits as a pure depth target, explicit standalone depth/stencil formats 92 and 94, and depth sizes 16, 24 and 32; any other code is `OffscreenError::UnsupportedFormat`.
     Formats Old World asks for beyond these are not known from the unity-import report.
   - A blit without a material reads and writes the first level of the first layer only.
   - `later_reads` names the ranges a scene draw samples; the host must name them, because a scene draw that samples a render texture is not an operation.

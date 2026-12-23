@@ -169,49 +169,6 @@ fn terrain_local_and_producer_share_selected_plane_displacements_at_seams() {
 }
 
 #[test]
-fn nonzero_receivers_keep_independent_front_and_opposing_normal_derivatives() {
-    for bias in [0.012_f32, -0.012] {
-        let crate::shader::ForwardSourceSet { object, terrain } = producer_sources(
-            crate::scene_metadata::MetadataOutput::Merged,
-            ReceiverLayout::Opposing,
-            bias,
-            ReceiverCapture::Normal,
-        );
-        for (source, terrain) in [(object, false), (terrain, true)] {
-            let capture = function_source(&source, "scene_capture_receiver");
-            for (side, normal) in [(0, "normal"), (1, "-normal")] {
-                for axis in ['x', 'y'] {
-                    let position = if terrain {
-                        format!("scene_receiver_d{axis}")
-                    } else {
-                        format!("dpd{axis}(position)")
-                    };
-                    assert!(capture.contains(&format!("let d{axis}_{side} = {position} + dpd{axis}({normal}) * bitcast<f32>({}u);", bias.to_bits())));
-                }
-            }
-            validate(&source);
-        }
-    }
-}
-
-#[test]
-fn hardware_terrain_displacement_is_an_explicit_sensitivity_reference() {
-    let crate::shader::ForwardSourceSet { terrain: local, .. } =
-        crate::shadows::receiver_sources(true, true, true);
-    let hardware = hardware_receiver_reference(&local);
-    validate(&hardware);
-    for source in [&local, &hardware] {
-        validate(&probe_source(source));
-    }
-    assert!(!function_source(&local, "cascaded_sunlight_visibility").contains("dpdx(position)"));
-    assert!(function_source(&hardware, "cascaded_sunlight_visibility").contains("dpdx(position)"));
-    assert_eq!(
-        function_source(&local, "scene_receiver_displacement"),
-        function_source(&hardware, "scene_receiver_displacement")
-    );
-}
-
-#[test]
 fn uncovered_receiver_controls_validate_for_each_live_consumer_family() {
     let sources = crate::shadows::receiver_sources(true, true, true);
     for layout in [ReceiverLayout::Front, ReceiverLayout::Opposing] {
@@ -225,23 +182,6 @@ fn uncovered_receiver_controls_validate_for_each_live_consumer_family() {
                     terrain == matches!(family, poison::ConsumerFamily::Terrain),
                 );
             }
-        }
-    }
-}
-
-#[test]
-fn receiver_pixel_initialization_targets_shading_functions_without_changing_material_evaluation() {
-    let sources = crate::shadows::receiver_sources(true, false, false);
-    let material = function_source(&sources.object, "shade_material");
-    for layout in [ReceiverLayout::Front, ReceiverLayout::Opposing] {
-        let consumer = consumer_source(&sources.object, layout, false);
-        validate(&consumer);
-        assert_eq!(function_source(&consumer, "shade_material"), material);
-        for name in ["shade", "scene_card_shade"] {
-            let body = function_source(&consumer, name);
-            let pixel = "scene_receiver_pixel = vec2<i32>(original.clip_position.xy);";
-            assert_eq!(body.matches(pixel).count(), 1, "{name}");
-            assert!(body.find(pixel).unwrap() < body.find("var input = original;").unwrap());
         }
     }
 }

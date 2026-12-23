@@ -11,8 +11,8 @@ use crate::compositor::{
 };
 use std::sync::Arc;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PlanningViews, PrepareContext, PreparedFeature,
 };
 
 const LINEAR: &str = "AfterWaterDepth#0 post-water depth:C / ";
@@ -60,7 +60,7 @@ impl FrameFeature for ReaderFeature {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let spec = GamePassSpec::new(GamePlace::AfterTransparent, 0)
             .writing([ColorOutput::Frame])
@@ -81,7 +81,13 @@ impl PreparedFeature for Idle {
         Ok(())
     }
 
-    fn draw(&self, _: &DrawContext, _: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _: &DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 fn post_water(device: bool) -> SnapshotReads {

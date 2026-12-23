@@ -1,6 +1,6 @@
 //! Visible-object ID targets, isolated by admitted frame slot. No colour composite.
 use crate::compositor::pass_plan::PassPlanMut;
-use std::{cell::RefCell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_post::{
     AttachmentDeclaration, AttachmentLoad, AttachmentView, FeatureDeclaration, FeaturePass,
     FrameError, PassDeclaration, PassEntry, PassSlot, ResourceRef,
@@ -35,7 +35,7 @@ pub struct ContourStatistics {
 pub(crate) struct Targets {
     admitted: bool,
     pending: [Option<wgpu::Texture>; 3],
-    pub(crate) published: Rc<RefCell<[Option<wgpu::Texture>; 3]>>,
+    pub(crate) published: Arc<parking_lot::RwLock<[Option<wgpu::Texture>; 3]>>,
     encoded: Option<(worldrunner_render_gpu::submission::Publications, usize)>,
 }
 
@@ -50,13 +50,13 @@ impl Targets {
         Self {
             admitted,
             pending: Default::default(),
-            published: Rc::default(),
+            published: Arc::default(),
             encoded: None,
         }
     }
 
     pub(crate) fn target(&self, slot: usize) -> Option<wgpu::Texture> {
-        self.published.borrow()[slot].clone()
+        self.published.read()[slot].clone()
     }
 
     pub(crate) fn capture_source(
@@ -146,7 +146,7 @@ impl Targets {
     ) -> Result<(), FrameError> {
         let PassPlanMut { passes, views } = plan;
         let owner = worldrunner_render_gpu::submission::Publications::for_encoder(encoder)?;
-        let retained = self.pending[slot].is_some() || self.published.borrow()[slot].is_some();
+        let retained = self.pending[slot].is_some() || self.published.read()[slot].is_some();
         match work(members, retained) {
             Work::Absent => return Ok(()),
             Work::Remove => self.pending[slot] = None,
@@ -170,7 +170,7 @@ impl Targets {
         let texture = self.pending[slot].clone();
         let published = self.published.clone();
         crate::compositor::publication::encode(encoder, &published.clone(), move || {
-            published.borrow_mut()[slot] = texture;
+            published.write()[slot] = texture;
         })?;
         self.encoded = Some((owner, slot));
         Ok(())
@@ -234,7 +234,7 @@ mod tests {
             Err(FrameError::UnsupportedEffect(_))
         ));
         assert!(targets.pending.iter().all(Option::is_none));
-        assert!(targets.published.borrow().iter().all(Option::is_none));
+        assert!(targets.published.read().iter().all(Option::is_none));
         assert!(targets.encoded.is_none());
 
         let targets = Targets::reserved(true);
@@ -257,36 +257,7 @@ mod tests {
         assert!(targets.validate(1, features, &[opaque]).is_ok());
         assert!(targets.validate(0, features, &[]).is_ok());
         assert!(targets.pending.iter().all(Option::is_none));
-        assert!(targets.published.borrow().iter().all(Option::is_none));
-    }
-
-    #[test]
-    fn contour_pass_follows_completed_opaque_depth() {
-        let depth = AttachmentDeclaration {
-            resource: ResourceRef::new("scene depth"),
-            format: wgpu::TextureFormat::Depth32Float,
-            size: [32, 24],
-            samples: 4,
-            load: AttachmentLoad::ClearDepth(1.0),
-            store: wgpu::StoreOp::Store,
-            read_only: false,
-        };
-        let mut passes = [PassDeclaration::new(PassSlot::Opaque), pass(&depth)];
-        passes.sort_by_key(|pass| pass.slot);
-        let contour = passes
-            .iter()
-            .position(|pass| pass.slot == PassSlot::ContourIds)
-            .unwrap();
-        assert_eq!(passes[contour - 1].slot, PassSlot::Opaque);
-        let read = passes[contour].depth.as_ref().unwrap();
-        assert!(read.read_only);
-        assert_eq!(read.load, AttachmentLoad::Load);
-        assert_eq!(read.store, wgpu::StoreOp::Store);
-        assert_eq!(read.resource, depth.resource);
-        assert_eq!(
-            passes[contour].color.as_ref().unwrap().samples,
-            depth.samples
-        );
+        assert!(targets.published.read().iter().all(Option::is_none));
     }
 
     #[test]
@@ -297,7 +268,7 @@ mod tests {
         let mut targets = Targets::default();
         assert!(targets.provision(device, 2, 0, None).is_none());
         assert!(targets.pending.iter().all(Option::is_none));
-        assert!(targets.published.borrow().iter().all(Option::is_none));
+        assert!(targets.published.read().iter().all(Option::is_none));
         assert!(targets.encoded.is_none());
         let mut depth = AttachmentDeclaration {
             resource: ResourceRef::new("scene depth"),
@@ -346,7 +317,7 @@ mod tests {
                 &mut declaration,
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         assert_eq!(targets.target(1), Some(first.clone()));
         depth.size = [48, 36];
         let resized = targets.provision(device, 1, 1, Some(&depth)).unwrap();

@@ -171,7 +171,10 @@ pub(super) fn capture_with_renderer(
         .unwrap();
     output.encode_readback(&mut encoder).unwrap();
     let submission = encoder.finish().submit().unwrap();
-    output.read_encoded(context, submission).unwrap().pixels
+    output
+        .read_encoded(context, submission.index().unwrap())
+        .unwrap()
+        .pixels
 }
 
 // Ray/plane intersection and scalar box distances are independent of the GPU encoder.
@@ -488,16 +491,7 @@ fn decal_edits_preserve_resident_terrain_pages() {
         .unwrap()
         .unwrap();
     assert!(gpu.terrain_residency_ready(&request).unwrap());
-    let table = gpu
-        .terrain
-        .as_ref()
-        .unwrap()
-        .pages
-        .as_ref()
-        .unwrap()
-        .borrow()
-        .tables[0]
-        .clone();
+    let table = (*gpu.terrain.as_ref().unwrap().pages().unwrap().read().tables[0]).clone();
     let d = SceneDecal {
         material: MaterialHandle::from_raw(0),
         ..decal()
@@ -516,14 +510,7 @@ fn decal_edits_preserve_resident_terrain_pages() {
     assert!(gpu.terrain_residency_ready(&request).unwrap());
     assert_eq!(
         table,
-        gpu.terrain
-            .as_ref()
-            .unwrap()
-            .pages
-            .as_ref()
-            .unwrap()
-            .borrow()
-            .tables[0]
+        *gpu.terrain.as_ref().unwrap().pages().unwrap().read().tables[0]
     );
 }
 
@@ -580,7 +567,7 @@ fn prepare_root_page(context: &GpuContext, gpu: &SceneGpu, frame: &FrameUniform)
     let mut transaction = context.submission().begin(context.device()).unwrap();
     gpu.prepare_terrain_pages(context.device(), &mut transaction, frame, [TARGET; 2])
         .unwrap();
-    transaction.finish().submit().unwrap();
+    transaction.finish().submit().unwrap().index().unwrap();
 }
 
 #[path = "decal_maps.rs"]
@@ -607,12 +594,17 @@ fn placed(x: i64, y: i64, size: u32) -> SceneDecal {
 /// A volume turned 45 degrees about the vertical, so its footprint is wider than its size.
 fn yawed(x: i64, y: i64, size: u32) -> SceneDecal {
     let mut turned = placed(x, y, size);
-    turned.transform.rotation = worldrunner_render_plan::SceneRotation {
-        x: 0,
-        y: 0,
-        z: 382_683,
-        w: 923_880,
-    };
+    turned.transform = SceneTransform::from_rotation_scale(
+        turned.transform.position_millimeters,
+        worldrunner_render_plan::SceneRotation {
+            x: 0,
+            y: 0,
+            z: 382_683,
+            w: 923_880,
+        },
+        1_000_000,
+    )
+    .unwrap();
     turned
 }
 
@@ -649,3 +641,5 @@ fn decal_coverage_grid_keeps_mesh_and_terrain_pixels_identical_to_visiting_every
         );
     }
 }
+
+mod shapes;

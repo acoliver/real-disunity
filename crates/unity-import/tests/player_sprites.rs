@@ -1,5 +1,8 @@
 //! Textures, sprites and sprite atlases in a player's resource plan.
 
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 use std::path::Path;
 
 use serde_json::json;
@@ -9,10 +12,7 @@ use worldrunner_unity_import::{
     player_sprites::{SpriteAsset, Texture2DAsset, TextureData},
 };
 use worldrunner_unity_serialized::{
-    ClassId, External, SerializedType,
-    object::PPtr,
-    script_data::ScriptLayouts,
-    write::{FileContents, ObjectData, ObjectWriter},
+    ClassId, object::PPtr, script_data::ScriptLayouts, write::ObjectWriter,
 };
 
 const TYPES: [ClassId; 4] = [
@@ -26,56 +26,6 @@ const PIXELS: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
 const STREAM: [u8; 24] = [
     90, 91, 92, 93, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10,
 ];
-
-const fn ptr(path_id: i64) -> PPtr {
-    PPtr {
-        file_id: 0,
-        path_id,
-    }
-}
-
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
-
-fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
-    let class = |class_id: ClassId| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: None,
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    };
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
 
 /// Where a texture keeps its pixels.
 enum Pixels {
@@ -132,8 +82,8 @@ fn sprite_in(name: &str, texture: i64, atlas: i64, bones: bool) -> Vec<u8> {
         .floats(&[0.5, 0.25]);
     w.u32(1).u8(0).align();
     w.u32(1).u32(2).u32(3).u32(4).i64(-7);
-    w.i32(0).pptr(ptr(atlas));
-    w.pptr(ptr(texture)).pptr(ptr(0));
+    w.i32(0).pptr(ptr(0, atlas));
+    w.pptr(ptr(0, texture)).pptr(ptr(0, 0));
     w.i32(0).i32(0).byte_array(&[]).unwrap();
     w.u32(0).i32(0).byte_array(&[]).unwrap().align();
     w.i32(0).align();
@@ -170,10 +120,10 @@ fn atlas(name: &str, packed: &[PPtr]) -> Vec<u8> {
 /// into the texture at `texture`.
 fn atlas_placing(name: &str, packed: i64, texture: i64) -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
-    w.string(name).unwrap().pptrs(&[ptr(packed)]).unwrap();
+    w.string(name).unwrap().pptrs(&[ptr(0, packed)]).unwrap();
     w.i32(1).string("packed").unwrap().align();
     w.i32(1).u32(1).u32(2).u32(3).u32(4).i64(-7);
-    w.pptr(ptr(texture)).pptr(ptr(0));
+    w.pptr(ptr(0, texture)).pptr(ptr(0, 0));
     w.floats(&[6.0, 7.0, 8.0, 9.0])
         .floats(&[0.25, 0.75])
         .floats(&[-1.0, -1.0])
@@ -186,11 +136,11 @@ fn atlas_placing(name: &str, packed: i64, texture: i64) -> Vec<u8> {
 fn resource_manager() -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
     let entries = [
-        ("art/sheet", ptr(2)),
-        ("art/sheet", ptr(3)),
-        ("art/sheet", ptr(4)),
-        ("art/atlas", ptr(5)),
-        ("art/cube", ptr(10)),
+        ("art/sheet", ptr(0, 2)),
+        ("art/sheet", ptr(0, 3)),
+        ("art/sheet", ptr(0, 4)),
+        ("art/atlas", ptr(0, 5)),
+        ("art/cube", ptr(0, 10)),
     ];
     w.i32(i32::try_from(entries.len()).unwrap());
     for (path, target) in entries {
@@ -211,33 +161,46 @@ fn write_player(dir: &Path, stream_file: bool) {
     write_file(
         dir,
         "globalgamemanagers",
-        vec![object(1, ClassId::RESOURCE_MANAGER, resource_manager())],
+        &TYPES,
+        None,
+        vec![object(
+            &TYPES,
+            1,
+            ClassId::RESOURCE_MANAGER,
+            resource_manager(),
+        )],
         &["resources.assets"],
     );
     let streamed = Pixels::Streamed("archive:/CAB-1/resources.assets.resS", 4, 16);
     write_file(
         dir,
         "resources.assets",
+        &TYPES,
+        None,
         vec![
             object(
+                &TYPES,
                 2,
                 ClassId::TEXTURE_2D,
                 texture("sheet", true, 1, 2, &Pixels::Inline(&PIXELS)),
             ),
-            object(3, ClassId::SPRITE, sprite("first", 2, false)),
-            object(4, ClassId::SPRITE, sprite("second", 2, true)),
+            object(&TYPES, 3, ClassId::SPRITE, sprite("first", 2, false)),
+            object(&TYPES, 4, ClassId::SPRITE, sprite("second", 2, true)),
             object(
+                &TYPES,
                 5,
                 ClassId::SPRITE_ATLAS,
-                atlas("icons", &[ptr(3), ptr(8), ptr(0)]),
+                atlas("icons", &[ptr(0, 3), ptr(0, 8), ptr(0, 0)]),
             ),
-            object(8, ClassId::SPRITE, sprite("hidden", 9, false)),
+            object(&TYPES, 8, ClassId::SPRITE, sprite("hidden", 9, false)),
             object(
+                &TYPES,
                 9,
                 ClassId::TEXTURE_2D,
                 texture("far", false, 1, 2, &streamed),
             ),
             object(
+                &TYPES,
                 10,
                 ClassId::TEXTURE_2D,
                 texture("cube", true, 6, 4, &Pixels::Inline(&[])),
@@ -364,6 +327,7 @@ fn plans_a_sprite_with_its_texture_and_geometry() {
                 packed,
                 packing_rotation,
                 mesh_type,
+                ..
             },
     } = &plan.assets[1]
     else {
@@ -474,20 +438,35 @@ fn write_packed_player(dir: &Path) {
     write_file(
         dir,
         "globalgamemanagers",
-        vec![object(1, ClassId::RESOURCE_MANAGER, w.finish())],
+        &TYPES,
+        None,
+        vec![object(&TYPES, 1, ClassId::RESOURCE_MANAGER, w.finish())],
         &["resources.assets"],
     );
     write_file(
         dir,
         "resources.assets",
+        &TYPES,
+        None,
         vec![
             object(
+                &TYPES,
                 2,
                 ClassId::TEXTURE_2D,
                 texture("packed-texture", true, 1, 2, &Pixels::Inline(&PIXELS)),
             ),
-            object(11, ClassId::SPRITE, sprite_in("packed", 0, 12, false)),
-            object(12, ClassId::SPRITE_ATLAS, atlas_placing("packer", 11, 2)),
+            object(
+                &TYPES,
+                11,
+                ClassId::SPRITE,
+                sprite_in("packed", 0, 12, false),
+            ),
+            object(
+                &TYPES,
+                12,
+                ClassId::SPRITE_ATLAS,
+                atlas_placing("packer", 11, 2),
+            ),
         ],
         &[],
     );

@@ -25,7 +25,7 @@ fn a_moving_view_reuses_its_scratch_lists_once_it_has_seen_its_largest_selection
         }
     }
     assert_eq!(rig.gpu.scratch_buffers(0), warm, "a list grew or moved");
-    assert!(rig.gpu.views[0].compaction.observed.staged.get() > 0);
+    assert!(rig.gpu.views[0].compaction.observed.staged.load() > 0);
 }
 
 #[test]

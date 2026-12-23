@@ -73,7 +73,7 @@ fn terrain_pages_capture_waits_and_two_configurations_render_exact_border_bytes(
         )
         .unwrap();
         gpu.set_frame(
-            context.queue(),
+            context.submission(),
             worldrunner_render_scene::frame::FrameUniform::unlit(&view),
         );
         assert!(!gpu.terrain_pages_ready());
@@ -127,7 +127,7 @@ fn page_view() -> SceneView {
         width: 9,
         height: 9,
     };
-    SceneView::orthographic_with_up(
+    SceneView::orthographic(
         CameraPose {
             eye_millimeters: [0, 0, 5000],
             target_millimeters: [0, 0, 0],

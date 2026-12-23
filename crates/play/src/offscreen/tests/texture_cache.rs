@@ -129,10 +129,15 @@ impl Room {
         let adapted = self.adapter.adapt(
             snapshot,
             engine,
-            (&mut self.state, &mut self.runtime),
-            (false, &std::collections::BTreeMap::new()),
+            &mut super::super::adapter::Gpu {
+                state: &mut self.state,
+                runtime: &mut self.runtime,
+            },
+            false,
+            &std::collections::BTreeMap::new(),
             Settling::Wait,
         );
+        self.runtime.authority().wait_submitted().unwrap();
         let _ = self
             .runtime
             .device()

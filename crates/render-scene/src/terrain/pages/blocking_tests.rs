@@ -13,7 +13,7 @@ fn blocking_b1_odd_non_affine_neighbors_remain_continuous() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let mut parts = settings().parts();
     parts.interior = [3, 3];
     parts.border = 4;
@@ -41,7 +41,7 @@ fn blocking_b1_odd_non_affine_neighbors_remain_continuous() {
         let submission = frame.finish().submit().unwrap();
         device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: Some(submission.index().unwrap()),
                 timeout: None,
             })
             .unwrap();
@@ -173,7 +173,7 @@ fn warm_cache_scene(
     let submission = frame.finish().submit().unwrap();
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: Some(submission.index().unwrap()),
             timeout: None,
         })
         .unwrap();
@@ -201,7 +201,7 @@ fn blocking_b4_warm_cache_slot_work_grows_linearly() {
     let mut measured = Vec::new();
     for (slots, leaves, depth) in [(100, 64, 4), (400, 256, 5)] {
         let (mut pages, protected) = warm_cache_scene(&device, &authority, slots, leaves, depth);
-        pages.cache.storage().state.borrow().take_slot_inspections();
+        pages.cache.storage().state.read().take_slot_inspections();
         let mut frame = authority.begin(&device).unwrap();
         pages
             .prepare(&device, &mut frame, glam::Mat4::IDENTITY, [4096, 4096])
@@ -215,7 +215,7 @@ fn blocking_b4_warm_cache_slot_work_grows_linearly() {
         assert!(!protected.contains(&victim));
         let stale = residents.iter().find(|page| page.key() == victim).unwrap();
         assert!(!pages.cache.is_current(*stale));
-        let work = pages.cache.storage().state.borrow().take_slot_inspections();
+        let work = pages.cache.storage().state.read().take_slot_inspections();
         println!("warm cache: {slots} residents, {leaves} leaves, {work} slot inspections");
         assert!(
             work <= 6 * slots as usize,
@@ -235,7 +235,7 @@ fn blocking_b5_antipodal_mips_have_a_defined_source_direction() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let mut parts = settings().parts();
     parts.interior = [4, 4];
     parts.border = 2;
@@ -273,7 +273,7 @@ fn blocking_b5_antipodal_mips_have_a_defined_source_direction() {
         &expected,
         0,
     );
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     assert!(cache.lookup(PageKey::ROOT, 0).is_some());
     super::readback_tests::assert_reads(device, &reads, &expected);
 }

@@ -1,8 +1,7 @@
 //! Compute passes in the frame's pass list, on wgpu's no-op device: how the frame validates them
 //! with the render passes around them, and that the executor records the compute work staged for
 //! one at its place among the passes, refusing by name what does not fit the plan.
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_gpu::submission::capture::{
@@ -40,7 +39,7 @@ fn extent(mip: u32) -> [u32; 2] {
     [SIZE[0] >> mip, SIZE[1] >> mip]
 }
 
-type Log = Rc<RefCell<Vec<String>>>;
+type Log = Arc<parking_lot::RwLock<Vec<String>>>;
 
 struct Rig {
     device: wgpu::Device,
@@ -152,7 +151,7 @@ fn validate(
     passes: &[PassDeclaration],
     features: &[FeatureDeclaration],
 ) -> Result<(), FrameError> {
-    crate::frame::validate_plan(passes, features, &[], &rig.views(), &[])
+    crate::frame::validate_plan(passes, features, &[], &rig.views())
 }
 
 #[test]
@@ -312,9 +311,7 @@ impl PreparedCommands for Logged {
         _encoder: &mut wgpu::CommandEncoder,
         label: &str,
     ) -> Result<(), PreparedRefusal> {
-        self.log
-            .borrow_mut()
-            .push(format!("outside a pass: {label}"));
+        self.log.write().push(format!("outside a pass: {label}"));
         Ok(())
     }
 
@@ -330,7 +327,7 @@ impl PreparedCompute for Logged {
         label: &str,
     ) -> Result<(), PreparedRefusal> {
         assert_eq!(label, self.label);
-        self.log.borrow_mut().push(format!("compute: {label}"));
+        self.log.write().push(format!("compute: {label}"));
         Ok(())
     }
 }
@@ -367,8 +364,9 @@ impl PreparedFeature for Feature {
         Ok(())
     }
 
-    fn draw(&self, _context: &DrawContext, _pass: &mut wgpu::RenderPass<'_>) {
-        self.log.borrow_mut().push(format!("draw: {}", self.name));
+    fn draw(&self, _context: &DrawContext, _pass: &mut wgpu::RenderPass<'_>) -> crate::DrawRecord {
+        self.log.write().push(format!("draw: {}", self.name));
+        crate::DrawRecord::none()
     }
 }
 
@@ -414,15 +412,14 @@ fn run(items: Vec<Item>) -> (Result<(), FrameError>, Vec<String>) {
         &rig.device,
         &mut encoder,
         &FramePlan {
-            passes: &passes,
+            entries: crate::FrameEntries::Declared(&passes),
             views: &views,
             requested: &[],
-            operations: &[],
         },
         &mut borrowed,
     );
     drop(borrowed);
-    let logged = log.borrow().clone();
+    let logged = log.read().clone();
     (result, logged)
 }
 
@@ -600,10 +597,9 @@ fn captured(own_chain: bool) -> (Result<(), CaptureError<FrameError>>, WriteKey,
                 &rig.device,
                 encoder,
                 &FramePlan {
-                    passes: &passes,
+                    entries: crate::FrameEntries::Declared(&passes),
                     views: &views,
                     requested: &[],
-                    operations: &[],
                 },
                 &mut borrowed,
             )
@@ -621,7 +617,7 @@ fn captured(own_chain: bool) -> (Result<(), CaptureError<FrameError>>, WriteKey,
         }
     };
     drop(borrowed);
-    let logged = log.borrow().clone();
+    let logged = log.read().clone();
     (outcome, chain_key, logged)
 }
 

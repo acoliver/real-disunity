@@ -12,9 +12,11 @@ internal static unsafe class MaterialBufferTests
 {
     private static readonly byte[] Payload = [0xA1, 0xB2, 0xC3, 0xD4, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC];
 
+    [ManagedTest("MaterialBufferTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 144)]
+
     public static void Run()
     {
-        DisunityHost.LoadWorld();
+        GraphicsSnapshotFixture.LoadWorld();
         try
         {
             ABufferSetBeforeTheWorldMaterialExistsReachesTheWorld();
@@ -25,7 +27,7 @@ internal static unsafe class MaterialBufferTests
             ACopiedMaterialCarriesItsBuffers();
             TheWorldRefusesABufferItDoesNotHold();
         }
-        finally { DisunityHost.UnloadWorld(); }
+        finally { GraphicsSnapshotFixture.UnloadWorld(); }
     }
 
     private static ComputeBuffer Filled(byte[]? payload = null)
@@ -35,43 +37,27 @@ internal static unsafe class MaterialBufferTests
         return buffer;
     }
 
-    /// <summary>Draws with the materials, then takes the frame's graphics snapshot, which drains the frame's work.</summary>
-    private static byte[] SnapshotAfterDrawing(params Material[] materials)
+    private static void CaptureAfterDrawing(params Material[] materials)
     {
         var mesh = new Mesh();
         mesh.vertices = [new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0)];
         mesh.triangles = [0, 1, 2];
-        var buffer = new CommandBuffer();
+        using var buffer = new CommandBuffer();
         foreach (var material in materials) buffer.DrawMesh(mesh, Matrix4x4.identity, material);
         Graphics.ExecuteCommandBuffer(buffer);
-        buffer.Release();
-        var world = DisunityHost.WorldHandle;
-        uint length;
-        DisunityHost.ThrowIfError(NativeBindings.disunity_graphics_snapshot(world, null, 0, &length));
-        var bytes = new byte[length];
-        fixed (byte* pointer = bytes)
-            DisunityHost.ThrowIfError(NativeBindings.disunity_graphics_snapshot(world, pointer, length, &length));
-        return bytes;
+        GraphicsSnapshotFixture.Capture();
     }
 
-    private static int Count(byte[] haystack, byte[] needle)
-    {
-        var count = 0;
-        for (var at = 0; at + needle.Length <= haystack.Length; at++)
-            if (haystack.AsSpan(at, needle.Length).SequenceEqual(needle)) count++;
-        return count;
-    }
-
-    private static int Count(byte[] haystack, string name) => Count(haystack, Encoding.UTF8.GetBytes(name));
+    private static void ExpectBinding(Material material, string name, ComputeBuffer? buffer = null) =>
+        GraphicsSnapshotFixture.Check(name, material.WorldLink.Id, buffer?.WorldLink.Id ?? 0);
 
     private static void ABufferSetBeforeTheWorldMaterialExistsReachesTheWorld()
     {
         var material = new Material(Material.SpriteLit);
         using var buffer = Filled();
         material.SetBuffer("_Properties", buffer);
-        var snapshot = SnapshotAfterDrawing(material);
-        Expect.Equal(1, Count(snapshot, "_Properties"), "the binding is named once in the frame's materials");
-        Expect.Equal(1, Count(snapshot, Payload), "the buffer's contents are in the frame once");
+        CaptureAfterDrawing(material);
+        ExpectBinding(material, "_Properties", buffer);
         Console.WriteLine("PASS: a buffer set on a Material before it has a world material reaches the world with the material");
     }
 
@@ -81,9 +67,8 @@ internal static unsafe class MaterialBufferTests
         _ = material.WorldLink;
         using var buffer = Filled();
         material.SetBuffer(Shader.PropertyToID("_Late"), buffer);
-        var snapshot = SnapshotAfterDrawing(material);
-        Expect.Equal(1, Count(snapshot, "_Late"), "the binding made after the world material exists");
-        Expect.Equal(1, Count(snapshot, Payload), "its contents");
+        CaptureAfterDrawing(material);
+        ExpectBinding(material, "_Late", buffer);
         Console.WriteLine("PASS: a buffer set on a Material that already has a world material reaches the world at once");
     }
 
@@ -93,9 +78,9 @@ internal static unsafe class MaterialBufferTests
         using var buffer = Filled();
         first.SetBuffer("_Properties", buffer);
         second.SetBuffer("_Shared", buffer);
-        var snapshot = SnapshotAfterDrawing(first, second);
-        Expect.That(Count(snapshot, "_Properties") == 1 && Count(snapshot, "_Shared") == 1, "both materials name the buffer");
-        Expect.Equal(1, Count(snapshot, Payload), "two materials binding one buffer carry its contents once");
+        CaptureAfterDrawing(first, second);
+        ExpectBinding(first, "_Properties", buffer);
+        ExpectBinding(second, "_Shared", buffer);
         Console.WriteLine("PASS: a buffer two materials bind is in the frame's snapshot once");
     }
 
@@ -106,14 +91,14 @@ internal static unsafe class MaterialBufferTests
         material.SetBuffer("_Properties", kept);
         _ = material.WorldLink;
         material.SetBuffer("_Properties", (ComputeBuffer)null!);
-        var snapshot = SnapshotAfterDrawing(material);
-        Expect.Equal(0, Count(snapshot, "_Properties"), "a null buffer unbinds the name");
-        Expect.Equal(0, Count(snapshot, Payload), "and nothing of the buffer reaches the frame");
+        CaptureAfterDrawing(material);
+        ExpectBinding(material, "_Properties");
         var released = Filled();
         material.SetBuffer("_Gone", released);
         released.Release();
         material.SetBuffer("_Gone", released);
-        Expect.Equal(0, Count(SnapshotAfterDrawing(material), "_Gone"), "a released buffer binds nothing");
+        CaptureAfterDrawing(material);
+        ExpectBinding(material, "_Gone");
         Console.WriteLine("PASS: SetBuffer with a null or released buffer removes the binding from the world");
     }
 
@@ -127,10 +112,9 @@ internal static unsafe class MaterialBufferTests
         material.SetBuffer("_Properties", graphics);
         material.SetBuffer("_Managed", graphics);
         Ensure(material.HasBuffer("_Properties") && material.HasBuffer("_Managed"), "the material still reports both buffers");
-        var snapshot = SnapshotAfterDrawing(material);
-        Expect.Equal(0, Count(snapshot, "_Properties"), "a GraphicsBuffer replaces the compute buffer's binding");
-        Expect.Equal(0, Count(snapshot, "_Managed"), "a material does not bind a GraphicsBuffer");
-        Expect.Equal(0, Count(snapshot, Payload), "nothing of either buffer reaches the frame");
+        CaptureAfterDrawing(material);
+        ExpectBinding(material, "_Properties");
+        ExpectBinding(material, "_Managed");
         Console.WriteLine("PASS: a GraphicsBuffer set on a Material is kept by the material, not bound, and unbinds the name it replaces");
     }
 
@@ -140,13 +124,13 @@ internal static unsafe class MaterialBufferTests
         using var buffer = Filled();
         source.SetBuffer("_Properties", buffer);
         var copy = new Material(source);
-        var snapshot = SnapshotAfterDrawing(copy);
-        Expect.Equal(1, Count(snapshot, "_Properties"), "the copy binds the name");
-        Expect.Equal(1, Count(snapshot, Payload), "to the same buffer");
+        CaptureAfterDrawing(copy);
+        ExpectBinding(copy, "_Properties", buffer);
         var target = new Material(Material.SpriteLit);
         _ = target.WorldLink;
         target.CopyPropertiesFromMaterial(source);
-        Expect.Equal(1, Count(SnapshotAfterDrawing(target), Payload), "CopyPropertiesFromMaterial sends the buffers to an existing world material");
+        CaptureAfterDrawing(target);
+        ExpectBinding(target, "_Properties", buffer);
         Console.WriteLine("PASS: a material made from another, or given its properties, binds the same buffers in the world");
     }
 

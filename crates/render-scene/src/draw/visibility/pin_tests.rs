@@ -5,7 +5,9 @@
 //! ranges, their order and the statistics themselves, so a change that alters any of them
 //! fails even if it altered the scan reference the same way.
 use super::large_scene::{FrameViews, slice_hull, views as view_from, walk, world};
+use super::test_hooks::{pools, tasks};
 use super::*;
+use worldrunner_render_gpu::tasks::RenderTasks;
 
 /// FNV-1a over 64-bit words, so a digest stays the same on every platform and toolchain.
 struct Digest(u64);
@@ -74,12 +76,13 @@ fn frame_selections(
     selections
 }
 
-/// Selects every view of the frame together, as the renderer does, on up to `threads` threads.
+/// Selects every view of the frame together, as the renderer does, in `threads` streams on
+/// `tasks`.
 fn select_frame(
     instances: &Instances,
     meshes: &[MeshSelection],
     views: &FrameViews,
-    threads: usize,
+    (tasks, threads): (&RenderTasks, usize),
 ) -> Vec<Selection> {
     let mut selections = frame_selections(instances, meshes, views);
     with_placements(
@@ -87,13 +90,14 @@ fn select_frame(
         meshes,
         views.eye_millimeters,
         views.fade_eye,
-        &std::cell::RefCell::default(),
+        &parking_lot::RwLock::default(),
         |placements| {
             placements.select_each(
                 &mut selections
                     .iter_mut()
                     .map(|(matrix, selection)| (*matrix, selection))
                     .collect::<Vec<_>>(),
+                tasks,
                 threads,
             );
         },
@@ -129,7 +133,7 @@ fn walking_still_and_returning_cameras_select_the_pinned_ranges() {
     let mut digests = Vec::new();
     let mut counts = Vec::new();
     for frame in FRAMES {
-        let selections = select_frame(&instances, &meshes, &walk(frame), 4);
+        let selections = select_frame(&instances, &meshes, &walk(frame), (tasks(), 4));
         digests.push(digest_of(&selections));
         counts.push(
             selections
@@ -210,18 +214,27 @@ fn mesh_selections(source: &worldrunner_render_plan::RenderScene) -> Vec<MeshSel
         .collect()
 }
 
-/// The frame's selections on each count of threads, which must all equal those on one.
+/// The frame's selections on pools of one, two and many threads, in each count of streams,
+/// which must all equal those of one stream on one thread.
 fn assert_threads_agree(instances: &Instances, meshes: &[MeshSelection], views: &FrameViews) {
-    let alone = select_frame(instances, meshes, views, 1);
-    for threads in [2, 3, 4, 8] {
-        let together = select_frame(instances, meshes, views, threads);
+    let [one, ..] = pools();
+    let alone = select_frame(instances, meshes, views, (one, 1));
+    for (tasks, threads) in pools()
+        .iter()
+        .flat_map(|tasks| [1, 2, 3, 4, 8].map(|threads| (tasks, threads)))
+    {
+        let pool = tasks.threads();
+        let together = select_frame(instances, meshes, views, (tasks, threads));
         assert_eq!(
             digest_of(&together),
             digest_of(&alone),
-            "{threads} threads select what one does"
+            "{threads} streams on {pool} threads select what one does"
         );
         for (together, alone) in together.iter().zip(&alone) {
-            assert_eq!(together.stats, alone.stats, "{threads} threads");
+            assert_eq!(
+                together.stats, alone.stats,
+                "{threads} streams on {pool} threads"
+            );
             let ranges = |selection: &Selection| {
                 selection
                     .ranges
@@ -229,7 +242,11 @@ fn assert_threads_agree(instances: &Instances, meshes: &[MeshSelection], views: 
                     .map(|range| (range.key, range.lod, range.slots.clone()))
                     .collect::<Vec<_>>()
             };
-            assert_eq!(ranges(together), ranges(alone), "{threads} threads");
+            assert_eq!(
+                ranges(together),
+                ranges(alone),
+                "{threads} streams on {pool} threads"
+            );
         }
     }
 }
@@ -276,7 +293,10 @@ fn views_that_admit_nothing_or_scenes_without_placements_select_nothing_on_any_t
     let frame = walk(4);
     // Views far from every placement beside one that sees many, and no view at all.
     let away = view_from(Vec3::new(20_000.0, 20_000.0, 2.0), 0.4, -0.05).camera;
-    for threads in [1, 3, 8] {
+    for (tasks, threads) in pools()
+        .iter()
+        .flat_map(|tasks| [1, 3, 8].map(|threads| (tasks, threads)))
+    {
         let mut selections = [
             (frame.camera, Selection::default()),
             (away, Selection::default()),
@@ -293,14 +313,15 @@ fn views_that_admit_nothing_or_scenes_without_placements_select_nothing_on_any_t
             &meshes,
             frame.eye_millimeters,
             frame.fade_eye,
-            &std::cell::RefCell::default(),
+            &parking_lot::RwLock::default(),
             |placements| {
-                placements.select_each(&mut [], threads);
+                placements.select_each(&mut [], tasks, threads);
                 placements.select_each(
                     &mut selections
                         .iter_mut()
                         .map(|(matrix, selection)| (*matrix, selection))
                         .collect::<Vec<_>>(),
+                    tasks,
                     threads,
                 );
             },
@@ -323,13 +344,46 @@ fn views_that_admit_nothing_or_scenes_without_placements_select_nothing_on_any_t
     for handle in handles {
         instances.remove(handle).unwrap();
     }
-    for threads in [1, 8] {
-        let emptied = select_frame(&instances, &meshes, &frame, threads);
+    for (tasks, threads) in pools()
+        .iter()
+        .flat_map(|tasks| [1, 8].map(|threads| (tasks, threads)))
+    {
+        let emptied = select_frame(&instances, &meshes, &frame, (tasks, threads));
         assert_eq!(emptied.len(), 6);
         for selection in &emptied {
             assert!(selection.ranges.is_empty());
             assert_eq!(selection.stats.considered, 0);
             assert_eq!(selection.stats.culled, 0);
+        }
+    }
+}
+
+/// The pinned frames select the same on a pool of one, two or many threads, so the pool changes
+/// where selection runs and not what it selects.
+#[test]
+fn every_pool_selects_the_pinned_ranges() {
+    let source = world(3_000, 12, 3);
+    let instances = Instances::new(&source);
+    let meshes = mesh_selections(&source);
+    for tasks in pools() {
+        let digests: Vec<u64> = FRAMES
+            .iter()
+            .map(|&frame| digest_of(&select_frame(&instances, &meshes, &walk(frame), (tasks, 4))))
+            .collect();
+        assert_eq!(digests, PINNED_DIGESTS, "{} threads", tasks.threads());
+    }
+}
+
+/// Worlds of every size, down to one whose views are each a single chunk and one with no
+/// placements, select the same on every pool and count of streams as in one stream.
+#[test]
+fn worlds_large_small_and_empty_select_the_same_on_every_pool() {
+    for (placements, meshes, seed) in [(3_000, 12, 3), (40, 3, 7), (0, 3, 1)] {
+        let source = world(placements, meshes, seed);
+        let instances = Instances::new(&source);
+        let meshes = mesh_selections(&source);
+        for frame in [0, 9, 40] {
+            assert_threads_agree(&instances, &meshes, &walk(frame));
         }
     }
 }

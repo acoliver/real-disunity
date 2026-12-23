@@ -168,7 +168,7 @@ impl Rig {
         let submission = prepared.submit().unwrap();
         self.device
             .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: Some(submission.index().unwrap()),
                 timeout: Some(std::time::Duration::from_secs(30)),
             })
             .unwrap();
@@ -232,7 +232,7 @@ fn queued_frames_keep_encoder_ordered_snapshots_of_all_four_post_uploads() {
     for (frame, captures, submission) in pending {
         let observed = captures.map(|mut capture| {
             capture
-                .read_encoded(&rig.device, Some(submission.clone()))
+                .read_encoded(&rig.device, Some(submission.clone().index().unwrap()))
                 .unwrap()
         });
         let records = [

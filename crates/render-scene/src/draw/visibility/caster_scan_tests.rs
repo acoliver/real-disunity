@@ -31,7 +31,7 @@ fn slot_scan(
     placement::refresh_all(instances, meshes);
     let start = terrain.map_or(0.0, |bounds| caster_near(bounds, receiver));
     let near = instances.batches.values().fold(start, |near, batch| {
-        let bounds = batch.bounds.borrow();
+        let bounds = batch.bounds.read();
         batch
             .slots()
             .iter()
@@ -61,7 +61,7 @@ fn scanned(
     receivers: &[Mat4],
     scratch: &mut FitScratch,
 ) -> Vec<Mat4> {
-    let mut scan = CasterScan::new(instances, meshes, scratch);
+    let mut scan = CasterScan::new(instances, meshes, scratch, None);
     receivers
         .iter()
         .map(|&receiver| scan.matrix(terrain, receiver))

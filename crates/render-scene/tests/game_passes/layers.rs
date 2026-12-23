@@ -6,8 +6,9 @@ use std::sync::{Arc, Mutex};
 use wgpu::TextureFormat;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature, ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
+    ResourceRef,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::StageDeclarations;
@@ -222,7 +223,7 @@ impl FrameFeature for Layers {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let knobs = self.knobs.lock().unwrap();
         let mut declared = Vec::new();
@@ -364,7 +365,11 @@ impl PreparedFeature for LayersFrame {
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         let parts = self.parts.lock().unwrap();
         self.knobs
             .lock()
@@ -373,7 +378,10 @@ impl PreparedFeature for LayersFrame {
             .recorded
             .push(context.entry);
         if context.entry == READER {
-            parts.reader.as_ref().expect("prepared").record(pass);
+            worldrunner_render_program::record::ProgramPass::new(pass).record(
+                parts.reader.as_ref().expect("prepared"),
+                &worldrunner_render_program::record::DrawOffsets::NONE,
+            );
         } else {
             let layer = context.entry.occurrence();
             let (_, draw) = parts
@@ -381,7 +389,9 @@ impl PreparedFeature for LayersFrame {
                 .iter()
                 .find(|(known, _)| *known == layer)
                 .expect("prepared");
-            draw.record(pass);
+            worldrunner_render_program::record::ProgramPass::new(pass)
+                .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
         }
+        worldrunner_render_post::DrawRecord::none()
     }
 }

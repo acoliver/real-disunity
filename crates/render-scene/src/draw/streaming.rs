@@ -8,6 +8,7 @@ pub use chunk_view::{
 };
 #[cfg(test)]
 use test_hooks::record_preparation;
+use worldrunner_render_gpu::census::ResourceClass;
 mod culling;
 mod meshes;
 mod observations;
@@ -25,7 +26,7 @@ use crate::terrain::streaming::{
 pub(crate) use meshes::await_builds;
 use meshes::{Built, MeshBuilds};
 use residents::insert;
-use std::{cell::RefCell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_gpu::submission::{Publications, SubmissionAuthority};
 use worldrunner_render_plan::RenderScene;
 use worldrunner_render_post::{FrameError, PrepareContext};
@@ -36,18 +37,18 @@ pub(super) struct Streaming {
     scene: RenderScene,
     height_bounds: TerrainHeightBounds,
     plane_chunks: std::collections::BTreeMap<TerrainChunk, u32>,
-    identity: Rc<()>,
-    pub(super) committed: Rc<RefCell<Residents>>,
-    drawing: RefCell<Option<Prepared>>,
-    retired: Rc<RefCell<Vec<(u64, Residents)>>>,
+    identity: Arc<()>,
+    pub(super) committed: Arc<parking_lot::RwLock<Residents>>,
+    drawing: parking_lot::RwLock<Option<Prepared>>,
+    retired: Arc<parking_lot::RwLock<Vec<(u64, Residents)>>>,
     authority: SubmissionAuthority,
-    frozen: Rc<std::cell::Cell<bool>>,
-    replacement: RefCell<Option<replacement::Replacement>>,
+    frozen: Arc<crossbeam_utils::atomic::AtomicCell<bool>>,
+    replacement: parking_lot::RwLock<Option<replacement::Replacement>>,
     residency: residency::Residency,
     /// The program geometry of the committed and drawn chunks, and no others.
-    geometry: Rc<ChunkGeometry>,
-    pub(super) builds: RefCell<MeshBuilds>,
-    casters: RefCell<casters::CasterTerrain>,
+    geometry: Arc<ChunkGeometry>,
+    pub(super) builds: parking_lot::RwLock<MeshBuilds>,
+    casters: parking_lot::RwLock<casters::CasterTerrain>,
 }
 #[derive(Debug)]
 struct Prepared {
@@ -77,17 +78,17 @@ impl Streaming {
             plane_chunks: crate::terrain::planes::chunk_indices(terrain),
             height_bounds: TerrainHeightBounds::new(terrain),
             scene,
-            identity: Rc::new(()),
-            committed: Rc::new(RefCell::new(vec![(chunk, root)])),
-            drawing: RefCell::new(None),
-            retired: Rc::default(),
+            identity: Arc::new(()),
+            committed: Arc::new(parking_lot::RwLock::new(vec![(chunk, root)])),
+            drawing: parking_lot::RwLock::new(None),
+            retired: Arc::default(),
             authority: authority.clone(),
-            frozen: Rc::default(),
-            replacement: RefCell::new(None),
+            frozen: Arc::default(),
+            replacement: parking_lot::RwLock::new(None),
             residency: residency::Residency::new(),
-            geometry: Rc::default(),
-            builds: RefCell::new(builds),
-            casters: RefCell::default(),
+            geometry: Arc::default(),
+            builds: parking_lot::RwLock::new(builds),
+            casters: parking_lot::RwLock::default(),
         }
     }
     fn reuse_prepared(
@@ -96,7 +97,7 @@ impl Streaming {
         frame: &crate::frame::FrameUniform,
         viewport: [u32; 2],
     ) -> Result<bool, FrameError> {
-        let drawing = self.drawing.borrow();
+        let drawing = self.drawing.read();
         let Some(prepared) = drawing
             .as_ref()
             .filter(|prepared| prepared.owner.same_frame(owner))
@@ -125,7 +126,7 @@ impl Streaming {
         viewport: [u32; 2],
         completed: u64,
     ) -> Result<(), FrameError> {
-        if self.replacement.borrow().is_some() {
+        if self.replacement.read().is_some() {
             return Err(FrameError::FeaturePreparation {
                 feature: "streaming terrain",
                 reason: "the retained replacement must finish before camera preparation".into(),
@@ -135,18 +136,18 @@ impl Streaming {
         if self.reuse_prepared(&owner, frame, viewport)? {
             return Ok(());
         }
-        if self.frozen.get() {
+        if self.frozen.load() {
             self.prepare_frozen(context, frame, viewport);
             return Ok(());
         }
-        *self.drawing.borrow_mut() = None;
+        *self.drawing.write() = None;
         self.retired
-            .borrow_mut()
+            .write()
             .retain(|(serial, _)| *serial > completed);
-        let old = self.committed.borrow();
+        let old = self.committed.read();
         self.release_geometry(&old);
         let current: Vec<_> = old.iter().map(|(key, _)| *key).collect();
-        let mut builds = self.builds.borrow_mut();
+        let mut builds = self.builds.write();
         let selection = self.select(&mut builds, &current, frame, viewport)?;
         #[cfg(test)]
         let uploads = selection.uploads.len();
@@ -161,13 +162,16 @@ impl Streaming {
                 continue;
             }
             let built = builds.get(*chunk).expect("an admitted chunk has a mesh");
-            insert(&mut residents, *chunk, upload_built(context, built)?);
-            uploaded = true;
+            // A chunk the device cannot hold stays unuploaded; the next frame selects it again.
+            if let Some(lod) = try_upload_built(context, built)? {
+                insert(&mut residents, *chunk, lod);
+                uploaded = true;
+            }
         }
         builds.update(&selection)?;
         self.residency
             .observe(residents.iter().map(|(key, _)| *key), uploaded);
-        *self.drawing.borrow_mut() = Some(Prepared {
+        *self.drawing.write() = Some(Prepared {
             owner,
             matrix: frame.selection_view_projection(),
             viewport,
@@ -177,7 +181,7 @@ impl Streaming {
             uploads,
         });
         #[cfg(test)]
-        record_preparation(self.drawing.borrow().as_ref().unwrap(), uploads);
+        record_preparation(self.drawing.read().as_ref().unwrap(), uploads);
         self.stage_residents(context, residents);
         Ok(())
     }
@@ -202,7 +206,7 @@ impl Streaming {
         let terrain = self.scene.terrain().expect("terrain");
         let retired = self
             .retired
-            .borrow()
+            .read()
             .iter()
             .map(|(_, chunks)| chunks.len())
             .sum();
@@ -238,18 +242,18 @@ impl Streaming {
         let geometry = self.geometry.clone();
         crate::compositor::publication::stage(context, &self.committed, move || {
             let removed = destination
-                .borrow()
+                .read()
                 .iter()
                 .filter(|(key, _)| !residents.iter().any(|(next, _)| next == key))
                 .cloned()
                 .collect::<Residents>();
             if !removed.is_empty() {
                 retired
-                    .borrow_mut()
+                    .write()
                     .push((authority.submitted_serial(), removed));
             }
             release(&geometry, &residents);
-            *destination.borrow_mut() = residents;
+            *destination.write() = residents;
         });
     }
     pub(super) fn request(
@@ -267,7 +271,7 @@ impl Streaming {
         &self,
         request: &TerrainGeometryRequest,
     ) -> Result<bool, crate::terrain::pages::scene::TerrainResidencyError> {
-        if !Rc::ptr_eq(&self.identity, &request.identity) {
+        if !Arc::ptr_eq(&self.identity, &request.identity) {
             return Err(crate::terrain::pages::scene::TerrainResidencyError::Stale);
         }
         if !self.replacement_ready() {
@@ -280,7 +284,7 @@ impl Streaming {
                 .expect("policy")
                 .split_error_millipixels(),
         ) / 1000.0;
-        Ok(self.committed.borrow().iter().all(|(chunk, _)| {
+        Ok(self.committed.read().iter().all(|(chunk, _)| {
             chunk
                 .children(terrain.streaming_policy().unwrap().minimum_leaf_texels())
                 .is_none()
@@ -302,8 +306,8 @@ impl Streaming {
         owner: Option<&Publications>,
         read: impl FnOnce(&Residents, &Residents) -> R,
     ) -> R {
-        let drawing = self.drawing.borrow();
-        let committed = self.committed.borrow();
+        let drawing = self.drawing.read();
+        let committed = self.committed.read();
         let residents = drawing
             .as_ref()
             .filter(|prepared| owner.is_some_and(|owner| owner.same_frame(&prepared.owner)))
@@ -442,14 +446,36 @@ fn upload_chunk(
     upload_built(context, &crate::terrain::chunks::build(terrain, chunk))
 }
 
-fn upload_built(context: &mut PrepareContext<'_>, built: &Built) -> Result<GpuLod, FrameError> {
+pub(super) fn upload_built(
+    context: &mut PrepareContext<'_>,
+    built: &Built,
+) -> Result<GpuLod, FrameError> {
+    try_upload_built(context, built)?.ok_or_else(|| FrameError::FeaturePreparation {
+        feature: "terrain streaming",
+        reason: "the device memory cannot hold a terrain chunk".into(),
+    })
+}
+
+/// Uploads a built chunk, or `None` when the device memory cannot hold its buffers.
+fn try_upload_built(
+    context: &mut PrepareContext<'_>,
+    built: &Built,
+) -> Result<Option<GpuLod>, FrameError> {
     let mesh = built
         .as_ref()
         .map_err(|error| FrameError::FeaturePreparation {
             feature: "terrain streaming",
             reason: error.to_string(),
         })?;
-    Ok(GpuLod {
+    let census = context.publications().authority().census().clone();
+    let bytes = (mesh.vertices.len() + mesh.indices.len()) as u64;
+    if census
+        .admits(ResourceClass::Mesh, CHUNK_OWNER, bytes)
+        .is_err()
+    {
+        return Ok(None);
+    }
+    Ok(Some(GpuLod {
         vertices: buffer(
             context,
             "terrain chunk vertices",
@@ -463,8 +489,12 @@ fn upload_built(context: &mut PrepareContext<'_>, built: &Built) -> Result<GpuLo
             &mesh.indices,
         ),
         index_count: mesh.index_count,
-    })
+        _counted: Some(census.track_owned(ResourceClass::Mesh, CHUNK_OWNER, bytes)),
+    }))
 }
+
+/// The census owner of streamed terrain chunk buffers.
+const CHUNK_OWNER: &str = "terrain chunks";
 
 fn buffer(
     context: &mut PrepareContext<'_>,
@@ -481,22 +511,31 @@ fn buffer(
     context.upload_buffer(&buffer, 0, bytes);
     buffer
 }
+
 impl SceneGpu {
-    /// Changes whenever the casters a shadow cascade would draw change: placements and
-    /// caster membership, or the resident terrain chunk buffers. Both inputs only
-    /// increase, so the sum never repeats a value a retained cascade was rendered with.
-    pub(crate) fn shadow_caster_generation(&self) -> u64 {
-        let terrain = self
-            .terrain
+    /// Every term only increases, so this value never repeats one a retained cascade was rendered
+    /// with. It changes when placements change, or when camera residency changes while the cascade
+    /// casts camera chunks. A cascade's own chunk list is not counted here: the refresh compares it
+    /// with the list its retained map was rendered with, so churn that returns to that list
+    /// refreshes nothing.
+    pub(crate) fn shadow_caster_generation(&self, index: usize) -> u64 {
+        self.terrain
             .as_ref()
             .and_then(|terrain| terrain.streaming.as_ref())
-            .map_or(0, |streaming| {
-                streaming
-                    .residency
-                    .generation()
-                    .wrapping_add(streaming.casters.borrow().generation())
-            });
-        self.caster_generation().wrapping_add(terrain)
+            .map_or_else(
+                || self.caster_generation(),
+                |streaming| {
+                    let casters = streaming.casters.read();
+                    self.caster_generation()
+                        .wrapping_add(casters.generation(index))
+                },
+            )
+    }
+    /// The chunks cascade `index` casts from, or `None` when it casts the camera's.
+    pub(crate) fn shadow_caster_chunks(&self, index: usize) -> Option<Vec<TerrainChunk>> {
+        let streaming = self.terrain.as_ref()?.streaming.as_ref()?;
+        let casters = streaming.casters.read();
+        casters.drawn(index).map(<[TerrainChunk]>::to_vec)
     }
     pub(crate) fn prepare_frame_geometry(
         &self,
@@ -577,7 +616,7 @@ impl SceneGpu {
 /// Readiness requires the requested sampling threshold, even under budget pressure.
 #[derive(Clone, Debug)]
 pub struct TerrainGeometryRequest {
-    identity: Rc<()>,
+    identity: Arc<()>,
     matrix: glam::Mat4,
     viewport: [u32; 2],
 }

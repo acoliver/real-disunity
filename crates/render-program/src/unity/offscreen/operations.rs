@@ -7,7 +7,17 @@ use worldrunner_render_post::contracts::{ResourceUse, TypedOperation};
 
 use crate::budget::Reservation;
 use crate::ids::{CameraId, TextureId};
-use crate::offscreen::{AdmissionError, AdmittedOffscreen, Export, PendingOffscreen};
+#[cfg(feature = "test-support")]
+use crate::offscreen::OriginalOperationRoster;
+use crate::offscreen::{
+    AdmissionError, AdmittedOffscreen, Export, OperationList, PendingOffscreen,
+};
+#[cfg(feature = "test-support")]
+use worldrunner_render_post::AttachmentLoad;
+#[cfg(feature = "test-support")]
+use worldrunner_render_post::StageId;
+#[cfg(feature = "test-support")]
+use worldrunner_render_post::contracts::{CheckedDraw, RasterId, TypedWork};
 
 use super::counts::DrawCounts;
 use super::error::OffscreenError;
@@ -21,7 +31,7 @@ pub struct OffscreenOperations {
     pub(super) authority: SubmissionAuthority,
     pub(super) lease: FrameLease,
     pub(super) tracker: Tracker,
-    pub(super) operations: Vec<TypedOperation>,
+    pub(super) operations: OperationList,
     pub(super) reads: Vec<ResourceUse>,
     pub(super) exports: Vec<Export>,
     pub(super) shares: Vec<Arc<Reservation>>,
@@ -30,6 +40,11 @@ pub struct OffscreenOperations {
     pub(super) constants_use: ConstantsUse,
     pub(super) planned_draws: usize,
     pub(super) taps: Vec<super::readback::TapRead>,
+    pub(super) terminal: Option<Box<crate::offscreen::TerminalCheck>>,
+    pub(super) terminal_image: Option<super::readback::PendingImage>,
+    pub(super) producer: Option<super::producer::ProducerPlan>,
+    #[cfg(feature = "test-support")]
+    pub(super) original_roster: Option<OriginalOperationRoster>,
 }
 
 /// What a frame's constants took: the buffers they were uploaded into, their bytes, the largest
@@ -199,6 +214,92 @@ pub struct UnmatchedPasses {
 }
 
 impl OffscreenOperations {
+    /// Replaces the original empty authored-clear draw list with one caller-authored checked draw.
+    /// This test-support seam authenticates the original operation before changing only its draw
+    /// list; it does not authenticate shader source, transaction identity, or native execution.
+    #[cfg(feature = "test-support")]
+    pub fn replace_authored_atlas_clear(
+        &mut self,
+        record_index: usize,
+        texture: TextureId,
+        backing: &wgpu::Texture,
+        draw: CheckedDraw,
+    ) -> Result<(), &'static str> {
+        let occurrence = u32::try_from(record_index).map_err(|_| "clear index exceeds RasterId")?;
+        let expected = RasterId::new(StageId::new("offscreen clear", 0), occurrence);
+        let matches: Vec<_> = self
+            .operations
+            .iter()
+            .enumerate()
+            .filter_map(|(index, operation)| {
+                let pass_id = match &operation.work {
+                    TypedWork::Draws { pass, .. }
+                    | TypedWork::Raster(pass)
+                    | TypedWork::Fullscreen { pass, .. } => Some(pass.id),
+                    _ => None,
+                };
+                (operation.id == expected || pass_id == Some(expected)).then_some(index)
+            })
+            .collect();
+        let [operation_index] = matches.as_slice() else {
+            return Err("authored clear ID must select exactly one original operation");
+        };
+        let operation = &mut self.operations[*operation_index];
+        if operation.id != expected
+            || !operation.textures.is_empty()
+            || !operation.buffers.is_empty()
+        {
+            return Err("original operation identity or uses do not match authored clear");
+        }
+        let TypedWork::Draws { pass, draws } = &mut operation.work else {
+            return Err("authored clear is not an original Draws operation");
+        };
+        if pass.id != expected
+            || pass.colors.len() != 1
+            || pass.depth.is_some()
+            || !pass.uses.is_empty()
+            || !pass.bindings.is_empty()
+            || !draws.is_empty()
+        {
+            return Err("original clear pass shape is not the required empty single-color pass");
+        }
+        let Some(Some(color)) = pass.colors.first() else {
+            return Err("original clear has no color slot zero");
+        };
+        let Some(imported) = self.tracker.imported(texture) else {
+            return Err("authored clear backing is not imported");
+        };
+        if imported.color != Some(color.view.allocation())
+            || self.tracker.primary_texture(texture) != Some(backing)
+            || color.view.view().texture() != backing
+            || self.tracker.registry.check_view(&color.view).is_err()
+        {
+            return Err("original clear does not target the independently supplied backing");
+        }
+        let range = color.view.range();
+        if range.mips != (0..1)
+            || range.layers != (0..1)
+            || range.aspect != wgpu::TextureAspect::All
+            || color.view.version() != 1
+            || color.before.is_some()
+            || color.resolve.is_some()
+            || color.load
+                != AttachmentLoad::ClearColor(wgpu::Color {
+                    r: 1.0,
+                    g: 1.0,
+                    b: 0.0,
+                    a: 1.0,
+                })
+            || color.store != wgpu::StoreOp::Store
+        {
+            return Err(
+                "original clear attachment is not exact version-1 opaque yellow Clear+Store",
+            );
+        }
+        draws.push(draw);
+        Ok(())
+    }
+
     /// The camera draws left out because the material's shader has no pass the camera selects.
     /// A renderer without a matching pass is not drawn by that camera; the count keeps a selector
     /// that matches nothing from passing as an empty image.
@@ -399,6 +500,42 @@ impl OffscreenOperations {
         &self.missing
     }
 
+    /// A packet containing only the work appended to a submission boundary.
+    pub fn empty_segment(
+        runtime: &crate::runtime::ProgramRuntime,
+        arena: &crate::runtime::ProgramArena,
+    ) -> Self {
+        Self {
+            device: runtime.device().clone(),
+            authority: runtime.authority().clone(),
+            lease: arena.lease(),
+            tracker: Tracker::new(arena.lease()),
+            operations: OperationList::default(),
+            reads: Vec::new(),
+            exports: Vec::new(),
+            shares: Vec::new(),
+            missing: Vec::new(),
+            counts: DrawCounts::default(),
+            constants_use: ConstantsUse::default(),
+            planned_draws: 0,
+            taps: Vec::new(),
+            terminal: None,
+            terminal_image: None,
+            producer: None,
+            #[cfg(feature = "test-support")]
+            original_roster: None,
+        }
+    }
+
+    pub(super) fn append_tail(&mut self, operation: TypedOperation) {
+        self.operations.push(operation);
+        // Local tails have no paired producer contract. They are compiled with the packet.
+        #[cfg(feature = "test-support")]
+        {
+            self.original_roster = None;
+        }
+    }
+
     /// Hands the operations and their exports to a consumer that admits them on its own frame.
     /// Finish adapter-side reporting, readbacks and exports before handing off the packet.
     #[must_use]
@@ -412,6 +549,16 @@ impl OffscreenOperations {
             reads: self.reads,
             exports: self.exports,
             shares: self.shares,
+            terminal: self.terminal,
+            producer: self
+                .producer
+                .map(|producer| Box::new(producer) as Box<dyn crate::offscreen::PendingProducer>),
+            #[cfg(feature = "test-support")]
+            paired_identity: None,
+            #[cfg(feature = "test-support")]
+            paired_identity_fault: false,
+            #[cfg(feature = "test-support")]
+            original_roster: self.original_roster,
         }
     }
 
@@ -432,6 +579,7 @@ impl OffscreenOperations {
             .map_err(|error| match error {
                 AdmissionError::Contract(error) => error.into(),
                 AdmissionError::Program(error) => error.into(),
+                AdmissionError::Observation(error) => OffscreenError::Refused(error.to_string()),
             })
     }
 }

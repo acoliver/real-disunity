@@ -2,9 +2,8 @@
 //! depth bias that moves what they write and the refusals that name a state or a pass that does
 //! not fit.
 //!
-//! Depth is read back with the `DepthOnly` aspect. A `Depth16Unorm` texel is a code `c` of 16
-//! bits for the depth `c / 65535`, and the expected values are closed forms of the depths the
-//! vertex shaders write.
+//! `Depth32Float` is read back with the `DepthOnly` aspect and compared to closed forms of the
+//! depths the vertex shaders write.
 
 use std::sync::Arc;
 
@@ -41,10 +40,10 @@ fn quad(x0: f32, x1: f32, z0: f32, z1: f32, index: u32) -> vec4<f32> {
     return quad(-1.0, 1.0, 0.75, 0.75, index);
 }
 @vertex fn vs_flat(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
-    return quad(-1.0, 1.0, 20000.0 / 65535.0, 20000.0 / 65535.0, index);
+    return quad(-1.0, 1.0, 0.375, 0.375, index);
 }
 @vertex fn vs_slope(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
-    return quad(-1.0, 1.0, 0.2, 0.6, index);
+    return quad(-1.0, 1.0, 0.25, 0.75, index);
 }
 struct Light { clip: vec4<f32> }
 @group(0) @binding(0) var<uniform> light: Light;
@@ -58,18 +57,9 @@ struct Light { clip: vec4<f32> }
 }
 @fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }";
 
-const D16: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
 const D32: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// The value a depth attachment is cleared to, and so what an undrawn texel holds.
 const CLEARED: f64 = 1.0;
-/// One 16-bit depth step, `1 / 65535`.
-const STEP16: f64 = 1.0 / 65535.0;
-/// The smallest difference a `Depth16Unorm` buffer resolves, `2^-16`, which the constant term of
-/// a depth bias is a multiple of.
-const RESOLVABLE16: f64 = 1.0 / 65536.0;
-/// Half a step for rounding to the nearest code, plus a hundredth of a step for the f32
-/// arithmetic of the interpolated depth and of the bias (about `2^-24` relative, far below it).
-const D16_TOLERANCE: f64 = 0.51 * STEP16;
 /// Interpolating a constant in `f32` is exact up to a few units in the last place.
 const D32_TOLERANCE: f64 = 1.0e-6;
 /// A constant depth that `f32` holds, written by vertices that all have it, reads back as it is.
@@ -181,12 +171,12 @@ fn render(
         });
         record(&mut pass);
     }
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
 }
 
 /// The depths of one pass of `draws`, row by row.
-fn drawn(gpu: &Gpu, format: wgpu::TextureFormat, draws: &[&PreparedProgramDraw]) -> Vec<f64> {
-    let target = gpu.texture(SIZE, format, 1);
+fn drawn(gpu: &Gpu, draws: &[&PreparedProgramDraw]) -> Vec<f64> {
+    let target = gpu.texture(SIZE, D32, 1);
     render(
         gpu,
         &target,
@@ -197,22 +187,19 @@ fn drawn(gpu: &Gpu, format: wgpu::TextureFormat, draws: &[&PreparedProgramDraw])
         },
         |pass| {
             for draw in draws {
-                draw.record(pass);
+                worldrunner_render_program::record::ProgramPass::new(pass)
+                    .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
             }
         },
     );
     read_depth(gpu, &target)
 }
 
-/// The depth plane of a square `Depth16Unorm` or `Depth32Float` texture, rows tightly packed.
+/// The depth plane of a square `Depth32Float` texture, rows tightly packed.
 fn read_depth(gpu: &Gpu, texture: &wgpu::Texture) -> Vec<f64> {
+    assert_eq!(texture.format(), D32);
     let size = texture.width();
-    let texel = match texture.format() {
-        D16 => 2,
-        D32 => 4,
-        other => panic!("{other:?} is not read here"),
-    };
-    let line = size * texel;
+    let line = size * 4;
     let padded = line.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let staging = gpu.device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("depth readback"),
@@ -238,7 +225,7 @@ fn read_depth(gpu: &Gpu, texture: &wgpu::Texture) -> Vec<f64> {
         },
         texture.size(),
     );
-    let index = frame.finish().submit().unwrap();
+    let index = frame.finish().submit().unwrap().index().unwrap();
     staging
         .slice(..)
         .map_async(wgpu::MapMode::Read, |result| result.unwrap());
@@ -252,12 +239,8 @@ fn read_depth(gpu: &Gpu, texture: &wgpu::Texture) -> Vec<f64> {
     staging.unmap();
     mapped
         .chunks_exact(padded as usize)
-        .flat_map(|row| row[..line as usize].chunks_exact(texel as usize))
-        .map(|bytes| match bytes {
-            [low, high] => f64::from(u16::from_le_bytes([*low, *high])) * STEP16,
-            [a, b, c, d] => f64::from(f32::from_le_bytes([*a, *b, *c, *d])),
-            _ => unreachable!("texels are two or four bytes"),
-        })
+        .flat_map(|row| row[..line as usize].chunks_exact(4))
+        .map(|bytes| f64::from(f32::from_le_bytes(bytes.try_into().unwrap())))
         .collect()
 }
 
@@ -286,7 +269,7 @@ fn a_vertex_only_program_writes_the_depth_a_closed_form_predicts() {
 
     // Alone, the near quad writes 0.25 in the two left columns and leaves the cleared depth.
     assert_depths(
-        &drawn(&gpu, D32, &[&near]),
+        &drawn(&gpu, &[&near]),
         |x, _| if x < SIZE / 2 { 0.25 } else { CLEARED },
         D32_TOLERANCE,
         "near",
@@ -294,13 +277,13 @@ fn a_vertex_only_program_writes_the_depth_a_closed_form_predicts() {
     // The far quad covers everything at 0.75, and passes the `Less` test only where nothing nearer
     // was written.
     assert_depths(
-        &drawn(&gpu, D32, &[&near, &far]),
+        &drawn(&gpu, &[&near, &far]),
         |x, _| if x < SIZE / 2 { 0.25 } else { 0.75 },
         D32_TOLERANCE,
         "near then far",
     );
     assert_depths(
-        &drawn(&gpu, D32, &[&far, &near]),
+        &drawn(&gpu, &[&far, &near]),
         |x, _| if x < SIZE / 2 { 0.25 } else { 0.75 },
         D32_TOLERANCE,
         "far then near",
@@ -320,23 +303,42 @@ fn programs(runtime: &ProgramRuntime, entry: &str) -> [GraphicsProgram; 2] {
     ]
 }
 
+fn depth_with_constant_bias(flat_depth: f32, constant: i32) -> f64 {
+    // A flat Depth32Float primitive has zero slope and max z = flat_depth. The WebGPU
+    // depth-bias CTS uses 2^(exponent(max z) - 23), the spacing to the next float at that depth.
+    // The bias here is unclamped.
+    let unit = f64::from(flat_depth.next_up()) - f64::from(flat_depth);
+    f64::from(flat_depth) + f64::from(constant) * unit
+}
+
+fn depth_with_slope_bias(x: u32, scale: f32) -> f64 {
+    // With w = 1 and the default viewport, vs_slope spans [0, SIZE] in window x and
+    // [1/4, 3/4] in depth. Each triangle has dz/dy = 0, so maxDepthSlope = |dz/dx|.
+    // WebGPU samples at x + 1/2 and adds scale * maxDepthSlope (constant and clamp are zero).
+    let (left_depth, right_depth) = (0.25, 0.75);
+    let dz_dx = (right_depth - left_depth) / f64::from(SIZE);
+    let depth = left_depth + (f64::from(x) + 0.5) * dz_dx;
+    depth + f64::from(scale) * dz_dx.abs()
+}
+
 #[test]
 fn depth_bias_moves_the_written_depth_by_the_state_value() {
     let gpu = Gpu::new();
     let mut runtime = gpu.runtime();
-    let signature = depth_only(D16);
-    let flat_depth = 20000.0 * STEP16;
+    let flat_depth = 0.375;
 
+    // wgpu delegates fixed-point bias to the native API, and Metal and Vulkan can differ by a
+    // Depth16Unorm code. Use Depth32Float for the constant term as the WebGPU CTS does. At 3/8
+    // the unit is 2^-25, and adding or subtracting 100 units leaves an exactly representable f32.
     for (index, flat) in programs(&runtime, "vs_flat").iter().enumerate() {
-        // A primitive of constant depth has no slope, so the bias is its constant term alone:
-        // `constant` times the smallest difference the unorm buffer resolves.
         for constant in [0, 100, -100] {
-            let draw = prepare(&mut runtime, flat, &biased(constant, 0.0), signature).unwrap();
-            let want = flat_depth + f64::from(constant) * RESOLVABLE16;
+            let draw =
+                prepare(&mut runtime, flat, &biased(constant, 0.0), depth_only(D32)).unwrap();
+            let want = depth_with_constant_bias(flat_depth, constant);
             assert_depths(
-                &drawn(&gpu, D16, &[&draw]),
+                &drawn(&gpu, &[&draw]),
                 |_, _| want,
-                D16_TOLERANCE,
+                EXACT,
                 &format!("program {index}, constant {constant}"),
             );
         }
@@ -344,15 +346,18 @@ fn depth_bias_moves_the_written_depth_by_the_state_value() {
     // The state is part of the pipeline: three biases, three pipelines for each of two programs.
     assert_eq!(runtime.stats().pipelines_built, 6);
 
-    // A primitive whose depth rises 0.1 a texel along x has the slope 0.1 in every texel, and
-    // the bias adds `slope_scale` times it. Its depth at the centre of column x is 0.25 + 0.1 x.
+    // Integer window edges and half-integer sample centres are exact on the subpixel grid.
+    // The slope (1/8), centre depths, and bias (0 or 1/4) are all binary fractions, so the
+    // float target stores every expected depth exactly, without a UNORM conversion. Bound
+    // raster arithmetic by one Depth32Float ULP at the largest result (15/16, exponent -1).
+    let tolerance = f64::from(f32::EPSILON) / 2.0;
     for (index, slope) in programs(&runtime, "vs_slope").iter().enumerate() {
         for scale in [0.0, 2.0] {
-            let draw = prepare(&mut runtime, slope, &biased(0, scale), signature).unwrap();
+            let draw = prepare(&mut runtime, slope, &biased(0, scale), depth_only(D32)).unwrap();
             assert_depths(
-                &drawn(&gpu, D16, &[&draw]),
-                |x, _| 0.25 + 0.1 * f64::from(x) + f64::from(scale) * 0.1,
-                D16_TOLERANCE,
+                &drawn(&gpu, &[&draw]),
+                |x, _| depth_with_slope_bias(x, scale),
+                tolerance,
                 &format!("program {index}, slope scale {scale}"),
             );
         }
@@ -515,7 +520,7 @@ fn a_program_with_a_fragment_stage_draws_into_a_depth_only_pass_too() {
     )
     .unwrap();
     assert_depths(
-        &drawn(&gpu, D32, &[&draw]),
+        &drawn(&gpu, &[&draw]),
         |x, _| if x < SIZE / 2 { 0.25 } else { CLEARED },
         D32_TOLERANCE,
         "with a fragment stage",
@@ -531,7 +536,10 @@ fn a_depth_only_signature_names_what_it_refuses() {
     assert_eq!(signature.color(), None);
     assert_eq!(signature, TargetSignature::depth_only(D32, 4).unwrap());
     assert_ne!(signature, TargetSignature::depth_only(D32, 1).unwrap());
-    assert_ne!(signature, TargetSignature::depth_only(D16, 4).unwrap());
+    assert_ne!(
+        signature,
+        TargetSignature::depth_only(wgpu::TextureFormat::Depth16Unorm, 4).unwrap()
+    );
 
     assert_eq!(
         TargetSignature::depth_only(wgpu::TextureFormat::Rgba8Unorm, 1).unwrap_err(),
@@ -667,7 +675,10 @@ fn a_vertex_only_program_reads_a_lent_set_that_the_pass_switches_between_draws_a
             |pass| {
                 for group in groups {
                     pass.set_bind_group(0, *group, &[]);
-                    draw.record(pass);
+                    worldrunner_render_program::record::ProgramPass::new(pass).record(
+                        &draw,
+                        &worldrunner_render_program::record::DrawOffsets::NONE,
+                    );
                 }
             },
         );

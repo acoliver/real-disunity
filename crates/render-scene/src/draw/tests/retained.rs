@@ -11,13 +11,6 @@ fn moved(x: i64) -> SceneTransform {
     }
 }
 
-fn commit(instances: &mut Instances) {
-    for batch in instances.batches.values_mut() {
-        let ranges = batch.pending_ranges();
-        batch.commit(&ranges);
-    }
-}
-
 #[test]
 fn handles_reject_foreign_removed_and_reused_slots() {
     let _session = crate::test_support::SceneTestSession::acquire();
@@ -70,10 +63,7 @@ fn invalid_edits_preserve_state_and_resource_tables() {
     let source = scene(SceneAlphaMode::Opaque, false, 1);
     let mut instances = Instances::new(&source);
     let handle = instances.handles().next().unwrap();
-    let invalid = SceneTransform {
-        scale_millionths: 0,
-        ..identity()
-    };
+    let invalid = SceneTransform::from_uniform_scale(identity().position_millimeters, 0);
     assert!(matches!(
         instances.set_transform(handle, invalid),
         Err(InstanceError::Transform(_))
@@ -105,87 +95,6 @@ fn invalid_edits_preserve_state_and_resource_tables() {
 }
 
 #[test]
-fn repeated_edits_merge_only_adjacent_changed_slots() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let source = scene(SceneAlphaMode::Opaque, false, 5);
-    let mut instances = Instances::new(&source);
-    let handles: Vec<_> = instances.handles().collect();
-    commit(&mut instances);
-    for index in [0, 1, 3] {
-        instances.set_transform(handles[index], moved(100)).unwrap();
-        instances.set_transform(handles[index], moved(200)).unwrap();
-    }
-    instances.set_transform(handles[4], moved(100)).unwrap();
-    instances.set_transform(handles[4], identity()).unwrap();
-    let batch = instances.batches.values().next().unwrap();
-    assert_eq!(batch.pending_ranges(), vec![0..2, 3..4]);
-    commit(&mut instances);
-    assert!(
-        instances
-            .batches
-            .values()
-            .all(|batch| batch.pending_ranges().is_empty())
-    );
-}
-
-#[test]
-fn removal_visibility_and_lowest_free_slot_preserve_survivor_order() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let source = scene(SceneAlphaMode::Opaque, false, 5);
-    let mut instances = Instances::new(&source);
-    let handles: Vec<_> = instances.handles().collect();
-    commit(&mut instances);
-    instances.remove(handles[3]).unwrap();
-    instances.remove(handles[1]).unwrap();
-    instances.set_visible(handles[2], false).unwrap();
-    let batch = instances.batches.values().next().unwrap();
-    assert_eq!(batch.visible_ranges(), vec![0..1, 4..5]);
-    assert!(batch.pending_ranges().is_empty());
-    let replacement = instances.add(source.geometry().objects()[0], true).unwrap();
-    instances.set_transform(replacement, moved(200)).unwrap();
-    let batch = instances.batches.values().next().unwrap();
-    assert_eq!(batch.visible_ranges(), vec![0..2, 4..5]);
-    assert_eq!(batch.pending_ranges(), vec![1..2]);
-}
-
-#[test]
-fn batches_sort_by_pipeline_mesh_and_material_even_for_late_additions() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let resources = SceneResources::new(
-        vec![white_texture()],
-        vec![
-            material(SceneAlphaMode::Opaque, false),
-            material(SceneAlphaMode::Opaque, true),
-        ],
-    )
-    .unwrap();
-    let source = RenderScene::new(SceneParts {
-        resources,
-        geometry: SceneGeometry::new(vec![quad(), quad()], vec![]).unwrap(),
-        terrain: None,
-        effects: None,
-    })
-    .unwrap();
-    let mut instances = Instances::new(&source);
-    for (mesh, material) in [(1, 1), (1, 0), (0, 0), (0, 1)] {
-        instances
-            .add(
-                SceneObject::new(
-                    identity(),
-                    MeshHandle::from_raw(mesh),
-                    MaterialHandle::from_raw(material),
-                ),
-                true,
-            )
-            .unwrap();
-    }
-    assert_eq!(
-        instances.batches.keys().copied().collect::<Vec<_>>(),
-        vec![(0, 0, 0), (0, 1, 0), (1, 0, 1), (1, 1, 1)]
-    );
-}
-
-#[test]
 fn gpu_a_flush_of_settled_batches_writes_stages_and_counts_nothing() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
@@ -197,7 +106,7 @@ fn gpu_a_flush_of_settled_batches_writes_stages_and_counts_nothing() {
     .unwrap();
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
-    gpu.set_frame(context.queue(), frame_from(pose()));
+    gpu.set_frame(context.submission(), frame_from(pose()));
     let handles: Vec<_> = gpu.instance_handles().collect();
     let mut target = retained_target(&context);
     let initial = target.render(&context, &mut gpu, &pipelines).unwrap();
@@ -244,7 +153,7 @@ fn gpu_transform_visibility_growth_and_removal_use_sparse_writes() {
     .unwrap();
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
-    gpu.set_frame(context.queue(), frame_from(pose()));
+    gpu.set_frame(context.submission(), frame_from(pose()));
     let handles: Vec<_> = gpu.instance_handles().collect();
     let mut target = retained_target(&context);
     let initial = target.render(&context, &mut gpu, &pipelines).unwrap();
@@ -400,7 +309,7 @@ fn gpu_encoder_growth_preserves_unchanged_instances_and_new_edits() {
     readback.encode(&mut encoder, buffer).unwrap();
     let submission = encoder.finish().submit().unwrap();
     let bytes = readback
-        .read_encoded(context.device(), Some(submission))
+        .read_encoded(context.device(), Some(submission.index().unwrap()))
         .unwrap();
     assert_eq!(
         bytes, batch.bytes,

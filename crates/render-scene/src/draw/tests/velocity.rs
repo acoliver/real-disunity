@@ -137,7 +137,7 @@ fn half_to_f32(bits: u16) -> f32 {
     }
 }
 
-fn read_velocity(context: &GpuContext, texture: &wgpu::Texture) -> Vec<[f32; 2]> {
+pub(super) fn read_velocity(context: &GpuContext, texture: &wgpu::Texture) -> Vec<[f32; 2]> {
     let device = context.device();
     let buffer = device.create_buffer(&BufferDescriptor {
         label: Some("velocity readback"),
@@ -162,7 +162,12 @@ fn read_velocity(context: &GpuContext, texture: &wgpu::Texture) -> Vec<[f32; 2]>
             depth_or_array_layers: 1,
         },
     );
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     map_pixels(device, &buffer)
         .chunks_exact(4)
         .map(|texel| {
@@ -238,7 +243,7 @@ fn velocity_after(
                 frame_from(pose),
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
     }
     let texture = renderer
         .targets()
@@ -534,7 +539,7 @@ fn output_after(
             )
             .unwrap();
         renderer.encode_output(&mut encoder, &view).unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
     }
     Readback::new(
         device,

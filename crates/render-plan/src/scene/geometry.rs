@@ -5,6 +5,7 @@
 //! data. Level indices, triangle lists, and handle references are validated
 //! by construction.
 
+use super::SceneTransform;
 use super::skinning::{SceneSkinInfluence, SkeletonHandle, SkinPoseHandle};
 use crate::scene::error::SceneValidationError;
 use crate::scene::resource::MaterialHandle;
@@ -61,6 +62,20 @@ pub struct SceneVertex {
     pub texcoord_micro: [i64; 2],
 }
 
+impl SceneVertex {
+    /// Tests the quantized frame before any fitting or non-uniform scale is applied.
+    #[must_use]
+    pub fn tangent_frame_is_valid(normal: [i64; 3], [x, y, z, w]: [i64; 4]) -> bool {
+        const MIN_FRAME_SINE: f32 = 1e-6;
+        let unit = |v| (glam::I64Vec3::from_array(v).as_dvec3() / 1_000_000.0).as_vec3();
+        matches!(w, -1_000_000 | 1_000_000)
+            && unit(normal)
+                .try_normalize()
+                .zip(unit([x, y, z]).try_normalize())
+                .is_some_and(|(n, t)| n.cross(t).length_squared() > MIN_FRAME_SINE * MIN_FRAME_SINE)
+    }
+}
+
 /// Closed authored billboard policy of one mesh LOD.
 ///
 /// The renderer semantics of each variant are fixed here so authored LOD
@@ -81,6 +96,7 @@ pub enum BillboardPolicy {
 pub struct SceneMeshLod {
     material_slots: Option<Box<[super::SceneLodMaterialSlot]>>,
     vertex_occlusion_micro: Option<Box<[u32]>>,
+    vertex_colors_rg: Option<Box<[[u8; 2]]>>,
     skin_influences: Option<Box<[SceneSkinInfluence]>>,
     skeleton: Option<SkeletonHandle>,
     card: Option<super::SceneCard>,
@@ -155,6 +171,30 @@ impl SceneMeshLod {
         self.vertex_occlusion_micro.as_deref()
     }
 
+    /// Supplies one authored `[red, green]` UNORM8 pair per vertex in vertex order.
+    /// This stream is independent of baked occlusion.
+    ///
+    /// # Errors
+    /// Returns an error unless the number of pairs equals the number of vertices.
+    pub fn with_vertex_colors_rg(
+        mut self,
+        colors: Vec<[u8; 2]>,
+    ) -> Result<Self, SceneValidationError> {
+        if colors.len() != self.vertices.len() {
+            return Err(SceneValidationError::UnsupportedInput {
+                part: "vertex color count differs from vertex count",
+            });
+        }
+        self.vertex_colors_rg = Some(colors.into_boxed_slice());
+        Ok(self)
+    }
+
+    /// Authored UNORM8 color pairs in vertex order, if supplied.
+    #[must_use]
+    pub fn vertex_colors_rg(&self) -> Option<&[[u8; 2]]> {
+        self.vertex_colors_rg.as_deref()
+    }
+
     pub fn with_card(mut self, card: super::SceneCard) -> Result<Self, SceneValidationError> {
         if self.billboard != Some(card.policy()) {
             return Err(SceneValidationError::UnsupportedInput {
@@ -184,6 +224,7 @@ impl SceneMeshLod {
         let level = Self {
             material_slots: None,
             vertex_occlusion_micro: None,
+            vertex_colors_rg: None,
             skin_influences: None,
             skeleton: None,
             card: None,
@@ -348,6 +389,11 @@ impl SceneMesh {
         &self.lods
     }
 
+    #[cfg(feature = "gltf")]
+    pub(crate) fn vertices_mut(&mut self) -> impl Iterator<Item = &mut SceneVertex> {
+        self.lods.iter_mut().flat_map(|lod| &mut lod.vertices)
+    }
+
     /// Validates chain presence, contiguity, and every level.
     ///
     /// # Errors
@@ -450,56 +496,10 @@ impl SceneRotation {
     }
 }
 
-/// Canonical rigid placement: millimeter position, quantized rotation, uniform scale.
-///
-/// # Coordinate frame
-///
-/// Scene geometry is expressed in the **native right-handed Z-up frame**:
-/// `x` is east, `y` is north, and `z` is elevation. This frame is used
-/// uniformly by [`SceneTransform::position_millimeters`], by
-/// [`SceneRotation`] axes, and by [`SceneVertex::position_millimeters`], so a
-/// transform and the mesh it places always agree.
-///
-/// The frame is deliberately *not* converted to a renderer's Y-up basis here.
-/// Converting per placement would round-trip every coordinate through a basis
-/// change for no gain, and mixing converted transforms with unconverted mesh
-/// vertices is the classic way to ship a mirrored world. A consumer that needs
-/// a Y-up basis must apply the change once, at the view level, as
-/// `B(x, y, z) = (x, z, -y)`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SceneTransform {
-    /// Canonical position in whole millimeters, native Z-up (east, north, elevation).
-    pub position_millimeters: [i64; 3],
-    /// Orientation, normalized to within the quantization tolerance.
-    pub rotation: SceneRotation,
-    /// Strictly positive uniform scale in millionths.
-    pub scale_millionths: u64,
-}
-
-impl SceneTransform {
-    /// Validates rotation normalization and scale positivity.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`SceneValidationError`] when the rotation is unnormalized or
-    /// the scale is zero.
-    pub fn validate(&self) -> Result<(), SceneValidationError> {
-        self.rotation.validate()?;
-        if self.scale_millionths == 0 {
-            return Err(SceneValidationError::RangeViolation {
-                part: "scene transform scale_millionths",
-                minimum: 1,
-                maximum: u64::MAX,
-                observed: 0,
-            });
-        }
-        Ok(())
-    }
-}
-
 /// One ordered scene object: canonical placement plus dense resource handles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SceneObject {
+    light_layer_mask: u32,
     contour_id: u8,
     casts_shadow: bool,
     shadow_only: bool,
@@ -510,9 +510,33 @@ pub struct SceneObject {
     mesh: MeshHandle,
     material: MaterialHandle,
     skin_pose: Option<SkinPoseHandle>,
+    foliage_wind_shape: Option<super::SceneFoliageWindShape>,
 }
 
 impl SceneObject {
+    /// Limits which local lights affect this placement. Zero receives none.
+    #[must_use]
+    pub const fn with_light_layer_mask(mut self, mask: u32) -> Self {
+        self.light_layer_mask = mask;
+        self
+    }
+
+    pub const fn light_layer_mask(&self) -> u32 {
+        self.light_layer_mask
+    }
+
+    /// Overrides bend lengths and strength on foliage wind materials only. The material still
+    /// selects the wind mode and supplies its axis, hinge, bands and phase.
+    #[must_use]
+    pub const fn with_foliage_wind_shape(mut self, shape: super::SceneFoliageWindShape) -> Self {
+        self.foliage_wind_shape = Some(shape);
+        self
+    }
+
+    pub const fn foliage_wind_shape(&self) -> Option<super::SceneFoliageWindShape> {
+        self.foliage_wind_shape
+    }
+
     /// Visible opaque contour membership. Zero disables participation.
     #[must_use]
     pub const fn with_contour_id(mut self, id: u8) -> Self {
@@ -620,6 +644,7 @@ impl SceneObject {
     ) -> Self {
         Self {
             contour_id: 0,
+            light_layer_mask: u32::MAX,
             casts_shadow: true,
             shadow_only: false,
             lod_distance_scale_millionths: None,
@@ -628,6 +653,7 @@ impl SceneObject {
             transform,
             mesh,
             skin_pose: None,
+            foliage_wind_shape: None,
             material,
         }
     }

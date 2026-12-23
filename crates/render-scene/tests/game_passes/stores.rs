@@ -4,8 +4,8 @@
 use super::fixture::{FORMAT, Rig, SIZE, quad_scene};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PrepareContext, PreparedFeature, ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PlanningViews, PrepareContext, PreparedFeature, ResourceRef,
 };
 use worldrunner_render_scene::{
     compositor::{
@@ -64,7 +64,7 @@ impl FrameFeature for PadsFeature {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let plan = self.plan.lock().unwrap();
         let mut declared = Vec::new();
@@ -96,7 +96,13 @@ impl PreparedFeature for PadsFrame {
     fn prepare(&mut self, _context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         Ok(())
     }
-    fn draw(&self, _context: &DrawContext, _pass: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        _pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 fn pad() -> TargetDeclaration {

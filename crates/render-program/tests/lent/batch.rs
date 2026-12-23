@@ -10,9 +10,10 @@ use worldrunner_render_program::module::{
     StageDeclarations, StageKind, StageModule, StageProgram, StageSource,
 };
 use worldrunner_render_program::runtime::{
-    GeometryDraw, GraphicsProgram, Import, ImportTable, ImportedDraw, ImportedGeometry,
-    ImportedIndices, ImportedVertexInput, Keepalive, PassCommands, PipelineDraw, PreparedPipeline,
-    PreparedSet, ProgramRuntime, RuntimeStats, VertexBufferSpec, VertexLayoutSpec,
+    BorrowedGeometry, GeometryDraw, GraphicsProgram, Import, ImportTable, ImportedDraw,
+    ImportedGeometry, ImportedIndices, ImportedVertexInput, Keepalive, PassCommands, PipelineDraw,
+    PreparedPipeline, PreparedSet, ProgramRuntime, RuntimeStats, VertexBufferSpec,
+    VertexLayoutSpec,
 };
 
 use crate::common::{
@@ -268,7 +269,7 @@ fn submit_pass(
         });
         record(&mut pass);
     }
-    frame.finish().submit().unwrap()
+    frame.finish().submit().unwrap().index().unwrap()
 }
 
 fn render_with(
@@ -291,7 +292,7 @@ impl PassCommands for Commands {
     fn set_pipeline(&mut self, _: &wgpu::RenderPipeline) {
         self.0.push("pipeline");
     }
-    fn set_bind_group(&mut self, _: u32, _: &wgpu::BindGroup) {
+    fn set_bind_group(&mut self, _: u32, _: &wgpu::BindGroup, _: &[u32]) {
         self.0.push("group");
     }
     fn set_vertex_buffer(&mut self, _: u32, _: &wgpu::Buffer) {
@@ -305,6 +306,9 @@ impl PassCommands for Commands {
     }
     fn draw_indexed(&mut self, _: Range<u32>, _: i32, _: Range<u32>) {
         self.0.push("draw indexed");
+    }
+    fn draw_indexed_indirect(&mut self, _: &wgpu::Buffer, _: u64) {
+        self.0.push("draw indexed indirect");
     }
 }
 
@@ -366,12 +370,18 @@ fn one_pipeline_bind_serves_many_geometries_with_unchanged_pixels() {
     let baseline = render_with(
         &gpu,
         |frame| separate.iter().for_each(|draw| draw.retain(frame).unwrap()),
-        |pass| separate.iter().for_each(|draw| draw.record(pass)),
+        |pass| {
+            let mut recording = worldrunner_render_program::record::ProgramPass::new(pass);
+            for draw in &separate {
+                recording.record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
+            }
+        },
     );
     assert_eq!(image, baseline);
     let mut commands = Commands::default();
     for draw in &separate {
-        draw.record(&mut commands);
+        worldrunner_render_program::record::ProgramPass::new(&mut commands)
+            .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
     }
     assert_eq!(commands.0.len(), 6 * count);
 }
@@ -592,4 +602,78 @@ fn steady_state_frames_build_nothing() {
     assert_eq!(runtime.cached_modules(), modules);
     assert!(frames.windows(2).all(|pair| pair[0] == pair[1]));
     assert_columns(&frames[0], &[0, 1, 2, 3]);
+}
+
+/// The five words an indexed indirect draw reads, in the order the API reads them.
+fn indirect_args(
+    index_count: u32,
+    instance_count: u32,
+    first_index: u32,
+    base_vertex: i32,
+    first_instance: u32,
+) -> Vec<u8> {
+    [
+        index_count,
+        instance_count,
+        first_index,
+        base_vertex.cast_unsigned(),
+        first_instance,
+    ]
+    .into_iter()
+    .flat_map(u32::to_le_bytes)
+    .collect()
+}
+
+/// An indirect draw of `records` instance records from `args` draws the same columns as the
+/// direct draw of `records`.
+#[test]
+fn an_indexed_indirect_draw_draws_the_instances_its_argument_buffer_names() {
+    let gpu = Gpu::with_optional_features(wgpu::Features::INDIRECT_FIRST_INSTANCE);
+    let mut runtime = gpu.runtime();
+    let (program, layout, shared) = (program(&runtime), layout(), Shared::new(&gpu));
+    let set = tint_set(&gpu, &mut runtime, &program);
+    let pipeline = prepare(&mut runtime, (&program, &set), &layout, &[]);
+    let draw = |args: &wgpu::Buffer, offset: u64| {
+        let layout = &layout;
+        let shared = &shared;
+        let pipeline = &pipeline;
+        render_with(
+            &gpu,
+            |frame| pipeline.retain(frame).unwrap(),
+            |pass| {
+                pipeline.bind(pass);
+                pipeline
+                    .draw_indirect(
+                        pass,
+                        layout,
+                        &[&shared.corners, &shared.instances],
+                        BorrowedGeometry::Indexed {
+                            buffer: &shared.indices,
+                            format: wgpu::IndexFormat::Uint32,
+                            first: 0,
+                            count: 6,
+                            base_vertex: 0,
+                        },
+                        args,
+                        offset,
+                    )
+                    .unwrap();
+            },
+        )
+    };
+    let records = 1..3;
+    let args = gpu.buffer(
+        wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST,
+        &indirect_args(6, records.end - records.start, 0, 0, records.start),
+    );
+    assert_columns(&draw(&args, 0), &[1, 2]);
+
+    // A second record at the second slot draws the same texels.
+    let mut bytes = indirect_args(6, 1, 0, 0, 0);
+    bytes.extend(indirect_args(6, 1, 0, 0, 2));
+    let args = gpu.buffer(
+        wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST,
+        &bytes,
+    );
+    assert_columns(&draw(&args, 20), &[2]);
 }

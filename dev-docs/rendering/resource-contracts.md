@@ -10,6 +10,9 @@
 
 Views select nonempty mip and layer ranges and an applicable aspect from the recorded allocation. Views support D2, D2Array, Cube and CubeArray dimensions; see [typed operations](typed-operations.md) for copies and buffer ranges. Raster attachments select one mip and layer. Validity is tracked per mip, layer and aspect, not per rectangle. A read or load requires a matching initialized import or an earlier stored write. Overwrites invalidate earlier versions, and discarded writes cannot be consumed. A clear initializes only its selected subresource.
 
+When the executor joins registries, it looks up live allocations by native handle and checks that the key and initial version agree.
+If a replaced handle is absent, it also checks the generation-qualified key to catch divergent replacements in clones.
+
 `ResourceRegistry::create` creates storage and records the same `TextureDescriptor::view_formats` declaration. Alternatively, `DeclaredTexture::new` retains the descriptor's declaration alongside its texture; register it with `import_declared`. For foreign textures, await `DeclaredTexture::from_texture(device, texture, descriptor)` with the descriptor used at creation. It cross-checks format, size, mip count, sample count, dimension and usage, then validates each alternate view in a native validation error scope. Descriptor mismatches return `TextureDescriptor`; invented or incompatible alternate declarations return `TextureDeclaration` without returning an invalid checked view. The public import interface accepts no raw alternate-format list.
 
 `view_format` selects the allocation format or a retained alternate, otherwise returning `ViewFormat`. `view` and `view_dimension` keep the allocation format. `CheckedView::format` reports that selected format before native depth/stencil aspect resolution. sRGB views explicitly exclude storage binding and storage atomic usage; `CheckedView::usage` exposes the retained subset. Both access declarations and checked bindings enforce that subset, and storage layouts use the selected format. Attachment pipelines and resolves also match selected view formats, while hazards and versions remain shared across aliases.
@@ -73,3 +76,11 @@ The application already knows where its dependencies, diagnostic boundaries and 
 [Filament FrameGraph](https://google.github.io/filament/notes/framegraph.html) uses declared reads and writes to compile a graph and manage resource lifetimes. These contracts use explicit resource access without implementing a graph compiler. [Bevy's per-view post-processing example](https://github.com/bevyengine/bevy/blob/v0.17.2/examples/shader_advanced/custom_post_processing.rs) separates graph ordering from view-owned targets and bindings; its resource queries do not provide the same exhaustive access validation.
 
 The raster-only entry point retains its existing contract. [Typed operations](typed-operations.md) extend the same registry and validator to mixed raster, fullscreen, compute, upload, copy and readback lists, including checked buffer bindings and dynamic offsets. Sampler registration, pipeline registration and submission ownership remain separate work. Supplied cascade matrices are supported; generic caster collection remains deferred.
+
+## Inspecting operation dependencies
+
+The order edges from `CompiledOperations::dependency_graph()` link consecutive operations, including a final synthetic consumer for detached reads if present. DOT output draws those edges dashed. Solid edges name the hazard and physical allocation ID and generation. A read/write access can participate in more than one hazard.
+
+The graph uses only the packet's authored order and declared accesses. Declared accesses to leased resources can produce hazard edges. The graph does not consult the registry and cannot validate leases. It does not show undeclared external reads or shader side effects.
+
+The graph compares all earlier overlapping uses of each key, including transitive conflicts across intervening writes. Buffer ranges are half-open. Texture ranges use the same mip, layer and aspect overlap rules as validation. Repeated conflicts of one kind on one key between the same operations collapse into one edge. This can cost quadratic time on heavily shared keys. Use it for inspection, never as a liveness proof or permission to reorder work.

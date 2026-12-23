@@ -15,6 +15,20 @@ internal static class HierarchyMessageTests
         private void OnTransformParentChanged() => Parents++;
     }
 
+    private sealed class ParentMarker : MonoBehaviour { }
+
+    private sealed class ParentCache : MonoBehaviour
+    {
+        public ParentMarker? Marker;
+        public int Enables, Disables, ParentChanges;
+        private void OnEnable() { Enables++; ReadParent(); }
+        private void OnDisable() => Disables++;
+        private void OnTransformParentChanged() { ParentChanges++; ReadParent(); }
+        private void ReadParent() => Marker = transform.parent?.GetComponent<ParentMarker>();
+    }
+
+    [ManagedTest("HierarchyMessageTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 25)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -53,7 +67,44 @@ internal static class HierarchyMessageTests
             DisunityHost.CreateGameObject().transform.SetParent(left.transform, false);
             Expect.Equal(2, left.Children, "a script on an inactive object is told nothing");
             Console.WriteLine("PASS: OnTransformChildrenChanged and OnTransformParentChanged follow script changes to the hierarchy");
+
+            ParentCacheFollowsMove();
         }
         finally { DisunityHost.UnloadWorld(); }
+    }
+
+    private static void ParentCacheFollowsMove()
+    {
+        var active = CacheAfterMove(parentActive: true, childActive: true);
+        var inactiveParent = CacheAfterMove(parentActive: false, childActive: true);
+        var inactiveChild = CacheAfterMove(parentActive: true, childActive: false);
+        Expect.Sequence(
+            [("active", true, 1), ("inactive parent", true, 1), ("inactive child", true, 1)],
+            new[] { ("active", active.FoundMarker, active.Changes), ("inactive parent", inactiveParent.FoundMarker, inactiveParent.Changes),
+                ("inactive child", inactiveChild.FoundMarker, inactiveChild.Changes) },
+            "SetParent(true) refreshes the parent cache synchronously (scenario, marker found, notifications)");
+        Console.WriteLine("PASS: SetParent(true) refreshes the parent cache even when the move leaves the child inactive");
+    }
+
+    private static (bool FoundMarker, int Changes) CacheAfterMove(bool parentActive, bool childActive)
+    {
+        var parent = new GameObject("Parent", typeof(RectTransform));
+        var marker = parent.AddComponent<ParentMarker>();
+        parent.SetActive(parentActive);
+        var child = new GameObject("Child", typeof(RectTransform));
+        var cache = child.AddComponent<ParentCache>();
+        Expect.Equal(1, cache.Enables, "AddComponent enables the script on the active root immediately");
+        Expect.That(cache.Marker is null, "the root has no parent marker to cache");
+        child.SetActive(childActive);
+
+        child.transform.SetParent(parent.transform, true);
+        Expect.Equal(parentActive && childActive ? 0 : 1, cache.Disables, "an inactive child has received OnDisable");
+        Expect.Equal(1, cache.Enables, "SetParent did not re-enable the child to refresh the cache");
+        var result = (cache.Marker == marker, cache.ParentChanges);
+        child.transform.SetParent(parent.transform, true);
+        parent.SetActive(true);
+        child.SetActive(true);
+        Expect.Equal(result.ParentChanges, cache.ParentChanges, "same-parent moves and activation send no parent-change callback");
+        return result;
     }
 }

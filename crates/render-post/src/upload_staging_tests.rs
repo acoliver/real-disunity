@@ -55,14 +55,27 @@ pub(crate) fn frames(
             .unwrap();
         pending.push_back(prepared.submit().unwrap());
         if pending.len() >= in_flight {
+            // Wait for the oldest frame twice: `poll` returns when the device has finished its
+            // submission, but the submission lane calls `queue.submit` and then asks for the
+            // frame's staging chunks to be mapped again, and wgpu fires those mapping callbacks
+            // only on a later poll. Draining the lane first guarantees the remap is registered
+            // before the indexed wait, so the poll that returns retires the frame's chunks and
+            // the next frame reuses them instead of creating one.
+            authority.wait_submitted().unwrap();
             device
                 .poll(wgpu::PollType::Wait {
-                    submission_index: pending.pop_front(),
+                    submission_index: pending
+                        .pop_front()
+                        .map(|submitted| submitted.index().unwrap()),
                     timeout: Some(std::time::Duration::from_secs(30)),
                 })
                 .unwrap();
         }
         created.push(authority.upload_staging().chunks_created);
+    }
+    // Callers read `destination` with a submission of their own, after every frame's.
+    if let Some(last) = pending.back() {
+        last.index().unwrap();
     }
     created
 }
@@ -159,6 +172,8 @@ fn an_upload_larger_than_a_chunk_lands_whole_and_is_reused() {
             })
             .unwrap()
             .submit()
+            .unwrap()
+            .index()
             .unwrap();
         assert_eq!(read(&device, &queue, &target), bytes);
     }
@@ -180,6 +195,8 @@ fn an_empty_upload_stages_nothing() {
         })
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     assert_eq!(authority.upload_staging().uploads, 0);
 }

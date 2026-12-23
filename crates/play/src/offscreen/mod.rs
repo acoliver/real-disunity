@@ -19,7 +19,7 @@
 //!    stored textures the managed engine holds ([`Assets`]) and maps the snapshot
 //!    ([`frame::adapt`]) onto an `OffscreenFrame`, with a [`Report`] of what it left out.
 //! 3. [`build`] turns the frame into `OffscreenOperations`; `admit` and
-//!    `SceneGpu::admit_offscreen` then take them as render-program documents.
+//!    `SceneGpu::offer_program_entries` then take them as render-program documents.
 //!
 //! A flush also answers the world's pixel reads in place among the work (see the `pixels` module).
 //!
@@ -54,14 +54,17 @@
 mod adapter;
 mod assets;
 mod bounds;
+mod build_worker;
 mod builtins;
 mod camera;
 mod census;
+mod census_text;
 mod compute;
 mod defaults;
 mod environment;
 mod flush;
 mod frame;
+mod game_buffers;
 mod holdings;
 mod ids;
 mod kernels;
@@ -69,6 +72,7 @@ mod layer_assets;
 mod light_data;
 mod lists;
 mod mesh_draw;
+mod mesh_draw_memory;
 mod mips;
 mod pass_notes;
 mod pixels;
@@ -76,10 +80,14 @@ mod probe;
 mod procedural_draw;
 mod properties;
 mod raster;
+pub(crate) mod raster_origin;
 mod record_names;
+mod record_set;
 mod record_sets;
 mod records;
+mod render_textures;
 mod report;
+mod residency;
 mod screen;
 mod script;
 mod shaders;
@@ -88,15 +96,18 @@ mod stand_ins;
 mod supplied;
 mod taps;
 mod trace;
+mod ui_authoring;
 mod ui_frame;
+mod ui_mesh;
+mod ui_snapshot;
 mod volume_assets;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use adapter::OffscreenAdapter;
-pub(crate) use adapter::Settling;
 pub use adapter::build;
+pub(crate) use adapter::{BuiltOperations, ProducerDiagnostic, Settling};
 pub use assets::AssetError;
 pub use assets::Assets;
 pub use assets::Emptiness;
@@ -106,6 +117,7 @@ pub use assets::sampler_of_stored;
 pub use assets::sampler_of_world;
 pub use assets::texture_of;
 pub use bounds::Bounds;
+pub(crate) use build_worker::BuildWorker;
 pub use builtins::CAMERA_POSITION;
 pub use builtins::MAIN_LIGHT_COLOR;
 pub use builtins::MAIN_LIGHT_POSITION;
@@ -148,14 +160,19 @@ pub use defaults::DefaultTexture;
 pub use defaults::StandInLook;
 pub use environment::SPEC_CUBE0;
 pub use environment::{ReflectionCube, add_environment};
+pub(crate) use flush::AdaptStep;
 pub use flush::BufferWrite;
 pub use flush::FlushError;
 pub use flush::FlushOutcome;
+pub(crate) use flush::FrameBuild;
 pub use flush::OffscreenHost;
+#[cfg(test)]
+pub(crate) use flush::PendingFlush;
 pub use flush::UiRead;
 pub use frame::Adapted;
 pub use frame::Available;
 pub use frame::BLIT_MESH;
+pub(crate) use frame::FrameWork;
 pub use frame::Placed;
 pub use frame::Reclaimed;
 pub use frame::RendererSkip;
@@ -166,6 +183,11 @@ pub use frame::Skip;
 pub use frame::TEST_CLEAR;
 pub use frame::adapt;
 pub use frame::adapt_probing;
+#[cfg(feature = "test-support")]
+pub use frame::{AdaptProducerError, AuthoredProducerRequest, RequestedOutput};
+#[cfg(not(feature = "test-support"))]
+pub(crate) use frame::{AdaptProducerError, AuthoredProducerRequest, RequestedOutput};
+pub(crate) use ids::stored_texture;
 pub use kernels::PlayerKernels;
 pub use pixels::PixelAnswer;
 pub use pixels::REFUSED_BUDGET;
@@ -193,6 +215,7 @@ pub use supplied::SuppliedGlobal;
 pub use supplied::supplied_line;
 pub use trace::Phases;
 pub use trace::WorkTrace;
+pub(crate) use ui_authoring::{UiBatch, UiProgress};
 pub use ui_frame::UiAssets;
 pub use ui_frame::UiFrame;
 pub use ui_frame::atlas_id;

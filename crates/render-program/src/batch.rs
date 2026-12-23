@@ -20,19 +20,22 @@ use crate::state::RenderState;
 /// The commands a recording issues into a pass.
 pub trait PassCommands {
     fn set_pipeline(&mut self, pipeline: &wgpu::RenderPipeline);
-    fn set_bind_group(&mut self, set: u32, group: &wgpu::BindGroup);
+    fn set_bind_group(&mut self, set: u32, group: &wgpu::BindGroup, offsets: &[u32]);
     fn set_vertex_buffer(&mut self, slot: u32, buffer: &wgpu::Buffer);
     fn set_index_buffer(&mut self, buffer: &wgpu::Buffer, format: wgpu::IndexFormat);
     fn draw(&mut self, vertices: Range<u32>, instances: Range<u32>);
     fn draw_indexed(&mut self, indices: Range<u32>, base_vertex: i32, instances: Range<u32>);
+    /// An indexed draw whose five argument words an argument buffer holds at `offset`:
+    /// `index_count`, `instance_count`, `first_index`, `base_vertex`, `first_instance`.
+    fn draw_indexed_indirect(&mut self, buffer: &wgpu::Buffer, offset: u64);
 }
 
 impl PassCommands for wgpu::RenderPass<'_> {
     fn set_pipeline(&mut self, pipeline: &wgpu::RenderPipeline) {
         Self::set_pipeline(self, pipeline);
     }
-    fn set_bind_group(&mut self, set: u32, group: &wgpu::BindGroup) {
-        Self::set_bind_group(self, set, group, &[]);
+    fn set_bind_group(&mut self, set: u32, group: &wgpu::BindGroup, offsets: &[u32]) {
+        Self::set_bind_group(self, set, group, offsets);
     }
     fn set_vertex_buffer(&mut self, slot: u32, buffer: &wgpu::Buffer) {
         Self::set_vertex_buffer(self, slot, buffer.slice(..));
@@ -45,6 +48,9 @@ impl PassCommands for wgpu::RenderPass<'_> {
     }
     fn draw_indexed(&mut self, indices: Range<u32>, base_vertex: i32, instances: Range<u32>) {
         Self::draw_indexed(self, indices, base_vertex, instances);
+    }
+    fn draw_indexed_indirect(&mut self, buffer: &wgpu::Buffer, offset: u64) {
+        wgpu::RenderPass::draw_indexed_indirect(self, buffer, offset);
     }
 }
 
@@ -121,10 +127,10 @@ impl VertexLayoutSpec {
 /// would make one only to record it, calls [`PreparedPipeline::draw_borrowed`] instead.
 #[derive(Clone, Debug)]
 pub struct GeometryDraw {
-    layout: VertexLayoutId,
-    vertex_buffers: Vec<wgpu::Buffer>,
-    geometry: PreparedGeometry,
-    instances: Range<u32>,
+    pub(crate) layout: VertexLayoutId,
+    pub(crate) vertex_buffers: Vec<wgpu::Buffer>,
+    pub(crate) geometry: PreparedGeometry,
+    pub(crate) instances: Range<u32>,
 }
 
 impl GeometryDraw {
@@ -306,6 +312,52 @@ impl PreparedPipeline {
     ) -> Result<(), ProgramError> {
         self.check_layout(geometry.layout)?;
         geometry.record(pass);
+        Ok(())
+    }
+
+    /// Sets the buffers of an indexed draw and issues one indirect draw for the argument words
+    /// the argument buffer holds at `offset`, with the pipeline bound. The argument buffer must
+    /// allow `INDIRECT` usage, and the geometry must be indexed, since an indirect draw reads
+    /// its index count and first index from the argument words.
+    ///
+    /// # Errors
+    /// Fails as [`draw_borrowed`](Self::draw_borrowed) does on a buffer count other than the
+    /// layout's and on geometry that runs past a buffer, and with `GeometryLayoutMismatch` when
+    /// the layout is not the pipeline's. Fails with `IndirectGeometryUnsupported` when the
+    /// geometry is not indexed.
+    pub fn draw_indirect<P: PassCommands + ?Sized>(
+        &self,
+        pass: &mut P,
+        layout: &VertexLayoutSpec,
+        vertex: &[&wgpu::Buffer],
+        geometry: BorrowedGeometry<'_>,
+        args: &wgpu::Buffer,
+        offset: u64,
+    ) -> Result<(), ProgramError> {
+        let BorrowedGeometry::Indexed {
+            buffer,
+            format,
+            first,
+            count,
+            base_vertex,
+        } = geometry
+        else {
+            return Err(ProgramError::IndirectGeometryUnsupported);
+        };
+        let geometry = BorrowedGeometry::Indexed {
+            buffer,
+            format,
+            first,
+            count,
+            base_vertex,
+        };
+        check_draw(layout, vertex, geometry, &(0..1))?;
+        self.check_layout(layout.id)?;
+        for (slot, buffer) in vertex.iter().enumerate() {
+            pass.set_vertex_buffer(u32::try_from(slot).expect("a few buffers"), buffer);
+        }
+        pass.set_index_buffer(buffer, format);
+        pass.draw_indexed_indirect(args, offset);
         Ok(())
     }
 

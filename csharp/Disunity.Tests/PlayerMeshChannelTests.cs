@@ -8,6 +8,8 @@ internal static class PlayerMeshChannelTests
 {
     internal const int Position = 0, Normal = 1, Tangent = 2, Colour = 3, Uv0 = 4, Uv1 = 5, Uv2 = 6;
 
+    [ManagedTest("PlayerMeshChannelTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 40)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();

@@ -6,13 +6,13 @@
 //! their own and its vertex input table in the tail of the program record.
 
 use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use worldrunner_unity_serialized::shader::{Pass, Shader};
+use worldrunner_unity_serialized::shader::{ParsedShader, Pass, Shader};
 use worldrunner_unity_serialized::shader_parameters::{
     VariantParameters, read_bind_channels, read_parameters,
 };
-use worldrunner_unity_serialized::shader_program::BindChannels;
+use worldrunner_unity_serialized::shader_program::{BindChannels, Program};
 use worldrunner_unity_serialized::shader_records::{
     ProgramEntry, SPIRV_PROGRAM, program_table, read_record, vulkan_stages,
 };
@@ -22,13 +22,13 @@ use worldrunner_unity_serialized::{SerializedError, smolv};
 
 use crate::module::entry_point_names;
 use crate::unity::module::{ModuleError, StageKind, StageModule, StageProgram};
-use crate::unity::variant::{declared_player_keywords, select_variant};
+use crate::unity::variant::{VariantTable, declared_player_keywords};
 
 /// Unity's `ShaderPropertyType` of a texture property.
 const TEXTURE_PROPERTY: i32 = 4;
 
 /// Which pass of the shader a draw runs. The crate names no tag key and no tag value.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub enum PassSelector {
     /// The pass at this position in the first sub-shader, as a blit names it.
     Index(usize),
@@ -98,13 +98,18 @@ pub struct Resolved {
     pub variant: Arc<Variant>,
 }
 
-/// A decoded shader and the decompressed chunks of its Vulkan platform. Variants are decoded and
-/// prepared when first resolved, then kept.
+type PlayerVariants = VariantTable<(u32, u32)>;
+
+/// A decoded shader and the decompressed chunks of its Vulkan platform. Each pass pairs its
+/// variant records and computes keyword groups on first use. Shader stages are prepared on
+/// first use of each selected variant.
 pub struct ProgramShader {
-    shader: Shader,
+    shader: ParsedShader,
     chunks: Vec<Vec<u8>>,
     table: Vec<ProgramEntry>,
     states: Vec<Arc<ShaderState>>,
+    player_variants: Vec<OnceLock<Result<PlayerVariants, String>>>,
+    built_in_variant: Option<Arc<Variant>>,
     variants: HashMap<(usize, u32), Arc<Variant>>,
 }
 
@@ -130,26 +135,77 @@ impl ProgramShader {
             .flat_map(|sub| &sub.passes)
             .map(|pass| Arc::new(pass.state.clone()))
             .collect();
+        let player_variants = shader
+            .parsed
+            .sub_shaders
+            .first()
+            .into_iter()
+            .flat_map(|sub| &sub.passes)
+            .map(|_| OnceLock::new())
+            .collect();
         Ok(Self {
-            shader,
+            shader: shader.parsed,
             chunks,
             table,
             states,
+            player_variants,
+            built_in_variant: None,
             variants: HashMap::new(),
         })
+    }
+
+    /// Registers an already prepared, keyword-free pass with the ordinary pass selector.
+    pub(super) fn from_builtin(shader: ParsedShader, variant: Variant) -> Self {
+        let state = Arc::new(shader.sub_shaders[0].passes[0].state.clone());
+        Self {
+            shader,
+            chunks: Vec::new(),
+            table: Vec::new(),
+            states: vec![state],
+            player_variants: Vec::new(),
+            built_in_variant: Some(Arc::new(variant)),
+            variants: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn visit_state_properties(&self, mut visit: impl FnMut(&str)) {
+        for state in &self.states {
+            visit_state_properties(state, &mut visit);
+        }
+    }
+
+    pub(super) fn visit_pass_state_properties(&self, pass: usize, mut visit: impl FnMut(&str)) {
+        visit_state_properties(&self.states[pass], &mut visit);
+    }
+
+    /// Visits the keywords the same prepared table used by `choose_variant` considers.
+    /// All required-group members in this table also appear in its declared keywords.
+    pub(super) fn visit_pass_keywords(
+        &self,
+        pass: usize,
+        mut visit: impl FnMut(&str),
+    ) -> Option<()> {
+        if self.built_in_variant.is_none() {
+            let variants = self.player_variants.get(pass)?.get()?.as_ref().ok()?;
+            for index in variants.declared() {
+                if let Some(name) = self.shader.keyword_names.get(usize::from(*index)) {
+                    visit(name);
+                }
+            }
+        }
+        Some(())
     }
 
     /// The name the shader source declares.
     #[must_use]
     pub fn name(&self) -> &str {
-        &self.shader.parsed.name
+        &self.shader.name
     }
 
     /// The passes of the first sub-shader.
     #[must_use]
     pub fn pass_count(&self) -> usize {
         self.shader
-            .parsed
             .sub_shaders
             .first()
             .map_or(0, |sub| sub.passes.len())
@@ -161,7 +217,6 @@ impl ProgramShader {
     pub fn pass_tags(&self, key: &str) -> (usize, Vec<String>) {
         let passes = self
             .shader
-            .parsed
             .sub_shaders
             .first()
             .map_or(&[][..], |sub| sub.passes.as_slice());
@@ -187,7 +242,6 @@ impl ProgramShader {
     #[must_use]
     pub fn declares_texture(&self, name: &str) -> bool {
         self.shader
-            .parsed
             .properties
             .iter()
             .any(|property| property.kind == TEXTURE_PROPERTY && property.name == name)
@@ -213,13 +267,10 @@ impl ProgramShader {
         keywords: &[&str],
     ) -> Result<Resolved, ResolveError> {
         let pass = self.pass_index(selector)?;
-        let (blob, parameters) = self.choose_variant(pass, keywords)?;
-        let variant = if let Some(variant) = self.variants.get(&(pass, blob)) {
-            variant.clone()
+        let (blob, variant) = if let Some(variant) = &self.built_in_variant {
+            (0, variant.clone())
         } else {
-            let built = Arc::new(self.build(pass, blob, parameters)?);
-            self.variants.insert((pass, blob), built.clone());
-            built
+            self.resolve_player_variant(pass, keywords)?
         };
         Ok(Resolved {
             pass,
@@ -229,9 +280,24 @@ impl ProgramShader {
         })
     }
 
+    fn resolve_player_variant(
+        &mut self,
+        pass: usize,
+        keywords: &[&str],
+    ) -> Result<(u32, Arc<Variant>), ResolveError> {
+        let (blob, parameters) = self.choose_variant(pass, keywords)?;
+        let variant = if let Some(variant) = self.variants.get(&(pass, blob)) {
+            variant.clone()
+        } else {
+            let built = Arc::new(self.build(pass, blob, parameters)?);
+            self.variants.insert((pass, blob), built.clone());
+            built
+        };
+        Ok((blob, variant))
+    }
+
     fn passes(&self) -> Result<&[Pass], ResolveError> {
         self.shader
-            .parsed
             .sub_shaders
             .first()
             .map(|sub| sub.passes.as_slice())
@@ -270,26 +336,20 @@ impl ProgramShader {
             keywords: keywords.iter().map(|&k| k.to_owned()).collect(),
             reason,
         };
-        let names = &self.shader.parsed.keyword_names;
+        let variants = self.player_variants[pass]
+            .get_or_init(|| player_variants(program).map_err(|error| error.to_string()))
+            .as_ref()
+            .map_err(|reason| no_variant(reason.clone()))?;
+        let names = &self.shader.keyword_names;
         let enabled: BTreeSet<u16> = keywords
             .iter()
             .filter_map(|keyword| names.iter().position(|name| name == keyword))
             .filter_map(|index| u16::try_from(index).ok())
             .collect();
-        let pairs: Vec<_> = program
-            .variant_blobs()
-            .map_err(|error| no_variant(error.to_string()))?
-            .into_iter()
-            .filter(|(variant, _)| variant.gpu_program_type == SPIRV_PROGRAM)
-            .collect();
-        let (variant, parameters) = select_variant(
-            &pairs,
-            |(variant, _)| variant.keyword_indices.as_slice(),
-            &declared_player_keywords(pairs.iter().map(|(variant, _)| *variant)),
-            &enabled,
-        )
-        .map_err(|error| no_variant(error.to_string()))?;
-        Ok((variant.blob_index, *parameters))
+        variants
+            .select(&enabled)
+            .copied()
+            .map_err(|error| no_variant(error.to_string()))
     }
 
     fn entry(&self, index: u32) -> Option<&[u8]> {
@@ -353,6 +413,21 @@ impl ProgramShader {
     }
 }
 
+fn player_variants(program: &Program) -> Result<PlayerVariants, SerializedError> {
+    let pairs = program
+        .variant_blobs()?
+        .into_iter()
+        .filter(|(variant, _)| variant.gpu_program_type == SPIRV_PROGRAM);
+    let declared = declared_player_keywords(pairs.clone().map(|(variant, _)| variant));
+    let entries = pairs.map(|(variant, parameters)| {
+        (
+            variant.keyword_indices.as_slice(),
+            (variant.blob_index, parameters),
+        )
+    });
+    Ok(VariantTable::new(entries, declared))
+}
+
 fn tag<'a>(pass: &'a Pass, key: &str) -> Option<&'a str> {
     pass.state
         .tags
@@ -402,4 +477,58 @@ fn stage_words(record: &[u8]) -> Result<RecordStages, SerializedError> {
 fn entry_point(words: &[u32]) -> Option<String> {
     let mut names = entry_point_names(words);
     (names.len() == 1).then(|| names.remove(0))
+}
+
+/// Include every named value that the resolver can read, even after a default that would fail.
+fn visit_state_properties(state: &ShaderState, visit: &mut impl FnMut(&str)) {
+    let mut visit_value = |value: &worldrunner_unity_serialized::shader_state::StateValue| {
+        if let Some(name) = &value.property {
+            visit(name);
+        }
+    };
+    let depth = &state.depth;
+    let stencil = &state.stencil;
+    let fog = &state.fog;
+    for value in [
+        &depth.clip,
+        &depth.test,
+        &depth.write,
+        &depth.cull,
+        &depth.conservative,
+        &depth.offset_factor,
+        &depth.offset_units,
+        &depth.alpha_to_mask,
+        &stencil.read_mask,
+        &stencil.write_mask,
+        &stencil.reference,
+        &fog.start,
+        &fog.end,
+        &fog.density,
+    ]
+    .into_iter()
+    .chain(&fog.color)
+    {
+        visit_value(value);
+    }
+    for ops in [&stencil.both, &stencil.front, &stencil.back] {
+        for value in [&ops.pass, &ops.fail, &ops.z_fail, &ops.compare] {
+            visit_value(value);
+        }
+    }
+    for blend in &state.blend {
+        for value in [
+            &blend.src,
+            &blend.dst,
+            &blend.src_alpha,
+            &blend.dst_alpha,
+            &blend.op,
+            &blend.op_alpha,
+            &blend.color_mask,
+        ] {
+            visit_value(value);
+        }
+    }
+    if let Some(name) = &fog.color_property {
+        visit(name);
+    }
 }

@@ -6,8 +6,6 @@
 //! so [`GpuFlush`] can call the same engine image that the managed code is running in.
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use libloading::Library;
-
 use crate::{DisunityHost, HostError, native};
 
 type R = native::DisunityResult;
@@ -19,76 +17,11 @@ pub type GpuFlushHandler = Box<dyn FnMut(&mut GpuFlush<'_>) -> Result<(), String
 /// The function the engine image calls to flush; see `disunity_gpu_flush_register`.
 type Trampoline = unsafe extern "C" fn(u64, u64, *mut u8, u32, *mut u32) -> R;
 
-/// The engine functions a flush calls, resolved once from the image the host retains.
-pub(crate) struct Calls {
-    pub(crate) snapshot: crate::graphics_snapshot::SnapshotCall,
-    pub(crate) shader:
-        unsafe extern "C" fn(u64, u64, *mut native::DisunityShaderInfo, *mut u8) -> R,
-    pub(crate) material: unsafe extern "C" fn(u64, u64, *mut native::DisunityMaterialInfo) -> R,
-    pub(crate) render_texture:
-        unsafe extern "C" fn(u64, u64, *mut native::DisunityRenderTexture) -> R,
-    pub(crate) property:
-        unsafe extern "C" fn(u64, u32, u64, *const u8, u32, *mut native::DisunityPropertyRead) -> R,
-    pub(crate) keyword: unsafe extern "C" fn(u64, u32, u64, *const u8, u32, *mut u32) -> R,
-    pub(crate) compute_shader: unsafe extern "C" fn(
-        u64,
-        u64,
-        *mut native::DisunityComputeShaderInfo,
-        *mut native::DisunityComputeKernel,
-        *mut u8,
-    ) -> R,
-    pub(crate) buffer_info:
-        unsafe extern "C" fn(u64, u64, *mut native::DisunityComputeBufferInfo) -> R,
-    pub(crate) buffer_write: unsafe extern "C" fn(u64, u64, u64, *const u8, u32) -> R,
-    pub(crate) kernel_size: unsafe extern "C" fn(u64, u64, u32, u32, u32, u32) -> R,
-    pub(crate) pixels_write: unsafe extern "C" fn(u64, u64, *const f32, u32) -> R,
-    pub(crate) mesh_channels: crate::mesh_channels::Read,
-    pub(crate) texture: crate::textures::Read,
-    pub(crate) sampler: crate::textures::SamplerRead,
-    error_take: unsafe extern "C" fn(u64, *mut native::DisunityBuffer) -> R,
-    buffer_copy: unsafe extern "C" fn(u64, *mut u8, u32, *mut u32) -> R,
-    buffer_free: unsafe extern "C" fn(u64) -> R,
-}
-
-/// Resolves a symbol of the image the host retains.
-pub(crate) fn symbol<T: Copy>(library: &Library, name: &'static [u8]) -> Result<T, HostError> {
-    // SAFETY: the caller names the exported function the type `T` describes.
-    unsafe {
-        library.get::<T>(name).map(|symbol| *symbol).map_err(|_| {
-            HostError::MissingSymbol(String::from_utf8_lossy(name).trim_end_matches('\0').into())
-        })
-    }
-}
-
-impl Calls {
-    fn load(library: &Library) -> Result<Self, HostError> {
-        Ok(Self {
-            snapshot: symbol(library, b"disunity_graphics_snapshot\0")?,
-            shader: symbol(library, b"disunity_shader_read\0")?,
-            material: symbol(library, b"disunity_material_read\0")?,
-            render_texture: symbol(library, b"disunity_render_texture_read\0")?,
-            property: symbol(library, b"disunity_shader_property_read\0")?,
-            keyword: symbol(library, b"disunity_shader_keyword_read\0")?,
-            compute_shader: symbol(library, b"disunity_compute_shader_read\0")?,
-            buffer_info: symbol(library, b"disunity_compute_buffer_info\0")?,
-            buffer_write: symbol(library, b"disunity_compute_buffer_write\0")?,
-            kernel_size: symbol(library, b"disunity_compute_kernel_size_write\0")?,
-            pixels_write: symbol(library, b"disunity_render_texture_pixels_write\0")?,
-            mesh_channels: symbol(library, b"disunity_mesh_channels_read\0")?,
-            texture: symbol(library, b"disunity_texture_read\0")?,
-            sampler: symbol(library, b"disunity_texture_sampler_read\0")?,
-            error_take: symbol(library, b"disunity_error_take\0")?,
-            buffer_copy: symbol(library, b"disunity_buffer_copy\0")?,
-            buffer_free: symbol(library, b"disunity_buffer_free\0")?,
-        })
-    }
-}
-
-/// What a flush handler can do to the world being flushed. Every method goes through the engine
-/// image's ABI, so it sees what the managed engine has stored and what the handler wrote before.
+/// What a flush handler can do to the world being flushed. The handler reads the same world that
+/// managed code updated, including any writes made earlier in this flush.
 pub struct GpuFlush<'a> {
     pub(crate) world: u64,
-    pub(crate) calls: &'a Calls,
+    _flush: std::marker::PhantomData<&'a ()>,
 }
 
 impl GpuFlush<'_> {
@@ -103,16 +36,21 @@ impl GpuFlush<'_> {
             return Ok(());
         }
         let mut owned = native::DisunityBuffer::default();
-        let taken = unsafe { (self.calls.error_take)(self.world, &mut owned) };
+        let taken = unsafe { crate::ffi::buffers::disunity_error_take(self.world, &mut owned) };
         if taken.code != 0 {
             return Err(HostError::Abi(taken.code));
         }
         let mut bytes = vec![0; owned.length as usize];
         let mut written = 0;
         let copied = unsafe {
-            (self.calls.buffer_copy)(owned.handle, bytes.as_mut_ptr(), owned.length, &mut written)
+            crate::ffi::buffers::disunity_buffer_copy(
+                owned.handle,
+                bytes.as_mut_ptr(),
+                owned.length,
+                &mut written,
+            )
         };
-        let freed = unsafe { (self.calls.buffer_free)(owned.handle) };
+        let freed = crate::ffi::buffers::disunity_buffer_free(owned.handle);
         if copied.code != 0 || freed.code != 0 || written != owned.length {
             return Err(HostError::Abi(2));
         }
@@ -124,10 +62,9 @@ impl GpuFlush<'_> {
     }
 }
 
-/// The registered handler and the functions it uses. The engine image holds a pointer to it, so
-/// it lives on the heap until the host replaces or drops it.
+/// The registered handler. The engine image holds a pointer to it, so it lives on the heap until
+/// the host replaces or drops it.
 pub(crate) struct FlushContext {
-    calls: Calls,
     handler: GpuFlushHandler,
 }
 
@@ -143,7 +80,7 @@ unsafe extern "C" fn trampoline(
     let context = unsafe { &mut *(user as *mut FlushContext) };
     let mut flush = GpuFlush {
         world,
-        calls: &context.calls,
+        _flush: std::marker::PhantomData,
     };
     let outcome = catch_unwind(AssertUnwindSafe(|| (context.handler)(&mut flush)));
     let text = match outcome {
@@ -171,8 +108,7 @@ impl DisunityHost {
     /// The handler applies to the world of the running slice and to the worlds of later slices,
     /// including a slice whose managed code reads back results while it loads.
     pub fn set_gpu_flush(&mut self, handler: GpuFlushHandler) -> Result<(), HostError> {
-        let calls = Calls::load(&self._library)?;
-        let context = Box::into_raw(Box::new(FlushContext { calls, handler }));
+        let context = Box::into_raw(Box::new(FlushContext { handler }));
         if let Err(error) = self.register_everywhere(context) {
             // SAFETY: the engine image never kept this pointer, or was told to forget it.
             drop(unsafe { Box::from_raw(context) });
@@ -198,7 +134,7 @@ impl DisunityHost {
 
     fn register_default(&self, context: *mut FlushContext) -> Result<(), HostError> {
         let register: unsafe extern "C" fn(Option<Trampoline>, u64) -> R =
-            symbol(&self._library, b"disunity_gpu_flush_register_default\0")?;
+            crate::ffi::gpu_flush::disunity_gpu_flush_register_default;
         let callback = (!context.is_null()).then_some(trampoline as Trampoline);
         let result = unsafe { register(callback, context as u64) };
         if result.code == 0 {
@@ -211,7 +147,7 @@ impl DisunityHost {
     /// Registers the context (or nothing, for null) with the engine image for `world`.
     fn register_flush(&self, world: u64, context: *mut FlushContext) -> Result<(), HostError> {
         let register: unsafe extern "C" fn(u64, Option<Trampoline>, u64) -> R =
-            symbol(&self._library, b"disunity_gpu_flush_register\0")?;
+            crate::ffi::gpu_flush::disunity_gpu_flush_register;
         let callback = (!context.is_null()).then_some(trampoline as Trampoline);
         let result = unsafe { register(world, callback, context as u64) };
         if result.code == 0 {

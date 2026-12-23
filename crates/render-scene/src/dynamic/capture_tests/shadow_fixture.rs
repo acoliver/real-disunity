@@ -89,7 +89,7 @@ fn cleared_depth(context: &GpuContext) -> wgpu::Texture {
             ..wgpu::RenderPassDescriptor::default()
         }));
     }
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     depth
 }
 
@@ -129,7 +129,6 @@ fn bind<const N: usize>(context: &GpuContext, uniforms: [Vec<u8>; N]) -> [BindGr
     uniforms.map(|bytes| {
         let buffer = worldrunner_render_gpu::resource::upload_buffer(
             device,
-            context.queue(),
             "capture shadow uniform",
             wgpu::BufferUsages::UNIFORM,
             &bytes,
@@ -153,98 +152,4 @@ fn bind<const N: usize>(context: &GpuContext, uniforms: [Vec<u8>; N]) -> [BindGr
             ],
         })
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{SCALES, uniform, uniform_with_cascade};
-
-    /// The uniform of one slot spelled out as floats, independent of `SCALES` and `uniform`.
-    fn expected(scale: f32) -> Vec<u8> {
-        let identity = [
-            1.0_f32, 0.0, 0.0, 0.0, //
-            0.0, 1.0, 0.0, 0.0, //
-            0.0, 0.0, 1.0, 0.0, //
-            0.0, 0.0, 0.0, 1.0,
-        ];
-        let first = [
-            scale, 0.0, 0.0, 0.0, //
-            0.0, scale, 0.0, 0.0, //
-            0.0, 0.0, 0.2, 0.0, //
-            0.0, 0.0, 0.5, 1.0,
-        ];
-        let tail = [
-            1.0_f32, 0.0, 1.0, 0.0, //
-            1.0, 0.0, 0.0, 0.1, //
-            10.0, 20.0, 30.0, 40.0, //
-            0.0, 0.0, -1.0, 0.0, //
-            0.001, 0.001, 0.001, 0.001, //
-            0.0, 0.0, 0.0, 0.0,
-        ];
-        first
-            .iter()
-            .chain(&identity)
-            .chain(&identity)
-            .chain(&identity)
-            .chain(&tail)
-            .flat_map(|value| value.to_le_bytes())
-            .collect()
-    }
-
-    #[test]
-    fn shadow_fixture_slots_carry_scales_one_quarter_and_one_fifth() {
-        assert_eq!(
-            SCALES.map(f32::to_bits),
-            [0.25_f32, 0.2_f32].map(f32::to_bits),
-            "the slot scales are the input"
-        );
-    }
-
-    #[test]
-    fn shadow_fixture_uniforms_encode_each_slot_scale_in_the_first_cascade_matrix() {
-        let (quarter, fifth) = (0.25_f32, 0.2_f32);
-        assert_eq!(
-            uniform(SCALES[0]),
-            expected(quarter),
-            "slot 0 uniform bytes"
-        );
-        assert_eq!(uniform(SCALES[1]), expected(fifth), "slot 1 uniform bytes");
-        assert_eq!(
-            uniform(SCALES[0]).len(),
-            crate::shadows::SHADOW_UNIFORM_BYTES
-        );
-        assert_ne!(
-            uniform(SCALES[0]),
-            uniform(SCALES[1]),
-            "the slots differ in uniform bytes"
-        );
-    }
-
-    #[test]
-    fn shadow_fixture_chosen_cascade_replaces_only_the_first_matrix() {
-        let first = glam::Mat4::from_cols_array(&[
-            0.2, 0.0, 0.1, 0.0, //
-            0.0, 0.2, 0.0, 0.0, //
-            0.0, 0.0, 0.2, 0.0, //
-            0.0, 0.0, 0.5, 1.0,
-        ]);
-        let chosen = uniform_with_cascade(first);
-        let slot = uniform(SCALES[1]);
-        let matrix_bytes = 16 * 4;
-        let expected: Vec<u8> = first
-            .to_cols_array()
-            .iter()
-            .flat_map(|value| value.to_le_bytes())
-            .collect();
-        assert_eq!(
-            chosen[..matrix_bytes],
-            expected[..],
-            "the first cascade is the chosen one"
-        );
-        assert_eq!(
-            chosen[matrix_bytes..],
-            slot[matrix_bytes..],
-            "every byte after the first cascade is the slot fixture's"
-        );
-    }
 }

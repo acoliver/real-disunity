@@ -4,7 +4,9 @@
 //! celestial meshes, snapshots, water, reflections), so the frame is collected first and
 //! ordered here. The render-post executor runs the list it is given in the order it is
 //! given; nothing downstream sorts.
-use worldrunner_render_post::{GamePlace, PassDeclaration, PassSlot};
+#[cfg(test)]
+use worldrunner_render_post::GamePlace;
+use worldrunner_render_post::{FeatureDeclaration, PassDeclaration, PassSlot};
 
 /// Where a role sits in the forward frame, as `(stage, layer)`.
 ///
@@ -23,7 +25,9 @@ use worldrunner_render_post::{GamePlace, PassDeclaration, PassSlot};
 /// 10. visible contour IDs, then the opaque colour and depth snapshots
 /// 11. the game's passes after the opaque snapshots
 /// 12. water, then the water mask
-/// 13. transparent alpha (rejected by validation today)
+///     With stock mesh blends, the reflection snapshot, pyramid, trace, mips and resolve
+///     run here, before alpha.
+/// 13. transparent alpha, by occurrence
 /// 14. the post-water depth
 /// 15. the game's passes after the transparent passes
 /// 16. the reflection depth pyramid, by level
@@ -34,40 +38,30 @@ use worldrunner_render_post::{GamePlace, PassDeclaration, PassSlot};
 /// The game's passes are the only roles whose place is not their position in the `PassSlot`
 /// enum; within one place they keep the order of their entries' occurrences.
 pub(crate) const fn forward_position(slot: PassSlot) -> (u8, u32) {
-    match slot {
-        PassSlot::ShadowCasters(layer) => (0, layer),
-        PassSlot::DepthNormalPrepass => (1, 0),
-        PassSlot::Game(GamePlace::AfterDepthPrepass) => (1, 1),
-        PassSlot::DepthPyramid(level) => (2, level),
-        PassSlot::OcclusionMetadata(level) => (3, level),
-        PassSlot::Ssao => (4, 0),
-        PassSlot::SsaoBlurHorizontal => (5, 0),
-        PassSlot::SsaoBlur => (6, 0),
-        PassSlot::Celestial => (7, 0),
-        PassSlot::Game(GamePlace::BeforeOpaque) => (8, 0),
-        PassSlot::Opaque => (9, 0),
-        PassSlot::Game(GamePlace::AfterOpaque) => (10, 0),
-        PassSlot::ContourIds => (11, 0),
-        PassSlot::AfterOpaqueSnapshot => (11, 1),
-        PassSlot::AfterOpaqueDepth => (12, 0),
-        PassSlot::Game(GamePlace::AfterOpaqueSnapshots) => (12, 1),
-        PassSlot::TransparentWater => (13, 0),
-        PassSlot::TransparentWaterMask => (14, 0),
-        PassSlot::TransparentAlpha => (15, 0),
-        PassSlot::AfterWaterDepth => (16, 0),
-        PassSlot::Game(GamePlace::AfterTransparent) => (17, 0),
-        PassSlot::ReflectionDepthPyramid(level) => (18, level),
-        PassSlot::ReflectionTrace => (19, 0),
-        PassSlot::ReflectionMip(level) => (20, level),
-        PassSlot::ScreenSpaceAfterTransparent => (21, 0),
-        PassSlot::Game(GamePlace::BeforePost) => (22, 0),
-    }
+    slot.forward_position()
 }
 
 /// Puts the collected passes of one forward frame into execution order. Entries of the same
 /// role keep their occurrence order.
 pub(super) fn forward_order(passes: &mut [PassDeclaration]) {
-    passes.sort_by_key(|pass| (forward_position(pass.slot), pass.occurrence));
+    with_pre_alpha_reflections(passes, None);
+}
+
+/// The SSR planner supplies the entries it owns when composing before mesh alpha. Other
+/// occurrences of the same roles keep their regular forward positions.
+pub(super) fn with_pre_alpha_reflections(
+    passes: &mut [PassDeclaration],
+    early: Option<&FeatureDeclaration>,
+) {
+    passes.sort_by_key(|pass| {
+        let pre_alpha = early.is_some_and(|stock| {
+            stock
+                .passes
+                .iter()
+                .any(|stock| stock.entry() == pass.entry())
+        });
+        (pass.slot.forward_order(pre_alpha), pass.occurrence)
+    });
 }
 
 #[cfg(test)]
@@ -409,6 +403,56 @@ mod tests {
                 PassEntry::nth(PassSlot::ContourIds, 1),
                 PassEntry::new(PassSlot::AfterOpaqueSnapshot),
             ]
+        );
+    }
+
+    fn reflection_declaration(slots: impl IntoIterator<Item = PassSlot>) -> FeatureDeclaration {
+        FeatureDeclaration {
+            passes: slots
+                .into_iter()
+                .map(worldrunner_render_post::FeaturePass::new)
+                .collect(),
+            effects: vec!["SSR"],
+        }
+    }
+
+    #[test]
+    fn stock_ssr_orders_early_without_moving_a_caller_late_reflection_trace() {
+        use PassSlot::*;
+        use worldrunner_render_post::PassEntry;
+        let stock = PassEntry::new;
+        let caller_trace = PassEntry::nth(ReflectionTrace, 7);
+        let caller_mip = stock(ReflectionMip(2));
+        let caller_resolve = PassEntry::nth(ReflectionResolve, 7);
+        let caller_depth = PassEntry::nth(ReflectionDepthPyramid(0), 7);
+        let late_producer = stock(Game(GamePlace::AfterTransparent));
+        let late_depth = stock(AfterWaterDepth);
+        let alpha = PassEntry::STOCK_MESH_ALPHA;
+        let expected = [
+            stock(Opaque),
+            stock(BeforeAlphaDepth),
+            stock(ReflectionDepthPyramid(0)),
+            stock(ReflectionTrace),
+            stock(ReflectionMip(1)),
+            stock(ReflectionResolve),
+            alpha,
+            late_depth,
+            late_producer,
+            caller_depth,
+            caller_trace,
+            caller_mip,
+            caller_resolve,
+        ];
+        let mut baked: Vec<_> = expected
+            .iter()
+            .rev()
+            .map(|entry| PassDeclaration::nth(entry.slot(), entry.occurrence()))
+            .collect();
+        let reflection = reflection_declaration(expected[2..6].iter().map(|entry| entry.slot()));
+        with_pre_alpha_reflections(&mut baked, Some(&reflection));
+        assert_eq!(
+            baked.iter().map(PassDeclaration::entry).collect::<Vec<_>>(),
+            expected
         );
     }
 }

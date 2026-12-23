@@ -12,7 +12,8 @@ pub(super) fn validate(
     layout
         .validate(limits, metadata_colors)
         .map_err(FrameError::UnsupportedEffect)?;
-    let required = program::forward_sampled_textures(terrain, screen(metadata_colors), true);
+    let required =
+        program::forward_sampled_textures(terrain, screen(metadata_colors), true, limits);
     if required > limits.max_sampled_textures_per_shader_stage {
         return Err(FrameError::UnsupportedEffect(
             "receiver forward sampled texture count",
@@ -23,26 +24,26 @@ pub(super) fn validate(
 
 /// Whether object relief cards may sample the Opaque depth they are tested against. The
 /// receiver stays admitted when this is false; the cards then keep the plain consumer.
-pub(super) fn card_reject(
+pub(crate) fn card_reject(
     limits: &wgpu::Limits,
     backend: wgpu::Backend,
     metadata_colors: u32,
 ) -> bool {
     // GL cannot sample a depth texture that is also the current read-only attachment.
     backend != wgpu::Backend::Gl
-        && program::forward_sampled_textures(None, screen(metadata_colors), true)
+        && program::forward_sampled_textures(None, screen(metadata_colors), true, limits)
             < limits.max_sampled_textures_per_shader_stage
 }
 
 /// Whether a frame's colour pass draws with the card reject: the device admitted it and the
 /// pass reuses the prepass depth, the only mode that attaches it read-only. Shared,
 /// independent and multisampled depth never qualify.
-pub(super) fn selects_card_reject(admitted: bool, depth: DepthMode) -> bool {
+pub(crate) fn selects_card_reject(admitted: bool, depth: DepthMode) -> bool {
     admitted && depth == DepthMode::Reuse
 }
 
 /// Metadata color targets the receiver consumer reads: merged output adds the reflection target.
-pub(super) fn metadata_colors(output: super::super::MetadataOutput) -> u32 {
+pub(crate) fn metadata_colors(output: super::super::MetadataOutput) -> u32 {
     if output == super::super::MetadataOutput::Merged {
         2
     } else {
@@ -58,6 +59,17 @@ fn screen(metadata_colors: u32) -> Screen {
     }
 }
 
+/// The receiver admission for the stock digest contexts, decided from plain values with no
+/// terrain surface; the object text does not depend on the terrain surface.
+#[cfg(test)]
+pub(super) fn validate_for_digest(
+    limits: &wgpu::Limits,
+    layout: ReceiverLayout,
+    metadata_colors: u32,
+) -> Result<(), FrameError> {
+    validate(limits, layout, metadata_colors, None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -71,7 +83,12 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            program::forward_sampled_textures(Some(Surface::Layered), Screen::Reflection, true),
+            program::forward_sampled_textures(
+                Some(Surface::Layered),
+                Screen::Reflection,
+                true,
+                &limits
+            ),
             17
         );
         assert!(matches!(
@@ -93,11 +110,16 @@ mod tests {
         }
         assert!(validate(&limits, ReceiverLayout::Opposing, 1, Some(Surface::Layered)).is_ok());
         assert_eq!(
-            program::forward_sampled_textures(Some(Surface::Layered), Screen::Reflection, false),
+            program::forward_sampled_textures(
+                Some(Surface::Layered),
+                Screen::Reflection,
+                false,
+                &limits
+            ),
             15
         );
         assert_eq!(
-            program::forward_sampled_textures(None, Screen::Reflection, true),
+            program::forward_sampled_textures(None, Screen::Reflection, true, &limits),
             15
         );
     }

@@ -5,7 +5,7 @@ use super::*;
 impl CascadeViews {
     /// Refits cascades built by [`Self::new`], fitting casters a second time. Rendering uses
     /// [`Self::fitted`]; tests use this as the reference it must match.
-    pub fn refit_depth(
+    pub(crate) fn refit_depth(
         &mut self,
         gpu: &SceneGpu,
         view: &SceneView,

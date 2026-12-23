@@ -66,8 +66,9 @@ impl GlobalLight2d {
 pub(crate) fn unsupported(field: &'static str) -> WorldError {
     WorldError::InvalidComponent(ComponentError::UnsupportedField(field))
 }
-/// An extraction-local summary; no world state or cache survives the frame.
-#[derive(Default)]
+/// A summary of the scene's global lights. Caches of lit output compare it to know the lights
+/// changed.
+#[derive(Clone, Default, PartialEq)]
 pub struct GlobalLighting {
     scene_lit: bool,
     layers: std::collections::BTreeMap<i32, [f32; 3]>,
@@ -75,7 +76,8 @@ pub struct GlobalLighting {
 impl GlobalLighting {
     pub fn from_world(world: &World) -> Result<Self, WorldError> {
         let mut result = Self::default();
-        for (_, c) in world.components.iter(world.identity) {
+        let store = world.component_store();
+        for c in store.global_light_ids().filter_map(|id| store.get(id)) {
             if world.lifetime.components.contains(&c.handle) || world.is_unpublished(c.object) {
                 continue;
             }

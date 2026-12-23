@@ -8,7 +8,7 @@ mod test_hooks;
 use super::selection::PageKey;
 use state::PageState;
 pub use state::{PendingPage, ResidentPage};
-use std::{cell::RefCell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_gpu::{
     configuration::{
         AllocationBudget, AllocationSet, Configuration, ConfigurationError, DriverAllocationError,
@@ -40,7 +40,7 @@ pub enum PageCacheError {
 pub(super) struct Storage {
     /// The page array, counted under `ResourceClass::TerrainPage` while it lives.
     pub texture: worldrunner_render_gpu::census::Tracked<wgpu::Texture>,
-    pub state: Rc<RefCell<PageState>>,
+    pub state: Arc<parking_lot::RwLock<PageState>>,
     pub owner: FrameOwner<()>,
 }
 
@@ -62,8 +62,8 @@ struct SourceProducts {
 }
 
 impl ResidentPages {
-    pub(in crate::terrain::pages) fn queue(&self) -> &wgpu::Queue {
-        self.authority.queue()
+    pub(in crate::terrain::pages) fn authority(&self) -> &SubmissionAuthority {
+        &self.authority
     }
 
     pub fn new(
@@ -129,7 +129,8 @@ impl ResidentPages {
             &device.limits(),
             budget,
         )
-        .expect("an empty allocation set fits every budget");
+        .expect("an empty allocation set fits every budget")
+        .owned_by("terrain material pages");
         let mut cache = Self {
             configuration,
             authority: authority.clone(),
@@ -177,11 +178,11 @@ impl ResidentPages {
     pub fn begin_frame(&self, encoder: &wgpu::CommandEncoder) -> Result<(), PageCacheError> {
         let mut transaction = Publications::for_encoder(encoder)?;
         let storage = self.storage();
-        let new = storage.state.borrow_mut().frame_began(&transaction);
+        let new = storage.state.write().frame_began(&transaction);
         if new {
             let state = storage.state.clone();
-            let key = state.borrow().capture_write_key();
-            transaction.stage_write(key, move || state.borrow_mut().frame_submitted())?;
+            let key = state.read().capture_write_key();
+            transaction.stage_write(key, move || state.write().frame_submitted())?;
         }
         Ok(())
     }
@@ -195,7 +196,7 @@ impl ResidentPages {
         let transaction = Publications::for_encoder(encoder)?;
         let storage = self.storage();
         Publications::retain_lease(encoder, &storage.owner.lease())?;
-        let mut state = storage.state.borrow_mut();
+        let mut state = storage.state.write();
         state.begin_frame(&transaction);
         if key.depth() > self.settings.parts().maximum_depth || state.contains(key) {
             return Err(PageCacheError::Address);
@@ -213,7 +214,7 @@ impl ResidentPages {
 
     /// Nearest submitted ancestor with enough filter support at the requested LOD.
     pub fn lookup(&self, key: PageKey, mip: u32) -> Option<ResidentPage> {
-        let state = self.storage().state.borrow();
+        let state = self.storage().state.read();
         for depth in (0..=key.depth()).rev() {
             let ancestor = key.ancestor(depth).expect("shallower depth");
             let local_mip = mip.saturating_sub(u32::from(key.depth() - depth));
@@ -227,29 +228,30 @@ impl ResidentPages {
     }
 
     pub(crate) fn capture_write_key(&self) -> capture::WriteKey {
-        self.storage().state.borrow().capture_write_key()
+        self.storage().state.read().capture_write_key()
     }
 
     pub(in crate::terrain::pages) fn lookup_for_drawing(
         &self,
         key: PageKey,
     ) -> Option<ResidentPage> {
-        self.storage().state.borrow().lookup_for_drawing(key)
+        self.storage().state.read().lookup_for_drawing(key)
     }
 
     pub fn is_current(&self, page: ResidentPage) -> bool {
-        self.storage().state.borrow().is_current(page)
+        self.storage().state.read().is_current(page)
     }
 
-    pub fn evict(&self, key: PageKey) {
-        self.storage().state.borrow_mut().remove(key);
+    #[cfg(test)]
+    pub(crate) fn evict(&self, key: PageKey) {
+        self.storage().state.write().remove(key);
     }
 
     /// Invalidates all intersecting padded footprints, including pending ancestors.
     pub fn invalidate(&self, minimum: [f64; 2], maximum: [f64; 2]) {
         assert!(minimum.into_iter().chain(maximum).all(f64::is_finite));
         assert!((0..2).all(|axis| minimum[axis] <= maximum[axis]));
-        let mut state = self.storage().state.borrow_mut();
+        let mut state = self.storage().state.write();
         let keys: Vec<_> = state
             .keys()
             .filter(|key| {

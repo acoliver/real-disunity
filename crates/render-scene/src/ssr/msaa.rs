@@ -92,11 +92,11 @@ fn assert_snapshot_sampling(snapshots: &Snapshots, samples: u32) {
     for (product, texture) in [
         (
             FrameProduct::opaque_depth(snapshots.samples),
-            &snapshots.depth,
+            snapshots.depth(),
         ),
         (
             FrameProduct::final_depth(snapshots.samples),
-            &snapshots.final_depth,
+            snapshots.final_depth(),
         ),
     ] {
         assert_eq!(
@@ -141,7 +141,7 @@ fn gpu_sloped_receivers_keep_reflections_at_every_supported_sample_count_and_wat
             draw_depth(&mut encoder, &depth, &slope, true);
             snapshot(
                 &mut encoder,
-                &snapshots.depth,
+                snapshots.depth(),
                 &snapshots.depth_pipeline,
                 &group,
             );
@@ -150,16 +150,16 @@ fn gpu_sloped_receivers_keep_reflections_at_every_supported_sample_count_and_wat
             }
             snapshot(
                 &mut encoder,
-                &snapshots.final_depth,
+                snapshots.final_depth(),
                 &snapshots.depth_pipeline,
                 &group,
             );
-            encoder.finish().submit().unwrap();
+            encoder.finish().submit().unwrap().index().unwrap();
             let result = super::regressions::resolve(
                 &context,
                 &ssr,
-                &snapshots.depth,
-                &snapshots.final_depth,
+                snapshots.depth(),
+                snapshots.final_depth(),
                 false,
                 samples,
             );
@@ -227,13 +227,18 @@ fn setup(context: &GpuContext, config: FrameConfig) -> (Ssr, wgpu::Texture) {
         view_formats: &[],
     });
     let feature = ReflectionFeature {
+        before_alpha: false,
         water: None,
         ssr: &ssr,
         frame: frame(),
         groups: Vec::new(),
         color: AttachmentView::new(ResourceRef::new("scene color"), &ssr.material).unwrap(),
     };
-    let declaration = feature.schedule(&mut Vec::new(), &mut Vec::new()).unwrap();
+    let opaque = PassDeclaration::new(PassSlot::Opaque);
+    let entry = opaque.entry();
+    let declaration = feature
+        .schedule(&mut vec![opaque], &mut Vec::new(), entry)
+        .unwrap();
     let resolve = declaration
         .passes
         .iter()
@@ -273,8 +278,8 @@ fn assert_reflection(
             "no-water sloped receivers must retain the specular contribution"
         );
         assert_eq!(
-            read(context, &snapshots.depth),
-            read(context, &snapshots.final_depth)
+            read(context, snapshots.depth()),
+            read(context, snapshots.final_depth())
         );
     }
 }

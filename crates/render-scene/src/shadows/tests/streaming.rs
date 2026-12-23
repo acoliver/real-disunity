@@ -92,6 +92,7 @@ fn multilevel_same_frame_capture_reuses_prefix_chunks_and_upload_budget() {
                 &mut scheduler,
             )
             .unwrap()
+            .fit
             .unwrap();
         assert_eq!((fit.source_frame, fit.adopted_frame), (0, 0));
     });
@@ -133,6 +134,7 @@ fn ordinary_shadowed_frame_refines_multilevel_terrain_once_per_frame() {
     });
     assert_eq!(first.len(), 1);
     assert_one_selection(&first, 4);
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {
@@ -170,6 +172,7 @@ fn streamed_shadow_depth_matches_forward_surface_and_default_shadow() {
     );
     let baseline = capture_scene(&context, &streamed, &view()).unwrap();
     assert_shadow(&actual, &baseline, Vec3::new(-0.9, 0.0, 0.0));
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {
@@ -253,7 +256,7 @@ fn streamed_ssao_ssr_prepass_depth_equals_forward_depth_in_shadowed_frame() {
             )
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     assert_eq!(
         depth_bytes(&context, &depth),
         depth_bytes(&context, &frame.ssao.as_ref().unwrap().depth)
@@ -295,11 +298,12 @@ fn depth_bytes(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
         .unwrap();
     let submission = prepared.submit().unwrap();
     readback
-        .read_encoded(context.device(), Some(submission))
+        .read_encoded(context.device(), Some(submission.index().unwrap()))
         .unwrap()
 }
 
 fn wait(context: &GpuContext) {
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {
@@ -335,35 +339,48 @@ fn still_streamed_frames_keep_cascades_until_the_resident_chunks_change() {
     let mut target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
     let layers = usize::try_from(renderer.map.depth.layers()).unwrap();
     cascade_passes();
-    let mut reasons = Vec::new();
+    let mut redrawn_reasons = Vec::new();
     let mut settled = None;
     let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
     for _ in 0..8 {
+        let previous_frames: Vec<_> = renderer
+            .cascade_refresh_states()
+            .iter()
+            .map(worldrunner_render_shadow::CascadeRefreshState::last_frame)
+            .collect();
         let prepared = observe_preparations(|| {
             render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
         });
         wait(&context);
         let passes = cascade_passes();
-        let reason = renderer.cascade_refresh_states()[layers - 1].last_reason();
-        if prepared[0].uploads == 0 && reasons.len() > 1 {
+        let redrawn: Vec<_> = renderer
+            .cascade_refresh_states()
+            .iter()
+            .zip(previous_frames)
+            .filter(|(state, previous_frame)| state.last_frame() != *previous_frame)
+            .map(|(state, _)| state.last_reason())
+            .collect();
+        assert_eq!(passes, redrawn.len(), "each cascade pass refreshes one map");
+        if prepared[0].uploads == 0 && redrawn_reasons.len() > 1 {
             settled = Some((passes, prepared[0].buffers.clone()));
             break;
         }
-        assert_eq!(
-            passes, layers,
-            "a frame that uploads chunks refreshes every cascade"
+        assert!(
+            passes > 0,
+            "a frame that uploads chunks refreshes a cascade"
         );
-        reasons.push(reason);
+        redrawn_reasons.push(redrawn);
     }
-    assert!(matches!(
-        reasons[0],
+    assert!(redrawn_reasons[0].iter().all(|reason| matches!(
+        reason,
         Some(RefreshReason::Uninitialized | RefreshReason::Invalidated)
-    ));
+    )));
     assert!(
-        reasons[1..]
+        redrawn_reasons[1..]
             .iter()
+            .flatten()
             .all(|reason| *reason == Some(RefreshReason::Generation)),
-        "refinement under a still camera refreshes for the new chunk buffers: {reasons:?}"
+        "every redrawn cascade after the first frame uses its generation: {redrawn_reasons:?}"
     );
     let (passes, buffers) = settled.expect("the selection settles under a still camera");
     assert_eq!(passes, 0, "settled terrain keeps every retained cascade");

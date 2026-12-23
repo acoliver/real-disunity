@@ -3,21 +3,11 @@
 use super::*;
 
 impl InstanceBatch {
-    pub fn visible_ranges(&self) -> Vec<Range<u32>> {
-        ranges(
-            self.placements
-                .iter()
-                .enumerate()
-                .filter(|(_, placement)| placement.is_some_and(|(_, visible)| visible))
-                .map(|(position, _)| position),
-        )
-    }
-
-    pub fn pending_ranges(&self) -> Vec<Range<u32>> {
+    pub(crate) fn pending_ranges(&self) -> Vec<Range<u32>> {
         self.pending_ranges_for(Publications::current().as_ref())
     }
 
-    pub fn dirty_count(&self) -> usize {
+    pub(crate) fn dirty_count(&self) -> usize {
         self.dirty.len()
     }
 }
@@ -34,7 +24,7 @@ impl InstanceBatch {
         }) {
             return false;
         }
-        !self.buffer_valid.get()
+        !self.buffer_valid.load()
             || (self.previous.is_some() && self.history.has_pending())
             || self
                 .dirty
@@ -43,16 +33,16 @@ impl InstanceBatch {
     }
 
     pub fn commit(&mut self, ranges: &[Range<u32>]) {
-        let mut uploaded = self.uploaded.borrow_mut();
+        let mut uploaded = self.uploaded.write();
         uploaded.resize(self.bytes.len(), 0);
         for range in ranges {
             let bytes = byte_range(range);
             uploaded[bytes.clone()].copy_from_slice(&self.bytes[bytes]);
         }
         if let Some(stream) = &self.skin {
-            *stream.uploaded.borrow_mut() = stream.bytes.clone();
+            *stream.uploaded.write() = stream.bytes.clone();
         }
         self.dirty.clear();
-        self.buffer_valid.set(true);
+        self.buffer_valid.store(true);
     }
 }

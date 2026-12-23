@@ -5,16 +5,159 @@ use super::{RetainedEvent, RetainedHost};
 mod recipe;
 pub use recipe::{CaptureJitter, CaptureOutput, RetainedCaptureProducts, RetainedCaptureRecipe};
 use std::collections::{BTreeMap, VecDeque};
+#[cfg(feature = "test-support")]
+use worldrunner_render_gpu::flight::CompletionTicket;
 use worldrunner_render_scene::offscreen::RgbaImage;
+
+/// The final mapped sample of an image, in its capture's generation and submission lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RetainedCaptureSample {
+    pub frame: u64,
+    /// Zero-based temporal sample. Warm-up frames contribute no samples.
+    pub ordinal: u32,
+    /// Renderer configuration used for this sample, independent of requested scene generation.
+    pub renderer_generation: u64,
+    /// Serial of the depth prefix for a split depth-fitted capture, otherwise `submission`.
+    /// This does not identify color draws recorded in a separate lighting suffix.
+    pub scene_submission: u64,
+    /// Serial of the transaction that supplied the sample's image.
+    pub submission: u64,
+}
 
 /// Statistics frozen when the capture's source frame was encoded and submitted.
 /// Accumulated recipes identify the first sample after warmup, rather than an aggregate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(feature = "test-support"), derive(Copy))]
 pub struct RetainedCaptureObservation {
+    pub final_sample: RetainedCaptureSample,
     pub generation: u64,
     pub scene: super::statistics::SceneStatistics,
     pub temporal_history_reset: super::TemporalHistoryReset,
+    /// Present only on ordinary captures that requested the display diagnostic.
+    #[cfg(feature = "test-support")]
+    pub display_diagnostic: Option<DisplayDiagnostic>,
 }
+
+/// Display samples or a validation error attributed to one actual capture submission.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Debug)]
+pub struct DisplayDiagnostic {
+    id: u64,
+    generation: u64,
+    frame: u64,
+    ticket: CompletionTicket,
+    result: Result<DisplayDiagnosticSignature, DisplayDiagnosticError>,
+}
+
+/// RGB bytes from the completed image, in suspect/control order.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DisplayDiagnosticSignature {
+    pub extent: [u32; 2],
+    /// Zero-based `[x, y]` pixel coordinates from the top-left corner.
+    pub points: [[u32; 2]; 2],
+    pub samples: [[u8; 3]; 2],
+}
+
+#[cfg(feature = "test-support")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayDiagnosticError {
+    UnsupportedFormat,
+    InvalidExtent,
+    InvalidLayout,
+    InvalidCoordinate,
+}
+
+#[cfg(feature = "test-support")]
+impl DisplayDiagnostic {
+    pub(crate) fn new(
+        id: u64,
+        generation: u64,
+        frame: u64,
+        ticket: &CompletionTicket,
+        result: Result<DisplayDiagnosticSignature, DisplayDiagnosticError>,
+    ) -> Self {
+        Self {
+            id,
+            generation,
+            frame,
+            ticket: ticket.clone(),
+            result,
+        }
+    }
+
+    pub fn request_id(&self) -> u64 {
+        self.id
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn frame(&self) -> u64 {
+        self.frame
+    }
+
+    /// Compares the exact callback owner of the tracked submission.
+    pub fn matches_ticket(&self, ticket: &CompletionTicket) -> bool {
+        self.ticket.same_callback_owner(ticket)
+    }
+
+    pub fn result(&self) -> Result<&DisplayDiagnosticSignature, DisplayDiagnosticError> {
+        self.result.as_ref().map_err(|&error| error)
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl DisplayDiagnosticSignature {
+    pub(crate) fn sample(
+        extent: [u32; 2],
+        points: [[u32; 2]; 2],
+        image: &RgbaImage,
+    ) -> Result<Self, DisplayDiagnosticError> {
+        use DisplayDiagnosticError::{InvalidCoordinate, InvalidExtent, InvalidLayout};
+
+        let [width, height] = extent;
+        if width == 0 || height == 0 || extent != [image.viewport.width, image.viewport.height] {
+            return Err(InvalidExtent);
+        }
+        let row_bytes = usize::try_from(width)
+            .ok()
+            .and_then(|width| width.checked_mul(4))
+            .ok_or(InvalidLayout)?;
+        let rows = usize::try_from(height).map_err(|_| InvalidLayout)?;
+        if row_bytes.checked_mul(rows) != Some(image.pixels.len()) {
+            return Err(InvalidLayout);
+        }
+        if points[0] == points[1] || points.iter().any(|&[x, y]| x >= width || y >= height) {
+            return Err(InvalidCoordinate);
+        }
+        let samples = points.map(|[x, y]| {
+            // The coordinate bounds and packed length bound each RGB offset.
+            let i = y as usize * row_bytes + x as usize * 4;
+            [image.pixels[i], image.pixels[i + 1], image.pixels[i + 2]]
+        });
+        Ok(Self {
+            extent,
+            points,
+            samples,
+        })
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl PartialEq for DisplayDiagnostic {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.generation == other.generation
+            && self.frame == other.frame
+            && self.result == other.result
+            && self.matches_ticket(&other.ticket)
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl Eq for DisplayDiagnostic {}
 
 /// Metadata frozen from the frame submitted for a capture.
 #[derive(Clone, Copy, Debug)]
@@ -54,7 +197,9 @@ pub enum CaptureRequestError {
     RecipeBudget { required: u64, limit: u64 },
     #[error("capture admission closed or bound {limit} reached")]
     BackPressure { limit: usize },
-    #[error("generation {generation} has not been accepted")]
+    #[error("scene replacement generation {generation} is pending")]
+    PendingScene { generation: u64 },
+    #[error("generation {generation} is not published or queued")]
     UnknownGeneration { generation: u64 },
     #[error("generation {generation} was superseded by {ready}")]
     Superseded { generation: u64, ready: u64 },
@@ -62,28 +207,68 @@ pub enum CaptureRequestError {
     PagingDisabled { generation: u64 },
     #[error("host is exiting")]
     Exiting,
+    #[cfg(feature = "test-support")]
+    #[error("display diagnostic requires distinct sample points")]
+    InvalidDisplayDiagnostic,
+}
+
+/// A finished or cancelled capture waiting for main to deliver it as
+/// [`RetainedEvent::Capture`]. Kept apart from the event so the queue stays `Send`.
+pub(crate) struct CaptureEvent {
+    pub(crate) id: u64,
+    pub(crate) generation: u64,
+    pub(crate) outcome: RetainedCaptureOutcome,
+}
+
+impl CaptureEvent {
+    pub(crate) fn into_event(self) -> RetainedEvent {
+        RetainedEvent::Capture {
+            id: self.id,
+            generation: self.generation,
+            outcome: self.outcome,
+        }
+    }
+}
+
+/// Main's counts of requested captures, readable while the render thread holds the host.
+#[derive(Default)]
+pub(crate) struct CaptureCounts {
+    /// Requested and not yet delivered to the driver.
+    pub(crate) undelivered: usize,
+    /// Requested and not yet attached to a submitted frame, as last returned by the renderer.
+    pub(crate) waiting: usize,
 }
 
 pub(crate) struct Captures {
+    pub(crate) submitted_sample: Option<u64>,
     pub waiting: VecDeque<(u64, u64, bool)>,
     pub geometry: std::collections::BTreeSet<u64>,
     pub geometry_ready: bool,
     outstanding: BTreeMap<u64, u64>,
+    #[cfg(all(test, feature = "test-support"))]
+    paired_plain: BTreeMap<u64, u64>,
     pub(crate) recipes: BTreeMap<u64, RetainedCaptureRecipe>,
     reservations: BTreeMap<u64, u64>,
-    pub events: VecDeque<RetainedEvent>,
+    #[cfg(feature = "test-support")]
+    display_diagnostics: BTreeMap<u64, [[u32; 2]; 2]>,
+    pub events: VecDeque<CaptureEvent>,
     limit: usize,
     next: u64,
 }
 impl Default for Captures {
     fn default() -> Self {
         Self {
+            #[cfg(all(test, feature = "test-support"))]
+            paired_plain: BTreeMap::new(),
             waiting: VecDeque::new(),
             geometry: std::collections::BTreeSet::new(),
             geometry_ready: false,
+            submitted_sample: None,
             outstanding: BTreeMap::new(),
             recipes: BTreeMap::new(),
             reservations: BTreeMap::new(),
+            #[cfg(feature = "test-support")]
+            display_diagnostics: BTreeMap::new(),
             events: VecDeque::new(),
             limit: 64,
             next: 0,
@@ -91,6 +276,43 @@ impl Default for Captures {
     }
 }
 impl Captures {
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub(crate) fn startup_untouched(&self) -> bool {
+        self.submitted_sample.is_none()
+            && self.waiting.is_empty()
+            && self.geometry.is_empty()
+            && !self.geometry_ready
+            && self.outstanding.is_empty()
+            && self.paired_plain.is_empty()
+            && self.recipes.is_empty()
+            && self.reservations.is_empty()
+            && self.events.is_empty()
+            && self.limit == 64
+            && self.next == 0
+    }
+
+    #[cfg(all(test, feature = "test-support"))]
+    pub(crate) fn paired_plain_waiting(&self, id: u64, generation: u64) -> bool {
+        self.outstanding.len() == 1
+            && self.outstanding.get(&id) == Some(&generation)
+            && self.paired_plain.len() == 1
+            && self.paired_plain.get(&id) == Some(&generation)
+            && self.waiting.len() == 1
+            && self.waiting.front() == Some(&(id, generation, false))
+            && self.recipes.is_empty()
+            && self.geometry.is_empty()
+            && self.reservations.is_empty()
+            && self.events.is_empty()
+    }
+
+    pub(crate) fn has_waiting_accumulated_recipe(&self) -> bool {
+        self.waiting.iter().any(|r| {
+            self.recipes
+                .get(&r.0)
+                .is_some_and(RetainedCaptureRecipe::accumulated)
+        })
+    }
+
     pub(crate) fn resolve_frame(
         &mut self,
         options: &crate::ViewerOptions,
@@ -110,13 +332,28 @@ impl Captures {
     }
 
     pub(crate) fn accepts_result(&self, id: u64) -> bool {
-        self.outstanding.contains_key(&id) && !self.events.iter().any(|e| matches!(e,
-            RetainedEvent::Capture { id: event_id, outcome: RetainedCaptureOutcome::Cancelled, .. } if *event_id == id))
+        self.outstanding.contains_key(&id)
+            && !self
+                .events
+                .iter()
+                .any(|e| e.id == id && matches!(e.outcome, RetainedCaptureOutcome::Cancelled))
     }
 
-    pub(crate) fn complete(&mut self, id: u64, completion: &CaptureCompletion, image: RgbaImage) {
-        let generation = self.outstanding[&id];
-        self.events.push_back(RetainedEvent::Capture {
+    #[cfg(feature = "test-support")]
+    pub(crate) fn take_display_diagnostic(&mut self, id: u64) -> Option<[[u32; 2]; 2]> {
+        self.display_diagnostics.remove(&id)
+    }
+
+    pub(crate) fn complete(
+        &mut self,
+        id: u64,
+        generation: u64,
+        completion: &CaptureCompletion,
+        final_sample: RetainedCaptureSample,
+        image: RgbaImage,
+        #[cfg(feature = "test-support")] display_diagnostic: Option<DisplayDiagnostic>,
+    ) {
+        self.events.push_back(CaptureEvent {
             id,
             generation,
             outcome: RetainedCaptureOutcome::Completed {
@@ -124,9 +361,12 @@ impl Captures {
                 time: completion.time,
                 image,
                 observation: Box::new(RetainedCaptureObservation {
+                    final_sample,
                     generation,
                     scene: completion.scene,
                     temporal_history_reset: completion.temporal_history_reset,
+                    #[cfg(feature = "test-support")]
+                    display_diagnostic,
                 }),
             },
         });
@@ -154,10 +394,11 @@ impl Captures {
         &mut self,
         id: u64,
         completion: &CaptureCompletion,
+        final_sample: RetainedCaptureSample,
         products: RetainedCaptureProducts,
     ) {
         let generation = self.outstanding[&id];
-        self.events.push_back(RetainedEvent::Capture {
+        self.events.push_back(CaptureEvent {
             id,
             generation,
             outcome: RetainedCaptureOutcome::RecipeCompleted {
@@ -165,29 +406,68 @@ impl Captures {
                 time: completion.time,
                 products: Box::new(products),
                 observation: Box::new(RetainedCaptureObservation {
+                    final_sample,
                     generation,
                     scene: completion.scene,
                     temporal_history_reset: completion.temporal_history_reset,
+                    #[cfg(feature = "test-support")]
+                    display_diagnostic: None,
                 }),
             },
         });
     }
+    #[cfg(test)]
     pub(crate) fn take_event(&mut self) -> Option<RetainedEvent> {
+        self.take_finished().map(CaptureEvent::into_event)
+    }
+
+    /// The next finished capture, with the renderer's bookkeeping for it released.
+    fn take_finished(&mut self) -> Option<CaptureEvent> {
         let event = self.events.pop_front()?;
-        if let RetainedEvent::Capture { id, .. } = &event {
-            self.outstanding.remove(id).expect("outstanding capture");
-            self.recipes.remove(id);
-            self.geometry.remove(id);
-            self.reservations.remove(id);
-        }
+        let id = event.id;
+        self.outstanding.remove(&id).expect("outstanding capture");
+        #[cfg(feature = "test-support")]
+        self.display_diagnostics.remove(&id);
+        #[cfg(all(test, feature = "test-support"))]
+        self.paired_plain.remove(&id);
+        self.recipes.remove(&id);
+        self.geometry.remove(&id);
+        self.reservations.remove(&id);
         Some(event)
     }
+    /// Moves every finished capture's notification to main. Its slot counts against the limit on
+    /// main until the driver takes it.
+    pub(crate) fn hand_over_events(&mut self, main: &mut VecDeque<CaptureEvent>) {
+        while let Some(event) = self.take_finished() {
+            main.push_back(event);
+        }
+    }
+
+    /// Leave dispatched and earlier captures alone. Normal delivery releases reservations.
+    pub(super) fn cancel_from(&mut self, first: u64) {
+        self.waiting.retain(|&(id, generation, _)| {
+            if generation < first {
+                return true;
+            }
+            self.events.push_back(CaptureEvent {
+                id,
+                generation,
+                outcome: RetainedCaptureOutcome::Cancelled,
+            });
+            false
+        });
+    }
+
     pub(crate) fn cancel(&mut self) {
+        #[cfg(all(test, feature = "test-support"))]
+        self.paired_plain.clear();
+        #[cfg(feature = "test-support")]
+        self.display_diagnostics.clear();
         self.waiting.clear();
         self.geometry.clear();
         self.events.clear();
         for (&id, &generation) in &self.outstanding {
-            self.events.push_back(RetainedEvent::Capture {
+            self.events.push_back(CaptureEvent {
                 id,
                 generation,
                 outcome: RetainedCaptureOutcome::Cancelled,
@@ -235,46 +515,10 @@ pub(crate) fn ao_format_from_settings(
 }
 
 impl RetainedHost {
-    pub(crate) fn capture_pool_bytes(&self) -> u64 {
-        self.capture_pool
-    }
-
-    pub(crate) fn capture_ready(&self, request: &(u64, u64, bool), pages: bool) -> bool {
-        request.1 == self.ready_generation()
-            && !self.readiness.page_wait
-            && !self.readiness.geometry_wait
-            && (!request.2 || pages)
-            && (!self.captures.geometry.contains(&request.0) || self.captures.geometry_ready)
-    }
-
     fn validate_capture_features(
-        &self,
-        generation: u64,
+        available: [bool; 6],
         recipe: &RetainedCaptureRecipe,
-    ) -> Result<wgpu::TextureFormat, CaptureRequestError> {
-        if generation > self.accepted_generation() {
-            return Err(CaptureRequestError::UnknownGeneration { generation });
-        }
-        if generation < self.readiness.published {
-            return Err(CaptureRequestError::Superseded {
-                generation,
-                ready: self.readiness.published,
-            });
-        }
-        let (available, format) = if generation == self.readiness.published {
-            (
-                self.readiness.capture_features,
-                self.readiness.capture_ao_format,
-            )
-        } else {
-            let pending = self
-                .readiness
-                .queue
-                .iter()
-                .find(|p| p.generation == generation)
-                .expect("accepted generation");
-            (pending.capture_features, pending.capture_ao_format)
-        };
+    ) -> Result<(), CaptureRequestError> {
         for (index, output) in [
             CaptureOutput::Depth,
             CaptureOutput::Normals,
@@ -295,7 +539,7 @@ impl RetainedHost {
                 }
             }
         }
-        Ok(format)
+        Ok(())
     }
 
     /// Admits typed output requests without allocating GPU or image storage.
@@ -304,13 +548,16 @@ impl RetainedHost {
         generation: u64,
         mut recipe: RetainedCaptureRecipe,
     ) -> Result<u64, CaptureRequestError> {
-        if self.initial_scene.is_none() {
+        let metadata = self.capture_metadata(generation)?;
+        if self.scene.is_none() {
             return self.queue_initial_recipe(generation, recipe);
         }
         recipe.frame_samples = self.options.frame_profile.target().1;
-        recipe.ao_format = self.validate_capture_features(generation, &recipe)?;
-        let reserved: u64 = self.captures.reservations.values().sum();
-        let limit = self.capture_pool;
+        Self::validate_capture_features(metadata.capture_features, &recipe)?;
+        recipe.ao_format = metadata.capture_ao_format;
+        let render = self.lent();
+        let reserved: u64 = render.captures.reservations.values().sum();
+        let limit = render.capture_pool;
         // Queued recipes can begin at any extent within the declared maximum.
         let required = self
             .options
@@ -319,12 +566,12 @@ impl RetainedHost {
         if recipe.outputs.iter().any(|output| output.term().is_some()) && recipe.accumulated() {
             return Err(CaptureRequestError::UnsupportedRecipe);
         }
-        let id = self.request_capture_with_dependency(generation, recipe.require_pages)?;
+        let id = self.admit_capture(generation, recipe.require_pages, metadata.pages_enabled)?;
         if recipe.require_geometry {
-            self.captures.geometry.insert(id);
+            self.lent().captures.geometry.insert(id);
         }
-        self.captures.recipes.insert(id, recipe);
-        self.captures.reservations.insert(id, required);
+        self.lent().captures.recipes.insert(id, recipe);
+        self.lent().captures.reservations.insert(id, required);
         Ok(id)
     }
 
@@ -335,42 +582,58 @@ impl RetainedHost {
     ) -> Result<u64, CaptureRequestError> {
         let id = self.request_capture_with_dependency(generation, recipe.require_pages)?;
         if recipe.require_geometry {
-            self.captures.geometry.insert(id);
+            self.lent().captures.geometry.insert(id);
         }
-        self.captures.recipes.insert(id, recipe);
+        self.lent().captures.recipes.insert(id, recipe);
         Ok(id)
     }
 
     pub(super) fn validate_initial_captures(&mut self) -> Result<(), super::ViewerError> {
-        for (_, generation, pages) in &self.captures.waiting {
-            if *pages && !self.readiness.pages_enabled_for(*generation) {
+        let waiting = self.lent().captures.waiting.clone();
+        for (_, generation, pages) in &waiting {
+            if *pages && !self.capture_metadata(*generation)?.pages_enabled {
                 return Err(CaptureRequestError::PagingDisabled {
                     generation: *generation,
                 }
                 .into());
             }
         }
-        let mut recipes = self.captures.recipes.clone();
+        let mut recipes = self.lent().captures.recipes.clone();
         for recipe in recipes.values_mut() {
-            recipe.ao_format = self.validate_capture_features(0, recipe)?;
+            Self::validate_capture_features(self.published.metadata.capture_features, recipe)?;
+            recipe.ao_format = self.published.metadata.capture_ao_format;
             if recipe.outputs.iter().any(|output| output.term().is_some()) && recipe.accumulated() {
                 return Err(CaptureRequestError::UnsupportedRecipe.into());
             }
         }
-        self.captures.recipes = recipes;
-        self.captures
-            .resolve_frame(&self.options, self.capture_pool)?;
+        self.lent().captures.recipes = recipes;
+        let options = self.options.clone();
+        let render = self.lent();
+        let pool = render.capture_pool;
+        render.captures.resolve_frame(&options, pool)?;
         Ok(())
+    }
+
+    pub(crate) fn capture_pending(&self) -> bool {
+        self.capture_counts.undelivered != 0
+    }
+
+    /// Whether a requested capture still waits for the frame that takes it.
+    pub(crate) fn capture_waiting(&self) -> bool {
+        self.capture_counts.waiting != 0
     }
 
     /// Configures the bound before issuing requests. Notifications count until delivered.
     pub fn with_capture_limit(mut self, limit: usize) -> Result<Self, super::ViewerError> {
-        if limit == 0 || !self.captures.outstanding.is_empty() {
+        if limit == 0
+            || !self.lent().captures.outstanding.is_empty()
+            || !self.capture_events.is_empty()
+        {
             return Err(super::ViewerError::InvalidOptions(
                 "capture limit must be positive and configured before requests",
             ));
         }
-        self.captures.limit = limit;
+        self.lent().captures.limit = limit;
         Ok(self)
     }
 
@@ -379,7 +642,28 @@ impl RetainedHost {
     /// A pending successor closes admission for the ready generation with
     /// `BackPressure`, so its finite accepted cohort drains before publication.
     pub fn request_capture(&mut self, generation: u64) -> Result<u64, CaptureRequestError> {
-        self.request_capture_with_dependency(generation, false)
+        let id = self.request_capture_with_dependency(generation, false)?;
+        #[cfg(all(test, feature = "test-support"))]
+        self.lent().captures.paired_plain.insert(id, generation);
+        Ok(id)
+    }
+
+    /// Requests an ordinary capture with two top-first `[x, y]` pixel samples,
+    /// ordered `[suspect, control]`. Duplicate points are rejected before admission.
+    /// Coordinate bounds are checked against the completed image; a sample error
+    /// is attached to the completion without changing the delivered image.
+    #[cfg(feature = "test-support")]
+    pub fn request_capture_with_display_diagnostic(
+        &mut self,
+        generation: u64,
+        points: [[u32; 2]; 2],
+    ) -> Result<u64, CaptureRequestError> {
+        if points[0] == points[1] {
+            return Err(CaptureRequestError::InvalidDisplayDiagnostic);
+        }
+        let id = self.request_capture(generation)?;
+        self.lent().captures.display_diagnostics.insert(id, points);
+        Ok(id)
     }
 
     fn request_capture_with_dependency(
@@ -387,37 +671,70 @@ impl RetainedHost {
         generation: u64,
         require_pages: bool,
     ) -> Result<u64, CaptureRequestError> {
+        let metadata = self.capture_metadata(generation)?;
+        self.admit_capture(generation, require_pages, metadata.pages_enabled)
+    }
+
+    fn capture_metadata(
+        &self,
+        generation: u64,
+    ) -> Result<super::readiness::SceneReadiness, CaptureRequestError> {
         if self.exit {
             return Err(CaptureRequestError::Exiting);
         }
-        if generation > self.accepted_generation() {
-            return Err(CaptureRequestError::UnknownGeneration { generation });
+        // Main answers from its own mirror, which includes preparations not yet staged.
+        let published = self.progress().published;
+        if generation == published {
+            return Ok(self.published.metadata);
         }
-        if generation < self.readiness.published {
+        if generation < published {
             return Err(CaptureRequestError::Superseded {
                 generation,
-                ready: self.readiness.published,
+                ready: published,
             });
         }
-        if require_pages
-            && self.initial_scene.is_some()
-            && !self.readiness.pages_enabled_for(generation)
+        let entry = self
+            .queued
+            .iter()
+            .find(|entry| entry.generation == generation)
+            .ok_or(CaptureRequestError::UnknownGeneration { generation })?;
+        if let Some(pending) = self.pending_replacement()
+            && generation >= pending
         {
+            return Err(CaptureRequestError::PendingScene {
+                generation: pending,
+            });
+        }
+        Ok(entry.metadata)
+    }
+
+    fn admit_capture(
+        &mut self,
+        generation: u64,
+        require_pages: bool,
+        pages_enabled: bool,
+    ) -> Result<u64, CaptureRequestError> {
+        if require_pages && self.scene.is_some() && !pages_enabled {
             return Err(CaptureRequestError::PagingDisabled { generation });
         }
-        if (generation == self.ready_generation() && !self.readiness.queue.is_empty())
-            || self.captures.outstanding.len() == self.captures.limit
+        if (generation == self.ready_generation() && self.progress().queued != 0)
+            || self.lent().captures.outstanding.len() + self.capture_events.len()
+                == self.lent().captures.limit
         {
             return Err(CaptureRequestError::BackPressure {
-                limit: self.captures.limit,
+                limit: self.lent().captures.limit,
             });
         }
-        let id = self.captures.next;
-        self.captures.next = id.checked_add(1).expect("capture ID overflow");
-        self.captures.outstanding.insert(id, generation);
-        self.captures
+        let captures = &mut self.lent().captures;
+        let id = captures.next;
+        captures.next = id.checked_add(1).expect("capture ID overflow");
+        captures.outstanding.insert(id, generation);
+        self.capture_counts.undelivered += 1;
+        self.render
+            .captures
             .waiting
             .push_back((id, generation, require_pages));
+        self.capture_counts.waiting = self.render.captures.waiting.len();
         Ok(id)
     }
 
@@ -427,8 +744,8 @@ impl RetainedHost {
         &mut self,
         generation: u64,
     ) -> Result<u64, CaptureRequestError> {
-        let id = self.request_capture(generation)?;
-        self.captures.geometry.insert(id);
+        let id = self.request_capture_with_dependency(generation, false)?;
+        self.lent().captures.geometry.insert(id);
         Ok(id)
     }
 

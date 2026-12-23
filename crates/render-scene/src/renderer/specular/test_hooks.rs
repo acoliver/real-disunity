@@ -3,6 +3,13 @@
 use super::*;
 
 impl ScenePipelines {
+    pub(crate) fn used_stock_forward_program(&self) -> bool {
+        self.specialization.cache.diagnostics.get().is_none()
+            && self
+                .object_context()
+                .has_stock_forward_program(self.frame_layout())
+    }
+
     /// The card-reject sibling with a compare that holds for every fragment, so every relief
     /// card quad is discarded. It shows the reject reaches the frame through the (2,5) binding.
     pub(crate) fn for_forced_card_reject(&self, receiver: ReceiverLayout) -> Self {
@@ -10,7 +17,7 @@ impl ScenePipelines {
         let source = crate::scene_metadata::receiver::card_reject_source(&spec.source, receiver);
         let forced = source.replace("f32(clamp(value, 0.0, 1.0) > stored)", "f32(stored >= 0.0)");
         assert_ne!(forced, source, "the reject compare is present");
-        self.receiver_sibling(receiver, &forced, true)
+        self.receiver_sibling(receiver, TextOrigin::Verbatim(forced.into()), true)
     }
 
     pub(crate) fn for_receiver_reference(
@@ -72,8 +79,8 @@ impl ScenePipelines {
                 format: self.color_format,
                 samples: self.samples,
             },
-            ForwardSources {
-                object: &sources[0],
+            ObjectSources {
+                object: TextOrigin::Verbatim(sources[0].clone().into()),
                 terrain: &sources[1],
             },
             &ShadowLayouts::shared(Some(&layout)),
@@ -121,8 +128,8 @@ impl ScenePipelines {
                 format: self.color_format,
                 samples: self.samples,
             },
-            ForwardSources {
-                object: &source,
+            ObjectSources {
+                object: TextOrigin::Verbatim(source.into()),
                 terrain: &terrain,
             },
             &spec.shadow,
@@ -143,8 +150,8 @@ impl ScenePipelines {
                 format: self.color_format,
                 samples: self.samples,
             },
-            ForwardSources {
-                object: &source,
+            ObjectSources {
+                object: TextOrigin::Verbatim(source.into()),
                 terrain: &spec.terrain,
             },
             &spec.shadow,

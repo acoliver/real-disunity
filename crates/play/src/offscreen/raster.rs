@@ -10,11 +10,13 @@
 //! [`Mapper::draw_target`]); a clear ignores the scissor. The units of the bias are the script's: the render program takes
 //! them as the constant and slope-scale terms of the pipeline bias.
 
-use worldrunner_render_program::unity::offscreen::frame::{Attachments, DrawRaster};
+use worldrunner_render_program::unity::offscreen::frame::DrawRaster;
 use worldrunner_world_simulation::graphics::OffscreenWork;
 
 use super::frame::{Mapper, Skip};
+use super::ids;
 use super::script::covers;
+use super::ui_frame::scratch_id;
 
 /// The scissor and the depth bias the commands so far left.
 #[derive(Default)]
@@ -69,9 +71,14 @@ impl Mapper<'_> {
     /// recorded viewport that covers the target draws as if none were set, one inside the target
     /// maps the draw's clip space to its rectangle, and one that leaves the target is refused as
     /// [`Skip::PartialViewport`], because the host cannot map clip space outside its target.
-    pub(super) fn draw_target(&self) -> Result<(Attachments, DrawRaster), Skip> {
-        let target = self.script.target.clone().ok_or(Skip::UnboundTarget)?;
+    pub(super) fn draw_target(&self) -> Result<DrawRaster, Skip> {
+        let target = self.script.target.as_ref().ok_or(Skip::UnboundTarget)?;
         let mut raster = self.script.raster.draw();
+        // Scratch is the atlas colour attachment at screen coordinates. The copies carry RGBA.
+        raster.coverage_alpha = target
+            .colors
+            .first()
+            .is_some_and(|color| color.texture == ids::render_texture(scratch_id()));
         if let Some(rect) = self.script.viewport {
             let size = self.target_size().ok_or(Skip::PartialViewport)?;
             if !covers(rect, size) {
@@ -81,6 +88,6 @@ impl Mapper<'_> {
                 raster.viewport = Some(rect);
             }
         }
-        Ok((target, raster))
+        Ok(raster)
     }
 }

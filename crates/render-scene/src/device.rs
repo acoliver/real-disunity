@@ -1,5 +1,5 @@
 //! Explicit GPU acquisition with caller-selected feature requirements.
-use wgpu::{Adapter, Device, Features, Instance, PowerPreference, Queue, RequestAdapterOptions};
+use wgpu::{Adapter, Device, Features, Instance, PowerPreference, RequestAdapterOptions};
 
 use thiserror::Error;
 
@@ -36,7 +36,8 @@ fn requirements(
         // Lets frame validation use adapter-reported sample counts (2x and 8x). wgpu filters
         // 32-bit float textures only on a device with FLOAT32_FILTERABLE, whatever the adapter's
         // format flags say, so a game pass sampling an R32Float copy linearly needs it on.
-        optional_features: Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
+        optional_features: Features::INDIRECT_FIRST_INSTANCE
+            | Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
             | Features::DEPTH32FLOAT_STENCIL8
             | Features::FLOAT32_FILTERABLE
             | if timing == worldrunner_render_post::TimingMode::Optional {
@@ -168,6 +169,12 @@ impl GpuContext {
 
         let submission =
             worldrunner_render_gpu::submission::SubmissionAuthority::new(queue.clone());
+        submission.set_indirect_draw_support(negotiated.downlevel_flags, device.features());
+        // Scene uploads are admitted against the memory the adapter can draw from, where the
+        // platform publishes it.
+        if let Some(bytes) = AdapterIdentity::from(adapter.get_info()).gpu_usable_memory() {
+            submission.census().set_device_local(bytes);
+        }
         let report_loss = submission.device_loss_reporter();
         device.set_device_lost_callback(move |reason, message| {
             report_loss(format!("{reason:?}: {message}"));
@@ -192,12 +199,6 @@ impl GpuContext {
     #[must_use]
     pub const fn device(&self) -> &Device {
         &self.device
-    }
-
-    /// Returns the queue, for submitting uploads and command buffers.
-    #[must_use]
-    pub fn queue(&self) -> &Queue {
-        self.submission.queue()
     }
 
     pub const fn submission(&self) -> &worldrunner_render_gpu::submission::SubmissionAuthority {

@@ -10,45 +10,73 @@
 //! submission.
 
 mod blit_steps;
+mod block_sources;
 mod build;
+mod build_metrics;
+mod camera_steps;
+mod constant_sets;
 mod constants_plan;
 mod counts;
+mod counts_absorb;
 mod defaults;
+mod depth_copy;
 mod depth_range;
+mod dispatch;
 mod dots;
 mod error;
 mod exports;
 mod finish;
+mod finish_cache;
 mod format;
 pub mod frame;
+mod frame_draws;
+mod global_diff;
+mod keywords;
+mod list_effects;
+mod list_globals;
+mod list_repack;
+mod list_replay;
+mod list_stamp;
 mod list_steps;
+mod list_values;
 mod meshes;
 mod mips;
 mod operations;
+mod packed_blocks;
 mod pass_report;
 mod plan;
+mod plan_bindings;
 mod probe;
 mod procedural;
+pub mod producer;
 mod raster;
 mod readback;
 mod resample;
+mod retire;
+mod sampled_payloads;
 mod sampling;
+mod selection;
+mod selection_inputs;
+mod selection_reads;
 mod slot_dimension;
 mod steps;
 mod storage_buffers;
 mod tap;
+mod terminal;
 mod texel_size;
 mod texture_binding;
 mod textures;
 mod tracker;
+mod vertices;
 mod views;
 
-use std::collections::{BTreeSet, HashMap};
+use rustc_hash::FxHashMap;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use worldrunner_render_post::StageId;
 use worldrunner_render_post::contracts::{
-    CheckedDraw, RasterId, ResourceUse, TypedOperation, TypedWork, UseKind,
+    RasterId, ResourceUse, TypedOperation, TypedWork, UseKind,
 };
 
 use crate::arena::ProgramArena;
@@ -64,13 +92,24 @@ use crate::unity::shader::ProgramShader;
 use constants_plan::{ConstantsLimits, ConstantsPlan};
 use counts::DrawCounts;
 use defaults::DefaultBuffers;
-use finish::Finish;
-use frame::{Mesh, OffscreenFrame, SourceTexture};
+use finish::{CachedPipeline, Finish};
+use finish_cache::{FinishCache, PipelineCacheKey, PipelineFingerprints};
+use frame::{Mesh, OffscreenFrame, Record, SourceTexture};
 use meshes::MeshTable;
 use plan::{ProgramEntry, Services};
 use textures::TextureTable;
 use tracker::Tracker;
 
+struct PlannedRecords {
+    steps: Vec<steps::Step>,
+    taps: Vec<readback::TapRead>,
+    reads: Vec<ResourceUse>,
+    selected_range: Option<std::ops::Range<usize>>,
+}
+
+pub use build_metrics::{
+    BuildKind, BuildMetrics, BuildOffer, ListPlanKind, RecordSlots, ReplayMetrics,
+};
 pub use error::{OffscreenError, Refusal};
 pub use format::RENDER_FORMATS;
 pub use operations::{
@@ -79,17 +118,24 @@ pub use operations::{
     OffscreenOperations, PartialMipReads, StandInDraws, UnmatchedPasses,
 };
 pub use probe::{
-    CONSTANT_COLOR, CameraProbe, ClipCounts, MemberOrigin, Origin, PassSetup, ProgramProbe,
-    SampledTexture, StateVariant, TriangleCounts,
+    CameraProbe, ClipCounts, MemberOrigin, Origin, PassSetup, ProgramProbe, SampledTexture,
+    StateVariant, TriangleCounts,
 };
+pub use producer::{
+    AuthoredProducer, Backing, CheckedProducer, ColorCell, ColorOutput, ColorSlotFact, FirstEvent,
+    FirstEventKind, OperationFact, OperationWork, ProducerObservation, ProducerRefusal,
+    ResolveProducerError, ResolvedProducer, resolve_authored_producer,
+};
+#[cfg(feature = "test-support")]
+pub use readback::{PairedAtlas, PairedAtlasError};
 pub use readback::{PendingImage, TapRead};
 pub use steps::DRAW_LAYERS;
 pub use views::ViewCounts;
 
 /// What offscreen work keeps between frames: shaders, meshes, textures, programs and pipelines.
 pub struct OffscreenState {
-    shaders: HashMap<ShaderId, ProgramShader>,
-    programs: HashMap<(ShaderId, usize, u32), Arc<ProgramEntry>>,
+    shaders: FxHashMap<ShaderId, ProgramShader>,
+    programs: FxHashMap<(ShaderId, usize, u32), Arc<ProgramEntry>>,
     textures: TextureTable,
     meshes: MeshTable,
     /// The constants inputs a mesh has no channel for read, made when the first frame is built.
@@ -97,7 +143,13 @@ pub struct OffscreenState {
     samplers: SamplerCache,
     /// The built-in program of a blit between textures of other sizes or formats.
     resample: Option<GraphicsProgram>,
-    draws: HashMap<blake3::Hash, CheckedDraw>,
+    pipelines: FxHashMap<PipelineCacheKey, CachedPipeline>,
+    /// The pipeline keys held across frames, so a warm draw with unchanged inputs finds its key
+    /// by verified equality instead of hashing its descriptors again.
+    pipeline_fingerprints: PipelineFingerprints,
+    finish_cache: FinishCache,
+    operation_storage: crate::offscreen::OperationStorage,
+    frame_draws: frame_draws::FrameDraws,
     /// The buffers the frame's constants are uploaded into, one for each chunk, with their sizes.
     constants: Vec<(BufferHandle, u64)>,
     /// The most bytes one constants buffer may hold, when the host lowers it from the default.
@@ -106,28 +158,54 @@ pub struct OffscreenState {
     /// runtime's budget has left.
     constants_total_limit: Option<u64>,
     retired_constants: Vec<BufferHandle>,
+    planning: selection::RetainedPlanning,
+    keyword_sets: keywords::KeywordSets,
+    /// The keyword sets of materials under the global keywords they were prepared for.
+    prepared_keywords: keywords::PreparedKeywords,
+    selection_inputs: selection_inputs::SelectionInputs,
+    /// The draw lists the last successful build kept.
+    lists: list_replay::ListBook,
 }
 
 /// The most bytes a constants buffer holds unless the host sets less. A frame with more constants
 /// than this is uploaded in several buffers.
 const CONSTANTS_CHUNK: u64 = 32 << 20;
 
+struct AssemblyStorage<'a> {
+    metrics: Option<&'a BuildMetrics>,
+    tracker: Tracker,
+    constants: ConstantsPlan,
+    missing: BTreeSet<String>,
+    counts: DrawCounts,
+    shares: Vec<Arc<Reservation>>,
+    lists: list_replay::ListBuild,
+}
+
 impl OffscreenState {
     #[must_use]
     pub fn new(runtime: &ProgramRuntime) -> Self {
         Self {
-            shaders: HashMap::new(),
-            programs: HashMap::new(),
+            shaders: FxHashMap::default(),
+            programs: FxHashMap::default(),
             textures: TextureTable::default(),
             meshes: MeshTable::default(),
             defaults: None,
             samplers: SamplerCache::new(runtime.device()),
             resample: None,
-            draws: HashMap::new(),
+            pipelines: FxHashMap::default(),
+            pipeline_fingerprints: PipelineFingerprints::default(),
+            finish_cache: FinishCache::default(),
+            operation_storage: crate::offscreen::OperationStorage::default(),
+            frame_draws: frame_draws::FrameDraws::default(),
             constants: Vec::new(),
             constants_limit: None,
             constants_total_limit: None,
             retired_constants: Vec::new(),
+            planning: selection::RetainedPlanning::default(),
+            keyword_sets: keywords::KeywordSets::default(),
+            prepared_keywords: keywords::PreparedKeywords::default(),
+            selection_inputs: selection_inputs::SelectionInputs::default(),
+            lists: list_replay::ListBook::default(),
         }
     }
 
@@ -151,8 +229,10 @@ impl OffscreenState {
     }
 
     pub fn add_shader(&mut self, id: ShaderId, shader: ProgramShader) {
+        shader.visit_state_properties(|name| self.selection_inputs.observe_state_name(name));
         self.shaders.insert(id, shader);
         self.programs.retain(|(shader, _, _), _| *shader != id);
+        self.lists.invalidate_shader(id);
     }
 
     /// Uploads a source texture, replacing the one of that id.
@@ -322,105 +402,73 @@ impl OffscreenState {
         self.textures.retain_render_textures(runtime, live);
     }
 
-    /// Plans one frame into its operations and the render textures they write, and keeps nothing of
-    /// what the frame writes: [`build`](Self::build) counts the writes once the frame is built, and
-    /// [`check`](Self::check) never does.
-    fn assemble(
+    fn plan_records(
         &mut self,
         runtime: &mut ProgramRuntime,
-        arena: &ProgramArena,
         frame: &OffscreenFrame,
-    ) -> Result<(OffscreenOperations, Vec<TextureId>), Refusal> {
-        if !arena.belongs_to(runtime) {
-            return Err(OffscreenError::from(ProgramError::ForeignArena).into());
-        }
-        self.textures.sync(runtime, &frame.render_textures)?;
-        let mut defaults = match self.defaults {
-            Some(defaults) => defaults,
-            None => DefaultBuffers::create(runtime)?,
-        };
-        if dots::frame_has_batch(frame) {
-            defaults.provide_indirect(runtime)?;
-        }
-        self.defaults = Some(defaults);
-        let alignment = runtime
-            .device()
-            .limits()
-            .min_uniform_buffer_offset_alignment;
-        let mut tracker = Tracker::new(arena.lease());
-        let mut constants = ConstantsPlan::new(alignment, self.constants_limits(runtime));
-        let mut missing = BTreeSet::new();
-        let mut counts = DrawCounts::default();
-        let mut shares = Vec::new();
-        let (steps, taps, reads) = {
-            let mut services = Services {
-                runtime: &mut *runtime,
-                shaders: &mut self.shaders,
-                programs: &mut self.programs,
-                samplers: &mut self.samplers,
-                resample: &mut self.resample,
-                textures: &self.textures,
-                meshes: &self.meshes,
-                undeclared_textures: frame.undeclared_textures,
-                defaults,
-                tracker: &mut tracker,
-                constants: &mut constants,
-                missing: &mut missing,
-                counts: &mut counts,
-                shares: &mut shares,
-                probing: false,
-                constant_fragment: false,
-            };
-            // A 3D texture is for kernels; only a record that names it is refused.
-            for spec in &frame.render_textures {
-                if !spec.dimension.is_volume() {
-                    services.import(spec.id)?;
-                }
-            }
-            let (steps, taps) = steps::plan_steps(&mut services, frame)?;
-            (steps, taps, later_reads(&mut services, frame)?)
-        };
-        let (blocks, shared_blocks) = constants.block_counts();
-        let constants_use = ConstantsUse {
-            buffers: constants.chunks().len(),
-            bytes: constants.total_bytes(),
-            largest: constants.chunks().iter().map(Vec::len).max().unwrap_or(0) as u64,
-            blocks,
-            shared: shared_blocks,
-        };
-        let planned_draws = steps.iter().map(steps::Step::planned_draws).sum();
-        let mut operations = Vec::new();
-        let mut constants_keys = Vec::new();
-        for (key, upload) in
-            self.upload_constants(runtime, &mut tracker, &constants, &mut shares)?
-        {
-            constants_keys.push(key);
-            operations.push(upload);
-        }
-        let mut finish = Finish {
+        defaults: DefaultBuffers,
+        position: (usize, bool, Option<&[usize]>, Option<usize>),
+        selected: Option<&(AuthoredProducer, producer::ProducerObservation)>,
+        storage: &mut AssemblyStorage<'_>,
+    ) -> Result<PlannedRecords, Refusal> {
+        let (record_offset, finish_frame, record_slots, original_len) = position;
+        self.selection_inputs
+            .begin(&self.textures, frame.undeclared_textures);
+        self.prepared_keywords.begin_build();
+        let mut services = Services {
+            metrics: storage.metrics,
             runtime,
-            tracker: &mut tracker,
-            draws: &mut self.draws,
-            constants: constants_keys,
+            shaders: &mut self.shaders,
+            programs: &mut self.programs,
+            samplers: &mut self.samplers,
+            resample: &mut self.resample,
+            textures: &self.textures,
+            meshes: &self.meshes,
+            undeclared_textures: frame.undeclared_textures,
+            defaults,
+            tracker: &mut storage.tracker,
+            constants: &mut storage.constants,
+            draws: &mut self.frame_draws,
+            planning: Some(&mut self.planning),
+            selection_inputs: &mut self.selection_inputs,
+            global_blocks: packed_blocks::GlobalBlocks::default(),
+            keyword_sets: &mut self.keyword_sets,
+            prepared_keywords: &mut self.prepared_keywords,
+            missing: &mut storage.missing,
+            counts: &mut storage.counts,
+            shares: &mut storage.shares,
+            probing: false,
+            constant_fragment: false,
+            geometry_cache: FxHashMap::default(),
+            list_book: Some(&self.lists),
+            lists: &mut storage.lists,
+            journal: list_effects::Journal::default(),
         };
-        operations.extend(finish.operations(steps)?);
-        let written = tracker.written_textures();
-        let operations = OffscreenOperations {
-            device: runtime.device().clone(),
-            authority: runtime.authority().clone(),
-            lease: arena.lease(),
-            tracker,
-            operations,
-            reads,
-            exports: Vec::new(),
-            shares,
-            missing: missing.into_iter().collect(),
-            counts,
-            constants_use,
-            planned_draws,
-            taps,
-        };
-        Ok((operations, written))
+        // A 3D texture is for kernels; only a record that names it is refused.
+        for spec in &frame.render_textures {
+            if !spec.dimension.is_volume() {
+                services.import(spec.id)?;
+            }
+        }
+        let planned = steps::plan_steps(
+            &mut services,
+            frame,
+            selected.map(|(producer, _)| producer.record_index),
+            (record_offset, record_slots, original_len),
+        );
+        if finish_frame {
+            let extent = record_slots.map_or(frame.records.len(), |slots| {
+                slots.last().map_or(0, |last| last + 1)
+            });
+            services.planning().finish_frame(record_offset + extent);
+        }
+        let planned = planned?;
+        Ok(PlannedRecords {
+            steps: planned.steps,
+            taps: planned.taps,
+            reads: later_reads(&mut services, frame)?,
+            selected_range: planned.selected_range,
+        })
     }
 
     /// What the frame's constants must stay within: a block fits a uniform binding, a chunk fits a
@@ -528,6 +576,102 @@ impl OffscreenState {
         Ok(handle)
     }
 }
+fn constants_use(plan: &ConstantsPlan) -> ConstantsUse {
+    let (blocks, shared) = plan.block_counts();
+    ConstantsUse {
+        buffers: plan.chunks().len(),
+        bytes: plan.total_bytes(),
+        largest: plan.chunks().iter().map(Vec::len).max().unwrap_or(0) as u64,
+        blocks,
+        shared,
+    }
+}
+
+fn make_producer_plan(
+    selected: Option<(AuthoredProducer, producer::ProducerObservation)>,
+    selected_steps: Option<std::ops::Range<usize>>,
+    upload_count: usize,
+    frame: &OffscreenFrame,
+    operations: &[TypedOperation],
+    tracker: &Tracker,
+) -> Option<producer::ProducerPlan> {
+    selected.map(|(selected, observation)| {
+        let steps = selected_steps.unwrap_or(0..0);
+        let original_indices = steps.start + upload_count..steps.end + upload_count;
+        let expected = producer_backing(tracker, selected);
+        let slots_proven =
+            producer_slots_proven(frame, selected, &original_indices, operations, tracker);
+        producer::ProducerPlan::new(
+            selected,
+            original_indices,
+            expected,
+            slots_proven,
+            observation,
+        )
+    })
+}
+
+fn producer_backing(
+    tracker: &Tracker,
+    selected: AuthoredProducer,
+) -> Option<(Backing, wgpu::Texture)> {
+    let imported = tracker.imported(selected.output.texture)?;
+    let color = imported.color?;
+    if imported.primary != color {
+        return None;
+    }
+    let texture = tracker.primary_texture(selected.output.texture)?.clone();
+    Some((
+        Backing {
+            allocation_id: color.id(),
+            generation: color.generation(),
+        },
+        texture,
+    ))
+}
+
+fn producer_slots_proven(
+    frame: &OffscreenFrame,
+    selected: AuthoredProducer,
+    original_indices: &std::ops::Range<usize>,
+    operations: &[TypedOperation],
+    tracker: &Tracker,
+) -> bool {
+    let Some(Record::Draws(list)) = frame.records.get(selected.record_index) else {
+        return false;
+    };
+    let slot = selected.output.slot;
+    let Some(expected) = list.target.colors.get(slot) else {
+        return false;
+    };
+    if expected.texture != selected.output.texture || expected.mip != selected.output.mip {
+        return false;
+    }
+    !original_indices.is_empty()
+        && original_indices.clone().all(|operation_index| {
+            let Some(TypedWork::Draws { pass, .. }) = operations
+                .get(operation_index)
+                .map(|operation| &operation.work)
+            else {
+                return false;
+            };
+            list.target.colors[..=slot]
+                .iter()
+                .enumerate()
+                .all(|(position, input)| {
+                    let Some(Some(color)) = pass.colors.get(position) else {
+                        return false;
+                    };
+                    let Some(imported) = tracker.imported(input.texture) else {
+                        return false;
+                    };
+                    input.mip == color.view.range().mips.start
+                        && imported.color == Some(color.view.allocation())
+                        && tracker.primary_texture(input.texture)
+                            == Some(color.view.view().texture())
+                })
+        })
+}
 
 /// The sampled reads of the ranges the host names, at the versions the frame leaves them.
 fn later_reads(
@@ -560,4 +704,159 @@ fn later_reads(
         }
     }
     Ok(reads)
+}
+
+#[cfg(test)]
+#[path = "retained_terminal_tests.rs"]
+mod retained_terminal_tests;
+
+#[cfg(test)]
+mod fullscreen_tests;
+
+#[cfg(test)]
+mod block_sources_tests;
+
+#[cfg(test)]
+mod record_slot_validation_tests {
+    use super::build::validate_record_slots;
+    use super::{BuildKind, OffscreenError, RecordSlots};
+
+    fn validate(
+        records: usize,
+        offset: usize,
+        slots: Option<RecordSlots<'_>>,
+    ) -> Result<(), OffscreenError> {
+        validate_record_slots(records, offset, BuildKind::Sync, true, slots)
+    }
+
+    #[test]
+    fn malformed_slot_lengths_are_rejected() {
+        for ordinals in [&[][..], &[0][..], &[0, 1, 2][..]] {
+            let error = validate(
+                2,
+                7,
+                Some(RecordSlots {
+                    original_len: 3,
+                    ordinals,
+                }),
+            )
+            .unwrap_err();
+            assert!(
+                matches!(error, OffscreenError::RecordSlotsLength { records: 2, slots: found } if found == ordinals.len())
+            );
+            assert!(error.is_frame_wide());
+        }
+    }
+
+    #[test]
+    fn invalid_extent_and_final_index_overflow_are_rejected() {
+        let error = validate(
+            1,
+            usize::MAX,
+            Some(RecordSlots {
+                original_len: 1,
+                ordinals: &[0],
+            }),
+        )
+        .unwrap_err();
+        assert!(matches!(error, OffscreenError::RecordSlotOverflow));
+        let error = validate(
+            1,
+            usize::MAX - 1,
+            Some(RecordSlots {
+                original_len: 2,
+                ordinals: &[0],
+            }),
+        )
+        .unwrap_err();
+        assert!(matches!(error, OffscreenError::RecordSlotOverflow));
+        let error = validate(
+            1,
+            0,
+            Some(RecordSlots {
+                original_len: usize::MAX,
+                ordinals: &[usize::MAX],
+            }),
+        )
+        .unwrap_err();
+        assert!(matches!(error, OffscreenError::RecordSlotsInvalid));
+    }
+
+    #[test]
+    fn wrong_kind_empty_and_valid_gapped_maps_are_checked() {
+        let wrong_kind = validate_record_slots(
+            1,
+            0,
+            BuildKind::Ordinary,
+            true,
+            Some(RecordSlots {
+                original_len: 2,
+                ordinals: &[1],
+            }),
+        )
+        .unwrap_err();
+        assert!(matches!(wrong_kind, OffscreenError::RecordSlotsWrongKind));
+        assert!(wrong_kind.is_frame_wide());
+        assert!(
+            validate(
+                0,
+                12,
+                Some(RecordSlots {
+                    original_len: 4,
+                    ordinals: &[]
+                })
+            )
+            .is_ok()
+        );
+        assert!(
+            validate(
+                2,
+                12,
+                Some(RecordSlots {
+                    original_len: 5,
+                    ordinals: &[1, 4]
+                })
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn duplicate_reversed_and_out_of_range_maps_are_rejected() {
+        for ordinals in [&[1, 1][..], &[2, 1][..], &[0, 3][..]] {
+            let error = validate(
+                2,
+                0,
+                Some(RecordSlots {
+                    original_len: 3,
+                    ordinals,
+                }),
+            )
+            .unwrap_err();
+            assert!(matches!(error, OffscreenError::RecordSlotsInvalid));
+            assert!(error.is_frame_wide());
+        }
+    }
+
+    #[test]
+    fn sparse_maximum_ordinal_is_valid_without_dense_extent_allocation() {
+        assert!(
+            validate(
+                1,
+                0,
+                Some(RecordSlots {
+                    original_len: usize::MAX,
+                    ordinals: &[usize::MAX - 1]
+                })
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn ordinary_unmapped_offset_overflow_is_rejected() {
+        let error =
+            validate_record_slots(1, usize::MAX, BuildKind::Ordinary, false, None).unwrap_err();
+        assert!(matches!(error, OffscreenError::RecordSlotOverflow));
+    }
 }

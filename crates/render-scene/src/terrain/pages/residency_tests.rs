@@ -1,5 +1,5 @@
 use super::{residency::*, selection::PageKey};
-use worldrunner_render_gpu::{configuration::*, submission::SubmissionAuthority};
+use worldrunner_render_gpu::configuration::*;
 use worldrunner_render_plan::{TerrainPageSettings, TerrainPageSettingsParts};
 
 pub(super) fn settings() -> TerrainPageSettings {
@@ -26,7 +26,7 @@ fn terrain_pages_publication_cancellation_invalidation_eviction_and_limits() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let cache =
         ResidentPages::new(device, &authority, settings(), 3, AllocationBudget(100_000)).unwrap();
     let root = PageKey::ROOT;
@@ -46,7 +46,7 @@ fn terrain_pages_publication_cancellation_invalidation_eviction_and_limits() {
     let submitted = frame.finish().submit().unwrap();
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submitted),
+            submission_index: Some(submitted.index().unwrap()),
             timeout: None,
         })
         .unwrap();
@@ -63,7 +63,7 @@ fn terrain_pages_publication_cancellation_invalidation_eviction_and_limits() {
     let submitted = frame.finish().submit().unwrap();
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submitted),
+            submission_index: Some(submitted.index().unwrap()),
             timeout: None,
         })
         .unwrap();
@@ -73,7 +73,7 @@ fn terrain_pages_publication_cancellation_invalidation_eviction_and_limits() {
     let submitted = frame.finish().submit().unwrap();
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submitted),
+            submission_index: Some(submitted.index().unwrap()),
             timeout: None,
         })
         .unwrap();
@@ -88,7 +88,7 @@ fn terrain_pages_replacement_peak_is_admitted_before_allocation() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let mut cache =
         ResidentPages::new(device, &authority, settings(), 2, AllocationBudget(2000)).unwrap();
     let before = cache.allocation_bytes(device).unwrap();

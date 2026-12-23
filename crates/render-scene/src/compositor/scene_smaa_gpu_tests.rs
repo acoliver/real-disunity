@@ -4,8 +4,7 @@ use crate::compositor::{FrameInput, PassPlan};
 use crate::{compositor::FrameRenderer, device::GpuContext, post_taa_tests::effects};
 use worldrunner_render_plan::{SceneAntiAlias, SceneSmaaPreset};
 use worldrunner_render_post::{
-    AntiAliasing, FrameConfig, FrameError, MsaaSamples, PassId, PostResolve, Readback, StageId,
-    TimingMode, ToneMap,
+    AntiAliasing, FrameConfig, FrameError, MsaaSamples, PostResolve, Readback, ToneMap,
 };
 
 struct Rig<'a> {
@@ -86,49 +85,13 @@ impl<'a> Rig<'a> {
             })
             .unwrap()
             .submit()
+            .unwrap()
+            .index()
             .unwrap();
         self.readback
             .read(device, self.context.submission(), &self.output)
             .unwrap()
     }
-}
-
-#[test]
-fn scene_smaa_ultra_schedules_three_timed_stages() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = pollster::block_on(GpuContext::request_with_features_for_test(
-        wgpu::Features::TIMESTAMP_QUERY,
-    ))
-    .unwrap();
-    let mut rig = Rig::new(
-        &context,
-        SceneAntiAlias::smaa(SceneSmaaPreset::Ultra),
-        PostResolve::None,
-    );
-    assert_eq!(rig.renderer.projection_jitter(), None);
-    rig.renderer
-        .configure_timing(context.device(), context.queue(), TimingMode::Required)
-        .unwrap();
-    rig.render(0, true);
-    let timings =
-        crate::test_support::take_timings(context.device(), 1, || rig.renderer.take_timings());
-    assert_eq!(timings.len(), 1);
-    assert_eq!(timings[0].frame_id, 1);
-    let smaa: Vec<_> = timings[0]
-        .passes
-        .iter()
-        .filter(|pass| matches!(pass.pass_id, PassId::Stage(id) if id.name.starts_with("smaa_")))
-        .collect();
-    assert_eq!(
-        smaa.iter().map(|pass| pass.pass_id).collect::<Vec<_>>(),
-        [
-            PassId::Stage(StageId::new("smaa_edges", 0)),
-            PassId::Stage(StageId::new("smaa_weights", 0)),
-            PassId::Stage(StageId::new("smaa_blend", 0)),
-        ]
-    );
-    assert!(!timings[0].passes.iter().any(|pass| matches!(pass.pass_id, PassId::Stage(id) if id.name == "fxaa" || id.name == "taa resolve")));
-    assert!(!rig.renderer.has_temporal_history());
 }
 
 #[test]

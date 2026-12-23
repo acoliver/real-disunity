@@ -8,7 +8,7 @@
 //! object alone instead of visiting each of the tens of thousands of scripted objects.
 
 use crate::{ComponentHandle, ObjectHandle, World};
-use std::collections::HashSet;
+use rustc_hash::FxHashSet;
 
 #[cfg(test)]
 mod reference;
@@ -20,7 +20,7 @@ mod walk;
 /// Objects whose scripts may differ from the lifecycle a refresh would give them.
 #[derive(Clone, Default)]
 pub(crate) struct Unsettled {
-    objects: HashSet<ObjectHandle>,
+    objects: FxHashSet<ObjectHandle>,
 }
 
 impl World {
@@ -33,7 +33,7 @@ impl World {
 
     /// Notes every object below `nodes` that is not itself one of `nodes`.
     pub(crate) fn mark_below_unsettled(&mut self, nodes: &[ObjectHandle]) {
-        let inside: HashSet<_> = nodes.iter().copied().collect();
+        let inside: FxHashSet<_> = nodes.iter().copied().collect();
         let mut pending: Vec<_> = nodes
             .iter()
             .flat_map(|&node| self.child_objects(node))

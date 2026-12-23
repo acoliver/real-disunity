@@ -73,6 +73,8 @@ impl World {
         hits.dedup();
         Ok(hits)
     }
+    /// Casts along any finite, nonzero direction, normalized independently of its magnitude.
+    /// Exact positive multiples of a direction produce identical normalized query results.
     pub fn raycast(
         &self,
         origin: Vec2,
@@ -84,9 +86,16 @@ impl World {
         {
             return Err(PhysicsError::InvalidQuery.into());
         }
-        let direction = direction
+        let widened = direction.as_dvec2();
+        let scale = widened.abs().max_element();
+        if scale == 0.0 {
+            return Err(PhysicsError::InvalidQuery.into());
+        }
+        // Scaling by the largest component makes exact positive multiples normalize identically.
+        let direction = (widened / scale)
             .try_normalize()
-            .ok_or(PhysicsError::InvalidQuery)?;
+            .ok_or(PhysicsError::InvalidQuery)?
+            .as_vec2();
         let mut hits = Vec::new();
         for c in self.physics_colliders()? {
             if allowed(&c, filter)
@@ -124,7 +133,7 @@ impl World {
     ) -> Result<Option<&ComponentSnapshot>, WorldError> {
         let mut current = Some(object);
         while let Some(o) = current {
-            if let Some((_, body)) = self.components.iter(self.identity).find(|(_, c)| {
+            if let Some((_, body)) = self.component_store().iter(self.identity).find(|(_, c)| {
                 c.object == o
                     && !self.lifetime.components.contains(&c.handle)
                     && matches!(c.desc, ComponentDesc::Body2d(_))
@@ -145,7 +154,7 @@ impl World {
             return Ok(Cow::Borrowed(shapes));
         }
         let tilemap = self
-            .components
+            .component_store()
             .iter(self.identity)
             .find_map(|(_, c)| match &c.desc {
                 ComponentDesc::Tilemap(map)
@@ -162,7 +171,7 @@ impl World {
     }
     pub(super) fn physics_colliders(&self) -> Result<Vec<Collider>, WorldError> {
         let mut out = Vec::new();
-        for (_, c) in self.components.iter(self.identity) {
+        for (_, c) in self.component_store().iter(self.identity) {
             let ComponentDesc::Collider2d(desc) = &c.desc else {
                 continue;
             };

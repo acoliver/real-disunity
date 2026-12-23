@@ -1,12 +1,14 @@
+using System.Runtime.InteropServices;
 using Unity.Collections;
 
 namespace UnityEngine.Rendering;
 
 /// <summary>
 /// One draw command a culling callback wrote, resolved against the group that holds its mesh, material and batch: a run of
-/// visible instance indexes of one batch drawn with one mesh and material, and the filter settings of the draw range it was in.
+/// visible instance indexes of one batch drawn with one mesh and material, and the filter settings, split mask and flags of its draw command.
 /// </summary>
-internal sealed record BatchDraw(Mesh Mesh, Material Material, int Submesh, BatchRendererGroup.Batch Batch, uint[] Visible, BatchFilterSettings Filter);
+internal sealed record BatchDraw(Mesh Mesh, Material Material, int Submesh, BatchRendererGroup.Batch Batch, uint[] Visible, BatchFilterSettings Filter,
+    ushort SplitVisibilityMask, BatchDrawCommandFlags Flags);
 
 /// <summary>
 /// What the live batch renderer groups draw for one view. <see cref="Run"/> asks each group's culling callback, reads the draw
@@ -22,20 +24,25 @@ internal sealed class BatchCull
     /// <summary>The culling mask the view was culled with.</summary>
     internal uint LayerMask { get; }
 
-    /// <summary>Asks every live group's callback to cull for the view, in the order the groups were made.</summary>
-    internal static BatchCull Run(BatchCullingViewType view, IReadOnlyList<Plane> planes, uint layerMask)
+    /// <summary>Asks every live group's callback to cull for the view, in the order the groups were made. Each callback gets the
+    /// same planes and its own empty output; the draws all groups wrote come back in one list.</summary>
+    internal static BatchCull Run(BatchCullingViewType view, ReadOnlySpan<Plane> planes, uint layerMask)
     {
         var groups = BatchRendererGroup.LiveGroups();
         if (groups.Length == 0) return new BatchCull([], layerMask);
-        var array = new NativeArray<Plane>(planes.Count, Allocator.Temp);
-        for (var index = 0; index < planes.Count; index++) array[index] = planes[index];
+        var array = new NativeArray<Plane>(planes.Length, Allocator.Temp);
+        for (var index = 0; index < planes.Length; index++) array[index] = planes[index];
+        var output = new NativeArray<BatchCullingOutputDrawCommands>(1, Allocator.TempJob);
         try
         {
             var context = new BatchCullingContext { viewType = view, cullingPlanes = array, cullingLayerMask = layerMask };
-            return new BatchCull(groups.SelectMany(group => group.Cull(context)).ToArray(), layerMask);
+            var draws = new List<BatchDraw>();
+            foreach (var group in groups) group.Cull(context, output, draws);
+            return new BatchCull(draws, layerMask);
         }
         finally
         {
+            output.Dispose();
             array.Dispose();
         }
     }
@@ -45,27 +52,35 @@ internal sealed class BatchCull
 /// registrations to the mesh, material and batch it names, with the visible instance indexes it covers.</summary>
 internal static unsafe class BatchOutputReader
 {
-    internal static List<BatchDraw> Read(BatchRendererGroup group, in BatchCullingOutputDrawCommands output)
+    internal static void Read(BatchRendererGroup group, in BatchCullingOutputDrawCommands output, List<BatchDraw> draws)
     {
-        var draws = new List<BatchDraw>();
+        var lastIds = default((BatchMeshID, BatchMaterialID, BatchID));
+        var last = default((Mesh?, Material?, BatchRendererGroup.Batch?));
         for (var index = 0; index < output.drawRangeCount; index++)
         {
             var range = output.drawRanges[index];
             var end = Math.Min((long)range.drawCommandsBegin + range.drawCommandsCount, output.drawCommandCount);
             for (var command = (long)range.drawCommandsBegin; command < end; command++)
             {
-                if (Resolve(group, output, output.drawCommands[command], range.filterSettings) is { } draw) draws.Add(draw);
+                if (Resolve(group, output, output.drawCommands[command], range.filterSettings, ref lastIds, ref last) is { } draw) draws.Add(draw);
             }
         }
-        return draws;
     }
 
     /// <summary>The draw a command names, or null for a command that draws nothing or names what the group does not hold or
     /// visible instances the callback did not write; the last two are noted once.</summary>
-    private static BatchDraw? Resolve(BatchRendererGroup group, in BatchCullingOutputDrawCommands output, BatchDrawCommand command, BatchFilterSettings filter)
+    private static BatchDraw? Resolve(BatchRendererGroup group, in BatchCullingOutputDrawCommands output, BatchDrawCommand command, BatchFilterSettings filter,
+        ref (BatchMeshID, BatchMaterialID, BatchID) lastIds, ref (Mesh?, Material?, BatchRendererGroup.Batch?) last)
     {
         if (command.visibleCount == 0) return null;
-        var (mesh, material, batch) = (group.GetRegisteredMesh(command.meshID), group.GetRegisteredMaterial(command.materialID), group.GetBatch(command.batchID));
+        var ids = (command.meshID, command.materialID, command.batchID);
+        if (ids != lastIds || last.Item1 is null)
+        {
+            // Commands of one callback usually repeat their mesh, material and batch, so each distinct triple is looked up once.
+            last = group.Resolve(command.meshID, command.materialID, command.batchID);
+            lastIds = ids;
+        }
+        var (mesh, material, batch) = last;
         if (mesh is null || material is null || batch is null)
         {
             UndrawnCalls.NoteBatchFailure("a draw command names a mesh, material or batch the group does not hold");
@@ -77,7 +92,7 @@ internal static unsafe class BatchOutputReader
             return null;
         }
         var visible = new uint[command.visibleCount];
-        for (var index = 0; index < visible.Length; index++) visible[index] = (uint)output.visibleInstances[command.visibleOffset + index];
-        return new BatchDraw(mesh, material, command.submeshIndex, batch, visible, filter);
+        new ReadOnlySpan<int>(output.visibleInstances + command.visibleOffset, visible.Length).CopyTo(MemoryMarshal.Cast<uint, int>(visible.AsSpan()));
+        return new BatchDraw(mesh, material, command.submeshIndex, batch, visible, filter, command.splitVisibilityMask, command.flags);
     }
 }

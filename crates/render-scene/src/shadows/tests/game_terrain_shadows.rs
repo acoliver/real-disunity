@@ -12,12 +12,11 @@ use crate::draw::TerrainChunkDraw;
 use crate::geometry::{VERTEX_STRIDE, vertex_attributes};
 use crate::offscreen::OffscreenTarget;
 use crate::shadows::sdsm::{AdoptionPolicy, SdsmSettings};
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -171,7 +170,7 @@ impl GameFeatureFactory for Receiver {
         let program = receiver_program(&runtime);
         Ok(Box::new(Feature {
             targets: context.targets.clone(),
-            parts: Rc::new(Parts {
+            parts: Arc::new(Parts {
                 camera: context.camera.clone(),
                 terrain: context.terrain.clone(),
                 shadows: context.shadows.clone(),
@@ -186,7 +185,7 @@ impl GameFeatureFactory for Receiver {
 
 struct Feature {
     targets: GameTargets,
-    parts: Rc<Parts>,
+    parts: Arc<Parts>,
 }
 
 impl FrameFeature for Feature {
@@ -200,7 +199,7 @@ impl FrameFeature for Feature {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let spec = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
             .writing([ColorOutput::Frame])
@@ -219,7 +218,7 @@ impl FrameFeature for Feature {
 }
 
 struct Frame {
-    parts: Rc<Parts>,
+    parts: Arc<Parts>,
 }
 
 fn bytes(floats: &[f32]) -> Vec<u8> {
@@ -355,11 +354,17 @@ impl PreparedFeature for Frame {
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         assert_eq!(context.entry, TERRAIN);
         for draw in self.parts.draws.lock().unwrap().iter() {
-            draw.record(pass);
+            worldrunner_render_program::record::ProgramPass::new(pass)
+                .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
         }
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -458,7 +463,9 @@ fn run(replaces: StockReplacement) -> Outcome {
                 &mut scheduler,
             )
             .expect("the frame renders without refusal")
+            .fit
             .expect("the capture fitted");
+        context.submission().wait_submitted().unwrap();
         context
             .device()
             .poll(wgpu::PollType::Wait {

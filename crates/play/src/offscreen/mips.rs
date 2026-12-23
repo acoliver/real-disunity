@@ -21,10 +21,13 @@ use std::collections::BTreeSet;
 use worldrunner_render_program::ids::TextureId;
 use worldrunner_render_program::unity::offscreen::RENDER_FORMATS;
 use worldrunner_render_program::unity::offscreen::frame::{Attachments, Record, RenderDimension};
+use worldrunner_render_program::unity::offscreen::producer::ColorOutput;
 use worldrunner_world_simulation::graphics::{RenderTextureId, WorldRenderTexture};
 
-use super::frame::{Mapper, Skip, render_dimension};
+use super::frame::{Mapper, Skip, is_scratch_render, render_dimension};
 use super::ids;
+use super::record_set::RecordSet;
+use super::records::select_authored_output;
 
 /// The name a texture the device cannot generate mips for is counted under.
 pub(super) const UNSUPPORTED: &str = "rendertexture:MipsUnsupported";
@@ -62,6 +65,7 @@ fn reads_of(record: &Record) -> Reads {
     match record {
         Record::Clear { .. } | Record::GenerateMips { .. } | Record::Globals(_) => Reads::Nothing,
         Record::CopyTexture { source, .. }
+        | Record::CopyTextureRegion { source, .. }
         | Record::Blit {
             source,
             material: None,
@@ -74,60 +78,123 @@ fn reads_of(record: &Record) -> Reads {
     }
 }
 
-/// The textures whose level 0 `record` writes.
-fn writes_of(record: &Record) -> Vec<TextureId> {
-    let base = |attachments: &Attachments| {
-        attachments
-            .colors
-            .iter()
-            .chain(&attachments.depth)
-            .filter(|attachment| attachment.mip == 0)
-            .map(|attachment| attachment.texture)
-            .collect()
-    };
+/// Whether `record` writes texture level 0 of `texture`.
+fn writes_texture(record: &Record, texture: TextureId) -> bool {
     match record {
-        Record::CameraRender { target, .. } | Record::Blit { target, .. } => vec![*target],
+        Record::CameraRender { target, .. } | Record::Blit { target, .. } => *target == texture,
         Record::CopyTexture {
             target, target_mip, ..
-        } => (*target_mip == 0).then_some(*target).into_iter().collect(),
-        Record::Clear { target, .. } => base(target),
-        Record::Draws(list) => base(&list.target),
-        Record::Procedural(draw) => base(&draw.target),
-        Record::GenerateMips { .. } | Record::Globals(_) => Vec::new(),
+        }
+        | Record::CopyTextureRegion {
+            target, target_mip, ..
+        } => *target_mip == 0 && *target == texture,
+        Record::Clear { target, .. } => attachments_write(target, texture),
+        Record::Draws(list) => attachments_write(&list.target, texture),
+        Record::Procedural(draw) => attachments_write(&draw.target, texture),
+        Record::GenerateMips { .. } | Record::Globals(_) => false,
+    }
+}
+
+fn attachments_write(attachments: &Attachments, texture: TextureId) -> bool {
+    attachments
+        .colors
+        .iter()
+        .chain(&attachments.depth)
+        .any(|attachment| attachment.mip == 0 && attachment.texture == texture)
+}
+
+fn note_writes(record: &Record, mut note: impl FnMut(TextureId)) {
+    match record {
+        Record::CameraRender { target, .. } | Record::Blit { target, .. } => note(*target),
+        Record::CopyTexture {
+            target, target_mip, ..
+        }
+        | Record::CopyTextureRegion {
+            target, target_mip, ..
+        } if *target_mip == 0 => note(*target),
+        Record::Clear { target, .. } => note_attachments(target, &mut note),
+        Record::Draws(list) => note_attachments(&list.target, &mut note),
+        Record::Procedural(draw) => note_attachments(&draw.target, &mut note),
+        Record::CopyTexture { .. }
+        | Record::CopyTextureRegion { .. }
+        | Record::GenerateMips { .. }
+        | Record::Globals(_) => {}
+    }
+}
+
+fn note_attachments(attachments: &Attachments, note: &mut impl FnMut(TextureId)) {
+    for attachment in attachments
+        .colors
+        .iter()
+        .chain(&attachments.depth)
+        .filter(|attachment| attachment.mip == 0)
+    {
+        note(attachment.texture);
     }
 }
 
 impl Mapper<'_> {
     /// The record of the script's own `GenerateMips` command.
-    pub(super) fn generate_mips(&self, texture: RenderTextureId) -> Result<Vec<Record>, Skip> {
-        if !self.snapshot.render_textures.contains_key(&texture) {
+    pub(super) fn generate_mips(&self, texture: RenderTextureId) -> Result<RecordSet, Skip> {
+        if self.textures.render.get(texture).is_none() {
             return Err(Skip::StaleTarget);
         }
-        Ok(vec![Record::GenerateMips {
+        Ok(RecordSet::One(Record::GenerateMips {
             texture: ids::render_texture(texture),
-        }])
+        }))
     }
 
-    /// `records` with, in front of each, the generation of the flagged textures it must find
-    /// whole, and the writes of each noted as waiting for theirs.
-    pub(super) fn with_auto_mips(&mut self, records: Vec<Record>) -> Vec<Record> {
-        let mut mapped = Vec::with_capacity(records.len());
-        for record in records {
-            let writes = writes_of(&record);
-            match reads_of(&record) {
-                Reads::Nothing => {}
-                Reads::Only(texture) => mapped.extend(self.take_pending(|held| held == texture)),
-                Reads::Anything => mapped.extend(self.take_pending(|held| !writes.contains(&held))),
+    /// Pushes each owned record in order, generating due mips before later reads.
+    pub(super) fn with_auto_mips(
+        &mut self,
+        records: RecordSet,
+        selected: Option<(usize, ColorOutput)>,
+        single_record: bool,
+    ) {
+        match records {
+            RecordSet::None => {}
+            RecordSet::One(record) => self.map_owned(record, selected, single_record),
+            RecordSet::Many(records) => {
+                for record in records {
+                    self.map_owned(record, selected, single_record);
+                }
             }
-            if let Record::GenerateMips { texture } = record {
-                self.auto_mips.pending.retain(|held| *held != texture);
-            }
-            for texture in writes {
-                self.note_written(texture);
-            }
-            mapped.push(record);
         }
-        mapped
+    }
+
+    fn map_owned(
+        &mut self,
+        record: Record,
+        selected: Option<(usize, ColorOutput)>,
+        single_record: bool,
+    ) {
+        match reads_of(&record) {
+            Reads::Nothing => {}
+            Reads::Only(texture) => {
+                let generated = self.take_pending(|held| held == texture);
+                self.add_generated(generated);
+            }
+            Reads::Anything => {
+                let generated = self.take_pending(|held| !writes_texture(&record, held));
+                self.add_generated(generated);
+            }
+        }
+        if let Record::GenerateMips { texture } = &record {
+            self.auto_mips.pending.retain(|held| held != texture);
+        }
+        note_writes(&record, |texture| self.note_written(texture));
+        if let Some((ordinal, output)) = selected
+            && single_record
+        {
+            self.authored_producer = Some(select_authored_output(
+                ordinal,
+                output,
+                self.frame.records.len(),
+                &record,
+            ));
+        }
+        self.report.built += usize::from(!is_scratch_render(&record));
+        self.frame.records.push(record);
     }
 
     /// The generation of every flagged texture a dispatch binds that is waiting for it.

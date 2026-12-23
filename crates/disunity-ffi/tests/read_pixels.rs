@@ -61,25 +61,32 @@ fn write(world: u64, request: u64, data: &[f32]) -> i32 {
     .code
 }
 
-/// The call result and the floats written, from a buffer of `capacity` floats.
-fn take(world: u64, request: u64, capacity: usize) -> (i32, Vec<f32>) {
-    let mut data = vec![-1.0_f32; capacity];
-    let mut written = 77_u32;
-    let code = unsafe {
-        disunity_render_texture_pixels_take(
-            world,
-            request,
-            data.as_mut_ptr(),
-            u32::try_from(capacity).unwrap(),
-            &mut written,
-        )
-    }
-    .code;
-    if code != 0 {
-        return (code, Vec::new());
-    }
-    data.truncate(written as usize);
-    (0, data)
+struct Visit {
+    world: u64,
+    count: usize,
+    pixels: Vec<f32>,
+}
+
+unsafe extern "C" fn visit(context: *mut std::ffi::c_void, data: *const f32, count: u32) {
+    let visit = unsafe { &mut *context.cast::<Visit>() };
+    // Reenter the ABI: the answer must be detached before the visitor runs.
+    let _ = snapshot(visit.world);
+    visit.count += 1;
+    visit
+        .pixels
+        .extend_from_slice(unsafe { std::slice::from_raw_parts(data, count as usize) });
+}
+
+fn take(world: u64, request: u64) -> (i32, usize, Vec<f32>) {
+    let mut state = Visit {
+        world,
+        count: 0,
+        pixels: Vec::new(),
+    };
+    let result = unsafe {
+        disunity_render_texture_pixels_take(world, request, Some(visit), (&raw mut state).cast())
+    };
+    (result.code, state.count, state.pixels)
 }
 
 fn floats(count: usize) -> Vec<f32> {
@@ -98,7 +105,7 @@ fn a_request_returns_an_id_and_is_taken_with_its_detail() {
 
     let texture_id = RenderTextureId::from_bits(texture);
     assert_eq!(
-        snapshot(world).work,
+        snapshot(world).work.as_slice(),
         [
             OffscreenWork::ReadPixels {
                 request: first,
@@ -153,8 +160,8 @@ fn the_host_answer_is_taken_once() {
     let id = request(world, texture, [0, 0, 2, 3]).unwrap();
     let pixels = floats(24);
     assert_eq!(write(world, id, &pixels), 0);
-    assert_eq!(take(world, id, 24), (0, pixels));
-    assert_eq!(take(world, id, 24), (0, Vec::new()));
+    assert_eq!(take(world, id), (0, 1, pixels));
+    assert_eq!(take(world, id), (0, 0, Vec::new()));
 }
 
 #[test]
@@ -162,7 +169,7 @@ fn a_request_nobody_answered_takes_zero_floats() {
     let world = new_world();
     let texture = render_texture(world);
     let id = request(world, texture, [0, 0, 2, 2]).unwrap();
-    assert_eq!(take(world, id, 16), (0, Vec::new()));
+    assert_eq!(take(world, id), (0, 0, Vec::new()));
     assert_ne!(write(world, id, &floats(16)), 0);
 }
 
@@ -182,35 +189,13 @@ fn writes_are_checked_for_request_length_and_pointer() {
 }
 
 #[test]
-fn a_take_with_too_little_room_is_refused_and_keeps_the_answer() {
-    let world = new_world();
-    let texture = render_texture(world);
-    let id = request(world, texture, [0, 0, 2, 2]).unwrap();
-    assert_eq!(write(world, id, &floats(16)), 0);
-    assert_ne!(take(world, id, 15).0, 0);
-    assert_eq!(take(world, id, 16), (0, floats(16)));
-}
-
-#[test]
-fn a_take_checks_its_pointers_and_the_request() {
+fn a_take_without_a_visitor_is_refused_and_keeps_the_answer() {
     let world = new_world();
     let texture = render_texture(world);
     let id = request(world, texture, [0, 0, 1, 1]).unwrap();
     assert_eq!(write(world, id, &floats(4)), 0);
-    let mut data = [0.0_f32; 4];
-    let mut written = 0_u32;
-    unsafe {
-        let refused = [
-            disunity_render_texture_pixels_take(
-                world,
-                id,
-                data.as_mut_ptr(),
-                4,
-                std::ptr::null_mut(),
-            ),
-            disunity_render_texture_pixels_take(world, id, std::ptr::null_mut(), 4, &mut written),
-        ];
-        assert!(refused.iter().all(|result| result.code != 0));
-    }
-    assert_eq!(take(world, id, 4), (0, floats(4)));
+    let result =
+        unsafe { disunity_render_texture_pixels_take(world, id, None, std::ptr::null_mut()) };
+    assert_ne!(result.code, 0);
+    assert_eq!(take(world, id), (0, 1, floats(4)));
 }

@@ -24,7 +24,7 @@ impl PassCommands for Recorded {
     fn set_pipeline(&mut self, _: &wgpu::RenderPipeline) {
         self.0.pipelines += 1;
     }
-    fn set_bind_group(&mut self, _: u32, _: &wgpu::BindGroup) {
+    fn set_bind_group(&mut self, _: u32, _: &wgpu::BindGroup, _: &[u32]) {
         self.0.groups += 1;
     }
     fn set_vertex_buffer(&mut self, _: u32, _: &wgpu::Buffer) {
@@ -37,6 +37,9 @@ impl PassCommands for Recorded {
         self.0.draws += 1;
     }
     fn draw_indexed(&mut self, _: Range<u32>, _: i32, _: Range<u32>) {
+        self.0.draws += 1;
+    }
+    fn draw_indexed_indirect(&mut self, _: &wgpu::Buffer, _: u64) {
         self.0.draws += 1;
     }
 }
@@ -291,7 +294,7 @@ fn term_replays_prepare_before_the_pass_build_nothing_in_steady_state_and_leave_
             screen: None,
         };
         capture.replay(&mut encoder, &rig.gpu, pipelines, groups);
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
     };
     let capture = TermCapture::new(
         device,

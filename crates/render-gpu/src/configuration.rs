@@ -1,5 +1,5 @@
 //! Allocation preflight and atomic replacement at a queue admission boundary.
-use crate::submission::{SubmissionAuthority, SubmitError};
+use crate::submission::{ConfigurationGuard, SubmissionAuthority, SubmitError};
 mod budget;
 mod reservation;
 pub use reservation::AllocationReservation;
@@ -10,7 +10,7 @@ pub use errors::{AllocationScope, DriverAllocationError};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AllocationBudget(pub u64);
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigurationError<E> {
     #[error("configuration requires {required} bytes, budget is {budget}")]
     Budget { required: u64, budget: u64 },
@@ -28,6 +28,9 @@ pub enum ConfigurationError<E> {
     ForeignDevice,
     #[error("replacement allocation failed: {0}")]
     Allocation(E),
+    /// The device cannot hold the new generation beside what is live and reserved.
+    #[error(transparent)]
+    Memory(#[from] crate::census::MemoryRefusal),
     #[error(transparent)]
     Submission(#[from] SubmitError),
 }
@@ -65,7 +68,8 @@ struct Allocation {
     backing: u64,
 }
 /// Each entry is one physical allocation family. Cloned views are not entries.
-/// Shared entries must describe the same retained storage in every generation.
+/// Shared GPU entries must describe the same retained storage in every generation.
+/// Shared CPU reservations account for the largest capacity among the live generations.
 #[derive(Clone, Debug, Default)]
 pub struct AllocationSet(Vec<Allocation>);
 impl AllocationSet {
@@ -175,7 +179,8 @@ impl AllocationSet {
             backing: 0,
         });
     }
-    /// Declares one host-owned CPU reservation retained across generations.
+    /// Declares one host-owned CPU reservation retained across generations, charged at the
+    /// largest capacity until any larger retired generation has completed.
     pub fn shared_cpu(&mut self, name: &'static str, bytes: u64) {
         self.cpu(name, bytes);
         self.0.last_mut().unwrap().shared = true;
@@ -393,11 +398,13 @@ fn total_where<'a>(
         let size = allocation_bytes(entry, limits)?;
         if entry.shared {
             if let Some(previous) = shared
-                .iter()
+                .iter_mut()
                 .find(|previous| previous.name == entry.name && previous.backing == entry.backing)
             {
-                if **previous != *entry {
-                    return Err("shared allocation descriptor changed");
+                let additional = shared_growth(previous, entry)?;
+                bytes = add(bytes, additional)?;
+                if additional != 0 {
+                    *previous = entry;
                 }
                 continue;
             }
@@ -406,6 +413,13 @@ fn total_where<'a>(
         bytes = add(bytes, size)?;
     }
     Ok(bytes)
+}
+fn shared_growth(previous: &Allocation, next: &Allocation) -> Result<u64, &'static str> {
+    match (&previous.storage, &next.storage) {
+        (Storage::Cpu(old), Storage::Cpu(new)) => Ok(new.saturating_sub(*old)),
+        _ if previous == next => Ok(0),
+        _ => Err("shared allocation descriptor changed"),
+    }
 }
 /// The census entry of a counted configuration and the limits its sizes are taken under.
 struct Counted {
@@ -429,6 +443,7 @@ pub struct Configuration<T> {
     authority: SubmissionAuthority,
     reservations: Vec<std::sync::Weak<AllocationSet>>,
     census: Option<Counted>,
+    owner: &'static str,
 }
 impl<T> Configuration<T> {
     /// `policy` is a fixed [`AllocationBudget`] or a policy that resolves one from the
@@ -455,7 +470,14 @@ impl<T> Configuration<T> {
             policy,
             authority: authority.clone(),
             census: None,
+            owner: "renderer generation",
         })
+    }
+    /// Names what this configuration holds in a refusal of the device's memory.
+    #[must_use]
+    pub fn owned_by(mut self, owner: &'static str) -> Self {
+        self.owner = owner;
+        self
     }
     /// Counts the GPU bytes of the current and retired generations' admitted allocation sets
     /// in the authority's census under `class`, until each generation retires. Reservations
@@ -464,10 +486,31 @@ impl<T> Configuration<T> {
     pub fn counted(mut self, class: crate::census::ResourceClass, limits: &wgpu::Limits) -> Self {
         self.census = Some(Counted {
             limits: limits.clone(),
-            entry: self.authority.census().track(class, 0),
+            entry: self.authority.census().count_named(class, self.owner, 0),
         });
         self.recount();
         self
+    }
+    /// Holds the device memory of a generation about to be built, while it is built, for a
+    /// counted configuration; an uncounted one only checks that it fits.
+    fn reserve_generation(
+        &self,
+        allocations: &AllocationSet,
+        limits: &wgpu::Limits,
+    ) -> Result<Option<crate::census::Reservation>, crate::census::MemoryRefusal> {
+        let bytes = gpu_total([allocations], limits).unwrap_or(u64::MAX);
+        let census = self.authority.census();
+        let Some(counted) = &self.census else {
+            census.admits(
+                crate::census::ResourceClass::RenderTarget,
+                self.owner,
+                bytes,
+            )?;
+            return Ok(None);
+        };
+        census
+            .reserve(counted.entry.class(), self.owner, bytes)
+            .map(Some)
     }
     fn recount(&mut self) {
         let Some(counted) = &self.census else {
@@ -477,7 +520,10 @@ impl<T> Configuration<T> {
             .chain(self.retired.iter().map(|old| &old.allocations));
         // Admission already validated every set, so a size error cannot occur here.
         let bytes = gpu_total(sets, &counted.limits).unwrap_or(0);
-        let entry = self.authority.census().track(counted.entry.class(), bytes);
+        let entry = self
+            .authority
+            .census()
+            .count_named(counted.entry.class(), self.owner, bytes);
         if let Some(counted) = &mut self.census {
             counted.entry = entry;
         }
@@ -549,7 +595,21 @@ impl<T> Configuration<T> {
         allocations: AllocationSet,
         allocate: impl FnOnce() -> Result<T, E>,
     ) -> Result<(), ConfigurationError<E>> {
-        let _guard = self.authority.try_replacement()?;
+        let guard = self.authority.try_replacement()?;
+        self.replace_guarded(&guard, limits, allocations, None, allocate)
+    }
+    /// `policy`, when given, becomes the budget policy of this configuration with the replacement.
+    pub fn replace_guarded<E>(
+        &mut self,
+        guard: &ConfigurationGuard,
+        limits: &wgpu::Limits,
+        allocations: AllocationSet,
+        policy: Option<AllocationBudgetPolicy>,
+        allocate: impl FnOnce() -> Result<T, E>,
+    ) -> Result<(), ConfigurationError<E>> {
+        if !guard.belongs_to(&self.authority) {
+            return Err(ConfigurationError::ForeignDevice);
+        }
         self.collect();
         let reservations: Vec<_> = self
             .reservations
@@ -564,7 +624,10 @@ impl<T> Configuration<T> {
             limits,
         )
         .map_err(ConfigurationError::Invalid)?;
-        let budget = self.policy.resolve(required)?;
+        let policy = policy.unwrap_or(self.policy);
+        let budget = policy.resolve(required)?;
+        // Built while the live generation still holds its storage, so the device must hold both.
+        let _reserved = self.reserve_generation(&allocations, limits)?;
         let replacement = allocate();
         self.authority.check_device()?;
         let replacement = replacement.map_err(ConfigurationError::Allocation)?;
@@ -573,10 +636,39 @@ impl<T> Configuration<T> {
             allocations: std::mem::replace(&mut self.allocations, allocations),
             last_submission: self.authority.submitted_serial(),
         };
+        self.policy = policy;
         self.budget = budget;
         self.retired.push(old);
         self.generation += 1;
         self.collect();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::{AllocationSet, total};
+
+    fn replacement_total(replacement_bytes: u64) -> Result<u64, &'static str> {
+        let limits = wgpu::Limits::default();
+        let current_bytes = u64::MAX - 1;
+        let mut current = AllocationSet::default();
+        current.cpu("current", current_bytes);
+        let mut replacement = AllocationSet::default();
+        replacement.cpu("replacement", replacement_bytes);
+
+        assert_eq!(current.validate(&limits), Ok(current_bytes));
+        assert_eq!(replacement.validate(&limits), Ok(replacement_bytes));
+        total([&replacement, &current], &limits)
+    }
+
+    #[test]
+    fn replacement_total_accepts_exactly_u64_max() {
+        assert_eq!(replacement_total(1), Ok(u64::MAX));
+    }
+
+    #[test]
+    fn replacement_total_rejects_one_byte_over_u64_max() {
+        assert_eq!(replacement_total(2), Err("allocation byte overflow"));
     }
 }

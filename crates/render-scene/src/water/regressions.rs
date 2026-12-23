@@ -5,12 +5,19 @@ use crate::compositor::{FrameInput, PassPlan};
 use worldrunner_render_post::{BorrowedFeature, DrawContext, PrepareContext};
 
 pub(super) struct Probe(pub(super) usize);
+const _: () = worldrunner_render_post::assert_send_sync::<Probe>();
 impl PreparedFeature for Probe {
     fn prepare(&mut self, _: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         self.0 += 1;
         Ok(())
     }
-    fn draw(&self, _: &DrawContext, _: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _: &DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 pub(super) fn renderer(context: &GpuContext, samples: u32) -> crate::compositor::FrameRenderer {
     crate::compositor::FrameRenderer::hdr(
@@ -141,7 +148,7 @@ fn checked_mips_layers_and_versions_reach_all_snapshot_producers() {
                 },
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         assert_eq!(probe.0, 1);
         assert_checked_snapshot(&context, &mut renderer, &frame);
     }
@@ -223,7 +230,7 @@ fn independent_readers_omit_unused_attachments_and_producers() {
                     },
                 )
                 .unwrap();
-            encoder.finish().submit().unwrap();
+            encoder.finish().submit().unwrap().index().unwrap();
             assert_eq!(probe.0, 1);
             assert_only_producer(
                 &context,
@@ -250,17 +257,20 @@ fn assert_only_producer(
     name: &'static str,
 ) {
     let mut snapshots = None;
+    let authored = plan.passes.clone();
+    let opaque = crate::compositor::pass_plan::OpaqueRouting::new(&authored, None);
     let plan = planning::snapshot_feature(
         context.device(),
         &mut snapshots,
         SnapshotFrame {
+            raw: true,
             config,
             uniform: frame,
             slot: 0,
         },
         plan,
-        &[ResourceRef::new(name)],
-        false,
+        &opaque,
+        planning::snapshot_request(&[ResourceRef::new(name)], false, false),
     )
     .unwrap();
     let declaration = plan.drawing.unwrap().declaration;
@@ -302,7 +312,7 @@ fn malformed_water_plans_return_errors_before_preparation_or_uploads() {
         &frame,
         0.5,
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     draw_water_slot(&context, &renderer, 0);
     let before = read(&context, renderer.targets().texture());
     let cases = invalid_plans(&color, &depth);
@@ -332,7 +342,7 @@ fn malformed_water_plans_return_errors_before_preparation_or_uploads() {
         );
         assert_eq!(result, Err(expected));
         assert_eq!(probe.0, 0);
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         assert_eq!(read(&context, renderer.targets().texture()), before);
         assert!(renderer.opaque_snapshot().is_none());
         assert!(renderer.post_water_depth().is_none());

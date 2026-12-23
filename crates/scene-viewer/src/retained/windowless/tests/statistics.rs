@@ -15,8 +15,8 @@ fn geometry_capture_observations_freeze_source_submission() {
     let events = driver.events.clone();
     let mut run = host(source).windowless(&mut driver, None).unwrap();
     let id = run.host_mut().request_capture(0).unwrap();
-    run.frame().unwrap();
-    let first = *run.host().statistics().unwrap();
+    run.frame_settled().unwrap();
+    let first = run.host().statistics().unwrap().clone();
     let Some(crate::TerrainGeometryStatistics::Streaming(geometry)) = first.scene.terrain_geometry
     else {
         panic!("streaming source observation");
@@ -25,7 +25,7 @@ fn geometry_capture_observations_freeze_source_submission() {
     run.host_mut().apply(RetainedUpdate::Terrain(None)).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     while run.host().statistics().unwrap().generation == 0 {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
         assert!(Instant::now() < deadline);
     }
@@ -33,8 +33,8 @@ fn geometry_capture_observations_freeze_source_submission() {
         run.host().statistics().unwrap().scene.terrain_geometry,
         None
     );
-    run.renderer.drain().unwrap();
-    run.poll().unwrap();
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
+    run.poll_settled().unwrap();
     let events = events.borrow();
     let outcome = events
         .iter()
@@ -77,12 +77,12 @@ fn supplier_prestart_capture_freezes_selected_scene_statistics_and_shadows() {
         let mut run = host.windowless(&mut driver, None).unwrap();
         assert_eq!(run.host().options().shadows, shadows);
         assert!(run.host().statistics().is_none());
-        assert!(run.frame().unwrap());
-        let source = *run.host().statistics().unwrap();
+        assert!(run.frame_settled().unwrap());
+        let source = run.host().statistics().unwrap().clone();
         assert_eq!(source.generation, 0);
         assert_eq!(source.scene.passes.opaque_objects.meshes.instances, 1);
-        run.renderer.drain().unwrap();
-        run.poll().unwrap();
+        run.with_renderer(|renderer| renderer.drain()).unwrap();
+        run.poll_settled().unwrap();
         let events = events.borrow();
         let (generation, frame, observation) = events
             .iter()
@@ -139,7 +139,9 @@ fn supplier_capture_host(
     };
     RetainedHost::with_initial_content(options, move |identity| {
         assert!(!identity.adapter.name.is_empty());
-        Ok(crate::InitialContent {
+        Ok(crate::SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene: crate::renderer::retained_tests::source(),
             settings: Some(crate::FrameSettings {
                 shadows,
@@ -162,19 +164,19 @@ fn capture_statistics_match_source_frame_and_survive_later_edits() {
         .windowless(&mut driver, None)
         .unwrap();
     let id = run.host_mut().request_capture(0).unwrap();
-    assert!(run.frame().unwrap());
-    let first = *run.host().statistics().unwrap();
+    assert!(run.frame_settled().unwrap());
+    let first = run.host().statistics().unwrap().clone();
     run.host_mut()
         .apply(RetainedUpdate::Remove(crate::ObjectId(0)))
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     while run.host().statistics().unwrap().generation == 0 {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
         assert!(Instant::now() < deadline);
     }
-    run.renderer.drain().unwrap();
-    run.poll().unwrap();
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
+    run.poll_settled().unwrap();
     let events = events.borrow();
     let outcome = events
         .iter()
@@ -208,8 +210,8 @@ fn statistics_follow_presented_frames_and_consume_uploads_once() {
         .windowless(&mut driver, None)
         .unwrap();
     assert!(run.host().statistics().is_none());
-    assert!(run.frame().unwrap());
-    let first = *run.host().statistics().unwrap();
+    assert!(run.frame_settled().unwrap());
+    let first = run.host().statistics().unwrap().clone();
     assert_eq!(first.frame, 0);
     assert_eq!(first.generation, 0);
     assert_eq!(first.scene.passes.opaque_objects.meshes.calls, 1);
@@ -222,7 +224,7 @@ fn statistics_follow_presented_frames_and_consume_uploads_once() {
     assert_eq!(run.host().statistics(), Some(&first));
     let deadline = Instant::now() + Duration::from_secs(10);
     while run.host().statistics().unwrap().generation == 0 {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
         assert!(Instant::now() < deadline);
     }
@@ -274,7 +276,7 @@ fn presented_callback_reads_the_matching_frame_snapshot() {
     let mut run = host(crate::renderer::retained_tests::source())
         .windowless(&mut driver, None)
         .unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     run.shutdown().unwrap();
 }
 
@@ -283,7 +285,7 @@ fn resource_replacement_reports_new_generation_uploads() {
     let scene = crate::renderer::retained_tests::source();
     let mut driver = Driver::default();
     let mut run = host(scene.clone()).windowless(&mut driver, None).unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     run.host_mut()
         .apply(RetainedUpdate::Resources {
             resources: scene.resources().clone(),
@@ -292,7 +294,7 @@ fn resource_replacement_reports_new_generation_uploads() {
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     while run.host().statistics().unwrap().generation != 1 {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
         assert!(Instant::now() < deadline);
     }
@@ -311,7 +313,7 @@ fn empty_scene_records_zero_optional_pass_draws() {
     let source = source.with_objects_and_effects(vec![], None).unwrap();
     let mut driver = Driver::default();
     let mut run = host(source).windowless(&mut driver, None).unwrap();
-    run.frame().unwrap();
+    run.frame_settled().unwrap();
     let passes = run.host().statistics().unwrap().scene.passes;
     for objects in [passes.prepass_objects, passes.opaque_objects] {
         assert_eq!(objects.meshes, crate::DrawCount::default());

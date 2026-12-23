@@ -1,0 +1,276 @@
+//! The canvas order cache also owns default-layout presentation fragments.
+mod inputs;
+mod output;
+mod patch;
+
+use super::contribution::clip::ClipContext;
+use super::contribution::{ExtractionRows, UiRenderPlan};
+use super::presentation::UiPresentation;
+use super::{CanvasGroup, FontBook, UiGraphic, UiLayout};
+use crate::presentation::{Camera, frame::UiRefreshCounts};
+use crate::presentation_revisions::{
+    PresentationChanges, PresentationCursor, PresentationKind, PresentationKinds,
+};
+use crate::{ComponentHandle, ObjectHandle, World, WorldError};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+pub(crate) const ROWS: u8 = 1;
+pub(crate) const LAYOUT: u8 = ROWS | 2;
+pub(crate) const GROUPS: u8 = ROWS | 4;
+pub(crate) const CLIPS: u8 = 8;
+pub(crate) const CONTEXT: u8 = GROUPS | LAYOUT | CLIPS;
+pub(crate) const TOPOLOGY: u8 = CONTEXT | 16;
+
+/// A completed native UI observation. The detached presentation and the legacy inputs share
+/// extraction; legacy camera projection and texture allocation are still frame-local.
+#[derive(Clone, Debug)]
+pub struct PreparedUi {
+    pub presentation: Arc<UiPresentation>,
+    pub plan: UiRenderPlan,
+    pub graphics: Vec<UiGraphic>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct CanvasOrders {
+    partitions: BTreeMap<ObjectHandle, Partition>,
+    dirty: BTreeMap<ObjectHandle, u8>,
+    /// Objects whose rows alone are stale, per partition; a partition with flags in
+    /// `dirty` rebuilds them anyway.
+    dirty_objects: BTreeMap<ObjectHandle, BTreeSet<ObjectHandle>>,
+    discover: BTreeSet<ObjectHandle>,
+    ancestors: Reverse<ObjectHandle>,
+    cameras: Reverse<ComponentHandle>,
+    dimensions: [u32; 2],
+    font_book: u64,
+    mask: u32,
+    cursor: PresentationCursor,
+    snapshot: Option<Arc<PreparedUi>>,
+}
+
+type Reverse<K> = BTreeMap<K, BTreeSet<ObjectHandle>>;
+
+#[derive(Clone, Default)]
+struct Partition {
+    path: Vec<ObjectHandle>,
+    nodes: Vec<ObjectHandle>,
+    preorder: BTreeMap<ObjectHandle, i32>,
+    dependencies: Dependencies,
+    clips: Option<ClipContext>,
+    groups: BTreeMap<ObjectHandle, CanvasGroup>,
+    layout: Option<Result<UiLayout, WorldError>>,
+    rows: ExtractionRows,
+    uses_mask: bool,
+    legacy_order: bool,
+}
+
+#[derive(Clone, Default)]
+struct Dependencies {
+    ancestors: BTreeSet<ObjectHandle>,
+    cameras: BTreeSet<ComponentHandle>,
+}
+
+/// The time one prepare spends in each phase, for the profile record.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PrepareTimes {
+    pub(crate) sync: Duration,
+    pub(crate) refresh: Duration,
+    pub(crate) counts: UiRefreshCounts,
+    pub(crate) assemble: Duration,
+}
+
+/// An unprofiled prepare reads no clock.
+fn timed<T>(phase: Option<&mut Duration>, work: impl FnOnce() -> T) -> T {
+    let Some(phase) = phase else { return work() };
+    let started = Instant::now();
+    let result = work();
+    *phase += started.elapsed();
+    result
+}
+
+impl CanvasOrders {
+    pub(crate) fn prepare(
+        &mut self,
+        world: &World,
+        mut times: Option<&mut PrepareTimes>,
+        fonts: &FontBook,
+        viewport: [u32; 2],
+        camera: Option<&Camera>,
+    ) -> Result<Arc<PreparedUi>, WorldError> {
+        super::layout::check_viewport(viewport.into())?;
+        timed(times.as_mut().map(|t| &mut t.sync), || {
+            self.sync_changes(world);
+        });
+        self.discover(world)?;
+        self.note_frame_inputs(fonts, viewport, camera);
+        if self.dirty.is_empty()
+            && self.dirty_objects.is_empty()
+            && let Some(snapshot) = &self.snapshot
+        {
+            return Ok(snapshot.clone());
+        }
+        self.snapshot = None;
+        let (refresh, counts) = times
+            .as_deref_mut()
+            .map(|t| (&mut t.refresh, &mut t.counts))
+            .unzip();
+        timed(refresh, || {
+            self.refresh_dirty(world, fonts, viewport, camera, counts)
+        })?;
+        let snapshot = Arc::new(timed(times.map(|t| &mut t.assemble), || {
+            output::assemble(&self.partitions, viewport, fonts.limits())
+        })?);
+        self.snapshot = Some(snapshot.clone());
+        Ok(snapshot)
+    }
+
+    fn sync_changes(&mut self, world: &World) {
+        match world.changes_since(self.cursor, PresentationKinds::ALL) {
+            PresentationChanges::FullResync { cursor } => {
+                self.cursor = cursor;
+                for root in self.partitions.keys().copied().collect::<Vec<_>>() {
+                    self.mark(root, TOPOLOGY);
+                }
+                self.discover.extend(world.ui_partition_handles());
+            }
+            PresentationChanges::Changes { cursor, changes } => {
+                self.cursor = cursor;
+                for change in changes {
+                    let flags = match change.kind {
+                        PresentationKind::Hierarchy => TOPOLOGY,
+                        PresentationKind::Activity | PresentationKind::Enabled => CONTEXT,
+                        PresentationKind::Rect if world.ui_has_canvas(change.object) => TOPOLOGY,
+                        PresentationKind::Rect | PresentationKind::Transform => LAYOUT,
+                        PresentationKind::Render if change.deleted => CONTEXT,
+                        PresentationKind::Render => GROUPS | ROWS | CLIPS,
+                    };
+                    let patch_root = (change.kind == PresentationKind::Render && !change.deleted)
+                        .then(|| self.patchable_root(world, change.object, change.revision))
+                        .flatten();
+                    let old_roots = self
+                        .ancestors
+                        .get(&change.object)
+                        .cloned()
+                        .unwrap_or_default();
+                    for root in old_roots {
+                        self.mark_render(root, flags, change.object, patch_root);
+                    }
+                    if !world.object_alive(change.object) {
+                        self.partitions.remove(&change.object);
+                        self.dirty.remove(&change.object);
+                        self.dirty_objects.remove(&change.object);
+                    } else if let Some(root) = world.ui_partition_key(change.object) {
+                        self.mark_render(root, flags, change.object, patch_root);
+                    }
+                    if change.kind == PresentationKind::Hierarchy || change.deleted {
+                        self.discover.insert(change.object);
+                    }
+                }
+            }
+        }
+    }
+
+    fn note_frame_inputs(&mut self, fonts: &FontBook, viewport: [u32; 2], camera: Option<&Camera>) {
+        let mask = camera.map_or(u32::MAX, |camera| camera.culling_mask);
+        if self.dimensions == viewport && self.font_book == fonts.identity() && self.mask == mask {
+            return;
+        }
+        // The snapshot's layout carries the old viewport and limits even when no partition is
+        // dirtied (no canvas, or none using the mask), so it cannot be reused.
+        self.snapshot = None;
+        for (&root, partition) in &self.partitions {
+            let flags = if self.dimensions != viewport {
+                LAYOUT
+            } else if self.font_book != fonts.identity()
+                || (self.mask != mask && partition.uses_mask)
+            {
+                ROWS
+            } else {
+                continue;
+            };
+            *self.dirty.entry(root).or_default() |= flags;
+        }
+        self.dimensions = viewport;
+        self.font_book = fonts.identity();
+        self.mask = mask;
+    }
+
+    fn refresh(
+        &mut self,
+        world: &World,
+        fonts: &FontBook,
+        viewport: [u32; 2],
+        camera: Option<&Camera>,
+        root: ObjectHandle,
+    ) -> Result<(), WorldError> {
+        let flags = self.dirty.remove(&root).unwrap_or_default();
+        let mut partition = self.partitions.remove(&root).unwrap_or_default();
+        self.remove_dependencies(root, &partition.dependencies);
+        if !world.ui_is_partition(root) {
+            return Ok(());
+        }
+        let result = partition.refresh(world, fonts, viewport, camera, root, flags);
+        self.add_dependencies(root, &partition.dependencies);
+        self.partitions.insert(root, partition);
+        if result.is_err() {
+            self.mark(root, flags);
+        }
+        result
+    }
+
+    pub(super) fn depths(
+        &mut self,
+        world: &World,
+        root: ObjectHandle,
+        nearest: ObjectHandle,
+        object: ObjectHandle,
+    ) -> Result<(i32, i32), WorldError> {
+        self.sync_changes(world);
+        self.discover(world)?;
+        // A pending standalone canvas is ignored by click depth. Its nested canvas may be
+        // a click root even though the published draw walk still sees the outer canvas.
+        if world.ui_partition_key(root) != Some(root) {
+            let order = raw_order(&world.subtree(root)?);
+            return Ok(relative(&order, object, nearest));
+        }
+        let partition = self.partitions.entry(root).or_default();
+        let flags = self.dirty.get(&root).copied().unwrap_or_default();
+        if partition.nodes.is_empty() || flags & 16 != 0 {
+            partition.build_topology(world, root)?;
+            self.dirty.insert(root, (flags & !16) | CONTEXT);
+        }
+        Ok(relative(&partition.preorder, object, nearest))
+    }
+
+    fn mark(&mut self, root: ObjectHandle, flags: u8) {
+        *self.dirty.entry(root).or_default() |= flags;
+    }
+}
+
+fn raw_order(nodes: &[ObjectHandle]) -> BTreeMap<ObjectHandle, i32> {
+    nodes.iter().copied().zip(0..).collect()
+}
+
+fn relative(
+    order: &BTreeMap<ObjectHandle, i32>,
+    object: ObjectHandle,
+    nearest: ObjectHandle,
+) -> (i32, i32) {
+    (order[&object], order[&object] - order[&nearest])
+}
+
+impl World {
+    pub(crate) fn with_ui_orders<T>(
+        &mut self,
+        run: impl FnOnce(&Self, &mut CanvasOrders) -> T,
+    ) -> T {
+        let mut orders = std::mem::take(&mut self.ui_canvas_orders);
+        let result = run(self, &mut orders);
+        self.ui_canvas_orders = orders;
+        result
+    }
+}
+
+#[cfg(test)]
+mod refresh_tests;

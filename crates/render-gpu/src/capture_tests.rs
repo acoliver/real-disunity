@@ -37,7 +37,7 @@ fn capture_waits_for_earlier_work_and_poll_retires_abandoned_prefix() {
     // Dispatch completion explicitly; admission never depends on GPU speed.
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: Some(submission.index().unwrap()),
             timeout: None,
         })
         .unwrap();

@@ -2,6 +2,11 @@ use std::{sync::mpsc, time::Duration};
 
 use crate::{FrameConfig, PostError, targets::extent};
 
+#[path = "readback/paired_terminal.rs"]
+mod paired_terminal;
+#[cfg(feature = "test-support")]
+pub use paired_terminal::{Layout, TerminalObservationResult, TerminalStagingClaim};
+
 #[derive(Debug, thiserror::Error)]
 pub enum ReadbackError {
     #[error(transparent)]
@@ -41,8 +46,10 @@ pub struct Readback {
     format: wgpu::TextureFormat,
     pitch: u32,
     row: usize,
-    pending: std::rc::Rc<std::cell::Cell<bool>>,
+    pending: std::sync::Arc<std::sync::atomic::AtomicBool>,
     encoded_transaction: Option<worldrunner_render_gpu::submission::Publications>,
+    #[cfg(feature = "test-support")]
+    terminal_owner: std::sync::Mutex<Option<std::sync::Arc<()>>>,
 }
 
 impl Readback {
@@ -84,8 +91,10 @@ impl Readback {
             format: config.format,
             pitch: u32::try_from(pitch).map_err(|_| ReadbackError::Limit)?,
             row: usize::try_from(row).map_err(|_| ReadbackError::Limit)?,
-            pending: std::rc::Rc::default(),
+            pending: std::sync::Arc::default(),
             encoded_transaction: None,
+            #[cfg(feature = "test-support")]
+            terminal_owner: std::sync::Mutex::new(None),
         })
     }
 
@@ -100,9 +109,9 @@ impl Readback {
         let prepared = authority
             .prepare(device, |encoder, _| self.encode(encoder, source))
             .map_err(worldrunner_render_gpu::submission::PrepareError::into_error)?;
-        let submission = prepared.submit()?;
-        let serial = authority.submitted_serial();
-        let bytes = self.read_encoded(device, Some(submission))?;
+        let submitted = prepared.submit()?;
+        let serial = submitted.serial();
+        let bytes = self.read_encoded(device, Some(submitted.index()?))?;
         // The map can complete before another thread's poll records the submission, which
         // would leave the authority busy for the caller's next frame.
         authority.await_completion_record(
@@ -120,7 +129,7 @@ impl Readback {
         source: &wgpu::Texture,
     ) -> Result<(), ReadbackError> {
         if source.width() != self.size[0] || source.height() != self.size[1] {
-            return Err(PostError::ReadbackSource.into());
+            return paired_terminal::reject_refusal(PostError::ReadbackSource.into());
         }
         self.encode_lanes(encoder, source, 1, 1, self.size)
     }
@@ -148,53 +157,105 @@ impl Readback {
         layer: u32,
     ) -> Result<(), ReadbackError> {
         if layer >= source.depth_or_array_layers() {
-            return Err(PostError::ReadbackSource.into());
+            return paired_terminal::reject_refusal(PostError::ReadbackSource.into());
         }
-        let width = self.validate_lanes(source, lanes, columns, stride, layer)?;
-        let current = Some(worldrunner_render_gpu::submission::Publications::for_encoder(encoder)?);
+        let width = match self.validate_lanes(source, lanes, columns, stride, layer) {
+            Ok(width) => width,
+            Err(error) => return paired_terminal::reject_refusal(error),
+        };
+        let mut current =
+            match worldrunner_render_gpu::submission::Publications::for_encoder(encoder) {
+                Ok(current) => current,
+                Err(error) => return paired_terminal::reject_refusal(error.into()),
+            };
         let retired = self
             .encoded_transaction
             .as_ref()
             .is_some_and(worldrunner_render_gpu::submission::Publications::capture_retired);
-        if (self.pending.get() && !retired)
-            || current.as_ref().is_some_and(|current| {
-                self.encoded_transaction
-                    .as_ref()
-                    .is_some_and(|previous| previous.same_transaction(current))
-            })
+        if (self.pending.load(std::sync::atomic::Ordering::Acquire) && !retired)
+            || self
+                .encoded_transaction
+                .as_ref()
+                .is_some_and(|previous| previous.same_transaction(&current))
         {
+            paired_terminal::rejected_busy();
             return Err(ReadbackError::Busy);
         }
+        let observed_source = wgpu::TexelCopyTextureInfo {
+            origin: wgpu::Origin3d {
+                x: 0,
+                y: 0,
+                z: layer,
+            },
+            ..source.as_image_copy()
+        };
+        let observed_layout = wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(self.pitch),
+            rows_per_image: Some(self.size[1]),
+        };
+        let observed_extent = extent([width, self.size[1]]);
         for lane in 0..lanes {
-            encoder.copy_texture_to_buffer(
-                wgpu::TexelCopyTextureInfo {
-                    origin: wgpu::Origin3d {
-                        x: lane % columns * stride[0],
-                        y: lane / columns * stride[1],
-                        z: layer,
-                    },
-                    ..source.as_image_copy()
+            let source_copy = wgpu::TexelCopyTextureInfo {
+                origin: wgpu::Origin3d {
+                    x: lane % columns * stride[0],
+                    y: lane / columns * stride[1],
+                    z: layer,
                 },
-                wgpu::TexelCopyBufferInfo {
-                    buffer: &self.buffer,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset: u64::from(lane) * u64::try_from(self.row).expect("validated row")
-                            / u64::from(lanes),
-                        bytes_per_row: Some(self.pitch),
-                        rows_per_image: Some(self.size[1]),
-                    },
+                ..observed_source
+            };
+            let buffer_copy = wgpu::TexelCopyBufferInfo {
+                buffer: &self.buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: u64::from(lane) * u64::try_from(self.row).expect("validated row")
+                        / u64::from(lanes),
+                    ..observed_layout
                 },
-                extent([width, self.size[1]]),
-            );
+            };
+            #[cfg(feature = "test-support")]
+            let command = paired_terminal::Command {
+                source,
+                staging: &self.buffer,
+                lanes,
+                columns,
+                stride,
+                source_copy,
+                destination_copy: buffer_copy,
+                extent: observed_extent,
+                expected_extent: self.size,
+                transaction: &current,
+            };
+            #[cfg(feature = "test-support")]
+            let Ok(invocation) = paired_terminal::admit(&command) else {
+                return Err(PostError::ReadbackSource.into());
+            };
+            #[cfg(feature = "test-support")]
+            let emission = paired_terminal::begin_emission(&current, encoder);
+            encoder.copy_texture_to_buffer(source_copy, buffer_copy, observed_extent);
+            #[cfg(feature = "test-support")]
+            let emission_token = paired_terminal::commit_emission(emission, &current, encoder);
+            #[cfg(feature = "test-support")]
+            paired_terminal::complete_emission(invocation, emission_token);
         }
         let pending = self.pending.clone();
-        worldrunner_render_gpu::submission::Publications::for_encoder(encoder)?
-            .stage_write(self.write_key(), move || pending.set(true))?;
+        if let Err(error) = current.stage_write(self.write_key(), move || {
+            pending.store(true, std::sync::atomic::Ordering::Release);
+        }) {
+            paired_terminal::stage_failed();
+            return Err(error.into());
+        }
+        paired_terminal::stage(&current);
         if retired {
             // Retire the old unread copy before replacing its transaction provenance.
-            self.pending.set(false);
+            self.pending
+                .store(false, std::sync::atomic::Ordering::Release);
         }
-        self.encoded_transaction = current;
+        self.encoded_transaction = Some(current);
+        paired_terminal::commit(
+            self.encoded_transaction
+                .as_ref()
+                .expect("transaction assigned above"),
+        );
         Ok(())
     }
 
@@ -238,13 +299,14 @@ impl Readback {
         submission: Option<wgpu::SubmissionIndex>,
     ) -> Result<Vec<u8>, ReadbackError> {
         let bytes = read_buffer(device, &self.buffer, submission);
-        self.pending.set(false);
+        self.pending
+            .store(false, std::sync::atomic::Ordering::Release);
         unpad_rows(self.pitch, self.row, self.size[1], &bytes?)
     }
 
     /// Starts a nonblocking map of this slot's submitted copy.
     pub fn begin_async(&self) -> Result<crate::contracts::AsyncReadback, ReadbackError> {
-        if !self.pending.get() {
+        if !self.pending.load(std::sync::atomic::Ordering::Acquire) {
             return Err(ReadbackError::Callback);
         }
         crate::contracts::AsyncReadback::begin(&self.buffer)
@@ -258,7 +320,8 @@ impl Readback {
         let Some(bytes) = mapping.try_read()? else {
             return Ok(None);
         };
-        self.pending.set(false);
+        self.pending
+            .store(false, std::sync::atomic::Ordering::Release);
         Ok(Some(unpad_rows(
             self.pitch,
             self.row,
@@ -276,6 +339,51 @@ impl Readback {
     }
     pub const fn padded_bytes_per_row(&self) -> u32 {
         self.pitch
+    }
+
+    /// Freezes this eligible slot's exact staging handle for a later guarded arm.
+    #[cfg(feature = "test-support")]
+    pub fn claim_terminal_staging(&self) -> paired_terminal::TerminalStagingClaim {
+        paired_terminal::claim_staging(&self.buffer)
+    }
+
+    /// Arms one bounded descriptor observation for test-support callers.
+    #[cfg(feature = "test-support")]
+    pub fn arm_terminal_observation(
+        &self,
+        claim: &paired_terminal::TerminalStagingClaim,
+        source: &wgpu::Texture,
+        expected_extent: [u32; 2],
+        request_cap: u64,
+        device_limit: u64,
+        transaction: &worldrunner_render_gpu::submission::Publications,
+    ) -> Result<paired_terminal::Observation, paired_terminal::Fault> {
+        if !paired_terminal::matches_claim(claim, &self.buffer) {
+            return paired_terminal::reject_binding();
+        }
+        let observation = paired_terminal::arm(
+            source,
+            &self.buffer,
+            expected_extent,
+            request_cap,
+            device_limit,
+            transaction,
+        )?;
+        *self.terminal_owner.lock().unwrap() = Some(observation.owner_token());
+        Ok(observation)
+    }
+
+    /// Takes this owner's result from the one armed test-support observation.
+    #[cfg(feature = "test-support")]
+    pub fn finish_terminal_observation(
+        &self,
+        observation: paired_terminal::Observation,
+    ) -> Result<paired_terminal::TerminalObservationResult, paired_terminal::Fault> {
+        let owner = self.terminal_owner.lock().unwrap();
+        let Some(owner) = owner.as_ref() else {
+            return Err(paired_terminal::Fault::Foreign);
+        };
+        paired_terminal::finish(owner, &self.buffer, observation)
     }
 }
 

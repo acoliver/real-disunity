@@ -125,8 +125,8 @@ impl SceneGpu {
     pub fn statistics(&self) -> SceneStatistics {
         SceneStatistics {
             passes: self.pass_counters.snapshot(),
-            effects: self.effect_statistics.get(),
-            terrain_geometry: self.pass_counters.geometry.get(),
+            effects: self.effect_statistics.load(),
+            terrain_geometry: self.pass_counters.geometry.load(),
             textures: resource(
                 self.resource_counters.textures,
                 self.resource_counters.uploaded,
@@ -140,12 +140,12 @@ impl SceneGpu {
             terrain_pages: self
                 .terrain
                 .as_ref()
-                .and_then(|terrain| terrain.pages.as_ref())
+                .and_then(super::GpuTerrain::pages)
                 .map_or_else(TerrainPageStatistics::default, |pages| {
-                    pages.borrow().statistics.get()
+                    pages.read().statistics.load()
                 }),
-            decals_visible: self.decal_counts.get()[0],
-            decals_total: self.decal_counts.get()[1],
+            decals_visible: self.decal_counts.load()[0],
+            decals_total: self.decal_counts.load()[1],
         }
     }
 

@@ -43,7 +43,7 @@ fn quad(world: &mut World, tint: [f32; 4], place: [f32; 4]) {
 /// The commands of a pipeline that clears `drawn` to `clear`, sets a camera up for it and draws
 /// the forward list of everything its culling keeps. A camera render into `unrelated` makes the
 /// world copy the renderers, as it copies only those of the layers that camera renders name.
-fn pipeline(
+pub(super) fn pipeline(
     world: &mut World,
     drawn: RenderTextureId,
     unrelated: RenderTextureId,
@@ -76,6 +76,7 @@ fn pipeline(
             projection: Mat4::IDENTITY.to_cols_array(),
             target: TargetRef::Render(drawn),
             buffers: None,
+            bind_targets: true,
         },
         OffscreenWork::Cull {
             id: 5,
@@ -221,8 +222,11 @@ fn sampling_quad(world: &mut World, layer: u8, texture: RenderTextureId) {
 fn clear_and_draw(
     world: &mut World,
     camera: ComponentHandle,
-    (target, clear): (RenderTextureId, [f32; 4]),
-    (id, tag, layer_mask): (u64, &str, u32),
+    target: RenderTextureId,
+    clear: [f32; 4],
+    id: u64,
+    tag: &str,
+    layer_mask: u32,
 ) {
     let commands = [
         OffscreenWork::SetRenderTarget {
@@ -246,6 +250,7 @@ fn clear_and_draw(
             projection: Mat4::IDENTITY.to_cols_array(),
             target: TargetRef::Render(target),
             buffers: None,
+            bind_targets: true,
         },
         OffscreenWork::Cull {
             id,
@@ -299,14 +304,20 @@ fn a_list_draw_that_samples_its_own_target_is_refused_alone_and_the_rest_of_the_
     clear_and_draw(
         &mut world,
         camera,
-        (looped, [0.0, 0.0, 1.0, 1.0]),
-        (5, "Gamma", 1 << 1),
+        looped,
+        [0.0, 0.0, 1.0, 1.0],
+        5,
+        "Gamma",
+        1 << 1,
     );
     clear_and_draw(
         &mut world,
         camera,
-        (independent, [0.0, 1.0, 0.0, 1.0]),
-        (6, "Alpha", 1 << 0),
+        independent,
+        [0.0, 1.0, 0.0, 1.0],
+        6,
+        "Alpha",
+        1 << 0,
     );
     let looped_read = world
         .request_texture_pixels(looped, 0, 0, SIDE, SIDE)

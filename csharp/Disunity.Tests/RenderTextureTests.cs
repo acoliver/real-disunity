@@ -6,11 +6,13 @@ using static GraphicsTestSupport;
 /// <summary>RenderTextureDescriptor, RenderTexture, temporary textures, format mapping and RenderTargetIdentifier.</summary>
 internal static class RenderTextureTests
 {
+    [ManagedTest("RenderTextureTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 159)]
     public static void Run()
     {
         Descriptors();
         FormatMapping();
         DescriptorRoundTrip();
+        StencilRequestsCrossTheNativeBoundary();
         Lifecycle();
         LifecycleHints();
         ReadThroughTexture();
@@ -20,6 +22,20 @@ internal static class RenderTextureTests
         Settings();
         Identifiers();
         Console.WriteLine("PASS: RenderTexture descriptors, format mapping, create/release, active, temporary pool and RenderTargetIdentifier");
+    }
+
+    private static void StencilRequestsCrossTheNativeBoundary()
+    {
+        var color = GraphicsFormat.R8G8B8A8_UNorm;
+        foreach (var format in new[] { GraphicsFormat.D16_UNorm_S8_UInt, GraphicsFormat.D24_UNorm_S8_UInt,
+            GraphicsFormat.D32_SFloat_S8_UInt, GraphicsFormat.D32_SFloat })
+        {
+            var rt = new RenderTexture(4, 4, color, format);
+            Ensure(rt.Describe().depth_stencil_format == (uint)format, $"native descriptor preserves {format}");
+        }
+        var legacy = new RenderTexture(4, 4, 32, color);
+        Ensure(legacy.Describe().depth_stencil_format == (uint)GraphicsFormat.D32_SFloat_S8_UInt,
+            "legacy 32-bit color target requests stencil");
     }
 
     private static void Descriptors()
@@ -38,7 +54,7 @@ internal static class RenderTextureTests
         Ensure(new RenderTextureDescriptor(8, 8, RenderTextureFormat.ARGB32, 0, 5).useMipMap, "a mip count above one turns mips on");
         Ensure(new RenderTextureDescriptor(8, 8).graphicsFormat == GraphicsFormat.R8G8B8A8_SRGB && new RenderTextureDescriptor(8, 8, RenderTextureFormat.Default).depthBufferBits == 0, "the short constructors");
         Ensure(new RenderTextureDescriptor(8, 8, GraphicsFormat.R16_SFloat, 16) is { depthStencilFormat: GraphicsFormat.D16_UNorm, depthBufferBits: 16, graphicsFormat: GraphicsFormat.R16_SFloat }, "a GraphicsFormat constructor with depth bits");
-        Ensure(new RenderTextureDescriptor(8, 8, GraphicsFormat.R16_SFloat, 32, 3) is { depthStencilFormat: GraphicsFormat.D32_SFloat, mipCount: 3, useMipMap: true }, "a GraphicsFormat constructor with a mip count");
+        Ensure(new RenderTextureDescriptor(8, 8, GraphicsFormat.R16_SFloat, 32, 3) is { depthStencilFormat: GraphicsFormat.D32_SFloat_S8_UInt, mipCount: 3, useMipMap: true }, "a GraphicsFormat constructor with a mip count");
         Ensure(new RenderTextureDescriptor(8, 8, GraphicsFormat.R8_UNorm, GraphicsFormat.D32_SFloat_S8_UInt) is { depthBufferBits: 32 }, "a depth stencil format constructor");
         Ensure(new RenderTextureDescriptor(8, 8, GraphicsFormat.R8_UNorm, GraphicsFormat.D16_UNorm, 2).mipCount == 2, "a depth stencil format with mips");
 
@@ -114,7 +130,7 @@ internal static class RenderTextureTests
         var descriptor = new RenderTextureDescriptor(320, 200, RenderTextureFormat.ARGBHalf, 32, 3, RenderTextureReadWrite.Linear)
         {
             msaaSamples = 2, volumeDepth = 4, enableRandomWrite = true, memoryless = RenderTextureMemoryless.Depth, vrUsage = VRTextureUsage.OneEye,
-            useDynamicScale = true, stencilFormat = GraphicsFormat.S8_UInt, shadowSamplingMode = ShadowSamplingMode.RawDepth, dimension = TextureDimension.Tex3D,
+            useDynamicScale = true, stencilFormat = GraphicsFormat.S8_UInt, depthStencilFormat = GraphicsFormat.D32_SFloat, shadowSamplingMode = ShadowSamplingMode.RawDepth, dimension = TextureDimension.Tex3D,
         };
         var texture = new RenderTexture(descriptor);
         var back = texture.descriptor;

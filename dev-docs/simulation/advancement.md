@@ -14,8 +14,9 @@ The order is:
 4. Dynamic input projection, Start if newly eligible, Update.
 5. Due next-frame, scaled and unscaled coroutine resumptions.
 6. The delayed-tasks callback, when `set_delayed_tasks` names a host identity: one asset callback with `Update` for the host's main-thread work queue. Its identity cannot be a script asset's or zero.
-7. Start if newly eligible, LateUpdate.
-8. Disable/destroy cleanup and native storage retirement.
+7. Animation: every enabled animator on an active object that plays a controller advances its state time by the frame's scaled delta times its own speed and its state's speed, samples the state's clip and writes the sampled channels to the local transforms of the objects its curves name. A state entered by `set_animator_controller` or `play_animator_state` is sampled at its chosen time without advancing. `animator_diagnostics` lists the unsupported curves, unresolved paths and states without a clip of the last evaluation (see `world-simulation::animation`).
+8. Start if newly eligible, LateUpdate.
+9. Disable/destroy cleanup and native storage retirement.
 
 Stable component-handle order determines each ordinary script phase. Contact order is the physics pair/phase order followed by recipient handle order. Contacts reach scripts on collider objects and body owners, with duplicate recipients removed. `Contact2d` carries a native contact ID, resolved with `contact_event`; contact eligibility is checked again before every delivery. A callback mutation can suppress a later contact recipient.
 
@@ -32,6 +33,8 @@ The same operation supports an immediate lifecycle scope outside a frame without
 ## Time and input
 
 `Clock::time` and `unscaled_time` are admitted frame endpoints. `fixed_time` is completed fixed-phase time. `delta` and `unscaled_delta` expose the current fixed or dynamic phase's deltas. Dynamic deltas are restored before Update. Admission preflights every intermediate fixed-time sum, fixed-frame number, input cutoff and fixed unscaled delta. Execution publishes those validated phase values without repeating fallible time arithmetic. The fixed accumulator carries exact fractional remainder between frames. The default fixed step is 1/50 second, with a maximum of 1024 steps; configure the fixed step and budget before the first frame. Time scale is in 0..=100. A time-scale write during a callback affects the next frame admission; it does not change already admitted fixed steps, deltas or input cutoffs. A scale of zero pauses fixed steps, scaled waits and delayed scaled destruction, while unscaled time, input, Update and unscaled waits continue.
+
+Managed `Time.realtimeSinceStartup` follows `unscaled_time` during fixed-step built-player playback, so wall delays and capture holds do not advance it. It sees the admitted frame duration after `maximumDeltaTime` caps it, continues while `timeScale` is zero, and resets with each world. Other managed hosts retain the monotonic `Stopwatch` clock.
 
 Input events have nondecreasing unscaled timestamps. Equal timestamps retain submission order. A batch is validated before any event is accepted. Events at or before a published cutoff cannot be inserted later. Both projections include events exactly at their cutoff. Fixed cutoffs interpolate the current frame's unscaled interval from the old scaled accumulator and current time scale. Dynamic input uses the frame endpoint. Fixed and dynamic projections consume edges independently; a second fixed step does not repeat the first step's edge. Events remain queued until both cursors consume them, subject to a 4096-event queue limit.
 

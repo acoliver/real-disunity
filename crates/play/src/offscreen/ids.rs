@@ -14,6 +14,12 @@ const RENDER_TEXTURE: u64 = 1 << 63;
 /// The names of the default textures: the last sixteen below the render texture bit, which no
 /// stored texture takes.
 const DEFAULT_TEXTURES: u64 = RENDER_TEXTURE - 16;
+/// Play moves the top 12 world generation bits to bits 16 through 27, just above the
+/// world's 16-bit slot and below the probe variant field.
+const WORLD_GENERATION_HIGH: u64 = u64::MAX << PROBE_VARIANT_SHIFT;
+const WORLD_GENERATION_SHIFT: u32 = PROBE_VARIANT_SHIFT - 16;
+/// Set in both private UI slots. Their generation is 1, so no bits move on encoding.
+const PRIVATE_UI_SLOT: u64 = 1 << 31;
 /// Set, with the render texture bit, in the id of a temporary render texture: one that a command
 /// buffer allocates under a property name id.
 const TEMPORARY: u64 = 1 << 61;
@@ -22,13 +28,13 @@ const TEMPORARY: u64 = 1 << 61;
 const TEMPORARY_ALLOCATIONS: u64 = (1 << 29) - 1;
 /// Set in the id of the scratch copy of a render texture that a test render draws into.
 const PROBE_SCRATCH: u64 = 1 << 62;
-/// Where the number of a test render's variant sits in a scratch copy's id, above any
-/// generation a world's render texture reaches. Variant 0 is the render as declared.
+/// Where the variant field of a probe scratch id starts, above the base texture payload.
+/// A zero field is the render as declared.
 const PROBE_VARIANT_SHIFT: u32 = 52;
-/// Set, with the render texture bit and without the temporary and scratch bits, in the ids of the
-/// screen's texture. A world render texture's id stays below
-/// [`PROBE_VARIANT_SHIFT`], so none shares them.
+/// Set, with the render texture bit, in the screen texture id.
 const SCREEN: u64 = 1 << 60;
+/// Set in the private GPU copies retained for a drained camera list.
+const UI_SNAPSHOT: u64 = 1 << 59;
 /// Set in the id of a renderer that a mesh draw makes.
 const MESH_DRAW: u64 = 1 << 63;
 /// Set in the id of a material made from a world material and a renderer's own render queue.
@@ -52,9 +58,21 @@ pub fn queued_material(variant: u32) -> MaterialId {
     MaterialId(QUEUED_MATERIAL | u64::from(variant))
 }
 
+/// The number of a queued material made by [`queued_material`], or `None` for any other id.
+#[must_use]
+pub fn queued_variant(id: MaterialId) -> Option<u32> {
+    if id.0 & QUEUED_MATERIAL == 0 {
+        return None;
+    }
+    u32::try_from(id.0 & !QUEUED_MATERIAL).ok()
+}
+
+/// Encodes a world render texture or a private UI render texture for the frame.
 #[must_use]
 pub fn render_texture(id: RenderTextureId) -> TextureId {
-    TextureId(id.to_bits() | RENDER_TEXTURE)
+    let bits = id.to_bits();
+    let high = (bits & WORLD_GENERATION_HIGH) >> WORLD_GENERATION_SHIFT;
+    TextureId(RENDER_TEXTURE | (bits & !WORLD_GENERATION_HIGH) | high)
 }
 
 /// The temporary render texture that the `allocation`-th allocation of the property name id
@@ -87,6 +105,16 @@ pub fn is_temporary(id: TextureId) -> bool {
     id.0 & RENDER_TEXTURE != 0 && id.0 & TEMPORARY != 0 && id.0 & PROBE_SCRATCH == 0
 }
 
+pub(super) fn ui_snapshot(index: u64) -> TextureId {
+    assert!(index < UI_SNAPSHOT);
+    TextureId(RENDER_TEXTURE | UI_SNAPSHOT | index)
+}
+
+pub(super) fn is_ui_snapshot(id: TextureId) -> bool {
+    id.0 & (RENDER_TEXTURE | PROBE_SCRATCH | TEMPORARY | SCREEN | UI_SNAPSHOT)
+        == RENDER_TEXTURE | UI_SNAPSHOT
+}
+
 /// The scratch copy a test render of the render texture `id` draws into.
 #[must_use]
 pub fn probe_scratch(id: TextureId) -> TextureId {
@@ -113,6 +141,10 @@ pub fn stored_texture(identity: u64) -> Option<TextureId> {
     (identity < DEFAULT_TEXTURES).then_some(TextureId(identity))
 }
 
+pub(super) fn stored_texture_of(id: TextureId) -> Option<u64> {
+    (id.0 < DEFAULT_TEXTURES).then_some(id.0)
+}
+
 /// The name of the `index`-th default texture, below 16.
 #[must_use]
 pub fn default_texture(index: u64) -> TextureId {
@@ -126,15 +158,110 @@ pub fn mesh_draw_renderer(number: u64) -> RendererId {
     RendererId(MESH_DRAW | number)
 }
 
+/// Whether `id` names a renderer made by a mesh draw.
+#[must_use]
+pub fn is_mesh_draw_renderer(id: RendererId) -> bool {
+    id.0 & MESH_DRAW != 0
+}
+
 #[must_use]
 pub fn mesh(identity: u64) -> MeshId {
     MeshId(identity)
 }
 
-/// The render texture a name stands for, or `None` for a stored texture's name, a scratch copy's,
-/// a temporary's and the screen's.
+/// Generated renderers allocate ids below the atlas-run range and far below the blit mesh.
+pub(super) const GENERATED_MESH_START: u64 = 1 << 61;
+const GENERATED_MESH_END: u64 = 1 << 62;
+
+pub(super) fn generated_mesh_id(next: u64) -> Option<u64> {
+    (GENERATED_MESH_START..GENERATED_MESH_END)
+        .contains(&next)
+        .then_some(next)
+}
+
+/// Neither a stored mesh nor an explicit mesh draw may name a generated upload.
+pub(super) fn asset_mesh_id(id: u64) -> Option<u64> {
+    generated_mesh_id(id).is_none().then_some(id)
+}
+
+/// Decodes a world or private UI render texture id. Other texture names return `None`.
 #[must_use]
 pub fn render_texture_of(id: TextureId) -> Option<RenderTextureId> {
-    (id.0 & RENDER_TEXTURE != 0 && id.0 & (PROBE_SCRATCH | TEMPORARY | SCREEN) == 0)
-        .then(|| RenderTextureId::from_bits(id.0 & !RENDER_TEXTURE))
+    if id.0 & WORLD_GENERATION_HIGH != RENDER_TEXTURE {
+        return None;
+    }
+    let bits = id.0 & !RENDER_TEXTURE;
+    let bits = if bits & PRIVATE_UI_SLOT == 0 {
+        let mask = WORLD_GENERATION_HIGH >> WORLD_GENERATION_SHIFT;
+        (bits & !mask) | ((bits & mask) << WORLD_GENERATION_SHIFT)
+    } else {
+        bits
+    };
+    Some(RenderTextureId::from_bits(bits))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::offscreen::ui_frame::{atlas_id, scratch_id};
+
+    #[test]
+    fn world_generations_roundtrip_below_reserved_bits() {
+        let snapshot = ui_snapshot(0);
+        assert_ne!(
+            render_texture(RenderTextureId::from_bits(1 << 59)),
+            snapshot
+        );
+        assert_eq!(render_texture_of(snapshot), None);
+
+        for generation in [
+            1,
+            (1 << 20) - 1,
+            1 << 20,
+            1 << 27,
+            1 << 28,
+            1 << 29,
+            1 << 30,
+            1 << 31,
+            u32::MAX,
+        ] {
+            for slot in [0, u16::MAX] {
+                let bits = (u64::from(generation) << 32) | u64::from(slot);
+                let world_id = RenderTextureId::from_bits(bits);
+                let id = render_texture(world_id);
+                assert_eq!(render_texture_of(id), Some(world_id));
+                assert!((id.0 & !RENDER_TEXTURE) < (1 << 52), "{world_id:?}");
+                if generation < 1 << 20 {
+                    assert_eq!(id, TextureId(RENDER_TEXTURE | bits));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn probe_variants_are_distinct_for_high_world_generations() {
+        let mut names = BTreeSet::new();
+        for generation in [1_u64, 1 << 20, u64::from(u32::MAX)] {
+            let id = render_texture(RenderTextureId::from_bits(generation << 32));
+            assert!(names.insert(probe_scratch(id)));
+            for variant in 0..=u8::MAX {
+                let copy = probe_variant(id, variant);
+                assert!(
+                    names.insert(copy),
+                    "generation {generation}, variant {variant}"
+                );
+                assert_eq!(render_texture_of(copy), None);
+            }
+        }
+    }
+
+    #[test]
+    fn private_ui_render_textures_roundtrip() {
+        let [atlas, scratch] = [atlas_id(), scratch_id()].map(render_texture);
+        assert_ne!(atlas, scratch);
+        assert_eq!(render_texture_of(atlas), Some(atlas_id()));
+        assert_eq!(render_texture_of(scratch), Some(scratch_id()));
+    }
 }

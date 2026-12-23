@@ -41,6 +41,7 @@ public partial class Mesh
     private void Changed()
     {
         if (_identity != 0) DisunityHost.QueueMeshStore(this);
+        UnityEngine.Rendering.ShadowCasterCache.Invalidate();
     }
 
     /// <summary>Hands the mesh's contents to the host: one vertex per position with the normal, first uv and colour when
@@ -51,6 +52,7 @@ public partial class Mesh
     /// stores have succeeded.</summary>
     internal unsafe void StoreForRenderer()
     {
+        using var timing = UpdateTiming.Api("mesh_store");
         _stored = default;
         DisunityHost.EnsureLoaded();
         var data = Snapshot();

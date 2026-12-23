@@ -31,12 +31,17 @@ fn correction_frame_reaches_forward_and_metadata_on_rotated_planes_and_slopes() 
                     .as_ivec4()
                     .to_array()
                     .map(i64::from);
-                d.transform.rotation = SceneRotation {
-                    x: q[0],
-                    y: q[1],
-                    z: q[2],
-                    w: q[3],
-                };
+                d.transform = worldrunner_render_plan::SceneTransform::from_rotation_scale(
+                    d.transform.position_millimeters,
+                    SceneRotation {
+                        x: q[0],
+                        y: q[1],
+                        z: q[2],
+                        w: q[3],
+                    },
+                    1_000_000,
+                )
+                .unwrap();
                 d.dimensions_millimeters = [4000; 3];
                 d.edge_fade_micro = 0;
                 d.angle_cutoff_micro = 0;
@@ -45,7 +50,7 @@ fn correction_frame_reaches_forward_and_metadata_on_rotated_planes_and_slopes() 
                 let scene = mapped_scene(slope).with_decals(vec![d]).unwrap();
                 let mut gpu =
                     upload_scene(context.device(), context.submission(), &scene, &layouts).unwrap();
-                gpu.set_frame(context.queue(), frame_from(pose()));
+                gpu.set_frame(context.submission(), frame_from(pose()));
                 gpu.frame_group = gpu.decals.group();
                 let expected = oracle(slope, rotation, frame);
                 for source in foliage::geometry_sources().iter().take(3) {

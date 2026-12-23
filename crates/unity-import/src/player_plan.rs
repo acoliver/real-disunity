@@ -30,6 +30,7 @@ use worldrunner_unity_serialized::{
 };
 
 mod skeletons;
+mod sprites;
 
 use skeletons::Skeletons;
 
@@ -74,9 +75,28 @@ pub fn plan_player_scene(
     scene: &str,
     layouts: &ScriptLayouts,
 ) -> Result<ScenePlan, PlayerError> {
-    let names = tag_manager_names(data_dir)?;
+    plan_scene(data_dir, scene, layouts, None)
+}
+
+/// Plans a scene and accumulates its serialized read and decode spans in `io`.
+pub fn plan_player_scene_with_io(
+    data_dir: &Path,
+    scene: &str,
+    layouts: &ScriptLayouts,
+    io: &crate::plan_io::PlanIo,
+) -> Result<ScenePlan, PlayerError> {
+    plan_scene(data_dir, scene, layouts, Some(io))
+}
+
+fn plan_scene(
+    data_dir: &Path,
+    scene: &str,
+    layouts: &ScriptLayouts,
+    io: Option<&crate::plan_io::PlanIo>,
+) -> Result<ScenePlan, PlayerError> {
+    let names = tag_manager_names(data_dir, io)?;
     let tags = names.tags;
-    let mut source = SceneSource::new(PlayerFiles::new(data_dir), layouts);
+    let mut source = SceneSource::new(PlayerFiles::with_io(data_dir, io), layouts);
     let path = data_dir.join(scene);
     let mut planner = PlayerPlanner::new(path.clone(), &tags, false);
     source.files_mut().open_path(&path)?;
@@ -119,7 +139,10 @@ pub(crate) struct ManagerNames {
 
 /// The names of the player's tag manager, from one decode of `globalgamemanagers`; without that
 /// file, or a tag manager in it, the layers and sorting layers are empty.
-pub(crate) fn tag_manager_names(data_dir: &Path) -> Result<ManagerNames, PlayerError> {
+pub(crate) fn tag_manager_names(
+    data_dir: &Path,
+    io: Option<&crate::plan_io::PlanIo>,
+) -> Result<ManagerNames, PlayerError> {
     let mut names = ManagerNames {
         tags: BUILTIN_TAGS
             .iter()
@@ -133,7 +156,7 @@ pub(crate) fn tag_manager_names(data_dir: &Path) -> Result<ManagerNames, PlayerE
     if !path.exists() {
         return Ok(names);
     }
-    let mut managers = crate::player_objects::OpenFile::open(&path)?;
+    let mut managers = crate::player_objects::OpenFile::open_with_io(&path, io.cloned())?;
     let tag_manager = managers
         .file
         .objects()
@@ -307,6 +330,7 @@ impl<'t> PlayerPlanner<'t> {
             ClassId::MESH_RENDERER,
             ClassId::SKINNED_MESH_RENDERER,
             ClassId::ANIMATOR,
+            ClassId::SPRITE_RENDERER,
         ]
         .contains(&class)
         {
@@ -364,7 +388,7 @@ impl<'t> PlayerPlanner<'t> {
         })
     }
 
-    /// A camera, light or canvas group as its plan component, and any other engine class as unsupported.
+    /// A supported engine class as its plan component, or an unsupported component slot.
     fn engine_component(
         &mut self,
         src: &mut impl PlanSource,
@@ -418,6 +442,15 @@ impl<'t> PlayerPlanner<'t> {
                 owner,
                 &animator,
                 |pptr| src.asset(path, pptr),
+                &mut self.differences,
+            ));
+        }
+        if class == ClassId::SPRITE_RENDERER {
+            return Ok(sprites::plan_sprite_renderer(
+                src,
+                &path,
+                owner,
+                component,
                 &mut self.differences,
             ));
         }

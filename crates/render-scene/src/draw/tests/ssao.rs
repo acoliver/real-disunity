@@ -80,7 +80,8 @@ fn encode_profile(
         },
         FrameUniform::new(&view, source.effects()).unwrap(),
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::wait_indefinitely())
@@ -105,7 +106,7 @@ fn unshadowed_ssao_requires_exact_profile_settings_before_preparation() {
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
     let original = *source.effects().unwrap().ssao().unwrap();
-    let before = gpu.frame.get();
+    let before = gpu.frame.load();
     for changed in crate::ssao::tests::differing_settings(original) {
         let mut parts = effect_parts();
         parts.ssao = Some(changed);
@@ -116,10 +117,10 @@ fn unshadowed_ssao_requires_exact_profile_settings_before_preparation() {
                 "SSAO resident/profile settings mismatch"
             ))
         ));
-        assert_eq!(gpu.frame.get(), before);
+        assert_eq!(gpu.frame.load(), before);
     }
     encode_profile(&context, &mut gpu, &pipelines, source.effects(), &source).unwrap();
-    assert!(gpu.frame.get().is_some());
+    assert!(gpu.frame.load().is_some());
 }
 
 pub(super) fn settings(intensity: u64) -> SceneSsao {
@@ -269,7 +270,7 @@ pub(super) fn capture_metadata(
         )
         .unwrap();
     renderer.encode_resolve(&mut encoder);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     assert_observations(&gpu, source);
     let read = |texture: &wgpu::Texture| read_texture(context, size, texture);
     let ssao = renderer.ssao.as_ref().unwrap();

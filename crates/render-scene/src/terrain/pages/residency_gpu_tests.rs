@@ -1,7 +1,7 @@
 use super::readback_tests::{assert_reads, encode_reads};
 use super::residency_tests::{context, settings};
 use super::{composition::*, gpu::*, mip_gpu::*, residency::*, selection::PageKey};
-use worldrunner_render_gpu::{configuration::AllocationBudget, submission::SubmissionAuthority};
+use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{StageId, contracts::*};
 
 #[test]
@@ -9,7 +9,7 @@ fn terrain_pages_composition_to_resident_and_cancelled_work_never_publishes() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let settings = settings();
     let cache =
         ResidentPages::new(device, &authority, settings, 2, AllocationBudget(100_000)).unwrap();
@@ -49,7 +49,7 @@ fn terrain_pages_composition_to_resident_and_cancelled_work_never_publishes() {
             assert!(cache.lookup(PageKey::ROOT, 0).is_none());
         } else {
             let reads = encode_reads(device, &mut frame, &cache.storage().texture, &expected, 0);
-            frame.finish().submit().unwrap();
+            frame.finish().submit().unwrap().index().unwrap();
             assert!(cache.lookup(PageKey::ROOT, 0).is_some());
             assert_reads(device, &reads, &expected);
         }

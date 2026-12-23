@@ -160,7 +160,8 @@ public sealed class GraphicsBuffer : IDisposable
         var size = ElementSize(data.GetType().GetElementType()!);
         CheckRange(data.Length, ByteSize, size, managedBufferStartIndex, computeBufferStartIndex, count);
         if (count == 0) return;
-        WorldCompute.Flush();
+        // No kernel binds a GraphicsBuffer's storage, so nothing on the GPU writes it and the read needs no flush.
+        if (Storage().BoundToKernel) WorldCompute.Flush();
         WorldCompute.ReadBuffer(link, (long)computeBufferStartIndex * size, ArrayBytes(data, size).Slice(managedBufferStartIndex * size, count * size));
     }
 

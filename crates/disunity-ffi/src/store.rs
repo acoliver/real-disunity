@@ -1,6 +1,12 @@
-use std::{collections::BTreeMap, sync::Mutex};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 
-use worldrunner_world_simulation::{ObjectDesc, ObjectHandle, World, WorldSettings};
+use worldrunner_world_simulation::{
+    ObjectDesc, ObjectHandle, PresentationRevisions, World, WorldSettings,
+    presentation::mesh_objects::MeshObject,
+};
 
 use crate::DisunityCommand;
 
@@ -15,7 +21,17 @@ pub(crate) struct Session {
     pub native: World,
     pub presentation:
         Option<worldrunner_world_simulation::presentation::extraction::WorldRenderPlan>,
-    pub ui_presentation: Option<worldrunner_world_simulation::ui::presentation::UiPresentation>,
+    /// The last full extraction's world picture before the UI was composed over it, which a
+    /// UI-only prepare composes the new UI over again.
+    pub world_plan: Option<worldrunner_world_simulation::presentation::extraction::WorldRenderPlan>,
+    pub prepared_stamp: Option<crate::presentation::PreparedStamp>,
+    /// How the last prepare against a base went, kept only while the update is profiled.
+    pub prepare_profile: Option<crate::presentation_profile::PrepareProfile>,
+    /// How many times a prepare extracted the whole frame, for tests of the partial paths.
+    #[cfg(test)]
+    pub full_extractions: u64,
+    pub ui_presentation:
+        Option<std::sync::Arc<worldrunner_world_simulation::ui::presentation::UiPresentation>>,
     pub physics_materials:
         BTreeMap<u64, worldrunner_world_simulation::physics2d::PhysicsMaterialHandle>,
     pub fonts: worldrunner_world_simulation::ui::FontBook,
@@ -23,7 +39,7 @@ pub(crate) struct Session {
     pub textures: crate::textures::TextureStore,
     pub meshes: crate::meshes::MeshStore,
     /// The mesh renderers the last prepared frame shows.
-    pub mesh_objects: Vec<worldrunner_world_simulation::presentation::mesh_objects::MeshObject>,
+    pub mesh_objects: Vec<Arc<MeshObject>>,
     /// The lights the last prepared frame shows.
     pub lights: Vec<worldrunner_world_simulation::presentation::light_views::LightView>,
     /// The renderShadows setting of the camera the last prepared frame presents, none when it
@@ -34,12 +50,11 @@ pub(crate) struct Session {
     pub constructions: BTreeMap<u64, crate::construction::PendingConstruction>,
     pub dispatch: crate::scheduling::Dispatch,
     pub objects: crate::object_ids::ObjectIds,
+    pub rect_size_snapshot: Vec<crate::ui::DisunityRectSizeChange>,
     pub pending_commands: Vec<DisunityCommand>,
     /// The property values written to the draw scope since the last mesh draw call, which that
     /// call takes as its draw's own block.
     pub draw_block: worldrunner_world_simulation::graphics::ShaderProperties,
-    /// The encoded graphics snapshot a size query took and no copy has handed out yet.
-    pub graphics_snapshot: Option<Vec<u8>>,
     /// The host's GPU flush callback and whether it is running.
     pub gpu_flush: Option<crate::gpu_flush::GpuFlushHook>,
     pub flushing: bool,
@@ -58,13 +73,23 @@ pub(crate) struct Store {
     pub(crate) default_gpu_flush: Option<crate::gpu_flush::GpuFlushHook>,
 }
 
+/// The worlds publish here so foreign readers can keep one address across world unloads.
+pub(crate) static PRESENTATION_REVISIONS: PresentationRevisions = PresentationRevisions::new();
+
 static STORE: Mutex<Store> = Mutex::new(Store {
     worlds: Vec::new(),
     next_handle: 1,
     default_gpu_flush: None,
 });
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static STORE_LOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) fn lock_store() -> std::sync::MutexGuard<'static, Store> {
+    #[cfg(test)]
+    STORE_LOCKS.set(STORE_LOCKS.get() + 1);
     STORE.lock().expect("ABI session mutation panicked")
 }
 
@@ -115,6 +140,8 @@ impl Session {
 
 pub(crate) fn create_world(store: &mut Store) -> Result<u64, AllocationError> {
     let mut native = World::new(WorldSettings::default()).map_err(AllocationError::Native)?;
+    native.observe_object_retirements(PRESENTATION_REVISIONS.retirements());
+    native.observe_presentation_revisions(&PRESENTATION_REVISIONS);
     use worldrunner_world_simulation::{AxisBinding, AxisId, KeyCode};
     let binding = |negative: &[u16], positive: &[u16]| AxisBinding {
         negative: negative.iter().copied().map(KeyCode).collect(),
@@ -133,6 +160,11 @@ pub(crate) fn create_world(store: &mut Store) -> Result<u64, AllocationError> {
         session: Session {
             native,
             presentation: None,
+            world_plan: None,
+            prepared_stamp: None,
+            prepare_profile: None,
+            #[cfg(test)]
+            full_extractions: 0,
             ui_presentation: None,
             physics_materials: BTreeMap::new(),
             fonts: worldrunner_world_simulation::ui::FontBook::new(Default::default())
@@ -148,9 +180,9 @@ pub(crate) fn create_world(store: &mut Store) -> Result<u64, AllocationError> {
             constructions: BTreeMap::new(),
             dispatch: Default::default(),
             objects: crate::object_ids::ObjectIds::default(),
+            rect_size_snapshot: Vec::new(),
             pending_commands: Vec::new(),
             draw_block: Default::default(),
-            graphics_snapshot: None,
             gpu_flush: store.default_gpu_flush,
             flushing: false,
             last_error: None,
@@ -171,6 +203,8 @@ pub(crate) fn destroy_world(store: &mut Store, handle: u64) -> Result<(), crate:
         .find(|slot| slot.as_ref().is_some_and(|e| e.handle == handle))
         .ok_or("world handle is stale")?;
     *entry = None;
+    PRESENTATION_REVISIONS.retirements().invalidate_all();
+    PRESENTATION_REVISIONS.invalidate_all();
     Ok(())
 }
 

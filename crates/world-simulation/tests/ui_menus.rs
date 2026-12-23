@@ -37,7 +37,7 @@ fn fixture() -> (World, UiRouter, ObjectHandle) {
     (w, UiRouter::default(), root)
 }
 fn layout(w: &World, r: &UiRouter) -> UiLayout {
-    w.ui_layout_with(UVec2::new(100, 100), &r.layout).unwrap()
+    w.ui_layout(UVec2::new(100, 100), &r.layout).unwrap()
 }
 fn key(w: &World, r: &mut UiRouter, key: UiKey) -> UiResponse {
     let l = layout(w, r);
@@ -230,6 +230,7 @@ fn item_renderer() -> CanvasRenderer {
                 ]
                 .map(|position| UiVertex {
                     position,
+                    normal: [0.; 3],
                     uv: [0.; 2],
                     color: [1.; 4],
                     extra_uv: UiExtraUv::default(),
@@ -285,10 +286,9 @@ fn scroll_clip_reaches_text_and_graphic_contributions_and_style() {
         },
     );
     r.style_plan(&w, &mut plan).unwrap();
-    assert_eq!(
-        plan.graphics[0].graphic.quads[0].color.map(f32::to_bits),
-        [1., 0., 0., 1.].map(f32::to_bits)
-    );
+    for color in plan.graphics[0].graphic.quads[0].colors {
+        assert_eq!(color.map(f32::to_bits), [1., 0., 0., 1.].map(f32::to_bits));
+    }
     assert_eq!(
         plan.texts[0].color.map(f32::to_bits),
         [1., 0., 0., 1.].map(f32::to_bits)

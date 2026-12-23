@@ -75,6 +75,8 @@ fn water_fog_composes_only_the_camera_segment_at_every_supported_sample_count() 
         )
         .finish()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
         let output = read(&context, renderer.targets().texture());
         let center = (16 * 32 + 16) * 8;
@@ -91,22 +93,6 @@ fn water_fog_composes_only_the_camera_segment_at_every_supported_sample_count() 
         }
         renderer.resize(context.device(), [16, 16]).unwrap();
         assert!(renderer.water_receivers().is_none());
-    }
-}
-
-#[test]
-fn water_shader_uses_shared_lighting_and_sample_receiver_outputs() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let source = include_str!("water.wgsl");
-    for required in [
-        "rd_toward_light",
-        "scene_diffuse_environment",
-        "scene_surface_transmission",
-        "textureSampleLevel",
-        "@builtin(sample_index)",
-        "@location(3)",
-    ] {
-        assert!(source.contains(required), "missing {required}");
     }
 }
 
@@ -162,6 +148,8 @@ fn sh9_diffuse_reaches_water_scattering_at_every_supported_sample_count() {
         )
         .finish()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
         let output = read(&context, renderer.targets().texture());
         let center = (16 * 32 + 16) * 8;

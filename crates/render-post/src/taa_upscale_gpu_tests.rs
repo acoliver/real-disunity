@@ -33,6 +33,7 @@
 use wgpu::util::DeviceExt;
 
 use crate::cas_reference::Image;
+use crate::history_parity::HistoryParity;
 use crate::taa_gpu_test_support::{
     SHADER, f16_bits, f16_to_f32, noisy, passthrough_pipeline, read, sampled, view, write_texture,
 };
@@ -140,7 +141,7 @@ struct Stage1 {
     uniform: wgpu::Buffer,
     camera: wgpu::Buffer,
     history: [wgpu::Texture; 2],
-    parity: crate::history_parity::HistoryParity,
+    parity: HistoryParity,
 }
 impl StageFactory for Stage1 {
     fn build(
@@ -190,67 +191,142 @@ impl StageFactory for Stage1 {
     }
 }
 
-/// Runs the stage on lavapipe and reads the history it wrote: the default parity is even, so the
-/// first one, which is also what the stages after the pass read.
-fn run(case: &Case) -> Vec<[f64; 4]> {
-    let (device, queue) = crate::gpu_tests::gpu();
-    let render = case.color.size.map(|v| u32::try_from(v).unwrap());
-    let output = case.output();
-    let color = sampled(&device, "color", render, taa_upscale_gpu::FORMAT);
-    write_texture(&queue, &color, &bytes16(&case.color.pixels), 8);
-    let motion = sampled(&device, "motion", render, VELOCITY_FORMAT);
-    let field: Vec<u8> = case
-        .motion
-        .iter()
-        .flat_map(|v| f16_bits(*v).to_le_bytes())
-        .cycle()
-        .take(4 * case.color.pixels.len())
-        .collect();
-    write_texture(&queue, &motion, &field, 4);
-    // The default parity is even: the pass reads the second history and writes the first.
-    let history = [0, 1].map(|_| taa_upscale_gpu::history(&device, output));
-    write_texture(&queue, &history[1], &bytes16(&case.history.pixels), 8);
-    let block = TemporalBlock {
-        render,
-        output,
-        jitter: case.jitter,
-        phase_count: 8,
-        settings: case.settings(),
-        history_valid: case.valid,
-    };
-    let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("temporal block"),
-        contents: &block.to_bytes().unwrap(),
-        usage: wgpu::BufferUsages::UNIFORM,
-    });
-    let depth = sampled(&device, "depth", render, wgpu::TextureFormat::Depth32Float);
-    let camera = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("temporal camera"),
-        contents: &case.camera.to_bytes(),
-        usage: wgpu::BufferUsages::UNIFORM,
-    });
-    let chain = PostChain::new(
-        &device,
-        FrameConfig::new(output, taa_upscale_gpu::FORMAT, 1),
-        Resources::default(),
-        Stage1 {
-            color: view(&color),
-            motion: view(&motion),
-            depth: view(&depth),
-            render,
+/// Runs one or more frames against the same pair of GPU history textures.
+struct Rig {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    color: wgpu::Texture,
+    uniform: wgpu::Buffer,
+    history: [wgpu::Texture; 2],
+    parity: HistoryParity,
+    chain: PostChain<Stage1>,
+    sink: wgpu::TextureView,
+}
+
+impl Rig {
+    fn new(case: &Case, format: wgpu::TextureFormat) -> Self {
+        Self::with_history_format(case, format, taa_upscale_gpu::FORMAT)
+    }
+
+    fn with_history_format(
+        case: &Case,
+        format: wgpu::TextureFormat,
+        history_format: wgpu::TextureFormat,
+    ) -> Self {
+        let (device, queue) = crate::gpu_tests::gpu();
+        let render = case.color.size.map(|v| u32::try_from(v).unwrap());
+        let output = case.output();
+        let color = sampled(&device, "color", render, format);
+        let motion = sampled(&device, "motion", render, VELOCITY_FORMAT);
+        let field: Vec<u8> = case
+            .motion
+            .iter()
+            .flat_map(|v| f16_bits(*v).to_le_bytes())
+            .cycle()
+            .take(4 * case.color.pixels.len())
+            .collect();
+        write_texture(&queue, &motion, &field, 4);
+        let history = if history_format == taa_upscale_gpu::FORMAT {
+            let history = [0, 1].map(|_| taa_upscale_gpu::history(&device, output));
+            write_texture(&queue, &history[1], &bytes16(&case.history.pixels), 8);
+            history
+        } else {
+            // The full-float probe starts with zero history.
+            [0, 1].map(|_| color_texture(&device, "history probe", output, history_format))
+        };
+        let parity = HistoryParity::default();
+        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("temporal block"),
+            contents: &Self::block(case),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let depth = sampled(&device, "depth", render, wgpu::TextureFormat::Depth32Float);
+        let camera = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("temporal camera"),
+            contents: &case.camera.to_bytes(),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let chain = PostChain::new(
+            &device,
+            FrameConfig::new(output, taa_upscale_gpu::FORMAT, 1),
+            Resources::default(),
+            Stage1 {
+                color: view(&color),
+                motion: view(&motion),
+                depth: view(&depth),
+                render,
+                uniform: uniform.clone(),
+                camera,
+                history: history.clone(),
+                parity: parity.clone(),
+            },
+            crate::SceneDepth::Independent,
+        )
+        .unwrap();
+        let sink = view(&color_texture(
+            &device,
+            "sink",
+            output,
+            taa_upscale_gpu::FORMAT,
+        ));
+        Self {
+            device,
+            queue,
+            color,
             uniform,
-            camera,
-            history: history.clone(),
-            parity: crate::history_parity::HistoryParity::default(),
-        },
-        crate::SceneDepth::Independent,
-    )
-    .unwrap();
-    let sink = color_texture(&device, "sink", output, taa_upscale_gpu::FORMAT);
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    chain.encode(&mut encoder, &view(&sink));
-    queue.submit([encoder.finish()]);
-    read((&device, &queue), &history[0])
+            history,
+            parity,
+            chain,
+            sink,
+        }
+    }
+
+    fn block(case: &Case) -> [u8; crate::TEMPORAL_BLOCK_BYTES] {
+        TemporalBlock {
+            render: case.color.size.map(|v| u32::try_from(v).unwrap()),
+            output: case.output(),
+            jitter: case.jitter,
+            phase_count: 8,
+            settings: case.settings(),
+            history_valid: case.valid,
+        }
+        .to_bytes()
+        .unwrap()
+    }
+
+    fn frame(&self, case: &Case, odd: bool) -> Vec<[f64; 4]> {
+        read((&self.device, &self.queue), self.encode(case, odd))
+    }
+
+    fn encode(&self, case: &Case, odd: bool) -> &wgpu::Texture {
+        if self.color.format() == wgpu::TextureFormat::Rgba32Float {
+            write_texture(
+                &self.queue,
+                &self.color,
+                &crate::taa_hdr_test_input::bytes32(&case.color),
+                16,
+            );
+        } else {
+            write_texture(&self.queue, &self.color, &bytes16(&case.color.pixels), 8);
+        }
+        self.queue
+            .write_buffer(&self.uniform, 0, &Self::block(case));
+        self.parity.select(odd);
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        self.chain.encode(&mut encoder, &self.sink);
+        self.queue.submit([encoder.finish()]);
+        &self.history[usize::from(odd)]
+    }
+}
+
+fn run(case: &Case) -> Vec<[f64; 4]> {
+    run_with_scene_format(case, taa_upscale_gpu::FORMAT)
+}
+
+fn run_with_scene_format(case: &Case, format: wgpu::TextureFormat) -> Vec<[f64; 4]> {
+    Rig::new(case, format).frame(case, false)
 }
 
 /// Largest absolute difference between horizontally or vertically adjacent texels.
@@ -418,4 +494,111 @@ fn motion_moves_the_history_lookup_and_fast_motion_or_leaving_the_image_drops_it
         assert_matches_reference(&case, "history outside the image"),
         spatial_out
     );
+}
+
+#[test]
+fn upscale_caps_only_positive_scene_overflow_before_reconstruction() {
+    use crate::taa_hdr_test_input::{capped, scene};
+    let mut case = Case::new(&capped(R), &flat(O, 0.25));
+    case.valid = false;
+    let expected = assert_matches_reference(&case, "main Lanczos formula on capped scene");
+    case.color = scene(R);
+    assert_eq!(
+        run_with_scene_format(&case, wgpu::TextureFormat::Rgba32Float),
+        expected
+    );
+}
+
+#[test]
+fn lanczos_overshoot_saturates_half_float_history_and_is_reused() {
+    const MAX: f32 = 65_504.0;
+    const SIZE: [i32; 2] = [4, 4];
+    const AT: [i32; 2] = [1, 1];
+    const INDEX: usize = 5;
+    let stripe = |left| {
+        Image::from_fn(SIZE, |x, _| {
+            [
+                match x {
+                    1 => left,
+                    2 => MAX,
+                    _ => 0.0,
+                },
+                0.0,
+                0.0,
+                0.5,
+            ]
+        })
+    };
+    let mut case = Case::new(&stripe(MAX), &flat(SIZE, 0.0));
+    case.jitter = [0.5, 0.0];
+    case.valid = false;
+    let max = f64::from(MAX);
+    let overshoot = case.reference().reconstruct(AT)[0];
+    assert!(overshoot > 1.1 * max, "fixture overshoot: {overshoot}");
+
+    let rig = Rig::new(&case, taa_upscale_gpu::FORMAT);
+    let first = rig.frame(&case, false);
+    assert_history_rgb_range(&first);
+    assert_eq!(
+        first[INDEX][0].to_bits(),
+        max.to_bits(),
+        "first store must saturate"
+    );
+    assert!((first[INDEX][3] - 0.5).abs() <= HALF_REL * 0.5);
+
+    // Now x=1 is dimmer and x=2 still keeps the first frame's peak inside the clipping box.
+    // Reconstructing at x=1 with zero jitter cannot give this boost by itself.
+    case.color = stripe(MAX * 0.5);
+    case.jitter = [0.0, 0.0];
+    case.valid = true;
+    let second = rig.frame(&case, true);
+    assert_history_rgb_range(&second);
+    let spatial = case.reference().reconstruct(AT)[0];
+    assert!(
+        second[INDEX][0] > spatial + 0.5 * (max - spatial),
+        "next frame did not reuse the peak: {second:?}"
+    );
+
+    // Some adapters saturate half stores themselves. Observe the value from the same shader
+    // with a full-float target to distinguish a shader clamp from that backend behavior.
+    case.color = stripe(MAX);
+    case.jitter = [0.5, 0.0];
+    let probe = Rig::with_history_format(
+        &case,
+        taa_upscale_gpu::FORMAT,
+        wgpu::TextureFormat::Rgba32Float,
+    );
+    for weight in [0.0625, 0.25] {
+        case.weight = weight;
+        let resolved = case.reference().resolve_pixel(AT)[0];
+        let expected = resolved.min(max);
+        let actual = probe_red(&probe, &case, INDEX);
+        assert!(
+            (actual - expected).abs() <= 2.0,
+            "shader store input at weight {weight}: {actual}, expected {expected}"
+        );
+    }
+}
+
+fn assert_history_rgb_range(pixels: &[[f64; 4]]) {
+    for (at, pixel) in pixels.iter().enumerate() {
+        for (channel, value) in pixel[..3].iter().enumerate() {
+            assert!(
+                (0.0..=65_504.0).contains(value),
+                "half-float history at pixel {at}, channel {channel}: {value}"
+            );
+        }
+    }
+}
+
+fn probe_red(rig: &Rig, case: &Case, pixel: usize) -> f64 {
+    let target = rig.encode(case, false);
+    let config = FrameConfig::new(case.output(), target.format(), 1);
+    let bytes = crate::Readback::new(&rig.device, config, 1024)
+        .unwrap()
+        .read(&rig.device, &crate::test_authority(&rig.queue), target)
+        .unwrap();
+    f64::from(f32::from_le_bytes(
+        bytes[pixel * 16..pixel * 16 + 4].try_into().unwrap(),
+    ))
 }

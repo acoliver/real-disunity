@@ -30,7 +30,7 @@ fn submit(
     let submitted = encoder.finish().submit().unwrap();
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submitted),
+            submission_index: Some(submitted.index().unwrap()),
             timeout: Some(std::time::Duration::from_secs(10)),
         })
         .unwrap();
@@ -52,7 +52,11 @@ fn unread_post_ids_survive_resize_and_reconfiguration() {
     };
     let mut chain = chain(&device, &settings, [4, 4]);
     let support = chain
-        .configure_timing(&device, &queue, TimingMode::Optional)
+        .configure_timing(
+            &device,
+            &crate::test_authority(&queue),
+            TimingMode::Optional,
+        )
         .unwrap();
     eprintln!("resize timing capability branch: {support:?}");
     submit(&device, &queue, &chain, 1);

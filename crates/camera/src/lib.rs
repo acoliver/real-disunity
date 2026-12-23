@@ -6,11 +6,13 @@ mod controller_view;
 mod handedness;
 mod resolved;
 mod segment;
+mod triangle_box;
 pub use resolved::{
     CameraLens, CameraPose, CameraState, DepthConvention, Projection, ResolvedView, ScreenRay,
     ViewError, resolve,
 };
 pub use segment::{Segment, SegmentHit, TriangleHit};
+pub use triangle_box::triangle_touches_box;
 pub mod profile;
 pub use handedness::ViewHandedness;
 pub use profile::{
@@ -534,6 +536,41 @@ mod tests {
         let view = camera.camera_view(16.0 / 9.0, 0.5, 5_000.0);
         assert_eq!(view.position, camera.position.as_vec3());
         assert!(view.view_projection.is_finite());
+    }
+
+    #[test]
+    fn free_fly_non_finite_near_resolves_to_minimum() {
+        let view = free_fly()
+            .resolved_view(
+                Viewport {
+                    width: 16,
+                    height: 9,
+                },
+                f64::NAN,
+                5_000.0,
+            )
+            .expect("non-finite near resolves to the minimum");
+        assert!((view.clip_distances_meters()[0] - 0.01).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn rts_near_below_minimum_resolves_to_minimum() {
+        for near in [0.0, 0.001] {
+            let view = rts()
+                .resolved_view(
+                    Viewport {
+                        width: 16,
+                        height: 9,
+                    },
+                    near,
+                    5_000.0,
+                )
+                .expect("near below minimum resolves");
+            assert!(
+                (view.clip_distances_meters()[0] - 0.01).abs() < f32::EPSILON,
+                "near={near}"
+            );
+        }
     }
 
     #[test]

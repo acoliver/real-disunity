@@ -41,6 +41,7 @@ fn stock_table(rig: &Rig) -> Vec<[f32; 4]> {
     let mut encoder = rig.context.submission().begin(device).unwrap();
     let maps = encode(
         device,
+        rig.context.submission().census(),
         &mut encoder,
         &cube,
         EnvironmentPreparation {
@@ -55,7 +56,7 @@ fn stock_table(rig: &Rig) -> Vec<[f32; 4]> {
         AllocationBudget(1 << 20),
     )
     .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let (_, table) = maps.views().unwrap();
     rig.read_half(table.texture())
 }
@@ -241,7 +242,7 @@ fn frame_of_water(bodies: &[bool]) -> Vec<Result<bool, FrameWaterNormalError>> {
         .begin(rig.context.device())
         .unwrap();
     rig.encode(&mut encoder).unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     KEPT.with_borrow(|kept| {
         assert_eq!(
             kept.textures.as_ref().unwrap().current().unwrap_err(),

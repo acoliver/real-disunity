@@ -68,7 +68,7 @@ fn folded_directions_match_forward_and_both_metadata_passes() {
         let mut camera = pose();
         camera.eye_millimeters[2] += height - 500;
         camera.target_millimeters[2] += height - 500;
-        gpu.set_frame(context.queue(), frame_from(camera));
+        gpu.set_frame(context.submission(), frame_from(camera));
         let sources = normal_sources();
         let expected = glam::Vec3::new(-0.6, 0.0, 0.8).lerp(glam::Vec3::Z, weight);
         let codes = expected
@@ -156,7 +156,7 @@ fn metalness_mask_is_removed_from_forward_and_reflection_materials() {
     })
     .unwrap();
     let gpu = upload_scene(context.device(), context.submission(), &scene, &layouts).unwrap();
-    gpu.set_frame(context.queue(), frame_from(pose()));
+    gpu.set_frame(context.submission(), frame_from(pose()));
     let [forward, _, metadata, _] = geometry_sources();
     let diagnostic = "vec4<f32>(vec3<f32>(0.202 + metalness * 0.2), 1.0)";
     let forward = forward.replace("return vec4<f32>(apply_exposure(apply_height_fog(colour, input.world_position)), albedo_sample.a);", &format!("return {diagnostic};"));
@@ -208,11 +208,10 @@ fn transformed_fold_weights(position: [i64; 3], scale: u32) {
         let scene = folded_placement(
             height,
             250_000,
-            Some(SceneTransform {
-                position_millimeters: position,
-                scale_millionths: u64::from(scale),
-                ..identity()
-            }),
+            Some(SceneTransform::from_uniform_scale(
+                position,
+                i64::from(scale),
+            )),
         );
         let gpu = upload_scene(context.device(), context.submission(), &scene, &layouts).unwrap();
         let world_z = position[2] + height * i64::from(scale) / 1_000_000;
@@ -221,7 +220,7 @@ fn transformed_fold_weights(position: [i64; 3], scale: u32) {
             point[0] += position[0];
             point[2] += world_z;
         }
-        gpu.set_frame(context.queue(), frame_from(camera));
+        gpu.set_frame(context.submission(), frame_from(camera));
         let expected = glam::Vec3::new(-0.6, 0.0, 0.8).lerp(glam::Vec3::Z, weight);
         let codes = expected.to_array().map(|v| srgb(0.202 + v * 0.2) * 255.0);
         for code in codes {
@@ -251,7 +250,7 @@ fn mapped_mask_combines_texture_vertex_and_material_ao_once() {
     for vertex_ao in [300_000, 700_000] {
         let scene = mapped_ao_scene(vertex_ao);
         let gpu = upload_scene(context.device(), context.submission(), &scene, &layouts).unwrap();
-        gpu.set_frame(context.queue(), frame_from(pose()));
+        gpu.set_frame(context.submission(), frame_from(pose()));
         let [source, ..] = geometry_sources();
         let source = source.replace("return vec4<f32>(apply_exposure(apply_height_fog(colour, input.world_position)), albedo_sample.a);",
             "return vec4<f32>(vec3<f32>(0.21 + masked_amount * 0.2), 1.0);");
@@ -298,6 +297,7 @@ fn rendered_backlight_has_parallel_orthographic_and_diverging_perspective_rays()
                     near_meters: 0.1,
                     far_meters: 100.0,
                 },
+                [0.0, 0.0, 1.0],
                 Viewport {
                     width: TARGET,
                     height: TARGET,
@@ -318,7 +318,7 @@ fn rendered_backlight_has_parallel_orthographic_and_diverging_perspective_rays()
         let mut frame = FrameUniform::new(&view, scene.effects()).unwrap();
         frame.sun_direction = glam::Vec3::new(0.0, 0.1, -2.0).normalize();
         frame.exposure = 1.0;
-        gpu.set_frame(context.queue(), frame);
+        gpu.set_frame(context.submission(), frame);
         let image = pass_color(&context, &gpu, &layouts, &source, "fs_opaque");
         let center = image[(32 * TARGET as usize + 32) * 4];
         let side = image[(32 * TARGET as usize + 12) * 4];

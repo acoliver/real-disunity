@@ -20,6 +20,7 @@ macro_rules! environment_wgsl {
         concat!(
             include_str!(concat!($prefix, "normal_forward.wgsl")),
             include_str!(concat!($prefix, "normal_sample.wgsl")),
+            include_str!(concat!($prefix, "local_lights.wgsl")),
             include_str!(concat!($prefix, "environment.wgsl")),
             include_str!(concat!($prefix, "forward_cards.wgsl")),
             "\n",
@@ -69,6 +70,7 @@ pub const TERRAIN_WGSL: &str = concat!(
     decals_wgsl!("shader/"),
     include_str!("shader/camera_rays.wgsl"),
     include_str!("shader/unshadowed.wgsl"),
+    include_str!("shader/local_lights.wgsl"),
     include_str!("shader/terrain.wgsl")
 );
 
@@ -98,6 +100,7 @@ pub const FLAG_AMBIENT_OCCLUSION: u32 = 4;
 
 /// Bit marking a material that supplies a self-illumination mask.
 pub const FLAG_SELF_ILLUMINATION: u32 = 8;
+pub const FLAG_EMISSION_COLOR: u32 = 16;
 
 /// Returns the fragment entry point a pipeline variant must bind.
 #[must_use]
@@ -132,6 +135,7 @@ pub(crate) struct ForwardSourceSet {
 }
 
 impl ForwardSourceSet {
+    #[cfg(test)]
     pub(crate) fn as_sources(&self) -> ForwardSources<'_> {
         ForwardSources {
             object: &self.object,
@@ -169,6 +173,9 @@ mod foliage_reference_tests;
 mod foliage_model_tests;
 
 #[cfg(test)]
+mod foliage_bend_port_tests;
+
+#[cfg(test)]
 mod impostor_tests;
 
 #[cfg(test)]
@@ -199,9 +206,6 @@ pub(crate) mod impostor_cost_tests;
 mod terrain_determinism_tests;
 
 #[cfg(test)]
-mod impostor_sampling_cost_tests;
-
-#[cfg(test)]
 mod invariance_tests;
 
 #[cfg(test)]
@@ -209,8 +213,6 @@ mod pipeline_invariance_tests;
 
 #[cfg(test)]
 mod position_dependencies;
-#[cfg(test)]
-mod relief_dependencies;
 
 #[cfg(test)]
 mod shadow_uniformity_tests;

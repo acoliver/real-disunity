@@ -1,5 +1,6 @@
 use std::ffi::{CString, OsStr, c_char};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use netcorehost::hostfxr::{AssemblyDelegateLoader, Hostfxr};
 use netcorehost::pdcstring::PdCString;
@@ -21,8 +22,7 @@ pub(crate) fn managed_loader(
     let hostfxr = if let Some(hostfxr) = HOSTFXR.get() {
         hostfxr
     } else {
-        let hostfxr = netcorehost::nethost::load_hostfxr()
-            .map_err(|error| HostError::Hostfxr(error.to_string()))?;
+        let hostfxr = crate::hostfxr_path::load_hostfxr()?;
         HOSTFXR.get_or_init(|| hostfxr)
     };
     let context = hostfxr
@@ -32,6 +32,9 @@ pub(crate) fn managed_loader(
         .get_delegate_loader_for_assembly(assembly_path)
         .map_err(|error| HostError::Hostfxr(error.to_string()))
 }
+
+pub(crate) type BeginUpdateTimings = unsafe extern "system" fn(u64);
+pub(crate) type EndUpdateTimings = unsafe extern "system" fn();
 
 pub(crate) struct ManagedBridge {
     pub run_slice: unsafe extern "system" fn(*const c_char) -> i32,
@@ -45,12 +48,25 @@ pub(crate) struct ManagedBridge {
     pub token_live: unsafe extern "system" fn() -> i32,
     /// Renders the frame just advanced; a bridge without the export renders nothing.
     pub render_frame: Option<unsafe extern "system" fn() -> i32>,
+    pub update_timings: Option<(BeginUpdateTimings, EndUpdateTimings)>,
+    pub set_screen: Option<unsafe extern "system" fn(u32, u32) -> i32>,
+    /// Looks a name up in the main program's export table; a bridge without it cannot answer.
+    pub main_program_export: Option<unsafe extern "system" fn(*const c_char) -> i32>,
     configure: unsafe extern "system" fn(*const c_char) -> i32,
 }
 
 impl ManagedBridge {
-    pub fn load(config: &ManagedHostConfig) -> Result<Self, HostError> {
+    pub fn load(config: &ManagedHostConfig) -> Result<(Self, Duration), HostError> {
+        let start = Instant::now();
         let loader = managed_loader(config)?;
+        let hostfxr = start.elapsed();
+        Ok((Self::bind(config, &loader)?, hostfxr))
+    }
+
+    fn bind(
+        config: &ManagedHostConfig,
+        loader: &AssemblyDelegateLoader,
+    ) -> Result<Self, HostError> {
         let bridge_type = pdcstring(OsStr::new(&config.bridge_type))?;
         macro_rules! bind {
             ($name:literal, $signature:ty) => {
@@ -85,6 +101,21 @@ impl ManagedBridge {
                 )
                 .ok()
                 .map(|function| *function),
+            update_timings: Self::bind_update_timings(loader, &bridge_type)?,
+            set_screen: loader
+                .get_function_with_unmanaged_callers_only::<unsafe extern "system" fn(u32, u32) -> i32>(
+                    &bridge_type,
+                    &pdcstring(OsStr::new("SetScreen"))?,
+                )
+                .ok()
+                .map(|function| *function),
+            main_program_export: loader
+                .get_function_with_unmanaged_callers_only::<unsafe extern "system" fn(*const c_char) -> i32>(
+                    &bridge_type,
+                    &pdcstring(OsStr::new("MainProgramExport"))?,
+                )
+                .ok()
+                .map(|function| *function),
             configure: bind!(
                 "ConfigureNativeLibrary",
                 unsafe extern "system" fn(*const c_char) -> i32
@@ -92,13 +123,30 @@ impl ManagedBridge {
         })
     }
 
-    pub fn configure(&self, config: &ManagedHostConfig) -> Result<(), HostError> {
-        let native_path = config
-            .ffi_library
-            .canonicalize()
-            .map_err(|error| HostError::FfiNotFound(error.to_string()))?;
+    fn bind_update_timings(
+        loader: &AssemblyDelegateLoader,
+        bridge_type: &PdCString,
+    ) -> Result<Option<(BeginUpdateTimings, EndUpdateTimings)>, HostError> {
+        let begin = loader.get_function_with_unmanaged_callers_only::<BeginUpdateTimings>(
+            bridge_type,
+            &pdcstring(OsStr::new("BeginUpdateTimings"))?,
+        );
+        let end = loader.get_function_with_unmanaged_callers_only::<EndUpdateTimings>(
+            bridge_type,
+            &pdcstring(OsStr::new("EndUpdateTimings"))?,
+        );
+        Ok(begin.ok().zip(end.ok()).map(|(begin, end)| (*begin, *end)))
+    }
+
+    /// Tells the managed engine which image holds the engine's exports: the running executable,
+    /// whose own exports its imports bind to. Its directory is also where native plugin
+    /// substitutes are looked up.
+    pub fn configure(&self) -> Result<(), HostError> {
+        let native_path = std::env::current_exe()
+            .and_then(|exe| exe.canonicalize())
+            .map_err(|error| HostError::EngineImage(error.to_string()))?;
         let native_path = CString::new(native_path.to_string_lossy().as_bytes())
-            .map_err(|error| HostError::FfiNotFound(error.to_string()))?;
+            .map_err(|error| HostError::EngineImage(error.to_string()))?;
         // SAFETY: the configured bridge follows the documented unmanaged contract.
         let code = unsafe { (self.configure)(native_path.as_ptr()) };
         if code != 0 {

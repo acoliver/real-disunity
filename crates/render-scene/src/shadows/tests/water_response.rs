@@ -91,9 +91,9 @@ fn water_capture(context: &GpuContext, response: Option<SceneWaterShadowResponse
             &mut frame,
         )
         .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let snapshot = &frame.water.as_ref().unwrap().snapshots[0];
-    [&snapshot.color, &snapshot.depth, frame.targets().texture()]
+    [&snapshot.color, snapshot.depth(), frame.targets().texture()]
         .into_iter()
         .map(|texture| {
             Readback::new(
@@ -139,7 +139,7 @@ fn gpu_water_geometric_lookup_removes_normal_map_structure_along_shadow_edge() {
         Vec4::new(0.5, 0.0, 0.4, 0.0),
         Vec4::new(0.0, 0.0, 0.5, 1.0),
     );
-    context.queue().write_buffer(
+    context.submission().write_buffer(
         &renderer.map.uniform,
         0,
         &matrix
@@ -149,7 +149,7 @@ fn gpu_water_geometric_lookup_removes_normal_map_structure_along_shadow_edge() {
             .collect::<Vec<_>>(),
     );
     context
-        .queue()
+        .submission()
         .write_buffer(&renderer.map.uniform, 260, &0.2f32.to_le_bytes());
     let (layout, group) = normal_map(&context);
     let shading = probe(&context, &renderer, (&layout, &group), 1);
@@ -233,7 +233,7 @@ fn normal_map(context: &GpuContext) -> (wgpu::BindGroupLayout, wgpu::BindGroup) 
         .take(16)
         .flat_map(|x| [x, 128])
         .collect();
-    context.queue().write_texture(
+    context.submission().write_texture(
         texture.as_image_copy(),
         &texels,
         wgpu::TexelCopyBufferLayout {
@@ -335,7 +335,9 @@ fn probe(
     }
     target.encode_readback(&mut encoder).unwrap();
     let submission = encoder.finish().submit().unwrap();
-    target.read_encoded(context, submission).unwrap()
+    target
+        .read_encoded(context, submission.index().unwrap())
+        .unwrap()
 }
 
 fn clear_shadow(

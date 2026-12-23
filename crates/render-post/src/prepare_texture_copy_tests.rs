@@ -156,12 +156,12 @@ fn a_texture_copy_lands_before_the_dispatch_that_samples_it_and_the_copy_after_i
                 extent(WIDTH, 1),
             );
             context.dispatch("double texture", &pipeline, &group, [1, 1, 1]);
-            context.copy_buffer_region((&doubled, 0), (&copied, 0), 16);
+            context.copy_buffer_region(&doubled, 0, &copied, 0, 16);
             context.finish();
             Ok::<_, FrameError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     let expected: Vec<u8> = words
         .iter()
         .flat_map(|word| (word * 2).to_le_bytes())
@@ -206,7 +206,7 @@ fn a_texture_copy_staged_after_a_dispatch_copies_what_the_dispatch_wrote() {
             Ok::<_, FrameError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     assert_eq!(
         read((&device, &queue), &landed, (0, WIDTH)),
         [100, 101, 102, 103]
@@ -265,12 +265,12 @@ fn a_texture_copy_between_two_dispatches_stays_between_them() {
                 extent(WIDTH, 1),
             );
             context.dispatch("double texture", &double, &double_group, [1, 1, 1]);
-            context.copy_buffer_region((&doubled, 0), (&copied, 0), 16);
+            context.copy_buffer_region(&doubled, 0, &copied, 0, 16);
             context.finish();
             Ok::<_, FrameError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     let expected: Vec<u8> = [200_u32, 202, 204, 206]
         .iter()
         .flat_map(|word| word.to_le_bytes())
@@ -303,7 +303,7 @@ fn a_texture_copy_takes_the_mip_origin_and_layer_it_is_given() {
             Ok::<_, FrameError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     assert_eq!(read((&device, &queue), &layers, (0, 2)), [3, 4]);
     assert_eq!(read((&device, &queue), &layers, (1, 2)), [50, 60]);
 }

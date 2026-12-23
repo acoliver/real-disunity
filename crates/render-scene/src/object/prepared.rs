@@ -17,10 +17,10 @@
 #[cfg(test)]
 mod test_hooks;
 use crate::terrain::program::RuntimeTarget;
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 use std::sync::Arc;
+
+use worldrunner_render_plan::{SceneAlphaMode, SceneBlend};
 
 use wgpu::{BindGroupLayout, Buffer, Sampler, TextureView};
 use worldrunner_render_gpu::submission::SubmissionAuthority;
@@ -94,6 +94,7 @@ pub(crate) fn imports(
 pub(crate) struct LentMaterial {
     pub(crate) table: ImportTable,
     pub(crate) uniform: [u8; MATERIAL_UNIFORM_BYTES],
+    pub(crate) alpha_mode: SceneAlphaMode,
 }
 
 /// The family, material and set-1 layout a set is made for. Programs whose set-1 slots are
@@ -109,6 +110,7 @@ pub(crate) struct PreparedObjects {
     authority: SubmissionAuthority,
     /// What each material lends. Held by every set and pipeline made from it.
     tables: Vec<Arc<ImportTable>>,
+    alpha_modes: Vec<SceneAlphaMode>,
     /// The bytes of each material's uniform block that a shadow caster reads.
     caster_reads: Vec<Box<[u8]>>,
     /// The material whose group an unmasked caster binds for each material.
@@ -117,16 +119,16 @@ pub(crate) struct PreparedObjects {
     palette: Option<Buffer>,
     /// Sets are built against the runtime of a family, whose program fixes their layout, so they
     /// are kept per family and dropped when it is.
-    sets: RefCell<BTreeMap<SetKey, (WeakFamily, PreparedSet)>>,
+    sets: parking_lot::RwLock<BTreeMap<SetKey, (WeakFamily, PreparedSet)>>,
     /// Pipelines are kept per context and dropped when it is, so pipelines that a replay makes
     /// for one frame do not accumulate in the objects of a long-lived scene.
-    pipelines: RefCell<BTreeMap<PairKey, (WeakContext, Rc<PreparedPipeline>)>>,
+    pipelines: parking_lot::RwLock<BTreeMap<PairKey, (WeakContext, Arc<PreparedPipeline>)>>,
     /// The pair lists `prepare_pairs` found every pipeline of for a context, so a frame whose
     /// list is the one it prepared last looks up none of them.
-    prepared: RefCell<Vec<PreparedList>>,
+    prepared: parking_lot::RwLock<Vec<PreparedList>>,
     /// How many times `pipeline` was asked for a pair.
     #[cfg(test)]
-    lookups: std::cell::Cell<usize>,
+    lookups: crossbeam_utils::atomic::AtomicCell<usize>,
 }
 
 /// The pipeline index, material and vertex format of a pipeline a scene draws with.
@@ -137,10 +139,14 @@ pub(crate) type Pair = (usize, usize, GeometryLayout);
 struct PreparedList {
     id: u64,
     context: WeakContext,
-    pairs: Rc<[Pair]>,
+    pairs: Arc<[Pair]>,
 }
 
 impl PreparedObjects {
+    pub(crate) fn authority(&self) -> &SubmissionAuthority {
+        &self.authority
+    }
+
     pub(crate) fn new(
         authority: SubmissionAuthority,
         materials: Vec<LentMaterial>,
@@ -149,17 +155,35 @@ impl PreparedObjects {
         let mut objects = Self {
             authority,
             tables: Vec::new(),
+            alpha_modes: Vec::new(),
             caster_reads: Vec::new(),
             caster_classes: Vec::new(),
             palette,
-            sets: RefCell::default(),
-            pipelines: RefCell::default(),
-            prepared: RefCell::default(),
+            sets: parking_lot::RwLock::default(),
+            pipelines: parking_lot::RwLock::default(),
+            prepared: parking_lot::RwLock::default(),
             #[cfg(test)]
-            lookups: std::cell::Cell::default(),
+            lookups: crossbeam_utils::atomic::AtomicCell::default(),
         };
         objects.extend(materials);
         objects
+    }
+
+    pub(crate) fn skin_palette(&self) -> Option<&Buffer> {
+        self.palette.as_ref()
+    }
+
+    /// Writes `bytes` at `offset` of the scene palette, ahead of the next submitted frame.
+    ///
+    /// # Panics
+    ///
+    /// When the scene has no palette: only a scene with poses has a pose to write.
+    pub(crate) fn write_palette(&self, offset: u64, bytes: &[u8]) {
+        let palette = self
+            .palette
+            .as_ref()
+            .expect("a scene with poses has a palette");
+        self.authority.write_buffer(palette, offset, bytes);
     }
 
     /// Lends the scene palette through `table`, so that a skinned program of the material finds
@@ -177,6 +201,7 @@ impl PreparedObjects {
     /// Adds the materials an append made resident.
     pub(crate) fn extend(&mut self, materials: Vec<LentMaterial>) {
         for material in materials {
+            self.alpha_modes.push(material.alpha_mode);
             self.caster_reads.push(casting::read(&material.uniform));
             let lent = self.lend(material.table);
             self.tables.push(lent);
@@ -201,23 +226,69 @@ impl PreparedObjects {
     /// The pipeline index and material that a draw of `pipeline` and `material` records with in
     /// the passes of `context`. A forward pass records every draw as it is. A caster records the
     /// pipeline of the key it casts as, and an unmasked draw the material it reads as, so that
-    /// materials the caster reads alike share one group and sort into one run.
+    /// materials the caster reads alike share one group and sort into one run. A `whole` draw of
+    /// an opaque key, which no coverage or fade test drops a fragment of, records as the caster
+    /// with no fragment stage, so that its cascade can test and write depth before any fragment
+    /// runs. A cutout and an impostor keep the fragment stage they need.
     pub(crate) fn recorded_as(
         &self,
         context: &Context,
         pipeline: usize,
         material: usize,
+        whole: bool,
     ) -> (usize, usize) {
         if !context.is_caster() {
             return (pipeline, material);
         }
-        let key = caster_key(PipelineKey::ALL[pipeline]);
+        let key = caster_key(crate::pipeline::material_key(pipeline));
         let material = if key.masked {
             material
         } else {
             self.caster_classes[material]
         };
-        (key.index(), material)
+        let index = crate::pipeline::with_winding(key.index(), crate::pipeline::mirrored(pipeline));
+        let depth_only =
+            whole && !key.masked && !key.sampling.is_impostor() && context.casts_depth_only();
+        (
+            if depth_only {
+                crate::pipeline::with_depth_only(index)
+            } else {
+                index
+            },
+            material,
+        )
+    }
+
+    /// The index of the caster with no fragment stage that `index` has a form as, when a draw of
+    /// it can be whole, so that the pipeline is made with the others and not by the first draw.
+    fn depth_only_form(context: &Context, index: usize) -> Option<usize> {
+        let key = crate::pipeline::material_key(index);
+        (context.is_caster()
+            && context.casts_depth_only()
+            && !key.masked
+            && !key.sampling.is_impostor())
+        .then(|| crate::pipeline::with_depth_only(index))
+    }
+
+    pub(crate) fn blend(&self, material: usize) -> Option<SceneBlend> {
+        match self.alpha_modes[material] {
+            SceneAlphaMode::Blend(blend) => Some(blend),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn casts_shadow(&self, material: usize) -> bool {
+        self.blend(material).is_none_or(|blend| blend.cast_shadows)
+    }
+
+    pub(crate) fn accepts(&self, context: &Context, material: usize) -> bool {
+        #[cfg(test)]
+        crate::blend_work_tests::PAIR_FILTERS.with(|n| n.set(n.get() + 1));
+        if context.is_caster() {
+            self.casts_shadow(material)
+        } else {
+            self.blend(material).is_none()
+        }
     }
 
     /// The prepared pipeline of the pair, made on first use and found in a map afterwards.
@@ -230,17 +301,15 @@ impl PreparedObjects {
         index: usize,
         material: usize,
         geometry: GeometryLayout,
-    ) -> Result<Rc<PreparedPipeline>, ProgramError> {
+    ) -> Result<Arc<PreparedPipeline>, ProgramError> {
         #[cfg(test)]
-        self.lookups.set(self.lookups.get() + 1);
+        self.lookups.store(self.lookups.load() + 1);
         let key = (context.id(), index, material, geometry);
-        if let Some((_, ready)) = self.pipelines.borrow().get(&key) {
+        if let Some((_, ready)) = self.pipelines.read().get(&key) {
             return Ok(ready.clone());
         }
-        self.pipelines
-            .borrow_mut()
-            .retain(|_, (owner, _)| owner.alive());
-        self.sets.borrow_mut().retain(|_, (owner, _)| owner.alive());
+        self.pipelines.write().retain(|_, (owner, _)| owner.alive());
+        self.sets.write().retain(|_, (owner, _)| owner.alive());
         let made = context.family().with_objects(
             RuntimeTarget {
                 device: context.device(),
@@ -248,9 +317,9 @@ impl PreparedObjects {
             },
             |runtime| self.prepare(runtime, context, index, material, geometry),
         )?;
-        let made = Rc::new(made);
+        let made = Arc::new(made);
         self.pipelines
-            .borrow_mut()
+            .write()
             .insert(key, (context.downgrade(), made.clone()));
         Ok(made)
     }
@@ -265,28 +334,48 @@ impl PreparedObjects {
     pub(crate) fn prepare_pairs(
         &self,
         context: &Context,
-        pairs: &Rc<[Pair]>,
+        pairs: &Arc<[Pair]>,
+        filter_alpha: bool,
     ) -> Result<(), ProgramError> {
         let id = context.id();
         if self
             .prepared
-            .borrow()
+            .read()
             .iter()
-            .any(|list| list.id == id && Rc::ptr_eq(&list.pairs, pairs))
+            .any(|list| list.id == id && Arc::ptr_eq(&list.pairs, pairs))
         {
             return Ok(());
         }
-        for &(index, material, geometry) in pairs.iter() {
-            let (recorded_index, recorded_material) = self.recorded_as(context, index, material);
-            self.pipeline(context, recorded_index, recorded_material, geometry)?;
+        if filter_alpha {
+            self.prepare_pair_pipelines::<true>(context, pairs)?;
+        } else {
+            self.prepare_pair_pipelines::<false>(context, pairs)?;
         }
-        let mut prepared = self.prepared.borrow_mut();
+        let mut prepared = self.prepared.write();
         prepared.retain(|list| list.id != id && list.context.alive());
         prepared.push(PreparedList {
             id,
             context: context.downgrade(),
-            pairs: Rc::clone(pairs),
+            pairs: Arc::clone(pairs),
         });
+        Ok(())
+    }
+
+    fn prepare_pair_pipelines<const FILTER_ALPHA: bool>(
+        &self,
+        context: &Context,
+        pairs: &[Pair],
+    ) -> Result<(), ProgramError> {
+        for &(index, material, geometry) in pairs {
+            if FILTER_ALPHA && !self.accepts(context, material) {
+                continue;
+            }
+            let (index, material) = self.recorded_as(context, index, material, false);
+            self.pipeline(context, index, material, geometry)?;
+            if let Some(depth_only) = Self::depth_only_form(context, index) {
+                self.pipeline(context, depth_only, material, geometry)?;
+            }
+        }
         Ok(())
     }
 
@@ -324,12 +413,19 @@ impl PreparedObjects {
         material: usize,
         geometry: GeometryLayout,
     ) -> Result<PreparedPipeline, ProgramError> {
-        let key = PipelineKey::ALL[index];
-        let program = context.program(runtime, key, geometry)?;
+        let key = crate::pipeline::material_key(index);
+        let program = context.program_at(runtime, index, geometry)?;
         let set_key = self.set(runtime, context, &program, material)?;
-        let sets = self.sets.borrow();
+        let sets = self.sets.read();
         let layout = vertex_layout(context.previous_transforms(), geometry);
-        let state = context.state(key);
+        let mut state = context.state(key);
+        if crate::pipeline::mirrored(index) {
+            use wgpu::FrontFace;
+            state.raster.front_face = match state.raster.front_face {
+                FrontFace::Ccw => FrontFace::Cw,
+                FrontFace::Cw => FrontFace::Ccw,
+            };
+        }
         let owners: [Keepalive; 1] = [self.tables[material].clone()];
         runtime.prepare_pipeline(
             &PipelineDraw {
@@ -359,7 +455,7 @@ impl PreparedObjects {
             .ok_or(ProgramError::UnknownSet { set: 1 })?
             .clone();
         let key = (context.family().id(), material, layout);
-        let mut sets = self.sets.borrow_mut();
+        let mut sets = self.sets.write();
         if let std::collections::btree_map::Entry::Vacant(vacant) = sets.entry(key.clone()) {
             let table = &self.tables[material];
             let owners: [Keepalive; 1] = [table.clone()];

@@ -11,7 +11,7 @@ use worldrunner_world_simulation::graphics::{
 use worldrunner_world_simulation::presentation::Camera;
 use worldrunner_world_simulation::{ComponentHandle, World};
 
-use super::super::frame::{Adapted, Settings, adapt};
+use super::super::frame::{Adapted, Settings, adapt, adapt_probing};
 use super::super::ids;
 use super::gpu::{Rig, SIDE, camera_render, shader, vector};
 use super::support::{
@@ -39,6 +39,7 @@ fn shaped(
             height: SIDE,
             format,
             depth_bits,
+            depth_stencil_format: 0,
             mip_count: mips,
             srgb: false,
             dimension,
@@ -124,7 +125,7 @@ fn shape(adapted: &Adapted) -> Vec<String> {
         .map(|record| match record {
             Record::CameraRender { .. } => "camera".to_owned(),
             Record::Blit { .. } => "blit".to_owned(),
-            Record::CopyTexture { .. } => "copy".to_owned(),
+            Record::CopyTexture { .. } | Record::CopyTextureRegion { .. } => "copy".to_owned(),
             Record::Clear { .. } => "clear".to_owned(),
             Record::Draws(_) => "draws".to_owned(),
             Record::Procedural(_) => "procedural".to_owned(),
@@ -312,6 +313,49 @@ fn shader_blit(world: &mut World, source: RenderTextureId, target: RenderTexture
 
 const RED: [u8; 4] = [255, 0, 0, 255];
 const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+fn adapted_probing(world: &mut World) -> Adapted {
+    let snapshot = snapshot(world);
+    adapt_probing(
+        &snapshot,
+        &available(&snapshot, 1, &[]),
+        &Settings::default(),
+        true,
+    )
+}
+
+fn copy_to_mip(world: &mut World, source: RenderTextureId, target: RenderTextureId, mip: u32) {
+    record(
+        world,
+        OffscreenWork::CopyTexture {
+            source: TextureRef::Render(source),
+            source_element: 0,
+            source_mip: 0,
+            target: TargetRef::Render(target),
+            target_element: 0,
+            target_mip: mip,
+        },
+    );
+}
+
+#[test]
+fn a_copy_into_a_higher_mip_of_a_probed_camera_target_keeps_generation_before_the_scratch_and_copy()
+{
+    let mut world = world();
+    let a = mipped(&mut world, (RGBA8, 3), true);
+    let b = render_texture(&mut world, [SIDE / 2, SIDE / 2]);
+    camera_into(&mut world, a);
+    copy_to_mip(&mut world, b, a, 1);
+    let (shader, buffer) = (
+        compute_shader(&mut world, "compute"),
+        compute_buffer(&mut world, 4),
+    );
+    dispatch(&mut world, shader, (a, buffer), [1, 1, 1]);
+    let adapted = adapted_probing(&mut world);
+    let records = shape(&adapted);
+    let mips = mips_of(a);
+    assert_eq!(records, ["camera", mips.as_str(), "camera", "copy"]);
+}
 
 /// Level 1 of the texture a camera drew over its left half, as two by two texels: the left
 /// column is the camera's red and the right the clear's blue.

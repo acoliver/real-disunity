@@ -108,6 +108,8 @@ fn render(reflections: bool, velocity: bool) -> Vec<u8> {
         })
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     assert_metadata(&context, &renderer, reflections, velocity);
     read(&context, color.texture())

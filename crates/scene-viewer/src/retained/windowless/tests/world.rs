@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use worldrunner_render_scene::simulation::WorldSceneContribution;
 use worldrunner_world_simulation::{
     ComponentDesc, LocalTransform, ObjectDesc, World, WorldSettings,
-    presentation::{Camera, Sprite, SpriteRenderer, extraction::extract_world},
+    presentation::{Camera, Sprite, SpritePlacement, SpriteRenderer, extraction::extract_world},
 };
 
 const SIZE: [u32; 2] = [64, 64];
@@ -22,7 +22,7 @@ fn empty_scene() -> RenderScene {
 
 /// An orthographic camera over `background` that sees 10 units of height, and, with a `tint`, a
 /// white sprite 4 units wide in the middle of the view.
-fn contribution(
+pub(crate) fn contribution(
     size: [u32; 2],
     background: [f64; 4],
     tint: Option<[f32; 4]>,
@@ -59,6 +59,7 @@ fn contribution(
                         pivot: [0.5, 0.5],
                         pixels_per_unit: 2.,
                         texture_size: [8, 8],
+                        placement: SpritePlacement::FullRect,
                     }),
                     color,
                     ..Default::default()
@@ -76,7 +77,7 @@ fn contribution(
     };
     WorldSceneContribution::new(
         extract_world(&world, size).unwrap(),
-        &BTreeMap::from([(1, white)]),
+        &BTreeMap::from([(1, std::sync::Arc::new(white))]),
     )
     .unwrap()
 }

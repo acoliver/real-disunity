@@ -22,22 +22,21 @@
 
 #[cfg(test)]
 mod test_hooks;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use wgpu::{Buffer, RenderPipeline};
-use worldrunner_render_program::runtime::{
-    BorrowedGeometry, PassCommands, PreparedPipeline, VertexLayoutSpec,
-};
+use worldrunner_render_program::runtime::{BorrowedGeometry, PassCommands, PreparedPipeline};
 
 use super::compaction::SelectionView;
 use super::lod_material::{BoundState, Draw, DrawSink};
-use super::{DrawnObjects, SceneGpu, SelectionPublication, ShadowCascade};
+use super::{DrawnObjects, ObjectDraws, SceneGpu, ShadowCascade};
 use crate::object::layout::{GeometryLayout, vertex_layout};
 use crate::object::prepared::PreparedObjects;
 use crate::object::program::Context;
 use grouping::{BufferTable, GroupKey, Grouping, grouped};
 
 mod grouping;
+mod transparent;
 
 /// The buffers the walk has named since the last draw, which the next draw must set.
 #[derive(Clone, Copy, Default)]
@@ -98,8 +97,8 @@ impl<P: PassCommands + ?Sized> PassCommands for Elided<'_, P> {
         }
     }
 
-    fn set_bind_group(&mut self, set: u32, group: &wgpu::BindGroup) {
-        self.pass.set_bind_group(set, group);
+    fn set_bind_group(&mut self, set: u32, group: &wgpu::BindGroup, offsets: &[u32]) {
+        self.pass.set_bind_group(set, group, offsets);
     }
 
     fn set_vertex_buffer(&mut self, slot: u32, buffer: &Buffer) {
@@ -148,6 +147,10 @@ impl<P: PassCommands + ?Sized> PassCommands for Elided<'_, P> {
     ) {
         self.pass.draw_indexed(indices, base_vertex, instances);
     }
+
+    fn draw_indexed_indirect(&mut self, buffer: &Buffer, offset: u64) {
+        self.pass.draw_indexed_indirect(buffer, offset);
+    }
 }
 
 /// Records draws through the prepared pipelines of a context.
@@ -171,6 +174,17 @@ pub(super) struct SinkScratch {
     held: Vec<Held>,
     keys: Vec<GroupKey>,
     grouping: Grouping,
+    blended_ranges: Vec<(
+        worldrunner_render_plan::SceneBlendSortKey,
+        super::visibility::SelectedRange,
+    )>,
+    /// The argument buffer, group and index range for each indirect draw record.
+    indirect: Vec<(
+        Buffer,
+        super::visibility::SelectedRange,
+        std::ops::Range<u32>,
+        u64,
+    )>,
 }
 
 impl std::fmt::Debug for SinkScratch {
@@ -179,11 +193,35 @@ impl std::fmt::Debug for SinkScratch {
     }
 }
 
+/// The sink scratch of a scene's recordings. A recording takes one for itself and returns it when
+/// it finishes, so recordings made at the same time never share one.
+#[derive(Default)]
+pub(super) struct ScratchPool(parking_lot::Mutex<Vec<SinkScratch>>);
+
+impl ScratchPool {
+    pub(super) fn take(&self) -> SinkScratch {
+        self.0.lock().pop().unwrap_or_default()
+    }
+
+    pub(super) fn give(&self, scratch: SinkScratch) {
+        self.0.lock().push(scratch);
+    }
+}
+
+impl std::fmt::Debug for ScratchPool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("ScratchPool")
+            .field(&self.0.lock().len())
+            .finish()
+    }
+}
+
 impl SinkScratch {
     /// Forgets the pass's draws and the buffers it named, which end their hold on them.
     fn clear(&mut self) {
         self.names.clear();
         self.held.clear();
+        self.indirect.clear();
     }
 }
 
@@ -224,6 +262,10 @@ struct Held {
     vertices: u32,
     indices: u32,
     instances: u32,
+    /// The argument record of the compacted group this draw belongs to, when the walk
+    /// named one. The sink draws the held draws of the group from the record's offset
+    /// instead of the direct ranges.
+    indirect: Option<u64>,
 }
 
 /// The pass, the pipelines and the state a draw is recorded with.
@@ -231,9 +273,9 @@ struct Recorder<'a, P: ?Sized> {
     pass: Elided<'a, P>,
     objects: &'a PreparedObjects,
     context: &'a Context,
-    layouts: [&'static VertexLayoutSpec; 2],
+    transparent: bool,
     state: BoundState,
-    current: Option<Rc<PreparedPipeline>>,
+    current: Option<Arc<PreparedPipeline>>,
     /// Sends pipeline index `i` to the pipeline of key `i ^ mask`, as the capture tests do for
     /// the keys no material reaches.
     #[cfg(test)]
@@ -259,13 +301,8 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
                 },
                 objects,
                 context,
-                layouts: [GeometryLayout::Static, GeometryLayout::Skinned].map(|geometry| {
-                    vertex_layout(
-                        context.previous_transforms() && !geometry.is_skinned(),
-                        geometry,
-                    )
-                }),
                 state: BoundState::default(),
+                transparent: false,
                 current: None,
                 #[cfg(test)]
                 mask: 0,
@@ -283,6 +320,8 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
             held,
             keys,
             grouping,
+            indirect,
+            ..
         } = &mut *self.scratch;
         let (vertex_ranks, index_ranks, current_ranks) = (
             names.vertex_buffers.ranks(),
@@ -323,12 +362,28 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
             // The walk's names say nothing about the order recorded here; the pass leaves out
             // what the buffers it holds already are.
             self.recorder.pass.named = Named::ALL;
-            self.recorder.record(
-                draw,
-                names.vertex_buffers.get(held_first.vertices),
-                names.index_buffers.get(held_first.indices),
-                instances,
-            );
+            if let Some(offset) = held_first.indirect {
+                let args = indirect
+                    .iter()
+                    .find(|(_, _, _, record)| *record == offset)
+                    .map(|(buffer, _, _, _)| buffer)
+                    .expect("a held indirect draw names its argument record");
+                self.recorder.record_indirect(
+                    draw,
+                    names.vertex_buffers.get(held_first.vertices),
+                    names.index_buffers.get(held_first.indices),
+                    instances,
+                    args,
+                    offset,
+                );
+            } else {
+                self.recorder.record(
+                    draw,
+                    names.vertex_buffers.get(held_first.vertices),
+                    names.index_buffers.get(held_first.indices),
+                    instances,
+                );
+            }
         }
         self.scratch.clear();
     }
@@ -347,20 +402,62 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
     /// Records one draw: binds its pipeline and material when they changed and draws it over
     /// the buffers, which the pass sets when they differ from the ones it holds.
     fn record(&mut self, draw: Draw, vertices: &Buffer, indices: &Buffer, instances: &Instances) {
+        self.record_at(draw, vertices, indices, instances, None);
+    }
+
+    /// Records one indirect draw of a compacted group: the same bind, buffers and pipeline as
+    /// the direct draw, with the argument record at `offset` of `args` replacing the direct
+    /// ranges. The record was written from the group's CPU counts, so the draw reads the same
+    /// indices and instances as the direct one.
+    fn record_indirect(
+        &mut self,
+        draw: Draw,
+        vertices: &Buffer,
+        indices: &Buffer,
+        instances: &Instances,
+        args: &Buffer,
+        offset: u64,
+    ) {
+        self.record_at(draw, vertices, indices, instances, Some((args, offset)));
+    }
+
+    /// Records one draw of `draw` over `vertices`, `indices` and `instances`, from the direct
+    /// ranges or from the argument record `indirect` names when given.
+    fn record_at(
+        &mut self,
+        draw: Draw,
+        vertices: &Buffer,
+        indices: &Buffer,
+        instances: &Instances,
+        indirect: Option<(&Buffer, u64)>,
+    ) {
         let index = draw.pipeline;
         #[cfg(test)]
         let index = index ^ self.mask;
         let (set_pipeline, set_material) = self.state.bind(index, draw.geometry, draw.material);
         if set_pipeline || set_material {
+            let blend = self.transparent.then(|| {
+                let blend = self
+                    .objects
+                    .blend(draw.material)
+                    .expect("sorted blend material");
+                self.context.blend(blend.kind, blend.depth_write)
+            });
             let pipeline = self
                 .objects
-                .pipeline(self.context, index, draw.material, draw.geometry)
+                .pipeline(
+                    blend.as_ref().unwrap_or(self.context),
+                    index,
+                    draw.material,
+                    draw.geometry,
+                )
                 .expect("the object program prepares against the layouts of its context");
             pipeline.bind(&mut self.pass);
             self.current = Some(pipeline);
         }
         let pipeline = self.current.as_ref().expect("a draw binds its pipeline");
         let skinned = draw.geometry.is_skinned();
+        let previous = self.context.previous_transforms() && !skinned;
         let stream = if skinned {
             // A compacted view names its instances once for groups of both layouts, and a
             // static group before this one never set the skin slot.
@@ -371,7 +468,7 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
                     .as_ref()
                     .expect("a skinned level has a skin stream"),
             )
-        } else if self.context.previous_transforms() {
+        } else if previous {
             Some(
                 instances
                     .previous
@@ -392,15 +489,24 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
             count: draw.indices.end - draw.indices.start,
             base_vertex: draw.base_vertex,
         };
-        pipeline
-            .draw_borrowed(
+        let result = match indirect {
+            Some((args, offset)) => pipeline.draw_indirect(
                 &mut self.pass,
-                self.layouts[usize::from(skinned)],
+                vertex_layout(previous, draw.geometry),
+                buffers,
+                indices,
+                args,
+                offset,
+            ),
+            None => pipeline.draw_borrowed(
+                &mut self.pass,
+                vertex_layout(previous, draw.geometry),
                 buffers,
                 indices,
                 draw.instances,
-            )
-            .expect("a selected range fits the buffers of the objects' vertex layout");
+            ),
+        };
+        result.expect("a selected range fits the buffers of the objects' vertex layout");
         self.pass.named = Named::default();
     }
 }
@@ -432,22 +538,66 @@ impl<P: PassCommands + ?Sized> DrawSink for PreparedSink<'_, P> {
         self.recorder.pass.named.indices = true;
     }
 
-    fn draw(&mut self, mut draw: Draw) {
-        let recorded =
+    fn accepts(&self, material: usize) -> bool {
+        #[cfg(test)]
+        crate::blend_work_tests::DRAW_FILTERS.with(|n| n.set(n.get() + 1));
+        if self.recorder.transparent {
+            self.recorder.objects.blend(material).is_some()
+        } else {
             self.recorder
                 .objects
-                .recorded_as(self.recorder.context, draw.pipeline, draw.material);
+                .accepts(self.recorder.context, material)
+        }
+    }
+
+    fn draw(&mut self, mut draw: Draw) {
+        let recorded = self.recorder.objects.recorded_as(
+            self.recorder.context,
+            draw.pipeline,
+            draw.material,
+            draw.whole,
+        );
         (draw.pipeline, draw.material) = recorded;
         let names = &self.scratch.names;
         let instances = names.current_instances.expect("a draw names its instances");
         let vertices = names.vertices.expect("a draw names its vertices");
         let indices = names.indices.expect("a draw names its indices");
+        let indirect = self
+            .scratch
+            .indirect
+            .iter()
+            .find_map(|(_, group, indices, offset)| {
+                (group.slots == draw.instances && *indices == draw.indices).then_some(*offset)
+            });
         self.scratch.held.push(Held {
             draw,
             vertices,
             indices,
             instances,
+            indirect,
         });
+    }
+
+    fn indirect(
+        &mut self,
+        buffer: &Buffer,
+        records: &[(
+            super::visibility::SelectedRange,
+            std::ops::Range<u32>,
+            super::compaction::IndirectArgs,
+        )],
+    ) {
+        self.scratch.indirect.clear();
+        self.scratch.indirect.extend(records.iter().enumerate().map(
+            |(index, (group, indices, _))| {
+                (
+                    buffer.clone(),
+                    group.clone(),
+                    indices.clone(),
+                    u64::try_from(index).unwrap() * 20,
+                )
+            },
+        ));
     }
 }
 
@@ -461,9 +611,9 @@ impl SceneGpu {
         context: &Context,
     ) -> DrawnObjects {
         let view = self.begin_objects(pass, frame_group, None);
-        let mut scratch = self.sink_scratch.borrow_mut();
+        let mut scratch = self.sink_scratch.take();
         let mut sink = PreparedSink::new(pass, &self.objects, context, &mut scratch);
-        let objects = self.record_selection(
+        let objects = self.record_stock_selection(
             &mut sink,
             SelectionView {
                 cascade: None,
@@ -472,7 +622,8 @@ impl SceneGpu {
             &view.selection.ranges,
         );
         sink.finish();
-        self.end_objects(view, None, objects)
+        self.sink_scratch.give(scratch);
+        view.drawn(objects)
     }
 
     /// Records the objects that `cascade` selects into its shadow map, with the caster programs of
@@ -483,12 +634,12 @@ impl SceneGpu {
         frame_group: &wgpu::BindGroup,
         context: &Context,
         cascade: ShadowCascade,
-    ) -> SelectionPublication {
+    ) -> DrawnObjects {
         let shadow = Some(cascade);
         let view = self.begin_objects(pass, frame_group, shadow);
-        let mut scratch = self.sink_scratch.borrow_mut();
+        let mut scratch = self.sink_scratch.take();
         let mut sink = PreparedSink::new(pass, &self.objects, context, &mut scratch);
-        let objects = self.record_selection(
+        let objects = self.record_stock_selection(
             &mut sink,
             SelectionView {
                 cascade: shadow,
@@ -497,7 +648,21 @@ impl SceneGpu {
             &view.selection.ranges,
         );
         sink.finish();
-        self.end_objects(view, shadow, objects).selection
+        self.sink_scratch.give(scratch);
+        view.drawn(objects)
+    }
+
+    fn record_stock_selection(
+        &self,
+        sink: &mut impl DrawSink,
+        view: SelectionView<'_>,
+        ranges: &[super::visibility::SelectedRange],
+    ) -> ObjectDraws {
+        if self.uses_stock_mesh_alpha() {
+            self.record_selection::<true>(sink, view, ranges)
+        } else {
+            self.record_selection::<false>(sink, view, ranges)
+        }
     }
 
     /// Prepares the pipelines of the pairs of pipeline key and material that the scene's batches
@@ -527,7 +692,7 @@ impl SceneGpu {
         context: &Context,
     ) -> Result<(), worldrunner_render_post::FrameError> {
         self.objects
-            .prepare_pairs(context, &self.drawn_pairs())
+            .prepare_pairs(context, &self.drawn_pairs(), self.uses_stock_mesh_alpha())
             .map_err(
                 |error| worldrunner_render_post::FrameError::FeaturePreparation {
                     feature: "objects",
@@ -552,17 +717,22 @@ impl SceneGpu {
     /// them, that the batches holding instances draw: a mesh level with material slots draws
     /// the pair of each slot, and one without draws the pair of the batch. They change only with
     /// the placements and the tables, so the last answer stands until those change.
-    pub(super) fn drawn_pairs(&self) -> Rc<[DrawnPair]> {
+    pub(super) fn drawn_pairs(&self) -> Arc<[DrawnPair]> {
         let stamp = self.instances.layout_stamp(self.mesh_selection.len());
-        let mut held = self.drawn_pair_memo.borrow_mut();
+        let mut held = self.drawn_pair_memo.write();
         if let Some((at, pairs)) = &held.0
             && *at == stamp
         {
             return pairs.clone();
         }
-        let pairs: Rc<[_]> = self.collect_drawn_pairs().into_iter().collect();
+        let pairs: Arc<[_]> = self.collect_drawn_pairs().into_iter().collect();
         held.0 = Some((stamp, pairs.clone()));
         pairs
+    }
+
+    #[cfg(test)]
+    pub(crate) fn drawn_pair_memo_is_cold(&self) -> bool {
+        self.drawn_pair_memo.read().0.is_none()
     }
 
     pub(super) fn collect_drawn_pairs(
@@ -578,7 +748,14 @@ impl SceneGpu {
                 match slots {
                     Some(slots) => pairs.extend(slots.iter().map(|slot| {
                         let material = slot.material().raw() as usize;
-                        (self.instances.pipelines[material], material, geometry)
+                        (
+                            crate::pipeline::with_winding(
+                                self.instances.pipelines[material],
+                                crate::pipeline::mirrored(pipeline),
+                            ),
+                            material,
+                            geometry,
+                        )
                     })),
                     None => {
                         pairs.insert((pipeline, material, geometry));
@@ -596,4 +773,4 @@ pub(super) type DrawnPair = (usize, usize, GeometryLayout);
 /// The pairs the batches last drew, and the state of the placements and tables they were found
 /// in.
 #[derive(Debug, Default)]
-pub(super) struct DrawnPairs(Option<(crate::instances::LayoutStamp, Rc<[DrawnPair]>)>);
+pub(super) struct DrawnPairs(Option<(crate::instances::LayoutStamp, Arc<[DrawnPair]>)>);

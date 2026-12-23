@@ -12,8 +12,8 @@
 
 use super::Resident;
 use crate::game_screen::{GAME_SCREEN, GameScreen, Ledger};
-use crate::{RetainedHost, ViewerError, presentation::Targets};
-use worldrunner_render_program::offscreen::PendingOffscreen;
+use crate::{RenderHost, ViewerError, presentation::Targets};
+use worldrunner_render_program::offscreen::{ExportWriter, PendingOffscreen};
 use worldrunner_render_scene::{
     SceneView,
     compositor::{FrameEncoding, GameScreenFrame, GameScreenPass},
@@ -24,7 +24,7 @@ use worldrunner_render_scene::{
 /// The offered screen, what has been written to it, and the pass that samples it.
 #[derive(Default)]
 pub(super) struct Frames {
-    ledger: Ledger<wgpu::Texture>,
+    ledger: Ledger<wgpu::Texture, ExportWriter>,
     pass: Option<GameScreenPass>,
 }
 
@@ -42,7 +42,8 @@ impl ViewMisses {
     fn stage(
         self,
         scene: &mut SceneGpu,
-        (device, encoder): (&wgpu::Device, &mut wgpu::CommandEncoder),
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
         view: &SceneView,
         viewport: [u32; 2],
     ) -> Result<(), ViewerError> {
@@ -60,10 +61,179 @@ impl ViewMisses {
     }
 }
 
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+fn reject_guarded_show(
+    retained: bool,
+    writes: bool,
+    misses: ViewMisses,
+) -> Result<(), ViewerError> {
+    if !retained || writes || misses.pages || misses.geometry {
+        return Err(ViewerError::Driver(
+            "paired original retained show has current writers or terrain misses".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+#[path = "game_screen_route.rs"]
+mod portable_route;
+
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+pub(crate) use portable_route::ScreenRoute;
+
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+impl portable_route::ScreenRoute<wgpu::Texture> {
+    pub(crate) fn validate_offer(&self, offered: Option<&GameScreen>) -> Result<(), ViewerError> {
+        if self.offer_matches(offered.map(|screen| (screen.texture(), screen.submitted()))) {
+            Ok(())
+        } else {
+            Err(ViewerError::Driver(
+                "paired GameScreen host offer does not match its independent route".into(),
+            ))
+        }
+    }
+
+    fn validate_plan(
+        &self,
+        show: Option<&crate::game_screen::Show<'_, wgpu::Texture>>,
+        writes: bool,
+        misses: ViewMisses,
+    ) -> Result<(), ViewerError> {
+        if self.plan_matches(
+            show.map(|show| (show.screen, show.retained)),
+            writes,
+            portable_route::Misses {
+                pages: misses.pages,
+                geometry: misses.geometry,
+            },
+        ) {
+            Ok(())
+        } else {
+            Err(ViewerError::Driver(
+                "paired GameScreen actual plan does not match its independent route".into(),
+            ))
+        }
+    }
+}
+
 /// Offscreen work and terrain dependencies for this encoder.
 pub(super) struct ScreenWork {
     pub(super) operations: Option<PendingOffscreen>,
     pub(super) misses: ViewMisses,
+}
+
+pub(super) struct ScreenScene<'a> {
+    pub(super) context: &'a GpuContext,
+    pub(super) view: &'a SceneView,
+    pub(super) targets: &'a Targets,
+    /// Local-light capture state; measures only frames that encode the stock scene.
+    pub(super) light: &'a mut super::light_diagnostics::LightCaptures,
+}
+
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+#[derive(Clone, Copy)]
+pub(crate) struct PairedChecks<'a, 'b> {
+    pub(crate) admission: Option<&'a super::paired_preparation::OriginalAdmission<'b>>,
+    pub(crate) route: Option<&'a ScreenRoute<wgpu::Texture>>,
+}
+
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+impl PairedChecks<'_, '_> {
+    fn validate(
+        self,
+        show: Option<&crate::game_screen::Show<'_, wgpu::Texture>>,
+        writes: bool,
+        misses: ViewMisses,
+    ) -> Result<(), ViewerError> {
+        if let Some(route) = self.route {
+            route.validate_plan(show, writes, misses)?;
+            if self.admission.is_some()
+                && let Some(show) = show
+            {
+                reject_guarded_show(show.retained, writes, misses)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ScreenScene<'_> {
+    fn render_stock(
+        self,
+        resident: &mut Resident,
+        encoder: &mut wgpu::CommandEncoder,
+        scheduler: FrameEncoding<'_>,
+    ) -> Result<(), ViewerError> {
+        let _encode = crate::cpu_profile::CpuProfile::span("viewer_scene_encode");
+        let capture = self.light.begin(resident, self.context, encoder);
+        let rendered = resident.render(self.context, self.view, self.targets, encoder, scheduler);
+        self.light
+            .finish(resident, self.context.device(), encoder, capture);
+        rendered
+    }
+
+    fn prepare_screen(
+        &mut self,
+        pass: &mut Option<GameScreenPass>,
+        scheduler: &mut FrameEncoding<'_>,
+        resident: &mut Resident,
+        encoder: &mut wgpu::CommandEncoder,
+        misses: ViewMisses,
+    ) -> Result<worldrunner_render_post::AttachmentView, ViewerError> {
+        let color = self.targets.scene_attachments()?.0.clone();
+        if pass
+            .as_ref()
+            .is_none_or(|pass| pass.format() != color.format())
+        {
+            *pass = Some(scheduler.game_screen_pass(self.context.device(), GAME_SCREEN)?);
+        }
+        misses.stage(
+            resident.scene_mut(),
+            self.context.device(),
+            encoder,
+            self.view,
+            color.size(),
+        )?;
+        self.light.skip_game_screen();
+        Ok(color)
+    }
+}
+
+impl ScreenWork {
+    /// Keep the packet local through preparation. Admission checks the planned export
+    /// before the scene takes ownership of the operations.
+    fn admit(
+        self,
+        resident: &mut Resident,
+        encoder: &mut wgpu::CommandEncoder,
+        screen: Option<&wgpu::Texture>,
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))] paired: PairedChecks<
+            '_,
+            '_,
+        >,
+    ) -> Result<Option<ExportWriter>, ViewerError> {
+        let Some(operations) = self.operations else {
+            return Ok(None);
+        };
+        let _admit = crate::cpu_profile::CpuProfile::span("viewer_offscreen_admit");
+        let admitted = operations
+            .admit(encoder)
+            .map_err(|error| ViewerError::Offscreen(error.to_string()))?;
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        if let Some(admission) = paired.admission {
+            admission.observe(&admitted)?;
+        }
+        let writer = screen
+            .map(|texture| {
+                admitted.export_writer(GAME_SCREEN, texture).ok_or_else(|| {
+                    ViewerError::Offscreen("game screen export has no checked writer".into())
+                })
+            })
+            .transpose()?;
+        resident.scene_mut().offer_program_entries(admitted);
+        Ok(writer)
+    }
 }
 
 impl Frames {
@@ -76,6 +246,9 @@ impl Frames {
             // The prepared pass owns a sampled view even while stock frames are drawn.
             self.pass = None;
         }
+        if let Some((serial, writer)) = screen.and_then(GameScreen::flush_writer) {
+            self.ledger.host_write(serial, writer);
+        }
     }
 
     /// Whether `operations` write the offered texture itself under [`GAME_SCREEN`]. An export of
@@ -87,31 +260,13 @@ impl Frames {
             .is_some_and(|(screen, work)| work.exports_texture(GAME_SCREEN, screen))
     }
 
-    /// The operations as the frame hosts them, and whether they write the offered screen. An
-    /// export under [`GAME_SCREEN`] that does not name the offered texture is dropped: the
-    /// frame's plan hosts no view for it, so it would fail validation, or count another texture
-    /// as written.
-    fn screen_writer(
-        &self,
-        operations: Option<PendingOffscreen>,
-    ) -> (Option<PendingOffscreen>, bool) {
-        let writes = self.writes_offered(operations.as_ref());
-        let operations = operations.map(|mut operations| {
-            if !writes {
-                operations.withdraw_export(GAME_SCREEN);
-            }
-            operations
-        });
-        (operations, writes)
-    }
-
     pub(super) fn covers_stock_scene(&self) -> bool {
         self.ledger.has_submitted_screen()
     }
 
     /// The frame just encoded was submitted, so the write its operations carried happened.
-    pub(super) fn submitted(&mut self) {
-        self.ledger.submitted();
+    pub(super) fn submitted(&mut self, serial: u64) {
+        self.ledger.submitted(serial);
     }
 
     /// Encodes the scene of one frame: the game's screen when there is one to show, otherwise the
@@ -120,45 +275,44 @@ impl Frames {
     pub(super) fn render(
         &mut self,
         resident: &mut Resident,
-        scene: (&GpuContext, &SceneView, &Targets),
+        mut scene: ScreenScene<'_>,
         encoder: &mut wgpu::CommandEncoder,
         mut scheduler: FrameEncoding<'_>,
         work: ScreenWork,
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))] paired: PairedChecks<
+            '_,
+            '_,
+        >,
     ) -> Result<(), ViewerError> {
-        let (context, view, targets) = scene;
-        let (operations, writes) = self.screen_writer(work.operations);
-        let composite = if let Some(show) = self.ledger.plan(writes) {
-            let color = targets.scene_attachments()?.0.clone();
-            if self
-                .pass
-                .as_ref()
-                .is_none_or(|pass| pass.format() != color.format())
-            {
-                self.pass = Some(scheduler.game_screen_pass(context.device(), GAME_SCREEN)?);
-            }
-            work.misses.stage(
-                resident.scene_mut(),
-                (context.device(), encoder),
-                view,
-                color.size(),
-            )?;
-            Some((show, color))
+        let writes = self.writes_offered(work.operations.as_ref());
+        let show = self.ledger.plan(writes);
+        #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+        paired.validate(show.as_ref(), writes, work.misses)?;
+        let color = if show.is_some() {
+            Some(scene.prepare_screen(
+                &mut self.pass,
+                &mut scheduler,
+                resident,
+                encoder,
+                work.misses,
+            )?)
         } else {
             None
         };
-        // Keep the packet local until the selected frame has finished its preparation.
-        if let Some(operations) = operations {
-            let admitted = operations
-                .admit(encoder)
-                .map_err(|error| ViewerError::Offscreen(error.to_string()))?;
-            resident.scene_mut().admit_offscreen(admitted);
-        }
-        let Some((show, color)) = composite else {
-            return resident.render(context, view, targets, encoder, scheduler);
+        let pending_writer = work.admit(
+            resident,
+            encoder,
+            show.as_ref().filter(|_| writes).map(|show| show.screen),
+            #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+            paired,
+        )?;
+        let Some((show, color)) = show.zip(color) else {
+            return scene.render_stock(resident, encoder, scheduler);
         };
+        let _encode = crate::cpu_profile::CpuProfile::span("viewer_scene_encode");
         let pass = self.pass.as_mut().expect("the pass was built above");
         scheduler.encode_game_screen(
-            context.device(),
+            scene.context.device(),
             encoder,
             resident.scene_mut(),
             GameScreenFrame {
@@ -168,6 +322,9 @@ impl Frames {
                 color: &color,
             },
         )?;
+        if let Some(writer) = pending_writer {
+            self.ledger.admitted(writer);
+        }
         Ok(())
     }
 }
@@ -180,7 +337,7 @@ impl super::Renderer {
     /// leaves both with the host.
     pub(super) fn reject_stale_attachments(
         &self,
-        host: &RetainedHost,
+        host: &RenderHost,
         id: u64,
     ) -> Result<(), ViewerError> {
         let outputs = host
@@ -205,15 +362,55 @@ impl super::Renderer {
     pub(super) fn fit_stock_scene(
         &mut self,
         view: &SceneView,
-        retained: Option<&super::capture::Products>,
+        retained: Option<&mut super::capture::Products>,
     ) -> Result<bool, ViewerError> {
-        if self.game_screen.covers_stock_scene() {
-            return Ok(false);
+        let submission = if self.game_screen.covers_stock_scene() {
+            None
+        } else {
+            let capturing = retained.is_some();
+            if capturing && let Resident::Shadowed(scene) = &mut self.resident {
+                scene.request_shadow_capture();
+            }
+            self.render_depth_fitted(view, capturing, retained.as_deref())?
+        };
+        let fitted = submission.is_some();
+        if let Some(products) = retained {
+            products.bind_scene(self.presentation.scheduler.generation(), submission);
         }
-        let capturing = retained.is_some();
-        if capturing && let Resident::Shadowed(scene) = &mut self.resident {
-            scene.request_shadow_capture();
-        }
-        self.render_depth_fitted(view, capturing, retained)
+        Ok(fitted)
+    }
+}
+
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+mod guarded_show_tests {
+    use super::{ViewMisses, reject_guarded_show};
+
+    #[test]
+    fn guarded_retained_show_accepts_only_retained_writer_free_ready_dispatch() {
+        assert!(reject_guarded_show(true, false, ViewMisses::default()).is_ok());
+        assert!(reject_guarded_show(false, false, ViewMisses::default()).is_err());
+        assert!(reject_guarded_show(true, true, ViewMisses::default()).is_err());
+        assert!(
+            reject_guarded_show(
+                true,
+                false,
+                ViewMisses {
+                    pages: true,
+                    geometry: false,
+                },
+            )
+            .is_err()
+        );
+        assert!(
+            reject_guarded_show(
+                true,
+                false,
+                ViewMisses {
+                    pages: false,
+                    geometry: true,
+                },
+            )
+            .is_err()
+        );
     }
 }

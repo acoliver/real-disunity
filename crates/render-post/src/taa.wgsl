@@ -54,7 +54,7 @@ const DEPTH_TOLERANCE: f32 = 0.02;
     return vec4<f32>(f32((i << 1u) & 2u) * 2.0 - 1.0, f32(i & 2u) * 2.0 - 1.0, 0.0, 1.0);
 }
 fn load_color(p: vec2<i32>, size: vec2<i32>) -> vec4<f32> {
-    return clean(textureLoad(color, clamp(p, vec2<i32>(0), size - 1), 0));
+    return clean_hdr_sample(textureLoad(color, clamp(p, vec2<i32>(0), size - 1), 0));
 }
 // The depth of a texel: the smallest over its samples, the one that occludes the others.
 fn depth_at(q: vec2<i32>) -> f32 {
@@ -241,5 +241,5 @@ struct Resolved {
         let wc = 1.0 - wh;
         rgb = current.rgb * wc + history_rgb * wh;
     }
-    return Resolved(clean(vec4<f32>(rgb, current.a)), select(0.0, target_uv.stored, finite(target_uv.stored)));
+    return Resolved(history_color(vec4<f32>(rgb, current.a)), select(0.0, target_uv.stored, finite(target_uv.stored)));
 }

@@ -42,6 +42,8 @@ internal static class GameObjectMemberTests
         {"name":"Prefab","tag":"Untagged","layer":0,"active":true,"parent":null,"template":true,"position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],"rect":null,"components":[]}]}
         """;
 
+    [ManagedTest("GameObjectMemberTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 154)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -127,7 +129,8 @@ internal static class GameObjectMemberTests
         child.SetActive(false);
         Ensure(grandchild.GetComponentsInParent<Base>().Length == 1, "an inactive ancestor's components are left out");
         Ensure(grandchild.GetComponentsInParent<Base>(true).Length == 2, "includeInactive brings them back");
-        Ensure(root.GetComponentsInChildren<Derived>().Length == 0 && root.GetComponentsInChildren<Derived>(true).Length == 1, "and an inactive descendant's too");
+        Ensure(root.GetComponentsInChildren<Derived>().Length == 0 && root.GetComponentsInChildren<Derived>(true).Length == 1,
+            "an inactive descendant is still skipped, and includeInactive brings it back");
     }
 
     private static void ComponentForwards()

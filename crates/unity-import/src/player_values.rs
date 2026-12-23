@@ -3,12 +3,18 @@
 //! values and serializable classes as objects of their fields, and references as plan
 //! entries.
 
-use std::collections::BTreeMap;
+pub(crate) mod stream;
+pub(crate) mod stream_references;
 
-use serde_json::{Map, Value as Json, json};
+use std::{
+    collections::BTreeMap,
+    fmt::{self, Display},
+};
+
+use serde_json::{Map, Value as Json};
 use worldrunner_unity_serialized::{
     object::PPtr,
-    script_data::{REFERENCES, Value},
+    script_data::{REFERENCES, ScriptFields, Value},
 };
 
 /// Writes decoded fields, resolving each non-null object reference with `resolve`. A
@@ -17,26 +23,26 @@ use worldrunner_unity_serialized::{
 /// `{"$managed": {"class", "assembly", "fields"}}` from the object's reference registry,
 /// which is not written itself; a value that is null (ID -2) is `null`, and an unknown,
 /// missing or self-containing one is `null` with a difference.
-pub(crate) struct FieldWriter<'d, F> {
+pub(crate) struct FieldWriter<'d, 'layout, F> {
     resolve: F,
     differences: &'d mut Vec<String>,
     /// The registry of the object being written, by ID.
-    registry: BTreeMap<i64, Registered>,
+    registry: BTreeMap<i64, Registered<'layout>>,
     /// The IDs being written, to stop a value that contains itself.
     active: Vec<i64>,
 }
 
 /// A `[SerializeReference]` value of an object's registry.
-struct Registered {
+struct Registered<'layout> {
     class: String,
     assembly: String,
-    data: Vec<(String, Value)>,
+    data: ScriptFields<&'layout str>,
 }
 
 /// The value assigned to `[SerializeReference]` fields that hold nothing.
 const NULL_REFERENCE: i64 = -2;
 
-impl<'d, F: FnMut(PPtr) -> Result<Json, String>> FieldWriter<'d, F> {
+impl<'d, 'layout, F: FnMut(PPtr) -> Result<Json, String>> FieldWriter<'d, 'layout, F> {
     pub(crate) fn new(resolve: F, differences: &'d mut Vec<String>) -> Self {
         Self {
             resolve,
@@ -47,33 +53,38 @@ impl<'d, F: FnMut(PPtr) -> Result<Json, String>> FieldWriter<'d, F> {
     }
 
     /// The fields as a JSON object; `place` names the owner in differences.
-    pub(crate) fn fields(&mut self, place: &str, fields: &[(String, Value)]) -> Json {
+    pub(crate) fn fields(
+        &mut self,
+        place: &dyn Display,
+        fields: &[(&'layout str, Value<&'layout str>)],
+    ) -> Json {
         let mut out = Map::new();
-        if let Some((_, Value::Array(entries))) = fields.iter().find(|(name, _)| name == REFERENCES)
+        if let Some((_, Value::Array(entries))) =
+            fields.iter().find(|(name, _)| *name == REFERENCES)
         {
             self.registry = entries.iter().filter_map(registered).collect();
         }
         for (name, value) in fields {
-            if name != REFERENCES {
-                let json = self.value(&format!("{place}.{name}"), value);
-                out.insert(name.clone(), json);
+            if *name != REFERENCES {
+                let json = self.value(&format_args!("{place}.{name}"), value);
+                out.insert((*name).to_owned(), json);
             }
         }
         Json::Object(out)
     }
 
-    fn value(&mut self, path: &str, value: &Value) -> Json {
+    fn value(&mut self, path: &dyn Display, value: &Value<&'layout str>) -> Json {
         match value {
             Value::Bool(flag) => Json::String(if *flag { "1" } else { "0" }.to_owned()),
             Value::Int(number) => Json::String(number.to_string()),
             Value::UInt(number) => Json::String(number.to_string()),
-            Value::Float(number) => Json::String(float_text(*number)),
+            Value::Float(number) => Json::String(FloatText(*number).to_string()),
             Value::String(text) => Json::String(text.clone()),
             Value::Array(items) => Json::Array(
                 items
                     .iter()
                     .enumerate()
-                    .map(|(i, item)| self.value(&format!("{path}[{i}]"), item))
+                    .map(|(i, item)| self.value(&format_args!("{path}[{i}]"), item))
                     .collect(),
             ),
             Value::Struct(fields) => self.fields(path, fields),
@@ -82,7 +93,7 @@ impl<'d, F: FnMut(PPtr) -> Result<Json, String>> FieldWriter<'d, F> {
         }
     }
 
-    fn managed(&mut self, path: &str, id: i64) -> Json {
+    fn managed(&mut self, path: &dyn Display, id: i64) -> Json {
         if id == NULL_REFERENCE {
             return Json::Null;
         }
@@ -101,12 +112,19 @@ impl<'d, F: FnMut(PPtr) -> Result<Json, String>> FieldWriter<'d, F> {
         self.active.push(id);
         let fields = self.fields(path, &value.data);
         self.active.pop();
-        let managed = json!({"class": value.class, "assembly": value.assembly, "fields": fields});
+        let managed = Map::from_iter([
+            ("class".to_owned(), Json::String(value.class.clone())),
+            ("assembly".to_owned(), Json::String(value.assembly.clone())),
+            ("fields".to_owned(), fields),
+        ]);
         self.registry.insert(id, value);
-        json!({"$managed": managed})
+        Json::Object(Map::from_iter([(
+            "$managed".to_owned(),
+            Json::Object(managed),
+        )]))
     }
 
-    fn reference(&mut self, path: &str, pptr: PPtr) -> Json {
+    fn reference(&mut self, path: &dyn Display, pptr: PPtr) -> Json {
         if pptr.is_null() {
             return Json::Null;
         }
@@ -129,25 +147,44 @@ pub(crate) fn not_held(pptr: PPtr) -> String {
 }
 
 /// A float as the loader parses it; Rust writes infinities as `inf`, which .NET does not read.
-fn float_text(number: f64) -> String {
-    if number.is_infinite() {
-        if number > 0.0 {
-            "Infinity"
-        } else {
-            "-Infinity"
+struct FloatText(f64);
+
+impl Display for FloatText {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            f64::INFINITY => out.write_str("Infinity"),
+            f64::NEG_INFINITY => out.write_str("-Infinity"),
+            number => Display::fmt(&number, out),
         }
-        .to_owned()
-    } else {
-        number.to_string()
     }
 }
 
+struct RegistryEntry<'data, 'layout> {
+    class: String,
+    assembly: &'data str,
+    data: &'data ScriptFields<&'layout str>,
+}
+
+fn registered<'layout>(entry: &Value<&'layout str>) -> Option<(i64, Registered<'layout>)> {
+    let (id, entry) = registry_entry(entry)?;
+    Some((
+        id,
+        Registered {
+            class: entry.class,
+            assembly: entry.assembly.to_owned(),
+            data: entry.data.clone(),
+        },
+    ))
+}
+
 /// A registry entry, or `None` for one with no value (a negative ID).
-fn registered(entry: &Value) -> Option<(i64, Registered)> {
+fn registry_entry<'data, 'layout>(
+    entry: &'data Value<&'layout str>,
+) -> Option<(i64, RegistryEntry<'data, 'layout>)> {
     let Value::Struct(parts) = entry else {
         return None;
     };
-    let get = |name: &str| parts.iter().find(|(n, _)| n == name).map(|(_, v)| v);
+    let get = |name: &str| parts.iter().find(|(n, _)| *n == name).map(|(_, v)| v);
     let (Some(Value::Int(id)), Some(Value::String(class)), Some(Value::String(space))) =
         (get("rid"), get("class"), get("namespace"))
     else {
@@ -167,10 +204,10 @@ fn registered(entry: &Value) -> Option<(i64, Registered)> {
     };
     Some((
         *id,
-        Registered {
+        RegistryEntry {
             class,
-            assembly: assembly.clone(),
-            data: data.clone(),
+            assembly,
+            data,
         },
     ))
 }
@@ -178,36 +215,78 @@ fn registered(entry: &Value) -> Option<(i64, Registered)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
-    fn entry(id: i64, class: &str, data: Vec<(String, Value)>) -> Value {
+    fn entry(id: i64, class: &str, data: ScriptFields<&'static str>) -> Value<&'static str> {
         Value::Struct(vec![
-            ("rid".to_owned(), Value::Int(id)),
-            ("class".to_owned(), Value::String(class.to_owned())),
-            ("namespace".to_owned(), Value::String("Game".to_owned())),
-            (
-                "assembly".to_owned(),
-                Value::String("Game.Runtime".to_owned()),
-            ),
-            ("data".to_owned(), Value::Struct(data)),
+            ("rid", Value::Int(id)),
+            ("class", Value::String(class.to_owned())),
+            ("namespace", Value::String("Game".to_owned())),
+            ("assembly", Value::String("Game.Runtime".to_owned())),
+            ("data", Value::Struct(data)),
         ])
     }
 
-    fn write(fields: &[(String, Value)]) -> (Json, Vec<String>) {
+    fn write(fields: &[(&str, Value<&str>)]) -> (Json, Vec<String>) {
         let mut differences = Vec::new();
-        let json = FieldWriter::new(|_| Ok(Json::Null), &mut differences).fields("Owner", fields);
+        let json = FieldWriter::new(|_| Ok(Json::Null), &mut differences).fields(&"Owner", fields);
         (json, differences)
     }
 
-    fn owner(list: Vec<Value>, registry: Vec<Value>) -> Vec<(String, Value)> {
+    fn owner(
+        list: Vec<Value<&'static str>>,
+        registry: Vec<Value<&'static str>>,
+    ) -> ScriptFields<&'static str> {
         vec![
-            ("items".to_owned(), Value::Array(list)),
-            (REFERENCES.to_owned(), Value::Array(registry)),
+            ("items", Value::Array(list)),
+            (REFERENCES, Value::Array(registry)),
         ]
     }
 
     #[test]
+    fn large_fields_only_format_paths_for_diagnostics() {
+        use std::{cell::Cell, fmt};
+
+        struct CountedOwner<'a>(&'a Cell<usize>);
+        impl fmt::Display for CountedOwner<'_> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.set(self.0.get() + 1);
+                f.write_str("Owner")
+            }
+        }
+
+        let calls = Cell::new(0);
+        let owner = CountedOwner(&calls);
+        let missing = PPtr {
+            file_id: 0,
+            path_id: 9,
+        };
+        let numbers = vec![Value::Int(4); 512];
+        let fields = vec![
+            ("numbers", Value::Array(numbers)),
+            (
+                "nested",
+                Value::Array(vec![Value::Struct(vec![("asset", Value::Object(missing))])]),
+            ),
+        ];
+        let mut differences = Vec::new();
+        let plan = FieldWriter::new(|_| Err("missing asset".to_owned()), &mut differences)
+            .fields(&owner, &fields);
+        assert_eq!(
+            plan,
+            json!({"numbers": vec!["4"; 512], "nested": [{"asset": null}]})
+        );
+        assert_eq!(differences, ["Owner.nested[0].asset: missing asset"]);
+        assert_eq!(
+            calls.get(),
+            1,
+            "only the missing asset needs a diagnostic path"
+        );
+    }
+
+    #[test]
     fn writes_a_referenced_value_where_it_is_referenced() {
-        let data = vec![("size".to_owned(), Value::Int(4))];
+        let data = vec![("size", Value::Int(4))];
         let fields = owner(
             vec![Value::Reference(7), Value::Reference(NULL_REFERENCE)],
             vec![entry(7, "Quality", data)],
@@ -237,7 +316,7 @@ mod tests {
 
     #[test]
     fn leaves_out_an_unknown_value_and_one_that_contains_itself() {
-        let looping = vec![("next".to_owned(), Value::Reference(3))];
+        let looping = vec![("next", Value::Reference(3))];
         let fields = owner(
             vec![Value::Reference(9), Value::Reference(3)],
             vec![entry(3, "Loop", looping)],

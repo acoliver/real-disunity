@@ -15,10 +15,10 @@ fn uploads_only_positions_and_reuses_all_source_allocations() {
     let device = context.device();
     let mut registry = ResourceRegistry::default();
     let (_, first) = source
-        .operations(device, context.queue(), &mut registry, &[[0.0; 2]])
+        .operations(device, context.submission(), &mut registry, &[[0.0; 2]])
         .unwrap();
     let (_, second) = source
-        .operations(device, context.queue(), &mut registry, &[[1.0; 2]])
+        .operations(device, context.submission(), &mut registry, &[[1.0; 2]])
         .unwrap();
     for operations in [&first, &second] {
         let uploads: Vec<_> = operations
@@ -68,7 +68,7 @@ fn residency_is_atomic_per_device_and_owned_by_the_source() {
             .map(|_| {
                 scope.spawn(|| {
                     barrier.wait();
-                    source.resident(first.device(), first.queue()).unwrap()
+                    source.resident(first.device(), first.submission()).unwrap()
                 })
             })
             .collect();
@@ -80,16 +80,25 @@ fn residency_is_atomic_per_device_and_owned_by_the_source() {
     for resident in &residents {
         assert!(std::sync::Arc::ptr_eq(&residents[0], resident));
     }
-    let other = source.resident(second.device(), second.queue()).unwrap();
+    let other = source
+        .resident(second.device(), second.submission())
+        .unwrap();
     assert!(!std::sync::Arc::ptr_eq(&residents[0], &other));
-    assert_ne!(residents[0].buffers, other.buffers);
+    let copies = |resident: &ResidentSource| {
+        resident
+            .buffers
+            .iter()
+            .map(|buffer| wgpu::Buffer::clone(buffer))
+            .collect::<Vec<_>>()
+    };
+    assert_ne!(copies(&residents[0]), copies(&other));
     assert_eq!(source.resident.lock().unwrap().len(), 2);
     for context in [&first, &second] {
         let mut registry = ResourceRegistry::default();
         source
             .operations(
                 context.device(),
-                context.queue(),
+                context.submission(),
                 &mut registry,
                 &[[0.0; 2]],
             )

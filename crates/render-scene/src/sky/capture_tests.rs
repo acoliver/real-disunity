@@ -297,7 +297,7 @@ pub(super) fn render(
     use worldrunner_render_post::{AttachmentView, ResourceRef};
     let device = context.device();
     if let Some(meshes) = gpu.celestial_meshes() {
-        meshes.recorder.set(recorder);
+        meshes.recorder.store(recorder);
     }
     let color = target(device, wgpu::TextureFormat::Rgba16Float);
     let depth = target(device, wgpu::TextureFormat::Depth32Float);
@@ -355,7 +355,7 @@ pub(super) fn render(
             Ok::<_, std::convert::Infallible>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     Image {
         color: read(device, &buffers[0]),
         depth: read(device, &buffers[1]),

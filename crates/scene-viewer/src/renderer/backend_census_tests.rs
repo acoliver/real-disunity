@@ -1,8 +1,8 @@
 use super::retained_tests::source;
 use super::startup::{reduce_backend_census, resolve_retained};
 use crate::{
-    AdapterClass, AdapterIdentity, AdapterMemory, DisplayInfo, InitialContent, PresentationCadence,
-    RetainedHost, ViewerError, ViewerOptions,
+    AdapterClass, AdapterIdentity, AdapterMemory, DisplayInfo, RetainedHost, SceneContent,
+    ViewerError,
 };
 use std::sync::{Arc, Mutex};
 use wgpu::{Backend, Backends};
@@ -30,10 +30,7 @@ fn supply(
     display: Option<DisplayInfo>,
     census: Option<&[Backend]>,
 ) -> Vec<Observed> {
-    let options = ViewerOptions {
-        cadence: PresentationCadence::Uncapped,
-        ..crate::tests::options()
-    };
+    let options = crate::tests::options();
     let log = Arc::new(Mutex::new(Vec::new()));
     let record = Arc::clone(&log);
     let mut retained = RetainedHost::with_initial_content(options, move |context| {
@@ -43,7 +40,9 @@ fn supply(
             display: context.display,
             census: context.presentable_backends.map(<[_]>::to_vec),
         });
-        Ok(InitialContent {
+        Ok(SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene: source(),
             settings: None,
         })

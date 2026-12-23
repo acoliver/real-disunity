@@ -3,16 +3,14 @@
 //! the installed water normal map. The game creates no GPU resource of its own.
 use super::common::{self, texture_binding};
 use super::fixture::{Rig, SIZE, quad_scene};
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::{
     MeshHandle, RenderScene, SceneAppend, SceneSpecularConvention, TextureHandle,
 };
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature, ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
+    ResourceRef,
 };
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -140,7 +138,7 @@ pub(super) struct Kept {
 }
 
 thread_local! {
-    pub(super) static KEPT: RefCell<Kept> = RefCell::new(Kept::default());
+    pub(super) static KEPT: std::cell::RefCell<Kept> = std::cell::RefCell::new(Kept::default());
 }
 
 /// Empties [`KEPT`] when dropped, also while a failed assertion unwinds, so the renderer's
@@ -246,10 +244,6 @@ impl GameFeatureFactory for LentGame {
         ]
     }
 
-    fn resource_budget(&self) -> AllocationBudget {
-        AllocationBudget(1 << 20)
-    }
-
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
         KEPT.with_borrow_mut(|kept| {
             kept.meshes = Some(context.scene_meshes.clone());
@@ -258,7 +252,7 @@ impl GameFeatureFactory for LentGame {
         let point = context
             .resources
             .declare_sampler(&wgpu::SamplerDescriptor::default());
-        Ok(Box::new(Game(Rc::new(Parts {
+        Ok(Box::new(Game(Arc::new(Parts {
             scenario: self.scenario,
             targets: context.targets.clone(),
             resources: context.resources.clone(),
@@ -268,7 +262,7 @@ impl GameFeatureFactory for LentGame {
             program: program(&context.resources, self.scenario),
             point,
             seen: self.seen.clone(),
-            draw: RefCell::new(None),
+            draw: parking_lot::RwLock::new(None),
         }))))
     }
 }
@@ -283,11 +277,11 @@ struct Parts {
     program: GraphicsProgram,
     point: worldrunner_render_scene::compositor::GameSampler,
     seen: Shared,
-    draw: RefCell<Option<PreparedProgramDraw>>,
+    draw: parking_lot::RwLock<Option<PreparedProgramDraw>>,
 }
 
 #[derive(Clone)]
-struct Game(Rc<Parts>);
+struct Game(Arc<Parts>);
 
 impl FrameFeature for Game {
     fn declare(&self) -> FeatureDeclaration {
@@ -300,7 +294,7 @@ impl FrameFeature for Game {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         if self.0.scenario == Scenario::Water {
             return Ok(self.declare());
@@ -477,15 +471,21 @@ impl PreparedFeature for Game {
             Scenario::Water => return self.record_water(),
         };
         let draw = self.prepare_draw(context, &inputs)?;
-        *self.0.draw.borrow_mut() = Some(draw);
+        *self.0.draw.write() = Some(draw);
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         assert_eq!(context.entry, ENTRY);
-        if let Some(draw) = self.0.draw.borrow().as_ref() {
-            draw.record(pass);
+        if let Some(draw) = self.0.draw.read().as_ref() {
+            worldrunner_render_program::record::ProgramPass::new(pass)
+                .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
         }
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 

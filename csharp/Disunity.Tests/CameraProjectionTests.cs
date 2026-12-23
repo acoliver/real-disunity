@@ -5,6 +5,7 @@ using static GraphicsTestSupport;
 /// <summary>Camera lens state, projection and view matrices, rectangles and point conversions.</summary>
 internal static class CameraProjectionTests
 {
+    [ManagedTest("CameraProjectionTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 172)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -23,6 +24,9 @@ internal static class CameraProjectionTests
             ViewportRect();
             EyeOverloads();
             Console.WriteLine("PASS: Camera WorldToScreenPoint, ScreenToWorldPoint, viewport conversions and rays");
+            RepeatedRaysReuseMatrices();
+            ReusedMatricesFollowEveryInput();
+            Console.WriteLine("PASS: Camera rays reuse derived matrices until the camera, its pose or its target changes");
         }
         finally
         {
@@ -266,5 +270,78 @@ internal static class CameraProjectionTests
         Throws<NotSupportedException>(() => camera.ScreenToWorldPoint(Vector3.one, Camera.MonoOrStereoscopicEye.Left), "left eye", "ScreenToWorldPoint");
         Throws<NotSupportedException>(() => camera.ViewportPointToRay(Vector3.one, Camera.MonoOrStereoscopicEye.Left), "left eye", "ViewportPointToRay");
         Throws<NotSupportedException>(() => camera.ScreenPointToRay(Vector3.one, Camera.MonoOrStereoscopicEye.Right), "right eye", "ScreenPointToRay");
+    }
+
+    // Old World's raycaster asks the event camera for a ray once per graphic each frame; an unchanged camera must not
+    // derive its view, projection and their inverses again for each one.
+    private static void RepeatedRaysReuseMatrices()
+    {
+        DisunityHost.SetScreen(1280, 720, 96f, 60f);
+        var camera = NewCamera(new Vector3(1, 2, -10));
+        camera.orthographic = false;
+        var first = camera.ViewportPointToRay(new Vector3(0.25f, 0.75f, 0));
+        var before = Camera.MatrixDerivations;
+        for (var i = 0; i < 1000; i++)
+        {
+            var ray = camera.ViewportPointToRay(new Vector3(0.25f, 0.75f, 0));
+            Ensure(ray.origin == first.origin && ray.direction == first.direction, "repeated rays agree");
+        }
+        Ensure(Camera.MatrixDerivations == before, $"1000 rays from an unchanged camera derived {Camera.MatrixDerivations - before} matrices");
+    }
+
+    // After each edit, a reused answer must equal one worked out from nothing.
+    private static void ReusedMatricesFollowEveryInput()
+    {
+        DisunityHost.SetScreen(1280, 720, 96f, 60f);
+        var parent = DisunityHost.CreateGameObject();
+        var camera = NewCamera(new Vector3(0, 1, -5));
+        camera.transform.SetParent(parent.transform, true);
+        camera.orthographic = false;
+        Same(camera, "initial");
+        camera.transform.position = new Vector3(3, 1, -5);
+        Same(camera, "moved camera");
+        camera.transform.rotation = Quaternion.Euler(10, 20, 0);
+        Same(camera, "rotated camera");
+        parent.transform.position = new Vector3(0, 0, 4);
+        Same(camera, "moved parent");
+        parent.transform.rotation = Quaternion.Euler(0, 45, 0);
+        Same(camera, "rotated parent");
+        camera.fieldOfView = 35f;
+        Same(camera, "field of view");
+        camera.nearClipPlane = 0.5f;
+        camera.farClipPlane = 50f;
+        Same(camera, "clip planes");
+        camera.rect = new Rect(0, 0, 0.5f, 1f);
+        Same(camera, "viewport rectangle");
+        camera.aspect = 2.5f;
+        Same(camera, "aspect override");
+        camera.ResetAspect();
+        Same(camera, "aspect reset");
+        DisunityHost.SetScreen(1024, 1024, 96f, 60f);
+        Same(camera, "screen resize");
+        camera.orthographic = true;
+        camera.orthographicSize = 3f;
+        Same(camera, "orthographic");
+        camera.projectionMatrix = Matrix4x4.Perspective(50f, 1.5f, 0.3f, 100f);
+        Same(camera, "projection override");
+        camera.ResetProjectionMatrix();
+        Same(camera, "projection reset");
+        camera.worldToCameraMatrix = Matrix4x4.TRS(new Vector3(1, 0, 0), Quaternion.identity, new Vector3(1, 1, -1));
+        Same(camera, "view override");
+        camera.ResetWorldToCameraMatrix();
+        Same(camera, "view reset");
+    }
+
+    private static void Same(Camera camera, string what)
+    {
+        var point = new Vector3(0.3f, 0.6f, 4f);
+        var reused = (camera.ViewportPointToRay(point), camera.ViewportToWorldPoint(point), camera.WorldToViewportPoint(Vector3.one),
+            camera.cameraToWorldMatrix, camera.projectionMatrix);
+        camera.ForgetDerivedMatrices();
+        var fresh = (camera.ViewportPointToRay(point), camera.ViewportToWorldPoint(point), camera.WorldToViewportPoint(Vector3.one),
+            camera.cameraToWorldMatrix, camera.projectionMatrix);
+        Ensure(reused.Item1.origin.Equals(fresh.Item1.origin) && reused.Item1.direction.Equals(fresh.Item1.direction), $"{what}: ray");
+        Ensure(reused.Item2.Equals(fresh.Item2) && reused.Item3.Equals(fresh.Item3), $"{what}: points");
+        Ensure(reused.Item4.Equals(fresh.Item4) && reused.Item5.Equals(fresh.Item5), $"{what}: matrices");
     }
 }

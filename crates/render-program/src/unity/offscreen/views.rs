@@ -9,7 +9,7 @@
 //! outlives the allocations the tracker imported. An allocation the registry replaces takes a new
 //! generation in its key, so a view of the old storage cannot be found under the new key.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::sync::{Mutex, PoisonError};
 
 use worldrunner_render_post::contracts::{AllocationKey, CheckedView, ContractError, TextureRange};
@@ -35,7 +35,7 @@ pub(super) struct ViewKey {
 
 #[derive(Default)]
 struct Shared {
-    views: HashMap<ViewKey, CheckedView>,
+    views: FxHashMap<ViewKey, CheckedView>,
     counts: ViewCounts,
 }
 
@@ -61,6 +61,14 @@ impl ViewCache {
         shared.counts.created += 1;
         shared.views.insert(key, view.clone());
         Ok(view)
+    }
+
+    pub(super) fn note_reused(&self, count: usize) {
+        self.shared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .counts
+            .reused += count;
     }
 
     pub(super) fn counts(&self) -> ViewCounts {

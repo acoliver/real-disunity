@@ -1,22 +1,22 @@
 use super::targets::Target;
 use super::{TargetId, Targets, UiRouter};
 use crate::ui::{UiError, UiLayout, contribution::clip, text_geometry};
-use crate::{ComponentDesc, World, WorldError};
+use crate::{ObjectHandle, World, WorldError};
 use glam::Vec2;
+use std::collections::BTreeMap;
 
 pub(super) fn targets<'a>(
     world: &World,
     layout: &UiLayout,
     router: &UiRouter,
     target: &Target<'a>,
+    context: &clip::ClipContext,
+    text_runs: &BTreeMap<ObjectHandle, &crate::ui::TextRun>,
 ) -> Result<Vec<Target<'a>>, WorldError> {
     let rect = target.rect;
-    let run = world
-        .published_components()
-        .find_map(|c| match &c.desc {
-            ComponentDesc::Text(run) if c.object == rect.object => Some(run),
-            _ => None,
-        })
+    let run = text_runs
+        .get(&rect.object)
+        .copied()
         .ok_or(UiError::MissingLayout)?;
     if !run.enabled || !run.spans.iter().any(|s| s.link.is_some()) {
         return Ok(Vec::new());
@@ -25,10 +25,13 @@ pub(super) fn targets<'a>(
         .fonts
         .as_ref()
         .ok_or(UiError::MissingFont(run.font))?;
-    let text = fonts.layout(run, rect.size.max(Vec2::ZERO))?;
+    let text = fonts.layout(
+        run,
+        rect.size.max(Vec2::ZERO),
+        crate::ui::GlyphRaster::default(),
+    )?;
     let shift = text_geometry::snap_offset(&text, rect, text_geometry::canvas(world, rect.canvas));
-    let roots = crate::ui::graphics::root_canvases(world)?;
-    let clip = clip::text_clip(clip::screen_clip(world, layout, rect, &roots), rect);
+    let clip = clip::text_clip(clip::screen_clip(layout, rect, context), rect);
     let mut result = Vec::new();
     for link in run.spans.iter().filter_map(|s| s.link) {
         let regions: Vec<_> = text

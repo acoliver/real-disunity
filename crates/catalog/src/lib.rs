@@ -32,6 +32,11 @@ impl CatalogBuilder {
         Self::default()
     }
 
+    /// Mounts package entries, rejecting repeated complete asset keys atomically.
+    ///
+    /// Package ID errors take precedence over entry validation. Distinct keys may
+    /// appear in any order, including different variants of the same logical asset.
+    /// Key uniqueness is local to this package; other packages may mount the same key.
     pub fn mount(
         &mut self,
         manifest: &PackageManifest,
@@ -41,9 +46,16 @@ impl CatalogBuilder {
         if manifest.package_id.is_empty() {
             return Err(CatalogError::EmptyPackageId);
         }
-        if !self.packages.insert(manifest.package_id.clone()) {
+        if self.packages.contains(&manifest.package_id) {
             return Err(CatalogError::DuplicatePackage(manifest.package_id.clone()));
         }
+        let mut keys = BTreeSet::new();
+        for entry in entries {
+            if !keys.insert(&entry.key) {
+                return Err(CatalogError::DuplicateAssetKey(entry.key.clone()));
+            }
+        }
+        self.packages.insert(manifest.package_id.clone());
         for entry in entries {
             self.candidates
                 .entry(entry.key.logical_id.clone())
@@ -188,6 +200,8 @@ pub enum CatalogError {
     EmptyPackageId,
     #[error("package {0} was mounted more than once")]
     DuplicatePackage(String),
+    #[error("package contains duplicate asset key {0:?}")]
+    DuplicateAssetKey(AssetKey),
     #[error("asset {0} is not present in the catalog")]
     AssetNotFound(LogicalAssetId),
     #[error("asset {0} has no variant compatible with the resolution policy")]
@@ -254,6 +268,99 @@ mod tests {
             platform_profiles: vec!["portable".to_owned()],
             maximum_quality,
         }
+    }
+
+    #[test]
+    fn mount_rejects_duplicate_keys_without_mutating_builder() {
+        let first = entry("test.first", "legacy", QualityTier::Baseline, &[]);
+        let duplicate = entry("test.duplicate", "legacy", QualityTier::Baseline, &[]);
+        let mut different_dependencies = duplicate.clone();
+        different_dependencies.dependencies.push(id("test.first"));
+        let mut builder = CatalogBuilder::new();
+        let package = manifest("package");
+        let error = builder
+            .mount(
+                &package,
+                &[duplicate.clone(), first.clone(), different_dependencies],
+                0,
+            )
+            .expect_err("duplicate complete asset keys must be rejected");
+        assert_eq!(error, CatalogError::DuplicateAssetKey(duplicate.key));
+        builder
+            .mount(&package, &[first], 0)
+            .expect("the package ID must remain available after rejection");
+        let catalog = builder.build();
+        let policy = policy(QualityTier::Baseline);
+        assert_eq!(
+            catalog
+                .resolve(&id("test.first"), &policy)
+                .unwrap()
+                .package_id,
+            "package"
+        );
+        let rejected_id = id("test.duplicate");
+        assert_eq!(
+            catalog.resolve(&rejected_id, &policy),
+            Err(CatalogError::AssetNotFound(rejected_id))
+        );
+    }
+
+    #[test]
+    fn mount_keeps_distinct_unsorted_entries_and_cross_package_resolution() {
+        let mut builder = CatalogBuilder::new();
+        builder
+            .mount(
+                &manifest("base"),
+                &[
+                    entry("test.z", "legacy", QualityTier::Baseline, &[]),
+                    entry("test.asset", "legacy", QualityTier::Baseline, &[]),
+                    entry("test.asset", "upgraded", QualityTier::High, &[]),
+                ],
+                0,
+            )
+            .unwrap();
+        builder
+            .mount(
+                &manifest("patch"),
+                &[entry("test.asset", "legacy", QualityTier::Baseline, &[])],
+                10,
+            )
+            .unwrap();
+        let catalog = builder.build();
+        assert_eq!(
+            catalog
+                .resolve(&id("test.asset"), &policy(QualityTier::Baseline))
+                .unwrap()
+                .package_id,
+            "patch"
+        );
+        assert_eq!(
+            catalog
+                .resolve(&id("test.z"), &policy(QualityTier::Baseline))
+                .unwrap()
+                .package_id,
+            "base"
+        );
+    }
+
+    #[test]
+    fn duplicate_package_id_error_precedes_entry_validation() {
+        let duplicate_entries = [
+            entry("test.asset", "legacy", QualityTier::Baseline, &[]),
+            entry("test.asset", "legacy", QualityTier::Baseline, &[]),
+        ];
+        let mut builder = CatalogBuilder::new();
+        builder
+            .mount(&manifest("package"), &[], 0)
+            .expect("initial mount succeeds");
+        assert_eq!(
+            builder.mount(&manifest("package"), &duplicate_entries, 0),
+            Err(CatalogError::DuplicatePackage("package".to_owned()))
+        );
+        assert_eq!(
+            builder.mount(&manifest(""), &duplicate_entries, 0),
+            Err(CatalogError::EmptyPackageId)
+        );
     }
 
     #[test]
@@ -356,5 +463,85 @@ mod tests {
                 .resolve(&id("test.asset"), &policy(QualityTier::Baseline)),
             Err(CatalogError::AmbiguousVariant(id("test.asset")))
         );
+    }
+
+    fn package_asset(logical_id: &str, dependencies: &[&str]) -> worldrunner_package::AssetInput {
+        worldrunner_package::AssetInput {
+            logical_id: id(logical_id),
+            variant: AssetVariant {
+                art_set: "legacy".to_owned(),
+                quality: QualityTier::Baseline,
+                platform_profile: "portable".to_owned(),
+            },
+            kind: ArtifactKind::Data,
+            dependencies: dependencies.iter().map(|value| id(value)).collect(),
+            provenance: SourceProvenance {
+                classification: ProvenanceClassification::Original,
+                source_package: "synthetic".to_owned(),
+                source_virtual_path: logical_id.to_owned(),
+                source_sha256: "00".repeat(32),
+                importer_id: "synthetic".to_owned(),
+                importer_version: "1".to_owned(),
+            },
+            bytes: logical_id.as_bytes().to_vec(),
+        }
+    }
+
+    fn assert_decoded_package_dependency_order(
+        manifest: &PackageManifest,
+        entries: &[PackageEntry],
+    ) {
+        assert_eq!(manifest.package_id, "TestPack");
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.key.logical_id.as_str())
+                .collect::<Vec<_>>(),
+            ["a.root", "z.dependency"],
+        );
+        let mut builder = CatalogBuilder::new();
+        builder.mount(manifest, entries, 0).unwrap();
+        let order = builder
+            .build()
+            .resolve_dependency_order(&id("a.root"), &policy(QualityTier::Baseline))
+            .unwrap();
+        assert_eq!(
+            order
+                .iter()
+                .map(|asset| (asset.key.logical_id.as_str(), asset.package_id.as_str()))
+                .collect::<Vec<_>>(),
+            [("z.dependency", "TestPack"), ("a.root", "TestPack")],
+        );
+    }
+
+    #[test]
+    fn dependency_order_uses_entries_decoded_by_both_package_readers() {
+        use worldrunner_package::{FilePackage, Package, PackageBuilder, PackageLimits};
+
+        let mut package_builder = PackageBuilder::new(manifest("TestPack"));
+        package_builder.add(package_asset("a.root", &["z.dependency"]));
+        package_builder.add(package_asset("z.dependency", &[]));
+        let bytes = package_builder.build().unwrap().bytes;
+        let memory_package = Package::parse(bytes.clone(), PackageLimits::default()).unwrap();
+        assert_decoded_package_dependency_order(
+            memory_package.manifest(),
+            memory_package.entries(),
+        );
+
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../target/catalog-package-read-{}.rdpack",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, bytes).unwrap();
+        let mut file_package = FilePackage::open(&path, PackageLimits::default()).unwrap();
+        assert_decoded_package_dependency_order(file_package.manifest(), file_package.entries());
+        for entry in memory_package.entries() {
+            let expected = entry.key.logical_id.as_str().as_bytes();
+            assert_eq!(memory_package.read(&entry.key).unwrap(), expected);
+            assert_eq!(file_package.read(&entry.key).unwrap(), expected);
+        }
+        drop(file_package);
+        std::fs::remove_file(path).unwrap();
     }
 }

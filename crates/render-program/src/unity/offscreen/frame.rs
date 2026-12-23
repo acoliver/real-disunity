@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::ids::{CameraId, MaterialId, MeshId, RendererId, ShaderId, TextureId};
 use crate::layers::PropertyLayer;
@@ -103,6 +103,8 @@ pub struct RenderTextureSpec {
     pub graphics_format: u32,
     /// 0 for no depth, else 16, 24 or 32.
     pub depth_bits: u8,
+    /// Explicit depth/stencil `GraphicsFormat` code, or zero to use the depth bit count.
+    pub depth_stencil_format: u32,
     pub mips: u32,
     /// Must agree with the format.
     pub srgb: bool,
@@ -132,8 +134,10 @@ impl RenderTextureSpec {
 }
 
 /// A material: a shader, keywords and properties.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Material {
+    /// Nonzero content identity supplied by the host; zero compares the material by value.
+    pub revision: u64,
     pub shader: Option<ShaderId>,
     pub keywords: Vec<String>,
     pub properties: PropertyLayer,
@@ -147,26 +151,107 @@ pub struct Material {
     pub render_queue: i32,
 }
 
+impl std::fmt::Debug for Material {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Material")
+            .field("shader", &self.shader)
+            .field("keywords", &self.keywords)
+            .field("properties", &self.properties)
+            .field("fallback", &self.fallback)
+            .field("below_globals", &self.below_globals)
+            .field("render_queue", &self.render_queue)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Equal content. The revision is a cache identity a host assigns, so it is left out: a retained
+/// adapt and a cold one give the same material different revisions.
+impl PartialEq for Material {
+    fn eq(&self, other: &Self) -> bool {
+        self.shader == other.shader
+            && self.keywords == other.keywords
+            && self.properties == other.properties
+            && self.fallback == other.fallback
+            && self.below_globals == other.below_globals
+            && self.render_queue == other.render_queue
+    }
+}
+
 /// A renderer: a mesh with a material for each sub-mesh slot. A sub-mesh without a slot is not
 /// drawn.
-#[derive(Clone, Debug)]
 pub struct Renderer {
+    /// Nonzero content identity supplied by the host; zero compares the renderer by value.
+    pub revision: u64,
     pub mesh: MeshId,
-    pub materials: Vec<MaterialId>,
+    pub materials: Arc<Vec<MaterialId>>,
     pub layer: u32,
     /// The renderer's property block, which every slot's draws read.
-    pub block: PropertyLayer,
+    pub block: Arc<PropertyLayer>,
     /// The property block of single slots, by slot index. A slot's draws read its block above
     /// `block`, so it wins over `block` for a name both set. A slot without an entry reads
     /// `block` alone.
-    pub slot_blocks: BTreeMap<usize, PropertyLayer>,
+    pub slot_blocks: Arc<BTreeMap<usize, PropertyLayer>>,
     /// The values the caller supplies for this renderer's draws, such as its matrices, under
     /// the names its shaders use.
-    pub per_draw: PropertyLayer,
+    pub per_draw: Arc<PropertyLayer>,
+}
+
+impl std::fmt::Debug for Renderer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Renderer")
+            .field("mesh", &self.mesh)
+            .field("materials", &self.materials)
+            .field("layer", &self.layer)
+            .field("block", &self.block)
+            .field("slot_blocks", &self.slot_blocks)
+            .field("per_draw", &self.per_draw)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Equal content, leaving out the revision as [`Material`]'s equality does.
+impl PartialEq for Renderer {
+    fn eq(&self, other: &Self) -> bool {
+        self.mesh == other.mesh
+            && self.materials == other.materials
+            && self.layer == other.layer
+            && self.block == other.block
+            && self.slot_blocks == other.slot_blocks
+            && self.per_draw == other.per_draw
+    }
+}
+
+#[cfg(feature = "test-support")]
+thread_local! {
+    static RENDERER_CLONES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl Renderer {
+    /// Takes the number of renderer clones on this thread since the last call.
+    #[cfg(feature = "test-support")]
+    pub fn take_clone_count() -> usize {
+        RENDERER_CLONES.with(|count| count.replace(0))
+    }
+}
+
+impl Clone for Renderer {
+    fn clone(&self) -> Self {
+        #[cfg(feature = "test-support")]
+        RENDERER_CLONES.with(|count| count.set(count.get() + 1));
+        Self {
+            revision: self.revision,
+            mesh: self.mesh,
+            materials: self.materials.clone(),
+            layer: self.layer,
+            block: self.block.clone(),
+            slot_blocks: self.slot_blocks.clone(),
+            per_draw: self.per_draw.clone(),
+        }
+    }
 }
 
 /// A camera that draws the frame's renderers into a render texture.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Camera {
     /// A renderer is drawn when bit `layer` of this mask is set.
     pub culling_mask: u32,
@@ -241,23 +326,36 @@ pub struct Clear {
 }
 
 /// The instances a list draw makes.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Instances {
     /// The sub-mesh repeated this many times with the renderer's own values: 1 draws it once and
     /// 0 draws nothing. What differs between instances is read from the instance index.
     Count(u32),
     /// Instances whose data is in a raw buffer, drawn through the shader's DOTS instancing variant.
     Dots(DotsBatch),
+    /// The sub-mesh repeated as many times as the draw args in a buffer say. A kernel may have
+    /// written them on the GPU, so their value is never read here. The mesh must be indexed.
+    Indirect(IndirectArgs),
+}
+
+/// Where the five 32-bit words of an indexed draw's args are: index count, instance count, first
+/// index, base vertex and first instance. A draw whose first instance is not 0 draws nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IndirectArgs {
+    pub buffer: BufferHandle,
+    /// The byte offset of the first word: a multiple of 4 that leaves 20 bytes in the buffer.
+    pub offset: u64,
 }
 
 /// A batch of instances a game shader reads from a raw buffer, as the game's own code laid it out.
 /// The host copies the words and indexes below and binds the buffer; it does not read the buffer.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DotsBatch {
     /// The raw buffer the shader reads as `unity_DOTSInstanceData`.
     pub buffer: BufferHandle,
-    /// The bytes of `buffer` the shader reads: the metadata offsets count from the window's
-    /// start, which a device binds only at its storage offset alignment.
+    /// The available range in `buffer`. Metadata offsets count from its start, which follows
+    /// storage-buffer offset alignment. A shader with a fixed instance-data array reads only
+    /// the bytes its declaration covers, and reads beyond that array return zero.
     pub window: Range<u64>,
     /// The metadata word of each per-instance property the game set, by the property's name
     /// (`unity_ObjectToWorld`, `_Color`). The word is the value the game gave the property's
@@ -268,19 +366,20 @@ pub struct DotsBatch {
 }
 
 /// One draw of a list: a sub-mesh slot of a renderer.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ListDraw {
     pub renderer: RendererId,
     pub slot: usize,
     /// The material that replaces the slot's own, if any.
     pub material: Option<MaterialId>,
-    /// Which pass of the material's shader draws.
-    pub pass: PassSelector,
+    /// Which pass of the material's shader draws. Items of one list share a selector.
+    pub pass: Arc<PassSelector>,
     /// The instances of the sub-mesh the draw makes.
     pub instances: Instances,
     /// The values the list gives this draw alone, such as a light factor that depends on the
     /// culling result the draw came from. They win over the renderer's own `per_draw` values.
-    pub per_draw: PropertyLayer,
+    /// Items with equal values share one layer.
+    pub per_draw: Arc<PropertyLayer>,
 }
 
 /// The raster state a script set for the draws of a record, over the state their passes resolve.
@@ -303,24 +402,33 @@ pub struct DrawRaster {
     /// resolution. `[0.0, 0.0]` draws with the bias of the pass, which is none. The bias applies
     /// to triangles only; a line list is drawn without it.
     pub depth_bias: [f32; 2],
-    /// Whether the draws blend their alpha channel as coverage: a colour blend of source alpha
-    /// and one minus source alpha leaves the target holding the colour premultiplied by the
-    /// alpha and the alpha as the coverage of everything drawn (source one, destination one
-    /// minus source alpha), as it does over a backdrop that is cleared to transparent. A host
-    /// that later composites the target over another image needs that alpha. A colour blend
-    /// of any other kind keeps the pass's own alpha blend.
+    /// Blend alpha as source-over coverage for color passes that mask alpha or use the same
+    /// standard source-alpha blend for RGB and alpha. Keep the RGB blend and mask, any separate
+    /// authored alpha blend when alpha is enabled, and passes that write no color channels.
     pub coverage_alpha: bool,
 }
 
+/// Provenance for visible camera-canvas work, which cannot omit a draw with a missing binding.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraUiDraw {
+    /// The native camera component's world, slot and generation.
+    pub camera: (u64, u32, u32),
+    pub canvas_layer: u8,
+    /// The image the span explicitly supplied as its main texture.
+    pub image: Option<u64>,
+}
+
 /// A list of draws into attachments.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DrawList {
+    pub camera_ui: Option<CameraUiDraw>,
     pub target: Attachments,
     /// The raster state of the whole list.
     pub raster: DrawRaster,
     /// The values of the view the list draws with, below the renderer's per-draw values and above
-    /// the renderer's property block.
-    pub values: PropertyLayer,
+    /// the renderer's property block. Lists drawn under one view setup share the allocation, which
+    /// is what lets a build pack the view's global blocks once for all of them.
+    pub values: Arc<PropertyLayer>,
     /// The winding that counts as a front face, in framebuffer space.
     pub front_face: wgpu::FrontFace,
     pub draws: Vec<ListDraw>,
@@ -330,13 +438,13 @@ pub struct DrawList {
 /// vertex stage makes each vertex from its vertex and instance index. A pass whose vertex stage
 /// declares vertex inputs is refused, since nothing feeds them. Both counts are nonzero: the
 /// record of an empty draw is left out of the frame.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ProceduralDraw {
     pub target: Attachments,
     /// The raster state of the draw.
     pub raster: DrawRaster,
     /// The values of the view the draw uses, as a list's are.
-    pub values: PropertyLayer,
+    pub values: Arc<PropertyLayer>,
     /// The draw's own values, such as its object matrix, below the view's.
     pub per_draw: PropertyLayer,
     /// The winding that counts as a front face, in framebuffer space.
@@ -350,14 +458,14 @@ pub struct ProceduralDraw {
 }
 
 /// The global values and keywords the records after it read, in place of the frame's own.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct GlobalState {
     pub values: PropertyLayer,
     pub keywords: Vec<String>,
 }
 
 /// One call, in call order.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Record {
     CameraRender {
         camera: CameraId,
@@ -377,6 +485,17 @@ pub enum Record {
         target: TextureId,
         target_element: u32,
         target_mip: u32,
+    },
+    CopyTextureRegion {
+        source: TextureId,
+        source_element: u32,
+        source_mip: u32,
+        source_origin: [u32; 2],
+        target: TextureId,
+        target_element: u32,
+        target_mip: u32,
+        target_origin: [u32; 2],
+        extent: [u32; 2],
     },
     /// Generates mips 1 to N of a render texture from its mip 0: each level is the 2x2 box
     /// average of the level above it, made by a linear downsample of every layer or cube face on
@@ -409,6 +528,7 @@ impl Record {
             Self::CameraRender { .. } => "CameraRender",
             Self::Blit { .. } => "Blit",
             Self::CopyTexture { .. } => "CopyTexture",
+            Self::CopyTextureRegion { .. } => "CopyTextureRegion",
             Self::GenerateMips { .. } => "GenerateMips",
             Self::Clear { .. } => "Clear",
             Self::Draws(_) => "Draws",
@@ -432,7 +552,8 @@ impl Record {
         match self {
             Self::CameraRender { target, .. }
             | Self::Blit { target, .. }
-            | Self::CopyTexture { target, .. } => Some(*target),
+            | Self::CopyTexture { target, .. }
+            | Self::CopyTextureRegion { target, .. } => Some(*target),
             Self::GenerateMips { texture } => Some(*texture),
             Self::Clear { target, .. } => attached(target),
             Self::Draws(list) => attached(&list.target),
@@ -455,6 +576,7 @@ impl Record {
             Self::Procedural(draw) => attached(&draw.target),
             Self::Blit { .. }
             | Self::CopyTexture { .. }
+            | Self::CopyTextureRegion { .. }
             | Self::GenerateMips { .. }
             | Self::Globals(_) => None,
         }
@@ -462,15 +584,62 @@ impl Record {
 }
 
 /// A range of a texture the scene samples after the offscreen work.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ReadRange {
     pub texture: TextureId,
     pub mips: Range<u32>,
     pub layers: Range<u32>,
 }
 
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct SplitPrefixOrigin {
+    prefix: Arc<GlobalState>,
+    original_len: usize,
+}
+
+#[doc(hidden)]
+#[derive(Default)]
+pub struct SplitPrefixOrigins(Mutex<BTreeMap<usize, SplitPrefixOrigin>>);
+
+impl Clone for SplitPrefixOrigins {
+    fn clone(&self) -> Self {
+        Self(Mutex::new(
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        ))
+    }
+}
+
+impl std::fmt::Debug for SplitPrefixOrigins {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .fmt(f)
+    }
+}
+
+impl PartialEq for SplitPrefixOrigins {
+    fn eq(&self, other: &Self) -> bool {
+        let ours = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let theirs = other
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        ours == theirs
+    }
+}
+
 /// One frame of offscreen work.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct OffscreenFrame {
     /// The property a blit binds its source under.
     pub main_texture: String,
@@ -479,8 +648,8 @@ pub struct OffscreenFrame {
     /// The values the host gives every blit with a material, above the material and the
     /// globals: what `Graphics.Blit` itself sets, such as the transform of its quad.
     pub blit_values: PropertyLayer,
-    pub globals: PropertyLayer,
-    pub global_keywords: Vec<String>,
+    /// The shared initial state before any ordered global writes.
+    pub globals: Arc<GlobalState>,
     pub render_textures: Vec<RenderTextureSpec>,
     pub materials: BTreeMap<MaterialId, Material>,
     pub renderers: BTreeMap<RendererId, Renderer>,
@@ -503,6 +672,9 @@ pub struct OffscreenFrame {
     /// depth. A read leaves the frame's work as it was; see
     /// [`OffscreenOperations::take_taps`](super::OffscreenOperations::take_taps).
     pub taps: Vec<usize>,
+    /// Per-frame proof of globals prefixes inserted by the synchronous splitter.
+    #[doc(hidden)]
+    pub split_prefix_origins: SplitPrefixOrigins,
 }
 
 /// The texture an unset, undeclared slot reads, by the view dimension of the slot.
@@ -536,8 +708,7 @@ impl Default for OffscreenFrame {
             main_texture: DEFAULT_MAIN_TEXTURE.to_owned(),
             blit_mesh: None,
             blit_values: PropertyLayer::default(),
-            globals: PropertyLayer::default(),
-            global_keywords: Vec::new(),
+            globals: Arc::default(),
             render_textures: Vec::new(),
             materials: BTreeMap::new(),
             renderers: BTreeMap::new(),
@@ -547,12 +718,67 @@ impl Default for OffscreenFrame {
             probe: CameraProbe::default(),
             undeclared_textures: UndeclaredTextures::default(),
             taps: Vec::new(),
+            split_prefix_origins: SplitPrefixOrigins::default(),
         }
     }
 }
 
 impl OffscreenFrame {
-    /// The most draws building `record` plans, which a host that builds a frame in parts uses to
+    /// Replaces the compact origin proofs for parts emitted by one synchronous split.
+    pub fn register_split_prefixes(&self, prefixes: Vec<(Range<usize>, Arc<GlobalState>)>) {
+        *self
+            .split_prefix_origins
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = prefixes
+            .into_iter()
+            .filter_map(|(range, prefix)| {
+                Some((
+                    range.start.checked_sub(1)?,
+                    SplitPrefixOrigin {
+                        original_len: range.len().saturating_add(1),
+                        prefix,
+                    },
+                ))
+            })
+            .collect();
+    }
+
+    /// Whether this first globals record is the splitter's verified prefix for this part.
+    pub fn is_split_prefix(
+        &self,
+        index: usize,
+        record_offset: usize,
+        record: &Record,
+        original_len: usize,
+        ordinals: Option<&[usize]>,
+    ) -> bool {
+        let Record::Globals(actual) = record else {
+            return false;
+        };
+        if index != 0 || ordinals.is_some_and(|slots| slots.first() != Some(&0)) {
+            return false;
+        }
+        self.split_prefix_origins
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&record_offset)
+            .is_some_and(|origin| {
+                original_len == origin.original_len && Arc::ptr_eq(actual, &origin.prefix)
+            })
+    }
+
+    /// Drops split proofs before recycling any records they might have described.
+    pub fn clear_split_prefixes(&self) {
+        self.split_prefix_origins
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+
+    /// The most draws building `record`, which a host that builds a frame in parts uses to
     /// keep a part within a budget of planned draws before it plans any.
     ///
     /// A camera render is bound by the material slots of the renderers its mask selects, a list
@@ -573,6 +799,7 @@ impl OffscreenFrame {
             Record::Procedural(draw) => draw.passes.len(),
             Record::Blit { .. } => 1,
             Record::CopyTexture { .. }
+            | Record::CopyTextureRegion { .. }
             | Record::GenerateMips { .. }
             | Record::Clear { .. }
             | Record::Globals(_) => 0,
@@ -583,7 +810,7 @@ impl OffscreenFrame {
 /// The shape of an uploaded source texture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SourceDimension {
-    /// A plain 2D texture: `bytes` is its one level.
+    /// A plain 2D texture: `bytes` holds its levels from the base level down.
     #[default]
     D2,
     /// A cube of six square faces, sampled through a cube view. `size` is one face, which must be
@@ -613,7 +840,7 @@ pub struct SourceTexture {
     /// The mip levels of the texture. For a [`SourceDimension::D2Array`] or a
     /// [`SourceDimension::Cube`], `bytes` has each layer's or face's whole chain, base level
     /// first, one layer or face after the other. For a [`SourceDimension::D3`] it has the chain
-    /// of levels, each with its slices. A [`SourceDimension::D2`] has one level.
+    /// of levels, each with its slices. A [`SourceDimension::D2`] holds a single chain.
     pub mips: u32,
     pub bytes: Vec<u8>,
     /// The state the texture is read with unless a property overrides it.

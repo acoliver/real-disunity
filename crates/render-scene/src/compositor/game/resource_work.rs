@@ -13,7 +13,7 @@
 //!
 //! Readbacks are diagnostics. A game that needs a small window of a target every frame declares a
 //! ring of staging slots instead (the `window` module). Each of these copies one level into a staging buffer of its own, admitted
-//! against the factory's budget with everything else the store holds, through the program
+//! against the device budget with everything else the store holds, through the program
 //! runtime's readback; nothing waits for it. [`GameResources::take_read_back`] delivers the
 //! bytes once the frame has been submitted and completed and the host has polled the device.
 use super::{GameResourceError, GameResources, GameTexture};
@@ -175,9 +175,9 @@ impl GameResources {
         source: &BlockSource,
         destination: GameBlockDestination,
     ) -> Result<(), GameResourceError> {
-        let mut store = self.store.borrow_mut();
+        let mut store = self.store.write();
         let declared = self.texture(&store, destination.texture)?;
-        let texture = (*declared.texture).clone();
+        let texture = declared.texture.resource();
         let label = declared.label.clone();
         let refuse = |reason: String| {
             Err(GameResourceError::Transfer {
@@ -225,16 +225,16 @@ impl GameResources {
     /// # Errors
     /// [`GameResourceError::Foreign`] for another store's texture,
     /// [`GameResourceError::Readback`] for a level outside the texture or a format that cannot
-    /// be copied, and [`GameResourceError::Budget`] when the staging does not fit the budget.
+    /// be copied, and [`GameResourceError::Memory`] when the staging does not fit the device budget.
     pub fn read_back_texture(
         &self,
         texture: GameTexture,
         level: GameLevel,
     ) -> Result<GameReadback, GameResourceError> {
         let (label, texture) = {
-            let store = self.store.borrow();
+            let store = self.store.read();
             let declared = self.texture(&store, texture)?;
-            (declared.label.clone(), (*declared.texture).clone())
+            (declared.label.clone(), declared.texture.resource())
         };
         self.read_back(label, texture, level.into())
     }
@@ -245,7 +245,7 @@ impl GameResources {
     ///
     /// # Errors
     /// [`GameResourceError::Readback`] for an undeclared target, a level outside it or a target
-    /// without `COPY_SRC`, and [`GameResourceError::Budget`] when the staging does not fit.
+    /// without `COPY_SRC`, and [`GameResourceError::Memory`] when the staging does not fit.
     pub fn read_back_target(
         &self,
         targets: &GameTargets,
@@ -275,7 +275,7 @@ impl GameResources {
                     reason: reason(error),
                 })?;
         self.fits(&label, bytes)?;
-        let mut store = self.store.borrow_mut();
+        let mut store = self.store.write();
         let work = &mut store.work;
         let index = work.next_read;
         work.next_read = index.checked_add(1).expect("fewer than 2^32 readbacks");
@@ -306,7 +306,7 @@ impl GameResources {
         readback: GameReadback,
     ) -> Result<Option<TargetImage>, GameResourceError> {
         self.slot(readback.store, readback.index, GameReadback::KIND)?;
-        let mut store = self.store.borrow_mut();
+        let mut store = self.store.write();
         let reads = &mut store.work.reads;
         let Some(read) = reads.get_mut(&readback.index) else {
             return Err(GameResourceError::Readback {
@@ -320,7 +320,7 @@ impl GameResources {
         };
         let submitted = matches!(
             &read.state,
-            ReadState::Recorded { frame, .. } if frame.status() == TransactionStatus::Submitted
+            ReadState::Recorded { frame, .. } if frame.on_queue()
         );
         if submitted
             && let ReadState::Recorded { pending, .. } =
@@ -362,7 +362,7 @@ impl GameResources {
     pub(crate) fn record_work(&self, encoder: &mut wgpu::CommandEncoder) -> Result<(), FrameError> {
         let frame = Publications::for_encoder(encoder)?;
         let queued = {
-            let mut store = self.store.borrow_mut();
+            let mut store = self.store.write();
             store.work.requeue_cancelled();
             std::mem::take(&mut store.work.queued)
         };
@@ -373,7 +373,7 @@ impl GameResources {
                     label,
                     source,
                     destination,
-                } => Self::record_transfer(&self.runtime.borrow(), encoder, &source, &destination)
+                } => Self::record_transfer(&self.runtime.read(), encoder, &source, &destination)
                     .map(|()| {
                         Some(Work::Transfer {
                             label: label.clone(),
@@ -391,15 +391,10 @@ impl GameResources {
                 }
             };
             match recorded {
-                Ok(Some(work)) => self
-                    .store
-                    .borrow_mut()
-                    .work
-                    .recorded
-                    .push((frame.clone(), work)),
+                Ok(Some(work)) => self.store.write().work.recorded.push((frame.clone(), work)),
                 Ok(None) => {}
                 Err(error) => {
-                    self.store.borrow_mut().work.queued.extend(queued);
+                    self.store.write().work.queued.extend(queued);
                     return Err(error.into());
                 }
             }
@@ -429,7 +424,7 @@ impl GameResources {
         index: u32,
     ) -> Option<Work> {
         let (label, queued) = {
-            let mut store = self.store.borrow_mut();
+            let mut store = self.store.write();
             let read = store
                 .work
                 .reads
@@ -447,7 +442,7 @@ impl GameResources {
             .and_then(|bytes| self.fits(&label, bytes).map_err(|error| error.to_string()))
             .and_then(|()| {
                 self.runtime
-                    .borrow()
+                    .read()
                     .read_lent_texture(encoder, &texture, level)
                     .map_err(reason)
             })
@@ -459,7 +454,7 @@ impl GameResources {
             });
         let recorded = matches!(state, ReadState::Recorded { .. });
         self.store
-            .borrow_mut()
+            .write()
             .work
             .reads
             .get_mut(&index)

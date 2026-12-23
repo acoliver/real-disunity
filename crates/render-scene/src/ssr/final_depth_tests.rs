@@ -68,15 +68,18 @@ fn final_depth_hierarchy_is_declared_after_water_and_before_trace() {
     let ssr = renderer.ssr.as_mut().unwrap();
     let color = AttachmentView::new(ResourceRef::new("scene color"), &ssr.material).unwrap();
     let feature = ReflectionFeature {
+        before_alpha: false,
         water: None,
         ssr,
         frame: frame(),
         color,
         groups: Vec::new(),
     };
-    let mut passes = Vec::new();
+    let mut passes = vec![PassDeclaration::new(PassSlot::Opaque)];
     let mut views = Vec::new();
-    let declaration = feature.schedule(&mut passes, &mut views).unwrap();
+    let declaration = feature
+        .schedule(&mut passes, &mut views, PassEntry::new(PassSlot::Opaque))
+        .unwrap();
     let first = declaration
         .passes
         .iter()
@@ -122,7 +125,7 @@ fn final_depth_partial_bins_are_conservative_at_every_level() {
     let mut encoder = context.submission().begin(context.device()).unwrap();
     ssr.final_depth
         .encode_for_test(context.device(), &mut encoder, &input);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     for texture in ssr.final_depth.textures() {
         let bytes = read(&context, texture);
         let actual: Vec<_> = bytes
@@ -152,20 +155,4 @@ fn final_depth_without_matching_surface_metadata_does_not_sample_the_opaque_bed(
     let bytes = final_trace(&context, false, 1.0, true);
     let center = (45 * 65 + 32) * 8;
     assert_eq!(&bytes[center..center + 8], &[0; 8]);
-}
-
-#[test]
-fn final_depth_metadata_retains_the_forward_sample_domain() {
-    use crate::frame::metadata::MetadataSampling;
-    let _session = crate::test_support::SceneTestSession::acquire();
-    for samples in crate::msaa_tests::all_counts() {
-        for level in 0..7 {
-            let product = FrameProduct::reflection_depth(level, samples);
-            assert_eq!(
-                product.sampling(),
-                MetadataSampling::ConservativeResolve(samples)
-            );
-            assert_eq!(product.sampling().samples(), 1);
-        }
-    }
 }

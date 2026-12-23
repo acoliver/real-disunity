@@ -1,9 +1,12 @@
 mod capture_offscreen;
+pub(crate) mod contour_ids;
 mod generation_boundaries;
 pub(crate) mod offscreen;
-mod resource_budget;
+pub(crate) mod resource_budget;
 mod resource_edits;
+mod scene_replacement;
 mod shadow_direction;
+mod visibility_edits;
 #[test]
 fn retained_lighting_settings_change_the_next_frame_without_reupload() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
@@ -182,7 +185,6 @@ fn terrain_viewer_validates_and_preserves_readbacks_and_resident_edits() {
             texture_tiers: None,
             gpu_timing: false,
             adapter_callback: None,
-            cadence: crate::PresentationCadence::default(),
             ssr: None,
             render_clock: crate::RenderClock::default(),
             game: crate::GameRendering::default(),
@@ -253,11 +255,7 @@ pub(crate) fn source() -> RenderScene {
         SceneMeshLod::new(0, vertices, vec![0, 1, 2, 0, 2, 3], None).unwrap(),
     ])
     .unwrap();
-    let transform = SceneTransform {
-        position_millimeters: [0; 3],
-        rotation: SceneRotation::IDENTITY,
-        scale_millionths: 1_000_000,
-    };
+    let transform = SceneTransform::IDENTITY;
     RenderScene::new(SceneParts {
         resources: SceneResources::new(vec![texture], vec![material]).unwrap(),
         geometry: SceneGeometry::new(
@@ -300,7 +298,9 @@ fn frame(resident: &mut Resident, context: &GpuContext, target: &mut OffscreenTa
         .unwrap();
     target.encode_readback(&mut encoder).unwrap();
     let submission = encoder.finish().submit().unwrap();
-    target.read_encoded(context, submission).unwrap()
+    target
+        .read_encoded(context, submission.index().unwrap())
+        .unwrap()
 }
 
 pub(crate) fn shadow_settings() -> DirectionalShadowSettings {
@@ -414,7 +414,9 @@ fn shadowed_viewer_encodes_geometry_output_and_capture_in_one_host_submission() 
     output.encode_readback(&mut encoder).unwrap();
     let submission = encoder.finish().submit().unwrap();
     assert_fourth_cascade(&resident, 1);
-    let image = output.read_encoded(&context, submission).unwrap();
+    let image = output
+        .read_encoded(&context, submission.index().unwrap())
+        .unwrap();
     let expected = worldrunner_render_scene::shadows::capture_scene_shadowed(
         &context,
         &source(),
@@ -458,9 +460,11 @@ fn publish(
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while host.ready_generation() != host.accepted_generation() {
         context.device().poll(wgpu::PollType::Poll).unwrap();
+        host.stage_render();
         streaming
-            .publish(context, resident, &mut presentation, host)
+            .publish(context, resident, &mut presentation, &mut host.render, None)
             .unwrap();
+        host.apply_render_effects();
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();
     }

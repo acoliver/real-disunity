@@ -160,6 +160,28 @@ fn a_moved_bone_moves_the_pixels_it_weights_and_leaves_the_others_alone() {
 }
 
 #[test]
+fn a_pose_written_into_a_resident_scene_draws_like_a_scene_uploaded_with_it() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let device = context.device();
+    let pipelines =
+        ScenePipelines::new(device, ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let rest = posed(0);
+    let mut gpu = upload_scene(device, context.submission(), &rest, &pipelines)
+        .expect("the fixture scene uploads");
+    let frame = frame_from(pose());
+    let before = draw_resident(&context, &gpu, &pipelines, &frame);
+    assert_eq!(before, render(&context, &rest));
+    let walked = rest.geometry().skin_poses()[0]
+        .advanced(vec![SceneAffineMatrix::IDENTITY, shifted(SHIFT_MM)])
+        .expect("two joints");
+    gpu.write_skin_poses(&[(SkinPoseHandle::from_raw(0), &walked)]);
+    let after = draw_resident(&context, &gpu, &pipelines, &frame);
+    assert_ne!(before, after, "the written pose moves joint 1's quad");
+    assert_eq!(after, render(&context, &posed(SHIFT_MM)));
+}
+
+#[test]
 fn the_rest_pose_draws_the_bind_mesh() {
     // Identity palettes leave every vertex where the source put it, so the skinned draw agrees
     // with the same ribbon drawn without influences.

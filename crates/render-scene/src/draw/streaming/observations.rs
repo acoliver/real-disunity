@@ -8,7 +8,7 @@ impl Streaming {
         frame: &FrameUniform,
         viewport: [u32; 2],
     ) {
-        let residents = self.committed.borrow().clone();
+        let residents = self.committed.read().clone();
         self.release_geometry(&residents);
         let current: Vec<_> = residents.iter().map(|(key, _)| *key).collect();
         self.residency.observe(current.iter().copied(), false);
@@ -19,7 +19,7 @@ impl Streaming {
             frame.selection_view_projection(),
             viewport,
         );
-        *self.drawing.borrow_mut() = Some(Prepared {
+        *self.drawing.write() = Some(Prepared {
             owner: context.publications(),
             matrix: frame.selection_view_projection(),
             viewport,
@@ -35,7 +35,7 @@ impl Streaming {
         matrix: glam::Mat4,
         submitted: bool,
     ) -> TerrainStreamingStatistics {
-        let drawing = self.drawing.borrow();
+        let drawing = self.drawing.read();
         let prepared = drawing
             .as_ref()
             .expect("prepare streaming before owning draw");

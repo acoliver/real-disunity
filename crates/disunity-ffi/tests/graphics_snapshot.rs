@@ -1,9 +1,9 @@
-//! The graphics snapshot through the ABI: a size query never drains, a copy hands the records out
-//! once, and a buffer that is too small leaves them where they are.
+//! The linked Rust graphics take reads resources and drains recorded work once, in order.
 use worldrunner_disunity_ffi::{
-    abi::*, compute::*, graphics::*, graphics_offscreen::*, graphics_snapshot::*, scheduling::*,
+    abi::*, compute::*, graphics::*, graphics_offscreen::*,
+    graphics_snapshot::take_graphics_snapshot,
 };
-use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork, snapshot_wire};
+use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
 
 fn new_world() -> u64 {
     let mut world = 0;
@@ -44,32 +44,6 @@ fn blit(world: u64, target: u64, pass: i32) {
     unsafe { assert_eq!(disunity_offscreen_record(world, &record).code, 0) };
 }
 
-fn query(world: u64) -> u32 {
-    let mut length = u32::MAX;
-    unsafe {
-        let result = disunity_graphics_snapshot(world, std::ptr::null_mut(), 0, &mut length);
-        assert_eq!(result.code, 0);
-    }
-    length
-}
-
-fn copy(world: u64, capacity: u32) -> (DisunityResult, Vec<u8>, u32) {
-    let mut bytes = vec![0_u8; capacity as usize];
-    let mut length = u32::MAX;
-    let result =
-        unsafe { disunity_graphics_snapshot(world, bytes.as_mut_ptr(), capacity, &mut length) };
-    (result, bytes, length)
-}
-
-/// Asks for the size, then copies the snapshot out and decodes it.
-fn snapshot(world: u64) -> GraphicsSnapshot {
-    let length = query(world);
-    let (result, bytes, written) = copy(world, length);
-    assert_eq!(result.code, 0);
-    assert_eq!(written, length);
-    snapshot_wire::decode(&bytes).unwrap()
-}
-
 fn passes(snapshot: &GraphicsSnapshot) -> Vec<i32> {
     snapshot
         .work
@@ -82,33 +56,23 @@ fn passes(snapshot: &GraphicsSnapshot) -> Vec<i32> {
 }
 
 #[test]
-fn a_size_query_then_a_copy_returns_the_records_once() {
+fn a_typed_take_drains_the_records_once_in_call_order() {
     let world = new_world();
     let target = render_texture(world);
     blit(world, target, 1);
     blit(world, target, -1);
-    let first = query(world);
-    assert_eq!(
-        query(world),
-        first,
-        "asking again does not drain or change the size"
-    );
-    let (result, bytes, written) = copy(world, first);
-    assert_eq!((result.code, written), (0, first));
-    let taken = snapshot_wire::decode(&bytes).unwrap();
+    let taken = take_graphics_snapshot(world).unwrap();
     assert_eq!(passes(&taken), [1, -1]);
     assert_eq!(taken.render_textures.len(), 1);
-    assert!(
-        snapshot(world).work.is_empty(),
-        "a second snapshot has no records"
-    );
+    assert!(take_graphics_snapshot(world).unwrap().work.is_empty());
+    unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }
 
 #[test]
 fn a_world_without_work_has_a_snapshot_with_no_records_that_lists_its_render_textures() {
     let world = new_world();
     render_texture(world);
-    let idle = snapshot(world);
+    let idle = take_graphics_snapshot(world).unwrap();
     assert_eq!(
         GraphicsSnapshot {
             render_textures: Default::default(),
@@ -121,52 +85,8 @@ fn a_world_without_work_has_a_snapshot_with_no_records_that_lists_its_render_tex
         1,
         "the host retains what the world holds"
     );
-    assert_eq!(snapshot(world), idle);
-}
-
-#[test]
-fn a_buffer_that_is_too_small_fails_without_draining() {
-    let world = new_world();
-    let target = render_texture(world);
-    blit(world, target, 3);
-    let length = query(world);
-    let (result, bytes, written) = copy(world, length - 1);
-    assert_ne!(result.code, 0);
-    assert_eq!(
-        written, length,
-        "the failed call still reports the size that is needed"
-    );
-    assert!(bytes.iter().all(|byte| *byte == 0), "nothing was copied");
-    assert_eq!(passes(&snapshot(world)), [3], "the records are still there");
-    assert!(snapshot(world).work.is_empty());
-}
-
-#[test]
-fn work_recorded_after_a_query_comes_with_the_next_snapshot() {
-    let world = new_world();
-    let target = render_texture(world);
-    blit(world, target, 1);
-    query(world);
-    blit(world, target, 2);
-    let first = copy(world, query(world)).1;
-    assert_eq!(passes(&snapshot_wire::decode(&first).unwrap()), [1]);
-    assert_eq!(
-        passes(&snapshot(world)),
-        [2],
-        "no record is lost or repeated"
-    );
-    assert!(snapshot(world).work.is_empty());
-}
-
-#[test]
-fn a_snapshot_nobody_copied_is_dropped_when_the_world_advances() {
-    let world = new_world();
-    let target = render_texture(world);
-    blit(world, target, 1);
-    query(world);
-    let mut advance = DisunityAdvance::default();
-    unsafe { assert_eq!(disunity_world_advance(world, 0, 1, &mut advance).code, 0) };
-    assert!(snapshot(world).work.is_empty());
+    assert_eq!(take_graphics_snapshot(world).unwrap(), idle);
+    unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }
 
 /// A compute shader with one kernel and a buffer bound to it, and a dispatch recorded.
@@ -217,33 +137,25 @@ fn dispatch_with_buffer(world: u64) {
 fn the_snapshot_carries_a_dispatch_with_its_shader_and_buffers() {
     let world = new_world();
     dispatch_with_buffer(world);
-    let taken = snapshot(world);
+    let taken = take_graphics_snapshot(world).unwrap();
     assert_eq!(taken.work.len(), 1);
     assert_eq!(taken.compute_shaders.len(), 1);
     assert_eq!(taken.compute_buffers.len(), 1);
     let buffer = taken.compute_buffers.values().next().unwrap();
     assert_eq!(buffer.contents.len(), 16);
+    unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }
 
 #[test]
-fn bad_arguments_are_refused_and_drain_nothing() {
+fn a_typed_take_of_an_unknown_or_destroyed_world_is_refused_and_drains_nothing() {
     let world = new_world();
     let target = render_texture(world);
     blit(world, target, 1);
-    let mut length = 0;
-    unsafe {
-        assert_ne!(
-            disunity_graphics_snapshot(world, std::ptr::null_mut(), 0, std::ptr::null_mut()).code,
-            0
-        );
-        assert_ne!(
-            disunity_graphics_snapshot(world, std::ptr::null_mut(), 8, &mut length).code,
-            0
-        );
-        assert_ne!(
-            disunity_graphics_snapshot(world + 1000, std::ptr::null_mut(), 0, &mut length).code,
-            0
-        );
-    }
-    assert_eq!(passes(&snapshot(world)), [1]);
+    assert!(take_graphics_snapshot(world + 1000).is_err());
+    let stale = new_world();
+    unsafe { assert_eq!(disunity_world_destroy(stale).code, 0) };
+    let error = take_graphics_snapshot(stale).unwrap_err();
+    assert_eq!(error.to_string(), "world handle is stale");
+    assert_eq!(passes(&take_graphics_snapshot(world).unwrap()), [1]);
+    unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }

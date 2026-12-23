@@ -37,6 +37,8 @@ fn oblique_candidate_ray_classifies_both_depth_orderings() {
             )
             .finish()
             .submit()
+            .unwrap()
+            .index()
             .unwrap();
             let snapshot = &renderer.water.as_ref().unwrap().snapshots[0];
             let center = 16 * 32 + 16;
@@ -52,7 +54,7 @@ fn oblique_candidate_ray_classifies_both_depth_orderings() {
                 .collect();
             upload_snapshot(&context, &snapshot.color, &colors, 8);
             let depths = shoreline_depths(&frame, foreground, center);
-            upload_snapshot(&context, &snapshot.depth, &depths, 4);
+            upload_snapshot(&context, snapshot.depth(), &depths, 4);
             draw_water_slot(&context, &renderer, 0);
             let bytes = read(&context, renderer.targets().texture());
             let red = numerical::positive_half(&bytes[center * 8..center * 8 + 2]);
@@ -91,7 +93,7 @@ fn install_normal(
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    context.queue().write_texture(
+    context.submission().write_texture(
         map.as_image_copy(),
         &[128, green],
         wgpu::TexelCopyBufferLayout {

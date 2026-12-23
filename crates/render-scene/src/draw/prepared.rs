@@ -17,6 +17,20 @@ pub struct PreparedScene {
     pub(super) contact: Vec<u8>,
     /// Every pose's palettes, laid out for the one scene palette buffer.
     pub(super) palette: crate::skinning::ScenePalette,
+    /// Whether a game replaces the stock terrain surface when this scene is uploaded.
+    pub(super) terrain_surface_replaced: bool,
+}
+
+impl PreparedScene {
+    /// Declares whether a game replaces the stock terrain surface when the scene is uploaded, so
+    /// that the upload allocates no stock page pool for it. The renderer's declaration, applied
+    /// to every frame, decides the surface from then on, so a different value here costs memory
+    /// or a later allocation, never a missing terrain.
+    #[must_use]
+    pub fn with_terrain_surface_replaced(mut self, replaced: bool) -> Self {
+        self.terrain_surface_replaced = replaced;
+        self
+    }
 }
 
 #[derive(Debug)]
@@ -31,6 +45,8 @@ pub(super) struct PreparedLod {
     pub indices: Vec<u8>,
     pub transition: Option<Vec<u8>>,
     pub index_count: u32,
+    /// Whether the level's card, if it has one, keeps every fragment of the level.
+    pub card_whole: bool,
 }
 #[derive(Debug)]
 pub(super) struct PreparedTerrain {
@@ -111,6 +127,7 @@ impl PreparedScene {
             selection: mesh_selections(scene),
             contact: contact::prepare(scene)?,
             palette,
+            terrain_surface_replaced: false,
         })
     }
 
@@ -119,7 +136,7 @@ impl PreparedScene {
         device: &wgpu::Device,
         pipelines: &super::ScenePipelines,
     ) -> Result<(), DrawError> {
-        super::validate_profile(&self.scene, pipelines)?;
+        super::descriptors::validate_profile(&self.scene, pipelines)?;
         super::source_environment::allocations(&self.scene)?
             .validate(&device.limits())
             .map_err(|_| crate::sky::preparation::PreparationError::Budget)?;
@@ -180,13 +197,14 @@ impl PreparedScene {
 
     /// Chooses one texture tier for the textures `eligible` accepts and drops that many top
     /// levels from each before upload (GitHub #376 step 3). `other_resident` is the memory
-    /// already counted outside these textures. Without a policy or a device-local size this
-    /// changes nothing and reports the authored bytes.
+    /// already counted outside these textures, represented as `u128` for cross-class totals.
+    /// Without a policy or a device-local size this changes nothing and reports the authored
+    /// bytes.
     pub fn apply_texture_tier(
         &mut self,
         policy: Option<crate::texture::TextureTierPolicy>,
         device_local: Option<u64>,
-        other_resident: u64,
+        other_resident: u128,
         eligible: impl Fn(worldrunner_render_plan::TextureHandle) -> bool,
     ) -> crate::texture::TierChoice {
         let selected: Vec<usize> = (0..self.textures.len())
@@ -310,6 +328,9 @@ fn prepare_lod(
         indices: pack_indices(lod),
         transition,
         index_count: u32::try_from(lod.indices().len()).expect("validated index count"),
+        card_whole: lod
+            .card()
+            .is_none_or(|card| card.coverage_micro() == crate::geometry::FULL_COVERAGE_MICRO),
     })
 }
 

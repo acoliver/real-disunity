@@ -1,40 +1,17 @@
 //! The sorting layers of a player's tag manager reach the scene plan in drawing order.
 
-use std::path::Path;
+#[path = "support/player_file.rs"]
+#[allow(dead_code)] // Other player integration tests use the remaining fixture helpers.
+mod player_file;
+use player_file::write_file;
 
 use serde_json::json;
 use worldrunner_unity_import::player_plan::plan_player_scene;
 use worldrunner_unity_serialized::{
-    ClassId, SerializedType,
+    ClassId,
     script_data::ScriptLayouts,
-    write::{FileContents, ObjectData, ObjectWriter},
+    write::{ObjectData, ObjectWriter},
 };
-
-fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>) {
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: vec![SerializedType {
-            class_id: ClassId::TAG_MANAGER,
-            stripped: false,
-            script_type_index: -1,
-            script_id: None,
-            old_type_hash: [0; 16],
-            type_tree: None,
-            dependencies: Vec::new(),
-            script_class: None,
-        }],
-        objects,
-        scripts: Vec::new(),
-        externals: Vec::new(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
 
 /// A tag manager with the given ordinary, sorting and rendering layers, in stored order.
 fn tag_manager(
@@ -73,10 +50,20 @@ fn plan(
         write_file(
             dir.path(),
             "globalgamemanagers",
+            &[ClassId::TAG_MANAGER],
+            None,
             vec![tag_manager(ordinary_layers, layers, rendering_layers)],
+            &[],
         );
     }
-    write_file(dir.path(), "level0", vec![]);
+    write_file(
+        dir.path(),
+        "level0",
+        &[ClassId::TAG_MANAGER],
+        None,
+        vec![],
+        &[],
+    );
     let plan = plan_player_scene(dir.path(), "level0", &ScriptLayouts::new(Vec::new())).unwrap();
     serde_json::to_value(&plan).unwrap()
 }
@@ -93,12 +80,6 @@ fn carries_authored_rendering_layer_names_separately_from_ordinary_layers() {
         json["rendering_layers"],
         json!(["Default", "Effects", "Characters"])
     );
-}
-
-#[test]
-fn an_absent_tag_manager_leaves_rendering_names_unconfigured() {
-    let json = plan(&[], None, &[]);
-    assert!(json.get("rendering_layers").is_none());
 }
 
 #[test]

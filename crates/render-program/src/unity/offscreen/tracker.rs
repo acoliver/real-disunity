@@ -6,13 +6,15 @@
 //! earlier and of a new one, since wgpu fills new textures with zeros. Each write takes the next
 //! version of the texture it writes.
 
-use std::collections::{BTreeMap, HashMap};
+use rustc_hash::FxHashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use worldrunner_render_gpu::submission::FrameLease;
 use worldrunner_render_post::contracts::{
-    AllocationKey, BufferView, CheckedView, ContractError, ResourceLifetime, ResourceRegistry,
-    Semantic, TextureRange,
+    AllocationKey, BufferView, CheckedView, ContractError, ResourceImportKeys, ResourceLifetime,
+    ResourceRegistry, Semantic, TextureRange,
 };
 
 use crate::ids::TextureId;
@@ -35,28 +37,74 @@ pub(super) struct Imported {
     pub(super) depth_format: Option<wgpu::TextureFormat>,
 }
 
+#[derive(Hash, PartialEq, Eq)]
+struct BufferViewKey {
+    allocation: AllocationKey,
+    range: Range<u64>,
+    version: u32,
+}
+
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+pub(super) struct TextureAllocation(usize);
+
+/// What a build has written to one allocation: how many writes it took, and the version of each
+/// cell it wrote. Two allocations in the same state give the same versions to the same writes.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct WrittenState {
+    counter: u32,
+    cells: BTreeMap<(u32, u32), u32>,
+}
+
+impl WrittenState {
+    /// Takes back a write of `cell` that found it at version `before`.
+    pub(super) fn undo(&mut self, cell: (u32, u32), before: u32) {
+        self.counter = self.counter.saturating_sub(1);
+        if before == 0 {
+            self.cells.remove(&cell);
+        } else {
+            self.cells.insert(cell, before);
+        }
+    }
+}
+
 pub(super) struct Tracker {
     pub(super) registry: ResourceRegistry,
     lease: FrameLease,
-    textures: HashMap<TextureId, Imported>,
-    primaries: HashMap<TextureId, wgpu::Texture>,
+    textures: FxHashMap<TextureId, Imported>,
+    primaries: FxHashMap<TextureId, wgpu::Texture>,
+    allocations: FxHashMap<wgpu::Texture, AllocationKey>,
+    generations: FxHashMap<AllocationKey, u64>,
+    texture_indices: FxHashMap<AllocationKey, TextureAllocation>,
+    buffer_versions: FxHashMap<AllocationKey, u32>,
     cells: BTreeMap<(AllocationKey, u32, u32), u32>,
     counters: BTreeMap<AllocationKey, u32>,
-    buffers: HashMap<wgpu::Buffer, AllocationKey>,
+    buffers: FxHashMap<wgpu::Buffer, AllocationKey>,
+    buffer_views: RefCell<FxHashMap<BufferViewKey, BufferView>>,
     views: ViewCache,
+    registered_views: Cell<u64>,
 }
 
 impl Tracker {
     pub(super) fn new(lease: FrameLease) -> Self {
+        Self::reusing_keys(lease, ResourceImportKeys::default())
+    }
+
+    pub(super) fn reusing_keys(lease: FrameLease, keys: ResourceImportKeys) -> Self {
         Self {
-            registry: ResourceRegistry::default(),
+            registry: ResourceRegistry::reusing_import_keys(keys),
             lease,
-            textures: HashMap::new(),
-            primaries: HashMap::new(),
+            textures: FxHashMap::default(),
+            primaries: FxHashMap::default(),
+            allocations: FxHashMap::default(),
+            generations: FxHashMap::default(),
+            texture_indices: FxHashMap::default(),
+            buffer_versions: FxHashMap::default(),
             cells: BTreeMap::new(),
             counters: BTreeMap::new(),
-            buffers: HashMap::new(),
+            buffers: FxHashMap::default(),
+            buffer_views: RefCell::new(FxHashMap::default()),
             views: ViewCache::default(),
+            registered_views: Cell::new(0),
         }
     }
 
@@ -91,16 +139,17 @@ impl Tracker {
         id: TextureId,
         color: Option<&wgpu::Texture>,
         depth: Option<&wgpu::Texture>,
+        generation: u64,
     ) -> Result<Imported, ContractError> {
         if let Some(imported) = self.textures.get(&id) {
             return Ok(*imported);
         }
-        let mut import = |texture: &wgpu::Texture| {
-            self.registry
-                .import_leased(texture, &self.lease, Semantic::Unspecified, Some(0))
-        };
-        let color_key = color.map(&mut import).transpose()?;
-        let depth_key = depth.map(&mut import).transpose()?;
+        let color_key = color
+            .map(|texture| self.import_backing(texture))
+            .transpose()?;
+        let depth_key = depth
+            .map(|texture| self.import_backing(texture))
+            .transpose()?;
         let (Some(primary), Some(texture)) = (color_key.or(depth_key), color.or(depth)) else {
             return Err(ContractError::Pipeline);
         };
@@ -119,9 +168,68 @@ impl Tracker {
             format: texture.format(),
             depth_format: depth.map(wgpu::Texture::format),
         };
+        self.generations.extend(
+            color_key
+                .into_iter()
+                .chain(depth_key)
+                .map(|key| (key, generation)),
+        );
         self.textures.insert(id, imported);
         self.primaries.insert(id, texture.clone());
         Ok(imported)
+    }
+
+    /// What the build has written to the allocation `key` so far.
+    pub(super) fn written_state(&self, key: AllocationKey) -> WrittenState {
+        WrittenState {
+            counter: self.counters.get(&key).copied().unwrap_or(0),
+            cells: self
+                .cells
+                .range((key, 0, 0)..=(key, u32::MAX, u32::MAX))
+                .map(|(&(_, mip, layer), &version)| ((mip, layer), version))
+                .collect(),
+        }
+    }
+
+    pub(super) fn texture_generation(&self, key: AllocationKey) -> u64 {
+        self.generations.get(&key).copied().unwrap_or_default()
+    }
+
+    pub(super) fn import_backing(
+        &mut self,
+        texture: &wgpu::Texture,
+    ) -> Result<AllocationKey, ContractError> {
+        if let Some(key) = self.allocations.get(texture) {
+            return Ok(*key);
+        }
+        let key =
+            self.registry
+                .import_leased(texture, &self.lease, Semantic::Unspecified, Some(0))?;
+        self.allocations.insert(texture.clone(), key);
+        self.texture_indices
+            .insert(key, TextureAllocation(self.texture_indices.len()));
+        Ok(key)
+    }
+
+    pub(super) fn texture_stamp(&self, key: AllocationKey) -> (TextureAllocation, u32) {
+        (
+            self.texture_indices[&key],
+            self.counters.get(&key).copied().unwrap_or(0),
+        )
+    }
+
+    pub(super) fn reuse_sampled_views(&self, count: usize) {
+        self.registered_views
+            .set(self.registered_views.get() + count as u64);
+        self.views.note_reused(count);
+    }
+
+    pub(super) fn buffer_version(&self, key: AllocationKey) -> u32 {
+        self.buffer_versions.get(&key).copied().unwrap_or_default()
+    }
+
+    pub(super) fn write_buffer(&mut self, key: AllocationKey, version: u32) {
+        self.buffer_versions.insert(key, version);
     }
 
     /// A buffer of the runtime, imported once. `initial` is the version its contents already
@@ -133,10 +241,16 @@ impl Tracker {
         initial: Option<u32>,
     ) -> Result<AllocationKey, ContractError> {
         if let Some(key) = self.buffers.get(buffer) {
+            if lifetime == ResourceLifetime::PersistentMutable {
+                self.registry.upgrade_buffer_lifetime(*key, lifetime)?;
+            }
             return Ok(*key);
         }
         let key = self.registry.import_buffer(buffer, lifetime, initial)?;
         self.buffers.insert(buffer.clone(), key);
+        if let Some(version) = initial {
+            self.write_buffer(key, version);
+        }
         Ok(key)
     }
 
@@ -146,7 +260,31 @@ impl Tracker {
         range: Range<u64>,
         version: u32,
     ) -> Result<BufferView, ContractError> {
+        self.registered_views.set(self.registered_views.get() + 1);
         self.registry.buffer_view(key, range, version)
+    }
+
+    /// Shares a checked geometry view only inside this tracker's frame lease.
+    pub(super) fn shared_buffer_view(
+        &self,
+        key: AllocationKey,
+        range: Range<u64>,
+        version: u32,
+    ) -> Result<(BufferView, bool), ContractError> {
+        self.registered_views.set(self.registered_views.get() + 1);
+        let cache_key = BufferViewKey {
+            allocation: key,
+            range: range.clone(),
+            version,
+        };
+        if let Some(view) = self.buffer_views.borrow().get(&cache_key) {
+            return Ok((view.clone(), false));
+        }
+        let view = self.registry.buffer_view(key, range, version)?;
+        self.buffer_views
+            .borrow_mut()
+            .insert(cache_key, view.clone());
+        Ok((view, true))
     }
 
     /// A view of one mip and layer at `version`.
@@ -161,6 +299,10 @@ impl Tracker {
         self.shared_view(key, range, version, None)
     }
 
+    pub(super) fn registered_views(&self) -> u64 {
+        self.registered_views.get()
+    }
+
     /// How the build's draws got their texture views.
     pub(super) fn view_counts(&self) -> ViewCounts {
         self.views.counts()
@@ -168,13 +310,14 @@ impl Tracker {
 
     /// The view of `range` at `version`, made once for the build and shared by every draw that
     /// binds it. A `dimension` of `None` is the registry's choice for the range.
-    fn shared_view(
+    pub(super) fn shared_view(
         &self,
         key: AllocationKey,
         range: TextureRange,
         version: u32,
         dimension: Option<wgpu::TextureViewDimension>,
     ) -> Result<CheckedView, ContractError> {
+        self.registered_views.set(self.registered_views.get() + 1);
         let cache_key = ViewKey {
             allocation: key,
             range: range.clone(),
@@ -185,33 +328,6 @@ impl Tracker {
             Some(dimension) => self.registry.view_dimension(key, range, version, dimension),
             None => self.registry.view(key, range, version),
         })
-    }
-
-    /// A view of every mip and layer of a texture, in the dimension its binding declares.
-    pub(super) fn whole_view(
-        &self,
-        imported: Imported,
-        mips: u32,
-        dimension: wgpu::TextureViewDimension,
-        version: u32,
-    ) -> Result<CheckedView, ContractError> {
-        self.levels_view(imported, 0..mips, dimension, version)
-    }
-
-    /// A view of some levels of every layer of a texture, all at `version`.
-    pub(super) fn levels_view(
-        &self,
-        imported: Imported,
-        mips: std::ops::Range<u32>,
-        dimension: wgpu::TextureViewDimension,
-        version: u32,
-    ) -> Result<CheckedView, ContractError> {
-        let range = TextureRange {
-            mips,
-            layers: 0..imported.layers,
-            aspect: wgpu::TextureAspect::All,
-        };
-        self.shared_view(imported.primary, range, version, Some(dimension))
     }
 
     /// A view of one mip of one layer of a texture, in the dimension its binding declares.
@@ -239,12 +355,15 @@ impl Tracker {
     ///
     /// # Errors
     /// Fails with `MixedVersions` when the layers of the base level differ, since no level can be
-    /// bound then.
+    /// bound then. `None` means the allocation has no writes and all levels are at version zero.
     pub(super) fn sampled_levels(
         &self,
         id: TextureId,
         imported: Imported,
-    ) -> Result<Vec<u32>, OffscreenError> {
+    ) -> Result<Option<Vec<u32>>, OffscreenError> {
+        if !self.counters.contains_key(&imported.primary) {
+            return Ok(None);
+        }
         let level = |mip| {
             let mut versions =
                 (0..imported.layers).map(|layer| self.cell(imported.primary, mip, layer));
@@ -261,7 +380,7 @@ impl Tracker {
                 _ => break,
             }
         }
-        Ok(versions)
+        Ok(Some(versions))
     }
 
     /// Takes one new version for every layer of `mip`, for passes that write a level together,

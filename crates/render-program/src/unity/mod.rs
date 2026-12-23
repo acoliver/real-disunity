@@ -10,10 +10,13 @@
 //! Unity's policies stay here: an enabled keyword no variant differs by is ignored, and a
 //! vector or matrix is written one 16-byte register at a time.
 
+mod authored_state;
 pub mod buffers;
+pub mod built_in;
 pub mod compute_kernel;
 pub mod constants;
 mod declare;
+mod dots_window;
 pub mod layout;
 pub mod module;
 pub mod offscreen;

@@ -2,7 +2,7 @@ use super::{
     CaptureContinuation, CaptureError, CaptureObserver, CaptureOutcome, Lease, PreparedPrefix,
     PreparedSuffix, SubmittedCapture, service,
 };
-use crate::submission::Publications;
+use crate::submission::{Publications, Submitted};
 
 impl<F> PreparedPrefix<F> {
     pub fn observer(&self) -> CaptureObserver {
@@ -23,6 +23,12 @@ impl<F> PreparedPrefix<F> {
     }
 }
 impl<F> CaptureContinuation<F> {
+    /// The prefix that created this continuation. Resume consumes the continuation
+    /// before the suffix can replace the lease's submission.
+    pub fn prefix_submission(&self) -> &Submitted {
+        self.lease.last.as_ref().expect("submitted capture prefix")
+    }
+
     pub fn observer(&self) -> CaptureObserver {
         self.lease.observer.clone()
     }
@@ -53,7 +59,7 @@ impl<F> CaptureContinuation<F> {
     ) -> Result<PreparedSuffix<F>, (Lease, CaptureError<E>)> {
         let result = (|| {
             self.lease.wait(device)?;
-            let data = readback(device, self.lease.last.clone().unwrap());
+            let data = readback(device, self.lease.last.as_ref().unwrap().index()?);
             self.lease.authority.check_device()?;
             let data = data.map_err(CaptureError::Readback)?;
             service::record(
@@ -103,7 +109,7 @@ impl<F> SubmittedCapture<F> {
     ) -> Result<R, CaptureError<E>> {
         let result = (|| {
             self.lease.wait(device)?;
-            let output = readback(device, self.lease.last.clone().unwrap());
+            let output = readback(device, self.lease.last.as_ref().unwrap().index()?);
             self.lease.authority.check_device()?;
             output.map_err(CaptureError::Readback)
         })();

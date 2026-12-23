@@ -29,7 +29,7 @@ impl Rig {
         gpu.enable_terrain_pages(&device, &authority, scenes::page_source(false))
             .expect("pages enable");
         let frame = scenes::frame(scenes::pose());
-        gpu.set_frame(&queue, frame);
+        gpu.set_frame(&authority, frame);
         Self {
             device,
             authority,
@@ -44,7 +44,7 @@ impl Rig {
         self.gpu
             .prepare_terrain_pages(&self.device, &mut transaction, &self.frame, [SIZE; 2])
             .unwrap();
-        transaction.finish().submit().unwrap();
+        transaction.finish().submit().unwrap().index().unwrap();
         self.device.poll(wgpu::PollType::Poll).unwrap();
     }
 
@@ -57,11 +57,16 @@ impl Rig {
 #[test]
 fn a_replaced_terrain_surface_bakes_and_uploads_no_pages() {
     let rig = Rig::new();
-    rig.gpu.set_terrain_surface_replaced(true);
+    rig.gpu
+        .set_terrain_surface_replaced(&rig.device, true)
+        .unwrap();
     for _ in 0..FRAMES {
         rig.frame();
         assert_eq!(rig.pages(), TerrainPageStatistics::default());
-        assert!(!rig.gpu.terrain_pages_ready());
+        assert!(
+            rig.gpu.terrain_pages_ready(),
+            "no stock pool exists, so no page is pending"
+        );
     }
     assert!(!rig.gpu.has_terrain_pages());
     let request = rig.gpu.terrain_residency_request(&rig.frame, [SIZE; 2]);
@@ -71,7 +76,9 @@ fn a_replaced_terrain_surface_bakes_and_uploads_no_pages() {
 #[test]
 fn a_stock_terrain_surface_bakes_the_same_scene_pages() {
     let rig = Rig::new();
-    rig.gpu.set_terrain_surface_replaced(false);
+    rig.gpu
+        .set_terrain_surface_replaced(&rig.device, false)
+        .unwrap();
     assert!(rig.gpu.has_terrain_pages());
     for _ in 0..FRAMES {
         rig.frame();
@@ -84,12 +91,16 @@ fn a_stock_terrain_surface_bakes_the_same_scene_pages() {
 #[test]
 fn pages_prepare_on_the_next_frame_once_the_terrain_is_no_longer_replaced() {
     let rig = Rig::new();
-    rig.gpu.set_terrain_surface_replaced(true);
+    rig.gpu
+        .set_terrain_surface_replaced(&rig.device, true)
+        .unwrap();
     for _ in 0..FRAMES {
         rig.frame();
     }
     assert_eq!(rig.pages(), TerrainPageStatistics::default());
-    rig.gpu.set_terrain_surface_replaced(false);
+    rig.gpu
+        .set_terrain_surface_replaced(&rig.device, false)
+        .unwrap();
     rig.frame();
     rig.frame();
     let pages = rig.pages();

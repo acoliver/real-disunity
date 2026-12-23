@@ -55,6 +55,7 @@ pub(super) fn resolve_capture_prepared(
     }
     let color = AttachmentView::new(ResourceRef::new("scene color"), &target).unwrap();
     let mut feature = ReflectionFeature {
+        before_alpha: false,
         water: None,
         ssr: &ssr,
         frame: frame(),
@@ -82,7 +83,7 @@ pub(super) fn resolve_capture_prepared(
         &ssr.resolve,
         &[&group],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     read(context, &target)
 }
 #[test]
@@ -242,5 +243,5 @@ pub(super) fn prepare_forward(context: &GpuContext, ssr: &Ssr) {
             multiview_mask: None,
         });
     }
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }

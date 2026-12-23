@@ -4,6 +4,8 @@ use crate::plan_hash::{PlanMap, map_with_capacity, set_with_capacity};
 use std::sync::{Arc, OnceLock};
 
 mod compute;
+mod drawn;
+mod entries;
 mod error;
 mod finish;
 mod frozen;
@@ -11,7 +13,7 @@ mod game;
 mod index;
 #[cfg(test)]
 mod index_tests;
-mod operations;
+mod planning_views;
 #[cfg(test)]
 mod prefix_participant_tests;
 mod prepare;
@@ -20,16 +22,15 @@ mod registered;
 pub use compute::ComputeDeclaration;
 pub(crate) use compute::ComputeStaging;
 pub use compute::StorageWrite;
+pub use drawn::{DrawRecord, DrawRecords, assert_send_sync};
+pub(crate) use entries::ProjectedEntries;
+pub use entries::{AuthoredEntry, FrameEntries, ProgramImports, ProgramSegment};
 pub use error::FrameError;
-pub(crate) use frozen::validate_stock_order;
+pub(crate) use frozen::LATE_ALPHA_REFLECTION;
+pub(crate) use frozen::{opaque_depth_writers, scene_colors, validate_stock_order};
 pub use game::{GamePlace, SampledRead};
 pub(crate) use index::{EntryFeatures, Textures};
-pub use operations::FrameOperations;
-pub(crate) use operations::GroupOutputs;
-pub use operations::OperationsGroup;
-pub use operations::OperationsOutput;
-pub(crate) use operations::OperationsSchedule;
-pub(crate) use operations::validate_operations;
+pub use planning_views::PlanningViews;
 pub use prepare::PrepareContext;
 use prepare::Staged;
 pub use prepared::PreparedAccess;
@@ -57,6 +58,10 @@ pub enum PassSlot {
     TransparentWater,
     /// Producers of the temporal mask that must follow the water pass's depth.
     TransparentWaterMask,
+    /// Reflection receiver depth captured after water and before stock mesh blending.
+    BeforeAlphaDepth,
+    /// Stock reflection composition before mesh blending.
+    ReflectionResolve,
     TransparentAlpha,
     AfterWaterDepth,
     ReflectionDepthPyramid(u32),
@@ -67,6 +72,58 @@ pub enum PassSlot {
     /// frame follows from that place, not from this enum's order; passes in one place run in the
     /// order of their entries' occurrences.
     Game(GamePlace),
+    /// One checked operation contributed by a game program. Its position is authored explicitly.
+    GameProgram,
+}
+
+impl PassSlot {
+    /// Stage and layer of this role in stock forward composition, before conditional SSR ordering.
+    pub const fn forward_position(self) -> (u8, u32) {
+        match self {
+            Self::ShadowCasters(layer) => (0, layer),
+            Self::DepthNormalPrepass => (1, 0),
+            Self::Game(GamePlace::AfterDepthPrepass) => (1, 1),
+            Self::DepthPyramid(level) => (2, level),
+            Self::OcclusionMetadata(level) => (3, level),
+            Self::Ssao => (4, 0),
+            Self::SsaoBlurHorizontal => (5, 0),
+            Self::SsaoBlur => (6, 0),
+            Self::Celestial => (7, 0),
+            Self::Game(GamePlace::BeforeOpaque) | Self::GameProgram => (8, 0),
+            Self::Opaque => (9, 0),
+            Self::Game(GamePlace::AfterOpaque) => (10, 0),
+            Self::ContourIds => (11, 0),
+            Self::AfterOpaqueSnapshot => (11, 1),
+            Self::AfterOpaqueDepth => (12, 0),
+            Self::Game(GamePlace::AfterOpaqueSnapshots) => (12, 1),
+            Self::TransparentWater => (13, 0),
+            Self::TransparentWaterMask => (14, 0),
+            Self::BeforeAlphaDepth => (14, 1),
+            Self::TransparentAlpha => (15, 0),
+            Self::AfterWaterDepth => (16, 0),
+            Self::Game(GamePlace::AfterTransparent) => (17, 0),
+            Self::ReflectionDepthPyramid(level) => (18, level),
+            Self::ReflectionTrace => (19, 0),
+            Self::ReflectionMip(level) => (20, level),
+            Self::ReflectionResolve | Self::ScreenSpaceAfterTransparent => (21, 0),
+            Self::Game(GamePlace::BeforePost) => (22, 0),
+        }
+    }
+
+    /// Role ordering used by the stock scene planner. The flag is for a planner-owned
+    /// reflection entry scheduled before mesh alpha, not every occurrence of the role.
+    pub const fn forward_order(self, pre_alpha_reflections: bool) -> (u8, u32, u32) {
+        match (pre_alpha_reflections, self) {
+            (true, Self::ReflectionDepthPyramid(level)) => (14, 2, level),
+            (true, Self::ReflectionTrace) => (14, 3, 0),
+            (true, Self::ReflectionMip(level)) => (14, 4, level),
+            (true, Self::ReflectionResolve) => (14, 5, 0),
+            _ => {
+                let (stage, layer) = self.forward_position();
+                (stage, layer, 0)
+            }
+        }
+    }
 }
 
 /// Identity of one entry in an authored pass list: a role plus which appearance of
@@ -79,6 +136,9 @@ pub struct PassEntry {
     occurrence: u32,
 }
 impl PassEntry {
+    /// Reserved for the renderer’s stock mesh blend pass. Caller-authored alpha uses other occurrences.
+    pub const STOCK_MESH_ALPHA: Self = Self::nth(PassSlot::TransparentAlpha, u32::MAX);
+
     pub const fn new(slot: PassSlot) -> Self {
         Self::nth(slot, 0)
     }
@@ -232,7 +292,7 @@ pub fn validate_frame(
     features: &[FeatureDeclaration],
     requested: &[&'static str],
 ) -> Result<(), FrameError> {
-    validate_frame_inputs(passes, features, requested, &[], &[])
+    validate_products(passes, features, requested, &[], &[])
 }
 
 /// The checks `encode_geometry` makes before anything is prepared, in its order.
@@ -241,25 +301,63 @@ pub(crate) fn validate_plan(
     features: &[FeatureDeclaration],
     requested: &[&'static str],
     views: &[AttachmentView],
-    operations: &[OperationsGroup<'_>],
 ) -> Result<(), FrameError> {
-    validate_operations(passes, views, operations)?;
-    validate_frame_inputs(passes, features, requested, views, operations)?;
+    validate_products(passes, features, requested, views, &[])?;
     validate_views(passes, views)
 }
 
+#[cfg(test)]
 pub(crate) fn validate_frame_inputs(
     passes: &[PassDeclaration],
     features: &[FeatureDeclaration],
     requested: &[&'static str],
     views: &[AttachmentView],
-    operations: &[OperationsGroup<'_>],
+) -> Result<(), FrameError> {
+    validate_products(passes, features, requested, views, &[])
+}
+
+pub(crate) fn validate_products(
+    passes: &[PassDeclaration],
+    features: &[FeatureDeclaration],
+    requested: &[&'static str],
+    views: &[AttachmentView],
+    native_outputs: &[(usize, ResourceRef, Product)],
 ) -> Result<(), FrameError> {
     validate_transparency(features)?;
     let entries = index::EntryFeatures::new(passes, features);
     if let Some(entry) = entries.repeated() {
         return Err(FrameError::DuplicatePass(entry));
     }
+    validate_requested_effects(requested, features)?;
+    if let Some(entry) = entries.unauthored() {
+        return Err(FrameError::MissingPass(entry));
+    }
+    let mut produced = initial_products(views);
+    let mut attachments = Vec::new();
+    let mut native_outputs = native_outputs.iter().peekable();
+    for (index, pass) in passes.iter().enumerate() {
+        while let Some(&(_, resource, product)) = native_outputs.next_if(|(at, _, _)| *at == index)
+        {
+            produced.insert(resource, product);
+        }
+        if let Some(compute) = &pass.compute {
+            compute::validate_compute_pass(pass, compute, entries.of_pass(index), &mut produced)?;
+            continue;
+        }
+        validate_raster_products(
+            pass,
+            entries.of_pass(index),
+            &mut attachments,
+            &mut produced,
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_requested_effects(
+    requested: &[&'static str],
+    features: &[FeatureDeclaration],
+) -> Result<(), FrameError> {
     for effect in requested {
         if !features
             .iter()
@@ -268,23 +366,15 @@ pub(crate) fn validate_frame_inputs(
             return Err(FrameError::UnsupportedEffect(effect));
         }
     }
-    if let Some(entry) = entries.unauthored() {
-        return Err(FrameError::MissingPass(entry));
-    }
-    let outputs = GroupOutputs::new(passes, operations);
-    if let Some(view) = views
-        .iter()
-        .find(|view| view.prepared && outputs.writes(view.resource()))
-    {
-        return Err(FrameError::AttachmentHazard(view.resource()));
-    }
-    // A retained view a group writes has contents only from the group's position on. A prepared
-    // view holds the contents its preparation writes before the frame's first pass.
+    Ok(())
+}
+
+fn initial_products(views: &[AttachmentView]) -> Produced {
     let mut produced: Produced = map_with_capacity(views.len());
     produced.extend(
         views
             .iter()
-            .filter(|view| (view.retained || view.prepared) && !outputs.writes(view.resource()))
+            .filter(|view| view.retained || view.prepared)
             .map(|view| {
                 (
                     view.resource(),
@@ -297,28 +387,28 @@ pub(crate) fn validate_frame_inputs(
                 )
             }),
     );
-    let mut attachments = Vec::new();
-    for (index, pass) in passes.iter().enumerate() {
-        outputs.refuse_writes(pass)?;
-        produced.extend(outputs.left_before(index));
-        if let Some(compute) = &pass.compute {
-            compute::validate_compute_pass(pass, compute, entries.of_pass(index), &mut produced)?;
-            continue;
-        }
-        attachments.clear();
-        attachments.extend(
-            pass.color
-                .iter()
-                .chain(&pass.additional_colors)
-                .chain(&pass.depth),
-        );
-        validate_attachments(pass, &attachments, &produced)?;
-        for feature in entries.of_pass(index) {
-            validate_feature(pass, feature, &attachments, &produced)?;
-        }
-        for attachment in &attachments {
-            produced.insert(attachment.resource, Product::of(attachment));
-        }
+    produced
+}
+
+fn validate_raster_products<'a>(
+    pass: &'a PassDeclaration,
+    features: impl Iterator<Item = &'a FeaturePass>,
+    attachments: &mut Vec<&'a AttachmentDeclaration>,
+    produced: &mut Produced,
+) -> Result<(), FrameError> {
+    attachments.clear();
+    attachments.extend(
+        pass.color
+            .iter()
+            .chain(&pass.additional_colors)
+            .chain(&pass.depth),
+    );
+    validate_attachments(pass, attachments, produced)?;
+    for feature in features {
+        validate_feature(pass, feature, attachments, produced)?;
+    }
+    for attachment in attachments.iter() {
+        produced.insert(attachment.resource, Product::of(attachment));
     }
     Ok(())
 }
@@ -328,13 +418,26 @@ type Produced = PlanMap<ResourceRef, Product>;
 
 /// The shape and storage a pass left a resource with.
 #[derive(Clone, Copy)]
-struct Product {
+pub(crate) struct Product {
     format: wgpu::TextureFormat,
     size: [u32; 2],
     samples: u32,
     store: wgpu::StoreOp,
 }
 impl Product {
+    pub(crate) fn of_view(view: &AttachmentView, stored: bool) -> Self {
+        Self {
+            format: view.format(),
+            size: view.size(),
+            samples: view.texture().sample_count(),
+            store: if stored {
+                wgpu::StoreOp::Store
+            } else {
+                wgpu::StoreOp::Discard
+            },
+        }
+    }
+
     const fn of(attachment: &AttachmentDeclaration) -> Self {
         Self {
             format: attachment.format,
@@ -536,7 +639,7 @@ pub trait FrameFeature {
     fn plan(
         &self,
         _passes: &mut Vec<PassDeclaration>,
-        _views: &mut Vec<AttachmentView>,
+        _views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         Ok(self.declare())
     }
@@ -545,12 +648,27 @@ pub trait FrameFeature {
 /// Preparation may stage uploads, but must not publish resident state.
 /// Stage publication in `commit`, after every preparation succeeds. The enclosing
 /// frame publishes those edits only after submission.
-pub trait PreparedFeature {
+///
+/// A prepared feature is shared with whichever thread records its passes, so it and everything
+/// its draws read are `Send + Sync`. A draw only records: what it counted it returns, and the
+/// feature stages that in `finish_draws` on the recording thread.
+pub trait PreparedFeature: Send + Sync {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError>;
     fn commit(&mut self, _context: &mut PrepareContext<'_>) {}
     /// Stages completed draw results after the scheduler's checked encoder closes its passes.
-    fn finish_draws(&mut self, _context: &mut PrepareContext<'_>) {}
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>);
+    /// `drawn` holds what this feature's draws returned in this frame, in plan order.
+    fn finish_draws(&mut self, _context: &mut PrepareContext<'_>, _drawn: DrawRecords) {}
+    /// Records the feature's commands for `context.entry` into `pass` and returns what it
+    /// counted. A draw publishes and stages nothing.
+    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) -> DrawRecord;
+    #[cfg(feature = "test-support")]
+    fn draw_stock(
+        &self,
+        context: &DrawContext,
+        draw: crate::contracts::StockDraw<'_, '_, '_>,
+    ) -> DrawRecord {
+        draw.draw_unobserved(self, context)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -647,6 +765,17 @@ impl AttachmentView {
             (self.texture().height() >> self.resource.mip).max(1),
         ]
     }
+    /// Whether `other` binds what this view binds: the same subresource of the same texture,
+    /// under the same resource and format, with the same declared contents. That is everything
+    /// the frame's checks and its compile read of a view.
+    pub(crate) fn binds_like(&self, other: &Self) -> bool {
+        self.resource == other.resource
+            && self.format == other.format
+            && self.retained == other.retained
+            && self.initialized_allocation == other.initialized_allocation
+            && self.prepared == other.prepared
+            && self.texture() == other.texture()
+    }
     /// Relabels a checked view without changing its selected mip or layer.
     pub fn with_resource(&self, resource: ResourceRef) -> Result<Self, FrameError> {
         if self.resource.mip != resource.mip || self.resource.layer != resource.layer {
@@ -742,9 +871,7 @@ fn unique_views(
 
 /// Complete borrowed geometry contract, validated before feature preparation.
 pub struct FramePlan<'a> {
-    pub passes: &'a [PassDeclaration],
+    pub entries: FrameEntries<'a>,
     pub views: &'a [AttachmentView],
     pub requested: &'a [&'static str],
-    /// Operations groups the executor encodes at their positions in `passes`.
-    pub operations: &'a [OperationsGroup<'a>],
 }

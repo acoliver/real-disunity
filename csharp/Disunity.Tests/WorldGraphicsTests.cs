@@ -12,6 +12,8 @@ internal static unsafe class WorldGraphicsTests
 {
     private const uint Material = 0, Global = 1, Block = 2, SlotBlock = 4;
 
+    [ManagedTest("WorldGraphicsTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 243)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -343,7 +345,7 @@ internal static unsafe class WorldGraphicsTests
 
     private static void CameraRenderRecordsOffscreenWork()
     {
-        CommandWireReader.Work(DisunityHost.WorldHandle);
+        GraphicsProbe.Work(DisunityHost.WorldHandle);
         var camera = NewCamera();
         var target = new RenderTexture(16, 16, 0);
         camera.targetTexture = target;
@@ -351,23 +353,37 @@ internal static unsafe class WorldGraphicsTests
         var other = NewCamera();
         var otherTarget = new RenderTexture(8, 8, 0);
         other.targetTexture = otherTarget;
+        const uint probeLayer = 27;
+        var probe = DisunityHost.CreateGameObject();
+        probe.layer = (int)probeLayer;
+        probe.AddComponent<MeshFilter>().sharedMesh = new Mesh
+        {
+            vertices = [Vector3.zero, Vector3.right, Vector3.up], triangles = [0, 1, 2],
+        };
+        probe.AddComponent<MeshRenderer>().sharedMaterial = new Material(NewShader("Test/World/RenderSet"));
         camera.Render();
+        probe.SetActive(false);
         other.Render();
+        probe.SetActive(true);
         camera.Render();
-        var work = CommandWireReader.Work(DisunityHost.WorldHandle);
+        probe.SetActive(false);
+        var work = GraphicsProbe.Work(DisunityHost.WorldHandle);
         Expect.That(work.Length == 3 && work.All(w => w.Tag == 0), "three camera renders");
         Expect.That(work[0].Target == target.WorldId && work[1].Target == otherTarget.WorldId && work[2].Target == target.WorldId, "each render names its camera's target");
         Expect.That(work[0].Camera == work[2].Camera && work[0].Camera != work[1].Camera, "a camera render names the component of the camera that rendered");
+        Expect.Sequence(new[] { 1, 0, 1 }, work.Select(record => record.RendererLayers!.Count(layer => layer == probeLayer)),
+            "each camera render carries its own call-time renderer set even when the probe is inactive at the take");
+        Expect.That(GraphicsProbe.Work(DisunityHost.WorldHandle).Length == 0, "the camera renders and their sets drain once");
         Expect.That(target.IsCreated(), "Render creates the target");
 
         var screen = NewCamera();
         Expect.Throws<NotSupportedException>(() => screen.Render(), "a camera without a target");
-        Expect.That(CommandWireReader.Work(DisunityHost.WorldHandle).Length == 0, "a camera without a target records nothing");
+        Expect.That(GraphicsProbe.Work(DisunityHost.WorldHandle).Length == 0, "a camera without a target records nothing");
     }
 
     private static void BlitAndCopyRecordInOrder()
     {
-        CommandWireReader.Work(DisunityHost.WorldHandle);
+        GraphicsProbe.Work(DisunityHost.WorldHandle);
         var source = new Texture2D(4, 4);
         var a = new RenderTexture(8, 8, 0, GraphicsFormat.R8G8B8A8_UNorm, 3);
         var b = new RenderTexture(8, 8, 0);
@@ -379,7 +395,7 @@ internal static unsafe class WorldGraphicsTests
         Graphics.Blit(null!, material);
         Graphics.CopyTexture(b, 0, 0, a, 0, 2);
         Graphics.CopyTexture(a, c);
-        var work = CommandWireReader.Work(DisunityHost.WorldHandle);
+        var work = GraphicsProbe.Work(DisunityHost.WorldHandle);
 
         Expect.That(work[0].Tag == 1 && work[0].SourceKind == 1 && work[0].Source == source.RendererIdentity && work[0].Target == a.WorldId
             && work[0].Material == 0 && work[0].Pass == -1, "Blit(Texture2D, RenderTexture)");
@@ -404,7 +420,7 @@ internal static unsafe class WorldGraphicsTests
     /// an id of generation 0.</summary>
     private static void ABlitKeepsTheMaterialItSawWhenTheScriptEditsItLater()
     {
-        CommandWireReader.Work(DisunityHost.WorldHandle);
+        GraphicsProbe.Work(DisunityHost.WorldHandle);
         var first = new RenderTexture(8, 8, 0);
         var second = new RenderTexture(8, 8, 0);
         var target = new RenderTexture(8, 8, 0);
@@ -413,7 +429,7 @@ internal static unsafe class WorldGraphicsTests
         Graphics.Blit(first, target, material, 0);
         material.SetTexture("_PrimaryTex", second);
         Graphics.Blit(second, target, material, 0);
-        var work = CommandWireReader.Work(DisunityHost.WorldHandle);
+        var work = GraphicsProbe.Work(DisunityHost.WorldHandle);
 
         Expect.That(work.Length == 2, "two blits: " + work.Length);
         Expect.That(work[1].Material == material.WorldLink.Id, "the last blit names the material itself");
@@ -434,7 +450,7 @@ internal static unsafe class WorldGraphicsTests
         NotSupported(() => Graphics.BlitMultiTap(source, target, material, Vector2.zero), "BlitMultiTap", "Graphics.BlitMultiTap");
         NotSupported(() => Graphics.CopyTexture(target, 0, 0, 0, 0, 1, 1, target, 0, 0, 0, 0), "a region copy", "Graphics.CopyTexture(Texture, int, int, int, int, int, int, Texture, int, int, int, int)");
         NotSupported(() => Graphics.CopyTexture(target, new Texture2D(2, 2)), "a copy into a Texture2D", "Graphics.CopyTexture(Texture, Texture)");
-        CommandWireReader.Work(DisunityHost.WorldHandle);
+        GraphicsProbe.Work(DisunityHost.WorldHandle);
     }
 
     private static void ShaderSourceComesFromThePlan()

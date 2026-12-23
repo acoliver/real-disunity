@@ -28,12 +28,80 @@ internal static class PipelineRenderTests
         }
     }
 
+    private sealed class BufferTargetProbe : RenderPipeline
+    {
+        public RenderTexture Color = null!;
+        public RenderTexture Second = null!;
+        public RenderTexture Depth = null!;
+        public Action<RenderBuffer[], RenderBuffer> Bind = null!;
+
+        protected override void Render(ScriptableRenderContext context, List<Camera> cameras)
+        {
+            var camera = cameras[0];
+            camera.SetTargetBuffers(Color.colorBuffer, Depth.depthBuffer);
+            context.SetupCameraProperties(camera);
+            using var buffer = new CommandBuffer();
+            buffer.SetRenderTarget(Color.colorBuffer, Depth.depthBuffer);
+            context.ExecuteCommandBuffer(buffer);
+            context.Submit();
+
+            Bind([Second.colorBuffer, Color.colorBuffer], Depth.depthBuffer);
+            buffer.Clear();
+            buffer.ClearRenderTarget(true, true, UnityEngine.Color.clear);
+            context.ExecuteCommandBuffer(buffer);
+            context.Submit();
+
+            Graphics.SetRenderTarget([Second.colorBuffer, Color.colorBuffer], default);
+            Depth.Release();
+            context.ExecuteCommandBuffer(buffer);
+            context.Submit();
+
+            buffer.Clear();
+            buffer.SetRenderTarget(new RenderTargetIdentifier[] { Color.colorBuffer, Second.colorBuffer }, default(RenderBuffer));
+            buffer.ClearRenderTarget(true, true, UnityEngine.Color.clear);
+            context.ExecuteCommandBuffer(buffer);
+            context.Submit();
+        }
+    }
+
+    private sealed class BufferTargetAsset : RenderPipelineAsset
+    {
+        public readonly BufferTargetProbe Pipeline = new();
+        protected override RenderPipeline CreatePipeline() => Pipeline;
+    }
+
+    private sealed class DestinationProbe : RenderPipeline
+    {
+        public RenderTexture Intermediate = null!;
+
+        protected override void Render(ScriptableRenderContext context, List<Camera> cameras)
+        {
+            foreach (var camera in cameras)
+            {
+                using var buffer = new CommandBuffer();
+                buffer.SetupCameraProperties(camera);
+                buffer.SetRenderTarget(Intermediate);
+                camera.targetTexture = null;
+                context.ExecuteCommandBuffer(buffer);
+                context.Submit();
+            }
+        }
+    }
+
+    private sealed class DestinationAsset : RenderPipelineAsset
+    {
+        public readonly DestinationProbe Pipeline = new();
+        protected override RenderPipeline CreatePipeline() => Pipeline;
+    }
+
     private sealed class ProbeAsset : RenderPipelineAsset
     {
         public readonly Probe Pipeline = new();
 
         protected override RenderPipeline CreatePipeline() => Pipeline;
     }
+
+    [ManagedTest("PipelineRenderTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 214)]
 
     public static void Run()
     {
@@ -50,6 +118,13 @@ internal static class PipelineRenderTests
             Console.WriteLine("PASS: a step without a pipeline renders nothing and Camera.Render still records a CameraRender");
             CameraRenderGoesThroughThePipeline();
             Console.WriteLine("PASS: Camera.Render with a pipeline calls Render with that camera and records no CameraRender");
+            RenderBufferTargetsReachTheWorldThroughPipeline(Graphics.SetRenderTarget);
+            Console.WriteLine("PASS: camera setup, command binding, direct MRT replacement and clear reach the world in order");
+            RenderBufferTargetsReachTheWorldThroughPipeline((colors, depth) =>
+                Graphics.SetRenderTarget(new RenderTargetSetup(colors, depth)));
+            Console.WriteLine("PASS: a Load/Store setup preserves the direct MRT order and depth transitions");
+            CameraRenderRecordsTheDestinationBeforeBindingAnIntermediate();
+            Console.WriteLine("PASS: Camera.Render records the setup-time destination apart from the intermediate attachment");
             NestedRenderIsRefused();
             Console.WriteLine("PASS: a camera rendered from inside Render throws InvalidOperationException");
             ThrowingRenderIsReportedOncePerDistinctException();
@@ -170,10 +245,10 @@ internal static class PipelineRenderTests
         var camera = NewCamera(0);
         var target = new RenderTexture(16, 16, 0);
         camera.targetTexture = target;
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         DisunityHost.Step(0.016f);
         camera.Render();
-        var recorded = CommandWireReader.Work(DisunityHost.WorldHandle);
+        var recorded = GraphicsProbe.Work(DisunityHost.WorldHandle);
         Expect.That(recorded.Length == 1 && recorded[0].Tag == 0 && recorded[0].Target == target.WorldId, "without a pipeline Camera.Render records a CameraRender");
         DestroyCameras(camera);
     }
@@ -185,16 +260,78 @@ internal static class PipelineRenderTests
         var target = new RenderTexture(16, 16, 0);
         camera.targetTexture = target;
         var pipeline = Install();
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         pipeline.Calls.Clear();
         camera.Render();
         Expect.Equal(1, pipeline.Calls.Count, "Camera.Render calls Render once");
         Expect.Sequence(new[] { camera }, pipeline.Calls[0], "with only that camera, whatever other cameras exist");
-        Expect.Equal(0, CommandWireReader.Take().Length, "no CameraRender is recorded");
+        Expect.Equal(0, GraphicsProbe.Take().Length, "no CameraRender is recorded");
         other.Render();
         Expect.Sequence(new[] { other }, pipeline.Calls[1], "a camera without a target texture renders through it too");
         Remove();
         DestroyCameras(camera, other);
+    }
+
+    private static void RenderBufferTargetsReachTheWorldThroughPipeline(Action<RenderBuffer[], RenderBuffer> bind)
+    {
+        var camera = NewCamera(0);
+        var color = new RenderTexture(16, 16, 0);
+        var depth = new RenderTexture(16, 16, 24);
+        var asset = ScriptableObject.CreateInstance<BufferTargetAsset>();
+        asset.Pipeline.Color = color;
+        asset.Pipeline.Second = new RenderTexture(16, 16, 24);
+        asset.Pipeline.Depth = depth;
+        asset.Pipeline.Bind = bind;
+        DisunityHost.SetRenderPipeline(asset, null);
+        GraphicsProbe.Take();
+        DisunityHost.Step(0.016f);
+        var records = GraphicsProbe.TakeOrdered();
+        Expect.Equal(8, records.Length, "camera setup, command pair and three MRT bindings with clears");
+        Expect.That(records[0].StartsWith("SetupCamera bind=True ", StringComparison.Ordinal)
+            && records[0].Contains($"buffers=[{color.WorldId}]/{depth.WorldId}", StringComparison.Ordinal),
+            $"the camera setup names its explicit color and depth buffers: {records[0]}");
+        Expect.Equal($"SetRenderTarget colors=[Render:{color.WorldId}] depth=Render:{depth.WorldId} mip=0 face=-1 slice=0", records[1],
+            "the command binds its single color/depth pair after camera setup");
+        var second = asset.Pipeline.Second;
+        Expect.Equal($"SetRenderTarget colors=[Render:{second.WorldId},Render:{color.WorldId}] depth=Render:{depth.WorldId} mip=0 face=-1 slice=0",
+            records[2], "the direct binding replaces the submitted pair in color output order");
+        const string clear = "Clear flags=CD color=(0 0 0 0) depth=1 stencil=0";
+        Expect.Equal(clear, records[3], "the next submission clears the new binding");
+        Expect.Equal($"SetRenderTarget colors=[Render:{second.WorldId},Render:{color.WorldId}] depth=- mip=0 face=-1 slice=0",
+            records[4], "the direct default leaves depth unspecified");
+        Expect.Equal(clear, records[5], "the next clear follows the replacement even after the old depth is released");
+        Expect.Equal($"SetRenderTarget colors=[Render:{color.WorldId},Render:{second.WorldId}] depth=None mip=0 face=-1 slice=0",
+            records[6], "the command reverses the outputs and explicitly disables depth");
+        Expect.Equal(clear, records[7], "the last submission clears the reordered targets");
+        Expect.Equal(second.colorBuffer, Graphics.activeColorBuffer, "the first direct output remains active");
+        Expect.Equal(default(RenderBuffer), Graphics.activeDepthBuffer, "the old depth is no longer bound");
+        RenderTexture.active = null;
+        Remove();
+        DestroyCameras(camera);
+    }
+
+    private static void CameraRenderRecordsTheDestinationBeforeBindingAnIntermediate()
+    {
+        var camera = NewCamera(0, enabled: false);
+        var destination = new RenderTexture(16, 16, 0);
+        var intermediate = new RenderTexture(8, 8, 0);
+        var asset = ScriptableObject.CreateInstance<DestinationAsset>();
+        asset.Pipeline.Intermediate = intermediate;
+        DisunityHost.SetRenderPipeline(asset, null);
+        DisunityHost.Step(0.016f);
+        GraphicsProbe.Take();
+        camera.targetTexture = destination;
+        camera.Render();
+        Expect.That(camera.targetTexture == null, "the pipeline clears targetTexture before executing the buffer");
+        var records = GraphicsProbe.Take();
+        Expect.Equal(2, records.Length, "one camera setup and one attachment bind");
+        Expect.That(records[0].StartsWith("SetupCamera bind=False ", StringComparison.Ordinal)
+            && records[0].Contains($"target=Render:{destination.WorldId} ", StringComparison.Ordinal),
+            $"setup carries the recorded destination; got {records[0]}");
+        Expect.Equal($"SetRenderTarget colors=[Render:{intermediate.WorldId}] depth=- mip=0 face=-1 slice=0",
+            records[1], "the intermediate is bound independently");
+        Remove();
+        DestroyCameras(camera);
     }
 
     private static void NestedRenderIsRefused()

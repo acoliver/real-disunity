@@ -8,6 +8,7 @@ using static GraphicsTestSupport;
 /// list the way a host takes it.</summary>
 internal static class CommandBufferExecutionTests
 {
+    [ManagedTest("CommandBufferExecutionTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 134)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -23,6 +24,8 @@ internal static class CommandBufferExecutionTests
             Console.WriteLine("PASS: a RenderTargetIdentifier resolves to a render texture, a temporary, the camera target or none");
             UnsupportedTargetsNameThemselves();
             Console.WriteLine("PASS: a render target with no world form throws NotSupportedException naming it");
+            RenderBufferTargetsAreValidatedBeforeRecording();
+            Console.WriteLine("PASS: explicit color and depth render buffers record in order and invalid buffer tokens record nothing");
             SetRenderTargetOverloads();
             Console.WriteLine("PASS: SetRenderTarget records its colors, depth, mip level, cube face and depth slice for each overload");
             SetRenderTargetCanBeForbidden();
@@ -65,9 +68,9 @@ internal static class CommandBufferExecutionTests
         }
     }
 
-    private static string[] Taken() => CommandWireReader.Take();
+    private static string[] Taken() => GraphicsProbe.Take();
 
-    private static string[] TakenOrdered() => CommandWireReader.TakeOrdered();
+    private static string[] TakenOrdered() => GraphicsProbe.TakeOrdered();
 
     private static RenderTexture Target(int size = 16, int depth = 0)
     {
@@ -199,6 +202,59 @@ internal static class CommandBufferExecutionTests
         Throws<NotSupportedException>(() => buffer.SetGlobalTexture("_T", BuiltinRenderTextureType.Depth), "the camera depth as a texture", "Depth");
         Throws<NotSupportedException>(() => buffer.SetGlobalTexture("_T", BuiltinRenderTextureType.GBuffer1), "a global texture", "GBuffer1");
         Expect.Equal(0, buffer.commandCount, "a refused record leaves the buffer as it was");
+    }
+
+    private static void RenderBufferTargetsAreValidatedBeforeRecording()
+    {
+        var first = Target();
+        var second = Target();
+        var depth = Target(16, 24);
+        var command = new CommandBuffer();
+        command.SetRenderTarget(new RenderTargetIdentifier[] { first.colorBuffer, second.colorBuffer }, depth.depthBuffer);
+        Expect.Equal(0, Taken().Length, "recording a buffer binding leaves world work until execution");
+        Graphics.ExecuteCommandBuffer(command);
+        Same([$"SetRenderTarget colors=[Render:{first.WorldId},Render:{second.WorldId}] depth=Render:{depth.WorldId} mip=0 face=-1 slice=0"],
+            Taken(), "ordered MRT color buffers and a distinct depth buffer");
+        command.Clear();
+        command.SetRenderTarget(new RenderTargetIdentifier(first.colorBuffer, 2, CubemapFace.NegativeZ, 3), depth.depthBuffer);
+        Graphics.ExecuteCommandBuffer(command);
+        Same([$"SetRenderTarget colors=[Render:{first.WorldId}] depth=Render:{depth.WorldId} mip=2 face=5 slice=3"],
+            Taken(), "buffer identifiers retain the selected subresource");
+        command.Clear();
+        command.SetRenderTarget(first.colorBuffer, default(RenderBuffer));
+        Graphics.ExecuteCommandBuffer(command);
+        Same([$"SetRenderTarget colors=[Render:{first.WorldId}] depth=None mip=0 face=-1 slice=0"], Taken(), "a default depth buffer means no depth target");
+        command.Clear();
+        command.ReleaseTemporaryRT(78);
+
+        var stale = Target();
+        var staleColor = stale.colorBuffer;
+        UnityEngine.Object.DestroyImmediate(stale);
+        var forged = first.colorBuffer;
+        forged.m_BufferPtr += 2;
+        var invalid = new RenderBuffer { m_RenderTextureInstanceID = first.GetInstanceID() };
+        var ownerlessDepth = new RenderTargetIdentifier(new RenderBuffer { m_BufferPtr = new IntPtr(2) }, 0, CubemapFace.Unknown, 0);
+        var cases = new (string Name, Action Call)[]
+        {
+            ("default color", () => command.SetRenderTarget(default(RenderBuffer), depth.depthBuffer)),
+            ("invalid token", () => command.SetRenderTarget(invalid, depth.depthBuffer)),
+            ("ownerless non-default depth token", () => command.SetRenderTarget(first.colorBuffer, ownerlessDepth)),
+            ("forged token", () => command.SetRenderTarget(forged, depth.depthBuffer)),
+            ("stale token", () => command.SetRenderTarget(staleColor, depth.depthBuffer)),
+            ("depth token used as color", () => command.SetRenderTarget(depth.depthBuffer, first.depthBuffer)),
+            ("color token used as depth", () => command.SetRenderTarget(first.colorBuffer, depth.colorBuffer)),
+            ("later MRT color token invalid", () => command.SetRenderTarget(new RenderTargetIdentifier[] { first.colorBuffer, default(RenderBuffer) }, depth.depthBuffer)),
+        };
+        foreach (var (name, call) in cases)
+        {
+            Expect.Throws<ArgumentException>(call, name);
+            Expect.Equal(1, command.commandCount, $"{name} leaves existing commands unchanged");
+        }
+        command.Clear();
+        command.SetRenderTarget(first.colorBuffer, depth.depthBuffer);
+        UnityEngine.Object.DestroyImmediate(depth);
+        Throws<InvalidOperationException>(() => Graphics.ExecuteCommandBuffer(command), "a buffer texture destroyed after recording");
+        Expect.Equal(0, Taken().Length, "the destroyed target pair records no world work");
     }
 
     private static void SetRenderTargetOverloads()

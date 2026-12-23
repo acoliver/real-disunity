@@ -3,13 +3,19 @@ use crate::compositor::{FrameInput, PassPlan};
 use worldrunner_render_post::{BorrowedFeature, DrawContext, PrepareContext};
 
 struct PerSample(wgpu::RenderPipeline);
+const _: () = worldrunner_render_post::assert_send_sync::<PerSample>();
 impl PreparedFeature for PerSample {
     fn prepare(&mut self, _: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         Ok(())
     }
-    fn draw(&self, _: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        _: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         pass.set_pipeline(&self.0);
         pass.draw(0..3, 0..1);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 fn per_sample(context: &GpuContext) -> PerSample {
@@ -129,7 +135,7 @@ fn production_snapshots_average_distinct_samples_and_select_nearest_depth() {
             },
         )
         .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     assert_sample_reduction(&context, &renderer, &frame);
 }
 fn assert_sample_reduction(
@@ -223,13 +229,13 @@ fn production_absorption_matches_cpu_with_nonzero_scattering_at_every_supported_
             &frame,
             0.5,
         );
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         let center = 16 * 32 + 16;
         let surface = read(&context, renderer.post_water_depth().unwrap().texture());
         let surface_depth =
             f32::from_le_bytes(surface[center * 4..center * 4 + 4].try_into().unwrap());
         let snapshots = renderer.snapshots.as_ref().unwrap();
-        let opaque = read(&context, &snapshots[0].depth);
+        let opaque = read(&context, snapshots[0].depth());
         let opaque_depth =
             f32::from_le_bytes(opaque[center * 4..center * 4 + 4].try_into().unwrap());
         let output = read(&context, renderer.targets().texture());
@@ -302,10 +308,10 @@ fn animation_changes_refraction_with_identical_scene_and_frame_slot() {
                 &frame,
                 0.5,
             );
-            encoder.finish().submit().unwrap();
+            encoder.finish().submit().unwrap().index().unwrap();
             let snapshot = &renderer.snapshots.as_ref().unwrap()[0];
             upload_snapshot(&context, &snapshot.color, &colors, 8);
-            upload_snapshot(&context, &snapshot.depth, &depths, 4);
+            upload_snapshot(&context, snapshot.depth(), &depths, 4);
             draw_water_slot(&context, &renderer, 0);
             outputs.push(read(&context, renderer.targets().texture()));
         }

@@ -29,6 +29,7 @@ const ABI_SOURCES: &[&str] = &[
     "src/hierarchy.rs",
     "src/callbacks.rs",
     "src/input.rs",
+    "src/input_text.rs",
     "src/input_axes.rs",
     "src/physics.rs",
     "src/physics_materials.rs",
@@ -54,8 +55,11 @@ const ABI_SOURCES: &[&str] = &[
     "src/graphics_snapshot.rs",
     "src/script_messages.rs",
     "src/shadows.rs",
+    "src/shadow_gather.rs",
     "src/presentation_ui.rs",
     "src/presentation_lights.rs",
+    "src/presentation_profile.rs",
+    "src/presentation_camera.rs",
 ];
 
 fn main() {
@@ -78,6 +82,7 @@ fn main() {
     build_errors::generate(&output);
     generate_surface(&output, &sources);
     generate_native_records(&sources);
+    generate_exports(&output, &sources);
     build_layout::generate(&output);
 }
 
@@ -181,4 +186,78 @@ fn revision_function(abi: &str) -> &str {
     let documentation = abi[..start].rfind("\n\n").expect("revision documentation") + 2;
     let end = start + abi[start..].find("\n}\n").expect("function end") + 2;
     &abi[documentation..end]
+}
+
+/// The linker directive section of the export table. Windows MSVC has no export-everything switch,
+/// so an executable exports a function only if a directive names it. The directives sit next to the
+/// pin table, in the same module and so the same object: the object the host's call to
+/// `pinned_export_count` pulls in from the rlib carries both the functions and the directives that
+/// export them, however many codegen units the crate is built with. A target that never links this
+/// object receives no directive, so it needs no flag and cannot fail to resolve a name.
+fn export_directives(names: &mut [String]) -> String {
+    names.sort();
+    let text = names
+        .iter()
+        .map(|name| format!("/EXPORT:{name}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!(
+        "\n/// The `/EXPORT` linker directives, one per exported function, separated by spaces.\nconst EXPORT_DIRECTIVES: &str = {text:?};\n\n#[cfg(all(target_os = \"windows\", target_env = \"msvc\"))]\n#[used]\n#[unsafe(link_section = \".drectve\")]\nstatic EXPORT_SECTION: [u8; EXPORT_DIRECTIVES.len()] = directive_bytes(EXPORT_DIRECTIVES);\n"
+    )
+}
+
+/// The Rust path of the module a source file `src/<name>.rs` declares.
+fn module_path(file: &str) -> String {
+    let name = file
+        .strip_prefix("src/")
+        .and_then(|name| name.strip_suffix(".rs"))
+        .unwrap_or_else(|| panic!("{file}: an ABI source lives at src/<module>.rs"));
+    if name == "lib" {
+        "crate".to_owned()
+    } else {
+        format!("crate::{name}")
+    }
+}
+
+/// Writes the two generated views of the ABI that an executable linking this crate as an rlib
+/// needs: `export_pins.g.rs`, one table entry per exported function so that no export is dropped
+/// or hidden, and `records.g.rs`, a flat re-export of every `#[repr(C)]` record and the error
+/// reasons for the host that calls the exports directly. Both come from the same ABI sources the
+/// surface does, so a new export or record needs no second list.
+fn generate_exports(output: &std::path::Path, sources: &[String]) {
+    let mut pins = Vec::new();
+    let mut names = Vec::new();
+    let mut records = Vec::new();
+    for (file, source) in ABI_SOURCES.iter().copied().zip(sources) {
+        let module = module_path(file);
+        for export in build_abi::exports(file, source) {
+            let name = export.split('(').next().expect("export name").trim();
+            pins.push(format!("{module}::{name}"));
+            names.push(name.to_owned());
+        }
+        for record in build_abi::records(file, source) {
+            records.push(format!("{module}::{}", record.name));
+        }
+        if source.contains("pub enum DisunityErrorReason {") {
+            records.push(format!("{module}::DisunityErrorReason"));
+        }
+    }
+    pins.sort();
+    records.sort();
+    let mut table = format!(
+        "// Generated from the ABI sources by build.rs. Do not edit.\n\n/// The number of exported functions the table pins.\npub(crate) const PINNED: usize = {};\n\n#[used]\nstatic PINS: Pins<PINNED> = Pins([\n",
+        pins.len()
+    );
+    for pin in &pins {
+        table.push_str(&format!("    {pin} as *const (),\n"));
+    }
+    table.push_str("]);\n");
+    table.push_str(&export_directives(&mut names));
+    std::fs::write(output.join("export_pins.g.rs"), table).expect("write the export pins");
+    let mut reexports =
+        String::from("// Generated from the ABI sources by build.rs. Do not edit.\n\n");
+    for record in &records {
+        reexports.push_str(&format!("pub use {record};\n"));
+    }
+    std::fs::write(output.join("records.g.rs"), reexports).expect("write the records");
 }

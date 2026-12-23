@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::{SceneEnvironmentConsumers, SceneSpecularConvention};
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    PassDeclaration, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
+    PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_scene::{
     compositor::{
@@ -61,7 +61,7 @@ impl FrameFeature for ReaderFeature {
     fn plan(
         &self,
         _passes: &mut Vec<PassDeclaration>,
-        _views: &mut Vec<AttachmentView>,
+        _views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         self.seen.lock().unwrap().push(self.environment.current());
         Ok(self.declare())
@@ -77,7 +77,13 @@ impl PreparedFeature for ReaderFeature {
         Ok(())
     }
 
-    fn draw(&self, _context: &DrawContext, _pass: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        _pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 /// The specular intensity the host installs the cube with, which the stock consumers multiply
@@ -110,6 +116,7 @@ fn environment_maps(rig: &Rig) -> (PreparedEnvironmentMaps, wgpu::Texture) {
     let mut encoder = rig.context.submission().begin(device).unwrap();
     let prepared = encode(
         device,
+        rig.context.submission().census(),
         &mut encoder,
         &source,
         EnvironmentPreparation {
@@ -124,7 +131,7 @@ fn environment_maps(rig: &Rig) -> (PreparedEnvironmentMaps, wgpu::Texture) {
         AllocationBudget(4096),
     )
     .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let (cube, lut) = prepared.views().unwrap();
     let maps = PreparedEnvironmentMaps::from_uploaded(
         cube.texture(),

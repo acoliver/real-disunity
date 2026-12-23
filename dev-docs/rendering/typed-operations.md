@@ -1,8 +1,14 @@
 # Typed operations in authored order
 
-`contracts::ResourceRegistry::compile_operations` compiles one list of `TypedOperation` values. Raster passes, fullscreen triangles, compute dispatches, buffer uploads, texture and buffer copies, and readbacks execute in exactly that order. Raster work uses the existing `RasterPass` attachments and validator. Compute declares workgroup counts and checked groups containing sampled or storage textures, uniform buffers and storage buffers. No callback receives a command encoder or queue through this API. The raster draw callback retains the existing render-pass interface.
+`contracts::ResourceRegistry::compile_operations` takes ownership of a `Vec<TypedOperation>` and validates its access declarations in place. Raster passes, fullscreen triangles, compute dispatches, buffer uploads, texture and buffer copies, and readbacks execute in exactly that order. Raster work uses the existing `RasterPass` attachments and validator. Compute declares workgroup counts and checked groups containing sampled or storage textures, uniform buffers and storage buffers. No callback receives a command encoder or queue through this API. The raster draw callback retains the existing render-pass interface.
 
 Each operation has a semantic `RasterId`, consisting of a `StageId` and authored occurrence. IDs must be unique within the list. `CompiledOperations::encode` accepts an optional `PassTimer`; results use `PassId::Operation` with that identity. Render and compute timestamps use pass boundaries. Copies and uploads use empty compute passes around the transfer when timing is enabled, avoiding a requirement for encoder timestamp support. Existing stock stage identities and stock execution remain unchanged.
+
+## Unused outputs
+
+`CompiledOperations::unused_outputs` walks the packet backward from detached consumers. It reports an operation only when all writes are frame-local, unleased and unobserved. Pass keys for any local targets visible to other packets, callbacks, captures or presentation. A later complete overwrite can hide a result. Partial coverage and storage writes leave possible consumers live. Even a candidate still counts as a reader of its own inputs.
+
+Readbacks remain observable and a raw raster callback suppresses the whole report. The diagnostic does not model every shader side effect or timing boundary. It never skips an operation. Inspect each reported ID before changing the authored schedule.
 
 ## Buffer identity and checked bindings
 
@@ -14,10 +20,34 @@ The raster-only `compile` entry point rejects buffer groups because it has no bu
 
 ## Transfers and subresources
 
+A sampled dispatch binds the whole texture view. Its read declarations partition that view by version: contiguous layers share a declaration, and adjacent whole mip levels with the same version share one as well. A uniform texture uses the binding view itself. After a partial copy, binding validation still requires coverage of every mip, layer and aspect in the bound view, and version validation checks each subresource against its own producer.
+
 `view_dimension` creates actual D2, D2Array, Cube and CubeArray views. Cube views require six square layers; cube arrays require a multiple of six. Copies address a single mip and the selected layer range, including cube faces and nonzero mips. Copy origins are relative to the selected mip's XY extent; the Z origin comes from the selected layers. Copies retain block alignment and bounds checks. Texture-to-buffer and buffer-to-texture operations declare byte offsets, row pitch and rows per image, with aligned encoder-copy pitches and sufficient destination or source capacity.
 
 `TextureCopy::whole` selects the physical, block-rounded mip extent. Compressed copy extents must be block multiples, including mips smaller than one block. Depth/stencil copies require full XY extents; buffer transfers also enforce direction-specific aspect restrictions. Buffer versions cover only copied rows, preserving row padding, image gaps and unused capacity. Partial destination rectangles require `before` and fully initialized prior subresources. Validity remains conservative at mip/layer/aspect granularity; the compiler does not infer initialization of individual rectangles. Buffer uploads freeze their bytes in immutable staging only after the complete list validates. Encoding copies that staging at the authored position, so scratch-uniform updates can occur between dependent dispatches or draws in one submission. There are no queue writes or implicit hoisting.
 
 Readback variants require caller-owned MAP_READ staging registered as writable buffers. Submit the encoded commands before `AsyncReadback::begin`. The host drives `device.poll(Poll)` and calls `try_read`, which returns immediately with either no completion, native bytes or a typed mapping error. Dropping an unfinished reader unmaps without waiting. A caller must not map the same staging buffer twice, reuse it while mapped, or drop its submission ownership prematurely.
 
-Compilation checks the whole recipe before staging allocation. Encoding checks every referenced generation before recording commands. As with raster compilation, version state is local to one compiled list; submission ownership, cross-frame publication, retirement and cancellation are separate contracts. Supplied cascade matrices remain sufficient for shadow casters. Generic caster collection is deferred.
+Compilation checks the whole recipe before upload staging allocation. Texture access validation resolves each view before usage and hazard checks, then checks producer versions in declaration order. The resolved allocations are local to that validation. Encoding checks every referenced generation before recording commands. As with raster compilation, version state is local to one compiled list; submission ownership, cross-frame publication, retirement and cancellation are separate contracts. Supplied cascade matrices remain sufficient for shadow casters. Generic caster collection is deferred.
+
+## Retained offscreen terminal readback
+
+`PlayerGpu::frame_for_viewer_with_terminal` opts in for one retained packet. It uses the same snapshot and optional UI join as ordinary viewer delivery, requires the exact Play screen export as `GAME_SCREEN`, and returns the pending packet and its staging image. The caller must offer the same native texture as the viewer's game screen. The retained viewer owns admission, encoding and submission. Replacing a pending packet can leave it unexecuted; map the staging image only after confirming its own packet was submitted.
+
+Unity offscreen assembly freezes the raw screen color cell and its packet-local writer ancestry after constant uploads and ordinary typed work have been planned. The producer appends exactly one terminal texture readback. It uses the first build and never retries with omitted work. It refuses screen contents without a proven packet-local writer, including pixels whose contents depend on an unproved draw or imported contents.
+
+Common admission compares the producer's frozen roster with the compiled operation list, accounts for any registered diagnostic gaps, and checks the mapped writer path, terminal copy and exclusive indexed staging writes before retaining the packet. `AdmittedOffscreen::ordinary_operation_indices` exposes the validated map for the observed packet. Detached later reads have no operation index. Ordinary packets carry no observation map.
+
+### Selected authored color writer
+
+Play's test-support `play_player_windowless_authored_producer` selects one zero-based ordinal in the original host snapshot of the specified capture frame. The caller supplies the expected `OffscreenWork` and color slot, texture and mip. Selection requires full work equality at that ordinal and an indexed `DrawMesh` with an explicit pass. UI-appended work is ineligible. Authored resolves are unsupported. The authored ordinal, adapted record index, original typed index and admitted index are distinct.
+
+The observation uses the verified ordinary-to-admitted map to prove a nonempty indexed draw with a nonzero slot write mask and a checked `Store` of one single-sample color cell. It reports the allocation ID and generation, mip, layer, aspect and build-local version. The first later event is an ordinary indexed copy that reads the entire cell at that exact version, or a write that overlaps the physical cell. An overlapping write counts through a different allocation key on the same native texture, including when it discards the result. A write wins if the same operation also has an exact copy source. The event has its own typed ID and both operation positions. Inserted diagnostics, detached reads and terminal staging are excluded.
+
+Existing build, admission, receipt and missing-image errors take precedence. Play releases the diagnostic with the original image and enqueue ticket. Adaptation refusal, producer refusal, `MissingObservation` and `UnsettledObservation` preserve the original capture. Enqueue does not establish GPU completion, mapping, or pixel contents. The focused CPU tests cover adaptation, value-only resolution and release using a mock receipt. The checked GPU projection is a separate admission step.
+
+## Allocation intervals
+
+Before retiring a packet, call `packet.resource_intervals(&registry)?`. The report groups all versions and subranges of a physical key. Each interval includes both endpoints. Index zero is the first operation and index `packet.operations().len()` represents all trailing reads. The registry supplies lifetimes and lease status and rejects stale views and expired leases. The peak counts declared spans in this packet, independent of allocation size and residency outside the packet.
+
+`disjoint_locals()` enumerates nonoverlapping pairs of unleased frame-local textures or buffers on demand. A lease protects the allocation beyond its declared span. Treat the reported pairs as candidates only. Check descriptor compatibility, initial contents, uses outside the packet and in-flight owners before sharing storage. No analysis runs during normal encoding.

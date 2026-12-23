@@ -1,10 +1,8 @@
 //! Choosing a program's compiled variant from the enabled keywords.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use worldrunner_unity_serialized::shader_program::PlayerSubProgram;
-
-use crate::variant::{self as neutral, FeatureId, FeatureSet, UnknownFeatures};
 
 /// No variant matches the enabled keywords.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -14,8 +12,8 @@ pub enum VariantError {
 }
 
 /// The variant whose keyword set equals the enabled keywords the stage declares, together with
-/// the default of each required group the enabled keywords leave out (see [`group_defaults`]). A
-/// keyword the stage does not declare is ignored.
+/// the default of each required group the enabled keywords leave out. A keyword the stage does
+/// not declare is ignored.
 ///
 /// When a variant has exactly the enabled set, every required group already has an enabled
 /// member, since each variant holds one member of every such group, so the defaults add nothing
@@ -30,32 +28,68 @@ pub fn select_variant<'a, V>(
     declared: &[u16],
     enabled: &BTreeSet<u16>,
 ) -> Result<&'a V, VariantError> {
-    let sets: Vec<&[u16]> = variants.iter().map(&keywords).collect();
-    let completed: BTreeSet<u16> = enabled
-        .union(&group_defaults(&sets, enabled))
+    let entries = variants.iter().map(|variant| (keywords(variant), variant));
+    VariantTable::new(entries, declared.iter().copied())
+        .select(enabled)
         .copied()
-        .collect();
-    let features =
-        |indices: &[u16]| -> FeatureSet { indices.iter().map(|index| feature(*index)).collect() };
-    let enabled_features: FeatureSet = completed.iter().map(|index| feature(*index)).collect();
-    neutral::select_variant(
-        variants,
-        |variant| features(keywords(variant)),
-        &features(declared),
-        &enabled_features,
-        UnknownFeatures::Ignore,
-    )
-    .map_err(|_| VariantError::NoMatch {
-        wanted: enabled
-            .iter()
-            .copied()
-            .filter(|keyword| declared.contains(keyword))
-            .collect(),
-        available: variants.len(),
-    })
 }
 
-/// The first keyword of each required group that none of the `enabled` keywords belongs to.
+/// A pass's variants indexed by exact keyword set, with the required groups ready to complete
+/// the caller's enabled keywords. Duplicate sets select the first variant in the source list.
+pub(super) struct VariantTable<P> {
+    declared: BTreeSet<u16>,
+    groups: Vec<BTreeSet<u16>>,
+    variants: BTreeMap<BTreeSet<u16>, P>,
+    available: usize,
+}
+
+impl<P> VariantTable<P> {
+    pub(super) fn new<'a>(
+        entries: impl Iterator<Item = (&'a [u16], P)>,
+        declared: impl IntoIterator<Item = u16>,
+    ) -> Self {
+        let entries: Vec<_> = entries.collect();
+        let sets: Vec<_> = entries.iter().map(|(set, _)| *set).collect();
+        let groups = required_groups(&sets);
+        let available = entries.len();
+        let mut variants = BTreeMap::new();
+        for (set, program) in entries {
+            variants
+                .entry(set.iter().copied().collect())
+                .or_insert(program);
+        }
+        Self {
+            declared: declared.into_iter().collect(),
+            groups,
+            variants,
+            available,
+        }
+    }
+
+    pub(super) fn declared(&self) -> &BTreeSet<u16> {
+        &self.declared
+    }
+
+    pub(super) fn select(&self, enabled: &BTreeSet<u16>) -> Result<&P, VariantError> {
+        let wanted = || enabled.intersection(&self.declared).copied();
+        let mut completed: BTreeSet<_> = wanted().collect();
+        completed.extend(
+            self.groups
+                .iter()
+                .filter(|group| group.is_disjoint(enabled))
+                .filter_map(|group| group.first().copied())
+                .filter(|keyword| self.declared.contains(keyword)),
+        );
+        self.variants
+            .get(&completed)
+            .ok_or_else(|| VariantError::NoMatch {
+                wanted: wanted().collect(),
+                available: self.available,
+            })
+    }
+}
+
+/// The groups of which every variant must take one keyword.
 ///
 /// A required group is two or more keywords that never occur together and of which every
 /// variant has exactly one, such as `_MAIN_LIGHT_SHADOWS` and `_MAIN_LIGHT_SHADOWS_CASCADE` in
@@ -66,16 +100,14 @@ pub fn select_variant<'a, V>(
 /// keyword of each group and no other keyword. A keyword that every variant carries is a group
 /// of one and a choice nobody makes, so it gets no default, and a group some variant lacks has
 /// an off state of its own.
-fn group_defaults(sets: &[&[u16]], enabled: &BTreeSet<u16>) -> BTreeSet<u16> {
+fn required_groups(sets: &[&[u16]]) -> Vec<BTreeSet<u16>> {
     let Some(first) = sets.first() else {
-        return BTreeSet::new();
+        return Vec::new();
     };
     let declared: BTreeSet<u16> = sets.iter().flat_map(|set| set.iter().copied()).collect();
     first
         .iter()
         .filter_map(|&keyword| required_group(sets, &declared, keyword))
-        .filter(|group| group.is_disjoint(enabled))
-        .filter_map(|group| group.first().copied())
         .collect()
 }
 
@@ -97,11 +129,6 @@ fn required_group(
         .iter()
         .all(|set| set.iter().filter(|member| group.contains(member)).count() == 1);
     (group.len() > 1 && one_each).then_some(group)
-}
-
-/// A keyword index as the feature it stands for.
-fn feature(index: u16) -> FeatureId {
-    FeatureId::new(index.to_string())
 }
 
 /// The keywords the player variants differ by: the ones they use.

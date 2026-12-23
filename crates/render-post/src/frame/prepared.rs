@@ -11,7 +11,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use super::{AttachmentView, FrameError, PrepareContext, ResourceRef, Staged};
+use super::{AttachmentView, FrameError, PassDeclaration, PrepareContext, ResourceRef, Staged};
 
 /// Commands a feature prepared in full: everything that can fail was checked when the value was
 /// made, so recording them can only record.
@@ -164,7 +164,7 @@ impl AttachmentView {
     }
 }
 
-impl PrepareContext<'_> {
+impl<'a> PrepareContext<'a> {
     /// Stages `commands`, recorded after the copies, dispatches and commands staged before it and
     /// labelled `label` ([`PreparedCommands::record`]). Calls `commands.retain` first.
     ///
@@ -247,21 +247,18 @@ impl PrepareContext<'_> {
     ) -> Result<(), FrameError> {
         let mut written = Vec::new();
         for write in writes {
-            let on_texture: Vec<ResourceRef> = self
-                .views
-                .iter()
-                .filter(|view| *view.texture() == write.texture)
-                .map(AttachmentView::resource)
-                .collect();
-            let Some(&named) = on_texture.first() else {
+            let on_texture = self.views_of(&write.texture);
+            let Some(&first) = on_texture.first() else {
                 continue;
             };
+            let named = self.views[first].resource();
             for mip in write.mips.clone() {
                 for layer in write.layers.clone() {
                     let shown = on_texture
                         .iter()
+                        .map(|&position| self.views[position].resource())
                         .find(|view| view.mip == mip && view.layer == layer);
-                    written.push(shown.copied().unwrap_or(ResourceRef {
+                    written.push(shown.unwrap_or(ResourceRef {
                         mip,
                         layer,
                         ..named
@@ -308,16 +305,17 @@ impl PrepareContext<'_> {
         self.preparing = true;
     }
 
-    /// Opens the features' preparation of the validated `plan`, after the passes of its geometry
-    /// prefix that `completed` names, with what each pass samples as `raster` compiled it.
+    /// Opens preparation with the validated feature passes and their compiled sampled reads,
+    /// after the geometry prefix entries that `completed` names.
     pub(crate) fn open_preparation_of(
         &mut self,
-        plan: &crate::FramePlan<'_>,
+        views: &[AttachmentView],
+        passes: &'a [PassDeclaration],
         completed: &[crate::PassEntry],
         raster: &crate::contracts::StockRaster,
     ) {
-        self.set_views(plan.views);
-        self.set_passes(plan.passes);
+        self.set_views(views);
+        self.set_passes(passes);
         self.sampled = raster.sampled_reads().to_vec();
         self.set_completed_prefix(completed);
         self.open_preparation();
@@ -368,3 +366,7 @@ pub(super) fn record_in_pass(
         .record_in_pass(pass, label)
         .map_err(|refusal| FrameError::PreparedRefused { label, refusal })
 }
+
+#[cfg(test)]
+#[path = "check_writes_tests.rs"]
+mod check_writes_tests;

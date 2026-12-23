@@ -43,6 +43,7 @@ use super::{
     residency::{PendingPage, ResidentPages},
     selection::PageKey,
 };
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_plan::{SceneResources, SceneTerrain, TerrainPageSettings};
 use worldrunner_render_post::{
     StageId,
@@ -97,8 +98,17 @@ impl LayeredGpuSource {
         source::encode(terrain, resources)
     }
 
+    /// Drops the GPU copies this source keeps for `device`. Holders of a copy keep it alive, so
+    /// the copy's bytes leave the census once the last holder drops.
+    pub(crate) fn release_resident(&self, device: &wgpu::Device) {
+        self.resident
+            .lock()
+            .expect("source residency lock")
+            .remove(device);
+    }
+
     pub fn input_bytes(&self) -> u64 {
-        (self.parameters.len() + self.grid.len() + self.images.len()) as u64
+        (self.parameters.len() + self.grid.len().next_multiple_of(4) + self.images.len()) as u64
             + textures::payload_bytes(&self.arrays)
     }
 
@@ -122,7 +132,7 @@ impl LayeredGpuSource {
         let mut registry = ResourceRegistry::default();
         let (output, producers) = self.operations_for(
             device,
-            cache.queue(),
+            cache.authority(),
             &mut registry,
             PageSamples {
                 positions: &positions.0,
@@ -174,13 +184,13 @@ impl LayeredGpuSource {
     pub fn operations(
         &self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        authority: &SubmissionAuthority,
         registry: &mut ResourceRegistry,
         positions: &[[f32; 2]],
     ) -> Result<(BufferView, Vec<TypedOperation>), LayeredGpuError> {
         self.operations_for(
             device,
-            queue,
+            authority,
             registry,
             PageSamples {
                 positions,
@@ -192,14 +202,14 @@ impl LayeredGpuSource {
     fn operations_for(
         &self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        authority: &SubmissionAuthority,
         registry: &mut ResourceRegistry,
         samples: PageSamples<'_>,
     ) -> Result<(BufferView, Vec<TypedOperation>), LayeredGpuError> {
         let positions = samples.positions;
         self.validate_positions(device, positions.len() as u64)?;
         assert!(!positions.is_empty() && positions.iter().flatten().all(|v| v.is_finite()));
-        let mut views = self.import_source(device, queue, registry)?;
+        let mut views = self.import_source(device, authority, registry)?;
         for size in Self::buffer_sizes(positions.len() as u64) {
             views.push(allocate(device, registry, size)?);
         }
@@ -234,7 +244,7 @@ impl LayeredGpuSource {
             id("layered material composition"),
             TypedWork::Compute {
                 pipeline,
-                bindings: vec![group],
+                bindings: vec![(0, group)],
                 workgroups: [
                     u32::try_from(positions.len())
                         .expect("position count")

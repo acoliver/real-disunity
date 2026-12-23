@@ -1,6 +1,5 @@
 mod bias;
 mod cascades;
-mod caster_route;
 mod census_capture;
 mod census_capture_errors;
 mod census_tests;
@@ -21,11 +20,10 @@ mod hdr;
 mod independent;
 mod jitter;
 mod lighting_terms;
-mod observations;
+mod object_records;
 mod receiver;
 mod retained;
 mod sampling;
-mod sampling_cost;
 mod scheduler;
 mod sdsm;
 mod selection;
@@ -35,7 +33,6 @@ mod streaming;
 mod subresources;
 mod terms;
 mod terrain;
-mod terrain_receiver_images;
 mod toggle;
 mod upload_staging;
 mod validation;
@@ -627,7 +624,7 @@ impl HdrScheduler {
             })
             .unwrap();
         target
-            .read_encoded(context, prepared.submit().unwrap())
+            .read_encoded(context, prepared.submit().unwrap().index().unwrap())
             .unwrap()
     }
 
@@ -642,7 +639,7 @@ impl HdrScheduler {
             })
             .unwrap();
         target
-            .read_encoded(context, prepared.submit().unwrap())
+            .read_encoded(context, prepared.submit().unwrap().index().unwrap())
             .unwrap()
     }
 }
@@ -710,7 +707,7 @@ fn render_views(
             renderer.encode_with(context, view, attachments, encoder, scheduler)
         })
         .map_err(worldrunner_render_gpu::submission::PrepareError::into_error)?;
-    prepared.submit()?;
+    prepared.submit()?.index()?;
     Ok(())
 }
 

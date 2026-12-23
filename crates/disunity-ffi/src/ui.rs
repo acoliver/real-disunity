@@ -2,11 +2,13 @@
 use crate::{
     DisunityResult,
     callbacks::mutate,
+    object_api::DisunityTransform,
     physics::{component, create},
+    presentation::DisunityMatrix,
 };
 use glam::{UVec2, Vec2};
 use worldrunner_world_simulation::{
-    ComponentDesc,
+    ComponentDesc, ComponentHandle, WorldError,
     ui::{Canvas, CanvasMode, RectTransform, TextRun},
 };
 
@@ -30,7 +32,8 @@ pub struct DisunityRect {
 pub struct DisunityCanvas {
     pub mode: u32,
     pub enabled: u32,
-    pub camera: u64,
+    pub camera_component: u64,
+    /// Zero binds the canvas plane to the camera's live orthographic size; positive values are explicit.
     pub orthographic_size: f32,
     pub plane_distance: f32,
     pub sorting_order: i32,
@@ -214,7 +217,14 @@ fn canvas(
     let mode = match v.mode {
         0 => CanvasMode::ScreenSpaceOverlay,
         1 => CanvasMode::ScreenSpaceCamera {
-            camera: s.object(v.camera)?,
+            camera: if v.camera_component == 0 {
+                match stale_canvas_camera(s, current) {
+                    Some(camera) => camera,
+                    None => crate::camera::camera(s, 0)?.0,
+                }
+            } else {
+                crate::camera::camera(s, v.camera_component)?.0
+            },
             orthographic_size: v.orthographic_size,
             plane_distance: v.plane_distance,
         },
@@ -232,6 +242,19 @@ fn canvas(
         reference_pixels_per_unit: v.reference_pixels_per_unit,
         ..current
     })
+}
+
+fn stale_canvas_camera(s: &crate::store::Session, current: Canvas) -> Option<ComponentHandle> {
+    let CanvasMode::ScreenSpaceCamera { camera, .. } = current.mode else {
+        return None;
+    };
+    (s.dispatch.components.identity_of(camera).is_none()
+        && s.dispatch.components.get(&0).is_none()
+        && matches!(
+            s.native.component(camera),
+            Err(WorldError::StaleComponent(_))
+        ))
+    .then_some(camera)
 }
 
 /// # Safety
@@ -284,7 +307,7 @@ pub unsafe extern "C" fn disunity_canvas_read(
                 plane_distance,
             } => {
                 v.mode = 1;
-                v.camera = s.objects.id_of(camera).ok_or("camera binding missing")?;
+                v.camera_component = s.dispatch.components.identity_of(camera).unwrap_or(0);
                 v.orthographic_size = orthographic_size;
                 v.plane_distance = plane_distance;
             }
@@ -388,12 +411,14 @@ pub unsafe extern "C" fn disunity_ui_rect(
     if output.is_null() {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |s| {
-        let r = s
+    let mut camera_bound = false;
+    let mut result = mutate(world, |s| {
+        let (r, uses_camera) = s
             .native
-            .ui_extent(UVec2::new(width, height), s.object(object)?)
+            .ui_extent_for_read(UVec2::new(width, height), s.object(object)?)
             .map_err(crate::errors::AbiError::from)?
             .ok_or("UI rectangle needs a RectTransform")?;
+        camera_bound = uses_camera;
         unsafe {
             *output = DisunityRect {
                 size_x: r.size.x,
@@ -404,5 +429,174 @@ pub unsafe extern "C" fn disunity_ui_rect(
             }
         };
         Ok(())
+    });
+    if camera_bound {
+        result.detail = 1;
+    }
+    result
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DisunityRectSizeChange {
+    pub owner: u64,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// Watches an owner, including one that has yet to acquire a RectTransform.
+#[unsafe(no_mangle)]
+pub extern "C" fn disunity_ui_watch_rect_size(
+    world: u64,
+    owner: u64,
+    watch: u32,
+) -> DisunityResult {
+    mutate(world, |s| {
+        match watch {
+            0 => {
+                if let Some(&object) = s.objects.get(&owner) {
+                    s.native.watch_rect_size(object, false);
+                }
+            }
+            1 => s.native.watch_rect_size(s.object(owner)?, true),
+            _ => return Err("rectangle watch must be zero or one".into()),
+        }
+        Ok(())
     })
 }
+
+/// A null output snapshots the dirty set; a non-null output copies that snapshot.
+/// An undersized copy reports the required count without consuming the snapshot.
+/// # Safety
+/// `written` is writable for one count. Non-null `output` is writable for `capacity` records
+/// and does not overlap `written`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_ui_take_rect_size_changes(
+    world: u64,
+    width: u32,
+    height: u32,
+    output: *mut DisunityRectSizeChange,
+    capacity: u32,
+    written: *mut u32,
+) -> DisunityResult {
+    if written.is_null() || (output.is_null() && capacity != 0) {
+        return DisunityResult::invalid_argument();
+    }
+    let mut short = false;
+    let result = mutate(world, |s| {
+        if output.is_null() && s.rect_size_snapshot.is_empty() {
+            collect_rect_size_changes(s, UVec2::new(width, height))?;
+        }
+        let rows = &mut s.rect_size_snapshot;
+        unsafe {
+            *written = u32::try_from(rows.len()).map_err(|_| "rectangle change count overflow")?
+        };
+        if !output.is_null() {
+            short = (capacity as usize) < rows.len();
+            if !short {
+                unsafe { std::ptr::copy_nonoverlapping(rows.as_ptr(), output, rows.len()) };
+                rows.clear();
+            }
+        }
+        Ok(())
+    });
+    if short {
+        DisunityResult { code: 2, detail: 0 }
+    } else {
+        result
+    }
+}
+
+fn collect_rect_size_changes(
+    s: &mut crate::store::Session,
+    viewport: UVec2,
+) -> Result<(), crate::errors::AbiError> {
+    let mut failure = None;
+    s.native
+        .take_rect_size_changes(viewport, |owner, size| match size {
+            Ok(size) => {
+                if let Some(owner) = s.objects.id_of(owner) {
+                    s.rect_size_snapshot.push(DisunityRectSizeChange {
+                        owner,
+                        width: size.x,
+                        height: size.y,
+                    });
+                }
+            }
+            Err(error) => {
+                failure.get_or_insert(error);
+            }
+        })?;
+    failure.map_or(Ok(()), |error| Err(error.into()))
+}
+
+/// Reads the draw rank of the canvas's root. Inactive canvases have rank -1.
+/// # Safety
+/// Output is writable for one integer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_canvas_render_order(
+    world: u64,
+    handle: u64,
+    output: *mut i32,
+) -> DisunityResult {
+    if output.is_null() {
+        return DisunityResult::invalid_argument();
+    }
+    mutate(world, |s| {
+        let rank = s.native.canvas_render_order(component(s, handle)?)?;
+        unsafe { *output = rank };
+        Ok(())
+    })
+}
+
+/// Reads the native layout pose of a root camera canvas. Zero scale means no camera plane.
+/// # Safety
+/// Output is writable for one transform record.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_ui_camera_canvas_pose(
+    world: u64,
+    object: u64,
+    width: u32,
+    height: u32,
+    output: *mut DisunityTransform,
+) -> DisunityResult {
+    if output.is_null() {
+        return DisunityResult::invalid_argument();
+    }
+    mutate(world, |s| {
+        let pose = s
+            .native
+            .ui_camera_canvas_pose(UVec2::new(width, height), s.object(object)?)?;
+        let value = pose.map_or_else(DisunityTransform::default, DisunityTransform::from);
+        unsafe { *output = value };
+        Ok(())
+    })
+}
+
+/// Reads the layout matrix for a rectangle on an active camera canvas. A zero matrix means absent.
+/// # Safety
+/// Output is writable for one matrix record.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_ui_camera_rect_matrix(
+    world: u64,
+    object: u64,
+    width: u32,
+    height: u32,
+    output: *mut DisunityMatrix,
+) -> DisunityResult {
+    if output.is_null() {
+        return DisunityResult::invalid_argument();
+    }
+    mutate(world, |s| {
+        let matrix = s
+            .native
+            .ui_camera_rect_matrix(UVec2::new(width, height), s.object(object)?)?;
+        let value = matrix.map_or_else(DisunityMatrix::default, |m| m.to_cols_array().into());
+        unsafe { *output = value };
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+#[path = "ui/canvas_binding_tests.rs"]
+mod canvas_binding_tests;

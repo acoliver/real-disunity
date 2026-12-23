@@ -2,9 +2,16 @@
 mod fullscreen;
 mod geometry;
 pub use geometry::{DrawGeometry, IndexBinding};
+mod admit_memo;
+mod draw_bundles;
 mod draws;
+pub mod encode_stats;
+pub use encode_stats::{EncodeStats, take as take_encode_stats};
+pub mod intervals;
 mod layout_limits;
 mod leases;
+mod pass_state;
+pub use draw_bundles::DrawRecording;
 pub use draws::CheckedDraw;
 mod capture;
 pub use capture::CompiledCapture;
@@ -12,30 +19,56 @@ mod async_readback;
 mod bindings;
 mod samplers;
 pub use samplers::{CheckedSampler, SamplerBinding};
+#[cfg(test)]
+mod binding_cost_tests;
 mod buffer_bindings;
 mod buffer_scopes;
 mod buffers;
 mod declared_texture;
+pub mod dependencies;
+#[cfg(test)]
+mod layout_cost_tests;
 mod operation_validation;
 mod operations;
+mod run_summary;
+#[cfg(feature = "test-support")]
+pub(crate) use operations::native_trace::ProgramTrace;
 mod raster;
 mod registry;
+#[cfg(test)]
+mod registry_tests;
+mod texture_hazards;
+#[cfg(test)]
+mod view_cache_tests;
 pub use declared_texture::DeclaredTexture;
 pub(crate) mod stock;
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub mod texture_validation_test_support;
 mod transfers;
+pub mod unused;
 mod validation;
 
 use std::ops::Range;
 
 pub use async_readback::AsyncReadback;
+#[cfg(feature = "test-support")]
+pub use async_readback::paired_map::{MapFault, PairedMaps};
 pub use bindings::{CheckedBindings, TextureBinding, TextureBindingKind};
-pub use buffer_bindings::{BufferBinding, BufferBindingKind};
+pub use buffer_bindings::{BufferBinding, BufferBindingKind, ReflectedBindings};
 pub use buffers::{BufferUse, BufferUseKind, BufferView};
 pub use fullscreen::{FullscreenVertices, VertexStream};
 pub use operations::{CompiledOperations, TypedOperation, TypedWork};
+#[cfg(feature = "test-support")]
+pub use operations::{
+    NativeDrawCommand, NativeOperationKind, NativeOperationRow, NativeTextureBufferCopy,
+    NativeTrace, OriginalTraceError, with_original_trace,
+};
 pub(crate) use raster::StockRaster;
 pub use raster::{ColorAttachment, CompiledRaster, DepthAttachment, RasterId, RasterPass};
-pub use registry::ResourceRegistry;
+#[cfg(feature = "test-support")]
+pub use raster::{StockCopyDraw, StockDraw, StockEncoderWitness};
+pub use registry::{ResourceImportKeys, ResourceRegistry};
 pub use transfers::TextureCopy;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -60,7 +93,7 @@ pub enum ResourceLifetime {
 }
 
 /// Meaning at an exchange boundary, without prescribing a material layout.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Semantic {
     Unspecified,
     LinearColor,
@@ -142,7 +175,7 @@ impl CheckedView {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AccessMode {
     Read,
     Write,

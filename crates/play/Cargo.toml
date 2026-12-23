@@ -7,16 +7,25 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+test-support = ["worldrunner-scene-viewer/test-support"]
+
 [dependencies]
+blake3.workspace = true
 glam.workspace = true
 png.workspace = true
+rustc-hash.workspace = true
+rustix = { workspace = true, features = ["event"] }
 pollster.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+tempfile.workspace = true
 thiserror.workspace = true
 wgpu.workspace = true
 worldrunner-camera = { path = "../camera" }
 worldrunner-disunity-runtime = { path = "../disunity-runtime" }
 worldrunner-original-games = { path = "../original-games" }
+worldrunner-render-post = { path = "../render-post" }
 worldrunner-render-gpu = { path = "../render-gpu" }
 worldrunner-render-plan = { path = "../render-plan", features = ["simulation"] }
 worldrunner-render-program = { path = "../render-program", features = ["unity"] }
@@ -27,10 +36,15 @@ worldrunner-unity-serialized = { path = "../unity-serialized" }
 worldrunner-world-simulation = { path = "../world-simulation" }
 
 [dev-dependencies]
-tempfile.workspace = true
+allocation-counter = "0.8.1"
+wgpu = { workspace = true, features = ["noop"] }
+worldrunner-disunity-ffi = { path = "../disunity-ffi" }
 worldrunner-render-gpu = { path = "../render-gpu", features = ["test-support"] }
 worldrunner-render-program = { path = "../render-program", features = ["unity", "test-support"] }
 worldrunner-scene-viewer = { path = "../scene-viewer", features = ["test-support"] }
+# The one engine image runs the world in test builds, so the mesh-extraction cross-check the
+# fixture library used to enable applies to the test executable itself.
+worldrunner-world-simulation = { path = "../world-simulation", features = ["verify-mesh-extraction"] }
 
 [[bin]]
 name = "play"

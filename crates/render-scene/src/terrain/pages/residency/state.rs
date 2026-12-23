@@ -1,9 +1,10 @@
 use super::{PageCacheError, PageKey};
 use std::{
-    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
-    rc::Rc,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use worldrunner_render_gpu::submission::{Publications, SubmissionAuthority, capture::WriteKey};
 #[cfg(test)]
@@ -48,7 +49,7 @@ pub(in crate::terrain::pages) struct PageState {
     frames: Vec<u64>,
     authority: SubmissionAuthority,
     #[cfg(test)]
-    slot_inspections: std::cell::Cell<usize>,
+    slot_inspections: crossbeam_utils::atomic::AtomicCell<usize>,
 }
 impl PageState {
     pub fn new(slots: u32, maximum_uploads: u64, authority: &SubmissionAuthority) -> Self {
@@ -67,7 +68,7 @@ impl PageState {
             frames: Vec::new(),
             authority: authority.clone(),
             #[cfg(test)]
-            slot_inspections: std::cell::Cell::new(0),
+            slot_inspections: crossbeam_utils::atomic::AtomicCell::new(0),
         }
     }
     pub fn scratch_available(&mut self) -> bool {
@@ -218,14 +219,14 @@ impl PageState {
 
 /// Reservation owns cancellation cleanup. Only the GPU encoding path can publish it.
 pub struct PendingPage {
-    state: Rc<RefCell<PageState>>,
+    state: Arc<parking_lot::RwLock<PageState>>,
     transaction: Publications,
     page: ResidentPage,
     submitted: bool,
 }
 impl PendingPage {
     pub(super) fn new(
-        state: Rc<RefCell<PageState>>,
+        state: Arc<parking_lot::RwLock<PageState>>,
         transaction: Publications,
         page: ResidentPage,
     ) -> Self {
@@ -246,7 +247,7 @@ impl PendingPage {
     pub(in crate::terrain::pages) fn validate(
         &self,
         encoder: &wgpu::CommandEncoder,
-        state: &Rc<RefCell<PageState>>,
+        state: &Arc<parking_lot::RwLock<PageState>>,
     ) -> Result<(), PageCacheError> {
         let transaction = Publications::for_encoder(encoder)?;
         if !transaction.same_transaction(&self.transaction) {
@@ -254,7 +255,7 @@ impl PendingPage {
                 worldrunner_render_gpu::submission::TransactionError::ForeignEncoder.into(),
             );
         }
-        if !Rc::ptr_eq(&self.state, state) || !self.state.borrow().matches(self.page) {
+        if !Arc::ptr_eq(&self.state, state) || !self.state.read().matches(self.page) {
             return Err(PageCacheError::Address);
         }
         Ok(())
@@ -271,7 +272,7 @@ impl PendingPage {
         }
         transaction.stage_write(WriteKey::Resident(self.page.cache), move || {
             self.submitted = true;
-            let mut state = self.state.borrow_mut();
+            let mut state = self.state.write();
             let serial = state.authority.submitted_serial();
             state.uploads.insert(self.page.token, Some(serial));
             if state.matches(self.page) {
@@ -286,7 +287,7 @@ impl PendingPage {
 }
 impl Drop for PendingPage {
     fn drop(&mut self) {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state.write();
         if !self.submitted {
             state.uploads.remove(&self.page.token);
         }

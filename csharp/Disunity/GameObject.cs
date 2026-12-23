@@ -15,7 +15,16 @@ namespace UnityEngine;
 /// </summary>
 public sealed class GameObject : Object, IDisposable
 {
+    internal PresentationCache<ulong> ParentObservation;
+    // The Canvas on this object and the Canvas kind version it was found under (see Canvas.rootCanvas).
+    internal Canvas? OwnCanvas;
+    internal long CanvasStamp = -1;
+    internal PresentationCache<ulong[]> ChildrenObservation;
+    internal PresentationCache<uint> FlagsObservation;
+    internal PresentationCache<DisunityTransform> LocalObservation;
+    private nint _retirementStripe;
     private readonly ulong _handle;
+    private ulong _aliveAtEpoch;
     private bool _destroyed;
     private readonly ulong _world = DisunityHost.WorldHandle;
 
@@ -29,6 +38,11 @@ public sealed class GameObject : Object, IDisposable
     internal long SiblingKey { get; set; } = DisunityHost.NextSiblingKey();
 
     internal ulong RawHandle => _handle;
+
+    internal nint RetirementStripe
+    {
+        get { ThrowIfDestroyed(); return Volatile.Read(ref _retirementStripe); }
+    }
 
     internal ulong NativeHandle
     {
@@ -48,7 +62,7 @@ public sealed class GameObject : Object, IDisposable
     internal bool PersistsAcrossLoads { get; set; }
     public Transform Transform { get; internal set; }
     public Transform transform => Transform;
-    public T? GetComponent<T>() where T : class => DisunityHost.Components(this).OfType<T>().FirstOrDefault();
+    public T? GetComponent<T>() where T : class => (T?)(object?)ComponentQueries.First(this, typeof(T));
     /// <summary>Adds a <typeparamref name="T"/>, which may have a non-public constructor as UI components do.</summary>
     public T AddComponent<T>() where T : Component => (T)AddComponent(typeof(T));
 
@@ -65,12 +79,17 @@ public sealed class GameObject : Object, IDisposable
         {
             if (value is < 0 or > 31) throw new ArgumentException("A layer is 0 to 31", nameof(value));
             DisunityHost.ThrowIfError(NativeBindings.disunity_object_layer_write(DisunityHost.WorldHandle, NativeHandle, (uint)value));
+            UnityEngine.Rendering.ShadowCasterCache.InvalidateForRendererSubtree(this);
         }
     }
     public bool activeSelf => (DisunityHost.ObjectFlags(this) & 1) != 0;
     public bool activeInHierarchy => (DisunityHost.ObjectFlags(this) & 2) != 0;
-    public bool CompareTag(string value) => tag == value;
+    public bool CompareTag(string value) => DisunityHost.ObjectTextEquals(this, 1, value);
     public static GameObject? FindGameObjectWithTag(string tag) => DisunityHost.ActiveObjects().FirstOrDefault(value => value.tag == tag);
+
+#if DEBUG
+    [ThreadStatic] internal static Action? OnNativeAliveQuery;
+#endif
 
     internal unsafe bool IsDestroyed
     {
@@ -78,9 +97,18 @@ public sealed class GameObject : Object, IDisposable
         {
             if (_destroyed) return true;
             if (_world != DisunityHost.WorldHandle) return _destroyed = true;
-            uint alive;
-            DisunityHost.ThrowIfError(NativeBindings.disunity_object_alive(_world, _handle, &alive));
-            return _destroyed = alive == 0;
+            var stripe = (ulong*)Volatile.Read(ref _retirementStripe);
+            if (stripe != null && Volatile.Read(ref _aliveAtEpoch) == Volatile.Read(ref *stripe)) return false;
+            ulong* address;
+            ulong epoch;
+#if DEBUG
+            OnNativeAliveQuery?.Invoke();
+#endif
+            DisunityHost.ThrowIfError(NativeBindings.disunity_object_alive(_world, _handle, &address, &epoch));
+            if (address == null) return _destroyed = true;
+            Volatile.Write(ref _aliveAtEpoch, epoch);
+            Volatile.Write(ref _retirementStripe, (nint)address);
+            return false;
         }
     }
 
@@ -91,6 +119,7 @@ public sealed class GameObject : Object, IDisposable
             return;
         }
         DisunityHost.EnsureLoaded();
+        Disunity.Hosting.ChildDestroyMessages.Destroying(this);
         var result = NativeBindings.disunity_gameobject_destroy(DisunityHost.WorldHandle, _handle);
         DisunityHost.ThrowIfError(result);
     }
@@ -99,11 +128,13 @@ public sealed class GameObject : Object, IDisposable
     {
         DisunityAdvance work;
         DisunityHost.ThrowIfError(NativeBindings.disunity_gameobject_set_active(DisunityHost.WorldHandle, NativeHandle, value ? 1u : 0u, &work));
-        RectDimensionMessages.MarkChanged();
+        UnityEngine.Rendering.ShadowCasterCache.InvalidateForRendererSubtree(this);
         DisunityHost.Drain(work);
     }
 
     public void Dispose() => Destroy();
+
+    internal bool IsMarkedDestroyed => _destroyed;
 
     internal void MarkDestroyed() => _destroyed = true;
 
@@ -174,17 +205,17 @@ public sealed class GameObject : Object, IDisposable
     }
 
 
-    public Component? GetComponent(Type type) => ComponentQueries.On(this, type).FirstOrDefault();
+    public Component? GetComponent(Type type) => ComponentQueries.First(this, type);
 
     public bool TryGetComponent<T>([MaybeNullWhen(false)] out T component)
     {
-        component = (T?)(object?)ComponentQueries.On(this, typeof(T)).FirstOrDefault();
+        component = (T?)(object?)ComponentQueries.First(this, typeof(T));
         return component is not null;
     }
 
     public bool TryGetComponent(Type type, [MaybeNullWhen(false)] out Component component)
     {
-        component = ComponentQueries.On(this, type).FirstOrDefault();
+        component = ComponentQueries.First(this, type);
         return component is not null;
     }
 
@@ -201,18 +232,31 @@ public sealed class GameObject : Object, IDisposable
     internal Component AttachNew(Type componentType) =>
         DisunityHost.AttachComponent(this, (Component)Activator.CreateInstance(componentType, nonPublic: true)!);
 
-    public Component[] GetComponents(Type type) => ComponentQueries.On(this, type).ToArray();
-    public T[] GetComponents<T>() => ComponentQueries.On(this, typeof(T)).Cast<T>().ToArray();
-    public void GetComponents(Type type, List<Component> results) => ComponentQueries.Fill(results, ComponentQueries.On(this, type));
-    public void GetComponents<T>(List<T> results) => ComponentQueries.Fill(results, ComponentQueries.On(this, typeof(T)));
+    public Component[] GetComponents(Type type) => ComponentQueries.All<Component>(this, type);
+    public T[] GetComponents<T>() => ComponentQueries.All<T>(this, typeof(T));
+    public void GetComponents(Type type, List<Component> results) => ComponentQueries.Fill(this, type, results);
+    public void GetComponents<T>(List<T> results) => ComponentQueries.Fill(this, typeof(T), results);
 
     public Component? GetComponentInChildren(Type type) => GetComponentInChildren(type, false);
-    public Component? GetComponentInChildren(Type type, bool includeInactive) => ComponentQueries.InChildren(this, type, includeInactive).FirstOrDefault();
+    public Component? GetComponentInChildren(Type type, bool includeInactive) => FirstFound(type, includeInactive, children: true);
     public T? GetComponentInChildren<T>() => GetComponentInChildren<T>(false);
     public T? GetComponentInChildren<T>(bool includeInactive) => (T?)(object?)GetComponentInChildren(typeof(T), includeInactive);
 
     public Component? GetComponentInParent(Type type) => GetComponentInParent(type, false);
-    public Component? GetComponentInParent(Type type, bool includeInactive) => ComponentQueries.InParents(this, type, includeInactive).FirstOrDefault();
+    public Component? GetComponentInParent(Type type, bool includeInactive) => FirstFound(type, includeInactive, children: false);
+
+    // One reused list per thread for the single-result searches; nothing the walks call runs game code.
+    [ThreadStatic] private static List<Component>? _firstFound;
+
+    private Component? FirstFound(Type type, bool includeInactive, bool children)
+    {
+        var found = _firstFound ??= new List<Component>(1);
+        if (children) ComponentQueries.FillInChildren(this, type, includeInactive, found, firstOnly: true);
+        else ComponentQueries.FillInParents(this, type, includeInactive, found, firstOnly: true);
+        var first = found.Count > 0 ? found[0] : null;
+        found.Clear();
+        return first;
+    }
     public T? GetComponentInParent<T>() => GetComponentInParent<T>(false);
     public T? GetComponentInParent<T>(bool includeInactive) => (T?)(object?)GetComponentInParent(typeof(T), includeInactive);
 
@@ -222,14 +266,14 @@ public sealed class GameObject : Object, IDisposable
     public T[] GetComponentsInChildren<T>(bool includeInactive) => ComponentQueries.InChildren(this, typeof(T), includeInactive).Cast<T>().ToArray();
     public void GetComponentsInChildren<T>(List<T> results) => GetComponentsInChildren(false, results);
     public void GetComponentsInChildren<T>(bool includeInactive, List<T> results) =>
-        ComponentQueries.Fill(results, ComponentQueries.InChildren(this, typeof(T), includeInactive));
+        ComponentQueries.FillInChildren(this, typeof(T), includeInactive, results, firstOnly: false);
 
     public Component[] GetComponentsInParent(Type type) => GetComponentsInParent(type, false);
     public Component[] GetComponentsInParent(Type type, bool includeInactive) => ComponentQueries.InParents(this, type, includeInactive).ToArray();
     public T[] GetComponentsInParent<T>() => GetComponentsInParent<T>(false);
     public T[] GetComponentsInParent<T>(bool includeInactive) => ComponentQueries.InParents(this, typeof(T), includeInactive).Cast<T>().ToArray();
     public void GetComponentsInParent<T>(bool includeInactive, List<T> results) =>
-        ComponentQueries.Fill(results, ComponentQueries.InParents(this, typeof(T), includeInactive));
+        ComponentQueries.FillInParents(this, typeof(T), includeInactive, results, firstOnly: false);
 
 
     private const BindingFlags AnyInstance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -293,19 +337,25 @@ public partial class Transform : Component, System.Collections.IEnumerable
     internal Transform(GameObject owner) { gameObject = owner; }
     protected Transform() { }
 
+    private PresentationCache<Vector3> _positionObservation;
+
     private unsafe DisunityObjectState Read()
     {
         DisunityObjectState state;
+        PresentationReadInstrumentation.Record(PresentationReadKind.ObjectState);
         DisunityHost.ThrowIfError(NativeBindings.disunity_gameobject_read(DisunityHost.WorldHandle, gameObject.NativeHandle, &state));
         return state;
     }
+
+#if DEBUG
+    [ThreadStatic] internal static Action? OnNativeParentQuery;
+#endif
 
     public unsafe Transform? parent
     {
         get
         {
-            ulong handle;
-            DisunityHost.ThrowIfError(NativeBindings.disunity_transform_get_parent(DisunityHost.WorldHandle, gameObject.NativeHandle, &handle));
+            var handle = DisunityHost.ParentHandle(gameObject);
             return handle == 0 ? null : DisunityHost.ResolveObject(handle).transform;
         }
         set => SetParent(value);
@@ -317,8 +367,10 @@ public partial class Transform : Component, System.Collections.IEnumerable
         {
             gameObject.ThrowIfDestroyed();
             if (this is RectTransform { parent: RectTransform }) return localToWorldMatrix.MultiplyPoint3x4(Vector3.zero);
+            var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.Extent);
+            if (_positionObservation.TryRead(stamp, out var position)) return position;
             var state = Read();
-            return new Vector3(state.x, state.y, state.z);
+            return _positionObservation.Store(stamp, new Vector3(state.x, state.y, state.z));
         }
         set
         {

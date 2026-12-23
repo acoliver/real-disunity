@@ -92,7 +92,7 @@ impl CameraTaaFrame {
                     .create_view(&wgpu::TextureViewDescriptor::default()),
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
     }
 
     fn complete_velocity_frame(&mut self, camera: &SceneView) {
@@ -134,7 +134,8 @@ impl CameraTaaFrame {
                     .create_view(&wgpu::TextureViewDescriptor::default()),
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
+        self.context.submission().wait_submitted().unwrap();
         device
             .poll(wgpu::PollType::Wait {
                 submission_index: None,
@@ -211,7 +212,7 @@ impl CameraTaaFrame {
         .unwrap();
         assert_no_scene_velocity(&stock.plan());
         let plan = stock.plan();
-        let (passes, views) = (plan.passes.to_vec(), plan.views.to_vec());
+        let (passes, views) = (plan.entries.declared().into_owned(), plan.views.to_vec());
         let (declaration, frame) = (stock.declaration(), stock.frame());
         let offscreen = stock.take_offscreen_operations();
         self.renderer
@@ -250,7 +251,7 @@ fn camera_taa_scene() -> RenderScene {
 
 fn assert_no_scene_velocity(plan: &FramePlan<'_>) {
     let velocity = ResourceRef::new("scene velocity");
-    for pass in plan.passes {
+    for pass in plan.entries.declared().iter() {
         assert_ne!(
             pass.color.as_ref().map(|attachment| &attachment.resource),
             Some(&velocity)
@@ -267,10 +268,9 @@ fn assert_no_scene_velocity(plan: &FramePlan<'_>) {
 
 fn empty_plan() -> FramePlan<'static> {
     FramePlan {
-        passes: &[],
+        entries: worldrunner_render_post::FrameEntries::Declared(&[]),
         views: &[],
         requested: &[],
-        operations: &[],
     }
 }
 
@@ -293,6 +293,7 @@ fn public_stock_depth_prefix_plain_pipelines_keep_camera_only_taa() {
     assert!(draws.prepass_objects.meshes.calls > 0, "{draws:?}");
     assert_eq!(draws.prepass_objects.meshes.instances, 1, "{draws:?}");
     assert!(draws.opaque_objects.meshes.calls > 0, "{draws:?}");
+    frame.context.submission().wait_submitted().unwrap();
     frame
         .context
         .device()
@@ -346,6 +347,7 @@ fn public_stock_depth_prefix_drops_completed_velocity_for_plain_pipelines() {
     assert!(draws.prepass_objects.meshes.calls > 0, "{draws:?}");
     assert_eq!(draws.prepass_objects.meshes.instances, 1, "{draws:?}");
     assert!(draws.opaque_objects.meshes.calls > 0, "{draws:?}");
+    frame.context.submission().wait_submitted().unwrap();
     device
         .poll(wgpu::PollType::Wait {
             submission_index: None,

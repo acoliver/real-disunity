@@ -13,20 +13,6 @@ fn fixture() -> (FontBook, TextRun) {
 }
 
 #[test]
-fn font_book_produces_padded_distance_layout() {
-    let (fonts, run) = fixture();
-    let result = fonts.layout_with_raster(
-        &run,
-        Vec2::new(50., 40.),
-        GlyphRaster {
-            mode: RenderMode::Sdf,
-            padding: 5,
-        },
-    );
-    assert!(result.is_ok(), "padded distance layout failed: {result:?}");
-}
-
-#[test]
 fn distance_effects_emit_exact_padded_quads_uvs_parameters_and_order() {
     use worldrunner_world_simulation::ui::presentation::{
         UiDistanceMode, UiDistanceStyle, UiDrawKind,

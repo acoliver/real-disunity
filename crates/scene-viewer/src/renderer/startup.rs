@@ -32,6 +32,18 @@ pub(super) struct Resolved<'a> {
     pub startup: Startup,
 }
 
+impl Resolved<'_> {
+    /// The same startup with its own copy of the scene, so it can outlive the host it came from.
+    pub(super) fn into_owned(self) -> Resolved<'static> {
+        Resolved {
+            scene: Cow::Owned(self.scene.into_owned()),
+            shadows: self.shadows,
+            profile: self.profile,
+            startup: self.startup,
+        }
+    }
+}
+
 pub(super) fn resolve_retained(
     host: &mut crate::RetainedHost,
     identity: &crate::AdapterIdentity,
@@ -62,17 +74,16 @@ pub(super) fn resolve<'a>(
         display,
         presentable_backends,
     )?;
+    if let Some(shadows) = host.options.shadows {
+        shadows.validate_settings()?;
+    }
     let mut startup = Startup::from(&host.options);
     startup.recipes = true;
-    startup.capture_pool = host.capture_pool;
-    let resolved = Resolved {
+    startup.capture_pool = host.render.capture_pool;
+    Ok(Resolved {
         scene: Cow::Borrowed(host.initial_scene()),
         shadows: host.options.shadows,
         profile: host.options.frame_profile,
         startup,
-    };
-    if let Some(shadows) = resolved.shadows {
-        shadows.validate(&adapter.limits())?;
-    }
-    Ok(resolved)
+    })
 }

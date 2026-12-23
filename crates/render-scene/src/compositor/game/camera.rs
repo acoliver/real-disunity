@@ -1,7 +1,6 @@
 //! The frame camera a game's passes draw with: the minimum the stock passes share.
 use glam::{Mat4, Vec3};
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::Arc;
 use worldrunner_render_post::FrameError;
 
 /// The camera of the frame being encoded, as every stock pass sees it.
@@ -49,7 +48,7 @@ impl FrameCamera {
 /// Where a game reads the camera of the frame in flight. The renderer sets it as it plans each
 /// frame, before any feature prepares, so a feature reads it in `prepare` and `plan`.
 #[derive(Clone, Debug, Default)]
-pub struct FrameCameraHandle(Rc<RefCell<Option<FrameCamera>>>);
+pub struct FrameCameraHandle(Arc<parking_lot::RwLock<Option<FrameCamera>>>);
 
 impl FrameCameraHandle {
     /// The camera of the frame now being encoded.
@@ -57,13 +56,13 @@ impl FrameCameraHandle {
     /// # Errors
     /// [`FrameError::FeaturePreparation`] outside a frame, before the first one is planned.
     pub fn current(&self) -> Result<FrameCamera, FrameError> {
-        (*self.0.borrow()).ok_or_else(|| FrameError::FeaturePreparation {
+        (*self.0.read()).ok_or_else(|| FrameError::FeaturePreparation {
             feature: "frame camera",
             reason: "no frame has been planned yet".to_owned(),
         })
     }
 
     pub(crate) fn set(&self, camera: &FrameCamera) {
-        *self.0.borrow_mut() = Some(*camera);
+        *self.0.write() = Some(*camera);
     }
 }

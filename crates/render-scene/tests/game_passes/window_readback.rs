@@ -3,14 +3,12 @@
 //! reused over many frames, and the request number each answer carries.
 use super::common::{self, graphics};
 use super::fixture::{Rig, SIZE, quad_scene};
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
-use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature, ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
+    ResourceRef,
 };
 use worldrunner_render_program::module::StageDeclarations;
 use worldrunner_render_program::runtime::{
@@ -75,7 +73,7 @@ struct Kept {
 }
 
 thread_local! {
-    static KEPT: RefCell<Kept> = RefCell::new(Kept::default());
+    static KEPT: std::cell::RefCell<Kept> = std::cell::RefCell::new(Kept::default());
 }
 
 /// Empties [`KEPT`] when dropped, also while a failed assertion unwinds, so the renderer's
@@ -93,11 +91,11 @@ struct Pass {
     resources: GameResources,
     ids: GraphicsProgram,
     floats: GraphicsProgram,
-    draws: RefCell<Vec<(PassEntry, PreparedProgramDraw)>>,
+    draws: parking_lot::RwLock<Vec<(PassEntry, PreparedProgramDraw)>>,
 }
 
 #[derive(Clone)]
-struct PassFeature(Rc<Pass>);
+struct PassFeature(Arc<Pass>);
 
 impl FrameFeature for PassFeature {
     fn declare(&self) -> FeatureDeclaration {
@@ -110,7 +108,7 @@ impl FrameFeature for PassFeature {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let mut declared = Vec::new();
         for (entry, target) in [(IDS_ENTRY, IDS), (FLOAT_ENTRY, FLOAT)] {
@@ -132,7 +130,7 @@ impl FrameFeature for PassFeature {
 impl PreparedFeature for PassFeature {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         let pass = &self.0;
-        if !pass.draws.borrow().is_empty() {
+        if !pass.draws.read().is_empty() {
             return Ok(());
         }
         for (entry, program) in [(IDS_ENTRY, &pass.ids), (FLOAT_ENTRY, &pass.floats)] {
@@ -165,17 +163,23 @@ impl PreparedFeature for PassFeature {
                 )
                 .map_err(|error| common::program_error("window", &error))?;
             target.admit("window", &draw)?;
-            pass.draws.borrow_mut().push((entry, draw));
+            pass.draws.write().push((entry, draw));
         }
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
-        for (entry, draw) in self.0.draws.borrow().iter() {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        for (entry, draw) in self.0.draws.read().iter() {
             if *entry == context.entry {
-                draw.record(pass);
+                worldrunner_render_program::record::ProgramPass::new(pass)
+                    .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
             }
         }
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -206,10 +210,6 @@ impl GameFeatureFactory for WindowGame {
         ]
     }
 
-    fn resource_budget(&self) -> AllocationBudget {
-        AllocationBudget(1 << 20)
-    }
-
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
         let resources = context.resources.clone();
         let ring = |target, extent| {
@@ -235,12 +235,12 @@ impl GameFeatureFactory for WindowGame {
             kept.ids = Some(ids);
             kept.floats = Some(floats);
         });
-        Ok(Box::new(PassFeature(Rc::new(Pass {
+        Ok(Box::new(PassFeature(Arc::new(Pass {
             targets: context.targets.clone(),
             resources,
             ids: id_program,
             floats: float_program,
-            draws: RefCell::new(Vec::new()),
+            draws: parking_lot::RwLock::new(Vec::new()),
         }))))
     }
 }
@@ -280,6 +280,7 @@ fn take_floats() -> Result<Option<GameWindowRead>, GameResourceError> {
 }
 
 fn poll(rig: &Rig) {
+    rig.context.submission().wait_submitted().unwrap();
     rig.context
         .device()
         .poll(wgpu::PollType::Wait {

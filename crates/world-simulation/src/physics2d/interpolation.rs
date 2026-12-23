@@ -24,7 +24,7 @@ impl World {
         &self,
     ) -> Result<Vec<(ComponentHandle, ObjectHandle, Mat4)>, WorldError> {
         let mut bodies = Vec::new();
-        for (_, c) in self.components.iter(self.identity) {
+        for (_, c) in self.component_store().iter(self.identity) {
             let ComponentDesc::Body2d(b) = &c.desc else {
                 continue;
             };
@@ -59,6 +59,17 @@ impl World {
         }
         self.physics.step_poses = poses;
         Ok(())
+    }
+
+    pub(crate) fn has_step_poses(&self) -> bool {
+        !self.physics.step_poses.is_empty()
+    }
+
+    /// True while a body is presented at an interpolated or extrapolated pose. Presented poses
+    /// then move with the clock without writing feed rows, so a frame prepared earlier is stale
+    /// after any advance.
+    pub fn presentation_interpolates(&self) -> bool {
+        self.has_step_poses()
     }
 
     /// The world matrix carried along with the presentation pose of the nearest body at or

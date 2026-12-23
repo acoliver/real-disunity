@@ -6,8 +6,11 @@
 //! interpretation, no `Default`, no fallback, and no data borrowed from a
 //! publication. Every constructor validates its own closure, so an invalid
 //! scene cannot exist.
+mod blend;
+pub use blend::{SceneBlend, SceneBlendKind, SceneBlendSortKey};
 #[cfg(test)]
 mod contour_tests;
+mod material;
 mod material_channels;
 pub use material_channels::{SceneMaterialChannels, TextureChannel};
 mod decal;
@@ -101,6 +104,7 @@ mod foliage_wind;
 mod foliage_wind_tests;
 mod geometry;
 mod scene_geometry;
+mod transform;
 pub use scene_geometry::SceneGeometry;
 mod append;
 pub use append::SceneAppend;
@@ -120,10 +124,13 @@ pub use fade_coverage::{
     SceneFadeCoverage, SceneFadeDirection, SceneFadeQuantization, SceneFadeReference,
     threshold_texels,
 };
-pub use foliage_wind::{SceneFoliageWind, SceneWindArc, SceneWindBand, SceneWindPhase};
+pub use foliage_wind::{
+    SceneFoliageWind, SceneFoliageWindShape, SceneWindArc, SceneWindBand, SceneWindPhase,
+};
 pub use impostor::{
     SceneAtlasSampling, SceneFadeBand, SceneImpostor, SceneImpostorChannels, SceneImpostorLayout,
 };
+pub use material_features::SceneEmissionColor;
 mod translucency;
 pub use translucency::{SceneTranslucency, SceneTranslucencyParts};
 mod resource;
@@ -158,7 +165,7 @@ pub use effects::{
 pub use error::SceneValidationError;
 pub use geometry::{
     BillboardPolicy, MeshHandle, ROTATION_MICRO_SCALE, SceneMesh, SceneMeshLod, SceneObject,
-    SceneRotation, SceneTransform, SceneVertex,
+    SceneRotation, SceneVertex,
 };
 mod sampler;
 pub use resource::{
@@ -171,6 +178,7 @@ pub use sampler::{TextureAnisotropy, TextureFilter, TextureSampler, TextureWrap}
 pub use terrain::{
     SceneTerrain, SceneTerrainAppearance, SceneTerrainParts, SceneTerrainSurface, TerrainLodPolicy,
 };
+pub use transform::SceneTransform;
 /// Authored parts adopted by [`RenderScene::new`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneParts {
@@ -192,6 +200,7 @@ pub struct SceneParts {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RenderScene {
     decals: Box<[SceneDecal]>,
+    local_lights: SceneLocalLights,
     resources: SceneResources,
     geometry: SceneGeometry,
     terrain: Option<std::sync::Arc<SceneTerrain>>,
@@ -208,6 +217,7 @@ impl RenderScene {
     pub fn new(parts: SceneParts) -> Result<Self, SceneValidationError> {
         let scene = Self {
             decals: Box::new([]),
+            local_lights: SceneLocalLights::empty(),
             resources: parts.resources,
             geometry: parts.geometry,
             terrain: parts.terrain.map(std::sync::Arc::new),
@@ -231,6 +241,7 @@ impl RenderScene {
         }
         let scene = Self {
             decals: self.decals.clone(),
+            local_lights: self.local_lights.clone(),
             resources: self.resources.clone(),
             geometry: SceneGeometry {
                 meshes: self.geometry.meshes.clone(),
@@ -246,6 +257,33 @@ impl RenderScene {
         Ok(scene)
     }
 
+    /// The scene with each `(handle, pose)` taking the place of that pose, in order. Meshes,
+    /// resources, objects and terrain are shared.
+    ///
+    /// # Errors
+    ///
+    /// The index of the first refused edit and why: a handle beyond the pose table or a pose
+    /// with another joint count (see [`SceneGeometry::set_skin_pose`]).
+    pub fn with_skin_poses(
+        &self,
+        poses: &[(SkinPoseHandle, SceneSkinPose)],
+    ) -> Result<Self, (usize, SceneValidationError)> {
+        let mut geometry = self.geometry.clone();
+        for (index, (handle, pose)) in poses.iter().enumerate() {
+            geometry
+                .set_skin_pose(*handle, pose.clone())
+                .map_err(|error| (index, error))?;
+        }
+        Ok(Self {
+            decals: self.decals.clone(),
+            local_lights: self.local_lights.clone(),
+            resources: self.resources.clone(),
+            geometry,
+            terrain: self.terrain.clone(),
+            effects: self.effects.clone(),
+        })
+    }
+
     /// Replaces resource tables while retaining the immutable terrain allocation.
     ///
     /// # Errors
@@ -258,6 +296,7 @@ impl RenderScene {
     ) -> Result<Self, SceneValidationError> {
         let scene = Self {
             decals: self.decals.clone(),
+            local_lights: self.local_lights.clone(),
             resources,
             geometry,
             terrain: self.terrain.clone(),
@@ -354,6 +393,7 @@ impl RenderScene {
     }
 
     fn validate_references(&self) -> Result<(), SceneValidationError> {
+        Self::validate_local_lights(&self.local_lights, self.effects.is_some())?;
         self.validate_decals()?;
         if let Some(effects) = &self.effects {
             effects.validate()?;
@@ -367,6 +407,15 @@ impl RenderScene {
                 table_limit(self.geometry.meshes().len(), "meshes")?,
                 table_limit(self.resources.materials().len(), "materials")?,
             )?;
+            for mesh in &atmosphere.meshes {
+                let material = mesh.material;
+                if matches!(
+                    self.resources.materials()[material.raw() as usize].alpha_mode(),
+                    SceneAlphaMode::Blend(_)
+                ) {
+                    return Err(SceneValidationError::CelestialBlendMaterial { material });
+                }
+            }
         }
         let material_limit = table_limit(self.resources.materials().len(), "materials")?;
         let mesh_limit = table_limit(self.geometry.meshes().len(), "meshes")?;
@@ -409,15 +458,24 @@ impl RenderScene {
     fn validate_terrain_materials(&self, material_limit: u64) -> Result<(), SceneValidationError> {
         if let Some(terrain) = &self.terrain {
             for surface in terrain.surfaces() {
+                let material = surface.material();
                 require_handle(
                     "terrain surfaces",
-                    surface.material().raw(),
+                    material.raw(),
                     "material",
                     material_limit,
                 )?;
+                let description = &self.resources.materials()[material.raw() as usize];
+                if matches!(description.alpha_mode(), SceneAlphaMode::Blend(_)) {
+                    return Err(SceneValidationError::TerrainBlendMaterial { material });
+                }
+                if description.emission_color().is_some() {
+                    return Err(SceneValidationError::UnsupportedInput {
+                        part: "terrain material emission colour",
+                    });
+                }
                 if terrain.layered_source().is_none() {
-                    self.resources.materials()[surface.material().raw() as usize]
-                        .require_default_channels("terrain palette")?;
+                    description.require_default_channels("terrain palette")?;
                 }
             }
         }
@@ -457,3 +515,13 @@ mod wind_field;
 pub use wind_field::{ScenePlanarWindField, SceneStaticWindModifier};
 mod terrain_streaming;
 pub use terrain_streaming::TerrainStreamingPolicy;
+
+mod local_lights;
+#[cfg(test)]
+mod local_lights_tests;
+pub use local_lights::{
+    MAXIMUM_LOCAL_LIGHT_ANGULAR_MICRO, MAXIMUM_LOCAL_LIGHT_DECAY_MICRO,
+    MAXIMUM_LOCAL_LIGHT_INTENSITY_MICRO, MAXIMUM_LOCAL_LIGHT_POSITION_MM,
+    MAXIMUM_LOCAL_LIGHT_RANGE_MM, MAXIMUM_LOCAL_LIGHT_SPECULAR_MICRO, MAXIMUM_LOCAL_LIGHTS,
+    SceneLocalLight, SceneLocalLightKind, SceneLocalLightParts, SceneLocalLights, SceneSpotCone,
+};

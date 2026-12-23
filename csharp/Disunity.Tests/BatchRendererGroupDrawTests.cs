@@ -21,8 +21,11 @@ internal static unsafe class BatchRendererGroupDrawTests
         public BatchID Batch;
         public BatchMaterialID[] Materials = [];
         public BatchMeshID Mesh;
+        public ushort[] SplitMasks = [];
+        public BatchDrawCommandFlags Flags;
         public ShadowCastingMode Shadows = ShadowCastingMode.On;
         public uint RangeLayers = uint.MaxValue;
+        public byte Layer;
         public int Calls;
         public Plane[] SeenPlanes = [];
         public BatchCullingViewType SeenView;
@@ -47,13 +50,14 @@ internal static unsafe class BatchRendererGroupDrawTests
                 result->drawCommands[i] = new BatchDrawCommand
                 {
                     visibleOffset = Runs[i].Offset, visibleCount = Runs[i].Count, batchID = Batch, materialID = Materials[i % Materials.Length],
-                    meshID = Mesh, submeshIndex = 0, splitVisibilityMask = 255,
+                    meshID = Mesh, submeshIndex = 0, splitVisibilityMask = SplitMasks.Length == 0 ? (ushort)255 : SplitMasks[i],
+                    flags = Flags,
                 };
             }
             result->drawRanges[0] = new BatchDrawRange
             {
                 drawCommandsType = BatchDrawCommandType.Direct, drawCommandsBegin = 0, drawCommandsCount = (uint)Runs.Length,
-                filterSettings = new BatchFilterSettings { renderingLayerMask = RangeLayers, shadowCastingMode = Shadows },
+                filterSettings = new BatchFilterSettings { renderingLayerMask = RangeLayers, shadowCastingMode = Shadows, layer = Layer },
             };
             return default;
         }
@@ -68,7 +72,9 @@ internal static unsafe class BatchRendererGroupDrawTests
         public readonly Material[] Materials;
         public readonly GraphicsBuffer Buffer = new(GraphicsBuffer.Target.Raw, 64, 4);
 
-        public Group(params int[] queues)
+        public Group(params int[] queues) : this(null, queues) { }
+
+        public Group((uint Offset, uint Size)? window, params int[] queues)
         {
             Brg = new BatchRendererGroup(Emitter.OnPerformCulling, IntPtr.Zero);
             Materials = queues.Select(queue => new Material(Material.SpriteLit) { renderQueue = queue }).ToArray();
@@ -76,15 +82,17 @@ internal static unsafe class BatchRendererGroupDrawTests
             var metadata = new NativeArray<MetadataValue>(2, Allocator.Temp);
             metadata[0] = new MetadataValue { NameID = Shader.PropertyToID("unity_ObjectToWorld"), Value = 0x80000060 };
             metadata[1] = new MetadataValue { NameID = Shader.PropertyToID("_Color"), Value = 0x80000200 };
-            Emitter.Batch = Brg.AddBatch(metadata, Buffer.bufferHandle);
+            Emitter.Batch = window is { } range
+                ? Brg.AddBatch(metadata, Buffer.bufferHandle, range.Offset, range.Size)
+                : Brg.AddBatch(metadata, Buffer.bufferHandle);
             metadata.Dispose();
             Emitter.Mesh = Brg.RegisterMesh(Mesh);
             Emitter.Materials = Materials.Select(Brg.RegisterMaterial).ToArray();
         }
 
-        public string Line(int material, string visible, string tags) =>
-            $"DrawMeshBatch mesh={Mesh.RendererIdentity} material={Materials[material].WorldLink.Id} submesh=0 pass=-1 buffer={Buffer.WorldLink.Id} window=0+256 "
-            + $"metadata=[{Metadata}] visible=[{visible}] tags=[{tags}]";
+        public string Line(int material, string visible, string tags, ushort split = 255, string window = "0+256") =>
+            $"DrawMeshBatch mesh={Mesh.RendererIdentity} material={Materials[material].WorldLink.Id} submesh=0 pass=-1 buffer={Buffer.WorldLink.Id} window={window} "
+            + $"metadata=[{Metadata}] visible=[{visible}] tags=[{tags}] layer={Emitter.Layer} split={split} flags={(uint)Emitter.Flags}";
 
         public void Dispose()
         {
@@ -93,30 +101,43 @@ internal static unsafe class BatchRendererGroupDrawTests
         }
     }
 
+    [ManagedTest("BatchRendererGroupDrawTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 108)]
+
     public static void Run()
     {
-        DisunityHost.LoadWorld();
+        GraphicsSnapshotFixture.LoadWorld();
         try
         {
             TwoCommandsGiveTwoBatchDrawsWithTheirVisibleIndexesAndTags();
             Console.WriteLine("PASS: a callback that emits two draw commands gives two batch draws with the visible indexes of each and the list's pass tags");
+            AManagedBatchDrawUsesItsBufferRange();
+            Console.WriteLine("PASS: a managed batch draw carries its interior buffer range, metadata, visible indexes and pass tags");
+            TypedSnapshotKeepsMixedWorkInOrder();
+            LateKeywordsReachTheNativeBatchDraw();
+            Console.WriteLine("PASS: material and global keywords enabled after BRG registration reach its native draw");
+            ADrawRangeLayerReachesTheNativeRecord();
+            Console.WriteLine("PASS: a draw range on layer 17 records layer 17 in native offscreen work");
             ACallbackThatEmitsNothingGivesNoDraw();
             Console.WriteLine("PASS: a callback that emits nothing, and a disposed group, give no batch draw");
             TheCallbackSeesTheCamerasCullingPlanes();
             Console.WriteLine("PASS: the culling callback sees the camera's culling planes, a camera view and the culling mask");
             AShadowListGetsTheShadowCasterTags();
             Console.WriteLine("PASS: a shadow list invokes the callback with the split's planes as a light view and draws with the ShadowCaster tag, for casters only");
+            SplitVisibilityMasksSelectCameraAndCascadeDraws();
+            Console.WriteLine("PASS: camera and shadow renderer lists select batch commands by split visibility mask");
             EachListTakesTheDrawsItsFilterAccepts();
             Console.WriteLine("PASS: each renderer list of a camera takes the batch draws whose material is in its queue range and whose range shares a rendering layer");
             ACallbackMayRemoveTheEmptyBatchBeforeEmitting();
             Console.WriteLine("PASS: a callback that removes the empty batch ID and then emits draw commands has its draws recorded");
             AThrowingCallbackLeavesOutOnlyThatCull();
             Console.WriteLine("PASS: a callback that throws gives no draws for that cull and is asked again at the next one");
+            ARepeatBatchDrawAllocatesNothingForItsNames();
+            Console.WriteLine("PASS: recording a batch draw again reuses its metadata names and pass tags");
         }
         finally
         {
             ScriptableRenderContext.DiscardPending();
-            DisunityHost.UnloadWorld();
+            GraphicsSnapshotFixture.UnloadWorld();
         }
     }
 
@@ -149,7 +170,7 @@ internal static unsafe class BatchRendererGroupDrawTests
         foreach (var list in lists) buffer.DrawRendererList(list);
         context.ExecuteCommandBuffer(buffer);
         context.Submit();
-        return CommandWireReader.TakeOrdered().Where(line => line.StartsWith("DrawMeshBatch", StringComparison.Ordinal)).ToArray();
+        return GraphicsProbe.TakeOrdered().Where(line => line.StartsWith("DrawMeshBatch", StringComparison.Ordinal)).ToArray();
     }
 
     private static RendererList DrawList(ScriptableRenderContext context, CullingResults culling, FilteringSettings filtering, params string[] tags)
@@ -158,12 +179,32 @@ internal static unsafe class BatchRendererGroupDrawTests
         return context.CreateRendererList(ref parameters);
     }
 
+    // Old World records hundreds of batch draws per update. Each one rebuilt the metadata name list, joined it and the pass
+    // tags into strings and encoded both (about 60 samples of the game phase in RomeTurn42, gpujob 001548). A batch's metadata
+    // and a list's tags do not change, so a repeat draw sends the bytes it sent before.
+    private static void ARepeatBatchDrawAllocatesNothingForItsNames()
+    {
+        using var group = new Group(2000);
+        var batch = group.Brg.GetBatch(group.Emitter.Batch)!;
+        var draw = new BatchDraw(group.Mesh, group.Materials[0], 0, batch, [0, 1], new BatchFilterSettings { layer = 0 }, 1, 0);
+        string[] tags = ["UniversalForward", "SRPDefaultUnlit"];
+        GraphicsProbe.Take();
+        WorldGraphics.RecordDrawBatch(draw, tags, 0);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        WorldGraphics.RecordDrawBatch(draw, tags, 0);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        var drawn = GraphicsProbe.TakeOrdered().Where(line => line.StartsWith("DrawMeshBatch", StringComparison.Ordinal)).ToArray();
+        Expect.Equal(2, drawn.Length, "both draws were recorded");
+        Expect.Equal(drawn[0], drawn[1], "the repeat draw records the same names, words and tags");
+        Expect.That(allocated == 0, $"a repeat batch draw allocated {allocated} bytes");
+    }
+
     private static void TwoCommandsGiveTwoBatchDrawsWithTheirVisibleIndexesAndTags()
     {
         using var group = new Group(2000);
         group.Emitter.Runs = [(0, 3), (3, 1)];
         group.Emitter.Visible = [5, 1, 2, 7];
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var context = default(ScriptableRenderContext);
         var parameters = CameraParameters();
         var culling = context.Cull(ref parameters);
@@ -175,10 +216,107 @@ internal static unsafe class BatchRendererGroupDrawTests
         Expect.Equal(1, group.Emitter.Calls, "the callback ran once, for the cull");
     }
 
+    private static void AManagedBatchDrawUsesItsBufferRange()
+    {
+        using var group = new Group((32, 128), 2000);
+        group.Emitter.Runs = [(0, 3)];
+        group.Emitter.Visible = [5, 1, 2];
+        GraphicsProbe.Take();
+        var context = default(ScriptableRenderContext);
+        var parameters = CameraParameters();
+        var culling = context.Cull(ref parameters);
+        var list = DrawList(context, culling, FilteringSettings.defaultValue, "UniversalForward", "SRPDefaultUnlit");
+        Expect.Sequence(
+            new[] { group.Line(0, "5,1,2", "UniversalForward,SRPDefaultUnlit", window: "32+128") },
+            DrawAll(context, list),
+            "the native draw records the batch's interior buffer range and emitted instance data");
+    }
+
+    private static void TypedSnapshotKeepsMixedWorkInOrder()
+    {
+        using var group = new Group(2000);
+        group.Emitter.Runs = [(0, 1)];
+        group.Emitter.Visible = [7];
+        group.Emitter.Layer = 7;
+        group.Emitter.SplitMasks = [3];
+        group.Emitter.Flags = BatchDrawCommandFlags.HasMotion;
+        using var buffer = new CommandBuffer();
+        buffer.DrawProcedural(Matrix4x4.identity, group.Materials[0], 0, MeshTopology.Triangles, 3, 4);
+        Graphics.ExecuteCommandBuffer(buffer);
+        buffer.Clear();
+
+        var context = default(ScriptableRenderContext);
+        var parameters = CameraParameters();
+        var culling = context.Cull(ref parameters);
+        var list = DrawList(context, culling, FilteringSettings.defaultValue, "UniversalForward", "SRPDefaultUnlit");
+        buffer.DrawRendererList(list);
+        buffer.EnableShaderKeyword("TYPED_BATCH_MARKER");
+        buffer.DrawRendererList(list);
+        context.ExecuteCommandBuffer(buffer);
+        context.Submit();
+
+        GraphicsSnapshotFixture.Capture();
+        GraphicsSnapshotFixture.Check("interleaved-work", group.Mesh.RendererIdentity, group.Buffer.WorldLink.Id);
+        GraphicsSnapshotFixture.Capture();
+        GraphicsSnapshotFixture.Check("drained-work");
+        Shader.DisableKeyword("TYPED_BATCH_MARKER");
+    }
+
+    private static void LateKeywordsReachTheNativeBatchDraw()
+    {
+        const string local = "BRG_VERTEX_COLOUR";
+        const string global = "BRG_QUALITY_LOW";
+        using var group = new Group(2000);
+        group.Emitter.Runs = [(0, 1)];
+        group.Emitter.Visible = [0];
+        var material = group.Materials[0];
+        var materialId = material.WorldLink.Id;
+        GraphicsProbe.Take();
+        var context = default(ScriptableRenderContext);
+        var parameters = CameraParameters();
+        var culling = context.Cull(ref parameters);
+        var list = DrawList(context, culling, FilteringSettings.defaultValue, "UniversalForward");
+        material.EnableKeyword(local);
+        Shader.EnableKeyword(global);
+        try
+        {
+            var buffer = new CommandBuffer();
+            buffer.DrawRendererList(list);
+            context.ExecuteCommandBuffer(buffer);
+            context.Submit();
+            buffer.Release();
+            var work = GraphicsProbe.TakeOrdered();
+            var draw = Array.IndexOf(work, group.Line(0, "0", "UniversalForward"));
+            Expect.That(draw >= 0, "BRG draws the registered material by its live native handle");
+            Expect.That(WorldGraphicsTests.KeywordOn(WorldGraphics.ScopeMaterial, materialId, local), "late material keyword is enabled on the draw's native material");
+            var enable = Array.IndexOf(work, $"Keyword {global}=True");
+            Expect.That(enable >= 0 && enable < draw, "Shader.EnableKeyword precedes the native BRG draw");
+        }
+        finally
+        {
+            Shader.DisableKeyword(global);
+        }
+    }
+
+    private static void ADrawRangeLayerReachesTheNativeRecord()
+    {
+        using var group = new Group(2000);
+        group.Emitter.Runs = [(0, 1)];
+        group.Emitter.Visible = [5];
+        group.Emitter.Layer = 17;
+        GraphicsProbe.Take();
+        var context = default(ScriptableRenderContext);
+        var parameters = CameraParameters();
+        var culling = context.Cull(ref parameters);
+        var list = DrawList(context, culling, FilteringSettings.defaultValue, "UniversalForward");
+        var record = DrawAll(context, list).Single();
+        Expect.That(record.Contains(" layer=17 ", StringComparison.Ordinal), $"the native batch must carry layer 17: {record}");
+    }
+
     private static void ACallbackThatEmitsNothingGivesNoDraw()
     {
         var group = new Group(2000);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var context = default(ScriptableRenderContext);
         var parameters = CameraParameters();
         var culling = context.Cull(ref parameters);
@@ -212,13 +350,14 @@ internal static unsafe class BatchRendererGroupDrawTests
         using var group = new Group(2000);
         group.Emitter.Runs = [(0, 2)];
         group.Emitter.Visible = [4, 6];
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var context = default(ScriptableRenderContext);
         var parameters = CameraParameters();
         var culling = context.Cull(ref parameters);
         var split = new ShadowSplitData { cullingSphere = new Vector4(1f, 2f, 3f, 40f), cullingPlaneCount = 2 };
         split.SetCullingPlane(0, new Plane(new Vector3(0f, 1f, 0f), 2.5f));
         split.SetCullingPlane(1, new Plane(new Vector3(1f, 0f, 0f), -4f));
+        split.SplitVisibilityMask = 1;
         var settings = new ShadowDrawingSettings(culling, 0) { splitData = split };
         var shadow = context.CreateShadowRendererList(ref settings);
         Expect.Equal(2, group.Emitter.SeenPlanes.Length, "the callback sees the split's planes");
@@ -232,6 +371,14 @@ internal static unsafe class BatchRendererGroupDrawTests
         var noCasters = context.CreateShadowRendererList(ref settings);
         var main = DrawList(context, second, FilteringSettings.defaultValue, "UniversalForward");
         Expect.Sequence(new[] { group.Line(0, "4,6", "UniversalForward") }, DrawAll(context, noCasters, main), "a range that casts no shadow is left out of the shadow list only");
+
+        group.Emitter.Shadows = ShadowCastingMode.ShadowsOnly;
+        var third = context.Cull(ref parameters);
+        settings.cullingResults = third;
+        var shadowsOnly = context.CreateShadowRendererList(ref settings);
+        var noColor = DrawList(context, third, FilteringSettings.defaultValue, "UniversalForward");
+        Expect.Sequence(new[] { group.Line(0, "4,6", "ShadowCaster") }, DrawAll(context, shadowsOnly, noColor),
+            "ShadowsOnly batch ranges draw in shadow lists and never in camera colour lists");
     }
 
     private static void EachListTakesTheDrawsItsFilterAccepts()
@@ -240,7 +387,7 @@ internal static unsafe class BatchRendererGroupDrawTests
         group.Emitter.Runs = [(0, 1), (1, 2)];
         group.Emitter.Visible = [8, 9, 10];
         group.Emitter.RangeLayers = 0x3;
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var context = default(ScriptableRenderContext);
         var parameters = CameraParameters();
         var culling = context.Cull(ref parameters);
@@ -259,12 +406,44 @@ internal static unsafe class BatchRendererGroupDrawTests
         group.Emitter.Runs = [(0, 2)];
         group.Emitter.Visible = [4, 6];
         group.Emitter.BeforeEmit = brg => brg.RemoveBatch(default);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var context = default(ScriptableRenderContext);
         var parameters = CameraParameters();
         var culling = context.Cull(ref parameters);
         var drawn = DrawAll(context, DrawList(context, culling, FilteringSettings.defaultValue, "UniversalForward"));
         Expect.Sequence(new[] { group.Line(0, "4,6", "UniversalForward") }, drawn, "the draws written after RemoveBatch of the empty batch ID are recorded");
+    }
+
+    private static void SplitVisibilityMasksSelectCameraAndCascadeDraws()
+    {
+        using var group = new Group(2000);
+        group.Emitter.Runs = [(0, 1), (1, 1)];
+        group.Emitter.Visible = [20, 21];
+        group.Emitter.SplitMasks = [0b10, 0b01];
+        group.Emitter.Flags = BatchDrawCommandFlags.HasMotion;
+        GraphicsProbe.Take();
+        var context = default(ScriptableRenderContext);
+        var parameters = CameraParameters();
+        var culling = context.Cull(ref parameters);
+        var camera = DrawList(context, culling, FilteringSettings.defaultValue, "UniversalForward");
+        var first = ShadowList(context, culling, 1);
+        var second = ShadowList(context, culling, 2);
+        Expect.Sequence(new[]
+        {
+            group.Line(0, "21", "UniversalForward", 1),
+            group.Line(0, "21", "ShadowCaster", 1),
+            group.Line(0, "20", "ShadowCaster", 2),
+        }, DrawAll(context, camera, first, second),
+            "the camera and each shadow cascade select only commands visible in their own split");
+    }
+
+    private static RendererList ShadowList(ScriptableRenderContext context, CullingResults culling, ushort splitMask)
+    {
+        var split = new ShadowSplitData { cullingSphere = new Vector4(1f, 2f, 3f, 40f), cullingPlaneCount = 1 };
+        split.SetCullingPlane(0, new Plane(new Vector3(0f, 1f, 0f), 2.5f));
+        split.SplitVisibilityMask = splitMask;
+        var settings = new ShadowDrawingSettings(culling, 0) { splitData = split };
+        return context.CreateShadowRendererList(ref settings);
     }
 
     private static void AThrowingCallbackLeavesOutOnlyThatCull()
@@ -276,7 +455,7 @@ internal static unsafe class BatchRendererGroupDrawTests
         {
             if (group.Emitter.Calls == 1) throw new InvalidOperationException("first call fails");
         };
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var context = default(ScriptableRenderContext);
         var parameters = CameraParameters();
         var first = context.Cull(ref parameters);

@@ -92,14 +92,14 @@ fn feature_readbacks_equal_existing_targets_at_native_extents() {
     for (samples, half) in [(1, false), (4, true)] {
         let (mut host, mut renderer) = setup(samples, half);
         let id = host.request_capture_recipe(0, recipe()).unwrap();
-        assert!(renderer.render_retained(&mut host).unwrap());
+        assert!(renderer.render_retained(&mut host).unwrap().is_some());
         renderer.drain().unwrap();
         renderer.collect_retained(&mut host).unwrap();
         let Some(RetainedEvent::Capture {
             id: actual,
             outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
             ..
-        }) = host.captures.take_event()
+        }) = host.take_capture_event()
         else {
             panic!("recipe result");
         };
@@ -134,14 +134,14 @@ fn feature_readbacks_equal_existing_targets_at_native_extents() {
 fn submitted_feature_cancellation_delivers_once_and_releases_maps() {
     let (mut host, mut renderer) = setup(1, false);
     let id = host.request_capture_recipe(0, recipe()).unwrap();
-    renderer.render_retained(&mut host).unwrap();
-    host.captures.cancel();
+    let _ = renderer.render_retained(&mut host).unwrap();
+    host.render.captures.cancel();
     assert!(
-        matches!(host.captures.take_event(), Some(RetainedEvent::Capture { id: actual, outcome: RetainedCaptureOutcome::Cancelled, .. }) if actual == id)
+        matches!(host.take_capture_event(), Some(RetainedEvent::Capture { id: actual, outcome: RetainedCaptureOutcome::Cancelled, .. }) if actual == id)
     );
     renderer.drain().unwrap();
     renderer.collect_retained(&mut host).unwrap();
-    assert!(host.captures.take_event().is_none());
+    assert!(host.take_capture_event().is_none());
     assert!(!renderer.streaming.captures.is_pending());
 }
 
@@ -161,7 +161,7 @@ fn write_confidence_lanes(
         let [lo, hi] = alpha.to_le_bytes();
         let bytes =
             [0, 0, 0, 0, 0, 0, lo, hi].repeat(usize::try_from(lane_width * height).unwrap());
-        renderer.context.queue().write_texture(
+        renderer.context.submission().write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture,
                 mip_level: 0,
@@ -234,11 +234,18 @@ fn ssr_feature_readbacks_preserve_contiguous_sample_lanes() {
         let device = renderer.context.device();
         let scene = scheduler.targets().texture();
         let outputs = &[CaptureOutput::SsrConfidence];
-        let mut readback = Products::new(device, scene, scene, outputs, None).unwrap();
+        let mut readback = Products::new(
+            device,
+            crate::renderer::execution::OutputShape::of(scene),
+            scene,
+            outputs,
+            None,
+        )
+        .unwrap();
         readback.features(device, scheduler, outputs).unwrap();
         let mut encoder = renderer.context.submission().begin(device).unwrap();
         readback.encode(&mut encoder, scene, scene).unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         readback.begin().unwrap();
         renderer.drain().unwrap();
         let image = readback

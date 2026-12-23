@@ -25,7 +25,7 @@ fn post_timing_and_reset_follow_output_boundaries_not_slot_selection() {
     frame.set_frame_time(std::time::Duration::from_secs_f32(0.25));
     frame.set_frame_time(std::time::Duration::from_secs_f32(0.5));
     assert_eq!(frame.frame_delta.to_bits(), 0.5_f32.to_bits());
-    assert!(frame.exposure_reset.get());
+    assert!(frame.exposure_reset.load());
     let mut encoder = context.submission().begin(device).unwrap();
     frame
         .encode_output(
@@ -33,12 +33,12 @@ fn post_timing_and_reset_follow_output_boundaries_not_slot_selection() {
             &out.create_view(&wgpu::TextureViewDescriptor::default()),
         )
         .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     device.poll(wgpu::PollType::Poll).unwrap();
     frame.select_frame_slot(0);
     frame.set_frame_time(std::time::Duration::from_secs_f32(0.75));
     assert_eq!(frame.frame_delta.to_bits(), 0.25_f32.to_bits());
-    assert!(!frame.exposure_reset.get());
+    assert!(!frame.exposure_reset.load());
     assert_eq!(frame.set_frame_delta(f32::NAN), Err(PostError::FrameDelta));
     assert_eq!(frame.frame_delta.to_bits(), 0.25_f32.to_bits());
     frame.set_frame_time(std::time::Duration::from_secs_f32(100.0));
@@ -55,7 +55,7 @@ fn cancelled_and_failed_preparations_release_frame_renderer_timing() {
     renderer
         .configure_timing(
             context.device(),
-            context.queue(),
+            context.submission(),
             worldrunner_render_post::TimingMode::Required,
         )
         .unwrap();
@@ -93,7 +93,7 @@ fn cancelled_and_failed_preparations_release_frame_renderer_timing() {
     context
         .device()
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submitted),
+            submission_index: Some(submitted.index().unwrap()),
             timeout: None,
         })
         .unwrap();

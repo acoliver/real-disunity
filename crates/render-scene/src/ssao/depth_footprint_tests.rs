@@ -81,7 +81,7 @@ fn gpu_floor_footprint_has_requested_levels_and_literal_reduction() {
 }
 
 fn write_depth(context: &crate::device::GpuContext, target: &wgpu::Texture, values: &[f32]) {
-    context.queue().write_texture(
+    context.submission().write_texture(
         target.as_image_copy(),
         &values
             .iter()
@@ -166,7 +166,7 @@ fn gpu_default_depth_and_occlusion_bytes_match_legacy_allocation() {
 
 fn write_normals(context: &crate::device::GpuContext, screen: &SceneMetadata) {
     let normals: Vec<u16> = (0..63).flat_map(|_| [0, 0, 0x3c00, 0x3c00]).collect();
-    context.queue().write_texture(
+    context.submission().write_texture(
         screen.normals.as_image_copy(),
         &normals
             .iter()

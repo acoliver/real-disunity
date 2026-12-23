@@ -27,6 +27,39 @@ pub struct PipelineKey {
     pub double_sided: bool,
 }
 
+/// Raster winding is an instance property; the shader/material key stays unchanged.
+const WINDING_OFFSET: usize = PipelineKey::ALL.len();
+
+/// A shadow caster's index names its fragment stage as well: the indices below this are the
+/// casters that run the coverage or alpha fragment stage, and the same indices plus this offset
+/// are the casters with no fragment stage. Only opaque, non-impostor keys have the second form:
+/// the two caster keys that differ in double-sidedness, in both windings. A caster context so has
+/// at most twenty pipeline indices per material and vertex format, where it had sixteen. Forward
+/// passes never use the offset.
+const DEPTH_ONLY_OFFSET: usize = 2 * WINDING_OFFSET;
+
+pub(crate) const fn with_winding(index: usize, mirrored: bool) -> usize {
+    index % WINDING_OFFSET + if mirrored { WINDING_OFFSET } else { 0 }
+}
+
+pub(crate) const fn mirrored(index: usize) -> bool {
+    index % DEPTH_ONLY_OFFSET >= WINDING_OFFSET
+}
+
+/// The caster index `index` names with its fragment stage removed, which keeps its winding.
+pub(crate) const fn with_depth_only(index: usize) -> usize {
+    index % DEPTH_ONLY_OFFSET + DEPTH_ONLY_OFFSET
+}
+
+/// Whether a caster index names the program without a fragment stage.
+pub(crate) const fn depth_only(index: usize) -> bool {
+    index >= DEPTH_ONLY_OFFSET
+}
+
+pub(crate) const fn material_key(index: usize) -> PipelineKey {
+    PipelineKey::ALL[index % WINDING_OFFSET]
+}
+
 /// Compile-time sampling family for a material pipeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MaterialSampling {
@@ -166,13 +199,15 @@ pub struct MaterialUniform {
     pub roughness_micro: u32,
     /// Metalness multiplier applied to the sampled map, in micro units.
     pub metalness_micro: u32,
-    /// Which optional texture channels this material actually binds.
+    /// Which optional texture channels this material supplies.
     ///
     /// The shader cannot ask whether a binding is real, and an unbound slot
     /// samples as opaque black: an absent ambient-occlusion map would darken
     /// the surface to nothing rather than leave it unoccluded. So presence is
     /// stated here instead of inferred there.
     pub texture_flags: u32,
+    /// Independent emission colour and the sole source of the encoded presence bit.
+    pub emission_color: Option<worldrunner_render_plan::SceneEmissionColor>,
     /// Optional scene material inputs encoded after the stock uniform prefix.
     pub features: Option<worldrunner_render_plan::SceneMaterialFeatures>,
 }
@@ -183,7 +218,7 @@ impl MaterialUniform {
     pub fn from_material(material: &SceneMaterial) -> Self {
         let alpha_cutoff_micro = match material.alpha_mode() {
             SceneAlphaMode::Mask { cutoff_micro } => cutoff_micro,
-            SceneAlphaMode::Opaque => 0,
+            SceneAlphaMode::Opaque | SceneAlphaMode::Blend(_) => 0,
         };
         let mut texture_flags = 0;
         if material.normal().is_some() {
@@ -214,6 +249,7 @@ impl MaterialUniform {
             roughness_micro: material.roughness_micro(),
             metalness_micro: material.metalness_micro(),
             texture_flags,
+            emission_color: material.emission_color(),
             features: material.features().copied(),
         }
     }
@@ -226,7 +262,7 @@ impl MaterialUniform {
     #[must_use]
     #[expect(
         clippy::cast_precision_loss,
-        reason = "governed micro units are validated to 0..=1_000_000, well inside f32's exact integer range"
+        reason = "governed material micro units are inside f32's exact integer range"
     )]
     pub fn to_bytes(self) -> [u8; MATERIAL_UNIFORM_BYTES] {
         let mut bytes = [0u8; MATERIAL_UNIFORM_BYTES];
@@ -236,7 +272,14 @@ impl MaterialUniform {
         bytes[0..4].copy_from_slice(&alpha_cutoff.to_le_bytes());
         bytes[4..8].copy_from_slice(&roughness.to_le_bytes());
         bytes[8..12].copy_from_slice(&metalness.to_le_bytes());
-        bytes[12..16].copy_from_slice(&self.texture_flags.to_le_bytes());
+        let mut flags = self.texture_flags & !shader::FLAG_EMISSION_COLOR;
+        if let Some(color) = self.emission_color {
+            flags |= shader::FLAG_EMISSION_COLOR;
+            for (slot, channel) in bytes[500..512].chunks_exact_mut(4).zip(color.channels()) {
+                slot.copy_from_slice(&(channel as f32 / MICRO_SCALE).to_le_bytes());
+            }
+        }
+        bytes[12..16].copy_from_slice(&flags.to_le_bytes());
         features::encode(&mut bytes, self.features.as_ref());
         features::encode_impostor(&mut bytes, self.impostor);
         features::encode_surface(&mut bytes, self.translucency_micro, self.terrain_contact);

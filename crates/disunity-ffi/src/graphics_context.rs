@@ -4,12 +4,9 @@
 use crate::{
     DisunityResult, callbacks::mutate, graphics_commands::DisunityTargetRef, physics::component,
 };
-use worldrunner_world_simulation::{
-    WorldError,
-    graphics::{
-        CameraBuffers, DrawTopology, MAX_COLOR_TARGETS, MAX_CULL_PLANES, MaterialId, OffscreenWork,
-        RenderTextureId,
-    },
+use worldrunner_world_simulation::graphics::{
+    CameraBuffers, ComputeBufferId, DrawTopology, MAX_COLOR_TARGETS, MAX_CULL_PLANES, MaterialId,
+    OffscreenWork, RenderTextureId,
 };
 
 /// Records a culling of the world's renderers for `camera` under the handle `id`, which later
@@ -54,63 +51,63 @@ pub unsafe extern "C" fn disunity_offscreen_cull(
     })
 }
 
-/// Records that draws from here use the view and projection of `camera` (`matrices` holds the view
-/// and then the projection, 16 floats each, column-major) and go to `target`. With `buffer_count`
-/// above 0 the camera's target is the camera target and its buffers are the color buffers of the
-/// `buffer_count` render textures at `buffer_colors` (in output order) and the depth buffer of
-/// `buffer_depth` (0 for none), as the camera had them when the script made the call; `target` is
-/// then the camera target.
-///
+/// Records the camera's view and projection (16 column-major floats each) and its destination.
+/// `bind_targets` is 1 to also bind the camera's attachments, or 0 to preserve them.
+/// `buffers` is null for none, or contains the nonzero color count, depth ID (zero for none),
+/// and color IDs in output order. When supplying buffers, use the camera target kind.
 /// # Safety
-/// `matrices` is readable for 32 floats; `target` is readable for one record; `buffer_colors` is
-/// readable for `buffer_count` ids, or null when the count is zero.
+/// `matrices` is readable for 32 floats; `target` for one record. A non-null `buffers` is
+/// readable for the count, and for the depth and color IDs if the count is in 1..=MAX_COLOR_TARGETS.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn disunity_offscreen_setup_camera(
     world: u64,
     camera: u64,
     matrices: *const f32,
     target: *const DisunityTargetRef,
-    buffer_colors: *const u64,
-    buffer_count: u32,
-    buffer_depth: u64,
+    buffers: *const u64,
+    bind_targets: u32,
 ) -> DisunityResult {
-    let count = buffer_count as usize;
-    if matrices.is_null()
-        || target.is_null()
-        || count > MAX_COLOR_TARGETS
-        || (count > 0 && buffer_colors.is_null())
-        || (count == 0 && buffer_depth != 0)
-    {
+    if matrices.is_null() || target.is_null() || bind_targets > 1 {
         return DisunityResult::invalid_argument();
     }
-    let colors: Vec<RenderTextureId> = if count == 0 {
-        Vec::new()
-    } else {
-        unsafe { std::slice::from_raw_parts(buffer_colors, count) }
-            .iter()
-            .map(|bits| RenderTextureId::from_bits(*bits))
-            .collect()
+    let buffers = match unsafe { camera_buffers(buffers) } {
+        Ok(buffers) => buffers,
+        Err(error) => return error,
     };
-    let depth = (buffer_depth != 0).then(|| RenderTextureId::from_bits(buffer_depth));
-    let (mut held, target) = ([[0.0_f32; 16]; 2], unsafe { *target });
-    unsafe {
-        std::ptr::copy_nonoverlapping(matrices, held[0].as_mut_ptr(), 16);
-        std::ptr::copy_nonoverlapping(matrices.add(16), held[1].as_mut_ptr(), 16);
-    }
+    let [view, projection] = unsafe { *matrices.cast::<[[f32; 16]; 2]>() };
+    let target = unsafe { *target };
     mutate(world, |s| {
         s.native.record_offscreen(OffscreenWork::SetupCamera {
             camera: component(s, camera)?,
-            view: held[0],
-            projection: held[1],
+            view,
+            projection,
             target: target.to_native()?,
-            buffers: if colors.is_empty() {
-                None
-            } else {
-                Some(CameraBuffers::new(&colors, depth).map_err(WorldError::from)?)
-            },
+            buffers,
+            bind_targets: bind_targets == 1,
         })?;
         Ok(())
     })
+}
+
+/// Reads the nullable count-prefixed buffer list under the setup call's safety contract.
+unsafe fn camera_buffers(buffers: *const u64) -> Result<Option<CameraBuffers>, DisunityResult> {
+    if buffers.is_null() {
+        return Ok(None);
+    }
+    let count = unsafe { *buffers };
+    if !(1..=MAX_COLOR_TARGETS as u64).contains(&count) {
+        return Err(DisunityResult::invalid_argument());
+    }
+    let depth = unsafe { *buffers.add(1) };
+    let colors = unsafe { std::slice::from_raw_parts(buffers.add(2), count as usize) }
+        .iter()
+        .copied()
+        .map(RenderTextureId::from_bits)
+        .collect::<Vec<_>>();
+    let depth = (depth != 0).then(|| RenderTextureId::from_bits(depth));
+    CameraBuffers::new(&colors, depth)
+        .map(Some)
+        .map_err(|_| DisunityResult::invalid_argument())
 }
 
 /// Records the view and projection that the draws after it use: 16 floats each, column-major,
@@ -268,6 +265,48 @@ unsafe fn draw_mesh(
             pass,
             block: (!block.is_empty()).then(|| Box::new(block)),
             instances,
+        })?;
+        Ok(())
+    })
+}
+
+/// Records the draw of `disunity_offscreen_draw_mesh` whose instance count the compute buffer
+/// `args` holds: five 32-bit words of indexed draw args at `byte_offset`, which a kernel may have
+/// written on the GPU and the call never reads. The buffer must be live, `byte_offset` a multiple
+/// of 4 and 20 bytes from it inside the buffer.
+///
+/// # Safety
+/// `matrix` is readable for 16 floats.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_offscreen_draw_mesh_indirect(
+    world: u64,
+    mesh: u64,
+    matrix: *const f32,
+    material: u64,
+    submesh: u32,
+    pass: i32,
+    args: u64,
+    byte_offset: u64,
+) -> DisunityResult {
+    mutate(world, |s| {
+        let block = std::mem::take(&mut s.draw_block);
+        if matrix.is_null() {
+            return Err("a mesh draw needs a matrix".into());
+        }
+        let mut values = [0.0_f32; 16];
+        unsafe { std::ptr::copy_nonoverlapping(matrix, values.as_mut_ptr(), 16) };
+        if !s.meshes.contains_key(&mesh) {
+            return Err("a mesh draw names a mesh identity nothing stored".into());
+        }
+        s.native.record_offscreen(OffscreenWork::DrawMeshIndirect {
+            mesh,
+            matrix: values,
+            material: MaterialId::from_bits(material),
+            submesh,
+            pass,
+            block: (!block.is_empty()).then(|| Box::new(block)),
+            args: ComputeBufferId::from_bits(args),
+            offset: byte_offset,
         })?;
         Ok(())
     })

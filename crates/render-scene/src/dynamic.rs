@@ -17,7 +17,7 @@
 //!     gpu.set_dynamic_quads(context.device(), context.submission(), &pipelines, &[DynamicQuad {
 //!         position: [1.0, 0.0, 0.0], tint: [1.0, 0.0, 0.0, 1.0], ..DynamicQuad::default()
 //!     }])?;
-//!     gpu.set_frame(context.queue(), FrameUniform::unlit(view));
+//!     gpu.set_frame(context.submission(), FrameUniform::unlit(view));
 //!     let mut target = OffscreenTarget::new(context.device(), view.viewport())?;
 //!     Ok(target.render(context, &mut gpu, &pipelines)?)
 //! }
@@ -25,11 +25,22 @@
 
 pub(crate) mod distance;
 mod gpu;
+pub(crate) mod gpu_work;
+mod overlay_scissor;
 mod sampling;
 mod unlit;
 pub(crate) mod validation;
-pub(crate) use gpu::{DynamicBindings, DynamicGpu, ExternalTexture, QuadTarget, SceneStaging};
-pub(crate) use sampling::create_sampler;
+#[cfg(all(feature = "test-support", target_os = "linux"))]
+pub use gpu::StandInProvenance;
+pub(crate) use gpu::{
+    DynamicBindings, DynamicGpu, OverlayImages, OverlayPipelines, OverlayStaging, QuadTarget,
+    SceneStaging, StreamResidency,
+};
+#[cfg(all(test, feature = "test-support"))]
+pub(crate) use gpu::{
+    Recording, Scope, count_payload_comparisons, count_quad_packs, keeping_repeated_sets,
+};
+
 pub(crate) use unlit::UnlitRuntime;
 
 /// One unlit alpha-blended quad in canonical Z-up scene space.
@@ -55,6 +66,14 @@ pub struct DynamicQuad {
     pub uv_rect: [f32; 4],
     /// Linear straight-alpha multiplier. RGB permits nonnegative HDR light; alpha is 0..=1.
     pub tint: [f32; 4],
+    /// Overlay-only blend from sampled colour to Rec. 709 luminance, in 0..=1.
+    pub desaturation: f32,
+    /// Positive finite exponent applied after tint and desaturation.
+    pub gamma: f32,
+    /// Index into the retained overlay's planar stream table, independent of ordinary textures.
+    pub stream_slot: Option<usize>,
+    /// Only back-buffer draws and their mask slices carry a special overlay kind.
+    pub back_buffer: Option<worldrunner_world_simulation::ui::presentation::UiDrawKind>,
     /// Overlay-only linear straight-alpha corner multipliers in BL/BR/TR/TL order.
     /// None is white. Triangles use the first three colours; all channels are 0..=1.
     pub corner_colors: Option<[[f32; 4]; 4]>,
@@ -85,6 +104,10 @@ impl Default for DynamicQuad {
             rect: [-0.5, -0.5, 0.5, 0.5],
             uv_rect: [0.0, 0.0, 1.0, 1.0],
             tint: [1.0; 4],
+            desaturation: 0.,
+            gamma: 1.0,
+            stream_slot: None,
+            back_buffer: None,
             corner_colors: None,
             distance_field: None,
             texture: None,
@@ -99,6 +122,23 @@ impl Default for DynamicQuad {
 /// A rejected runtime contribution. Previous resident geometry remains available.
 #[derive(Debug, thiserror::Error)]
 pub enum DynamicError {
+    /// Both resident plane sets are pinned, or a frame is still being prepared.
+    #[error("stream images are busy")]
+    StreamImagesBusy,
+    /// The device or authority does not own this overlay lineage.
+    #[error("overlay lineage belongs to a different device or submission authority")]
+    StreamImagesAuthority,
+    /// Retained stream metadata violates the snapshot contract.
+    #[error("stream image {id} is invalid: {reason}")]
+    InvalidStreamImage {
+        /// The numeric stream ID.
+        id: u64,
+        /// The rejected stream metadata.
+        reason: &'static str,
+    },
+    /// The queue refused resource replacement.
+    #[error(transparent)]
+    Submission(#[from] worldrunner_render_gpu::submission::SubmitError),
     /// Shared validated upload failure.
     #[error(transparent)]
     Upload(#[from] worldrunner_render_gpu::texture::UploadError),
@@ -109,6 +149,14 @@ pub enum DynamicError {
         index: usize,
         /// Rejected field.
         field: &'static str,
+    },
+    /// A dynamic quad has an invalid colour or opacity.
+    #[error("dynamic quad {index} has invalid tint {tint:?}")]
+    InvalidTint {
+        /// Submission index.
+        index: usize,
+        /// Rejected RGBA channels.
+        tint: [f32; 4],
     },
     /// Corner colours were submitted to a scene setter instead of the retained UI overlay.
     #[error("dynamic quad {index} corner colours require the retained UI overlay path")]

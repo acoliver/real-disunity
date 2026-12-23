@@ -8,12 +8,14 @@ public static partial class DisunityHost
 {
     internal static uint ViewportWidth { get; private set; } = 800;
     internal static uint ViewportHeight { get; private set; } = 600;
+    internal static ulong ViewportKey => ((ulong)ViewportWidth << 32) | ViewportHeight;
+
     public static void SetViewport(uint width, uint height)
     {
         if (width == 0 || height == 0 || width > 16384 || height > 16384) throw new ArgumentOutOfRangeException(nameof(width));
+        if (ViewportWidth == width && ViewportHeight == height) return;
         ViewportWidth = width;
         ViewportHeight = height;
-        RectDimensionMessages.MarkChanged();
     }
     /// <summary>
     /// Scales the canvas with the screen, as a <c>CanvasScaler</c> in ScaleWithScreenSize mode
@@ -31,13 +33,11 @@ public static partial class DisunityHost
             match_height = matchWidthOrHeight,
         };
         ThrowIfError(NativeBindings.disunity_canvas_scale_write(WorldHandle, canvas.Handle, &scale));
-        RectDimensionMessages.MarkChanged();
     }
     /// <summary>
     /// Renders the canvas in ScreenSpaceCamera mode through <paramref name="camera"/>, at
-    /// <paramref name="planeDistance"/> in front of it, as setting <c>worldCamera</c> on a
-    /// ScreenSpaceCamera canvas does in Unity. The canvas takes the camera's orthographic size
-    /// when this is called.
+    /// <paramref name="planeDistance"/> in front of it. The native layout follows the camera's
+    /// current orthographic size; explicitly sized native camera canvases remain independent.
     /// </summary>
     public static void RenderThroughCamera(Canvas canvas, Camera camera, float planeDistance)
     {
@@ -45,8 +45,8 @@ public static partial class DisunityHost
         ArgumentNullException.ThrowIfNull(camera);
         var value = canvas.Read();
         value.mode = (uint)RenderMode.ScreenSpaceCamera;
-        value.camera = camera.gameObject.NativeHandle;
-        value.orthographic_size = camera.orthographicSize;
+        value.camera_component = camera.Handle;
+        value.orthographic_size = 0f;
         value.plane_distance = planeDistance;
         canvas.Write(value);
     }

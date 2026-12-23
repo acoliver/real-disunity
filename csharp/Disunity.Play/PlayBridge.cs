@@ -23,12 +23,25 @@ public static class PlayBridge
     {
         try
         {
-            DisunityHost.ConfigureNativeLibrary(Marshal.PtrToStringUTF8(utf8Path)
+            DisunityHost.BeginBridgeSession(Marshal.PtrToStringUTF8(utf8Path)
                 ?? throw new ArgumentException("native library path is required"));
             return 0;
         }
         catch (Exception error) { LastError = Describe(error); return -1; }
     }
+
+    [UnmanagedCallersOnly]
+    public static int SetScreen(uint width, uint height)
+    {
+        try { DisunityHost.SetScreen(checked((int)width), checked((int)height), 96f, 60f); return 0; }
+        catch (Exception error) { LastError = Describe(error); return -1; }
+    }
+
+    [UnmanagedCallersOnly]
+    public static void BeginUpdateTimings(ulong frame) { UpdateTiming.Begin(frame); RenderTiming.Enabled = true; }
+
+    [UnmanagedCallersOnly]
+    public static void EndUpdateTimings() { RenderTiming.Enabled = false; UpdateTiming.End(); }
 
     [UnmanagedCallersOnly]
     public static int Run(nint utf8Request)
@@ -66,6 +79,7 @@ public static class PlayBridge
             LastError = Describe(error);
             try { if (DisunityHost.IsLoaded) DisunityHost.UnloadWorld(); }
             catch (Exception cleanup) { LastError += Describe(cleanup); }
+            finally { DisunityHost.ResetLifecycleTrace(); }
             return -3;
         }
     }
@@ -125,6 +139,7 @@ public static class PlayBridge
             return 0;
         }
         catch (Exception error) { LastError = Describe(error); return -1; }
+        finally { DisunityHost.ResetLifecycleTrace(); }
     }
 
     [UnmanagedCallersOnly]

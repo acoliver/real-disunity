@@ -1,4 +1,5 @@
-use super::foliage::{geometry_sources, pass_depth};
+use super::foliage::{geometry_sources, pass_depth, pass_readback};
+use super::pass_pipelines::PassPipelines;
 use super::*;
 use crate::test_support::upload_scene;
 use worldrunner_render_plan::{
@@ -11,7 +12,7 @@ pub(super) fn handoff_scene(
     impostor: bool,
     directions: &[SceneFadeDirection],
 ) -> RenderScene {
-    let base = card_scene(Some(BillboardPolicy::YawLocked), identity().rotation);
+    let base = card_scene(Some(BillboardPolicy::YawLocked), SceneRotation::IDENTITY);
     let threshold = SceneTexture::Texels {
         format: TexelFormat::R8Unorm,
         color_space: TextureColorSpace::Linear,
@@ -78,34 +79,36 @@ fn threshold(x: u32, y: u32, hashed: bool) -> f64 {
     (f64::from(hash & 65535) + 0.5) / 65536.0
 }
 
+/// The opaque pipelines of every geometry pass, in [`geometry_sources`] order. Shadow is last.
+pub(super) fn mask_pipelines(context: &GpuContext, layouts: &ScenePipelines) -> [PassPipelines; 4] {
+    let sources = geometry_sources();
+    std::array::from_fn(|pass| {
+        let shadow = pass == 3;
+        let entry = if shadow {
+            "fs_depth_opaque"
+        } else {
+            "fs_opaque"
+        };
+        PassPipelines::new(context.device(), layouts, &sources[pass], entry, !shadow)
+    })
+}
+
 pub(super) fn mask(
     context: &GpuContext,
     layouts: &ScenePipelines,
     scene: &RenderScene,
-    source: &str,
-    shadow: bool,
+    pipelines: &PassPipelines,
     distance: i64,
 ) -> Vec<u8> {
     let gpu = upload_scene(context.device(), context.submission(), scene, layouts).unwrap();
     gpu.set_frame(
-        context.queue(),
+        context.submission(),
         frame_from(CameraPose {
             eye_millimeters: [0, -distance, 1000],
             target_millimeters: [0, 0, 1000],
         }),
     );
-    pass_depth(
-        context,
-        &gpu,
-        layouts,
-        source,
-        if shadow {
-            "fs_depth_opaque"
-        } else {
-            "fs_opaque"
-        },
-        !shadow,
-    )
+    pass_readback(context, &gpu, pipelines, false)
 }
 
 #[test]
@@ -114,6 +117,7 @@ fn separate_objects_partition_forward_and_shadow_without_holes_or_overlap() {
     let context = context();
     let layouts =
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let pipelines = mask_pipelines(&context, &layouts);
     for (hashed, impostor) in [(true, false), (false, false), (false, true)] {
         let lower = handoff_scene(hashed, impostor, &[SceneFadeDirection::Keep]);
         let upper = handoff_scene(hashed, impostor, &[SceneFadeDirection::Complement]);
@@ -131,30 +135,9 @@ fn separate_objects_partition_forward_and_shadow_without_holes_or_overlap() {
                 boundary
             };
             for pass in [0, 3] {
-                let a = mask(
-                    &context,
-                    &layouts,
-                    &lower,
-                    &geometry_sources()[pass],
-                    pass == 3,
-                    distance,
-                );
-                let b = mask(
-                    &context,
-                    &layouts,
-                    &upper,
-                    &geometry_sources()[pass],
-                    pass == 3,
-                    distance,
-                );
-                let union = mask(
-                    &context,
-                    &layouts,
-                    &both,
-                    &geometry_sources()[pass],
-                    pass == 3,
-                    distance,
-                );
+                let a = mask(&context, &layouts, &lower, &pipelines[pass], distance);
+                let b = mask(&context, &layouts, &upper, &pipelines[pass], distance);
+                let union = mask(&context, &layouts, &both, &pipelines[pass], distance);
                 assert_partition_masks(&a, &b, &union, hashed, boundary);
             }
         }
@@ -165,17 +148,25 @@ fn separate_objects_partition_forward_and_shadow_without_holes_or_overlap() {
 fn default_direction_keeps_uniform_storage_instance_and_render_bytes() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let base = card_scene(Some(BillboardPolicy::YawLocked), identity().rotation);
+    let base = card_scene(Some(BillboardPolicy::YawLocked), SceneRotation::IDENTITY);
     let material = base.resources().materials()[0];
     let explicit = material.with_fade_direction(SceneFadeDirection::Inclusive);
     assert_eq!(
         crate::pipeline::MaterialUniform::from_material(&material).to_bytes(),
         crate::pipeline::MaterialUniform::from_material(&explicit).to_bytes()
     );
-    assert_eq!(
-        crate::geometry::pack_object(base.geometry().objects()[0]).len(),
-        80
-    );
+    let object = base.geometry().objects()[0];
+    let packed = crate::geometry::pack_object(object);
+    let expected: Vec<_> = glam::Mat4::IDENTITY
+        .to_cols_array()
+        .into_iter()
+        .chain([1.0; 4])
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    assert_eq!(packed[..80], expected);
+    assert_eq!(packed[80..92], [0; 12]);
+    assert_eq!(packed[92..96], u32::MAX.to_le_bytes());
+    assert_eq!(crate::geometry::pack_instance(object.transform()), expected);
     let mut storage = Vec::new();
     super::super::fade::append(&base, &mut storage);
     assert!(storage.is_empty());
@@ -203,9 +194,9 @@ fn local_reference_rotates_scales_and_clamps_eye_at_literal_fade_boundaries() {
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     for (scale, height, north) in [(500_000, 500, 1000), (1_500_000, 1500, 3000)] {
         for rotated in [false, true] {
-            let placement = SceneTransform {
-                scale_millionths: scale,
-                rotation: if rotated {
+            let placement = SceneTransform::from_rotation_scale(
+                identity().position_millimeters,
+                if rotated {
                     SceneRotation {
                         x: 0,
                         y: 0,
@@ -213,10 +204,11 @@ fn local_reference_rotates_scales_and_clamps_eye_at_literal_fade_boundaries() {
                         w: 0,
                     }
                 } else {
-                    identity().rotation
+                    SceneRotation::IDENTITY
                 },
-                ..identity()
-            };
+                scale,
+            )
+            .unwrap();
             let local = if rotated {
                 [-1000, -2000, 1000]
             } else {
@@ -270,9 +262,9 @@ fn assert_reference_mask(
     })
     .unwrap();
     let gpu = upload_scene(context.device(), context.submission(), &scene, layouts).unwrap();
-    let height = i64::try_from(placement.scale_millionths).unwrap() / 1000;
+    let height = placement.basis_millionths[2][2] / 1000;
     gpu.set_frame(
-        context.queue(),
+        context.submission(),
         frame_from(CameraPose {
             eye_millimeters: eye,
             target_millimeters: [0, 0, height],

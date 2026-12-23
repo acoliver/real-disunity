@@ -1,4 +1,6 @@
-use crate::{abi::*, callbacks::*, scheduling::*, store::lock_store};
+use crate::{
+    abi::*, callbacks::*, object_api::disunity_script_destroy, scheduling::*, store::lock_store,
+};
 
 fn world() -> u64 {
     unsafe {
@@ -23,6 +25,67 @@ fn drain(world: u64, mut work: DisunityAdvance) {
             0
         );
     }
+}
+
+#[test]
+fn a_suspended_dispatch_never_reuses_a_prepared_frame() {
+    let world = world();
+    let mut request = crate::presentation::DisunityPrepareFromBase {
+        revision: 1,
+        viewport_width: 32,
+        viewport_height: 24,
+        glyph_floor: 12,
+        ..Default::default()
+    };
+    let mut header = crate::presentation::DisunityPresentation::default();
+    assert_eq!(
+        unsafe {
+            crate::presentation::disunity_presentation_prepare_from_base(
+                world,
+                &mut request,
+                &mut header,
+            )
+        }
+        .code,
+        0
+    );
+    let mut work = DisunityAdvance::default();
+    assert_eq!(
+        unsafe { disunity_world_advance(world, 1, 60, &mut work) }.code,
+        0
+    );
+    assert_eq!(work.kind, 1);
+    let mut callback = DisunityCallback::default();
+    assert_eq!(
+        unsafe { disunity_callback_read(world, 42, &mut callback) }.code,
+        0
+    );
+    assert_eq!(
+        unsafe {
+            crate::presentation::disunity_presentation_prepare_from_base(
+                world,
+                &mut request,
+                &mut header,
+            )
+        }
+        .code,
+        0
+    );
+    assert_ne!(request.status, 1);
+    drain(world, work);
+    assert_eq!(
+        unsafe {
+            crate::presentation::disunity_presentation_prepare_from_base(
+                world,
+                &mut request,
+                &mut header,
+            )
+        }
+        .code,
+        0
+    );
+    assert_ne!(request.status, 1);
+    assert_eq!(unsafe { crate::abi::disunity_world_destroy(world) }.code, 0);
 }
 
 #[test]
@@ -116,4 +179,58 @@ fn foreign_input_and_payload_validation_do_not_mutate_the_world() {
         assert_eq!((keys, axis), (99, 99.0));
         assert_eq!(disunity_world_destroy(world).code, 0);
     }
+}
+
+// Old World completes hundreds of dispatches per update. Each completion checked every script and
+// component binding against the world (World::component for each), about 2.8% of the main thread in
+// RomeTurn42 (gpujob 001548). Only a destroyed component can invalidate a binding.
+#[test]
+fn completions_check_bindings_only_after_a_component_is_destroyed() {
+    let world = world();
+    let (mut object, mut script) = (0, 0u64);
+    unsafe {
+        assert_eq!(disunity_gameobject_create(world, &mut object).code, 0);
+        assert_eq!(
+            disunity_script_register(world, object, 43, &mut script).code,
+            0
+        );
+    }
+    let scans = || {
+        lock_store()
+            .session_mut(world)
+            .unwrap()
+            .dispatch
+            .binding_scans
+    };
+    let advance = || {
+        let mut work = DisunityAdvance::default();
+        assert_eq!(
+            unsafe { disunity_world_advance(world, 1, 60, &mut work) }.code,
+            0
+        );
+        drain(world, work);
+    };
+    advance();
+    let settled = scans();
+    for _ in 0..3 {
+        advance();
+    }
+    assert_eq!(
+        scans(),
+        settled,
+        "completions with no destruction rescanned the bindings"
+    );
+    assert_eq!(disunity_script_destroy(world, 43).code, 0);
+    advance();
+    advance();
+    let session = || {
+        lock_store()
+            .session_mut(world)
+            .unwrap()
+            .dispatch
+            .scripts
+            .contains_identity(43)
+    };
+    assert!(!session(), "a destroyed script keeps its binding");
+    assert_eq!(scans(), settled + 1, "one check follows the destruction");
 }

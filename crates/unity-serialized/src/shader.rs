@@ -4,6 +4,8 @@
 //! A pass names its programs per stage; each variant names a blob entry by index. The blob
 //! itself is returned as a byte range; decompressing it and reading entries is a later step.
 
+mod write;
+
 use std::ops::Range;
 
 use crate::{

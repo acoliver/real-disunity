@@ -32,6 +32,7 @@ pub enum SurfaceError {
 pub enum AcquiredFrame {
     Frame(wgpu::SurfaceTexture),
     Skip,
+    Occluded,
     Reconfigure,
     Recreate,
 }
@@ -41,9 +42,8 @@ pub fn classify(acquired: wgpu::CurrentSurfaceTexture) -> Result<AcquiredFrame, 
     Ok(match acquired {
         wgpu::CurrentSurfaceTexture::Success(frame)
         | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => AcquiredFrame::Frame(frame),
-        wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-            AcquiredFrame::Skip
-        }
+        wgpu::CurrentSurfaceTexture::Timeout => AcquiredFrame::Skip,
+        wgpu::CurrentSurfaceTexture::Occluded => AcquiredFrame::Occluded,
         wgpu::CurrentSurfaceTexture::Outdated => AcquiredFrame::Reconfigure,
         wgpu::CurrentSurfaceTexture::Lost => AcquiredFrame::Recreate,
         wgpu::CurrentSurfaceTexture::Validation => return Err(SurfaceError::Validation),

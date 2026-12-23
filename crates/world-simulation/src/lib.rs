@@ -9,10 +9,12 @@
 //! # Ok::<(), worldrunner_world_simulation::WorldError>(())
 //! ```
 
+pub mod animation;
 mod assets;
 pub mod audio;
 mod camera_layers;
 mod clock;
+mod component_store;
 mod coroutines;
 pub mod presentation;
 mod scheduled_contacts;
@@ -37,14 +39,29 @@ mod edits;
 pub mod graphics;
 mod handles;
 mod journal;
+mod managed_revisions;
 mod mesh_instance;
 mod mesh_renderer;
 pub mod physics2d;
+#[cfg(feature = "physics3d")]
+pub mod physics3d;
+#[cfg(test)]
+mod presentation_feed_tests;
+mod presentation_revisions;
 pub mod shadows;
+pub use presentation_revisions::{
+    ChangeChannels, ChangeKind, ChangeState, FeedChange, FeedChanges, FeedCursor,
+    PresentationChanges, PresentationCursor, PresentationKind, PresentationKinds,
+    PresentationRevisions,
+};
+mod unfed_inputs;
+pub use unfed_inputs::UnfedInputs;
 mod sorting_group;
 mod spatial;
 pub mod tilemap;
 mod ui_error;
+#[path = "ui/geometry.rs"]
+mod ui_geometry;
 pub use ui_error::{FontId, UiError};
 #[cfg(feature = "ui")]
 pub mod ui;
@@ -70,13 +87,15 @@ mod phase_index;
 mod script_messages;
 mod transform;
 mod unpublished;
+#[cfg(test)]
+mod unpublished_iteration_tests;
 mod world;
 pub use clone::Instantiation;
 pub use construction::Construction;
 pub use fields::FieldValue;
 pub use hierarchy::ParentSpace;
 pub use lifecycle::{LifecycleWork, MutationId, ScriptMessage};
-pub use lifetime::DestroyWhen;
+pub use lifetime::{DestroyWhen, ObjectRetirements};
 pub use script_messages::ScriptMessages;
 
 pub use components::{ComponentDesc, LocalTransform};
@@ -114,6 +133,8 @@ pub enum ComponentError {
     InvalidMeshRenderer,
     #[error("component kind cannot be changed")]
     KindMismatch,
+    #[error("invalid animation: {0}")]
+    InvalidAnimation(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -175,3 +196,7 @@ pub enum WorldError {
     #[error("graphics: {0}")]
     Graphics(#[from] graphics::GraphicsError),
 }
+
+#[cfg(all(test, feature = "ui"))]
+#[path = "../tests/ui_font/mod.rs"]
+mod ui_font;

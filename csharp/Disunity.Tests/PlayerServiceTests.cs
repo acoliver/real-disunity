@@ -6,6 +6,7 @@ using UnityEngine.Profiling;
 /// <summary>Crash report metadata, managed memory figures and the audio types a player's startup and tweens refer to.</summary>
 internal static class PlayerServiceTests
 {
+    [ManagedTest("PlayerServiceTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 45)]
     public static void Run()
     {
         CrashMetadata();
@@ -38,6 +39,10 @@ internal static class PlayerServiceTests
         Expect.That(used <= heap, $"used {used} fits in the heap {heap}");
         var block = new byte[16 * 1024 * 1024];
         Expect.That(Profiler.usedHeapSizeLong >= used + block.Length / 2, "allocating raises the used figure");
+        // No collection has run since the allocation, so the collector's own heap figure predates it.
+        var grown = Profiler.GetMonoHeapSizeLong();
+        var live = Profiler.GetMonoUsedSizeLong();
+        Expect.That(live <= grown, $"used {live} fits in the heap {grown} before the next collection");
         GC.KeepAlive(block);
     }
 

@@ -5,6 +5,7 @@ using Unity.Collections.LowLevel.Unsafe;
 /// <summary><c>NativeSlice&lt;T&gt;</c> and the <c>UnsafeUtility</c> memory functions beneath the containers.</summary>
 internal static unsafe class NativeMemoryTests
 {
+    [ManagedTest("NativeMemoryTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 104)]
     public static void Run()
     {
         SlicesAnArrayAndWritesThrough();

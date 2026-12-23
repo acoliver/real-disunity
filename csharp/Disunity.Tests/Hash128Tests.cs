@@ -4,6 +4,7 @@ using UnityEngine;
 /// <summary>Hash128 text form, hashing, equality and ordering; BoundingSphere data.</summary>
 internal static class Hash128Tests
 {
+    [ManagedTest("Hash128Tests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 221)]
     public static void Run()
     {
         TextForm();

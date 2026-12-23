@@ -3,7 +3,9 @@
 //! and is listed once, and a Material reference the plan does not hold binds null and is listed
 //! per slot.
 
-use std::path::Path;
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 
 use serde_json::{Value as Json, json};
 use worldrunner_unity_import::{
@@ -12,10 +14,9 @@ use worldrunner_unity_import::{
     player_resources::{ResourceAsset, plan_player_resources},
 };
 use worldrunner_unity_serialized::{
-    ClassId, SerializedType,
-    object::PPtr,
+    ClassId,
     script_data::ScriptLayouts,
-    write::{FileContents, ObjectData, ObjectWriter},
+    write::{ObjectData, ObjectWriter},
 };
 
 #[path = "support/renderer_bytes.rs"]
@@ -24,10 +25,6 @@ use renderer_bytes::{
     Rig, Settings, distinct, filter_bytes, game_object, mesh_renderer_bytes, skinned_bytes,
     transform,
 };
-
-fn ptr(file_id: i32, path_id: i64) -> PPtr {
-    PPtr { file_id, path_id }
-}
 
 const TYPES: [ClassId; 6] = [
     ClassId::GAME_OBJECT,
@@ -38,74 +35,40 @@ const TYPES: [ClassId; 6] = [
     ClassId::RESOURCE_MANAGER,
 ];
 
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
-
-fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
-    let class = |class_id: ClassId| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: None,
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    };
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| worldrunner_unity_serialized::External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
-
 fn rig_objects() -> Vec<ObjectData> {
     let mesh = ptr(1, 500);
     let materials = [ptr(1, 600), ptr(0, 0), ptr(1, 601)];
     let none = [ptr(0, 0)];
     vec![
         object(
+            &TYPES,
             2,
             ClassId::GAME_OBJECT,
             game_object("Rock", &[ptr(0, 3), ptr(0, 4), ptr(0, 5)]),
         ),
-        object(3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[ptr(0, 7)])),
-        object(4, ClassId::MESH_FILTER, filter_bytes(2, mesh)),
         object(
+            &TYPES,
+            3,
+            ClassId::TRANSFORM,
+            transform(2, ptr(0, 0), &[ptr(0, 7)]),
+        ),
+        object(&TYPES, 4, ClassId::MESH_FILTER, filter_bytes(2, mesh)),
+        object(
+            &TYPES,
             5,
             ClassId::MESH_RENDERER,
             mesh_renderer_bytes(2, &distinct(), &materials),
         ),
         object(
+            &TYPES,
             6,
             ClassId::GAME_OBJECT,
             game_object("Body", &[ptr(0, 7), ptr(0, 8), ptr(0, 9)]),
         ),
-        object(7, ClassId::TRANSFORM, transform(6, ptr(0, 3), &[])),
-        object(8, ClassId::MESH_FILTER, filter_bytes(6, ptr(0, 0))),
+        object(&TYPES, 7, ClassId::TRANSFORM, transform(6, ptr(0, 3), &[])),
+        object(&TYPES, 8, ClassId::MESH_FILTER, filter_bytes(6, ptr(0, 0))),
         object(
+            &TYPES,
             9,
             ClassId::SKINNED_MESH_RENDERER,
             skinned_bytes(
@@ -188,6 +151,8 @@ fn a_scene_plans_mesh_filters_and_renderers_with_their_settings() {
     write_file(
         dir.path(),
         "level0",
+        &TYPES,
+        None,
         rig_objects(),
         &["sharedassets0.assets"],
     );
@@ -210,12 +175,21 @@ fn a_prefab_plans_mesh_filters_and_renderers_with_their_settings() {
     write_file(
         dir.path(),
         "globalgamemanagers",
-        vec![object(1, ClassId::RESOURCE_MANAGER, resource_manager())],
+        &TYPES,
+        None,
+        vec![object(
+            &TYPES,
+            1,
+            ClassId::RESOURCE_MANAGER,
+            resource_manager(),
+        )],
         &["resources.assets"],
     );
     write_file(
         dir.path(),
         "resources.assets",
+        &TYPES,
+        None,
         rig_objects(),
         &["sharedassets0.assets"],
     );
@@ -248,19 +222,21 @@ fn a_null_mesh_and_null_materials_list_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let objects = vec![
         object(
+            &TYPES,
             2,
             ClassId::GAME_OBJECT,
             game_object("Empty", &[ptr(0, 3), ptr(0, 4), ptr(0, 5)]),
         ),
-        object(3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
-        object(4, ClassId::MESH_FILTER, filter_bytes(2, ptr(0, 0))),
+        object(&TYPES, 3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
+        object(&TYPES, 4, ClassId::MESH_FILTER, filter_bytes(2, ptr(0, 0))),
         object(
+            &TYPES,
             5,
             ClassId::MESH_RENDERER,
             mesh_renderer_bytes(2, &distinct(), &[ptr(0, 0), ptr(0, 0)]),
         ),
     ];
-    write_file(dir.path(), "level0", objects, &[]);
+    write_file(dir.path(), "level0", &TYPES, None, objects, &[]);
     let plan = plan_player_scene(dir.path(), "level0", &ScriptLayouts::new(Vec::new())).unwrap();
     assert_eq!(plan.differences, Vec::<String>::new());
     let json = serde_json::to_value(&plan.objects[0].components[1]).unwrap();
@@ -279,14 +255,20 @@ fn modes_the_engine_does_not_know_fall_back_and_are_listed() {
     };
     let objects = vec![
         object(
+            &TYPES,
             2,
             ClassId::GAME_OBJECT,
             game_object("Odd", &[ptr(0, 3), ptr(0, 5)]),
         ),
-        object(3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
-        object(5, ClassId::MESH_RENDERER, mesh_renderer_bytes(2, &odd, &[])),
+        object(&TYPES, 3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
+        object(
+            &TYPES,
+            5,
+            ClassId::MESH_RENDERER,
+            mesh_renderer_bytes(2, &odd, &[]),
+        ),
     ];
-    write_file(dir.path(), "level0", objects, &[]);
+    write_file(dir.path(), "level0", &TYPES, None, objects, &[]);
     let plan = plan_player_scene(dir.path(), "level0", &ScriptLayouts::new(Vec::new())).unwrap();
     let json = serde_json::to_value(&plan.objects[0].components[0]).unwrap();
     assert_eq!(

@@ -111,6 +111,7 @@ pub(super) fn fixture(device: &wgpu::Device, registry: &mut ResourceRegistry) ->
             elements: 1..4,
             base_vertex: 1,
             instances: 1..3,
+            indirect: None,
         },
         bindings,
         declarations,
@@ -144,7 +145,7 @@ fn indexed_instanced_mesh_dynamic_offset_and_stock_share_one_pass() {
     let mut operation = TypedOperation::new(mixed.id, TypedWork::Draws { pass: mixed, draws });
     assert!(
         registry
-            .compile_operations(&device, std::slice::from_ref(&operation))
+            .compile_operations(&device, vec![operation.clone()])
             .is_err()
     );
     operation.buffers = fixture.declarations.clone();
@@ -184,12 +185,12 @@ fn geometry_negatives(
         .unwrap();
     assert!(
         registry
-            .compile_operations(device, &[initialize.clone(), operation.clone()])
+            .compile_operations(device, vec![initialize.clone(), operation.clone()])
             .is_err()
     );
     operation.buffers[0].view = fixture.geometry.vertex_buffers[0].clone();
     let compiled = registry
-        .compile_operations(device, &[initialize, operation])
+        .compile_operations(device, vec![initialize, operation])
         .unwrap();
     let replacement = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,

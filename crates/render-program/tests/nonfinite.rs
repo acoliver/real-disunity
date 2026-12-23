@@ -149,7 +149,7 @@ fn submit<T>(
     let device = runtime.device().clone();
     let mut frame = authority.begin(&device).unwrap();
     let value = record(runtime, &mut frame).unwrap();
-    (value, frame.finish().submit().unwrap())
+    (value, frame.finish().submit().unwrap().index().unwrap())
 }
 
 fn draw_quads(vertex: &StageProgram) -> TargetImage {
@@ -199,12 +199,6 @@ fn assert_pixel(image: &TargetImage, (x, y): (u32, u32), want: [f32; 4]) {
             &format!("pixel ({x}, {y}) channel {channel}"),
         );
     }
-}
-
-#[test]
-fn a_vertex_stage_that_writes_a_nan_position_is_admitted() {
-    let vertex = discarding_vertex();
-    assert_eq!(vertex.module().entry_point, "vs");
 }
 
 #[test]

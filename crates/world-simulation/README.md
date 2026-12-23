@@ -12,9 +12,69 @@ Instantiation, reparenting and activation changes return world-local mutation ID
 
 `take_cleanup` transfers cleanup work to the caller. `finish_phase` retires queued storage. Script cleanup records retain their identities independently of retired storage. The existing `destroy_object` and `remove_component` convenience operations retire only their requested subtree or component; unrelated deferred entries remain occupied until the phase owner calls `finish_phase`. Exact queued object and component identities coalesce duplicate destruction requests until retirement, then become stale. The C ABI's object destruction uses deferred invalidation, and a successful world step completes storage retirement.
 
+A host can observe object storage retirement through `ObjectRetirements`.
+The world increments the stripe for the retired object's slot after removing it.
+Component-only retirement leaves object stripes unchanged.
+A host that destroys the whole world invalidates all stripes.
+
+`World::presentation_revisions` reports five world-local revision counters in Hierarchy, Activity, Enabled, `RectTransform`, and Transform order.
+Object creation, reparenting, layer changes and retirement advance Hierarchy.
+Active flag and hierarchy visibility changes advance Activity.
+Enabled flag changes and addition or retirement of enableable components advance Enabled.
+Rectangle inputs and camera and canvas changes that affect layout advance `RectTransform`.
+Local transform changes advance Transform.
+An edit transaction publishes its affected categories on commit; rollback leaves every counter unchanged.
+A host can attach a process-lifetime `PresentationRevisions` observer, which mirrors changes with atomic release stores and invalidates all categories on attachment.
+These counters support invalidation; they do not enumerate changed handles.
+Pending removal invalidates managed camera and canvas reads and publishes a Render change for sprite, canvas renderer and canvas group presence before storage retirement.
+
 `track_changes` turns on an opt-in change journal; it is off by default and costs one flag test per mutation while off. `drain_changes` returns the coalesced `WorldChanges` since the previous drain, in object handle order, and starts a new interval. It reports created objects, destroyed objects (when storage retires, which matches when a handle becomes stale), local transform changes, parent changes, name, tag, layer and active changes, and component additions, removals and changes by `ComponentKind`. An object created and destroyed within one interval reports nothing, repeated changes report once, and a destroyed object reports only its destruction. Changes made before `track_changes` are never reported.
 
 `apply_edits` and `step_with_edits` validate a batch, apply it in place and keep an undo log of the components it touched and a copy of the physics state. A failure restores component contents, arena slot identities, physics state and the journal, so no whole-world clone is needed.
+
+## Spatial queries
+
+`enable_spatial_index(cell_size)` indexes the world positions of live, active, published objects in a uniform grid.
+Choose a cell size near the typical query radius, in world units.
+Small box and radius queries visit only intersecting grid cells and collect matching handles directly into the returned vector, sorted by ascending handle.
+A query also checks objects waiting for placement, so moves and removals are reflected before `refresh_spatial_index`.
+When the query bounds span more cells than the grid contains, it scans the occupied cells instead.
+
+## 3D segment queries (`physics3d` feature)
+
+`physics3d` is an opt-in module of segment queries against axis-aligned boxes
+for 3D games. It works in metres and has no up axis, gravity or normals, so
+callers may use any Cartesian frame consistently for boxes and segments; the
+module introduces no frame conversion. `Box3::try_from_min_max(min, max)` takes
+f64 corners, refuses non-finite corners (`NonFiniteBox`), `min > max` on any
+axis (`InvertedBox`) and corners beyond `±COORDINATE_LIMIT` (2^40 m,
+`OutOfRange`), and stores the centre and half extents. A zero-size box is
+valid. Callers with f32 data widen it with `as_dvec3`, which is exact. The box
+queried is `[c - h, c + h]` from the stored centre and half extents. Where
+`min + max` or `max - min` rounds in f64, each end can move by about one ulp of
+the larger corner magnitude on that axis, past its corner or short of it. It
+equals `[min, max]` when the sums are exact, as for widened ship-scale f32
+corners.
+
+`Segment::try_new(start, end)` checks for non-finite endpoints
+(`NonFiniteSegment`), endpoints beyond `±COORDINATE_LIMIT` (`OutOfRange`) and a
+segment shorter than `MIN_SEGMENT_AXIS` (2^-30 m) on every axis
+(`DegenerateSegment`), in that order. It then stores every smaller component of
+`end - start`, including subnormals and `-0.0`, as `+0.0`. The end moves by less
+than 2^-30 m on that axis, and every value the box test computes stays finite.
+
+`RapierQueries` implements the `QueryService` trait on Rapier (`rapier3d-f64`,
+built with only `dim3` and `f64`). `replace_group(group, colliders)` replaces a
+`ColliderGroup`'s boxes in the given order and refuses a batch with two equal
+ids (`DuplicateId`) without changing any group. `cast_segment(group, segment)`
+returns the nearest `SegmentHit { id, fraction }` in that group, refusing a
+group never set (`UnknownGroup`); on equal fractions the collider given earlier
+wins. Fractions lie in `[0, 1)` and are never `-0.0`: a start inside or on a
+box hits at `+0.0`, and a box touched only at the segment's end is not hit. The
+search reaches every box whose own ray test reports a hit, at any coordinate
+within the limit: each box enters the BVH widened by a fixed 2^-10 m margin,
+which covers every rounding difference between the BVH's test and the box's.
+The feature's dependency licences are listed in `THIRD-PARTY-LICENSES.md`.
 
 ## Short-clip audio
 
@@ -181,7 +241,14 @@ choice of activity or peak detection; interpolation mode is a separate choice.
 
 A script sets values on a material, draws with it, sets others and draws again, but the world holds one state per material and a host replays the frame from a snapshot taken at the flush. A blit, a mesh draw or a procedural draw (`Blit` with a material, `DrawMesh`, `DrawProcedural`) therefore reads the material as it stood when the script recorded it. The record names the material by its own id while the material still holds that state. The first `edit_material` (or `set_material_buffer`) after such draws copies the state they saw and renames them to the copy, under a `MaterialId` of generation 0, which no slot of the world has and which is never reused in the world's life. Several edits between two draws make one copy, and a frame whose draws saw one state of each material makes none and names its materials as before. Every change a material takes is covered: values of every kind, textures, keywords, passes, the render queue, the shader and bound buffers.
 
-`GraphicsSnapshot::take` puts each copy in `materials` under its own id, with its shader and buffers, next to the live materials, so a host maps a copy like any other material and the wire encoding carries it unchanged. `World::take_offscreen` returns the copies with the work, each under the id the records name. A buffer binding in a copy names the compute buffer, and the buffer's contents are the ones the snapshot copies, as before. The records of a camera render and a renderer list read the renderers' materials as the snapshot holds them, not as of the record. A material destroyed after a draw leaves the draw naming the destroyed id, which a host skips as stale, whether or not the script edited the material first.
+`GraphicsSnapshot::take` puts each copy in `materials` under its own id, with its shader and buffers, next to the live materials. A host maps a copy like any other material. `World::take_offscreen` returns the copies with the work, each under the id the records name. Camera renders and renderer lists read the renderers' materials at the time of the take. A material destroyed after a draw leaves the draw naming the destroyed id, which a host skips as stale, whether or not the script edited the material first.
+
+A draw freezes the buffer **binding** when recorded. The take captures the buffer **contents**. Materials, UI draws, batches and dispatches that name the same live buffer share its bytes. A later write to a buffer still held by the retained table or a snapshot gives the world its own writable copy. Older snapshots keep their bytes and generation, even if the world destroys the buffer.
+
+With `ui` enabled, material changes invalidate only the owners of stored `CanvasRenderer` components bound to that material, in component slot order.
+Shader changes visit the shader's materials in material slot order and apply the same rule to each material.
+Material destruction emits those events before removing the subscriptions.
+An unchanged material write keeps its usual generation increment and does not emit a UI render event.
 
 ## Camera renders and the renderers they draw
 
@@ -189,21 +256,87 @@ A script sets values on a material, draws with it, sets others and draws again, 
 The world therefore fixes the renderers of a camera render when it records the render.
 A render pipeline renders a camera by culling inside `Camera.Render`, so a `Cull` record is fixed the same way, with its own culling mask.
 `World::record_offscreen` of a `CameraRender` or a `Cull` captures the mesh renderers that are enabled, not forced off, have a drawn mesh and sit on an object active in the hierarchy, on a layer the camera's culling mask admits.
-Records of one mask share a set while nothing that decides drawing changes, so a frame with hundreds of camera renders scans the renderers once for each change, not once for each render.
+Records of one mask share a set while nothing that decides drawing changes.
+The world carries a layer index of renderer candidates across frames and refreshes affected owners from the presentation change log.
+Each capture checks activity and Canvas ancestry in the current world and preserves component slot order before appending Canvas leaves in hierarchy order.
+The world retains the managed shadow roster in order. Committed hierarchy, activity, renderer and mesh changes dirty only dependent entries, independently of the bounded presentation ledger. A gather without changed caster records reuses the previous output, including across frame advances. Bounds are reused while the owner's pose and effective local geometry stay the same.
+Parent changes invalidate descendant poses, and mesh bounds written outside the presentation log are read when resolving local geometry.
 A counter gives each set its validity. `set_active`, a parent or layer change and a published construction advance it, and so does a mesh renderer or mesh filter that is added or removed while it decides drawing.
 Editing a component advances it only when what the component contributes to drawing changes: a renderer's enabled, forced-off or kind setting, or a filter gaining or losing its drawn mesh. A new material, property block or mesh id keeps the set.
 
 `GraphicsSnapshot::take` lists the renderers the sets name, each once, and gives each camera render and each cull its set as indices into `renderers` (`renderer_sets`, `record_sets`, `record_renderers`).
+The world retains derived snapshot sections between takes and invalidates them from presentation changes, captured handles and graphics resource generations.
+The camera section tracks the named cameras' settings and target buffers directly, along with pose changes on their objects and ancestors.
+Render-only camera settings refresh the snapshot without invalidating rectangle layout.
+When the captured lists stay the same, a placement change refreshes the views that depend on the changed object. For mesh and sprite lists, changes to renderer descriptions also refresh the affected entries. A material slot edit updates the set of materials the views reach.
+A changed list, missing change history, affected hierarchy change or unattributed layout change forces a rebuild. A canvas leaf's view reads its whole canvas, so a refresh after any change re-reads every captured canvas leaf; a leaf that gains or loses its view forces a rebuild.
+Material versions created for individual draws are copied into that take without invalidating the live material cache.
+A take still drains work, record indices and retired textures; the returned snapshot owns shared, copy-on-write sections.
+`GraphicsSnapshot::take_with_materials` also includes the materials, shaders and buffers bound by UI draws.
+For a take with work, the snapshot owns the saved global replay start when there is one.
+Clearing global properties can leave that start with the same generation as an earlier live state, so replay starts stay separate from the live cache.
+Takes that need live globals, including idle takes with UI materials, share the retained section until the live generation changes. Staged takes bypass the retained cache.
+Play and synchronous GPU flushes read this typed value directly.
+Frames and synchronous flushes with offscreen work share the retained environment section.
+An environment write or destruction of a render texture named by the reflection replaces that section for subsequent takes.
+Earlier snapshots keep their environment, and subsequent snapshots mark a destroyed reflection texture as unsent.
+`graphics::check_renderer_sets` validates renderer indices and record mappings in a typed snapshot.
+In debug tests, enable `verify-graphics-snapshot` to compare each take against a fresh reconstruction of the same drained frame.
 A renderer in a set whose object or components are gone by then is left out.
 A renderer that is drawable when the snapshot is taken but was not when a record was made is in no set, so no record draws it.
 The world makes a set for every cull and for every camera render whose camera it can read; a record with none draws nothing.
-`snapshot_wire::decode` refuses a set that names a renderer past the end of `renderers` with `WireError::RendererOutOfRange`. No encoder writes such a snapshot, so the wire version is unchanged.
+Validation rejects references to unlisted renderers or sets, and mappings whose record is not a camera render or cull.
 
 The limits: a renderer's pose, materials and property block are read when the snapshot is taken, not when the record is made, and the camera's mask and settings are read then too, except that the mask at the call decides the set's layers.
 A script that edits a renderer's material between two camera renders of one frame sees the later value in both.
 
 ## Graphics: the global shader state and the offscreen work list
 
+A camera cull or target-texture render captures world-space canvas leaves alongside mesh renderers. The leaf's layer, activity, enabled canvas chain, renderer cull state, inherited alpha, and nonempty triangle indices determine membership. The outermost canvas supplies the effective mode. At snapshot time the world reads the surviving geometry and anchor-resolved transform, along with tint, material, sorting and the leaf-local clip when supported. The same renderer view is shared across its captured sets. Graphics snapshots carry asset mesh IDs or indexed canvas geometry inline, including vertex normals and the sorting canvas’s world origin for each leaf.
+
+Non-skinned mesh renderers and sprites under a world-space canvas also use its anchor-resolved hierarchy for placement. They keep their own eligibility, material, and sorting settings.
+
+For UI hit testing, a `CanvasRenderer` on an active rectangle under enabled canvases has a depth in the same hierarchy order used to draw UI. Absolute depth starts at the root canvas, and relative depth starts at the nearest canvas. The depth does not depend on the mesh, alpha or culling. Before UI render callbacks, the managed host synchronizes root camera-canvas transforms to the native layout plane. Nested managed canvases report the root render mode and camera.
+
+A `CanvasRenderer` stores its colour and alpha as authored (only a NaN alpha is rejected). Drawing converts them: the extracted tint of screen and world canvas quads, including unpaired triangles, composes the renderer colour, the renderer alpha, the inherited group alpha and each vertex colour into finite non-negative RGB (above 1 stays a brightening) with alpha clamped to 0 through 1. NaN and negative RGB become 0, RGB above 65504 (the largest half-float, `ui::tint::MAX_RGB`) becomes 65504 so the sRGB decode stays finite, the player applies the same rules to world-canvas vertex colours, and a renderer whose drawn alpha is not above 0 draws nothing.
+
+`CanvasRenderer.graphic_texture` serves stock presentation; `authored_texture` holds only the explicit image or render texture for the authored route. The ABI validates and writes the two refs together. The snapshot adds an explicit authored texture to the renderer property block under `_MainTex`, sharing the existing block with `_ClipRect` when both are set. Without an explicit texture, the block has no `_MainTex` entry and the live material is unchanged.
+
 The world keeps one global shader state (`global_shader_state`) and one list of offscreen work for each frame. A direct write (`set_global_property`, `set_global_keyword`) changes the state at once, so reads see it. A host replays the frame's work in order, so a draw would see only the last value of a global that a script changed between two records. The world therefore keeps the names written directly since the previous record. When any record is appended (`record_offscreen`, a readback or renderer list request, or a command), the world first appends an `OffscreenWork::SetGlobal` for each noted value and an `OffscreenWork::SetGlobalKeyword` for each noted keyword, holding the state's value at that point; several writes to one name between two records give one record with the last value. A name set as two kinds, such as a float and a vector, is two values. A record refused for any reason leaves the noted names for the next one. `take_offscreen` appends the names written after the last record in the same way, so every write of a take is a record, and it returns, with the work and the material copies, the global state the records replay from: the state as it was before the take's first write, which the world copies when that write happens (`None` when the take wrote nothing and the state itself is the start; `GraphicsSnapshot::global` holds whichever applies). A draw before the first write of a name in the take therefore reads what the previous take left, and a draw before a trailing write reads the value it was recorded with. A take with no record has nothing to order its writes with: it drops them and the next take starts from the state that holds them, and a new frame (`begin_frame`) drops the work nobody took and the copy with it. The managed engine sets the globals of an executed command buffer with these direct writes, so they outlive the buffer and the take that ran it. The one global the ABI records instead of writing is a texture set to a temporary render texture, which has no identity beyond its take (`disunity_offscreen_set_global_texture`); that `OffscreenWork::SetGlobal` is not folded into the state and is gone when the work is taken.
 
+Takes that replay from the same live global generation share one immutable global section.
+A take with a recorded starting state uses that state separately; refreshing the live section after an edit leaves earlier snapshots unchanged.
+
 One limit remains. A `clear_global_properties` removes values from the state, and the work list has no record that removes one, so a cleared name is not ordered: the world removes it from the take's starting copy as well, and a host reads its absence from the first record of the take on.
+
+### Native UI frame extraction
+
+`presentation::frame::extract_frame` reuses the world's canvas order cache for
+its default layout. It consumes `World::changes_since` for hierarchy, activity,
+enabled, rectangle, transform and render changes, mapping changed objects to the
+affected canvas partitions. Text, canvas renderer/group, and referenced material or
+shader edits publish render changes. A history gap triggers a full rebuild.
+In a warm partition, in-place text and canvas renderer edits and referenced material or shader edits can refresh just the owner's rows and local clip, including on canvas and canvas group hosts.
+Canvas and group input changes still invalidate shared inputs for affected descendants; unclassified render edits on these hosts still refresh the partition.
+Unchanged warm frames reuse the snapshot. Detached UI and legacy graphics share extracted rows;
+legacy projection and glyph texture numbering still belong to each frame. Callers
+supplying `UiLayoutRules`, and graphics drawn through an authored camera, keep
+their own layout paths.
+
+## Mesh presentation extraction
+
+`presentation::mesh_objects::extract_mesh_objects` and `presentation::frame::extract_frame` share a mesh cache owned by the world.
+The returned meshes are in renderer component slot order, including when a renderer reuses a retired slot.
+`PresentationFrame::mesh_objects` holds an `Arc<MeshObject>` for each visible renderer.
+Frames share unchanged entries, including material slots and property blocks. Refreshing a renderer replaces its entry without changing any frame a caller still holds.
+`extract_mesh_objects` returns owned `MeshObject` values.
+The cache refreshes only affected owners for committed presentation changes. Transform, hierarchy, activity and rectangle changes include descendants; moving or retiring a skin root refreshes its users. Each owner is indexed by the raw material IDs in its active slots, including unresolved IDs. A material change refreshes only owners that name it, together with owners already dirtied by presentation changes.
+
+The cache rebuilds the full mesh list when the screen camera mask changes, change history is unavailable, or a refresh cannot complete. Staging and physics-interpolated extraction read fresh entries without advancing the committed cache.
+The `verify-mesh-extraction` feature compares the cached entries with a fresh traversal in debug test builds.
+
+## Light presentation extraction
+
+`presentation::light_views::extract_lights` visits the component store's 3D light index in slot order.
+It skips unpublished owners, disabled lights and inactive hierarchies. It reads current light settings and presented transforms on each extraction, including interpolated poses.
+The 2D global light index is separate.

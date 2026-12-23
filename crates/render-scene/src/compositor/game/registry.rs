@@ -20,9 +20,7 @@ use super::terrain::FrameTerrainHandle;
 use crate::compositor::FrameRenderer;
 use crate::device::GpuContext;
 use std::sync::Arc;
-use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_gpu::configuration::AllocationSet;
-use worldrunner_render_post::AttachmentView;
 use worldrunner_render_post::BuildContext;
 use worldrunner_render_post::DrawContext;
 use worldrunner_render_post::FeatureDeclaration;
@@ -30,6 +28,7 @@ use worldrunner_render_post::FrameConfig;
 use worldrunner_render_post::FrameError;
 use worldrunner_render_post::FrameFeature;
 use worldrunner_render_post::PassDeclaration;
+use worldrunner_render_post::PlanningViews;
 use worldrunner_render_post::PostError;
 use worldrunner_render_post::PrepareContext;
 use worldrunner_render_post::PreparedFeature;
@@ -86,14 +85,6 @@ pub trait GameFeatureFactory: Send + Sync {
     /// The targets this contribution owns, for the allocation budget and the store.
     fn targets(&self) -> Vec<TargetDeclaration> {
         Vec::new()
-    }
-
-    /// The bytes [`GameBuild::resources`] may hold: its declared buffers and textures with what
-    /// its program runtime allocates and the terrain material arrays
-    /// [`EngineConstants::material_array`] lends its features. None by default, so a factory
-    /// whose features ask for arrays states a budget that covers them.
-    fn resource_budget(&self) -> AllocationBudget {
-        AllocationBudget(0)
     }
 
     /// The frame's opaque snapshots that this contribution's passes may read. The default reads
@@ -292,12 +283,8 @@ impl GamePasses {
         renderer.game.engine = Some(engine.clone());
         let shared = SharedTextures::default();
         for factory in &self.factories {
-            let resources = GameResources::new(
-                context.device(),
-                context.submission(),
-                factory.resource_budget(),
-                shared.clone(),
-            );
+            let resources =
+                GameResources::new(context.device(), context.submission(), shared.clone());
             renderer.game.resources.push(resources.clone());
             let build = |targets: GameTargets| GameBuild {
                 context,
@@ -383,7 +370,7 @@ impl FrameFeature for Registered {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         self.feature.plan(passes, views)
     }
@@ -401,6 +388,7 @@ struct RegisteredPrepared {
     store: Arc<TargetStore>,
 }
 
+const _: () = worldrunner_render_post::assert_send_sync::<RegisteredPrepared>();
 impl PreparedFeature for RegisteredPrepared {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         self.prepared.prepare(context)
@@ -418,12 +406,20 @@ impl PreparedFeature for RegisteredPrepared {
         }
     }
 
-    fn finish_draws(&mut self, context: &mut PrepareContext<'_>) {
-        self.prepared.finish_draws(context);
+    fn finish_draws(
+        &mut self,
+        context: &mut PrepareContext<'_>,
+        drawn: worldrunner_render_post::DrawRecords,
+    ) {
+        self.prepared.finish_draws(context, drawn);
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
-        self.prepared.draw(context, pass);
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        self.prepared.draw(context, pass)
     }
 }
 

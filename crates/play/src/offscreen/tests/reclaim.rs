@@ -112,8 +112,12 @@ impl Room {
         let adapted = self.adapter.adapt(
             snapshot,
             &self.textures,
-            (&mut self.state, &mut self.runtime),
-            (false, &std::collections::BTreeMap::new()),
+            &mut super::super::adapter::Gpu {
+                state: &mut self.state,
+                runtime: &mut self.runtime,
+            },
+            false,
+            &std::collections::BTreeMap::new(),
             Settling::Wait,
         );
         let reclaimed = self.adapter.make_room(
@@ -127,6 +131,7 @@ impl Room {
             .build(&mut self.runtime, &self.device.2, &adapted.frame)
             .map(drop)
             .map_err(|refusal| refusal.error);
+        self.runtime.authority().wait_submitted().unwrap();
         let _ = self
             .runtime
             .device()
@@ -149,8 +154,12 @@ impl Room {
             .adapt(
                 snapshot,
                 &self.textures,
-                (&mut self.state, &mut self.runtime),
-                (false, &std::collections::BTreeMap::new()),
+                &mut super::super::adapter::Gpu {
+                    state: &mut self.state,
+                    runtime: &mut self.runtime,
+                },
+                false,
+                &std::collections::BTreeMap::new(),
                 Settling::Wait,
             )
             .report
@@ -162,8 +171,12 @@ impl Room {
         self.adapter.adapt(
             snapshot,
             &self.textures,
-            (&mut self.state, &mut self.runtime),
-            (false, &std::collections::BTreeMap::new()),
+            &mut super::super::adapter::Gpu {
+                state: &mut self.state,
+                runtime: &mut self.runtime,
+            },
+            false,
+            &std::collections::BTreeMap::new(),
             Settling::Poll,
         )
     }
@@ -177,12 +190,13 @@ impl Room {
             .unwrap();
         let mut frame = self.device.1.begin(&self.device.0).unwrap();
         let admitted = operations.admit(&frame).unwrap();
-        admitted.encode(None, &mut frame).unwrap();
-        frame.finish().submit().unwrap();
+        admitted.encode_authored(&mut frame).unwrap();
+        frame.finish().submit().unwrap().index().unwrap();
     }
 
     /// Waits until the GPU has finished every submission, as the viewer's later frames find it.
     fn finish_gpu(&mut self) {
+        self.runtime.authority().wait_submitted().unwrap();
         let _ = self
             .runtime
             .device()
@@ -341,12 +355,6 @@ fn an_upload_that_no_reclaiming_makes_room_for_is_refused_once() {
 }
 
 #[test]
-fn only_waiting_blocks_on_the_gpu_when_storage_is_given_back() {
-    assert!(Settling::Wait.poll_type().is_wait());
-    assert!(!Settling::Poll.poll_type().is_wait());
-}
-
-#[test]
 fn textures_a_snapshot_names_are_never_given_back_for_each_other() {
     let base = base_bytes();
     let mut room = Room::new(base + TEXTURE_BYTES + 1024);
@@ -390,18 +398,18 @@ fn the_least_recently_named_texture_goes_first() {
 #[test]
 fn the_render_textures_of_a_frame_take_the_room_of_what_no_snapshot_names() {
     render_textures_take_the_room_of_what_no_snapshot_names(|host, snapshot| {
-        host.frame(snapshot, &Textures::default(), Settling::Wait, &[])
+        host.frame(snapshot.into(), &Textures::default(), Settling::Wait, &[])
             .unwrap()
-            .1
+            .report
     });
 }
 
 #[test]
 fn the_render_textures_of_a_viewer_frame_take_the_room_of_what_no_snapshot_names() {
     render_textures_take_the_room_of_what_no_snapshot_names(|host, snapshot| {
-        host.frame(snapshot, &Textures::default(), Settling::Poll, &[])
+        host.frame(snapshot.into(), &Textures::default(), Settling::Poll, &[])
             .unwrap()
-            .1
+            .report
     });
 }
 
@@ -613,7 +621,14 @@ fn when_the_snapshot_names_every_render_texture_none_is_given_back_and_the_frame
         ),
         "{built:?}"
     );
-    assert_eq!(reclaimed, Reclaimed::default());
+    // Nothing could go, but the reclaim still waited for the GPU to find that out.
+    assert_eq!(
+        reclaimed,
+        Reclaimed {
+            waits: 1,
+            ..Reclaimed::default()
+        }
+    );
     assert_eq!(room.held(), [Targets::id(a), Targets::id(b)]);
 }
 
@@ -688,8 +703,12 @@ fn evicting_meshes_releases_their_metadata_and_later_draws_reload_them() {
         let adapted = room.adapter.adapt(
             &drawing,
             &Meshes,
-            (&mut room.state, &mut room.runtime),
-            (false, &std::collections::BTreeMap::new()),
+            &mut super::super::adapter::Gpu {
+                state: &mut room.state,
+                runtime: &mut room.runtime,
+            },
+            false,
+            &std::collections::BTreeMap::new(),
             Settling::Wait,
         );
         assert!(
@@ -728,8 +747,10 @@ fn mixed_pressure_evicts_old_source_and_target_but_preserves_a_global_target() {
     let mut first = targets.naming(&[protected]);
     first
         .materials
+        .make_mut()
         .values_mut()
         .next()
+        .map(std::sync::Arc::make_mut)
         .unwrap()
         .properties
         .textures
@@ -768,3 +789,73 @@ mod pending_completion;
 
 #[path = "reclaim/slot_blocks.rs"]
 mod slot_blocks;
+
+#[path = "reclaim/build_retry.rs"]
+mod build_retry;
+
+#[path = "reclaim/churn.rs"]
+mod churn;
+
+#[test]
+fn room_for_an_upload_leaves_out_the_bytes_the_viewer_holds_on_the_same_device() {
+    let mut room = Room::new(64 << 20);
+    room.runtime.count_viewer();
+    let mut world = world();
+    let shader = shader(&mut world, "camera");
+    let material = material(&mut world, shader);
+    let target = render_texture(&mut world, [4, 4]);
+    world
+        .record_offscreen(OffscreenWork::SetRenderTarget {
+            color: vec![worldrunner_world_simulation::graphics::TargetRef::Render(
+                target,
+            )],
+            depth: None,
+            mip: 0,
+            face: -1,
+            slice: -1,
+        })
+        .unwrap();
+    world
+        .record_offscreen(OffscreenWork::DrawMesh {
+            mesh: MESH,
+            matrix: glam::Mat4::IDENTITY.to_cols_array(),
+            material,
+            submesh: 0,
+            pass: 0,
+            block: None,
+            instances: 1,
+        })
+        .unwrap();
+    let drawing = snapshot(&mut world);
+    let adapted = room.adapter.adapt(
+        &drawing,
+        &Meshes,
+        &mut super::super::adapter::Gpu {
+            state: &mut room.state,
+            runtime: &mut room.runtime,
+        },
+        false,
+        &std::collections::BTreeMap::new(),
+        Settling::Wait,
+    );
+    assert_eq!(adapted.report.built_by_kind["DrawMesh"], 1);
+    drop(adapted);
+    room.adapt(&snapshot(&mut world));
+    assert_eq!(room.adapter.mesh_metadata_counts(), (1, 1, 1));
+    // The viewer fills the device up to what the runtime holds, so no byte is free for it.
+    let free = room.runtime.budget().0 - room.runtime.live_bytes();
+    let _viewer = room.runtime.authority().census().track_owned(
+        worldrunner_render_gpu::census::ResourceClass::Texture,
+        "viewer",
+        free,
+    );
+
+    let reclaimed =
+        room.adapter
+            .make_room_for(&mut room.state, &mut room.runtime, 1, Settling::Wait);
+
+    assert_eq!(
+        reclaimed.meshes, 1,
+        "the mesh no snapshot names makes the room"
+    );
+}

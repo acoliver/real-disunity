@@ -80,6 +80,17 @@ fn storing_an_identity_again_raises_its_generation_and_replaces_the_bytes() {
 }
 
 #[test]
+fn storing_identical_bytes_again_still_raises_the_generation() {
+    // GPU-side writes (a copy or blit into the texture) never refresh the stored bytes, so a
+    // game that applies its unchanged CPU copy expects that store to reach the GPU again.
+    let world = new_world();
+    store(world, FIRST, &[3; 8]);
+    store(world, FIRST, &[3; 8]);
+    let (_, out, bytes) = read(world, FIRST, 8);
+    assert_eq!((out.generation, bytes), (2, vec![3; 8]));
+}
+
+#[test]
 fn a_zero_capacity_read_reports_the_length_and_copies_nothing() {
     let world = new_world();
     store(world, FIRST, &[7; 8]);

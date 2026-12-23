@@ -1,3 +1,4 @@
+using Stopwatch = System.Diagnostics.Stopwatch;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Text.Json;
@@ -13,6 +14,7 @@ namespace Disunity.Play;
 /// <c>{"player": data directory, "plan": path, "resources": path, "identity": {...},
 /// "persistent": directory, "arguments": [the player's command line after its executable path],
 /// "first_texture": 1, "plugins": [extra native plugin directories], "callback_cache": directory for rewritten game assemblies,
+/// "fonts": {exact font name: file path},
 /// "quality": {"names": [...], "current": 0},
 /// "project": {"color_space": "linear", "lights_use_linear_intensity": false, "lights_use_color_temperature": false},
 /// "scenes": [{"name": ..., "path": ..., "plan": path or null, "error": why it has no plan}]}</c>, with the scene and
@@ -25,6 +27,7 @@ internal static class PlayerRun
     public static LoadedScene Start(JsonElement request, AssemblyLoadContext context)
     {
         var data = request.GetProperty("player").GetString()!;
+        var playerFontBytes = PlayerFontResolver(request);
         var manifest = PlayerManifest.Read(data);
         Log($"player {data}: {manifest.GameAssemblies.Count} game assemblies, {manifest.Hooks.Count} startup hooks");
         var plugins = new PlayerNativePlugins(data, DisunityHost.NativeLibraryDirectory, Log, ExtraPluginDirectories(request));
@@ -44,6 +47,7 @@ internal static class PlayerRun
         // A player's runtime loads every listed assembly at startup; packages that find their types by enumerating
         // the loaded assemblies (a pipeline's volume components, for one) rely on it.
         Log($"loaded {assemblies.LoadListed(Log)} of {manifest.GameAssemblies.Count} listed assemblies");
+        HostingStartup.Report("callback_cache", assemblies.CallbackResolutionTime);
         // The screen is the window the frame is drawn into, so the game's canvases scale for the size they are drawn at.
         var (screenWidth, screenHeight) = PlayerScreen.Size(request);
         DisunityHost.SetScreen(screenWidth, screenHeight, 96f, 60f);
@@ -51,12 +55,17 @@ internal static class PlayerRun
         PlayerCommandLine.Install(commandLine);
         Log($"command line: {string.Join(' ', commandLine)}");
         DisunityHost.ConfigurePlayer(Environment(data, request));
+        if (request.TryGetProperty("fixed_realtime", out var fixedRealtime) && fixedRealtime.GetBoolean())
+            Time.UseEngineRealtime();
+        if (request.TryGetProperty("lifecycle_trace", out var trace))
+            DisunityHost.ConfigureLifecycleTrace(trace.GetProperty("filter").GetString(), trace.GetProperty("max_rows").GetInt32());
+        Seed(request);
         ApplyQuality(request);
         if (PlayerProjectGraphics.Apply(request) is { } graphics) Log(graphics);
         // The player runs without a window; it reports the renderer's guaranteed limits and the formats it draws into,
         // not a device of zeros.
         DisunityHost.SetGraphicsDevice(PlayerDevice.Of(request));
-        DisunityHost.LoadResources(request.GetProperty("resources").GetString()!, Load);
+        DisunityHost.LoadPlayerResources(request.GetProperty("resources").GetString()!, Load, playerFontBytes);
         DisunityHost.ApplyRenderPipelineAssets(Log);
         DisunityHost.ApplyInputAxes(Log);
         var hooks = RuntimeHooks.Resolve(manifest.Hooks, Load);
@@ -67,15 +76,18 @@ internal static class PlayerRun
         // would lose the volume system it set up. Unity makes it when it first renders, after the hooks.
         DisunityHost.StartRenderPipeline();
         // Player plans name each script's assembly, so the default scripts assembly is unused.
-        var options = new SceneLoadOptions(typeof(PlayerRun).Assembly, NoFont)
+        var options = new SceneLoadOptions(typeof(PlayerRun).Assembly, name => playerFontBytes(name) ?? NoFont(name))
         {
             FirstTextureIdentity = request.GetProperty("first_texture").GetUInt64(),
             Assemblies = Load,
+            PlayerFontBytes = playerFontBytes,
         };
         if (request.TryGetProperty("scenes", out var scenes)) DisunityHost.SetBuildScenes(BuildScenes(scenes), options);
         var planPath = request.GetProperty("plan").GetString()!;
         Log($"loading scene {planPath}");
-        var scene = DisunityHost.LoadScene(File.ReadAllText(planPath), options);
+        var start = Stopwatch.GetTimestamp();
+        var scene = DisunityHost.LoadScene(File.ReadAllText(planPath), options with { Startup = true });
+        HostingStartup.Report("scene_load", start);
         try
         {
             foreach (var line in scene.Differences) Log($"not reproduced: {line}");
@@ -88,6 +100,35 @@ internal static class PlayerRun
         }
         Log("scene loaded");
         return scene;
+    }
+
+    /// <summary>Resolves a built player's exact-name font override, then its bundled legacy default.</summary>
+    private static Func<string, byte[]?> PlayerFontResolver(JsonElement request)
+    {
+        var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (request.TryGetProperty("fonts", out var fonts))
+            foreach (var font in fonts.EnumerateObject())
+                files.Add(font.Name, font.Value.GetString() ?? throw new InvalidDataException($"player font {font.Name} has no file path"));
+        var bundled = new Lazy<byte[]>(BundledDefaultFont, LazyThreadSafetyMode.ExecutionAndPublication);
+        return name => files.TryGetValue(name, out var file) ? File.ReadAllBytes(file) : bundled.Value;
+    }
+
+    private static byte[] BundledDefaultFont()
+    {
+        using var stream = typeof(PlayerRun).Assembly.GetManifestResourceStream(
+            "Disunity.Play.Assets.LiberationSans-Regular.ttf")
+            ?? throw new InvalidOperationException("the bundled Liberation Sans Regular resource is missing");
+        using var bytes = new MemoryStream();
+        stream.CopyTo(bytes);
+        return bytes.ToArray();
+    }
+
+    /// <summary>Seeds <see cref="UnityEngine.Random"/> from the request's <c>seed</c>, when it names
+    /// one, before the startup hooks and the scene run, so two runs of one seed draw the same values.
+    /// A request without one leaves the generator as it seeded itself.</summary>
+    internal static void Seed(JsonElement request)
+    {
+        if (request.TryGetProperty("seed", out var seed)) UnityEngine.Random.InitState(seed.GetInt32());
     }
 
     /// <summary>The request's <c>callback_cache</c>: where rewritten game assemblies are kept, or null for none.</summary>

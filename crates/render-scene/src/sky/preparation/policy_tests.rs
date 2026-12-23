@@ -18,13 +18,14 @@ fn filter_sample_count_and_source_tail_match_constant_mip_oracle() {
         let mut encoder = context.submission().begin(context.device()).unwrap();
         let maps = encode(
             context.device(),
+            context.submission().census(),
             &mut encoder,
             &source,
             config,
             AllocationBudget(1_000_000),
         )
         .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         let bytes = read_texture(context.device(), context.submission(), &maps.cube, 2);
         let actual = half(u16::from_le_bytes([bytes[0], bytes[1]]));
         // At roughness one, D=1/pi and the reflection PDF is 1/(4*pi),
@@ -64,6 +65,7 @@ fn authored_table_keeps_identity_and_view_cosine_roughness_axes() {
             let mut encoder = context.submission().begin(context.device()).unwrap();
             let maps = encode_with_authored_brdf(
                 context.device(),
+                context.submission().census(),
                 &mut encoder,
                 &source,
                 EnvironmentPreparation {
@@ -75,7 +77,7 @@ fn authored_table_keeps_identity_and_view_cosine_roughness_axes() {
             )
             .unwrap();
             assert!(maps.views().is_err());
-            encoder.finish().submit().unwrap();
+            encoder.finish().submit().unwrap().index().unwrap();
             assert_eq!(maps.authored_brdf().unwrap().identity(), table.identity());
             if intensity == 1_000_000 {
                 assert_eq!(maps.views().unwrap().1, table.view);
@@ -136,7 +138,7 @@ pub(super) fn sample_table(context: &crate::device::GpuContext, view: &wgpu::Tex
         pass.dispatch_workgroups(1, 1, 1);
     }
     encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, 4);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     read_value(device, &readback)
 }
 
@@ -190,7 +192,7 @@ fn write_graded_mips(context: &crate::device::GpuContext, source: &wgpu::Texture
         let size = 64 >> mip;
         let value = half::f16::from_f64(2.0_f64.powf(f64::from(mip))).to_le_bytes();
         let texel = [value, value, value, half::f16::ONE.to_le_bytes()].concat();
-        context.queue().write_texture(
+        context.submission().write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: source.texture(),
                 mip_level: mip,
@@ -244,7 +246,7 @@ pub(super) fn authored_table_format(
                 .flat_map(|v| half::f16::from_f32(v).to_le_bytes())
         })
         .collect::<Vec<_>>();
-    context.queue().write_texture(
+    context.submission().write_texture(
         texture.as_image_copy(),
         &bytes,
         wgpu::TexelCopyBufferLayout {

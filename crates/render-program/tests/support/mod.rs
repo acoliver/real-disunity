@@ -145,10 +145,11 @@ impl Gpu {
             });
             bind(&mut pass);
             for draw in draws {
-                draw.record(&mut pass);
+                worldrunner_render_program::record::ProgramPass::new(&mut pass)
+                    .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
             }
         }
-        frame.finish().submit().unwrap()
+        frame.finish().submit().unwrap().index().unwrap()
     }
 
     /// The texels of a square single-sample `texture`, rows tightly packed.
@@ -176,7 +177,7 @@ impl Gpu {
             },
             texture.size(),
         );
-        let index = frame.finish().submit().unwrap();
+        let index = frame.finish().submit().unwrap().index().unwrap();
         staging
             .slice(..)
             .map_async(wgpu::MapMode::Read, |result| result.unwrap());

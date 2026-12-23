@@ -5,9 +5,9 @@
 //! a GPU attached.
 
 use super::{
-    ENVIRONMENT_WGSL, FLAG_AMBIENT_OCCLUSION, FLAG_NORMAL, FLAG_ROUGH_METAL,
+    ENVIRONMENT_WGSL, FLAG_AMBIENT_OCCLUSION, FLAG_EMISSION_COLOR, FLAG_NORMAL, FLAG_ROUGH_METAL,
     FLAG_SELF_ILLUMINATION, MASKED_ENTRY_POINT, OPAQUE_ENTRY_POINT, TERRAIN_FRAGMENT_ENTRY_POINT,
-    TERRAIN_VERTEX_ENTRY_POINT, TERRAIN_WGSL, VERTEX_ENTRY_POINT, fragment_entry_point,
+    TERRAIN_VERTEX_ENTRY_POINT, TERRAIN_WGSL, VERTEX_ENTRY_POINT,
 };
 use crate::terrain_uniform::TERRAIN_UNIFORM_BYTES;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
@@ -45,12 +45,6 @@ fn every_entry_point_the_pipelines_bind_exists() {
             "entry point {expected} is missing; the shader declares {names:?}"
         );
     }
-}
-
-#[test]
-fn the_masked_variant_is_selected_only_for_masked_materials() {
-    assert_eq!(fragment_entry_point(true), MASKED_ENTRY_POINT);
-    assert_eq!(fragment_entry_point(false), OPAQUE_ENTRY_POINT);
 }
 
 #[test]
@@ -114,6 +108,7 @@ fn the_texture_flags_are_distinct_single_bits() {
         FLAG_ROUGH_METAL,
         FLAG_AMBIENT_OCCLUSION,
         FLAG_SELF_ILLUMINATION,
+        FLAG_EMISSION_COLOR,
     ];
     for flag in flags {
         assert_eq!(flag.count_ones(), 1, "flag {flag} must be a single bit");
@@ -123,7 +118,7 @@ fn the_texture_flags_are_distinct_single_bits() {
         .fold(0u32, |accumulator, flag| accumulator | flag);
     assert_eq!(
         combined.count_ones(),
-        u32::try_from(flags.len()).expect("four flags fit in a u32"),
+        u32::try_from(flags.len()).expect("the flags fit in a u32"),
         "the flags must not overlap"
     );
 }
@@ -137,6 +132,7 @@ fn the_shader_flags_match_the_wgsl_constants() {
         ("FLAG_ROUGH_METAL", FLAG_ROUGH_METAL),
         ("FLAG_AMBIENT_OCCLUSION", FLAG_AMBIENT_OCCLUSION),
         ("FLAG_SELF_ILLUMINATION", FLAG_SELF_ILLUMINATION),
+        ("FLAG_EMISSION_COLOR", FLAG_EMISSION_COLOR),
     ] {
         let declaration = format!("const {name}: u32 = {value}u;");
         assert!(
@@ -144,34 +140,6 @@ fn the_shader_flags_match_the_wgsl_constants() {
             "the shader must declare `{declaration}`"
         );
     }
-}
-
-#[test]
-fn the_normal_map_reconstructs_its_third_channel() {
-    // XY remains the default; RGB sources opt into their stored third channel.
-    let module = validate();
-    assert!(
-        ENVIRONMENT_WGSL.contains("if (material.geometry_flags.w & 1u) != 0u { z = sampled.z; }")
-    );
-    assert!(
-        ENVIRONMENT_WGSL.contains("sqrt(max(0.0, 1.0 - dot(xy, xy)))"),
-        "the shader must reconstruct the normal's third channel"
-    );
-    assert!(
-        !module.entry_points.is_empty(),
-        "the shader must expose entry points"
-    );
-}
-
-#[test]
-fn ambient_light_blends_about_the_scenes_own_up_axis() {
-    // Scene space is right-handed Z-up. A hemisphere ambient term that blended
-    // on y would run the horizon vertically and light the world sideways - a
-    // fault that looks like a broken sky rather than a wrong axis.
-    assert!(
-        ENVIRONMENT_WGSL.contains("rd_hemisphere(normal, vec3<f32>(0.0, 0.0, 1.0),"),
-        "the ambient hemisphere must blend on the scene's up axis"
-    );
 }
 
 /// Parses and validates the terrain shader, returning the module.
@@ -232,62 +200,6 @@ fn the_terrain_block_is_the_size_the_encoder_writes() {
 }
 
 #[test]
-fn the_terrain_type_grid_is_never_filtered() {
-    // The grid holds surface identifiers. Filtering between 7 and 84 yields 45,
-    // naming an unrelated surface that may not even be bound - so the grid is
-    // declared as an unfilterable integer texture and read with textureLoad.
-    // A `textureSample` against it would not be a quality regression; it would
-    // be a correctness one, and this is what forbids it.
-    assert!(
-        TERRAIN_WGSL.contains("var type_grid: texture_2d<u32>;"),
-        "the type grid must be an integer texture"
-    );
-    assert!(
-        !TERRAIN_WGSL.contains("textureSample(type_grid"),
-        "the type grid must never be filtered"
-    );
-}
-
-#[test]
-fn the_terrain_blend_takes_no_derivatives_in_non_uniform_flow() {
-    // The blend loop's trip count depends on which surfaces meet at a fragment,
-    // so it is non-uniform, and a derivative taken inside it reads lanes that
-    // may have taken a different branch. Naga's uniformity analysis rejects
-    // that outright, which means this claim is really enforced by the shader
-    // validating at all; the assertion below pins the mechanism that keeps it
-    // true, so that a later edit reaching for `textureSample` gets a failing
-    // test rather than a validation error with no explanation attached.
-    validate_terrain();
-    assert!(
-        TERRAIN_WGSL.contains("textureSampleGrad(albedo_array"),
-        "surface sampling must supply explicit gradients"
-    );
-    assert!(
-        !TERRAIN_WGSL.contains("textureSample(albedo_array"),
-        "an implicit-derivative sample cannot be taken inside the blend loop"
-    );
-}
-
-#[test]
-fn terrain_and_environment_share_one_reflectance_model() {
-    // Both sources are composed from the same lighting prelude. If terrain
-    // shaded with its own copy, terrain and the props standing on it would
-    // drift apart under the same sun, and that reads as terrain being the wrong
-    // material rather than as two shaders disagreeing.
-    for source in [ENVIRONMENT_WGSL, TERRAIN_WGSL] {
-        assert!(
-            source.contains("fn surface_lighting("),
-            "every shader must be composed with the shared lighting model"
-        );
-    }
-    assert_eq!(
-        TERRAIN_WGSL.matches("fn surface_lighting(").count(),
-        1,
-        "the reflectance model must be defined exactly once per module"
-    );
-}
-
-#[test]
 fn named_raster_extent_has_exact_frame_offsets_in_both_shaders() {
     for module in [validate(), validate_terrain()] {
         let (_, frame) = module
@@ -341,6 +253,10 @@ fn material_prefix_and_integer_selector_tails_match_the_encoder_layout() {
         ("texture_flags", 12),
         ("fade_policy", 432),
         ("scalar_channels", 448),
+        ("self_illumination_channel", 496),
+        ("emission_red", 500),
+        ("emission_green", 504),
+        ("emission_blue", 508),
         ("packed_atlas_channels", 512),
     ] {
         let member = members

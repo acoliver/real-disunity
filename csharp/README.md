@@ -85,9 +85,9 @@ After an intentional ABI change:
    one sorted line each. The revision is the 32-bit FNV-1a hash of that text. Prose,
    formatting and the source file an export lives in never move it, and any change to
    a signature, a record layout or a reason does. The library (`DISUNITY_ABI_VERSION`),
-   the runtime (`native.g.rs`) and the managed assembly (`NativeAbi.Version`, which embeds
+   the runtime (through the `disunity-ffi` crate it links) and the managed assembly (`NativeAbi.Version`, which embeds
    `surface.g.txt`) each hash that checked-in file, so no file stores the number. If
-   `surface.g.txt`, `native.g.rs` (and its numbered parts) or `NativeLayouts.g.cs` drift,
+   `surface.g.txt` or `NativeLayouts.g.cs` drift,
    copy them the same way as the bindings. Native and managed hosts reject
    mismatched revisions before creating a world or accessing versioned records.
    Managed startup reads `disunity_abi_version` and uses the generated
@@ -103,20 +103,48 @@ All blittable C# ABI structs are generated from Rust, not hand-maintained copies
 
 ## Portable managed verification
 
-With Rust and the .NET 8 SDK available to the invoking command, run
-`cargo xtask ci-managed`. This pipeline checks the generated native ABI **before**
-compiling the portable C# fixture. The generic lifecycle test independently uses
-the same native-first ordering:
+With Rust and the .NET 8 SDK available, run `cargo xtask ci-managed`.
+That profile builds the native ABI and the portable C# fixture before running the managed packages' test targets.
+To run the full managed console catalog and the native PortableFixture lifecycle tests directly:
 
-```text
-cargo test --locked --jobs 2 --package worldrunner-disunity-runtime --test managed
+```sh
+cargo test --locked -p worldrunner-disunity-runtime --test managed -- --nocapture
 ```
 
-After the native gate passes, that test runs the dependency-free
-`Disunity.Tests` console checks against the compiled managed assembly: generated
-parameter and result types, entry points, native image, calling conventions,
-and record field types, offsets, and sizes. Native
-and runtime Rust layout tests independently check sizes, alignment, and offsets.
+The `managed` target builds the shared libraries and the console with warnings as errors.
+It starts `dotnet Disunity.Tests.dll <library>` with the built native library's absolute path.
+That process checks all managed import signatures, ABI layouts and the native ABI revision, and executes `LifecycleTests.Run` against the shared library.
+It then launches the isolated Rust test host, which runs the full console catalog once in its registered order.
+Live graphics tests record work through managed APIs.
+Snapshot checkpoints load and unload their worlds through `DisunityHost` and assert the typed work, global state and resource contents returned by `DisunityHost::graphics_snapshot`.
+The full catalog does not consult `DISUNITY_MANAGED_TEST`.
+
+From the workspace root, the standalone commands are:
+
+```sh
+cargo build --locked -p worldrunner-disunity-ffi -p worldrunner-silent-wwise
+# Linux example. Use the native library for your platform and Cargo target directory.
+library="$PWD/target/debug/libworldrunner_disunity_ffi.so"
+dotnet run --project csharp/Disunity.Tests -- "$library"
+dotnet run --project csharp/Disunity.Tests -- "$library" brg-split-visibility
+dotnet run --project csharp/Disunity.Tests -- "$library" texture-bulk-parity
+```
+
+Pass a name explicitly to run one case. Typed selectors keep the library argument in the CLI form and run in the Rust test executable linked to the workspace's native code.
+The console uses `cargo test --locked -p worldrunner-disunity-runtime --test managed_console managed_console_entry -- --exact --nocapture` for that child and passes the case only in the child's environment.
+The console requires a completion line from that test; Cargo exiting successfully after matching zero tests is a failure.
+
+Other single-test invocations keep their existing argument positions and run directly under `dotnet`.
+`object-liveness`, `shadow-casters`, `camera-registry`, and `render-object-roster` take the library first; `player-scene-sprites` takes it second.
+`compression-reads` and `screen-identity` need no library.
+`object-liveness` and `shadow-casters` return before ABI preflight.
+Without the child's explicit selector invocation, the `managed_console` Cargo target checks readback error handling; it does not rerun the full catalog.
+
+The managed console discovers `[ManagedTest]` methods in its own assembly.
+Add `[ManagedTest("unique-name", Library = LibraryUse.Before, InFullRun = true, Order = n)]` to a static test method and assign its full-run order.
+Use `TypedGraphics = true` for a named entry that needs the Rust test host, including group aliases that invoke such tests.
+Use `LibraryUse.None` for a library-free test and `LibraryUse.After` for an established form with the library path second.
+Duplicate names fail at discovery. The checked-in `managed-test-order.json` guards the full order and argument forms.
 
 The managed test suite builds `Disunity.IdentifierTests` with warnings as errors
 and runs its CPU-only subprocess checks in a separate integration target, without
@@ -172,6 +200,11 @@ establish Windows or macOS compatibility.
 are in `Disunity.Hosting`; generated imports are in `Disunity.Native`. There is no
 second managed object API. Object and script wrappers identify native storage.
 Transform reads and Time properties query that storage rather than a managed cache.
+A GameObject reuses its last live answer while the native destruction epoch stays
+unchanged. Component liveness also checks its managed removal state and its owner.
+`Destroy` keeps scene objects and components live through end-of-frame cleanup;
+`DestroyImmediate` marks the affected wrappers dead before returning. Wrappers from
+another world never use a cached live answer.
 
 Native advancement uses `advance` and `resume`. Native state selects Awake, enable/disable, Start, fixed updates and physics,
 dynamic updates, LateUpdate and destruction. The host receives one owned work
@@ -181,11 +214,9 @@ invalid UTF-8, unsupported outcomes and revision mismatches are rejected explici
 A managed exception is returned as a failed callback and faults the native advance
 after its teardown callbacks. There is no alternate execution policy.
 
-The FFI build also generates `crates/disunity-runtime/src/native.g.rs` and numbered parts such as
-`native.2.g.rs` from the same C-layout definitions and rejects checked-in drift.
-Whole records are packed into files below 750 lines and re-exported by the first
-part. Maintain all generated parts with
-the explicit copy workflow above. Owned diagnostic buffer handles survive world
+The Rust host calls the `disunity-ffi` functions directly and names the C records through
+its `records` module, which the FFI build generates from the same ABI sources, so no second
+copy of the records exists to drift. Owned diagnostic buffer handles survive world
 unload until freed; bounded copy-out reports the required UTF-8 byte count without
 partial writes. Managed error translation frees its diagnostic buffer in finally.
 
@@ -376,7 +407,7 @@ at a character boundary before native ownership, so oversized messages cannot
 prevent failure teardown. The Rust host retains the full managed diagnostic.
 
 Regeneration covers these checked outputs: NativeErrors.g.cs,
-crates/disunity-runtime/src/native.g.rs and its numbered parts, NativeLayouts.g.cs, every NativeBindings
+NativeLayouts.g.cs, every NativeBindings
 part, NativeRecords.g.cs and crates/disunity-ffi/abi/surface.g.txt.
 Build first, inspect the generated output named by the drift failure, copy that
 artifact explicitly, and rebuild until every drift check passes. Builds do not
@@ -385,11 +416,27 @@ reasons, the ABI surface, native records and layouts.
 
 Dependency regressions inspect cargo metadata's resolved runtime edges,
 evaluated MSBuild project/package references, resolved assembly paths and the
-built consumer/engine assembly references. Imported managed references and
-aliased native dependencies have negative fixtures. Source policy searches are
+built consumer/engine assembly references. Imported managed references have
+negative fixtures, and the runtime's resolved edges must reach exactly one engine image. Source policy searches are
 additional checks rather than dependency-graph evidence.
 
 Rigidbody2D.constraints supports FreezePositionX, FreezePositionY, FreezeRotation,
 FreezePosition and FreezeAll with Unity's flag values. Position masks constrain
 integration, MovePosition, continuous sweeps, impulses and penetration correction.
 The freezeRotation property preserves the position constraints.
+
+## Hot presentation reads
+
+The host validates cached reads against native slot stripes, using the existing
+object-liveness address to find the row. An edit refreshes the affected objects
+and, for ancestor-dependent reads, their descendants. Repeated reads within a
+frame still see intervening writes. The [ABI contract](../crates/disunity-ffi/abi/managed-read-revisions.md)
+describes the shared counters, table discovery, and cancellation polling.
+
+World position reuses the native observation until its object's or an ancestor's
+pose changes. Canvas depth keeps both depth values from a single read until the
+relevant hierarchy, layout, or activity revision changes. Overlay and world-space
+canvas fields do not depend on camera layout changes; screen-space camera canvases
+follow the assigned camera’s orthographic size. After a zoom, the world span of a
+fixed rectangle changes while its pixel corners and logical dimensions stay the same.
+Assigning another `worldCamera` switches which camera controls the scale.

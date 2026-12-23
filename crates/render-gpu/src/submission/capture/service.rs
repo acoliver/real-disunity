@@ -3,10 +3,10 @@ use super::{
     SubmissionAuthority, SubmitError, WriteKey, WriteScope,
 };
 use crate::submission::Publications;
-use std::{collections::BTreeSet, rc::Rc};
+use std::collections::BTreeSet;
 
 pub(in crate::submission) struct Cleanup {
-    pub(super) submission: wgpu::SubmissionIndex,
+    pub(super) submission: crate::submission::Submitted,
     pub(super) serial: u64,
     pub(super) _frozen: Arc<dyn Any + Send + Sync>,
     pub(super) active: Arc<std::sync::atomic::AtomicBool>,
@@ -53,7 +53,7 @@ impl SubmissionAuthority {
             && self.check_device().is_ok()
         {
             device.poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
+                submission_index: Some(submission.index()?),
                 timeout: Some(deadline.saturating_duration_since(std::time::Instant::now())),
             })?;
             self.await_completion_record(device, serial, deadline)?;
@@ -155,7 +155,7 @@ pub(super) fn record<E>(
     prepare: impl FnOnce(&mut wgpu::CommandEncoder, &mut Publications) -> Result<(), E>,
 ) -> Result<PreparedFrame, CaptureError<E>> {
     authority.check_device()?;
-    let scope = Rc::new(WriteScope::new(allowed, active));
+    let scope = Arc::new(WriteScope::new(allowed, active));
     let mut recording = authority.record(device, Some(scope.clone()), false);
     // The callback gets the frame's own write set: its authority, transaction and staging.
     let mut publications = recording.publications();
@@ -169,7 +169,7 @@ pub(super) fn submit<E>(
     lease: &mut Lease,
 ) -> Result<(), CaptureError<E>> {
     frame.publications.scope.as_ref().unwrap().result()?;
-    let submission = frame.enqueue_commands()?;
+    let submission = frame.push(None, None)?;
     lease.submitted(submission);
     frame.commit();
     Ok(())

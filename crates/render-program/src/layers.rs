@@ -8,7 +8,7 @@ use crate::resources::BufferHandle;
 use crate::sampler::SamplerState;
 
 /// A texture a property names, and the sampler state it is read with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TextureInput {
     pub texture: TextureId,
     /// Overrides the state of the texture. `None` leaves the texture's own state, or the fixed
@@ -36,6 +36,20 @@ pub struct PropertyLayer {
     pub stand_ins: BTreeMap<String, String>,
 }
 
+impl PropertyLayer {
+    /// Compares shader values by their bits, including signed zeros and NaN payloads,
+    /// and all other bindings by equality.
+    #[cfg(feature = "unity")]
+    #[must_use]
+    pub fn same_bits(&self, other: &Self) -> bool {
+        self.values.same_bits(&other.values)
+            && self.textures == other.textures
+            && self.none_textures == other.none_textures
+            && self.buffers == other.buffers
+            && self.stand_ins == other.stand_ins
+    }
+}
+
 /// The layers a draw reads, highest first. A draw reads the caller's per-draw values, the
 /// renderer's property block, the material and the globals, in that order, and a caller may put
 /// more layers of its own among them. The first layer that has a name wins. The crate names no
@@ -51,6 +65,11 @@ impl<'a> Layers<'a> {
         Self { highest_first }
     }
 
+    #[cfg(feature = "unity")]
+    pub(crate) fn as_slice(&self) -> &'a [&'a PropertyLayer] {
+        self.highest_first
+    }
+
     /// The value sets in the order [`crate::constants::pack_layout`] reads them.
     #[must_use]
     pub fn values(&self) -> Vec<&'a PropertySet> {
@@ -58,6 +77,14 @@ impl<'a> Layers<'a> {
             .iter()
             .map(|layer| &layer.values)
             .collect()
+    }
+
+    /// The first value for `name`, in the same order as `values`.
+    #[cfg(feature = "unity")]
+    pub(crate) fn value(&self, name: &str) -> Option<&'a crate::properties::PropertyValue> {
+        self.highest_first
+            .iter()
+            .find_map(|layer| layer.values.get(name))
     }
 
     /// Why the texture [`texture`](Self::texture) gives for `name` is a stand-in. `None` for a real

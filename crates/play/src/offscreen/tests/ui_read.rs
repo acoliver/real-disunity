@@ -144,6 +144,7 @@ fn a_depth_only_texture_is_refused_by_name() {
             height: SIDE,
             format: 0,
             depth_bits: 32,
+            depth_stencil_format: 0,
             mip_count: 1,
             srgb: false,
             dimension: dimension::TEX_2D,

@@ -11,15 +11,30 @@ const ENTRY: &str = r"
     result[0] = vec4(terms.color, 1.0);
 }";
 
+fn baseline_source(source: &str) -> String {
+    // Freeze the surface-lighting model, while keeping the shared helpers used by
+    // the rest of the environment and terrain modules at their current definitions.
+    let (before, surface) = source.split_once("struct SceneSurfaceLight {").unwrap();
+    let (_, after) = surface.split_once("fn apply_exposure(").unwrap();
+    let frozen = include_str!("lighting_terms_base.wgsl");
+    format!("{before}{frozen}\nfn apply_exposure({after}")
+}
+
+#[test]
+fn frozen_lighting_terms_compose_with_stock_forward_shaders() {
+    for source in [super::ENVIRONMENT_WGSL, super::TERRAIN_WGSL] {
+        let source = format!("{}\n{ENTRY}", baseline_source(source));
+        naga::front::wgsl::parse_str(&source)
+            .unwrap_or_else(|error| panic!("{}", error.emit_to_string(&source)));
+    }
+}
+
 #[test]
 fn named_lighting_terms_preserve_main_lit_float_bytes() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = GpuContext::shared_for_test().unwrap();
     for source in [super::ENVIRONMENT_WGSL, super::TERRAIN_WGSL] {
-        let baseline = source.replace(
-            include_str!("lighting.wgsl"),
-            include_str!("lighting_terms_base.wgsl"),
-        );
+        let baseline = baseline_source(source);
         for occlusion in [
             SceneSpecularOcclusion::default(),
             SceneSpecularOcclusion::RoughnessAware,

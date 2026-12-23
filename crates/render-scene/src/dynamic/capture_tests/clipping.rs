@@ -177,7 +177,7 @@ struct Overlaid {
 /// format, as the compositor does, but without depth.
 fn overlay(context: &GpuContext, textures: &[SceneTexture], quads: &[DynamicQuad]) -> Overlaid {
     let device = context.device();
-    let (queue, format) = (context.queue(), OffscreenTarget::COLOR_FORMAT);
+    let (queue, format) = (context.submission(), OffscreenTarget::COLOR_FORMAT);
     let (placeholder, _) = placeholder_with_view(device, queue);
     let sampler = device.create_sampler(&crate::upload::material_sampler_descriptor(
         worldrunner_render_plan::TextureAnisotropy::default(),
@@ -192,7 +192,11 @@ fn overlay(context: &GpuContext, textures: &[SceneTexture], quads: &[DynamicQuad
             DynamicBindings {
                 placeholder: &placeholder,
                 sampler: &sampler,
-                target: QuadTarget::Overlay(&layout),
+                target: QuadTarget::Overlay(crate::dynamic::OverlayStaging {
+                    layout: &layout,
+                    previous: None,
+                    write_in_place: false,
+                }),
             },
             quads,
         )
@@ -229,12 +233,28 @@ fn overlay(context: &GpuContext, textures: &[SceneTexture], quads: &[DynamicQuad
             ..wgpu::RenderPassDescriptor::default()
         });
         staged
-            .draw_overlay(&mut pass, &pipeline, [SIZE, SIZE], None)
+            .draw_overlay(
+                &mut pass,
+                crate::dynamic::OverlayPipelines {
+                    ordinary: &pipeline,
+                    depth: None,
+                    depth_group: None,
+                    stream: None,
+                    blur: None,
+                },
+                [SIZE, SIZE],
+                staged
+                    .overlay_passes([SIZE, SIZE])
+                    .next()
+                    .map_or(0..0, |(range, _)| range),
+                #[cfg(all(feature = "test-support", target_os = "linux"))]
+                None,
+            )
             .0
     };
     let staging = copy_results(device, &mut encoder, &[target]);
     let index = encoder.finish().submit().unwrap();
-    let image = read_results(device, index, staging).remove(0);
+    let image = read_results(device, index.index().unwrap(), staging).remove(0);
     Overlaid { image, drawn }
 }
 

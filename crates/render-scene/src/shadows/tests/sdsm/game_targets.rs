@@ -14,8 +14,8 @@ use std::sync::{
 };
 use worldrunner_render_gpu::submission::capture::WriteKey;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PlanningViews, PrepareContext, PreparedFeature,
 };
 
 const SCRATCH: &str = "game scratch";
@@ -64,7 +64,7 @@ impl FrameFeature for ClearsFeature {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let mut declared = Vec::new();
         for (occurrence, target) in (0..).zip(&self.writes) {
@@ -102,7 +102,13 @@ impl PreparedFeature for ClearsFrame {
                 .stage_write(WriteKey::Resident(1), || {});
         }
     }
-    fn draw(&self, _context: &DrawContext, _pass: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        _pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 fn scratch() -> TargetDeclaration {
@@ -304,7 +310,7 @@ impl FrameFeature for SamplesFeature {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let (scratch, kept) = (scratch(), kept());
         let write = GamePassSpec::new(GamePlace::BeforeOpaque, 0)

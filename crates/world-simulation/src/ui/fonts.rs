@@ -6,6 +6,7 @@ use glam::Vec2;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+static NEXT_BOOK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 static NEXT_FONT: AtomicU32 = AtomicU32::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,12 +37,17 @@ pub(super) struct RegisteredFont {
 }
 
 pub struct FontBook {
+    identity: u64,
     fonts: BTreeMap<FontId, RegisteredFont>,
     bytes: usize,
     cache: Mutex<TextCache>,
     pub(super) limits: UiLimits,
 }
 impl FontBook {
+    pub(super) fn identity(&self) -> u64 {
+        self.identity
+    }
+
     pub fn limits(&self) -> UiLimits {
         self.limits
     }
@@ -58,6 +64,7 @@ impl FontBook {
             return Err(UiError::InvalidText);
         }
         Ok(Self {
+            identity: NEXT_BOOK.fetch_add(1, Ordering::Relaxed),
             fonts: BTreeMap::new(),
             bytes: 0,
             cache: Mutex::default(),
@@ -99,6 +106,7 @@ impl FontBook {
             },
         );
         self.bytes = total;
+        self.identity = NEXT_BOOK.fetch_add(1, Ordering::Relaxed);
         Ok(id)
     }
     pub(super) fn validate_single_line(&self, run: &TextRun) -> Result<(), UiError> {
@@ -109,7 +117,7 @@ impl FontBook {
             .get(&run.font)
             .ok_or(UiError::MissingFont(run.font))?;
         for c in run.text.chars() {
-            if !c.is_ascii() || c == '\n' || c == '\r' {
+            if c == '\n' || c == '\r' || !super::text::simple_scalar(c) {
                 return Err(UiError::UnsupportedShaping(c));
             }
             if font.font.glyph_id(c).0 == 0 {
@@ -130,9 +138,6 @@ impl FontBook {
         super::text::measure(font, run, size, self.limits)
     }
     /// Reuses immutable glyphs and coverage until bounded cache eviction.
-    pub fn layout(&self, run: &TextRun, size: Vec2) -> Result<Arc<TextLayout>, UiError> {
-        self.layout_with_raster(run, size, GlyphRaster::default())
-    }
     /// Longest UTF-8 byte prefix whose unwrapped metric width fits `width`.
     /// Uses one advance/pair pass without cloning prefixes, rasterizing or caching an atlas.
     /// Explicit newlines reset pair state; CR is ignored, as in measurement.
@@ -141,7 +146,7 @@ impl FontBook {
         super::text_metrics::fit_prefix(font, run, width)
     }
     /// Coverage or bounded signed-distance rasterization with explicit padding.
-    pub fn layout_with_raster(
+    pub fn layout(
         &self,
         run: &TextRun,
         size: Vec2,

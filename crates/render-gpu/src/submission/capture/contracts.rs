@@ -1,4 +1,4 @@
-use std::{cell::RefCell, collections::BTreeSet};
+use std::{collections::BTreeSet, sync::Mutex};
 
 /// CPU resident keys occupy a separate namespace from registered GPU allocations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -56,7 +56,7 @@ impl CaptureWrites {
 #[derive(Debug)]
 pub(in crate::submission) struct WriteScope {
     allowed: BTreeSet<WriteKey>,
-    error: RefCell<Option<WriteError>>,
+    error: Mutex<Option<WriteError>>,
     active: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 impl WriteScope {
@@ -66,7 +66,7 @@ impl WriteScope {
     ) -> Self {
         Self {
             allowed,
-            error: RefCell::default(),
+            error: Mutex::default(),
             active,
         }
     }
@@ -78,7 +78,7 @@ impl WriteScope {
         !self.active.load(std::sync::atomic::Ordering::Acquire)
     }
     pub(in crate::submission) fn reject(&self, error: WriteError) -> WriteError {
-        *self.error.borrow_mut() = Some(error);
+        *self.error.lock().unwrap() = Some(error);
         error
     }
     pub(in crate::submission) fn check(&self, key: WriteKey) -> Result<(), WriteError> {
@@ -88,6 +88,6 @@ impl WriteScope {
         Ok(())
     }
     pub(super) fn result(&self) -> Result<(), WriteError> {
-        self.error.borrow().map_or(Ok(()), Err)
+        self.error.lock().unwrap().map_or(Ok(()), Err)
     }
 }

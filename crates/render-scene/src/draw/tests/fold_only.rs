@@ -31,7 +31,7 @@ fn fold_only_preserves_surface_channels_at_local_heights_and_raised_placements()
         let mut camera = pose();
         camera.eye_millimeters[2] += height - 500;
         camera.target_millimeters[2] += height - 500;
-        gpu.set_frame(context.queue(), frame_from(camera));
+        gpu.set_frame(context.submission(), frame_from(camera));
         let [forward, _, metadata, _] = geometry_sources();
         let output = "vec4<f32>(albedo_sample.r * 0.2 + 0.202, roughness * 0.2 + 0.202, metalness * 0.2 + 0.202, 1.0)";
         let forward = forward.replace("return vec4<f32>(apply_exposure(apply_height_fog(colour, input.world_position)), albedo_sample.a);", &format!("return {output};"));

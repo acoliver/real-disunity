@@ -16,8 +16,11 @@ internal static class PlayerSceneSpriteTests
         public Sprite? again = null;
         public Sprite? sibling = null;
         public Sprite? missing = null;
+        public SpriteRenderer? renderer = null;
         private void Awake() => Seen = this;
     }
+
+    [ManagedTest("PlayerSceneSpriteTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 82)]
 
     public static void Run()
     {
@@ -29,6 +32,7 @@ internal static class PlayerSceneSpriteTests
             File.WriteAllBytes(file, Enumerable.Range(0, Offset + SheetBytes).Select(i => (byte)(i % 251)).ToArray());
             BuildsTheSpritesOverTheirTextureFromTheFile(file);
             ASpriteOfAMissingTextureFileFailsTheLoad(Path.Combine(directory, "gone.bin"));
+            PlanHarness.WithPlan(WriteSpritePrefab, PrefabRendererBindsAndClones);
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
@@ -115,6 +119,57 @@ internal static class PlayerSceneSpriteTests
         }
         finally { DisunityHost.UnloadWorld(); }
         Console.WriteLine("PASS: a scene texture whose file is gone fails the scene load naming the file");
+    }
+
+    private static string WriteSpritePrefab(string directory)
+    {
+        var pixels = Path.Combine(directory, "sheet.bin");
+        File.WriteAllBytes(pixels, new byte[Offset + SheetBytes]);
+        var plan = JsonNode.Parse(Plan(pixels))!;
+        var assets = plan["assets"]!.AsArray();
+        plan["assets"] = new JsonArray();
+        var root = plan["objects"]![0]!;
+        root["template"] = true;
+        var components = root["components"]!.AsArray();
+        components[0]!["fields"]!["renderer"] = JsonNode.Parse("""{"$component":[0,1]}""");
+        components.Add(JsonNode.Parse("""
+            {"type":"SpriteRenderer","sprite":null,"sprite_asset":1,"material":3,"enabled":false,
+             "color":[0.25,0.5,0.75,1],"flip_x":true,"flip_y":true,"sorting_order":7,
+             "sorting_layer_id":-123,"rendering_layer_mask":2147483653}
+            """));
+        File.WriteAllText(Path.Combine(directory, "crest.json"), plan.ToJsonString());
+        assets.Add(JsonNode.Parse("""
+            {"type":"Material","name":"Ink","shader":null,"render_queue":3100,"tags":[],"keywords":[],
+             "disabled_passes":[],"floats":[],"ints":[],"colors":[],"textures":[]}
+            """));
+        assets.Add(JsonNode.Parse("""{"type":"Prefab","name":"Holder","plan":"crest.json"}"""));
+        return PlanHarness.WriteJson(directory, JsonNode.Parse("""
+            [{"path":"prefabs/crest","class":"GameObject","asset":4},
+             {"path":"materials/ink","class":"Material","asset":3}]
+            """)!.AsArray(), assets);
+    }
+
+    private static void PrefabRendererBindsAndClones()
+    {
+        var template = Resources.Load<GameObject>("prefabs/crest")!;
+        var renderer = template.GetComponent<SpriteRenderer>()!;
+        var holder = template.GetComponent<SpriteHolder>()!;
+        Expect.That(holder.renderer == renderer && renderer.sprite is { name: "a" } && renderer.sprite == holder.first,
+            "the prefab component slot and sprite asset resolve to the same objects as its script fields");
+        Expect.That(renderer.sharedMaterial == Resources.Load<Material>("materials/ink"), "the renderer shares its planned material");
+        Expect.That(!renderer.enabled && renderer.flipX && renderer.flipY && renderer.color == new Color(0.25f, 0.5f, 0.75f, 1),
+            "the prefab keeps the planned enabled, flip and tint settings");
+        Expect.That(renderer.sortingLayerID == -123 && renderer.sortingOrder == 7 && renderer.renderingLayerMask == 0x80000005,
+            "the prefab keeps the full sorting and rendering-layer values");
+        var instance = UnityEngine.Object.Instantiate(template);
+        var copy = instance.GetComponent<SpriteRenderer>()!;
+        Expect.That(instance.GetComponent<SpriteHolder>()!.renderer == copy && copy != renderer && copy.sprite == renderer.sprite
+            && copy.color == renderer.color && copy.sharedMaterial == renderer.sharedMaterial && copy.renderingLayerMask == renderer.renderingLayerMask,
+            "the clone remaps the component reference and shares the sprite and material while copying renderer settings");
+        copy.color = Color.white;
+        copy.sprite = null;
+        Expect.That(renderer.sprite == holder.first && renderer.color != copy.color, "changing the clone leaves the template renderer intact");
+        Console.WriteLine("PASS: a resource prefab binds and clones its planned SpriteRenderer");
     }
 
     private static string Describe(Exception error) => error.InnerException is { } inner ? $"{error.Message} {Describe(inner)}" : error.Message;

@@ -6,19 +6,48 @@ namespace UnityEngine;
 public enum RenderMode { ScreenSpaceOverlay, ScreenSpaceCamera, WorldSpace }
 public sealed partial class Canvas : Behaviour
 {
+    private PresentationCache<DisunityCanvas> _readObservation;
+    private bool _observesCameraIdentity;
+
     internal unsafe DisunityCanvas Read()
     {
-        DisunityCanvas value;
+        var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.Canvas, cameraLayout: true);
+        if (_readObservation.TryRead(CameraIdentityStamp(stamp), out var value, Handle)) return value;
+        PresentationReadInstrumentation.Record(PresentationReadKind.Canvas);
         DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_read(DisunityHost.WorldHandle, Handle, &value));
-        return value;
+        _observesCameraIdentity = value.mode == 1;
+        return _readObservation.Store(CameraIdentityStamp(stamp), value, Handle);
     }
-    internal unsafe void Write(DisunityCanvas value)
-    {
+    // A linked camera can lose its managed component identity without a canvas edit.
+    private PresentationStamp CameraIdentityStamp(PresentationStamp stamp) =>
+        _observesCameraIdentity ? stamp : stamp with { Shared = 0 };
+
+    internal unsafe void Write(DisunityCanvas value) =>
         DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_write(DisunityHost.WorldHandle, Handle, &value));
-        RectDimensionMessages.MarkChanged();
+    private protected override bool EnabledState
+    {
+        get => Read().enabled == 1;
+        set
+        {
+            var c = Read();
+            var changed = c.enabled != (value ? 1u : 0u);
+            c.enabled = value ? 1u : 0u;
+            Write(c);
+            if (changed) Disunity.Hosting.CanvasMessages.Hierarchy(gameObject);
+        }
     }
-    private protected override bool EnabledState { get => Read().enabled == 1; set { var c = Read(); c.enabled = value ? 1u : 0u; Write(c); } }
     public int sortingOrder { get => Read().sorting_order; set { var c = Read(); c.sorting_order = value; Write(c); } }
+    /// <summary>The zero-based draw order of this canvas's root, or -1 when inactive.
+    /// Graphics sharing a root are ordered by sorting and renderer depth.</summary>
+    public unsafe int renderOrder
+    {
+        get
+        {
+            int order;
+            DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_render_order(DisunityHost.WorldHandle, Handle, &order));
+            return order;
+        }
+    }
     /// <summary>On a screen-space canvas, moves each text so its first glyph starts on a whole
     /// screen pixel, as Unity's Text does. World-space canvases ignore it.</summary>
     public unsafe bool pixelPerfect
@@ -47,7 +76,6 @@ public sealed partial class Canvas : Behaviour
         {
             var scale = new DisunityCanvasScale { mode = 0, factor = value };
             DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_scale_write(DisunityHost.WorldHandle, Handle, &scale));
-            RectDimensionMessages.MarkChanged();
         }
     }
 }

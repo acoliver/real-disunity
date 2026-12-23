@@ -9,8 +9,8 @@ use super::shadowed::{capture, capture_fit, effects_with, fitted, shadowed};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::StageDeclarations;
@@ -210,7 +210,7 @@ impl FrameFeature for Stack {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         if self.targets.depth_prefix()
             && !passes
@@ -293,14 +293,20 @@ impl PreparedFeature for Stack {
             .try_for_each(|index| self.prepare_band(context, index))
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         let parts = self.parts.lock().unwrap();
         let (_, draw) = parts
             .draws
             .iter()
             .find(|(entry, _)| *entry == context.entry)
             .expect("prepared");
-        draw.record(pass);
+        worldrunner_render_program::record::ProgramPass::new(pass)
+            .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -329,7 +335,7 @@ fn screen_capture(rig: &mut Rig, scene: &mut ShadowedScene, frame: u64) -> [f32;
         .begin(rig.context.device())
         .unwrap();
     rig.renderer.encode_resolve(&mut encoder);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     at(&rig.read_half(rig.renderer.targets().texture()), OUTSIDE)
 }
 
@@ -400,7 +406,7 @@ fn a_frame_drawn_whole_keeps_what_each_prefix_pass_wrote_to_one_target() {
         .begin(rig.context.device())
         .unwrap();
     rig.encode(&mut encoder).unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     assert_stacked(
         at(&rig.read_half(rig.renderer.targets().texture()), OUTSIDE),
         "frame drawn whole",

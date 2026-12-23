@@ -45,7 +45,7 @@ fn attempt(fixture: &mut Fixture, signature: TargetSignature) -> (Result<(), Fra
     fixture.gpu.admit_programs(admitted);
     let encoded = fixture.encode(&mut recording);
     let readback = fixture.copy_scene(&mut recording);
-    recording.finish().submit().unwrap();
+    recording.finish().submit().unwrap().index().unwrap();
     (encoded, fixture.read(&readback).bytes().to_vec())
 }
 
@@ -205,7 +205,7 @@ fn draws_with_a_range_past_their_buffers_are_refused_at_admission_and_the_frame_
     );
     fixture.encode(&mut recording).unwrap();
     let readback = fixture.output_copy(&mut recording);
-    recording.finish().submit().unwrap();
+    recording.finish().submit().unwrap().index().unwrap();
     let image = fixture.read(&readback);
     assert_eq!(image.pixel(30, 20), RED_PIXEL, "the stock scene drew");
     assert_eq!(image.pixel(54, 32), BLACK_PIXEL, "no program drew");
@@ -283,11 +283,11 @@ fn an_arena_over_the_renderers_budget_is_refused_at_reservation() {
             .unwrap();
     let before = renderer.resident_bytes(&limits).unwrap();
     assert!(matches!(
-        renderer.reserve(&context, ProgramRuntime::arena_allocations(ARENA)),
+        renderer.reserve(&context, ProgramRuntime::arena_allocations(ARENA), None),
         Err(ConfigurationError::Budget { .. })
     ));
     assert_eq!(renderer.resident_bytes(&limits).unwrap(), before);
     renderer
-        .reserve(&context, ProgramRuntime::arena_allocations(ARENA / 2))
+        .reserve(&context, ProgramRuntime::arena_allocations(ARENA / 2), None)
         .expect("an arena that fits is admitted");
 }

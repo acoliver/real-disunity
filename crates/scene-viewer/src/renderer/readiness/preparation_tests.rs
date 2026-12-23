@@ -62,11 +62,20 @@ fn check_deferred(check_presentation: bool) {
     .unwrap();
     let (send, receive) = std::sync::mpsc::channel();
     send.send(Ok(PreparedScene::new(&next).unwrap())).unwrap();
-    host.readiness.queue.front_mut().unwrap().scene = Some(receive);
+    host.stage_render();
+    host.render.readiness.queue.front_mut().unwrap().scene = Some(receive);
     let mut streaming = Streaming::new(None, profile);
+    host.stage_render();
     streaming
-        .publish(&context, &mut resident, &mut presentation, &mut host)
+        .publish(
+            &context,
+            &mut resident,
+            &mut presentation,
+            &mut host.render,
+            None,
+        )
         .unwrap();
+    host.apply_render_effects();
     assert_eq!(host.ready_generation(), 0);
     assert!(streaming.preparing.is_some());
     if check_presentation {
@@ -75,9 +84,17 @@ fn check_deferred(check_presentation: bool) {
         assert!(presentation.scheduler.has_temporal_history());
     }
     assert_pending_bytes(&context, &presentation, baseline, &next);
+    host.stage_render();
     streaming
-        .publish(&context, &mut resident, &mut presentation, &mut host)
+        .publish(
+            &context,
+            &mut resident,
+            &mut presentation,
+            &mut host.render,
+            None,
+        )
         .unwrap();
+    host.apply_render_effects();
     assert_eq!(host.ready_generation(), 1);
     assert_eq!(streaming.retired.len(), 1);
     let before = presentation.scheduler.resident_bytes(&limits).unwrap();

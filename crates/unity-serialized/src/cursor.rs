@@ -42,13 +42,13 @@ impl<'a> Cursor<'a> {
     }
 
     pub(crate) fn take(&mut self, needed: usize) -> Result<&'a [u8], SerializedError> {
-        let truncated = SerializedError::Truncated {
+        let truncated = || SerializedError::Truncated {
             offset: self.pos,
             needed,
             len: self.data.len(),
         };
-        let end = self.pos.checked_add(needed).ok_or(truncated.clone())?;
-        let bytes = self.data.get(self.pos..end).ok_or(truncated)?;
+        let end = self.pos.checked_add(needed).ok_or_else(truncated)?;
+        let bytes = self.data.get(self.pos..end).ok_or_else(truncated)?;
         self.pos = end;
         Ok(bytes)
     }

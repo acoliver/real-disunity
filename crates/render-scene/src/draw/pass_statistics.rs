@@ -1,5 +1,6 @@
 use super::{DrawCount, SceneGpu};
-use std::{cell::Cell, rc::Rc};
+use std::sync::Arc;
+use worldrunner_render_gpu::submission::Publications;
 
 /// CPU-encoded draws in native UI, terrain, water and background sky passes,
 /// the main camera's object passes and each directional shadow cascade.
@@ -12,6 +13,7 @@ pub struct PassDrawStatistics {
     pub terrain: DrawCount,
     pub water: DrawCount,
     pub sky: DrawCount,
+    /// Cascade counts are instances submitted to the GPU cull, before per-instance rejection.
     pub shadow_cascades: [DrawCount; 4],
     /// Objects the main camera's depth/normal prepass recorded.
     pub prepass_objects: ObjectDraws,
@@ -66,46 +68,46 @@ impl ObjectDraws {
     }
 }
 
+/// One pass's count as the scene last published it. A frame stages its new value in the frame's
+/// write set, which publishes it when the frame is submitted.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct PassCounter<T: Copy = DrawCount>(Rc<Cell<T>>);
-impl<T: Copy + 'static> PassCounter<T> {
-    pub(crate) fn record(&self, count: T) {
-        if let Some(mut owner) = worldrunner_render_gpu::submission::Publications::current() {
-            let destination = self.0.clone();
-            let _ = owner.stage_write(
-                crate::compositor::publication::key(&destination),
-                move || {
-                    destination.set(count);
-                },
-            );
-        }
+pub(crate) struct PassCounter<T: Copy = DrawCount>(Arc<crossbeam_utils::atomic::AtomicCell<T>>);
+impl<T: Copy + Send + 'static> PassCounter<T> {
+    pub(crate) fn stage(&self, frame: &mut Publications, count: T) {
+        let destination = self.0.clone();
+        let _ = frame.stage_write(
+            crate::compositor::publication::key(&destination),
+            move || {
+                destination.store(count);
+            },
+        );
     }
     fn get(&self) -> T {
-        self.0.get()
+        self.0.load()
     }
     fn key(&self) -> worldrunner_render_gpu::submission::capture::WriteKey {
         crate::compositor::publication::key(&self.0)
     }
 }
 impl PassCounter {
-    pub(crate) fn add_recorded(&self, count: DrawCount) {
-        if let Some(mut owner) = worldrunner_render_gpu::submission::Publications::current() {
-            let destination = self.0.clone();
-            let _ = owner.stage_write(
-                crate::compositor::publication::key(&destination),
-                move || {
-                    let mut combined = destination.get();
-                    combined.add(count);
-                    destination.set(combined);
-                },
-            );
-        }
+    /// Stages `count` added to whatever the frame has staged for this pass before it.
+    pub(crate) fn stage_added(&self, frame: &mut Publications, count: DrawCount) {
+        let destination = self.0.clone();
+        let _ = frame.stage_write(
+            crate::compositor::publication::key(&destination),
+            move || {
+                let mut combined = destination.load();
+                combined.add(count);
+                destination.store(combined);
+            },
+        );
     }
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct PassCounters {
-    pub geometry: Rc<Cell<Option<super::TerrainGeometryStatistics>>>,
+    pub geometry:
+        Arc<crossbeam_utils::atomic::AtomicCell<Option<super::TerrainGeometryStatistics>>>,
     pub ui: PassCounter,
     pub ui_depth_tested: PassCounter,
     pub terrain: PassCounter,
@@ -147,7 +149,7 @@ impl PassCounters {
 impl SceneGpu {
     /// Clears the frame's pass counters, keeping prepass counts when that pass already ran
     /// in this frame or a submitted geometry prefix.
-    pub(crate) fn reset_pass_statistics(&self, keep_prepass: bool) {
+    pub(crate) fn reset_pass_statistics(&self, frame: &mut Publications, keep_prepass: bool) {
         for counter in [
             &self.pass_counters.ui,
             &self.pass_counters.ui_depth_tested,
@@ -158,16 +160,16 @@ impl SceneGpu {
         .into_iter()
         .chain(&self.pass_counters.shadows)
         {
-            counter.record(DrawCount::default());
+            counter.stage(frame, DrawCount::default());
         }
         if !keep_prepass {
             self.pass_counters
                 .prepass_objects
-                .record(ObjectDraws::default());
+                .stage(frame, ObjectDraws::default());
         }
         self.pass_counters
             .opaque_objects
-            .record(ObjectDraws::default());
+            .stage(frame, ObjectDraws::default());
     }
 }
 impl DrawCount {
@@ -225,8 +227,8 @@ mod tests {
         prepass.draw(false, 4);
         let mut opaque = ObjectDraws::new(ObjectRecording::Compacted);
         opaque.draw(true, 4);
-        counters.prepass_objects.0.set(prepass);
-        counters.opaque_objects.0.set(opaque);
+        counters.prepass_objects.0.store(prepass);
+        counters.opaque_objects.0.store(opaque);
         let snapshot = counters.snapshot();
         assert_eq!(snapshot.prepass_objects, prepass);
         assert_eq!(snapshot.opaque_objects, opaque);

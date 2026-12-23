@@ -1,7 +1,7 @@
 //! Meshes: every vertex channel and the indices of a mesh live in one buffer of the runtime, and a
 //! draw binds a byte range of it for each channel.
 
-use std::collections::HashMap;
+use rustc_hash::FxHashMap;
 use std::ops::Range;
 
 use crate::error::ProgramError;
@@ -19,6 +19,7 @@ pub(super) struct ChannelInfo {
     pub(super) range: Range<u64>,
 }
 
+#[derive(Clone)]
 pub(super) struct IndexInfo {
     pub(super) range: Range<u64>,
     pub(super) format: wgpu::IndexFormat,
@@ -51,7 +52,7 @@ impl MeshInfo {
 
 #[derive(Default)]
 pub(super) struct MeshTable {
-    meshes: HashMap<MeshId, MeshInfo>,
+    meshes: FxHashMap<MeshId, MeshInfo>,
     retired: Vec<BufferHandle>,
 }
 

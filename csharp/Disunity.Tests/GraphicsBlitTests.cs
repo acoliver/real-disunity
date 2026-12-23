@@ -7,6 +7,7 @@ using static GraphicsTestSupport;
 /// <summary>Graphics.Blit validates its material and pass, then records the blit; WorldGraphicsTests covers what is recorded.</summary>
 internal static class GraphicsBlitTests
 {
+    [ManagedTest("GraphicsBlitTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 239)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -121,14 +122,14 @@ internal static class GraphicsBlitTests
         var a = new RenderTexture(8, 8, 0);
         var b = new RenderTexture(8, 8, 0);
         var active = RenderTexture.active;
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Graphics.Blit(plain, a, first);
         Graphics.Blit(plain, a, first, -1);
         BlitWithoutPass(a, b, second);
         Graphics.CopyTexture(a, b);
         Graphics.Blit(null!, b, first);
         BlitWithoutPass(plain, b, second);
-        var taken = CommandWireReader.Take();
+        var taken = GraphicsProbe.Take();
 
         Expect.That(first.WorldLink.Id != 0 && first.WorldLink.Id != second.WorldLink.Id, "the two materials have distinct world ids");
         var expected = new[]
@@ -155,7 +156,7 @@ internal static class GraphicsBlitTests
         var dest = new RenderTexture(2, 2, 0);
         var goneDest = new RenderTexture(2, 2, 0);
         UnityEngine.Object.DestroyImmediate(goneDest);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
 
         Expect.Throws<ArgumentNullException>(() => BlitWithoutPass(source, dest, null), "a null material");
         Expect.Throws<ArgumentException>(() => BlitWithoutPass(source, dest, destroyedMaterial), "a destroyed material");
@@ -164,6 +165,6 @@ internal static class GraphicsBlitTests
         var screen = Expect.Catch<NotSupportedException>(() => BlitWithoutPass(source, null, material), "a null destination draws to the screen");
         Expect.That(screen.Message.StartsWith("Graphics.Blit(Texture, RenderTexture, Material) is not supported yet", StringComparison.Ordinal),
             $"the message names the three-argument overload: {screen.Message}");
-        Expect.That(CommandWireReader.Take().Length == 0, "a blit that throws records nothing");
+        Expect.That(GraphicsProbe.Take().Length == 0, "a blit that throws records nothing");
     }
 }

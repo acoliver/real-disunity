@@ -8,7 +8,9 @@ use worldrunner_render_plan::{
 };
 use worldrunner_render_post::{AttachmentView, ResourceRef, ToneMap};
 
+mod blend_tests;
 mod capture_tests;
+mod composite_tests;
 mod retained_tests;
 
 const SIZE: [u32; 2] = [32, 24];
@@ -52,11 +54,10 @@ fn source(id: u8, shape: Shape, prepass: bool) -> RenderScene {
     if occluder {
         let hidden = matches!(shape, Shape::Hidden);
         objects.push(SceneObject::new(
-            SceneTransform {
-                position_millimeters: if hidden { [0, 0, -125] } else { [250, 0, -125] },
-                scale_millionths: if hidden { 1_000_000 } else { 500_000 },
-                ..identity()
-            },
+            SceneTransform::from_uniform_scale(
+                if hidden { [0, 0, -125] } else { [250, 0, -125] },
+                if hidden { 1_000_000 } else { 500_000 },
+            ),
             MeshHandle::from_raw(0),
             MaterialHandle::from_raw(1),
         ));
@@ -264,7 +265,7 @@ impl Rig {
     fn draw(&mut self, context: &GpuContext) -> Image {
         let mut encoder = context.submission().begin(context.device()).unwrap();
         let (mask, output) = self.encode(context, &mut encoder);
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         Image {
             mask: mask.as_ref().map(|t| read(context, t)),
             color: read(context, &output),
@@ -296,11 +297,17 @@ fn read(context: &GpuContext, texture: &Texture) -> Vec<u8> {
         },
         texture.size(),
     );
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     map_pixels(context.device(), &buffer)
         .chunks_exact(stride as usize)
-        .flat_map(|r| r[..row as usize].iter().copied())
-        .collect()
+        .map(|r| &r[..row as usize])
+        .collect::<Vec<_>>()
+        .concat()
 }
 
 #[test]

@@ -76,7 +76,7 @@ fn lanczos2(x: f32) -> f32 {
 }
 fn load_color(p: vec2<i32>) -> vec4<f32> {
     let last = vec2<i32>(temporal.extents.xy) - 1;
-    return clean(textureLoad(color, clamp(p, vec2<i32>(0), last), 0));
+    return clean_hdr_sample(textureLoad(color, clamp(p, vec2<i32>(0), last), 0));
 }
 fn load_history(p: vec2<i32>) -> vec3<f32> {
     let last = vec2<i32>(temporal.extents.zw) - 1;
@@ -258,7 +258,7 @@ fn blend(s: Prepared, locked: bool) -> vec4<f32> {
             rgb = s.current.rgb * (1.0 - wh) + decompress(from_ycocg(clipped)) * wh;
         }
     }
-    return clean(vec4<f32>(rgb, s.current.a));
+    return history_color(vec4<f32>(rgb, s.current.a));
 }
 // The entry point with the thin-feature locks: the only one that reads the candidates and the lock
 // history and writes the lock bank.

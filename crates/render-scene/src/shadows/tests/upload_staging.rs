@@ -173,7 +173,8 @@ impl Flight {
                 &mut self.scheduler,
             )
             .unwrap();
-        self.pending.push_back(encoder.finish().submit().unwrap());
+        self.pending
+            .push_back(encoder.finish().submit().unwrap().index().unwrap());
         start.elapsed()
     }
 
@@ -235,6 +236,7 @@ fn edited_moving_frames_stop_creating_staging_and_match_a_fresh_upload() {
     // Once the device is idle every chunk's mapping has completed, so a frame that starts on an
     // idle device reuses free chunks and creates none.
     for frame in 24..32 {
+        context.submission().wait_submitted().unwrap();
         context
             .device()
             .poll(wgpu::PollType::wait_indefinitely())

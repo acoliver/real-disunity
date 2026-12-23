@@ -17,6 +17,23 @@ pub struct DisunityTransform {
     pub sz: f32,
 }
 
+impl From<worldrunner_world_simulation::LocalTransform> for DisunityTransform {
+    fn from(v: worldrunner_world_simulation::LocalTransform) -> Self {
+        Self {
+            x: v.translation.x,
+            y: v.translation.y,
+            z: v.translation.z,
+            qx: v.rotation.x,
+            qy: v.rotation.y,
+            qz: v.rotation.z,
+            qw: v.rotation.w,
+            sx: v.scale.x,
+            sy: v.scale.y,
+            sz: v.scale.z,
+        }
+    }
+}
+
 /// # Safety
 /// `output` is writable for one transform record.
 #[unsafe(no_mangle)]
@@ -33,20 +50,7 @@ pub unsafe extern "C" fn disunity_transform_read(
             .native
             .local_transform(s.object(object)?)
             .map_err(crate::errors::AbiError::from)?;
-        unsafe {
-            *output = DisunityTransform {
-                x: v.translation.x,
-                y: v.translation.y,
-                z: v.translation.z,
-                qx: v.rotation.x,
-                qy: v.rotation.y,
-                qz: v.rotation.z,
-                qw: v.rotation.w,
-                sx: v.scale.x,
-                sy: v.scale.y,
-                sz: v.scale.z,
-            }
-        };
+        unsafe { *output = v.into() };
         Ok(())
     })
 }
@@ -294,19 +298,57 @@ pub extern "C" fn disunity_rotation_write(
     })
 }
 
+/// Returns an address shared by all worlds for lock-free presentation cache validation.
+/// The first five counters are Hierarchy, Activity, Enabled, RectTransform and Transform.
+/// The extension stores shared counters, retirement stripes and managed revision rows.
+/// On success, detail packs row width (high 32 bits) and stripe count (low 32 bits).
+/// All counters are read-only and require atomic acquire loads while the image is loaded.
 /// # Safety
-/// `alive` is writable for one lifetime flag. Stale objects return false.
+/// `address` must be writable for one pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_presentation_revisions_address(
+    address: *mut *const u64,
+) -> DisunityResult {
+    if address.is_null() {
+        return DisunityResult::invalid_argument();
+    }
+    unsafe { *address = std::ptr::from_ref(&crate::store::PRESENTATION_REVISIONS).cast() };
+    DisunityResult {
+        detail: worldrunner_world_simulation::PresentationRevisions::managed_dimensions(),
+        ..DisunityResult::ok()
+    }
+}
+
+/// Returns a stable stripe address and its sampled value for a live object, or a null address
+/// for a stale object. Callers may only read the address with atomic acquire loads while this
+/// library is loaded. A changed stripe requires another liveness query.
+/// # Safety
+/// Both outputs must be writable for one value.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn disunity_object_alive(
     world: u64,
     object: u64,
-    alive: *mut u32,
+    address: *mut *const u64,
+    epoch: *mut u64,
 ) -> DisunityResult {
-    if alive.is_null() {
+    if address.is_null() || epoch.is_null() {
         return DisunityResult::invalid_argument();
     }
     mutate(world, |s| {
-        unsafe { *alive = u32::from(s.object(object).is_ok()) };
+        let stripe = s
+            .object(object)
+            .ok()
+            .and_then(|id| s.native.object_retirement_stripe(id));
+        let value = stripe.map_or((std::ptr::null(), 0), |stripe| {
+            (
+                stripe.as_ptr().cast_const(),
+                stripe.load(std::sync::atomic::Ordering::Relaxed),
+            )
+        });
+        unsafe {
+            *address = value.0;
+            *epoch = value.1;
+        }
         Ok(())
     })
 }

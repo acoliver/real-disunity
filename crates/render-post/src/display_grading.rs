@@ -1,3 +1,4 @@
+use crate::tone_map::{expose, scene_input};
 use crate::{PostError, ToneMap};
 
 /// Display-linear grading. Composition is exposure, bloom addition, scale, curve,
@@ -57,39 +58,37 @@ impl ColorGrading {
         curve: ToneMap,
         rgb: [f64; 3],
         exposure: f64,
-        bloom: ([f64; 3], f64),
+        bloom_color: [f64; 3],
+        bloom_intensity: f64,
         uv: [f64; 2],
     ) -> [f64; 3] {
+        let rgb = rgb.map(scene_input);
         if curve != ToneMap::AcesFitted && self == Self::default() {
             return std::array::from_fn(|i| {
                 if !rgb[i].is_finite() {
-                    return curve.evaluate(rgb[i], exposure);
+                    return curve.evaluate_exposed(expose(rgb[i], exposure));
                 }
-                let glow = if bloom.1 > 0.0 {
-                    bloom.0[i] * bloom.1
+                let glow = if bloom_intensity > 0.0 {
+                    bloom_color[i] * bloom_intensity
                 } else {
                     0.0
                 };
-                curve.evaluate(sanitize(rgb[i]) + glow, exposure)
+                curve.evaluate_exposed(expose(sanitize(rgb[i]) + glow, exposure))
             });
         }
         let input = std::array::from_fn(|i| {
             if self.linear_scale == 0.0 {
                 return 0.0;
             }
-            let exposed = if exposure == 0.0 {
+            let exposed = expose(rgb[i], exposure);
+            let glow = if bloom_intensity == 0.0 {
                 0.0
             } else {
-                sanitize(rgb[i]) * exposure
-            };
-            let glow = if bloom.1 == 0.0 {
-                0.0
-            } else {
-                sanitize(bloom.0[i]) * bloom.1
+                sanitize(bloom_color[i]) * bloom_intensity
             };
             (exposed + glow) * f64::from(self.linear_scale)
         });
-        self.apply(curve.evaluate_rgb(input, 1.0), uv)
+        self.apply(curve.evaluate_exposed_rgb(input), uv)
     }
     pub fn apply(self, mut rgb: [f64; 3], uv: [f64; 2]) -> [f64; 3] {
         for (c, p) in rgb.iter_mut().zip(self.display_power) {
@@ -154,6 +153,6 @@ fn smooth(range: [f32; 2], x: f64) -> f64 {
     let t = ((x - f64::from(range[0])) / f64::from(range[1] - range[0])).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
-pub(crate) fn sanitize(x: f64) -> f64 {
+fn sanitize(x: f64) -> f64 {
     if x.is_nan() || x < 0.0 { 0.0 } else { x }
 }

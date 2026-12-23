@@ -17,6 +17,16 @@ impl SceneGpu {
         self.instances.set_contours(contours)
     }
 
+    /// Checks a replacement table against the live members, leaving the current table intact.
+    pub fn validate_contours(&self, contours: &SceneContours) -> Result<(), FrameError> {
+        self.instances
+            .validate_contours(contours)
+            .map_err(|error| FrameError::FeaturePreparation {
+                feature: "contour styles",
+                reason: error.to_string(),
+            })
+    }
+
     pub fn contours(&self) -> &SceneContours {
         &self.instances.contours
     }
@@ -50,12 +60,21 @@ impl SceneGpu {
                             .iter()
                             .map(|slot| {
                                 let material = slot.material().raw() as usize;
-                                (self.instances.pipelines[material], material)
+                                (
+                                    crate::pipeline::with_winding(
+                                        self.instances.pipelines[material],
+                                        crate::pipeline::mirrored(pipeline),
+                                    ),
+                                    material,
+                                )
                             })
                             .collect()
                     },
                 );
                 for (index, material) in pairs {
+                    if !self.objects.accepts(&context, material) {
+                        continue;
+                    }
                     self.objects
                         .pipeline(&context, index, material, geometry)
                         .map_err(|error| FrameError::FeaturePreparation {
@@ -69,7 +88,12 @@ impl SceneGpu {
             .instances
             .contour_members
             .values()
-            .map(|&id| (id, context.contour_group(id)))
+            .map(|&id| {
+                (
+                    id,
+                    context.contour_group(id, self.objects.authority().census()),
+                )
+            })
             .collect();
         Ok(ContourDraw { context, groups })
     }
@@ -78,11 +102,11 @@ impl SceneGpu {
         let frame = self.drawing_uniform();
         let selection = self.select_objects(None, &frame);
         let mut drawn = super::ObjectDraws::new(super::ObjectRecording::Ranged);
-        pass.set_bind_group(0, &self.drawing_frame_group());
+        pass.set_bind_group(0, &self.drawing_frame_group(), &[]);
         for range in &selection.ranges {
             for (id, selected) in intersections(range, &self.instances.contour_members) {
-                pass.set_bind_group(2, &draw.groups[&id]);
-                let mut scratch = self.sink_scratch.borrow_mut();
+                pass.set_bind_group(2, &draw.groups[&id], &[]);
+                let mut scratch = self.sink_scratch.take();
                 let mut sink = super::object_runtime::PreparedSink::new(
                     pass,
                     &self.objects,
@@ -90,8 +114,9 @@ impl SceneGpu {
                     &mut scratch,
                 );
                 // The camera's compacted instance indices do not address original skin streams.
-                self.record_lod_range(&mut sink, &selected, &mut drawn);
+                self.record_lod_range::<true>(&mut sink, &selected, &mut drawn);
                 sink.finish();
+                self.sink_scratch.give(scratch);
             }
         }
     }

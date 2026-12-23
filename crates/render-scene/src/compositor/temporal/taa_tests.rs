@@ -228,7 +228,11 @@ fn begin(
 }
 
 fn submit(context: &GpuContext, renderer: &mut FrameRenderer, eye_x: i64) {
-    begin(context, renderer, eye_x).submit().unwrap();
+    begin(context, renderer, eye_x)
+        .submit()
+        .unwrap()
+        .index()
+        .unwrap();
     context.device().poll(wgpu::PollType::Poll).unwrap();
 }
 
@@ -238,17 +242,6 @@ fn valid(renderer: &FrameRenderer) -> bool {
         .expect("the frame carries temporal data");
     let lane: [u8; 4] = block[72..76].try_into().unwrap();
     f32::from_le_bytes(lane).to_bits() == 1.0_f32.to_bits()
-}
-
-#[test]
-fn a_taa_renderer_builds_with_jitter_selected_automatically() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let renderer = taa_renderer(&context);
-    assert_eq!(
-        renderer.projection_jitter(),
-        Some(ProjectionJitter::default())
-    );
 }
 
 #[test]

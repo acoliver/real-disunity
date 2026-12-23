@@ -186,3 +186,96 @@ fn shutdown_errors_during_unwind_preserve_the_original_panic() {
         );
     }
 }
+
+#[test]
+fn replacement_outcomes_arrive_once_before_ticks_and_shutdown() {
+    use crate::{RetainedUpdate, SceneContent, SceneReplacementOutcome};
+
+    #[derive(Default)]
+    struct ReplacementDriver(Vec<&'static str>);
+    impl RetainedDriver for ReplacementDriver {
+        fn update(&mut self, _: &mut RetainedHost, _: &RetainedTick) -> Result<(), String> {
+            self.0.push("tick");
+            Ok(())
+        }
+        fn event(
+            &mut self,
+            _: &mut RetainedEventHost<'_>,
+            event: &RetainedEvent,
+        ) -> Result<(), String> {
+            match event {
+                RetainedEvent::SceneReplacement {
+                    generation: 1,
+                    outcome: SceneReplacementOutcome::Rejected { reason },
+                } => {
+                    assert_eq!(reason, "refused");
+                    self.0.push("rejected");
+                }
+                RetainedEvent::SceneReplacement {
+                    generation: 2,
+                    outcome: SceneReplacementOutcome::Cancelled,
+                } => self.0.push("cancelled"),
+                RetainedEvent::Shutdown => self.0.push("shutdown"),
+                other => panic!("unexpected event {other:?}"),
+            }
+            Ok(())
+        }
+    }
+
+    let replacement = || {
+        RetainedUpdate::ReplaceScene(Box::new(SceneContent {
+            scene: crate::tests::scene(false),
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
+            settings: None,
+        }))
+    };
+    let mut driver = ReplacementDriver::default();
+    let mut session = Session::new(host(), &mut driver);
+    session.host.apply(replacement()).unwrap();
+    session.host.reject_replacement("refused".into());
+    session.tick().unwrap();
+    session.host.apply(replacement()).unwrap();
+    session.shutdown().unwrap();
+    assert_eq!(session.host.preparations_in_flight(), 0);
+    session.shutdown().unwrap();
+    drop(session);
+    assert_eq!(driver.0, ["rejected", "tick", "cancelled", "shutdown"]);
+}
+
+#[test]
+fn first_drawable_has_one_terminal_notification_before_shutdown() {
+    use crate::{
+        FirstPresentedDrawableFailure as Failure, FirstPresentedDrawableOutcome as Outcome,
+    };
+
+    for prior_result in [None, Some(Failure::Mapping)] {
+        let mut driver = driver();
+        let events = driver.events.clone();
+        let mut host = host();
+        host.apply(crate::RetainedUpdate::Ui(crate::retained::opaque_overlay()))
+            .unwrap();
+        let generation = host.accepted_generation();
+        host.request_first_presented_drawable(generation).unwrap();
+        if let Some(failure) = prior_result {
+            host.render
+                .first_drawable_events
+                .push(generation, Outcome::Failed(failure));
+        }
+
+        let mut session = Session::new(host, &mut driver);
+        session.shutdown().unwrap();
+        session.shutdown().unwrap();
+        drop(session);
+        assert_eq!(
+            *events.borrow(),
+            [
+                RetainedEvent::FirstPresentedDrawable {
+                    generation,
+                    outcome: Outcome::Failed(prior_result.unwrap_or(Failure::Shutdown)),
+                },
+                RetainedEvent::Shutdown,
+            ]
+        );
+    }
+}

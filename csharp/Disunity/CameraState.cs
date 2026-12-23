@@ -41,8 +41,14 @@ public sealed partial class Camera
     {
         get
         {
-            foreach (var camera in EnabledCameras())
+            // A plain loop: Old World's UI raycaster asks for the main camera on every raycast.
+            var cameras = DisunityHost.Cameras;
+            for (var i = 0; i < cameras.Count; i++)
+            {
+                var camera = (Camera)cameras[i];
+                if (camera.Destroyed || !camera.gameObject.activeInHierarchy || camera.Read().enabled != 1) continue;
                 if (camera.gameObject.CompareTag("MainCamera")) return camera;
+            }
             return null;
         }
     }
@@ -52,7 +58,7 @@ public sealed partial class Camera
 
     public static int allCamerasCount => EnabledCameras().Count();
 
-    public static Camera[] allCameras => EnabledCameras().ToArray();
+    public static Camera[] allCameras => EnabledCameras().Select(entry => entry.Camera).ToArray();
 
     /// <summary>Fills the array with the enabled cameras and returns how many there are; it must be at least that long.</summary>
     public static int GetAllCameras(Camera[] cameras)
@@ -65,12 +71,32 @@ public sealed partial class Camera
     }
 
     /// <summary>The enabled cameras on active objects in the order a pipeline renders them: ascending <see cref="depth"/>,
-    /// cameras of equal depth in creation order.</summary>
-    internal static List<Camera> RenderOrder() => EnabledCameras().OrderBy(camera => camera.depth).ToList();
+    /// cameras of equal depth in discovery order (owner creation, then attachment).</summary>
+    internal static List<Camera> RenderOrder()
+    {
+        var ordered = new List<(Camera Camera, float Depth, int Order)>();
+        foreach (var (camera, depth) in EnabledCameras()) ordered.Add((camera, depth, ordered.Count));
+        ordered.Sort(static (a, b) =>
+        {
+            var depthOrder = a.Depth.CompareTo(b.Depth);
+            return depthOrder == 0 ? a.Order.CompareTo(b.Order) : depthOrder;
+        });
+        var cameras = new List<Camera>(ordered.Count);
+        foreach (var entry in ordered) cameras.Add(entry.Camera);
+        return cameras;
+    }
 
-    private static IEnumerable<Camera> EnabledCameras() => DisunityHost.ActiveObjects()
-        .SelectMany(owner => DisunityHost.Components(owner).OfType<Camera>())
-        .Where(camera => camera.enabled);
+    private static IEnumerable<(Camera Camera, float Depth)> EnabledCameras()
+    {
+        var cameras = DisunityHost.Cameras;
+        for (var i = 0; i < cameras.Count; i++)
+        {
+            var camera = (Camera)cameras[i];
+            if (camera.Destroyed || !camera.gameObject.activeInHierarchy) continue;
+            var state = camera.Read();
+            if (state.enabled == 1) yield return (camera, state.depth);
+        }
+    }
 
     /// <summary>
     /// Makes this camera's settings match <paramref name="other"/>: lens, clear mode, depth, culling,
@@ -116,6 +142,7 @@ public sealed partial class Camera
     /// <see cref="NotSupportedException"/>. A destroyed camera throws.</summary>
     public void Render()
     {
+        using var span = RenderTiming.Camera();
         ThrowIfDestroyed();
         if (DisunityHost.TryRenderThroughPipeline(this)) return;
         if (targetTexture is not { } target)
@@ -144,8 +171,8 @@ public sealed partial class Camera
     private const int MaxColorBuffers = 8;
 
     /// <summary>Makes the camera draw into the color buffer of <paramref name="colorBuffer"/>'s render texture and the depth
-    /// buffer of <paramref name="depthBuffer"/>'s, which may be another render texture's. It replaces
-    /// <see cref="targetTexture"/>, which reads null afterwards, and setting <see cref="targetTexture"/> replaces the buffers.
+    /// buffer of <paramref name="depthBuffer"/>'s, or no separate depth buffer for the all-zero default.
+    /// It replaces <see cref="targetTexture"/>, which reads null afterwards, and setting <see cref="targetTexture"/> replaces the buffers.
     /// A destroyed camera throws <see cref="InvalidOperationException"/>; see the array overload for the buffers it refuses.</summary>
     public void SetTargetBuffers(RenderBuffer colorBuffer, RenderBuffer depthBuffer)
     {
@@ -154,9 +181,10 @@ public sealed partial class Camera
     }
 
     /// <summary>Makes the camera draw into the color buffers of one to eight render textures, which a pass fills from the fragment
-    /// stage's outputs in this order, and the depth buffer of <paramref name="depthBuffer"/>'s render texture, which may be none
-    /// of theirs or none at all (<c>default</c>). The camera's pipeline then renders into them as it does into the camera
-    /// target, and a later pass reads each one as the texture it is. The engine refuses with <see cref="ArgumentException"/> a
+    /// stage's outputs in this order, and the depth buffer of <paramref name="depthBuffer"/>'s render texture, which may belong to
+    /// another render texture. The all-zero default names no separate depth buffer, so Play uses the first color texture's depth.
+    /// The pipeline renders into them as it does into the camera target. A later pass can read each texture.
+    /// The engine refuses with <see cref="ArgumentException"/> a
     /// color buffer that is not a live render texture's color surface, a depth buffer that is not a live render texture's depth
     /// surface, none or more than eight color buffers, one render texture twice, and buffers of different sizes. A null array
     /// throws <see cref="ArgumentNullException"/> and a destroyed camera <see cref="InvalidOperationException"/>.</summary>
@@ -170,10 +198,20 @@ public sealed partial class Camera
     private void WriteTargetBuffers(RenderBuffer[] colors, RenderBuffer depth)
     {
         const string member = "Camera.SetTargetBuffers";
+        var (textures, depthTexture) = ResolveTargetBuffers(colors, depth, member);
+        foreach (var texture in textures)
+            if (!texture.IsCreated()) texture.Create();
+        if (depthTexture is not null && !depthTexture.IsCreated()) depthTexture.Create();
+        WorldGraphics.WriteCameraBuffers(Handle, textures.Select(texture => texture.WorldId).ToArray(), depthTexture?.WorldId ?? 0);
+    }
+
+    internal static (RenderTexture[] Colors, RenderTexture? Depth) ResolveTargetBuffers(RenderBuffer[] colors, RenderBuffer depth, string member)
+    {
         if (colors.Length is 0 or > MaxColorBuffers)
-            throw new ArgumentException($"{member}: {colors.Length} color buffers; a camera draws into one to eight", "colorBuffer");
+            throw new ArgumentException($"{member}: {colors.Length} color buffers; expected one to eight", "colorBuffer");
         var textures = colors.Select(buffer => BufferTexture(buffer, surface: 0, member, "colorBuffer")).ToArray();
-        var depthTexture = depth.m_RenderTextureInstanceID == 0 ? null : BufferTexture(depth, surface: 1, member, "depthBuffer");
+        var depthTexture = depth.m_RenderTextureInstanceID == 0 && depth.m_BufferPtr == IntPtr.Zero
+            ? null : BufferTexture(depth, surface: 1, member, "depthBuffer");
         for (var index = 0; index < textures.Length; index++)
         {
             if (textures.Take(index).Contains(textures[index]))
@@ -181,22 +219,24 @@ public sealed partial class Camera
             RequireSize(textures[0], textures[index], $"color buffer {index}", member);
         }
         if (depthTexture is not null) RequireSize(textures[0], depthTexture, "the depth buffer", member);
-        var all = textures.ToList();
-        if (depthTexture is not null) all.Add(depthTexture);
-        foreach (var texture in all)
-            if (!texture.IsCreated()) texture.Create();
-        WorldGraphics.WriteCameraBuffers(Handle, textures.Select(texture => texture.WorldId).ToArray(), depthTexture?.WorldId ?? 0);
+        return (textures, depthTexture);
     }
 
-    /// <summary>The render texture a buffer names, if it is a live one's surface <paramref name="surface"/> (0 the color, 1 the depth).</summary>
-    private static RenderTexture BufferTexture(RenderBuffer buffer, long surface, string member, string parameter)
+    /// <summary>The render texture a buffer names, if it is a live one's exact color or depth surface.</summary>
+    internal static RenderTexture BufferTexture(RenderBuffer buffer, int surface, string member, string parameter)
     {
         var texture = buffer.m_RenderTextureInstanceID == 0 ? null : ObjectRegistry.Find(buffer.m_RenderTextureInstanceID) as RenderTexture;
         if (texture is null || !texture)
             throw new ArgumentException($"{member}: the {parameter} is not a live render texture's buffer", parameter);
-        if ((buffer.m_BufferPtr.ToInt64() & 1) != surface)
-            throw new ArgumentException($"{member}: the {parameter} is a render texture's {(surface == 0 ? "depth" : "color")} buffer, not its {(surface == 0 ? "color" : "depth")} buffer", parameter);
-        return texture;
+        var color = texture.colorBuffer;
+        var depth = texture.depthBuffer;
+        var expected = surface == 0 ? color : depth;
+        if (buffer.m_BufferPtr == expected.m_BufferPtr) return texture;
+        var other = surface == 0 ? depth : color;
+        var expectedName = surface == 0 ? "color" : "depth";
+        if (buffer.m_BufferPtr == other.m_BufferPtr)
+            throw new ArgumentException($"{member}: the {parameter} is a render texture's {(surface == 0 ? "depth" : "color")} buffer, not its {expectedName} buffer", parameter);
+        throw new ArgumentException($"{member}: the {parameter} is not a valid {expectedName} buffer", parameter);
     }
 
     private static void RequireSize(RenderTexture first, RenderTexture other, string what, string member)

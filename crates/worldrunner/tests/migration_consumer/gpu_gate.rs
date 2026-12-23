@@ -83,7 +83,7 @@ fn external_device_target_and_live_contribution_reach_landmark_pixels() {
         ..DynamicQuad::default()
     };
     apply_contribution(&mut scene, &context, &pipelines, &contribution);
-    scene.set_frame(context.queue(), FrameUniform::unlit(&view));
+    scene.set_frame(context.submission(), FrameUniform::unlit(&view));
     let mut target = OffscreenTarget::new(context.device(), view.viewport()).unwrap();
     let image = target.render(&context, &mut scene, &pipelines).unwrap();
     assert_eq!(

@@ -1,16 +1,17 @@
 use super::UiOverlay;
 use std::collections::BTreeMap;
 use worldrunner_world_simulation::graphics::MaterialId;
-use worldrunner_world_simulation::ui::UiTexture;
 use worldrunner_world_simulation::ui::presentation::{
-    UiDraw, UiDrawKind, UiMaterial, UiPresentation,
+    UiDraw, UiDrawKind, UiLayers, UiMaterial, UiPresentation,
 };
+use worldrunner_world_simulation::ui::{UiExtraUv, UiTexture};
 
 const VIEWPORT: [u32; 2] = [64, 32];
 
 fn draw(material: Option<UiMaterial>, rect: [f32; 4], order: (i32, usize)) -> UiDraw {
     let [x, y, width, height] = rect;
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         triangle_uv: None,
@@ -22,6 +23,8 @@ fn draw(material: Option<UiMaterial>, rect: [f32; 4], order: (i32, usize)) -> Ui
         ],
         uv_rect: [0., 0., 1., 1.],
         color: [1.; 4],
+        desaturation: 0.,
+        gamma: 1.0,
         distance_field: None,
         corner_colors: None,
         extra_uv: Default::default(),
@@ -152,4 +155,91 @@ fn runs_in_a_grown_atlas_sample_their_own_rectangles_of_it() {
         .collect();
     expected.sort_by(|left, right| left.partial_cmp(right).unwrap());
     assert_eq!(sampled, expected);
+}
+
+#[test]
+fn back_buffer_rejects_an_unresolved_mask_identity() {
+    let mut masked = draw(None, [0., 0., 4., 4.], (1, 0));
+    masked.kind = UiDrawKind::BackBuffer(worldrunner_world_simulation::ui::presentation::UiBlur {
+        radius_px: 150.,
+        scale: glam::Vec2::ONE,
+    });
+    masked.texture = Some(UiTexture::Image(42));
+    let plan = UiPresentation {
+        draws: vec![masked],
+        ..UiPresentation::default()
+    };
+    let error =
+        UiOverlay::from_presentation(&plan, &BTreeMap::new(), &UiLayers::default()).unwrap_err();
+    assert!(matches!(
+        error,
+        crate::dynamic::DynamicError::InvalidQuad {
+            field: "unresolved UI texture identity",
+            ..
+        }
+    ));
+}
+
+#[test]
+fn tint_error_reports_rejected_rgba_at_the_overlay_index() {
+    let good = draw(None, [0., 0., 4., 4.], (0, 0));
+    let mut plan = UiPresentation {
+        draws: vec![good.clone(), good],
+        ..UiPresentation::default()
+    };
+    for tint in [
+        [1., 0., 0.5, 1.25],
+        [-0.1, 1., 0., 0.5],
+        [1., 1., f32::NAN, 1.],
+        [0., f32::INFINITY, 1., 1.],
+    ] {
+        plan.draws[1].color = tint;
+        let error = UiOverlay::from_presentation(&plan, &BTreeMap::new(), &UiLayers::default())
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!("dynamic quad 1 has invalid tint {tint:?}")
+        );
+    }
+}
+
+#[test]
+fn tint_from_canvas_mesh_reaches_player_overlay_with_hdr_rgb_and_bounded_opacity() {
+    use worldrunner_world_simulation::ui::{
+        Canvas, CanvasMode, CanvasRenderer, FontBook, RectTransform, UiGeometry, UiLimits,
+        UiVertex, contribution::extract_ui,
+    };
+    use worldrunner_world_simulation::{ComponentDesc, ObjectDesc, World, WorldSettings};
+
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    let root = world.create_object(ObjectDesc::default()).unwrap();
+    let canvas = Canvas {
+        mode: CanvasMode::ScreenSpaceOverlay,
+        ..Canvas::default()
+    };
+    let vertices = [[0., 0.], [0., 1.], [1., 1.], [1., 0.]].map(|uv| UiVertex {
+        position: [uv[0] * 8., uv[1] * 8., 0.],
+        normal: [0.; 3],
+        uv,
+        color: [1.; 4],
+        extra_uv: UiExtraUv::default(),
+    });
+    let mesh = UiGeometry::new(vertices.to_vec(), vec![0, 1, 2, 2, 3, 0]).unwrap();
+    let renderer = CanvasRenderer {
+        geometry: Some(mesh.into()),
+        color: [2., -0.25, 0.5, 1.25],
+        ..CanvasRenderer::default()
+    };
+    for desc in [
+        ComponentDesc::RectTransform(RectTransform::default()),
+        ComponentDesc::Canvas(canvas),
+        ComponentDesc::CanvasRenderer(renderer),
+    ] {
+        world.add_component(root, desc).unwrap();
+    }
+    let fonts = FontBook::new(UiLimits::default()).unwrap();
+    let plan = extract_ui(&world, &fonts, VIEWPORT).unwrap();
+    let overlay = UiOverlay::new(plan).unwrap();
+    assert_eq!(overlay.quad_count(), 1);
+    near(&overlay.quads[0].tint, &[2., 0., 0.5, 1.]);
 }

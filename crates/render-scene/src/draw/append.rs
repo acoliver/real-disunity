@@ -11,8 +11,8 @@ use std::collections::BTreeSet;
 use wgpu::{BufferUsages, Device, TextureView, TextureViewDescriptor};
 use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_plan::{
-    MeshHandle, RenderScene, SceneAppend, SceneFadeCoverage, SceneMaterial, SceneMesh,
-    SceneTexture, SkeletonHandle, TextureHandle,
+    RenderScene, SceneAppend, SceneFadeCoverage, SceneMaterial, SceneTexture, SkeletonHandle,
+    TextureHandle,
 };
 
 use super::resources::{GroupInputs, material_imports, table_index, upload_textures};
@@ -24,6 +24,9 @@ use crate::renderer::ScenePipelines;
 use crate::texture::{OwnedPreparedTexture, prepare_texture};
 use crate::upload::upload_texture;
 use worldrunner_render_gpu::resource::upload_buffer;
+
+mod mesh;
+pub use mesh::PreparedMeshReplacement;
 
 /// The table sizes of the resident scene an append was prepared against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,13 +140,43 @@ impl PreparedScene {
     /// when the scene is built and again for a full rebuild, so appended resources stay counted.
     #[must_use]
     pub fn resident_allocations(&self) -> AllocationSet {
-        let mut set = super::source_environment::resident_allocations(&self.scene);
+        let mut set = self.non_texture_allocations();
         let sources = self.scene.resources().textures();
         for (source, texture) in sources.iter().zip(&self.textures) {
             if !matches!(source.payload(), SceneTexture::SpecularCube(_)) {
                 texture_allocation(&mut set, &texture.as_prepared());
             }
         }
+        set
+    }
+
+    /// Device bytes the scene keeps, or holds during its upload, besides its material
+    /// textures: meshes, the skin palette, environment storage and its preparation, terrain
+    /// layer sources, the material page pool its terrain asks for, and what the game's own
+    /// render programs declare. A texture tier counts them before it chooses.
+    ///
+    /// # Errors
+    /// Fails when an allocation exceeds the device limits.
+    pub fn resident_bytes_besides_textures(
+        &self,
+        limits: &wgpu::Limits,
+    ) -> Result<u64, &'static str> {
+        let mut set = super::source_environment::transient_allocations(&self.scene)
+            .map_err(|_| "environment preparation allocations")?;
+        set.extend(self.non_texture_allocations());
+        if let Some(source) = self.terrain.as_ref().and_then(|t| t.layered.as_ref()) {
+            set.extend(source.allocations());
+        }
+        let pages = self
+            .scene
+            .terrain()
+            .and_then(worldrunner_render_plan::SceneTerrain::page_policy)
+            .map_or(0, worldrunner_render_plan::TerrainPagePolicy::budget_bytes);
+        Ok(set.validate(limits)?.saturating_add(pages))
+    }
+
+    fn non_texture_allocations(&self) -> AllocationSet {
+        let mut set = super::source_environment::resident_allocations(&self.scene);
         for mesh in &self.meshes {
             mesh_allocations(&mut set, mesh);
         }
@@ -395,49 +428,6 @@ fn uses_texture(material: &SceneMaterial, handle: TextureHandle) -> bool {
     .contains(&Some(handle))
 }
 
-/// A mesh swapped in place.
-#[derive(Debug)]
-pub struct PreparedMeshReplacement {
-    index: usize,
-    mesh: prepared::PreparedMesh,
-    selection: MeshSelection,
-    skeletons: Vec<SkeletonHandle>,
-    needs: Vec<SkinNeed>,
-}
-
-impl PreparedMeshReplacement {
-    /// Prepares `mesh` as the new contents of `handle` in `scene`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DrawError::NeedsRebuild`] when sky, environment or water effects are present,
-    /// because they keep their own copies of mesh buffers, and the preparation errors of a full
-    /// upload otherwise.
-    pub fn new(
-        scene: &RenderScene,
-        handle: MeshHandle,
-        mesh: &SceneMesh,
-    ) -> Result<Self, DrawError> {
-        let index = usize::try_from(handle.raw()).expect("u32 table index fits usize");
-        require_plain_effects(scene, "mesh", index)?;
-        Ok(Self {
-            index,
-            mesh: prepared::prepare_mesh(index, mesh)?,
-            selection: MeshSelection::new(mesh),
-            skeletons: crate::instances::skin::mesh_skeletons(mesh),
-            needs: skin_needs(mesh),
-        })
-    }
-
-    /// The device storage the replacement asks for.
-    #[must_use]
-    pub fn allocations(&self) -> AllocationSet {
-        let mut set = AllocationSet::default();
-        mesh_allocations(&mut set, &self.mesh);
-        set
-    }
-}
-
 impl SceneGpu {
     /// The table sizes an append to this scene must have been prepared against.
     #[must_use]
@@ -473,33 +463,6 @@ impl SceneGpu {
         Ok(())
     }
 
-    /// Refuses a replacement of mesh `replacement.index` that names a skeleton or joint the
-    /// resident tables lack, or that a live placement's pose cannot drive, so that no placement
-    /// of the mesh is left unable to draw.
-    fn admit_replacement(&self, replacement: &PreparedMeshReplacement) -> Result<(), DrawError> {
-        let index = replacement.index;
-        let skin = &self.instances.skin;
-        let refuse = |source| DrawError::SkinReference {
-            mesh: index,
-            source,
-        };
-        skin.admit(&replacement.needs).map_err(refuse)?;
-        if replacement.skeletons.is_empty() {
-            return Ok(());
-        }
-        for (_, object, _) in self
-            .instances
-            .batches
-            .iter()
-            .filter(|(key, _)| key.1 == index)
-            .flat_map(|(_, batch)| batch.placements())
-        {
-            skin.check_pose(&replacement.skeletons, &object)
-                .map_err(|error| refuse(error.into()))?;
-        }
-        Ok(())
-    }
-
     /// Uploads the textures and meshes of `prepared`, binds its materials and makes them
     /// addressable after the resident ones. `source` is the append `prepared` was made from.
     ///
@@ -525,7 +488,7 @@ impl SceneGpu {
             ));
         }
         self.admit_skins(&prepared)?;
-        let queue = authority.queue();
+        super::admission::admit(device, authority.census(), &prepared.allocations())?;
         let (textures, new_views) = upload_textures(device, authority, &prepared.textures)?;
         let old_count = self.retained.textures.len();
         let (uniforms, tables) = {
@@ -546,11 +509,11 @@ impl SceneGpu {
                 heights: &self.retained.contact_heights,
                 view: &lookup,
             };
-            new_material_uploads(device, queue, &inputs, &prepared.materials)
+            new_material_uploads(device, &inputs, &prepared.materials)
         };
         let meshes = self
             .arena
-            .upload(device, authority.census(), &prepared.meshes);
+            .upload(device, authority.census(), &prepared.meshes)?;
         self.decals.append(source)?;
         self.resource_counters
             .append(&prepared.texture_bytes(), &prepared.mesh_bytes());
@@ -561,6 +524,7 @@ impl SceneGpu {
         self.retained.lent_textures.get_mut().take();
         self.retained.material_uniforms.extend(uniforms);
         self.objects.extend(tables);
+        self.blend_summary.extend(&prepared.materials);
         self.objects.warm(pipelines.object_context());
         self.meshes.extend(meshes);
         self.retained.lent_meshes.get_mut().take();
@@ -590,13 +554,10 @@ impl SceneGpu {
             return Err(needs_rebuild("texture", index, "it is not resident"));
         }
         let bytes = replacement.texture.as_prepared().payload_bytes();
-        let texture = upload_texture(
-            device,
-            authority.queue(),
-            &replacement.texture.as_prepared(),
-        )?;
+        let texture = upload_texture(device, authority, &replacement.texture.as_prepared())?;
         let texture = authority.census().track_texture(
             worldrunner_render_gpu::census::ResourceClass::Texture,
+            "scene texture",
             texture,
         );
         let fresh = texture.create_view(&TextureViewDescriptor::default());
@@ -641,61 +602,11 @@ impl SceneGpu {
         self.casters.global();
         Ok(())
     }
-
-    /// Uploads the new contents of one mesh. Placements keep drawing it from the same handle.
-    ///
-    /// Nothing changes when this fails.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DrawError`] for a handle outside the resident table, a replacement whose skin
-    /// changes how the mesh's placements batch, or a skinned replacement that names skeletons or
-    /// joints the resident tables lack or that the pose of a live placement cannot drive.
-    pub fn replace_mesh_prepared(
-        &mut self,
-        device: &Device,
-        replacement: PreparedMeshReplacement,
-    ) -> Result<(), DrawError> {
-        let index = replacement.index;
-        if index >= self.meshes.len() {
-            return Err(needs_rebuild("mesh", index, "it is not resident"));
-        }
-        if self.instances.skin.is_skinned(index) == replacement.skeletons.is_empty() {
-            // Placements batch by mesh, and a skinned mesh's batches carry a skin stream.
-            return Err(needs_rebuild(
-                "mesh",
-                index,
-                "its skinning changed, and placements keep skin streams per mesh",
-            ));
-        }
-        self.admit_replacement(&replacement)?;
-        let bytes = mesh_payload_bytes(&replacement.mesh);
-        let uploaded = self
-            .arena
-            .upload(
-                device,
-                &self.instances.census,
-                std::slice::from_ref(&replacement.mesh),
-            )
-            .pop()
-            .expect("one mesh uploaded");
-        self.resource_counters.replace_mesh(index, bytes);
-        self.meshes[index] = uploaded;
-        self.retained.lent_meshes.get_mut().take();
-        self.mesh_selection[index] = replacement.selection;
-        self.instances
-            .skin
-            .replace_mesh(index, replacement.skeletons);
-        self.instances.forget_mesh_bounds(index);
-        self.casters.global();
-        Ok(())
-    }
 }
 
 /// One uniform buffer and one table of imports for each new material.
 fn new_material_uploads(
     device: &Device,
-    queue: &wgpu::Queue,
     inputs: &GroupInputs<'_>,
     materials: &[worldrunner_render_plan::SceneMaterial],
 ) -> (Vec<wgpu::Buffer>, Vec<LentMaterial>) {
@@ -704,11 +615,12 @@ fn new_material_uploads(
     let mut tables = Vec::with_capacity(materials.len());
     for material in materials {
         let bytes = crate::pipeline::MaterialUniform::from_material(material).to_bytes();
-        let uniform = upload_buffer(device, queue, "material", BufferUsages::UNIFORM, &bytes);
+        let uniform = upload_buffer(device, "material", BufferUsages::UNIFORM, &bytes);
         let sampler = samplers.get(device, material);
         tables.push(LentMaterial {
             table: material_imports(inputs, material, &uniform, sampler),
             uniform: bytes,
+            alpha_mode: material.alpha_mode(),
         });
         uniforms.push(uniform);
     }

@@ -17,7 +17,7 @@ use worldrunner_unity_serialized::{
 
 use crate::{
     PlayerError,
-    player_files::PlayerFiles,
+    player_files::{PlayerFiles, WorkerFiles},
     player_resources::{ObjectKey, Registry, ResourceAsset},
 };
 
@@ -75,9 +75,12 @@ pub struct SpriteAsset {
     pub packed: bool,
     pub packing_rotation: u32,
     pub mesh_type: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authored_geometry_unsupported: Option<&'static str>,
 }
 
 const SETTINGS_PACKED: u32 = 1;
+const SETTINGS_RECTANGULAR: u32 = 1 << 1;
 const SETTINGS_ROTATION_SHIFT: u32 = 2;
 const SETTINGS_ROTATION_MASK: u32 = 0xf;
 const SETTINGS_MESH_SHIFT: u32 = 6;
@@ -258,6 +261,40 @@ pub(crate) fn locate_stream(
     })
 }
 
+/// The file access a sprite decode needs, shared by the admitter's
+/// `PlayerFiles` and a decode worker's `WorkerFiles`.
+pub(crate) trait SpriteFile {
+    fn open_path(
+        &mut self,
+        path: &Path,
+    ) -> Result<&mut crate::player_objects::OpenFile, PlayerError>;
+    fn referenced_file(&mut self, path: &Path, pptr: PPtr) -> Result<PathBuf, PlayerError>;
+}
+
+impl SpriteFile for PlayerFiles {
+    fn open_path(
+        &mut self,
+        path: &Path,
+    ) -> Result<&mut crate::player_objects::OpenFile, PlayerError> {
+        PlayerFiles::open_path(self, path)
+    }
+    fn referenced_file(&mut self, path: &Path, pptr: PPtr) -> Result<PathBuf, PlayerError> {
+        PlayerFiles::referenced_file(self, path, pptr)
+    }
+}
+
+impl SpriteFile for WorkerFiles {
+    fn open_path(
+        &mut self,
+        path: &Path,
+    ) -> Result<&mut crate::player_objects::OpenFile, PlayerError> {
+        WorkerFiles::open_path(self, path)
+    }
+    fn referenced_file(&mut self, path: &Path, pptr: PPtr) -> Result<PathBuf, PlayerError> {
+        WorkerFiles::referenced_file(self, path, pptr)
+    }
+}
+
 /// Plans the sprite.
 pub(crate) fn plan_sprite(
     registry: &mut Registry,
@@ -280,10 +317,10 @@ pub(crate) fn plan_sprite(
 pub(crate) struct SpriteParts {
     sprite: Sprite,
     /// `resource sprite <name>`, which names the sprite in differences.
-    place: String,
+    pub(crate) place: String,
     /// What the plan leaves out of the sprite.
     pub(crate) notes: Vec<String>,
-    placed: Placement,
+    pub(crate) placed: Placement,
 }
 
 impl SpriteParts {
@@ -294,6 +331,7 @@ impl SpriteParts {
 
     /// The sprite over its planned texture, `None` when it has none.
     pub(crate) fn into_asset(self, texture: Option<AssetRef>) -> SpriteAsset {
+        let authored_geometry_unsupported = self.placed.unsupported_geometry(&self.sprite);
         let (sprite, placed) = (self.sprite, self.placed);
         SpriteAsset {
             rect: sprite.rect,
@@ -308,6 +346,7 @@ impl SpriteParts {
             packing_rotation: (placed.settings >> SETTINGS_ROTATION_SHIFT) & SETTINGS_ROTATION_MASK,
             mesh_type: (placed.settings >> SETTINGS_MESH_SHIFT) & 1,
             name: sprite.name,
+            authored_geometry_unsupported,
         }
     }
 }
@@ -315,6 +354,22 @@ impl SpriteParts {
 /// Decodes the sprite and finds the texture it draws.
 pub(crate) fn read_sprite(
     files: &mut PlayerFiles,
+    key: &ObjectKey,
+) -> Result<SpriteParts, PlayerError> {
+    read_sprite_from(files, key)
+}
+
+/// The sprite decode as a decode-ahead worker runs it. Same result as
+/// [`read_sprite`].
+pub(crate) fn read_sprite_owned(
+    files: &mut WorkerFiles,
+    key: &ObjectKey,
+) -> Result<SpriteParts, PlayerError> {
+    read_sprite_from(files, key)
+}
+
+fn read_sprite_from<F: SpriteFile>(
+    files: &mut F,
     key: &ObjectKey,
 ) -> Result<SpriteParts, PlayerError> {
     let (file, path_id) = key;
@@ -327,7 +382,15 @@ pub(crate) fn read_sprite(
     if !sprite.render_data.secondary_textures.is_empty() {
         notes.push(format!("{place}: secondary textures are not built"));
     }
-    let placed = placement(files, file, &sprite)?;
+    let placed = placement_from(files, file, &sprite)?;
+    // A sprite with bones already has a named difference above.
+    if sprite.bones.is_empty()
+        && let Some(reason) = placed.unsupported_geometry(&sprite)
+    {
+        notes.push(format!(
+            "{place}: authored SpriteRenderer geometry is unsupported ({reason})"
+        ));
+    }
     Ok(SpriteParts {
         sprite,
         place,
@@ -337,20 +400,46 @@ pub(crate) fn read_sprite(
 }
 
 /// The texture a sprite's pixels are in, where in it, and the packing settings.
-struct Placement {
+pub(crate) struct Placement {
     /// The file whose references `texture` is relative to.
-    owner: PathBuf,
-    texture: PPtr,
+    pub(crate) owner: PathBuf,
+    pub(crate) texture: PPtr,
     texture_rect: [f32; 4],
     texture_rect_offset: [f32; 2],
     settings: u32,
+    alpha_texture: PPtr,
+    downscale: f32,
+}
+
+impl Placement {
+    fn unsupported_geometry(&self, sprite: &Sprite) -> Option<&'static str> {
+        if !sprite.bones.is_empty() || !sprite.render_data.bindposes.is_empty() {
+            return Some("skinned sprite");
+        }
+        if !self.alpha_texture.is_null() {
+            return Some("split alpha texture");
+        }
+        if self.settings & SETTINGS_PACKED == 0 {
+            return None;
+        }
+        if self.settings & SETTINGS_RECTANGULAR == 0 {
+            return Some("tight-packed sprite");
+        }
+        if (self.settings >> SETTINGS_ROTATION_SHIFT) & SETTINGS_ROTATION_MASK != 0 {
+            return Some("rotated atlas crop");
+        }
+        if self.downscale.to_bits() != 1_f32.to_bits() {
+            return Some("scaled atlas crop");
+        }
+        None
+    }
 }
 
 /// The sprite's own render data, or, for a sprite packed into an atlas whose own render data
 /// names no texture, the atlas's entry for the sprite's render data key, which holds the packed
 /// texture and the sprite's place in it.
-fn placement(
-    files: &mut PlayerFiles,
+fn placement_from<F: SpriteFile>(
+    files: &mut F,
     file: &Path,
     sprite: &Sprite,
 ) -> Result<Placement, PlayerError> {
@@ -361,6 +450,8 @@ fn placement(
         texture_rect: data.texture_rect,
         texture_rect_offset: data.texture_rect_offset,
         settings: data.settings,
+        alpha_texture: data.alpha_texture,
+        downscale: data.downscale_multiplier,
     };
     if !data.texture.is_null() || sprite.sprite_atlas.is_null() {
         return Ok(own);
@@ -382,6 +473,8 @@ fn placement(
         texture_rect: entry.texture_rect,
         texture_rect_offset: entry.texture_rect_offset,
         settings: entry.settings,
+        alpha_texture: entry.alpha_texture,
+        downscale: entry.downscale_multiplier,
     })
 }
 
@@ -415,7 +508,12 @@ pub(crate) fn plan_atlas(
 
 /// The reference from `owner` to a planned asset, or `None` for a null reference or one the
 /// plan does not hold, which is noted at `place`.
-fn asset_ref(registry: &mut Registry, owner: &Path, pptr: PPtr, place: &str) -> Option<AssetRef> {
+pub(crate) fn asset_ref(
+    registry: &mut Registry,
+    owner: &Path,
+    pptr: PPtr,
+    place: &str,
+) -> Option<AssetRef> {
     if pptr.is_null() {
         return None;
     }

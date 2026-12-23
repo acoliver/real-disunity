@@ -87,7 +87,7 @@ fn cancelling_resident_uploads_preserves_pending_edits_until_submission() {
     context
         .device()
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submitted),
+            submission_index: Some(submitted.index().unwrap()),
             timeout: None,
         })
         .unwrap();
@@ -145,6 +145,8 @@ fn cancelled_camera_does_not_change_a_later_resident_draw() {
     let mut scheduler = SceneScheduler::new(&context, target.viewport());
     prepare(&context, &mut gpu, &pipelines, &mut scheduler)
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     let expected = target.render(&context, &mut gpu, &pipelines).unwrap();
     let old_stats = gpu.view_stats();
@@ -239,7 +241,7 @@ fn owned_statistics_can_be_retained_across_publication() {
     let prepared = prepare(&context, &mut gpu, &pipelines, &mut scheduler);
     let previous = gpu.view_stats();
     let shadow = gpu.shadow_view_stats();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     assert_eq!(previous.considered, 0);
     assert_eq!(shadow.considered, 0);
     assert_eq!(gpu.view_stats().considered, 2);
@@ -291,7 +293,7 @@ fn abandoned_standalone_draw_does_not_publish_selection() {
     .unwrap();
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
-    gpu.set_frame(context.queue(), frame_from(pose()));
+    gpu.set_frame(context.submission(), frame_from(pose()));
     let mut target = retained_target(&context);
     let before = gpu.view_stats();
     let mut encoder = context
@@ -308,7 +310,7 @@ fn abandoned_standalone_draw_does_not_publish_selection() {
         Err(TransactionError::Missing)
     );
     assert_eq!(gpu.view_stats(), before);
-    assert!(gpu.views[0].published.borrow().ranges.is_empty());
+    assert!(gpu.views[0].published.read().ranges.is_empty());
     drop(encoder);
     let unrelated = context
         .submission()
@@ -326,7 +328,7 @@ fn abandoned_standalone_draw_does_not_publish_selection() {
     assert_eq!(gpu.shadow_view_stats().considered, 0);
     target.render(&context, &mut gpu, &pipelines).unwrap();
     assert_eq!(gpu.view_stats().considered, 2);
-    assert!(!gpu.views[0].published.borrow().ranges.is_empty());
+    assert!(!gpu.views[0].published.read().ranges.is_empty());
 }
 
 #[test]
@@ -341,7 +343,7 @@ fn foreign_raw_draw_does_not_publish_with_another_encoders_submission() {
     .unwrap();
     let mut gpu =
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
-    gpu.set_frame(context.queue(), frame_from(pose()));
+    gpu.set_frame(context.submission(), frame_from(pose()));
     let mut target = retained_target(&context);
     let before = gpu.view_stats();
     assert!(
@@ -373,7 +375,7 @@ fn foreign_raw_draw_does_not_publish_with_another_encoders_submission() {
     drop(foreign);
     submit_wait(&context, prepared);
     assert_eq!(gpu.view_stats(), before);
-    assert!(gpu.views[0].published.borrow().ranges.is_empty());
+    assert!(gpu.views[0].published.read().ranges.is_empty());
     assert_eq!(gpu.shadow_view_stats().considered, 0);
     assert!(
         gpu.instances
@@ -383,7 +385,7 @@ fn foreign_raw_draw_does_not_publish_with_another_encoders_submission() {
     );
     target.render(&context, &mut gpu, &pipelines).unwrap();
     assert_eq!(gpu.view_stats().considered, 2);
-    assert!(!gpu.views[0].published.borrow().ranges.is_empty());
+    assert!(!gpu.views[0].published.read().ranges.is_empty());
 }
 
 fn submit_wait(context: &GpuContext, prepared: PreparedFrame) {
@@ -391,7 +393,7 @@ fn submit_wait(context: &GpuContext, prepared: PreparedFrame) {
     context
         .device()
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: Some(submission.index().unwrap()),
             timeout: None,
         })
         .unwrap();

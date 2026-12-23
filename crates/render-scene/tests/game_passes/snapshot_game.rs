@@ -2,12 +2,11 @@
 //! and the readbacks its tests share.
 use super::common::{self, texture_binding};
 use super::fixture::{Rig, SIZE};
-use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::StageDeclarations;
@@ -91,7 +90,7 @@ pub const LATE_COLOR_PASS: PassEntry =
 pub const OPAQUE_FILL_PASS: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::AfterOpaque), 0);
 
 thread_local! {
-    static BUILT: RefCell<Option<FrameSnapshotHandle>> = const { RefCell::new(None) };
+    static BUILT: std::cell::RefCell<Option<FrameSnapshotHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The handle the game was given by the renderer that was built last on this thread.
@@ -296,7 +295,7 @@ impl FrameFeature for SnapFeature {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let [copy, probe] = declarations();
         let plan = self.game.plan_now();
@@ -511,15 +510,21 @@ impl PreparedFeature for SnapFrame {
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         let parts = self.parts.lock().unwrap();
         let (_, draw) = parts
             .draws
             .iter()
             .find(|(entry, _)| *entry == context.entry)
             .expect("prepared");
-        draw.record(pass);
+        worldrunner_render_program::record::ProgramPass::new(pass)
+            .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
         self.game.seen.lock().unwrap().recorded.push(context.entry);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -555,6 +560,8 @@ pub fn read_texels(rig: &Rig, texture: &wgpu::Texture, bytes_per_texel: u32) -> 
     rig.context
         .submission()
         .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
         .unwrap();
     rig.read_buffer(&buffer)
 }

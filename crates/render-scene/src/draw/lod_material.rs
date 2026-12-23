@@ -1,6 +1,5 @@
 #[cfg(test)]
 mod test_hooks;
-use std::cell::RefCell;
 #[cfg(test)]
 use std::ops::Index;
 use std::ops::Range;
@@ -67,6 +66,9 @@ pub(super) struct Draw {
     /// The vertex a level's indices count from in the vertex buffer the walk named.
     pub base_vertex: i32,
     pub instances: Range<u32>,
+    /// Whether no instance of the draw has a fragment that a coverage or fade test drops, so a
+    /// caster of it needs no fragment stage.
+    pub whole: bool,
 }
 
 /// Where the draws of a selection go. The walk over a selection says which buffers a draw reads
@@ -81,13 +83,39 @@ pub(super) trait DrawSink {
     /// The index buffer of the level the next draws read.
     fn indices(&mut self, indices: &Buffer);
     fn draw(&mut self, draw: Draw);
+    /// The argument buffer and argument records of the compacted groups that follow. A sink
+    /// that records the groups from these draws one indirect draw per record; the default
+    /// keeps the direct draws.
+    fn indirect(
+        &mut self,
+        _buffer: &Buffer,
+        _records: &[(SelectedRange, Range<u32>, super::compaction::IndirectArgs)],
+    ) {
+    }
+    fn accepts(&self, _material: usize) -> bool {
+        true
+    }
 }
 
 /// A view's selected objects and the frame they were selected for.
 pub(super) struct ObjectView {
     pub(super) frame: FrameUniform,
-    pub(super) published: std::rc::Rc<RefCell<std::rc::Rc<Selection>>>,
-    pub(super) selection: std::rc::Rc<Selection>,
+    pub(super) published: std::sync::Arc<parking_lot::RwLock<std::sync::Arc<Selection>>>,
+    pub(super) selection: std::sync::Arc<Selection>,
+}
+
+impl ObjectView {
+    /// The recorded draws and the selection to publish with them, which go to the caller: it
+    /// knows the pass.
+    pub(super) fn drawn(self, objects: ObjectDraws) -> DrawnObjects {
+        DrawnObjects {
+            selection: SelectionPublication {
+                destination: self.published,
+                selection: self.selection,
+            },
+            objects,
+        }
+    }
 }
 
 impl SceneGpu {
@@ -104,22 +132,12 @@ impl SceneGpu {
             self.instances.ready_for(owner.as_ref()),
             "flush instance updates before drawing"
         );
-        let frame = self
-            .drawing_frame
-            .borrow()
-            .as_ref()
-            .and_then(|(owner, frame)| {
-                worldrunner_render_gpu::submission::Publications::current()
-                    .filter(|current| current.same_transaction(owner))
-                    .map(|_| *frame)
-            })
-            .or_else(|| self.frame.get())
-            .expect("set a frame before drawing");
+        let frame = self.drawing_uniform();
         let published = self.views[selection_reuse::view_index(cascade)]
             .published
             .clone();
         let selection = self.select_objects(cascade, &frame);
-        pass.set_bind_group(FRAME_GROUP, frame_group);
+        pass.set_bind_group(FRAME_GROUP, frame_group, &[]);
         ObjectView {
             frame,
             published,
@@ -127,27 +145,7 @@ impl SceneGpu {
         }
     }
 
-    /// Publishes a shadow cascade's recorded draws. A camera pass's draws go to the caller,
-    /// which knows the pass, with the selection to publish.
-    pub(super) fn end_objects(
-        &self,
-        view: ObjectView,
-        cascade: Option<ShadowCascade>,
-        objects: ObjectDraws,
-    ) -> DrawnObjects {
-        if let Some(ShadowCascade { index, .. }) = cascade {
-            self.pass_counters.shadows[index as usize].record(objects.total());
-        }
-        DrawnObjects {
-            selection: SelectionPublication {
-                destination: view.published,
-                selection: view.selection,
-            },
-            objects,
-        }
-    }
-
-    pub(super) fn record_lod_range(
+    pub(super) fn record_lod_range<const FILTER_ALPHA: bool>(
         &self,
         sink: &mut impl DrawSink,
         range: &SelectedRange,
@@ -162,12 +160,12 @@ impl SceneGpu {
                 .as_ref()
                 .map(|stream| stream.buffer.as_deref().expect("flushed skin buffer")),
         );
-        self.record_lod_draws(sink, range, drawn);
+        self.record_lod_draws::<FILTER_ALPHA>(sink, range, drawn);
     }
 
     /// Draws the instances `range.slots` of the buffer the sink already holds as the instances,
     /// counting each draw in `drawn`.
-    pub(super) fn record_lod_draws(
+    pub(super) fn record_lod_draws<const FILTER_ALPHA: bool>(
         &self,
         sink: &mut impl DrawSink,
         range: &SelectedRange,
@@ -176,15 +174,46 @@ impl SceneGpu {
         let (_, mesh, _) = range.key;
         let lod = &self.meshes[mesh].lods[range.lod];
         sink.vertices(lod.vertices.buffer());
-        self.record_lod_slots(sink, range, range.lod, lod.vertices.base_vertex(), drawn);
+        self.record_lod_slots::<FILTER_ALPHA>(
+            sink,
+            range,
+            range.lod,
+            lod.vertices.base_vertex(),
+            drawn,
+        );
         if let Some(vertices) = &lod.transition {
             sink.vertices(vertices.buffer());
             // The complement belongs to the preceding level, including its materials.
-            self.record_lod_slots(sink, range, range.lod - 1, vertices.base_vertex(), drawn);
+            self.record_lod_slots::<FILTER_ALPHA>(
+                sink,
+                range,
+                range.lod - 1,
+                vertices.base_vertex(),
+                drawn,
+            );
         }
     }
 
-    fn record_lod_slots(
+    /// Whether no instance of a draw of `material` at `level` for the batch of `range` has a
+    /// fragment that the fragment stage's coverage or fade test drops:
+    ///
+    /// * the level's card keeps every fragment, or it has none. The complement of the preceding
+    ///   level, drawn at `level` below the selected one, is the inverse of the card mask and
+    ///   keeps the part the card drops, so it is never whole;
+    /// * no placement of the batch has a fade band, which fades by distance;
+    /// * the material has no band of its own and does not drop the fragments of a threshold at
+    ///   full opacity.
+    fn whole_draw(&self, range: &SelectedRange, level: usize, material: usize) -> bool {
+        let (_, mesh, _) = range.key;
+        let fade = self.instances.fades[material];
+        level == range.lod
+            && self.meshes[mesh].lods[level].card_whole
+            && !self.instances.batches[&range.key].has_fade_band()
+            && !fade.has_band()
+            && !fade.drops_at_full_opacity()
+    }
+
+    fn record_lod_slots<const FILTER_ALPHA: bool>(
         &self,
         sink: &mut impl DrawSink,
         range: &SelectedRange,
@@ -200,17 +229,24 @@ impl SceneGpu {
         if let Some(slots) = &self.mesh_selection[mesh].material_slots[level] {
             for slot in slots {
                 let material = slot.material().raw() as usize;
+                if FILTER_ALPHA && !sink.accepts(material) {
+                    continue;
+                }
                 sink.draw(Draw {
-                    pipeline: self.instances.pipelines[material],
+                    pipeline: crate::pipeline::with_winding(
+                        self.instances.pipelines[material],
+                        crate::pipeline::mirrored(pipeline),
+                    ),
                     material,
                     geometry: lod.layout,
-                    indices: first + slot.indices().start..first + slot.indices().end,
+                    indices: slot_indices(first, slot),
                     base_vertex,
                     instances: range.slots.clone(),
+                    whole: self.whole_draw(range, level, material),
                 });
                 drawn.draw(self.resource_counters.impostors[material], instances);
             }
-        } else {
+        } else if !FILTER_ALPHA || sink.accepts(material) {
             sink.draw(Draw {
                 pipeline,
                 material,
@@ -218,33 +254,16 @@ impl SceneGpu {
                 indices: first..first + lod.index_count,
                 base_vertex,
                 instances: range.slots.clone(),
+                whole: self.whole_draw(range, level, material),
             });
             drawn.draw(self.resource_counters.impostors[material], instances);
         }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::BoundState;
-    use crate::object::layout::GeometryLayout::{Skinned, Static};
-
-    #[test]
-    fn repeated_state_is_bound_once_and_a_pipeline_change_rebinds_the_material() {
-        let mut state = BoundState::default();
-        assert_eq!(state.bind(0, Static, 4), (true, true));
-        assert_eq!(state.bind(0, Static, 4), (false, false));
-        assert_eq!(state.bind(0, Static, 5), (false, true));
-        assert_eq!(state.bind(1, Static, 5), (true, true));
-        assert_eq!(state.bind(1, Static, 5), (false, false));
-        assert_eq!(state.bind(0, Static, 5), (true, true));
-    }
-
-    #[test]
-    fn a_change_of_vertex_layout_rebinds_the_pipeline_and_the_material() {
-        let mut state = BoundState::default();
-        assert_eq!(state.bind(0, Static, 4), (true, true));
-        assert_eq!(state.bind(0, Skinned, 4), (true, true));
-        assert_eq!(state.bind(0, Skinned, 4), (false, false));
-    }
+pub(super) fn slot_indices(
+    first: u32,
+    slot: &worldrunner_render_plan::SceneLodMaterialSlot,
+) -> Range<u32> {
+    first + slot.indices().start..first + slot.indices().end
 }

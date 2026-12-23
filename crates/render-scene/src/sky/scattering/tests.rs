@@ -256,11 +256,11 @@ fn fixed_observer_uses_authored_altitude_and_validates_the_atmosphere_boundary()
 fn prepare_frame(lookup: &Lookup, observer: Observer, submit: bool) {
     let context = crate::device::GpuContext::shared_for_test().unwrap();
     let device = context.device();
-    let identity = std::rc::Rc::new(());
+    let identity = std::sync::Arc::new(());
     let transaction = context
         .submission()
         .prepare(device, |encoder, _| {
-            let before = lookup.written.get();
+            let before = lookup.written.load();
             lookup.prepare(
                 device,
                 encoder,
@@ -269,12 +269,12 @@ fn prepare_frame(lookup: &Lookup, observer: Observer, submit: bool) {
                 AllocationBudget(1_000_000),
             )?;
             // Staging never records an upload before submission.
-            assert_eq!(lookup.written.get(), before);
+            assert_eq!(lookup.written.load(), before);
             Ok::<_, PreparationError>(())
         })
         .unwrap();
     if submit {
-        transaction.submit().unwrap();
+        transaction.submit().unwrap().index().unwrap();
     } else {
         transaction.cancel();
     }
@@ -291,7 +291,7 @@ fn layout(lookup: &Lookup) -> wgpu::TexelCopyBufferLayout {
 fn clear_lookup(lookup: &Lookup) {
     let context = crate::device::GpuContext::shared_for_test().unwrap();
     let size = lookup.settings.lookup_rows as usize * 256 * 3;
-    context.queue().write_texture(
+    context.submission().write_texture(
         lookup.view.texture().as_image_copy(),
         &vec![0; size],
         layout(lookup),
@@ -317,13 +317,19 @@ fn read_lookup(lookup: &Lookup) -> Vec<u8> {
         },
         lookup.view.texture().size(),
     );
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     let (sender, receiver) = std::sync::mpsc::channel();
     buffer
         .slice(..)
         .map_async(wgpu::MapMode::Read, move |result| {
             let _ = sender.send(result);
         });
+    context.submission().wait_submitted().unwrap();
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     receiver.recv().unwrap().unwrap();
     let bytes = buffer.slice(..).get_mapped_range().unwrap().to_vec();
@@ -335,7 +341,7 @@ fn read_lookup(lookup: &Lookup) -> Vec<u8> {
 fn gpu_unchanged_inputs_reuse_the_submitted_columns_and_cancelled_uploads_are_redone() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = crate::device::GpuContext::shared_for_test().unwrap();
-    let lookup = Lookup::new(context.device(), settings());
+    let lookup = Lookup::new(context.device(), context.submission().census(), settings()).unwrap();
     let zeros = vec![0; lookup.settings.lookup_rows as usize * 256 * 3];
     let low = Observer {
         sun_direction: Vec3::new(0.0, 0.966, 0.259),
@@ -344,7 +350,7 @@ fn gpu_unchanged_inputs_reuse_the_submitted_columns_and_cancelled_uploads_are_re
     let elevation = low.sun_direction.z.asin();
     prepare_frame(&lookup, low, true);
     assert_eq!(
-        lookup.written.get(),
+        lookup.written.load(),
         Some([elevation.to_bits(), 0.1_f32.to_bits()])
     );
     assert_eq!(read_lookup(&lookup), pixels(settings(), elevation, 0.1));
@@ -359,7 +365,7 @@ fn gpu_unchanged_inputs_reuse_the_submitted_columns_and_cancelled_uploads_are_re
     };
     prepare_frame(&lookup, high, false);
     assert_eq!(
-        lookup.written.get(),
+        lookup.written.load(),
         Some([elevation.to_bits(), 0.1_f32.to_bits()])
     );
     prepare_frame(&lookup, high, true);
@@ -367,7 +373,7 @@ fn gpu_unchanged_inputs_reuse_the_submitted_columns_and_cancelled_uploads_are_re
     // one ulp away from FRAC_PI_2.
     let zenith = 1.0_f32.asin();
     assert_eq!(
-        lookup.written.get(),
+        lookup.written.load(),
         Some([zenith.to_bits(), 0.1_f32.to_bits()])
     );
     assert_eq!(read_lookup(&lookup), pixels(settings(), zenith, 0.1));

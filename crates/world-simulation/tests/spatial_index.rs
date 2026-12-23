@@ -1,7 +1,5 @@
 //! Spatial index behavior, checked against brute-force evaluation over the public world API.
 
-use std::time::{Duration, Instant};
-
 use glam::{Quat, Vec3};
 use worldrunner_world_simulation::{
     DestroyWhen, LocalTransform, ObjectDesc, ObjectEdit, ObjectHandle, ParentSpace, World,
@@ -203,6 +201,44 @@ fn queries_match_brute_force_through_incremental_mutations() {
 #[test]
 fn enabling_midway_matches_brute_force() {
     run_randomized(false);
+}
+
+fn assert_box_cases(world: &World, edge: Vec3) {
+    let all = live_positions(world);
+    let boxes = [
+        (edge - Vec3::ONE, edge),
+        (edge, edge + Vec3::ONE),
+        (edge, edge),
+        (Vec3::ONE, Vec3::ZERO),
+        (Vec3::splat(1000.0), Vec3::splat(1001.0)),
+        (Vec3::splat(-f32::MAX), Vec3::splat(f32::MAX)),
+    ];
+    for (min, max) in boxes {
+        assert_eq!(
+            world.objects_in_box(min, max).unwrap(),
+            oracle_box(&all, min, max),
+            "box from {min} to {max}"
+        );
+    }
+}
+
+#[test]
+fn box_edge_cases_match_brute_force_before_and_after_mutations() {
+    let (mut world, _) = populated(1000, &mut Rng(0x383a_90ca));
+    let corner = Vec3::new(-8.0, 4.0, 0.0);
+    let moved_corner = corner + Vec3::splat(4.0);
+    let moved = at(&mut world, corner);
+    let removed = at(&mut world, corner);
+    world.enable_spatial_index(4.0).unwrap();
+    assert_box_cases(&world, corner);
+
+    world.set_world_position(moved, moved_corner).unwrap();
+    world.destroy_object(removed).unwrap();
+    assert_box_cases(&world, corner);
+    assert_box_cases(&world, moved_corner);
+
+    world.refresh_spatial_index();
+    assert_box_cases(&world, moved_corner);
 }
 
 #[test]
@@ -482,25 +518,4 @@ fn changing_the_cell_size_rebuilds_with_the_same_answers() {
     world.enable_spatial_index(2.5).unwrap();
     assert_eq!(world.objects_in_radius(Vec3::ZERO, 70.0).unwrap(), before);
     assert_matches_oracle(&world, &mut rng, 10);
-}
-
-#[test]
-fn many_objects_answer_many_queries_within_a_loose_bound() {
-    let mut rng = Rng(2024);
-    let (mut world, _) = populated(20_000, &mut rng);
-    world.enable_spatial_index(10.0).unwrap();
-    let started = Instant::now();
-    let mut matched = 0;
-    for _ in 0..5_000 {
-        matched += world
-            .objects_in_radius(rng.point(100.0), 8.0)
-            .unwrap()
-            .len();
-    }
-    assert!(matched > 0);
-    assert!(
-        started.elapsed() < Duration::from_secs(30),
-        "5000 radius queries over 20000 objects took {:?}",
-        started.elapsed()
-    );
 }

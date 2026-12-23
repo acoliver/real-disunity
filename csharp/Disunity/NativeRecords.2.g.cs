@@ -12,6 +12,53 @@ namespace Disunity.Native
 {
 
     /// <summary>
+    ///  A stored texture's description. `format` is the engine's `TextureFormat` value. `present` is
+    ///  zero when a read names an identity nothing stored. `distance_spread` is the spread in texels of
+    ///  the signed distance fields in an `Alpha8` atlas (0.5 at a glyph's edge, `1 / (2 * spread)` per
+    ///  texel), or zero.
+    ///
+    ///  `dimension` is the texture's `TextureDimension`, the code a shader declares for a property:
+    ///  2 for a 2D texture, 3 for a 3D texture, 4 for a cube and 5 for a 2D array. Every writer states
+    ///  it; any other value, zero included, is refused, and the record reads back with the value it was
+    ///  stored with.
+    ///
+    ///  `depth` counts the layers that make up the texture: the layers of a 2D array, the six faces
+    ///  of a cube and the slices of a 3D texture. A 2D texture has 0 or 1. `bytes` holds the layers one
+    ///  after another, each as long as the others and each holding its own mip chain, so `length` is a
+    ///  whole multiple of `depth`. A 3D texture's `bytes` are its mip levels one after another, each
+    ///  level holding its slices one after another and having half the width, height and depth of the
+    ///  one before (at least one), so only a 3D texture of one level has a `length` that is a whole
+    ///  multiple of `depth`. A texture of layers (an array, a cube or a 3D texture) states its
+    ///  `graphics_format`, the engine's `GraphicsFormat` value, because its layers need not have a
+    ///  `TextureFormat`; a 2D texture's `graphics_format` is carried and not read. The host draws
+    ///  all four shapes. `reserved` is zero.
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    internal unsafe partial struct DisunityTextureInfo
+    {
+        public ulong identity;
+        /// <summary>
+        ///  Starts at 1 and rises by one each time the identity is stored again.
+        /// </summary>
+        public ulong generation;
+        public uint format;
+        public uint width;
+        public uint height;
+        public uint mips;
+        /// <summary>
+        ///  Nonzero when the texels are linear data rather than sRGB colour.
+        /// </summary>
+        public uint linear;
+        public uint length;
+        public uint present;
+        public uint distance_spread;
+        public uint depth;
+        public uint graphics_format;
+        public uint dimension;
+        public uint reserved;
+    }
+
+    /// <summary>
     ///  How a texture is sampled. `wrap_*` are the engine's `TextureWrapMode` (0 repeat, 1 clamp,
     ///  2 mirror, 3 mirror once) and `filter` its `FilterMode` (0 point, 1 bilinear, 2 trilinear);
     ///  `aniso_level` is 0 to 16. On a write, `generation`, `present` and `changed` are ignored. On a
@@ -391,8 +438,8 @@ namespace Disunity.Native
     ///  `auto_generate_mips` is 1 when the host regenerates the smaller mip levels whenever the texture
     ///  is drawn into and 0 when only a generate-mips record fills them. `wrap_*`, `filter`,
     ///  `aniso_level` and `mip_bias` are the sampler, with the values of `DisunitySampler`.
-    ///  `padding` keeps `generation` 8-byte aligned and is ignored. `generation` is ignored on input
-    ///  and starts at 1.
+    ///  `depth_stencil_format` is the requested depth/stencil GraphicsFormat, or zero for depth bits.
+    ///  `generation` is ignored on input and starts at 1.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     internal unsafe partial struct DisunityRenderTexture
@@ -412,7 +459,7 @@ namespace Disunity.Native
         public uint filter;
         public uint aniso_level;
         public float mip_bias;
-        public uint padding;
+        public uint depth_stencil_format;
         public ulong generation;
     }
 
@@ -420,7 +467,7 @@ namespace Disunity.Native
     ///  The fields of a batch draw. `metadata_count` names are at the call's `names` pointer
     ///  (`names_len` bytes of UTF-8 names joined by zero bytes) with one word each at `words`;
     ///  `visible_count` instance indexes are at `visible`. `tags_len` bytes at `tags` are the pass
-    ///  tags (`LightMode` values) joined by zero bytes, and a record that has them has pass -1.
+    ///  tags (`LightMode` values) joined by zero bytes, and a record that has them has pass -1. The split mask and flags are copied to the draw record.
     /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     internal unsafe partial struct DisunityDrawBatch
@@ -436,6 +483,10 @@ namespace Disunity.Native
         public uint names_len;
         public uint visible_count;
         public uint tags_len;
+        public uint layer;
+        public ulong list;
+        public uint split_visibility_mask;
+        public uint flags;
     }
 
     /// <summary>
@@ -604,6 +655,7 @@ namespace Disunity.Native
     [StructLayout(LayoutKind.Sequential)]
     internal unsafe partial struct DisunityShadowCaster
     {
+        public ulong renderer;
         public float min_x;
         public float min_y;
         public float min_z;
@@ -637,101 +689,23 @@ namespace Disunity.Native
         public float sphere_radius;
     }
 
+    /// <summary>
+    ///  Managed renderer identity and the compatibility state that determines its local bounds.
+    /// </summary>
     [StructLayout(LayoutKind.Sequential)]
-    internal unsafe partial struct DisunityUiDraw
+    internal unsafe partial struct DisunityShadowSource
     {
-        /// <summary>
-        ///  Low two bits: 0 quad graphic, 1 text, 2 triangle. Bit 2 enables scene-depth testing.
-        /// </summary>
-        public uint kind;
-        public ulong hierarchy_order;
-        public uint clip_x;
-        public uint clip_y;
-        public uint clip_width;
-        public uint clip_height;
-        /// <summary>
-        ///  Top-row-origin UV pairs in corner order for triangles; zero for quad graphics and text.
-        /// </summary>
-        public float triangle_u0;
-        public float triangle_v0;
-        public float triangle_u1;
-        public float triangle_v1;
-        public float triangle_u2;
-        public float triangle_v2;
-        /// <summary>
-        ///  Zero for white corners, one for explicit linear RGBA in BL/BR/TR/TL order.
-        /// </summary>
-        public uint corner_colors_present;
-        public float corner_0_r;
-        public float corner_0_g;
-        public float corner_0_b;
-        public float corner_0_a;
-        public float corner_1_r;
-        public float corner_1_g;
-        public float corner_1_b;
-        public float corner_1_a;
-        public float corner_2_r;
-        public float corner_2_g;
-        public float corner_2_b;
-        public float corner_2_a;
-        public float corner_3_r;
-        public float corner_3_g;
-        public float corner_3_b;
-        public float corner_3_a;
-        /// <summary>
-        ///  0 ordinary coverage; 1 distance fill, 2 outline, 3 glow.
-        /// </summary>
-        public uint distance_mode;
-        public float distance_spread;
-        public float distance_radius;
-        public float effect_r;
-        public float effect_g;
-        public float effect_b;
-        public float effect_a;
-        /// <summary>
-        ///  0 when `DisunityQuad::texture` is a stored image identity (graphics) or a coverage index
-        ///  (text); 1 when it is a render texture id (`RenderTextureId::to_bits`).
-        /// </summary>
-        public uint texture_kind;
-        public uint padding;
-        /// <summary>
-        ///  The world material of a graphic the game draws with its own shader, from
-        ///  `MaterialId::to_bits`; zero for the engine's look and for text.
-        /// </summary>
-        public ulong material;
-        /// <summary>
-        ///  The generation of that material's state; zero when `material` is zero.
-        /// </summary>
-        public ulong material_generation;
-        /// <summary>
-        ///  The texture coordinates the game set beyond `u` and `v` of the first set, at each corner
-        ///  in BL/BR/TR/TL order: the third and fourth components of the first set (`uv0_z`,
-        ///  `uv0_w`) and the four of the second (`uv1_*`). A triangle repeats its third corner.
-        /// </summary>
-        public float corner_0_uv0_z;
-        public float corner_0_uv0_w;
-        public float corner_0_uv1_x;
-        public float corner_0_uv1_y;
-        public float corner_0_uv1_z;
-        public float corner_0_uv1_w;
-        public float corner_1_uv0_z;
-        public float corner_1_uv0_w;
-        public float corner_1_uv1_x;
-        public float corner_1_uv1_y;
-        public float corner_1_uv1_z;
-        public float corner_1_uv1_w;
-        public float corner_2_uv0_z;
-        public float corner_2_uv0_w;
-        public float corner_2_uv1_x;
-        public float corner_2_uv1_y;
-        public float corner_2_uv1_z;
-        public float corner_2_uv1_w;
-        public float corner_3_uv0_z;
-        public float corner_3_uv0_w;
-        public float corner_3_uv1_x;
-        public float corner_3_uv1_y;
-        public float corner_3_uv1_z;
-        public float corner_3_uv1_w;
+        public ulong renderer;
+        public ulong filter;
+        public ulong skin_mesh;
+        public uint has_skin_bounds;
+        public uint sprite_mode;
+        public float center_x;
+        public float center_y;
+        public float center_z;
+        public float extent_x;
+        public float extent_y;
+        public float extent_z;
     }
 
 }

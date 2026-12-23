@@ -1,6 +1,40 @@
 // Generated from disunity-ffi ABI definitions. Do not edit.
 
 #[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DisunityMeshChannelsInfo {
+    pub identity: u64,
+    /// The generation of the fixed mesh the channels were stored for, or one more than the held
+    /// channels' when they are stored again without the fixed mesh changing.
+    pub generation: u64,
+    /// Zero when a read names an identity with no stored channels.
+    pub present: u32,
+    /// Nonzero when the stored generation is newer than the one the read passed.
+    pub changed: u32,
+    /// Nonzero when the read copied the buffers.
+    pub copied: u32,
+    pub vertex_count: u32,
+    pub channel_count: u32,
+    pub float_count: u32,
+    pub index_count: u32,
+    pub range_count: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DisunityMeshChannel {
+    pub number: u32,
+    pub dimension: u32,
+    pub offset: u32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DisunityMeshRange {
+    pub start: u32,
+    pub count: u32,
+    pub base_vertex: u32,
+    pub topology: u32,
+}
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DisunityFaceInfo {
     pub face_index: u32,
@@ -163,7 +197,7 @@ pub struct DisunityRenderTexture {
     pub filter: u32,
     pub aniso_level: u32,
     pub mip_bias: f32,
-    pub padding: u32,
+    pub depth_stencil_format: u32,
     pub generation: u64,
 }
 #[repr(C)]
@@ -180,6 +214,10 @@ pub struct DisunityDrawBatch {
     pub names_len: u32,
     pub visible_count: u32,
     pub tags_len: u32,
+    pub layer: u32,
+    pub list: u64,
+    pub split_visibility_mask: u32,
+    pub flags: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -286,6 +324,7 @@ pub struct DisunityShadowRequest {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DisunityShadowCaster {
+    pub renderer: u64,
     pub min_x: f32,
     pub min_y: f32,
     pub min_z: f32,
@@ -310,6 +349,21 @@ pub struct DisunityShadowResult {
     pub sphere_y: f32,
     pub sphere_z: f32,
     pub sphere_radius: f32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DisunityShadowSource {
+    pub renderer: u64,
+    pub filter: u64,
+    pub skin_mesh: u64,
+    pub has_skin_bounds: u32,
+    pub sprite_mode: u32,
+    pub center_x: f32,
+    pub center_y: f32,
+    pub center_z: f32,
+    pub extent_x: f32,
+    pub extent_y: f32,
+    pub extent_z: f32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -357,12 +411,17 @@ pub struct DisunityUiDraw {
     /// 0 when `DisunityQuad::texture` is a stored image identity (graphics) or a coverage index
     /// (text); 1 when it is a render texture id (`RenderTextureId::to_bits`).
     pub texture_kind: u32,
-    pub padding: u32,
+    /// GameObject layer of the root camera canvas; zero without a canvas camera.
+    pub canvas_layer: u32,
     /// The world material of a graphic the game draws with its own shader, from
     /// `MaterialId::to_bits`; zero for the engine's look and for text.
     pub material: u64,
     /// The generation of that material's state; zero when `material` is zero.
     pub material_generation: u64,
+    /// The canvas camera's native component identity; all zero for no camera.
+    pub canvas_camera_world: u64,
+    pub canvas_camera_slot: u32,
+    pub canvas_camera_generation: u32,
     /// The texture coordinates the game set beyond `u` and `v` of the first set, at each corner
     /// in BL/BR/TR/TL order: the third and fourth components of the first set (`uv0_z`,
     /// `uv0_w`) and the four of the second (`uv1_*`). A triangle repeats its third corner.
@@ -390,4 +449,37 @@ pub struct DisunityUiDraw {
     pub corner_3_uv1_y: f32,
     pub corner_3_uv1_z: f32,
     pub corner_3_uv1_w: f32,
+    /// World units per viewport pixel of the canvas plane of a camera canvas draw (`2 *
+    /// orthographic size / viewport height`); zero without a canvas camera.
+    pub canvas_world_per_pixel: f32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DisunityPrepareProfile {
+    pub valid: u32,
+    /// 0 full, 1 same, 2 changed (the world picture was extracted again), 3 ui (only the UI was).
+    pub decision: u32,
+    /// Feed rows since the supplied base, by kind. All zero when the base could not be used.
+    pub feed_objects: u32,
+    pub feed_transforms: u32,
+    pub feed_renderers: u32,
+    pub feed_lights: u32,
+    pub feed_cameras: u32,
+    pub feed_ui: u32,
+    /// Nanoseconds in the world plan extraction.
+    pub world_ns: u64,
+    /// Nanoseconds preparing the UI (canvas orders, layout, text).
+    pub ui_orders_ns: u64,
+    /// Nanoseconds extracting mesh objects.
+    pub meshes_ns: u64,
+    /// Nanoseconds extracting lights and the shadow switch.
+    pub lights_ns: u64,
+    /// Nanoseconds composing the UI into the world plan.
+    pub compose_ns: u64,
+    /// Nanoseconds inside `ui_orders_ns` syncing the UI with the world's change log.
+    pub ui_sync_ns: u64,
+    /// Nanoseconds inside `ui_orders_ns` refreshing the changed canvas partitions.
+    pub ui_refresh_ns: u64,
+    /// Nanoseconds inside `ui_orders_ns` assembling the partitions into the frame.
+    pub ui_assemble_ns: u64,
 }

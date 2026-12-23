@@ -19,7 +19,11 @@ pub struct LightView {
 pub fn extract_lights(world: &World) -> Result<Vec<LightView>, WorldError> {
     let basis = view_basis();
     let mut lights = Vec::new();
-    for component in world.published_components() {
+    let store = world.component_store();
+    for component in store.light_ids().filter_map(|id| store.get(id)) {
+        if world.is_unpublished(component.object) {
+            continue;
+        }
         let ComponentDesc::Light(light) = &component.desc else {
             continue;
         };
@@ -34,3 +38,7 @@ pub fn extract_lights(world: &World) -> Result<Vec<LightView>, WorldError> {
     }
     Ok(lights)
 }
+
+#[cfg(test)]
+#[path = "light_views_tests.rs"]
+mod tests;

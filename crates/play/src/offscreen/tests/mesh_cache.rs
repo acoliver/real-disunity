@@ -156,10 +156,15 @@ impl Room {
         let adapted = self.adapter.adapt(
             snapshot,
             engine,
-            (&mut self.state, &mut self.runtime),
-            (false, &std::collections::BTreeMap::new()),
+            &mut super::super::adapter::Gpu {
+                state: &mut self.state,
+                runtime: &mut self.runtime,
+            },
+            false,
+            &std::collections::BTreeMap::new(),
             Settling::Wait,
         );
+        self.runtime.authority().wait_submitted().unwrap();
         let _ = self
             .runtime
             .device()
@@ -229,6 +234,38 @@ fn a_mesh_the_budget_refused_uploads_when_room_appears_though_the_engine_has_no_
 }
 
 #[test]
+fn a_mesh_given_back_and_named_again_is_counted_as_uploaded_again() {
+    let (base, mesh) = sizes();
+    let mut room = Room::new(base + mesh + mesh / 2);
+    let engine = Engine::default();
+    engine.store(MESH, padded(1));
+    engine.store(OTHER, padded(1));
+    let mut scene = Scene::new();
+
+    let first = room.adapt_against(&engine, &scene.drawing(&[MESH]));
+    assert_eq!(first.reclaimed.reuploaded_meshes, 0, "a fresh identity");
+    let second = room.adapt_against(&engine, &scene.drawing(&[OTHER]));
+    assert_eq!(second.reclaimed.meshes, 1);
+    assert_eq!(
+        second.reclaimed.reuploaded_meshes, 0,
+        "OTHER was never held"
+    );
+
+    let third = room.adapt_against(&engine, &scene.drawing(&[MESH]));
+    assert_eq!(third.reclaimed.meshes, 1);
+    assert_eq!(
+        (
+            third.reclaimed.reuploaded_meshes,
+            third.reclaimed.reuploaded_textures,
+            third.reclaimed.reuploaded_bytes
+        ),
+        (1, 0, mesh)
+    );
+    let fourth = room.adapt_against(&engine, &scene.drawing(&[MESH]));
+    assert_eq!(fourth.reclaimed.reuploaded_meshes, 0);
+}
+
+#[test]
 fn a_refused_mesh_is_read_again_in_full_and_a_malformed_one_is_not_read_again() {
     let (base, mesh) = sizes();
     let mut room = Room::new(base + mesh + mesh / 2);
@@ -253,6 +290,34 @@ fn a_refused_mesh_is_read_again_in_full_and_a_malformed_one_is_not_read_again() 
     assert!(reports[1].failures.is_empty(), "{:?}", reports[1].failures);
     assert!(reports[2].failures.is_empty(), "{:?}", reports[2].failures);
     assert_eq!(engine.reads_of(OTHER)[2..], [0, 10, 10]);
+}
+
+#[test]
+fn an_unnamed_frame_forgets_only_meshes_that_hold_no_storage() {
+    let mut room = Room::new(64 << 20);
+    let engine = Engine::default();
+    let mut scene = Scene::new();
+    engine.store(MESH, nothing(7));
+    engine.store(OTHER, without_positions(9));
+    let both = scene.drawing(&[MESH, OTHER]);
+    room.adapt_against(&engine, &both);
+    room.adapt_against(&engine, &both);
+    assert_eq!(room.adapter.mesh_metadata_counts(), (2, 0, 0));
+
+    // The first mesh gains storage while the malformed mesh goes unnamed.
+    engine.store(MESH, padded(8));
+    let replaced = room.adapt_against(&engine, &scene.drawing(&[MESH]));
+    assert_eq!(draws(&replaced), 1);
+    assert_eq!(room.adapter.mesh_metadata_counts(), (1, 1, 1));
+    room.adapt_against(&engine, &scene.drawing(&[]));
+    assert_eq!(room.adapter.mesh_metadata_counts(), (1, 1, 1));
+
+    let back = room.adapt_against(&engine, &both);
+    assert_eq!(draws(&back), 1);
+    assert_eq!(back.failures.values().sum::<usize>(), 1);
+    assert_eq!(engine.reads_of(MESH), [0, 7, 7, 8]);
+    assert_eq!(engine.reads_of(OTHER), [0, 9, 0]);
+    assert_eq!(room.adapter.mesh_metadata_counts(), (2, 1, 1));
 }
 
 #[test]

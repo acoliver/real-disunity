@@ -24,13 +24,11 @@ pub(crate) const BINDING: u32 = 23;
 
 pub(crate) fn upload(
     device: &wgpu::Device,
-    queue: &wgpu::Queue,
     bytes: &[u8],
 ) -> Result<wgpu::Buffer, crate::draw::DrawError> {
     validate_size(bytes.len() as u64, &device.limits())?;
     Ok(worldrunner_render_gpu::resource::upload_buffer(
         device,
-        queue,
         "terrain triangle source",
         wgpu::BufferUsages::STORAGE,
         bytes,
@@ -149,7 +147,9 @@ fn collect_chunks(
 }
 
 pub(crate) fn instance_bytes(index: u32) -> Vec<u8> {
-    let mut bytes = crate::geometry::pack_instance(&super::TERRAIN_PLACEMENT);
+    let mut bytes = crate::geometry::pack_model_instance(crate::geometry::model_matrix(
+        &super::TERRAIN_PLACEMENT,
+    ));
     bytes[64..68].copy_from_slice(
         &f32::from(u16::try_from(index & 0xffff).expect("low half")).to_le_bytes(),
     );

@@ -301,7 +301,7 @@ fn reference_draw(
         pipeline,
         &[group],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     Readback::new(
         context.device(),
         FrameConfig::new([32, 32], TextureFormat::R32Float, 1),

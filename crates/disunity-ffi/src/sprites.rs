@@ -5,8 +5,9 @@ use crate::{
     physics::{component, create},
 };
 use worldrunner_world_simulation::{
-    ComponentDesc,
-    presentation::{Sprite, SpriteRenderer, sprite_corners},
+    ComponentDesc, ComponentError, WorldError,
+    graphics::MaterialId,
+    presentation::{Sprite, SpritePlacement, SpriteRenderer},
 };
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -33,6 +34,15 @@ pub struct DisunitySprite {
     pub sorting_layer: i32,
     pub sorting_order: i32,
     pub lighting: u32,
+    pub material: u64,
+    pub rendering_layer_mask: u32,
+    pub draw_mode: u32,
+    pub force_rendering_off: u32,
+    pub placement: u32,
+    pub original_width: f32,
+    pub original_height: f32,
+    pub trim_x: f32,
+    pub trim_y: f32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -79,9 +89,15 @@ pub unsafe extern "C" fn disunity_sprite_write(
         return DisunityResult::invalid_argument();
     }
     let v = unsafe { *value };
-    if [v.present, v.enabled, v.flip_x, v.flip_y]
-        .iter()
-        .any(|&v| v > 1)
+    if [
+        v.present,
+        v.enabled,
+        v.flip_x,
+        v.flip_y,
+        v.force_rendering_off,
+    ]
+    .iter()
+    .any(|&v| v > 1)
     {
         return DisunityResult::invalid_argument();
     }
@@ -95,7 +111,7 @@ pub unsafe extern "C" fn disunity_sprite_write(
         };
         let lighting =
             worldrunner_world_simulation::presentation::SpriteLighting::try_from(v.lighting)?;
-        let sprite = (v.present == 1).then_some(content(&v));
+        let sprite = (v.present == 1).then(|| content(&v)).transpose()?;
         s.native
             .set_component(
                 id,
@@ -108,6 +124,10 @@ pub unsafe extern "C" fn disunity_sprite_write(
                     sorting_layer: v.sorting_layer,
                     sorting_order: v.sorting_order,
                     lighting,
+                    material: (v.material != 0).then(|| MaterialId::from_bits(v.material)),
+                    draw_mode: v.draw_mode,
+                    rendering_layer_mask: v.rendering_layer_mask,
+                    force_rendering_off: v.force_rendering_off == 1,
                 }),
             )
             .map_err(crate::errors::AbiError::from)
@@ -159,24 +179,7 @@ pub unsafe extern "C" fn disunity_sprite_bounds(
         let ComponentDesc::Sprite(r) = &component.desc else {
             return Err("component is not a sprite renderer".into());
         };
-        let matrix = s
-            .native
-            .world_matrix(component.object)
-            .map_err(crate::errors::AbiError::from)?;
-        let points = r
-            .sprite
-            .map(|sprite| sprite_corners(sprite, matrix, r.flip_x, r.flip_y))
-            .unwrap_or([matrix.w_axis.truncate().to_array(); 4]);
-        let min = points
-            .into_iter()
-            .map(glam::Vec3::from_array)
-            .reduce(glam::Vec3::min)
-            .expect("four corners");
-        let max = points
-            .into_iter()
-            .map(glam::Vec3::from_array)
-            .reduce(glam::Vec3::max)
-            .expect("four corners");
+        let (min, max) = s.native.sprite_world_box(component.object, r)?;
         // Bounds remain in the same native coordinates as managed transforms.
         unsafe {
             *output = DisunityBounds {
@@ -200,22 +203,36 @@ pub unsafe extern "C" fn disunity_sprite_validate(value: *const DisunitySprite) 
         return DisunityResult::invalid_argument();
     }
     let v = unsafe { *value };
-    match content(&v).validate() {
+    match content(&v).and_then(Sprite::validate) {
         Ok(()) => DisunityResult::ok(),
         Err(e) => crate::abi::translate_error(None, &e.into()),
     }
 }
 
 /// The immutable sprite content a record describes, ignoring its renderer fields.
-pub(crate) fn content(v: &DisunitySprite) -> Sprite {
-    Sprite {
+pub(crate) fn content(v: &DisunitySprite) -> Result<Sprite, WorldError> {
+    let placement = match v.placement {
+        0 => SpritePlacement::FullRect,
+        1 => SpritePlacement::Trimmed {
+            size: [v.original_width, v.original_height],
+            offset: [v.trim_x, v.trim_y],
+        },
+        2 => SpritePlacement::Unsupported,
+        _ => {
+            return Err(WorldError::InvalidComponent(
+                ComponentError::InvalidPresentation,
+            ));
+        }
+    };
+    Ok(Sprite {
         identity: v.identity,
         texture: v.texture,
         rect: [v.x, v.y, v.w, v.h],
         pivot: [v.pivot_x, v.pivot_y],
         pixels_per_unit: v.pixels_per_unit,
         texture_size: [v.width, v.height],
-    }
+        placement,
+    })
 }
 
 pub(crate) fn encode(r: &SpriteRenderer) -> DisunitySprite {
@@ -230,6 +247,10 @@ pub(crate) fn encode(r: &SpriteRenderer) -> DisunitySprite {
         sorting_layer: r.sorting_layer,
         sorting_order: r.sorting_order,
         lighting: r.lighting as u32,
+        material: r.material.map_or(0, MaterialId::to_bits),
+        draw_mode: r.draw_mode,
+        rendering_layer_mask: r.rendering_layer_mask,
+        force_rendering_off: u32::from(r.force_rendering_off),
         ..Default::default()
     };
     if let Some(sprite) = r.sprite {
@@ -241,6 +262,15 @@ pub(crate) fn encode(r: &SpriteRenderer) -> DisunitySprite {
         [v.x, v.y, v.w, v.h] = sprite.rect;
         [v.pivot_x, v.pivot_y] = sprite.pivot;
         v.pixels_per_unit = sprite.pixels_per_unit;
+        match sprite.placement {
+            SpritePlacement::FullRect => {}
+            SpritePlacement::Trimmed { size, offset } => {
+                v.placement = 1;
+                [v.original_width, v.original_height] = size;
+                [v.trim_x, v.trim_y] = offset;
+            }
+            SpritePlacement::Unsupported => v.placement = 2,
+        }
     }
     v
 }

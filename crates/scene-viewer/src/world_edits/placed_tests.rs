@@ -20,16 +20,17 @@ use super::*;
 struct Placer;
 
 fn placement(mesh: u64, index: i64) -> SceneObject {
-    let transform = SceneTransform {
-        position_millimeters: [i64::try_from(mesh).unwrap() * 100 + index, 7, -7],
-        rotation: SceneRotation {
+    let transform = SceneTransform::from_rotation_scale(
+        [i64::try_from(mesh).unwrap() * 100 + index, 7, -7],
+        SceneRotation {
             x: 0,
             y: 0,
             z: 707_107,
             w: 707_107,
         },
-        scale_millionths: 1_250_000,
-    };
+        1_250_000,
+    )
+    .unwrap();
     SceneObject::new(
         transform,
         MeshHandle::from_raw(u32::try_from(index).unwrap()),
@@ -104,6 +105,7 @@ fn edits(world: &mut World, ids: &mut ObjectIdMap) -> Vec<Edit> {
         SceneObjectEdit::Add { id, object } => Edit::Add(id, object),
         SceneObjectEdit::Replace { id, object } => Edit::Replace(id, object),
         SceneObjectEdit::Remove(id) => Edit::Remove(id),
+        SceneObjectEdit::SetVisible { .. } => unreachable!(),
     })
     .collect()
 }

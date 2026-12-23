@@ -1,14 +1,18 @@
 //! GPU-free, immutable, wholly owned CPU render scenes.
 //!
 //! [`RenderScene`] and its parts validate geometry, materials, textures, effects
-//! and terrain without a renderer or GPU dependency. This crate provides no
-//! dataset routes, defaults, path-based lookup or content sniffing.
+//! and terrain without a renderer or GPU dependency. Format-specific loading
+//! is opt-in via the `gltf` feature.
 
+#[cfg(feature = "gltf")]
+pub mod gltf;
 pub mod picking;
 pub use picking::ObjectId;
 pub use picking::PickHit;
+pub use picking::{PickIndex, PickWork};
 pub mod post;
 mod scene;
+pub mod world_procedural;
 pub mod world_schema;
 
 pub use scene::BillboardPolicy;
@@ -24,7 +28,6 @@ pub use scene::MeshHandle;
 pub use scene::ROTATION_MICRO_SCALE;
 pub use scene::RenderScene;
 pub use scene::SceneAffineMatrix;
-pub use scene::SceneAlphaMode;
 pub use scene::SceneAmbient;
 pub use scene::SceneAntiAlias;
 pub use scene::SceneAppend;
@@ -42,6 +45,7 @@ pub use scene::SceneDirection;
 pub use scene::SceneDownsampleRounding;
 pub use scene::SceneEffects;
 pub use scene::SceneEffectsParts;
+pub use scene::SceneEmissionColor;
 pub use scene::SceneGeometry;
 pub use scene::SceneMaterial;
 pub use scene::SceneMaterialChannels;
@@ -103,6 +107,7 @@ pub use scene::TextureFilter;
 pub use scene::TextureHandle;
 pub use scene::TextureSampler;
 pub use scene::TextureWrap;
+pub use scene::{SceneAlphaMode, SceneBlend, SceneBlendKind, SceneBlendSortKey};
 
 pub use scene::SceneSmaaEdgeDetection;
 pub use scene::SceneSmaaPreset;
@@ -139,7 +144,6 @@ pub use scene::SceneFadeDirection;
 pub use scene::SceneFadeQuantization;
 pub use scene::SceneFadeReference;
 pub use scene::SceneFoldSampling;
-pub use scene::SceneFoliageWind;
 pub use scene::SceneImpostor;
 pub use scene::SceneImpostorChannels;
 pub use scene::SceneImpostorLayout;
@@ -157,6 +161,7 @@ pub use scene::SceneWindArc;
 pub use scene::SceneWindBand;
 pub use scene::SceneWindPhase;
 pub use scene::threshold_texels;
+pub use scene::{SceneFoliageWind, SceneFoliageWindShape};
 
 pub use scene::SceneWaterEnvironment;
 pub use scene::SceneWaterFlowCoordinates;
@@ -234,3 +239,10 @@ pub use scene::SceneEnvironment;
 pub use scene::SceneEnvironmentConsumers;
 pub use scene::SceneSpecularCubeFormat;
 pub use scene::SceneSpecularPreparation;
+
+pub use scene::{
+    MAXIMUM_LOCAL_LIGHT_ANGULAR_MICRO, MAXIMUM_LOCAL_LIGHT_DECAY_MICRO,
+    MAXIMUM_LOCAL_LIGHT_INTENSITY_MICRO, MAXIMUM_LOCAL_LIGHT_POSITION_MM,
+    MAXIMUM_LOCAL_LIGHT_RANGE_MM, MAXIMUM_LOCAL_LIGHT_SPECULAR_MICRO, MAXIMUM_LOCAL_LIGHTS,
+    SceneLocalLight, SceneLocalLightKind, SceneLocalLightParts, SceneLocalLights, SceneSpotCone,
+};

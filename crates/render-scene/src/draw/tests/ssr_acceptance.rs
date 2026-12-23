@@ -124,7 +124,10 @@ fn source_geometry(water: bool, missing: bool, narrow: bool, scale: u32) -> Rend
     let mut placement = identity();
     if water {
         placement.position_millimeters = [if missing { 20000 } else { 0 }, 2000, 100];
-        placement.scale_millionths = if narrow { 1_000_000 } else { 3_000_000 };
+        placement = SceneTransform::from_uniform_scale(
+            placement.position_millimeters,
+            if narrow { 1_000_000 } else { 3_000_000 },
+        );
     }
     RenderScene::new(SceneParts {
         resources: SceneResources::new(
@@ -255,7 +258,7 @@ fn render_selected_environment(
         )
         .unwrap();
     renderer.encode_resolve(&mut encoder);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     renderer
 }
 fn environment(context: &GpuContext) -> crate::sky::preparation::PreparedEnvironmentMaps {
@@ -276,20 +279,6 @@ fn environment_convention(
     directional: bool,
     convention: worldrunner_render_plan::SceneSpecularConvention,
 ) -> crate::sky::preparation::PreparedEnvironmentMaps {
-    let source = context.device().create_texture(&TextureDescriptor {
-        label: Some("acceptance environment"),
-        size: Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 6,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: TextureDimension::D2,
-        format: TextureFormat::Rgba16Float,
-        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
     let bytes: Vec<_> = [0x3800u16, 0x3400, 0x3000, 0x3c00]
         .into_iter()
         .flat_map(u16::to_le_bytes)
@@ -306,9 +295,31 @@ fn environment_convention(
     } else {
         bytes.repeat(6)
     };
-    context.queue().write_texture(
+    prepare_test_environment(context, convention, &faces)
+}
+
+fn prepare_test_environment(
+    context: &GpuContext,
+    convention: worldrunner_render_plan::SceneSpecularConvention,
+    faces: &[u8],
+) -> crate::sky::preparation::PreparedEnvironmentMaps {
+    let source = context.device().create_texture(&TextureDescriptor {
+        label: Some("acceptance environment"),
+        size: Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 6,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba16Float,
+        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    context.submission().write_texture(
         source.as_image_copy(),
-        &faces,
+        faces,
         TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(8),
@@ -323,13 +334,14 @@ fn environment_convention(
     let mut encoder = context.submission().begin(context.device()).unwrap();
     let maps = crate::sky::preparation::encode(
         context.device(),
+        context.submission().census(),
         &mut encoder,
         &view,
         selected_environment_settings(convention),
         worldrunner_render_gpu::configuration::AllocationBudget(1_000_000),
     )
     .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     maps
 }
 fn channel(context: &GpuContext, texture: &Texture, sample: u32, component: u32) -> Vec<f32> {
@@ -373,7 +385,7 @@ fn channel_view(context: &GpuContext, view: &wgpu::TextureView, source: &str) ->
         &pipeline,
         &[&group],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     Readback::new(
         context.device(),
         FrameConfig::new([32, 32], TextureFormat::R32Float, 1),
@@ -519,6 +531,7 @@ fn texel_center_frame(source: &RenderScene) -> FrameUniform {
             near_meters: 0.1,
             far_meters: 10.0,
         },
+        [0.0, 0.0, 1.0],
         Viewport {
             width: 32,
             height: 32,
@@ -669,3 +682,14 @@ mod environment_intensity;
 
 #[path = "fog_policy_tests.rs"]
 mod fog_policy_tests;
+
+#[path = "emission_color.rs"]
+mod emission_color;
+
+#[path = "ssr_blend.rs"]
+pub(super) mod blend;
+
+#[test]
+fn scene_blend_alpha_one_covers_water_reflections() {
+    blend::check_blended_reflections();
+}

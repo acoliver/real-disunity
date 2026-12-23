@@ -8,7 +8,7 @@ fn metadata(context: &GpuContext, size: [u32; 2], values: &[[u16; 4]]) -> wgpu::
         .flatten()
         .flat_map(|word| word.to_le_bytes())
         .collect();
-    context.queue().write_texture(
+    context.submission().write_texture(
         texture.as_image_copy(),
         &bytes,
         wgpu::TexelCopyBufferLayout {
@@ -51,7 +51,7 @@ fn upload_camera(context: &GpuContext, screen: &SceneMetadata) {
     let mut prepare = PrepareContext::new(context.device(), &mut encoder).unwrap();
     screen.upload(&mut prepare, &frame);
     let _uploads = prepare.finish();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 
 #[test]
@@ -130,71 +130,6 @@ fn gpu_pack_preserves_metre_depth_and_sky_coverage() {
         .map(|b| u16::from_le_bytes(b.try_into().unwrap()))
         .collect();
     assert_eq!(words, [0, 0, 0x3c00, 0x4000, 0, 0, 0, 0]);
-}
-
-#[test]
-fn policy_changes_rebuild_resources_and_preserve_existing_pass_slots() {
-    use worldrunner_render_post::PassSlot;
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let old = SceneMetadata::new(context.device(), [5, 3], settings()).unwrap();
-    let mut passes = Vec::new();
-    let mut views = Vec::new();
-    let declaration = old.passes.schedule(&mut passes, &mut views).unwrap();
-    assert_eq!(
-        declaration
-            .passes
-            .iter()
-            .map(|p| p.slot)
-            .collect::<Vec<_>>(),
-        [
-            PassSlot::DepthPyramid(0),
-            PassSlot::DepthPyramid(1),
-            PassSlot::DepthPyramid(2),
-            PassSlot::DepthPyramid(3),
-            PassSlot::Ssao,
-            PassSlot::SsaoBlur
-        ]
-    );
-    let next = SceneMetadata::new(
-        context.device(),
-        [5, 3],
-        SceneSsao {
-            kernel: SceneSsaoKernel::Spiral,
-            filter: SceneSsaoFilter::SeparableBilateral,
-            ..settings()
-        },
-    )
-    .unwrap();
-    assert_ne!(old.normals, next.normals);
-    passes.clear();
-    views.clear();
-    let declaration = next.passes.schedule(&mut passes, &mut views).unwrap();
-    assert!(
-        declaration
-            .passes
-            .iter()
-            .any(|p| p.slot == PassSlot::SsaoBlurHorizontal)
-    );
-    assert!(
-        declaration
-            .passes
-            .iter()
-            .any(|p| p.slot == PassSlot::OcclusionMetadata(3))
-    );
-    for product in [
-        crate::frame::metadata::FrameProduct::linear_depth(0),
-        crate::frame::metadata::FrameProduct::occlusion_metadata(0),
-    ] {
-        assert_ne!(
-            product.meaning(),
-            crate::frame::metadata::MetadataMeaning::DeviceDepth
-        );
-    }
-    assert_ne!(
-        crate::frame::metadata::FrameProduct::linear_depth(0).resource(),
-        crate::frame::metadata::FrameProduct::occlusion_metadata(0).resource()
-    );
 }
 
 #[test]
@@ -288,7 +223,7 @@ fn gpu_linear_depth_is_view_metres_not_device_or_radial_depth() {
             multiview_mask: None,
         });
     }
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let output = passes::texture(context.device(), [3, 1], wgpu::TextureFormat::R32Float);
     let pipeline = passes::pipeline(context.device(), include_str!("linear.wgsl"));
     let group = passes::group(

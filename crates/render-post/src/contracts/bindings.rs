@@ -1,9 +1,11 @@
+use std::sync::Arc;
+
 use super::{
     AccessMode, CheckedView, ContractError, RasterPass, ResourceLifetime, ResourceRegistry,
-    ResourceUse, Semantic, UseKind,
+    ResourceUse, Semantic, TextureRange, UseKind,
 };
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TextureBindingKind {
     Sampled(wgpu::TextureSampleType),
     Storage(wgpu::StorageTextureAccess),
@@ -18,18 +20,26 @@ pub struct TextureBinding {
     pub kind: TextureBindingKind,
 }
 
-/// Owns the actual layout, bind group and entries used to create them.
+/// Shares the layout, bind group and immutable descriptors across compiled work.
 #[derive(Clone, Debug)]
-pub struct CheckedBindings {
+pub struct CheckedBindings(pub(super) Arc<BindingMetadata>);
+
+#[derive(Debug)]
+pub(super) struct BindingMetadata {
     pub(super) layout: wgpu::BindGroupLayout,
     pub(super) group: wgpu::BindGroup,
     pub(super) entries: Vec<TextureBinding>,
-    pub(super) buffers: Vec<super::BufferBinding>,
+    pub(super) buffers: Vec<super::BufferUse>,
     pub(super) offsets: Vec<u32>,
     pub(super) samplers: Vec<super::SamplerBinding>,
     pub(super) layout_entries: Vec<wgpu::BindGroupLayoutEntry>,
+    /// The layout-limit counts of `layout_entries`, settled when the metadata is built.
+    pub(super) counts: super::layout_limits::LayoutCounts,
 }
 impl CheckedBindings {
+    pub(super) fn counts(&self) -> &super::layout_limits::LayoutCounts {
+        &self.0.counts
+    }
     pub fn build(
         device: &wgpu::Device,
         registry: &ResourceRegistry,
@@ -38,25 +48,42 @@ impl CheckedBindings {
         Self::build_with_buffers(device, registry, entries, &[])
     }
     pub fn samplers(&self) -> &[super::SamplerBinding] {
-        &self.samplers
+        &self.0.samplers
     }
     pub fn layout(&self) -> &wgpu::BindGroupLayout {
-        &self.layout
+        &self.0.layout
     }
     /// The entries the layout was created from. Equal entries make one layout object, so a
     /// pipeline built against these accepts every group whose layout has the same entries.
     pub fn layout_entries(&self) -> &[wgpu::BindGroupLayoutEntry] {
-        &self.layout_entries
+        &self.0.layout_entries
     }
     pub fn group(&self) -> &wgpu::BindGroup {
-        &self.group
+        &self.0.group
     }
     pub fn validate(
         &self,
         registry: &ResourceRegistry,
         pass: &RasterPass,
     ) -> Result<(), ContractError> {
-        for entry in &self.entries {
+        self.validate_uses(registry, &pass.uses)
+    }
+    /// Whether every bound texture view is still the registry's current backing.
+    pub(super) fn check_fresh_views(
+        &self,
+        registry: &ResourceRegistry,
+    ) -> Result<(), ContractError> {
+        self.0
+            .entries
+            .iter()
+            .try_for_each(|entry| registry.check_view(&entry.view))
+    }
+    pub(super) fn validate_uses(
+        &self,
+        registry: &ResourceRegistry,
+        uses: &[ResourceUse],
+    ) -> Result<(), ContractError> {
+        for entry in &self.0.entries {
             registry.check_view(&entry.view)?;
             let (kind, access) = match entry.kind {
                 TextureBindingKind::Sampled(_) => (UseKind::Sampled, AccessMode::Read),
@@ -68,7 +95,7 @@ impl CheckedBindings {
                 }
                 TextureBindingKind::Storage(_) => (UseKind::Storage, AccessMode::ReadWrite),
             };
-            if !covered(&pass.uses, &entry.view, kind, access) {
+            if !covered(uses, &entry.view, kind, access) {
                 return Err(ContractError::Binding(entry.view.allocation));
             }
         }
@@ -76,28 +103,55 @@ impl CheckedBindings {
     }
 }
 
-/// Whether the pass declares a use for every level of a bound view. The base level's use is at
-/// the view's version; each later level may be covered by a use at the version that level was
-/// written at, so a mip chain whose levels were written one at a time binds as one view. The
-/// versions themselves are checked against the frame's writes with the uses.
+/// Whether the pass declares a use for every subresource of a bound view. The first cell's use
+/// is at the view's version; other cells may each be at the version they were written at.
 fn covered(uses: &[ResourceUse], view: &CheckedView, kind: UseKind, access: AccessMode) -> bool {
-    let matches = |usage: &&ResourceUse, mip: u32| {
-        let mut level = view.range.clone();
-        level.mips = mip..mip + 1;
-        usage.view.allocation == view.allocation
-            && usage.view.range.contains(&level)
-            && usage.kind == kind
-            && usage.access == access
-    };
-    let base = view.range.mips.start;
-    uses.iter()
-        .any(|usage| matches(&usage, base) && usage.view.version == view.version)
-        && view
-            .range
-            .mips
-            .clone()
-            .skip(1)
-            .all(|mip| uses.iter().any(|usage| matches(&usage, mip)))
+    let bound = &view.range;
+    let mut coverage = None;
+    for usage in uses {
+        #[cfg(debug_assertions)]
+        super::texture_validation_test_support::probe();
+        let declared = &usage.view.range;
+        if usage.view.allocation != view.allocation
+            || usage.kind != kind
+            || usage.access != access
+            || (declared.aspect != bound.aspect && declared.aspect != wgpu::TextureAspect::All)
+            || !declared.overlaps(bound)
+        {
+            continue;
+        }
+        let matches_base = usage.view.version == view.version;
+        if matches_base && declared.contains(bound) {
+            return true;
+        }
+        let cells =
+            coverage.get_or_insert_with(|| vec![false; bound.mips.len() * bound.layers.len()]);
+        mark_coverage(cells, bound, declared, matches_base);
+    }
+    coverage.is_some_and(|cells| {
+        cells.into_iter().all(|covered| {
+            #[cfg(debug_assertions)]
+            super::texture_validation_test_support::probe();
+            covered
+        })
+    })
+}
+
+/// Mark the clipped layer interval in each mip row. Only a matching version can cover cell zero.
+fn mark_coverage(
+    cells: &mut [bool],
+    bound: &TextureRange,
+    declared: &TextureRange,
+    matches_base: bool,
+) {
+    let start = declared.layers.start.saturating_sub(bound.layers.start) as usize;
+    let end = (declared.layers.end.min(bound.layers.end) - bound.layers.start) as usize;
+    let mips = declared.mips.start.max(bound.mips.start)..declared.mips.end.min(bound.mips.end);
+    for mip in mips {
+        let row = (mip - bound.mips.start) as usize * bound.layers.len();
+        let first = (row + start).max(usize::from(!matches_base));
+        cells[first..row + end].fill(true);
+    }
 }
 
 pub(super) fn check_layout(

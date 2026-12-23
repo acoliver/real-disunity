@@ -2,11 +2,7 @@ use super::*;
 use worldrunner_render_plan::*;
 
 fn placement() -> SceneTransform {
-    SceneTransform {
-        position_millimeters: [0; 3],
-        rotation: SceneRotation::IDENTITY,
-        scale_millionths: 1_000_000,
-    }
+    SceneTransform::IDENTITY
 }
 fn mesh() -> SceneMesh {
     let vertices = [[-100, -100, 0], [100, 100, 200], [0; 3]]
@@ -73,7 +69,13 @@ fn capture_center_and_curved_wind_enclose_tip_for_selection_and_caster_fitting()
     let point = Vec3::new(0.0, 0.0, -130.11684);
     let meshes = [MeshSelection::new(&mesh())];
     let mut instances = Instances::new(&scene());
-    instances.curved_wind[0] = Some(Vec3::ZERO);
+    // The material of the shader test `capture_center_curved_vertex_matches_additive_parallel_arc_integral`.
+    instances.curved_wind[0] = Some(FoliageBend::plain(
+        -Vec3::Z,
+        54.63,
+        [100.0, 100.0],
+        Vec3::ZERO,
+    ));
     instances.impostor_extents[0] = [0.0, 0.0, 100.0];
     let bounds = meshes[0].placement_bounds(&instances, &placement(), 0, 1.0);
     assert!(point.cmpge(bounds.min).all() && point.cmple(bounds.max).all());
@@ -97,16 +99,16 @@ fn capture_center_padding_and_zero_offset_preserve_rigid_and_curved_bounds() {
     let rigid = selected.material_bounds(&placement(), Vec3::ZERO, None, [0.0, 0.0, 10.0], 1.0);
     assert_eq!(rigid.min, base.min - Vec3::splat(10.0));
     assert_eq!(rigid.max, base.max + Vec3::splat(10.0));
-    let radius = selected
-        .bounds
-        .min
-        .abs()
-        .max(selected.bounds.max.abs())
-        .length()
-        .max(selected.billboard_radius.unwrap());
-    let origin = Vec3::new(0.0, 0.0, 0.3);
-    let original = base.expanded(Vec3::splat(6.0 * radius + 7.0 * origin.length()));
-    let neutral = selected.material_bounds(&placement(), Vec3::ZERO, Some(origin), [0.0; 3], 1.0);
+    // A zero capture offset leaves the curved bounds where the bend alone puts them.
+    let bend = FoliageBend::plain(Vec3::X, 0.5, [0.2, 0.1], Vec3::new(0.0, 0.0, 0.3));
+    let model = model_matrix(&placement());
+    let card = crate::foliage_bend::Solid::cube(
+        Vec3::ZERO,
+        selected.billboard_radius.unwrap() * crate::geometry::max_column_length(model),
+    );
+    let [min, max] = bend.bounds(model, &[card], 0.0);
+    let original = Bounds { min, max }.outward_rounded();
+    let neutral = selected.material_bounds(&placement(), Vec3::ZERO, Some(bend), [0.0; 3], 1.0);
     assert_eq!(original.min, neutral.min);
     assert_eq!(original.max, neutral.max);
 }

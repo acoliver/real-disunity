@@ -11,6 +11,111 @@ namespace Disunity.Native
     internal static unsafe partial class NativeBindings
     {
         /// <summary>
+        ///  Reads the world's environment into `output`.
+        ///
+        ///  # Safety
+        ///  `output` must be valid for one write of a `DisunityEnvironment`.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_environment_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_environment_read(ulong world, DisunityEnvironment* output);
+        /// <summary>
+        ///  Replaces the world's environment with `input`. A value that is not finite, an intensity below
+        ///  zero, a mode that is none of the listed ones or a texture the world cannot name is refused and
+        ///  the environment stays as it was.
+        ///
+        ///  # Safety
+        ///  `input` must be valid for one read of a `DisunityEnvironment`.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_environment_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_environment_write(ulong world, DisunityEnvironment* input);
+        /// <summary>
+        ///  Registers the callback a flush of `world` calls, replacing the one registered before; a null
+        ///  callback removes it. `user` is handed back to the callback unchanged. The callback and what
+        ///  `user` names must stay valid until it is replaced or removed or the world is destroyed.
+        ///
+        ///  # Safety
+        ///  A non-null `callback` is a function with the signature of [`DisunityGpuFlushCallback`] that
+        ///  may be called from any thread that flushes the world, and `user` is whatever it needs.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_gpu_flush_register", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_gpu_flush_register(ulong world, delegate* unmanaged[Cdecl]<ulong, ulong, byte*, uint, uint*, DisunityResult> callback, ulong user);
+        /// <summary>
+        ///  Registers the callback that every world created from now on starts with, replacing the default
+        ///  registered before; a null callback removes the default. Worlds that exist already keep what
+        ///  they have. A host that cannot register on a world before managed code runs in it, because the
+        ///  managed side creates the world, registers the default first.
+        ///
+        ///  # Safety
+        ///  A non-null `callback` is a function with the signature of [`DisunityGpuFlushCallback`] that
+        ///  may be called from any thread that flushes a world, and `user` is whatever it needs. Both stay
+        ///  valid until the default is replaced or removed and every world that started with it is gone.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_gpu_flush_register_default", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_gpu_flush_register_default(delegate* unmanaged[Cdecl]<ulong, ulong, byte*, uint, uint*, DisunityResult> callback, ulong user);
+        /// <summary>
+        ///  Runs the registered callback, if any, so that all pending offscreen work has executed when
+        ///  this returns. Without a callback nothing happens and the compute buffers keep the contents
+        ///  the CPU wrote. With no pending offscreen work there is nothing to execute, so the callback is
+        ///  not called: what a graphics take would clear stays for the frame's own take.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_gpu_flush", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_gpu_flush(ulong world);
+        /// <summary>
+        ///  Registers a shader by name and writes its id. A shader starts without a source.
+        ///
+        ///  # Safety
+        ///  `name` spans `length` readable bytes; `output` is writable for one id.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_shader_create", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_shader_create(ulong world, byte* name, uint length, ulong* output);
+        /// <summary>
+        ///  Sets where a shader's programs are: the serialized file the shader object lives in and its
+        ///  path id there. A zero `length` removes the source.
+        ///
+        ///  # Safety
+        ///  `file` spans `length` readable bytes when `length` is not zero.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_shader_source_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_shader_source_write(ulong world, ulong shader, byte* file, uint length, long path_id);
+        /// <summary>
+        ///  Reads a shader. With null `text` only `info` is filled in, to size the text; otherwise the
+        ///  capacity in `info` must hold the name and then the file, which are written to `text`.
+        ///
+        ///  # Safety
+        ///  `info` is readable and writable for one record; `text` is writable for the capacity `info`
+        ///  states, or null.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_shader_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_shader_read(ulong world, ulong shader, DisunityShaderInfo* info, byte* text);
+        /// <summary>
+        ///  Removes a shader. Materials that name it keep the stale id.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_shader_destroy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_shader_destroy(ulong world, ulong shader);
+        /// <summary>
+        ///  Creates a material of a live shader and writes its id.
+        ///
+        ///  # Safety
+        ///  `output` is writable for one id.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_material_create", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_material_create(ulong world, ulong shader, ulong* output);
+        /// <summary>
+        ///  Removes a material. Renderer slots that name it read as having none.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_material_destroy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_material_destroy(ulong world, ulong material);
+        /// <summary>
+        ///  Points a material at another live shader.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_material_shader_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_material_shader_write(ulong world, ulong material, ulong shader);
+        /// <summary>
+        ///  Sets the queue a material renders in; -1 leaves the choice to the shader.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_material_render_queue_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_material_render_queue_write(ulong world, ulong material, int queue);
+        /// <summary>
         ///  Switches a pass, named by its `LightMode`, on (`enabled` 1) or off (0).
         ///
         ///  # Safety
@@ -171,19 +276,16 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_offscreen_cull", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_offscreen_cull(ulong world, ulong id, ulong camera, uint culling_mask, float* planes, uint plane_count, uint options);
         /// <summary>
-        ///  Records that draws from here use the view and projection of `camera` (`matrices` holds the view
-        ///  and then the projection, 16 floats each, column-major) and go to `target`. With `buffer_count`
-        ///  above 0 the camera's target is the camera target and its buffers are the color buffers of the
-        ///  `buffer_count` render textures at `buffer_colors` (in output order) and the depth buffer of
-        ///  `buffer_depth` (0 for none), as the camera had them when the script made the call; `target` is
-        ///  then the camera target.
-        ///
+        ///  Records the camera's view and projection (16 column-major floats each) and its destination.
+        ///  `bind_targets` is 1 to also bind the camera's attachments, or 0 to preserve them.
+        ///  `buffers` is null for none, or contains the nonzero color count, depth ID (zero for none),
+        ///  and color IDs in output order. When supplying buffers, use the camera target kind.
         ///  # Safety
-        ///  `matrices` is readable for 32 floats; `target` is readable for one record; `buffer_colors` is
-        ///  readable for `buffer_count` ids, or null when the count is zero.
+        ///  `matrices` is readable for 32 floats; `target` for one record. A non-null `buffers` is
+        ///  readable for the count, and for the depth and color IDs if the count is in 1..=MAX_COLOR_TARGETS.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_offscreen_setup_camera", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_offscreen_setup_camera(ulong world, ulong camera, float* matrices, DisunityTargetRef* target, ulong* buffer_colors, uint buffer_count, ulong buffer_depth);
+        internal static extern DisunityResult disunity_offscreen_setup_camera(ulong world, ulong camera, float* matrices, DisunityTargetRef* target, ulong* buffers, uint bind_targets);
         /// <summary>
         ///  Records the view and projection that the draws after it use: 16 floats each, column-major,
         ///  as a camera setup carries them. It names no camera and leaves the bound targets as they are.
@@ -239,6 +341,17 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_offscreen_draw_mesh_instanced", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_offscreen_draw_mesh_instanced(ulong world, ulong mesh, float* matrix, ulong material, uint submesh, int pass, uint instances);
+        /// <summary>
+        ///  Records the draw of `disunity_offscreen_draw_mesh` whose instance count the compute buffer
+        ///  `args` holds: five 32-bit words of indexed draw args at `byte_offset`, which a kernel may have
+        ///  written on the GPU and the call never reads. The buffer must be live, `byte_offset` a multiple
+        ///  of 4 and 20 bytes from it inside the buffer.
+        ///
+        ///  # Safety
+        ///  `matrix` is readable for 16 floats.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_offscreen_draw_mesh_indirect", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_offscreen_draw_mesh_indirect(ulong world, ulong mesh, float* matrix, ulong material, uint submesh, int pass, ulong args, ulong byte_offset);
         /// <summary>
         ///  Records a draw of `vertex_count` generated vertices, `instance_count` times, with `matrix`
         ///  (16 floats, column-major) and the `material`'s `pass` (-1 for every pass), into the bound
@@ -389,17 +502,14 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_render_texture_pixels_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_render_texture_pixels_write(ulong world, ulong request, float* data, uint count);
         /// <summary>
-        ///  Takes the texels the host wrote for a request into `data` (`capacity` floats) and writes how
-        ///  many floats that is to `written`; taking closes the request. When the host wrote nothing,
-        ///  or the request is unknown or taken already, it writes 0 and succeeds. A `capacity` below the
-        ///  answer is rejected and leaves the answer for a retry.
-        ///
+        ///  Takes an answer and visits its RGBA floats outside the world lock. Taking closes the
+        ///  request. Unanswered, unknown and already-taken requests succeed without a visit.
         ///  # Safety
-        ///  `data` is writable for `capacity` floats, or null when `capacity` is zero; `written` is
-        ///  writable for one value.
+        ///  `visit` must be callable with `context` and may only use the float pointer during the call.
+        ///  It must not unwind across the ABI.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_render_texture_pixels_take", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_render_texture_pixels_take(ulong world, ulong request, float* data, uint capacity, uint* written);
+        internal static extern DisunityResult disunity_render_texture_pixels_take(ulong world, ulong request, delegate* unmanaged[Cdecl]<void*, float*, uint, void> visit, void* context);
         /// <summary>
         ///  Creates a list that draws the renderers the culling result `desc.cull` kept, with the pass tags
         ///  at `tags` (`desc.tags_len` bytes: names joined by zero bytes, 1 to 16 names), and writes the
@@ -430,17 +540,15 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_offscreen_draw_renderer_list", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_offscreen_draw_renderer_list(ulong world, ulong list);
         /// <summary>
-        ///  Writes the length of the snapshot to `length`. With a zero `capacity` that is all it does.
-        ///  Otherwise `capacity` bytes at `buffer` must hold the snapshot: it is copied there and the
-        ///  session forgets it, and a smaller `capacity` is rejected without copying or dropping
-        ///  anything, so the host can ask again with room for `length` bytes.
-        ///
-        ///  # Safety
-        ///  `buffer` is writable for `capacity` bytes, or null when `capacity` is zero; `length` is
-        ///  writable for one value.
+        ///  Enables graphics timing on the calling thread for this update.
         /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_graphics_snapshot", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_graphics_snapshot(ulong world, byte* buffer, uint capacity, uint* length);
+        [DllImport(__DllName, EntryPoint = "disunity_profile_graphics_update", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_profile_graphics_update(ulong world, ulong frame);
+        /// <summary>
+        ///  Emits buffered profiling records owned by `world` after advance.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_profile_graphics_report", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_profile_graphics_report(ulong world);
         /// <summary>
         ///  Records the per-frame messages (bit 0 `FixedUpdate`, bit 1 `Update`, bit 2 `LateUpdate`) that
         ///  the script bound to `identity` defines. The script then receives only those messages. A script
@@ -468,6 +576,22 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_shadow_query", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_shadow_query(DisunityShadowRequest* request, float* matrices, DisunityShadowCaster* casters, DisunityShadowResult* result, float* output);
+        /// <summary>
+        ///  Counts or writes eligible casters in input order. A short buffer receives a prefix and `written`
+        ///  receives the full required count. Capacity equal to the input count always suffices.
+        ///  # Safety
+        ///  Buffers must be aligned, non-overlapping and valid for their specified lengths (or null for
+        ///  a zero length). `written` is writable for one count.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_shadow_casters", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_shadow_casters(ulong world, DisunityShadowSource* sources, uint count, DisunityShadowCaster* output, uint capacity, uint* written);
+        /// <summary>
+        ///  Stores a mesh's current local bounds under its managed instance identity.
+        ///  # Safety
+        ///  `values` must be readable for six floats: center xyz followed by extents xyz.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_shadow_mesh_bounds_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_shadow_mesh_bounds_write(ulong world, ulong mesh, float* values);
         /// <summary>
         ///  # Safety
         ///  Both outputs must be writable for one count.
@@ -517,5 +641,23 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_presentation_render_shadows", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_presentation_render_shadows(ulong world, uint* value);
+        /// <summary>
+        ///  Copies out the profile of the world's last prepare-from-base.
+        ///
+        ///  # Safety
+        ///  `output` is writable for one record.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_presentation_prepare_profile", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_presentation_prepare_profile(ulong world, DisunityPrepareProfile* output);
+        /// <summary>
+        ///  Refreshes the UI, lights, shadow switch and presented camera for `width` by
+        ///  `height`, and writes the camera header into `output`. Fails when no full
+        ///  extraction has stored a world picture to compose the UI over.
+        ///
+        ///  # Safety
+        ///  `output` is writable for one presentation header.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_presentation_screen", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_presentation_screen(ulong world, uint width, uint height, ulong glyph_floor, DisunityPresentation* output);
     }
 }

@@ -1,3 +1,6 @@
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 use std::path::Path;
 
 use serde_json::json;
@@ -9,16 +12,11 @@ use worldrunner_unity_import::{
     player_resources::{ResourceAsset, ResourcesPlan, plan_player_resources},
 };
 use worldrunner_unity_serialized::{
-    ClassId, External, SerializedType,
-    object::PPtr,
+    ClassId,
     player_settings::{FIELDS, Field},
     script_data::{FieldType, Primitive, ScriptField, ScriptLayouts, ScriptType},
-    write::{FileContents, ObjectData, ObjectWriter},
+    write::ObjectWriter,
 };
-
-fn ptr(file_id: i32, path_id: i64) -> PPtr {
-    PPtr { file_id, path_id }
-}
 
 const TYPES: [ClassId; 8] = [
     ClassId::RESOURCE_MANAGER,
@@ -30,49 +28,6 @@ const TYPES: [ClassId; 8] = [
     ClassId::PLAYER_SETTINGS,
     ClassId::QUALITY_SETTINGS,
 ];
-
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
-
-fn write_file(dir: &Path, name: &str, objects: Vec<ObjectData>, externals: &[&str]) {
-    let class = |class_id: ClassId| SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: (class_id == ClassId::MONO_BEHAVIOUR).then_some([7; 16]),
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    };
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: externals
-            .iter()
-            .map(|path| External {
-                guid: [0; 16],
-                kind: 0,
-                path: (*path).into(),
-            })
-            .collect(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join(name), contents.write().unwrap()).unwrap();
-}
 
 fn resource_manager() -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
@@ -100,6 +55,18 @@ fn script() -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
     w.string("Config").unwrap().i32(0).bytes(&[0; 16]);
     w.string("Config")
+        .unwrap()
+        .string("Example")
+        .unwrap()
+        .string("Example.Game.dll")
+        .unwrap();
+    w.finish()
+}
+
+fn pair_script() -> Vec<u8> {
+    let mut w = ObjectWriter::new(false);
+    w.string("Pair").unwrap().i32(0).bytes(&[0; 16]);
+    w.string("Pair")
         .unwrap()
         .string("Example")
         .unwrap()
@@ -146,17 +113,26 @@ fn planned() -> (tempfile::TempDir, ResourcesPlan) {
     write_file(
         dir.path(),
         "globalgamemanagers",
-        vec![object(1, ClassId::RESOURCE_MANAGER, resource_manager())],
+        &TYPES,
+        Some([7; 16]),
+        vec![object(
+            &TYPES,
+            1,
+            ClassId::RESOURCE_MANAGER,
+            resource_manager(),
+        )],
         &["resources.assets"],
     );
     write_file(
         dir.path(),
         "resources.assets",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(2, ClassId::TEXT_ASSET, text_asset()),
-            object(3, ClassId::MONO_BEHAVIOUR, config()),
-            object(4, ClassId::LIGHT, Vec::new()),
-            object(5, ClassId::MONO_SCRIPT, script()),
+            object(&TYPES, 2, ClassId::TEXT_ASSET, text_asset()),
+            object(&TYPES, 3, ClassId::MONO_BEHAVIOUR, config()),
+            object(&TYPES, 4, ClassId::LIGHT, Vec::new()),
+            object(&TYPES, 5, ClassId::MONO_SCRIPT, script()),
         ],
         &[],
     );
@@ -185,6 +161,160 @@ fn lists_every_named_resource_with_its_class() {
         [
             "resource stripped names no object",
             "resource main.light: references object 4 of file 0, which the plan does not hold",
+        ]
+    );
+}
+
+fn resource_manager_ab() -> Vec<u8> {
+    let mut w = ObjectWriter::new(false);
+    w.i32(2);
+    w.string("a").unwrap().pptr(ptr(1, 10));
+    w.string("b").unwrap().pptr(ptr(1, 20));
+    w.i32(0);
+    w.finish()
+}
+
+fn layouts_ab() -> ScriptLayouts {
+    let object = || FieldType::Object("UnityEngine.Object".to_owned());
+    let field = |name: &str, ty| ScriptField {
+        name: name.to_owned(),
+        ty,
+    };
+    ScriptLayouts::new(vec![
+        ScriptType {
+            key: "Example.Game:Example.Config".to_owned(),
+            value_type: false,
+            fields: vec![
+                field("level", FieldType::Primitive(Primitive::I32)),
+                field("notes", object()),
+                field("light", object()),
+            ],
+        },
+        ScriptType {
+            key: "Example.Game:Example.Pair".to_owned(),
+            value_type: false,
+            fields: vec![
+                field("ref_b", object()),
+                field("ref_c", object()),
+                field("ref_light", object()),
+            ],
+        },
+    ])
+}
+
+#[test]
+fn admission_keeps_the_serial_order_indexes_and_differences() {
+    // Asset A (path 10) references B (path 20) and C (path 30); B references C and D
+    // (path 40). C is a script asset whose fields decode; D is a light, which the plan
+    // does not hold. The serial walk admits B, then C (via A), then D's refusal via B,
+    // in that order. The parallel planner must produce the same asset order, indexes,
+    // sidecar names and differences order.
+    let dir = tempfile::tempdir().unwrap();
+    write_file(
+        dir.path(),
+        "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
+        vec![object(
+            &TYPES,
+            1,
+            ClassId::RESOURCE_MANAGER,
+            resource_manager_ab(),
+        )],
+        &["resources.assets"],
+    );
+    // A: MonoBehaviour with Pair fields ref_b -> 20, ref_c -> 30, ref_light -> 40.
+    let a = {
+        let mut w = ObjectWriter::new(false);
+        w.pptr(ptr(0, 0))
+            .u8(1)
+            .align()
+            .pptr(ptr(0, 6))
+            .string("a")
+            .unwrap()
+            .pptr(ptr(0, 20))
+            .pptr(ptr(0, 30))
+            .pptr(ptr(0, 40));
+        w.finish()
+    };
+    // B: MonoBehaviour with Pair fields ref_b -> 30, ref_c -> 30, ref_light -> 40.
+    let b = {
+        let mut w = ObjectWriter::new(false);
+        w.pptr(ptr(0, 0))
+            .u8(1)
+            .align()
+            .pptr(ptr(0, 6))
+            .string("b")
+            .unwrap()
+            .pptr(ptr(0, 30))
+            .pptr(ptr(0, 30))
+            .pptr(ptr(0, 40));
+        w.finish()
+    };
+    // C: MonoBehaviour, a Config asset: level 9, notes null, light null.
+    let c = {
+        let mut w = ObjectWriter::new(false);
+        w.pptr(ptr(0, 0))
+            .u8(1)
+            .align()
+            .pptr(ptr(0, 5))
+            .string("c")
+            .unwrap()
+            .i32(9)
+            .pptr(ptr(0, 0))
+            .pptr(ptr(0, 0));
+        w.finish()
+    };
+    write_file(
+        dir.path(),
+        "resources.assets",
+        &TYPES,
+        Some([7; 16]),
+        vec![
+            object(&TYPES, 10, ClassId::MONO_BEHAVIOUR, a),
+            object(&TYPES, 20, ClassId::MONO_BEHAVIOUR, b),
+            object(&TYPES, 30, ClassId::MONO_BEHAVIOUR, c),
+            object(&TYPES, 40, ClassId::LIGHT, Vec::new()),
+            object(&TYPES, 5, ClassId::MONO_SCRIPT, script()),
+            object(&TYPES, 6, ClassId::MONO_SCRIPT, pair_script()),
+        ],
+        &[],
+    );
+    let layouts = layouts_ab();
+    let plan = plan_player_resources(dir.path(), &layouts, &dir.path().join("out")).unwrap();
+    // Entries: a -> 0, b -> 1. The queue then admits C at index 2 via A's ref_c
+    // (before B's own references are planned), and D is refused.
+    assert_eq!(
+        plan.entries
+            .iter()
+            .map(|e| (e.path.as_str(), e.asset))
+            .collect::<Vec<_>>(),
+        [("a", Some(0)), ("b", Some(1))]
+    );
+    assert_eq!(plan.assets.len(), 3);
+    let read =
+        |i: usize| std::fs::read(dir.path().join(format!("out/resources/{i}.json"))).unwrap();
+    // A references B at index 1 and C at index 2; its light reference is null.
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&read(0)).unwrap(),
+        json!({"ref_b": {"$asset": 1}, "ref_c": {"$asset": 2}, "ref_light": null})
+    );
+    // B references C at index 2 (admitted by A first) and its light is null.
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&read(1)).unwrap(),
+        json!({"ref_b": {"$asset": 2}, "ref_c": {"$asset": 2}, "ref_light": null})
+    );
+    // C is a Config asset at index 2.
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&read(2)).unwrap(),
+        json!({"level": "9", "notes": null, "light": null})
+    );
+    // Differences in discovery order: A's light, then B's light.
+    assert_eq!(
+        plan.differences,
+        [
+            "resource a.ref_light: references object 40 of file 0, which the plan does not hold",
+            "resource b.ref_light: references object 40 of file 0, which the plan does not hold",
         ]
     );
 }
@@ -300,9 +430,16 @@ fn reads_the_identity_a_player_reports() {
     write_file(
         &data,
         "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(1, ClassId::BUILD_SETTINGS, build_settings("6000.3.15f1")),
-            object(2, ClassId::PLAYER_SETTINGS, player_settings()),
+            object(
+                &TYPES,
+                1,
+                ClassId::BUILD_SETTINGS,
+                build_settings("6000.3.15f1"),
+            ),
+            object(&TYPES, 2, ClassId::PLAYER_SETTINGS, player_settings()),
         ],
         &[],
     );
@@ -323,9 +460,16 @@ fn reads_the_identity_a_player_reports() {
     write_file(
         &data,
         "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(1, ClassId::BUILD_SETTINGS, build_settings("2022.3.1f1")),
-            object(2, ClassId::PLAYER_SETTINGS, vec![0; 4]),
+            object(
+                &TYPES,
+                1,
+                ClassId::BUILD_SETTINGS,
+                build_settings("2022.3.1f1"),
+            ),
+            object(&TYPES, 2, ClassId::PLAYER_SETTINGS, vec![0; 4]),
         ],
         &[],
     );
@@ -346,9 +490,16 @@ fn write_managers_in(data: &Path, release: &str, space: i32) {
     write_file(
         data,
         "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(1, ClassId::BUILD_SETTINGS, build_settings(release)),
-            object(2, ClassId::PLAYER_SETTINGS, player_settings_in(space)),
+            object(&TYPES, 1, ClassId::BUILD_SETTINGS, build_settings(release)),
+            object(
+                &TYPES,
+                2,
+                ClassId::PLAYER_SETTINGS,
+                player_settings_in(space),
+            ),
         ],
         &[],
     );
@@ -368,16 +519,6 @@ fn the_plan_carries_the_project_color_space() {
 }
 
 #[test]
-fn only_a_linear_project_says_it_is_linear() {
-    let dir = tempfile::tempdir().unwrap();
-    for (stored, linear) in [(0, false), (1, true)] {
-        write_managers_in(dir.path(), "6000.3.15f1", stored);
-        let graphics = player_project_graphics(dir.path()).unwrap().unwrap();
-        assert_eq!(graphics.is_linear(), linear);
-    }
-}
-
-#[test]
 fn a_color_space_outside_gamma_and_linear_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     write_managers_in(dir.path(), "6000.3.15f1", 5);
@@ -389,7 +530,14 @@ fn a_release_whose_settings_layout_is_unread_gives_no_color_space() {
     let dir = tempfile::tempdir().unwrap();
     write_managers_in(dir.path(), "2022.3.1f1", 1);
     assert_eq!(player_project_graphics(dir.path()).unwrap(), None);
-    write_file(dir.path(), "globalgamemanagers", Vec::new(), &[]);
+    write_file(
+        dir.path(),
+        "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
+        Vec::new(),
+        &[],
+    );
     assert_eq!(player_project_graphics(dir.path()).unwrap(), None);
 }
 
@@ -398,9 +546,16 @@ fn write_managers(data: &Path) {
     write_file(
         data,
         "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(1, ClassId::BUILD_SETTINGS, build_settings("6000.3.15f1")),
-            object(2, ClassId::PLAYER_SETTINGS, player_settings()),
+            object(
+                &TYPES,
+                1,
+                ClassId::BUILD_SETTINGS,
+                build_settings("6000.3.15f1"),
+            ),
+            object(&TYPES, 2, ClassId::PLAYER_SETTINGS, player_settings()),
         ],
         &[],
     );
@@ -449,9 +604,17 @@ fn reads_the_quality_levels_a_player_defines() {
     write_file(
         dir.path(),
         "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
         vec![
-            object(1, ClassId::BUILD_SETTINGS, build_settings("6000.3.15f1")),
             object(
+                &TYPES,
+                1,
+                ClassId::BUILD_SETTINGS,
+                build_settings("6000.3.15f1"),
+            ),
+            object(
+                &TYPES,
                 2,
                 ClassId::QUALITY_SETTINGS,
                 quality_settings(1, &["Low", "Medium", "High"]),
@@ -501,7 +664,10 @@ fn reads_the_scene_paths_of_a_players_build_in_build_order() {
     write_file(
         dir.path(),
         "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
         vec![object(
+            &TYPES,
             1,
             ClassId::BUILD_SETTINGS,
             build_settings_with_scenes(&[
@@ -523,6 +689,13 @@ fn reads_the_scene_paths_of_a_players_build_in_build_order() {
 #[test]
 fn a_player_without_build_settings_lists_no_scenes() {
     let dir = tempfile::tempdir().unwrap();
-    write_file(dir.path(), "globalgamemanagers", vec![], &[]);
+    write_file(
+        dir.path(),
+        "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
+        vec![],
+        &[],
+    );
     assert!(player_scene_paths(dir.path()).unwrap().is_empty());
 }

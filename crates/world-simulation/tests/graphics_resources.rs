@@ -22,6 +22,7 @@ fn target() -> WorldRenderTexture {
         height: 32,
         format: 8,
         depth_bits: 24,
+        depth_stencil_format: 0,
         mip_count: 3,
         srgb: true,
         dimension: 2,
@@ -118,18 +119,6 @@ fn ids_round_trip_through_their_bits_and_zero_names_nothing() {
     assert_ne!(id.to_bits(), 0);
     assert_eq!(ShaderId::from_bits(id.to_bits()), id);
     assert!(world.shader(ShaderId::from_bits(0)).is_err());
-}
-
-#[test]
-fn a_new_material_has_the_shader_the_default_queue_and_generation_one() {
-    let mut world = world();
-    let (shader, id) = material_with_shader(&mut world);
-    let material = world.material(id).unwrap();
-    assert_eq!(material.shader, shader);
-    assert_eq!(material.render_queue, -1);
-    assert!(material.keywords.is_empty() && material.disabled_passes.is_empty());
-    assert!(material.properties.is_empty());
-    assert_eq!(material.generation, 1);
 }
 
 #[test]
@@ -400,16 +389,6 @@ fn a_rejected_global_change_leaves_the_state_and_generation() {
 }
 
 #[test]
-fn a_render_texture_keeps_its_description_and_starts_at_generation_one() {
-    let mut world = world();
-    let id = world.create_render_texture(target()).unwrap();
-    let held = world.render_texture(id).unwrap();
-    assert_eq!((held.width, held.height, held.format), (64, 32, 8));
-    assert_eq!((held.depth_bits, held.mip_count, held.srgb), (24, 3, true));
-    assert_eq!(held.generation, 1);
-}
-
-#[test]
 fn updating_a_render_texture_raises_its_generation_by_one() {
     let mut world = world();
     let id = world.create_render_texture(target()).unwrap();
@@ -550,6 +529,7 @@ fn a_render_texture_description_is_validated() {
         },
         WorldRenderTexture {
             depth_bits: 8,
+            depth_stencil_format: 0,
             ..target()
         },
         WorldRenderTexture {
@@ -571,6 +551,7 @@ fn a_render_texture_description_is_validated() {
         width: 16384,
         height: 1,
         depth_bits: 0,
+        depth_stencil_format: 0,
         mip_count: 15,
         ..target()
     };

@@ -20,7 +20,7 @@ impl SceneGpu {
     ) -> DrawnObjects {
         let view = self.begin_objects(pass, frame_group, cascade);
         let mut sink = FixedSink::new(pass, pipelines, materials);
-        let objects = self.record_selection(
+        let objects = self.record_selection::<false>(
             &mut sink,
             super::super::compaction::SelectionView {
                 cascade,
@@ -28,7 +28,7 @@ impl SceneGpu {
             },
             &view.selection.ranges,
         );
-        self.end_objects(view, cascade, objects)
+        view.drawn(objects)
     }
 }
 
@@ -83,7 +83,7 @@ where
         }
         if set_material {
             self.pass
-                .set_bind_group(MATERIAL_GROUP, &self.materials[draw.material]);
+                .set_bind_group(MATERIAL_GROUP, &self.materials[draw.material], &[]);
         }
         self.pass
             .draw_indexed(draw.indices, draw.base_vertex, draw.instances);

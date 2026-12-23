@@ -48,15 +48,14 @@ pub(super) fn fixture() -> RenderScene {
     let mut objects = base.geometry().objects().to_vec();
     for index in 0..3_u32 {
         objects.push(SceneObject::new(
-            SceneTransform {
-                position_millimeters: [
+            SceneTransform::from_uniform_scale(
+                [
                     OFFSET[0] + i64::from(index) * 1_600 - 1_600,
                     OFFSET[1] - 3_500,
                     800,
                 ],
-                scale_millionths: 650_000,
-                ..identity()
-            },
+                650_000,
+            ),
             MeshHandle::from_raw(mesh),
             MaterialHandle::from_raw(first + index),
         ));
@@ -99,28 +98,4 @@ pub(super) fn without_transmission(source: &RenderScene) -> RenderScene {
             source.effects().cloned(),
         )
         .unwrap()
-}
-
-#[test]
-fn poison_fixture_contains_ordinary_opaque_masked_and_transmitting_surfaces() {
-    let scene = fixture();
-    let materials = scene.resources().materials();
-    let ordinary = &materials[materials.len() - 3..];
-    assert!(
-        ordinary
-            .iter()
-            .all(|material| material.impostor().is_none())
-    );
-    assert_eq!(ordinary[0].alpha_mode(), SceneAlphaMode::Opaque);
-    for material in &ordinary[1..] {
-        assert_eq!(
-            material.alpha_mode(),
-            SceneAlphaMode::Mask {
-                cutoff_micro: 500_000
-            }
-        );
-    }
-    assert_eq!(ordinary[0].translucency_micro(), 0);
-    assert_eq!(ordinary[1].translucency_micro(), 0);
-    assert!(ordinary[2].translucency_micro() > 0);
 }

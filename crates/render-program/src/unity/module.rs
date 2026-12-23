@@ -7,6 +7,7 @@ use worldrunner_unity_serialized::shader_program::ProgramParameters;
 pub use worldrunner_unity_serialized::spirv_prep::ResourceBinding;
 
 use super::declare::{declarations, resource_layout};
+use super::dots_window;
 use super::layout::LayoutError;
 pub use crate::module::{ModuleError, Reflected, StageKind, StorageImageUse};
 use crate::module::{StageDeclarations, StageSource};
@@ -44,7 +45,7 @@ impl From<VariantParameters> for StageParameters {
     }
 }
 
-/// A prepared stage module: SPIR-V that naga reads, and where its resources are bound.
+/// A stage entry and its binding table, with the prepared SPIR-V words for a serialized stage.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StageModule {
     pub words: Vec<u32>,
@@ -62,6 +63,7 @@ pub struct StageProgram {
     module: StageModule,
     parameters: StageParameters,
     parsed: crate::module::StageProgram,
+    pub(super) dots_window: Option<u64>,
 }
 
 impl std::fmt::Debug for StageProgram {
@@ -82,16 +84,56 @@ impl StageProgram {
         module: StageModule,
         parameters: impl Into<StageParameters>,
     ) -> Result<Self, ModuleError> {
+        let mut parameters = parameters.into();
+        let storage = dots_window::binding(&module, &mut parameters);
+        let (words, dots_window) = match storage {
+            Some(at) => dots_window::lower(&module.words, at)?,
+            None => (std::borrow::Cow::Borrowed(module.words.as_slice()), None),
+        };
         let neutral = crate::module::StageModule {
-            source: StageSource::SpirV(Arc::from(module.words.as_slice())),
+            source: StageSource::SpirV(Arc::from(words.as_ref())),
             entry_point: module.entry_point.clone(),
             kind: module.kind,
         };
-        let parsed = crate::module::StageProgram::new(neutral, StageDeclarations::default())?;
+        let parsed = crate::module::StageProgram::with_storage_binding(
+            neutral,
+            StageDeclarations::default(),
+            storage,
+        )?;
         Ok(Self {
             module,
+            parameters,
+            parsed,
+            dots_window,
+        })
+    }
+
+    /// Wraps an engine-authored WGSL stage. Its bindings are already in executor order.
+    pub(super) fn from_wgsl(
+        source: Arc<str>,
+        entry_point: &str,
+        kind: StageKind,
+        parameters: VariantParameters,
+        bindings: Vec<ResourceBinding>,
+    ) -> Result<Self, ModuleError> {
+        let parsed = crate::module::StageProgram::new(
+            crate::module::StageModule {
+                source: StageSource::Wgsl(source),
+                entry_point: entry_point.to_owned(),
+                kind,
+            },
+            StageDeclarations::default(),
+        )?;
+        Ok(Self {
+            module: StageModule {
+                words: Vec::new(),
+                entry_point: entry_point.to_owned(),
+                kind,
+                bindings,
+            },
             parameters: parameters.into(),
             parsed,
+            dots_window: None,
         })
     }
 
@@ -105,7 +147,7 @@ impl StageProgram {
         &self.parameters
     }
 
-    /// A hash of the SPIR-V, entry point and stage, which identifies the compiled module.
+    /// A hash of the stage source, entry point and stage, which identifies the compiled module.
     #[must_use]
     pub fn content_key(&self) -> blake3::Hash {
         self.parsed.content_key()
@@ -117,7 +159,7 @@ impl StageProgram {
         self.parsed.reflected()
     }
 
-    /// The module as naga parsed it from the SPIR-V.
+    /// The module as parsed by naga.
     #[must_use]
     pub fn naga_module(&self) -> &naga::Module {
         self.parsed.naga_module()

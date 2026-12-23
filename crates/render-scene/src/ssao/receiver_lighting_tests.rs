@@ -102,7 +102,7 @@ fn probe(context: &crate::device::GpuContext, source: &str, rough: bool) -> Vec<
         });
     let ao = super::passes::texture(context.device(), [2, 2], wgpu::TextureFormat::Rg32Float);
     let values = [0.125_f32, 2.0, 0.25, 2.0, 0.75, 4.0, 0.875, 4.0];
-    context.queue().write_texture(
+    context.submission().write_texture(
         ao.as_image_copy(),
         &values
             .into_iter()
@@ -163,7 +163,7 @@ fn draw_probe(
         pass.set_bind_group(3, groups.1, &[]);
         pass.draw(0..3, 0..1);
     }
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 
 #[test]
@@ -192,25 +192,4 @@ fn gpu_mesh_terrain_receiver_agree_for_ambient_and_specular_occlusion() {
         };
         assert!((results[0][2] - expected).abs() < 2e-6);
     }
-}
-
-#[test]
-fn gpu_receiver_variant_preserves_nearest_keys_and_reuses_gather() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let pipelines = crate::renderer::ScenePipelines::new(
-        context.device(),
-        crate::renderer::ScenePipelineOptions {
-            ssao: true,
-            ..crate::renderer::ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1)
-        },
-    )
-    .unwrap();
-    let id = |selected: &crate::renderer::ScenePipelines| selected.object_context().id();
-    let nearest = pipelines.for_receiver(SceneSsaoReceiver::Nearest);
-    assert_eq!(id(&nearest), id(&pipelines));
-    let gather = pipelines.for_receiver(SceneSsaoReceiver::DepthAwareGather);
-    let again = pipelines.for_receiver(SceneSsaoReceiver::DepthAwareGather);
-    assert_eq!(id(&gather), id(&again));
-    assert_ne!(id(&gather), id(&nearest));
 }

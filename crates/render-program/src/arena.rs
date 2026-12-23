@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use worldrunner_render_gpu::census::{CensusEntry, ResourceClass};
 use worldrunner_render_gpu::configuration::{AllocationReservation, AllocationSet};
 use worldrunner_render_gpu::submission::{FrameLease, FrameOwner, Publications};
 
@@ -30,6 +31,7 @@ pub struct ProgramArena {
     owner: FrameOwner<Hold>,
     ledger: Ledger,
     id: u64,
+    _census: CensusEntry,
 }
 
 impl std::fmt::Debug for ProgramArena {
@@ -149,8 +151,9 @@ impl AdmittedPrograms {
     /// Records every admitted draw, in admission order, into a pass whose attachments match
     /// [`signature`](Self::signature).
     pub fn record(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let mut recording = crate::record::ProgramPass::new(pass);
         for draw in &self.draws {
-            draw.record(pass);
+            recording.record_inner(draw);
         }
     }
 }
@@ -202,18 +205,21 @@ impl ProgramRuntime {
         let arena = reservation
             .bytes(&self.device.limits())
             .map_err(ProgramError::InvalidAllocation)?;
-        if self.budget.0 > arena {
-            return Err(ProgramError::ArenaTooSmall {
-                budget: self.budget.0,
-                arena,
-            });
+        let budget = self.budget().0;
+        if budget > arena {
+            return Err(ProgramError::ArenaTooSmall { budget, arena });
         }
+        let census =
+            self.authority
+                .census()
+                .track_owned(ResourceClass::Uniform, "program arena", arena);
         let backing = Arc::new(reservation);
-        let id = self.ledger.open_arena(backing.clone())?;
+        let id = self.ledger.open_arena(backing.clone(), arena)?;
         Ok(ProgramArena {
             owner: FrameOwner::new(Hold { _backing: backing }, &self.authority),
             ledger: self.ledger.clone(),
             id,
+            _census: census,
         })
     }
 

@@ -14,8 +14,31 @@ Managed applications create immutable descriptors with `DisunityHost.CreateSprit
 
 Mixed hosts call `DisunityHost::export_presentation(viewport, next_texture)` on the same loaded native image. Pass the first unused texture identity above the application's texture table. The engine extracts active sprites, tiles, the selected camera and clear, and Canvas/Text glyphs using that world's own FontBook. Generated bounded copy-outs carry immutable quad observations and linear RGBA coverage. `WorldSceneContribution::new` combines these observations with application texture bytes before ordinary scene preparation. A prepared native frame is replaced by the next extraction and released on world unload. The narrower `export_sprites` API remains available for callers that only need renderer descriptors and matrices.
 
+Call `DisunityHost::export_presentation_from_base` with the last
+`PresentationBase` the viewer accepted, or with `None` for a full export. Keep
+the base returned with `Same`, `Changed` or `Full` only after the viewer accepts
+the corresponding update. If the viewer rejects it, keep the previously
+accepted base. The native token is opaque and applies to one world, viewport
+and glyph texture floor.
+
+`Same` shares the exact plan allocation and skips quad and coverage copy-out.
+`Changed` and `Full` both return a complete plan. `Changed` identifies a
+compatible base with intervening feed changes; `Full` is also used when reuse
+cannot be verified. Mesh slot extraction checks a separate material epoch.
+If either the accepted frame or the current frame uses an interpolated pose,
+the native host extracts the world again, even for an empty feed or a UI-only
+edit. The first settled frame can serve as the base for the next update.
+
+Play retains mesh views and material slots with the accepted base. `Same`
+shares those rows. For `Changed`, `candidate.shares_mesh_views_with(accepted)`
+lets Play reuse them when native preparation rebuilt only the UI. A full
+extraction requires fresh rows even if the disposition is `Changed` and the
+row count is unchanged. Play reads UI and checks mesh and texture generations
+every frame. The viewer must accept the update before Play replaces the base
+and its rows together.
+
 Retained managed hosts read `DisunityHost::ui_presentation()` after
-`export_presentation`. Both read the same prepared frame. The UI copy-out uses
+either export call to observe the same prepared frame. The UI copy-out uses
 `DisunityQuad` for pixel corners, image identity, canvas sorting layer and order;
 `DisunityUiDraw` carries graphic/text kind, hierarchy preorder and lower-left
 pixel clip x/y/width/height. Text draws reference the separate R8 coverage table.
@@ -28,6 +51,22 @@ which draws after scene tone mapping. World-space canvas draws remain in the
 ordinary scene presentation. See [UI composition](ui.md#text-contract).
 
 Managed Sprite content receives a native immutable identity. Assignment, repeated property reads, sharing between renderers and Instantiate resolve the same managed wrapper while a reference remains alive. Renderer tint and enabled state are independent of that identity. Serialized Color and Bounds fields retain their values, including in arrays and lists. Unsupported serialized types throw NotSupportedException before clone activation.
+
+## Authored camera lists in Play
+
+A cull captures eligible Simple `SpriteRenderer` handles. At snapshot time each
+surviving renderer contributes a generated indexed quad in local XY and a
+slot-0 `_MainTex` override. The renderer tint travels in vertex colour and
+leaves the shared material unchanged. An unassigned slot resolves to one
+per-world material with white `_Color` and the native `Sprites/Default` shader
+name. A stale explicit slot stays empty. The snapshot publishes the material
+and shader through the same tables as other renderer materials.
+
+Play registers the untagged built-in program only for a source-less
+`Sprites/Default` shader. It uses the ordinary list filters, passes and shared
+depth/stencil attachments. Sprite-Lit, SpriteMask, sliced and tiled draws, and
+unsupported packed meshes are outside this authored sprite contract. Stock 2D
+presentation continues to use its existing sprite lighting and quad extraction.
 
 ## Known limits
 

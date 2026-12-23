@@ -8,8 +8,7 @@ namespace UnityEngine;
 /// an alpha texture, materials, pop materials and a clip rectangle. Every setting is read from and written to
 /// the component in the native world, so a clone from <c>Instantiate</c> has its own. A mesh, texture or
 /// material is stored by instance id and found again while the object is alive, so a getter returns the object
-/// that was set and returns null once it is destroyed or collected. The quads of a mesh are drawn: <see cref="SetMesh"/> sends the first sub-mesh to the native world. The engine
-/// does not batch UI, so <see cref="absoluteDepth"/> and <see cref="relativeDepth"/> are always -1.
+/// that was set and returns null once it is destroyed or collected. The quads of a mesh are drawn: <see cref="SetMesh"/> sends the first sub-mesh to the native world. Depth follows the canvas hierarchy used for UI drawing.
 /// The material count is 0 through <see cref="MaxMaterials"/>; a larger count throws. The native side rejects a
 /// NaN alpha with a <see cref="DisunityException"/> and keeps any other alpha as given. The engine does not
 /// raise <see cref="onRequestRebuild"/>. A <c>RequireComponent</c> attribute naming this type makes
@@ -31,11 +30,15 @@ public sealed partial class CanvasRenderer : NativeComponent
         remove => s_requestRebuild = (OnRequestRebuild?)Delegate.Remove(s_requestRebuild, value);
     }
 
+    private PresentationCache<DisunityCanvasRenderer> _readObservation;
+
     private unsafe DisunityCanvasRenderer Read()
     {
-        DisunityCanvasRenderer value;
+        var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.CanvasRenderer, hierarchyActivity: true);
+        if (_readObservation.TryRead(stamp, out var value, Handle)) return value;
+        PresentationReadInstrumentation.Record(PresentationReadKind.CanvasRenderer);
         DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_renderer_read(DisunityHost.WorldHandle, Handle, &value));
-        return value;
+        return _readObservation.Store(stamp, value, Handle);
     }
     private unsafe void Write(DisunityCanvasRenderer value) =>
         DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_renderer_write(DisunityHost.WorldHandle, Handle, &value));
@@ -65,11 +68,24 @@ public sealed partial class CanvasRenderer : NativeComponent
     /// <summary>Always false: the engine does not track movement of UI elements.</summary>
     public bool hasMoved => false;
 
-    /// <summary>Always -1: the engine does not batch UI, so no element has a depth.</summary>
-    public int absoluteDepth => -1;
+    /// <summary>Painter depth in the root canvas, or -1 without an active laid-out canvas.</summary>
+    public int absoluteDepth => Depths().absolute;
 
-    /// <summary>Always -1, for the same reason as <see cref="absoluteDepth"/>.</summary>
-    public int relativeDepth => -1;
+    /// <summary>Painter depth relative to the nearest canvas, or -1 without an active laid-out canvas.</summary>
+    public int relativeDepth => Depths().relative;
+
+    private PresentationCache<(int absolute, int relative)> _depthObservation;
+
+    private unsafe (int absolute, int relative) Depths()
+    {
+        var handle = Handle;
+        var stamp = PresentationReadCache.CanvasDepths(gameObject);
+        if (_depthObservation.TryRead(stamp, out var value, handle)) return value;
+        int absolute, relative;
+        PresentationReadInstrumentation.Record(PresentationReadKind.CanvasDepths);
+        DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_renderer_depths(DisunityHost.WorldHandle, handle, &absolute, &relative));
+        return _depthObservation.Store(stamp, (absolute, relative), handle);
+    }
 
     public bool hasRectClipping => Read().has_rect_clipping == 1;
     public void EnableRectClipping(Rect rect) => Update(r =>
@@ -108,7 +124,7 @@ public sealed partial class CanvasRenderer : NativeComponent
     {
         var id = IdOf(texture, nameof(texture));
         Update(r => { r.texture = id; return r; });
-        SendTexture(texture);
+        SendTexture(texture, texture);
     }
     public void SetAlphaTexture(Texture? texture)
     {

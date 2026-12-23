@@ -43,9 +43,10 @@ Authored diagnostics follow `StageId`, independently of timestamp-query support.
 `name` at level zero, `name level N` otherwise. Schedule acceptance refreshes
 `Stage::label` from its identity, so a separate descriptive label cannot override
 the timing name. `PassId` display uses the same spelling in timing reports.
-Typed raster/compute/transfer lists cache their full operation identity, including
-level and occurrence, when compiled. Encoding borrows retained labels without
-formatting allocation; wgpu still performs its own backend label conversions.
+Typed raster/compute/transfer lists retain their full operation identities,
+including level and occurrence. Direct encoding formats those labels once, on
+first encode; stock program entries use their geometry identity instead. wgpu
+still performs its own backend label conversions.
 
 The required GPU tests exercise exact copy, HDR/MSAA resolve, nonaligned readback, optional output changes, disabled-stage preservation, history across resize/reconfiguration and typed invalid configurations. They use native PRIMARY backends by default and honor `WGPU_BACKEND`; adapter absence fails rather than skips.
 
@@ -64,15 +65,29 @@ prepass already produced its read-only depth attachment. An earlier contour entr
 is refused with `FrameError::StockOrder` naming both offending entries. CPU
 coverage is in `src/frame/frozen_tests.rs`.
 
-`PostChain::encode_geometry` takes a `FramePlan` whose `passes` slice is the frame's authored order. `validate_frame` walks that slice front to back and the executor encodes it in the same order; neither sorts it, so the `PassSlot` enum's declaration order carries no meaning. A pass may sample or load only a resource an earlier entry stored, and a read whose producer is listed after it fails as `FrameError::MissingProducer` naming the resource. `PostChain::encode_frozen` encodes a plan the same way and first refuses, before any feature prepares, an order the stock passes need that the plan breaks: `FrameError::StockOrder` or `FrameError::IncompleteDepth`.
+`PostChain::encode_geometry` takes a `FramePlan` whose `entries` carry the frame's authored order. `validate_frame` walks the feature declarations front to back and the executor records the schedule in the same order; neither sorts it, so the `PassSlot` enum's declaration order carries no meaning. A pass may sample or load only a resource an earlier entry stored, and a read whose producer is listed after it fails as `FrameError::MissingProducer` naming the resource. `PostChain::encode_frozen` encodes a plan the same way and first refuses, before any feature prepares, an order the stock passes need that the plan breaks: `FrameError::StockOrder` or `FrameError::IncompleteDepth`. The chain checks a plan of feature declarations once: a frame that repeats an admitted plan (equal passes, declarations, requested effects, and views of the same textures with the same declared contents) encodes with its compiled plan; any difference is checked in full (`dev-docs/rendering/frame-executor.md`).
+
+`FrameEntries::Mixed` interleaves feature declarations and checked program operations, validates all explicit entry identities and projects one feature-pass slice per encode.
+`FrameEntries::ProgramThenFeatures` walks a compiled packet's original operations before the caller's feature slice, without collecting entries.
+Its program identities use consecutive `GameProgram` ordinals checked to fit `u32`, so only the feature suffix needs a duplicate set and feature slot checks.
+This form and `FrameEntries::Declared` borrow the feature slice directly for validation, raster compilation and `PrepareContext::passes()`.
+Only an active frame timer reserves geometry stamps, in authored order before recording starts, skipping entries already completed in the geometry prefix.
+Standalone program segments record without a stamp reservation pass.
+The full schedule governs compilation of the resource timeline and recording, including the position of each program operation.
+Each compiled `ProgramThenFeatures` schedule retains one shared access-table owner, and its program entries store only their packet positions.
+Upload buffers stay associated with their original packet positions; packets without uploads allocate no staging slots. When a packet includes uploads, direct and authored recording share the same buffers.
+Stock compilation checks those accesses against the frame's registry and resource versions in schedule order.
+`Mixed` can reorder operations, so it matches each upload to the operation borrowed from the original packet.
 
 Each pass is one *entry*, `PassEntry { slot, occurrence }`. `PassSlot` is the role, shown in labels as `Geometry(role)`. Timing and captures name the entry: `PassId::Geometry(entry)` is `Geometry(Opaque)` for occurrence 0, exactly as before, and `Geometry(Opaque#1)` for the next appearance. `DrawContext` carries both `slot` (the role) and `entry`, so a feature declared in two entries of one role can tell them apart. The occurrence tells repeated appearances of one role apart: `PassDeclaration::new(slot)` and `FeaturePass::new(slot)` are occurrence 0, and `PassDeclaration::nth(slot, n)` / `FeaturePass::nth(slot, n)` name a later one. A feature draws only in the entry its `FeaturePass` names. `FrameError::AttachmentContract(entry)` names the entry that broke its contract. `FrameError::DuplicatePass(entry)` refuses a list that contains an entry twice, and `FrameError::MissingPass(entry)` refuses a feature that names an entry the list does not contain. Attachment, version, discard and transparency rules are unchanged. A geometry prefix that was encoded earlier in the same frame is recorded per entry (`PrepareContext::completed_in_prefix(entry)`), and the suffix skips exactly those entries. Tests: `frame_tests` and `tests/repeated_roles.rs`.
 
 Transparent entries (`TransparentWater` and `TransparentAlpha`) follow the same authored order, so water and alpha features in separate entries, or two water bodies in `TransparentWater` and `TransparentWater#1`, draw in the order the frame lists them. Each transparent entry holds at most one transparent feature: the executor does not sort packets across features inside one entry, and a second feature there fails as `FrameError::TransparentOrdering(entry)`. A later water entry refracts the snapshot taken before it, so listing another `AfterOpaqueSnapshot` between two water entries is how the second shows the first.
 
-`FramePlan::operations` positions work that records commands of its own among those passes. An `OperationsGroup { before, work }` names the entry it runs immediately before (`None` runs it after every pass), and `work` is a `FrameOperations`, whose `encode_operations(timing, encoder)` the executor calls with the frame's `TimingState`, so a group that encodes a checked operations list through it still lists each operation as `PassId::Operation`. A group before an entry the plan does not author is `FrameError::MissingPass`, refused before anything is prepared or encoded. A group runs before the first pass at or after its position that the call encodes: when a geometry prefix already encoded that entry, the group runs at the head of the suffix, and a group meant to run with the prefix belongs in the prefix plan. Groups at one position run in plan order. `render-post` does not depend on the provider of the work; `worldrunner-render-program` implements `FrameOperations` for `AdmittedOffscreen`. Tests: `tests/operations_groups.rs` and `timing_operations_tests`.
+In a frozen mixed plan, a native operation after `BeforePost` can read the finished scene colour but cannot overwrite it. If `BeforePost` also writes an auxiliary output, native operations may still write that output when it uses a separate subresource.
 
-A group may also leave textures for the passes after it. `FrameOperations::produces` returns the `OperationsOutput`s (resource, format and size of one mip and layer) the work leaves written; the default returns none. Validation walks the passes in order and, before it validates pass `i`, adds the outputs of every group positioned at or before `i` to the resources that have a producer. A feature's declared read and a read-only depth `Load` of an output therefore validate after the group, and the same read before the group's position, after a `None` group, with no group, or at another `ResourceRef::version` is `FrameError::MissingProducer`. The edge is one way: a geometry pass that attaches an output as anything but a read-only depth (a clear, a store, a load that stores back) is `FrameError::OffscreenWrite { pass, resource }`. The host hands the executor each output as an `AttachmentView` marked `with_retained_contents`, since the geometry registry imports the texture itself; an output with no such view, or whose format or size differs from the view's, is `FrameError::AttachmentView`. A retained view that a group outputs has no producer until the group's position, where a retained view that no group outputs has one from the start. `AdmittedOffscreen` in `worldrunner-render-program` reports the textures the host exported with `OffscreenOperations::export` before admission.
+In a frozen plan with the stock mesh alpha pass, a later pass or typed program operation cannot both read reflection radiance and write the colour target the stock alpha pass drew into.
+This returns `FrameError::UnsupportedEffect("late reflection resolve with stock mesh alpha")`.
+The ordinary resource, attachment and stock-role checks still apply; the caller owns the remaining order, including where snapshots and other transparent entries run.
 
 ### Game places in the pass list
 
@@ -88,7 +103,7 @@ let reader = PassEntry::nth(PassSlot::Game(GamePlace::BeforeOpaque), 1);
 let declaration = context.pass(writer)?;
 ```
 
-`GamePlace::AfterDepthPrepass` passes belong to the depth prefix: they load and write the prepass's depth and colour products, so the depth pyramid, the occlusion metadata, SSAO and Opaque read what they added. A frozen plan is held to that. Such a pass must follow the `DepthNormalPrepass` entry, and the `DepthPyramid`, `OcclusionMetadata`, `Ssao` stages and `Opaque` must follow it (`FrameError::StockOrder`). The last prefix entry (prepass or game pass after it) that writes a depth completes it: a read of Opaque's depth before that entry is `FrameError::IncompleteDepth`.
+`GamePlace::AfterDepthPrepass` passes belong to the depth prefix: they load and write the prepass's depth and colour products, so the depth pyramid, the occlusion metadata, SSAO and Opaque read what they added. A frozen plan is held to that. Such a pass must follow the `DepthNormalPrepass` entry, and the `DepthPyramid`, `OcclusionMetadata`, `Ssao` stages and `Opaque` must follow it (`FrameError::StockOrder`). A pass may read Opaque's depth after the last prefix writer of that depth or the last Opaque writer. This also applies to native operations in `FrameEntries::Mixed`. An early read returns `FrameError::IncompleteDepth` naming the reader and the depth resource.
 
 A route that submits the depth prefix ahead of the frame (`PostChain::encode_geometry_prefix`) runs these passes inside it. The chain holds the features that draw them as prefix participants, registered with `PostChain::register_prefix`. Before encoding a prefix, the caller plans them into the prefix's pass list with `PostChain::plan_prefix_features` and orders the list. `encode_geometry_prefix` then prepares and draws only those participants beside the borrowed prefix features, parks every other retained feature, and restores them in registration order. In the frame that completes the prefix, a participant whose declared entries the prefix completed is neither prepared, committed nor drawn again. A participant whose entries the prefix did not all complete runs as usual, as it does in every frame drawn whole. A participant that plans no pass into a prefix takes no part in it: `plan_prefix_features` keeps no declaration for it, so the prefix parks it like any other retained feature, and the frame prepares, commits and finishes it as usual, as it does in a frame without a prefix. A caller that cannot encode the prefix it planned (its list cannot be ordered, or preparing its own features fails) drops the kept declarations with `PostChain::discard_prefix_plan`, so no later prefix encodes with them; `has_prefix_plan` reports whether any are kept. Tests: `frame/prefix_participant_tests.rs` and, in `render-scene`, `tests/game_passes/prefix_idle.rs` and `src/compositor/game/inputs_tests.rs`.
 
@@ -106,20 +121,139 @@ The views such commands write are declared by the plan with `AttachmentView::wit
 
 ### Compute passes
 
-Work a feature prepares in `prepare` and stages with `record_prepared` runs before the frame's first pass. Compute work that reads what a pass of the frame writes, and that a later pass reads, runs in a compute pass of the pass list instead. `PassDeclaration::compute_pass(slot, occurrence, writes)` declares one: an entry with no attachments whose `compute` lists the `StorageWrite`s (resource, format, extent) it makes through storage images. It is an entry like any other, so it shares its role's occurrences with the render passes of the role (`DuplicatePass` for a collision), and it is validated in its place in the list: the reads its features declare in `FeaturePass::reads` need an earlier producer (`MissingProducer`, `LoadAfterDiscard`), a read of one of its own writes is `AttachmentHazard`, a write named twice or of a stock product written once per frame (the snapshots, the post-water depth) is `AttachmentHazard`, an attachment of the pass, an empty write or a feature that declares attachment formats in it is `AttachmentContract`, a write an operations group makes is `OffscreenWrite`, and each write needs a single-sampled view of a `STORAGE_BINDING` texture with its format and extent (`AttachmentView`). After the pass its writes are producers, as an attachment that stores is, and the stock compile versions them as storage writes, so the capture the frame belongs to owns them before the pass is encoded.
+Work a feature prepares in `prepare` and stages with `record_prepared` runs before the frame's first pass. Compute work that reads what a pass of the frame writes, and that a later pass reads, runs in a compute pass of the pass list instead. `PassDeclaration::compute_pass(slot, occurrence, writes)` declares one: an entry with no attachments whose `compute` lists the `StorageWrite`s (resource, format, extent) it makes through storage images. It is an entry like any other, so it shares its role's occurrences with the render passes of the role (`DuplicatePass` for a collision), and it is validated in its place in the list: the reads its features declare in `FeaturePass::reads` need an earlier producer (`MissingProducer`, `LoadAfterDiscard`), a read of one of its own writes is `AttachmentHazard`, a write named twice or of a stock product written once per frame (the snapshots, the post-water depth) is `AttachmentHazard`, an attachment of the pass, an empty write or a feature that declares attachment formats in it is `AttachmentContract`, and each write needs a single-sampled view of a `STORAGE_BINDING` texture with its format and extent (`AttachmentView`). After the pass its writes are producers, as an attachment that stores is, and the stock compile versions them as storage writes, so the capture the frame belongs to owns them before the pass is encoded.
 
 A feature stages the work in `prepare` with `PrepareContext::record_in_compute_pass(entry, label, access, commands)`, for commands with a compute form (such as render-program's `PreparedDispatch`); `access` names what they read and write among the frame's views. A write must be one the pass declares (`UnplannedWrite`), named once in `access` (`RepeatedPreparedWrite`); several commands of the pass may write one subresource. A read must be one the pass's features declared, or a subresource commands staged earlier in the same pass write, since each dispatch of a compute pass reads what the ones before it wrote (`MissingProducer` otherwise, `AttachmentHazard` for a read the same commands write), and the views the commands report writing must be the ones `access` names (`PreparedWriteMismatch`). An entry that is a render pass, or a compute pass a completed geometry prefix encoded, is `NotComputePass { label, entry }`, an entry the plan lacks `MissingPass`, commands without a compute form `NotComputeWork { label, entry }`, and a declared write no commands staged is `UnstagedWrite` when preparation closes. The executor opens one compute pass at the entry's place, labelled and timed as `PassId::Geometry(entry)`, after the operations groups positioned before it, and records the staged commands in staging order with `PreparedCompute::record_in_pass`, as the preparation's run of compute work is recorded. Tests: `src/frame/compute_tests.rs` (validation on a no-op device, and a chain on it that records a render pass, the staged compute work and a render pass in that order, with every staging refusal).
 
 ## Typed operations
 
-`contracts::TypedOperation` lists work for the executor: raster passes with checked draw packets (`TypedWork::Draws`), fullscreen draws, compute, resolves and copies. `ResourceRegistry::compile_operations` checks the whole list before anything is encoded: every operation declares its texture and buffer uses, each write takes the next version of the subresource it writes, and each read names the version it reads. A read without a producer, a read of a stale version, overlapping incompatible access, a missing usage flag and a stale or leased-out allocation are `ContractError`s. `CompiledOperations::encode_checked` encodes the list in order and `PassId::Operation` names each operation in the frame's timing.
+Call `CompiledOperations::resource_intervals` with the current registry to inspect first and last uses, peak simultaneous allocation count and disjoint frame-local pairs. See [typed operations](../../dev-docs/rendering/typed-operations.md).
+
+`contracts::TypedOperation` lists work for the executor: raster passes with checked draw packets (`TypedWork::Draws`), fullscreen draws, compute, resolves and copies. `ResourceRegistry::compile_operations` takes ownership of the operation vector and checks the whole list before anything is encoded: every operation declares its texture and buffer uses, each write takes the next version of the subresource it writes, and each read names the version it reads. A read without a producer, a read of a stale version, overlapping incompatible access, a missing usage flag and a stale or leased-out allocation are `ContractError`s. `CompiledOperations::encode_checked` encodes the list in order and `PassId::Operation` names each operation in the frame's timing.
+
+`CompiledOperations::last_texture_writer` borrows the checked view of the last write to a texture, mip and layer and returns its operation index and ID. Reads leave the writer unchanged. A final discard returns `None`. A draw-free `Draws` pass that loads and stores the cell, such as a depth-only clear, also leaves the writer unchanged.
+
+Call `packet.unused_outputs(&registry, &external_keys)?` before retirement to investigate redundant work. Supply every local key visible outside the packet. See [typed operations](../../dev-docs/rendering/typed-operations.md).
+
+Cloning `CheckedBindings` shares the native group and immutable descriptors, including dynamic offsets and effective buffer ranges.
+Compilation still checks declared uses and versions, and checked encoding still validates live resource identity and leases.
+Buffer version validation tracks the current byte ranges for each allocation and generation within the ordered list.
+Reads allocate no range storage and require the declared version across the entire range, using the imported initial version for unwritten gaps.
+Writes must advance the version of every initialized byte they cover.
+A write preserves the ranges outside its bounds and joins adjacent ranges with the same version.
 
 Four additions serve a provider that draws with pipelines it did not author here, such as `worldrunner-render-program`'s offscreen work:
 
 - **`CheckedDraw::rebind(bindings, geometry)`** makes another draw of a draw's pipeline. `CheckedDraw::with_geometry` creates the pipeline every time, which a provider that draws hundreds of meshes with a few programs cannot afford. The new bind groups must have the same layout entries in the same order, the geometry the same number of vertex streams, and a strip topology keeps requiring the pipeline's index format. Ranges and counts are checked as for a new draw. A mismatch is `ContractError::Pipeline`, a range past a buffer `ContractError::Range`. Tests: `operations_rebind_tests`.
 - **`TypedWork::Fullscreen { vertices: Some(FullscreenVertices { streams, count }) }`** draws `count` vertices reading the streams, stream `n` in vertex slot `n`. A fullscreen pipeline whose vertex stage has inputs could not be used before, because the operation drew three vertices with no vertex buffer. Each `VertexStream` gives its view, stride and the extent one vertex reads. Streams are checked like those of a draw packet: a vertex buffer usage, four byte alignment, `count` vertices inside the slice (`ContractError::Range`), and a declared `BufferUseKind::Vertex` read in the operation's `buffers` (`ContractError::Binding`). `vertices: None` is the three-vertex draw as before. Tests: `operations_fullscreen_streams_tests`.
 - **`ResourceRegistry::compile_operations_with_reads(device, operations, reads)`** also checks sampled reads that follow the list in work it does not contain, such as the draws of a stock pass that sample what the list rendered. Each read must name the version the list leaves, so a read of something no operation wrote, of a version a later operation replaced or with another access or kind is an error. The encode checks the read views again. Tests: `operations_reads_tests`.
-- **`TimingState::encode_checked(compiled, registry, encoder)`** encodes a compiled list with the frame's pass timer, which lives in the post chain. A host holding the chain's `TimingState` can then have its operations stamped between `begin_timing` and `finish_timing` like the chain's own passes. Without a timer the list is encoded unstamped. Tests: `timing_operations_tests`.
+
+Inspect `packet.dependency_graph().to_dot()` for authored order and resource hazards. This diagnostic runs only on request. See [resource contracts](../../dev-docs/rendering/resource-contracts.md).
+
+## Object contour composite
+
+`ContourComposite::new` retains one admitted slot's R8Uint mask, validated
+`SceneContours` table and frame uniform. `append` adds a fullscreen stage to a
+caller-owned `StageSet`, like `BloomPyramid::append`. Supply a single-sample D2
+float colour source and an explicit destination format/target. The caller places
+it after tonemapping and grading, before display AA, sharpening and upscaling.
+`ToneMapOutput` inserts contours after its tone/grade pass, in both its
+effects-enabled and its fixed-exposure schedule. The existing output overlay
+remains last.
+
+Styles contain display sRGB RGB and linear opacity in millionths. The stage
+converts display-linear scene RGB to sRGB for blending, then converts back before
+the existing display-linear filters and attachment transfer. `AlphaOver` is
+`(1-a)*scene+a*colour`; `Additive` is `scene+a*colour`. Scene alpha is unchanged.
+RGB above one is extended display headroom, subject to the destination format's
+clamping. Contours do not bloom, influence exposure metering, or enter TAA history.
+
+For every mask texel, every MSAA sample votes, including zero. The ID with most
+votes wins; lower IDs win ties. Integer IDs are loaded, never interpolated.
+Post pixel q maps to `floor((q+0.5)*render_extent/post_extent+jitter_pixels)`;
+outside the mask is zero. Jitter is in render pixels, +y down. Pass the projection
+jitter when TAA has unjittered the colour grid and zero otherwise.
+
+Outer radius is `size*working_height/reference_height`. At pixels with no ID,
+bounded disk dilation considers each seed only inside that seed's own radius,
+then chooses shortest distance, lowest ID, and lexicographic (x,y) seed position.
+Coverage is `smoothstep(-0.5,0.5,radius-distance)`, a one-working-pixel fade
+centred on the eligible boundary. Boundary pixels receive half coverage, so a
+one-pixel radius remains visible.
+Same-ID objects merge.
+
+### Gather cost and viewport limits
+
+The exact gather covers the viewport, with a square `(2R+1)^2` ID search at almost
+every background pixel before each candidate's disk eligibility check. For a small
+selected object at 1920x1080, radius 3 implies about 101.6 million `id_at` calls;
+radius 32 implies about 8.76 billion. At 3840x2160 with reference height 1080,
+authored radius 32 scales to 64 and implies about 138.0 billion calls. These are
+source-level work counts excluding viewport-edge savings, not measured timings.
+Each call performs MSAA voting with `S*(S+1)` logical texture loads before compiler
+reuse. Interior bands add a square search on filled pixels. The bound includes
+all configured styles, so an unused wide style also increases background work.
+
+Planned acceleration restricts work to conservative selected-object rectangles,
+bounds radius by live styles, and resolves/votes IDs once rather than inside every
+gather, while preserving the exact winner rule. None of those optimizations is
+implemented. Measure this path at the intended resolution, MSAA and radius before
+enabling it in a performance-sensitive preset. The ID producer clips to the
+viewport and ordinary camera selection; padded/offscreen seeds are unsupported,
+so wholly offscreen objects cannot contribute an onscreen halo.
+
+### Interior composition and frame ownership
+
+An interior pixel keeps its own ID's style. Fill first mixes symmetric horizontal
+R/B aberration samples, accepting displaced colours only when their nearest
+mask texel has the same ID. Displacement is rounded to a working pixel. It then
+alpha-blends filler and an interior band against the nearest different-ID texel,
+using the same boundary coverage equation. Effect strength scales both opacities
+and aberration. Grain multiplies opacity by `max(0,1+grain_strength*hash)` with
+a symmetric discrete hash in [-1,1]. Interlacing multiplies odd reference rows
+by `1-interlacing_strength`. Pulse scales fill strength and outline opacity:
+`((1-cos(2*pi*(time%period)/period))/2)^power`, or one for period zero.
+
+`prepare` copies integer animation milliseconds and jitter through an immutable
+encoder-ordered upload. Wall time is not used; a paused animation clock pauses
+pulse and grain. Zero pulse, absent fill and zero effect strength return the
+original scene without an RGB transfer round trip. Zero grain, interlacing,
+aberration and blend opacity leave their respective operations unchanged.
+
+`PostChain::set_contours` rebuilds only the admitted slot when its mask allocation
+or style table changes. It retains temporal parity and exposure history, leaves
+other slots alone, and removes contour stages/resources on `None`. Call it on
+every stock frame, including an empty one. No members means no contour allocation
+or stage and unchanged output. `StageFactory::build_contours` supplies the
+insertion point; custom factories must implement it explicitly. Size/configuration
+replacement clears mask bindings, which the next stock frame supplies again.
+
+The GPU fixtures in `contour::gpu_tests` cover rings, fill, touching IDs, MSAA,
+output mapping and disabled identity. Additional pixel oracles cover fractional
+alpha-over/additive display blending on nonblack colour, nonzero jitter with a
+reduced mask, interior bands and same-ID merging, fixed-clock grain/interlacing,
+same-ID aberration on nonuniform colour, and mixed-radius eligibility. Disabled
+identity uses nonuniform colour and alpha. These fixtures require GPU execution;
+compilation alone does not verify their expectations. Multiple tone curves and
+exposures and two-nonzero-ID MSAA ties still lack GPU fixture coverage.
+
+The render-scene test
+`draw::tests::contours::composite_tests::gpu_contour_composite_outlines_visible_members_and_leaves_the_rest_unchanged`
+renders a member through the stock frame and checks the outline pixels, the pixels
+beyond it and the removal of the composite when the last member goes. The ignored measurement
+`draw::tests::contours::composite_tests::gpu_contour_moving_camera_taa_shimmer_probe`
+prints mean, maximum and per-pixel temporal variance of the outlined-minus-plain
+blue channel over sixteen jittered TAA frames with camera translation. This raw
+motion-plus-jitter statistic includes ordinary motion of a stable ring and does
+not isolate shimmer. Background subtraction does not compensate outline motion.
+The probe has no warm-up, fixed-camera jitter control, motion-compensated reference
+or saved moving captures. It asserts finite metrics and a nonempty contour, with
+no visual acceptance threshold; it cannot establish acceptable temporal appearance.
+
+Contour storage is reserved for three active slots at the post extent
+(`HdrPostSettings::post_extent`), the grid the tone pass writes the contour input on.
+The inventory does not allocate resources for inactive slots.
+
 
 ## Stock HDR effects
 
@@ -163,11 +297,10 @@ with a normalized nine-tap binomial kernel, and upsamples with the same
 separable 3x3 tent. Each upsample averages its local and coarser levels,
 preserving constant radiance instead of multiplying brightness by pyramid
 depth. Bloom uses Rgba16Float intermediates and adds before the selected tone curve.
-NaN, infinities and negative channels contribute zero to metering and bloom.
-Positive infinity remains a white highlight in direct output but does not
-spread into neighbours or enter histogram arithmetic. Finite half-float
-highlights remain eligible. This extends the existing output special-value
-policy to finite statistical/filter inputs without changing direct tone mapping.
+Metering and bloom prefilter cap positive overflow at 65,504 when they read
+scene colour. NaN, negative radiance and negative infinity contribute zero.
+For multisampled scene targets these readers use the fixed-function resolved
+colour. The cap does not change individual samples before the hardware resolve.
 
 `ToneMap::Reinhard` retains `x/(1+x)`. `ToneMap::Filmic` applies
 `clamp(x*(a*x+b)/(x*(c*x+d)+e),0,1)` with `(a,b,c,d,e) =
@@ -178,9 +311,12 @@ component-wise fit, without ACES color-space transforms. `aces.rs` owns the
 coefficients used by both shader generation and CPU references, including the
 unclamped bloom bright-extraction curve. Bloom is added before exposure, then
 the selected curve runs before the attachment's single sRGB encoding. Negative
-radiance and NaN map to zero; positive infinity maps to one. Zero exposure maps
-all radiance to zero. `ToneMap::evaluate` provides the display-linear CPU reference;
-`ToneMapOutput::evaluate` retains its existing Reinhard semantics.
+radiance and NaN map to zero; positive infinity and values above 65,504 read as
+65,504 before exposure. Zero exposure maps
+all scene radiance to zero. `ToneMap::evaluate`, `ToneMapOutput::evaluate` and
+`ColorGrading::evaluate` apply the same 65,504 cap to scene input before exposure.
+In the graded path, the CPU reference sanitizes its bloom argument. The shader
+adds the filtered bloom as read, scaled by bloom intensity.
 
 FXAA uses `(R + 2G + B) / 4` as its luminance proxy. `HdrPostSettings::resolve` is
 `PostResolve::Fxaa(FxaaSettings { strength, quality })` to enable it. `strength` is
@@ -449,7 +585,10 @@ and its own timing slot. Its input is the display-referred image between tone ma
 output, so the same intermediate rules apply: a resolve that feeds CAS writes an `Rgba16Float`
 texture, and so does tone mapping when the resolve is `None`. The FXAA, SMAA and CMAA2 intermediates
 are unchanged when CAS is off. With an upscale, CAS writes an `Rgba16Float` texture that the
-upscale reads. The allocation budget counts that one extra intermediate.
+upscale reads. With active FXAA, CAS and spatial upscaling, FXAA finishes reading the
+tone target before CAS overwrites it. Each frame slot retains two render-sized half-float
+textures for this sequence. The budget counts those two once each. Native RCAS, temporal
+reconstruction and other resolves keep their existing allocations.
 
 For each pixel the filter reads itself and its four neighbours. The green channel gives the local
 minimum and maximum; the headroom to black or white divided by the maximum, square-rooted, is the
@@ -1050,6 +1189,9 @@ pass, so it has no timing slot). One `Rgba16Float` history texture per render si
 frame-slot stage sets, so the history is the previous frame whichever slot ran it and however many
 frames are in flight. A resize replaces it, and settings without TAA release it. The shader ignores
 the history while the block says it is invalid, so no clear is needed.
+Native TAA and temporal upscaling cap resolved RGB at 65,504 after the blend, before writing
+half-float history. Catmull-Rom and Lanczos can overshoot even with capped inputs. Alpha and
+native linear-depth history keep their own cleanup rules.
 
 `taa resolve` also binds an object-motion residual at `@binding(5) velocity` (`taa_gpu::Inputs::velocity`
 with `velocity_samples`). The format is `Rg16Float`; the value is the object-only residual in

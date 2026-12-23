@@ -130,7 +130,7 @@ their bytes, so a clone can still be prepared and drawn. The conversion makes no
 claim about process memory: reclaiming memory needs every holder of the sources to
 drop them. Retained-host release, upload staging and material bind groups do not
 use this conversion yet.
-Opaque and alpha-masked materials, metallic-roughness lighting, exposure, and
+Opaque, alpha-masked and blended materials, metallic-roughness lighting, exposure, and
 explicit single-map and cascaded directional shadows are implemented. Each recorded
 frame retains the census entry for the shadow-map generation it uses: cancellation
 releases that hold, while submitted work keeps the generation counted until GPU
@@ -217,8 +217,14 @@ The remaining authored bytes upload directly, without resampling. Missing policy
 or unknown adapter memory leaves the chains unchanged. If the maximum reduction
 still exceeds the budget, that maximum is used and `TierChoice::fits` is false.
 
-`TierChoice` reports dropped levels and eligible authored/kept bytes;
-`saved_bytes()` is their difference. Byte estimates use the census arithmetic,
+`TierChoice` reports dropped levels, eligible authored/kept bytes, the budget
+and the `other_resident` bytes it counted; `saved_bytes()` is the authored/kept
+difference. `PreparedScene::resident_bytes_besides_textures` gives a caller the
+bytes a scene allocates besides its material textures (meshes, skin palette,
+environment storage and preparation, terrain layer sources, the terrain page
+pool's budget and the scene's declared program storage), and
+`DirectionalShadowSettings::depth_map_bytes` the shadow depth map, so both can be
+counted before upload. Byte estimates use the census arithmetic,
 including all cube faces and block-compressed mip levels. Allocations absent from
 `other_resident` and driver overhead remain outside this estimate.
 
@@ -239,12 +245,34 @@ The tests are in `src/draw/tests/program_frame*`. `player_program_and_scene_gpu_
 
 ## Dynamic quads on the program runtime
 
+Quad tints use finite, nonnegative RGB (including values above one) and opacity
+in `[0, 1]`. Canvas extraction supplies a drawable tint without changing the
+colour a script reads back. The renderer still rejects invalid submissions
+and reports the quad index and the four rejected channels.
+
 `SceneGpu::set_dynamic_quads` and `SceneGpu::set_dynamic_contribution` reject
 `DynamicQuad::corner_colors: Some(_)` with `DynamicError::CornerColorsRequireRetainedUi`
 before allocating contribution resources, regardless of the quad's `overlay` flag.
 Corner colours require the retained UI overlay path.
 
 The overlay also draws render textures a host owns. `UiOverlay::from_presentation` gives each `UiTexture::Target` a slot (`UiOverlay::targets` lists them) and numbers it after the overlay's own textures; it turns `v` over for such a draw, because a render texture's first row is its bottom and a draw's texture rectangle starts at the top. `SceneGpu::set_ui_overlay` takes the host's `UiTarget`s for those ids (the device texture and sampler; `UiTarget::new` refuses by name what a quad cannot sample: not 2D, multisampled, not bound for sampling, depth or stencil, not filterable as float). A slot with no offered texture draws one transparent texel. The view of a target is level 0 of one layer. Offering another texture for an id means staging the overlay again. `src/compositor/overlay_target_gpu_tests.rs` checks the orientation against a stored image, the sRGB and linear formats against the same texel stored as an image, an unbound slot and a rebound texture.
+
+`UiDrawList::back_buffer_rect` samples the post-tonemap display at the rectangle's painter
+position. A frame with one of these draws composites into an internal display-format
+texture. Each blur downsamples that texture and applies a separable Gaussian into reduced
+scratch textures, then composites the result using the tint, clip and optional nine-slice
+mask alpha. All slices share one capture. A later blur reuses that capture only if its
+filter parameters match and no draw has been recorded to the display since the capture.
+Fully clipped draws do not invalidate it. The overlay records draws in one render pass
+until a fresh capture is needed, including any ordinary draws after a blur. A final
+fullscreen pass clears the provided output to transparent, copies the completed frame
+with nearest sampling and stores it. Without a blur draw the
+post chain and overlay write directly to the output. The Linux single-pass overlay trace
+covers only those direct-output frames.
+Each back buffer reuses horizontal and vertical Gaussian stride bindings by exact blur radius.
+If the cache exceeds 32 pairs, it drops radii absent from the current frame.
+A change in output size or format replaces the back buffer and its cache.
+
 
 Dynamic quads, native sprites and tilemaps, and UI glyphs routed into the world draw with the scene shader's `vs_unlit` and `fs_unlit`. That material is a `render-program` graphics program over the unchanged scene WGSL, and `ScenePipelines` no longer builds a pipeline for it. The runtime builds the pipeline for the pass it is given, with straight alpha over location zero, `LessEqual` depth without a depth write, no culling and an empty write mask on every other colour attachment, so the velocity and reflection targets of a pass keep what other materials wrote. Plain, SSAO, velocity and SSR pipeline sets, `Rgba8UnormSrgb` and `Rgba16Float`, and any sample count the pipelines were built for take the same material.
 
@@ -253,6 +281,10 @@ The runtime borrows what the scene already owns, by semantic: the slot's 320-byt
 Staging quads prepares a draw for each frame slot, which can fail and allocate, beside the buffers' upload. `encode_scene` and `ShadowedScene` prepare the quads for a pass the staging pipelines did not describe, if there are any, and retain the staged draws on the frame before the pass opens. Recording is state setting at the position in the pass where the quads draw: objects, terrain, sky and celestial meshes, then quads. The staged quads own what they lent through a `Keepalive`, so replacing or clearing them while a frame that recorded them is unfinished leaves the buffers alive until that frame is cancelled or completed on the GPU.
 
 The scene's pass does not clip: `DynamicQuad::clip_rect` splits draws there and is applied only by the retained-UI overlay. The overlay keeps its own fixed pipeline (`vs_ui_overlay`, `fs_ui_overlay`) over the same staged quad buffers, with a material bind group per draw and a scissor per draw taken from the clip rectangle (clamped to the output, flipped to the top-left origin, skipped when nothing is left). Its draw returns the calls and instances it recorded for the UI pass statistics. `scissor_rect` in `src/dynamic/gpu.rs` holds the scissor's arithmetic. `src/dynamic/capture_tests/clipping.rs` draws partial, disjoint, full, oversized, outside and mixed clip rectangles in every target set through the scene's pass and requires each attachment to equal the same quads drawn without clip rectangles in the same run. It draws the same cases through the overlay's own pipeline and requires the overlay to draw exactly when something is left inside the scissors, to leave the output as the unclipped quads make it when the clip is the whole target, and, for one quad over the whole target, to keep the pixels inside the lower-left rectangle and nothing outside it.
+
+`SceneGpu::set_ui_overlay` keeps the overlay's layouts, samplers, transparent target texel and unchanged image payloads across publishes.
+It updates only the quad streams whose packed data changes and replaces a buffer if it no longer fits or an unsubmitted frame still needs the previous contents.
+`bind_ui_layers` changes the atlas bindings without re-uploading the overlay images.
 
 `src/dynamic/capture_tests.rs` draws quads, sprites and glyphs with this path under each target set above with the auxiliary attachments pre-filled, and requires the colour attachment to change and every other attachment to stay as it was. It prints a hash per attachment.
 
@@ -314,16 +346,18 @@ Lit objects, foliage and impostors draw through `render-program` in the forward 
 
 ## Player offscreen operations
 
-`SceneGpu::admit_offscreen` carries an `AdmittedOffscreen` from
+`SceneGpu::offer_program_entries` carries an `AdmittedOffscreen` from
 `worldrunner-render-program` into the next frame encoded with this scene:
 camera renders into render textures, `Graphics.Blit` material passes and texture
 copies, already checked by the render-post executor's contract as
 `TypedOperation`s. `FrameEncoding::encode_scene` and `FrameEncoding::encode_shadowed`
 take this work before validating the scene's admitted draws. On an accepted
-frame, the same executor records the offscreen operations before the stock passes,
-on the frame's encoder and in its submission. With timing configured, each
-operation is a `PassId::Operation` at the head of `FrameTiming::passes`, ahead of
-the stock opaque pass.
+frame, the same executor borrows the admitted packet's operations and records
+them before the stock passes or game-screen composite, on the frame's encoder
+and in its submission. The feature declarations are borrowed from their existing
+slice. With timing configured, the operations appear as `PassId::Geometry`
+entries with consecutive `GameProgram` occurrences at the head of
+`FrameTiming::passes`.
 
 A draw admitted with `admit_programs` can sample a render texture that the offscreen operations write, in the stock opaque pass. The host names that read when it builds the offscreen frame (`OffscreenFrame::later_reads`), and the executor checks it as a sampled read of the version the frame leaves, so a read before any write or of a range a later operation overwrites fails at admission by name, before anything is recorded.
 
@@ -354,7 +388,7 @@ top, matching the bottom-first row order of the player screen.
 
 Place the composite at the existing opaque entry and omit the stock opaque feature
 from that authored plan. Add UI at a later entry that loads the same target. Plans
-without a registered composite retain their existing behavior. A current-frame writer exports the screen through a `FrameOperations` group
+without a registered composite retain their existing behavior. A current-frame writer exports the screen through authored `GameProgram` entries
 positioned before the composite. It must supply the matching retained view. A retained view can also supply the last
 submitted screen in a frame without a current writer. Operation, composite and UI
 commands use the frame's encoder and submission authority. Unsupported source or
@@ -367,10 +401,33 @@ Mesh and impostor scalar selectors use direct component indexing with uniform in
 without selector-dependent fragment branches or additional pipelines. The shared
 material uniform is 576 bytes: its first 448 bytes retain their layout, followed
 by four 16-byte surface index slots and four packed-atlas index slots. Each slot's
-first signed integer is an offset from the default component; the rest is padding.
-Default uniform tails stay zero, and selection performs no arithmetic on texels. Forward and material metadata sampling share these selectors. See the
+first signed integer is an offset from the default component. The final surface
+slot holds the optional emission RGB in its last three words, with a presence bit
+in the material flags. The other spare words remain padding. Default uniform tails
+stay zero, and selection performs no arithmetic on texels. Forward and material
+metadata sampling share these selectors. See the
 [material channel contract](../render-plan/README.md#material-scalar-channels)
 for defaults, map roles and typed admission errors.
+
+In WGSL, `material.self_illumination_channel` replaces `material.scalar_channels[3].x`
+at byte 496. The selector and the following packed-atlas slots keep their offsets.
+
+The `emission_color` field changes Rust source compatibility for exhaustive
+`MaterialUniform` literals. Use `MaterialUniform::from_material` to copy the
+colour from a `SceneMaterial`, or specify `emission_color: None` in a literal
+for legacy albedo-modulated emission. The GPU uniform is still 576 bytes.
+
+Stock forward mesh, impostor and celestial shading add emission before fog and
+exposure. With an explicit colour, a finite emission mask sample multiplies that
+colour instead of albedo. The packed atlas emission lane takes precedence on
+packed impostors. If the effective mask value reaching the WGSL guard is NaN or
+infinite, it contributes zero emission for any explicit RGB. A nonfinite source
+texel can still produce a finite effective mask. Explicit black contributes zero
+regardless of the mask. Without a map or lane, an explicit colour emits
+constantly. Materials without an explicit colour retain albedo-modulated
+emission. This adds no texture sample, binding, pipeline variant or uniform
+bytes.
+Decals refuse emission colour with `FrameError::UnsupportedEffect`.
 
 DDS DXGI formats 98 and 99 upload as BC7 UNORM and BC7 sRGB without CPU decoding,
 including supplied mip tails. Layered terrain source arrays accept both BC7
@@ -545,13 +602,31 @@ producing zero weight. Box edge fade and material alpha scale the resulting weig
 
 The write mask gates albedo, normal and roughness/metalness independently.
 RGB scales affect only written albedo; all written channels share the same
-weight. Unwritten channels retain the receiver values. `ReceiverWorld` normal
-correction operates in world space independently of these controls.
+weight. Unwritten channels retain the receiver values.
+
+The default `Projection` frame normalizes the inverse-transpose axes of an
+orthogonal hull before ordering them for the projection axis. This preserves the
+stock normal correction bit for bit, including for unequal axis lengths. For a
+sheared hull, it builds a perpendicular frame from the authored U direction and
+the projection face normal, preserving the hull's handedness. `ReceiverWorld`
+corrects the normal in world space without using the placement basis.
+
+Placed decal textures are grouped independently for albedo, normal and
+roughness/metalness by format, width, height and mip count. Each group keeps the
+original texels and full mip chain. A channel supports at most two shapes, and
+CPU preparation rejects a third with `decal channel exceeds two texture shapes`.
+The device must expose 20 sampled textures per shader stage to bind the second
+set of arrays alongside the existing forward effects. A lower-limit device
+still supports one shape per channel and rejects two with
+`decal channel shape arrays exceed device texture-stage budget`.
 
 The uniform has a 16-byte header and 160-byte volumes. In `selection.x`, bits
 0..1 select receivers, 2..21 hold the alpha cutoff and 22 enables its test.
 In `selection.w`, bits 0..7 and 8..15 hold normal and surface layers, 16..18
 hold the inverted write mask, 19 selects `ReceiverWorld` and 20 selects `OpacityEdge`.
+Bits 21 through 23 select the albedo, normal and surface arrays, respectively.
+`selection.y` carries the albedo layer. Optional channels encode layer plus one;
+zero means no map, and each optional array supports at most 255 layers.
 
 ## Editing resident placements
 
@@ -838,6 +913,9 @@ within a blend band. Single-box output can change when caster fitting extends
 depth, and projection changes do not promise byte-identical rendering. Normal
 bias remains in world metres.
 
+With depth fitting enabled, visible blended mesh bounds expand the fitted receiver range.
+This uses the camera selection independently of shadow casting and depth writing.
+
 ## Explicit HDR frame profile
 
 `FrameRenderer::hdr` compiles a fixed scene-exposure profile into the retained
@@ -849,14 +927,20 @@ camera depth attachment. Resizing builds colour, depth and output bindings befor
 replacing the live generation; a rejected extent leaves the old generation usable.
 
 Geometry retains unexposed linear radiance, including values above one. Output
-first resolves stored colour samples, then applies the scene contract's linear
-`exposure_micro / 1_000_000` multiplier. Component-wise Reinhard maps
-`x = max(radiance, 0) * exposure` to `x / (1 + x)`. `ToneMap::Filmic` applies
+uses the fixed-function hardware resolve for multisampled colour. Individual
+additive fragment outputs are bounded, but fixed-function additive blending can
+overflow the half-float attachment when it accumulates them. The renderer adds
+no per-sample saturation before resolve. If overflow survives the hardware
+resolve as positive infinity, a partially covered pixel can reach the same cap
+as a fully covered one. HDR post reads the resolved value (or the stored value
+at one sample), caps positive overflow there, and applies the scene contract's
+linear `exposure_micro / 1_000_000` multiplier. Component-wise Reinhard maps
+`x = clamp(radiance, 0, 65_504) * exposure` to `x / (1 + x)`. `ToneMap::Filmic` applies
 [the fitted ACES curve](../render-post/README.md#stock-hdr-effects)
 to the same exposed input. At this output boundary,
 negative radiance (including negative infinity) and NaN map to zero. Positive
-infinity, including half-float storage overflow, maps to the curve's limit of one.
-Zero exposure maps every radiance input to zero, including positive infinity.
+infinity and finite values above 65,504 read as 65,504 before bloom and exposure.
+Zero exposure maps all scene radiance to zero, including positive infinity. Bloom and vignette can still contribute to the output.
 WGSL does not guarantee that NaN and infinity survive texture loads or arithmetic.
 This policy is verified on Metal and the lavapipe Vulkan CI job, rather than guaranteed by the language.
 The final sRGB attachment performs the only output transfer conversion. No gamma
@@ -984,21 +1068,32 @@ The scene-viewer camera shadow policy drives it; `play` sets that policy from th
 presented camera's `renderShadows` (see `crates/play/README.md`).
 
 `DirectionalShadowSettings::refresh_policy` defaults to
-`CascadeRefreshPolicy::default()`: every cascade renders every submitted frame.
-An opt-in policy declares four frame intervals and periodic phases, a maximum
-number of ordinary non-near refreshes, a light-angle threshold in radians and
-an XY projection-motion threshold in texels. For example, intervals `[1, 2, 4, 4]`,
-phases `[0, 0, 1, 3]` and `max_non_near: 1` refresh the near layer each frame
-and stagger the three farther layers. Policy validation rejects zero intervals,
-out-of-range phases, invalid thresholds and periodic slots that exceed the budget.
-Unused cascade slots must also form a valid policy.
+`CascadeRefreshPolicy::default()`: every cascade is eligible every submitted
+frame. An eligible cascade redraws only when its map is out of date: a coverage
+cascade's fitted projection changed, a camera split's receivers left the
+rendered slice plus 32 texels of slack, its own terrain chunks differ from the
+chunks it was rendered with, or a wind-bent or skinned caster inside its light
+volume moves by at least one of its texels. Otherwise the retained map and its
+matrix are sampled again. A policy declares four frame intervals and periodic phases, a maximum
+number of ordinary non-near refreshes and a light-angle threshold in radians.
+For example, intervals `[1, 2, 4, 4]`, phases `[0, 0, 1, 3]` and
+`max_non_near: 1` refresh the near layer each frame and stagger the three farther
+layers. Policy validation rejects zero intervals, out-of-range phases, invalid
+thresholds and periodic slots that exceed the budget. Unused cascade slots must
+also form a valid policy.
 
 Initialization, explicit `invalidate_shadows`, changed settings or cascade
 layout, map resolution, target extent, caster membership, light direction beyond
-the threshold, depth projection changes and fitted XY motion beyond the texel
-threshold force immediate refresh. Forced refreshes bypass the periodic budget.
-Depth projection changes are conservative, including orientation changes affecting
-the depth row. Camera-split fits retain their existing stable texel snapping.
+the threshold, and a fitted cascade whose receiver square or near plane leaves its
+retained map refresh immediately. The fitted near plane is checked at all four
+corners to account for a tilted depth row, with a small floating-point tolerance;
+the receiver slice check already covers the far side. A fitted interval that stays
+inside the retained map does not refresh: the retained layer is sampled with its own
+matrix and depth bias, which keep the same world-space offset. Fitted motion that
+stays covered follows each cascade's periodic slot. A retained far map
+keeps its rendered matrix and depth bias until its slot or a correctness
+invalidation refreshes it. Camera-split fits retain their existing stable texel
+snapping.
 Each reused layer retains its last rendered matrix and depth bias; receiver
 uploads use those values together. Refresh evidence advances only on successful
 submission. Submit encoders in preparation order, as required by frame admission.
@@ -1006,7 +1101,7 @@ submission. Submit encoders in preparation order, as required by frame admission
 
 Caster insertion, removal and visibility edits change the membership generation.
 Transform animation may remain stale until the next periodic refresh unless it
-changes the fitted depth range. Hosts needing immediate animated shadows should
+moves the fitted depth interval outside the retained map's. Hosts needing immediate animated shadows should
 use the default policy or call `invalidate_shadows()` after their edits.
 Far-cascade reuse can produce visible temporal stepping and delayed occluder motion.
 
@@ -1092,13 +1187,20 @@ retained settings publication, including removal and consumer changes.
 
 ## Composing with the stock scene
 
-A caller outside the crate can draw its own passes around the stock scene and read what the stock scene produced. `compositor::prepare_stock_scene` takes the inputs `FrameEncoding::encode_scene` takes and returns a `StockSceneFeature`, an opaque `PreparedFeature` with `declaration()`, `plan()` and `frame()`. Clone the plan's passes and views, append the caller's own, save the declaration and frame uniform, then take `stock.take_offscreen_operations()`. Keep that owned work alive through encoding and pass `offscreen.as_ref().map(|work| work as &dyn FrameOperations)` as the head of `FrameRenderer::encode_frame`, with `FrameInput { uniform, shadow: None }` as its input and `PassPlan { passes, views }` over the extended lists as its plan. Borrow the stock feature mutably in a `BorrowedFeature` beside the caller's features for that call. The offscreen work is separate from `plan()` and can be taken only once; the executor records admitted camera, blit and copy work before the stock passes in the same frame. `encode_scene` follows this path with no caller additions. The feature owns the pipelines it selected and holds the scene exclusively until it is dropped, with no borrow of the renderer.
+A caller outside the crate can draw its own passes around the stock scene and read what the stock scene produced. `compositor::prepare_stock_scene` takes the inputs `FrameEncoding::encode_scene` takes and returns a `StockSceneFeature`, an opaque `PreparedFeature` with `declaration()`, `plan()` and `frame()`. Clone the plan's passes and views, append the caller's own, save the declaration and frame uniform, then take `stock.take_offscreen_operations()`. Keep that owned work alive through encoding and pass `offscreen.as_ref()` as the authored program input of `FrameRenderer::encode_frame`, with `FrameInput { uniform, shadow: None }` as its input and `PassPlan { passes, views }` over the extended lists as its plan. Borrow the stock feature mutably in a `BorrowedFeature` beside the caller's features for that call. The offscreen work is separate from `plan()` and can be taken only once; the executor records each admitted camera, blit and copy entry before the stock passes in the same frame. `encode_scene` follows this path with no caller additions. The feature owns the pipelines it selected and holds the scene exclusively until it is dropped, with no borrow of the renderer.
 
 Retaining or taking admitted offscreen work does not execute it. A `None` head in `encode_frame` records the stock draws without refreshing their offscreen inputs. Forward any returned work on the preparation encoder before the stock passes, or abandon the frame. The omission characterizations in `src/draw/tests/program_frame/offscreen/composition/omission.rs` cover both leaving work in the feature and taking it without forwarding; the parent test keeps the forwarded pixel, pass-order and single-submission control.
 
-A frame with screen-space metadata can also split off its depth and normal prepass. `FrameRenderer::stock_depth_prefix` takes a `PrefixScene` (the scene's `gpu` and the `pipelines` the suffix draws with) and returns a `StockDepthPrefix`; it refuses a renderer that has no metadata. It decides whether the colour draws write velocity before it plans, so a renderer under TAA lists the velocity target on its first frame as on any later one. `plan()` lists exactly the entries the prefix completes, `PassEntry::new(PassSlot::DepthNormalPrepass)` and `PassEntry::new(PassSlot::DepthPyramid(0))`, with their views. `encode` takes the same `PrefixScene` and a `PrefixContribution` (a `plan` and `features`), runs the prefix and appends the caller's own passes, views and features to it before the whole list is validated. A caller feature in a later entry reads the original device depth by declaring the prepass depth attachment of that plan, and reads the lit colour by declaring `scene color`; `PrepareContext::resource` gives it the views and `PrepareContext::completed_in_prefix` tells it which entries the prefix completed. `FeatureTarget::Depth` holds linear metres and is a different resource from the device depth.
+A frame with screen-space metadata can also split off its depth and normal prepass. The prefix prepares stock terrain and object silhouettes for metadata; the suffix prepares the lit colour, celestial and mesh blend pipelines. `FrameRenderer::stock_depth_prefix` takes a `PrefixScene` (the scene's `gpu` and the `pipelines` the suffix draws with) and returns a `StockDepthPrefix`; it refuses a renderer that has no metadata. It decides whether the colour draws write velocity before it plans, so a renderer under TAA lists the velocity target on its first frame as on any later one. `plan()` lists exactly the entries the prefix completes, `PassEntry::new(PassSlot::DepthNormalPrepass)` and `PassEntry::new(PassSlot::DepthPyramid(0))`, with their views. `encode` takes the same `PrefixScene` and a `PrefixContribution` (a `plan` and `features`), runs the prefix and appends the caller's own passes, views and features to it before the whole list is validated. A caller feature in a later entry reads the original device depth by declaring the prepass depth attachment of that plan, and reads the lit colour by declaring `scene color`; `PrepareContext::resource` gives it the views and `PrepareContext::completed_in_prefix` tells it which entries the prefix completed. `FeatureTarget::Depth` holds linear metres and is a different resource from the device depth.
 
 `FrameRenderer::capture_texture_keys` and `capture_effect_keys` give the write keys a capture needs when the prefix is submitted alone and the suffix prepared afterwards. When the game has a depth-prefix feature, the prefix also runs the game's passes after the prepass, so a host that submits a `StockDepthPrefix` in its own capture lists the keys `capture_effect_keys` returns for the game's targets in the prefix's write contract as well as the suffix's (see "Game passes after the depth prepass" below). A role stays a label: a read of an earlier resource must be declared and is checked like any other.
+For a stock scene suffix, call `FrameRenderer::capture_effect_keys_for_scene` with the same resident `SceneGpu` before beginning the capture.
+It includes the pre-alpha reflection depth write when stock mesh alpha and SSR need it.
+`capture_effect_keys` lists effect writes for suffixes without stock mesh alpha.
+Include `SceneGpu::instance_history_key` only in the colour suffix contract; the prefix and geometry uploads do not publish last-colour instance state.
+
+Stock frames use the resident placement summary to select alpha work.
+A blend material that no resident placement uses does not trigger material filtering, alpha shadow reads, or pre-alpha reflection planning.
 
 Caller attachment bindings include the current view's retained-content permission. Changing that permission on the same texture resolves the bindings again. A `Load` without an earlier producer requires `AttachmentView::with_retained_contents()` on the current frame's view; a previously cached retained view cannot authorize it. Refusal occurs before feature preparation or submission. The two permission transitions are covered in `src/compositor/frozen_tests/retained_permission.rs`.
 
@@ -1147,6 +1249,10 @@ A layer is recorded as written when the *last* attachment that wrote that exact 
 
 `GameTargets::is_written`, `view` and the imports a capture declares answer with the state the frame started with, in every segment of that frame: both segments of one owned capture, or one transaction. A segment of a fitted capture that is submitted first records what it wrote when it is submitted, and the segment after it still plans, loads and imports as the frame's first segment did, so a feature plans the same passes in both and a completed pass keeps the declaration the executor compared it with. A later frame, and a query made outside any frame, sees the published state.
 
+`FrameFeature::plan` receives the ordered view table as `&mut PlanningViews<'_>` from `worldrunner_render_post`.
+Pass it to each `GameTargets` planning call so the features share one resource index for the frame or depth prefix being planned.
+A feature can still append its own view with `push`; the frame validates those views with the rest of the plan.
+
 ```rust,ignore
 let passes = GamePasses::new().with(Arc::new(MyGame::new()));
 let mut settings = RendererConfiguration::new(size, format, ToneMap::AcesFitted);
@@ -1186,7 +1292,13 @@ A renderable colour target may carry a mip chain as well, which a game's passes 
 Tests: `tests/game_passes/render_mips.rs` (a two-layer, 4-mip R32Float target on a 16 by 16 extent whose layer 1 is built: one pass per mip reducing 2x2 blocks as the average or the minimum, every mip read back and compared with the CPU's values, a digest pass reading the whole chain, six frames over a persistent target that rewrite only some mips, three shadowed same-frame captures, and the refusals by name), `accounting.rs` (every mip charged, a format that cannot render refused) and the `targets_tests` unit module; the per-subresource frame checks are in render-post's `frame_mip_tests`.
 
 
-`GamePlace::AfterDepthPrepass` passes run after the depth/normal prepass (see below), `BeforeOpaque` passes immediately before Opaque, `AfterOpaque` before the contour IDs and opaque snapshots, `AfterOpaqueSnapshots` after the opaque snapshot passes and before the water and every other transparent pass, `AfterTransparent` before the reflection and screen-space tail, and `BeforePost` after every other pass of the frame (see "Drawing over the lit frame before post" below). The first game pass to write the frame colour or depth clears it; later game passes and Opaque load what was left, so stock objects compose with the game's output by depth. `PassTarget::of` also works for stock entries (`Opaque`, `DepthNormalPrepass`, `ShadowCasters(n)`) through `PassTarget::in_plan`.
+`GamePlace::AfterDepthPrepass` passes run after the depth/normal prepass (see below), `BeforeOpaque` passes immediately before Opaque, `AfterOpaque` before the contour IDs and opaque snapshots, `AfterOpaqueSnapshots` after the opaque snapshot passes and before the water and every other transparent pass, `AfterTransparent` before the late reflection and screen-space tail, and `BeforePost` after every other pass of the frame (see "Drawing over the lit frame before post" below). SSR reads final depth and resolves in `ScreenSpaceAfterTransparent` when the frame has no stock mesh alpha, including when a caller authors a `TransparentAlpha` entry. With stock mesh alpha, SSR reads `BeforeAlphaDepth` after water and resolves before the stock mesh blend pass. Stock water, snapshots, SSR and world procedural draws use the color and depth of `Opaque#0` even when an auxiliary Opaque entry comes first. The screen-space metadata prepass checks the color extent of that same entry. Without stock mesh alpha, a sole Opaque entry can use another occurrence. If several Opaque entries exist, include `Opaque#0` to identify the scene target. Stock water always uses `TransparentWater#0`, and only SSR with stock mesh alpha requests `BeforeAlphaDepth`. Set `RendererConfiguration::mesh_alpha` to draw stock blended meshes, including in fitted captures. With SSR enabled the configuration budget includes the pre-alpha depth snapshot. Encoding a stock blended scene without the capability returns `FrameError::MeshAlphaNotConfigured`. The first game pass to write the frame colour or depth clears it; later game passes and Opaque load what was left, so stock objects compose with the game's output by depth. `PassTarget::of` also works for stock entries (`Opaque`, `DepthNormalPrepass`, `ShadowCasters(n)`) through `PassTarget::in_plan`.
+
+`GameTargets::plan_pass` uses the same scene attachments for a game's frame colour and depth. Changing the stock attachments invalidates a cached game pass even if the auxiliary pass is unchanged. `AfterDepthPrepass` still uses the prepass attachments. `prepass_writes_frame_depth` compares the prepass depth with the selected scene depth.
+
+The stock builder chooses the snapshot and blend order above.
+In a caller-authored frozen plan, the caller owns the order subject to the ordinary frame checks and one stock mesh alpha rule: a later pass cannot both read reflection radiance and write the colour target the stock alpha pass drew into.
+This applies to stock and caller passes and typed program operations, and returns `FrameError::UnsupportedEffect("late reflection resolve with stock mesh alpha")`.
 
 `GameBuild::shadows`, a `FrameShadowHandle`, lends the stock shadow cascades of the frame in flight. The shadowed route publishes them when the frame's cascades are final (after any same-frame depth fit and refresh, before the ordinary features prepare), and only when the renderer has game features. `current()` returns `FrameShadows`: the cascade depth array view the stock casters wrote this frame, the comparison sampler the receivers use with it, and each cascade's `view_projection`, `split_distance` and `depth_bias`, with the selection rule, near distance, view-depth vector, blend, fade, normal bias and shadow strength the stock receivers apply, all from the receiver uniform the frame uploads. It refuses with `FrameInputError::OutsideFrame` when no frame is being prepared, and with `NotPrepared` when the frame in flight published nothing (an unshadowed route, shadows off, or a fit with no receivers); a later frame never receives an earlier frame's cascades. The view and sampler belong to the frame: read them in `prepare` and `draw`, never write through them and never keep them, because the next frame writes the same texture and a renderer replacement frees it. A game pass declares no read of the view: every game place whose feature may read the cascades runs after the shadow casters (except `AfterDepthPrepass`: a depth-prefix feature reads the lent terrain only; shadow, occlusion and environment inputs are `NotPrepared` there, see below), and `GamePassSpec::reading` refuses a stock resource such as `shadow depth` with `FrameError::AttachmentView`. Tests: `src/shadows/tests/game_shadows.rs` (including a scene that weakens the shadows to 0.8), `tests/game_passes/shadow_cascades.rs`.
 
@@ -1250,7 +1362,7 @@ In `prepare` the feature prepares its dispatches with the program runtime, bindi
 
 ### Resources a game's passes use
 
-A game's features own no GPU resource. `GameBuild::resources` is a `GameResources`, one per factory and renderer generation, shared by the factory's depth-prefix and ordinary features and released with the generation. It holds the program runtime the features build programs, sets and draws with (`runtime()`, made with the factory's `GameFeatureFactory::resource_budget`, zero by default) and the buffers, textures and samplers the game declares. `declare_buffer(&GameBufferDeclaration { label, usage, contents })` creates a buffer of the role `usage` names (`Uniform`, `Storage`, `Vertex`, `Index`, each also writable) holding `contents`; `declare_texture(&GameTextureDeclaration { label, format, size, dimension, mip_levels, texels })` creates a sampled texture (`D2`, `D2Array` or `D3`) of `mip_levels` levels holding `texels` or zeros (always zeros for a depth format and for a 3D texture deeper than one slice); `declare_sampler(&wgpu::SamplerDescriptor)` creates a sampler. Buffers and textures are counted in the memory census and in the runtime's ledger (`ProgramRuntime::hold_external`), so one budget bounds the declared resources and what the runtime allocates, in either order (`GameResourceError::Budget`). A texture the device cannot create, because its extent or layers pass the device's limits or it is a 3D texture of a depth format, is a `Declaration` refusal and creates nothing. The ledger counts a texture's bytes as they are (`AllocationSet::external`), so no buffer rule applies to them. The game addresses them by `GameBuffer`, `GameTexture` and `GameSampler` handles, which another store refuses (`Foreign`). It binds them with `import_buffer`, `import_texture` (through the declared view dimension) and `import_sampler`, which return render-program `Import`s, and draws from them with `vertex_input` and `indices` (a buffer of another role is `Usage`). `write(context, buffer, offset, bytes)` stages bytes into a buffer in the frame being prepared, in order with the frame's other uploads; a write outside the buffer or not four-byte aligned is `Write`. Declaring during `prepare` is allowed. `GameTargets::import(name, semantic)` gives a declared target as an `Import` through `GameTargets::sampled_view(name)` (every layer and mip). One level of one layer is imported by handle as a `D2` view of exactly that level: `import_texture_level(semantic, texture, GameLevel { layer, mip }, access)` for a declared texture and `GameTargets::import_level(name, semantic, GameLevel, access)` for a target, where `LevelAccess::Sampled` needs `TEXTURE_BINDING` and `LevelAccess::Storage` needs `STORAGE_BINDING` (a target declared with it; a declared texture is never a storage image). `GameTargets::import_level_array(name, semantic, GameLevel, access)` imports the same level as a one-layer `D2Array` view with the same range, for a binding declared as an array of 2D images (HLSL `RWTexture2DArray`), such as each image of a downsample kernel that binds every level of one chain; its range is that one layer, so it aliases a `D2` import of the same level and binds beside one of another layer (tests: `level_import_tests.rs` `a_level_for_an_array_binding_is_lent_as_a_one_layer_array_view` and `an_array_level_aliases_the_same_level_imported_as_2d_and_no_other_layer`, `tests/game_passes/compute.rs` `a_kernel_writes_levels_of_one_layer_through_images_it_declares_as_arrays`). Another store's texture is `Foreign`; an undeclared target, a 3D texture, a mip or layer outside the texture or target and a missing usage are `GameResourceError::Import`, naming the label and the cause, so a game binds one layer of a splatted page array, or writes one layer of a target from a kernel, without making a view (tests: `src/compositor/game/level_import_tests.rs` for the refusals, `tests/game_passes/level_import.rs` for a kernel writing layer 2 of a four-layer target with the other layers untouched, a pass loading exactly layer 1, mip 1 of a declared array, and a pass loading the layer a kernel wrote in the same frame through a one-layer import). Render-program's `prepare_external_set` builds the group of a set a game pass binds itself.
+A game's features own no GPU resource. `GameBuild::resources` is a `GameResources`, one per factory and renderer generation, shared by the factory's depth-prefix and ordinary features and released with the generation. It holds the program runtime the features build programs, sets and draws with (`runtime()`, made with the factory's `GameFeatureFactory::resource_budget`, zero by default) and the buffers, textures and samplers the game declares. `declare_buffer(&GameBufferDeclaration { label, usage, contents })` creates a buffer of the role `usage` names (`Uniform`, `Storage`, `Vertex`, `Index`, each also writable) holding `contents`; `declare_texture(&GameTextureDeclaration { label, format, size, dimension, mip_levels, texels })` creates a sampled texture (`D2`, `D2Array` or `D3`) of `mip_levels` levels holding `texels` or zeros (always zeros for a depth format and for a 3D texture deeper than one slice); `declare_sampler(&wgpu::SamplerDescriptor)` creates a sampler. Buffers and textures are counted in the memory census and in the runtime's ledger (`ProgramRuntime::hold_external`), so one budget bounds the declared resources and what the runtime allocates, in either order (`GameResourceError::Budget`). A texture the device cannot create, because its extent or layers pass the device's limits or it is a 3D texture of a depth format, is a `Declaration` refusal and creates nothing. A buffer the device fails to create, for lack of memory or past its limits, is an `Allocation` refusal under an error scope: nothing is held, and the declaration never panics on the unmapped buffer (test: `allocation_tests.rs` `a_buffer_the_device_cannot_create_is_refused_and_holds_nothing`). The ledger counts a texture's bytes as they are (`AllocationSet::external`), so no buffer rule applies to them. The game addresses them by `GameBuffer`, `GameTexture` and `GameSampler` handles, which another store refuses (`Foreign`). It binds them with `import_buffer`, `import_texture` (through the declared view dimension) and `import_sampler`, which return render-program `Import`s, and draws from them with `vertex_input` and `indices` (a buffer of another role is `Usage`). `write(context, buffer, offset, bytes)` stages bytes into a buffer in the frame being prepared, in order with the frame's other uploads; a write outside the buffer or not four-byte aligned is `Write`. Declaring during `prepare` is allowed. `GameTargets::import(name, semantic)` gives a declared target as an `Import` through `GameTargets::sampled_view(name)` (every layer and mip). One level of one layer is imported by handle as a `D2` view of exactly that level: `import_texture_level(semantic, texture, GameLevel { layer, mip }, access)` for a declared texture and `GameTargets::import_level(name, semantic, GameLevel, access)` for a target, where `LevelAccess::Sampled` needs `TEXTURE_BINDING` and `LevelAccess::Storage` needs `STORAGE_BINDING` (a target declared with it; a declared texture is never a storage image). `GameTargets::import_level_array(name, semantic, GameLevel, access)` imports the same level as a one-layer `D2Array` view with the same range, for a binding declared as an array of 2D images (HLSL `RWTexture2DArray`), such as each image of a downsample kernel that binds every level of one chain; its range is that one layer, so it aliases a `D2` import of the same level and binds beside one of another layer (tests: `level_import_tests.rs` `a_level_for_an_array_binding_is_lent_as_a_one_layer_array_view` and `an_array_level_aliases_the_same_level_imported_as_2d_and_no_other_layer`, `tests/game_passes/compute.rs` `a_kernel_writes_levels_of_one_layer_through_images_it_declares_as_arrays`). Another store's texture is `Foreign`; an undeclared target, a 3D texture, a mip or layer outside the texture or target and a missing usage are `GameResourceError::Import`, naming the label and the cause, so a game binds one layer of a splatted page array, or writes one layer of a target from a kernel, without making a view (tests: `src/compositor/game/level_import_tests.rs` for the refusals, `tests/game_passes/level_import.rs` for a kernel writing layer 2 of a four-layer target with the other layers untouched, a pass loading exactly layer 1, mip 1 of a declared array, and a pass loading the layer a kernel wrote in the same frame through a one-layer import). Render-program's `prepare_external_set` builds the group of a set a game pass binds itself.
 
 A declared texture's `texels` hold every level, laid out as `GameTextureDeclaration::levels()` lists them (`GameTextureLevel { layer, mip, width, height, bytes_per_row, rows, offset, len }`): layer after layer, each layer's chain finest first, each level tightly packed rows of texels, or of blocks for a block-compressed format (so a BC level's row is its whole blocks times the block's bytes, and a level smaller than a block is one block). The renderer uploads them through render-gpu's `TextureUpload`, the plan the scene's own textures use, so block-compressed chains and arrays whose layers have mip chains take the same validated path; a volume one slice deep goes through render-gpu's `VolumeUpload`. A declaration is refused by its label (`Declaration`) for an empty or partial-block extent, a mip count the extent does not have, a block-compressed volume, texels that are not exactly the levels, and a format the device cannot sample (named with the features it lacks, for example `TEXTURE_COMPRESSION_BC`). Every level counts against the budget.
 
@@ -1273,7 +1385,7 @@ A game whose objects are not in the stock depth prefix, for example shadow-only 
 At this place `GameTargets::plan_pass` takes the attachments from the prepass, not from Opaque:
 
 - `DepthAccess::ReadWrite` loads the prepass's depth and writes it. That write completes the depth prefix together with the prepass. When the prepass writes Opaque's depth, the depth Opaque then loads and tests includes it; `prepass_writes_frame_depth(passes)` says whether it does, which a later game pass needs to choose between testing that depth read-only and writing the frame depth itself.
-- `ColorOutput::Prepass(resource)` names a colour product of the prepass: `FrameProduct::normals()` (`Rgba16Float`, view-space unit normal in `rgb`, alpha 1 where covered, 0 where not), `FrameProduct::material()` when reflections are installed (`Rgba16Float`, F0 in `rgb`, roughness in `a`), or a shadow receiver output. The pass loads what the prepass wrote and stores what it adds, with the prepass's attachment. A product the frame's prepass does not write is `FrameError::AttachmentView` naming it.
+- `ColorOutput::Prepass(resource)` names a colour product of the prepass: `FrameProduct::normals()` (`Rgba16Float`, view-space unit normal in `rgb`, alpha 1 where covered, 0 where not), `FrameProduct::material()` when reflections are installed (`Rgba16Float`, F0 in `rgb`, roughness in `a`), or a shadow receiver output. The pass loads what the prepass wrote and stores what it adds, with the prepass's attachment. The planner checks secondary colour attachments when reusing a plan. If the prepass stops writing a requested product, `FrameError::AttachmentView` names the missing product even if the previous frame supplied it.
 - Declared targets can be written and read as at the other places. `ColorOutput::Frame` is refused here, and `ColorOutput::Prepass` is refused at every other place (`FrameError::UnsupportedEffect`).
 
 Only the depth-prefix feature plans this place and it plans nothing else; the ordinary feature planning `AfterDepthPrepass`, or the depth-prefix feature planning another place, is `FrameError::UnsupportedEffect`. A frame without a depth prepass (no SSAO, reflections or depth fitting) has no such place, and `plan_pass` refuses it with `FrameError::MissingPass(DepthNormalPrepass)`; the feature checks for the prepass and plans nothing. Whenever the feature plans no pass it takes no part in a prefix: the frame prepares, commits and finishes it as an ordinary feature without passes, once, and a route that encodes the prefix separately leaves it to the rest of the frame, so its `prepare` must accept a frame that lists none of its entries. The renderer builds the depth-prefix feature before the ordinary one and prepares it first in a frame drawn whole. A route that encodes the prefix separately prepares it once, in the prefix, and not again in the rest of the frame. A depth-prefix feature reads the lent terrain only; shadow, occlusion and environment inputs are `NotPrepared` there. Such a route lends the terrain (above) inside the prefix, right after the prefix prepares the terrain geometry and before the prefix's features prepare, with the chunks the rest of the frame lends. It publishes the lent shadow cascades, occlusion and environment (below) as it begins encoding the rest of the frame, after the prefix, so inside the prefix their `current()` is `FrameInputError::NotPrepared` (the cascades are not yet fitted and SSAO has not run), while in a frame drawn whole the same feature is prepared after they are published. Sample those three from the ordinary feature: the depth-prefix feature's passes run before SSAO and, in a fitted frame, before the shadow casters. A pass here depth-tests `LessEqual` and leaves the prepass's stencil marks as they are; stock Opaque in reuse mode tests `Equal`, so it draws nothing where the pass wrote a nearer depth. Tests: `tests/game_passes/prefix.rs` (SSAO and Opaque see a block only the game pass draws; a same-frame fitted capture fits to it and prepares it once per frame), `tests/game_passes/prefix_loads.rs` (later writers of a target keep what prefix passes wrote, with and without screen-space metadata), `tests/game_passes/prefix_state.rs` (a persistent target written only inside the prefix reaches later frames, with and without screen-space metadata; the lent inputs inside the prefix, where only the terrain is lent), `tests/game_passes/prefix_idle.rs` (a depth-prefix feature that plans no pass is prepared once per frame, in a frame drawn whole and after a separately submitted prefix), `src/compositor/game/prefix_tests.rs`, `src/compositor/game/inputs_tests.rs` (a prefix whose game passes cannot be placed keeps no plan) and the forward-order tests.
@@ -1420,13 +1532,15 @@ for counting units and identity encoding. Raw and cancelled draws do not publish
 optional styles and a positive reference extent, defaulting to 1920 by 1080.
 Entry zero must be absent. Every nonzero object ID must name a defined style,
 including hidden live placements. Widths and shifts are integer millionths of
-reference pixels in 0 to 32; linear RGB is in 0 to 16, and alpha and strengths
+reference pixels in 0 to 32; display sRGB is in 0 to 16, and alpha and strengths
 are in 0 to 1. Pulse powers are in (0,16] for a nonzero millisecond period;
 period zero is steady and ignores power. These quantities are authored in
-millionths. Fill and blend descriptions are retained CPU state; no contour
-colour composite is applied.
+millionths. Contours composite after tonemapping and grading, before display AA,
+sharpening, upscaling and the output overlay. They do not enter exposure metering,
+bloom or TAA history. See the [post contract](../render-post/README.md#object-contour-composite)
+for the equations, ID majority rule, display transfer and grid mapping.
 
-`SceneGpu::set_instance_object` changes membership without changing the 80-byte
+`SceneGpu::set_instance_object` changes membership without changing the stock
 GPU instance layout. `set_contours` replaces the table atomically and rejects
 removing any referenced ID. A sparse index tracks membership on edits, removals
 and slot reuse. Extraction from object templates preserves IDs.
@@ -1441,21 +1555,24 @@ writes only selected members, reusing their object programs, original instance
 ranges and skin streams. Its R8Uint target is cleared to zero and has the
 completed scene depth's sample count.
 Depth is loaded read-only, tested Equal and never written; the pass has no
-stencil ownership test, blending or integer alpha-to-coverage. Material alpha,
-fade, LOD, wind, skinning and relief visibility still participate. Fully hidden
+stencil ownership test, blending or integer alpha-to-coverage. Only opaque and masked material ranges write contour IDs, including each LOD
+transition half according to its own material. Mask alpha, fade, LOD, wind,
+skinning and relief visibility still participate. Fully hidden
 surfaces write no ID. Coplanar selected and unselected surfaces cannot be
 distinguished by depth alone.
 
 A table without live nonzero IDs prepares no contour pipelines and allocates no
-ID target or pass. Clearing the last ID removes the selected frame slot's target
+ID target, composite resources or pass. Clearing the last ID removes the admitted
+slot's composite schedule immediately and the selected frame slot's target
 on successful submission; abandonment preserves its submitted target. Targets
 are isolated by admitted frame slot and replaced when their extent changes.
 Same-frame shadow depth-fitting captures provision the active slot's target before
 building the capture write contract and declare its physical allocation in the
 suffix. Suffix scheduling reuses that allocation without publishing it early.
 `RendererConfiguration::contour_ids` explicitly reserves the three-slot target
-budget and admits the format/sample combination; it defaults to false. The
+and composite budget and admits the format/sample combination; it defaults to false. The
 unconfigured `FrameRenderer` constructors allocate lazily when membership appears.
+`worldrunner-scene-viewer` sets it from `SceneEffects::contours().defines_styles()`.
 Unsupported format/sample combinations fail instead of reducing MSAA.
 
 `FrameRenderer::contour_target` returns the selected slot's last submitted ID
@@ -1467,3 +1584,11 @@ appears at `(s * width + x, y)`. This reads exact unsigned IDs with textureLoad,
 without filtering, averaging or a hardware resolve. The ordinary ID target has
 no COPY_SRC usage. Capture may follow scene encoding in the same transaction or
 read its submitted result in a later transaction.
+
+## World-space procedural triangles
+
+- `FrameRenderer::set_world_procedural_frame` selects a validated `WorldProceduralFrame` for camera-aware composition. `None` or an empty frame removes those draws.
+  The existing `TransparentAlpha` stage blends into linear scene colour after opaque geometry and stock water, before postprocessing. It uses the primary opaque entry's scene colour and depth attachments and preserves scene alpha.
+  In the sorted stock frame, these draws follow nonreserved authored `TransparentAlpha` entries and precede the reserved stock mesh blend entry.
+  `AlphaDepthTested` uses a hard less-equal test. `AlphaSoftOcclusion` samples read-only scene depth and keeps full vertex alpha in front of it, fading linearly to zero behind it over the supplied view-space distance in metres. Neither material writes depth or culls back faces.
+  Raster positions follow the frame camera, including projection jitter. Multisampled frames read depth per sample. The draws do not supply per-object motion vectors.

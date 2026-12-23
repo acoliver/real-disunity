@@ -34,6 +34,8 @@ enum Fragment {
     Ambient,
 }
 
+pub mod keywords;
+
 const PLAIN: &str = "
 struct VOut { @builtin(position) position: vec4<f32> }
 @vertex fn vs_main(@location(0) position: vec3<f32>) -> VOut {
@@ -134,6 +136,26 @@ fn ambient_plain_parameters() -> VariantParameters {
 /// The WGSL of the DOTS variant, whose visible block holds `entries` entries, with the fragment
 /// stage `fragment`.
 fn dots_wgsl(entries: usize, reads_indirect: bool, fragment: Fragment) -> String {
+    dots_wgsl_with_instance_words(entries, reads_indirect, fragment, None)
+}
+
+fn dots_wgsl_with_instance_words(
+    entries: usize,
+    reads_indirect: bool,
+    fragment: Fragment,
+    fixed_instance_words: Option<usize>,
+) -> String {
+    let data = match fixed_instance_words {
+        Some(words) => format!(
+            "struct Raw {{ values: array<vec4<f32>, {}> }}
+@group(0) @binding(5) var<storage, read> instances: Raw;
+fn raw(i: u32) -> f32 {{ return instances.values[i / 4u][i % 4u]; }}",
+            words / 4
+        ),
+        None => "@group(0) @binding(5) var<storage, read> instances: array<f32>;
+fn raw(i: u32) -> f32 { return instances[i]; }"
+            .to_owned(),
+    };
     let (indirect, skipped) = if reads_indirect {
         (
             "@group(0) @binding(6) var<storage, read> indirect: array<u32>;",
@@ -162,7 +184,7 @@ struct Visible {{ entries: array<Entry, {entries}> }}
 struct Words {{ to_world: i32, to_object: i32 }}
 @group(1) @binding(2) var<uniform> visible: Visible;
 @group(1) @binding(3) var<uniform> words: Words;
-@group(0) @binding(5) var<storage, read> instances: array<f32>;
+{data}
 {indirect}
 {light}
 struct VOut {{
@@ -171,7 +193,7 @@ struct VOut {{
 }}
 fn column(base: u32, k: u32) -> vec3<f32> {{
     let at = base + 3u * k;
-    return vec3<f32>(instances[at], instances[at + 1u], instances[at + 2u]);
+    return vec3<f32>(raw(at), raw(at + 1u), raw(at + 2u));
 }}
 @vertex fn vs_main(
     @location(0) position: vec3<f32>,
@@ -306,6 +328,16 @@ fn two_variants(plain: VariantSpec, dots: VariantSpec) -> SyntheticShader {
 /// A shader whose plain variant draws the whole target in [`MARKER`], and whose DOTS variant has
 /// a visible block of `entries` entries. Its pass has the `LIGHTMODE` tag `Alpha`.
 pub fn dots_passes(entries: usize, reads_indirect: bool) -> SyntheticShader {
+    colour_passes(entries, reads_indirect, None)
+}
+
+/// A DOTS shader with a fixed array of packed four-word vectors.
+pub fn fixed_dots_passes(entries: usize, instance_words: usize) -> SyntheticShader {
+    assert!(instance_words.is_multiple_of(4));
+    colour_passes(entries, false, Some(instance_words))
+}
+
+fn colour_passes(entries: usize, reads_indirect: bool, words: Option<usize>) -> SyntheticShader {
     let plain = spec(
         &[],
         PLAIN,
@@ -316,7 +348,7 @@ pub fn dots_passes(entries: usize, reads_indirect: bool) -> SyntheticShader {
     );
     let dots = spec(
         &[KEYWORD],
-        &dots_wgsl(entries, reads_indirect, Fragment::Colour),
+        &dots_wgsl_with_instance_words(entries, reads_indirect, Fragment::Colour, words),
         dots_parameters(
             i32::try_from(entries).unwrap(),
             reads_indirect,

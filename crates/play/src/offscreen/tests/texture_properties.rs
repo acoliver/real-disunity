@@ -203,6 +203,7 @@ fn a_render_texture_named_by_a_property_is_read_with_its_own_sampler() {
         height: 8,
         format: 8,
         depth_bits: 0,
+        depth_stencil_format: 0,
         mip_count: 1,
         srgb: false,
         dimension: 2,
@@ -234,7 +235,7 @@ fn a_render_texture_named_by_a_property_is_read_with_its_own_sampler() {
     let snapshot = snapshot(&mut world);
     let adapted = adapt(&snapshot, &available(&snapshot, 1, &[]), &settings());
     assert_eq!(
-        adapted.frame.globals.textures["_Lookup"].sampler,
+        adapted.frame.globals.values.textures["_Lookup"].sampler,
         Some(SamplerState {
             wrap_w: Wrap::Repeat,
             ..SamplerState::new(Wrap::Clamp, Wrap::Mirror, Filter::Point)

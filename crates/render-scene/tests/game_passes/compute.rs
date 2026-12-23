@@ -9,13 +9,10 @@
 use super::common::{self, unfilterable_binding};
 use super::fixture::{Rig, SIZE, quad_scene};
 use super::pyramid_model::read_mip;
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::Arc;
-use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassSlot, PrepareContext, PreparedAccess, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PassSlot, PlanningViews, PrepareContext, PreparedAccess, PreparedFeature,
 };
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -322,11 +319,11 @@ struct Parts {
     programs: Programs,
     /// The compute pass the frame also runs.
     extra: Extra,
-    draws: RefCell<Vec<(GamePlace, PreparedProgramDraw)>>,
+    draws: parking_lot::RwLock<Vec<(GamePlace, PreparedProgramDraw)>>,
 }
 
 #[derive(Clone)]
-struct Game(Rc<Parts>);
+struct Game(Arc<Parts>);
 
 fn refused(error: &worldrunner_render_program::error::ProgramError) -> FrameError {
     common::program_error("compute", error)
@@ -343,7 +340,7 @@ impl FrameFeature for Game {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let targets = &self.0.targets;
         let mut declared = vec![
@@ -420,7 +417,7 @@ impl Game {
             )
             .map_err(|error| refused(&error))?;
         target.admit("compute", &draw)?;
-        self.0.draws.borrow_mut().push((spec.place, draw));
+        self.0.draws.write().push((spec.place, draw));
         Ok(())
     }
 
@@ -543,7 +540,7 @@ impl Game {
 
 impl PreparedFeature for Game {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
-        self.0.draws.borrow_mut().clear();
+        self.0.draws.write().clear();
         let programs = &self.0.programs;
         self.prepare_draw(context, &writer(), (&programs.seed, &[]))?;
         let whole = self
@@ -560,17 +557,23 @@ impl PreparedFeature for Game {
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
-        let draws = self.0.draws.borrow();
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        let draws = self.0.draws.read();
         let place = match context.slot {
             PassSlot::Game(place) => place,
             other => panic!("the game draws only in its own passes, not {other:?}"),
         };
         for (at, draw) in draws.iter() {
             if *at == place {
-                draw.record(pass);
+                worldrunner_render_program::record::ProgramPass::new(pass)
+                    .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
             }
         }
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -591,10 +594,6 @@ impl GameFeatureFactory for ComputeGame {
             Extra::ArrayLevels => targets.push(array()),
         }
         targets
-    }
-
-    fn resource_budget(&self) -> AllocationBudget {
-        AllocationBudget(1 << 20)
     }
 
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
@@ -629,12 +628,12 @@ impl GameFeatureFactory for ComputeGame {
             seven: compute_program(context, SEVEN_WGSL, (&[0, 1, 2, 3, 4, 5, 6], &[])),
             array: compute_program(context, ARRAY_WGSL, (&[0, 1, 2], &[0, 1])),
         };
-        Ok(Box::new(Game(Rc::new(Parts {
+        Ok(Box::new(Game(Arc::new(Parts {
             targets: context.targets.clone(),
             resources: context.resources.clone(),
             programs,
             extra: self.extra,
-            draws: RefCell::new(Vec::new()),
+            draws: parking_lot::RwLock::new(Vec::new()),
         }))))
     }
 }

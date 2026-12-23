@@ -10,11 +10,10 @@ use crate::compositor::{
 };
 use crate::offscreen::OffscreenTarget;
 use crate::shadows::sdsm::{AdoptionPolicy, SdsmSettings};
-use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PlanningViews, PrepareContext, PreparedFeature,
 };
 
 const SAMPLED: &str = "sampled cascades";
@@ -45,7 +44,7 @@ struct Probe {
 thread_local! {
     /// The handle the last build received. The handle is single-threaded and the factory is not,
     /// so the factory leaves it here for the test that installed it.
-    static BUILT: RefCell<Option<FrameShadowHandle>> = const { RefCell::new(None) };
+    static BUILT: std::cell::RefCell<Option<FrameShadowHandle>> = const { std::cell::RefCell::new(None) };
 }
 
 impl Probe {
@@ -147,7 +146,7 @@ impl FrameFeature for ProbeFeature {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let mut declared = Vec::new();
         if self.sampler.is_some() {
@@ -203,12 +202,17 @@ impl PreparedFeature for ProbeFrame {
         Ok(())
     }
 
-    fn draw(&self, _context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         if let (Some(pipeline), Some(group)) = (&self.pipeline, &self.group) {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, group, &[]);
             pass.draw(0..3, 0..1);
         }
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -514,10 +518,13 @@ fn read_f32(context: &GpuContext, texture: &wgpu::Texture) -> Vec<f32> {
     context
         .submission()
         .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
         .unwrap();
     staging
         .slice(..)
         .map_async(wgpu::MapMode::Read, |mapped| mapped.unwrap());
+    context.submission().wait_submitted().unwrap();
     device
         .poll(wgpu::PollType::Wait {
             submission_index: None,

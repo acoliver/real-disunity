@@ -4,6 +4,7 @@ using UnityEngine.UI;
 
 internal static class UiTests
 {
+    [ManagedTest("UiTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 17)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -24,7 +25,7 @@ internal static class UiTests
         text.fontSize = 20;
         Require(text.text == "Score: 2" && text.fontSize == 20, "native text updates");
         Require(child.rect.width == 200 && child.rect.height == 50, "native child rectangle");
-        try { text.text = "unsupported λ"; throw new Exception("unsupported text accepted"); }
+        try { text.text = "unsupported \u05D0"; throw new Exception("unsupported text accepted"); }
         catch (DisunityException) { }
         Require(text.text == "Score: 2", "invalid text leaves old native text intact");
         var copiedText = UnityEngine.Object.Instantiate(text);

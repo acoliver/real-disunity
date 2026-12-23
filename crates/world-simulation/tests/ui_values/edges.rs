@@ -81,6 +81,7 @@ fn add_graphic(w: &mut World, object: ObjectHandle) {
     ]
     .map(|position| UiVertex {
         position,
+        normal: [0.; 3],
         uv: [0.; 2],
         color: [1.; 4],
         extra_uv: UiExtraUv::default(),
@@ -100,7 +101,7 @@ fn tint(w: &World, r: &UiRouter) -> [u32; 4] {
     let fonts = FontBook::new(UiLimits::default()).unwrap();
     let mut plan = contribution::extract_ui_layout(w, &fonts, layout(w)).unwrap();
     r.style_plan(w, &mut plan).unwrap();
-    plan.graphics[0].graphic.quads[0].color.map(f32::to_bits)
+    plan.graphics[0].graphic.quads[0].colors[0].map(f32::to_bits)
 }
 #[test]
 fn value_controls_use_existing_style_states_and_toggle_selection() {

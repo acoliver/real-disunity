@@ -1,3 +1,4 @@
+use super::pass_pipelines::PassPipelines;
 use super::*;
 use crate::device::{DeviceRequest, REQUIRED_FEATURES};
 use crate::test_support::upload_scene;
@@ -127,16 +128,10 @@ fn wind_and_alpha_have_identical_depth_bytes_in_every_geometry_pass() {
         ScenePipelineOptions::new(TextureFormat::Rgba8Unorm, 1),
     )
     .unwrap();
-    let gpu = upload_scene(
-        device,
-        &worldrunner_render_gpu::submission::SubmissionAuthority::new(context.queue().clone()),
-        &scene,
-        &pipelines,
-    )
-    .unwrap();
+    let gpu = upload_scene(device, &context.submission().clone(), &scene, &pipelines).unwrap();
     let mut frame = frame_from(pose());
     frame.animation_time_milliseconds = 250;
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let [forward, prepass, metadata, shadow] = geometry_sources();
     let mut reference = None;
     for (source, entry, color) in [
@@ -154,7 +149,7 @@ fn wind_and_alpha_have_identical_depth_bytes_in_every_geometry_pass() {
         }
     }
     frame.animation_time_milliseconds = 0;
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let still = pass_depth(&context, &gpu, &pipelines, &forward, "fs_masked", true);
     assert_ne!(
         Some(still),
@@ -171,7 +166,8 @@ pub(super) fn pass_depth(
     entry: &str,
     color: bool,
 ) -> Vec<u8> {
-    pass_readback(context, gpu, layouts, source, entry, (color, false))
+    let pipelines = PassPipelines::new(context.device(), layouts, source, entry, color);
+    pass_readback(context, gpu, &pipelines, false)
 }
 
 pub(super) fn pass_color(
@@ -181,25 +177,22 @@ pub(super) fn pass_color(
     source: &str,
     entry: &str,
 ) -> Vec<u8> {
-    pass_readback(context, gpu, layouts, source, entry, (true, true))
+    let pipelines = PassPipelines::new(context.device(), layouts, source, entry, true);
+    pass_readback(context, gpu, &pipelines, true)
 }
 
-fn pass_readback(
+pub(super) fn pass_readback(
     context: &GpuContext,
     gpu: &SceneGpu,
-    layouts: &ScenePipelines,
-    source: &str,
-    entry: &str,
-    attachments: (bool, bool),
+    pipelines: &PassPipelines,
+    read_color: bool,
 ) -> Vec<u8> {
-    let (color, read_color) = attachments;
     let device = context.device();
-    let pipelines = pass_pipelines(device, layouts, source, entry, color);
     let depth = coverage_depth(device);
     let color_target = color_target(device);
     let depth_view = depth.create_view(&TextureViewDescriptor::default());
     let color_view = color_target.create_view(&TextureViewDescriptor::default());
-    let colors = if color {
+    let colors = if pipelines.color() {
         vec![Some(RenderPassColorAttachment {
             view: &color_view,
             depth_slice: None,
@@ -236,7 +229,7 @@ fn pass_readback(
             multiview_mask: None,
         });
         let materials = gpu.objects.material_groups(device);
-        gpu.draw_objects(&mut pass, &gpu.frame_group, (&pipelines, &materials), None);
+        gpu.draw_objects(&mut pass, &gpu.frame_group, (pipelines, &materials), None);
     }
     copy_attachment(
         &mut encoder,
@@ -244,60 +237,13 @@ fn pass_readback(
         &readback,
         read_color,
     );
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     map_pixels(device, &readback)
-}
-
-fn pass_pipelines(
-    device: &Device,
-    layouts: &ScenePipelines,
-    source: &str,
-    entry: &str,
-    color: bool,
-) -> [wgpu::RenderPipeline; crate::pipeline::PipelineKey::ALL.len()] {
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: None,
-        source: wgpu::ShaderSource::Wgsl(source.into()),
-    });
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: None,
-        bind_group_layouts: &[
-            Some(layouts.frame_layout()),
-            Some(layouts.material_layout()),
-        ],
-        immediate_size: 0,
-    });
-    let vertices = crate::geometry::vertex_attributes();
-    let instances = crate::geometry::instance_attributes();
-    let buffers = crate::renderer::vertex_buffers(&vertices, &instances);
-    let targets = if color {
-        vec![Some(wgpu::ColorTargetState {
-            format: COLOR_FORMAT,
-            blend: None,
-            write_mask: wgpu::ColorWrites::ALL,
-        })]
-    } else {
-        vec![]
-    };
-    crate::pipeline::PipelineKey::ALL.map(|key| {
-        crate::renderer::build(
-            device,
-            key,
-            &layout,
-            &buffers,
-            crate::renderer::ObjectTarget {
-                samples: 1,
-                front_face: wgpu::FrontFace::Ccw,
-                depth: crate::renderer::depth::DepthMode::Independent,
-            },
-            wgpu::FragmentState {
-                module: &module,
-                entry_point: Some(entry),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &targets,
-            },
-        )
-    })
 }
 
 pub(super) fn geometry_sources() -> [String; 4] {
@@ -389,8 +335,7 @@ fn mesh_card_transition_has_exact_complementary_coverage_in_all_passes() {
     let context = context();
     let pipelines =
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
-    let authority =
-        worldrunner_render_gpu::submission::SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     for masked in [false, true] {
         let mut reference = None;
         for coverage in [0, 123_457, 500_000, 999_999, 1_000_000] {
@@ -409,7 +354,10 @@ fn mesh_card_transition_has_exact_complementary_coverage_in_all_passes() {
             )
             .unwrap();
             gpu.flush_instances(context.device(), &authority).unwrap();
-            gpu.set_frame(context.queue(), super::lod_material::selection_frame(75));
+            gpu.set_frame(
+                context.submission(),
+                super::lod_material::selection_frame(75),
+            );
             assert_eq!(gpu.mesh_selection[0].lod(75 * 75, Some(500_000)), 1);
             assert_eq!(gpu.mesh_selection[0].lod(75 * 75, None), 0);
             for (index, source) in geometry_sources().iter().enumerate() {
@@ -557,17 +505,17 @@ fn foliage_resources_retire_after_scene_drop() {
     let pipelines =
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let before = instance.generate_report().unwrap();
-    let authority =
-        worldrunner_render_gpu::submission::SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     for scene in [
         card_transition_scene(500_000),
         contact_scene(-500, true, false),
     ] {
         let gpu = upload_scene(context.device(), &authority, &scene, &pipelines).unwrap();
-        gpu.set_frame(context.queue(), frame_from(pose()));
+        gpu.set_frame(context.submission(), frame_from(pose()));
         let [source, ..] = geometry_sources();
         let _ = pass_depth(&context, &gpu, &pipelines, &source, "fs_masked", true);
         drop(gpu);
+        context.submission().wait_submitted().unwrap();
         context
             .device()
             .poll(wgpu::PollType::wait_indefinitely())

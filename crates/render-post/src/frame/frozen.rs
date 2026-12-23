@@ -14,10 +14,14 @@ use super::{
     FeatureDeclaration, FrameError, GamePlace, PassDeclaration, PassEntry, PassSlot, ResourceRef,
 };
 
+pub(crate) const LATE_ALPHA_REFLECTION: FrameError =
+    FrameError::UnsupportedEffect("late reflection resolve with stock mesh alpha");
+
 /// Refuses a frozen plan whose entries are listed in an order the stock passes cannot run in.
 ///
 /// # Errors
-/// [`FrameError::StockOrder`] for a role listed before a role it must follow, and
+/// [`FrameError::UnsupportedEffect`] for a reflection composite into the stock alpha target
+/// after stock mesh alpha, [`FrameError::StockOrder`] for a role listed before a role it must follow, and
 /// [`FrameError::IncompleteDepth`] for a read of the opaque depth before it is complete.
 ///
 /// The depth prefix is the depth/normal prepass and the game's passes after it
@@ -26,6 +30,7 @@ pub(crate) fn validate_stock_order(
     passes: &[PassDeclaration],
     features: &[FeatureDeclaration],
 ) -> Result<(), FrameError> {
+    validate_stock_alpha(passes, features)?;
     validate_role_order(passes)?;
     validate_opaque_depth(passes, features)
 }
@@ -85,11 +90,17 @@ fn prefix_depth_writer(passes: &[PassDeclaration], resource: ResourceRef) -> Opt
 }
 
 fn validate_role_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
+    let targets = scene_colors(passes, None);
     for (index, pass) in passes.iter().enumerate() {
-        if let Some(needs) = passes[index + 1..]
-            .iter()
-            .find(|listed| must_follow(pass.slot, listed.slot))
-        {
+        let scene_resolve = pass.slot == PassSlot::ReflectionResolve
+            && pass
+                .written()
+                .iter()
+                .any(|(resource, _)| targets.clone().any(|target| target == *resource));
+        if let Some(needs) = passes[index + 1..].iter().find(|listed| {
+            must_follow(pass.slot, listed.slot)
+                || (scene_resolve && listed.slot == PassSlot::Opaque)
+        }) {
             return Err(FrameError::StockOrder {
                 pass: pass.entry(),
                 needs: needs.entry(),
@@ -99,10 +110,103 @@ fn validate_role_order(passes: &[PassDeclaration]) -> Result<(), FrameError> {
     Ok(())
 }
 
+/// Stock alpha selects the scene colour first. Native writes can then use the stock
+/// Opaque target. Declared reflection resolves still consider every Opaque colour
+/// when there is no stock alpha.
+pub(crate) fn scene_colors<'a>(
+    passes: &'a [PassDeclaration],
+    preferred_opaque: Option<&'a PassDeclaration>,
+) -> impl Iterator<Item = ResourceRef> + Clone + 'a {
+    let alpha = stock_alpha_pass(passes).map(|index| &passes[index]);
+    // A depth-only stock Opaque is still the selected pass. It cannot make an
+    // auxiliary colour the scene target just because it has no colour of its own.
+    let selected = alpha
+        .filter(|pass| pass.color.is_some())
+        .or(preferred_opaque);
+    selected
+        .into_iter()
+        .chain(
+            passes
+                .iter()
+                .filter(move |pass| selected.is_none() && pass.slot == PassSlot::Opaque),
+        )
+        .filter_map(|pass| pass.color.as_ref().map(|color| color.resource))
+}
+
+fn stock_alpha_pass(passes: &[PassDeclaration]) -> Option<usize> {
+    passes
+        .iter()
+        .position(|pass| pass.entry() == PassEntry::STOCK_MESH_ALPHA)
+}
+
+fn validate_stock_alpha(
+    passes: &[PassDeclaration],
+    features: &[FeatureDeclaration],
+) -> Result<(), FrameError> {
+    let Some(alpha) = stock_alpha_pass(passes) else {
+        return Ok(());
+    };
+    let scene_color = passes[alpha].color.as_ref().map(|color| color.resource);
+    if passes[alpha + 1..]
+        .iter()
+        .any(|pass| is_late_reflection_resolve(pass, scene_color, features))
+    {
+        return Err(LATE_ALPHA_REFLECTION);
+    }
+    Ok(())
+}
+
+fn is_late_reflection_resolve(
+    pass: &PassDeclaration,
+    scene_color: Option<ResourceRef>,
+    features: &[FeatureDeclaration],
+) -> bool {
+    scene_color.is_some_and(|scene_color| {
+        pass.written()
+            .iter()
+            .any(|(resource, _)| *resource == scene_color)
+    }) && features
+        .iter()
+        .flat_map(|feature| &feature.passes)
+        .any(|feature| {
+            feature.entry() == pass.entry()
+                && feature
+                    .reads
+                    .iter()
+                    .any(|read| read.name == crate::REFLECTION_RADIANCE)
+        })
+}
+
 fn writes_depth(pass: &PassDeclaration, resource: ResourceRef) -> bool {
     pass.depth
         .as_ref()
         .is_some_and(|depth| depth.resource == resource && !depth.read_only)
+}
+
+/// For each depth written by Opaque, the first feature position that completes it.
+/// Both declared and native readers use positions in the feature slice.
+pub(crate) fn opaque_depth_writers(passes: &[PassDeclaration]) -> Vec<(ResourceRef, usize)> {
+    let mut writers = Vec::new();
+    for (index, pass) in passes.iter().enumerate() {
+        if pass.slot == PassSlot::Opaque
+            && let Some(depth) = pass.depth.as_ref().filter(|depth| !depth.read_only)
+        {
+            if let Some((_, last)) = writers
+                .iter_mut()
+                .find(|(resource, _)| *resource == depth.resource)
+            {
+                *last = index;
+            } else {
+                writers.push((depth.resource, index));
+            }
+        }
+    }
+    for (resource, last) in &mut writers {
+        if let Some(prefix) = prefix_depth_writer(passes, *resource) {
+            *last = (*last).min(prefix);
+        }
+    }
+    writers
 }
 
 /// A pass that reads the depth Opaque draws with reads it complete: after the last depth-prefix
@@ -113,26 +217,8 @@ fn validate_opaque_depth(
     passes: &[PassDeclaration],
     features: &[FeatureDeclaration],
 ) -> Result<(), FrameError> {
-    let mut resources: Vec<ResourceRef> = Vec::new();
-    for opaque in passes.iter().filter(|pass| pass.slot == PassSlot::Opaque) {
-        let depth = opaque.depth.as_ref().filter(|depth| !depth.read_only);
-        if let Some(depth) = depth
-            && !resources.contains(&depth.resource)
-        {
-            resources.push(depth.resource);
-        }
-    }
-    for resource in resources {
-        let prepass = prefix_depth_writer(passes, resource);
-        let opaque = passes
-            .iter()
-            .rposition(|pass| pass.slot == PassSlot::Opaque && writes_depth(pass, resource));
-        for (index, pass) in passes.iter().enumerate() {
-            let complete = prepass.is_some_and(|prepass| prepass < index)
-                || opaque.is_some_and(|opaque| opaque < index);
-            if complete {
-                continue;
-            }
+    for (resource, writer) in opaque_depth_writers(passes) {
+        for pass in &passes[..=writer] {
             let reader = tests_depth(pass, resource)
                 || (!attaches(pass, resource) && reads(pass.entry(), features, resource));
             if reader {

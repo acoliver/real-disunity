@@ -1,23 +1,23 @@
-use std::{cell::Cell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
+    PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_scene::wgpu;
 
 #[derive(Clone, Default)]
 pub(super) struct Refusal {
-    armed: Rc<Cell<bool>>,
-    preparations: Rc<Cell<u32>>,
+    armed: Arc<crossbeam_utils::atomic::AtomicCell<bool>>,
+    preparations: Arc<crossbeam_utils::atomic::AtomicCell<u32>>,
 }
 
 impl Refusal {
     pub(super) fn set_refusing(&self, armed: bool) {
-        self.armed.set(armed);
+        self.armed.store(armed);
     }
 
     pub(super) fn preparations(&self) -> u32 {
-        self.preparations.get()
+        self.preparations.load()
     }
 
     pub(super) fn error() -> FrameError {
@@ -36,7 +36,7 @@ impl FrameFeature for Refusal {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        _: &mut Vec<AttachmentView>,
+        _: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let entry = PassEntry::new(PassSlot::Opaque);
         let opaque = passes
@@ -62,12 +62,18 @@ impl FrameFeature for Refusal {
 
 impl PreparedFeature for Refusal {
     fn prepare(&mut self, _: &mut PrepareContext<'_>) -> Result<(), FrameError> {
-        self.preparations.set(self.preparations.get() + 1);
-        if self.armed.get() {
+        self.preparations.store(self.preparations.load() + 1);
+        if self.armed.load() {
             return Err(Self::error());
         }
         Ok(())
     }
 
-    fn draw(&self, _: &DrawContext, _: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _: &DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }

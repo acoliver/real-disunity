@@ -64,10 +64,25 @@ fn existing_preparation_paths_match_base_half_float_arithmetic() {
         let mut encoder = context.submission().begin(context.device()).unwrap();
         let budget = AllocationBudget(1_000_000);
         let maps = match path {
-            0 => encode(context.device(), &mut encoder, &source, config, budget),
-            1 => authored::encode(context.device(), &mut encoder, &cube, config, budget),
+            0 => encode(
+                context.device(),
+                context.submission().census(),
+                &mut encoder,
+                &source,
+                config,
+                budget,
+            ),
+            1 => authored::encode(
+                context.device(),
+                context.submission().census(),
+                &mut encoder,
+                &cube,
+                config,
+                budget,
+            ),
             2 => encode_with_authored_brdf(
                 context.device(),
+                context.submission().census(),
                 &mut encoder,
                 &source,
                 config,
@@ -76,6 +91,7 @@ fn existing_preparation_paths_match_base_half_float_arithmetic() {
             ),
             _ => authored::encode_with_authored_brdf(
                 context.device(),
+                context.submission().census(),
                 &mut encoder,
                 &cube,
                 config,
@@ -84,7 +100,7 @@ fn existing_preparation_paths_match_base_half_float_arithmetic() {
             ),
         }
         .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         assert_base_output(&context, &maps);
     }
 }

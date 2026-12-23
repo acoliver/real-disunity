@@ -7,10 +7,22 @@ namespace UnityEngine;
 
 internal static unsafe partial class WorldGraphics
 {
+    private sealed record BatchNames(byte[] Names, uint[] Words);
+
+    // A batch's metadata and a list's pass tags never change, so their encoded forms are kept with them.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<BatchRendererGroup.Batch, BatchNames> NamesOfBatch = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<string[], byte[]> BytesOfTags = new();
+
+    private static BatchNames NamesOf(BatchRendererGroup.Batch batch) => NamesOfBatch.GetValue(batch, static batch => new(
+        Encoding.UTF8.GetBytes(string.Join('\0', batch.Metadata.Select(row => Shader.PropertyName(row.NameID) ?? ""))),
+        batch.Metadata.Select(row => row.Value).ToArray()));
+
+    private static byte[] BytesOf(string[] tags) => BytesOfTags.GetValue(tags, static tags => Encoding.UTF8.GetBytes(string.Join('\0', tags)));
+
     /// <summary>Records a draw of a batch: the mesh and material, the window of the batch's buffer (the whole buffer when the batch
     /// named no window), the metadata words by property name, the visible instance indexes and the pass tags of the list drawing it.
     /// A draw whose mesh, material, sub-mesh or buffer is gone, or that the world refuses, is left out and noted once.</summary>
-    internal static void RecordDrawBatch(BatchDraw draw, string[] tags)
+    internal static void RecordDrawBatch(BatchDraw draw, string[] tags, ulong list)
     {
         var (mesh, material, batch) = (draw.Mesh, draw.Material, draw.Batch);
         var buffer = GraphicsBuffer.Find(batch.Buffer);
@@ -19,10 +31,8 @@ internal static unsafe partial class WorldGraphics
             UndrawnCalls.NoteBatchFailure("a batch draw names a mesh, material, sub-mesh or buffer that no longer exists");
             return;
         }
-        var names = batch.Metadata.Select(row => Shader.PropertyName(row.NameID) ?? "").ToArray();
-        var words = batch.Metadata.Select(row => row.Value).ToArray();
-        var namesBytes = Encoding.UTF8.GetBytes(string.Join('\0', names));
-        var tagsBytes = Encoding.UTF8.GetBytes(string.Join('\0', tags));
+        var (namesBytes, words) = NamesOf(batch);
+        var tagsBytes = BytesOf(tags);
         var record = new DisunityDrawBatch
         {
             mesh = mesh.RendererIdentity,
@@ -36,6 +46,10 @@ internal static unsafe partial class WorldGraphics
             names_len = (uint)namesBytes.Length,
             visible_count = (uint)draw.Visible.Length,
             tags_len = (uint)tagsBytes.Length,
+            layer = draw.Filter.layer,
+            list = list,
+            split_visibility_mask = draw.SplitVisibilityMask,
+            flags = (uint)draw.Flags,
         };
         try
         {

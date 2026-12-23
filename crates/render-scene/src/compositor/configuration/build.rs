@@ -58,8 +58,9 @@ fn new_renderer(
             .adapter()
             .get_texture_format_features(crate::contours::FORMAT),
         overlay: super::super::overlay::OverlayStage::default(),
+        procedural: super::super::procedural::Stage::default(),
         output_format: settings.output_format,
-        plan_cache: std::rc::Rc::default(),
+        plan_cache: parking_lot::RwLock::default(),
         game: crate::compositor::game::Installed::default(),
         game_camera: super::super::FrameCameraHandle::default(),
         game_terrain: super::super::FrameTerrainHandle::default(),
@@ -67,9 +68,10 @@ fn new_renderer(
         chain: scene_chain(context, settings, factory)?,
         environment_conventions: [None; 2],
         water: None,
-        water_state: std::rc::Rc::default(),
+        water_state: std::sync::Arc::default(),
         snapshots: None,
-        snapshot_ready: std::rc::Rc::default(),
+        configured_mesh_alpha: Some(settings.mesh_alpha),
+        snapshot_ready: std::sync::Arc::default(),
         frame_slot: 0,
         clear_color: settings.clear_color,
         post_requested: settings.post,
@@ -80,11 +82,11 @@ fn new_renderer(
         receiver_reference: None,
         animation_time: None,
         frame_delta: 0.0,
-        post_time: std::rc::Rc::default(),
-        exposure_reset: std::rc::Rc::default(),
-        temporal: std::rc::Rc::default(),
+        post_time: std::sync::Arc::default(),
+        exposure_reset: std::sync::Arc::default(),
+        temporal: std::sync::Arc::default(),
         ssao: metadata
-            .map(|prepass| prepass.metadata(device, context.queue(), settings.frame.size))
+            .map(|prepass| prepass.metadata(device, context.submission(), settings.frame.size))
             .transpose()?,
         ssr: None,
         ssao_requested: settings.ssao,
@@ -118,7 +120,9 @@ fn finish_renderer(
     carried: Carried<'_>,
 ) -> Result<(), PostError> {
     let device = context.device();
-    renderer.install_reflections(device)?;
+    if !settings.game_passes.stock_replacement().reflections {
+        renderer.install_reflections(device)?;
+    }
     renderer.share_metadata_depth(device);
     install_jitter(renderer, settings)?;
     // The inventory installs first: what its factories draw decides whether the stock water
@@ -128,6 +132,15 @@ fn finish_renderer(
         .install(renderer, context, carried.game)?;
     renderer.install_water_bodies(device, context.submission(), settings.water.clone())?;
     ensure_snapshots(renderer, device, settings);
+    if settings.needs_before_alpha_depth() {
+        let banks = renderer
+            .snapshots
+            .as_mut()
+            .expect("reflection snapshot banks");
+        for bank in banks {
+            bank.ensure_before_alpha_depth(device, settings.frame);
+        }
+    }
     renderer.ensure_game_snapshots(device);
     restore_timing(renderer, context, settings.timing, carried.timing)?;
     Ok(())
@@ -143,6 +156,12 @@ fn ensure_snapshots(
             crate::water::snapshots::Snapshots::new(device, settings.frame)
         }));
     }
+    // Water banks hold only the stock passes' depths. The overlay and the game read others,
+    // which are allocated here so that no frame allocates one inside a capture.
+    let depths = super::snapshots::depth_snapshots(settings);
+    for bank in renderer.snapshots.iter_mut().flatten() {
+        bank.ensure_depths(device, settings.frame, depths.linear, depths.post_water);
+    }
 }
 
 fn restore_timing(
@@ -155,7 +174,7 @@ fn restore_timing(
         renderer.chain.restore_timing(timing);
     } else {
         renderer
-            .configure_timing(context.device(), context.queue(), mode)
+            .configure_timing(context.device(), context.submission(), mode)
             .map_err(|error| PostError::Allocation(error.to_string()))?;
     }
     Ok(())

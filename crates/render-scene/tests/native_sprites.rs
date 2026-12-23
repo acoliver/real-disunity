@@ -18,7 +18,7 @@ use worldrunner_render_scene::{
 use worldrunner_world_simulation::{
     ComponentDesc, LocalTransform, ObjectDesc, World, WorldSettings,
     presentation::{
-        Camera, CoverageTexture, Sprite, SpriteRenderer,
+        Camera, CoverageTexture, Sprite, SpritePlacement, SpriteRenderer,
         extraction::{WorldRenderPlan, append_ui, extract_world},
     },
     ui::contribution::{UiGlyphQuad, UiRenderPlan, UiTextContribution},
@@ -55,6 +55,7 @@ fn contribution(size: [u32; 2]) -> WorldSceneContribution {
                     texture: 42,
                     rect: [0., 0., 1., 1.],
                     texture_size: [1, 1],
+                    placement: SpritePlacement::FullRect,
                     pivot: [0.5, 0.5],
                     pixels_per_unit: 0.5,
                 }),
@@ -66,14 +67,14 @@ fn contribution(size: [u32; 2]) -> WorldSceneContribution {
     let textures = SpriteTextures {
         textures: std::collections::BTreeMap::from([(
             42,
-            SceneTexture::Texels {
+            std::sync::Arc::new(SceneTexture::Texels {
                 format: TexelFormat::Rgba8Unorm,
                 color_space: TextureColorSpace::Srgb,
                 width: 1,
                 height: 1,
                 mips: 1,
                 bytes: vec![128, 64, 32, 128].into_boxed_slice(),
-            },
+            }),
         )]),
     };
     WorldSceneContribution::new(extract_world(&world, size).unwrap(), &textures.textures).unwrap()
@@ -112,7 +113,7 @@ fn capture_with_stages(
     let support = renderer
         .configure_timing(
             context.device(),
-            context.queue(),
+            context.submission(),
             worldrunner_render_post::TimingMode::Optional,
         )
         .unwrap();
@@ -158,7 +159,10 @@ fn capture_with_stages(
         .unwrap();
     output.encode_readback(&mut encoder).unwrap();
     let submission = encoder.finish().submit().unwrap();
-    let image = output.read_encoded(context, submission).unwrap().pixels;
+    let image = output
+        .read_encoded(context, submission.index().unwrap())
+        .unwrap()
+        .pixels;
     let expected = usize::from(support == worldrunner_render_post::TimingSupport::Supported);
     let passes =
         worldrunner_render_scene::test_support::take_timings(context.device(), expected, || {
@@ -252,7 +256,7 @@ fn glyph_frame(size: [u32; 2]) -> WorldSceneContribution {
             }],
         }],
     };
-    append_ui(&mut plan, ui).unwrap();
+    append_ui(&mut plan, &ui).unwrap();
     WorldSceneContribution::new(plan, &std::collections::BTreeMap::new()).unwrap()
 }
 #[test]
@@ -367,14 +371,14 @@ fn global_light_frame(lit: bool, layer: i32, active_light: Option<bool>) -> Worl
     let textures = SpriteTextures {
         textures: std::collections::BTreeMap::from([(
             1,
-            SceneTexture::Texels {
+            std::sync::Arc::new(SceneTexture::Texels {
                 format: TexelFormat::Rgba8Unorm,
                 color_space: TextureColorSpace::Linear,
                 width: 1,
                 height: 1,
                 mips: 1,
                 bytes: vec![255; 4].into_boxed_slice(),
-            },
+            }),
         )]),
     };
     WorldSceneContribution::new(extract_world(&world, [16, 16]).unwrap(), &textures.textures)
@@ -419,6 +423,7 @@ fn global_light_world(lit: bool, layer: i32) -> World {
                     pivot: [0.5; 2],
                     pixels_per_unit: 0.5,
                     texture_size: [1, 1],
+                    placement: SpritePlacement::FullRect,
                 }),
                 ..Default::default()
             }),
@@ -442,7 +447,7 @@ fn sampling_frame(
     };
     let texture = sampler.map_or_else(|| texture.clone(), |s| texture.clone().with_sampler(s));
     let textures = SpriteTextures {
-        textures: std::collections::BTreeMap::from([(1, texture)]),
+        textures: std::collections::BTreeMap::from([(1, std::sync::Arc::new(texture))]),
     };
     let mut frame =
         WorldSceneContribution::new(extract_world(&world, [16, 16]).unwrap(), &textures.textures)

@@ -5,24 +5,83 @@ namespace Disunity.Hosting;
 
 public static partial class DisunityHost
 {
-    private static readonly ComponentTable<Component> NativeComponents = new();
+    // The original world scan visited owners in creation order and cameras on an owner in attachment order.
+    private static readonly ComponentTable<Component> NativeComponents = new(
+        value => value is Camera,
+        (a, b) => b.gameObject.GetInstanceID().CompareTo(a.gameObject.GetInstanceID()));
+
+    internal static IReadOnlyList<Component> Cameras => NativeComponents.Roster;
+
+    internal static IReadOnlyList<Component> ComponentsOf(GameObject owner) => NativeComponents.Of(owner);
 
     /// <summary>The live native components that are a <typeparamref name="TKind"/>, in the order they were built, found without
     /// visiting the world's other objects. Scripts are not native components, so a script class is not a kind.</summary>
     internal static IEnumerable<TKind> NativeComponentsOf<TKind>() where TKind : Component =>
         NativeComponents.OfKind<TKind>().Where(value => !value.gameObject.IsDestroyed && value.Life < ComponentLife.Hidden);
 
-    /// <summary>The scripts of the world that were not destroyed, active or not.</summary>
-    internal static IEnumerable<MonoBehaviour> LiveScripts() => Scripts.Values.Where(script => !script.Destroyed);
+    internal const string RenderObjectMessage = "OnRenderObject";
+    internal static IReadOnlyList<MonoBehaviour> RenderObjectReceivers => Scripts.Roster;
 
     /// <summary>A number that changes whenever a <typeparamref name="TKind"/> joins or leaves the native components.</summary>
     internal static int NativeComponentVersion<TKind>() where TKind : Component => NativeComponents.VersionOfKind<TKind>();
 
+    // A turn creates and destroys many renderers, and each change rebuilds this list, so it is built with one pass and a
+    // direct MeshFilter lookup (profile 001573: about 300 of 538 shadow gather samples in RomeTurn42's END YEAR turn).
+    internal static DisunityShadowSource[] ShadowSources()
+    {
+        var renderers = NativeComponents.OfKind<Renderer>();
+        var sources = new DisunityShadowSource[renderers.Length];
+        var count = 0;
+        foreach (var renderer in renderers)
+        {
+            if (renderer.gameObject.IsMarkedDestroyed || renderer.Life >= ComponentLife.Hidden) continue;
+            sources[count++] = ShadowSource(renderer);
+        }
+        if (count < sources.Length) Array.Resize(ref sources, count);
+        return sources;
+    }
+
+    // The MeshFilter GetComponent returns: MeshFilter is a sealed native component, so it is the owner's first live
+    // native MeshFilter.
+    private static ulong MeshFilterOf(GameObject owner)
+    {
+        var native = ComponentsOf(owner);
+        for (var i = 0; i < native.Count; i++)
+        {
+            if (native[i] is MeshFilter filter && filter.Life < ComponentLife.Hidden) return filter.Handle;
+        }
+        return 0;
+    }
+
+    private static DisunityShadowSource ShadowSource(Renderer renderer)
+    {
+        var source = new DisunityShadowSource { renderer = renderer.Handle };
+        switch (renderer)
+        {
+            case MeshRenderer:
+                source.filter = MeshFilterOf(renderer.gameObject);
+                break;
+            case SkinnedMeshRenderer skin:
+                source.skin_mesh = skin.sharedMesh?.ShadowMeshId ?? 0;
+                if (skin.ShadowBoundsOverride is { } bounds)
+                {
+                    source.has_skin_bounds = 1;
+                    (source.center_x, source.center_y, source.center_z) = (bounds.center.x, bounds.center.y, bounds.center.z);
+                    (source.extent_x, source.extent_y, source.extent_z) = (bounds.extents.x, bounds.extents.y, bounds.extents.z);
+                }
+                break;
+            case SpriteRenderer sprite:
+                source.sprite_mode = sprite.ShadowMode;
+                break;
+        }
+        return source;
+    }
+
+    internal static Camera? ResolveCanvasCamera(ulong handle) => handle == 0 ? null : (Camera)NativeComponents[handle];
     internal static Collider2D ResolveCollider(ulong handle) => (Collider2D)NativeComponents[handle];
     internal static unsafe T AttachComponent<T>(GameObject owner, T value) where T : Component
     {
         UnsupportedComponents.Reject(value);
-        if (value is RectTransform or Canvas) RectDimensionMessages.MarkChanged();
         if (value is MonoBehaviour script && !NativeBehaviourState.IsNative(value)) return (T)(Component)Attach(owner, script);
         if (value is not (NativeComponent or Light or CanvasGroup or RectTransform or Camera or Canvas or Collider2D or UnityEngine.Tilemaps.Tilemap) && !NativeBehaviourState.IsNative(value)) throw new NotSupportedException($"component {typeof(T)}");
         ulong handle;
@@ -65,7 +124,19 @@ public static partial class DisunityHost
         value.gameObject = owner;
         NativeComponents.Add(handle, value);
         if (value is RectTransform rect) owner.Transform = rect;
+        AnnounceAttachment(value);
         return value;
+    }
+
+    // A Canvas and a CanvasGroup change the canvas state the scripts below an object see, so adding one
+    // (including one a RequireComponent adds) sends the message; scripts are attached by Attach instead.
+    private static void AnnounceAttachment(Component value)
+    {
+        switch (value)
+        {
+            case Canvas canvas: CanvasMessages.Hierarchy(canvas.gameObject); break;
+            case CanvasGroup group: CanvasMessages.Group(group); break;
+        }
     }
 
     private static void DispatchContact(MonoBehaviour script, DisunityCallback payload)

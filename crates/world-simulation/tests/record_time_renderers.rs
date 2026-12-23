@@ -2,9 +2,9 @@
 //! that are drawable when the frame's snapshot is taken.
 
 use glam::{Quat, Vec3};
-use worldrunner_world_simulation::graphics::snapshot_wire::{WireError, decode, encode};
 use worldrunner_world_simulation::graphics::{
-    GraphicsSnapshot, OffscreenWork, PropertyValue, RenderTextureId,
+    GraphicsSnapshot, OffscreenWork, PropertyValue, RenderTextureId, RendererMesh,
+    RendererSetError, check_renderer_sets,
 };
 use worldrunner_world_simulation::presentation::Camera;
 use worldrunner_world_simulation::{
@@ -77,7 +77,10 @@ fn drawn_by(snapshot: &GraphicsSnapshot, record: usize) -> Option<Vec<u64>> {
     let set = snapshot.record_renderers(record)?;
     let mut meshes: Vec<u64> = set
         .iter()
-        .map(|&index| snapshot.renderers[index as usize].mesh)
+        .map(|&index| match snapshot.renderers[index as usize].mesh {
+            RendererMesh::Asset(mesh) => mesh,
+            RendererMesh::Generated { .. } => panic!("fixture contains only stored meshes"),
+        })
         .collect();
     meshes.sort_unstable();
     Some(meshes)
@@ -434,7 +437,7 @@ fn the_materials_of_a_renderer_only_a_set_lists_are_copied() {
 }
 
 #[test]
-fn the_sets_cross_the_wire() {
+fn a_take_keeps_the_record_time_sets() {
     let mut scene = scene();
     let object = renderer_with(&mut scene.world, (0, false), MESH, MeshRenderer::default());
     scene.world.set_active(object, true).unwrap();
@@ -442,10 +445,8 @@ fn the_sets_cross_the_wire() {
     scene.world.set_active(object, false).unwrap();
     scene.render();
     let snapshot = snapshot(&mut scene.world);
-    let decoded = decode(&encode(&snapshot).unwrap()).unwrap();
-    assert_eq!(decoded, snapshot);
-    assert_eq!(drawn_by(&decoded, 0), Some(vec![MESH]));
-    assert_eq!(drawn_by(&decoded, 1), Some(vec![]));
+    assert_eq!(drawn_by(&snapshot, 0), Some(vec![MESH]));
+    assert_eq!(drawn_by(&snapshot, 1), Some(vec![]));
 }
 
 #[test]
@@ -670,21 +671,27 @@ fn a_render_after_direct_global_writes_is_keyed_by_its_own_index() {
 }
 
 #[test]
-fn a_set_naming_a_renderer_the_snapshot_does_not_list_is_refused_on_decode() {
+fn a_set_naming_a_renderer_the_snapshot_does_not_list_fails_typed_validation() {
     let mut scene = scene();
     renderer_with(&mut scene.world, (0, true), MESH, MeshRenderer::default());
     scene.render();
     let mut snapshot = snapshot(&mut scene.world);
     assert_eq!(snapshot.renderers.len(), 1);
-    assert_eq!(decode(&encode(&snapshot).unwrap()).unwrap(), snapshot);
-    snapshot.renderer_sets[0].push(1);
+    assert_eq!(check_renderer_sets(&snapshot), Ok(()));
+    snapshot.renderer_sets.make_mut()[0].push(1);
     assert_eq!(
-        decode(&encode(&snapshot).unwrap()),
-        Err(WireError::RendererOutOfRange(1))
+        check_renderer_sets(&snapshot),
+        Err(RendererSetError::RendererOutOfRange(1))
     );
-    snapshot.renderer_sets[0] = vec![u32::MAX];
+    snapshot.renderer_sets.make_mut()[0] = vec![u32::MAX];
     assert_eq!(
-        decode(&encode(&snapshot).unwrap()),
-        Err(WireError::RendererOutOfRange(u32::MAX))
+        check_renderer_sets(&snapshot),
+        Err(RendererSetError::RendererOutOfRange(u32::MAX))
     );
 }
+
+#[path = "record_time_renderers/sprites.rs"]
+mod sprites;
+#[cfg(feature = "ui")]
+#[path = "record_time_renderers/world_text.rs"]
+mod world_text;

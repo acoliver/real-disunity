@@ -8,7 +8,9 @@ use worldrunner_render_post::{AttachmentView, ResourceRef};
 use worldrunner_world_simulation::presentation::extraction::{
     WorldRenderPlan, append_ui, extract_world,
 };
-use worldrunner_world_simulation::presentation::{Camera, CoverageTexture, Sprite, SpriteRenderer};
+use worldrunner_world_simulation::presentation::{
+    Camera, CoverageTexture, Sprite, SpritePlacement, SpriteRenderer,
+};
 use worldrunner_world_simulation::ui::UiLayout;
 use worldrunner_world_simulation::ui::contribution::{
     UiGlyphQuad, UiRenderPlan, UiTextContribution,
@@ -54,6 +56,7 @@ pub(super) fn sprite_frame() -> WorldSceneContribution {
                     texture: 42,
                     rect: [0., 0., 1., 1.],
                     texture_size: [1, 1],
+                    placement: SpritePlacement::FullRect,
                     pivot: [0.5, 0.5],
                     pixels_per_unit: 0.5,
                 }),
@@ -65,14 +68,14 @@ pub(super) fn sprite_frame() -> WorldSceneContribution {
     let textures = SpriteTextures {
         textures: std::collections::BTreeMap::from([(
             42,
-            SceneTexture::Texels {
+            std::sync::Arc::new(SceneTexture::Texels {
                 format: TexelFormat::Rgba8Unorm,
                 color_space: TextureColorSpace::Srgb,
                 width: 1,
                 height: 1,
                 mips: 1,
                 bytes: vec![128, 64, 32, 128].into_boxed_slice(),
-            },
+            }),
         )]),
     };
     WorldSceneContribution::new(
@@ -127,7 +130,7 @@ pub(super) fn glyph_frame() -> WorldSceneContribution {
             }],
         }],
     };
-    append_ui(&mut plan, ui).unwrap();
+    append_ui(&mut plan, &ui).unwrap();
     WorldSceneContribution::new(plan, &std::collections::BTreeMap::new()).unwrap()
 }
 
@@ -190,7 +193,10 @@ fn compositor(
         .unwrap();
     output.encode_readback(&mut encoder).unwrap();
     let submission = encoder.finish().submit().unwrap();
-    output.read_encoded(context, submission).unwrap().pixels
+    output
+        .read_encoded(context, submission.index().unwrap())
+        .unwrap()
+        .pixels
 }
 
 pub(super) fn captures(context: &GpuContext, name: &str, frame: &WorldSceneContribution) {

@@ -12,6 +12,7 @@
 
 use crate::ViewerError;
 use worldrunner_render_post::ResourceRef;
+use worldrunner_render_program::offscreen::ExportWriter;
 
 /// The name the operations that draw the screen export it under, and the frame plan reads it by.
 pub const GAME_SCREEN: ResourceRef = ResourceRef::new("game-screen");
@@ -38,6 +39,7 @@ pub(crate) fn require_render_texture(
 pub struct GameScreen {
     texture: wgpu::Texture,
     submitted: bool,
+    flush_writer: Option<(u64, ExportWriter)>,
 }
 
 impl GameScreen {
@@ -53,7 +55,23 @@ impl GameScreen {
             &texture,
             "a game screen that is not a single-sample sampled Rgba8UnormSrgb texture",
         )?;
-        Ok(Self { texture, submitted })
+        Ok(Self {
+            texture,
+            submitted,
+            flush_writer: None,
+        })
+    }
+
+    /// Adds the checked writer from a host flush on the shared submission authority.
+    #[must_use]
+    pub fn with_flush_writer(mut self, serial: u64, writer: ExportWriter) -> Self {
+        self.flush_writer = self.submitted.then_some((serial, writer));
+        self
+    }
+
+    #[must_use]
+    pub fn flush_writer(&self) -> Option<(u64, ExportWriter)> {
+        self.flush_writer
     }
 
     #[must_use]
@@ -81,31 +99,51 @@ pub(crate) struct Show<'a, K> {
 /// `K` identifies a screen's storage. A different `K` is another allocation, such as the one a
 /// resize makes, and starts with no contents.
 #[derive(Debug)]
-pub(crate) struct Ledger<K> {
+pub(crate) struct Ledger<K, W> {
     screen: Option<K>,
     written: bool,
     pending: bool,
+    writer: Option<Writer<W>>,
+    pending_writer: Option<W>,
 }
 
-impl<K> Default for Ledger<K> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Writer<W> {
+    Host(u64, W),
+    Viewer(u64, W),
+}
+
+impl<W> Writer<W> {
+    fn serial(&self) -> u64 {
+        match self {
+            Self::Host(serial, _) | Self::Viewer(serial, _) => *serial,
+        }
+    }
+}
+
+impl<K, W> Default for Ledger<K, W> {
     fn default() -> Self {
         Self {
             screen: None,
             written: false,
             pending: false,
+            writer: None,
+            pending_writer: None,
         }
     }
 }
 
-impl<K: PartialEq + Clone> Ledger<K> {
+impl<K: PartialEq + Clone, W: Copy> Ledger<K, W> {
     /// The screen the host offers for the next frame, with whether it says submitted work wrote
     /// it, or `None` when it offers none. A write a frame encoded but that was not submitted is
     /// forgotten. Returns whether cached bindings to the old allocation must be dropped.
     pub(crate) fn offer(&mut self, screen: Option<(&K, bool)>) -> bool {
         self.pending = false;
+        self.pending_writer = None;
         let Some((key, submitted)) = screen else {
             let changed = self.screen.take().is_some();
             self.written = false;
+            self.writer = None;
             return changed;
         };
         if self.screen.as_ref() == Some(key) {
@@ -114,6 +152,7 @@ impl<K: PartialEq + Clone> Ledger<K> {
         }
         self.screen = Some(key.clone());
         self.written = submitted;
+        self.writer = None;
         true
     }
 
@@ -137,6 +176,7 @@ impl<K: PartialEq + Clone> Ledger<K> {
     /// scene: no screen is offered, or nothing wrote it.
     pub(crate) fn plan(&mut self, exported: bool) -> Option<Show<'_, K>> {
         self.pending = exported && self.screen.is_some();
+        self.pending_writer = None;
         if !self.will_show(exported) {
             return None;
         }
@@ -146,9 +186,35 @@ impl<K: PartialEq + Clone> Ledger<K> {
         })
     }
 
-    /// The planned frame was submitted: its write, if it had one, happened.
-    pub(crate) fn submitted(&mut self) {
-        self.written |= std::mem::take(&mut self.pending);
+    /// A repeated host offer can predate the last frame that overwrote this screen.
+    pub(crate) fn host_write(&mut self, serial: u64, writer: W) {
+        if self
+            .writer()
+            .is_none_or(|current| current.serial() < serial)
+        {
+            self.writer = Some(Writer::Host(serial, writer));
+        }
+    }
+
+    pub(crate) fn writer(&self) -> Option<Writer<W>> {
+        self.writer
+    }
+
+    pub(crate) fn admitted(&mut self, writer: W) {
+        self.pending_writer = Some(writer);
+    }
+
+    /// Commits a viewer write only after the frame was submitted on the shared authority.
+    pub(crate) fn submitted(&mut self, serial: u64) {
+        if std::mem::take(&mut self.pending) {
+            self.written = true;
+            if let Some(writer) = self.pending_writer.take() {
+                self.writer = Some(Writer::Viewer(serial, writer));
+            }
+            crate::cpu_profile::CpuProfile::detail("game_screen_write", String::new);
+        } else {
+            self.pending_writer = None;
+        }
     }
 }
 

@@ -44,7 +44,7 @@ fn normals(context: &GpuContext) -> wgpu::TextureView {
         let bytes: Vec<_> = (0..size * size)
             .flat_map(|i| [normal_texel(mip, i % size), 128])
             .collect();
-        context.queue().write_texture(
+        context.submission().write_texture(
             wgpu::TexelCopyTextureInfo {
                 mip_level: mip,
                 ..texture.as_image_copy()
@@ -117,8 +117,10 @@ fn render(context: &GpuContext, level: u16, grazing: bool, legacy: bool) -> Vec<
     )
     .finish()
     .submit()
+    .unwrap()
+    .index()
     .unwrap();
-    read(context, &renderer.water.as_ref().unwrap().receivers[0][0])
+    read(context, &renderer.water.as_ref().unwrap().receivers()[0][0])
 }
 
 fn energy(bytes: &[u8]) -> f64 {

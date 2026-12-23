@@ -279,7 +279,7 @@ fn auxiliary_and_packed_impostor_selectors_sample_authored_lanes() {
             } else {
                 pose()
             };
-            gpu.set_frame(context.queue(), frame_from(camera));
+            gpu.set_frame(context.submission(), frame_from(camera));
             results.push(super::foliage::pass_color(
                 &context,
                 &gpu,

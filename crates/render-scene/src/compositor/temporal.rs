@@ -92,7 +92,7 @@ impl FrameRenderer {
         }
         self.post_requested
             .validate_jitter(self.targets().config(), jitter)?;
-        let mut history = self.temporal.borrow_mut();
+        let mut history = self.temporal.write();
         if history.jitter != jitter {
             history.jitter = jitter;
             history.reset();
@@ -103,7 +103,7 @@ impl FrameRenderer {
     /// The selected projection jitter, if any. Multisampled targets apply no offset even when a
     /// sequence is selected ([`ProjectionJitter::offset_pixels_for`]).
     pub fn projection_jitter(&self) -> Option<ProjectionJitter> {
-        self.temporal.borrow().jitter
+        self.temporal.read().jitter
     }
 
     /// Discards the previous-frame camera, for camera cuts and capture restarts.
@@ -111,21 +111,21 @@ impl FrameRenderer {
     /// The next frame has no history and the jitter sequence restarts. Frames already prepared
     /// but not yet submitted do not republish the discarded camera.
     pub fn reset_temporal_history(&self) {
-        self.temporal.borrow_mut().reset();
+        self.temporal.write().reset();
     }
 
     /// Whether the next prepared frame has a previous camera to reproject from.
     pub fn has_temporal_history(&self) -> bool {
         let extents = block::extents_key(self.targets().config());
         self.temporal
-            .borrow()
+            .read()
             .previous
             .is_some_and(|previous| previous.extents == extents)
     }
 
     /// Sequence position of the next frame. Advances only on submission and restarts on reset.
     pub fn projection_jitter_index(&self) -> u64 {
-        self.temporal.borrow().frame_index
+        self.temporal.read().frame_index
     }
 
     /// Applies the jitter of the next frame to the camera matrix and attaches the history.
@@ -139,20 +139,20 @@ impl FrameRenderer {
             .post_requested
             .material_mip_bias(self.targets().config());
         #[cfg(test)]
-        if let Some(forced) = self.temporal.borrow().mip_bias_override {
+        if let Some(forced) = self.temporal.read().mip_bias_override {
             frame.material_mip_bias = forced;
         }
-        if self.temporal.borrow().jitter.is_none() {
+        if self.temporal.read().jitter.is_none() {
             return frame;
         }
         let rewound = self
             .temporal
-            .borrow()
+            .read()
             .rewound_before(frame.animation_time_milliseconds);
         if rewound {
-            self.temporal.borrow_mut().reset();
+            self.temporal.write().reset();
         }
-        let history = self.temporal.borrow();
+        let history = self.temporal.read();
         let Some(jitter) = history.jitter else {
             return frame;
         };
@@ -199,10 +199,10 @@ impl FrameRenderer {
             animation_time_ms: frame.animation_time_milliseconds,
             camera_position: frame.camera_position,
         };
-        let epoch = self.temporal.borrow().epoch;
+        let epoch = self.temporal.read().epoch;
         let state = self.temporal.clone();
         super::publication::encode(encoder, &self.temporal, move || {
-            let mut history = state.borrow_mut();
+            let mut history = state.write();
             if history.epoch == epoch {
                 history.previous = Some(published);
                 history.frame_index += 1;

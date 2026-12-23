@@ -50,6 +50,7 @@ fn shadow_frame(rig: &mut Rig, mask: u32, source: TextureId) -> OffscreenFrame {
     frame.materials.insert(
         MaterialId(3),
         Material {
+            revision: 0,
             shader: Some(SHADOW_SHADER),
             keywords: Vec::new(),
             properties: PropertyLayer::default(),
@@ -122,6 +123,11 @@ fn a_second_frame_of_the_same_draw_reads_what_the_first_did() {
 fn a_comparison_sampler_over_a_colour_texture_is_refused_by_name() {
     let mut rig = Rig::new();
     let mut frame = shadow_frame(&mut rig, BOTH, SOURCE);
+    let mut no_channels = blit_quad();
+    no_channels.channels.clear();
+    rig.state
+        .set_mesh(&mut rig.runtime, BLIT_QUAD, &no_channels)
+        .unwrap();
     rig.state
         .set_texture(
             &mut rig.runtime,
@@ -144,6 +150,16 @@ fn a_comparison_sampler_over_a_colour_texture_is_refused_by_name() {
         ),
         "{error}"
     );
+    rig.state
+        .set_mesh(&mut rig.runtime, BLIT_QUAD, &blit_quad())
+        .unwrap();
+    frame.records[0] = Record::Blit {
+        source: SHADOW_MAP,
+        target: LIT_MAP,
+        material: Some(MaterialId(3)),
+        pass: 0,
+    };
+    assert_eq!(rig.build(&frame).unwrap().planned_draws(), 1);
 }
 
 #[test]
@@ -152,4 +168,15 @@ fn the_draw_builds_where_the_runtime_once_refused_the_comparison_sampler() {
     let frame = shadow_frame(&mut rig, BOTH, SHADOW_MAP);
     let built = rig.build(&frame);
     assert!(built.is_ok(), "{:?}", built.err());
+}
+
+#[test]
+fn a_comparison_sampler_reads_the_depth_aspect_of_a_stencil_camera_target() {
+    let mut rig = Rig::with_stencil_formats();
+    for format in [92, 94] {
+        let mut frame = shadow_frame(&mut rig, BOTH, SHADOW_MAP);
+        frame.render_textures[0].depth_stencil_format = format;
+        let image = rig.run(&frame, &[(LIT_MAP, 0, 0)]).unwrap().remove(0);
+        assert_columns(&image, LEFT_DEPTH, RIGHT_DEPTH);
+    }
 }

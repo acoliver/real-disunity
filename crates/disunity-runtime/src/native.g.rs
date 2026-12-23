@@ -72,6 +72,9 @@ pub struct DisunityUiVertex {
     pub uv1_y: f32,
     pub uv1_z: f32,
     pub uv1_w: f32,
+    pub normal_x: f32,
+    pub normal_y: f32,
+    pub normal_z: f32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -196,6 +199,15 @@ pub struct DisunitySprite {
     pub sorting_layer: i32,
     pub sorting_order: i32,
     pub lighting: u32,
+    pub material: u64,
+    pub rendering_layer_mask: u32,
+    pub draw_mode: u32,
+    pub force_rendering_off: u32,
+    pub placement: u32,
+    pub original_width: f32,
+    pub original_height: f32,
+    pub trim_x: f32,
+    pub trim_y: f32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -257,6 +269,16 @@ pub struct DisunityPresentation {
     pub g: f64,
     pub b: f64,
     pub a: f64,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DisunityPrepareFromBase {
+    pub revision: u32,
+    pub viewport_width: u32,
+    pub viewport_height: u32,
+    pub glyph_floor: u64,
+    pub token: u64,
+    pub status: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -454,7 +476,8 @@ pub struct DisunityRect {
 pub struct DisunityCanvas {
     pub mode: u32,
     pub enabled: u32,
-    pub camera: u64,
+    pub camera_component: u64,
+    /// Zero binds the canvas plane to the camera's live orthographic size; positive values are explicit.
     pub orthographic_size: f32,
     pub plane_distance: f32,
     pub sorting_order: i32,
@@ -463,6 +486,13 @@ pub struct DisunityCanvas {
     pub target_display: u32,
     pub additional_shader_channels: u32,
     pub reference_pixels_per_unit: f32,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DisunityRectSizeChange {
+    pub owner: u64,
+    pub width: f32,
+    pub height: f32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
@@ -607,40 +637,6 @@ pub struct DisunityMeshSubMesh {
     pub slot: u32,
     pub first_index: u32,
     pub index_count: u32,
-}
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DisunityMeshChannelsInfo {
-    pub identity: u64,
-    /// The generation of the fixed mesh the channels were stored for, or one more than the held
-    /// channels' when they are stored again without the fixed mesh changing.
-    pub generation: u64,
-    /// Zero when a read names an identity with no stored channels.
-    pub present: u32,
-    /// Nonzero when the stored generation is newer than the one the read passed.
-    pub changed: u32,
-    /// Nonzero when the read copied the buffers.
-    pub copied: u32,
-    pub vertex_count: u32,
-    pub channel_count: u32,
-    pub float_count: u32,
-    pub index_count: u32,
-    pub range_count: u32,
-}
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DisunityMeshChannel {
-    pub number: u32,
-    pub dimension: u32,
-    pub offset: u32,
-}
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct DisunityMeshRange {
-    pub start: u32,
-    pub count: u32,
-    pub base_vertex: u32,
-    pub topology: u32,
 }
 /// The revision of an ABI surface: the 32-bit FNV-1a hash of its text. Native and managed
 /// consumers hash the same `abi/surface.g.txt`, so none of them stores the number.

@@ -8,21 +8,6 @@ pub fn gpu() -> (wgpu::Device, SubmissionAuthority) {
     (gpu.device, SubmissionAuthority::new(gpu.queue))
 }
 
-#[test]
-fn ordinary_bridge_fixtures_share_handles_but_keep_authorities_local() {
-    let (first, first_authority) = gpu();
-    let (second, second_authority) = gpu();
-    assert_eq!(first, second);
-    assert_eq!(first_authority.queue(), second_authority.queue());
-    assert!(first.features().is_empty());
-    assert_eq!(first_authority.submitted_serial(), 0);
-    assert_eq!(second_authority.submitted_serial(), 0);
-    let frame = first_authority.begin(&first).unwrap();
-    assert!(!first_authority.is_idle());
-    assert!(second_authority.is_idle());
-    frame.finish().cancel();
-}
-
 pub fn id(name: &'static str) -> RasterId {
     RasterId::new(StageId::new(name, 0), 0)
 }
@@ -154,12 +139,14 @@ pub fn execute(
     registry: &ResourceRegistry,
     ops: &[TypedOperation],
 ) {
-    let plan = registry.compile_operations(device, ops).unwrap();
+    let plan = registry.compile_operations(device, ops.to_vec()).unwrap();
     authority
         .prepare(device, |encoder, _| {
             plan.encode_checked(registry, encoder, None)
         })
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
 }

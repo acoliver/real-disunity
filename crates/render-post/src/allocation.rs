@@ -1,8 +1,29 @@
 //! Stock post storage declarations, independent of GPU allocation.
+
 use crate::{FrameConfig, HdrPostSettings};
 use worldrunner_render_gpu::configuration::AllocationSet;
 
-pub fn target_allocations(config: FrameConfig) -> AllocationSet {
+/// Worst-case reservation for three dynamically active contour slots. The display input is
+/// created at the frame's output extent by `CopyOutput::build_contours`; the remaining buffers
+/// are per slot. No resources are allocated here; inactive slots retain none of this storage.
+pub fn contour_allocations(config: FrameConfig) -> AllocationSet {
+    let mut set = AllocationSet::default();
+    let [w, h] = config.output_extent();
+    set.texture(
+        "contour display input",
+        [w, h, 1],
+        wgpu::TextureFormat::Rgba32Float,
+        [1, 1],
+        3,
+    );
+    set.buffer("contour styles", 96 * 256, 3);
+    set.buffer("contour frame", 32, 3);
+    set.buffer("contour frame staging", 32, 3);
+    set.buffer("fixed contour output exposure binding", 16, 3);
+    set
+}
+
+pub fn target_allocations(config: FrameConfig, velocity: bool) -> AllocationSet {
     let mut set = AllocationSet::default();
     let [w, h] = config.size;
     set.texture("resolved color", [w, h, 1], config.format, [1, 1], 1);
@@ -22,6 +43,15 @@ pub fn target_allocations(config: FrameConfig) -> AllocationSet {
         [1, config.samples],
         1,
     );
+    if velocity {
+        set.texture(
+            "frame velocity",
+            [w, h, 1],
+            crate::VELOCITY_FORMAT,
+            [1, config.samples],
+            1,
+        );
+    }
     set
 }
 pub fn post_allocations(config: FrameConfig, settings: HdrPostSettings) -> AllocationSet {
@@ -42,6 +72,8 @@ pub fn post_allocations(config: FrameConfig, settings: HdrPostSettings) -> Alloc
     });
     display_input_allocations(&mut set, config, &settings);
     taa_allocations(&mut set, config, &settings);
+    smaa_allocations(&mut set, config, &settings);
+    taa_frame_allocations(&mut set, config, &settings);
     if settings.resolve.active_cmaa2().is_some() {
         crate::cmaa2_gpu::allocations(&mut set, settings.post_extent(config));
     }
@@ -69,6 +101,74 @@ pub fn post_allocations(config: FrameConfig, settings: HdrPostSettings) -> Alloc
     }
     set
 }
+
+/// The SMAA lookups and intermediates, which each slot's stage set makes for itself.
+pub(crate) fn smaa_allocations(
+    set: &mut AllocationSet,
+    config: FrameConfig,
+    settings: &HdrPostSettings,
+) {
+    let Some(smaa) = settings.resolve.active_smaa() else {
+        return;
+    };
+    set.buffer(
+        "SMAA area lookup",
+        crate::smaa_lut::area_texture(smaa.max_search_steps_diag.is_some()).len() as u64,
+        3,
+    );
+    set.buffer(
+        "SMAA search lookup",
+        crate::smaa_lut::search_texture().len() as u64,
+        3,
+    );
+    let [w, h] = settings.post_extent(config);
+    set.texture(
+        "SMAA edges",
+        [w, h, 1],
+        wgpu::TextureFormat::Rg8Unorm,
+        [1, 1],
+        3,
+    );
+    set.texture(
+        "SMAA blending weights",
+        [w, h, 1],
+        wgpu::TextureFormat::Rgba8Unorm,
+        [1, 1],
+        3,
+    );
+}
+
+/// What TAA holds outside its stage sets: the per-slot uniform blocks `HdrPost` makes and the 1x1
+/// fallbacks a stage binds when no producer supplies motion or a mask.
+pub(crate) fn taa_frame_allocations(
+    set: &mut AllocationSet,
+    config: FrameConfig,
+    settings: &HdrPostSettings,
+) {
+    if settings.resolve.active_taa().is_none() {
+        return;
+    }
+    set.buffer("slot TAA block", crate::hdr_taa::block_size(), 3);
+    if settings.reconstructs_temporally(config) {
+        set.buffer("slot temporal camera", crate::hdr_taa::camera_size(), 3);
+        set.texture(
+            "temporal zero mask",
+            [1, 1, 1],
+            crate::TEMPORAL_MASK_FORMAT,
+            [1, 1],
+            3,
+        );
+    } else {
+        set.texture(
+            "taa zero velocity",
+            [1, 1, 1],
+            crate::taa_gpu::VELOCITY_FORMAT,
+            [1, config.samples],
+            3,
+        );
+    }
+}
+
 /// The TAA history bank and the slot outputs. The history is shared by the three slots and
 /// counted once. Temporal reconstruction has no slot output: the stages after it read its history.
 /// Native TAA works on the render grid and keeps a linear-depth history for the
@@ -191,7 +291,9 @@ fn display_input_allocations(
             3,
         );
     }
-    if upscale {
+    // With FXAA followed by CAS, the two half-float targets are counted
+    // above and in "CAS input". There is no separate upscale input.
+    if upscale && !settings.reuse_tone_for_cas(config) {
         set.texture(
             "display-linear post input",
             [w, h, 1],
@@ -286,9 +388,14 @@ fn gaussian_allocations(set: &mut AllocationSet, config: FrameConfig, settings: 
 }
 pub fn timing_allocations() -> AllocationSet {
     let mut set = AllocationSet::default();
-    set.shared_buffer("timestamp queries", 16_384, 3);
-    set.shared_buffer("timestamp resolve", 16_384, 3);
-    set.shared_buffer("timestamp readback", 16_384, 3);
+    let slots = u32::try_from(crate::timing::TIMING_RING_SIZE).unwrap();
+    set.external(
+        "frame timestamps",
+        u64::from(crate::timing::MAX_PASSES) * 2 * 8 * u64::from(slots),
+    );
+    set.shared_buffer("timestamp resolve", crate::timing::BUFFER_BYTES, slots);
+    set.shared_buffer("timestamp readback", crate::timing::BUFFER_BYTES, slots);
+    set.buffer("timestamp submission marker", wgpu::MAP_ALIGNMENT, slots);
     set
 }
 
@@ -299,3 +406,7 @@ pub fn exposure_allocations() -> AllocationSet {
     set.shared_buffer("slot exposure step", 16, 3);
     set
 }
+
+#[cfg(test)]
+#[path = "allocation_frame_tests.rs"]
+mod frame_tests;

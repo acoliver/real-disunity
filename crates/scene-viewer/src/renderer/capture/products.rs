@@ -1,5 +1,8 @@
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+mod pre_take;
 use super::super::readback::Capture;
 use crate::{CaptureOutput, RetainedCaptureProducts, ViewerError};
+use worldrunner_render_gpu::submission::Submitted;
 use worldrunner_render_post::{FrameConfig, Readback, contracts::AsyncReadback};
 use worldrunner_render_scene::{
     Viewport,
@@ -8,10 +11,15 @@ use worldrunner_render_scene::{
 };
 
 pub(in crate::renderer) struct Products {
+    scene: Option<SceneSource>,
     pub display: Option<Capture>,
     native: Vec<Native>,
     terms: Vec<worldrunner_render_scene::compositor::terms::TermCapture>,
     completed: RetainedCaptureProducts,
+}
+struct SceneSource {
+    generation: u64,
+    fitted_submission: Option<Submitted>,
 }
 struct Native {
     output: CaptureOutput,
@@ -107,6 +115,13 @@ impl Native {
         Ok(true)
     }
 }
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+#[derive(Clone, Copy)]
+pub(in crate::renderer) struct DisplayRoute {
+    pub extent: Viewport,
+    pub format: wgpu::TextureFormat,
+}
+
 /// Outputs read from frame attachments that the stock scene's encoding writes.
 const STOCK_ATTACHMENTS: [(CaptureOutput, FeatureTarget); 6] = [
     (CaptureOutput::Specular, FeatureTarget::Specular),
@@ -124,6 +139,59 @@ const STOCK_ATTACHMENTS: [(CaptureOutput, FeatureTarget); 6] = [
 ];
 
 impl Products {
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub(in crate::renderer) fn pre_take_display(
+        &self,
+        ordinary_backing: &wgpu::Texture,
+        original_output_view: &wgpu::TextureView,
+        render_extent: Viewport,
+        route: DisplayRoute,
+        execution_backing_matches: bool,
+        surface_present: bool,
+    ) -> Result<worldrunner_render_post::TerminalStagingClaim, pre_take::Refusal> {
+        let display = self.unmapped_plain_display()?;
+        pre_take::validate(pre_take::TextureFacts {
+            viewport: Viewport {
+                width: ordinary_backing.width(),
+                height: ordinary_backing.height(),
+            },
+            render_extent,
+            format: ordinary_backing.format(),
+            pinned_format: route.format,
+            dimension: ordinary_backing.dimension(),
+            layers: ordinary_backing.depth_or_array_layers(),
+            mips: ordinary_backing.mip_level_count(),
+            samples: ordinary_backing.sample_count(),
+            usage: ordinary_backing.usage(),
+            capture_matches: display.matches_route(route.extent, route.format),
+            execution_backing_matches,
+            surface_present,
+            view_backing_matches: original_output_view.texture() == ordinary_backing,
+        })?;
+        Ok(display.readback().claim_terminal_staging())
+    }
+
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    pub(in crate::renderer) fn paired_display_readback(
+        &self,
+    ) -> Result<&Readback, pre_take::Refusal> {
+        Ok(self.unmapped_plain_display()?.readback())
+    }
+
+    #[cfg(all(test, feature = "test-support", target_os = "linux"))]
+    fn unmapped_plain_display(&self) -> Result<&Capture, pre_take::Refusal> {
+        pre_take::validate_state(pre_take::ProductState {
+            display: self.display.is_some(),
+            native_count: self.native.len(),
+            term_count: self.terms.len(),
+            completed: self.completed != RetainedCaptureProducts::default(),
+            mapping_pending: self.display.as_ref().is_some_and(Capture::is_mapping),
+        })?;
+        self.display
+            .as_ref()
+            .ok_or(pre_take::Refusal::MissingDisplay)
+    }
+
     /// Whether any output needs a stock scene attachment or a replay of its lighting.
     pub(in crate::renderer) fn requires_stock_scene(outputs: &[CaptureOutput]) -> bool {
         outputs.iter().any(|output| {
@@ -132,7 +200,7 @@ impl Products {
     }
     pub(in crate::renderer) fn new(
         device: &wgpu::Device,
-        output: &wgpu::Texture,
+        output: crate::renderer::execution::OutputShape,
         scene: &wgpu::Texture,
         outputs: &[CaptureOutput],
         spare: Option<Capture>,
@@ -140,7 +208,7 @@ impl Products {
         let display = if outputs.contains(&CaptureOutput::Srgb8) {
             Some(match spare {
                 Some(image) if image.matches(output) => image,
-                _ => Capture::for_texture(device, output)?,
+                _ => Capture::for_output(device, output)?,
             })
         } else {
             None
@@ -161,6 +229,7 @@ impl Products {
             terms,
             display,
             native,
+            scene: None,
             completed: RetainedCaptureProducts::default(),
         })
     }
@@ -228,6 +297,42 @@ impl Products {
         }
         Ok(())
     }
+    pub(in crate::renderer) fn bind_scene(
+        &mut self,
+        generation: u64,
+        fitted_submission: Option<Submitted>,
+    ) {
+        self.scene = Some(SceneSource {
+            generation,
+            fitted_submission,
+        });
+    }
+
+    pub(super) fn sample(
+        &self,
+        frame: u64,
+        ordinal: u32,
+        ticket: &worldrunner_render_gpu::flight::CompletionTicket,
+    ) -> crate::RetainedCaptureSample {
+        let scene = self
+            .scene
+            .as_ref()
+            .expect("encoded capture has a scene source");
+        let submission = ticket.submitted().serial();
+        crate::RetainedCaptureSample {
+            frame,
+            ordinal,
+            renderer_generation: scene.generation,
+            // Without depth fitting the same encoder submits scene and readback together.
+            scene_submission: scene
+                .fitted_submission
+                .as_ref()
+                .unwrap_or(ticket.submitted())
+                .serial(),
+            submission,
+        }
+    }
+
     pub(in crate::renderer) fn begin(&mut self) -> Result<(), ViewerError> {
         if let Some(display) = &mut self.display {
             display.begin()?;
@@ -236,6 +341,25 @@ impl Products {
             native.mapping = Some(native.readback.begin_async()?);
         }
         Ok(())
+    }
+    #[cfg(test)]
+    pub(super) fn mapped_pixel(value: u8) -> Self {
+        Self {
+            display: None,
+            native: Vec::new(),
+            terms: Vec::new(),
+            scene: None,
+            completed: RetainedCaptureProducts {
+                srgb8: Some(worldrunner_render_scene::offscreen::RgbaImage {
+                    viewport: Viewport {
+                        width: 1,
+                        height: 1,
+                    },
+                    pixels: vec![value; 4],
+                }),
+                ..Default::default()
+            },
+        }
     }
     pub(in crate::renderer) fn try_read(
         &mut self,

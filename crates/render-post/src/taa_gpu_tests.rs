@@ -23,6 +23,7 @@ use crate::{
 };
 
 mod depth_tests;
+mod hdr_tests;
 mod velocity_tests;
 
 const BOUND: f64 = 1e-3;
@@ -245,23 +246,24 @@ impl StageFactory for Resolve {
         _: &Resources,
     ) -> Result<StageSet, PostError> {
         let mut set = StageSet::default();
-        taa_gpu::append(
-            device,
-            &mut set,
-            &Inputs {
-                color: &self.color,
-                depth: &self.depth,
-                depth_samples: self.depth_samples,
-                velocity: self.velocity.as_ref(),
-                velocity_samples: self.depth_samples,
-                uniform: &self.uniform,
-                history: &self.history,
-                output: &self.output,
-                depth_history: &self.depth_history,
-                depth_output: &self.depth_output,
-            },
-            self.settings,
-        );
+        let inputs = Inputs {
+            color: &self.color,
+            depth: &self.depth,
+            depth_samples: self.depth_samples,
+            velocity: self.velocity.as_ref(),
+            velocity_samples: self.depth_samples,
+            uniform: &self.uniform,
+            history: &self.history,
+            output: &self.output,
+            depth_history: &self.depth_history,
+            depth_output: &self.depth_output,
+        };
+        let format = self.output.format();
+        if format == wgpu::TextureFormat::Rgba32Float {
+            taa_gpu::append_resolve(device, &mut set, &inputs, self.settings, format);
+        } else {
+            taa_gpu::append(device, &mut set, &inputs, self.settings);
+        }
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("TAA test passes"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
@@ -302,7 +304,10 @@ fn uniform_buffer(device: &wgpu::Device, case: &Case) -> wgpu::Buffer {
 /// Runs the passes and returns the resolve output and the history afterwards.
 fn run(case: &Case) -> (Vec<[f64; 4]>, Vec<[f64; 4]>) {
     let (output, history, _) = run_with_depth(case);
-    (output, history)
+    (
+        output,
+        history.into_iter().map(|p| p.map(f64::from)).collect(),
+    )
 }
 
 /// Reads an `R32Float` texture.
@@ -351,29 +356,43 @@ fn write_inputs(
 
 /// Like [`run`], also returning the linear-depth history afterwards. The depth history starts
 /// as `case.depth_history`, or zeros.
-fn run_with_depth(case: &Case) -> (Vec<[f64; 4]>, Vec<[f64; 4]>, Vec<f32>) {
+fn run_with_depth(case: &Case) -> (Vec<[f64; 4]>, Vec<[f32; 4]>, Vec<f32>) {
     let (device, queue) = crate::gpu_tests::gpu();
+    let targets = taa_gpu::allocate(&device, case.size());
+    let gpu = (&device, &queue);
+    encode_case(case, gpu, &targets);
+    (
+        read(gpu, &targets.output),
+        crate::taa_gpu_test_support::read_f32(gpu, &targets.history),
+        read_depth(gpu, &targets.depth_history),
+    )
+}
+
+fn encode_case(
+    case: &Case,
+    (device, queue): (&wgpu::Device, &wgpu::Queue),
+    targets: &taa_gpu::Targets,
+) {
     let size = case.size();
     let color = sampled(
-        &device,
+        device,
         "TAA test color",
         size,
         wgpu::TextureFormat::Rgba32Float,
     );
-    let targets = taa_gpu::allocate(&device, size);
-    write_inputs((&device, &queue), case, (&color, &targets));
+    write_inputs((device, queue), case, (&color, targets));
     let depth = if case.depth_samples.is_empty() {
-        upload_depth((&device, &queue), &case.depth)
+        upload_depth((device, queue), &case.depth)
     } else {
-        upload_multisampled_depth((&device, &queue), &case.depth_samples)
+        upload_multisampled_depth((device, queue), &case.depth_samples)
     };
-    let uniform = uniform_buffer(&device, case);
+    let uniform = uniform_buffer(device, case);
     let velocity = case
         .velocity
         .as_ref()
-        .map(|v| velocity_tests::upload((&device, &queue), v));
+        .map(|v| velocity_tests::upload((device, queue), v));
     let chain = PostChain::new(
-        &device,
+        device,
         FrameConfig::new(size, taa_gpu::FORMAT, 1),
         Resources::default(),
         Resolve {
@@ -391,20 +410,19 @@ fn run_with_depth(case: &Case) -> (Vec<[f64; 4]>, Vec<[f64; 4]>, Vec<f32>) {
         crate::SceneDepth::Independent,
     )
     .unwrap();
-    let sink = color_texture(&device, "TAA test sink", size, taa_gpu::FORMAT);
+    let sink = color_texture(device, "TAA test sink", size, taa_gpu::FORMAT);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     chain.encode(&mut encoder, &view(&sink));
     queue.submit([encoder.finish()]);
-    let gpu = (&device, &queue);
-    (
-        read(gpu, &targets.output),
-        read(gpu, &targets.history),
-        read_depth(gpu, &targets.depth_history),
-    )
 }
 
 fn assert_matches_reference(case: &Case, context: &str) -> Vec<[f64; 4]> {
     let (actual, _) = run(case);
+    assert_native_reference(&actual, case, context);
+    actual
+}
+
+fn assert_native_reference(actual: &[[f64; 4]], case: &Case, context: &str) {
     let expected = case.expected();
     assert_eq!(actual.len(), expected.len(), "{context}");
     for (index, (a, e)) in actual.iter().zip(&expected).enumerate() {
@@ -423,7 +441,6 @@ fn assert_matches_reference(case: &Case, context: &str) -> Vec<[f64; 4]> {
             e[3]
         );
     }
-    actual
 }
 
 fn gray(v: f32) -> [f32; 4] {
@@ -619,4 +636,52 @@ fn motion_changes_the_output_by_the_weight_scale_on_each_path() {
     let expected = invalid.with_depth_samples(sample_planes(size)).expected();
     assert!(spread(&msaa_slow, &expected) < 1e-9);
     assert!(spread(&msaa_still, &expected) > 1e-3);
+}
+
+#[test]
+fn mixed_sign_taa_matches_previous_positive_reconstruction_across_two_frames() {
+    let size = [9, 7];
+    let image = |offset| {
+        Image::from_fn(size, |x, _| {
+            [
+                -0.5,
+                0.25 + f32::from(i16::try_from(x).unwrap()) * 0.125 + offset,
+                0.25,
+                1.0,
+            ]
+        })
+    };
+    let mut first = Case::new(image(0.0), image(0.0));
+    first.valid = false;
+    let (first_gpu, history, _) = run_with_depth(&first);
+    let prior = |image: &Image| Image {
+        size,
+        pixels: image.pixels.iter().map(|p| p.map(|v| v.max(0.0))).collect(),
+    };
+    let mut previous = Case::new(prior(&first.color), prior(&first.history));
+    previous.valid = false;
+    assert_mixed_sign_reference(&first_gpu, &previous.expected());
+    let second = Case::new(
+        image(0.0625),
+        Image {
+            size,
+            pixels: history,
+        },
+    );
+    let (second_gpu, _) = run(&second);
+    previous = Case::new(prior(&second.color), second.history.clone());
+    let expected = previous.expected();
+    assert_mixed_sign_reference(&second_gpu, &expected);
+    previous.valid = false;
+    let center = 3 * 9 + 4;
+    assert!((expected[center][1] - previous.expected()[center][1]).abs() > 0.02);
+}
+
+fn assert_mixed_sign_reference(actual: &[[f64; 4]], expected: &[[f64; 4]]) {
+    assert_eq!(actual.len(), expected.len());
+    for (actual, expected) in actual.iter().zip(expected) {
+        for (a, e) in actual.iter().zip(expected) {
+            assert!((a - e).abs() < 0.002, "{actual:?} != {expected:?}");
+        }
+    }
 }

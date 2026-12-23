@@ -1,12 +1,26 @@
 use super::*;
 
-pub(super) fn assert_pending_submission_cleanup(mut renderer: Renderer) {
-    let window = Arc::downgrade(renderer.window.as_ref().unwrap());
-    let ready = renderer
+pub(super) fn assert_pending_submission_cleanup(mut renderer: Renderer, window: Arc<Window>) {
+    let window_weak = Arc::downgrade(&window);
+    drop(window);
+    assert!(
+        window_weak.upgrade().is_some(),
+        "the surface keeps its window while it lives"
+    );
+    let admitted = renderer
         .execution
-        .acquire(&renderer.context)
+        .acquire(
+            &renderer.context,
+            super::super::execution::SurfaceOutput::Drawable,
+        )
         .unwrap()
-        .expect("native surface must supply a frame");
+        .expect("native surface must admit a frame");
+    let frame = admitted.output;
+    assert!(frame.presents, "a native surface frame presents");
+    let ready = super::super::execution::ReadyFrame {
+        admission: admitted.admission,
+        frame,
+    };
     let mut encoder = renderer
         .context
         .device()
@@ -30,29 +44,25 @@ pub(super) fn assert_pending_submission_cleanup(mut renderer: Renderer) {
         });
     }
     let commands = encoder.finish();
-    let mut complete = None;
-    let ticket = renderer.execution.surface().submit_with_completion(
+    let (acknowledged, complete) = std::sync::mpsc::channel();
+    let ticket = renderer.execution.surface_mut().submit_with_completion(
         ready,
         commands,
         &renderer.context,
-        |callback| {
-            complete = Some(callback);
-        },
+        move |callback| acknowledged.send(callback).unwrap(),
     );
     // Finish GPU work but withhold the completion acknowledgment through production cleanup.
     ticket.wait(renderer.context.device()).unwrap();
     assert!(!ticket.is_complete());
-    let mut renderer = Some(renderer);
-    crate::app::cleanup(&mut renderer);
-    assert!(renderer.is_none());
+    drop(renderer);
     assert!(
-        window.upgrade().is_none(),
+        window_weak.upgrade().is_none(),
         "surface must release its window"
     );
     assert!(
         !ticket.is_complete(),
         "cleanup must not dispatch completion"
     );
-    complete.take().unwrap()();
+    complete.try_recv().unwrap()();
     assert!(ticket.is_complete());
 }

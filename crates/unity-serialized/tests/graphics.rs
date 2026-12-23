@@ -7,7 +7,7 @@ use worldrunner_unity_serialized::{
     ClassId, SerializedError,
     graphics::{
         Material, MeshFilter, MeshRenderer, Mipmaps, Renderer, RendererSettings, SavedProperties,
-        SkinnedMeshRenderer, StreamingInfo, TexEnv, Texture2D, TextureSettings,
+        SkinnedMeshRenderer, SpriteRenderer, StreamingInfo, TexEnv, Texture2D, TextureSettings,
     },
     mesh::Aabb,
     object::{Layout, PPtr},
@@ -230,6 +230,57 @@ fn decodes_skinned_mesh_renderers_in_both_byte_orders() {
         let decoded: SkinnedMeshRenderer =
             decode_one(ClassId::SKINNED_MESH_RENDERER, bytes, big_endian).unwrap();
         assert_eq!(decoded, expected);
+    }
+}
+
+fn sprite_renderer_bytes(big_endian: bool) -> Vec<u8> {
+    let mut w = ObjectWriter::new(big_endian);
+    write_renderer(&mut w);
+    w.pptr(ptr(1, -42)).floats(&[0.25, 0.5, 0.75, 1.0]);
+    w.u8(1).u8(1).align().i32(2);
+    w.floats(&[2.0, 3.0]).f32(0.5).i32(1).u8(1).align().i32(0);
+    w.finish()
+}
+
+#[test]
+fn decodes_sprite_renderers_in_both_byte_orders() {
+    for big_endian in [false, true] {
+        let decoded: SpriteRenderer = decode_one(
+            ClassId::SPRITE_RENDERER,
+            sprite_renderer_bytes(big_endian),
+            big_endian,
+        )
+        .unwrap();
+        assert_eq!(decoded.renderer, expected_renderer());
+        assert_eq!(decoded.sprite, ptr(1, -42));
+        assert_eq!(
+            decoded.color.map(f32::to_bits),
+            [0.25, 0.5, 0.75, 1.0].map(f32::to_bits)
+        );
+        assert!(decoded.flip_x && decoded.flip_y);
+        assert_eq!(decoded.draw_mode, 2);
+    }
+}
+
+#[test]
+fn every_truncated_sprite_renderer_fails_in_both_byte_orders() {
+    for big_endian in [false, true] {
+        let bytes = sprite_renderer_bytes(big_endian);
+        for end in 0..bytes.len() {
+            let error = decode_one::<SpriteRenderer>(
+                ClassId::SPRITE_RENDERER,
+                bytes[..end].to_vec(),
+                big_endian,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    SerializedError::Truncated { .. } | SerializedError::InvalidCount { .. }
+                ),
+                "SpriteRenderer prefix {end} (big endian: {big_endian}): {error}"
+            );
+        }
     }
 }
 

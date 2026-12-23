@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
     AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FeaturePass, FrameError,
-    FrameFeature, GamePlace, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature,
-    ResourceRef,
+    FrameFeature, GamePlace, PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext,
+    PreparedFeature, ResourceRef,
 };
 
 const EXTENT: [u32; 2] = [16, 16];
@@ -77,7 +77,13 @@ impl PreparedFeature for Lent {
         Ok(())
     }
 
-    fn draw(&self, _: &DrawContext, _: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _: &DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 const PLACED: PassSlot = PassSlot::Game(GamePlace::AfterDepthPrepass);
@@ -95,7 +101,7 @@ impl FrameFeature for Placer {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        _: &mut Vec<AttachmentView>,
+        _: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         passes.push(PassDeclaration::new(PLACED));
         Ok(FeatureDeclaration {
@@ -153,6 +159,8 @@ fn gpu_the_geometry_only_encode_lends_no_occlusion_and_no_environment() {
         })
         .expect("the geometry-only frame encodes")
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     assert_eq!(
         *seen.lock().unwrap(),

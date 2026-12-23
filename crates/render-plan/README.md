@@ -39,10 +39,23 @@ sprites draw with. Sprite, tile, camera and UI extraction lives in
   A scene sun points from a surface toward the light in right-handed Z-up
   coordinates: `[east, north, elevation]`. The direction type performs no basis
   conversion. JSON directions contain three integers, never a quaternion.
+- `SceneLocalLight` validates an authored point source or spot cone. Position
+  components are within ±8,000,000 mm for millimetre resolution in absolute
+  `f32` metres. Range is 1 to 1,000,000 mm.
+  Intensity, distance decay and specular scale are nonnegative, with maxima
+  of 1000, 4 and 16 respectively (authored in millionths). Linear colour uses
+  `SceneTint` (0 to 4 per channel). A spot points away from the emitter. Its
+  inner and outer half-angles are strictly ordered within 0 to 90 degrees and
+  its angular exponent is 0.000001 to 16. A set of up to 256 lights can be
+  attached to a scene with effects. The scene plan does not extract simulation
+  light components or load local lights from an external document.
 - `world_schema::scene_vector_from_world`, `SceneTransform::from_world_schema`,
   and `SceneVertex::from_world_schema` share the checked basis change from schema
   Y-up XYZ to scene Z-up `(x, -z, y)`. Producers quantize units before crossing
   this boundary. Positions, normals, and quaternion axes must cross together.
+- `SceneMeshLod` optionally carries authored `[red, green]` UNORM8 byte pairs in vertex order.
+  `with_vertex_colors_rg` requires exactly one pair per vertex and preserves both bytes.
+  `vertex_colors_rg` returns `None` when no stream was supplied, independently of baked occlusion.
 
 ## CPU object picking
 
@@ -57,19 +70,45 @@ from the supplied origin. Camera screen rays start on the near plane.
 Each mesh LOD caches its local bounds at construction. A query transforms the
 LOD-zero bounds to a world AABB, rejects nonintersecting placements, then tests
 indexed triangles with a double-precision ray in local space. It uses the same
-model matrix as rasterization, including quaternion normalization and float
-unit conversion. Exact distance ties choose the lowest `ObjectId`, then the
-lowest triangle index. Single-sided materials reject back faces; LOD material
-slots override the placement material. Misses return `None`.
+affine model matrix as rasterization, including float unit conversion. Exact
+distance ties choose the lowest `ObjectId`, then the lowest triangle index.
+Single-sided materials reject back faces; LOD material slots override the
+placement material. Misses return `None`.
 
 This query uses undeformed LOD-zero geometry. It does not sample texture alpha,
-shader wind, fade dithering, billboard replacements, terrain or water. Transform
-scale is positive and uniform, as required by `SceneTransform`; non-uniform
-scaling must already be in resident vertex positions. It allocates no spatial
-index or per-query triangle storage. Worst-case work is O(objects * triangles),
-with O(objects) bounds rejection when all objects miss. The `measure_pick_cost`
-test prints timings for 1000 objects with 100 triangles each, both all-hit bounds
-and all-rejected bounds, with no machine-dependent timing assertion.
+shader wind, fade dithering, billboard replacements, terrain or water.
+`SceneTransform` stores a signed linear basis in millionths and translation in
+millimetres. After inverse-transforming the ray, the authored local winding
+matches rasterization, which flips its front-face convention for mirrored
+placements.
+
+`RenderScene::pick` allocates no spatial index or per-query triangle storage. It
+tests every included placement's bounds, so a ray that misses everything costs
+O(objects). Callers that pick repeatedly against one placement set build a
+`PickIndex::new(&scene, objects)` once and query it with
+`RenderScene::pick_indexed(ray, &index, include)`. The index is a bounding-volume
+hierarchy over the same world AABBs, with four placements per leaf, built by
+median splits and about O(n log n) to construct. A query walks it with a fixed
+64-entry stack and no allocation, visits the nearer child first, and skips a
+subtree when the ray misses its box or the box begins beyond the best hit. The
+distance comparison is strict and carries a 1e-9 relative margin, so exact ties
+still resolve by `ObjectId` and triangle. `pick_indexed` returns exactly what
+`pick` returns for the same objects, including exclusions, mirrored transforms,
+sidedness and barycentrics. `include` is consulted only for placements whose
+bounds the ray enters, so a complete miss never calls it. The index holds one
+copy of each placement and its world bounds; a moved, added or removed placement
+needs a new index, and an index must be queried with the scene it was built from.
+`pick_indexed_measured` also returns a `PickWork` count of bounds tests (inner
+nodes and placements).
+
+The `measure_pick_cost` test prints timings for 1000 objects with 100 triangles
+each, both all-hit bounds and all-rejected bounds, and the bounds-test counts of
+both queries on a sparse scene (25 groups of 40 placements 1 km apart) for a full
+miss, a localized hit and heavy overlap. It makes no machine-dependent timing
+assertion. Typical counts: a full miss tests 1000 placements per placement and 1
+bound through the index; a localized hit 1000 versus 29; 1000 coincident
+placements 1000 versus 1511, because every placement is a candidate and the inner
+nodes add tests, so overlap-heavy scenes gain nothing from the index.
 
 ## Terrain normal inputs
 
@@ -88,6 +127,18 @@ and the [terrain page contract](../../dev-docs/rendering/terrain-pages.md).
 The default is G/B/R/R. Roughness and metalness share the roughness-metallic map;
 the other two selectors address their respective maps. Scalar factors still
 multiply the selected values. Translucency masks reinterpret selected metalness.
+
+`SceneMaterial::with_emission_color(SceneEmissionColor::new([r, g, b])?)`
+sets an independent linear RGB multiplier in millionths.
+Each channel supports `0..=64_000_000` (0.0 to 64.0 linear); higher values return
+`SceneValidationError::RangeViolation` naming the emission colour channel.
+The colour multiplies the selected self-illumination sample in place of albedo.
+If no emission map or packed emission lane is available, the mask is one and the
+colour emits constantly without a texture. Call `material.without_emission_color()`
+to clear the override. An absent colour restores mask times albedo, with no emission
+if there is no mask. An explicit black override suppresses emission even under a
+nonzero mask. Terrain palette materials reject emission colour with
+`SceneValidationError::UnsupportedInput`.
 
 Packed impostors use `SceneImpostor::with_material_channels` independently of
 mesh sampling. Their default is R/G/G/R: roughness and metalness/translucency
@@ -249,3 +300,135 @@ finite sharpness in `0..=2` stops. The Gaussian support radius bound is 64 texel
 Admission failures use `UnsupportedProfile(&'static str)` or `EmptyExtent`.
 The CPU-consumer integration tests cover the contracts, and `cargo xtask policy`
 rejects GPU dependencies anywhere in this crate's transitive closure.
+
+## World-space procedural triangles
+
+- `world_procedural::WorldProceduralFrame::submit` appends a non-indexed triangle list and a material. Positions are right-handed, Z-up scene metres; convert authoring units and apply object transforms before submission.
+  Each vertex carries straight RGBA8 (sRGB for RGB, linear for alpha) and two normalized `u16` UVs. The current untextured materials do not sample UVs.
+  The list preserves submission order. Submit back to front when overlapping meshes need ordered alpha blending.
+- A frame holds at most 262,144 vertices and 4,096 draws. Empty and incomplete triangle lists, non-finite positions, and non-positive or non-finite soft fade distances are rejected without changing the list.
+
+## Native glTF
+
+The `gltf` feature loads self-contained glTF 2.0 binary (`.glb`) assets on the CPU.
+`load_glb` borrows the input during parsing; `load_glb_path` reads a bounded file.
+The returned asset owns its scene, node, mesh, material and decoded texture tables. `into_parts` transfers those tables, the authored default scene index and required extension list to the caller.
+`GltfLimits` sets independent ceilings for encoded input, JSON bytes, nesting depth and total JSON items, top-level records, total primitives, decoded RGBA8 mip chains, vertices and indices.
+The JSON preflight counts each value, array entry and object member, including extras and extensions.
+It rejects reserved `serde_json` object keys after unescaping.
+The loader discards `extras` of every JSON type before the typed parse.
+JSON limits above 64 MiB, 1,800,000 items or 127 nested containers return `GltfError::InvalidLimits` before parsing.
+The default byte limit is 32 MiB and the default item limit is 1,800,000.
+A node with all three TRS fields takes 28 items before any names, links or other fields, so 60,000 such nodes fit with default options.
+The scanner also enforces a combined 232 MiB estimate for encoded string data and parser scratch, object overhead and typed record storage; files can hit that limit before reaching the item ceiling.
+The JSON allocation estimate also counts the value tree and its container capacities. Typed vectors are charged for old and new buffers coexisting during growth; the estimate does not account for that overlap in the JSON value tree or for serde's buffered copy of unknown extension payloads retained in the typed document.
+The estimate targets less than one quarter of `i32::MAX` to leave room for those unmodeled allocations, the encoded GLB buffer itself and other loader allocations. It is not a peak-memory bound. No 32-bit target is built or tested here.
+These ceilings do not make allocation failure recoverable: the JSON tree, typed records and decoder buffers allocate infallibly, so running out of memory inside the limits can abort the process.
+Scene root lists and node child lists cannot exceed the number of nodes in the document.
+The per-image scratch ceiling estimates temporary decoder memory from the pinned decoder sources, separately from the retained texture budget. It excludes JPEG decoder worker thread stacks.
+Before PNG decoding, the loader validates pixel chunk order, palette and transparency metadata, and the CRCs of chunks it keeps. It checks that IDAT contains one complete zlib stream with a valid Adler-32 and the exact scanline byte count for the declared image, including Adam7 passes.
+Indexed pixels outside the supplied palette return `GltfError::Image`, including in packed and Adam7 images.
+PNG decoder panics are not contained.
+Embedded images support still PNG and 8-bit one- or three-component Huffman DCT JPEG, including progressive JPEG with dimensions at most 65,528 pixels per axis. Other image MIME types return `GltfError::Unsupported`.
+The JPEG preflight checks component selectors and table availability through the end marker and returns typed errors before decoding.
+Progressive JPEGs with more than 128 scans return `GltfError::Unsupported`.
+`catch_unwind` contains JPEG decoder panics in builds with `panic = "unwind"` and reports `GltfError::JpegDecoderPanic`.
+A unit test drives the decode path with a panicking closure and checks the typed error.
+The panic hook still runs and the default hook prints the panic; that is how `catch_unwind` behaves, and no test observes the hook itself.
+Programs that depend on this crate with `gltf` enabled inherit the exact `gltf`, `png` and `jpeg-decoder` version pins. Source validation and scratch estimates depend on those implementations.
+Enabling `gltf` also enables `serde_json/float_roundtrip` for the whole build, so stock conversion receives the parsed factors at their `f64` precision.
+`jpeg-decoder` can accept an early JPEG end marker in a truncated scan and fill missing blocks while returning the full image dimensions. This affects pixel fidelity and stays within the same dimension and allocation checks.
+Application-specific vertex attributes beginning with `_` are ignored after checking their accessor indices.
+Multiple buffers are unsupported; raising `max_buffers` above one has no effect.
+Animated PNG and lossless, arithmetic-coded, differential, hierarchical, 12-bit non-baseline JPEG, and JPEG with zero height or a component count other than one or three return `GltfError::Unsupported`.
+A 12-bit baseline JPEG is malformed and returns `GltfError::Image`.
+Optional Draco, meshopt and Basis Universal are unsupported even with fallbacks.
+The loader accepts `asset.version` of `2.<minor>` when `asset.minVersion` is absent or `2.0`.
+Authored material factors must be finite as `f32` and in range for their fields, including supported material extensions and texture transforms.
+Both stock conversions also check the current values they use, including caller edits, and name invalid factors in `StockConversionError`. Each core `emissiveFactor` component is in `0..=1`. `KHR_materials_emissive_strength` supplies a separate nonnegative multiplier.
+
+- `GltfSpace::Authored` gives right-handed Y-up positions, bounds and transform translations in metres.
+- `GltfSpace::EngineScene` gives right-handed Z-up positions, bounds and transform translations in millimetres using `(x, -z, y)`.
+  Both spaces round source metres to whole millimetres in `f64` before permuting axes and store the result in the packed `SceneMesh`.
+  `collapsed_after_rounding()` and `reversed_after_rounding()` count triangles that were non-degenerate before rounding. The counts do not drop triangles or reject a load.
+  A node can specify a matrix or TRS fields. The authored rotation quaternion must have length one within an absolute tolerance of `1e-4`.
+  Transforms are affine; input last-row roundoff within `1e-6` is snapped to `(0, 0, 0, 1)`.
+- UVs and unit tangent frames are dimensionless. The raw UV streams use full precision; stock mesh UVs and tangent lanes use micro-units.
+  Authored normals and tangents must form usable directions after quantization. A non-finite frame lane, invalid tangent sign, zero normal, zero tangent or parallel tangent is a typed load error with the mesh, primitive and vertex indices.
+  If a primitive omits `NORMAL`, the loader checks the tangent accessor structure, ignores its payload and generates flat normals. Zero-area faces return an error with the mesh, primitive and triangle indices.
+  Generated tangents assign handedness per corner before averaging, using derivatives computed in `f64` from the normal texture's mapped UV edges before stock UV quantization.
+  The corner tangent `T_corner` is `+dP/dU` projected onto the normal plane and normalized. A nonzero computed handedness dot product sets W to the sign of `dot(cross(N, T_corner), -dP/dV)`.
+  If the projected tangent cannot be normalized, the corner uses an orthonormal fallback direction and still uses the computed `dP/dV` to determine handedness.
+  A corner with zero computed derivatives, as with collapsed UVs or a singular UV mapping, contributes the orthonormal fallback direction with W = -1 and its triangle's area as weight. An unreferenced vertex emits that fallback with W = -1.
+  A zero computed handedness dot product gives the corner W = -1 and keeps its direction, whether projected or fallback.
+  A corner joins a group at its vertex if it has the same W as the group's first corner and its direction is within five degrees of that first corner's direction.
+  Each group keeps its W and stores the normalized area-weighted sum of its tangent directions, or the first corner's direction if the sum cannot be normalized.
+  The stored bitangent `cross(N, T) * W` need not point toward decreasing V for every triangle contributing to the average. This basis differs from MikkTSpace.
+  Generated and regenerated frames must pass the scene frame check after quantization.
+  `tangents_generated()` reports the loader's choice. Strict conversion rejects a generated basis for a normal map; lossy conversion reports `StockLoss::GeneratedTangents`.
+  With a normal map, any UV rotation (including quarter turns) or UV-set change replaces authored tangents. Strict conversion rejects that change; lossy conversion reports `StockLoss::RegeneratedTangents`.
+  Offsets and nonzero diagonal scales preserve authored frames. Negative U flips the tangent; a negative determinant flips handedness.
+  Without an active normal texture, stock conversion leaves tangents untouched.
+  A normal texture with zero scale still appears in the raw material but does not drive tangent generation or stock UV and sampler checks.
+- `stock_primitive(mesh_index, primitive_index)` resolves the material and white fallback inside the asset and returns a copied stock mesh and an owned material.
+  The material's texture handles still index the asset's texture table. When combining different assets, rebase those handles to the combined table.
+  To move the mesh, use `into_parts` and `parts.take_stock_primitive(mesh_index, primitive_index)`.
+  `GltfPrimitive::into_stock` uses a caller-supplied material override.
+  Read the unconverted mesh and vertex streams with `mesh()`, `positions()`, `uv0()`, `uv1()`, `uv_set()` and `colors()`. Use `into_mesh()` to take the mesh without material conversion.
+- `required_extensions()` returns the file’s required extension list, including after `into_parts`.
+- An occlusion strength that rounds to zero millionths omits the binding. A strength that rounds to one uses the sample unchanged. Lossy conversion uses full strength for intermediate values because stock does not blend from white toward the sample.
+- `GltfPrimitive::into_stock_with_losses` reports each omitted or approximated feature and slot as `StockLoss`. `GltfPrimitive::into_stock_lossy` reports the same slots as strings.
+  Lossy conversion clamps out-of-range normal scales and makes masks with cutoffs above one fully transparent, reporting each adjustment separately.
+  Stock multiplies `emissiveFactor` by `emissiveStrength` and stores the effective RGB in millionths. A nonzero result without a texture produces constant emission. A result that rounds to zero omits emission.
+  `StockLoss::ColoredEmission` and `StockLoss::UntexturedEmission` were removed because stock supports coloured and constant emission.
+  `StockLoss::TexturedEmission` at `emissiveTexture` means lossy conversion uses only the texture's decoded red channel as a scalar mask for the effective RGB, discarding the green and blue texture channels.
+  `StockLoss::ClampedEmission` at `emissiveStrength` means at least one effective channel exceeded 64.0 and lossy conversion capped it at 64.0.
+  Both losses can apply to the same material. Strict conversion rejects active textured emission and effective channels above 64.0.
+  Lossy conversion still returns `StockConversionError` for blend, incompatible UV mappings across active stock slots and invalid geometry. A failure during tangent regeneration or application carries the typed loader error.
+- Decoded texture entries do not carry samplers. Each texture binding carries its sampler.
+  Stock sampling uses repeat, linear magnification and trilinear minification.
+- `nodes()` and `worlds()` return read-only slices after `into_parts`. `scenes()` and `default_scene()` provide read-only access to the authored scene table and default index, including after `into_parts`. `scene_instances` walks that scene’s roots and descendants. `instances` still walks all nodes in file order.
+
+`gltf-check <directory>` reports load and stock conversion results and exits nonzero on load failure, including when no GLBs are found. Add `--require-strict` to also fail if any primitive fails strict conversion.
+
+### Strict stock checks
+
+Strict conversion assumes the renderer’s default ambient-only occlusion policy.
+Stock stores numeric factors in millionths. Range checks use values before rounding, and the mask coverage check compares authored coverage with rounded stock coverage. Occlusion compares rounded strength with zero and one, so `0.99999994` passes strict. Effective emissive channels are rounded before testing zero; IOR, specular factor and colour, transmission, clearcoat and sheen colour are also compared after rounding. An omitted sampler filter selects the stock default, the mask check covers the texel alphas rather than filtered samples, and the strict tangent check verifies the tangents the file authored rather than the ones an exporter computed.
+
+Both stock conversions validate current factors, including caller edits, before rounding. Invalid values return `StockConversionError` naming the field:
+
+- Base colour (including alpha), roughness, metallic, occlusion strength, emissive colour, specular factor, transmission, clearcoat and sheen colour must be finite and in `0..=1`.
+- Emissive strength and specular colour must be finite and nonnegative.
+- IOR must be finite and either zero or at least one.
+- Mask alpha cutoff must be finite and nonnegative; strict also rejects a cutoff above one.
+- Normal scale must be finite; strict also rejects values outside `0..=4`.
+- Offset, scale and rotation must be finite on each texture binding the conversion uses. The error names the binding and the transform field.
+
+Separately, the strict entry points return `StockConversionError` for these conditions, where applicable:
+
+- The requested mesh or primitive index does not exist (indexed conversion only).
+- The primitive’s material is absent from the asset tables (asset-based entry points only).
+- The alpha mode is blend.
+- There is no base-colour texture and no white albedo handle was supplied.
+- Stock rounding changes mask coverage for any possible RGBA8 base-colour texel alpha (only opaque alpha when untextured).
+- A nonzero scale on a bound normal texture rounds to zero.
+- Active stock texture slots use different UV sets or transforms.
+- The selected UV stream is missing.
+- The selected UV stream count differs from the mesh vertex count.
+- A transformed UV is non-finite or cannot be stored in stock micro-units.
+- A mirrored tangent cannot be stored in stock micro-units.
+- The primitive has non-white vertex colours.
+- An active texture binding uses a sampler other than repeat, trilinear minification and linear magnification (including omitted filter defaults).
+- A bound occlusion texture has rounded strength strictly between zero and one.
+- An emissive texture is active.
+- A double-sided material has an active normal texture.
+- A normal texture would use a generated tangent basis instead of tangents authored in the file. Strict does not check the authoring algorithm.
+- The UV mapping of an active normal texture would require replacing authored tangents.
+- `KHR_materials_clearcoat` has a positive factor.
+- An effective emissive channel (factor times strength) exceeds 64.0. The error names `emissiveStrength`.
+- `KHR_materials_ior` specifies an IOR other than 1.5.
+- `KHR_materials_sheen` has a positive colour component.
+- `KHR_materials_specular` has a non-unit factor or colour component, or specifies a texture.
+- `KHR_materials_transmission` has a positive factor.
+- The material declares an unrecognized extension, including an optional one.

@@ -40,10 +40,11 @@ impl Fixture {
                 near_meters: 0.1,
                 far_meters: 100.0,
             },
+            [0.0, 0.0, 1.0],
             viewport,
         )
         .unwrap();
-        gpu.set_frame(context.queue(), FrameUniform::unlit(&view));
+        gpu.set_frame(context.submission(), FrameUniform::unlit(&view));
         Self {
             context,
             pipelines,
@@ -367,7 +368,7 @@ fn quadrant_texture() -> SceneTexture {
 fn gpu_orthographic_camera_roll_and_clipping_use_the_resolved_view() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let mut f = Fixture::new();
-    let view = SceneView::orthographic_with_up(
+    let view = SceneView::orthographic(
         CameraPose {
             eye_millimeters: [0, -10_000, 0],
             target_millimeters: [0, 0, 0],
@@ -382,7 +383,7 @@ fn gpu_orthographic_camera_roll_and_clipping_use_the_resolved_view() {
     )
     .unwrap();
     f.gpu
-        .set_frame(f.context.queue(), FrameUniform::unlit(&view));
+        .set_frame(f.context.submission(), FrameUniform::unlit(&view));
     let red = DynamicQuad {
         position: [1.0, 0.0, 0.0],
         tint: [1.0, 0.0, 0.0, 1.0],

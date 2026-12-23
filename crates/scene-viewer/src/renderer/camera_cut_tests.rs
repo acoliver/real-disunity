@@ -67,23 +67,28 @@ fn camera(host: &RetainedHost, continuity: CameraContinuity) -> RetainedUpdate {
 
 fn submit(renderer: &mut Renderer, host: &mut RetainedHost) {
     renderer.drain().unwrap();
-    assert!(renderer.render_retained(host).unwrap());
+    assert!(renderer.render_retained(host).unwrap().is_some());
     renderer.drain().unwrap();
 }
 
 fn prepare(renderer: &mut Renderer, host: &mut RetainedHost) -> (SceneView, execution::ReadyFrame) {
     renderer.drain().unwrap();
-    let ready = renderer
+    let admitted = renderer
         .execution
-        .acquire(&renderer.context)
+        .acquire(&renderer.context, super::execution::SurfaceOutput::Drawable)
         .unwrap()
         .unwrap();
-    renderer.publish_retained(host).unwrap();
+    let frame = admitted.output;
+    let ready = execution::ReadyFrame {
+        admission: admitted.admission,
+        frame,
+    };
+    host.publish_with(renderer).unwrap();
     let view = host.view().unwrap().unwrap();
     renderer
         .prepare_frame(&view, ready.admission.slot())
         .unwrap();
-    renderer.prepare_camera_history(host);
+    renderer.prepare_camera_history(&host.render);
     (view, ready)
 }
 
@@ -110,7 +115,9 @@ fn retained_cut_resets_warm_history_and_jitter_before_first_submission() {
         .execution
         .submit_prepared(ready, prepared, &renderer.context)
         .unwrap();
-    renderer.submitted_camera_history(&mut host);
+    host.stage_render();
+    renderer.submitted_camera_history(&mut host.render);
+    host.apply_render_effects();
     renderer.streaming.captures.advance_frame();
     assert!(renderer.presentation.scheduler.has_temporal_history());
     assert_eq!(renderer.presentation.scheduler.projection_jitter_index(), 1);
@@ -157,7 +164,7 @@ fn retained_continuous_camera_keeps_history_and_matches_existing_path_bytes() {
             id: actual,
             outcome: crate::RetainedCaptureOutcome::Completed { image, .. },
             ..
-        } = host.captures.take_event().unwrap()
+        } = host.take_capture_event().unwrap()
         else {
             panic!("capture")
         };
@@ -191,7 +198,7 @@ fn retained_cut_survives_abandoned_and_cancelled_frames() {
     assert!(!renderer.presentation.scheduler.has_temporal_history());
     assert_eq!(renderer.presentation.scheduler.projection_jitter_index(), 0);
     assert_eq!(
-        host.readiness.camera_history.reset_reason(),
+        host.render.readiness.camera_history.reset_reason(),
         TemporalHistoryReset::CameraCut
     );
     submit(&mut renderer, &mut host);
@@ -261,7 +268,7 @@ fn retained_cut_capture_freezes_reset_after_later_frames() {
         id: actual,
         outcome: crate::RetainedCaptureOutcome::Completed { observation, .. },
         ..
-    } = host.captures.take_event().unwrap()
+    } = host.take_capture_event().unwrap()
     else {
         panic!("completed capture")
     };

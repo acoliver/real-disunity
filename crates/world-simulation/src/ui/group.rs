@@ -49,6 +49,10 @@ impl CanvasGroup {
         Ok(self)
     }
 
+    pub(super) fn inherits_parent_alpha(self) -> bool {
+        !self.flags.ignore_parent_groups
+    }
+
     pub(crate) fn validate(self) -> Result<(), UiError> {
         if (0. ..=1.).contains(&self.alpha) {
             Ok(())
@@ -60,6 +64,14 @@ impl CanvasGroup {
 
 /// The enabled groups of a world by owning object.
 pub(crate) fn groups_by_object<'a>(
+    components: impl IntoIterator<Item = &'a crate::ComponentSnapshot>,
+) -> BTreeMap<ObjectHandle, CanvasGroup> {
+    #[cfg(test)]
+    super::extraction_tests::count(super::extraction_tests::Work::Groups, None);
+    collect_groups(components)
+}
+
+pub(super) fn collect_groups<'a>(
     components: impl IntoIterator<Item = &'a crate::ComponentSnapshot>,
 ) -> BTreeMap<ObjectHandle, CanvasGroup> {
     components
@@ -83,7 +95,7 @@ pub(crate) fn effective_alpha(
     while let Some(node) = current {
         if let Some(group) = groups.get(&node) {
             alpha *= group.alpha;
-            if group.flags.ignore_parent_groups {
+            if !group.inherits_parent_alpha() {
                 break;
             }
         }

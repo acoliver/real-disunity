@@ -1,5 +1,5 @@
 use super::{PageState, Storage};
-use std::{cell::RefCell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_gpu::{
     configuration::{AllocationScope, AllocationSet, ConfigurationError, DriverAllocationError},
     submission::{FrameOwner, SubmissionAuthority},
@@ -92,30 +92,34 @@ pub(super) fn create(
 ) -> Result<Storage, DriverAllocationError> {
     let scope = AllocationScope::new(device);
     let [width, height] = settings.extent();
-    let texture = authority.census().create_texture(
-        device,
-        worldrunner_render_gpu::census::ResourceClass::TerrainPage,
-        &wgpu::TextureDescriptor {
-            label: Some("terrain material pages"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: slots * products,
+    let texture = authority
+        .census()
+        .create_texture(
+            device,
+            "terrain material pages",
+            worldrunner_render_gpu::census::ResourceClass::TerrainPage,
+            &wgpu::TextureDescriptor {
+                label: Some("terrain material pages"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: slots * products,
+                },
+                mip_level_count: u32::try_from(settings.mip_extents().len()).expect("mip count"),
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Uint,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::STORAGE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
             },
-            mip_level_count: u32::try_from(settings.mip_extents().len()).expect("mip count"),
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Uint,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::STORAGE_BINDING
-                | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        },
-    );
+        )
+        .map_err(|refusal| DriverAllocationError::OutOfMemory(refusal.to_string()))?;
     scope.finish()?;
     Ok(Storage {
         texture,
-        state: Rc::new(RefCell::new(PageState::new(
+        state: Arc::new(parking_lot::RwLock::new(PageState::new(
             slots,
             settings.parts().upload_bytes_per_frame
                 / (settings.page_bytes() / 2 * u64::from(products)),

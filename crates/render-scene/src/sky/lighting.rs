@@ -45,16 +45,16 @@ pub(crate) fn source(source: String, lighting: SceneCelestialLighting) -> String
     }
     let replacements = [
         (
-            "if SCENE_DIRECT_DIFFUSE != 0u { diffuse = diffuse_colour; }",
-            "if SCENE_DIRECT_DIFFUSE != 0u { diffuse = diffuse_colour; } diffuse *= CELESTIAL_DIRECT_DIFFUSE;",
+            "let diffuse = scene_direct_diffuse_brdf(diffuse_colour, fresnel);",
+            "let diffuse = scene_direct_diffuse_brdf(diffuse_colour, fresnel) * CELESTIAL_DIRECT_DIFFUSE;",
         ),
         (
             "let irradiance = scene_diffuse_environment(normal, frame.ambient_ground.rgb, frame.ambient_sky.rgb);",
             "let irradiance = scene_diffuse_environment(normal, frame.ambient_ground.rgb, frame.ambient_sky.rgb) * CELESTIAL_ENVIRONMENT;",
         ),
         (
-            "colour += albedo_sample.rgb * emission;",
-            "colour += albedo_sample.rgb * emission * CELESTIAL_EMISSION;",
+            "colour += scene_emission_radiance(albedo_sample.rgb, emission, packed_emission);",
+            "colour += scene_emission_radiance(albedo_sample.rgb, emission, packed_emission) * CELESTIAL_EMISSION;",
         ),
     ];
     let mut source = source;
@@ -78,13 +78,13 @@ pub(crate) fn composition_source(source: String, composition: Composition) -> St
     } = composition;
     if separate {
         source.anchored("sky::lighting::composition_source", 2, "return vec4<f32>(apply_exposure(apply_height_fog(colour, input.world_position)), albedo_sample.a);",
-            "return vec4<f32>(colour * scene_surface_transmission(input.world_position) * albedo_sample.a, albedo_sample.a);")
+            "return vec4<f32>(scene_limit_hdr_colour(colour * scene_surface_transmission(input.world_position) * albedo_sample.a), albedo_sample.a);")
     } else if physical {
         source.anchored("sky::lighting::composition_source", 2, "return vec4<f32>(apply_exposure(apply_height_fog(colour, input.world_position)), albedo_sample.a);",
-            "return vec4<f32>(colour, albedo_sample.a);")
+            "return vec4<f32>(scene_limit_hdr_colour(colour), albedo_sample.a);")
     } else if object_exposure {
         source.anchored("sky::lighting::composition_source", 2, "return vec4<f32>(apply_exposure(apply_height_fog(colour, input.world_position)), albedo_sample.a);",
-            "return vec4<f32>(apply_height_fog(colour, input.world_position), albedo_sample.a);")
+            "return vec4<f32>(scene_limit_hdr_colour(apply_height_fog(colour, input.world_position)), albedo_sample.a);")
     } else {
         source
     }
@@ -111,7 +111,7 @@ mod tests {
         let modified = source(crate::shader::ENVIRONMENT_WGSL.to_owned(), lighting);
         assert_eq!(
             modified
-                .matches("colour += albedo_sample.rgb * emission * CELESTIAL_EMISSION;")
+                .matches("colour += scene_emission_radiance(albedo_sample.rgb, emission, packed_emission) * CELESTIAL_EMISSION;")
                 .count(),
             2,
         );

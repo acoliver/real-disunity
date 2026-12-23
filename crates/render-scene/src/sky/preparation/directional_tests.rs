@@ -17,13 +17,14 @@ fn selected_prefilter_matches_directional_radiance_equations() {
         let mut encoder = context.submission().begin(context.device()).unwrap();
         let maps = encode(
             context.device(),
+            context.submission().census(),
             &mut encoder,
             &source,
             config,
             AllocationBudget(1_000_000),
         )
         .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         let bytes = read_texture(context.device(), context.submission(), &maps.cube, 1);
         let offset = 4 * 2 * 256;
         let actual = half(u16::from_le_bytes([bytes[offset], bytes[offset + 1]]));
@@ -103,7 +104,7 @@ fn directional_source(context: &crate::device::GpuContext) -> wgpu::TextureView 
             }
         }
     }
-    context.queue().write_texture(
+    context.submission().write_texture(
         source.as_image_copy(),
         &bytes,
         wgpu::TexelCopyBufferLayout {

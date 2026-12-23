@@ -3,11 +3,9 @@ using UnityEngine;
 
 namespace Disunity.Hosting;
 
-/// <summary>Building the animation assets of a resource plan: <c>{"type": "AnimationClip", "name"}</c>,
-/// <c>{"type": "AnimatorController", "name", "clips" [asset index or null]}</c> and <c>{"type": "AnimatorOverrideController",
-/// "name", "base_controller" (asset index or null), "overrides" [{"original", "replacement"}]}</c>. The engine plays no
-/// animation, so a clip holds its name, a controller lists its clips and has no states, and an override controller replaces
-/// the clips of its base. A pair with no original, or with no replacement, overrides nothing, as in the original data.</summary>
+/// <summary>Builds clips, controllers and override controllers from a resource plan.
+/// A controller lists clips and ordered parameter definitions (name, name_hash, type and default).
+/// An override controller inherits its base's parameters and replaces clips with complete pairs.</summary>
 internal static class PlayerAnimations
 {
     public static AnimationClip Clip(JsonElement plan) => new() { name = plan.Str("name") };
@@ -19,7 +17,29 @@ internal static class PlayerAnimations
             .Where(clip => clip.ValueKind == JsonValueKind.Number)
             .Select(clip => (AnimationClip)resolve(clip.GetInt32()))
             .ToArray();
-        return new PlannedAnimatorController(clips) { name = plan.Str("name") };
+        var definitions = plan.GetProperty("parameters").EnumerateArray().Select(Parameter).ToArray();
+        return new PlannedAnimatorController(clips, definitions) { name = plan.Str("name") };
+    }
+
+    private static AnimatorControllerParameter Parameter(JsonElement plan)
+    {
+        var type = plan.Str("type") switch
+        {
+            "Float" => AnimatorControllerParameterType.Float,
+            "Int" => AnimatorControllerParameterType.Int,
+            "Bool" => AnimatorControllerParameterType.Bool,
+            "Trigger" => AnimatorControllerParameterType.Trigger,
+            var unknown => throw new InvalidDataException($"Unknown animator parameter type '{unknown}'"),
+        };
+        var parameter = new AnimatorControllerParameter(plan.Str("name"), plan.GetProperty("name_hash").GetInt32(), type);
+        var value = plan.GetProperty("default");
+        switch (type)
+        {
+            case AnimatorControllerParameterType.Float: parameter.defaultFloat = value.GetSingle(); break;
+            case AnimatorControllerParameterType.Int: parameter.defaultInt = value.GetInt32(); break;
+            default: parameter.defaultBool = value.GetBoolean(); break;
+        }
+        return parameter;
     }
 
     public static AnimatorOverrideController Overrides(JsonElement plan, Func<int, UnityEngine.Object> resolve)

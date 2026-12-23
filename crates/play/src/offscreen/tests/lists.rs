@@ -4,12 +4,10 @@
 use std::collections::BTreeMap;
 
 use glam::{Mat4, Quat, Vec3};
-use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_render_program::unity::offscreen::frame::{DrawList, ListDraw, Record};
 use worldrunner_render_program::unity::shader::PassSelector;
 use worldrunner_world_simulation::graphics::{
-    MaterialId, OffscreenWork, PropertyValue as WorldValue, RendererListDesc, TargetRef,
-    WorldRenderTexture, WorldSampler,
+    MaterialId, OffscreenWork, RendererListDesc, TargetRef,
 };
 use worldrunner_world_simulation::presentation::Camera;
 use worldrunner_world_simulation::{
@@ -21,20 +19,25 @@ use super::super::frame::{Adapted, Available, Settings, Skip, adapt};
 use super::super::ids;
 use super::support::{available, material, render_texture, shader, snapshot, world};
 
-const FORWARD: &str = "UniversalForward";
+pub(crate) const FORWARD: &str = "UniversalForward";
 const CASTER: &str = "ShadowCaster";
 const UNLIT: &str = "Unlit";
 const DEFAULT_UNLIT: &str = "SRPDefaultUnlit";
 /// The meshes the renderers draw, one for each so a test can tell them apart in the frame.
-pub(super) const MESH: u64 = 100;
+pub(crate) const MESH: u64 = 100;
 
+mod bound_targets;
+mod census_keys;
+mod hit_path;
+mod item_allocs;
+mod retained;
 mod shadow;
 mod shadows_only;
+mod shared_layers;
 mod sorting_order;
 
-/// A renderer of mesh `MESH + number` at `position` on `layer`, one slot for each material, that
-/// casts shadows.
-pub(super) fn placed(
+/// A renderer of `MESH + number` at `position` on `layer`, one slot per material, that casts shadows.
+pub(crate) fn placed(
     world: &mut World,
     place: (u64, u8, Vec3),
     materials: &[MaterialId],
@@ -51,7 +54,19 @@ pub(super) fn placed_with_rendering_mask(
     queue: Option<i32>,
     rendering_layer_mask: u32,
 ) {
-    placed_casting_with_rendering_mask(world, place, materials, queue, 1, rendering_layer_mask);
+    let (number, layer, position) = place;
+    placed_casting_with_rendering_mask(
+        world,
+        Placement {
+            number,
+            layer,
+            position,
+        },
+        materials,
+        queue,
+        1,
+        rendering_layer_mask,
+    );
 }
 
 /// Like [`placed`], with the render queue and the shadow casting mode of the renderer.
@@ -61,9 +76,14 @@ fn placed_casting(
     materials: &[MaterialId],
     (queue, casting): (Option<i32>, u32),
 ) {
+    let (number, layer, position) = place;
     placed_casting_with_rendering_mask(
         world,
-        place,
+        Placement {
+            number,
+            layer,
+            position,
+        },
         materials,
         queue,
         casting,
@@ -71,18 +91,25 @@ fn placed_casting(
     );
 }
 
+#[derive(Clone, Copy)]
+struct Placement {
+    number: u64,
+    layer: u8,
+    position: Vec3,
+}
+
 fn placed_casting_with_rendering_mask(
     world: &mut World,
-    (number, layer, position): (u64, u8, Vec3),
+    placement: Placement,
     materials: &[MaterialId],
     queue: Option<i32>,
     casting: u32,
     rendering_layer_mask: u32,
 ) {
     let desc = ObjectDesc {
-        layer,
+        layer: placement.layer,
         local_transform: LocalTransform {
-            translation: position,
+            translation: placement.position,
             rotation: Quat::IDENTITY,
             scale: Vec3::ONE,
         },
@@ -91,7 +118,7 @@ fn placed_casting_with_rendering_mask(
     let object = world.create_object(desc).unwrap();
     let filter = MeshFilter {
         mesh: 3,
-        drawn_mesh: MESH + number,
+        drawn_mesh: MESH + placement.number,
     };
     world
         .add_component(object, ComponentDesc::MeshFilter(filter))
@@ -113,7 +140,7 @@ fn placed_casting_with_rendering_mask(
 ///
 /// The world copies the renderers of the layers that camera renders name, and only those, so the
 /// scene also has a camera render of every layer into a texture of its own.
-pub(super) fn scene(world: &mut World, view: Mat4, mask: u32) {
+pub(crate) fn scene(world: &mut World, view: Mat4, mask: u32) {
     scene_with_planes(world, view, mask, Vec::new());
 }
 
@@ -145,11 +172,12 @@ fn setup(world: &mut World, camera: ComponentHandle, view: Mat4, target: TargetR
             projection: Mat4::IDENTITY.to_cols_array(),
             target,
             buffers: None,
+            bind_targets: true,
         })
         .unwrap();
 }
 
-fn cull(world: &mut World, id: u64, mask: u32, planes: Vec<[f32; 4]>) {
+pub(super) fn cull(world: &mut World, id: u64, mask: u32, planes: Vec<[f32; 4]>) {
     let object = super::support::object(world, 0, Vec3::ZERO, Quat::IDENTITY);
     let camera = world
         .add_component(object, ComponentDesc::Camera(Camera::default()))
@@ -165,7 +193,7 @@ fn cull(world: &mut World, id: u64, mask: u32, planes: Vec<[f32; 4]>) {
         .unwrap();
 }
 
-pub(super) fn drawing(tags: &[&str]) -> RendererListDesc {
+pub(crate) fn drawing(tags: &[&str]) -> RendererListDesc {
     RendererListDesc::Draw {
         cull: 5,
         pass_tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
@@ -180,7 +208,7 @@ pub(super) fn drawing(tags: &[&str]) -> RendererListDesc {
     }
 }
 
-pub(super) fn draw(world: &mut World, desc: RendererListDesc) {
+pub(crate) fn draw(world: &mut World, desc: RendererListDesc) {
     let list = world.create_renderer_list(desc).unwrap();
     world
         .record_offscreen(OffscreenWork::DrawRendererList { list })
@@ -189,7 +217,9 @@ pub(super) fn draw(world: &mut World, desc: RendererListDesc) {
 
 /// The shaders `available` knows, each with the `LightMode` values and the pass with no tag that
 /// `MODES` gives its name.
-fn with_modes(snapshot: &worldrunner_world_simulation::graphics::GraphicsSnapshot) -> Available {
+pub(crate) fn with_modes(
+    snapshot: &worldrunner_world_simulation::graphics::GraphicsSnapshot,
+) -> Available {
     let mut available = available(snapshot, 3, &[]);
     for (id, info) in &mut available.shaders {
         let name = &snapshot.shaders[id].name;
@@ -225,7 +255,7 @@ pub(super) fn lists(adapted: &Adapted) -> Vec<&DrawList> {
 }
 
 /// The numbers of the meshes of a list's draws, in order, and their slots.
-pub(super) fn meshes(adapted: &Adapted, list: &DrawList) -> Vec<(u64, usize)> {
+pub(crate) fn meshes(adapted: &Adapted, list: &DrawList) -> Vec<(u64, usize)> {
     list.draws
         .iter()
         .map(|draw: &ListDraw| {
@@ -243,7 +273,7 @@ pub(super) fn counts(pairs: &[(&str, usize)]) -> BTreeMap<String, usize> {
 }
 
 /// Three shaders: 0 draws forward and casts, 1 is unlit, 2 draws forward only.
-pub(super) fn shaders(world: &mut World) -> [MaterialId; 3] {
+pub(crate) fn shaders(world: &mut World) -> [MaterialId; 3] {
     [
         shader(world, "forward-and-caster"),
         shader(world, "unlit"),
@@ -285,6 +315,41 @@ const MODES: [(&str, &[&str], bool); 7] = [
         false,
     ),
 ];
+
+#[test]
+fn list_mapping_records_opt_in_attribution_without_changing_draws() {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    placed(&mut world, (0, 0, Vec3::ZERO), &[lit], None);
+    scene(&mut world, Mat4::IDENTITY, u32::MAX);
+    draw(&mut world, drawing(&[FORWARD]));
+    draw(&mut world, drawing(&["missing"]));
+    // The world rejects unknown handles before mapping. Exercise a missing list at the mapper boundary.
+    let mut snapshot = snapshot(&mut world);
+    snapshot
+        .work
+        .make_mut()
+        .push(OffscreenWork::DrawRendererList { list: 999 });
+    let available = with_modes(&snapshot);
+    let map = || adapt(&snapshot, &available, &Settings::default());
+    let plain = map();
+    assert_eq!(plain.report.renderer_list_calls, 0);
+    assert_eq!(plain.report.renderer_list_ns, 0);
+
+    let profile = crate::update_timing::Profile::begin().unwrap();
+    let adapted = map();
+    let (rows, dropped) = profile.finish();
+    assert_eq!(dropped, 0);
+    assert!(rows.is_empty(), "mapping must not emit per-draw rows");
+    assert_eq!(adapted.frame.records.len(), plain.frame.records.len());
+    assert_eq!(adapted.report.skipped, plain.report.skipped);
+    assert_eq!(meshes(&plain, lists(&plain)[0]), [(0, 0)]);
+    assert_eq!(adapted.report.renderer_list_calls, 3);
+    assert_eq!(adapted.report.mesh_list_calls, 0);
+    assert_eq!(adapted.report.lists.empty, 1);
+    assert_eq!(adapted.report.skipped.get(&Skip::UnknownList), Some(&1));
+    assert_eq!(meshes(&adapted, lists(&adapted)[0]), [(0, 0)]);
+}
 
 #[test]
 fn a_culling_result_keeps_the_renderers_of_the_layers_in_its_mask() {
@@ -366,7 +431,7 @@ fn a_drawing_list_admits_by_layer_queue_and_pass_tag_and_counts_the_rest_by_reas
     drawn.sort_unstable();
     assert_eq!(drawn, [(0, 0), (4, 0)]);
     assert_eq!(
-        listed[0].draws[0].pass,
+        *listed[0].draws[0].pass,
         PassSelector::TagWithUntagged {
             key: "LightMode".to_owned(),
             values: vec![FORWARD.to_owned()],
@@ -524,7 +589,7 @@ fn an_override_material_draws_every_admitted_slot_with_the_pass_it_names() {
     );
     for draw in &listed[0].draws {
         assert_eq!(draw.material, Some(ids::material(over)));
-        assert_eq!(draw.pass, PassSelector::Index(2));
+        assert_eq!(*draw.pass, PassSelector::Index(2));
     }
     assert_eq!(
         adapted.report.lists.draws_by_tag,
@@ -621,357 +686,4 @@ fn queue_comes_before_distance_when_both_are_asked_for() {
     // Queue 2000 holds meshes 0 (distance 3) and 3 (distance 2): the farther first. Queue 2100 holds
     // meshes 1 (distance 1) and 2 (distance 2): the farther first.
     assert_eq!(order, [(0, 0), (3, 0), (2, 0), (1, 0)]);
-}
-
-#[test]
-fn a_draw_carries_the_view_the_script_set_up_and_the_targets_it_bound() {
-    let mut world = world();
-    let [lit, ..] = shaders(&mut world);
-    placed(&mut world, (0, 0, Vec3::ZERO), &[lit], None);
-    super::support::sun(&mut world, Quat::IDENTITY);
-    scene(
-        &mut world,
-        Mat4::from_translation(Vec3::new(1.0, 2.0, 3.0)),
-        u32::MAX,
-    );
-    draw(&mut world, drawing(&[FORWARD]));
-    let adapted = run(&mut world, |_| {});
-    let listed = lists(&adapted);
-    let first = listed[0];
-    let values = &first.values.values;
-    // The light shines along +Z, so the direction toward it is -Z. It is the host's fallback in
-    // the frame's starting globals, below whatever the script sets, and not in the view.
-    assert_eq!(
-        adapted.frame.globals.values.get("_MainLightPosition"),
-        Some(&PropertyValue::Vector([0.0, 0.0, -1.0, 0.0]))
-    );
-    assert_eq!(values.get("_MainLightPosition"), None);
-    // The script's projection is the identity, which has no perspective divide, puts the near
-    // plane at 1 and the far plane at -1 and has the half sizes 1. The target is 8 by 8.
-    assert_eq!(
-        values.get("unity_OrthoParams"),
-        Some(&PropertyValue::Vector([1.0, 1.0, 0.0, 1.0]))
-    );
-    assert_eq!(
-        values.get("_ProjectionParams"),
-        Some(&PropertyValue::Vector([-1.0, 1.0, -1.0, -1.0]))
-    );
-    assert_eq!(
-        values.get("_ScreenParams"),
-        Some(&PropertyValue::Vector([8.0, 8.0, 1.125, 1.125]))
-    );
-    assert_eq!(
-        values.get("unity_MatrixV"),
-        Some(&PropertyValue::Matrix([
-            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 2.0, 3.0, 1.0
-        ]))
-    );
-    // The clip depth takes (w - z) / 2, so the translation's z of 3 becomes -1 and z scales by
-    // -1/2. The player's stages negate clip Y, so the matrix negates it first: y scales by -1 and
-    // the translation's y of 2 becomes -2.
-    assert_eq!(
-        values.get("unity_MatrixVP"),
-        Some(&PropertyValue::Matrix([
-            1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, -0.5, 0.0, 1.0, -2.0, -1.0, 1.0
-        ]))
-    );
-    assert_eq!(
-        values.get("_WorldSpaceCameraPos"),
-        Some(&PropertyValue::Vector([-1.0, -2.0, -3.0, 0.0]))
-    );
-    assert!(!first.target.colors.is_empty() && first.target.depth.is_some());
-}
-
-#[test]
-fn a_view_change_after_the_setup_reaches_the_draw_and_keeps_the_bound_targets() {
-    let mut world = world();
-    let [lit, ..] = shaders(&mut world);
-    placed(&mut world, (0, 0, Vec3::ZERO), &[lit], None);
-    scene(&mut world, Mat4::IDENTITY, u32::MAX);
-    world
-        .record_offscreen(OffscreenWork::SetViewProjection {
-            view: Mat4::from_translation(Vec3::new(4.0, 5.0, 6.0)).to_cols_array(),
-            projection: Mat4::IDENTITY.to_cols_array(),
-        })
-        .unwrap();
-    draw(&mut world, drawing(&[FORWARD]));
-    let adapted = run(&mut world, |_| {});
-    let first = lists(&adapted)[0];
-    assert_eq!(
-        first.values.values.get("_WorldSpaceCameraPos"),
-        Some(&PropertyValue::Vector([-4.0, -5.0, -6.0, 0.0])),
-        "the draw sees the view the command buffer set"
-    );
-    assert!(!first.target.colors.is_empty() && first.target.depth.is_some());
-}
-
-#[test]
-fn globals_set_before_a_draw_reach_the_draw_through_a_record_in_front_of_it() {
-    let mut world = world();
-    let [lit, ..] = shaders(&mut world);
-    placed(&mut world, (0, 0, Vec3::ZERO), &[lit], None);
-    scene(&mut world, Mat4::IDENTITY, u32::MAX);
-    world
-        .record_offscreen(OffscreenWork::SetGlobal(WorldValue::Float(
-            "_Fade".to_owned(),
-            0.5,
-        )))
-        .unwrap();
-    draw(&mut world, drawing(&[FORWARD]));
-    let adapted = run(&mut world, |_| {});
-    let kinds: Vec<_> = adapted
-        .frame
-        .records
-        .iter()
-        .map(|record| match record {
-            Record::Globals(_) => "globals",
-            Record::Draws(_) => "draws",
-            _ => "other",
-        })
-        .collect();
-    assert_eq!(
-        kinds,
-        ["other", "globals", "draws"],
-        "the camera render, then the draw"
-    );
-}
-
-#[test]
-fn a_draw_with_no_target_bound_or_with_nothing_to_draw_makes_no_record() {
-    let mut world = world();
-    let [lit, unlit, _] = shaders(&mut world);
-    placed(&mut world, (0, 0, Vec3::ZERO), &[unlit], None);
-    let object = super::support::object(&mut world, 0, Vec3::ZERO, Quat::IDENTITY);
-    let camera = world
-        .add_component(object, ComponentDesc::Camera(Camera::default()))
-        .unwrap();
-    let unrelated = render_texture(&mut world, [2, 2]);
-    world
-        .record_offscreen(OffscreenWork::CameraRender {
-            camera,
-            target: unrelated,
-        })
-        .unwrap();
-    cull(&mut world, 5, u32::MAX, Vec::new());
-    draw(&mut world, drawing(&[FORWARD]));
-    let adapted = run(&mut world, |_| {});
-    assert_eq!(
-        adapted.report.skipped_by_kind["DrawRendererList: UnboundTarget"],
-        1
-    );
-    // With a target bound the list is admitted and empty: the one renderer has no forward pass.
-    let mut world = super::support::world();
-    let [_, unlit, _] = shaders(&mut world);
-    let _ = lit;
-    placed(&mut world, (0, 0, Vec3::ZERO), &[unlit], None);
-    scene(&mut world, Mat4::IDENTITY, u32::MAX);
-    draw(&mut world, drawing(&[FORWARD]));
-    let adapted = run(&mut world, |_| {});
-    assert!(lists(&adapted).is_empty());
-    assert_eq!(adapted.report.lists.empty, 1);
-    assert!(adapted.report.skipped.is_empty());
-}
-
-#[test]
-fn a_renderer_whose_mesh_the_host_lacks_is_left_out_of_the_list_by_reason() {
-    let mut world = world();
-    let [lit, ..] = shaders(&mut world);
-    placed(&mut world, (0, 0, Vec3::ZERO), &[lit], None);
-    placed(&mut world, (1, 0, Vec3::ZERO), &[lit], None);
-    scene(&mut world, Mat4::IDENTITY, u32::MAX);
-    draw(&mut world, drawing(&[FORWARD]));
-    let adapted = run(&mut world, |available| {
-        available.meshes.remove(&(MESH + 1));
-    });
-    let listed = lists(&adapted);
-    assert_eq!(meshes(&adapted, listed[0]), [(0, 0)]);
-    assert_eq!(
-        adapted.report.lists.left_out,
-        counts(&[("renderer MeshUnavailable", 1)])
-    );
-    assert_eq!(
-        adapted.report.renderers_skipped.values().sum::<usize>(),
-        1,
-        "counted once, not again by the frame's own pass over the renderers"
-    );
-}
-
-#[test]
-fn a_draw_into_a_camera_with_part_of_its_target_is_skipped_by_reason() {
-    let mut world = world();
-    let [lit, ..] = shaders(&mut world);
-    placed(&mut world, (0, 0, Vec3::ZERO), &[lit], None);
-    let target = render_texture(&mut world, [8, 8]);
-    let object = super::support::object(&mut world, 0, Vec3::ZERO, Quat::IDENTITY);
-    let settings = Camera {
-        viewport: [0.0, 0.0, 0.5, 1.0],
-        ..Camera::default()
-    };
-    let camera = world
-        .add_component(object, ComponentDesc::Camera(settings))
-        .unwrap();
-    // A camera render names the camera, so the snapshot holds its rectangle.
-    let unrelated = render_texture(&mut world, [4, 4]);
-    world
-        .record_offscreen(OffscreenWork::CameraRender {
-            camera,
-            target: unrelated,
-        })
-        .unwrap();
-    setup(
-        &mut world,
-        camera,
-        Mat4::IDENTITY,
-        TargetRef::Render(target),
-    );
-    cull(&mut world, 5, u32::MAX, Vec::new());
-    draw(&mut world, drawing(&[FORWARD]));
-    let adapted = run(&mut world, |_| {});
-    assert_eq!(
-        adapted.report.skipped_by_kind["DrawRendererList: PartialViewport"],
-        1
-    );
-    assert_eq!(adapted.report.skipped.get(&Skip::PartialViewport), Some(&2));
-    assert!(lists(&adapted).is_empty());
-}
-
-#[test]
-fn a_draw_into_a_mip_has_the_size_of_that_mip() {
-    let mut world = world();
-    let [lit, ..] = shaders(&mut world);
-    placed(&mut world, (0, 0, Vec3::ZERO), &[lit], None);
-    scene(&mut world, Mat4::IDENTITY, u32::MAX);
-    let mipped = world
-        .create_render_texture(WorldRenderTexture {
-            width: 16,
-            height: 8,
-            format: 8,
-            depth_bits: 0,
-            mip_count: 3,
-            srgb: false,
-            dimension: 2,
-            volume_depth: 1,
-            auto_generate_mips: false,
-            sampler: WorldSampler::default(),
-            generation: 0,
-        })
-        .unwrap();
-    world
-        .record_offscreen(OffscreenWork::SetRenderTarget {
-            color: vec![TargetRef::Render(mipped)],
-            depth: None,
-            mip: 2,
-            face: -1,
-            slice: -1,
-        })
-        .unwrap();
-    draw(&mut world, drawing(&[FORWARD]));
-    let adapted = run(&mut world, |_| {});
-    assert_eq!(
-        lists(&adapted)[0].values.values.get("_ScreenParams"),
-        Some(&PropertyValue::Vector([4.0, 2.0, 1.25, 1.5])),
-        "level 2 of a 16 by 8 texture is 4 by 2"
-    );
-}
-
-#[test]
-fn a_draw_into_a_depth_target_alone_has_the_size_of_the_depth_target() {
-    let mut world = world();
-    let [lit, ..] = shaders(&mut world);
-    placed(&mut world, (0, 0, Vec3::ZERO), &[lit], None);
-    scene(&mut world, Mat4::IDENTITY, u32::MAX);
-    let depth = render_texture(&mut world, [6, 2]);
-    world
-        .record_offscreen(OffscreenWork::SetRenderTarget {
-            color: Vec::new(),
-            depth: Some(TargetRef::Render(depth)),
-            mip: 0,
-            face: -1,
-            slice: -1,
-        })
-        .unwrap();
-    draw(&mut world, drawing(&[FORWARD]));
-    let adapted = run(&mut world, |_| {});
-    assert_eq!(
-        lists(&adapted)[0].values.values.get("_ScreenParams"),
-        Some(&PropertyValue::Vector([6.0, 2.0, 1.0 + 1.0 / 6.0, 1.5]))
-    );
-}
-
-fn rendering_layer_world() -> World {
-    let mut world = world();
-    let [lit, ..] = shaders(&mut world);
-    placed_with_rendering_mask(&mut world, (0, 1, Vec3::ZERO), &[lit], None, 0xC);
-    placed_with_rendering_mask(&mut world, (1, 1, Vec3::ZERO), &[lit], None, 0x1);
-    placed_with_rendering_mask(&mut world, (2, 2, Vec3::ZERO), &[lit], None, 0xC);
-    scene(&mut world, Mat4::IDENTITY, u32::MAX);
-    world
-}
-
-fn drawing_with_masks(layer_mask: u32, rendering_layer_mask: u32) -> RendererListDesc {
-    let mut desc = drawing(&[FORWARD]);
-    if let RendererListDesc::Draw {
-        layer_mask: ordinary,
-        rendering_layer_mask: rendering,
-        ..
-    } = &mut desc
-    {
-        *ordinary = layer_mask;
-        *rendering = rendering_layer_mask;
-    }
-    desc
-}
-
-#[test]
-fn both_masks_select_only_the_draw_that_matches_both() {
-    let mut world = rendering_layer_world();
-    draw(&mut world, drawing_with_masks(0x2, 0x6));
-    let adapted = run(&mut world, |_| {});
-    let listed = lists(&adapted);
-    assert_eq!(listed.len(), 1);
-    assert_eq!(meshes(&adapted, listed[0]), [(0, 0)]);
-}
-
-#[test]
-fn the_ordinary_layer_filter_alone_selects_a_and_b() {
-    let mut world = rendering_layer_world();
-    draw(&mut world, drawing_with_masks(0x2, u32::MAX));
-    let adapted = run(&mut world, |_| {});
-    assert_eq!(meshes(&adapted, lists(&adapted)[0]), [(0, 0), (1, 0)]);
-}
-
-#[test]
-fn the_rendering_layer_filter_alone_selects_a_and_c() {
-    let mut world = rendering_layer_world();
-    draw(&mut world, drawing_with_masks(u32::MAX, 0x6));
-    let adapted = run(&mut world, |_| {});
-    assert_eq!(meshes(&adapted, lists(&adapted)[0]), [(0, 0), (2, 0)]);
-}
-
-#[test]
-fn all_bits_in_both_filters_select_all_three_draws() {
-    let mut world = rendering_layer_world();
-    draw(&mut world, drawing_with_masks(u32::MAX, u32::MAX));
-    let adapted = run(&mut world, |_| {});
-    assert_eq!(
-        meshes(&adapted, lists(&adapted)[0]),
-        [(0, 0), (1, 0), (2, 0)]
-    );
-}
-
-#[test]
-fn the_default_renderer_mask_is_selected_by_the_default_all_bits_list() {
-    let mut world = world();
-    let [lit, ..] = shaders(&mut world);
-    placed_with_rendering_mask(
-        &mut world,
-        (0, 1, Vec3::ZERO),
-        &[lit],
-        None,
-        MeshRenderer::default().rendering_layer_mask,
-    );
-    scene(&mut world, Mat4::IDENTITY, u32::MAX);
-    draw(&mut world, drawing(&[FORWARD]));
-    let adapted = run(&mut world, |_| {});
-    assert_eq!(meshes(&adapted, lists(&adapted)[0]), [(0, 0)]);
 }

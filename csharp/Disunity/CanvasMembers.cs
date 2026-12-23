@@ -34,15 +34,16 @@ public sealed partial class Canvas
     }
 
     /// <summary>
-    /// How the canvas is drawn. A canvas set to ScreenSpaceCamera with no camera yet draws as an overlay and
+    /// How the root canvas is drawn. A canvas set to ScreenSpaceCamera with no camera yet draws as an overlay and
     /// reports ScreenSpaceCamera; it renders through the camera as soon as <see cref="worldCamera"/> is set.
     /// </summary>
     public RenderMode renderMode
     {
         get
         {
-            var mode = (RenderMode)Read().mode;
-            return _cameraModePending && mode == RenderMode.ScreenSpaceOverlay ? RenderMode.ScreenSpaceCamera : mode;
+            var root = rootCanvas;
+            var mode = (RenderMode)root.Read().mode;
+            return root._cameraModePending && mode == RenderMode.ScreenSpaceOverlay ? RenderMode.ScreenSpaceCamera : mode;
         }
         set
         {
@@ -94,14 +95,15 @@ public sealed partial class Canvas
     /// <summary>Pixels per world unit for sprites on this canvas. Stored; layout does not read it.</summary>
     public float referencePixelsPerUnit { get => Read().reference_pixels_per_unit; set { var c = Read(); c.reference_pixels_per_unit = value; Write(c); } }
 
-    /// <summary>The camera a ScreenSpaceCamera canvas renders through, or for another mode the event camera set on it.</summary>
+    /// <summary>The root canvas camera. The setter configures this canvas for use as a root.</summary>
     /// <exception cref="NotSupportedException">Set to null on a ScreenSpaceCamera canvas, which cannot draw without a camera.</exception>
     public Camera? worldCamera
     {
         get
         {
-            var c = Read();
-            return c.mode == (uint)RenderMode.ScreenSpaceCamera ? DisunityHost.ResolveObject(c.camera).GetComponent<Camera>() : _eventCamera;
+            var root = rootCanvas;
+            var c = root.Read();
+            return c.mode == (uint)RenderMode.ScreenSpaceCamera ? DisunityHost.ResolveCanvasCamera(c.camera_component) : root._eventCamera;
         }
         set
         {
@@ -121,6 +123,13 @@ public sealed partial class Canvas
         }
     }
 
+    /// <summary>How many times a root search looked up the Canvas on an object; tests use it to see repeated
+    /// searches reuse the answer.</summary>
+    internal static long CanvasLookups;
+
+    /// <summary>How many times a root read walked the parents; tests use it to see repeated reads reuse the root.</summary>
+    internal static long RootSearches;
+
     /// <summary>True when no enabled canvas sits above this one.</summary>
     public bool isRootCanvas => ReferenceEquals(rootCanvas, this);
 
@@ -129,14 +138,45 @@ public sealed partial class Canvas
     {
         get
         {
+            var key = RootKey();
+            if (_rootKey == key && _root is { } known && known.Life < ComponentLife.Hidden) return known;
+            RootSearches++;
             var root = this;
             for (var parent = transform.parent; parent != null; parent = parent.parent)
             {
-                var above = parent.GetComponent<Canvas>();
+                var above = CanvasOn(parent.gameObject);
                 if (above != null && above.enabled) root = above;
             }
+            (_root, _rootKey) = (root, key);
             return root;
         }
+    }
+
+    // The root depends only on the parent chain, which canvases exist and which are enabled. The world counts every
+    // parent change and every enabled change, so the root is searched again only after one of them or after a
+    // Canvas joins or leaves.
+    private readonly record struct CanvasRootKey(ulong World, ulong Hierarchy, ulong Enabled, int Canvases);
+
+    private Canvas? _root;
+    private CanvasRootKey _rootKey = new(0, ulong.MaxValue, ulong.MaxValue, -1);
+
+    private static CanvasRootKey RootKey()
+    {
+        var (hierarchy, _, enabled) = PresentationReadCache.Membership;
+        return new(DisunityHost.WorldHandle, hierarchy, enabled, DisunityHost.NativeComponentVersion<Canvas>());
+    }
+
+    // The Canvas on an object, remembered until a Canvas joins or leaves the world. A remembered canvas that is
+    // being destroyed (hidden, still listed until the frame ends) is looked up again, as GetComponent skips it.
+    private static Canvas? CanvasOn(GameObject owner)
+    {
+        var version = DisunityHost.NativeComponentVersion<Canvas>();
+        if (owner.CanvasStamp == version && (owner.OwnCanvas is not { } known || known.Life < ComponentLife.Hidden))
+            return owner.OwnCanvas;
+        CanvasLookups++;
+        owner.OwnCanvas = owner.GetComponent<Canvas>();
+        owner.CanvasStamp = version;
+        return owner.OwnCanvas;
     }
 
     /// <summary>The size in pixels of the display the canvas draws to: the screen in every render mode, whatever

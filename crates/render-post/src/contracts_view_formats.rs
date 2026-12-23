@@ -258,7 +258,7 @@ fn declared_srgb_views_render_exact_cpu_derived_bytes_and_preserve_ids() {
         let plan = registry
             .compile_operations(
                 &device,
-                &[TypedOperation::new(
+                vec![TypedOperation::new(
                     id,
                     TypedWork::Draws {
                         pass: raster,
@@ -275,6 +275,8 @@ fn declared_srgb_views_render_exact_cpu_derived_bytes_and_preserve_ids() {
             })
             .unwrap()
             .submit()
+            .unwrap()
+            .index()
             .unwrap();
         let bytes = crate::Readback::new(&device, crate::FrameConfig::new([4, 4], LINEAR, 1), 4096)
             .unwrap()
@@ -335,7 +337,7 @@ fn pipeline_must_match_view_in_both_directions() {
         let id = raster.id;
         let result = registry.compile_operations(
             &device,
-            &[TypedOperation::new(
+            vec![TypedOperation::new(
                 id,
                 TypedWork::Draws {
                     pass: raster,

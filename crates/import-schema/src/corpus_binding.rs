@@ -337,4 +337,73 @@ mod tests {
                 .is_ok()
         );
     }
+
+    fn assert_uri_rejected(
+        authored: &CorpusBindingDocument,
+        field: &str,
+        expected: &str,
+        observed: &str,
+    ) {
+        let input = serde_json::to_vec(authored).unwrap();
+        let results = [
+            (
+                "from_json",
+                CorpusBindingDocument::from_json(&input).map(drop),
+            ),
+            ("to_json_bytes", authored.to_json_bytes().map(drop)),
+            ("to_json_pretty", authored.to_json_pretty().map(drop)),
+        ];
+        for (operation, result) in results {
+            assert!(
+                matches!(
+                    &result,
+                    Err(CorpusBindingError::FieldMismatch {
+                        field: actual_field,
+                        expected: actual_expected,
+                        observed: actual_observed,
+                    }) if *actual_field == field && actual_expected == expected
+                        && actual_observed == observed
+                ),
+                "{operation}: expected FieldMismatch for {field}, got {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_interior_nonbreaking_space_in_capability_uri() {
+        let mut authored = document();
+        let uri = "urn:example:capability:\u{00a0}alpha";
+        authored.bindings[0].capability_uri = uri.to_owned();
+        assert_uri_rejected(&authored, "bindings.capability_uri", "capability URI", uri);
+    }
+
+    #[test]
+    fn rejects_interior_em_space_in_element_uri() {
+        let mut authored = document();
+        let uri = "urn:example:element:\u{2003}alpha";
+        authored.bindings[0].element_uri = Some(uri.to_owned());
+        assert_uri_rejected(
+            &authored,
+            "bindings.element_uri",
+            "structural URI when present",
+            uri,
+        );
+    }
+
+    #[test]
+    fn validated_serialization_preserves_uri_unicode_and_percent_encoding() {
+        let mut authored = document();
+        authored.bindings[0].capability_uri = "urn:exämple:capability%20alpha".to_owned();
+        authored.bindings[0].element_uri = Some("urn:例え:element%20alpha".to_owned());
+
+        let encoded = authored.to_json_bytes().unwrap();
+        let reparsed = CorpusBindingDocument::from_json(&encoded).unwrap();
+
+        assert_eq!(reparsed, authored);
+        assert!(
+            String::from_utf8(encoded)
+                .unwrap()
+                .contains("urn:exämple:capability%20alpha")
+        );
+    }
 }

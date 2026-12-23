@@ -7,10 +7,9 @@ use super::lent_terrain_game::{Clear, layered_scene};
 use super::lighting::ssao;
 use super::shadowed::{capture_fit, effects_with, shadowed};
 use std::sync::Arc;
-use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassSlot, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_scene::{
     compositor::{
@@ -44,11 +43,6 @@ impl GameFeatureFactory for PrefixProbe {
 
     fn targets(&self) -> Vec<TargetDeclaration> {
         vec![prefix_target()]
-    }
-
-    /// The terrain material arrays the prefix feature asks for count against this budget.
-    fn resource_budget(&self) -> AllocationBudget {
-        AllocationBudget(1 << 20)
     }
 
     fn build(&self, _context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
@@ -89,7 +83,13 @@ impl PreparedFeature for Silent {
         Ok(())
     }
 
-    fn draw(&self, _context: &DrawContext, _pass: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        _pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 #[derive(Clone)]
@@ -108,7 +108,7 @@ impl FrameFeature for Prefix {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         if !passes
             .iter()
@@ -144,7 +144,13 @@ impl PreparedFeature for Prefix {
         Ok(())
     }
 
-    fn draw(&self, _context: &DrawContext, _pass: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        _pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 #[test]
@@ -170,7 +176,7 @@ fn the_depth_prefix_route_lends_the_meshes_in_a_frame_drawn_whole_and_in_a_captu
         .begin(rig.context.device())
         .unwrap();
     rig.encode(&mut encoder).unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 
     let captured = Shared::default();
     let (mut rig, mut shadowed_scene) = shadowed(probe(&captured));
@@ -202,7 +208,7 @@ fn a_depth_prefix_feature_reads_the_terrain_arrays() {
         .begin(rig.context.device())
         .unwrap();
     rig.encode(&mut encoder).unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     assert_eq!(
         seen.lock().unwrap().terrain,
         ["Ok(())"],

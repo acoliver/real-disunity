@@ -28,11 +28,15 @@ public sealed partial class Camera : Behaviour
 
     public enum GateFitMode { Vertical = 1, Horizontal = 2, Fill = 3, Overscan = 4, None = 0 }
 
+    private PresentationCache<DisunityCamera> _readObservation;
+
     private unsafe DisunityCamera Read()
     {
-        DisunityCamera value;
+        var stamp = PresentationReadCache.Current(gameObject, PresentationReadRevision.Camera);
+        if (_readObservation.TryRead(stamp, out var value, Handle)) return value;
+        PresentationReadInstrumentation.Record(PresentationReadKind.Camera);
         DisunityHost.ThrowIfError(NativeBindings.disunity_camera_read(DisunityHost.WorldHandle, Handle, &value));
-        return value;
+        return _readObservation.Store(stamp, value, Handle);
     }
     private unsafe void Write(DisunityCamera value) =>
         DisunityHost.ThrowIfError(NativeBindings.disunity_camera_write(DisunityHost.WorldHandle, Handle, &value));
@@ -135,6 +139,7 @@ public sealed partial class Camera : Behaviour
         }
         set
         {
+            using var timing = UpdateTiming.Api("Camera.targetTexture");
             if (value is not null && !value) throw new ArgumentException("the target texture was destroyed", nameof(value));
             var id = value is null ? 0ul : value.WorldId;
             if (value is not null) lock (TargetLock) TargetTextures[id] = new WeakReference<RenderTexture>(value);

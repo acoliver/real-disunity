@@ -3,21 +3,23 @@
 //! native world points otherwise.
 use crate::presentation::SpriteLighting;
 use crate::presentation::extraction::{
-    SpriteQuad, WorldRenderPlan, camera_admits, selected_camera, ui_corners,
+    ScreenCamera, SpriteQuad, WorldRenderPlan, camera_admits, ui_corners,
 };
-use crate::ui::clip::{CanvasClip, Clipped};
+use crate::ui::clip::{CanvasClip, ClipQuad};
 use crate::ui::group::{effective_alpha, groups_by_object};
+use crate::ui::tint::{channel, modulate, unit};
 use crate::ui::{CanvasRenderer, RectLayout, UiLayout, UiMaterial, UiTexture};
 use crate::{ComponentDesc, ObjectHandle, World, WorldError};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct UiGraphicQuad {
     pub corners: [[f32; 3]; 4],
     /// As `SpriteQuad::uv_rect`.
     pub uv_rect: [f32; 4],
-    /// The renderer's colour times the quad's vertex colour times the inherited alpha.
-    pub color: [f32; 4],
+    /// The renderer's colour times each vertex colour times the inherited alpha, in the
+    /// order of `corners`.
+    pub colors: [[f32; 4]; 4],
     /// The extra texture coordinates of each corner, in the order of `corners`.
     pub extra_uv: [super::UiExtraUv; 4],
 }
@@ -47,40 +49,74 @@ pub struct UiGraphic {
 /// has a rectangle in `layout` (so it is active under an enabled canvas), it is not culled, it
 /// has a mesh, and the alpha it inherits is above zero.
 pub fn extract_graphics(world: &World, layout: &UiLayout) -> Result<Vec<UiGraphic>, WorldError> {
+    extract_graphics_in(&ScreenCamera::new(world), layout)
+}
+
+pub(crate) fn extract_graphics_in(
+    screen: &ScreenCamera<'_>,
+    layout: &UiLayout,
+) -> Result<Vec<UiGraphic>, WorldError> {
+    let world = screen.world;
     let groups = groups_by_object(world.published_components());
-    let camera = selected_camera(world, world.published_components())?.map(|(_, camera)| camera);
+    let camera = screen.selected()?.map(|selected| selected.camera);
+    let roots = root_canvases(world);
+    extract_graphics_from_maps(world, layout, &groups, &roots, camera)
+}
+
+pub(super) fn extract_graphics_from_maps(
+    world: &World,
+    layout: &UiLayout,
+    groups: &BTreeMap<ObjectHandle, super::CanvasGroup>,
+    roots: &BTreeMap<ObjectHandle, ObjectHandle>,
+    camera: Option<&crate::presentation::Camera>,
+) -> Result<Vec<UiGraphic>, WorldError> {
     let rects: BTreeMap<ObjectHandle, &RectLayout> =
         layout.rects.iter().map(|r| (r.object, r)).collect();
     let order = hierarchy_order(world)?;
-    let roots = root_canvases(world)?;
+    #[cfg(test)]
+    super::extraction_tests::count(super::extraction_tests::Work::Rows, None);
     let mut found = Vec::new();
     for component in world.published_components() {
-        let ComponentDesc::CanvasRenderer(renderer) = &component.desc else {
-            continue;
-        };
         let Some(rect) = rects.get(&component.object) else {
             continue;
         };
-        let alpha = renderer.alpha * effective_alpha(world, &groups, component.object)?;
-        let overlay = rect.on_screen();
-        if renderer.flags.cull
-            || alpha <= 0.
-            || (!overlay && !camera_admits(world, camera, component.object)?)
-        {
-            continue;
-        }
-        let clip = renderer.clip_rect.and_then(|clip| {
-            let root = rects.get(roots.get(&rect.canvas)?)?;
-            CanvasClip::new(clip, root.local_to_world)
-        });
-        let material = UiMaterial::of(world, renderer.world_material);
-        if let Some(graphic) = graphic(renderer, rect, (overlay, alpha, clip), material) {
+        if let Some(graphic) = extract_graphic(world, component, rect, groups, camera, |canvas| {
+            rects.get(roots.get(&canvas)?).copied()
+        })? {
             let at = order.get(&component.object).copied().unwrap_or(usize::MAX);
             found.push((at, graphic));
         }
     }
     found.sort_by_key(|(at, _)| *at);
     Ok(found.into_iter().map(|(_, graphic)| graphic).collect())
+}
+
+pub(super) fn extract_graphic<'a>(
+    world: &World,
+    component: &crate::ComponentSnapshot,
+    rect: &RectLayout,
+    groups: &BTreeMap<ObjectHandle, super::CanvasGroup>,
+    camera: Option<&crate::presentation::Camera>,
+    root_rect: impl FnOnce(ObjectHandle) -> Option<&'a RectLayout>,
+) -> Result<Option<UiGraphic>, WorldError> {
+    let ComponentDesc::CanvasRenderer(renderer) = &component.desc else {
+        return Ok(None);
+    };
+    // Stored alphas stay as authored; the alpha drawn is clamped to 0 through 1 here, so a
+    // product that is NaN or not above zero draws nothing.
+    let alpha = unit(renderer.alpha) * unit(effective_alpha(world, groups, component.object)?);
+    let overlay = rect.on_screen();
+    if renderer.flags.cull
+        || alpha <= 0.
+        || (!overlay && !camera_admits(world, camera, component.object)?)
+    {
+        return Ok(None);
+    }
+    let clip = renderer
+        .clip_rect
+        .and_then(|clip| CanvasClip::new(clip, root_rect(rect.canvas)?.local_to_world));
+    let material = UiMaterial::of(world, renderer.world_material);
+    Ok(graphic(renderer, rect, (overlay, alpha, clip), material))
 }
 
 fn graphic(
@@ -91,30 +127,32 @@ fn graphic(
 ) -> Option<UiGraphic> {
     let found = renderer.geometry.as_ref()?.quads();
     let tint = [
-        renderer.color[0],
-        renderer.color[1],
-        renderer.color[2],
-        renderer.color[3] * alpha,
+        channel(renderer.color[0]),
+        channel(renderer.color[1]),
+        channel(renderer.color[2]),
+        unit(renderer.color[3]) * alpha,
     ];
     let quads = found
         .quads
         .iter()
         .filter_map(|quad| {
-            let world = quad
-                .positions
-                .map(|p| rect.local_to_world.transform_point3(glam::Vec3::from(p)));
-            let (world, uv_rect, extra_uv) = match clip.map_or(Clipped::Whole, |c| {
-                c.clip(world, quad.uv_rect, quad.extra_uv)
-            }) {
-                Clipped::Whole => (world, quad.uv_rect, quad.extra_uv),
-                Clipped::Outside => return None,
-                Clipped::Cut(world, uv_rect, extra_uv) => (world, uv_rect, extra_uv),
+            let whole = ClipQuad {
+                world: quad
+                    .positions
+                    .map(|p| rect.local_to_world.transform_point3(glam::Vec3::from(p))),
+                uv_rect: quad.uv_rect,
+                extra_uv: quad.extra_uv,
+                colors: quad.colors,
+            };
+            let drawn = match clip {
+                Some(clip) => clip.clip(whole)?,
+                None => whole,
             };
             Some(UiGraphicQuad {
-                corners: world.map(|p| rect.drawn_world_point(p).to_array()),
-                uv_rect,
-                color: std::array::from_fn(|i| tint[i] * quad.color[i]),
-                extra_uv,
+                corners: drawn.world.map(|p| rect.drawn_world_point(p).to_array()),
+                uv_rect: drawn.uv_rect,
+                colors: drawn.colors.map(|color| modulate(tint, color)),
+                extra_uv: drawn.extra_uv,
             })
         })
         .collect();
@@ -133,7 +171,7 @@ fn graphic(
             .map(|vertices| {
                 vertices.map(|mut v| {
                     v.position = rect.drawn_point(glam::Vec3::from(v.position)).to_array();
-                    v.color = std::array::from_fn(|i| tint[i] * v.color[i]);
+                    v.color = modulate(tint, v.color);
                     v
                 })
             })
@@ -143,31 +181,41 @@ fn graphic(
 
 /// The topmost canvas above (or at) each canvas object: the canvas whose space clip rectangles
 /// are measured in.
-pub(super) fn root_canvases(
-    world: &World,
-) -> Result<BTreeMap<ObjectHandle, ObjectHandle>, WorldError> {
-    let canvases: Vec<ObjectHandle> = world
+pub(super) fn root_canvases(world: &World) -> BTreeMap<ObjectHandle, ObjectHandle> {
+    #[cfg(test)]
+    super::extraction_tests::count(super::extraction_tests::Work::Roots, None);
+    let canvases = world
         .published_components()
         .filter(|c| matches!(c.desc, ComponentDesc::Canvas(_)))
         .map(|c| c.object)
         .collect();
-    let mut roots = BTreeMap::new();
-    for &canvas in &canvases {
-        let mut root = canvas;
-        let mut current = world.parent(canvas)?;
-        while let Some(node) = current {
-            if canvases.contains(&node) {
-                root = node;
+    canvas_roots(world, &canvases)
+}
+
+pub(super) fn canvas_roots(
+    world: &World,
+    canvases: &BTreeSet<ObjectHandle>,
+) -> BTreeMap<ObjectHandle, ObjectHandle> {
+    canvases
+        .iter()
+        .map(|&canvas| {
+            let mut root = canvas;
+            let mut current = world.parent(canvas).ok().flatten();
+            while let Some(node) = current {
+                if canvases.contains(&node) {
+                    root = node;
+                }
+                current = world.parent(node).ok().flatten();
             }
-            current = world.parent(node)?;
-        }
-        roots.insert(canvas, root);
-    }
-    Ok(roots)
+            (canvas, root)
+        })
+        .collect()
 }
 
 /// Each object's place in a depth-first walk of the hierarchy.
-fn hierarchy_order(world: &World) -> Result<BTreeMap<ObjectHandle, usize>, WorldError> {
+pub(super) fn hierarchy_order(world: &World) -> Result<BTreeMap<ObjectHandle, usize>, WorldError> {
+    #[cfg(test)]
+    super::extraction_tests::count(super::extraction_tests::Work::Topology, None);
     let mut order = BTreeMap::new();
     for object in world.published_objects() {
         if world.parent(object)?.is_some() {
@@ -184,12 +232,12 @@ fn hierarchy_order(world: &World) -> Result<BTreeMap<ObjectHandle, usize>, World
 /// stably by overlay, layer and order, so quads with equal keys keep the hierarchy order
 /// `extract_graphics` returns. Call it before `append_ui_from` to draw the quads under the
 /// engine's own text of the same sorting key.
-pub fn append_graphics(
+pub fn append_graphics<'a>(
     plan: &mut WorldRenderPlan,
-    graphics: Vec<UiGraphic>,
+    graphics: impl IntoIterator<Item = &'a UiGraphic>,
 ) -> Result<(), worldrunner_camera::ViewError> {
     // A game's material has no path that draws it yet, and the plain quad would show it as white.
-    for mut graphic in graphics.into_iter().filter(|g| g.material.is_none()) {
+    for graphic in graphics.into_iter().filter(|g| g.material.is_none()) {
         let texture = match graphic.texture {
             None => None,
             Some(UiTexture::Image(id)) => Some(id),
@@ -197,22 +245,19 @@ pub fn append_graphics(
             // overlay draw list only.
             Some(UiTexture::Coverage(_) | UiTexture::Target(_)) => continue,
         };
-        for triangle in &graphic.triangles {
-            let [a, b, c] = *triangle;
-            graphic.quads.push(UiGraphicQuad {
-                corners: [a.position, b.position, c.position, c.position],
-                uv_rect: [a.uv[0], 1. - c.uv[1], c.uv[0], 1. - a.uv[1]],
-                color: a.color,
-                extra_uv: [a.extra_uv, b.extra_uv, c.extra_uv, c.extra_uv],
-            });
-        }
-        for quad in graphic.quads {
+        let triangles = graphic.triangles.iter().map(|&[a, b, c]| UiGraphicQuad {
+            corners: [a.position, b.position, c.position, c.position],
+            uv_rect: [a.uv[0], 1. - c.uv[1], c.uv[0], 1. - a.uv[1]],
+            colors: [a.color, b.color, c.color, c.color],
+            extra_uv: [a.extra_uv, b.extra_uv, c.extra_uv, c.extra_uv],
+        });
+        for quad in graphic.quads.iter().copied().chain(triangles) {
             plan.quads.push(SpriteQuad {
                 lighting: SpriteLighting::Unlit,
                 overlay: graphic.overlay,
                 corners: ui_corners(plan.camera.as_ref(), quad.corners, graphic.overlay)?,
                 uv_rect: quad.uv_rect,
-                color: quad.color,
+                color: quad.colors[0],
                 texture,
                 sorting_layer: graphic.sorting_layer,
                 sorting_order: graphic.sorting_order,

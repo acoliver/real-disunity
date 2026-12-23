@@ -15,7 +15,11 @@ use worldrunner_original_games::{Game, checkout};
 use worldrunner_unity_import::{PlanComponent, Project, ScenePlan, plan_scene};
 
 fn original(game: Game, scene: &str) -> Result<ScenePlan, String> {
-    let project = Project::open(&checkout(game).unwrap()).unwrap();
+    let project = Project::open(
+        &checkout(game).unwrap(),
+        worldrunner_unity_import::Limits::default(),
+    )
+    .unwrap();
     plan_scene(&project, Path::new(scene)).map_err(|error| error.to_string())
 }
 

@@ -15,7 +15,7 @@ fn hashed_distance_fade_keeps_stock_rendered_bytes() {
     })
     .unwrap();
     let gpu = upload_scene(context.device(), context.submission(), &scene, &layouts).unwrap();
-    gpu.set_frame(context.queue(), frame_from(pose()));
+    gpu.set_frame(context.submission(), frame_from(pose()));
     let stock = crate::shader::ENVIRONMENT_WGSL.replace(
         "scene_fade_covered(input.clip_position.xy",
         "scene_card_covered(input.clip_position.xy",
@@ -41,7 +41,7 @@ use worldrunner_render_plan::{
 };
 
 fn threshold_scene(impostor: bool, quantized: bool, jitter: [i32; 2]) -> RenderScene {
-    let base = card_scene(Some(BillboardPolicy::YawLocked), identity().rotation);
+    let base = card_scene(Some(BillboardPolicy::YawLocked), SceneRotation::IDENTITY);
     let mut textures = base.resources().textures().to_vec();
     textures.push(SceneTexture::Texels {
         format: TexelFormat::R8Unorm,
@@ -89,7 +89,7 @@ fn threshold_coverage_matches_point_repeat_oracle_in_every_pass_and_impostors() 
         let scene = threshold_scene(impostor, quantized, jitter);
         let gpu = upload_scene(context.device(), context.submission(), &scene, &layouts).unwrap();
         gpu.set_frame(
-            context.queue(),
+            context.submission(),
             frame_from(CameraPose {
                 eye_millimeters: [0, -4000, 1000],
                 target_millimeters: [0, 0, 1000],

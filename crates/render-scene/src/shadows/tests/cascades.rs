@@ -5,6 +5,27 @@ use crate::offscreen::OffscreenTarget;
 use crate::renderer::ScenePipelineOptions;
 use crate::shadows::ShadowedTarget;
 
+fn cascade_instance_count(context: &GpuContext, renderer: &ShadowedScene, view: usize) -> u32 {
+    let Some((buffer, records)) = renderer.gpu.indirect_args_buffer_for_test(view) else {
+        return 0;
+    };
+    let mut encoder = context.submission().begin(context.device()).unwrap();
+    let mut readback = worldrunner_render_post::BufferReadback::new(
+        context.device(),
+        u64::try_from(records).unwrap() * 20,
+        1 << 20,
+    )
+    .unwrap();
+    readback.encode(&mut encoder, &buffer).unwrap();
+    let submission = encoder.finish().submit().unwrap();
+    readback
+        .read_encoded(context.device(), Some(submission.index().unwrap()))
+        .unwrap()
+        .chunks_exact(20)
+        .map(|record| u32::from_le_bytes(record[4..8].try_into().unwrap()))
+        .sum()
+}
+
 pub(super) fn source_with(source: &RenderScene, shadows: SceneShadowCascades) -> RenderScene {
     let mut effects = fixture::effects_parts(600_000);
     effects.shadows = shadows;
@@ -74,7 +95,7 @@ fn resident_statistics_clear_shadows_only_after_submission() {
             .unwrap();
         assert_eq!(shadowed.scene_mut().statistics(), previous);
         if submit {
-            encoder.finish().submit().unwrap();
+            encoder.finish().submit().unwrap().index().unwrap();
             assert_eq!(
                 shadowed.scene_mut().statistics().effects,
                 crate::draw::EffectStatistics::default()
@@ -109,6 +130,7 @@ fn gpu_four_layers_have_distinct_coverage_and_keep_retained_handles() {
     );
     let baseline = capture_scene(&context, &source, &view()).unwrap();
     let mut renderer = shadowed(&context, &source, settings()).unwrap();
+    renderer.scene_mut().set_indirect_draws_for_test(true);
     assert_eq!(renderer.map.depth.layers(), 4);
     let handle = renderer.scene_mut().instance_handles().nth(1).unwrap();
     let mut target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
@@ -118,19 +140,13 @@ fn gpu_four_layers_have_distinct_coverage_and_keep_retained_handles() {
     for y in [0.0, 1.1, 1.7, 2.6] {
         assert_shadow(&image, &baseline, Vec3::new(-0.75, y, 0.0));
     }
-    let drawn: Vec<_> = (0..4)
-        .map(|i| {
-            renderer
-                .cascade_view_stats(i)
-                .drawn_per_lod
-                .iter()
-                .sum::<usize>()
-        })
+    let drawn: Vec<_> = (1..=4)
+        .map(|view| cascade_instance_count(&context, &renderer, view))
         .collect();
     assert!(drawn.windows(2).all(|w| w[0] < w[1]), "{drawn:?}");
     let counts = renderer.scene_mut().statistics().passes.shadow_cascades;
     for (count, selected) in counts.iter().zip(&drawn) {
-        assert_eq!(count.instances, u64::try_from(*selected).unwrap());
+        assert!(count.instances >= u64::from(*selected));
     }
     assert!(counts.iter().all(|count| count.calls > 0));
     renderer

@@ -1,15 +1,13 @@
 use super::{
     Presentation, Renderer, Resident, ViewerError, capture, readiness, startup::Resolved, target,
 };
-use std::sync::{Arc, mpsc};
-use winit::window::Window;
+use std::sync::mpsc;
 use worldrunner_render_scene::{SceneView, Viewport, device::GpuContext};
 
 pub(super) struct RendererParts {
     pub(super) execution: target::Execution,
     #[cfg(all(test, target_os = "linux"))]
     pub(super) instance: wgpu::Instance,
-    pub(super) window: Option<Arc<Window>>,
     pub(super) context: GpuContext,
     pub(super) presentation: Presentation,
     pub(super) resident: Resident,
@@ -24,7 +22,6 @@ impl Renderer {
             execution: parts.execution,
             #[cfg(all(test, target_os = "linux"))]
             instance: parts.instance,
-            window: parts.window,
             context: parts.context,
             presentation: parts.presentation,
             resident: parts.resident,
@@ -34,6 +31,11 @@ impl Renderer {
             frame_time: std::time::Duration::ZERO,
             game_screen: super::game_screen::Frames::default(),
             streaming: parts.streaming,
+            first_drawable_capture: None,
+            first_drawable_pending: None,
+            light_capture: super::light_diagnostics::LightCaptures::default(),
+            #[cfg(test)]
+            test_hooks: super::retained::test_hooks::RenderHooks::default(),
         };
         renderer.check_errors()?;
         Ok(renderer)
@@ -44,7 +46,7 @@ impl Renderer {
         view: &SceneView,
         capture_requested: bool,
         retained: Option<&capture::Products>,
-    ) -> Result<bool, ViewerError> {
+    ) -> Result<Option<worldrunner_render_gpu::submission::Submitted>, ViewerError> {
         self.resident.render_depth_fitted(
             &self.context,
             view,

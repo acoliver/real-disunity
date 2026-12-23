@@ -1,3 +1,4 @@
+using Disunity.Hosting;
 using Unity.Collections;
 
 namespace UnityEngine.Rendering;
@@ -30,7 +31,11 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
         lock (Pending) Pending.Clear();
     }
 
-    public void Submit() => SendPending();
+    public void Submit()
+    {
+        using var span = RenderTiming.Phase("context_submit");
+        SendPending();
+    }
 
     /// <summary>Sends the pending commands to the world in order and empties the list.</summary>
     private static void SendPending()
@@ -47,6 +52,7 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
     public readonly bool SubmitForRenderPassValidation() => throw Unsupported("SubmitForRenderPassValidation");
     public void ExecuteCommandBuffer(CommandBuffer commandBuffer)
     {
+        using var span = RenderTiming.Phase("record_commands");
         ArgumentNullException.ThrowIfNull(commandBuffer);
         var commands = commandBuffer.Commands();
         lock (Pending) Pending.AddRange(commands);
@@ -62,12 +68,14 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
     /// <see cref="CullingResults"/>). The engine has no offscreen vertex lights or reflection probes to report.</summary>
     public CullingResults Cull(ref ScriptableCullingParameters parameters)
     {
+        using var span = RenderTiming.Phase("cull");
         if (parameters.CameraHandle == 0) throw new InvalidOperationException("ScriptableRenderContext.Cull: the parameters did not come from a camera");
         var id = WorldGraphics.NextHandle();
         var copy = parameters;
         var lights = VisibleLightSet.Collect(parameters);
         lock (Pending) Pending.Add(() => WorldGraphics.RecordCull(id, copy));
-        var planes = Enumerable.Range(0, parameters.cullingPlaneCount).Select(parameters.GetCullingPlane).ToArray();
+        var planes = new Plane[parameters.cullingPlaneCount];
+        for (var index = 0; index < planes.Length; index++) planes[index] = parameters.GetCullingPlane(index);
         var batches = BatchCull.Run(BatchCullingViewType.Camera, planes, parameters.cullingMask);
         return new CullingResults { Handle = id, Lights = lights, Casters = new ShadowCasterSet(parameters), Batches = batches };
     }
@@ -78,14 +86,13 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
     /// because the engine has no stereo rendering.</summary>
     public void SetupCameraProperties(Camera camera, bool stereoSetup = false)
     {
+        using var span = RenderTiming.Phase("record_setup");
         ArgumentNullException.ThrowIfNull(camera);
         if (stereoSetup) throw new NotSupportedException("ScriptableRenderContext.SetupCameraProperties: stereo setup is not supported, the engine has no stereo rendering");
-        var (view, projection, target, buffers) = camera.SetupValues();
-        var handle = camera.Handle;
-        lock (Pending) Pending.Add(() => WorldGraphics.RecordSetupCamera(handle, view, projection, target, buffers));
+        var setup = WorldGraphics.CaptureCameraSetup(camera, bindTargets: true);
+        lock (Pending) Pending.Add(setup);
     }
-    /// <summary>Makes canvas geometry available to the camera's culling. The engine draws canvases from the world's canvas
-    /// renderers whether or not a pipeline asks, so there is no geometry to emit: the call checks that the camera is not null.</summary>
+    /// <summary>Checks that the camera is not null. Culling already considers built world-space CanvasRenderer geometry.</summary>
     public static void EmitGeometryForCamera(Camera camera) => ArgumentNullException.ThrowIfNull(camera);
 
     public void DrawSkybox(Camera camera) => throw Unsupported("DrawSkybox");
@@ -94,20 +101,27 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
     public void DrawWireOverlay(Camera camera) => throw Unsupported("DrawWireOverlay");
 
     /// <summary>Whether an active, enabled script defines <c>OnRenderObject</c>, so the pipeline has callbacks to run.</summary>
-    public bool HasInvokeOnRenderObjectCallbacks() => RenderObjectScripts().Any();
+    public bool HasInvokeOnRenderObjectCallbacks()
+    {
+        var receivers = DisunityHost.RenderObjectReceivers;
+        for (var i = 0; i < receivers.Count; i++)
+            if (CanInvokeRenderObject(receivers[i])) return true;
+        return false;
+    }
 
     /// <summary>Calls <c>OnRenderObject</c> on each active, enabled script that defines it, at once and in no set order (the
     /// engine's choice: nothing draws in between). An exception a script throws is logged against it.</summary>
     public void InvokeOnRenderObjectCallback()
     {
-        foreach (var script in RenderObjectScripts().ToList()) Disunity.Hosting.ScriptMessages.Invoke(script, "OnRenderObject");
+        var receivers = DisunityHost.RenderObjectReceivers;
+        var eligible = new List<MonoBehaviour>();
+        for (var i = 0; i < receivers.Count; i++)
+            if (CanInvokeRenderObject(receivers[i])) eligible.Add(receivers[i]);
+        // Take eligibility before invoking: a receiver can change the roster while it runs.
+        foreach (var script in eligible) ScriptMessages.Invoke(script, DisunityHost.RenderObjectMessage);
     }
 
-    /// <summary>The scripts that define the message are picked by type first, so a script that cannot answer costs no read of its
-    /// enabled state and the world's other objects are not visited: a pipeline asks once for each camera it renders.</summary>
-    private static IEnumerable<MonoBehaviour> RenderObjectScripts() =>
-        Disunity.Hosting.DisunityHost.LiveScripts()
-            .Where(script => Disunity.Hosting.ScriptMessages.Defines(script.GetType(), "OnRenderObject") && script.isActiveAndEnabled);
+    private static bool CanInvokeRenderObject(MonoBehaviour script) => !script.Destroyed && script.isActiveAndEnabled;
 
     public void DrawRenderers(CullingResults cullingResults, ref DrawingSettings drawingSettings, ref FilteringSettings filteringSettings) =>
         throw Unsupported("DrawRenderers");
@@ -134,6 +148,7 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
     /// frame that made it.</summary>
     public RendererList CreateRendererList(ref RendererListParams parameters)
     {
+        using var span = RenderTiming.Phase("renderer_list");
         var cull = RequireCulling(parameters.cullingResults, "RendererListParams.cullingResults");
         var drawing = parameters.drawSettings;
         var filtering = parameters.filteringSettings;
@@ -167,24 +182,25 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
     /// context sends the pending commands first.</summary>
     public RendererList CreateShadowRendererList(ref ShadowDrawingSettings settings)
     {
+        using var span = RenderTiming.Phase("shadow_list");
         var cull = RequireCulling(settings.cullingResults, "ShadowDrawingSettings.cullingResults");
         if (settings.lightIndex < 0)
             throw new ArgumentOutOfRangeException(nameof(settings), settings.lightIndex, "ScriptableRenderContext.CreateShadowRendererList: the light index is negative");
         var split = settings.splitData;
         var planes = new float[split.cullingPlaneCount * 4];
-        for (var index = 0; index < split.cullingPlaneCount; index++)
+        var cullingPlanes = new Plane[split.cullingPlaneCount];
+        for (var index = 0; index < cullingPlanes.Length; index++)
         {
-            var plane = split.GetCullingPlane(index);
+            var plane = cullingPlanes[index] = split.GetCullingPlane(index);
             (planes[index * 4], planes[index * 4 + 1], planes[index * 4 + 2], planes[index * 4 + 3]) = (plane.normal.x, plane.normal.y, plane.normal.z, plane.distance);
         }
-        var batches = BatchCull.Run(BatchCullingViewType.Light, Enumerable.Range(0, split.cullingPlaneCount).Select(split.GetCullingPlane).ToArray(),
-            settings.cullingResults.Batches?.LayerMask ?? uint.MaxValue);
+        var batches = BatchCull.Run(BatchCullingViewType.Light, cullingPlanes, settings.cullingResults.Batches?.LayerMask ?? uint.MaxValue);
         SendPending();
         return new RendererList
         {
             Id = WorldGraphics.CreateShadowList(cull, settings.lightIndex, planes, split.cullingSphere, (uint)settings.objectsFilter,
                 (uint)settings.projectionType, settings.useRenderingLayerMaskTest),
-            Batches = BatchListDraws.ForShadows(batches),
+            Batches = BatchListDraws.ForShadows(batches, split.SplitVisibilityMask),
         };
     }
 

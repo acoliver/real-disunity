@@ -1,14 +1,14 @@
 use super::*;
 use crate::compositor::PrefixScene;
 use crate::test_support::upload_scene;
-use std::{cell::Cell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_post::{
     BufferReadback, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassEntry, PassSlot,
     PrepareContext, PreparedFeature,
 };
 
 struct FailingFeature {
-    fail: Rc<Cell<bool>>,
+    fail: Arc<crossbeam_utils::atomic::AtomicCell<bool>>,
     sentinel: wgpu::Buffer,
 }
 impl FrameFeature for FailingFeature {
@@ -28,12 +28,18 @@ impl FrameFeature for FailingFeature {
 impl PreparedFeature for FailingFeature {
     fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         context.upload_buffer(&self.sentinel, 0, &[255; 4]);
-        if self.fail.get() {
+        if self.fail.load() {
             return Err(FrameError::UnsupportedEffect("injected"));
         }
         Ok(())
     }
-    fn draw(&self, _: &DrawContext, _: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _: &DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 pub(super) fn buffer_bytes(context: &GpuContext, buffer: &wgpu::Buffer, bytes: u64) -> Vec<u8> {
@@ -42,7 +48,7 @@ pub(super) fn buffer_bytes(context: &GpuContext, buffer: &wgpu::Buffer, bytes: u
     readback.encode(&mut encoder, buffer).unwrap();
     let submission = encoder.finish().submit().unwrap();
     readback
-        .read_encoded(context.device(), Some(submission))
+        .read_encoded(context.device(), Some(submission.index().unwrap()))
         .unwrap()
 }
 
@@ -64,7 +70,7 @@ fn stock_growth_survives_later_preparation_failure_without_encoder_commands() {
     )
     .unwrap();
     let mut renderer = crate::compositor::FrameRenderer::new(context.device());
-    let fail = Rc::new(Cell::new(true));
+    let fail = Arc::new(crossbeam_utils::atomic::AtomicCell::new(true));
     let sentinel = register_failure(&context, &mut renderer, &fail);
     let handle = gpu.instance_handles().next().unwrap();
     let old_buffer = gpu
@@ -104,16 +110,16 @@ fn stock_growth_survives_later_preparation_failure_without_encoder_commands() {
     let batch = gpu.instances.batches.values().next().unwrap();
     assert_eq!(batch.buffer.as_deref().unwrap(), &old_buffer);
     assert_eq!(batch.pending_ranges(), [0..1, 2..10]);
-    assert_eq!(gpu.frame.get(), None);
+    assert_eq!(gpu.frame.load(), None);
     // Submitting the failed encoder proves that even staged uploads were not appended.
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     assert_eq!(buffer_bytes(&context, &sentinel, 4), [0; 4]);
     assert_eq!(
         buffer_bytes(&context, &old_buffer, old_buffer.size()),
         old_bytes
     );
     discard_failed_frame(&context, &mut gpu, &pipelines, &mut renderer, &target);
-    fail.set(false);
+    fail.store(false);
     assert_retry(&context, &mut gpu, &pipelines, &mut renderer, &target);
 }
 
@@ -153,7 +159,7 @@ fn published_slots_leave_the_dirty_set() {
                 frame_from(pose()),
             )
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
     };
     let handles: Vec<_> = gpu.instance_handles().collect();
     for handle in &handles {
@@ -217,8 +223,8 @@ fn invalid_plain_contract_does_not_publish_frame_or_consume_uploads() {
         renderer.encoding().encode_scene(context.device(), &mut encoder, PrefixScene { gpu: &mut gpu, pipelines: &pipelines }, crate::compositor::ColorDepth { color: &color, depth: &target.depth_attachment() }, frame_from(pose())),
         Err(FrameError::AttachmentContract(entry)) if entry == PassEntry::new(PassSlot::Opaque)
     ));
-    assert_eq!(gpu.frame.get(), None);
-    encoder.finish().submit().unwrap();
+    assert_eq!(gpu.frame.load(), None);
+    encoder.finish().submit().unwrap().index().unwrap();
     assert_eq!(
         buffer_bytes(&context, &gpu.frame_buffer, gpu.frame_buffer.size()),
         before
@@ -247,7 +253,7 @@ fn assert_retry(
             frame_from(pose()),
         )
         .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let batch = gpu.instances.batches.values().next().unwrap();
     assert!(batch.pending_ranges().is_empty());
     assert_eq!(
@@ -263,7 +269,7 @@ fn assert_retry(
 fn register_failure(
     context: &GpuContext,
     renderer: &mut crate::compositor::FrameRenderer,
-    fail: &Rc<Cell<bool>>,
+    fail: &Arc<crossbeam_utils::atomic::AtomicCell<bool>>,
 ) -> wgpu::Buffer {
     let sentinel = context.device().create_buffer(&wgpu::BufferDescriptor {
         label: None,

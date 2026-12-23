@@ -3,9 +3,10 @@
 use super::lent::{FrameInputError, Lent};
 use crate::draw::{LentLevel, LentMesh};
 use std::ops::Range;
-use std::rc::Rc;
-use worldrunner_render_plan::{MaterialHandle, MeshHandle};
-use worldrunner_render_program::runtime::{ImportedIndices, ImportedVertexInput};
+use std::sync::Arc;
+use worldrunner_render_plan::{MaterialHandle, MeshHandle, SkinPoseHandle};
+use worldrunner_render_program::binding::EngineSemantic;
+use worldrunner_render_program::runtime::{Import, ImportedIndices, ImportedVertexInput};
 
 /// Why a lent scene mesh cannot be bound.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -48,11 +49,32 @@ pub struct SceneMeshSlot {
 /// baked occlusion at 7 and tangent with handedness at 11. Indices are `u32` triangle lists with
 /// a base vertex of zero. A level carries no placement: a game supplies its own transforms.
 #[derive(Clone, Debug)]
-pub struct FrameSceneMeshes(Rc<[LentMesh]>);
+pub struct FrameSceneMeshes(
+    Arc<[LentMesh]>,
+    Option<wgpu::Buffer>,
+    Arc<[crate::skinning::PoseRange]>,
+);
 
 impl FrameSceneMeshes {
-    pub(crate) fn new(meshes: Rc<[LentMesh]>) -> Self {
-        Self(meshes)
+    pub(crate) fn new(
+        meshes: Arc<[LentMesh]>,
+        palette: Option<wgpu::Buffer>,
+        ranges: Arc<[crate::skinning::PoseRange]>,
+    ) -> Self {
+        Self(meshes, palette, ranges)
+    }
+
+    /// Imports the resident scene's read-only skin storage buffer. Each entry is three
+    /// consecutive `vec4<f32>` rows of a mesh-local affine transform (pose times inverse
+    /// bind, in metres). Returns `None` for a scene without poses.
+    pub fn import_skin_palette(&self, semantic: EngineSemantic) -> Option<Import> {
+        Some(Import::buffer(semantic, self.1.clone()?))
+    }
+
+    /// First joint entry of the pose's current palette. Multiply by three to index the
+    /// buffer as `vec4<f32>` rows rather than joints. Returns `None` for an unknown pose.
+    pub fn skin_pose_start(&self, pose: SkinPoseHandle) -> Option<u32> {
+        Some(self.2.get(pose.raw() as usize)?.current)
     }
 
     /// Meshes in the resident table.
@@ -179,10 +201,10 @@ impl FrameSceneMeshes {
         })
     }
 
-    /// Whether `other` is the same snapshot: the same table, so anything built from one draws
-    /// the buffers the other would. An append or a mesh replacement makes a new snapshot.
+    /// Whether `other` lends the same meshes, palette buffer and pose offsets.
+    /// A palette content update in the same buffer does not invalidate bindings.
     pub fn same_snapshot(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.0, &other.0) && self.1 == other.1 && Arc::ptr_eq(&self.2, &other.2)
     }
 }
 

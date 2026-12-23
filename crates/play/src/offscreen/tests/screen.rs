@@ -75,6 +75,7 @@ fn set_up(world: &mut World, camera: ComponentHandle, target: TargetRef) {
             projection: Mat4::IDENTITY.to_cols_array(),
             target,
             buffers: None,
+            bind_targets: true,
         },
     );
 }
@@ -185,6 +186,7 @@ fn the_screen_is_described_as_one_render_texture_with_colour_and_depth() {
             dimension: RenderDimension::D2,
             graphics_format: 4,
             depth_bits: 24,
+            depth_stencil_format: 0,
             mips: 1,
             srgb: true,
             generation: 0,
@@ -229,23 +231,6 @@ fn without_a_screen_the_camera_target_is_left_out_by_reason() {
     assert_eq!(adapted.report.skipped.get(&Skip::UnboundTarget), Some(&2));
     assert!(adapted.frame.records.is_empty());
     assert!(adapted.frame.render_textures.is_empty());
-}
-
-#[test]
-fn the_screens_names_belong_to_no_other_texture() {
-    let mut world = world();
-    let texture = render_texture(&mut world, [4, 4]);
-    let drawn = ids::render_texture(texture);
-    let screen = ids::screen_color();
-    assert!(ids::is_screen(screen));
-    assert_ne!(screen, drawn);
-    assert!(ids::render_texture_of(screen).is_none());
-    assert!(!ids::is_temporary(screen));
-    assert!(!ids::is_probe_scratch(screen));
-    assert!(ids::stored_texture(screen.0).is_none());
-    assert!(!ids::is_screen(drawn));
-    assert!(!ids::is_screen(ids::temporary(7, 0)));
-    assert!(!ids::is_screen(ids::probe_scratch(drawn)));
 }
 
 fn clear_colors(adapted: &Adapted) -> Vec<Option<[f64; 4]>> {

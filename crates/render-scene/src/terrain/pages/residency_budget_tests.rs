@@ -3,14 +3,14 @@ use super::{
     residency_tests::{context, settings},
     selection::PageKey,
 };
-use worldrunner_render_gpu::{configuration::AllocationBudget, submission::SubmissionAuthority};
+use worldrunner_render_gpu::configuration::AllocationBudget;
 
 #[test]
 fn terrain_pages_cancelled_unencoded_handles_cannot_hold_or_clear_reused_slots() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let cache =
         ResidentPages::new(device, &authority, settings(), 2, AllocationBudget(100_000)).unwrap();
     let frame = authority.begin(device).unwrap();
@@ -20,7 +20,7 @@ fn terrain_pages_cancelled_unencoded_handles_cannot_hold_or_clear_reused_slots()
     let replacement = cache.reserve(&frame, PageKey::ROOT).unwrap();
     drop(obsolete);
     replacement.stage(&frame).unwrap();
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     assert!(cache.lookup(PageKey::ROOT, 0).is_some());
 }
 
@@ -29,7 +29,7 @@ fn terrain_pages_scratch_admission_includes_unretired_submissions() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let cache =
         ResidentPages::new(device, &authority, settings(), 3, AllocationBudget(100_000)).unwrap();
     let frame = authority.begin(device).unwrap();
@@ -48,7 +48,7 @@ fn terrain_pages_scratch_admission_includes_unretired_submissions() {
     frame.finish().cancel();
     device
         .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
+            submission_index: Some(submission.index().unwrap()),
             timeout: None,
         })
         .unwrap();
@@ -62,8 +62,10 @@ fn terrain_pages_foreign_authority_cannot_reserve() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let owner = SubmissionAuthority::new(context.queue().clone());
-    let foreign = SubmissionAuthority::new(context.queue().clone());
+    let owner = context.submission().clone();
+    // Another authority, of a queue the test never submits to.
+    let (_, foreign_queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let foreign = worldrunner_render_gpu::submission::SubmissionAuthority::new(foreign_queue);
     let cache =
         ResidentPages::new(device, &owner, settings(), 2, AllocationBudget(100_000)).unwrap();
     let frame = foreign.begin(device).unwrap();
@@ -80,8 +82,8 @@ fn terrain_page_arrays_count_in_the_census_until_the_cache_drops() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    // A private authority, so no other test's pages enter its tally.
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    // The test session keeps other tests' pages out of the context authority's tally.
+    let authority = context.submission().clone();
     let cache =
         ResidentPages::new(device, &authority, settings(), 2, AllocationBudget(100_000)).unwrap();
     let texture = cache.texture();

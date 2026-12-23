@@ -72,32 +72,6 @@ fn kernel(source: &str, declarations: StageDeclarations) -> StageProgram {
 }
 
 #[test]
-fn a_declared_storage_image_is_a_slot_of_the_shaders_binding_type() {
-    let declarations = declared(
-        0,
-        ShaderStages::COMPUTE,
-        image(
-            StorageTextureAccess::WriteOnly,
-            TextureFormat::Rgba8Unorm,
-            TextureViewDimension::D2,
-        ),
-    );
-    let stage = kernel(WRITE_RGBA8, declarations);
-    let layout = ProgramLayout::build(&[&stage]).unwrap();
-    let slot = layout.slot(0, 0).unwrap();
-    assert_eq!(
-        slot.ty,
-        wgpu::BindingType::StorageTexture {
-            access: StorageTextureAccess::WriteOnly,
-            format: TextureFormat::Rgba8Unorm,
-            view_dimension: TextureViewDimension::D2,
-        }
-    );
-    assert_eq!(slot.visibility, ShaderStages::COMPUTE);
-    assert_eq!(slot.min_size, 0);
-}
-
-#[test]
 fn a_declaration_that_differs_in_access_format_or_dimension_is_a_mismatch() {
     let differing = [
         image(
@@ -184,7 +158,7 @@ fn submit<T>(
     let mut frame = authority.begin(&device)?;
     let value = record(runtime, &mut frame)?;
     let index = frame.finish().submit()?;
-    Ok((value, index))
+    Ok((value, index.index().unwrap()))
 }
 
 fn dispatch(

@@ -6,20 +6,22 @@ using Unity.Jobs;
 using Unity.Jobs.LowLevel.Unsafe;
 
 /// <summary>
-/// Unity's job system as the engine runs it: a job executes on the scheduling thread before
-/// the schedule call returns, so every handle is complete and the job's containers hold its
-/// results at once.
+/// Unity's job system as the engine runs it: a scheduled job runs on a copy of its data, after its
+/// dependencies, and its containers hold its results once its handle is completed. Worker threads,
+/// overlap and failures are in <c>JobWorkerTests</c>; these tests complete every handle first and
+/// cover what each producer runs.
 /// </summary>
 internal static unsafe class JobTests
 {
+    [ManagedTest("JobTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 119)]
     public static void Run()
     {
-        SingleJobsRunOnceBeforeScheduleReturns();
+        SingleJobsRunOnceWhenCompleted();
         JobsRunOnACopyOfTheirData();
         ParallelJobsVisitEveryIndexOnce();
         IndexedJobsRunInOrderWhenRunOrScheduled();
         ParallelIndexedJobsVisitEveryIndexOnce();
-        DependenciesRunFirstAndHandlesAreComplete();
+        DependenciesRunFirstAndHandlesComplete();
         JobProducersAreFoundThroughTheirInterfaces();
         WorkStealingHandsOutEveryBatchOnce();
         RegisteredJobsRunThroughJobsUtility();
@@ -27,24 +29,25 @@ internal static unsafe class JobTests
         DeferredArraySizeReadsTheListLength();
         BurstReportsItselfUninitialized();
         SharedMemoryIsOneZeroedBlockPerKey();
-        Console.WriteLine("PASS: jobs run synchronously with complete handles, every index once, and low-level job registration");
+        Console.WriteLine("PASS: scheduled jobs run once on a copy of their data, every index once, and low-level job registration");
     }
 
-    private static void SingleJobsRunOnceBeforeScheduleReturns()
+    private static void SingleJobsRunOnceWhenCompleted()
     {
         var data = new NativeArray<int>(2, Allocator.TempJob);
         var handle = new WriteJob { Data = data }.Schedule();
-        Expect.That(data[0] == 1 && data[1] == 42, "Execute ran once, and its writes are visible, before Schedule returned");
+        handle.Complete();
+        Expect.That(data[0] == 1 && data[1] == 42, "Execute ran once, and its writes are visible, after Complete");
         Expect.That(handle.IsCompleted, "the handle is complete");
         handle.Complete();
         Expect.Equal(1, data[0], "Complete does not run the job again");
         new WriteJob { Data = data }.Run();
         Expect.Equal(2, data[0], "Run executes the job once");
         var job = new WriteJob { Data = data };
-        job.ScheduleByRef();
+        job.ScheduleByRef().Complete();
         job.RunByRef();
         Expect.Equal(4, data[0], "ScheduleByRef and RunByRef execute once each");
-        Expect.Throws<InvalidOperationException>(() => new FailingJob().Schedule(), "an exception in Execute reaches the scheduling code");
+        Expect.Throws<InvalidOperationException>(() => new FailingJob().Schedule().Complete(), "an exception in Execute reaches the code that completes the job");
         IJobExtensions.EarlyJobInit<WriteJob>();
         Expect.Equal(4, data[0], "EarlyJobInit schedules nothing");
         data.Dispose();
@@ -54,7 +57,7 @@ internal static unsafe class JobTests
     {
         var data = new NativeArray<int>(2, Allocator.TempJob);
         var job = new WriteJob { Data = data };
-        job.ScheduleByRef();
+        job.ScheduleByRef().Complete();
         Expect.Equal(0, job.Local, "the scheduling code's job struct is not changed by the job, as Unity runs jobs on a copy");
         job.RunByRef();
         Expect.Equal(0, job.Local, "RunByRef also runs on a copy");
@@ -68,11 +71,12 @@ internal static unsafe class JobTests
         {
             var hits = new NativeArray<int>(length, Allocator.TempJob);
             var handle = new HitJob { Hits = hits }.Schedule(length, batch);
+            handle.Complete();
             Expect.That(handle.IsCompleted && hits.ToArray().All(count => count == 1), $"IJobParallelFor length {length} batch {batch} visits each index once");
             new HitJob { Hits = hits }.Run(length);
             Expect.That(hits.ToArray().All(count => count == 2), $"Run visits each of {length} indexes once");
             var byRef = new HitJob { Hits = hits };
-            byRef.ScheduleByRef(length, batch);
+            byRef.ScheduleByRef(length, batch).Complete();
             byRef.RunByRef(length);
             Expect.That(hits.ToArray().All(count => count == 4), $"ScheduleByRef and RunByRef visit each of {length} indexes once");
             hits.Dispose();
@@ -88,14 +92,15 @@ internal static unsafe class JobTests
         Expect.Sequence(new[] { 0, 1, 2, 3, 4 }, order.ToArray(), "IJobFor.Run visits indexes in order");
         cursor[0] = 0;
         var handle = job.Schedule(5, default);
-        Expect.That(handle.IsCompleted && cursor[0] == 5, "IJobFor.Schedule has finished when it returns");
+        handle.Complete();
+        Expect.That(handle.IsCompleted && cursor[0] == 5, "IJobFor.Schedule has finished when it is completed");
         cursor[0] = 0;
-        job.ScheduleByRef(5, default);
+        job.ScheduleByRef(5, default).Complete();
         job.RunByRef(5);
         Expect.Equal(10, cursor[0], "ScheduleByRef and RunByRef of an IJobFor");
         cursor[0] = 0;
         job.Run(0);
-        job.Schedule(0, default);
+        job.Schedule(0, default).Complete();
         Expect.Equal(0, cursor[0], "an empty IJobFor runs nothing");
         IJobForExtensions.EarlyJobInit<OrderJob>();
         order.Dispose();
@@ -109,36 +114,40 @@ internal static unsafe class JobTests
             var hits = new NativeArray<int>(length, Allocator.TempJob);
             var job = new ForHitJob { Hits = hits };
             var handle = job.ScheduleParallel(length, batch, default);
+            handle.Complete();
             Expect.That(handle.IsCompleted && hits.ToArray().All(count => count == 1), $"ScheduleParallel length {length} batch {batch}");
-            job.ScheduleParallelByRef(length, batch, default);
+            job.ScheduleParallelByRef(length, batch, default).Complete();
             Expect.That(hits.ToArray().All(count => count == 2), $"ScheduleParallelByRef length {length} batch {batch}");
             hits.Dispose();
         }
     }
 
-    private static void DependenciesRunFirstAndHandlesAreComplete()
+    private static void DependenciesRunFirstAndHandlesComplete()
     {
         var data = new NativeArray<int>(2, Allocator.TempJob);
         var first = new SetJob { Data = data, Value = 1 }.Schedule();
         var second = new ScaleJob { Data = data }.Schedule(first);
+        second.Complete();
         Expect.Equal(12, data[0], "a dependent job runs after the job it depends on");
         var hits = new NativeArray<int>(4, Allocator.TempJob);
         var third = new HitJob { Hits = hits }.Schedule(4, 2, second);
         var fourth = new ForHitJob { Hits = hits }.Schedule(4, third);
-        Expect.That(hits.ToArray().All(count => count == 2) && fourth.IsCompleted, "parallel and indexed jobs accept dependencies");
+        fourth.Complete();
+        Expect.That(hits.ToArray().All(count => count == 2) && fourth.IsCompleted && third.IsCompleted, "parallel and indexed jobs accept dependencies");
         var combined = JobHandle.CombineDependencies(first, second);
         var three = JobHandle.CombineDependencies(first, second, third);
         var handles = new NativeArray<JobHandle>([first, second, third], Allocator.TempJob);
         var fromArray = JobHandle.CombineDependencies(handles);
         var fromSlice = JobHandle.CombineDependencies(new NativeSlice<JobHandle>(handles));
-        Expect.That(combined.IsCompleted && three.IsCompleted && fromArray.IsCompleted && fromSlice.IsCompleted, "combined handles are complete");
         combined.Complete();
         JobHandle.CompleteAll(ref first, ref second);
         JobHandle.CompleteAll(ref first, ref second, ref third);
         JobHandle.CompleteAll(handles);
+        Expect.That(combined.IsCompleted && three.IsCompleted && fromArray.IsCompleted && fromSlice.IsCompleted, "combined handles are complete once their jobs are");
         JobHandle.ScheduleBatchedJobs();
-        Expect.That(default(JobHandle).IsCompleted && default(JobHandle) == first && !(first != second), "a default handle is a complete job");
-        Expect.That(first.Equals((object)second) && first.GetHashCode() == second.GetHashCode(), "all handles are equal");
+        var firstAgain = first;
+        Expect.That(default(JobHandle).IsCompleted && default(JobHandle) != first && first == firstAgain && first != second, "a default handle is a complete job and handles of different jobs differ");
+        Expect.That(first.Equals((object)firstAgain) && !first.Equals((object)second) && first.GetHashCode() == firstAgain.GetHashCode(), "a handle equals itself");
         Expect.That(JobHandle.CheckFenceIsDependencyOrDidSyncFence(first, second), "every fence is already synchronized");
         var empty = new NativeArray<JobHandle>(0, Allocator.TempJob);
         Expect.That(JobHandle.CombineDependencies(empty).IsCompleted, "combining no handles gives a complete handle");
@@ -178,7 +187,8 @@ internal static unsafe class JobTests
             var data = new RangeData { Hits = hits };
             var parameters = new JobsUtility.JobScheduleParameters(UnsafeUtility.AddressOf(ref data), reflection, default, ScheduleMode.Parallel);
             var handle = JobsUtility.ScheduleParallelFor(ref parameters, length, batch);
-            Expect.That(handle.IsCompleted, "ScheduleParallelFor returns a complete handle");
+            handle.Complete();
+            Expect.That(handle.IsCompleted, "ScheduleParallelFor returns a handle that completes");
             Expect.Sequence(expected, Batches, $"batches of length {length} batch {batch}");
             Expect.That(hits.ToArray().All(count => count == 1), $"every index of {length} is covered by exactly one batch");
             hits.Dispose();
@@ -190,9 +200,10 @@ internal static unsafe class JobTests
         var data = new NativeArray<int>(2, Allocator.TempJob);
         var job = new WriteJob { Data = data };
         var handle = PlainProducer<WriteJob>.Schedule(ref job);
-        Expect.That(handle.IsCompleted && data[0] == 1 && data[1] == 42, "a registered job ran once before JobsUtility.Schedule returned");
+        handle.Complete();
+        Expect.That(handle.IsCompleted && data[0] == 1 && data[1] == 42, "a registered job ran once, on the data it had when scheduled, by the time it completed");
         Expect.Equal(0, job.Local, "the registered job ran on a copy of its data");
-        PlainProducer<WriteJob>.Schedule(ref job, handle);
+        PlainProducer<WriteJob>.Schedule(ref job, handle).Complete();
         Expect.Equal(2, data[0], "a second schedule runs the job again with the same registration");
         Expect.That(PlainProducer<WriteJob>.Initialize() == PlainProducer<WriteJob>.Initialize(), "registration is reused");
         var unknown = new JobsUtility.JobScheduleParameters(UnsafeUtility.AddressOf(ref job), (IntPtr)0x7777, default, ScheduleMode.Run);
@@ -225,7 +236,7 @@ internal static unsafe class JobTests
         var reflection = JobsUtility.CreateJobReflectionData(typeof(RangeData), JobType.ParallelFor, new RangeFunction(ExecuteRanges));
         var parameters = new JobsUtility.JobScheduleParameters(UnsafeUtility.AddressOf(ref data), reflection, default, ScheduleMode.Parallel);
         Batches.Clear();
-        JobsUtility.ScheduleParallelForDeferArraySize(ref parameters, 4, &list, null);
+        JobsUtility.ScheduleParallelForDeferArraySize(ref parameters, 4, &list, null).Complete();
         Expect.Sequence(new[] { (0, 4), (4, 6) }, Batches, "batches over the length stored in the list");
         Expect.That(hits.ToArray().All(count => count == 1), "every element of the list was visited once");
         UnsafeUtility.Free(list, Allocator.Persistent);
@@ -238,7 +249,7 @@ internal static unsafe class JobTests
         Expect.That(!BurstCompilerService.LoadBurstLibrary("/nowhere/lib_burst_generated.so"), "a Burst library is not loaded");
         BurstCompilerService.SetCurrentExecutionMode(3);
         Expect.Equal(3u, BurstCompilerService.GetCurrentExecutionMode(), "the execution mode is kept");
-        Expect.That(!JobsUtility.IsExecutingJob && JobsUtility.ThreadIndexCount == 1 && JobsUtility.JobWorkerCount == 0, "there are no worker threads");
+        Expect.That(!JobsUtility.IsExecutingJob && JobsUtility.ThreadIndex == 0 && JobsUtility.ThreadIndexCount == JobsUtility.JobWorkerMaximumCount + 1 && JobsUtility.JobWorkerCount == JobsUtility.JobWorkerMaximumCount, "the main thread is thread 0 and every worker is available");
     }
 
     /// <summary>The memory a shared static lives in: one zeroed, aligned block per key for the process, the same block for the

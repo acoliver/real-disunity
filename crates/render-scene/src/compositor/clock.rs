@@ -24,7 +24,7 @@ impl FrameRenderer {
     pub fn set_frame_time(&mut self, time: std::time::Duration) {
         let seconds = time.as_secs_f32();
         self.selected_time = Some(time);
-        self.frame_delta = (seconds - self.post_time.get()).clamp(0.0, 10.0);
+        self.frame_delta = (seconds - self.post_time.load()).clamp(0.0, 10.0);
         self.elapsed_seconds = seconds;
         let period = f64::from(u32::MAX) + 1.0;
         let wrapped =
@@ -45,6 +45,6 @@ impl FrameRenderer {
     /// Reset the ordered exposure history at the next output, for camera cuts or capture restart.
     /// Projection jitter history is separate: call [`Self::reset_temporal_history`] as well.
     pub fn reset_exposure(&self) {
-        self.exposure_reset.set(true);
+        self.exposure_reset.store(true);
     }
 }

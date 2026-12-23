@@ -46,10 +46,10 @@ impl World {
         let components: Vec<_> = self
             .owned_components(&source)
             .into_iter()
-            .filter_map(|handle| self.components.get(handle.0).cloned())
+            .filter_map(|handle| self.component_store().get(handle.0).cloned())
             .collect();
         self.objects.check_additional(source.len())?;
-        self.components.check_additional(components.len())?;
+        self.component_store().check_additional(components.len())?;
         let construction = self.begin_construction()?;
         let result = self.clone_into(construction, template, parent, &source, &components);
         if result.is_err() {
@@ -129,7 +129,7 @@ impl World {
             if let ComponentDesc::Canvas(mut canvas) = old.desc {
                 if let crate::ui::CanvasMode::ScreenSpaceCamera { ref mut camera, .. } = canvas.mode
                 {
-                    *camera = objects.get(camera).copied().unwrap_or(*camera);
+                    *camera = remap.get(camera).copied().unwrap_or(*camera);
                 }
                 self.set_component(remap[&old.handle], ComponentDesc::Canvas(canvas))?;
             }

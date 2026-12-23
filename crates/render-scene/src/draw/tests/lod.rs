@@ -49,19 +49,19 @@ fn gpu_switches_geometry_at_the_authored_inclusive_threshold() {
     frame.unlit = true;
     frame.camera_position = glam::Vec3::new(0.0, 0.0, 5.0);
     frame.camera_position_millimeters = [0, 0, 5_000];
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let near = target.render(&context, &mut gpu, &pipelines).unwrap();
     assert_eq!(gpu.view_stats().drawn_per_lod, vec![1, 0]);
     frame.camera_position.z = 5.001;
     frame.camera_position_millimeters[2] = 5_001;
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let far = target.render(&context, &mut gpu, &pipelines).unwrap();
     assert_eq!(gpu.view_stats().drawn_per_lod, vec![0, 1]);
     assert!(lit_pixels(&far.pixels) > 0);
     assert!(lit_pixels(&near.pixels) > lit_pixels(&far.pixels) * 4);
     frame.camera_position.z = 5.0;
     frame.camera_position_millimeters[2] = 5_000;
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     assert_eq!(target.render(&context, &mut gpu, &pipelines).unwrap(), near);
 }
 
@@ -82,10 +82,7 @@ fn gpu_selected_level_owns_its_billboard_policy() {
         geometry: SceneGeometry::new(
             vec![mesh],
             vec![SceneObject::new(
-                SceneTransform {
-                    rotation: turned_away(),
-                    ..identity()
-                },
+                SceneTransform::from_rotation_scale([0; 3], turned_away(), 1_000_000).unwrap(),
                 MeshHandle::from_raw(0),
                 MaterialHandle::from_raw(0),
             )],
@@ -115,7 +112,7 @@ fn gpu_selected_level_owns_its_billboard_policy() {
         },
     )
     .unwrap();
-    gpu.set_frame(context.queue(), frame_from(pose()));
+    gpu.set_frame(context.submission(), frame_from(pose()));
     assert_eq!(
         lit_pixels(
             &target
@@ -126,7 +123,7 @@ fn gpu_selected_level_owns_its_billboard_policy() {
         0
     );
     gpu.set_frame(
-        context.queue(),
+        context.submission(),
         frame_from(CameraPose {
             eye_millimeters: [0, -4_000, 2_000],
             target_millimeters: [0, 0, 1_000],

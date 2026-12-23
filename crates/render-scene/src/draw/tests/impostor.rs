@@ -28,7 +28,7 @@ fn octahedral_card_blends_three_independently_colored_cells() {
         target_millimeters: [0, 0, 1000],
     });
     frame.unlit = true;
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let pixels = super::foliage::pass_color(
         &context,
         &gpu,
@@ -61,7 +61,7 @@ fn atlas_blending_interpolates_linear_color_on_a_card() {
         target_millimeters: [0, 0, 1000],
     });
     frame.unlit = true;
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let pixels = super::foliage::pass_color(
         &context,
         &gpu,
@@ -136,10 +136,7 @@ fn scene(masked: bool, rotation: SceneRotation) -> RenderScene {
         geometry: SceneGeometry::new(
             vec![card(Some(BillboardPolicy::YawLocked))],
             vec![SceneObject::new(
-                SceneTransform {
-                    rotation,
-                    ..identity()
-                },
+                SceneTransform::from_rotation_scale([0; 3], rotation, 1_000_000).unwrap(),
                 MeshHandle::from_raw(0),
                 MaterialHandle::from_raw(0),
             )],
@@ -176,7 +173,7 @@ fn atlas_material_draws_selected_color_and_instance_orientation() {
             target_millimeters: [0, 0, 1000],
         });
         frame.unlit = true;
-        gpu.set_frame(context.queue(), frame);
+        gpu.set_frame(context.submission(), frame);
         let pixels = super::foliage::pass_color(
             &context,
             &gpu,
@@ -204,7 +201,7 @@ fn atlas_cutout_depth_matches_forward_metadata() {
     let source = relief_scene();
     let gpu = upload_scene(device, context.submission(), &source, &forward).unwrap();
     gpu.set_frame(
-        context.queue(),
+        context.submission(),
         frame_from(CameraPose {
             eye_millimeters: [0, -4000, 2000],
             target_millimeters: [0, 0, 1000],
@@ -383,7 +380,7 @@ fn instance_fade_bands_share_forward_and_shadow_silhouettes() {
         .unwrap();
         let gpu = upload_scene(context.device(), context.submission(), &scene, &layouts).unwrap();
         gpu.set_frame(
-            context.queue(),
+            context.submission(),
             frame_from(CameraPose {
                 eye_millimeters: [0, -4000, 2000],
                 target_millimeters: [0, 0, 1000],
@@ -455,7 +452,7 @@ fn metadata_contact_uses_relief_height_against_flat_ground_oracle() {
         eye_millimeters: [0, -4000, 2000],
         target_millimeters: [0, 0, 1000],
     });
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let shader = format!(
         "{}\n{}",
         crate::shader::ENVIRONMENT_WGSL
@@ -524,7 +521,7 @@ fn relief_raster_bias_keeps_surface_when_card_is_beyond_far_plane() {
     frame.view_projection =
         glam::camera::rh::proj::directx::perspective(std::f32::consts::FRAC_PI_2, 1.0, 1.0, 3.0)
             * frame.view;
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let bytes = super::curved_wind::read_program_depth(
         &context,
         &gpu,

@@ -137,7 +137,7 @@ impl Pair {
             pass.set_bind_group(3, &self.forward_group, &[]);
             gpu.draw_color(&mut pass, &self.forward, None);
         }
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         unpack(context.device(), &checkpoint, row, stride)
     }
 }
@@ -215,7 +215,7 @@ fn cache_terrain(context: &GpuContext, gpu: &mut SceneGpu, frame: &FrameUniform)
     let mut encoder = context.submission().begin(context.device()).unwrap();
     gpu.prepare_terrain_pages(context.device(), &mut encoder, frame, SIZE)
         .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     assert!(gpu.terrain_pages_ready());
 }
 
@@ -249,7 +249,7 @@ fn apply_transform(
             ));
             for batch in gpu.instances.batches.values() {
                 context
-                    .queue()
+                    .submission()
                     .write_buffer(batch.buffer.as_deref().unwrap(), 0, &model);
             }
         }
@@ -265,7 +265,7 @@ fn apply_transform(
                         glam::Vec3::new(0.0, 0.0, z),
                     ));
                     context
-                        .queue()
+                        .submission()
                         .write_buffer(batch.buffer.as_deref().unwrap(), 0, &model);
                 }
             }
@@ -348,7 +348,12 @@ pub(super) fn read(context: &GpuContext, texture: &Texture) -> Vec<u8> {
         .device()
         .create_command_encoder(&CommandEncoderDescriptor::default());
     let (buffer, row, stride) = copy_bytes(context.device(), &mut encoder, texture);
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     unpack(context.device(), &buffer, row, stride)
 }
 
@@ -394,6 +399,7 @@ fn copy_bytes(
 fn unpack(device: &Device, buffer: &Buffer, row: u32, stride: u32) -> Vec<u8> {
     map_pixels(device, buffer)
         .chunks_exact(stride as usize)
-        .flat_map(|row_bytes| row_bytes[..row as usize].iter().copied())
-        .collect()
+        .map(|row_bytes| &row_bytes[..row as usize])
+        .collect::<Vec<_>>()
+        .concat()
 }

@@ -1,3 +1,6 @@
+use worldrunner_render_plan::{RenderScene, SceneCamera, SceneEffects};
+use worldrunner_render_scene::CameraPose;
+
 use super::{CursorError, CursorGrabMode, RetainedHost, WindowControlError};
 
 /// Event-time CPU controls. Scene edits and frame scheduling remain in `update`.
@@ -7,6 +10,15 @@ pub struct RetainedEventHost<'a> {
 }
 
 impl RetainedEventHost<'_> {
+    /// Returns the published retained camera and the CPU scene's effects. During
+    /// `SettingsRefused`, these are the view and effects left in place after rollback.
+    /// Outside that event the CPU scene can include queued edits.
+    pub fn retained_camera_and_effects(&self) -> (CameraPose, SceneCamera, Option<&SceneEffects>) {
+        let (pose, lens, _) = self.host.published.camera;
+        let effects = self.host.scene.as_ref().and_then(RenderScene::effects);
+        (pose, lens, effects)
+    }
+
     pub fn request_exit(&mut self) {
         self.host.request_exit();
     }

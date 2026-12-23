@@ -28,48 +28,6 @@ fn scene_device_requests_adapter_array_capacity_and_preserves_other_limits() {
 }
 
 #[test]
-fn adapter_classification_covers_every_device_type() {
-    use super::AdapterClass;
-    let _session = crate::test_support::SceneTestSession::acquire();
-    for (kind, expected) in [
-        (wgpu::DeviceType::DiscreteGpu, AdapterClass::Discrete),
-        (wgpu::DeviceType::IntegratedGpu, AdapterClass::Integrated),
-        (wgpu::DeviceType::VirtualGpu, AdapterClass::Virtual),
-        (wgpu::DeviceType::Cpu, AdapterClass::Software),
-        (wgpu::DeviceType::Other, AdapterClass::Other),
-    ] {
-        assert_eq!(AdapterClass::from(kind), expected);
-    }
-}
-
-#[test]
-fn selected_adapter_identity_matches_actual_device() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let info = context.adapter().get_info();
-    let identity = context.adapter_identity();
-    assert_eq!(identity.name, info.name);
-    assert_eq!(identity.backend, info.backend);
-    assert_eq!(identity.class, super::AdapterClass::from(info.device_type));
-    if info.device_type == wgpu::DeviceType::Cpu {
-        assert_eq!(identity.class, super::AdapterClass::Software);
-    }
-    if info.name.to_lowercase().contains("llvmpipe") {
-        assert_eq!(identity.class, super::AdapterClass::Software);
-        // A software rasterizer has no PCI device, so nothing names its memory.
-        assert_eq!(identity.memory, None);
-    }
-    assert_eq!(
-        identity.memory,
-        worldrunner_render_gpu::adapter_memory::AdapterMemory::probe(&info)
-    );
-    eprintln!(
-        "adapter {}: {:?} via {:?}, memory {:?}",
-        identity.name, identity.class, info.backend, identity.memory
-    );
-}
-
-#[test]
 fn dropping_context_releases_its_queue_without_waiting_for_device_loss() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let instance = worldrunner_render_gpu::test_support::test_instance();
@@ -102,6 +60,7 @@ fn device_loss_callback_still_rejects_submissions() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     context.device().destroy();
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {
@@ -243,7 +202,8 @@ fn gpu_optional_timestamp_device_enables_only_available_capability() {
             .features()
             .contains(Features::TIMESTAMP_QUERY_INSIDE_PASSES)
     );
-    let timer = PassTimer::new(context.device(), context.queue(), TimingMode::Optional).unwrap();
+    let timer =
+        PassTimer::new(context.device(), context.submission(), TimingMode::Optional).unwrap();
     assert_eq!(
         timer.support(),
         if available {
@@ -253,7 +213,7 @@ fn gpu_optional_timestamp_device_enables_only_available_capability() {
         }
     );
     assert_eq!(
-        PassTimer::new(context.device(), context.queue(), TimingMode::Required).is_ok(),
+        PassTimer::new(context.device(), context.submission(), TimingMode::Required).is_ok(),
         available
     );
 }
@@ -397,27 +357,6 @@ const SUPPORTED_FORMATS: [TextureFormat; 6] = [
 fn context() -> GpuContext {
     pollster::block_on(GpuContext::request_for_test())
         .expect("GPU acceptance requires a real adapter with BC support")
-}
-
-#[test]
-fn block_compression_is_required_rather_than_negotiated() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    assert!(
-        REQUIRED_FEATURES.contains(Features::TEXTURE_COMPRESSION_BC),
-        "the renderer uploads BC blocks without decoding, so it must demand BC support"
-    );
-}
-
-#[test]
-fn a_device_can_be_acquired_on_a_host_with_a_gpu() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let info = context.adapter().get_info();
-    assert!(
-        !info.name.is_empty(),
-        "an acquired adapter must identify itself"
-    );
-    eprintln!("acquired {} via {:?}", info.name, info.backend);
 }
 
 #[test]

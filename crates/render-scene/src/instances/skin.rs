@@ -8,14 +8,15 @@ use crate::skinning::{PoseRange, ScenePalette, palette_rows};
 /// The skeleton joint counts, the skeletons of each mesh's skinned levels and the range of each
 /// pose in the scene palette.
 ///
-/// Skeletons and poses are fixed for the life of a resident scene: appends add meshes and
-/// materials, and a mesh replacement may change which skeleton a level uses but not the tables.
+/// The skeleton table and each pose's range are fixed for the life of a resident scene: appends
+/// add meshes and materials, a mesh replacement may change which skeleton a level uses, and a
+/// pose update rewrites a pose's palettes in its own range with the same joint count.
 #[derive(Debug, Default)]
 pub(crate) struct SkinTables {
     skeleton_joints: Vec<u32>,
     /// For each mesh, the skeleton of each skinned level. Empty for a rigid mesh.
     mesh_skeletons: Vec<Vec<SkeletonHandle>>,
-    poses: Vec<PoseRange>,
+    poses: std::sync::Arc<[PoseRange]>,
     /// How far each pose can carry a point, indexed like `poses`.
     reaches: Vec<PoseReach>,
 }
@@ -132,9 +133,27 @@ impl SkinTables {
                 .map(|skeleton| u32::try_from(skeleton.joint_count()).unwrap_or(u32::MAX))
                 .collect(),
             mesh_skeletons: geometry.meshes().iter().map(mesh_skeletons).collect(),
-            poses: ScenePalette::ranges_of(geometry.skin_poses()).unwrap_or_default(),
+            poses: ScenePalette::ranges_of(geometry.skin_poses())
+                .unwrap_or_default()
+                .into(),
             reaches: geometry.skin_poses().iter().map(PoseReach::of).collect(),
         }
+    }
+
+    /// Takes `pose` as the palettes of `handle`, which keeps its joint count and range, and
+    /// returns that range for the palette write.
+    pub(crate) fn set_pose(
+        &mut self,
+        handle: worldrunner_render_plan::SkinPoseHandle,
+        pose: &SceneSkinPose,
+    ) -> PoseRange {
+        let index = handle.raw() as usize;
+        self.reaches[index] = PoseReach::of(pose);
+        self.poses[index]
+    }
+
+    pub(crate) fn pose_ranges(&self) -> std::sync::Arc<[PoseRange]> {
+        self.poses.clone()
     }
 
     /// How far, in metres of the mesh's own space, the pose of `object` can carry a point that
@@ -249,5 +268,44 @@ impl SkinTables {
             }
         }
         Ok(range.descriptor(false))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use worldrunner_render_plan::{
+        MaterialHandle, MeshHandle, SceneAffineMatrix, SceneTransform, SkinPoseHandle,
+    };
+
+    use super::*;
+
+    #[test]
+    fn a_pose_update_widens_the_reach_its_placements_are_bounded_by() {
+        let rest = SceneSkinPose::rest_pose(1).unwrap();
+        let mut tables = SkinTables {
+            skeleton_joints: vec![1],
+            mesh_skeletons: vec![vec![SkeletonHandle::from_raw(0)]],
+            poses: ScenePalette::ranges_of(std::slice::from_ref(&rest))
+                .unwrap()
+                .into(),
+            reaches: vec![PoseReach::of(&rest)],
+        };
+        let object = SceneObject::new(
+            SceneTransform::IDENTITY,
+            MeshHandle::from_raw(0),
+            MaterialHandle::from_raw(0),
+        )
+        .with_skin_pose(SkinPoseHandle::from_raw(0));
+        let rest_reach = tables.reach(&object, 1.0);
+        assert!(rest_reach.abs() < 1e-6, "{rest_reach}");
+        let walked = rest
+            .advanced(vec![SceneAffineMatrix {
+                translation_millimeters: [2_000, 0, 0],
+                ..SceneAffineMatrix::IDENTITY
+            }])
+            .unwrap();
+        tables.set_pose(SkinPoseHandle::from_raw(0), &walked);
+        let reach = tables.reach(&object, 1.0);
+        assert!((2.0..2.001).contains(&reach), "{reach}");
     }
 }

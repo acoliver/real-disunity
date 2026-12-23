@@ -136,7 +136,9 @@ fn source_sampling_matches_independent_cpu_taps() {
         .flat_map(|level| [0, 2700, 5400].map(|angle| (level, angle)))
     {
         let source = tiny_rotated_source(level, &reference, rotation);
-        let resident = source.resident(context.device(), context.queue()).unwrap();
+        let resident = source
+            .resident(context.device(), context.submission())
+            .unwrap();
         assert!(
             resident
                 .sampler_descriptors
@@ -248,7 +250,9 @@ fn source_one_x_matches_main_bytes() {
     let context = crate::terrain::pages::residency_tests::context();
     let reference = super::anisotropy_reference::Reference::new();
     let source = tiny_source(1, &reference);
-    let resident = source.resident(context.device(), context.queue()).unwrap();
+    let resident = source
+        .resident(context.device(), context.submission())
+        .unwrap();
     assert!(
         resident
             .sampler_descriptors
@@ -289,7 +293,7 @@ pub(super) fn replace_pipeline(
         panic!("composition must end with compute");
     };
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        bind_group_layouts: &[Some(bindings[0].layout())],
+        bind_group_layouts: &[Some(bindings[0].1.layout())],
         ..Default::default()
     });
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {

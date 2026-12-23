@@ -4,6 +4,7 @@ using UnityEngine;
 /// <summary>A canvas switched to ScreenSpaceCamera before it has a camera draws as an overlay until it gets one.</summary>
 internal static class CanvasCameraModeTests
 {
+    [ManagedTest("CanvasCameraModeTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 30)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -13,9 +14,11 @@ internal static class CanvasCameraModeTests
             CameraBeforeMode();
             LeavingTheMode();
             AlreadyInCameraMode();
+            CameraOwnerActivation();
+            RetiredCameraPose();
         }
         finally { DisunityHost.UnloadWorld(); }
-        Console.WriteLine("PASS: a ScreenSpaceCamera canvas without a camera draws as an overlay until worldCamera is set");
+        Console.WriteLine("PASS: a ScreenSpaceCamera canvas without a camera draws as an overlay until worldCamera is set, and retirement preserves its last camera-driven root pose");
     }
 
     private static Canvas NewCanvas()
@@ -84,5 +87,73 @@ internal static class CanvasCameraModeTests
         canvas.planeDistance = 60f;
         canvas.renderMode = RenderMode.ScreenSpaceCamera;
         Expect.Near(60f, canvas.planeDistance, "a distance set outside camera mode is used when it returns");
+    }
+
+    private static void CameraOwnerActivation()
+    {
+        var canvas = NewCanvas();
+        var cameraOwner = DisunityHost.CreateGameObject();
+        var camera = cameraOwner.AddComponent<Camera>();
+        camera.orthographic = true;
+        camera.orthographicSize = 3f;
+        canvas.worldCamera = camera;
+        canvas.renderMode = RenderMode.ScreenSpaceCamera;
+        var rendererObject = DisunityHost.CreateGameObject();
+        rendererObject.AddComponent<RectTransform>();
+        rendererObject.transform.SetParent(canvas.transform, false);
+        var renderer = rendererObject.AddComponent<CanvasRenderer>();
+
+        Expect.That(renderer.absoluteDepth >= 0, "an active camera owner makes the root visible");
+        cameraOwner.SetActive(false);
+        Expect.Equal(-1, renderer.absoluteDepth, "deactivating the camera owner hides the root");
+        cameraOwner.SetActive(true);
+        Expect.That(renderer.absoluteDepth >= 0, "reactivating the camera owner restores depth without changing the canvas hierarchy");
+
+        var replacementOwner = DisunityHost.CreateGameObject();
+        var replacement = replacementOwner.AddComponent<Camera>();
+        replacement.orthographic = true;
+        replacement.orthographicSize = 6f;
+        replacementOwner.SetActive(false);
+        canvas.worldCamera = replacement;
+        Expect.Equal(-1, renderer.absoluteDepth, "rebinding to an inactive camera owner hides the root");
+        replacementOwner.SetActive(true);
+        Expect.That(renderer.absoluteDepth >= 0, "activating the rebound camera owner restores depth without a canvas hierarchy change");
+    }
+
+    private static void RetiredCameraPose()
+    {
+        DisunityHost.SetViewport(1280, 720);
+        var pending = NewCanvas();
+        pending.renderMode = RenderMode.ScreenSpaceCamera;
+        Canvas.ForceUpdateCanvases();
+        Expect.That(pending.transform.localPosition == new Vector3(640f, 360f, 0f), "a pending camera canvas still drives as a native overlay");
+
+        var canvas = NewCanvas();
+        var retired = NewCamera();
+        retired.orthographic = true;
+        retired.orthographicSize = 3f;
+        retired.transform.position = new Vector3(17f, 23f, -10f);
+        canvas.worldCamera = retired;
+        canvas.renderMode = RenderMode.ScreenSpaceCamera;
+        Canvas.ForceUpdateCanvases();
+        var lastPosition = canvas.transform.localPosition;
+        var lastRotation = canvas.transform.localRotation;
+        var lastScale = canvas.transform.localScale;
+
+        UnityEngine.Object.Destroy(retired);
+        DisunityHost.Step(0f);
+        Canvas.ForceUpdateCanvases();
+        Expect.That(canvas.transform.localPosition == lastPosition, "retirement leaves the camera-driven local position unchanged");
+        Expect.That(canvas.transform.localRotation == lastRotation, "retirement leaves the camera-driven local rotation unchanged");
+        Expect.That(canvas.transform.localScale == lastScale, "retirement leaves the camera-driven local scale unchanged");
+
+        var replacement = NewCamera();
+        replacement.orthographic = true;
+        replacement.orthographicSize = 6f;
+        replacement.transform.position = new Vector3(-31f, 11f, -20f);
+        canvas.worldCamera = replacement;
+        Canvas.ForceUpdateCanvases();
+        Expect.That(canvas.transform.localPosition != lastPosition || canvas.transform.localRotation != lastRotation || canvas.transform.localScale != lastScale,
+            "explicit replacement resumes camera-driven root pose updates");
     }
 }

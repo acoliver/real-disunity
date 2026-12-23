@@ -99,7 +99,11 @@ fn extension_rejection_child() {
                     text: "AV".into(),
                     ..TextRun::new(id)
                 };
-                let _ = fonts.layout(&run, glam::Vec2::splat(100.));
+                let _ = fonts.layout(
+                    &run,
+                    glam::Vec2::splat(100.),
+                    worldrunner_world_simulation::ui::GlyphRaster::default(),
+                );
                 panic!("registration accepted a recursive extension");
             }
         }

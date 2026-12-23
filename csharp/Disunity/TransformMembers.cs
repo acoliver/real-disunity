@@ -11,29 +11,6 @@ public partial class Transform
     public Vector3 eulerAngles { get => rotation.eulerAngles; set => rotation = Quaternion.Euler(value); }
     public Vector3 localEulerAngles { get => localRotation.eulerAngles; set => localRotation = Quaternion.Euler(value); }
 
-    private Matrix4x4 LocalMatrix()
-    {
-        var local = ReadLocal();
-        return Matrix4x4.TRS(new Vector3(local.x, local.y, local.z), new Quaternion(local.qx, local.qy, local.qz, local.qw),
-            new Vector3(local.sx, local.sy, local.sz));
-    }
-
-    /// <summary>The chain of the local position, rotation and scale of this transform and its ancestors.</summary>
-    public Matrix4x4 localToWorldMatrix
-    {
-        get
-        {
-            var matrix = LocalMatrix();
-            for (var ancestor = parent; ancestor is not null; ancestor = ancestor.parent) matrix = ancestor.LocalMatrix() * matrix;
-            return matrix;
-        }
-    }
-
-    public Matrix4x4 worldToLocalMatrix => localToWorldMatrix.inverse;
-
-    /// <summary>The lengths of the world matrix's axes, which is Unity's approximation when a rotated parent is scaled unevenly.</summary>
-    public Vector3 lossyScale => localToWorldMatrix.lossyScale;
-
     public Vector3 TransformPoint(Vector3 position) => localToWorldMatrix.MultiplyPoint3x4(position);
     public Vector3 TransformPoint(float x, float y, float z) => TransformPoint(new Vector3(x, y, z));
     public Vector3 InverseTransformPoint(Vector3 position) => worldToLocalMatrix.MultiplyPoint3x4(position);

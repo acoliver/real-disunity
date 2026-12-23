@@ -30,7 +30,7 @@ fn refused_at_once(limits: impl FnOnce(&mut OffscreenHost)) {
         "{error}"
     );
     assert!(error.to_string().contains("no split"), "{error}");
-    let traces = host.take_traces();
+    let traces: Vec<_> = host.drain_traces().collect();
     let trace = traces.last().unwrap();
     assert_eq!(trace.error.as_deref(), Some(error.to_string().as_str()));
     assert_eq!(

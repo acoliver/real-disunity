@@ -19,12 +19,7 @@ fn device() -> (wgpu::Device, SubmissionAuthority) {
 }
 
 fn store(device: &wgpu::Device, authority: &SubmissionAuthority) -> GameResources {
-    GameResources::new(
-        device,
-        authority,
-        AllocationBudget(1 << 20),
-        SharedTextures::default(),
-    )
+    GameResources::new(device, authority, SharedTextures::default())
 }
 
 /// A zeroed 16 x 16 texture of `format`, two layers of four mips.
@@ -216,4 +211,69 @@ fn a_format_or_target_that_cannot_be_read_back_is_refused_by_name() {
         transfer(resources.transfer_block_image(&source(&resources), into(colour, 0, 0)));
     assert_eq!(label, "colour");
     assert!(reason.contains("not block-compressed"), "{reason}");
+}
+
+#[test]
+fn game_resources_keep_their_configuration_generation_across_replacement() {
+    use worldrunner_render_gpu::configuration::{AllocationSet, Configuration};
+    let (device, authority) = device();
+    let allocations = || {
+        let mut set = AllocationSet::default();
+        set.external("test", 16);
+        set
+    };
+    let create = || {
+        let game = store(&device, &authority);
+        let feature = game.clone();
+        assert_eq!(feature.renderer_generation(), None);
+        let config = Configuration::new(
+            &authority,
+            game,
+            allocations(),
+            &device.limits(),
+            AllocationBudget(64),
+        )
+        .unwrap();
+        config.current().install_generation(config.generation());
+        assert_eq!(feature.renderer_generation(), Some(0));
+        config
+    };
+    let terrain = create();
+    let mut other = create();
+    let pending = other.current().clone();
+    let refused = store(&device, &authority);
+    assert!(
+        other
+            .replace(&device.limits(), allocations(), || Err(()))
+            .is_err()
+    );
+    assert_eq!(other.generation(), 0);
+    assert_eq!(refused.renderer_generation(), None);
+    other
+        .replace(&device.limits(), allocations(), || Ok::<_, ()>(refused))
+        .unwrap();
+    other.current().install_generation(other.generation());
+    assert_eq!(other.current().renderer_generation(), Some(1));
+    assert_eq!(pending.renderer_generation(), Some(0));
+    authority
+        .prepare(&device, |_, frame| {
+            assert!(
+                terrain
+                    .current()
+                    .runtime()
+                    .authority()
+                    .same_authority(frame.authority())
+            );
+            assert_eq!(
+                terrain.current().renderer_generation(),
+                Some(terrain.generation())
+            );
+            assert_eq!(terrain.generation(), 0);
+            Ok::<_, ()>(())
+        })
+        .unwrap()
+        .submit()
+        .unwrap()
+        .index()
+        .unwrap();
 }

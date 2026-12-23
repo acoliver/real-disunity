@@ -1,7 +1,5 @@
 //! Public stock composition forwards offscreen work to the frame's executor before both draws.
 
-mod omission;
-
 use super::super::rig::{self, BLACK, Fixture, GREEN, Image, RED};
 use super::{BLUE, CYAN, YELLOW, admit_scene_draw, build, check_offscreen_stages, player, timed};
 use crate::compositor::PrefixScene;
@@ -15,6 +13,8 @@ use worldrunner_render_post::{
 };
 use worldrunner_render_program::unity::runtime::AdmittedPrograms;
 
+mod omission;
+
 const STOCK: PassEntry = PassEntry::new(PassSlot::Opaque);
 const CALLER: PassEntry = PassEntry::nth(PassSlot::Opaque, 1);
 
@@ -26,11 +26,16 @@ impl PreparedFeature for Caller {
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         assert_eq!(context.entry, CALLER);
         pass.set_scissor_rect(54, 30, 4, 4);
         // The fixture's far blue patch lies entirely outside this scissor.
         self.0.record(pass);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -95,7 +100,7 @@ fn encode_composed(
     )
     .unwrap();
     let plan = stock.plan();
-    let (mut passes, views) = (plan.passes.to_vec(), plan.views.to_vec());
+    let (mut passes, views) = (plan.entries.declared().into_owned(), plan.views.to_vec());
     let pass = caller_pass(&passes);
     let caller_declaration = caller_declaration(&pass);
     passes.push(pass);
@@ -177,6 +182,7 @@ fn unique_position(listed: &[PassId], id: PassId) -> usize {
 /// Checks one timing record, preserving the offscreen names and prefix contract. Geometry
 /// entries must appear exactly once, in the supplied order, after every admitted operation.
 pub(super) fn check_timing(fixture: &Fixture, ids: &[RasterId], geometry: &[PassEntry]) {
+    fixture.context.submission().wait_submitted().unwrap();
     fixture
         .context
         .device()
@@ -198,12 +204,19 @@ pub(super) fn check_timing_record(
 ) {
     check_operation_names(ids);
     let listed: Vec<_> = timing.passes.iter().map(|pass| pass.pass_id).collect();
-    let expected: Vec<_> = ids.iter().map(|id| PassId::Operation(*id)).collect();
+    let expected: Vec<_> = (0..ids.len())
+        .map(|i| {
+            PassId::Geometry(PassEntry::nth(
+                PassSlot::GameProgram,
+                u32::try_from(i).unwrap(),
+            ))
+        })
+        .collect();
     assert_eq!(listed[..expected.len()], expected[..]);
     let actual_geometry: Vec<_> = listed
         .iter()
         .filter_map(|id| match id {
-            PassId::Geometry(entry) => Some(*entry),
+            PassId::Geometry(entry) if entry.slot() != PassSlot::GameProgram => Some(*entry),
             _ => None,
         })
         .collect();
@@ -231,7 +244,7 @@ fn public_stock_composition_forwards_admitted_offscreen_work() {
     let mut recording = authority.begin(&device).unwrap();
     fixture
         .gpu
-        .admit_offscreen(operations.admit(&recording).unwrap());
+        .offer_program_entries(operations.admit(&recording).unwrap());
     admit_scene_draw(&mut fixture, &mut player, &recording);
     let signature = fixture.signature();
     let mut caller = Caller(fixture.admit(&recording, signature).unwrap());
@@ -243,7 +256,7 @@ fn public_stock_composition_forwards_admitted_offscreen_work() {
         before,
         "recording must not submit"
     );
-    recording.finish().submit().unwrap();
+    recording.finish().submit().unwrap().index().unwrap();
     assert_eq!(
         authority.submitted_serial(),
         before + 1,

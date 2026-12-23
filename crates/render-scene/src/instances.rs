@@ -30,6 +30,7 @@ use worldrunner_render_plan::{
     RenderScene, SceneMaterial, SceneObject, SceneTransform, SceneValidationError,
 };
 
+use crate::foliage_bend::FoliageBend;
 use crate::pipeline::PipelineKey;
 pub(crate) use batch::InstanceBatch;
 pub(crate) use lookup::Ascending;
@@ -62,6 +63,8 @@ pub enum InstanceError {
     /// An in-place edit attempted to change the placement's batch resources.
     #[error("in-place instance replacement must keep its mesh and material")]
     ResourcesChanged,
+    #[error(transparent)]
+    Placement(#[from] crate::frame::FrameError),
     /// The transform violates the scene domain's invariants.
     #[error(transparent)]
     Transform(#[from] SceneValidationError),
@@ -115,6 +118,13 @@ pub(crate) struct LayoutStamp {
     meshes: usize,
 }
 
+impl LayoutStamp {
+    /// Whether the tables and meshes are those of `other`, whatever the placements.
+    pub(crate) fn same_tables(self, other: Self) -> bool {
+        (self.tables, self.meshes) == (other.tables, other.meshes)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Instances {
     scene: u64,
@@ -129,7 +139,7 @@ pub(crate) struct Instances {
     pub(crate) skin: skin::SkinTables,
     // Per-material tables; only `extend_resources` grows them. Cached placement bounds depend on them.
     pub wind_extents: Vec<glam::Vec3>,
-    pub curved_wind: Vec<Option<glam::Vec3>>,
+    pub curved_wind: Vec<Option<FoliageBend>>,
     pub impostor_extents: Vec<[f32; 3]>,
     pub fades: Vec<fade::Fade>,
     #[cfg(test)]
@@ -144,9 +154,9 @@ pub(crate) struct Instances {
     /// Counts the changes to the material tables and mesh bounds that are not placement edits.
     tables: u64,
     /// The state in which every batch's cached bounds were last found current.
-    bounds_current: std::cell::Cell<Option<LayoutStamp>>,
+    bounds_current: crossbeam_utils::atomic::AtomicCell<Option<LayoutStamp>>,
     /// How far the eye has travelled, which tells every batch's level memo what still holds.
-    eye_path: std::cell::Cell<slot_bounds::EyePath>,
+    eye_path: crossbeam_utils::atomic::AtomicCell<slot_bounds::EyePath>,
     ready: ready_memo::ReadyMemo,
     /// The state in which a flush last found every batch settled.
     settled: settled_memo::SettledMemo,
@@ -206,8 +216,8 @@ impl Instances {
             totals: totals::Totals::default(),
             skinned: 0,
             tables: 0,
-            bounds_current: std::cell::Cell::new(None),
-            eye_path: std::cell::Cell::default(),
+            bounds_current: crossbeam_utils::atomic::AtomicCell::new(None),
+            eye_path: crossbeam_utils::atomic::AtomicCell::default(),
             ready: ready_memo::ReadyMemo::default(),
             settled: settled_memo::SettledMemo::default(),
             flushed: flushed_memo::FlushedMemo::default(),
@@ -254,26 +264,26 @@ impl Instances {
 
     /// Whether every batch's cached bounds were found current in the state `stamp` names.
     pub(crate) fn bounds_current_at(&self, stamp: LayoutStamp) -> bool {
-        self.bounds_current.get() == Some(stamp)
+        self.bounds_current.load() == Some(stamp)
     }
 
     /// Records that every batch's cached bounds are current in the state `stamp` names.
     pub(crate) fn set_bounds_current_at(&self, stamp: LayoutStamp) {
-        self.bounds_current.set(Some(stamp));
+        self.bounds_current.store(Some(stamp));
     }
 
     /// How far the eye has travelled when it is at the eye `key` names, which level memos
     /// compare with the margin of each entry. A new eye has travelled farther than any eye
     /// before it.
     pub(crate) fn eye_travel(&self, key: slot_bounds::LevelKey) -> u64 {
-        let mut path = self.eye_path.get();
+        let mut path = self.eye_path.load();
         let (travelled, restarted) = path.advance(key);
-        self.eye_path.set(path);
+        self.eye_path.store(path);
         if restarted {
             // Entries stored under the travel before the restart may be within the margin of
             // the travel after it.
             for batch in self.batches.values() {
-                batch.bounds.borrow_mut().forget_levels();
+                batch.bounds.write().forget_levels();
             }
         }
         travelled
@@ -348,6 +358,29 @@ impl Instances {
         }
     }
 
+    /// Takes `pose` as the palettes of `handle` and discards the cached bounds of every batch
+    /// with a placement in that pose, whose reach the pose sets. Returns the pose's palette
+    /// range for the buffer write.
+    pub(crate) fn set_skin_pose(
+        &mut self,
+        handle: worldrunner_render_plan::SkinPoseHandle,
+        pose: &worldrunner_render_plan::SceneSkinPose,
+    ) -> crate::skinning::PoseRange {
+        let range = self.skin.set_pose(handle, pose);
+        self.tables += 1;
+        for batch in self.batches.values_mut() {
+            let posed = batch
+                .slots()
+                .iter()
+                .flatten()
+                .any(|(object, _)| object.skin_pose() == Some(handle));
+            if posed {
+                batch.forget_bounds();
+            }
+        }
+        range
+    }
+
     /// Keeps previous-frame transforms for velocity pipelines.
     pub fn tracking_previous(mut self, track: bool) -> Self {
         self.track_previous = track;
@@ -384,7 +417,11 @@ impl Instances {
                 resource: "material",
                 index: object.material().raw(),
             })?;
-        let key = (pipeline, mesh, material);
+        let key = (
+            crate::pipeline::with_winding(pipeline, object.transform().mirrored()),
+            mesh,
+            material,
+        );
         let batch = self.batch_for(key);
         let position = batch.add(object, visible);
         if let Some(descriptor) = descriptor {
@@ -398,6 +435,10 @@ impl Instances {
             self.slots.len() - 1
         });
         self.slots[slot].location = Some((key, position));
+        self.batches
+            .get_mut(&key)
+            .expect("live batch")
+            .set_object_id(position, slot);
         if object.contour_id() != 0 {
             self.contour_members
                 .insert((key, position), object.contour_id());
@@ -423,14 +464,23 @@ impl Instances {
         }
     }
 
-    pub fn set_contours(
-        &mut self,
-        contours: worldrunner_render_plan::SceneContours,
+    /// Checks `contours` against the live members without changing the table.
+    pub fn validate_contours(
+        &self,
+        contours: &worldrunner_render_plan::SceneContours,
     ) -> Result<(), SceneValidationError> {
         contours.validate()?;
         for &id in self.contour_members.values() {
             contours.validate_id(id)?;
         }
+        Ok(())
+    }
+
+    pub fn set_contours(
+        &mut self,
+        contours: worldrunner_render_plan::SceneContours,
+    ) -> Result<(), SceneValidationError> {
+        self.validate_contours(&contours)?;
         self.contours = contours;
         Ok(())
     }
@@ -495,13 +545,8 @@ impl Instances {
         handle: InstanceHandle,
         transform: SceneTransform,
     ) -> Result<(), InstanceError> {
-        let (key, position) = self.location(handle)?;
-        transform.validate()?;
-        self.batches
-            .get_mut(&key)
-            .expect("live batch")
-            .set_transform(position, transform);
-        Ok(())
+        let (object, _) = self.get(handle)?;
+        self.set_object(handle, object.with_transform(transform))
     }
 
     pub fn set_object(
@@ -513,20 +558,36 @@ impl Instances {
         object.transform().validate()?;
         self.contours.validate_id(object.contour_id())?;
         let batch = self.batches.get_mut(&key).expect("live batch");
-        let old = batch.get(position).0;
+        let (old, visible) = batch.get(position);
         if old.mesh() != object.mesh() || old.material() != object.material() {
             return Err(InstanceError::ResourcesChanged);
         }
         let descriptor = self.skin.check(&object)?;
-        batch.set_object(position, object);
-        if object.contour_id() == 0 {
-            self.contour_members.remove(&(key, position));
+        let pipeline = crate::pipeline::with_winding(key.0, object.transform().mirrored());
+        self.contour_members.remove(&(key, position));
+        let (key, position) = if pipeline == key.0 {
+            batch.set_object(position, object);
+            (key, position)
         } else {
+            let previous = batch.history.last_visible(position);
+            batch.remove(position);
+            let new_key = (pipeline, key.1, key.2);
+            let batch = self.batch_for(new_key);
+            let position = batch.add(object, visible);
+            batch.history.inherit_visible(position, previous);
+            batch.set_object_id(position, handle.slot);
+            self.slots[handle.slot].location = Some((new_key, position));
+            (new_key, position)
+        };
+        if object.contour_id() != 0 {
             self.contour_members
                 .insert((key, position), object.contour_id());
         }
         if let Some(descriptor) = descriptor {
-            batch.set_skin(position, descriptor);
+            self.batches
+                .get_mut(&key)
+                .expect("live batch")
+                .set_skin(position, descriptor);
         }
         Ok(())
     }
@@ -569,14 +630,14 @@ fn impostor_extent(material: &SceneMaterial) -> [f32; 3] {
     })
 }
 
-fn wind_bounds(materials: &[SceneMaterial]) -> (Vec<glam::Vec3>, Vec<Option<glam::Vec3>>) {
+fn wind_bounds(materials: &[SceneMaterial]) -> (Vec<glam::Vec3>, Vec<Option<FoliageBend>>) {
     materials
         .iter()
         .map(|material| {
             let wind = material.features().and_then(|features| features.wind);
             (
                 wind.map_or(glam::Vec3::ZERO, crate::pipeline::features::wind_extent),
-                wind.and_then(crate::pipeline::features::foliage_origin),
+                wind.and_then(FoliageBend::of),
             )
         })
         .unzip()

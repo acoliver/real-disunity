@@ -3,12 +3,11 @@
 //! buffers the renderer lends it, with a program of its own.
 use super::common::{self, graphics};
 use super::fixture::{Rig, SIZE, quad_scene, streamed_terrain_scene, terrain_scene};
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_program::module::StageDeclarations;
 use worldrunner_render_program::runtime::{
@@ -94,7 +93,7 @@ impl GameFeatureFactory for TerrainGame {
         HANDLE.with_borrow_mut(|handle| *handle = Some(context.terrain.clone()));
         Ok(Box::new(Game {
             targets: context.targets.clone(),
-            parts: Rc::new(Parts {
+            parts: Arc::new(Parts {
                 camera: context.camera.clone(),
                 terrain: context.terrain.clone(),
                 seen: self.seen.clone(),
@@ -117,7 +116,7 @@ struct Parts {
 
 struct Game {
     targets: GameTargets,
-    parts: Rc<Parts>,
+    parts: Arc<Parts>,
 }
 
 impl FrameFeature for Game {
@@ -131,7 +130,7 @@ impl FrameFeature for Game {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let spec = GamePassSpec::new(GamePlace::BeforeOpaque, 0)
             .writing([ColorOutput::Frame])
@@ -150,7 +149,7 @@ impl FrameFeature for Game {
 }
 
 struct GameFrame {
-    parts: Rc<Parts>,
+    parts: Arc<Parts>,
 }
 
 impl GameFrame {
@@ -244,11 +243,17 @@ impl PreparedFeature for GameFrame {
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         assert_eq!(context.entry, TERRAIN);
         for draw in self.parts.draws.lock().unwrap().iter() {
-            draw.record(pass);
+            worldrunner_render_program::record::ProgramPass::new(pass)
+                .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
         }
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 

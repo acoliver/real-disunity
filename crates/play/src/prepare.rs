@@ -5,7 +5,7 @@ use std::process::Command;
 use worldrunner_disunity_runtime::ManagedHostConfig;
 use worldrunner_original_games::{Game, checkout, workspace_root};
 use worldrunner_render_plan::simulation::SpriteTextures;
-use worldrunner_unity_import::{Project, plan_scene};
+use worldrunner_unity_import::{Limits, Project, plan_scene};
 
 use crate::{PlayError, scene, textures::scene_textures};
 
@@ -30,7 +30,7 @@ pub fn prepare(game: Game, font: Option<&Path>, seed: Option<i32>) -> Result<Pre
     let output = target(&root).join("play").join(game.name());
     std::fs::create_dir_all(&output).map_err(|error| PlayError::Io(output.clone(), error))?;
     let source = checkout(game)?;
-    let project = Project::open(&source)?;
+    let project = Project::open(&source, Limits::default())?;
     let plan = plan_scene(&project, Path::new(scene(game)))?;
     let plan_path = output.join("plan.json");
     write(
@@ -54,7 +54,7 @@ pub fn prepare(game: Game, font: Option<&Path>, seed: Option<i32>) -> Result<Pre
         body["seed"] = seed.into();
     }
     write(&request, body.to_string().as_bytes())?;
-    let config = config(&bridge)?;
+    let config = config(&bridge);
     Ok(Prepared {
         game,
         config,
@@ -82,34 +82,78 @@ fn fonts(
 }
 
 /// The host configuration for the bridge built into `bridge`.
-fn config(bridge: &Path) -> Result<ManagedHostConfig, PlayError> {
-    Ok(ManagedHostConfig {
-        ffi_library: native_library()?,
+fn config(bridge: &Path) -> ManagedHostConfig {
+    ManagedHostConfig {
         runtime_config: bridge.join("Disunity.Play.runtimeconfig.json"),
         assembly: bridge.join("Disunity.Play.dll"),
         bridge_type: "Disunity.Play.PlayBridge, Disunity.Play".into(),
-    })
+    }
 }
 
 /// Builds the bridge into `<output>/bridge` and returns the host configuration for it. A
 /// built player may import native libraries it does not ship for this platform, so the
-/// engine's substitutes are built beside the engine library first.
+/// engine's substitutes are built beside this executable, the engine image, first.
 pub(crate) fn bridge_config(root: &Path, output: &Path) -> Result<ManagedHostConfig, PlayError> {
-    let bridge = build_bridge(root, output)?;
-    let config = config(&bridge)?;
-    ensure_substitutes(root, &config.ffi_library)?;
-    Ok(config)
+    let bridge = build_bridge(root, output, run)?;
+    ensure_substitutes(root)?;
+    Ok(config(&bridge))
 }
 
-fn build_bridge(root: &Path, output: &Path) -> Result<PathBuf, PlayError> {
+fn build_bridge(
+    root: &Path,
+    output: &Path,
+    run_build: impl FnOnce(&mut Command) -> Result<String, PlayError>,
+) -> Result<PathBuf, PlayError> {
     let bridge = output.join("bridge");
-    dotnet(&[
-        root.join("csharp/Disunity.Play/Disunity.Play.csproj")
-            .as_os_str(),
-        "-o".as_ref(),
-        bridge.as_os_str(),
-    ])?;
+    dotnet_project_with(
+        root,
+        "csharp/Disunity.Play/Disunity.Play.csproj",
+        &bridge,
+        "Disunity.Play.dll",
+        run_build,
+    )?;
     Ok(bridge)
+}
+
+/// Reuses an engine-side managed project when its sources, ABI surface and command
+/// are unchanged and its required output is present.
+pub(crate) fn dotnet_project(
+    root: &Path,
+    project: &str,
+    output: &Path,
+    product: &str,
+) -> Result<(), PlayError> {
+    dotnet_project_with(root, project, output, product, run)
+}
+
+fn dotnet_project_with(
+    root: &Path,
+    project: &str,
+    output: &Path,
+    product: &str,
+    run_build: impl FnOnce(&mut Command) -> Result<String, PlayError>,
+) -> Result<(), PlayError> {
+    let csproj = root.join(project);
+    let args = [csproj.as_os_str(), "-o".as_ref(), output.as_os_str()];
+    let mut command = dotnet_build(&args);
+    let host = host_identity(command.get_program());
+    let mut parts = vec![command.get_program(), host.as_os_str()];
+    parts.extend(command.get_args());
+    let digest = crate::build_stamp::digest(&crate::build_stamp::BuildInputs {
+        dirs: &[root.join("csharp")],
+        files: &[root.join("crates/disunity-ffi/abi/surface.g.txt")],
+        command: &parts,
+    })?;
+    crate::build_stamp::build_unless_current(output, &output.join(product), &digest, || {
+        run_build(&mut command).map(drop)
+    })
+    .map(drop)
+}
+
+/// The host program's modification time, so an SDK replaced in place builds again.
+fn host_identity(program: &std::ffi::OsStr) -> std::ffi::OsString {
+    let modified = std::fs::metadata(program).and_then(|meta| meta.modified());
+    format!("{modified:?}").into()
 }
 
 /// Builds the game's scripts and the bridge, returning the scripts assembly and the bridge
@@ -129,7 +173,7 @@ fn build(
         "-o".as_ref(),
         scripts.as_os_str(),
     ])?;
-    let bridge = build_bridge(root, output)?;
+    let bridge = build_bridge(root, output, run)?;
     Ok((scripts.join(format!("Original.{name}.dll")), bridge))
 }
 
@@ -175,10 +219,19 @@ pub(crate) fn dotnet_host() -> std::ffi::OsString {
 }
 
 pub(crate) fn dotnet(args: &[&std::ffi::OsStr]) -> Result<(), PlayError> {
-    run(Command::new(dotnet_host())
+    run(&mut dotnet_build(args)).map(drop)
+}
+
+/// The `dotnet build` the player runs on its managed projects. It builds the Release
+/// configuration: a Debug build marks the engine assembly non-optimisable, so the JIT would
+/// run every engine method with minimal optimisation for the whole game.
+fn dotnet_build(args: &[&std::ffi::OsStr]) -> Command {
+    let mut command = Command::new(dotnet_host());
+    command
         .args(["build", "--warnaserror", "--nologo", "-v", "quiet"])
-        .args(args))
-    .map(drop)
+        .args(["--configuration", "Release"])
+        .args(args);
+    command
 }
 
 /// The installed font that stands in for a Unity package font.
@@ -218,64 +271,66 @@ fn profile_arguments(directory: &Path) -> Vec<String> {
     }
 }
 
-/// Makes sure the engine's substitute native libraries sit beside `ffi_library`, building the
-/// silent Wwise library into its profile directory when it is not there. A player that
-/// ships no `AkSoundEngine` library for this platform loads it from there.
-fn ensure_substitutes(root: &Path, ffi_library: &Path) -> Result<(), PlayError> {
-    let directory = ffi_library.parent().unwrap_or(root);
+/// The `cargo build` that puts the silent Wwise library in the Cargo profile directory
+/// `directory`. It builds into that directory's target directory, whatever
+/// `CARGO_TARGET_DIR` the caller set for the player's own output.
+fn substitute_build(root: &Path, directory: &Path) -> Command {
+    let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    command
+        .args([
+            "build",
+            "--locked",
+            "--jobs",
+            "2",
+            "-p",
+            "worldrunner-silent-wwise",
+        ])
+        .args(profile_arguments(directory))
+        .current_dir(root);
+    if let Some(target) = directory.parent() {
+        command.env("CARGO_TARGET_DIR", target);
+    }
+    command
+}
+
+/// Makes sure the engine's substitute native libraries sit beside this executable, which is the
+/// engine image, building the silent Wwise library into its Cargo profile directory when it is
+/// not there. A player that ships no `AkSoundEngine` library for this platform loads it from
+/// there. A test executable lives in the profile's `deps` directory, so the library built into
+/// the profile directory is copied beside it.
+fn ensure_substitutes(root: &Path) -> Result<(), PlayError> {
+    let exe = std::env::current_exe()
+        .map_err(|error| PlayError::Io("current executable".into(), error))?;
+    let directory = exe.parent().unwrap_or(root);
     let library = directory.join(silent_wwise_name());
     if library.is_file() {
         return Ok(());
     }
-    run(
-        Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
-            .args([
-                "build",
-                "--locked",
-                "--jobs",
-                "2",
-                "-p",
-                "worldrunner-silent-wwise",
-            ])
-            .args(profile_arguments(directory))
-            .current_dir(root),
-    )?;
+    let profile = if directory.file_name().is_some_and(|name| name == "deps") {
+        directory.parent().unwrap_or(directory)
+    } else {
+        directory
+    };
+    run(&mut substitute_build(root, profile))?;
+    let built = profile.join(silent_wwise_name());
+    if built != library && built.is_file() {
+        std::fs::copy(&built, &library).map_err(|error| PlayError::Io(library.clone(), error))?;
+    }
     if library.is_file() {
         Ok(())
     } else {
         Err(PlayError::Invalid(format!(
-            "{} not found beside the engine library after building worldrunner-silent-wwise; \
-             build it into {} or put the engine library in a Cargo profile directory",
+            "{} not found beside {} after building worldrunner-silent-wwise; \
+             build it into {} or run from a Cargo profile directory",
             library.display(),
-            directory.display()
+            exe.display(),
+            profile.display()
         )))
     }
 }
 
-/// The engine library: `DISUNITY_FFI_LIBRARY`, or the one Cargo built beside this program.
-fn native_library() -> Result<PathBuf, PlayError> {
-    if let Some(path) = std::env::var_os("DISUNITY_FFI_LIBRARY") {
-        return Ok(PathBuf::from(path));
-    }
-    let name = format!(
-        "{}worldrunner_disunity_ffi{}",
-        std::env::consts::DLL_PREFIX,
-        std::env::consts::DLL_SUFFIX
-    );
-    let exe = std::env::current_exe()
-        .map_err(|error| PlayError::Io("current executable".into(), error))?;
-    exe.ancestors()
-        .skip(1)
-        .take(2)
-        .map(|directory| directory.join(&name))
-        .find(|path| path.is_file())
-        .ok_or_else(|| {
-            PlayError::Invalid(format!(
-                "{name} not found beside {}; build it with `cargo build -p worldrunner-disunity-ffi` or set DISUNITY_FFI_LIBRARY",
-                exe.display()
-            ))
-        })
-}
+#[cfg(test)]
+mod bridge_tests;
 
 #[cfg(test)]
 mod tests {
@@ -291,9 +346,33 @@ mod tests {
     }
 
     #[test]
-    fn the_silent_library_has_the_platform_name() {
-        let name = silent_wwise_name();
-        assert!(name.contains("worldrunner_silent_wwise"));
-        assert!(name.ends_with(std::env::consts::DLL_SUFFIX));
+    fn the_substitute_builds_into_the_executable_target_directory() {
+        // A caller (a test, the gate) may point CARGO_TARGET_DIR elsewhere for the player's
+        // own output; the substitute must still land in the profile directory of this executable.
+        let command = substitute_build(Path::new("/repo"), Path::new("/gate/target/release"));
+        let target = command
+            .get_envs()
+            .find(|(key, _)| *key == "CARGO_TARGET_DIR")
+            .and_then(|(_, value)| value);
+        assert_eq!(target, Some(std::ffi::OsStr::new("/gate/target")));
+        let arguments: Vec<_> = command.get_args().collect();
+        assert!(arguments.ends_with(&["--profile".as_ref(), "release".as_ref()]));
+        assert_eq!(command.get_current_dir(), Some(Path::new("/repo")));
+    }
+
+    #[test]
+    fn managed_builds_are_optimised() {
+        // A Debug build marks Disunity.Engine non-optimisable, so the JIT runs every engine
+        // method with minimal optimisation and never tiers it up.
+        let command = dotnet_build(&["project.csproj".as_ref()]);
+        let arguments: Vec<_> = command.get_args().collect();
+        let release = arguments
+            .windows(2)
+            .any(|pair| pair[0] == "--configuration" && pair[1] == "Release");
+        assert!(release, "{arguments:?}");
+        assert_eq!(
+            arguments.last(),
+            Some(&std::ffi::OsStr::new("project.csproj"))
+        );
     }
 }

@@ -72,7 +72,7 @@ fn fixture() -> (World, UiRouter, Arc<FontBook>, ObjectHandle, ObjectHandle) {
     (w, r, fonts, root, text)
 }
 fn layout(w: &World, r: &UiRouter) -> UiLayout {
-    w.ui_layout_with(UVec2::splat(100), &r.layout).unwrap()
+    w.ui_layout(UVec2::splat(100), &r.layout).unwrap()
 }
 fn pointer(w: &World, r: &mut UiRouter, event: PointerEvent) -> UiResponse {
     r.pointer(w, &layout(w, r), event).unwrap()
@@ -114,7 +114,10 @@ fn assert_tint(p: &contribution::UiRenderPlan, color: [f32; 4]) {
         p.graphics
             .iter()
             .flat_map(|graphic| &graphic.graphic.quads)
-            .all(|q| q.color.map(f32::to_bits) == color.map(f32::to_bits))
+            .all(|q| q
+                .colors
+                .iter()
+                .all(|c| c.map(f32::to_bits) == color.map(f32::to_bits)))
     );
 }
 
@@ -188,7 +191,13 @@ fn underlines_are_one_solid_quad_below_each_baseline() {
             _ => None,
         })
         .unwrap();
-    let shaped = fonts.layout(run, rect.size).unwrap();
+    let shaped = fonts
+        .layout(
+            run,
+            rect.size,
+            worldrunner_world_simulation::ui::GlyphRaster::default(),
+        )
+        .unwrap();
     for (q, line) in graphic.graphic.quads.iter().zip(&shaped.lines) {
         let origin = rect.corners[0];
         assert_eq!(q.corners[0][0].to_bits(), origin.x.to_bits());

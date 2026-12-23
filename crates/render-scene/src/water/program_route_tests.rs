@@ -7,7 +7,7 @@
 //! features.
 
 use super::*;
-use worldrunner_render_gpu::submission::{LeaseError, SubmissionAuthority};
+use worldrunner_render_gpu::submission::LeaseError;
 use worldrunner_render_program::error::ProgramError;
 
 fn installed(
@@ -28,12 +28,14 @@ fn frame() -> FrameUniform {
 /// A second authority over the same queue hands out frames the water runtime must refuse: the
 /// queue is shared, but the exclusion and the retirement of reservations are the authority's.
 #[test]
-fn a_feature_refuses_a_frame_of_another_authority_over_the_same_queue() {
+fn a_feature_refuses_a_frame_of_another_authority() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = GpuContext::shared_for_test().unwrap();
     let renderer = installed(&context, vec![settings()]);
     let water = renderer.water.as_ref().unwrap();
-    let other = SubmissionAuthority::new(context.queue().clone());
+    // Another authority, of a queue the test never submits to: one queue has one lane.
+    let (_, other_queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let other = worldrunner_render_gpu::submission::SubmissionAuthority::new(other_queue);
     assert!(!other.same_authority(context.submission()));
     let foreign = other.begin(context.device()).unwrap();
     let refused = water.feature(&foreign, &frame(), 0.0, 1, None, DepthMode::Independent);
@@ -66,7 +68,7 @@ fn each_feature_prepares_one_draw_per_body_and_reuses_built_programs() {
     let renderer = installed(&context, vec![settings(), second_body]);
     let water = renderer.water.as_ref().unwrap();
     assert!(water.bodies.iter().all(|body| body.vertices != 0));
-    let stats = || water.programs.borrow().runtime().stats();
+    let stats = || water.programs.read().runtime().stats();
     let before = stats();
     let encoder = context.submission().begin(context.device()).unwrap();
     let first = water
@@ -79,7 +81,7 @@ fn each_feature_prepares_one_draw_per_body_and_reuses_built_programs() {
     );
     assert_eq!(after_first.draws_prepared - before.draws_prepared, 2);
     assert_eq!(
-        water.programs.borrow().built(),
+        water.programs.read().built(),
         1,
         "both bodies share one key"
     );
@@ -109,7 +111,7 @@ fn programs_carry_the_override_constants_of_both_stages() {
     let context = GpuContext::shared_for_test().unwrap();
     let renderer = installed(&context, vec![settings()]);
     let water = renderer.water.as_ref().unwrap();
-    let mut programs = water.programs.borrow_mut();
+    let mut programs = water.programs.write();
     // The runtime holds overrides ordered by name, so both sides are compared in that order.
     let held = |overrides: &[(String, f64)]| {
         let mut sorted: Vec<_> = overrides

@@ -268,13 +268,12 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_canvas_renderer_geometry_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_canvas_renderer_geometry_write(ulong world, ulong handle, DisunityUiVertex* vertices, uint vertex_count, uint* indices, uint index_count);
         /// <summary>
-        ///  Sets the texture the renderer draws with. Kind 0 is a stored image: `identity` is a player
-        ///  texture identity, or 0 for plain colour. Kind 1 is a render texture: `identity` is the id of a
-        ///  render texture the world holds. Any other kind, and a render texture the world does not hold,
-        ///  is rejected and leaves the renderer unchanged.
+        ///  Sets both sampled textures atomically: the screen graphic and the explicit authored override.
+        ///  For either pair, kind 0 names a stored player image, or identity 0 for no texture. Kind 1
+        ///  names a render texture held by the world. An invalid pair leaves both textures unchanged.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_canvas_renderer_texture_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_canvas_renderer_texture_write(ulong world, ulong handle, ulong identity, uint kind);
+        internal static extern DisunityResult disunity_canvas_renderer_texture_write(ulong world, ulong handle, ulong identity, uint kind, ulong authored_identity, uint authored_kind);
         /// <summary>
         ///  Reports the renderer's texture and mesh sizes and copies the vertices when `capacity` is
         ///  nonzero. A capacity below the vertex count is rejected.
@@ -321,6 +320,13 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_canvas_renderer_material_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_canvas_renderer_material_write(ulong world, ulong handle, uint pop, uint index, ulong instance, ulong world_material);
+        /// <summary>
+        ///  Reads absolute and relative hierarchy depths for UI hit testing.
+        ///  # Safety
+        ///  Both outputs are independently writable for one integer.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_canvas_renderer_depths", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_canvas_renderer_depths(ulong world, ulong handle, int* absolute, int* relative);
         /// <summary>
         ///  Reads the alpha the renderer's element is drawn with: the renderer's alpha times the alpha
         ///  of the enabled canvas groups above it.
@@ -550,6 +556,13 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_presentation_prepare", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_presentation_prepare(ulong world, uint width, uint height, ulong next_texture, DisunityPresentation* output);
         /// <summary>
+        ///  Returns the complete current frame when the supplied base cannot be reused.
+        ///  # Safety
+        ///  `request` and `output` are writable records.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_presentation_prepare_from_base", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_presentation_prepare_from_base(ulong world, DisunityPrepareFromBase* request, DisunityPresentation* output);
+        /// <summary>
         ///  # Safety
         ///  Output is writable for one quad. Index addresses the last prepared frame.
         /// </summary>
@@ -709,6 +722,8 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_construction_abort", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_construction_abort(ulong world, ulong construction);
         /// <summary>
+        ///  Spaces 0 and 1 reparent, keeping local or world pose. Space 2 publishes a host-side
+        ///  sibling reorder under the current parent, without reparenting or scheduling callbacks.
         ///  # Safety
         ///  Output is writable for one callback record.
         /// </summary>
@@ -726,17 +741,5 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_gameobject_set_active", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_gameobject_set_active(ulong world, ulong @object, uint active, DisunityAdvance* output);
-        /// <summary>
-        ///  # Safety
-        ///  `output` is writable for one flag.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_script_enabled", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_script_enabled(ulong world, ulong identity, uint* output);
-        /// <summary>
-        ///  # Safety
-        ///  `output` is writable for one advance record.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_script_set_enabled", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_script_set_enabled(ulong world, ulong identity, uint enabled, DisunityAdvance* output);
     }
 }

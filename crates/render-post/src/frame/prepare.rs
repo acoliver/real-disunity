@@ -3,12 +3,18 @@
 use super::{
     AttachmentView, FrameError, PassDeclaration, PassEntry, PreparedCommands, ResourceRef,
 };
+use crate::plan_hash::{PlanMap, map_with_capacity};
 
 /// One operation staged by a preparation, encoded in staging order.
+pub(super) struct BufferRegion {
+    pub buffer: wgpu::Buffer,
+    pub offset: u64,
+}
+
 pub(super) enum Staged {
     Copy {
-        source: (wgpu::Buffer, u64),
-        destination: (wgpu::Buffer, u64),
+        source: BufferRegion,
+        destination: BufferRegion,
         bytes: u64,
     },
     TextureCopy {
@@ -53,7 +59,11 @@ pub struct PrepareContext<'a> {
     publications: worldrunner_render_gpu::submission::Publications,
     pub(super) staged: Vec<Staged>,
     pub(super) views: Vec<AttachmentView>,
-    pub(super) passes: Vec<PassDeclaration>,
+    resource_index: PlanMap<ResourceRef, usize>,
+    /// The positions in `views`, ordered by texture and then by position, so a texture's views
+    /// are one run found by binary search.
+    pub(super) texture_views: Vec<usize>,
+    pub(super) passes: &'a [PassDeclaration],
     pub(super) completed: Vec<PassEntry>,
     /// Whether features are preparing, the only time prepared commands may be staged.
     pub(super) preparing: bool,
@@ -76,7 +86,9 @@ impl<'a> PrepareContext<'a> {
             publications,
             staged: Vec::new(),
             views: Vec::new(),
-            passes: Vec::new(),
+            resource_index: PlanMap::default(),
+            texture_views: Vec::new(),
+            passes: &[],
             completed: Vec::new(),
             preparing: false,
             prepared_written: Vec::new(),
@@ -95,40 +107,67 @@ impl<'a> PrepareContext<'a> {
         self.publications.clone()
     }
     /// Stages an infallible resident edit in the active prepared frame.
-    pub fn publish(&mut self, publish: impl FnOnce() + 'static) {
+    pub fn publish(&mut self, publish: impl FnOnce() + Send + 'static) {
         self.publications.stage(publish);
     }
     pub(crate) fn set_views(&mut self, views: &[AttachmentView]) {
         self.views = views.to_vec();
+        let mut resource_index = map_with_capacity(views.len());
+        // Preserve the first match of the ordered view table.
+        for (position, view) in views.iter().enumerate().rev() {
+            resource_index.insert(view.resource(), position);
+        }
+        self.resource_index = resource_index;
+        let mut texture_views: Vec<usize> = (0..views.len()).collect();
+        texture_views.sort_by(|&a, &b| views[a].texture().cmp(views[b].texture()).then(a.cmp(&b)));
+        self.texture_views = texture_views;
     }
-    pub(crate) fn set_passes(&mut self, passes: &[PassDeclaration]) {
-        self.passes = passes.to_vec();
+    pub(crate) fn set_passes(&mut self, passes: &'a [PassDeclaration]) {
+        self.passes = passes;
     }
     /// Frame-local checked inputs, available only after full plan validation.
+    /// The positions of the views of `texture`, in view order; empty when the frame shows none.
+    pub(super) fn views_of(&self, texture: &wgpu::Texture) -> &[usize] {
+        let start = self
+            .texture_views
+            .partition_point(|&position| self.views[position].texture() < texture);
+        let end = self
+            .texture_views
+            .partition_point(|&position| self.views[position].texture() <= texture);
+        &self.texture_views[start..end]
+    }
     pub fn resource(&self, resource: ResourceRef) -> Result<&AttachmentView, FrameError> {
-        self.views
-            .iter()
-            .find(|view| view.resource() == resource)
+        self.resource_index
+            .get(&resource)
+            .map(|&position| &self.views[position])
             .ok_or(FrameError::AttachmentView(resource))
     }
     pub fn device(&self) -> &wgpu::Device {
         self.device
     }
     pub fn copy_buffer(&mut self, source: &wgpu::Buffer, destination: &wgpu::Buffer, bytes: u64) {
-        self.copy_buffer_region((source, 0), (destination, 0), bytes);
+        self.copy_buffer_region(source, 0, destination, 0, bytes);
     }
     /// Stages a copy of `bytes` bytes between buffer offsets, encoded after the copies staged
     /// before it. A gather that reads bytes uploaded in this context therefore sees them.
     /// Offsets and `bytes` must be multiples of `wgpu::COPY_BUFFER_ALIGNMENT`.
     pub fn copy_buffer_region(
         &mut self,
-        source: (&wgpu::Buffer, u64),
-        destination: (&wgpu::Buffer, u64),
+        source: &wgpu::Buffer,
+        source_offset: u64,
+        destination: &wgpu::Buffer,
+        destination_offset: u64,
         bytes: u64,
     ) {
         self.staged.push(Staged::Copy {
-            source: (source.0.clone(), source.1),
-            destination: (destination.0.clone(), destination.1),
+            source: BufferRegion {
+                buffer: source.clone(),
+                offset: source_offset,
+            },
+            destination: BufferRegion {
+                buffer: destination.clone(),
+                offset: destination_offset,
+            },
             bytes,
         });
     }
@@ -193,8 +232,14 @@ impl<'a> PrepareContext<'a> {
         }
         let source = self.publications.stage_upload(self.device, bytes);
         self.staged.push(Staged::Copy {
-            source,
-            destination: (destination.clone(), offset),
+            source: BufferRegion {
+                buffer: source.0,
+                offset: source.1,
+            },
+            destination: BufferRegion {
+                buffer: destination.clone(),
+                offset,
+            },
             bytes: size,
         });
     }

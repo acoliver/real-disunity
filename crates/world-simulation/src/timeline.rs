@@ -62,6 +62,8 @@ pub(crate) enum Task {
     Phase(ScriptMessage),
     Fixed(crate::clock::FixedPhase),
     Physics,
+    /// After `Update`'s delayed tasks and before `LateUpdate`: animators write their poses.
+    Animate,
     Contacts,
     Dynamic,
     Coroutines(CoroutinePhase),
@@ -212,6 +214,7 @@ impl World {
             Task::Phase(ScriptMessage::Update),
             Task::Coroutines(CoroutinePhase::Update),
             Task::DelayedTasks,
+            Task::Animate,
             Task::Phase(ScriptMessage::LateUpdate),
             Task::WillRender,
             Task::Coroutines(CoroutinePhase::End),
@@ -380,27 +383,20 @@ impl World {
     pub(crate) fn phase_tasks(&mut self, message: ScriptMessage) -> Vec<Task> {
         let scripts = self.lifecycle.phase_candidates(message);
         let mut tasks = Vec::new();
-        for script in scripts {
+        for &script in scripts.iter() {
             let state = &self.lifecycle.scripts[&script];
             let starting = state.start == crate::lifecycle::StartState::Pending;
-            if !starting && (message == ScriptMessage::Start || !state.messages.wants(message)) {
+            let wanted = message != ScriptMessage::Start && state.messages.wants(message);
+            if !(starting || wanted) || !self.state_ready(script, state).unwrap_or(false) {
                 continue;
             }
-            if !self.eligible(script) {
-                continue;
-            }
-            let state = self
-                .lifecycle
-                .scripts
-                .get_mut(&script)
-                .expect("registered script");
-            if state.start == crate::lifecycle::StartState::Pending {
+            if starting {
                 tasks.push(Task::Work(LifecycleWork {
                     script,
                     message: ScriptMessage::Start,
                 }));
             }
-            if message != ScriptMessage::Start && state.messages.wants(message) {
+            if wanted {
                 tasks.push(Task::Work(LifecycleWork { script, message }));
             }
         }
@@ -677,6 +673,12 @@ impl World {
             self.enqueue_front(work.into_iter().chain([Task::Cleanup]));
         }
     }
+    /// Faults the world after a native step fails mid-frame and gives the failure back.
+    fn fault(&mut self, error: WorldError) -> WorldError {
+        self.scheduler.faulted = true;
+        self.scheduler.scopes.clear();
+        error
+    }
     fn run_task(&mut self, task: Task) -> Result<Option<Advance>, WorldError> {
         match task {
             Task::Work(work) | Task::Teardown(work) => return self.dispatch(work),
@@ -700,11 +702,12 @@ impl World {
             Task::Physics => {
                 #[allow(clippy::cast_possible_truncation)]
                 let delta = self.clock.fixed_step.seconds() as f32;
-                if let Err(error) = self.step_physics_inner(delta) {
-                    self.scheduler.faulted = true;
-                    self.scheduler.scopes.clear();
-                    return Err(error);
-                }
+                let stepped = self.step_physics_inner(delta);
+                stepped.map_err(|error| self.fault(error))?;
+            }
+            Task::Animate => {
+                let animated = self.evaluate_animators();
+                animated.map_err(|error| self.fault(error))?;
             }
             Task::Dynamic => {
                 self.clock.delta = self.scheduler.frame_delta;

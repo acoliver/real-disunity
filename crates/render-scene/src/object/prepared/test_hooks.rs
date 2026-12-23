@@ -47,9 +47,4 @@ impl PreparedObjects {
             })
             .collect()
     }
-
-    /// How many pipelines were asked for, whether found or made.
-    pub(crate) fn lookups(&self) -> usize {
-        self.lookups.get()
-    }
 }

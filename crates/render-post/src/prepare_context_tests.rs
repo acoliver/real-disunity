@@ -29,13 +29,13 @@ fn a_region_copy_reads_bytes_uploaded_earlier_in_the_same_context() {
             let mut context = PrepareContext::new(&device, encoder)?;
             context.upload_buffer(&destination, 0, &[0xEE; 32]);
             context.upload_buffer(&source, 0, &pattern);
-            context.copy_buffer_region((&source, 8), (&destination, 20), 12);
-            context.copy_buffer_region((&source, 0), (&destination, 0), 4);
+            context.copy_buffer_region(&source, 8, &destination, 20, 12);
+            context.copy_buffer_region(&source, 0, &destination, 0, 4);
             context.finish();
             Ok::<_, crate::FrameError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     let mut expected = vec![0xEE; 32];
     expected[20..32].copy_from_slice(&pattern[8..20]);
     expected[..4].copy_from_slice(&pattern[..4]);
@@ -53,7 +53,7 @@ fn a_cancelled_context_leaves_the_destination_unchanged() {
     let prepared = authority
         .prepare(&device, |encoder, _| {
             let mut context = PrepareContext::new(&device, encoder)?;
-            context.copy_buffer_region((&source, 0), (&destination, 0), 16);
+            context.copy_buffer_region(&source, 0, &destination, 0, 16);
             context.finish();
             Ok::<_, crate::FrameError>(())
         })
@@ -124,12 +124,12 @@ fn a_dispatch_reads_earlier_uploads_and_later_copies_read_its_output() {
             let mut context = PrepareContext::new(&device, encoder)?;
             context.upload_buffer(&source, 0, &pattern);
             context.dispatch("double", &pipeline, &group, [1, 1, 1]);
-            context.copy_buffer_region((&doubled, 0), (&copied, 0), 16);
+            context.copy_buffer_region(&doubled, 0, &copied, 0, 16);
             context.finish();
             Ok::<_, crate::FrameError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     let expected: Vec<u8> = words
         .iter()
         .flat_map(|word| (word * 2).to_le_bytes())
@@ -152,6 +152,9 @@ fn steady_frames_reuse_upload_staging_and_land_every_upload_on_the_gpu() {
     assert!(created[31] <= 3, "{created:?}");
     // Once the device is idle every chunk's mapping has completed, so frames that each wait
     // for their own submission reuse a free chunk and never create one.
+    // Drain the lane first: the frames' last submissions may still be waiting for it to call
+    // `queue.submit` and request the staging remap, which the unindexed poll cannot collect.
+    authority.wait_submitted().unwrap();
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     let settled = frames(&device, &authority, &target, (16, 40, 1));
     assert_eq!(read(&device, &queue, &target), expected(16, 40));
@@ -170,6 +173,7 @@ fn a_context_reports_the_declaration_of_each_entry_the_frame_opens() {
     let authority = crate::test_authority(&queue);
     let opaque = PassDeclaration::new(PassSlot::Opaque);
     let game = PassDeclaration::nth(PassSlot::Game(GamePlace::BeforeOpaque), 2);
+    let passes = [game.clone(), opaque];
     let prepared = authority
         .prepare(&device, |encoder, _| {
             let mut context = PrepareContext::new(&device, encoder)?;
@@ -177,8 +181,8 @@ fn a_context_reports_the_declaration_of_each_entry_the_frame_opens() {
                 context.passes().is_empty(),
                 "nothing is open before a frame plans"
             );
-            context.set_passes(&[game.clone(), opaque.clone()]);
-            assert_eq!(context.passes(), [game.clone(), opaque.clone()]);
+            context.set_passes(&passes);
+            assert_eq!(context.passes(), passes);
             assert_eq!(context.pass(game.entry()), Ok(&game));
             let absent = PassEntry::nth(PassSlot::Opaque, 1);
             assert_eq!(context.pass(absent), Err(FrameError::MissingPass(absent)));
@@ -274,7 +278,7 @@ fn a_prepared_operation_records_after_the_uploads_staged_before_it() {
             Ok::<_, crate::FrameError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     assert_eq!(bytes(&device, &queue, &destination), pattern);
 }
 
@@ -308,7 +312,7 @@ fn a_refused_retention_and_a_context_outside_preparation_stage_nothing() {
             Ok::<_, crate::FrameError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     assert_eq!(bytes(&device, &queue, &destination), vec![1; 16]);
 }
 

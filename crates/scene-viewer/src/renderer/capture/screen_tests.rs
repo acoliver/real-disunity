@@ -60,7 +60,7 @@ fn assert_refused(host: &mut RetainedHost, renderer: &mut Renderer) {
         "nothing was submitted"
     );
     assert_eq!(
-        host.captures.waiting.len(),
+        host.render.captures.waiting.len(),
         1,
         "the request was not consumed"
     );
@@ -83,13 +83,13 @@ fn attachments_are_refused_before_the_queued_screen_writer_is_taken() {
     let authority = renderer.context.submission().clone();
     let (operations, texture, _runtime) = screen_operations(&device, &authority);
     host.show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     host.request_capture_recipe(0, attachments()).unwrap();
 
     assert_refused(&mut host, &mut renderer);
 
     assert!(
-        host.offscreen.is_some(),
+        host.queued_offscreen_for_test().is_some(),
         "the refused frame left the queued write with the host"
     );
 }
@@ -101,10 +101,10 @@ fn attachments_are_captured_from_the_stock_scene_while_the_screen_has_no_content
     host.show_game_screen(Some(screen));
     let device = renderer.context.device().clone();
     let (other, image, _runtime) = clearing_operations(&device, renderer.context.submission());
-    host.admit_offscreen(other);
+    host.offer_program_entries(other);
     let id = host.request_capture_recipe(0, attachments()).unwrap();
 
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     renderer.drain().unwrap();
     renderer.collect_retained(&mut host).unwrap();
 
@@ -112,7 +112,7 @@ fn attachments_are_captured_from_the_stock_scene_while_the_screen_has_no_content
         id: actual,
         outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
         ..
-    }) = host.captures.take_event()
+    }) = host.take_capture_event()
     else {
         panic!("recipe result");
     };
@@ -128,7 +128,7 @@ fn lighting_only_capture_is_refused_before_the_screen_writer_is_taken() {
     let device = renderer.context.device().clone();
     let (ops, texture, _runtime) = screen_operations(&device, renderer.context.submission());
     host.show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
-    host.admit_offscreen(ops);
+    host.offer_program_entries(ops);
     let lighting = RetainedCaptureRecipe::new(
         1,
         1,
@@ -140,7 +140,7 @@ fn lighting_only_capture_is_refused_before_the_screen_writer_is_taken() {
     .unwrap();
     host.request_capture_recipe(0, lighting).unwrap();
     assert_refused(&mut host, &mut renderer);
-    assert!(host.offscreen.is_some());
+    assert!(host.queued_offscreen_for_test().is_some());
 }
 
 #[test]
@@ -183,14 +183,14 @@ fn mixed_display_and_lighting_capture_completes_after_the_screen_is_withdrawn() 
     assert_refused(&mut host, &mut renderer);
 
     host.show_game_screen(None);
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     renderer.drain().unwrap();
     renderer.collect_retained(&mut host).unwrap();
     let Some(RetainedEvent::Capture {
         id: completed,
         outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
         ..
-    }) = host.captures.take_event()
+    }) = host.take_capture_event()
     else {
         panic!("expected the refused request to complete on the stock frame");
     };
@@ -206,10 +206,10 @@ fn attachments_are_captured_when_the_queued_writer_exports_another_texture() {
     let authority = renderer.context.submission().clone();
     let (operations, _written, _runtime) = screen_operations(&device, &authority);
     host.show_game_screen(Some(GameScreen::new(blank(&device), false).unwrap()));
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     let id = host.request_capture_recipe(0, attachments()).unwrap();
 
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     renderer.drain().unwrap();
     renderer.collect_retained(&mut host).unwrap();
 
@@ -217,7 +217,7 @@ fn attachments_are_captured_when_the_queued_writer_exports_another_texture() {
         id: actual,
         outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
         ..
-    }) = host.captures.take_event()
+    }) = host.take_capture_event()
     else {
         panic!("recipe result");
     };

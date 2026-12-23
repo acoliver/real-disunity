@@ -6,6 +6,7 @@ using UnityEngine.Rendering;
 /// and sends the record at Submit in order with the commands around it.</summary>
 internal static class SetupCameraTests
 {
+    [ManagedTest("SetupCameraTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 112)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -47,13 +48,13 @@ internal static class SetupCameraTests
         var camera = NewCamera();
         camera.transform.position = new Vector3(2f, -1f, 4f);
         var context = default(ScriptableRenderContext);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         context.SetupCameraProperties(camera);
         var view = camera.worldToCameraMatrix;
         camera.transform.position = new Vector3(9f, 9f, 9f);
-        Expect.Equal(0, CommandWireReader.Take().Length, "nothing reaches the world before Submit");
+        Expect.Equal(0, GraphicsProbe.Take().Length, "nothing reaches the world before Submit");
         context.Submit();
-        var taken = CommandWireReader.Take();
+        var taken = GraphicsProbe.Take();
         Expect.Equal(1, taken.Length, "one setup record");
         var expected = $"view={Matrix(view)} projection={Matrix(camera.projectionMatrix)} target=Camera buffers=-";
         Expect.That(taken[0].EndsWith(expected, StringComparison.Ordinal) || taken[0].Contains("view=" + Matrix(view)), $"the camera as it was when called: {taken[0]}");
@@ -62,7 +63,7 @@ internal static class SetupCameraTests
         camera.targetTexture = target;
         context.SetupCameraProperties(camera, false);
         context.Submit();
-        var withTexture = CommandWireReader.Take();
+        var withTexture = GraphicsProbe.Take();
         Expect.That(withTexture[0].EndsWith($"target=Render:{target.WorldId} buffers=-", StringComparison.Ordinal), $"a target texture is the target: {withTexture[0]}");
     }
 
@@ -73,12 +74,12 @@ internal static class SetupCameraTests
         var depth = new RenderTexture(16, 16, 24);
         camera.SetTargetBuffers(colors.Select(color => color.colorBuffer).ToArray(), depth.depthBuffer);
         var context = default(ScriptableRenderContext);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         context.SetupCameraProperties(camera);
         // A change after the call, to the buffers or the target, is not in the record.
         camera.targetTexture = new RenderTexture(16, 16, 0);
         context.Submit();
-        var taken = CommandWireReader.Take();
+        var taken = GraphicsProbe.Take();
         Expect.Equal(1, taken.Length, "one setup record");
         var ids = string.Join(",", colors.Select(color => color.WorldId));
         Expect.That(taken[0].EndsWith($"target=Camera buffers=[{ids}]/{depth.WorldId}", StringComparison.Ordinal),
@@ -86,7 +87,7 @@ internal static class SetupCameraTests
         camera.SetTargetBuffers(colors[0].colorBuffer, default);
         context.SetupCameraProperties(camera);
         context.Submit();
-        var alone = CommandWireReader.Take();
+        var alone = GraphicsProbe.Take();
         Expect.That(alone[0].EndsWith($"target=Camera buffers=[{colors[0].WorldId}]/-", StringComparison.Ordinal),
             $"one color and no depth texture: {alone[0]}");
     }
@@ -99,14 +100,14 @@ internal static class SetupCameraTests
         before.EnableShaderKeyword("BEFORE");
         var after = new CommandBuffer();
         after.EnableShaderKeyword("AFTER");
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         context.ExecuteCommandBuffer(before);
         context.SetupCameraProperties(camera);
         context.ExecuteCommandBuffer(after);
         context.Submit();
-        var taken = CommandWireReader.TakeOrdered();
+        var taken = GraphicsProbe.TakeOrdered();
         Expect.Equal(3, taken.Length, "three records");
-        Expect.That(taken[0] == "Keyword BEFORE=True" && taken[1].StartsWith("SetupCamera ", StringComparison.Ordinal) && taken[2] == "Keyword AFTER=True", $"in call order: {string.Join(" | ", taken.Select(t => t[..Math.Min(20, t.Length)]))}");
+        Expect.That(taken[0] == "Keyword BEFORE=True" && taken[1].StartsWith("SetupCamera bind=True ", StringComparison.Ordinal) && taken[2] == "Keyword AFTER=True", $"in call order: {string.Join(" | ", taken.Select(t => t[..Math.Min(20, t.Length)]))}");
     }
 
     private static void SetupRefusesWhatItCannotRecord()
@@ -120,6 +121,6 @@ internal static class SetupCameraTests
         UnityEngine.Object.DestroyImmediate(destroyed);
         Expect.Throws<InvalidOperationException>(() => context.SetupCameraProperties(destroyed), "a destroyed camera");
         context.Submit();
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
     }
 }

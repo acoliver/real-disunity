@@ -12,9 +12,9 @@ use worldrunner_render_plan::{
     SceneSsaoDepthFootprint, SceneSsaoFilter, SceneSsaoKernel, SceneSsaoReceiver,
 };
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameConfig, FrameError,
-    FrameFeature, GamePlace, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature,
-    Readback,
+    BuildContext, DrawContext, FeatureDeclaration, FrameConfig, FrameError, FrameFeature,
+    GamePlace, PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext,
+    PreparedFeature, Readback,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::StageDeclarations;
@@ -147,7 +147,7 @@ impl FrameFeature for SamplerFeature {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         {
             let mut seen = self.seen.lock().unwrap();
@@ -210,9 +210,17 @@ impl PreparedFeature for SamplerFeature {
         Ok(())
     }
 
-    fn draw(&self, _context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         let parts = self.parts.lock().unwrap();
-        parts.draw.as_ref().expect("prepared").record(pass);
+        worldrunner_render_program::record::ProgramPass::new(pass).record(
+            parts.draw.as_ref().expect("prepared"),
+            &worldrunner_render_program::record::DrawOffsets::NONE,
+        );
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -280,7 +288,7 @@ fn a_frame_with_ambient_occlusion_lends_the_filtered_occlusion_its_receivers_sam
         .begin(rig.context.device())
         .unwrap();
     rig.encode(&mut encoder).unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let image = rig.read_half(rig.renderer.targets().texture());
     let pixel = image[20 * SIZE[0] as usize + 3];
     assert_eq!(
@@ -333,7 +341,7 @@ fn a_frame_computes_the_occlusion_no_stock_receiver_samples_for_the_pass_that_de
         .begin(rig.context.device())
         .unwrap();
     rig.encode(&mut encoder).unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let image = rig.read_half(rig.renderer.targets().texture());
     let occlusion = seen.lock().unwrap().occlusion.last().unwrap().clone();
     let occlusion = occlusion

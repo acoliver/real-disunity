@@ -14,13 +14,14 @@ pub use activity::ActivityReason;
 mod adapter;
 pub use adapter::{
     AdapterCallback, AdapterClass, AdapterIdentity, AdapterMemory, AdapterMemorySource,
-    FrameSettings, InitialContent, InitialContext,
+    FrameSettings, InitialContext, SceneContent, SceneStartCamera,
 };
 mod app;
 mod clock;
 pub mod cpu_profile;
-mod reflection_settings;
 pub use clock::RenderClock;
+mod scene_content;
+use scene_content::validate;
 mod game_screen;
 pub use game_screen::{GAME_SCREEN, GameScreen};
 mod camera;
@@ -33,30 +34,45 @@ pub use presentation_budget::{PresentationBudget, PresentationBudgetPolicy};
 mod window_size;
 pub use presentation::planning::{PresentationCapture, PresentationPlanning, plan_presentation};
 pub use window_size::{DisplayInfo, WindowMode, WindowSizeUnit};
+// Step 3 of the render thread work wires this to the renderer; until then only its tests build it.
+#[allow(dead_code, clippy::needless_pass_by_value)]
+mod render_thread;
+pub use render_thread::RenderDrain;
 mod renderer;
 mod retained;
 mod start;
 pub use start::{SharedGpu, ViewerStart};
 mod world_edits;
+pub(crate) use retained::RenderHost;
 pub use retained::{
     AudioCommand, AudioError, AudioReply, AudioService, AudioServiceError, AudioStatus,
     AudioUnavailable, BusConfig, CameraContinuity, CameraShadowPolicy, CancelToken, CaptureJitter,
     CaptureOutput, CaptureRequestError, ClipHandle, CursorError, CursorGrabMode, DuckingDetector,
-    DuckingRule, EnvelopeMode, ExistingVoices, KeyCode, LogicalKey, MAX_HOST_TIMERS, MouseButton,
-    NativeKeyCode, ObjectId, PhysicalKey, PickHit, PlaybackOptions, RetainedCaptureObservation,
-    RetainedCaptureOutcome, RetainedCaptureProducts, RetainedCaptureRecipe, RetainedDriver,
+    DuckingRule, EnvelopeMode, ExistingVoices, FirstPresentedDrawableFailure,
+    FirstPresentedDrawableOutcome, FirstPresentedDrawableRequestError, KeyCode, LogicalKey,
+    MAX_HOST_TIMERS, MouseButton, NativeKeyCode, ObjectId, OffscreenOutcome, OffscreenReceipt,
+    PhysicalKey, PickHit, PlaybackOptions, RetainedCaptureObservation, RetainedCaptureOutcome,
+    RetainedCaptureProducts, RetainedCaptureRecipe, RetainedCaptureSample, RetainedDriver,
     RetainedEvent, RetainedEventHost, RetainedHost, RetainedInput, RetainedPickHit, RetainedTick,
-    RetainedUpdate, SceneObjectEdit, TemporalHistoryReset, TimerError, TimerHandle, VoiceHandle,
-    WheelDelta, WindowControlError, WindowlessRetained, WorkCompletion, WorkFailure, WorkQueue,
-    WorkQueueError, WorkSubmitError, WorkTicket,
+    RetainedUpdate, SceneObjectEdit, SceneReplacementOutcome, TemporalHistoryReset, TimerError,
+    TimerHandle, VoiceHandle, WheelDelta, WindowControlError, WindowlessRetained, WorkCompletion,
+    WorkFailure, WorkQueue, WorkQueueError, WorkSubmitError, WorkTicket,
 };
+#[cfg(feature = "test-support")]
+pub use retained::{DisplayDiagnostic, DisplayDiagnosticError, DisplayDiagnosticSignature};
 pub use world_edits::{ObjectIdMap, edits_from_world_changes};
 
 pub use camera::{OrbitCamera, OrbitLimits};
 pub use navigation::OrbitNavigation;
 pub use wgpu::PresentMode;
-use worldrunner_render_plan::{RenderScene, SceneCamera};
+use worldrunner_render_plan::SceneCamera;
 pub use worldrunner_render_post::{NativeRcasSettings, RcasDomain, ToneMap};
+#[cfg(feature = "test-support")]
+pub mod entry_observation {
+    pub use worldrunner_render_post::{
+        FrameEntries, FramePlan, PassEntry, PassSlot, entry_observation::*,
+    };
+}
 pub use worldrunner_render_scene::compositor::FrameProfile;
 use worldrunner_render_scene::{CameraPose, shadows::DirectionalShadowSettings};
 
@@ -96,7 +112,7 @@ pub struct ViewerOptions {
     /// Maximum admitted submissions, in 1..=3. Select two for interactive presentation.
     pub frames_in_flight: usize,
     /// Opt-in asynchronous GPU pass timestamps. Unsupported adapters keep rendering
-    /// and report `GpuTiming::Unavailable`; disabled requests allocate no queries.
+    /// and report `GpuTiming::MissingFeatures`; disabled requests allocate no queries.
     pub gpu_timing: bool,
     /// Surface mode. `AutoVsync` and `AutoNoVsync` let the surface choose a supported mode; a concrete
     /// mode the surface lacks fails at startup. Default: `Fifo`. Ignored in windowless runs.
@@ -108,8 +124,6 @@ pub struct ViewerOptions {
     pub texture_tiers: Option<worldrunner_render_scene::texture::TextureTierPolicy>,
     /// Resolves optional frame settings from the selected adapter before GPU scene preparation.
     pub adapter_callback: Option<AdapterCallback>,
-    /// Presentation scheduling; defaults to a 16 ms fixed interval.
-    pub cadence: PresentationCadence,
     /// Shader clock, wall time by default.
     pub render_clock: RenderClock,
     /// What the game adds to the stock render: its own passes and targets, and whether the stock
@@ -127,22 +141,6 @@ pub struct GameRendering {
     /// The game's feature factories and the targets they declare. A factory that draws the
     /// scene's terrain surface or water itself declares it, and the stock passes then skip it.
     pub passes: worldrunner_render_scene::compositor::GamePasses,
-}
-
-/// Presentation policy, independent of GPU submission admission.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PresentationCadence {
-    /// Start a frame once per interval, counted from frame start to frame start. A frame that
-    /// takes longer than the interval is followed at once by the next.
-    Fixed(std::time::Duration),
-    /// Redraw whenever the event loop runs, including input wakeups.
-    Uncapped,
-}
-
-impl Default for PresentationCadence {
-    fn default() -> Self {
-        Self::Fixed(std::time::Duration::from_millis(16))
-    }
 }
 
 /// Startup, presentation or scene rendering failed.
@@ -163,6 +161,8 @@ pub enum ViewerError {
             worldrunner_render_post::PostError,
         >,
     ),
+    #[error("scene replacement generation {generation} is pending")]
+    PendingScene { generation: u64 },
     #[error("retained preparation bound {limit} reached")]
     BackPressure { limit: usize },
     #[error("driver failed: {0}")]
@@ -226,66 +226,10 @@ pub enum ViewerError {
     Shadow(#[from] worldrunner_render_scene::shadows::ShadowError),
 }
 
-fn validate(scene: &RenderScene, options: &ViewerOptions) -> Result<(), ViewerError> {
-    validate_presentation(options)?;
-    if options.activity_reason.as_ref().is_empty() {
-        return Err(ViewerError::InvalidOptions(
-            "activity reason must be nonempty",
-        ));
-    }
-    if let PresentationCadence::Fixed(interval) = options.cadence
-        && (interval.is_zero() || std::time::Instant::now().checked_add(interval).is_none())
-    {
-        return Err(ViewerError::InvalidOptions(
-            "frame interval must be positive and representable",
-        ));
-    }
-    if !(1..=3).contains(&options.frames_in_flight) {
-        return Err(ViewerError::InvalidOptions(
-            "frames in flight must be in 1..=3",
-        ));
-    }
-    if options.size.iter().any(|&side| side == 0 || side > 4096) {
-        return Err(ViewerError::InvalidOptions(
-            "window dimensions must be in 1..=4096",
-        ));
-    }
-
-    if let Some(ssr) = scene.effects().and_then(|effects| effects.ssr()) {
-        ssr.validate()
-            .map_err(|error| ViewerError::Driver(error.to_string()))?;
-    }
-    if let Some(water) = scene.effects().and_then(|effects| effects.water()) {
-        worldrunner_render_scene::water::validate_settings(water)?;
-    }
-    OrbitCamera::new(options.pose, options.orbit)?;
-    worldrunner_render_scene::SceneView::with_convention(
-        options.pose,
-        options.camera,
-        worldrunner_render_scene::Viewport {
-            width: options.size[0],
-            height: options.size[1],
-        },
-        options.camera_convention,
-    )?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests;
 
 pub use retained::DecalUpdate;
-
-fn validate_presentation(options: &ViewerOptions) -> Result<(), ViewerError> {
-    options.presentation_budget.validate()?;
-    options.capture_pool.validate()?;
-    if options.desired_maximum_frame_latency == 0 {
-        return Err(ViewerError::InvalidOptions(
-            "desired maximum frame latency must be positive",
-        ));
-    }
-    Ok(())
-}
 
 pub use retained::{
     CensusSnapshot, DrawCount, EffectEnabled, EffectStatistics, ObjectDraws, ObjectRecording,
@@ -295,5 +239,11 @@ pub use retained::{
     TerrainStreamingStatistics, TextureTierPolicy, TierChoice,
 };
 pub use retained::{
-    FrameTiming, GpuTiming, GpuTimingUnavailable, PassEntry, PassId, PassSlot, PassTiming, StageId,
+    FrameGpuTiming, FrameTiming, GpuTiming, MAX_UNTAKEN_GPU_TIMINGS, PassEntry, PassId, PassSlot,
+    PassTiming, StageId,
+};
+pub use retained::{
+    FrameLightDiagnostics, LOCAL_LIGHT_HISTOGRAM_BINS, LocalLightDiagnostics,
+    LocalLightDiagnosticsError, LocalLightFrameStatistics, LocalLightHistogram,
+    LocalLightHistogramSummary, MAX_UNTAKEN_LIGHT_DIAGNOSTICS, UnmeasuredFrame,
 };

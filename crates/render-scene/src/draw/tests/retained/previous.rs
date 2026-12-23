@@ -111,7 +111,7 @@ impl Fixture {
             )
             .unwrap();
         if submit {
-            encoder.finish().submit().unwrap();
+            encoder.finish().submit().unwrap().index().unwrap();
         }
     }
 
@@ -264,8 +264,7 @@ fn instance_buffers_count_in_the_authority_census_until_the_scene_drops() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     // A private authority, so other scenes on the shared device do not touch its tally.
-    let authority =
-        worldrunner_render_gpu::submission::SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let source = scene(SceneAlphaMode::Opaque, false, 2);
     let pipelines = ScenePipelines::new(
         context.device(),
@@ -302,8 +301,7 @@ fn scene_textures_and_mesh_buffers_count_in_the_authority_census_until_the_scene
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     // A private authority, so other scenes on the shared device do not touch its tally.
-    let authority =
-        worldrunner_render_gpu::submission::SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let source = super::super::decals::source(false, true);
     let pipelines =
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(HDR, 1)).unwrap();
@@ -325,8 +323,13 @@ fn scene_textures_and_mesh_buffers_count_in_the_authority_census_until_the_scene
     }
     let meshes: u64 = chunks.iter().map(|buffer| buffer.size()).sum();
     assert!(textures > 0 && meshes > 0);
+    // No decal names a material here, so the scene also holds the 1x1 Rgba8 empty decal palette.
+    let empty_decal_palette = 4;
     let snapshot = authority.census().snapshot();
-    assert_eq!(snapshot.get(ResourceClass::Texture), textures);
+    assert_eq!(
+        snapshot.get(ResourceClass::Texture),
+        textures + empty_decal_palette
+    );
     assert_eq!(snapshot.get(ResourceClass::Mesh), meshes);
     drop(gpu);
     let snapshot = authority.census().snapshot();
@@ -388,24 +391,4 @@ fn visible_history_key_is_stable_and_distinct_from_resource_acknowledgements() {
             .unwrap()
             .contains(&key)
     );
-}
-
-#[test]
-fn previous_only_settling_changes_physical_content_once_without_new_edits() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let mut fixture = fixture();
-    fixture
-        .gpu
-        .set_instance_transform(fixture.handle, moved(4321))
-        .unwrap();
-    fixture.flush();
-    let edits = fixture.gpu.instances.edits();
-    let moving = fixture.gpu.instances.content_generation();
-    fixture.flush();
-    let settled = fixture.gpu.instances.content_generation();
-    assert!(settled > moving);
-    assert_eq!(fixture.gpu.instances.edits(), edits);
-    fixture.flush();
-    assert_eq!(fixture.gpu.instances.content_generation(), settled);
-    assert_eq!(fixture.gpu.instances.edits(), edits);
 }

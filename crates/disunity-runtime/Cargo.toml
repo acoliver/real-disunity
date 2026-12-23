@@ -10,7 +10,7 @@ rust-version.workspace = true
 worldrunner-camera = { path = "../camera" }
 glam.workspace = true
 worldrunner-world-simulation = { path = "../world-simulation", features = ["ui"] }
-libloading.workspace = true
+worldrunner-disunity-ffi = { path = "../disunity-ffi" }
 netcorehost.workspace = true
 thiserror.workspace = true
 

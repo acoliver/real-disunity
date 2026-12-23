@@ -44,7 +44,7 @@ fn assert_reuse_rejected(reason: &str) {
 
 struct FaultyDevices<'a> {
     fail_at: &'a str,
-    events: &'a RefCell<Vec<String>>,
+    events: &'a parking_lot::RwLock<Vec<String>>,
 }
 
 impl Drop for FaultyDevices<'_> {
@@ -52,7 +52,7 @@ impl Drop for FaultyDevices<'_> {
         finish_teardown(|teardown| {
             for device in ["first", "second"] {
                 let record = |step| {
-                    self.events.borrow_mut().push(format!("{device} {step}"));
+                    self.events.write().push(format!("{device} {step}"));
                     assert!(
                         self.fail_at != "all" && (device != "first" || step != self.fail_at),
                         "injected {step} failure"
@@ -99,7 +99,7 @@ fn failed_teardown_during_unwind_prevents_shared_reuse() {
         }
         return;
     };
-    let events = RefCell::new(Vec::new());
+    let events = parking_lot::RwLock::new(Vec::new());
     let panic = catch_unwind(AssertUnwindSafe(|| {
         let _session = SceneTestSession::acquire();
         let _fixture = FaultyDevices {
@@ -110,7 +110,7 @@ fn failed_teardown_during_unwind_prevents_shared_reuse() {
     }))
     .unwrap_err();
     assert_eq!(panic_text(panic.as_ref()), "original assertion failure");
-    assert_eq!(*events.borrow(), expected_events());
+    assert_eq!(*events.read(), expected_events());
     let first_failure = if fail_at == "all" { "submit" } else { &fail_at };
     let reason = format!("injected {first_failure} failure");
     assert_reuse_rejected(&reason);
@@ -130,7 +130,7 @@ fn normal_teardown_restores_all_devices_before_propagating_failure() {
         }
         return;
     };
-    let events = RefCell::new(Vec::new());
+    let events = parking_lot::RwLock::new(Vec::new());
     let panic = catch_unwind(AssertUnwindSafe(|| {
         let _session = SceneTestSession::acquire();
         let _fixture = FaultyDevices {
@@ -142,7 +142,7 @@ fn normal_teardown_restores_all_devices_before_propagating_failure() {
     let first_failure = if fail_at == "all" { "submit" } else { &fail_at };
     let reason = format!("injected {first_failure} failure");
     assert_eq!(panic_text(panic.as_ref()), reason);
-    assert_eq!(*events.borrow(), expected_events());
+    assert_eq!(*events.read(), expected_events());
     assert_reuse_rejected(&reason);
 }
 

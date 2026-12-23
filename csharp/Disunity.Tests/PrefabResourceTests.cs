@@ -24,7 +24,18 @@ internal static class PrefabResourceTests
     public sealed class Holder : MonoBehaviour
     {
         public GameObject? crate = null;
+        public PrefabMarker? marker = null;
+        public List<GameObject> crates = [];
+        public Transform? ownChild = null;
+        public Transform? markedRoot = null;
     }
+
+    public sealed class PrefabMarker : MonoBehaviour
+    {
+        public int value = -1;
+    }
+
+    [ManagedTest("PrefabResourceTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 79)]
 
     public static void Run()
     {
@@ -76,20 +87,27 @@ internal static class PrefabResourceTests
             ["hits"] = "3", ["lid"] = new JsonObject { ["$transform"] = 1 }, ["notes"] = new JsonObject { ["$asset"] = 0 },
         });
         var holder = ScriptComponent(typeof(Holder), new JsonObject { ["crate"] = new JsonObject { ["$asset"] = 1 } });
+        holder["fields"]!["marker"] = new JsonObject { ["$asset"] = 5 };
+        holder["fields"]!["crates"] = new JsonArray(new JsonObject { ["$asset"] = 1 }, new JsonObject { ["$asset"] = 5 });
+        holder["fields"]!["ownChild"] = new JsonObject { ["$transform"] = 1 };
+        holder["fields"]!["markedRoot"] = new JsonObject { ["$asset"] = 5 };
         Save(directory, 1, PrefabPlan("Crate", Obj("Crate", null, true, crate), Obj("Lid", 0, true)));
         Save(directory, 2, PrefabPlan("Dormant", Obj("Dormant", null, false)));
-        Save(directory, 4, PrefabPlan("Holder", Obj("Holder", null, true, holder)));
+        var marker = ScriptComponent(typeof(PrefabMarker), new JsonObject { ["value"] = "17" });
+        Save(directory, 4, PrefabPlan("Holder", Obj("Holder", null, true, holder), Obj("HolderChild", 0, true)));
+        Save(directory, 5, PrefabPlan("MarkedCrate", Obj("MarkedCrate", null, true, marker)));
         var assets = new JsonArray
         {
             new JsonObject { ["type"] = "TextAsset", ["name"] = "notes", ["file"] = data, ["offset"] = 0, ["length"] = 5 },
             Prefab("Crate", 1), Prefab("Dormant", 2),
             new JsonObject { ["type"] = "UnplannedPrefab", ["name"] = "Broken", ["error"] = "Broken: script Game:Nope: no layout" },
-            Prefab("Holder", 4),
+            Prefab("Holder", 4), Prefab("MarkedCrate", 5),
         };
         var entries = new JsonArray
         {
             Entry("prefabs/crate", "GameObject", 1), Entry("prefabs/dormant", "GameObject", 2),
             Entry("broken/prefab", "GameObject", 3), Entry("prefabs/holder", "GameObject", 4), Entry("text/notes", "TextAsset", 0),
+            Entry("prefabs/marked", "GameObject", 5),
         };
         return PlanHarness.WriteJson(directory, entries, assets);
     }
@@ -148,14 +166,30 @@ internal static class PrefabResourceTests
 
     private static void PrefabsReferencePrefabs()
     {
-        var holder = Resources.Load<GameObject>("prefabs/holder")!.GetComponent<Holder>()!;
-        Require(ReferenceEquals(holder.crate, Resources.Load<GameObject>("prefabs/crate")), "a field naming another prefab binds that prefab's root");
+        var template = Resources.Load<GameObject>("prefabs/holder")!;
+        var holder = template.GetComponent<Holder>()!;
+        var crate = Resources.Load<GameObject>("prefabs/crate");
+        var marked = Resources.Load<GameObject>("prefabs/marked");
+        Require(ReferenceEquals(holder.crate, crate), "a GameObject field binds the other prefab root");
+        Require(crate is { name: "Crate" } && ReferenceEquals(holder.marker, marked!.GetComponent<PrefabMarker>())
+            && holder.marker is { value: 17 }, "external references retain the prefab asset and component");
+        Require(ReferenceEquals(holder.markedRoot, marked!.transform), "a Transform field naming a prefab binds that prefab's root transform");
+        Require(holder.crates.Count == 2 && ReferenceEquals(holder.crates[0], crate) && ReferenceEquals(holder.crates[1], marked),
+            "a list binds references to multiple prefab assets");
+        Require(ReferenceEquals(holder.ownChild, template.transform.GetChild(0)), "an internal reference binds to its prefab hierarchy");
+        var clone = UnityEngine.Object.Instantiate(template);
+        var clonedHolder = clone.GetComponent<Holder>()!;
+        Require(ReferenceEquals(clonedHolder.crate, crate) && ReferenceEquals(clonedHolder.marker, holder.marker),
+            "instantiation keeps external prefab references pointing at their assets");
+        Require(clonedHolder.crates.Count == 2 && ReferenceEquals(clonedHolder.crates[0], crate) && ReferenceEquals(clonedHolder.crates[1], marked),
+            "instantiation keeps external references in lists");
+        Require(ReferenceEquals(clonedHolder.ownChild, clone.transform.GetChild(0)), "instantiation remaps internal references to the clone");
     }
 
     private static void LoadAllFiltersByFolderAndType()
     {
         var all = Resources.LoadAll<GameObject>("prefabs");
-        Require(all.Select(value => value.name).OrderBy(name => name).SequenceEqual(["Crate", "Dormant", "Holder"]), "LoadAll<GameObject> lists the prefabs of a folder");
+        Require(all.Select(value => value.name).OrderBy(name => name).SequenceEqual(["Crate", "Dormant", "Holder", "MarkedCrate"]), "LoadAll<GameObject> lists the prefabs of a folder");
         Require(Resources.LoadAll<Crate>("prefabs") is [{ name: "Crate" }], "LoadAll of a component type lists the roots that have one");
     }
 

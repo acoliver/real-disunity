@@ -1,4 +1,73 @@
 #[test]
+fn first_drawable_request_accepts_only_an_exact_queued_generation_once() {
+    let mut host = host();
+    host.apply(RetainedUpdate::Camera {
+        convention: worldrunner_camera::ViewConvention::RIGHT_HANDED,
+        pose: crate::tests::options().pose,
+        lens: crate::tests::options().camera,
+    })
+    .unwrap();
+    assert_eq!(host.accepted_generation(), 1);
+    assert_eq!(host.ready_generation(), 0);
+    assert_eq!(
+        host.request_first_presented_drawable(0),
+        Err(crate::FirstPresentedDrawableRequestError::AlreadyPresented { generation: 0 })
+    );
+    assert_eq!(
+        host.request_first_presented_drawable(2),
+        Err(crate::FirstPresentedDrawableRequestError::UnknownGeneration { generation: 2 })
+    );
+    host.request_first_presented_drawable(1).unwrap();
+    assert_eq!(
+        host.request_first_presented_drawable(1),
+        Err(crate::FirstPresentedDrawableRequestError::AlreadyPending)
+    );
+    host.render.captures.cancel();
+    host.take_capture_event();
+}
+
+#[test]
+fn first_drawable_rejects_unknown_and_exiting_requests() {
+    let mut host = host();
+    assert_eq!(
+        host.request_first_presented_drawable(1),
+        Err(crate::FirstPresentedDrawableRequestError::UnknownGeneration { generation: 1 })
+    );
+    host.apply(RetainedUpdate::Camera {
+        convention: worldrunner_camera::ViewConvention::RIGHT_HANDED,
+        pose: crate::tests::options().pose,
+        lens: crate::tests::options().camera,
+    })
+    .unwrap();
+    host.apply(RetainedUpdate::Camera {
+        convention: worldrunner_camera::ViewConvention::RIGHT_HANDED,
+        pose: crate::tests::options().pose,
+        lens: crate::tests::options().camera,
+    })
+    .unwrap();
+    host.request_first_presented_drawable(1).unwrap();
+    host.request_exit();
+    assert_eq!(
+        host.request_first_presented_drawable(2),
+        Err(crate::FirstPresentedDrawableRequestError::Exiting)
+    );
+}
+#[test]
+fn first_drawable_rejects_a_generation_older_than_publication() {
+    let mut host = host();
+    host.render.readiness.accepted = 2;
+    host.accepted_generation = 2;
+    host.published.generation = 2;
+    assert_eq!(
+        host.request_first_presented_drawable(1),
+        Err(crate::FirstPresentedDrawableRequestError::StaleGeneration {
+            generation: 1,
+            published: 2,
+        })
+    );
+}
+
+#[test]
 fn recipe_admission_is_bounded_and_cancelled_reservations_release_on_delivery() {
     let mut host = host();
     let hdr = || {
@@ -18,13 +87,13 @@ fn recipe_admission_is_bounded_and_cancelled_reservations_release_on_delivery() 
         host.request_capture_recipe(0, hdr()),
         Err(CaptureRequestError::RecipeBudget { .. })
     ));
-    assert_eq!(host.captures.outstanding.len(), 1);
-    host.captures.cancel();
-    assert!(!host.captures.reservations.is_empty());
+    assert_eq!(host.render.captures.outstanding.len(), 1);
+    host.render.captures.cancel();
+    assert!(!host.render.captures.reservations.is_empty());
     assert!(
-        matches!(host.captures.take_event(), Some(RetainedEvent::Capture { id: actual, outcome: RetainedCaptureOutcome::Cancelled, .. }) if actual == id)
+        matches!(host.take_capture_event(), Some(RetainedEvent::Capture { id: actual, outcome: RetainedCaptureOutcome::Cancelled, .. }) if actual == id)
     );
-    assert!(host.captures.reservations.is_empty());
+    assert!(host.render.captures.reservations.is_empty());
     host.request_capture_recipe(0, hdr()).unwrap();
 }
 
@@ -68,13 +137,13 @@ fn requests_are_bounded_until_notification_delivery() {
         host.request_capture(0),
         Err(CaptureRequestError::BackPressure { limit: 2 })
     );
-    host.captures.cancel();
+    host.render.captures.cancel();
     assert_eq!(
         host.request_capture(0),
         Err(CaptureRequestError::BackPressure { limit: 2 })
     );
     assert!(
-        matches!(host.captures.take_event(), Some(RetainedEvent::Capture {
+        matches!(host.take_capture_event(), Some(RetainedEvent::Capture {
         id, generation: 0, outcome: RetainedCaptureOutcome::Cancelled,
     }) if id == first)
     );
@@ -94,7 +163,7 @@ fn unknown_superseded_and_exiting_requests_are_typed() {
         lens: crate::tests::options().camera,
     })
     .unwrap();
-    host.readiness.publish_front();
+    host.publish_front();
     assert_eq!(
         host.request_capture(0),
         Err(CaptureRequestError::Superseded {
@@ -181,8 +250,8 @@ fn accumulated_feature_output_is_refused_before_reserving_a_capture() {
         host.request_capture_recipe(1, recipe(2)),
         Err(CaptureRequestError::UnsupportedRecipe)
     );
-    assert!(host.captures.waiting.is_empty());
-    assert!(host.captures.reservations.is_empty());
+    assert!(host.render.captures.waiting.is_empty());
+    assert!(host.render.captures.reservations.is_empty());
     assert_eq!(host.request_capture_recipe(1, recipe(1)), Ok(0));
 }
 
@@ -202,7 +271,7 @@ fn feature_availability_uses_requested_generation_and_counts_native_storage() {
     let id = host
         .request_capture_recipe(1, make(CaptureOutput::SsrConfidence))
         .unwrap();
-    let reserved = host.captures.reservations[&id];
+    let reserved = host.render.captures.reservations[&id];
     let mut packed = make(CaptureOutput::SsrConfidence);
     packed.frame_samples = 4;
     assert_eq!(reserved, packed.storage_bytes(host.size).unwrap());
@@ -212,9 +281,9 @@ fn feature_availability_uses_requested_generation_and_counts_native_storage() {
                 .storage_bytes(host.size)
                 .unwrap()
     );
-    host.captures.cancel();
-    host.captures.take_event().unwrap();
-    assert!(host.captures.reservations.is_empty());
+    host.render.captures.cancel();
+    host.take_capture_event().unwrap();
+    assert!(host.render.captures.reservations.is_empty());
     host.size = [2048, 2048];
     host.request_capture_recipe(1, make(CaptureOutput::Normals))
         .unwrap();
@@ -280,7 +349,7 @@ fn ao_capture_budget_uses_requested_generations_native_format() {
     );
     let id = host.request_capture_recipe(1, make(2840)).unwrap();
     assert_eq!(id, 0);
-    assert_eq!(host.captures.reservations[&id], 2840);
+    assert_eq!(host.render.captures.reservations[&id], 2840);
 }
 
 #[test]
@@ -315,24 +384,35 @@ fn capture_completion_keeps_submitted_readiness_and_generation() {
         decals_total: 4,
         ..Default::default()
     };
-    host.captures.complete(
+    let generation = host.render.captures.waiting.front().unwrap().1;
+    host.render.captures.complete(
         id,
+        generation,
         &super::CaptureCompletion {
             frame: 7,
             time: std::time::Duration::ZERO,
             scene,
             temporal_history_reset: crate::TemporalHistoryReset::CameraCut,
         },
+        crate::RetainedCaptureSample {
+            frame: 7,
+            ordinal: 0,
+            renderer_generation: 0,
+            scene_submission: 11,
+            submission: 11,
+        },
         image,
+        #[cfg(feature = "test-support")]
+        None,
     );
-    host.readiness.published = 1;
+    host.render.readiness.published = 1;
     let RetainedEvent::Capture {
         outcome: RetainedCaptureOutcome::Completed {
             frame, observation, ..
         },
         generation,
         ..
-    } = host.captures.take_event().unwrap()
+    } = host.take_capture_event().unwrap()
     else {
         panic!("completed capture")
     };
@@ -344,4 +424,154 @@ fn capture_completion_keeps_submitted_readiness_and_generation() {
         observation.temporal_history_reset,
         crate::TemporalHistoryReset::CameraCut
     );
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn paired_plain_accepts_exact_waiting_public_request_at_queued_generation() {
+    let mut host = host();
+    host.apply(RetainedUpdate::Camera {
+        convention: worldrunner_camera::ViewConvention::RIGHT_HANDED,
+        pose: crate::tests::options().pose,
+        lens: crate::tests::options().camera,
+    })
+    .unwrap();
+    assert_eq!(host.ready_generation(), 0);
+    let id = host.request_capture(1).unwrap();
+    assert!(host.render.captures.paired_plain_waiting(id, 1));
+    assert!(!host.render.captures.paired_plain_waiting(id, 0));
+    assert!(!host.render.captures.paired_plain_waiting(id + 1, 1));
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn paired_plain_rejects_geometry_origin_even_with_dependency_removed() {
+    let mut host = host();
+    let id = host.request_capture_with_geometry(0).unwrap();
+    assert!(host.render.captures.geometry.remove(&id));
+    assert!(!host.render.captures.paired_plain_waiting(id, 0));
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn paired_plain_rejects_recipe_origin_even_with_same_output() {
+    let mut host = host();
+    let recipe = RetainedCaptureRecipe::new(
+        1,
+        1,
+        CaptureJitter::None,
+        false,
+        vec![CaptureOutput::Srgb8],
+        u64::MAX,
+    )
+    .unwrap();
+    let id = host.request_capture_recipe(0, recipe).unwrap();
+    assert!(!host.render.captures.paired_plain_waiting(id, 0));
+    host.render.captures.recipes.remove(&id);
+    assert!(!host.render.captures.paired_plain_waiting(id, 0));
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn paired_plain_rejects_conflicting_duplicate_waiting_row() {
+    let mut host = host();
+    let id = host.request_capture(0).unwrap();
+    host.render.captures.waiting.push_back((id, 1, true));
+    assert!(!host.render.captures.paired_plain_waiting(id, 0));
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn paired_plain_requires_current_outstanding_tuple_without_pages() {
+    let mut host = host();
+    let id = host.request_capture(0).unwrap();
+    host.render.captures.waiting[0].2 = true;
+    assert!(!host.render.captures.paired_plain_waiting(id, 0));
+    host.render.captures.waiting[0].2 = false;
+    assert!(host.render.captures.paired_plain_waiting(id, 0));
+    host.render.captures.outstanding.insert(id, 1);
+    assert!(!host.render.captures.paired_plain_waiting(id, 0));
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn paired_plain_cannot_reappear_after_cancel_or_event_delivery() {
+    let mut host = host();
+    let cancelled = host.request_capture(0).unwrap();
+    host.render.captures.cancel();
+    host.render
+        .captures
+        .waiting
+        .push_back((cancelled, 0, false));
+    assert!(!host.render.captures.paired_plain_waiting(cancelled, 0));
+    // Even losing the queued notification cannot revive the origin marker.
+    let event = host.render.captures.events.pop_front().unwrap();
+    assert!(!host.render.captures.paired_plain_waiting(cancelled, 0));
+    host.render.captures.events.push_back(event);
+    host.render.captures.waiting.clear();
+    host.take_capture_event().unwrap();
+
+    let delivered = host.request_capture(0).unwrap();
+    let removed = host.render.captures.waiting.pop_front().unwrap();
+    host.render.captures.events.push_back(super::CaptureEvent {
+        id: delivered,
+        generation: 0,
+        outcome: RetainedCaptureOutcome::Cancelled,
+    });
+    host.take_capture_event().unwrap();
+    host.render.captures.waiting.push_back(removed);
+    host.render.captures.outstanding.insert(delivered, 0);
+    host.capture_counts.undelivered += 1;
+    assert!(!host.render.captures.paired_plain_waiting(delivered, 0));
+}
+
+fn route_recipe(samples: u32) -> RetainedCaptureRecipe {
+    RetainedCaptureRecipe::new(
+        1,
+        samples,
+        CaptureJitter::None,
+        false,
+        vec![CaptureOutput::Srgb8],
+        u64::MAX,
+    )
+    .unwrap()
+}
+
+#[test]
+fn paired_recipe_gate_classifies_waiting_accumulated_recipe() {
+    let mut host = host();
+    assert!(!host.render.captures.has_waiting_accumulated_recipe());
+    host.request_capture_recipe(0, route_recipe(1)).unwrap();
+    assert!(!host.render.captures.has_waiting_accumulated_recipe());
+    host.request_capture_recipe(0, route_recipe(2)).unwrap();
+    assert!(host.render.captures.has_waiting_accumulated_recipe());
+}
+
+#[test]
+fn paired_recipe_gate_sees_accumulated_after_plain_at_queued_generation() {
+    let mut host = host();
+    host.request_capture(0).unwrap();
+    host.apply(RetainedUpdate::Camera {
+        convention: worldrunner_camera::ViewConvention::RIGHT_HANDED,
+        pose: crate::tests::options().pose,
+        lens: crate::tests::options().camera,
+    })
+    .unwrap();
+    assert_eq!(host.ready_generation(), 0);
+    host.request_capture_recipe(1, route_recipe(2)).unwrap();
+    let waiting = host.render.captures.waiting.clone();
+    assert!(host.render.captures.has_waiting_accumulated_recipe());
+    assert_eq!(host.render.captures.waiting, waiting);
+    assert_eq!(host.ready_generation(), 0);
+}
+
+#[test]
+fn paired_recipe_gate_ignores_accumulated_metadata_without_waiting_row() {
+    let mut host = host();
+    let recipe = host.request_capture_recipe(0, route_recipe(2)).unwrap();
+    assert!(host.render.captures.has_waiting_accumulated_recipe());
+    assert_eq!(host.render.captures.waiting.pop_front().unwrap().0, recipe);
+    host.request_capture_recipe(0, route_recipe(1)).unwrap();
+    assert!(host.render.captures.recipes.contains_key(&recipe));
+    assert!(!host.render.captures.has_waiting_accumulated_recipe());
 }

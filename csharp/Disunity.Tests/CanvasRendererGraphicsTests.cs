@@ -7,6 +7,7 @@ using EngineObject = UnityEngine.Object;
 /// <summary>A CanvasRenderer sends its mesh's first sub-mesh and its texture's renderer identity to the native world.</summary>
 internal static class CanvasRendererGraphicsTests
 {
+    [ManagedTest("CanvasRendererGraphicsTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 183)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -36,7 +37,7 @@ internal static class CanvasRendererGraphicsTests
 
     private static CanvasRenderer NewRenderer() => DisunityHost.CreateGameObject().AddComponent<CanvasRenderer>();
 
-    private static unsafe (DisunityUiGraphicInfo Info, DisunityUiVertex[] Vertices) Read(CanvasRenderer renderer)
+    internal static unsafe (DisunityUiGraphicInfo Info, DisunityUiVertex[] Vertices) Read(CanvasRenderer renderer)
     {
         var info = new DisunityUiGraphicInfo();
         DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_renderer_geometry_read(DisunityHost.WorldHandle, renderer.Handle, &info, null, 0));

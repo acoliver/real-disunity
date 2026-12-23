@@ -494,3 +494,144 @@ fn rejects_variant_counts_the_shader_cannot_hold() {
         "{error}"
     );
 }
+
+/// The existing decoder fixture supplies populated object metadata. Replace its deliberately
+/// non-executable blob references with one player variant and a two-segment table.
+fn shader_for_writing() -> Shader {
+    let mut shader = decoded(false);
+    let vertex = &mut shader.parsed.sub_shaders[0].passes[0].programs.vertex;
+    vertex.sub_programs.clear();
+    vertex.player_sub_programs = vec![vec![PlayerSubProgram {
+        blob_index: 0,
+        keyword_indices: vec![1],
+        requirements: 0x1234_5678_0000,
+        gpu_program_type: worldrunner_unity_serialized::shader_records::SPIRV_PROGRAM,
+    }]];
+    vertex.parameter_blob_indices = vec![vec![1]];
+    shader.compiled.platforms = vec![18, 4];
+    shader
+}
+
+fn chunk_words(words: &[u32]) -> Vec<u8> {
+    words.iter().copied().flat_map(u32::to_le_bytes).collect()
+}
+
+fn authored_chunks() -> Vec<Vec<Vec<u8>>> {
+    use worldrunner_unity_serialized::shader_records::RECORD_VERSION;
+
+    // The first chunk has a table and a populated parameter record. The other chunk holds
+    // the program record. Its code bytes are opaque to this test and need no GPU.
+    let first = chunk_words(&[
+        2,
+        0,
+        312,
+        1,
+        28,
+        36,
+        0,
+        RECORD_VERSION,
+        0,
+        1,
+        4,
+        u32::from_le_bytes(*b"_Tex"),
+        0,
+        0x0800_0002,
+        0x0800_0003,
+        4,
+    ]);
+    let mut second = chunk_words(&[RECORD_VERSION, 25, 0, 0, 0, 0, 0, 270]);
+    second.extend((0..=255u8).chain(0..14));
+    second.extend([0; 10]); // Code padding and an empty bind channel table.
+    vec![vec![first, second], vec![vec![0; 4]]]
+}
+
+#[test]
+fn writes_shader_object_with_populated_metadata_and_segmented_chunks() {
+    let source = shader_for_writing();
+    let chunks = authored_chunks();
+    for big_endian in [false, true] {
+        let bytes = source.write_object(&chunks, big_endian).unwrap();
+        // decode_one uses FileContents/ObjectData and finds the object in the resulting file.
+        let read: Shader = decode_one(ClassId::SHADER, bytes.clone(), big_endian).unwrap();
+        let tables = &read.compiled;
+        assert_eq!(tables.platforms, source.compiled.platforms);
+        assert_eq!(tables.stage_counts, source.compiled.stage_counts);
+        assert_eq!(tables.decompressed_lengths, [vec![64, 312], vec![4]]);
+        let [first, second] = tables.compressed_lengths[0][..] else {
+            panic!("first platform must have two compressed chunks");
+        };
+        let [third] = tables.compressed_lengths[1][..] else {
+            panic!("second platform must have one compressed chunk");
+        };
+        assert_eq!(tables.offsets, [vec![0, first], vec![first + second]]);
+        assert_eq!(tables.blob.len(), (first + second + third) as usize);
+        for (platform, expected) in chunks.iter().enumerate() {
+            assert_eq!(&tables.platform_chunks(&bytes, platform).unwrap(), expected);
+        }
+        let mut expected = source.clone();
+        expected.compiled = tables.clone();
+        assert_eq!(read, expected);
+    }
+}
+
+#[test]
+fn writes_shader_object_with_a_platform_without_chunks() {
+    let shader = shader_for_writing();
+    let mut chunks = authored_chunks();
+    chunks[1].clear();
+    let bytes = shader.write_object(&chunks, false).unwrap();
+    let read: Shader = decode_one(ClassId::SHADER, bytes.clone(), false).unwrap();
+    assert!(read.compiled.offsets[1].is_empty());
+    assert!(read.compiled.platform_chunks(&bytes, 1).unwrap().is_empty());
+}
+
+#[test]
+fn rejects_incoherent_shader_payloads() {
+    let shader = shader_for_writing();
+    let mut chunks = authored_chunks();
+    assert!(shader.write_object(&chunks[..1], false).is_err());
+    chunks[0][1].pop();
+    assert!(matches!(
+        shader.write_object(&chunks, false),
+        Err(SerializedError::InvalidShaderProgram { .. })
+    ));
+    let mut chunks = authored_chunks();
+    chunks[0].clear();
+    assert!(shader.write_object(&chunks, false).is_err());
+
+    let chunks = authored_chunks();
+    let mut shader = shader;
+    let vertex = &mut shader.parsed.sub_shaders[0].passes[0].programs.vertex;
+    vertex.parameter_blob_indices[0][0] = 2;
+    assert!(shader.write_object(&chunks, false).is_err());
+    let vertex = &mut shader.parsed.sub_shaders[0].passes[0].programs.vertex;
+    vertex.parameter_blob_indices.clear();
+    assert!(shader.write_object(&chunks, false).is_err());
+}
+
+#[test]
+fn rejects_shader_shapes_that_cannot_be_preserved() {
+    let chunks = authored_chunks();
+    let mut shader = shader_for_writing();
+    shader.compiled.stage_counts.pop();
+    assert!(shader.write_object(&chunks, false).is_err());
+
+    let mut shader = shader_for_writing();
+    shader.parsed.sub_shaders[0].passes[0].state.blend.pop();
+    assert!(shader.write_object(&chunks, false).is_err());
+
+    let mut shader = shader_for_writing();
+    shader.parsed.sub_shaders[0].passes[0]
+        .state
+        .depth
+        .test
+        .property = Some("<noninit>".into());
+    assert!(shader.write_object(&chunks, false).is_err());
+
+    let mut shader = shader_for_writing();
+    shader.parsed.sub_shaders[0].passes[0]
+        .programs
+        .vertex
+        .sub_programs = expected_program().sub_programs;
+    assert!(shader.write_object(&chunks, false).is_err());
+}

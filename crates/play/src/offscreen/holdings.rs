@@ -13,17 +13,34 @@ const LISTED: usize = 12;
 pub(super) fn describe(runtime: &ProgramRuntime) -> Vec<String> {
     lines(
         &runtime.holdings(),
-        (
-            runtime.budget().0,
-            runtime.live_bytes(),
-            runtime.peak_bytes(),
-        ),
+        HeldBytes {
+            budget: runtime.budget().0,
+            viewer: runtime.viewer_bytes(),
+            live: runtime.live_bytes(),
+            peak: runtime.peak_bytes(),
+        },
     )
 }
 
-fn lines(holdings: &[Holding], (budget, live, peak): (u64, u64, u64)) -> Vec<String> {
+/// The runtime's byte budget, the bytes the viewer holds on the same device (admission takes
+/// them off the budget), the bytes it holds now and the most it has held.
+#[derive(Clone, Copy)]
+struct HeldBytes {
+    budget: u64,
+    viewer: u64,
+    live: u64,
+    peak: u64,
+}
+
+fn lines(holdings: &[Holding], held: HeldBytes) -> Vec<String> {
+    let HeldBytes {
+        budget,
+        viewer,
+        live,
+        peak,
+    } = held;
     let mut lines = vec![format!(
-        "budget {budget} bytes, held {live}, peak {peak}, listed {}",
+        "budget {budget} bytes, viewer {viewer}, held {live}, peak {peak}, listed {}",
         holdings.iter().map(|holding| holding.bytes).sum::<u64>()
     )];
     let mut totals: BTreeMap<&str, (usize, u64)> = BTreeMap::new();
@@ -73,9 +90,17 @@ mod tests {
             holding("mesh", "", 5, 1000, 400),
         ];
         assert_eq!(
-            lines(&holdings, (4096, 1416, 2000)),
+            lines(
+                &holdings,
+                HeldBytes {
+                    budget: 4096,
+                    viewer: 512,
+                    live: 1416,
+                    peak: 2000,
+                },
+            ),
             [
-                "budget 4096 bytes, held 1416, peak 2000, listed 1416",
+                "budget 4096 bytes, viewer 512, held 1416, peak 2000, listed 1416",
                 "mesh: 5 allocations, 1000 bytes",
                 "render texture: 5 allocations, 416 bytes",
                 "  render texture 8x8x1 R16Float 1 mips: 3 allocations, 384 bytes, largest 128",

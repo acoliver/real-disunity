@@ -19,11 +19,11 @@
 
 #[path = "contour.rs"]
 mod contour;
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use worldrunner_render_plan::SceneBlendKind;
 
 use wgpu::{BindGroupLayout, Device, FrontFace, ShaderStages, TextureFormat};
 use worldrunner_render_program::binding::{
@@ -194,8 +194,8 @@ pub(crate) fn material_bindings_of(geometry: GeometryLayout) -> Vec<ResourceBind
 
 /// What the shader reads from the frame group, set 0: terrain's bindings and the previous-frame
 /// block that the velocity contexts' vertex stage reads.
-fn object_frame_bindings() -> ResourceLayout {
-    let mut bindings = frame_bindings().bindings;
+fn object_frame_bindings(limits: &wgpu::Limits, source: &str) -> ResourceLayout {
+    let mut bindings = frame_bindings(limits, source).bindings;
     bindings.push(declare(
         BindingAddress { set: 0, binding: 6 },
         semantic::PREVIOUS_FRAME,
@@ -207,19 +207,31 @@ fn object_frame_bindings() -> ResourceLayout {
     ResourceLayout::new(bindings)
 }
 
+/// The set 0 bindings an object program with `source` declares, for the stock digest test.
+#[cfg(test)]
+pub(crate) fn frame_bindings_for_digest(limits: &wgpu::Limits, source: &str) -> ResourceLayout {
+    object_frame_bindings(limits, source)
+}
+
+/// The stored shader text of a [`Description`]: an object context's [`StoredText`], or the
+/// celestial mesh text, which is not an object context.
+#[derive(Clone)]
+pub(crate) enum DescriptionText {
+    Object(crate::object::contexts::StoredText),
+    Celestial(Arc<str>),
+}
+
 /// Everything a context's programs are built from.
 #[derive(Clone)]
 pub(crate) struct Description {
     pub device: Device,
-    pub source: Rc<str>,
+    pub text: DescriptionText,
     pub colors: Vec<TextureFormat>,
     pub samples: u32,
     pub front_face: FrontFace,
     /// How the pass shares its depth with the prepass: the representation, test and stencil
     /// state of every object pipeline.
     pub depth: DepthMode,
-    /// Whether the pass writes the object-motion residual, which adds the third vertex buffer.
-    pub previous_transforms: bool,
     /// The SCENE_* override constants of the fragment stage.
     pub constants: Vec<(&'static str, f64)>,
     pub frame: BindGroupLayout,
@@ -229,11 +241,30 @@ pub(crate) struct Description {
     pub entry: Entry,
 }
 
+impl Description {
+    /// The stored shader source before decal and skin composition.
+    pub(crate) fn source(&self) -> &str {
+        match &self.text {
+            DescriptionText::Object(stored) => stored.source(),
+            DescriptionText::Celestial(source) => source,
+        }
+    }
+
+    /// Whether the pass writes the object-motion residual.
+    pub(crate) fn previous_transforms(&self) -> bool {
+        match &self.text {
+            DescriptionText::Object(stored) => stored.previous_transforms(),
+            DescriptionText::Celestial(_) => false,
+        }
+    }
+}
+
 /// The entry points a context's programs are made from.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Entry {
     /// The forward pass: the shared vertex entry point and the key's fragment entry point.
     Forward,
+    Blend(SceneBlendKind, bool),
     /// Read-only Equal-depth visible IDs, without stencil ownership or lighting.
     Contour,
     /// The shadow casters: a depth-only pass into a directional map, drawn with the caster entry
@@ -271,7 +302,7 @@ static CONTEXTS: AtomicU64 = AtomicU64::new(0);
 
 /// The object programs of one `ScenePipelines`: made on first use, one per pipeline key.
 #[derive(Clone)]
-pub(crate) struct Context(Rc<ContextState>);
+pub(crate) struct Context(Arc<ContextState>);
 
 struct ContextState {
     id: u64,
@@ -279,15 +310,19 @@ struct ContextState {
     family: Family,
     screen: Option<Screen>,
     contour_layout: Option<BindGroupLayout>,
-    contour: RefCell<Option<Context>>,
-    contour_groups: RefCell<BTreeMap<u8, wgpu::BindGroup>>,
-    vertex: RefCell<BTreeMap<GeometryLayout, StageProgram>>,
-    programs: RefCell<BTreeMap<(GeometryLayout, FeatureSet), GraphicsProgram>>,
+    contour: parking_lot::RwLock<Option<Context>>,
+    blends: parking_lot::RwLock<BTreeMap<(SceneBlendKind, bool), Context>>,
+    contour_groups: parking_lot::RwLock<BTreeMap<u8, wgpu::BindGroup>>,
+    contour_counts: parking_lot::RwLock<BTreeMap<u8, worldrunner_render_gpu::census::CensusEntry>>,
+    vertex: parking_lot::RwLock<BTreeMap<GeometryLayout, StageProgram>>,
+    programs: parking_lot::RwLock<BTreeMap<(GeometryLayout, FeatureSet), GraphicsProgram>>,
+    /// Set only by tests that compare depth-only casters with fragment casters.
+    keep_fragments: std::sync::atomic::AtomicBool,
 }
 
 /// A context that does not keep its programs alive.
 #[derive(Clone, Debug)]
-pub(crate) struct WeakContext(std::rc::Weak<ContextState>);
+pub(crate) struct WeakContext(std::sync::Weak<ContextState>);
 
 impl WeakContext {
     pub(crate) fn alive(&self) -> bool {
@@ -299,28 +334,40 @@ impl std::fmt::Debug for Context {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Context")
             .field("id", &self.0.id)
-            .field("programs", &self.0.programs.borrow().len())
+            .field("programs", &self.0.programs.read().len())
             .finish_non_exhaustive()
     }
 }
 
 impl Context {
     pub(crate) fn new(description: Description, family: &Family) -> Self {
+        if let DescriptionText::Object(stored) = &description.text
+            && let Some(expected) = stored.entry()
+        {
+            assert_eq!(
+                crate::object::contexts::EntryClass::of(&description.entry),
+                expected,
+                "context entry must match its recorded inputs"
+            );
+        }
         let screen = description
             .screen
             .as_ref()
-            .and_then(|_| Screen::of(&description.source));
-        Self(Rc::new(ContextState {
+            .and_then(|_| Screen::of(description.source()));
+        Self(Arc::new(ContextState {
             id: CONTEXTS.fetch_add(1, Ordering::Relaxed),
             contour_layout: matches!(description.entry, Entry::Contour)
                 .then(|| contour::layout(&description.device)),
-            contour: RefCell::default(),
-            contour_groups: RefCell::default(),
+            contour: parking_lot::RwLock::default(),
+            blends: parking_lot::RwLock::default(),
+            contour_groups: parking_lot::RwLock::default(),
+            contour_counts: parking_lot::RwLock::default(),
             description,
             family: family.clone(),
             screen,
-            vertex: RefCell::default(),
-            programs: RefCell::default(),
+            vertex: parking_lot::RwLock::default(),
+            programs: parking_lot::RwLock::default(),
+            keep_fragments: std::sync::atomic::AtomicBool::new(false),
         }))
     }
 
@@ -330,12 +377,97 @@ impl Context {
         matches!(self.0.description.entry, Entry::Caster(_))
     }
 
+    pub(crate) fn blend(&self, kind: SceneBlendKind, depth_write: bool) -> Self {
+        self.0
+            .blends
+            .write()
+            .entry((kind, depth_write))
+            .or_insert_with(|| {
+                use crate::object::contexts::{ObjectContextInputs, StoredText, TextOrigin};
+                let mut description = self.0.description.clone();
+                description.text = match &description.text {
+                    DescriptionText::Object(stored) => match stored.origin() {
+                        TextOrigin::Inputs(ObjectContextInputs::Alpha(alpha)) => {
+                            DescriptionText::Object(StoredText::built(ObjectContextInputs::Blend {
+                                alpha: *alpha,
+                                kind,
+                                depth_write,
+                            }))
+                        }
+                        TextOrigin::Inputs(other) => {
+                            panic!("blend of a non-alpha context: {other:?}")
+                        }
+                        #[cfg(test)]
+                        TextOrigin::Verbatim(_) => description.text.clone(),
+                    },
+                    DescriptionText::Celestial(_) => panic!("blend of a celestial context"),
+                };
+                description.entry = Entry::Blend(kind, depth_write);
+                description.colors.truncate(1);
+                Self::new(description, &self.0.family)
+            })
+            .clone()
+    }
+
+    /// Makes every caster draw of the context use the coverage fragment stage.
+    #[cfg(test)]
+    pub(crate) fn keep_fragments_for_test(&self) {
+        self.0.keep_fragments.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the casters of the context may draw without a fragment stage.
+    pub(crate) fn casts_depth_only(&self) -> bool {
+        !self.0.keep_fragments.load(Ordering::Relaxed)
+    }
+
+    /// The recorded inputs of this context; panics on test verbatim texts and celestial contexts.
+    #[cfg(test)]
+    pub(crate) fn inputs(&self) -> crate::object::contexts::ObjectContextInputs {
+        match &self.0.description.text {
+            DescriptionText::Object(stored) => stored.inputs(),
+            DescriptionText::Celestial(_) => panic!("celestial contexts have no object inputs"),
+        }
+    }
+
+    /// The source this context stores, before the decal and skin composition of `vertex`.
+    #[cfg(test)]
+    pub(crate) fn stored_source(&self) -> &str {
+        self.0.description.source()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn entry(&self) -> Entry {
+        self.0.description.entry
+    }
+
+    #[cfg(test)]
+    pub(crate) fn screen(&self) -> Option<Screen> {
+        self.0.screen
+    }
+
+    #[cfg(test)]
+    pub(crate) fn writes_previous_transforms(&self) -> bool {
+        self.0.description.previous_transforms()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_stock_forward_program(&self, layout: &BindGroupLayout) -> bool {
+        matches!(self.0.description.entry, Entry::Forward)
+            && self.0.description.frame == *layout
+            && !self
+                .0
+                .description
+                .source()
+                .contains(crate::draw::local_light_diagnostics::HISTOGRAM_SHADER_MARKER)
+            && !self.0.programs.read().is_empty()
+    }
+
     pub(crate) fn id(&self) -> u64 {
         self.0.id
     }
 
     pub(crate) fn downgrade(&self) -> WeakContext {
-        WeakContext(Rc::downgrade(&self.0))
+        WeakContext(Arc::downgrade(&self.0))
     }
 
     pub(crate) fn family(&self) -> &Family {
@@ -349,7 +481,7 @@ impl Context {
     /// Whether the pass the context draws into writes the object-motion residual, so that its
     /// pipelines read the previous-instance buffer.
     pub(crate) fn previous_transforms(&self) -> bool {
-        self.0.description.previous_transforms
+        self.0.description.previous_transforms()
     }
 
     /// The pass the context draws into.
@@ -397,8 +529,14 @@ impl Context {
                 alpha_to_coverage: key.alpha_to_coverage(description.samples),
             },
         );
-        if matches!(description.entry, Entry::Contour) {
-            state = contour::state(state);
+        match description.entry {
+            Entry::Contour => state = contour::state(state),
+            Entry::Blend(kind, depth_write) => {
+                state.depth.as_mut().expect("blend depth test").write = depth_write;
+                state.colors[0].as_mut().expect("blend colour").blend =
+                    Some(super::blend::blend_state(kind));
+            }
+            _ => {}
         }
         state
     }
@@ -408,7 +546,7 @@ impl Context {
         let mut sets = vec![ExternalSet {
             set: 0,
             layout: description.frame.clone(),
-            bindings: object_frame_bindings(),
+            bindings: object_frame_bindings(&description.device.limits(), description.source()),
         }];
         if let Some(layout) = &self.0.contour_layout {
             sets.push(ExternalSet {
@@ -421,7 +559,7 @@ impl Context {
             sets.push(ExternalSet {
                 set: 2,
                 layout: shadow.clone(),
-                bindings: object_shadow_bindings(&description.source),
+                bindings: object_shadow_bindings(description.source()),
             });
         }
         if let (Some(layout), Some(screen)) = (&description.screen, self.0.screen) {
@@ -436,19 +574,23 @@ impl Context {
 
     /// The vertex stage every key of `geometry` shares, parsed once per context.
     fn vertex(&self, geometry: GeometryLayout) -> Result<StageProgram, ProgramError> {
-        if let Some(vertex) = self.0.vertex.borrow().get(&geometry) {
+        if let Some(vertex) = self.0.vertex.read().get(&geometry) {
             return Ok(vertex.clone());
         }
+        let source = crate::draw::decals::shader_source(
+            self.0.description.source(),
+            &self.0.description.device.limits(),
+        );
         let source: Arc<str> = if geometry.is_skinned() {
-            Arc::from(skinned_source(&self.0.description.source))
+            Arc::from(skinned_source(&source))
         } else {
-            Arc::from(&*self.0.description.source)
+            Arc::from(source)
         };
         let vertex = StageProgram::new(
             StageModule {
                 source: StageSource::Wgsl(source),
                 entry_point: match self.0.description.entry {
-                    Entry::Forward | Entry::Contour => VERTEX_ENTRY,
+                    Entry::Forward | Entry::Contour | Entry::Blend(..) => VERTEX_ENTRY,
                     Entry::Caster(_) => CASTER_VERTEX,
                     Entry::Celestial => CELESTIAL_VERTEX,
                 }
@@ -457,8 +599,52 @@ impl Context {
             },
             declarations(geometry),
         )?;
-        self.0.vertex.borrow_mut().insert(geometry, vertex.clone());
+        self.0.vertex.write().insert(geometry, vertex.clone());
         Ok(vertex)
+    }
+
+    /// The program a pipeline index names, built on first use: the caster of a depth-only index
+    /// has no fragment stage.
+    ///
+    /// # Errors
+    /// As [`Self::program`].
+    pub(crate) fn program_at(
+        &self,
+        runtime: &ProgramRuntime,
+        index: usize,
+        geometry: GeometryLayout,
+    ) -> Result<GraphicsProgram, ProgramError> {
+        let key = crate::pipeline::material_key(index);
+        if crate::pipeline::depth_only(index) {
+            return self.depth_only_program(runtime, key, geometry);
+        }
+        self.program(runtime, key, geometry)
+    }
+
+    /// The caster of `key` for `geometry` with no fragment stage, built on first use. The vertex
+    /// stage is the one the caster with a fragment stage draws with.
+    fn depth_only_program(
+        &self,
+        runtime: &ProgramRuntime,
+        key: PipelineKey,
+        geometry: GeometryLayout,
+    ) -> Result<GraphicsProgram, ProgramError> {
+        assert!(
+            self.is_caster() && !key.masked && !key.sampling.is_impostor(),
+            "only an opaque caster has a form with no fragment stage"
+        );
+        let mut features = caster_key(key).features();
+        features.insert(FeatureId::new("DEPTH_ONLY"));
+        if let Some(program) = self.0.programs.read().get(&(geometry, features.clone())) {
+            return Ok(program.clone());
+        }
+        let vertex = self.vertex(geometry)?;
+        let program = runtime.vertex_only_program_in(&vertex, &self.external())?;
+        self.0
+            .programs
+            .write()
+            .insert((geometry, features), program.clone());
+        Ok(program)
     }
 
     /// The program of `key` for `geometry`, built on first use.
@@ -485,7 +671,7 @@ impl Context {
             });
         }
         let features = key.features();
-        if let Some(program) = self.0.programs.borrow().get(&(geometry, features.clone())) {
+        if let Some(program) = self.0.programs.read().get(&(geometry, features.clone())) {
             return Ok(program.clone());
         }
         let vertex = self.vertex(geometry)?;
@@ -493,12 +679,24 @@ impl Context {
         // stage reads the specialization constants.
         let mut constants = description.constants.clone();
         constants.extend(key.fragment_constants(description.samples));
+        if let Entry::Blend(kind, _) = description.entry {
+            constants.push((
+                "SCENE_ADDITIVE_BLEND",
+                f64::from(kind == SceneBlendKind::Additive),
+            ));
+            constants.push((
+                "SCENE_PREMULTIPLY_BLEND",
+                f64::from(kind == SceneBlendKind::Premultiplied),
+            ));
+        }
         let entry = match (description.entry, key.masked) {
             (Entry::Caster(_), true) => CASTER_MASKED,
             (Entry::Caster(_), false) => CASTER_OPAQUE,
             (Entry::Celestial, true) => CELESTIAL_MASKED,
             (Entry::Celestial, false) => CELESTIAL_OPAQUE,
             (Entry::Forward, _) => key.fragment_entry(),
+            (Entry::Blend(..), _) if key.relief => "fs_relief_blend",
+            (Entry::Blend(..), _) => "fs_blend",
             (Entry::Contour, _) => contour::entry(key),
         };
         let fragment = vertex
@@ -508,7 +706,7 @@ impl Context {
         let program = runtime.graphics_program_in(&vertex, &fragment, &self.external())?;
         self.0
             .programs
-            .borrow_mut()
+            .write()
             .insert((geometry, features), program.clone());
         Ok(program)
     }

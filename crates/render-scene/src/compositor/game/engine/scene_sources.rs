@@ -1,8 +1,7 @@
 //! What the engine builds terrain resources from: the scene's resident textures and its terrain,
 //! as the frame in flight lends them, and the products kept until either changes.
 use super::terrain_arrays::MaterialArray;
-use std::rc::{Rc, Weak};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use worldrunner_render_plan::SceneTerrain;
 
 /// The resident scene a frame lends the engine. Both parts are shared snapshots: the texture
@@ -10,7 +9,7 @@ use worldrunner_render_plan::SceneTerrain;
 /// the scene's own shared terrain.
 #[derive(Clone, Debug)]
 pub(crate) struct SceneSources {
-    pub(crate) textures: Rc<[wgpu::Texture]>,
+    pub(crate) textures: Arc<[wgpu::Texture]>,
     pub(crate) terrain: Option<Arc<SceneTerrain>>,
 }
 
@@ -25,13 +24,13 @@ struct SourceKey {
 impl SourceKey {
     fn of(sources: &SceneSources) -> Self {
         Self {
-            textures: Rc::downgrade(&sources.textures),
+            textures: Arc::downgrade(&sources.textures),
             terrain: sources.terrain.as_ref().map(Arc::downgrade),
         }
     }
 
     fn same_textures(&self, sources: &SceneSources) -> bool {
-        Weak::ptr_eq(&self.textures, &Rc::downgrade(&sources.textures))
+        Weak::ptr_eq(&self.textures, &Arc::downgrade(&sources.textures))
     }
 
     fn same_terrain(&self, sources: &SceneSources) -> bool {

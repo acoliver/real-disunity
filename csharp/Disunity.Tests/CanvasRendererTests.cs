@@ -8,6 +8,7 @@ using EngineObject = UnityEngine.Object;
 /// material references, counts, inherited alpha, cloning, the loader and script fields.</summary>
 internal static class CanvasRendererTests
 {
+    [ManagedTest("CanvasRendererTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 181)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -47,7 +48,7 @@ internal static class CanvasRendererTests
         Ensure(!renderer.hasRectClipping && renderer.clippingSoftness == Vector2.zero, "no clipping");
         Ensure(renderer.materialCount == 0 && renderer.popMaterialCount == 0, "no materials");
         Ensure(renderer.GetMesh() is null && renderer.GetMaterial() is null && renderer.GetMaterial(0) is null && renderer.GetPopMaterial(0) is null, "nothing assigned");
-        Ensure(renderer.absoluteDepth == -1 && renderer.relativeDepth == -1, "depths are -1 because nothing batches");
+        Ensure(renderer.absoluteDepth == -1 && renderer.relativeDepth == -1, "a renderer without a canvas has no depth");
         Ensure(renderer.gameObject.GetComponent<CanvasRenderer>() == renderer, "GetComponent finds it");
         var raised = 0;
         CanvasRenderer.OnRequestRebuild handler = () => raised++;
@@ -214,6 +215,45 @@ internal static class CanvasRendererTests
         renderer.SetMaterial(game, 0);
         renderer.SetMaterial(null, 0);
         Ensure(UiDraws().Single().material == 0, "clearing slot 0 clears the world material");
+        CheckCameraDrawScale(renderer);
+    }
+
+    private static void CheckCameraDrawScale(CanvasRenderer renderer)
+    {
+        DisunityHost.SetViewport(80, 40);
+        var canvas = renderer.transform.parent!.gameObject.GetComponent<Canvas>()!;
+        var first = Camera.allCameras.Single();
+        first.orthographic = true;
+        first.orthographicSize = 3;
+        canvas.renderMode = RenderMode.ScreenSpaceCamera;
+        canvas.worldCamera = first;
+        var mismatches = new List<string>();
+        void CheckScale(string step, float expected)
+        {
+            Canvas.ForceUpdateCanvases();
+            var draw = UiDraws().Single();
+            Console.WriteLine($"{step}: camera {draw.canvas_camera_slot}:{draw.canvas_camera_generation} scale {draw.canvas_world_per_pixel} expected {expected}");
+            if (MathF.Abs(draw.canvas_world_per_pixel - expected) > 1e-6f || !float.IsFinite(draw.canvas_world_per_pixel))
+                mismatches.Add(step);
+        }
+        CheckScale("assigned", 0.15f);
+        first.orthographicSize = 6;
+        CheckScale("zoom", 0.30f);
+        var second = DisunityHost.CreateGameObject().AddComponent<Camera>();
+        second.orthographic = true;
+        second.orthographicSize = 4;
+        canvas.worldCamera = second;
+        CheckScale("rebound", 0.20f);
+        first.orthographicSize = 9;
+        CheckScale("former camera", 0.20f);
+        canvas.sortingOrder = 3;
+        canvas.planeDistance = 30;
+        second.orthographicSize = 8;
+        CheckScale("zoom after property edits", 0.40f);
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        second.orthographicSize = 7;
+        CheckScale("overlay", 0);
+        Ensure(mismatches.Count == 0, "wrong camera scale in exported UI draw: " + string.Join(", ", mismatches));
     }
 
     private static void InheritedAlpha()

@@ -4,6 +4,7 @@ use worldrunner_render_gpu::configuration::{AllocationBudget, AllocationSet, Con
 use worldrunner_render_program::ids::{MeshId, TextureId};
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::properties::PropertyValue;
+use worldrunner_render_program::runtime::RuntimeStats;
 use worldrunner_render_program::unity::offscreen::frame::{
     OffscreenFrame, RenderDimension, RenderTextureSpec, SourceDimension, SourceTexture,
 };
@@ -35,6 +36,11 @@ impl Rig {
         Self::on(Gpu::new())
     }
 
+    /// A rig that uses native D32S8 when the adapter offers it.
+    pub fn with_stencil_formats() -> Self {
+        Self::on(Gpu::with_optional(wgpu::Features::DEPTH32FLOAT_STENCIL8))
+    }
+
     pub fn with_budget(budget: u64) -> Self {
         Self::on_with_budget(Gpu::new(), budget)
     }
@@ -56,7 +62,7 @@ impl Rig {
         )
         .unwrap();
         let reservation = renderer
-            .reserve::<()>(&limits, ProgramRuntime::arena_allocations(budget))
+            .reserve::<()>(&limits, ProgramRuntime::arena_allocations(budget), None)
             .unwrap();
         let arena = runtime.open_arena(reservation).unwrap();
         let state = OffscreenState::new(&runtime);
@@ -78,6 +84,14 @@ impl Rig {
             .map_err(|refusal| refusal.error)
     }
 
+    pub fn finish_builds(&self, before: RuntimeStats) -> (u64, u64) {
+        let after = self.runtime.stats();
+        (
+            after.draws_prepared - before.draws_prepared,
+            after.bind_groups_built - before.bind_groups_built,
+        )
+    }
+
     /// Builds the frame, reads back `reads` after its operations, runs it as the one submission
     /// of a frame and returns the bytes of each read.
     pub fn run(
@@ -91,10 +105,14 @@ impl Rig {
             .map(|&(texture, mip, layer)| operations.read_back(texture, mip, layer))
             .collect::<Result<_, _>>()?;
         let authority = self.gpu.authority.clone();
-        let mut encoder = authority.begin(&self.gpu.device).unwrap();
+        let encoder = authority.begin(&self.gpu.device).unwrap();
         let admitted = operations.admit(&encoder)?;
-        admitted.encode(None, &mut encoder)?;
-        encoder.finish().submit().unwrap();
+        admitted
+            .prepare_authored(encoder)?
+            .submit()
+            .unwrap()
+            .index()
+            .unwrap();
         Ok(pending
             .into_iter()
             .map(|image| image.bytes(&self.gpu.device))
@@ -109,6 +127,7 @@ pub fn texture(id: u64, size: [u32; 2]) -> RenderTextureSpec {
         dimension: RenderDimension::D2,
         graphics_format: RGBA8,
         depth_bits: 0,
+        depth_stencil_format: 0,
         mips: 1,
         srgb: false,
         generation: 0,

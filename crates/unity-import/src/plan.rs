@@ -106,6 +106,14 @@ pub struct PlanCollider {
     pub shape: ColliderShape,
 }
 
+/// The sprite renderer's one material: a built-in name or a planned asset index.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum PlanSpriteMaterial {
+    Builtin(RendererMaterial),
+    Asset(usize),
+}
+
 #[derive(Debug, Serialize)]
 #[serde(tag = "type")]
 pub enum PlanComponent {
@@ -123,8 +131,16 @@ pub enum PlanComponent {
     SpriteRenderer {
         enabled: bool,
         sorting_order: i64,
-        material: RendererMaterial,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sorting_layer_id: Option<i32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rendering_layer_mask: Option<u32>,
+        material: PlanSpriteMaterial,
+        /// Project sprite index in `sprites`, mutually exclusive with `sprite_asset`.
         sprite: Option<usize>,
+        /// Built-player sprite index in the scene or resource `assets`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sprite_asset: Option<usize>,
         color: [f64; 4],
         flip_x: bool,
         flip_y: bool,
@@ -148,6 +164,7 @@ pub enum PlanComponent {
         pixel_perfect: bool,
         sorting_layer_id: i64,
         sorting_order: i64,
+        override_sorting: bool,
         target_display: i64,
     },
     Text {

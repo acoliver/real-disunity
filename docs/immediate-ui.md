@@ -41,15 +41,16 @@ Colours are linear straight-alpha RGBA in 0..=1. `set_color` and `set_alpha`
 replace the current modifier values. `push_modifier` saves the current values and
 multiplies them by a `UiColorModifier`; `pop_modifier` restores the saved values.
 `push_placement` shares that stack: `UiPlacement::Affine { scale, offset }` maps
-every later point `p` to `p * scale + offset`, with the scale about the list's
+every later point `p` to `p * scale + offset`, scaling each axis about the list's
 origin, so a window can be anchored to a point in the world. Nested affines
-compose (`scale = s1 * s2`, `offset = o1 + s1 * o2`) and `UiPlacement::Hidden`
-drops every draw below it, including nested placements. A placement keeps the
-current colour and alpha, and `push_modifier` keeps the current placement. Scale
-must be finite and positive and the offset finite, otherwise the push fails with
-`InvalidRect`. Clips pushed under a placement are placed with it, and stay in
-viewport pixels after the placement is popped. Text effects (shadow, outline,
-glow) fail with `PlacementTextEffect` under an `Affine` whose scale is not 1,
+compose component-wise (`scale = s1 * s2`, `offset = o1 + s1 * o2`).
+`UiPlacement::Hidden` drops every draw below it, including nested placements. A placement keeps the
+current colour and alpha, and `push_modifier` keeps the current placement. Clips
+pushed under a placement are placed with it, and stay in viewport pixels after
+the placement is popped. Both scale components must be finite and positive and
+the offset finite, otherwise the push fails with `InvalidRect`. Text effects
+(shadow, outline, glow) fail with
+`PlacementTextEffect` under an `Affine` whose scale differs from `(1, 1)`,
 because their sizes are screen pixels tied to the glyph raster.
 Clip and modifier stacks must be balanced at `finish`. Root entries cannot be
 popped. Border strips meet without overlapping translucent corners.
@@ -142,8 +143,11 @@ size returns `InvalidTextEffect`. Atlas and frame budgets retain their own named
 errors. Failed effects never downgrade to coverage. Measurement and line metrics
 exclude padding and effects.
 
-Printable ASCII, Latin-1 and LF/CR are supported. Missing glyphs and unsupported
-shaping fail explicitly. There is no font substitution, markup interpretation,
+Simple left-to-right scalars drawn one glyph each are supported: ASCII, Latin-1, Latin
+Extended, Greek, Cyrillic, general punctuation (quotes, dashes), currency, letterlike
+symbols, arrows, mathematical operators and common symbol blocks, plus LF/CR. Combining
+marks, joiners, bidirectional controls and right-to-left or complex scripts return
+`UnsupportedShaping`; a scalar the font lacks returns `MissingGlyph`. Both fail explicitly. There is no font substitution, markup interpretation,
 bidirectional text or ligature shaping. Horizontal GPOS pair advances and legacy
 kerning share the font book's line placement.
 

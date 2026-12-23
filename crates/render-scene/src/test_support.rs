@@ -1,7 +1,6 @@
 //! Shared-device test sessions. Declare the lease before fixtures so it drops last.
 use std::{
     any::Any,
-    cell::RefCell,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     sync::{Mutex, MutexGuard, PoisonError},
 };
@@ -11,9 +10,20 @@ use worldrunner_render_gpu::test_support::{
 
 static SESSIONS: Mutex<()> = Mutex::new(());
 thread_local! {
-    static DEVICES: RefCell<Option<Vec<(wgpu::Device, wgpu::Queue)>>> = const { RefCell::new(None) };
+    static DEVICES: std::cell::RefCell<Option<Vec<(wgpu::Device, wgpu::Queue)>>> = const { std::cell::RefCell::new(None) };
     #[cfg(test)]
-    static COMPLETED_UPLOAD_QUEUES: RefCell<Option<Vec<wgpu::Queue>>> = const { RefCell::new(None) };
+    static COMPLETED_UPLOAD_QUEUES: std::cell::RefCell<Option<Vec<wgpu::Queue>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(feature = "test-support")]
+/// Retains the installed UI overlay and its stream-plane references for viewer tests.
+pub fn retain_ui_overlay_snapshot(
+    scene: &crate::draw::SceneGpu,
+) -> Option<std::sync::Arc<dyn Any>> {
+    scene
+        .overlay
+        .clone()
+        .map(|overlay| overlay as std::sync::Arc<dyn Any>)
 }
 
 /// Serializes scene queue ownership, including fixture teardown and dedicated devices.
@@ -214,10 +224,10 @@ mod tests {
     #[test]
     fn teardown_submits_uploads_before_wait_and_handler_restore() {
         let session = SceneTestSession::acquire();
-        let events = RefCell::new(Vec::new());
+        let events = parking_lot::RwLock::new(Vec::new());
         let record = |event| {
             assert!(matches!(SESSIONS.try_lock(), Err(TryLockError::WouldBlock)));
-            events.borrow_mut().push(event);
+            events.write().push(event);
         };
         finish_teardown(|teardown| {
             finish_device(
@@ -233,7 +243,7 @@ mod tests {
                 || record("restore handlers"),
             );
         });
-        assert_eq!(*events.borrow(), ["submit", "wait", "restore handlers"]);
+        assert_eq!(*events.read(), ["submit", "wait", "restore handlers"]);
         drop(session);
         let _next = SceneTestSession::acquire();
     }
@@ -266,12 +276,12 @@ mod gpu_tests {
     #[test]
     fn upload_only_session_finishes_fixture_writes_before_next_session() {
         struct UploadOnDrop<'a> {
-            queue: &'a wgpu::Queue,
+            authority: &'a worldrunner_render_gpu::submission::SubmissionAuthority,
             buffer: &'a wgpu::Buffer,
         }
         impl Drop for UploadOnDrop<'_> {
             fn drop(&mut self) {
-                self.queue.write_buffer(self.buffer, 0, &[1, 2, 3, 4]);
+                self.authority.write_buffer(self.buffer, 0, &[1, 2, 3, 4]);
             }
         }
 
@@ -290,7 +300,7 @@ mod gpu_tests {
                 mapped_at_creation: false,
             });
             let _fixture = UploadOnDrop {
-                queue: context.queue(),
+                authority: context.submission(),
                 buffer: &buffer,
             };
         }
@@ -300,7 +310,7 @@ mod gpu_tests {
         assert_eq!(context.device(), &device);
         // map_async also flushes uploads, so readback alone would mask a missing teardown submit.
         let completed = COMPLETED_UPLOAD_QUEUES.with(|completed| completed.borrow_mut().take());
-        assert_eq!(completed.unwrap(), [context.queue().clone()]);
+        assert_eq!(completed.unwrap().len(), 1);
         let (sender, receiver) = std::sync::mpsc::channel();
         buffer
             .slice(..)

@@ -5,15 +5,14 @@
 //! the batch's instance buffer slot for slot, so every range the instance upload writes is
 //! written here too and a gathered view buffer can copy both with the same slot ranges.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::skinning::SKIN_INSTANCE_BYTES as STRIDE;
 
 #[derive(Debug, Default)]
 pub(crate) struct SkinStream {
     pub bytes: Vec<u8>,
-    pub uploaded: Rc<RefCell<Vec<u8>>>,
+    pub uploaded: Arc<parking_lot::RwLock<Vec<u8>>>,
     pub buffer: Option<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
 }
 
@@ -32,7 +31,7 @@ impl SkinStream {
     /// Whether the descriptor of `slot` differs from the last published one.
     pub fn differs(&self, slot: usize) -> bool {
         let range = slot * STRIDE..(slot + 1) * STRIDE;
-        self.uploaded.borrow().get(range.clone()) != self.bytes.get(range)
+        self.uploaded.read().get(range.clone()) != self.bytes.get(range)
     }
 
     /// The bytes of the slots `range` of the stream.
@@ -46,7 +45,7 @@ impl SkinStream {
         &self,
         context: &mut worldrunner_render_post::PrepareContext<'_>,
         ranges: &[std::ops::Range<u32>],
-    ) -> (Rc<RefCell<Vec<u8>>>, Vec<u8>) {
+    ) -> (Arc<parking_lot::RwLock<Vec<u8>>>, Vec<u8>) {
         let buffer = self.buffer.as_deref().expect("allocated skin buffer");
         for range in ranges {
             context.upload_buffer(

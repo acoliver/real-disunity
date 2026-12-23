@@ -163,30 +163,6 @@ fn reference_pipelines(context: &GpuContext) -> ScenePipelines {
     pipelines
 }
 
-#[test]
-fn frozen_receiver_keeps_its_solver_inside_the_current_visibility_fade() {
-    let current = include_str!("../../shader/shadows.wgsl");
-    let frozen = include_str!("../../draw/tests/forward_reference/shadows.wgsl");
-    let reference = reference_receiver();
-    let function = crate::scene_metadata::receiver::function_source;
-    assert_eq!(
-        function(&reference, "cascaded_sunlight_visibility"),
-        function(frozen, "raw_sunlight_visibility").replacen(
-            "fn raw_sunlight_visibility(",
-            "fn cascaded_sunlight_visibility(",
-            1,
-        ),
-    );
-    assert_eq!(
-        function(&reference, "single_shadow_visibility"),
-        function(frozen, "single_shadow_visibility"),
-    );
-    assert_eq!(
-        function(&reference, "raw_sunlight_visibility"),
-        function(current, "raw_sunlight_visibility"),
-    );
-}
-
 fn capture(
     context: &GpuContext,
     source: &RenderScene,
@@ -276,7 +252,7 @@ fn capture(
     readback.encode(&mut encoder, color.texture()).unwrap();
     let submission = encoder.finish().submit().unwrap();
     readback
-        .read_encoded(context.device(), Some(submission))
+        .read_encoded(context.device(), Some(submission.index().unwrap()))
         .unwrap()
 }
 

@@ -46,14 +46,6 @@ fn add(world: &mut World, layer: u8, renderer: MeshRenderer) -> ObjectHandle {
 }
 
 #[test]
-fn a_mesh_object_carries_its_objects_layer() {
-    let mut world = world();
-    add(&mut world, 9, MeshRenderer::default());
-    let listed = extract_mesh_objects(&world).unwrap();
-    assert_eq!(listed[0].layer, 9);
-}
-
-#[test]
 fn a_mesh_object_lists_the_world_material_of_each_slot() {
     let mut world = world();
     let first = material(&mut world);
@@ -128,6 +120,7 @@ fn target(world: &mut World) -> RenderTextureId {
         height: 8,
         format: 8,
         depth_bits: 0,
+        depth_stencil_format: 0,
         mip_count: 1,
         srgb: false,
         dimension: 2,

@@ -1,14 +1,16 @@
 //! A player scene's canvases as plan components.
-
 use std::path::Path;
 
+#[path = "support/player_file.rs"]
+mod player_file;
+use player_file::{object, ptr, write_file};
 use serde_json::json;
 use worldrunner_unity_import::{plan::PlanComponent, player_plan::plan_player_scene};
 use worldrunner_unity_serialized::{
-    ClassId, SerializedType,
+    ClassId,
     object::PPtr,
     script_data::{FieldType, ScriptField, ScriptLayouts, ScriptType},
-    write::{FileContents, ObjectData, ObjectWriter},
+    write::{ObjectData, ObjectWriter},
 };
 
 const TYPES: [ClassId; 6] = [
@@ -20,35 +22,6 @@ const TYPES: [ClassId; 6] = [
     ClassId::MONO_SCRIPT,
 ];
 
-fn ptr(path_id: i64) -> PPtr {
-    PPtr {
-        file_id: 0,
-        path_id,
-    }
-}
-
-fn class(class_id: ClassId) -> SerializedType {
-    SerializedType {
-        class_id,
-        stripped: false,
-        script_type_index: -1,
-        script_id: (class_id == ClassId::MONO_BEHAVIOUR).then_some([7; 16]),
-        old_type_hash: [0; 16],
-        type_tree: None,
-        dependencies: Vec::new(),
-        script_class: None,
-    }
-}
-
-fn object(path_id: i64, class_id: ClassId, data: Vec<u8>) -> ObjectData {
-    let type_index = TYPES.iter().position(|&c| c == class_id).unwrap();
-    ObjectData {
-        path_id,
-        type_index: i32::try_from(type_index).unwrap(),
-        data,
-    }
-}
-
 fn game_object(name: &str, components: &[PPtr]) -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
     w.pptrs(components).unwrap().u32(8).string(name).unwrap();
@@ -58,9 +31,9 @@ fn game_object(name: &str, components: &[PPtr]) -> Vec<u8> {
 
 fn transform(game_object: i64) -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
-    w.pptr(ptr(game_object)).floats(&[0.0, 0.0, 0.0, 1.0]);
+    w.pptr(ptr(0, game_object)).floats(&[0.0, 0.0, 0.0, 1.0]);
     w.floats(&[0.0; 3]).floats(&[1.0; 3]);
-    w.pptrs(&[]).unwrap().pptr(ptr(0));
+    w.pptrs(&[]).unwrap().pptr(ptr(0, 0));
     w.finish()
 }
 
@@ -72,14 +45,20 @@ struct CanvasFields {
     pixel_perfect: bool,
     sorting_layer_id: i32,
     sorting_order: i16,
+    override_sorting: bool,
     target_display: u8,
 }
 
 fn canvas_bytes(canvas: &CanvasFields) -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
-    w.pptr(ptr(2)).u8(1).align().i32(canvas.render_mode);
+    w.pptr(ptr(0, 2)).u8(1).align().i32(canvas.render_mode);
     w.pptr(canvas.camera).f32(canvas.plane_distance);
-    w.bytes(&[u8::from(canvas.pixel_perfect), 1, 0, 0]);
+    w.bytes(&[
+        u8::from(canvas.pixel_perfect),
+        1,
+        u8::from(canvas.override_sorting),
+        0,
+    ]);
     w.f32(0.0).u8(0).align().i32(0).i32(0);
     w.i32(canvas.sorting_layer_id).i16(canvas.sorting_order);
     w.u8(canvas.target_display);
@@ -88,7 +67,7 @@ fn canvas_bytes(canvas: &CanvasFields) -> Vec<u8> {
 
 fn camera_bytes() -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
-    w.pptr(ptr(0)).u8(1).align().u32(1);
+    w.pptr(ptr(0, 0)).u8(1).align().u32(1);
     w.floats(&[0.25, 0.5, 0.75, 1.0]).i32(1);
     w.i32(2).i32(200).floats(&[0.005, 16.0, 10.0, 50.0]).i32(5);
     w.floats(&[2.0, 11.0, 0.25, 0.5, 36.0, 24.0, 0.1, -0.1]);
@@ -97,7 +76,7 @@ fn camera_bytes() -> Vec<u8> {
     w.f32(2.0)
         .u32(0xffff_fffb)
         .i32(-1)
-        .pptr(ptr(0))
+        .pptr(ptr(0, 0))
         .i32(1)
         .i32(2);
     w.bytes(&[1, 0, 1, 0, 1]).align().f32(0.022).f32(0.064);
@@ -107,9 +86,9 @@ fn camera_bytes() -> Vec<u8> {
 fn plan_canvases(canvas: &CanvasFields, with_camera: bool) -> Vec<PlanComponent> {
     let dir = tempfile::tempdir().unwrap();
     let (components, extra) = if with_camera {
-        (vec![ptr(3), ptr(4), ptr(5)], vec![camera_object()])
+        (vec![ptr(0, 3), ptr(0, 4), ptr(0, 5)], vec![camera_object()])
     } else {
-        (vec![ptr(3), ptr(4)], Vec::new())
+        (vec![ptr(0, 3), ptr(0, 4)], Vec::new())
     };
     write_scene(dir.path(), canvas, &components, extra);
     let layouts = ScriptLayouts::new(Vec::new());
@@ -118,41 +97,34 @@ fn plan_canvases(canvas: &CanvasFields, with_camera: bool) -> Vec<PlanComponent>
 }
 
 fn camera_object() -> ObjectData {
-    object(5, ClassId::CAMERA, camera_bytes())
+    object(&TYPES, 5, ClassId::CAMERA, camera_bytes())
 }
 
 /// A scene of one object holding the listed components, the canvas among them, and `extra` objects.
 fn write_scene(dir: &Path, canvas: &CanvasFields, components: &[PPtr], extra: Vec<ObjectData>) {
     let mut objects = vec![
-        object(2, ClassId::GAME_OBJECT, game_object("Canvas", components)),
-        object(3, ClassId::TRANSFORM, transform(2)),
-        object(4, ClassId::CANVAS, canvas_bytes(canvas)),
+        object(
+            &TYPES,
+            2,
+            ClassId::GAME_OBJECT,
+            game_object("Canvas", components),
+        ),
+        object(&TYPES, 3, ClassId::TRANSFORM, transform(2)),
+        object(&TYPES, 4, ClassId::CANVAS, canvas_bytes(canvas)),
     ];
     objects.extend(extra);
-    let contents = FileContents {
-        version: 22,
-        big_endian: false,
-        unity_version: "6000.3.15f1".into(),
-        target_platform: 19,
-        type_trees: false,
-        types: TYPES.into_iter().map(class).collect(),
-        objects,
-        scripts: Vec::new(),
-        externals: Vec::new(),
-        ref_types: Vec::new(),
-        user_information: String::new(),
-    };
-    std::fs::write(dir.join("level0"), contents.write().unwrap()).unwrap();
+    write_file(dir, "level0", &TYPES, Some([7; 16]), objects, &[]);
 }
 
 fn overlay() -> CanvasFields {
     CanvasFields {
         render_mode: 0,
-        camera: ptr(0),
+        camera: ptr(0, 0),
         plane_distance: 100.0,
         pixel_perfect: false,
         sorting_layer_id: 0,
         sorting_order: 0,
+        override_sorting: false,
         target_display: 0,
     }
 }
@@ -174,8 +146,40 @@ fn plans_a_canvas_with_its_mode_sorting_and_pixel_settings() {
         json!([{
             "type": "Canvas", "render_mode": "WorldSpace", "camera": null,
             "plane_distance": 12.5, "pixel_perfect": true,
-            "sorting_layer_id": 934_472_021, "sorting_order": -7, "target_display": 1
+            "sorting_layer_id": 934_472_021, "sorting_order": -7,
+            "override_sorting": false, "target_display": 1
         }])
+    );
+}
+
+#[test]
+fn a_nested_canvas_keeps_the_override_sorting_its_scene_authored() {
+    let canvas = CanvasFields {
+        sorting_order: 32_761,
+        override_sorting: true,
+        ..overlay()
+    };
+    let components = plan_canvases(&canvas, false);
+    let [
+        PlanComponent::Canvas {
+            override_sorting, ..
+        },
+        ..,
+    ] = &components[..]
+    else {
+        panic!("the object has a canvas: {components:?}")
+    };
+    assert!(
+        *override_sorting,
+        "the authored override sorting is planned"
+    );
+    let value = serde_json::to_value(&components).unwrap();
+    assert_eq!(value[0]["override_sorting"], json!(true));
+    assert_eq!(value[0]["sorting_order"], json!(32_761));
+    let without = plan_canvases(&overlay(), false);
+    assert_eq!(
+        serde_json::to_value(&without).unwrap()[0]["override_sorting"],
+        json!(false)
     );
 }
 
@@ -183,7 +187,7 @@ fn plans_a_canvas_with_its_mode_sorting_and_pixel_settings() {
 fn a_screen_space_camera_canvas_names_the_planned_camera_component() {
     let canvas = CanvasFields {
         render_mode: 1,
-        camera: ptr(5),
+        camera: ptr(0, 5),
         ..overlay()
     };
     let components = plan_canvases(&canvas, true);
@@ -223,18 +227,18 @@ fn hud_objects() -> Vec<ObjectData> {
     script.string("Hud").unwrap().string("Example").unwrap();
     script.string("Example.Game.dll").unwrap();
     let mut behaviour = ObjectWriter::new(false);
-    behaviour.pptr(ptr(2)).u8(1).align().pptr(ptr(6));
-    behaviour.string("").unwrap().pptr(ptr(4));
+    behaviour.pptr(ptr(0, 2)).u8(1).align().pptr(ptr(0, 6));
+    behaviour.string("").unwrap().pptr(ptr(0, 4));
     vec![
-        object(5, ClassId::MONO_BEHAVIOUR, behaviour.finish()),
-        object(6, ClassId::MONO_SCRIPT, script.finish()),
+        object(&TYPES, 5, ClassId::MONO_BEHAVIOUR, behaviour.finish()),
+        object(&TYPES, 6, ClassId::MONO_SCRIPT, script.finish()),
     ]
 }
 
 #[test]
 fn a_script_field_can_reference_the_canvas_component() {
     let dir = tempfile::tempdir().unwrap();
-    let components = [ptr(3), ptr(4), ptr(5)];
+    let components = [ptr(0, 3), ptr(0, 4), ptr(0, 5)];
     write_scene(dir.path(), &overlay(), &components, hud_objects());
     let layouts = ScriptLayouts::new(vec![ScriptType {
         key: "Example.Game:Example.Hud".to_owned(),

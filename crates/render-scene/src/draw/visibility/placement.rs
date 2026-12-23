@@ -2,7 +2,7 @@
 //! and the cached eye-independent inputs of each placement's level.
 
 use glam::Vec3;
-use worldrunner_render_plan::{SceneFadeReference, SceneObject, SceneTransform};
+use worldrunner_render_plan::{SceneFadeReference, SceneObject};
 
 use super::{Bounds, MeshSelection};
 use crate::geometry::{fade_band_meters, millimeters_to_meters, model_matrix};
@@ -28,7 +28,14 @@ pub(super) struct BatchShape {
 
 impl BatchShape {
     pub fn new(mesh: &MeshSelection, instances: &Instances, material: usize) -> Self {
-        let materials: Vec<usize> = drawn_materials(mesh, material).collect();
+        Self::with_materials(mesh, instances, drawn_materials(mesh, material).collect())
+    }
+
+    pub(super) fn with_materials(
+        mesh: &MeshSelection,
+        instances: &Instances,
+        materials: Vec<usize>,
+    ) -> Self {
         let reliefs = distinct(materials.iter().map(|&m| relief_bits(instances, m)));
         let references = distinct(
             materials
@@ -83,14 +90,13 @@ impl BatchShape {
         object: &SceneObject,
         boxes: &mut [[Vec3; 2]],
     ) {
-        let transform = object.transform();
         let reach = instances.skin.reach(object, mesh.radius());
         for (stored, &relief) in boxes.iter_mut().zip(&self.reliefs) {
             let group = self
                 .materials
                 .iter()
                 .filter(|&&material| relief_bits(instances, material) == relief)
-                .map(|&material| view_independent(mesh, instances, transform, reach, material))
+                .map(|&material| view_independent(mesh, instances, object, reach, material))
                 .reduce(union)
                 .expect("every relief group has a material");
             *stored = [group.min, group.max];
@@ -99,7 +105,10 @@ impl BatchShape {
 }
 
 /// The materials a batch draws with: its own, then every slot material of its mesh.
-fn drawn_materials(mesh: &MeshSelection, material: usize) -> impl Iterator<Item = usize> {
+pub(super) fn drawn_materials(
+    mesh: &MeshSelection,
+    material: usize,
+) -> impl Iterator<Item = usize> {
     std::iter::once(material).chain(
         mesh.material_slots
             .iter()
@@ -133,7 +142,7 @@ pub(super) fn is_current(
     batch: &InstanceBatch,
 ) -> bool {
     let materials = || drawn_materials(mesh, material);
-    batch.bounds.borrow().is_current(
+    batch.bounds.read().is_current(
         materials().map(|m| relief_bits(instances, m)),
         mesh.levels(),
         materials().filter_map(|m| measured_reference(instances, m)),
@@ -160,15 +169,11 @@ pub(super) fn refresh(
         return;
     }
     let shape = BatchShape::new(mesh, instances, material);
-    batch.bounds.borrow_mut().refresh(
+    batch.bounds.write().refresh(
         shape.reliefs(),
         &shape.levels,
-        batch
-            .slots()
-            .iter()
-            .enumerate()
-            .filter_map(|(slot, placement)| placement.as_ref().map(|(object, _)| (slot, object))),
-        |object, boxes, slot| {
+        batch.slots(),
+        |(object, _), boxes, slot| {
             shape.fill(mesh, instances, object, boxes);
             shape.fill_levels(mesh, object, slot);
         },
@@ -191,7 +196,7 @@ pub(super) fn refresh_all(instances: &Instances, meshes: &[MeshSelection]) {
 
 /// World bounds of a placement with stored `boxes`, one per relief scale in `reliefs`, for
 /// a view with this relief ray stretch.
-pub(super) fn placement(boxes: &[[Vec3; 2]], reliefs: &[u32], stretch: f32) -> Bounds {
+pub(in crate::draw) fn placement(boxes: &[[Vec3; 2]], reliefs: &[u32], stretch: f32) -> Bounds {
     boxes
         .iter()
         .zip(reliefs)
@@ -215,20 +220,21 @@ pub(super) fn largest_relief(reliefs: &[u32]) -> f32 {
 fn view_independent(
     mesh: &MeshSelection,
     instances: &Instances,
-    transform: &SceneTransform,
+    object: &SceneObject,
     reach: f32,
     material: usize,
 ) -> Bounds {
     let impostor = instances.impostor_extents[material];
+    let transform = object.transform();
     mesh.wind_bounds(
         transform,
         instances.wind_extents[material],
-        instances.curved_wind[material],
+        instances.curved_wind[material].map(|bend| bend.with_shape(object.foliage_wind_shape())),
         [impostor[0], impostor[2]],
         reach,
     )
     .expanded(Vec3::splat(
-        impostor[2] * model_matrix(transform).x_axis.truncate().length(),
+        impostor[2] * crate::geometry::linear_stretch(model_matrix(transform)),
     ))
 }
 

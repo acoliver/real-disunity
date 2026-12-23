@@ -109,9 +109,8 @@ impl DisunityCanvasRenderer {
             mesh: self.mesh,
             texture: self.texture,
             alpha_texture: self.alpha_texture,
-            // The geometry goes when the managed mesh does. The texture the quads are drawn with is
-            // set only by `disunity_canvas_renderer_texture_write`: a graphic may draw with a texture
-            // its material slot gave while the main texture field stays 0.
+            // The geometry goes when the managed mesh does. Preserve both sampled textures;
+            // only `disunity_canvas_renderer_texture_write` changes them.
             geometry: current.geometry.filter(|_| self.mesh != 0),
             ..current
         };
@@ -250,6 +249,30 @@ pub extern "C" fn disunity_canvas_renderer_material_write(
             .map_err(WorldError::from)?;
         s.native
             .set_component(id, ComponentDesc::CanvasRenderer(next))?;
+        Ok(())
+    })
+}
+
+/// Reads absolute and relative hierarchy depths for UI hit testing.
+/// # Safety
+/// Both outputs are independently writable for one integer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_canvas_renderer_depths(
+    world: u64,
+    handle: u64,
+    absolute: *mut i32,
+    relative: *mut i32,
+) -> DisunityResult {
+    if absolute.is_null() || relative.is_null() || absolute == relative {
+        return DisunityResult::invalid_argument();
+    }
+    mutate(world, |s| {
+        let id = component(s, handle)?;
+        let (a, r) = s.native.canvas_renderer_depths(id)?;
+        unsafe {
+            *absolute = a;
+            *relative = r;
+        }
         Ok(())
     })
 }

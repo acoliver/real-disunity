@@ -4,8 +4,8 @@ use super::fixture::{FORMAT, SCENE_FORMAT, SIZE};
 use std::sync::Arc;
 use worldrunner_render_gpu::configuration::{AllocationBudget, ConfigurationError};
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameConfig, FrameError,
-    FrameFeature, PassDeclaration, PrepareContext, PreparedFeature,
+    BuildContext, DrawContext, FeatureDeclaration, FrameConfig, FrameError, FrameFeature,
+    PassDeclaration, PlanningViews, PrepareContext, PreparedFeature,
 };
 use worldrunner_render_scene::{
     compositor::{
@@ -63,7 +63,7 @@ impl FrameFeature for Nothing {
     fn plan(
         &self,
         _passes: &mut Vec<PassDeclaration>,
-        _views: &mut Vec<AttachmentView>,
+        _views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         Ok(self.declare())
     }
@@ -76,7 +76,13 @@ impl PreparedFeature for Nothing {
     fn prepare(&mut self, _context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
         Ok(())
     }
-    fn draw(&self, _context: &DrawContext, _pass: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        _pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 impl GameFeatureFactory for Ledger {
@@ -211,6 +217,7 @@ fn a_resize_charges_the_old_and_the_new_backing_until_the_old_one_retires() {
     fits.reconfigure(&context, large.clone()).unwrap();
     assert_ne!(fits.game_targets().texture("trail").unwrap(), trail);
     assert_eq!(fits.game_targets().texture("ledger").unwrap(), ledger);
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {

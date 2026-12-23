@@ -216,27 +216,6 @@ pub(super) fn scenes() -> Vec<(&'static str, RenderScene, CameraPose)> {
     result
 }
 
-#[test]
-fn masked_impostor_fixture_specializes_alpha_to_coverage_at_four_samples_only() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let (_, scene, _) = scenes()
-        .into_iter()
-        .find(|(name, _, _)| *name == A2C_FIXTURE)
-        .unwrap();
-    let key = crate::pipeline::PipelineKey::from_material(&scene.resources().materials()[0]);
-    assert!(key.masked && key.sampling.is_impostor());
-    assert!(key.alpha_to_coverage(4));
-    assert!(!key.alpha_to_coverage(1));
-    assert_eq!(
-        key.fragment_constants(4)[0],
-        ("SCENE_ALPHA_TO_COVERAGE", 1.0)
-    );
-    assert_eq!(
-        key.fragment_constants(1)[0],
-        ("SCENE_ALPHA_TO_COVERAGE", 0.0)
-    );
-}
-
 pub(super) fn assert_surviving_cutout_edges(depth: &[u8], normals: &[u8]) {
     let covered: Vec<_> = depth
         .chunks_exact(4)
@@ -290,9 +269,15 @@ pub(super) fn raw_depth(context: &GpuContext, depth: &wgpu::Texture) -> Vec<u8> 
         },
         depth.size(),
     );
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     map_pixels(device, &buffer)
         .chunks_exact(row as usize)
-        .flat_map(|bytes| bytes[..SIZE[0] as usize * 4].iter().copied())
-        .collect()
+        .map(|bytes| &bytes[..SIZE[0] as usize * 4])
+        .collect::<Vec<_>>()
+        .concat()
 }

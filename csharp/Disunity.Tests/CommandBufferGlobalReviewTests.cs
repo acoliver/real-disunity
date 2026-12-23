@@ -10,9 +10,10 @@ internal static unsafe class CommandBufferGlobalReviewTests
     private const uint Global = 1, GlobalLink = 1;
 
     /// <summary>Runs every case, so one failure does not hide the others, and throws when any failed.</summary>
+    [ManagedTest("CommandBufferGlobalReviewTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 136)]
     public static void Run()
     {
-        DisunityHost.LoadWorld();
+        GraphicsSnapshotFixture.LoadWorld();
         var failures = new List<string>();
         try
         {
@@ -30,7 +31,7 @@ internal static unsafe class CommandBufferGlobalReviewTests
         }
         finally
         {
-            DisunityHost.UnloadWorld();
+            GraphicsSnapshotFixture.UnloadWorld();
         }
         if (failures.Count > 0) throw new InvalidOperationException($"{failures.Count} review cases failed: {string.Join(", ", failures)}");
     }
@@ -64,9 +65,9 @@ internal static unsafe class CommandBufferGlobalReviewTests
         var buffer = new CommandBuffer();
         buffer.ReleaseTemporaryRT(id);
         buffer.SetGlobalFloat("_RvTrail", 5f);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Graphics.ExecuteCommandBuffer(buffer);
-        var taken = CommandWireReader.Take();
+        var taken = GraphicsProbe.Take();
         var expected = new[] { $"Release {id}", "SetGlobal _RvTrail=float (5)" };
         Expect.That(taken.SequenceEqual(expected), $"work:\n  {string.Join("\n  ", taken)}\nexpected\n  {string.Join("\n  ", expected)}");
     }
@@ -77,9 +78,9 @@ internal static unsafe class CommandBufferGlobalReviewTests
         var buffer = new CommandBuffer();
         buffer.ReleaseTemporaryRT(id);
         buffer.EnableShaderKeyword("RV_TRAILING");
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Graphics.ExecuteCommandBuffer(buffer);
-        var taken = CommandWireReader.Take();
+        var taken = GraphicsProbe.Take();
         var expected = new[] { $"Release {id}", "Keyword RV_TRAILING=True" };
         Expect.That(taken.SequenceEqual(expected), $"work:\n  {string.Join("\n  ", taken)}\nexpected\n  {string.Join("\n  ", expected)}");
     }
@@ -97,7 +98,7 @@ internal static unsafe class CommandBufferGlobalReviewTests
         Expect.Near(1f, Shader.GetGlobalFloat("_RvTwice"), "the second run sets the float again");
         Expect.That(Shader.IsKeywordEnabled("RV_TWICE") && WorldGraphicsTests.KeywordOn(Global, GlobalLink, "RV_TWICE"), "and the keyword again, in the world too");
         Expect.Equal(2, buffer.commandCount, "running keeps the commands");
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
     }
 
     private static void AClearedBufferKeepsWhatItSetAndSetsNewValues()
@@ -114,13 +115,13 @@ internal static unsafe class CommandBufferGlobalReviewTests
         Graphics.ExecuteCommandBuffer(buffer);
         Expect.Equal(new Vector4(5, 6, 7, 8), Shader.GetGlobalVector("_RvCleared"), "the re-recorded buffer sets the new value");
         Expect.That(Read("_RvCleared").vector_x == 5, "and so does the world");
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
     }
 
     private static void ADirectWriteBeforeAndAfterABufferKeepsItsPlace()
     {
         var (first, second) = (Shader.PropertyToID("_RvMixFirst"), Shader.PropertyToID("_RvMixSecond"));
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Shader.SetGlobalFloat("_RvMix", 1f);
         var buffer = new CommandBuffer();
         buffer.ReleaseTemporaryRT(first);
@@ -128,7 +129,7 @@ internal static unsafe class CommandBufferGlobalReviewTests
         buffer.ReleaseTemporaryRT(second);
         Graphics.ExecuteCommandBuffer(buffer);
         Shader.SetGlobalFloat("_RvMix", 3f);
-        var taken = CommandWireReader.TakeOrdered();
+        var taken = GraphicsProbe.TakeOrdered();
         var expected = new[]
         {
             "SetGlobal _RvMix=float (1)", $"Release {first}", "SetGlobal _RvMix=float (2)", $"Release {second}", "SetGlobal _RvMix=float (3)",
@@ -144,17 +145,17 @@ internal static unsafe class CommandBufferGlobalReviewTests
         var buffer = new CommandBuffer();
         buffer.SetGlobalTexture("_RvDead", new RenderTargetIdentifier(target));
         Graphics.ExecuteCommandBuffer(buffer);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Expect.That(Read("_RvDead").texture == id, "the world holds the render texture while it lives");
         UnityEngine.Object.DestroyImmediate(target);
         var read = Read("_RvDead");
         // The state keeps the id; the world reads a destroyed render texture as none when it orders the value (World::live_texture).
         Expect.That(read.texture == id, $"the state keeps the id of the destroyed texture: kind={read.texture_kind} texture={read.texture} was {id}");
-        CommandWireReader.AppendMarker();
-        CommandWireReader.Take();
+        GraphicsProbe.AppendMarker();
+        GraphicsProbe.Take();
         // The world keeps the destroyed texture's id in this global; later suites expect a world with no unsent texture.
         Shader.SetGlobalTexture("_RvDead", (Texture?)null);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
     }
 
     private static void AReleasedRenderTextureStaysTheGlobal()
@@ -167,7 +168,7 @@ internal static unsafe class CommandBufferGlobalReviewTests
         Expect.That(ReferenceEquals(Shader.GetGlobalTexture("_RvReleased"), target), "the managed global is the released texture");
         Expect.That(Read("_RvReleased").texture == target.WorldId, "the world still names it, as it keeps its id across Release and Create");
         target.Create();
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
     }
 
     private static void ARefusedNameStopsTheBufferAfterTheCommandsBeforeIt()
@@ -179,7 +180,7 @@ internal static unsafe class CommandBufferGlobalReviewTests
         Throws<ArgumentException>(() => Graphics.ExecuteCommandBuffer(buffer), "an empty name", "1 to 256");
         Expect.Near(1f, Shader.GetGlobalFloat("_RvOk"), "the command before the refused one ran");
         Expect.Near(0f, Shader.GetGlobalFloat("_RvAfter"), "the command after it did not");
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
     }
 
     private static void ADiscardedContextSetsNothing()
@@ -192,7 +193,7 @@ internal static unsafe class CommandBufferGlobalReviewTests
         ScriptableRenderContext.DiscardPending();
         context.Submit();
         Expect.That(Shader.GetGlobalFloat("_RvDiscard") == 0f && !Shader.IsKeywordEnabled("RV_DISCARD"), "work a pipeline never submitted sets nothing");
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
     }
 
     private static void ASubmittedContextSetsEveryKind()
@@ -214,16 +215,16 @@ internal static unsafe class CommandBufferGlobalReviewTests
         var context = new ScriptableRenderContext();
         context.ExecuteCommandBuffer(buffer);
         context.Submit();
-        CommandWireReader.Take();
-        CommandWireReader.AppendMarker();
-        var snapshot = GlobalArrayTests.Snapshot();
+        GraphicsProbe.Take();
+        GraphicsProbe.AppendMarker();
+        GraphicsSnapshotFixture.Capture();
         Expect.That(Shader.GetGlobalFloat("_RvCxF") == 1f && Shader.GetGlobalFloat("_RvCxI") == 2f && Shader.GetGlobalInteger("_RvCxInteger") == 3, "scalars");
         Expect.That(Shader.GetGlobalVector("_RvCxV") == new Vector4(1, 2, 3, 4) && Shader.GetGlobalMatrix("_RvCxM") == matrix, "vector and matrix");
         Expect.That(Shader.GetGlobalVector("_RvCxC") == (Vector4)new Color(0.5f, 0.5f, 0.5f, 1f), "color");
         Expect.That(ReferenceEquals(Shader.GetGlobalTexture("_RvCxT"), target) && Read("_RvCxT").texture == target.WorldId, "texture");
         Expect.That(Shader.IsKeywordEnabled("RV_CTX") && WorldGraphicsTests.KeywordOn(Global, GlobalLink, "RV_CTX"), "keyword");
-        Expect.That(GlobalArrayTests.Count(snapshot, GlobalArrayTests.VectorEntry("_RvCxVA", vectors)) == 1, "vector array in the world");
-        CommandWireReader.Take();
+        GraphicsSnapshotFixture.Check("submitted-array");
+        GraphicsProbe.Take();
     }
 
     private static void ATextureAndATemporaryUnderOneNameKeepTheirOrder()
@@ -232,9 +233,9 @@ internal static unsafe class CommandBufferGlobalReviewTests
         var buffer = new CommandBuffer();
         buffer.SetGlobalTexture("_RvBoth", new RenderTargetIdentifier(target));
         buffer.SetGlobalTexture("_RvBoth", new RenderTargetIdentifier(temporary));
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Graphics.ExecuteCommandBuffer(buffer);
-        var taken = CommandWireReader.Take();
+        var taken = GraphicsProbe.Take();
         Expect.That(taken.Length == 2 && taken[0].Contains($"texture render:{target.WorldId}", StringComparison.Ordinal)
             && taken[1].Contains($"texture temporary:{temporary}", StringComparison.Ordinal), $"work: {string.Join(" | ", taken)}");
         Expect.That(ReferenceEquals(Shader.GetGlobalTexture("_RvBoth"), target), "the managed global is the render texture the temporary does not replace");

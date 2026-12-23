@@ -8,6 +8,7 @@ using static GraphicsTestSupport;
 /// and topologies other than triangles and lines throw <see cref="NotSupportedException"/> naming the member and record nothing.</summary>
 internal static class CommandBufferProceduralTests
 {
+    [ManagedTest("CommandBufferProceduralTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 146)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -35,9 +36,9 @@ internal static class CommandBufferProceduralTests
 
     private static string[] Execute(CommandBuffer buffer)
     {
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Graphics.ExecuteCommandBuffer(buffer);
-        return CommandWireReader.Take();
+        return GraphicsProbe.Take();
     }
 
     private static void EachNonIndexedFormRecordsItsDrawWithDefaults()
@@ -59,11 +60,11 @@ internal static class CommandBufferProceduralTests
     private static void NothingReachesTheWorldBeforeExecutionAndRepeatsAreEqual()
     {
         var material = new Material(Material.SpriteLit);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var buffer = new CommandBuffer();
         buffer.DrawProcedural(Shear, material, 0, MeshTopology.Triangles, 0, 1);
         buffer.DrawProcedural(Shear, material, 0, MeshTopology.Lines, 2, 0);
-        Ensure(CommandWireReader.Take().Length == 0, "recording sends the world nothing");
+        Ensure(GraphicsProbe.Take().Length == 0, "recording sends the world nothing");
         Ensure(buffer.commandCount == 2, "both draws, including the empty ones, are commands");
         var id = material.WorldLink.Id;
         var expected = new[] { Line(id, 0, 0, 0, 1), Line(id, 0, 1, 2, 0) };
@@ -80,11 +81,11 @@ internal static class CommandBufferProceduralTests
         var buffer = new CommandBuffer();
         buffer.DrawProcedural(Shear, material, 0, MeshTopology.Lines, 2);
         var context = new ScriptableRenderContext();
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         context.ExecuteCommandBuffer(buffer);
-        Ensure(CommandWireReader.Take().Length == 0, "context execution queues until Submit");
+        Ensure(GraphicsProbe.Take().Length == 0, "context execution queues until Submit");
         context.Submit();
-        Expect.Sequence(new[] { Line(material.WorldLink.Id, 0, 1, 2, 1) }, CommandWireReader.Take(), "Submit sends the queued draw");
+        Expect.Sequence(new[] { Line(material.WorldLink.Id, 0, 1, 2, 1) }, GraphicsProbe.Take(), "Submit sends the queued draw");
         Console.WriteLine("PASS: ScriptableRenderContext.ExecuteCommandBuffer delivers the procedural draw at Submit");
     }
 
@@ -153,9 +154,9 @@ internal static class CommandBufferProceduralTests
         var buffer = new CommandBuffer();
         buffer.DrawProcedural(Shear, material, 0, MeshTopology.Triangles, 3);
         UnityEngine.Object.DestroyImmediate(material);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Throws<ArgumentException>(() => Graphics.ExecuteCommandBuffer(buffer), "a material destroyed after recording", "destroyed");
-        Ensure(CommandWireReader.Take().Length == 0, "the refused draw sends nothing");
+        Ensure(GraphicsProbe.Take().Length == 0, "the refused draw sends nothing");
         Console.WriteLine("PASS: a material destroyed after recording is refused when the buffer runs");
     }
 

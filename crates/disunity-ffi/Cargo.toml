@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "Disunity C ABI: versioned, append-only exports over engine-owned handle storage"
+description = "Disunity C ABI: revision-checked exports over engine-owned handle storage"
 
 [lib]
 crate-type = ["rlib", "cdylib"]
@@ -13,6 +13,7 @@ crate-type = ["rlib", "cdylib"]
 worldrunner-camera = { path = "../camera" }
 worldrunner-world-simulation = { path = "../world-simulation", features = ["ui"] }
 glam.workspace = true
+rustc-hash.workspace = true
 
 [build-dependencies]
 csbindgen = "1.9.8"

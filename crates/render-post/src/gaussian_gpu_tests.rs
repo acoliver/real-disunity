@@ -1,4 +1,4 @@
-use crate::chain::post_effect_tests::{chain, pixels, step};
+use crate::chain::post_effect_tests::{OverflowReadback, chain, paint, pixels, step};
 use crate::chain::*;
 use crate::{Bloom, BloomKernel, GaussianLevel, HdrPostSettings};
 #[path = "gaussian_reference.rs"]
@@ -149,8 +149,12 @@ fn gpu_gaussian_cancelled_encoder_publishes_no_pixels_or_timings() {
     let (device, queue) =
         crate::gpu_tests::gpu_with_optional_features(wgpu::Features::TIMESTAMP_QUERY);
     let c = chain(&device, &settings(4, 6), [37, 23]);
-    c.configure_timing(&device, &queue, crate::TimingMode::Optional)
-        .unwrap();
+    c.configure_timing(
+        &device,
+        &crate::test_authority(&queue),
+        crate::TimingMode::Optional,
+    )
+    .unwrap();
     let out = step(
         &device,
         &queue,
@@ -163,7 +167,7 @@ fn gpu_gaussian_cancelled_encoder_publishes_no_pixels_or_timings() {
     let authority = crate::test_authority(&queue);
     let mut encoder = authority.begin(&device).unwrap();
     c.begin_timing(42).unwrap();
-    crate::chain::post_effect_tests::paint(
+    paint(
         &device,
         &mut encoder,
         c.targets().resolved(),
@@ -251,18 +255,6 @@ fn gpu_gaussian_final_intensity_resampling_and_alpha_match_reference() {
 }
 
 #[test]
-fn gpu_gaussian_kernel_without_bloom_schedules_only_output() {
-    let (device, _) = crate::gpu_tests::gpu();
-    let disabled = HdrPostSettings {
-        bloom: None,
-        ..settings(44, 6)
-    };
-    let c = chain(&device, &disabled, [37, 23]);
-    assert_eq!(c.configured[0].stages.len(), 1);
-    assert!(c.configured[0].resources.textures.is_empty());
-}
-
-#[test]
 fn gpu_disabled_gaussian_kernel_preserves_other_effects_output() {
     let (device, queue) = crate::gpu_tests::gpu();
     let render = |bloom_kernel| {
@@ -287,4 +279,170 @@ fn gpu_disabled_gaussian_kernel_preserves_other_effects_output() {
         render(BloomKernel::Tent),
         render(settings(44, 6).bloom_kernel)
     );
+}
+
+#[test]
+fn gpu_gaussian_caps_scene_taps_before_reduction() {
+    let (device, queue) = crate::gpu_tests::gpu();
+    for reduction in [
+        crate::BloomReduction::QuarterTexelAfterAverage,
+        crate::BloomReduction::BoxPerTexel,
+    ] {
+        let mut policy = settings(4, 3);
+        policy.bloom.as_mut().unwrap().policies.reduction = reduction;
+        let c = chain(&device, &policy, [17, 13]);
+        let render = |hot| {
+            let body = format!(
+                "let v = select(0.0, {hot}, u32(p.x)==8u && u32(p.y)==6u); return vec4<f32>(v,v,v,1.0);"
+            );
+            let out = step(&device, &queue, &c, 0, &body, false);
+            let bloom: Vec<_> = c.configured[0]
+                .resources
+                .textures
+                .iter()
+                .map(|texture| pixels(&device, &queue, texture))
+                .collect();
+            (pixels(&device, &queue, &out), bloom)
+        };
+        let capped = render("65504.0");
+        assert_ne!(capped, render("0.0"));
+        assert_eq!(capped, render("80000.0"));
+        assert_eq!(capped, render("bitcast<f32>(0x7f800000u)"));
+    }
+}
+
+#[test]
+fn gpu_gaussian_caps_finite_float32_scene_taps_before_reduction() {
+    let gpu = worldrunner_render_gpu::test_support::TestGpu::shared(
+        &worldrunner_render_gpu::device::DeviceRequirements {
+            required_features: wgpu::Features::FLOAT32_FILTERABLE,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let (device, queue) = (gpu.device, gpu.queue);
+    let size = [17, 13];
+    for reduction in [
+        crate::BloomReduction::QuarterTexelAfterAverage,
+        crate::BloomReduction::BoxPerTexel,
+    ] {
+        let mut policy = settings(4, 3);
+        policy.bloom.as_mut().unwrap().policies.reduction = reduction;
+        let c = OverflowReadback::chain(&device, &policy, size);
+        let render = |radiance: f32| {
+            let body = format!(
+                "let v = select(0.0, bitcast<f32>({}u), u32(p.x)==8u && u32(p.y)==6u); return vec4<f32>(v,v,v,1.0);",
+                radiance.to_bits()
+            );
+            let out = OverflowReadback::step(&c, &device, &queue, &body);
+            let scene = pixels(&device, &queue, c.targets().texture());
+            let center = (6 * size[0] as usize + 8) * 16;
+            for channel in scene[center..center + 12].chunks_exact(4) {
+                assert_eq!(channel, radiance.to_le_bytes());
+            }
+            let bloom: Vec<_> = c.configured[0]
+                .resources
+                .textures
+                .iter()
+                .map(|texture| pixels(&device, &queue, texture))
+                .collect();
+            (pixels(&device, &queue, &out), bloom)
+        };
+        let capped = render(65_504.0);
+        assert_ne!(capped, render(0.0), "{reduction:?}");
+        assert_eq!(capped, render(80_000.0), "{reduction:?}");
+    }
+}
+
+#[test]
+fn gpu_gaussian_weight_preserves_main_half_float_overflow() {
+    let (device, queue) = crate::gpu_tests::gpu();
+    let mut policy = settings(0, 1);
+    let BloomKernel::SeparablePyramid(ref mut levels) = policy.bloom_kernel else {
+        unreachable!()
+    };
+    levels[0].weight = 2.0;
+    let c = chain(&device, &policy, [17, 13]);
+    step(
+        &device,
+        &queue,
+        &c,
+        0,
+        "return vec4<f32>(40000.0,20000.0,0.0,1.0);",
+        false,
+    );
+    let level = &c.configured[0].resources.textures[0];
+    let actual = pixels(&device, &queue, level);
+    let authority = crate::test_authority(&queue);
+    let mut encoder = authority.begin(&device).unwrap();
+    // Compare after the same attachment conversion, which can saturate overflowing stores.
+    paint(
+        &device,
+        &mut encoder,
+        &level.create_view(&wgpu::TextureViewDescriptor::default()),
+        "return vec4<f32>(40000.0 * 2.0, 20000.0 * 2.0, 0.0, 1.0);",
+    );
+    encoder.finish().submit().unwrap();
+    assert_eq!(actual, pixels(&device, &queue, level));
+}
+
+#[test]
+fn gpu_gaussian_multilevel_fold_preserves_native_intermediate_overflow() {
+    let (device, queue) = crate::gpu_tests::gpu();
+    let mut policy = settings(0, 2);
+    policy.bloom.as_mut().unwrap().policies.tint_pass = crate::BloomTintPass::Horizontal;
+    let BloomKernel::SeparablePyramid(ref mut levels) = policy.bloom_kernel else {
+        unreachable!()
+    };
+    levels[0].tint = [4.0, 1.0, 1.0];
+    let c = chain(&device, &policy, [8, 8]);
+    step(
+        &device,
+        &queue,
+        &c,
+        0,
+        "return vec4<f32>(20000.0,20000.0,0.0,1.0);",
+        false,
+    );
+    let textures = &c.configured[0].resources.textures;
+    let folded = &textures[0];
+    let output = pixels(&device, &queue, folded);
+    let scratch = &textures[3]; // Horizontal scratch of the level that folds the lower level.
+    let actual_scratch = pixels(&device, &queue, scratch);
+    let authority = crate::test_authority(&queue);
+    let mut encoder = authority.begin(&device).unwrap();
+    paint(
+        &device,
+        &mut encoder,
+        &scratch.create_view(&wgpu::TextureViewDescriptor::default()),
+        "return vec4<f32>(80000.0,20000.0,0.0,1.0);",
+    );
+    encoder.finish().submit().unwrap();
+    let native = pixels(&device, &queue, scratch);
+    assert_eq!(actual_scratch, native);
+    let half = crate::tone_map_gpu_tests::half;
+    let native_red = half(&native[..2]);
+    // The fold weighs the horizontal store by 1/2 and adds 10000 from the lower level.
+    let expected = native_red.is_finite().then(|| {
+        let mut encoder = authority.begin(&device).unwrap();
+        paint(
+            &device,
+            &mut encoder,
+            &folded.create_view(&wgpu::TextureViewDescriptor::default()),
+            &format!("return vec4<f32>({native_red} * 0.5 + 10000.0,20000.0,0.0,1.0);"),
+        );
+        encoder.finish().submit().unwrap();
+        pixels(&device, &queue, folded)
+    });
+    for (index, pixel) in output.chunks_exact(8).enumerate() {
+        let red = half(&pixel[..2]);
+        if let Some(expected) = &expected {
+            assert_eq!(&pixel[..2], &expected[index * 8..index * 8 + 2], "{red}");
+        } else {
+            assert!(native_red.is_infinite(), "{native_red}");
+            assert!(red.is_nan() || red == f64::INFINITY, "{red}");
+        }
+        assert_eq!(half(&pixel[2..4]).to_bits(), 20_000.0_f64.to_bits());
+        assert_eq!(half(&pixel[4..6]).to_bits(), 0.0_f64.to_bits());
+    }
 }

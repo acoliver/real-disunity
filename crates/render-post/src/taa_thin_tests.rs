@@ -28,7 +28,18 @@ fn strengths(size: [u32; 2], luma: impl Fn(i32, i32) -> f32) -> Vec<f32> {
         }
     }
     write_texture(&queue, &texture, &bytes, 8);
-    let (stage, out) = stage(&device, &view(&texture), size);
+    candidates((&device, &queue), &texture, size)
+        .into_iter()
+        .map(|pixel| pixel[0])
+        .collect()
+}
+
+fn candidates(
+    (device, queue): (&wgpu::Device, &wgpu::Queue),
+    texture: &wgpu::Texture,
+    size: [u32; 2],
+) -> Vec<[f32; 2]> {
+    let (stage, out) = stage(device, &view(texture), size);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     let Operation::Compute {
         pipeline,
@@ -46,15 +57,20 @@ fn strengths(size: [u32; 2], luma: impl Fn(i32, i32) -> f32) -> Vec<f32> {
     }
     queue.submit([encoder.finish()]);
     let raw = crate::Readback::new(
-        &device,
+        device,
         FrameConfig::new(size, CANDIDATE_FORMAT, 1),
         1_000_000,
     )
     .unwrap()
-    .read(&device, &crate::test_authority(&queue), &out)
+    .read(device, &crate::test_authority(queue), &out)
     .unwrap();
     raw.chunks_exact(8)
-        .map(|p| f32::from_le_bytes([p[0], p[1], p[2], p[3]]))
+        .map(|p| {
+            [
+                f32::from_le_bytes(p[..4].try_into().unwrap()),
+                f32::from_le_bytes(p[4..].try_into().unwrap()),
+            ]
+        })
         .collect()
 }
 
@@ -201,4 +217,33 @@ fn a_dark_wire_is_detected_like_a_bright_one() {
     let size = [17, 11];
     let found = strengths(size, |_, y| if y == 5 { 0.01 } else { 1.0 });
     assert_eq!(detected(size, &found).len(), 15);
+}
+
+#[test]
+fn thin_detection_caps_per_channel_before_main_luminance_formula() {
+    use crate::taa_hdr_test_input::{bytes32, capped, scene};
+    let (device, queue) = crate::gpu_tests::gpu();
+    let texture = sampled(
+        &device,
+        "HDR thin input",
+        [13, 7],
+        wgpu::TextureFormat::Rgba32Float,
+    );
+    let detect = |image| {
+        write_texture(&queue, &texture, &bytes32(image), 16);
+        candidates((&device, &queue), &texture, [13, 7])
+    };
+    let clean = capped([13, 7]);
+    let expected = detect(&clean);
+    let actual = detect(&scene([13, 7]));
+    assert_eq!(actual, expected);
+    assert!(actual.iter().any(|pixel| pixel[0] > 0.0625));
+    for y in 1..6 {
+        for x in 1..12 {
+            let index = usize::try_from(y * 13 + x).unwrap();
+            let [r, g, b, _] = clean.pixels[index];
+            let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b).min(65_504.0);
+            assert!((actual[index][1] - luma / (1.0 + luma)).abs() <= 2.0 * f32::EPSILON);
+        }
+    }
 }

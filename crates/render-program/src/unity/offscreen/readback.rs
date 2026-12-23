@@ -2,6 +2,7 @@
 
 use std::sync::mpsc;
 
+use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 use worldrunner_render_post::StageId;
 use worldrunner_render_post::contracts::{
     AllocationKey, RasterId, ResourceLifetime, TextureCopy, TypedOperation, TypedWork,
@@ -14,9 +15,14 @@ use super::OffscreenOperations;
 use super::error::OffscreenError;
 use super::tracker::Tracker;
 
+#[cfg(feature = "test-support")]
+mod paired_atlas;
+#[cfg(feature = "test-support")]
+pub use paired_atlas::{PairedAtlas, PairedAtlasError};
+
 /// A copy of one mip and layer of a texture, in a staging buffer a submitted frame fills.
 pub struct PendingImage {
-    buffer: wgpu::Buffer,
+    buffer: Tracked<wgpu::Buffer>,
     size: [u32; 2],
     format: wgpu::TextureFormat,
     bytes_per_row: u32,
@@ -99,6 +105,7 @@ pub(super) struct ReadSource {
 /// buffer, and the handle the submitted frame fills. `id` names the operation.
 pub(super) fn readback_operation(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     tracker: &mut Tracker,
     source: &ReadSource,
     id: RasterId,
@@ -116,12 +123,23 @@ pub(super) fn readback_operation(
         .block_copy_size(Some(aspect))
         .ok_or(OffscreenError::UnreadableFormat { texture, format })?;
     let bytes_per_row = (size[0] * texel).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("offscreen readback"),
-        size: u64::from(bytes_per_row) * u64::from(size[1]),
-        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
+    let buffer_size = u64::from(bytes_per_row) * u64::from(size[1]);
+    let buffer = census
+        .create_buffer(
+            device,
+            "offscreen readback",
+            ResourceClass::Staging,
+            &wgpu::BufferDescriptor {
+                label: Some("offscreen readback"),
+                size: buffer_size,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        )
+        .map_err(|refusal| ProgramError::OverBudget {
+            required: refusal.bytes,
+            budget: refusal.free,
+        })?;
     let buffer_key = tracker.import_buffer(&buffer, ResourceLifetime::FrameLocal, None)?;
     let destination = tracker.buffer_view(buffer_key, 0..buffer.size(), 1)?;
     let version = tracker.cell(key, mip, layer);
@@ -181,9 +199,18 @@ impl OffscreenOperations {
             StageId::new("offscreen readback", 0),
             u32::try_from(self.operations.len()).unwrap_or(u32::MAX),
         );
-        let (operation, pending) =
-            readback_operation(&self.device, &mut self.tracker, &source, id)?;
+        let (operation, pending) = readback_operation(
+            &self.device,
+            self.authority.census(),
+            &mut self.tracker,
+            &source,
+            id,
+        )?;
         self.operations.push(operation);
+        #[cfg(feature = "test-support")]
+        if let Some(roster) = &mut self.original_roster {
+            let _ = roster.record_readback(id);
+        }
         Ok(pending)
     }
 }
@@ -202,5 +229,94 @@ impl OffscreenOperations {
     /// Take them before the operations are admitted.
     pub fn take_taps(&mut self) -> Vec<TapRead> {
         std::mem::take(&mut self.taps)
+    }
+
+    /// Takes the staging image made by
+    /// [`OffscreenState::build_with_terminal`](super::OffscreenState::build_with_terminal).
+    pub fn take_terminal_image(&mut self) -> Option<PendingImage> {
+        self.terminal_image.take()
+    }
+}
+
+impl OffscreenOperations {
+    /// Appends a budgeted read of a runtime texture, including a backing written earlier in
+    /// this packet. `region` is `[x, y, width, height]` in the first mip or `None` for the full mip.
+    /// The staging read resolves against the submission that records the packet.
+    pub fn read_runtime_texture(
+        &mut self,
+        runtime: &crate::runtime::ProgramRuntime,
+        handle: crate::runtime::TextureHandle,
+        stage: &'static str,
+        ordinal: u32,
+        region: Option<[u32; 4]>,
+    ) -> Result<crate::runtime::PendingTargetRead, OffscreenError> {
+        use crate::readback::LevelCopy;
+        let texture = &runtime.store.texture(handle)?.texture;
+        let copy = LevelCopy::first(texture, region)?;
+        let pending = runtime.stage_texture_read(texture, copy)?;
+        let key = self.tracker.import_backing(texture)?;
+        let version = self.tracker.cell(key, 0, 0);
+        let dimension = if texture.dimension() == wgpu::TextureDimension::D3 {
+            wgpu::TextureViewDimension::D3
+        } else {
+            wgpu::TextureViewDimension::D2
+        };
+        let view = self.tracker.level_view(key, (0, 0), dimension, version)?;
+        let destination = self.staging_view(&pending.staged.buffer)?;
+        self.shares.push(runtime.store.texture_reservation(handle)?);
+        self.shares.push(pending.staged.reservation.clone());
+        self.append_tail(TypedOperation::new(
+            RasterId::new(StageId::new(stage, 0), ordinal),
+            TypedWork::ReadbackTexture {
+                source: TextureCopy {
+                    view,
+                    origin: region.map_or([0, 0], |[x, y, _, _]| [x, y]),
+                    extent: copy.extent(),
+                    before: None,
+                },
+                destination,
+                bytes_per_row: copy.padded_row(),
+                rows_per_image: copy.block_rows(),
+            },
+        ));
+        Ok(pending)
+    }
+
+    /// Appends a budgeted copy of a bound buffer's latest version.
+    pub fn read_runtime_buffer(
+        &mut self,
+        runtime: &crate::runtime::ProgramRuntime,
+        handle: crate::runtime::BufferHandle,
+        ordinal: u32,
+    ) -> Result<crate::runtime::PendingBufferRead, OffscreenError> {
+        let buffer = &runtime.store.buffer(handle)?.buffer;
+        let pending = runtime.stage_buffer_read(handle)?;
+        let key =
+            self.tracker
+                .import_buffer(buffer, ResourceLifetime::PersistentMutable, Some(0))?;
+        let source =
+            self.tracker
+                .buffer_view(key, 0..buffer.size(), self.tracker.buffer_version(key))?;
+        let destination = self.staging_view(&pending.staged.buffer)?;
+        self.shares.push(runtime.store.buffer_reservation(handle)?);
+        self.shares.push(pending.staged.reservation.clone());
+        self.append_tail(TypedOperation::new(
+            RasterId::new(StageId::new("flush buffer readback", 0), ordinal),
+            TypedWork::ReadbackBuffer {
+                source,
+                destination,
+            },
+        ));
+        Ok(pending)
+    }
+
+    fn staging_view(
+        &mut self,
+        buffer: &wgpu::Buffer,
+    ) -> Result<worldrunner_render_post::contracts::BufferView, OffscreenError> {
+        let key = self
+            .tracker
+            .import_buffer(buffer, ResourceLifetime::FrameLocal, None)?;
+        Ok(self.tracker.buffer_view(key, 0..buffer.size(), 1)?)
     }
 }

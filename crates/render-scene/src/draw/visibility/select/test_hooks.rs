@@ -2,6 +2,16 @@
 
 use super::*;
 
+pub(crate) fn reset_spatial_tests() {
+    for count in &SPATIAL_TESTS {
+        count.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+pub(crate) fn spatial_tests() -> [usize; 2] {
+    std::array::from_fn(|index| SPATIAL_TESTS[index].load(std::sync::atomic::Ordering::Relaxed))
+}
+
 impl Selection {
     pub fn rebuild(
         &mut self,
@@ -32,8 +42,10 @@ impl Selection {
             meshes,
             eye_millimeters,
             fade_eye,
-            &RefCell::default(),
-            |placements| placements.select_each(&mut [(matrix, self)], 1),
+            &parking_lot::RwLock::default(),
+            |placements| {
+                placements.select_each(&mut [(matrix, self)], super::super::test_hooks::tasks(), 1);
+            },
         );
     }
 }

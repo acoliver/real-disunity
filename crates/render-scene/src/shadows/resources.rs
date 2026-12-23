@@ -4,7 +4,7 @@ mod card_rejection_test_support;
 #[cfg(test)]
 mod test_hooks;
 #[cfg(test)]
-use crate::geometry::{instance_attributes, vertex_attributes};
+use crate::geometry::{draw_instance_attributes, vertex_attributes};
 #[cfg(test)]
 use crate::pipeline::PipelineKey;
 use crate::renderer::ScenePipelines;
@@ -25,7 +25,7 @@ use super::DirectionalShadowSettings;
 /// Bytes of the shadow uniform the shaders read at set 2, binding 0.
 pub(crate) const SHADOW_UNIFORM_BYTES: usize = 352;
 
-pub(super) const SHADOWED_WGSL: &str = concat!(
+pub(crate) const SHADOWED_WGSL: &str = concat!(
     worldrunner_render_shadow::shadow_wgsl!(),
     worldrunner_render_lighting::lighting_wgsl!(),
     worldrunner_render_post::post_wgsl!(),
@@ -49,17 +49,18 @@ const SHADOWED_TERRAIN_WGSL: &str = concat!(
     crate::shader::decals_wgsl!("../shader/"),
     include_str!("../shader/camera_rays.wgsl"),
     include_str!("../shader/shadows.wgsl"),
+    include_str!("../shader/local_lights.wgsl"),
     include_str!("../shader/terrain.wgsl")
 );
 
-pub(super) fn shadowed_terrain_source() -> &'static str {
+pub(crate) fn shadowed_terrain_source() -> &'static str {
     static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     SOURCE.get_or_init(|| {
         crate::scene_metadata::receiver::terrain_local_source(SHADOWED_TERRAIN_WGSL)
     })
 }
 
-pub(super) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+pub(crate) fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     worldrunner_render_shadow::receiver_layout(
         device,
         ReceiverDescriptor {
@@ -80,30 +81,44 @@ pub(super) fn object_caster(
     settings: DirectionalShadowSettings,
     sampling: worldrunner_render_plan::SceneShadowSampling,
 ) -> crate::object::program::Context {
-    object_caster_from(
+    caster_context(
         pipelines,
-        &depth_source(),
+        crate::object::contexts::StoredText::built(
+            crate::object::contexts::ObjectContextInputs::Caster,
+        ),
         caster_configuration(settings, sampling),
     )
 }
 
 /// The object casters of `pipelines` over the caster text `source`, with the depth test and bias
 /// of `configuration`.
+#[cfg(test)]
 pub(super) fn object_caster_from(
     pipelines: &ScenePipelines,
     source: &str,
+    configuration: worldrunner_render_shadow::DirectionalShadowConfig,
+) -> crate::object::program::Context {
+    caster_context(
+        pipelines,
+        crate::object::contexts::StoredText::verbatim(source, false),
+        configuration,
+    )
+}
+
+fn caster_context(
+    pipelines: &ScenePipelines,
+    text: crate::object::contexts::StoredText,
     configuration: worldrunner_render_shadow::DirectionalShadowConfig,
 ) -> crate::object::program::Context {
     let objects = pipelines.object_context();
     crate::object::program::Context::new(
         crate::object::program::Description {
             device: objects.device().clone(),
-            source: source.into(),
+            text: crate::object::program::DescriptionText::Object(text),
             colors: Vec::new(),
             samples: 1,
             front_face: wgpu::FrontFace::Ccw,
             depth: crate::renderer::depth::DepthMode::Independent,
-            previous_transforms: false,
             constants: Vec::new(),
             frame: pipelines.frame_layout().clone(),
             shadow: None,
@@ -155,7 +170,8 @@ pub(crate) fn depth_source() -> String {
 
 pub(super) struct ShadowMap {
     pub depth: DepthMap,
-    /// Detached when replaced; recorded frames keep the census entry through completion.
+    /// Detached when replaced; recorded frames keep the depth map's census entry through
+    /// completion, in the lease's owned value.
     census_owner: Option<FrameOwner<worldrunner_render_gpu::census::CensusEntry>>,
     pub uniform: wgpu::Buffer,
     pub group: wgpu::BindGroup,
@@ -218,13 +234,22 @@ impl ShadowMap {
         layers: u32,
     ) -> Result<Self, DepthMapError> {
         let device = context.device();
-        let depth = shadow_depth_map(device, settings, layers)?;
+        // The depth map is admitted before it exists; a device that cannot hold it refuses it.
+        let reserved = context
+            .submission()
+            .census()
+            .reserve(
+                worldrunner_render_gpu::census::ResourceClass::ShadowMap,
+                "directional shadow depth",
+                settings.depth_bytes(layers),
+            )
+            .map_err(|refusal| refused(&refusal))?;
+        let depth = shadow_depth_map(device, &reserved, settings, layers)?;
         let sampler = settings.configuration().comparison_sampler(device);
         let slots: Vec<_> = (0..3)
             .map(|_| {
                 let uniform = upload_buffer(
                     device,
-                    context.queue(),
                     "shadow uniform",
                     wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
                     &[0; SHADOW_UNIFORM_BYTES],
@@ -250,11 +275,12 @@ impl ShadowMap {
                 (uniform, group)
             })
             .collect();
-        let census = context.submission().census().track(
-            worldrunner_render_gpu::census::ResourceClass::ShadowMap,
-            worldrunner_render_gpu::census::texture_bytes(depth.texture()),
-        );
-        let census_owner = FrameOwner::new(census, context.submission());
+        // The map counts itself through the census now, so release what the reservation held
+        // for it instead of counting the bytes again. The lease keeps the map, and its census
+        // entry, until frames that retained it finish, as the entry did before.
+        // A clone of the map's census entry shares its one count, so frames that retained the
+        // owner keep the bytes counted after the map itself is replaced.
+        let census_owner = FrameOwner::new(depth.census_entry().clone(), context.submission());
         Ok(Self {
             depth,
             census_owner: Some(census_owner),
@@ -274,14 +300,23 @@ impl Drop for ShadowMap {
     }
 }
 
+fn refused(refusal: &worldrunner_render_gpu::census::MemoryRefusal) -> DepthMapError {
+    DepthMapError::TextureBudget {
+        required: refusal.bytes,
+        budget: refusal.free,
+    }
+}
+
 fn shadow_depth_map(
     device: &wgpu::Device,
+    reserved: &worldrunner_render_gpu::census::Reservation,
     settings: DirectionalShadowSettings,
     layers: u32,
 ) -> Result<DepthMap, DepthMapError> {
     let maximum = u64::from(super::MAX_SHADOW_RESOLUTION);
-    DepthMap::new(
+    DepthMap::from_reservation(
         device,
+        reserved,
         DepthMapDescriptor {
             label: Some("directional shadow depth"),
             resolution: settings.resolution,
@@ -349,24 +384,36 @@ pub(super) fn uniform_bytes_with_sampling(
     values.into_iter().flat_map(f32::to_le_bytes).collect()
 }
 
+type DepthFrameSlots = (
+    Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+    worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+);
+
 pub(super) fn depth_frames(
     context: &crate::device::GpuContext,
     layout: &wgpu::BindGroupLayout,
-) -> Vec<(wgpu::Buffer, wgpu::BindGroup)> {
+) -> Result<DepthFrameSlots, worldrunner_render_gpu::census::MemoryRefusal> {
     use crate::frame::FRAME_UNIFORM_BYTES;
-    (0..4)
+    let zero_lights =
+        crate::draw::local_lights::zero_buffer(context.device(), context.submission().census())?;
+    let slots = (0..4)
         .map(|_| {
             let buffer = upload_buffer(
                 context.device(),
-                context.queue(),
                 "shadow frame",
                 wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
                 &[0; FRAME_UNIFORM_BYTES],
             );
-            let group = crate::draw::decals::empty_group(context.device(), layout, &buffer);
+            let group = crate::draw::decals::empty_group_with_lights(
+                context.device(),
+                layout,
+                &buffer,
+                &zero_lights,
+            );
             (buffer, group)
         })
-        .collect()
+        .collect::<Vec<_>>();
+    Ok((slots, zero_lights))
 }
 
 pub(super) fn receiver_pipelines(
@@ -394,10 +441,22 @@ pub(super) fn receiver_pipelines(
             || crate::velocity::reflection_writes_velocity(context.device(), format, true));
     let sources = receiver_sources(screen_layout.is_some(), reflection, velocity);
     let reflection_layout = reflection.then(|| crate::ssr::forward::layout(context.device()));
-    let mut pipelines = ScenePipelines::with_screen_space(
+    let object = crate::object::contexts::ObjectContextInputs::Forward(
+        crate::object::contexts::ForwardInputs {
+            origin: crate::object::contexts::ForwardOrigin::Shadowed {
+                ssao: screen_layout.is_some(),
+                reflection,
+                velocity,
+            },
+            receiver: None,
+            gather: None,
+            diagnostics: false,
+        },
+    );
+    let mut pipelines = ScenePipelines::from_inputs(
         context.device(),
         target,
-        &sources.object,
+        object,
         &sources.terrain,
         Some(shadow_layout),
         reflection_layout.as_ref().or(screen_layout.as_ref()),

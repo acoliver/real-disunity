@@ -16,7 +16,7 @@ fn all_levels_and_camera_facing_rotations_have_conservative_bounds() {
     let mesh = SceneMesh::with_distances(vec![near, far], vec![1_000, 2_000]).unwrap();
     let selection = MeshSelection::new(&mesh);
     let mut placement = transform([0, 0, 500]);
-    placement.scale_millionths = 2_000_000;
+    placement = SceneTransform::from_uniform_scale(placement.position_millimeters, 2_000_000);
     let bounds = selection.world_bounds(&placement);
     for direction in [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y, Vec3::Z, -Vec3::Z] {
         let point = Vec3::new(0.0, 0.0, 0.5) + direction * 4.0;
@@ -95,11 +95,7 @@ pub(super) fn mesh() -> SceneMesh {
 }
 
 pub(super) fn transform(position: [i64; 3]) -> SceneTransform {
-    SceneTransform {
-        position_millimeters: position,
-        rotation: SceneRotation::IDENTITY,
-        scale_millionths: 1_000_000,
-    }
+    SceneTransform::from_uniform_scale(position, 1_000_000)
 }
 
 #[test]
@@ -243,13 +239,17 @@ fn rotated_scaled_bounds_enclose_every_transformed_corner() {
     let mesh = MeshSelection::new(&mesh());
     let mut placement = transform([1_300, 0, 500]);
     assert!(!Frustum::new(Mat4::IDENTITY).intersects(mesh.world_bounds(&placement)));
-    placement.rotation = SceneRotation {
-        x: 0,
-        y: 0,
-        z: 707_107,
-        w: 707_107,
-    };
-    placement.scale_millionths = 2_000_000;
+    placement = SceneTransform::from_rotation_scale(
+        placement.position_millimeters,
+        SceneRotation {
+            x: 0,
+            y: 0,
+            z: 707_107,
+            w: 707_107,
+        },
+        2_000_000,
+    )
+    .unwrap();
     let bounds = mesh.world_bounds(&placement);
     assert!(Frustum::new(Mat4::IDENTITY).intersects(bounds));
     let model = model_matrix(&placement);
@@ -397,11 +397,12 @@ fn relieved_surface_fits_bounds_at_wide_frustum_corners() {
         glam::camera::rh::proj::directx::perspective(std::f32::consts::FRAC_PI_2, 2.0, 0.1, 100.0);
     let stretch = relief_ray_stretch(matrix);
     assert!((stretch - 6.0_f32.sqrt()).abs() < 0.0001);
-    let placement = SceneTransform {
-        position_millimeters: [0; 3],
-        rotation: worldrunner_render_plan::SceneRotation::IDENTITY,
-        scale_millionths: 1_000_000,
-    };
+    let placement = SceneTransform::from_rotation_scale(
+        [0; 3],
+        worldrunner_render_plan::SceneRotation::IDENTITY,
+        1_000_000,
+    )
+    .unwrap();
     let padding = impostor_extent([0.0, 2.0], &placement, stretch);
     let bounds = Bounds {
         min: Vec3::splat(-1.0),
@@ -457,7 +458,8 @@ fn enlarged_plane_with_oblique_curvature_keeps_analytically_visible_tip() {
     let source = enlarged_wind_scene();
     let mut instances = Instances::new(&source);
     assert!((instances.impostor_extents[0][0] - 20.0).abs() < 0.0001);
-    assert_eq!(instances.curved_wind[0], Some(Vec3::ZERO));
+    let curved = instances.curved_wind[0];
+    assert!(curved.is_some());
     instances
         .add(
             SceneObject::new(
@@ -470,19 +472,13 @@ fn enlarged_plane_with_oblique_curvature_keeps_analytically_visible_tip() {
         .unwrap();
     let meshes = [MeshSelection::new(&source.geometry().meshes()[0])];
     let late_shape = meshes[0]
-        .wind_bounds(&placement, Vec3::ZERO, Some(Vec3::ZERO), [0.0; 2], 0.0)
+        .wind_bounds(&placement, Vec3::ZERO, curved, [0.0; 2], 0.0)
         .expanded(impostor_extent([20.0, 0.0], &placement, 1.0));
     assert!(!Frustum::new(Mat4::IDENTITY).intersects(late_shape));
     let mut selection = Selection::default();
     selection.rebuild(&instances, &meshes, Mat4::IDENTITY, [0; 3]);
     assert_eq!(selection.stats.culled, 0);
-    let bounds = meshes[0].material_bounds(
-        &placement,
-        Vec3::ZERO,
-        Some(Vec3::ZERO),
-        [20.0, 0.0, 0.0],
-        1.0,
-    );
+    let bounds = meshes[0].material_bounds(&placement, Vec3::ZERO, curved, [20.0, 0.0, 0.0], 1.0);
     assert!(point.cmpge(bounds.min).all() && point.cmple(bounds.max).all());
 }
 

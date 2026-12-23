@@ -48,7 +48,9 @@ fn gpu_capture_preserves_interactive_contraction_history_and_immediate_expansion
                 },
                 &mut scheduler,
             )
-            .unwrap();
+            .unwrap()
+            .fit;
+        context.submission().wait_submitted().unwrap();
         context
             .device()
             .poll(wgpu::PollType::wait_indefinitely())
@@ -117,7 +119,9 @@ fn gpu_fixed_clock_contraction_ignores_host_delay_and_resets_on_rewind() {
                 },
                 &mut renderer,
             )
-            .unwrap();
+            .unwrap()
+            .fit;
+        context.submission().wait_submitted().unwrap();
         context
             .device()
             .poll(wgpu::PollType::wait_indefinitely())
@@ -136,7 +140,7 @@ fn gpu_fixed_clock_contraction_ignores_host_delay_and_resets_on_rewind() {
     assert_eq!(render(7, 50, 100_000).unwrap().depth, contracted.depth);
 }
 
-fn scale_receiver(renderer: &mut ShadowedScene, scale_millionths: u64) {
+fn scale_receiver(renderer: &mut ShadowedScene, scale_millionths: i64) {
     let receiver = renderer.scene_mut().instance_handles().next().unwrap();
     let original = *renderer
         .scene_mut()
@@ -148,10 +152,7 @@ fn scale_receiver(renderer: &mut ShadowedScene, scale_millionths: u64) {
         .scene_mut()
         .set_instance_transform(
             receiver,
-            SceneTransform {
-                scale_millionths,
-                ..original
-            },
+            SceneTransform::from_uniform_scale(original.position_millimeters, scale_millionths),
         )
         .unwrap();
 }

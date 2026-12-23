@@ -1,3 +1,97 @@
+#[test]
+fn streamed_image_draws_are_refused_without_writing_abi_outputs() {
+    use std::{collections::BTreeMap, num::NonZeroU64, sync::Arc};
+    use worldrunner_world_simulation::ui::{
+        UiStreamFrame, UiStreamFrameKey, UiStreamImageId,
+        presentation::{UiDrawKind, UiPresentation},
+    };
+    let key = UiStreamFrameKey {
+        id: UiStreamImageId(17),
+        revision: NonZeroU64::new(1).unwrap(),
+    };
+    let frame = UiStreamFrame::new(
+        key,
+        glam::UVec2::new(2, 2),
+        [
+            Arc::new(vec![0; 4]),
+            Arc::new(vec![128; 1]),
+            Arc::new(vec![128; 1]),
+        ],
+    )
+    .unwrap();
+    let mut draw = snapshot_draw(0, 0);
+    draw.kind = UiDrawKind::StreamImage(key);
+    let world = crate::store::create_world(&mut crate::lock_store()).unwrap();
+    crate::lock_store()
+        .session_mut(world)
+        .unwrap()
+        .ui_presentation = Some(
+        UiPresentation {
+            draws: vec![draw],
+            streams: BTreeMap::from([(key.id, frame)]),
+            ..Default::default()
+        }
+        .into(),
+    );
+    let (mut draws, mut textures) = (91, 92);
+    let result = unsafe { disunity_presentation_ui_count(world, &mut draws, &mut textures) };
+    assert_eq!(result.code, crate::abi::result_code::ERROR);
+    assert_eq!(
+        result.detail,
+        crate::abi::DisunityErrorReason::InvalidArgument as u64
+    );
+    assert_eq!((draws, textures), (91, 92));
+    assert_eq!(
+        crate::store::last_error(world).unwrap().as_deref(),
+        Some("presentation UI ABI does not expose streamed image draws")
+    );
+
+    let mut meta = DisunityUiDraw {
+        kind: 93,
+        ..Default::default()
+    };
+    let mut quad = DisunityQuad {
+        sorting_order: 94,
+        ..Default::default()
+    };
+    let result = unsafe { disunity_presentation_ui_draw(world, 0, &mut meta, &mut quad) };
+    assert_eq!(result.code, crate::abi::result_code::ERROR);
+    assert_eq!((meta.kind, quad.sorting_order), (93, 94));
+    assert_eq!(
+        crate::store::last_error(world).unwrap().as_deref(),
+        Some("presentation UI ABI does not expose streamed image draws")
+    );
+    crate::store::destroy_world(&mut crate::lock_store(), world).unwrap();
+
+    let still_world = crate::store::create_world(&mut crate::lock_store()).unwrap();
+    crate::lock_store()
+        .session_mut(still_world)
+        .unwrap()
+        .ui_presentation = Some(
+        UiPresentation {
+            draws: vec![snapshot_draw(0, 0)],
+            ..Default::default()
+        }
+        .into(),
+    );
+    let (mut still_draws, mut still_textures) = (91, 92);
+    assert_eq!(
+        unsafe {
+            disunity_presentation_ui_count(still_world, &mut still_draws, &mut still_textures).code
+        },
+        crate::abi::result_code::OK
+    );
+    assert_eq!((still_draws, still_textures), (1, 0));
+    let mut still_meta = DisunityUiDraw::default();
+    let mut still_quad = DisunityQuad::default();
+    assert_eq!(
+        unsafe {
+            disunity_presentation_ui_draw(still_world, 0, &mut still_meta, &mut still_quad).code
+        },
+        crate::abi::result_code::OK
+    );
+    crate::store::destroy_world(&mut crate::lock_store(), still_world).unwrap();
+}
 use super::*;
 use worldrunner_world_simulation::{graphics::RenderTextureId, ui::UiTexture};
 
@@ -11,6 +105,7 @@ fn triangle_copy_out(depth_test: bool) {
     use worldrunner_world_simulation::ui::presentation::UiPresentation;
     let world = crate::store::create_world(&mut crate::lock_store()).unwrap();
     let draw = UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test,
         corner_colors: None,
@@ -25,6 +120,8 @@ fn triangle_copy_out(depth_test: bool) {
         ],
         uv_rect: [0.; 4],
         color: [1.; 4],
+        desaturation: 0.,
+        gamma: 1.0,
         texture: None,
         material: None,
         sorting_layer: 2,
@@ -35,10 +132,13 @@ fn triangle_copy_out(depth_test: bool) {
     crate::lock_store()
         .session_mut(world)
         .unwrap()
-        .ui_presentation = Some(UiPresentation {
-        draws: vec![draw],
-        ..Default::default()
-    });
+        .ui_presentation = Some(
+        UiPresentation {
+            draws: vec![draw],
+            ..Default::default()
+        }
+        .into(),
+    );
     let mut meta = DisunityUiDraw::default();
     let mut quad = DisunityQuad::default();
     assert_eq!(
@@ -119,6 +219,7 @@ fn ui_copy_out_requires_a_prepared_live_frame_and_valid_outputs() {
 
 fn snapshot_draw(order: i32, hierarchy: usize) -> UiDraw {
     UiDraw {
+        canvas_camera: None,
         kind: UiDrawKind::Graphic,
         depth_test: false,
         corner_colors: None,
@@ -128,6 +229,8 @@ fn snapshot_draw(order: i32, hierarchy: usize) -> UiDraw {
         corners: [[0.; 3]; 4],
         uv_rect: [0.; 4],
         color: [1.; 4],
+        desaturation: 0.,
+        gamma: 1.0,
         texture: None,
         material: None,
         sorting_layer: 0,
@@ -147,7 +250,8 @@ fn count_snapshot(draws: Vec<UiDraw>) -> (i32, u32, u32) {
         worldrunner_world_simulation::ui::presentation::UiPresentation {
             draws,
             ..Default::default()
-        },
+        }
+        .into(),
     );
     let (mut draws, mut textures) = (99, 99);
     let result = unsafe { disunity_presentation_ui_count(world, &mut draws, &mut textures) };
@@ -283,9 +387,9 @@ fn metadata_colors(meta: DisunityUiDraw) -> [[f32; 4]; 4] {
 }
 
 #[test]
-fn distance_metadata_keeps_its_layout_at_revision_12() {
+fn ui_draw_metadata_matches_the_abi_layout() {
     use std::mem::{align_of, offset_of, size_of};
-    assert_eq!(size_of::<DisunityUiDraw>(), 272);
+    assert_eq!(size_of::<DisunityUiDraw>(), 296);
     assert_eq!(align_of::<DisunityUiDraw>(), 8);
     assert_eq!(offset_of!(DisunityUiDraw, distance_mode), 124);
     assert_eq!(offset_of!(DisunityUiDraw, distance_spread), 128);
@@ -293,10 +397,15 @@ fn distance_metadata_keeps_its_layout_at_revision_12() {
     assert_eq!(offset_of!(DisunityUiDraw, effect_r), 136);
     assert_eq!(offset_of!(DisunityUiDraw, effect_a), 148);
     assert_eq!(offset_of!(DisunityUiDraw, texture_kind), 152);
+    assert_eq!(offset_of!(DisunityUiDraw, canvas_layer), 156);
     assert_eq!(offset_of!(DisunityUiDraw, material), 160);
     assert_eq!(offset_of!(DisunityUiDraw, material_generation), 168);
-    assert_eq!(offset_of!(DisunityUiDraw, corner_0_uv0_z), 176);
-    assert_eq!(offset_of!(DisunityUiDraw, corner_3_uv1_w), 268);
+    assert_eq!(offset_of!(DisunityUiDraw, canvas_camera_world), 176);
+    assert_eq!(offset_of!(DisunityUiDraw, canvas_camera_slot), 184);
+    assert_eq!(offset_of!(DisunityUiDraw, canvas_camera_generation), 188);
+    assert_eq!(offset_of!(DisunityUiDraw, corner_0_uv0_z), 192);
+    assert_eq!(offset_of!(DisunityUiDraw, corner_3_uv1_w), 284);
+    assert_eq!(offset_of!(DisunityUiDraw, canvas_world_per_pixel), 288);
 }
 
 #[test]
@@ -390,18 +499,21 @@ fn distance_copy_out_preserves_style_and_atlas_bytes() {
     crate::lock_store()
         .session_mut(world)
         .unwrap()
-        .ui_presentation = Some(UiPresentation {
-        draws: vec![draw],
-        coverage: std::collections::BTreeMap::from([(
-            7,
-            CoverageTexture {
-                width: 2,
-                height: 2,
-                bytes: std::sync::Arc::from([0, 125, 130, 255]),
-            },
-        )]),
-        ..Default::default()
-    });
+        .ui_presentation = Some(
+        UiPresentation {
+            draws: vec![draw],
+            coverage: std::collections::BTreeMap::from([(
+                7,
+                CoverageTexture {
+                    width: 2,
+                    height: 2,
+                    bytes: std::sync::Arc::from([0, 125, 130, 255]),
+                },
+            )]),
+            ..Default::default()
+        }
+        .into(),
+    );
     let mut meta = DisunityUiDraw::default();
     let mut quad = DisunityQuad::default();
     let mut coverage = DisunityCoverage::default();
@@ -443,10 +555,13 @@ fn a_draw_with_a_material_round_trips_the_abi() {
     crate::lock_store()
         .session_mut(world)
         .unwrap()
-        .ui_presentation = Some(UiPresentation {
-        draws: vec![shaped, plain],
-        ..Default::default()
-    });
+        .ui_presentation = Some(
+        UiPresentation {
+            draws: vec![shaped, plain],
+            ..Default::default()
+        }
+        .into(),
+    );
     let read = |index| {
         let (mut meta, mut quad) = (DisunityUiDraw::default(), DisunityQuad::default());
         let result = unsafe { disunity_presentation_ui_draw(world, index, &mut meta, &mut quad) };
@@ -483,4 +598,19 @@ fn a_target_draw_on_a_text_quad_is_refused() {
     draw.kind = UiDrawKind::Text;
     draw.texture = Some(UiTexture::Target(RenderTextureId::from_bits(5)));
     assert!(validate_draw(&draw, None).is_err());
+}
+
+#[test]
+fn a_camera_canvas_draw_carries_the_world_size_of_a_pixel_on_its_plane() {
+    use worldrunner_world_simulation::{ComponentHandle, ui::presentation::CanvasCamera};
+    let mut draw = snapshot_draw(0, 0);
+    assert_eq!(encode_metadata(&draw).canvas_world_per_pixel, 0.);
+    draw.canvas_camera = Some(CanvasCamera {
+        camera: ComponentHandle::from_identity_parts(1, 1, 1).unwrap(),
+        layer: 5,
+        world_per_pixel: 0.015625,
+    });
+    let meta = encode_metadata(&draw);
+    assert_eq!(meta.canvas_layer, 5);
+    assert_eq!(meta.canvas_world_per_pixel, 0.015625);
 }

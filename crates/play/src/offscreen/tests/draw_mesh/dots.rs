@@ -7,7 +7,8 @@
 use glam::{Mat4, Quat, Vec3, Vec4};
 use worldrunner_render_program::unity::synthetic::SyntheticShader;
 use worldrunner_render_program::unity::synthetic::dots::{
-    HEADER, METADATA, ambient_dots_passes, dots_passes, lit_dots_passes, matrix, word,
+    HEADER, METADATA, ambient_dots_passes, dots_passes, fixed_dots_passes, lit_dots_passes, matrix,
+    word,
 };
 use worldrunner_world_simulation::ComponentDesc;
 use worldrunner_world_simulation::graphics::{ComputeBufferId, DrawBatch, RenderTextureId};
@@ -20,11 +21,18 @@ use super::{
     flush, identity_view, mesh_of, record, scene, shader, stored,
 };
 
+pub(super) mod keywords;
+
 const COLUMNS: usize = 4;
 
 /// The shader of the file `dots`: a visible block of four entries.
 pub(super) fn passes() -> SyntheticShader {
     dots_passes(COLUMNS, false)
+}
+
+/// The shader of `dots` with a fixed instance-array declaration sized for the first matrix.
+pub(super) fn fixed_passes() -> SyntheticShader {
+    fixed_dots_passes(COLUMNS, (HEADER + 48) / 4)
 }
 
 /// The shader of the file `lit_dots`: the same block, drawing `unity_LightData.z` in red.
@@ -93,9 +101,13 @@ fn batch(data: (ComputeBufferId, u64, u64), visible: Vec<u32>) -> DrawBatch {
         buffer: data.0,
         offset: data.1,
         size: data.2,
+        layer: 0,
+        list: 0,
         metadata: vec![(METADATA.to_owned(), word())],
         visible,
         pass_tags: Vec::new(),
+        split_visibility_mask: 1,
+        flags: 0,
     }
 }
 
@@ -177,6 +189,56 @@ fn a_batch_whose_pass_tags_match_no_pass_is_skipped_by_name_and_keeps_its_neighb
 }
 
 #[test]
+fn batch_draws_obey_the_camera_and_renderer_list_layer_masks() {
+    use super::super::lists::drawing;
+    use worldrunner_world_simulation::graphics::RendererListDesc;
+
+    let (mut world, drawn) = scene();
+    identity_view(&mut world);
+    let camera = camera(&mut world, Camera::default(), Vec3::ZERO, Quat::IDENTITY);
+    record(
+        &mut world,
+        OffscreenWork::Cull {
+            id: 5,
+            camera,
+            culling_mask: (1 << 17) | (1 << 4),
+            planes: vec![],
+            options: 0,
+        },
+    );
+    let mut desc = drawing(&["Alpha"]);
+    if let RendererListDesc::Draw { layer_mask, .. } = &mut desc {
+        *layer_mask = (1 << 17) | (1 << 9);
+    }
+    let list = world.create_renderer_list(desc).unwrap();
+    record(&mut world, OffscreenWork::DrawRendererList { list });
+    let material = material(&mut world);
+    for (column, layer) in [(0, 9), (1, 17), (2, 4)] {
+        let data = instances(&mut world, &[column], 0);
+        draw_batch(
+            &mut world,
+            material,
+            DrawBatch {
+                list,
+                layer,
+                ..tagged(data, &["Alpha"])
+            },
+        );
+    }
+
+    let _profile = crate::update_timing::Profile::begin().unwrap();
+    let run = flush(&mut world, drawn, &stored([(MESH, whole())]));
+
+    assert_eq!(run.outcome.report.renderer_list_calls, 1);
+    assert_eq!(run.outcome.report.mesh_list_calls, 3);
+    assert_eq!(
+        run.columns(),
+        [GREEN, element_color(0), GREEN, GREEN],
+        "camera-excluded column 0 and list-excluded column 2 must stay clear"
+    );
+}
+
+#[test]
 fn a_window_that_starts_inside_the_buffer_is_what_the_metadata_offsets_count_from() {
     let (mut world, drawn) = scene();
     identity_view(&mut world);
@@ -190,6 +252,82 @@ fn a_window_that_starts_inside_the_buffer_is_what_the_metadata_offsets_count_fro
         run.columns(),
         [GREEN, element_color(0), element_color(1), GREEN]
     );
+}
+
+#[test]
+fn a_runtime_array_draws_its_matrix_inside_a_short_caller_window_only() {
+    let (mut world, drawn) = scene();
+    identity_view(&mut world);
+    let material = material(&mut world);
+    let columns = [0, 1];
+    let mut data = instances(&mut world, &columns, 256);
+    data.2 = (HEADER + 48) as u64;
+    assert_eq!(data.1, 256);
+    draw_batch(&mut world, material, batch(data, vec![0, 1]));
+
+    let run = flush(&mut world, drawn, &stored([(MESH, whole())]));
+
+    assert_eq!(run.columns(), [element_color(0), GREEN, GREEN, GREEN]);
+    assert!(
+        run.outcome.report.failures.is_empty(),
+        "{:?}",
+        run.outcome.report.failures
+    );
+    assert!(run.outcome.report.missing_buffers.is_empty());
+    assert!(run.outcome.writes.is_empty());
+}
+
+#[test]
+fn a_runtime_array_draws_a_matrix_beyond_sixteen_kibibytes_when_the_batch_includes_it() {
+    const ELEMENT: usize = 342;
+
+    let (mut world, drawn) = scene();
+    identity_view(&mut world);
+    let material = material(&mut world);
+    let mut columns = vec![3; ELEMENT + 1];
+    columns[ELEMENT] = 0;
+    let data = instances(&mut world, &columns, 256);
+    const { assert!(HEADER + ELEMENT * 48 > 16 * 1024) };
+    draw_batch(
+        &mut world,
+        material,
+        batch(data, vec![u32::try_from(ELEMENT).unwrap()]),
+    );
+
+    let run = flush(&mut world, drawn, &stored([(MESH, whole())]));
+
+    assert_eq!(run.columns(), [[255, 102, 153, 255], GREEN, GREEN, GREEN]);
+    assert!(
+        run.outcome.report.failures.is_empty(),
+        "{:?}",
+        run.outcome.report.failures
+    );
+    assert!(run.outcome.report.missing_buffers.is_empty());
+    assert!(run.outcome.writes.is_empty());
+}
+
+#[test]
+fn a_fixed_array_draws_only_inside_its_declared_range_even_if_the_batch_is_longer() {
+    let (mut world, drawn) = scene();
+    identity_view(&mut world);
+    let shader = shader(&mut world, "dots_fixed");
+    let material = world.create_material(shader).unwrap();
+    let data = instances(&mut world, &[0, 1], 256);
+    assert_eq!(data.1, 256);
+    assert_eq!(data.2, (HEADER + 96) as u64);
+    assert!(HEADER + 48 < usize::try_from(data.2).unwrap());
+    draw_batch(&mut world, material, batch(data, vec![0, 1]));
+
+    let run = flush(&mut world, drawn, &stored([(MESH, whole())]));
+
+    assert_eq!(run.columns(), [element_color(0), GREEN, GREEN, GREEN]);
+    assert!(
+        run.outcome.report.failures.is_empty(),
+        "{:?}",
+        run.outcome.report.failures
+    );
+    assert!(run.outcome.report.missing_buffers.is_empty());
+    assert!(run.outcome.writes.is_empty());
 }
 
 #[test]
@@ -266,7 +404,7 @@ fn a_batch_draw_gets_the_light_factor_a_mesh_draw_gets() {
     let lit = shader(&mut world, "lit_dots");
     let material = world.create_material(lit).unwrap();
     // The mesh draw fills column 1 and the batch draws element 0 into column 2.
-    draw_mesh(&mut world, (MESH, placed_in(1)), material, (0, -1));
+    draw_mesh(&mut world, MESH, placed_in(1), material, 0, -1);
     let data = instances(&mut world, &[2], 0);
     draw_batch(&mut world, material, batch(data, vec![0]));
 
@@ -282,7 +420,7 @@ fn a_batch_draw_reads_the_ambient_a_mesh_draw_reads() {
     let ambient = shader(&mut world, "ambient_dots");
     let material = world.create_material(ambient).unwrap();
     // The mesh draw fills column 1 and the batch draws element 0 into column 2.
-    draw_mesh(&mut world, (MESH, placed_in(1)), material, (0, -1));
+    draw_mesh(&mut world, MESH, placed_in(1), material, 0, -1);
     let data = instances(&mut world, &[2], 0);
     draw_batch(&mut world, material, batch(data, vec![0]));
 
@@ -294,15 +432,38 @@ fn a_batch_draw_reads_the_ambient_a_mesh_draw_reads() {
 }
 
 #[test]
-fn a_batch_draw_is_counted_by_its_shader_pass_tags_and_properties() {
+fn a_changed_instance_buffer_draws_the_same_rgba_as_a_cold_build() {
+    use super::{PlayerKernels, flush_in, host};
+
     let (mut world, drawn) = scene();
     identity_view(&mut world);
     let material = material(&mut world);
-    let data = instances(&mut world, &[1], 0);
-    draw_batch(&mut world, material, tagged(data, &["Alpha", "Other"]));
+    let data = instances(&mut world, &[0], 0);
+    let meshes = stored([(MESH, whole())]);
+    let mut warm = host(PlayerKernels::new(std::path::Path::new(".")));
+    draw_batch(&mut world, material, batch(data, vec![0]));
+    let before = flush_in(&mut warm, &mut world, drawn, &meshes);
+    let handle = warm.game_buffer(data.0).unwrap();
+    assert_eq!(before.columns(), [element_color(0), GREEN, GREEN, GREEN]);
 
-    let run = flush(&mut world, drawn, &stored([(MESH, whole())]));
-
-    let note = format!("batch draw: dots [Alpha+Other] properties {METADATA}");
-    assert_eq!(run.outcome.report.notes.get(&note), Some(&1));
+    let changed: Vec<_> = matrix(3, COLUMNS)
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    world
+        .set_compute_buffer_data(data.0, HEADER, &changed)
+        .unwrap();
+    let draw = |world: &mut World| {
+        bind_and_clear(world, drawn);
+        identity_view(world);
+        draw_batch(world, material, batch(data, vec![0]));
+    };
+    draw(&mut world);
+    let updated = flush_in(&mut warm, &mut world, drawn, &meshes);
+    draw(&mut world);
+    let cold = flush(&mut world, drawn, &meshes);
+    assert_eq!(cold.columns(), [GREEN, GREEN, GREEN, element_color(0)]);
+    assert_eq!(updated.texels, cold.texels);
+    assert!(updated.outcome.report.failures.is_empty());
+    assert_eq!(warm.game_buffer(data.0), Some(handle));
 }

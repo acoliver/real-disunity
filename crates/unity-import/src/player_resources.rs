@@ -22,7 +22,8 @@ use std::{
 };
 
 use serde::Serialize;
-use serde_json::{Value as Json, json};
+pub(crate) mod pipeline;
+mod sidecar;
 use worldrunner_unity_serialized::{
     ClassId, graphics::Material, managers::ResourceManager, object::PPtr,
     render_texture::RenderTexture, script_data::ScriptLayouts, text_asset::TextAsset,
@@ -41,19 +42,19 @@ use crate::{
     player_input::plan_player_axes,
     player_layered_textures::{cubemap_flaw, plan_cubemap, plan_texture_3d},
     player_materials::{decode_material, plan_material, unplanned_reference as unplanned_material},
-    player_meshes::{DecodedMesh, decode_mesh, plan_mesh},
+    player_meshes::{DecodedMesh, plan_mesh},
     player_pipeline::{GraphicsAssets, admit_graphics_assets},
     player_plan::{PlanSource, tag_manager_names},
-    player_prefabs::{is_root, plan_prefab, prefab_name},
+    player_prefabs::{component_prefab_root, is_root, plan_prefab, prefab_name},
     player_primitives::primitive_mesh,
     player_render_textures::{
         decode_render_texture, plan_render_texture, unplanned_reference as unplanned_render_texture,
     },
-    player_scripts::{Referenced, referenced_script, script_fields},
+    player_scripts::{Referenced, referenced_script},
     player_shader_refs::{ShaderDecl, decode_shader, unplanned_reference},
     player_sprites,
     player_texture_arrays::plan_texture_array,
-    player_values::{FieldWriter, not_held},
+    player_values::not_held,
 };
 
 #[derive(Debug, Serialize)]
@@ -95,13 +96,32 @@ pub fn plan_player_resources(
     layouts: &ScriptLayouts,
     output: &Path,
 ) -> Result<ResourcesPlan, PlayerError> {
-    let mut files = PlayerFiles::new(data_dir);
+    plan_resources(data_dir, layouts, output, None)
+}
+
+/// Plans resources and accumulates serialized read, decode and sidecar write spans in `io`.
+pub fn plan_player_resources_with_io(
+    data_dir: &Path,
+    layouts: &ScriptLayouts,
+    output: &Path,
+    io: &crate::plan_io::PlanIo,
+) -> Result<ResourcesPlan, PlayerError> {
+    plan_resources(data_dir, layouts, output, Some(io))
+}
+
+fn plan_resources(
+    data_dir: &Path,
+    layouts: &ScriptLayouts,
+    output: &Path,
+    io: Option<&crate::plan_io::PlanIo>,
+) -> Result<ResourcesPlan, PlayerError> {
+    let mut files = PlayerFiles::with_io(data_dir, io);
     let managers = data_dir.join("globalgamemanagers");
     let container = resource_container(&mut files, &managers)?;
     let mut planner = ResourcePlanner {
         registry: Registry::new(files, layouts),
         output: output.to_owned(),
-        tags: tag_manager_names(data_dir)?.tags,
+        tags: tag_manager_names(data_dir, io)?.tags,
         assets: Vec::new(),
         differences: Vec::new(),
         unplanned_prefabs: 0,
@@ -128,12 +148,64 @@ pub fn plan_player_resources(
     planner.differences.append(&mut axis_notes);
     // Objects an asset references join the queue while it is planned, so the queue grows
     // as it is walked and asset `i` is always `queue[i]`.
+    // One loop for both entry points: decode-ahead decoders, the in-order
+    // admitter, and encoder threads. `io` only instruments the busy span.
+    let mut pipe = pipeline::Pipeline::new(data_dir, layouts, io);
     let mut next = 0;
     while let Some((key, class)) = planner.registry.queue.get(next).cloned() {
-        let asset = planner.plan_asset(&key, class, layouts)?;
+        // Decode ahead: submit every script asset in the window before
+        // admitting this one, so the admitter never waits on work it
+        // could already have had decoded.
+        pipe.prefetch(&mut planner.registry, next);
+        let asset = if class == ClassId::MONO_BEHAVIOUR {
+            let decoded = pipe.take(next, class).ok_or_else(|| PlayerError::Io {
+                path: key.0.clone(),
+                source: std::io::Error::other("decoder pool ended"),
+            })?;
+            admit(io, class, || {
+                planner.script_asset_decoded(&key, &mut pipe, decoded.result)
+            })?
+        } else if class == ClassId::MESH && pipe.prefetched(next) {
+            let decoded = pipe.take(next, class).ok_or_else(|| PlayerError::Io {
+                path: key.0.clone(),
+                source: std::io::Error::other("decoder pool ended"),
+            })?;
+            admit(io, class, || {
+                planner.mesh_decoded(&key, &mut pipe, decoded.mesh)
+            })?
+        } else if matches!(
+            class,
+            ClassId::TEXTURE_2D
+                | ClassId::TEXTURE_2D_ARRAY
+                | ClassId::CUBEMAP
+                | ClassId::TEXTURE_3D
+        ) && pipe.prefetched(next)
+        {
+            let decoded = pipe.take(next, class).ok_or_else(|| PlayerError::Io {
+                path: key.0.clone(),
+                source: std::io::Error::other("decoder pool ended"),
+            })?;
+            admit(io, class, || {
+                planner.texture_decoded(&mut pipe, decoded.texture)
+            })?
+        } else if class == ClassId::SPRITE && pipe.prefetched(next) {
+            let decoded = pipe.take(next, class).ok_or_else(|| PlayerError::Io {
+                path: key.0.clone(),
+                source: std::io::Error::other("decoder pool ended"),
+            })?;
+            admit(io, class, || planner.sprite_decoded(&key, decoded.sprite))?
+        } else {
+            admit(io, class, || planner.plan_asset(&key, class, layouts))?
+        };
         planner.assets.push(asset);
         next += 1;
     }
+    pipe.drain_encodes()?;
+    if let Some(io) = io {
+        let (peak_live, peak_by_class, peak_in_flight) = pipe.decode_stats();
+        io.decode_peak(peak_live, peak_by_class, peak_in_flight);
+    }
+    pipe.close();
     planner.differences.append(&mut planner.registry.notes);
     if planner.unplanned_prefabs > 0 {
         planner.differences.push(format!(
@@ -148,6 +220,19 @@ pub fn plan_player_resources(
         axes,
         differences: planner.differences,
     })
+}
+
+/// Runs one admitter step, recording its busy time and per-class split
+/// when `io` instruments it.
+fn admit<T>(
+    io: Option<&crate::plan_io::PlanIo>,
+    class: ClassId,
+    work: impl FnOnce() -> Result<T, PlayerError>,
+) -> Result<T, PlayerError> {
+    match io {
+        Some(io) => io.class_busy_measure(&class.to_string(), work),
+        None => work(),
+    }
 }
 
 /// Whether the plan holds objects of `class` as assets.
@@ -196,6 +281,16 @@ fn resource_container(
     Ok(manager.container)
 }
 
+/// The decode verdict of an admitted mesh: a built-in primitive (generated at
+/// the walk by file and path ID), or a probe-held mesh whose bytes the pool
+/// builds at the walk. Either way the registry holds no decoded mesh bytes.
+enum MeshHeld {
+    Primitive,
+    Pending,
+}
+
+const PENDING_MESH: MeshHeld = MeshHeld::Pending;
+
 /// The objects admitted to the plan, by the index of their asset.
 pub(crate) struct Registry {
     pub(crate) files: PlayerFiles,
@@ -212,8 +307,12 @@ pub(crate) struct Registry {
     materials: BTreeMap<ObjectKey, Result<Material, String>>,
     /// The player's script layouts, which decide whether a referenced script asset can be planned.
     layouts: ScriptLayouts,
-    /// Each admitted mesh as decoded, until its asset is planned.
-    meshes: BTreeMap<ObjectKey, DecodedMesh>,
+    /// Each admitted mesh's decode verdict, until its asset is planned:
+    /// `Primitive` for a built-in primitive, `Pending` for a mesh the
+    /// admission probe held and the pool decodes at the walk. Holding full
+    /// decoded meshes here for every admitted mesh is what drove the cold
+    /// plan to 6 GB.
+    meshes: BTreeMap<ObjectKey, MeshHeld>,
     /// Each admitted render texture as decoded, or why it did not.
     render_textures: BTreeMap<ObjectKey, Result<RenderTexture, String>>,
     /// Differences found while admitting and while planning textures, sprites and atlases.
@@ -276,7 +375,12 @@ impl Registry {
             self.rejected.insert(key.clone());
             return Ok(None);
         }
-        if class == ClassId::MESH && !self.admit_mesh(key)? {
+        if class == ClassId::MESH && !self.meshes.contains_key(key) && !self.rejected.contains(key)
+        {
+            if !self.admit_mesh(key)? {
+                return Ok(None);
+            }
+        } else if class == ClassId::MESH && self.rejected.contains(key) {
             return Ok(None);
         }
         if class == ClassId::SHADER {
@@ -301,23 +405,28 @@ impl Registry {
     }
 
     /// The asset index of a built-in primitive mesh the engine generates, planned when it is new.
+    /// A primitive is identified by its file and path ID alone, so the verdict
+    /// is a sentinel: the walk takes the primitive's generated mesh from
+    /// `take_mesh` and never re-decodes it.
     fn admit_primitive(&mut self, key: &ObjectKey) -> Option<usize> {
-        let generated = primitive_mesh(key)?;
+        primitive_mesh(key)?;
         if let Some(&index) = self.planned.get(key) {
             return Some(index);
         }
-        self.meshes.insert(key.clone(), generated);
+        self.meshes.insert(key.clone(), MeshHeld::Primitive);
         self.planned.insert(key.clone(), self.queue.len());
         self.queue.push((key.clone(), ClassId::MESH));
         Some(self.queue.len() - 1)
     }
 
-    /// Decodes a mesh being admitted. A mesh the plan cannot hold is noted once, with whatever
+    /// Probes whether a mesh being admitted decodes, without holding its resource bytes:
+    /// the decode-ahead pool builds them at the walk, so admission keeps only the
+    /// held/rejected verdict. A mesh the plan cannot hold is noted once, with whatever
     /// else it leaves out, and rejected.
     fn admit_mesh(&mut self, key: &ObjectKey) -> Result<bool, PlayerError> {
-        match decode_mesh(&mut self.files, key)? {
-            Ok(decoded) => {
-                self.meshes.insert(key.clone(), decoded);
+        match crate::player_meshes::mesh_decodable(&mut self.files, key)? {
+            Ok(()) => {
+                self.meshes.insert(key.clone(), PENDING_MESH);
                 Ok(true)
             }
             Err(flaw) => {
@@ -328,15 +437,44 @@ impl Registry {
         }
     }
 
-    /// The decoded mesh of an admitted object, once, to plan its asset.
-    pub(crate) fn take_mesh(&mut self, key: &ObjectKey) -> Option<DecodedMesh> {
-        self.meshes.remove(key)
+    /// Applies a mesh decode the decode-ahead pool made for the walk, in
+    /// queue order on the admitter: the decoded mesh is handed to the planner
+    /// for this asset only, and a flaw notes and rejects the mesh exactly as
+    /// `admit_mesh` does. Admission probes hold only a verdict, so a pooled
+    /// decode is the mesh's only full copy.
+    pub(crate) fn mesh_decoded(
+        &mut self,
+        key: &ObjectKey,
+        decoded: Result<Result<DecodedMesh, String>, PlayerError>,
+    ) -> Result<Option<DecodedMesh>, PlayerError> {
+        match decoded? {
+            Ok(decoded) => {
+                self.meshes.insert(key.clone(), PENDING_MESH);
+                Ok(Some(decoded))
+            }
+            Err(flaw) => {
+                self.notes.push(flaw);
+                self.rejected.insert(key.clone());
+                Ok(None)
+            }
+        }
     }
 
-    /// `{"$asset": i}` for a reference from `owner` to a planned object, or why there is none.
-    pub(crate) fn reference(&mut self, owner: &Path, pptr: PPtr) -> Result<Json, String> {
-        self.asset_index(owner, pptr)
-            .map(|index| json!({ "$asset": index }))
+    /// The decoded mesh of an admitted object, once, to plan its asset: a
+    /// primitive is generated here from its file and path ID, and a
+    /// probe-held mesh returns `None` because the walk hands its pooled
+    /// decode over directly.
+    pub(crate) fn take_mesh(&mut self, key: &ObjectKey) -> Option<DecodedMesh> {
+        match self.meshes.remove(key)? {
+            MeshHeld::Primitive => primitive_mesh(key),
+            MeshHeld::Pending => None,
+        }
+    }
+
+    /// Whether `key` is a built-in primitive mesh, so the pool does not
+    /// re-decode it.
+    pub(crate) fn is_primitive_mesh(&self, key: &ObjectKey) -> bool {
+        matches!(self.meshes.get(key), Some(MeshHeld::Primitive))
     }
 
     /// The properties the shader `pptr` of a material in `owner` declares as colors, which the
@@ -353,8 +491,9 @@ impl Registry {
     }
 
     /// The asset index of the object a reference from `owner` names. A texture, sprite or
-    /// atlas or prefab root is planned by being referenced; objects of other classes must be
-    /// planned already. A game object that is not a root has no asset.
+    /// atlas or prefab root is planned by being referenced, and so is a prefab named by a
+    /// component of its root; objects of other classes must be planned already. A game object
+    /// that is not a root has no asset.
     pub(crate) fn asset_index(&mut self, owner: &Path, pptr: PPtr) -> Result<usize, String> {
         let file = self
             .files
@@ -374,13 +513,37 @@ impl Registry {
         if let Some(&index) = self.planned.get(&key) {
             return self.usable(&key, index, pptr);
         }
+        if let Some(root) = self.component_prefab_root(&key, class) {
+            return self.admit_usable(&root, ClassId::GAME_OBJECT, pptr);
+        }
         if class == ClassId::MONO_BEHAVIOUR {
             self.check_script_asset(&key, pptr)?;
         } else if !referenced_on_demand(class) {
             return Err(not_held(pptr));
         }
-        match self.admit(&key, class) {
-            Ok(Some(index)) => self.usable(&key, index, pptr),
+        self.admit_usable(&key, class, pptr)
+    }
+
+    /// The root game object of the prefab the object at `key` is a component of, for an object
+    /// of a class a reference does not plan itself. A component-typed field that names a prefab
+    /// holds a pointer to a component of the prefab's root, so the reference names that prefab.
+    /// A component of a child, or an object that is no component, has none.
+    fn component_prefab_root(&mut self, key: &ObjectKey, class: ClassId) -> Option<ObjectKey> {
+        if referenced_on_demand(class) || self.rejected.contains(key) {
+            return None;
+        }
+        component_prefab_root(&mut self.files, key)
+    }
+
+    /// The asset index of the object at `key` of `class`, admitting it when it is new.
+    fn admit_usable(
+        &mut self,
+        key: &ObjectKey,
+        class: ClassId,
+        pptr: PPtr,
+    ) -> Result<usize, String> {
+        match self.admit(key, class) {
+            Ok(Some(index)) => self.usable(key, index, pptr),
             Ok(None) => Err(not_held(pptr)),
             Err(error) => Err(error.to_string()),
         }
@@ -479,7 +642,10 @@ impl ResourcePlanner {
             | ClassId::ANIMATOR_OVERRIDE_CONTROLLER => {
                 plan_animation_asset(&mut self.registry, key, class)
             }
-            _ => self.script_asset(key, layouts),
+            // Only MONO_BEHAVIOUR reaches here through the walk, and it goes
+            // through `script_asset_decoded` with a prefetch; this arm covers
+            // no class the queue can hold, so it cannot be reached.
+            _ => unreachable!("non-script classes are planned by their own arms"),
         }
     }
 
@@ -586,53 +752,182 @@ impl ResourcePlanner {
         );
         let relative = format!("prefabs/{}.json", self.assets.len());
         let bytes = serde_json::to_vec(&scene).expect("plans serialize");
-        player_sprites::write_resource(&self.output, &relative, &bytes)?;
+        self.write_resource(&relative, &bytes)?;
         Ok(ResourceAsset::Prefab {
             name,
             plan: relative,
         })
     }
 
-    fn script_asset(
+    /// The script asset whose fields a decode worker already read: discovery and
+    /// admission run here, on the admitter, exactly as the serial path runs them;
+    /// only the encode moves to an encoder thread.
+    fn script_asset_decoded(
         &mut self,
         key: &ObjectKey,
-        layouts: &ScriptLayouts,
+        pipe: &mut pipeline::Pipeline,
+        decoded: Result<
+            Result<crate::player_scripts::OwnedScriptData, crate::player_scripts::ScriptFailure>,
+            PlayerError,
+        >,
     ) -> Result<ResourceAsset, PlayerError> {
         let (file, path_id) = key;
-        let data = script_fields(&mut self.registry.files, file, *path_id, layouts)?.map_err(
-            |(script, reason)| PlayerError::InvalidHierarchy {
-                path: file.clone(),
-                reason: format!("resource object {path_id}: script {script}: {reason}"),
+        let data = decoded?.map_err(|(script, reason)| PlayerError::InvalidHierarchy {
+            path: file.clone(),
+            reason: format!("resource object {path_id}: script {script}: {reason}"),
+        })?;
+        let (class, assembly) = data.class.as_ref().map_or_else(
+            || {
+                (
+                    "UnityEngine.ScriptableObject".to_owned(),
+                    "UnityEngine.CoreModule".to_owned(),
+                )
             },
-        )?;
-        let Some(script) = data.class else {
-            // A script asset whose script the build stripped holds no data; Unity loads it
-            // as a plain ScriptableObject.
-            return Ok(ResourceAsset::Script {
-                class: "UnityEngine.ScriptableObject".to_owned(),
-                assembly: "UnityEngine.CoreModule".to_owned(),
-                name: data.name,
-                fields: self.write_fields(&json!({}))?,
-            });
-        };
+            |script| (script.full_name.clone(), script.assembly.clone()),
+        );
         let place = format!("resource {}", data.name);
+        let relative = format!("resources/{}.json", self.assets.len());
         let registry = &mut self.registry;
-        let fields = FieldWriter::new(|pptr| registry.reference(file, pptr), &mut self.differences)
-            .fields(&place, &data.fields);
+        // Discovery on the admitter: admits references in field order, records
+        // differences in order, and returns owned resolutions for the encoder.
+        // The closure reads `file` through `registry`; `place` is a String so
+        // the closure can borrow it without a lifetime fight.
+        let resolutions = {
+            let io = registry.files.io.clone();
+            let mut discovery = crate::player_values::stream_references::OwnedDiscovery::new(
+                |pptr| registry.asset_index(file, pptr),
+                &mut self.differences,
+            );
+            match io {
+                Some(io) => io.class_only_measure("MonoBehaviour:discovery/admission", || {
+                    discovery.fields(&place, &data.fields)
+                }),
+                None => discovery.fields(&place, &data.fields),
+            }
+        };
+        let job = pipeline::EncodeJob::Fields {
+            fields: data.fields,
+            resolutions,
+        };
+        pipe.encode(self.assets.len(), self.output.join(&relative), job);
         Ok(ResourceAsset::Script {
-            class: script.full_name,
-            assembly: script.assembly,
+            class,
+            assembly,
             name: data.name,
-            fields: self.write_fields(&fields)?,
+            fields: relative,
         })
     }
 
     /// Writes the fields of the asset being planned and returns the file's relative path.
-    fn write_fields(&self, fields: &Json) -> Result<String, PlayerError> {
-        let relative = format!("resources/{}.json", self.assets.len());
-        let bytes = serde_json::to_vec(fields).expect("JSON values serialize");
-        player_sprites::write_resource(&self.output, &relative, &bytes)?;
-        Ok(relative)
+    fn write_resource(&self, relative: &str, bytes: &[u8]) -> Result<(), PlayerError> {
+        let write = || player_sprites::write_resource(&self.output, relative, bytes);
+        if let Some(io) = &self.registry.files.io {
+            io.write(write)
+        } else {
+            write()
+        }
+    }
+
+    /// The mesh at queue position `seq`, decoded by the pool: admission runs
+    /// here, on the admitter, in queue order. A decode that rejected the
+    /// mesh leaves it out of the plan, as admission does; a decoded mesh
+    /// takes its asset number now and its resource bytes go to an encoder.
+    fn mesh_decoded(
+        &mut self,
+        key: &ObjectKey,
+        pipe: &mut pipeline::Pipeline,
+        decoded: Result<Result<DecodedMesh, String>, PlayerError>,
+    ) -> Result<ResourceAsset, PlayerError> {
+        let decoded = self.registry.mesh_decoded(key, decoded)?;
+        let Some(mut decoded) = decoded else {
+            // A rejected mesh is not in the queue, so this arm is never
+            // reached for it; the walk only takes a mesh whose admission
+            // held, recorded in `meshes` by `mesh_decoded`.
+            return Err(PlayerError::Io {
+                path: key.0.clone(),
+                source: std::io::Error::other("mesh was rejected at admission"),
+            });
+        };
+        let relative = format!("resources/{}.bin", self.assets.len());
+        decoded.plan.resource.clone_from(&relative);
+        pipe.encode_bytes(
+            self.assets.len(),
+            self.output.join(&relative),
+            decoded.bytes,
+        );
+        Ok(ResourceAsset::Mesh { mesh: decoded.plan })
+    }
+
+    /// The texture at queue position `seq`, decoded by the pool. The
+    /// asset number is assigned here, on the admitter; inline pixels go
+    /// to an encoder thread and streamed pixels are already located.
+    fn texture_decoded(
+        &mut self,
+        pipe: &mut pipeline::Pipeline,
+        decoded: Result<pipeline::DecodedTexture, PlayerError>,
+    ) -> Result<ResourceAsset, PlayerError> {
+        use crate::player_resource_assets::LayeredTextureAsset;
+        use crate::player_sprites::Texture2DAsset;
+        enum TextureAsset {
+            Flat(Texture2DAsset),
+            Layered(LayeredTextureAsset),
+        }
+        let decoded = decoded?;
+        let index = self.assets.len();
+        let class = decoded.class;
+        let mut texture = match decoded.asset {
+            pipeline::DecodedTextureAsset::Texture2D(texture) => TextureAsset::Flat(texture),
+            pipeline::DecodedTextureAsset::Layered(texture) => TextureAsset::Layered(texture),
+        };
+        if let Some(pixels) = decoded.pixels {
+            let relative = format!("resources/{index}.bin");
+            let data = crate::player_sprites::TextureData {
+                file: relative.clone().into(),
+                offset: 0,
+                size: pixels.len() as u64,
+            };
+            match &mut texture {
+                TextureAsset::Flat(flat) => flat.data = data,
+                TextureAsset::Layered(layered) => layered.data = data,
+            }
+            pipe.encode_bytes(index, self.output.join(&relative), pixels);
+        }
+        let asset = match (class, texture) {
+            (ClassId::TEXTURE_2D, TextureAsset::Flat(texture)) => {
+                ResourceAsset::Texture2D { texture }
+            }
+            (ClassId::CUBEMAP, TextureAsset::Flat(texture)) => ResourceAsset::Cubemap { texture },
+            (ClassId::TEXTURE_2D_ARRAY, TextureAsset::Layered(texture)) => {
+                ResourceAsset::Texture2DArray { texture }
+            }
+            (ClassId::TEXTURE_3D, TextureAsset::Layered(texture)) => {
+                ResourceAsset::Texture3D { texture }
+            }
+            _ => unreachable!("texture decode class matches its asset shape"),
+        };
+        Ok(asset)
+    }
+
+    /// The sprite at queue position `seq`, decoded by the pool. Only the
+    /// texture reference is admitted here, on the admitter, in queue
+    /// order; the decode (including the atlas placement lookup) ran in
+    /// the worker.
+    fn sprite_decoded(
+        &mut self,
+        _key: &ObjectKey,
+        decoded: Result<crate::player_sprites::SpriteParts, PlayerError>,
+    ) -> Result<ResourceAsset, PlayerError> {
+        let parts = decoded?;
+        self.registry.notes.extend(parts.notes.iter().cloned());
+        let texture = player_sprites::asset_ref(
+            &mut self.registry,
+            &parts.placed.owner,
+            parts.placed.texture,
+            &format!("{}.texture", parts.place),
+        );
+        Ok(ResourceAsset::Sprite {
+            sprite: parts.into_asset(texture),
+        })
     }
 
     fn font(&mut self, file: &Path, path_id: i64) -> Result<ResourceAsset, PlayerError> {

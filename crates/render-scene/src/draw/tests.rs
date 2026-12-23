@@ -34,11 +34,16 @@ use worldrunner_render_plan::{
     SceneTexture, SceneTransform, SceneVertex, TerrainLodPolicy, TextureColorSpace,
     TextureEncoding, TextureHandle,
 };
+mod affine;
 mod alpha_coverage;
 mod alpha_factor;
 mod anisotropy;
 mod append;
 mod append_skinning;
+mod cascade_cull;
+mod caster_depth_only;
+mod census_streaming;
+mod census_upload;
 mod compaction;
 mod compaction_gather;
 mod compaction_mirror;
@@ -56,13 +61,15 @@ pub(crate) mod fold_translucency;
 mod foliage;
 mod foliage_fixes;
 mod gather_sources;
-mod idle_flush;
+mod gathered_bounds;
 pub(crate) mod impostor;
 mod impostor_flat_mask;
 mod impostor_mip_bias;
-mod layered_terrain;
+mod indirect_args;
+pub(crate) mod layered_terrain;
+mod local_lights;
 mod lod;
-mod lod_material;
+pub(crate) mod lod_material;
 mod lod_scale;
 mod mask_mip_bias;
 mod material_channels;
@@ -74,10 +81,12 @@ mod mip_end_to_end;
 mod mip_rig;
 mod mip_textures;
 mod normal_frames;
+mod pass_pipelines;
 mod program_frame;
 mod relief_mip_bias;
 mod resident_sampling;
 mod retained;
+mod scene_blend;
 mod selection_reuse;
 pub(crate) mod skinning;
 mod skinning_bounds;
@@ -97,7 +106,6 @@ mod terrain_blend;
 mod terrain_mip_bias;
 mod texture_tier;
 mod velocity;
-mod view_pins;
 
 /// The colour format every test renders into.
 const COLOR_FORMAT: TextureFormat = TextureFormat::Rgba8UnormSrgb;
@@ -359,10 +367,7 @@ fn turned_away() -> SceneRotation {
 
 /// Builds a scene holding one single-sided card under the given policy.
 fn card_scene(billboard: Option<BillboardPolicy>, rotation: SceneRotation) -> RenderScene {
-    let placement = SceneTransform {
-        rotation,
-        ..identity()
-    };
+    let placement = SceneTransform::from_rotation_scale([0; 3], rotation, 1_000_000).unwrap();
     let object = SceneObject::new(
         placement,
         MeshHandle::from_raw(0),
@@ -383,16 +388,7 @@ fn card_scene(billboard: Option<BillboardPolicy>, rotation: SceneRotation) -> Re
 }
 
 fn identity() -> SceneTransform {
-    SceneTransform {
-        position_millimeters: [0, 0, 0],
-        rotation: SceneRotation {
-            x: 0,
-            y: 0,
-            z: 0,
-            w: ROTATION_MICRO_SCALE,
-        },
-        scale_millionths: 1_000_000,
-    }
+    SceneTransform::IDENTITY
 }
 
 fn camera() -> SceneCamera {
@@ -656,11 +652,22 @@ fn render_from(context: &GpuContext, scene: &RenderScene, pose: CameraPose) -> V
 
 fn render_frame(context: &GpuContext, scene: &RenderScene, frame: &FrameUniform) -> Vec<u8> {
     let device = context.device();
-    let queue = context.queue();
     let pipelines =
         ScenePipelines::new(device, ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let gpu = upload_scene(device, context.submission(), scene, &pipelines)
         .expect("the fixture scene uploads");
+    draw_resident(context, &gpu, &pipelines, frame)
+}
+
+/// Draws a scene that is already resident, so a test can change it between frames.
+fn draw_resident(
+    context: &GpuContext,
+    gpu: &SceneGpu,
+    pipelines: &ScenePipelines,
+    frame: &FrameUniform,
+) -> Vec<u8> {
+    let device = context.device();
+    let queue = context.submission();
     gpu.set_frame(queue, *frame);
 
     let color = color_target(device);
@@ -683,7 +690,7 @@ fn render_frame(context: &GpuContext, scene: &RenderScene, frame: &FrameUniform)
     });
 
     let mut encoder = context.submission().begin(device).unwrap();
-    record_scene(&mut encoder, &color_view, &depth_view, &gpu, &pipelines).unwrap();
+    record_scene(&mut encoder, &color_view, &depth_view, gpu, pipelines).unwrap();
     encoder.copy_texture_to_buffer(
         color.as_image_copy(),
         TexelCopyBufferInfo {
@@ -700,7 +707,7 @@ fn render_frame(context: &GpuContext, scene: &RenderScene, frame: &FrameUniform)
             depth_or_array_layers: 1,
         },
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 
     map_pixels(device, &readback)
 }
@@ -722,5 +729,3 @@ mod impostor_fixes;
 mod impostor_policy;
 
 mod statistics;
-
-mod depth_eligibility;

@@ -7,42 +7,78 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use worldrunner_render_program::ids::{CameraId, MaterialId, MeshId, RendererId, TextureId};
-use worldrunner_render_program::layers::PropertyLayer;
+use worldrunner_render_program::ids::{CameraId, MeshId, RendererId};
 use worldrunner_render_program::runtime::BufferHandle;
 use worldrunner_render_program::unity::offscreen::CameraProbe;
 use worldrunner_render_program::unity::offscreen::frame::{
-    Camera, Material, OffscreenFrame, Record, RenderDimension, RenderTextureSpec, Renderer,
-    UndeclaredTextures,
+    Camera, OffscreenFrame, Record, RenderDimension, UndeclaredTextures,
 };
+use worldrunner_render_program::unity::offscreen::producer::AuthoredProducer;
 use worldrunner_render_program::unity::shader::PassSelector;
 use worldrunner_world_simulation::ComponentHandle;
 use worldrunner_world_simulation::graphics::{
-    ComputeBufferId, MaterialId as WorldMaterialId, OffscreenWork, RenderTextureId,
+    ComputeBufferId, MaterialId as WorldMaterialId, OffscreenWork, RenderTextureId, RendererView,
     ShaderId as WorldShaderId, TargetRef, TextureRef, WorldRenderTexture, dimension,
 };
 use worldrunner_world_simulation::presentation::CameraClear;
 
 use super::bounds::Bounds;
-use super::builtins::{
-    OBJECT_TO_WORLD, VIEW_PROJECTION, add_ambient, add_main_light, blit_layer, camera_layer,
-};
+use super::builtins::{OBJECT_TO_WORLD, VIEW_PROJECTION, blit_layer, camera_layer};
 use super::defaults::{DefaultTexture, ShaderFill, StandInLook};
-use super::environment::add_environment;
 use super::ids;
 use super::mips::AutoMips;
-use super::properties::{
-    Textures, Undeclared, bind_buffers, fallback_layer, layer, layer_with_defaults, slot_layers,
-    split_below_globals,
-};
-use super::record_sets::RecordSet;
+use super::properties::Textures;
+use super::record_set::RecordSet;
+use super::record_sets::RendererSet;
+use super::residency::{FrameAssets, MeshLookup};
 use super::script::Script;
 use super::stand_ins::StandInReason;
-use super::supplied::{SuppliedGlobal, add_supplied, host_filled};
+use super::supplied::SuppliedGlobal;
+
+mod adaptation;
+mod counts;
+mod drain;
+#[cfg(test)]
+mod drain_tests;
+mod finish;
+mod globals;
+mod kept;
+#[cfg(test)]
+mod light_tests;
+#[cfg(test)]
+mod list_retention_tests;
+#[cfg(test)]
+mod material_tests;
+mod materials;
+#[cfg(test)]
+mod mesh_draw_retention_tests;
+mod reuse;
+#[cfg(test)]
+mod reuse_tests;
+#[cfg(test)]
+mod revision_tests;
+#[cfg(test)]
+mod slot_reuse_tests;
+pub(super) use finish::texture_spec;
+mod renderer_ids;
+mod skip;
+pub(super) mod storage;
+pub(super) use storage::FrameStorage;
+
+pub(crate) use adaptation::FrameWork;
+#[cfg(test)]
+pub(super) use adaptation::adapt_snapshot;
+pub use adaptation::{
+    AdaptProducerError, AuthoredProducerRequest, RequestedOutput, adapt, adapt_probing,
+};
+pub(super) use adaptation::{ProducerSelection, adapt_retained};
+pub(super) use materials::MaterialCache;
 
 pub use super::probe::{TEST_CLEAR, TEST_VARIANTS};
 pub use super::report::{Reclaimed, Report};
-use worldrunner_world_simulation::graphics::{CameraView, GraphicsSnapshot, RendererView};
+pub use skip::{RendererSkip, Skip};
+
+use worldrunner_world_simulation::graphics::{CameraView, GraphicsSnapshot};
 
 /// The tag key whose value names a pass's purpose.
 pub(super) const PASS_TAG: &str = "LightMode";
@@ -87,6 +123,8 @@ pub struct Settings {
     /// then takes its declared default as the linear form of that colour, as a colour the game
     /// sets does (the managed property store), and a Gamma project uses the default as authored.
     pub linear_colour_space: bool,
+    /// An optional exact authored work item whose mapped color output is observed.
+    pub authored_producer: Option<AuthoredProducerRequest>,
 }
 
 impl Settings {
@@ -148,8 +186,11 @@ pub struct ShaderInfo {
 #[derive(Clone, Debug, Default)]
 pub struct Available {
     pub shaders: BTreeMap<WorldShaderId, ShaderInfo>,
+    pub(super) shader_revisions: BTreeMap<WorldShaderId, u64>,
     pub meshes: BTreeSet<u64>,
+    pub(super) generated_meshes: BTreeMap<ComponentHandle, u64>,
     pub textures: BTreeSet<u64>,
+    pub(super) texture_revisions: BTreeMap<u64, (u64, u64)>,
     /// The stored textures the host holds no usable texture of because it could not upload them,
     /// by why. A texture the engine stored nothing of is in neither set.
     pub refused_textures: BTreeMap<u64, StandInReason>,
@@ -172,93 +213,27 @@ pub struct Available {
     /// Whether the device filters 32-bit float textures, which decides whether the mips of one
     /// can be generated.
     pub float32_filterable: bool,
+    /// Whether the device draws with an instance count a buffer holds.
+    pub indirect_draws: bool,
 }
 
-/// Why a record was left out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Skip {
-    StaleCamera,
-    StaleTarget,
-    StaleSource,
-    StaleMaterial,
-    ShaderUnavailable,
-    SourceUnavailable,
-    NoBlitSource,
-    PartialViewport,
-    /// A copy or blit source that names a global texture, which a record never does.
-    GlobalSource,
-    /// A draw of a renderer list that no earlier record made, or that reads a culling result no
-    /// earlier record made.
-    UnknownList,
-    /// A clear or a draw with no render target bound, or a target that names the camera's own
-    /// when the camera has none.
-    UnboundTarget,
-    /// A target, a source, a global or a release that names a temporary render texture no
-    /// allocation made, or one already released.
-    UnknownTemporary,
-    /// A target that names a cube face or a slice past the first, which a render texture here
-    /// does not have.
-    UnsupportedSlice,
-    /// A target that names a mip level its texture lacks.
-    NoSuchMip,
-    /// A target that names more color targets than a pass draws into (eight).
-    TooManyColorTargets,
-    /// A target that names one texture as more than one of its color targets.
-    RepeatedColorTarget,
-    /// A target whose color textures differ in size at its mip.
-    ColorSizeMismatch,
-    /// A target that names a color target after one that names nothing, which would take the
-    /// place of the output of the empty one.
-    EmptyColorSlot,
-    /// A mesh draw of a mesh the host's store does not hold.
-    MeshUnavailable,
-    /// A mesh draw of a sub-mesh number past the mesh's sub-meshes.
-    NoSuchSubmesh,
-    /// A mesh draw of a pass number past the shader's passes.
-    NoSuchPass,
-    /// A mesh draw of a mesh with nothing to draw, or of a sub-mesh with no indices.
-    EmptyMesh,
-    /// A batch draw over a compute buffer the host does not hold.
-    BufferUnavailable,
-    /// A batch draw whose pass tags name no pass of the material's shader.
-    NoTaggedPass,
-}
-
-/// Why a renderer was left out of the frame.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum RendererSkip {
-    MeshUnavailable,
-    /// No slot names a material.
-    NoMaterial,
-    /// The slots name materials, but the first of them left out names a shader the host has no
-    /// program for (a null or sourceless shader reference, or a shader that failed to load).
-    ShaderUnavailable,
-    /// The slots name materials, but the first of them left out is not in the snapshot.
-    StaleMaterial,
-    EmptySlot,
-    /// A skinned mesh renderer the snapshot leaves out because its skin names no root bone that is
-    /// in the world, so nothing says where its mesh goes. It is counted once for the frame.
-    SkinnedNotDrawn,
-}
-
-impl RendererSkip {
-    /// The renderer skip for a slot whose material `material()` left out for `skip`.
-    fn of_material(skip: Skip) -> Self {
-        match skip {
-            Skip::StaleMaterial => Self::StaleMaterial,
-            _ => Self::ShaderUnavailable,
+impl Available {
+    /// A grey default for each supported dimension of an unset, undeclared texture.
+    pub(super) fn undeclared_textures(&self) -> UndeclaredTextures {
+        let registered = |default: DefaultTexture| {
+            self.default_textures
+                .contains(&default)
+                .then(|| default.id())
+        };
+        UndeclaredTextures {
+            d2: registered(DefaultTexture::Grey),
+            cube: registered(DefaultTexture::GreyCube),
+            d3: registered(DefaultTexture::Grey3d),
         }
     }
-}
 
-/// What kind of texture a reference names, for reports.
-fn texture_kind(texture: &TextureRef) -> &'static str {
-    match texture {
-        TextureRef::None | TextureRef::Unsent => "none",
-        TextureRef::Global(_) => "global",
-        TextureRef::Temporary(_) => "temporary",
-        TextureRef::Render(_) => "render",
-        TextureRef::Asset(_) => "asset",
+    pub(super) fn mesh_identity(&self, view: &RendererView) -> Option<u64> {
+        drain::MeshSource::of(view).identity(self)
     }
 }
 
@@ -278,6 +253,11 @@ pub struct Adapted {
     /// The dispatches and pixel reads of the snapshot, in call order. The frame holds none: a
     /// host that runs them splits `frame.records` at these places.
     pub placements: Vec<Placed>,
+    /// The selected authored output, or its exact refusal.
+    pub authored_producer: Option<Result<AuthoredProducer, AdaptProducerError>>,
+    /// Original adapted-record indices aligned with `frame.records`, allocated for selected reads.
+    pub record_ordinals: Option<Vec<usize>>,
+    pub(super) ui_error: Option<String>,
 }
 
 /// The shape the world's description of a render texture states. A code the world does not
@@ -316,61 +296,58 @@ pub(super) fn is_scratch_render(record: &Record) -> bool {
     matches!(record, Record::CameraRender { target, .. } if ids::is_probe_scratch(*target))
 }
 
-/// The textures a record reads or writes.
-pub(super) fn textures_of(record: &Record) -> Vec<worldrunner_render_program::ids::TextureId> {
-    match *record {
-        Record::CameraRender { target, .. } => vec![target],
-        Record::Blit { source, target, .. } | Record::CopyTexture { source, target, .. } => {
-            vec![source, target]
+/// Visits the textures a record reads or writes, in the order named.
+pub(super) fn each_texture(
+    record: &Record,
+    mut visit: impl FnMut(worldrunner_render_program::ids::TextureId),
+) {
+    match record {
+        Record::CameraRender { target, .. } => visit(*target),
+        Record::Blit { source, target, .. }
+        | Record::CopyTexture { source, target, .. }
+        | Record::CopyTextureRegion { source, target, .. } => {
+            visit(*source);
+            visit(*target);
         }
-        Record::Clear { ref target, .. } => target.textures().collect(),
-        Record::Draws(ref list) => list.target.textures().collect(),
-        Record::Procedural(ref draw) => draw.target.textures().collect(),
-        Record::GenerateMips { texture } => vec![texture],
-        Record::Globals(_) => Vec::new(),
+        Record::Clear { target, .. } => {
+            for texture in target.textures() {
+                visit(texture);
+            }
+        }
+        Record::Draws(list) => {
+            for texture in list.target.textures() {
+                visit(texture);
+            }
+        }
+        Record::Procedural(draw) => {
+            for texture in draw.target.textures() {
+                visit(texture);
+            }
+        }
+        Record::GenerateMips { texture } => visit(*texture),
+        Record::Globals(_) => {}
     }
-}
-
-/// Maps `snapshot`.
-#[must_use]
-pub fn adapt(snapshot: &GraphicsSnapshot, available: &Available, settings: &Settings) -> Adapted {
-    adapt_probing(snapshot, available, settings, false)
-}
-
-/// Maps `snapshot`. With `probe`, the camera renders into the render textures a dispatch binds are
-/// examined: each is looked at on the CPU ([`CameraProbe`]) and drawn again into a scratch copy
-/// cleared to [`TEST_CLEAR`], so the texels the camera wrote show as differing from it.
-#[must_use]
-pub fn adapt_probing(
-    snapshot: &GraphicsSnapshot,
-    available: &Available,
-    settings: &Settings,
-    probe: bool,
-) -> Adapted {
-    let mut mapper = Mapper::new(snapshot, available, settings);
-    if probe {
-        mapper.probe_dispatch_targets();
-    }
-    mapper.records();
-    mapper.renderers();
-    mapper.skinned_renderers();
-    mapper.finish()
 }
 
 pub(super) struct Mapper<'a> {
     pub(super) snapshot: &'a GraphicsSnapshot,
     pub(super) available: &'a Available,
+    pub(super) meshes: MeshLookup<'a>,
     pub(super) settings: &'a Settings,
     pub(super) textures: Textures<'a>,
+    materials: Option<&'a mut MaterialCache>,
     pub(super) frame: OffscreenFrame,
     pub(super) report: Report,
     /// What the frame's commands have set so far.
     pub(super) script: Script,
     pub(super) placements: Vec<Placed>,
+    pub(super) storage: &'a mut FrameStorage,
+    pub(super) authored_producer: Option<Result<AuthoredProducer, AdaptProducerError>>,
     cameras: BTreeMap<(ComponentHandle, [u32; 2], u32), CameraId>,
     /// The renderer sets of the snapshot's camera renders, by their index in the snapshot.
     pub(super) sets: BTreeMap<u32, Arc<BTreeSet<RendererId>>>,
-    queued: BTreeMap<(WorldMaterialId, i32), MaterialId>,
+    drain: drain::Drain<'a>,
+    pub(super) mesh_plans: super::mesh_draw::MeshPlans,
     /// The render textures whose camera renders are examined, and those with a scratch copy.
     probed: BTreeSet<RenderTextureId>,
     scratch: BTreeSet<RenderTextureId>,
@@ -378,76 +355,76 @@ pub(super) struct Mapper<'a> {
     variants: usize,
     /// The flagged render textures written and waiting for their mips.
     pub(super) auto_mips: AutoMips,
+    /// The main-light work shared by the draws of this pass.
+    pub(super) light_memo: super::light_data::LightMemo,
+    /// The previous update's mapping of each renderer, by snapshot index, for the renderers the
+    /// lists and the cameras map. `renderers` puts it back in the storage.
+    pub(super) renderer_cache: Vec<Option<reuse::Cached>>,
 }
 
 impl<'a> Mapper<'a> {
     fn new(
         snapshot: &'a GraphicsSnapshot,
-        available: &'a Available,
+        render_textures: super::render_textures::RenderTextures<'a>,
+        assets: FrameAssets<'a>,
         settings: &'a Settings,
+        storage: &'a mut FrameStorage,
+        materials: Option<&'a mut MaterialCache>,
     ) -> Self {
-        let mut textures = Textures::new(
-            &snapshot.render_textures,
-            &available.textures,
-            &available.refused_textures,
-        );
-        let mut frame = OffscreenFrame {
-            // A texture nothing sets and the shader does not declare reads the grey default,
-            // command-buffer records included: a 2D one for a 2D slot, a cube for a cube slot
-            // and a 3D one for a 3D slot.
-            undeclared_textures: UndeclaredTextures {
-                d2: available
-                    .default_textures
-                    .contains(&DefaultTexture::Grey)
-                    .then(|| DefaultTexture::Grey.id()),
-                cube: available
-                    .default_textures
-                    .contains(&DefaultTexture::GreyCube)
-                    .then(|| DefaultTexture::GreyCube.id()),
-                d3: available
-                    .default_textures
-                    .contains(&DefaultTexture::Grey3d)
-                    .then(|| DefaultTexture::Grey3d.id()),
-            },
-            ..OffscreenFrame::default()
+        let FrameAssets {
+            available,
+            meshes,
+            textures,
+        } = assets;
+        let mut textures = Textures::with_render(render_textures, textures);
+        let (mut frame, placements) = storage.begin(snapshot, available);
+        storage.renderer_ids.begin(&snapshot.renderers);
+        let (reflection, rebuilt) = storage.globals.resolve(snapshot, settings, &mut textures);
+        #[cfg(not(test))]
+        let _ = rebuilt;
+        frame.globals = Arc::clone(storage.globals.state());
+        let script = Script::new(Arc::clone(&frame.globals), settings.screen);
+        let (renderer_cache, cache_take) = storage.take_renderer_cache(snapshot.renderers.len());
+        #[cfg(test)]
+        let light_memo = if storage.unmemoized_lights {
+            super::light_data::LightMemo::bypassed()
+        } else {
+            super::light_data::LightMemo::default()
         };
-        if let Some(global) = &snapshot.global {
-            frame.globals = layer(&global.properties, &mut textures);
-            frame.global_keywords.clone_from(&global.keywords);
-        }
-        // The host's light stands in for one the world and the script never set: it sits in the
-        // globals the script starts from, so a later `SetGlobalVector` of either name replaces it.
-        add_supplied(&mut frame.globals, &settings.supplied);
-        add_main_light(&mut frame.globals, &snapshot.lights);
-        // The scene's environment fills the reflection cube and the ambient names no layer holds,
-        // and the engine's default ambient takes the names that remain.
-        let reflection = add_environment(&mut frame.globals, &snapshot.environment, &mut textures);
-        add_ambient(&mut frame.globals);
-        let script = Script::new(
-            frame.globals.clone(),
-            &frame.global_keywords,
-            settings.screen,
-        );
+        #[cfg(not(test))]
+        let light_memo = super::light_data::LightMemo::default();
         Self {
             snapshot,
             available,
+            meshes,
             settings,
+            materials,
             textures,
             frame,
             report: Report {
                 records: snapshot.work.len(),
+                #[cfg(test)]
+                global_work: [usize::from(rebuilt), 0],
                 census: BTreeMap::from([(reflection.census().to_owned(), 1)]),
+                renderer_cache_dropped: usize::from(cache_take.dropped),
+                renderer_cache_prev: cache_take.held,
+                renderer_cache_now: cache_take.asked,
                 ..Report::default()
             },
             script,
-            placements: Vec::new(),
+            placements,
+            storage,
+            authored_producer: None,
             cameras: BTreeMap::new(),
             sets: BTreeMap::new(),
-            queued: BTreeMap::new(),
+            drain: drain::Drain::default(),
+            mesh_plans: super::mesh_draw::MeshPlans::default(),
             probed: BTreeSet::new(),
             scratch: BTreeSet::new(),
             variants: 0,
             auto_mips: AutoMips::default(),
+            light_memo,
+            renderer_cache,
         }
     }
 
@@ -476,21 +453,18 @@ impl<'a> Mapper<'a> {
         };
     }
 
-    pub(super) fn record(
-        &mut self,
-        index: usize,
-        work: &OffscreenWork,
-    ) -> Result<Vec<Record>, Skip> {
+    pub(super) fn record(&mut self, index: usize, work: &OffscreenWork) -> Result<RecordSet, Skip> {
         match work {
             OffscreenWork::Dispatch { .. } => unreachable!("dispatches are placed, not mapped"),
             OffscreenWork::CameraRender { camera, target } => {
                 // The world fixes a set for every camera render whose camera it can read.
                 let set = self.record_set(index).ok_or(Skip::StaleCamera)?;
-                let mut records = vec![self.camera_render(*camera, *target, set.clone())?];
+                let mut records = Vec::new();
+                records.push(self.camera_render(*camera, *target, set.clone())?);
                 if self.probed.contains(target) {
                     records.extend(self.test_renders(*camera, *target, set)?);
                 }
-                Ok(records)
+                Ok(RecordSet::Many(records))
             }
             OffscreenWork::Blit {
                 source,
@@ -498,6 +472,30 @@ impl<'a> Mapper<'a> {
                 material,
                 pass,
             } => self.blit(source, target, *material, *pass),
+            OffscreenWork::CopyTextureRegion {
+                source,
+                source_element,
+                source_mip,
+                source_origin,
+                target,
+                target_element,
+                target_mip,
+                target_origin,
+                extent,
+            } => {
+                let (source, target) = (self.source(source)?, self.work_target(target)?);
+                Ok(RecordSet::One(Record::CopyTextureRegion {
+                    source,
+                    source_element: *source_element,
+                    source_mip: *source_mip,
+                    source_origin: *source_origin,
+                    target,
+                    target_element: *target_element,
+                    target_mip: *target_mip,
+                    target_origin: *target_origin,
+                    extent: *extent,
+                }))
+            }
             OffscreenWork::CopyTexture {
                 source,
                 source_element,
@@ -507,14 +505,14 @@ impl<'a> Mapper<'a> {
                 target_mip,
             } => {
                 let (source, target) = (self.source(source)?, self.work_target(target)?);
-                Ok(vec![Record::CopyTexture {
+                Ok(RecordSet::One(Record::CopyTexture {
                     source,
                     source_element: *source_element,
                     source_mip: *source_mip,
                     target,
                     target_element: *target_element,
                     target_mip: *target_mip,
-                }])
+                }))
             }
             OffscreenWork::ReadPixels { .. } => unreachable!("pixel reads are placed, not mapped"),
             OffscreenWork::Cull {
@@ -524,7 +522,7 @@ impl<'a> Mapper<'a> {
                 ..
             } => {
                 self.cull(index, *id, *culling_mask, planes);
-                Ok(Vec::new())
+                Ok(RecordSet::None)
             }
             _ => self.command(work),
         }
@@ -535,7 +533,7 @@ impl<'a> Mapper<'a> {
         &mut self,
         target: RenderTextureId,
     ) -> Result<worldrunner_render_program::ids::TextureId, Skip> {
-        if !self.snapshot.render_textures.contains_key(&target) {
+        if self.textures.render.get(target).is_none() {
             return Err(Skip::StaleTarget);
         }
         Ok(ids::render_texture(target))
@@ -564,13 +562,13 @@ impl<'a> Mapper<'a> {
                 .resolve(name_id)
                 .ok_or(Skip::UnknownTemporary),
             TextureRef::Render(id) => {
-                if !self.snapshot.render_textures.contains_key(&id) {
+                if self.textures.render.get(id).is_none() {
                     return Err(Skip::StaleSource);
                 }
                 Ok(ids::render_texture(id))
             }
             TextureRef::Asset(identity) => {
-                if !self.available.textures.contains(&identity) {
+                if !self.textures.stored.is_usable(identity) {
                     return Err(Skip::SourceUnavailable);
                 }
                 ids::stored_texture(identity).ok_or(Skip::SourceUnavailable)
@@ -582,7 +580,7 @@ impl<'a> Mapper<'a> {
         &mut self,
         handle: ComponentHandle,
         target: RenderTextureId,
-        set: RecordSet,
+        set: RendererSet,
     ) -> Result<Record, Skip> {
         let view = self
             .snapshot
@@ -590,9 +588,9 @@ impl<'a> Mapper<'a> {
             .get(&handle)
             .ok_or(Skip::StaleCamera)?;
         let size = self
-            .snapshot
-            .render_textures
-            .get(&target)
+            .textures
+            .render
+            .get(target)
             .map(|texture| [texture.width, texture.height])
             .ok_or(Skip::StaleTarget)?;
         if !fills_target(view.settings.viewport) {
@@ -606,6 +604,7 @@ impl<'a> Mapper<'a> {
             let id = CameraId(self.frame.cameras.len() as u64);
             let camera = self.camera(view, size, set.renderers);
             self.frame.cameras.insert(id, camera);
+            self.light_memo.cameras_changed();
             self.cameras.insert(key, id);
             id
         };
@@ -620,18 +619,14 @@ impl<'a> Mapper<'a> {
         &mut self,
         handle: ComponentHandle,
         target: RenderTextureId,
-        set: RecordSet,
+        set: RendererSet,
     ) -> Result<Vec<Record>, Skip> {
         let view = self
             .snapshot
             .cameras
             .get(&handle)
             .ok_or(Skip::StaleCamera)?;
-        let texture = self
-            .snapshot
-            .render_textures
-            .get(&target)
-            .ok_or(Skip::StaleTarget)?;
+        let texture = self.textures.render.get(target).ok_or(Skip::StaleTarget)?;
         let mut camera = self.camera(view, [texture.width, texture.height], set.renderers);
         camera.clear_color = Some(TEST_CLEAR.map(f64::from));
         self.scratch.insert(target);
@@ -653,6 +648,7 @@ impl<'a> Mapper<'a> {
             .map(|scratch| {
                 let id = CameraId(self.frame.cameras.len() as u64);
                 self.frame.cameras.insert(id, camera.clone());
+                self.light_memo.cameras_changed();
                 Record::CameraRender {
                     camera: id,
                     target: scratch,
@@ -691,17 +687,17 @@ impl<'a> Mapper<'a> {
         target: &TargetRef,
         material: Option<WorldMaterialId>,
         pass: i32,
-    ) -> Result<Vec<Record>, Skip> {
+    ) -> Result<RecordSet, Skip> {
         let target = self.work_target(target)?;
         let source = self.source(source)?;
         let Some(material) = material else {
             self.frame.blit_mesh.get_or_insert(BLIT_MESH);
-            return Ok(vec![Record::Blit {
+            return Ok(RecordSet::One(Record::Blit {
                 source,
                 target,
                 material: None,
                 pass: 0,
-            }]);
+            }));
         };
         let (id, passes) = self.material_and_passes(material)?;
         self.frame.blit_mesh = Some(BLIT_MESH);
@@ -710,280 +706,74 @@ impl<'a> Mapper<'a> {
             Ok(pass) => pass..pass + 1,
             Err(_) => 0..passes,
         };
-        Ok(passes
-            .map(|pass| Record::Blit {
-                source,
-                target,
-                material: Some(id),
-                pass,
-            })
-            .collect())
+        Ok(RecordSet::Many(
+            passes
+                .map(|pass| Record::Blit {
+                    source,
+                    target,
+                    material: Some(id),
+                    pass,
+                })
+                .collect(),
+        ))
     }
 
-    /// The frame's material for a world material that a blit or a mesh draw names, and how many
-    /// passes its shader has.
-    pub(super) fn material_and_passes(
-        &mut self,
-        id: WorldMaterialId,
-    ) -> Result<(MaterialId, usize), Skip> {
-        let material = self
-            .snapshot
-            .materials
-            .get(&id)
-            .ok_or(Skip::StaleMaterial)?;
-        let info = self
-            .available
-            .shaders
-            .get(&material.shader)
-            .ok_or(Skip::ShaderUnavailable)?;
-        Ok((self.material(id, None)?, info.passes))
-    }
-
-    /// The frame's material for a world material, with `queue` in place of its own when the
-    /// renderer has one.
-    pub(super) fn material(
-        &mut self,
-        id: WorldMaterialId,
-        queue: Option<i32>,
-    ) -> Result<MaterialId, Skip> {
-        let material = self
-            .snapshot
-            .materials
-            .get(&id)
-            .ok_or(Skip::StaleMaterial)?;
-        let info = self
-            .available
-            .shaders
-            .get(&material.shader)
-            .ok_or(Skip::ShaderUnavailable)?;
-        let own = if material.render_queue < 0 {
-            info.queue
+    pub(super) fn material_queue(&self, id: WorldMaterialId) -> Option<i32> {
+        let material = self.snapshot.materials.get(&id)?;
+        if material.render_queue >= 0 {
+            Some(material.render_queue)
         } else {
-            material.render_queue
+            Some(self.available.shaders.get(&material.shader)?.queue)
+        }
+    }
+}
+
+/// The frame's Debug text with each renderer id renamed to its rank by the renderer's own content.
+/// A retained adapter keeps a renderer's id while the table around it changes, so the same
+/// renderers carry other numbers, and sort in another order, than a cold adapter gives them. The
+/// renderers are listed by content, and every reference to an id in the rest of the frame is
+/// renamed the same way, so what each record draws is still compared.
+#[cfg(test)]
+pub(in crate::offscreen) fn canonical(frame: &OffscreenFrame) -> String {
+    let mut rest = frame.clone();
+    let renderers = std::mem::take(&mut rest.renderers);
+    let mut listed: Vec<(String, RendererId)> = renderers
+        .iter()
+        .map(|(id, renderer)| (format!("{renderer:?}"), *id))
+        .collect();
+    listed.sort();
+    let mut text = format!("{rest:?}");
+    for (rank, (_, id)) in listed.iter().enumerate() {
+        text = text.replace(&format!("{id:?}"), &format!("RendererId(#{rank})"));
+    }
+    let contents: Vec<&str> = listed.iter().map(|(content, _)| content.as_str()).collect();
+    format!("{}\nrenderers: {contents:?}", sorted_id_sets(&text))
+}
+
+/// `text` with every set of renamed renderer ids, which Debug prints in id order, listed by rank.
+#[cfg(test)]
+fn sorted_id_sets(text: &str) -> String {
+    const OPEN: &str = "{RendererId(#";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(OPEN) {
+        let Some(len) = rest[at..].find('}') else {
+            break;
         };
-        let (named, queue) = match queue {
-            Some(queue) => {
-                let next = u32::try_from(self.queued.len()).unwrap_or(u32::MAX);
-                let named = *self
-                    .queued
-                    .entry((id, queue))
-                    .or_insert_with(|| ids::queued_material(next));
-                (named, queue)
-            }
-            None => (ids::material(id), own),
-        };
-        if !self.frame.materials.contains_key(&named) {
-            let defaults: Vec<(String, TextureId)> = info
-                .texture_defaults
-                .iter()
-                .filter(|(_, texture)| self.available.default_textures.contains(texture))
-                .map(|(name, texture)| (name.clone(), texture.id()))
-                .collect();
-            let undeclared = self
-                .available
-                .default_textures
-                .contains(&DefaultTexture::Grey)
-                .then(|| Undeclared {
-                    texture: DefaultTexture::Grey.id(),
-                    declared: &info.fill.declared_textures,
-                });
-            let mut properties = layer_with_defaults(
-                &material.properties,
-                &mut self.textures,
-                &defaults,
-                undeclared,
-            );
-            bind_buffers(&mut properties, &material.buffers, &self.available.buffers);
-            let declared = fallback_layer(&material.properties, &info.fill, &mut self.textures);
-            let (fallback, below_globals) =
-                split_below_globals(declared, &host_filled(&self.settings.supplied));
-            self.frame.materials.insert(
-                named,
-                Material {
-                    shader: Some(ids::shader(material.shader)),
-                    keywords: material.keywords.clone(),
-                    properties,
-                    fallback,
-                    below_globals,
-                    render_queue: queue,
-                },
-            );
-        }
-        Ok(named)
+        out.push_str(&rest[..at]);
+        let inner = &rest[at + 1..at + len];
+        let mut ids: Vec<&str> = inner.split(", ").collect();
+        ids.sort_by_key(|id| {
+            id.trim_start_matches("RendererId(#")
+                .trim_end_matches(')')
+                .parse::<usize>()
+                .unwrap_or(usize::MAX)
+        });
+        out.push('{');
+        out.push_str(&ids.join(", "));
+        out.push('}');
+        rest = &rest[at + len + 1..];
     }
-
-    /// The renderers some camera of the frame can see.
-    fn renderers(&mut self) {
-        let mask = self
-            .frame
-            .cameras
-            .values()
-            .fold(0_u32, |mask, camera| mask | camera.culling_mask);
-        for (index, view) in self.snapshot.renderers.iter().enumerate() {
-            if self.script.renderers.contains_key(&index) {
-                continue;
-            }
-            if mask
-                .checked_shr(view.layer)
-                .is_none_or(|bits| bits & 1 == 0)
-            {
-                continue;
-            }
-            match self.renderer(view) {
-                Ok(renderer) => {
-                    self.frame
-                        .renderers
-                        .insert(RendererId(index as u64), renderer);
-                }
-                Err(skip) => *self.report.renderers_skipped.entry(skip).or_default() += 1,
-            }
-        }
-    }
-
-    pub(super) fn renderer(&mut self, view: &RendererView) -> Result<Renderer, RendererSkip> {
-        if !self.available.meshes.contains(&view.mesh) {
-            return Err(RendererSkip::MeshUnavailable);
-        }
-        // A slot with no material draws nothing, but the frame's slots are positional: a gap
-        // before a drawn slot cannot be said, so that renderer is left out. Slots after the last
-        // drawn one are simply not listed.
-        let mut slots = Vec::new();
-        let mut gap = false;
-        let mut cause = None;
-        for slot in &view.materials {
-            match slot.map(|id| self.material(id, view.render_queue)) {
-                Some(Ok(_)) if gap => return Err(RendererSkip::EmptySlot),
-                Some(Ok(named)) => slots.push(named),
-                Some(Err(skip)) => {
-                    cause.get_or_insert(RendererSkip::of_material(skip));
-                    gap = true;
-                }
-                None => gap = true,
-            }
-        }
-        if slots.is_empty() {
-            return Err(cause.unwrap_or(RendererSkip::NoMaterial));
-        }
-        let block = view
-            .property_block
-            .as_ref()
-            .map_or_else(PropertyLayer::default, |block| {
-                layer(block, &mut self.textures)
-            });
-        let slot_blocks = slot_layers(&view.slot_blocks, slots.len(), &mut self.textures);
-        Ok(Renderer {
-            mesh: ids::mesh(view.mesh),
-            materials: slots,
-            layer: view.layer,
-            block,
-            slot_blocks,
-            per_draw: self.renderer_draw(
-                &view.local_to_world,
-                view.layer,
-                view.rendering_layer_mask,
-            ),
-        })
-    }
-
-    /// Notes that the frame holds a render texture of `code`.
-    fn note_format(&mut self, code: u32) {
-        self.report.formats.insert(code);
-        *self
-            .report
-            .census
-            .entry(format!("frame render texture of format {code}"))
-            .or_default() += 1;
-    }
-
-    fn finish(mut self) -> Adapted {
-        let mut used = self.textures.used().clone();
-        used.extend(
-            self.frame
-                .records
-                .iter()
-                .flat_map(textures_of)
-                .filter_map(ids::render_texture_of),
-        );
-        let temporaries: BTreeSet<_> = self
-            .frame
-            .records
-            .iter()
-            .flat_map(textures_of)
-            .filter(|id| ids::is_temporary(*id) || ids::is_screen(*id))
-            .collect();
-        for spec in self.held_specs(&temporaries) {
-            self.note_format(spec.graphics_format);
-            self.frame.render_textures.push(spec);
-        }
-        for id in used {
-            let texture = &self.snapshot.render_textures[&id];
-            self.note_format(texture.format);
-            self.frame.render_textures.push(RenderTextureSpec {
-                id: ids::render_texture(id),
-                size: [texture.width, texture.height],
-                dimension: render_dimension(texture),
-                graphics_format: texture.format,
-                depth_bits: u8::try_from(texture.depth_bits).unwrap_or(u8::MAX),
-                mips: texture.mip_count,
-                srgb: texture.srgb,
-                generation: texture.generation,
-            });
-        }
-        // A scratch copy is made like the render texture it copies.
-        let copies: Vec<_> = self
-            .frame
-            .render_textures
-            .iter()
-            .filter(|spec| {
-                ids::render_texture_of(spec.id).is_some_and(|id| self.scratch.contains(&id))
-            })
-            .flat_map(|spec| {
-                let variants = (0..)
-                    .take(self.variants)
-                    .map(|number| ids::probe_variant(spec.id, number));
-                std::iter::once(ids::probe_scratch(spec.id))
-                    .chain(variants)
-                    .map(|id| RenderTextureSpec { id, ..spec.clone() })
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        self.frame.render_textures.extend(copies);
-        let variants = self.variants;
-        self.frame.probe.test_targets = self
-            .scratch
-            .iter()
-            .flat_map(|id| {
-                let base = ids::render_texture(*id);
-                std::iter::once(ids::probe_scratch(base)).chain(
-                    (0..)
-                        .take(variants)
-                        .map(move |number| ids::probe_variant(base, number)),
-                )
-            })
-            .collect();
-        self.report.unresolved_textures = self.textures.unresolved().clone();
-        for (rule, count) in self.textures.filled() {
-            *self
-                .report
-                .census
-                .entry(format!("constants filled by {rule}"))
-                .or_default() += count;
-        }
-        if let Some(global) = &self.snapshot.global {
-            for (name, slot) in &global.properties.textures {
-                self.report.global_reads.set.insert(name.clone());
-                let kind = texture_kind(&slot.texture);
-                *self
-                    .report
-                    .global_textures
-                    .entry(format!("{name}: {kind}"))
-                    .or_default() += 1;
-            }
-        }
-        Adapted {
-            frame: self.frame,
-            report: self.report,
-            placements: self.placements,
-        }
-    }
+    out.push_str(rest);
+    out
 }

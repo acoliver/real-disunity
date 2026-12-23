@@ -51,7 +51,7 @@ fn disabled_curvature_preserves_material_entry_depth_bytes() {
         let gpu = upload_scene(context.device(), context.submission(), &scene, &layouts).unwrap();
         let mut frame = frame_from(pose());
         frame.animation_time_milliseconds = 0;
-        gpu.set_frame(context.queue(), frame);
+        gpu.set_frame(context.submission(), frame);
         let depth = read_program_depth(
             &context,
             &gpu,
@@ -114,7 +114,7 @@ fn phase_sources_and_local_hinge_translation_reach_production_geometry() {
             target_millimeters: [0, 0, 1000],
         });
         frame.animation_time_milliseconds = 100;
-        gpu.set_frame(context.queue(), frame);
+        gpu.set_frame(context.submission(), frame);
         let depth = read_program_depth(
             &context,
             &gpu,
@@ -212,7 +212,7 @@ fn default_wind_preserves_legacy_vertex_arithmetic_and_material_prefix() {
         frame.animation_time_milliseconds = time;
         frame.unlit = true;
         frame.exposure = 1.0;
-        gpu.set_frame(context.queue(), frame);
+        gpu.set_frame(context.submission(), frame);
         assert_eq!(
             super::foliage::pass_color(&context, &gpu, &layouts, current, "fs_masked"),
             super::foliage::pass_color(&context, &gpu, &layouts, &legacy, "fs_masked"),
@@ -324,7 +324,7 @@ fn curved_motion_has_identical_production_pass_depth_and_fixed_clock_bytes() {
             target_millimeters: [0, 0, 1000],
         });
         frame.animation_time_milliseconds = time;
-        gpu.set_frame(context.queue(), frame);
+        gpu.set_frame(context.submission(), frame);
         let main = read_program_depth(
             &context,
             &gpu,
@@ -387,7 +387,7 @@ pub(super) fn read_program_depth(
 
 /// The depth plane after `draw` recorded into a pass over a cleared depth and, when `state`
 /// names a format, a colour target, with `state`'s group bound at set 3.
-fn read_depth_by(
+pub(super) fn read_depth_by(
     context: &GpuContext,
     state: (Option<TextureFormat>, Option<&wgpu::BindGroup>),
     draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
@@ -426,7 +426,7 @@ fn read_depth_by(
         draw(&mut pass);
     }
     super::foliage::copy_depth(&mut encoder, &depth, &buffer);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     map_pixels(device, &buffer)
 }
 

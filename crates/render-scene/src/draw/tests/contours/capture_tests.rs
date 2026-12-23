@@ -115,6 +115,7 @@ impl CaptureRig {
                 frame,
             )
             .unwrap()
+            .fit
             .unwrap();
         assert_eq!(
             (fit.source_frame, fit.adopted_frame),
@@ -133,7 +134,7 @@ impl CaptureRig {
             .encode_contour_capture(context.device(), &mut encoder)
             .unwrap();
         assert_eq!(capture.is_some(), active);
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         if let Some(capture) = capture {
             let ids = read(context, &capture);
             assert!(ids.contains(&255));

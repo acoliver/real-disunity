@@ -1,15 +1,23 @@
 //! Stock declarations lower into the shared raster model without changing their operations. A
 //! compute pass lowers into the uses it reads and the storage writes it makes, at its position.
-use super::raster::{StockCompute, StockPass};
+mod before_post;
+mod native_depth;
+use super::operations::{ProgramAccesses, ProgramEntry};
+use super::raster::{StockCompute, StockPass, StockRaster};
 use super::{
     AllocationKey, CheckedView, ColorAttachment, ContractError, DepthAttachment, RasterId,
-    RasterPass, ResourceLifetime, ResourceRegistry, ResourceUse, Semantic, TextureRange, UseKind,
+    RasterPass, ResourceRegistry, ResourceUse, TextureRange, TypedOperation, TypedWork, UseKind,
 };
+use super::{
+    buffers::BufferVersions,
+    validation::{TextureAccess, Versions, validate_use},
+};
+use crate::chain::Checks;
 use crate::plan_hash::{PlanMap, map_with_capacity};
 use crate::{
-    AttachmentDeclaration, AttachmentLoad, AttachmentView, FeatureDeclaration, FeaturePass,
-    PassDeclaration, ResourceRef, StageId,
-    frame::{EntryFeatures, Textures},
+    AttachmentDeclaration, AttachmentLoad, AttachmentView, AuthoredEntry, FeatureDeclaration,
+    FeaturePass, FrameError, PassDeclaration, PassEntry, ResourceRef, StageId,
+    frame::{EntryFeatures, Product, ProjectedEntries, Textures},
 };
 
 /// What the frame holds of one resource: its allocation, the view it attaches, and the version
@@ -17,20 +25,24 @@ use crate::{
 struct Held<'a> {
     key: AllocationKey,
     view: &'a wgpu::TextureView,
-    version: Option<u32>,
 }
 impl Held<'_> {
-    /// The version the frame's contents are at. A validated frame reads and loads only what it or
-    /// an earlier submission has written.
-    fn current(&self) -> u32 {
-        self.version.expect("a read or load of written contents")
+    fn current(&self, timeline: &Timeline<'_>, resource: ResourceRef) -> Result<u32, FrameError> {
+        timeline
+            .textures
+            .versions_of(timeline.registry, self.key, resource.mip, resource.layer)?
+            .0
+            .ok_or(FrameError::MissingProducer(resource))
     }
 
-    /// The version of the next write: the first for a resource without contents.
-    fn next(&mut self) -> u32 {
-        let version = self.version.map_or(0, |version| version + 1);
-        self.version = Some(version);
-        version
+    fn next(&self, timeline: &Timeline<'_>, resource: ResourceRef) -> Result<u32, ContractError> {
+        timeline
+            .textures
+            .versions_of(timeline.registry, self.key, resource.mip, resource.layer)?
+            .1
+            .map_or(Ok(0), |last| {
+                last.checked_add(1).ok_or(ContractError::Producer(self.key))
+            })
     }
 
     fn checked_view(
@@ -56,6 +68,7 @@ impl<'a> Frame<'a> {
     fn import(
         registry: &mut ResourceRegistry,
         views: &'a [AttachmentView],
+        native: Option<&ResourceRegistry>,
     ) -> Result<Self, ContractError> {
         let mut textures = Textures::default();
         let numbers: Vec<usize> = views
@@ -73,13 +86,7 @@ impl<'a> Frame<'a> {
             let key = if let Some(key) = keys[number] {
                 key
             } else {
-                let key = registry.import(
-                    view.texture(),
-                    ResourceLifetime::FrameLocal,
-                    Semantic::Unspecified,
-                    initial,
-                    &[],
-                )?;
+                let key = registry.import_stock(view.texture(), initial, native)?;
                 keys[number] = Some(key);
                 key
             };
@@ -88,137 +95,137 @@ impl<'a> Frame<'a> {
                 Held {
                     key,
                     view: view.view(),
-                    version: initial,
                 },
             );
         }
         Ok(Self(held))
     }
 
-    fn held(&mut self, resource: ResourceRef) -> &mut Held<'a> {
+    fn held(&self, resource: ResourceRef) -> Result<&Held<'a>, FrameError> {
         self.0
-            .get_mut(&resource)
-            .expect("a resource the frame holds")
+            .get(&resource)
+            .ok_or(FrameError::AttachmentView(resource))
     }
 
-    /// The copy writes a frame's preparation makes before its first pass, one for each view the
-    /// plan declared prepared, versioned as an attachment's output is.
     fn prepared_writes(
-        &mut self,
-        registry: &ResourceRegistry,
+        &self,
+        timeline: &mut Timeline<'_>,
         views: &[AttachmentView],
-    ) -> Result<Vec<ResourceUse>, ContractError> {
-        views
-            .iter()
-            .filter(|view| view.prepared_contents())
-            .map(|view| {
-                let resource = view.resource();
-                let held = self.held(resource);
-                let version = held.next();
-                held.checked_view(registry, resource, version)
-                    .map(|view| ResourceUse::write(view, UseKind::Copy))
-            })
-            .collect()
+    ) -> Result<Vec<ResourceUse>, FrameError> {
+        let mut prepared = Vec::new();
+        for view in views.iter().filter(|view| view.prepared_contents()) {
+            let resource = view.resource();
+            let held = self.held(resource)?;
+            let version = held.next(timeline, resource)?;
+            let view = held.checked_view(timeline.registry, resource, version)?;
+            let usage = ResourceUse::write(view, UseKind::Copy);
+            validate_use(timeline.registry, (&usage).into(), &mut timeline.textures)?;
+            prepared.push(usage);
+        }
+        Ok(prepared)
     }
 
-    /// The storage writes of compute pass `pass`, each a new version of its subresource, as an
-    /// attachment's output is.
     fn storage_writes(
-        &mut self,
-        registry: &ResourceRegistry,
+        &self,
+        timeline: &Timeline<'_>,
         pass: &PassDeclaration,
         uses: &mut Vec<ResourceUse>,
-    ) -> Result<(), ContractError> {
+    ) -> Result<(), FrameError> {
         for write in pass.storage_writes() {
-            let held = self.held(write.resource);
-            let version = held.next();
-            let view = held.checked_view(registry, write.resource, version)?;
+            let held = self.held(write.resource)?;
+            let version = held.next(timeline, write.resource)?;
+            let view = held.checked_view(timeline.registry, write.resource, version)?;
             uses.push(ResourceUse::write(view, UseKind::Storage));
         }
         Ok(())
     }
 
     fn output(
-        &mut self,
-        registry: &ResourceRegistry,
+        &self,
+        timeline: &Timeline<'_>,
         attachment: &AttachmentDeclaration,
-    ) -> Result<(CheckedView, Option<u32>), ContractError> {
-        let held = self.held(attachment.resource);
-        let before = (attachment.load == AttachmentLoad::Load).then(|| held.current());
-        let version = held.next();
+    ) -> Result<(CheckedView, Option<u32>), FrameError> {
+        let resource = attachment.resource;
+        let held = self.held(resource)?;
+        let before = (attachment.load == AttachmentLoad::Load)
+            .then(|| held.current(timeline, resource))
+            .transpose()?;
+        let version = if attachment.read_only && before.is_some() {
+            held.current(timeline, resource)?
+        } else {
+            held.next(timeline, resource)?
+        };
         Ok((
-            held.checked_view(registry, attachment.resource, version)?,
+            held.checked_view(timeline.registry, resource, version)?,
             before,
         ))
     }
 
-    /// A read-only depth reads the current version and records no write, so the
-    /// pass's sampled reads and later passes see the same version.
-    fn depth_view(
-        &mut self,
-        registry: &ResourceRegistry,
-        attachment: &AttachmentDeclaration,
-    ) -> Result<(CheckedView, Option<u32>), ContractError> {
-        // A read-only clear takes the writing path so validation refuses it as a raster error.
-        if !attachment.read_only || attachment.load != AttachmentLoad::Load {
-            return self.output(registry, attachment);
-        }
-        let held = self.held(attachment.resource);
-        let version = held.current();
-        Ok((
-            held.checked_view(registry, attachment.resource, version)?,
-            Some(version),
-        ))
-    }
-}
-
-impl Frame<'_> {
-    /// The sampled uses of a pass whose features are `features`, at the version each read
-    /// subresource holds, with the declared subresource of each.
     fn sampled<'f>(
-        &mut self,
-        registry: &ResourceRegistry,
+        &self,
+        timeline: &Timeline<'_>,
         features: impl Iterator<Item = &'f FeaturePass>,
-    ) -> Result<(Vec<ResourceUse>, Vec<crate::SampledRead>), ContractError> {
+    ) -> Result<(Vec<ResourceUse>, Vec<crate::SampledRead>), FrameError> {
         let mut uses = Vec::new();
         let mut sampled = Vec::new();
         for resource in features.flat_map(|feature| &feature.reads) {
-            let held = self.held(*resource);
-            let view = held.checked_view(registry, *resource, held.current())?;
+            let held = self.held(*resource)?;
+            let view = held.checked_view(
+                timeline.registry,
+                *resource,
+                held.current(timeline, *resource)?,
+            )?;
             sampled.push(crate::SampledRead::new(*resource, view.clone()));
             uses.push(ResourceUse::read(view, UseKind::Sampled));
         }
         Ok((uses, sampled))
     }
-}
 
-pub(crate) fn compile(
-    device: &wgpu::Device,
-    passes: &[PassDeclaration],
-    views: &[AttachmentView],
-    features: &[FeatureDeclaration],
-    registry: &mut ResourceRegistry,
-) -> Result<super::raster::StockRaster, ContractError> {
-    let mut frame = Frame::import(registry, views)?;
-    let prepared = frame.prepared_writes(registry, views)?;
-    let entries = EntryFeatures::new(passes, features);
-    let mut raster = Vec::with_capacity(passes.len());
-    let mut reads = Vec::with_capacity(passes.len());
-    for (index, pass) in passes.iter().enumerate() {
-        let (mut uses, sampled) = frame.sampled(registry, entries.of_pass(index))?;
-        reads.push(sampled);
+    fn compile_feature<'f>(
+        &self,
+        device: &wgpu::Device,
+        timeline: &mut Timeline<'_>,
+        index: usize,
+        pass: &PassDeclaration,
+        features: impl Iterator<Item = &'f FeaturePass>,
+    ) -> Result<(StockPass, Vec<crate::SampledRead>), FrameError> {
+        let (mut uses, sampled) = self.sampled(timeline, features)?;
         let id = RasterId::new(
             StageId::new("stock geometry", 0),
             u32::try_from(index).expect("bounded pass count"),
         );
-        if pass.compute.is_some() {
-            frame.storage_writes(registry, pass, &mut uses)?;
-            raster.push(StockPass::Compute(StockCompute { id, uses }));
-            continue;
-        }
+        let stock = if pass.compute.is_some() {
+            self.storage_writes(timeline, pass, &mut uses)?;
+            timeline
+                .registry
+                .validate_accesses(device, &uses, &mut timeline.textures)
+                .map_err(|source| pass_error(id, source))?;
+            StockPass::Compute(StockCompute {
+                #[cfg(test)]
+                id,
+                uses,
+            })
+        } else {
+            let raster = self.raster(timeline, pass, id, uses)?;
+            timeline
+                .registry
+                .validate_pass(device, &raster, &mut timeline.textures)
+                .map_err(|source| pass_error(id, source))?;
+            StockPass::Raster(Box::new(raster))
+        };
+        Ok((stock, sampled))
+    }
+
+    fn raster(
+        &self,
+        timeline: &Timeline<'_>,
+        pass: &PassDeclaration,
+        id: RasterId,
+        uses: Vec<ResourceUse>,
+    ) -> Result<RasterPass, FrameError> {
         let mut colors = Vec::with_capacity(1 + pass.additional_colors.len());
         for attachment in pass.color.iter().chain(&pass.additional_colors) {
-            let (view, before) = frame.output(registry, attachment)?;
+            let (view, before) = self.output(timeline, attachment)?;
             colors.push(Some(ColorAttachment {
                 view,
                 before,
@@ -231,8 +238,8 @@ pub(crate) fn compile(
             .depth
             .as_ref()
             .map(|attachment| {
-                let (view, before) = frame.depth_view(registry, attachment)?;
-                Ok(DepthAttachment {
+                let (view, before) = self.output(timeline, attachment)?;
+                Ok::<_, FrameError>(DepthAttachment {
                     view,
                     before,
                     load: attachment.load,
@@ -241,18 +248,359 @@ pub(crate) fn compile(
                 })
             })
             .transpose()?;
-        raster.push(StockPass::Raster(Box::new(RasterPass {
+        Ok(RasterPass {
             id,
             colors,
             depth,
             uses,
             bindings: Vec::new(),
-        })));
+        })
     }
-    registry.validate_stock_after(device, &prepared, &raster)?;
-    Ok(super::raster::StockRaster {
-        passes: raster,
+}
+
+struct Timeline<'a> {
+    registry: &'a ResourceRegistry,
+    textures: Versions,
+    buffers: BufferVersions,
+    /// The versions have been moved past the whole packet, so its programs are not walked.
+    packet_advanced: bool,
+}
+
+impl Timeline<'_> {
+    fn compile_program(
+        &mut self,
+        device: &wgpu::Device,
+        operation: &TypedOperation,
+        staging: &Staging<'_>,
+        index: usize,
+    ) -> Result<ProgramEntry, FrameError> {
+        if matches!(operation.work, TypedWork::Raster(_)) {
+            return Err(ContractError::Pipeline.into());
+        }
+        let accesses = match staging {
+            Staging::Packet { packet, .. } => {
+                // The packet was admitted by `compile_operations`; only the versions advance,
+                // as one run when the whole packet checks out and otherwise operation by
+                // operation, which reports the refusal.
+                if !self.packet_advanced {
+                    self.registry
+                        .advance_versions(
+                            operation,
+                            &packet.accesses[index],
+                            &mut self.textures,
+                            &mut self.buffers,
+                        )
+                        .map_err(|source| pass_error(operation.id, source))?;
+                }
+                ProgramAccesses::Packet(index)
+            }
+            Staging::Mixed(_) | Staging::None => ProgramAccesses::Local(
+                self.registry
+                    .validate_operation(device, operation, &mut self.textures, &mut self.buffers)
+                    .map_err(|source| pass_error(operation.id, source))?,
+            ),
+        };
+        Ok(ProgramEntry::new(
+            device,
+            operation,
+            accesses,
+            staging.get(operation, index),
+        ))
+    }
+}
+
+impl Frame<'_> {
+    fn validate_alpha_program(
+        &self,
+        scene_color: ResourceRef,
+        program: &ProgramEntry,
+        operation: &TypedOperation,
+        rows: Option<&[super::operation_validation::Accesses]>,
+    ) -> Result<(), FrameError> {
+        let overlaps = |usage: TextureAccess<'_>, resource: ResourceRef, key: AllocationKey| {
+            usage.view.allocation() == key
+                && usage.view.range().overlaps(&TextureRange::single(
+                    resource.mip,
+                    resource.layer,
+                    wgpu::TextureAspect::All,
+                ))
+        };
+        let key = self.held(scene_color)?.key;
+        if program
+            .texture_writes(operation, rows)
+            .any(|usage| overlaps(usage, scene_color, key))
+            && program.texture_reads(operation, rows).any(|usage| {
+                self.0.iter().any(|(resource, held)| {
+                    resource.name == crate::REFLECTION_RADIANCE
+                        && overlaps(usage, *resource, held.key)
+                })
+            })
+        {
+            return Err(crate::frame::LATE_ALPHA_REFLECTION);
+        }
+        Ok(())
+    }
+
+    fn collect_program_products(
+        &self,
+        timeline: &mut Timeline<'_>,
+        work: (&ProgramEntry, &TypedOperation),
+        views: &[AttachmentView],
+        pending: &mut PlanMap<ResourceRef, Product>,
+        rows: Option<&[super::operation_validation::Accesses]>,
+    ) -> Result<(), FrameError> {
+        for usage in work.0.texture_writes(work.1, rows) {
+            for view in views
+                .iter()
+                .filter(|view| view.texture() == usage.view.view().texture())
+            {
+                let resource = view.resource();
+                let backing = usage.view.allocation();
+                if self.held(resource)?.key != backing {
+                    continue;
+                }
+                let range =
+                    TextureRange::single(resource.mip, resource.layer, wgpu::TextureAspect::All);
+                if usage.view.range().overlaps(&range) {
+                    let readable = timeline
+                        .textures
+                        .versions_of(timeline.registry, backing, resource.mip, resource.layer)?
+                        .0
+                        .is_some();
+                    pending.insert(resource, Product::of_view(view, readable));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn pass_error(pass: RasterId, source: ContractError) -> ContractError {
+    ContractError::Pass {
+        pass,
+        source: Box::new(source),
+    }
+}
+
+enum Staging<'a> {
+    None,
+    Packet {
+        packet: &'a super::CompiledOperations,
+        slots: &'a [Option<wgpu::Buffer>],
+    },
+    Mixed(PlanMap<*const TypedOperation, &'a wgpu::Buffer>),
+}
+
+impl<'a> Staging<'a> {
+    fn access_rows(&self) -> Option<&[super::operation_validation::Accesses]> {
+        match self {
+            Self::Packet { packet, .. } => Some(packet.accesses.as_slice()),
+            Self::Mixed(_) | Self::None => None,
+        }
+    }
+
+    fn for_schedule(schedule: crate::FrameEntries<'a>) -> Self {
+        match schedule {
+            crate::FrameEntries::Declared(_) => Self::None,
+            crate::FrameEntries::ProgramThenFeatures { packet, .. } => Self::Packet {
+                packet,
+                slots: packet.upload_buffers(),
+            },
+            crate::FrameEntries::Mixed { imports, .. } => Self::Mixed(
+                imports
+                    .original_packet
+                    .into_iter()
+                    .flat_map(super::CompiledOperations::staged_uploads)
+                    .collect(),
+            ),
+        }
+    }
+
+    fn get(&self, operation: &TypedOperation, packet_position: usize) -> Option<&wgpu::Buffer> {
+        match self {
+            Self::None => None,
+            Self::Packet { slots, .. } => slots.get(packet_position).and_then(Option::as_ref),
+            Self::Mixed(operations) => operations.get(&std::ptr::from_ref(operation)).copied(),
+        }
+    }
+}
+
+struct NativeOrder {
+    depth: native_depth::NativeDepth,
+    color: before_post::NativeBeforePost,
+}
+
+impl NativeOrder {
+    fn resolve(frame: &Frame<'_>, passes: &[PassDeclaration]) -> Result<Self, FrameError> {
+        let allocation = |resource| Ok(frame.held(resource)?.key);
+        Ok(Self {
+            depth: native_depth::NativeDepth::resolve(passes, allocation)?,
+            color: before_post::NativeBeforePost::resolve(passes, allocation)?,
+        })
+    }
+
+    fn validate(
+        &self,
+        preceding: usize,
+        entry: PassEntry,
+        program: &ProgramEntry,
+        operation: &TypedOperation,
+        rows: Option<&[super::operation_validation::Accesses]>,
+    ) -> Result<(), FrameError> {
+        for usage in program.texture_reads(operation, rows) {
+            self.depth.check_access(
+                preceding,
+                entry,
+                usage.view.allocation(),
+                usage.view.range(),
+                usage.kind,
+                usage.access,
+            )?;
+        }
+        for usage in program.texture_writes(operation, rows) {
+            self.color.check(
+                preceding,
+                entry,
+                usage.view.allocation(),
+                usage.view.range(),
+            )?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn compile_entries(
+    device: &wgpu::Device,
+    checks: Checks,
+    entries: &ProjectedEntries<'_>,
+    views: &[AttachmentView],
+    features: &[FeatureDeclaration],
+    registry: &mut ResourceRegistry,
+) -> Result<StockRaster, FrameError> {
+    let schedule = entries.schedule();
+    let imports = schedule.program_imports();
+    let packet_accesses = match &schedule {
+        crate::FrameEntries::ProgramThenFeatures { packet, .. } => {
+            Some(std::sync::Arc::clone(&packet.accesses))
+        }
+        crate::FrameEntries::Declared(_) | crate::FrameEntries::Mixed { .. } => None,
+    };
+    let frame = Frame::import(registry, views, imports.map(|imports| imports.registry))?;
+    let staging = Staging::for_schedule(schedule);
+    let mut timeline = Timeline {
+        registry,
+        textures: Versions::default(),
+        buffers: BufferVersions::default(),
+        packet_advanced: false,
+    };
+    let prepared = frame.prepared_writes(&mut timeline, views)?;
+    let declarations = entries.passes();
+    let order = if imports.is_some() && checks == Checks::StockOrder {
+        Some(NativeOrder::resolve(&frame, declarations)?)
+    } else {
+        None
+    };
+    if let Staging::Packet { packet, .. } = &staging {
+        // Nothing reads the timeline between the packet's programs but the readable state a
+        // program leaves, which the last writer of each resource leaves the same at the end.
+        timeline.packet_advanced =
+            timeline
+                .registry
+                .advance_run(packet, &mut timeline.textures, &mut timeline.buffers);
+    }
+    let declared = EntryFeatures::new(declarations, features);
+    let total_entries = schedule.ordered().size_hint().0;
+    let program_count = total_entries.saturating_sub(declarations.len());
+    let (mut passes, mut programs, mut reads) = (
+        Vec::with_capacity(total_entries),
+        Vec::with_capacity(program_count),
+        Vec::with_capacity(declarations.len()),
+    );
+    let mut native_outputs = Vec::new();
+    let mut pending = map_with_capacity(views.len());
+    let mut alpha_color = None;
+    for work in schedule.ordered() {
+        match work {
+            AuthoredEntry::Feature(pass) => {
+                if pass.entry() == PassEntry::STOCK_MESH_ALPHA {
+                    alpha_color = pass.color.as_ref().map(|color| color.resource);
+                }
+                let index = reads.len();
+                let (compiled, sampled) = frame.compile_feature(
+                    device,
+                    &mut timeline,
+                    index,
+                    pass,
+                    declared.of_pass(index),
+                )?;
+                if !pending.is_empty() {
+                    native_outputs.extend(
+                        pending
+                            .drain()
+                            .map(|(resource, product)| (index, resource, product)),
+                    );
+                }
+                passes.push(compiled);
+                reads.push(sampled);
+            }
+            AuthoredEntry::Program { entry, operation } => {
+                let program =
+                    timeline.compile_program(device, operation, &staging, programs.len())?;
+                let access_rows = staging.access_rows();
+                if let Some(color) = alpha_color {
+                    frame.validate_alpha_program(color, &program, operation, access_rows)?;
+                }
+                if let Some(order) = &order {
+                    order.validate(reads.len(), entry, &program, operation, access_rows)?;
+                }
+                frame.collect_program_products(
+                    &mut timeline,
+                    (&program, operation),
+                    views,
+                    &mut pending,
+                    access_rows,
+                )?;
+                let index = programs.len();
+                programs.push(program);
+                passes.push(StockPass::Program(index));
+            }
+        }
+    }
+    if let Some(imports) = imports {
+        registry.validate_reads(imports.final_reads, &mut timeline.textures)?;
+    }
+    Ok(StockRaster {
+        programs,
+        program_accesses: packet_accesses,
+        passes,
         prepared,
         reads,
+        native_outputs,
     })
 }
+
+#[cfg(test)]
+pub(crate) fn compile(
+    device: &wgpu::Device,
+    passes: &[PassDeclaration],
+    views: &[AttachmentView],
+    features: &[FeatureDeclaration],
+    registry: &mut ResourceRegistry,
+) -> Result<StockRaster, ContractError> {
+    compile_entries(
+        device,
+        Checks::Contract,
+        &crate::FrameEntries::Declared(passes).project(),
+        views,
+        features,
+        registry,
+    )
+    .map_err(|error| match error {
+        FrameError::ResourceContract(error) => error,
+        other => panic!("invalid test declaration: {other}"),
+    })
+}
+
+#[cfg(test)]
+#[path = "stock_tests.rs"]
+mod tests;

@@ -36,7 +36,7 @@ public sealed partial class CanvasRenderer
         materialCount = 1;
         SetSlot(0, material, 0);
         SetTexture(texture);
-        if (texture is null && material is not null && material.mainTexture is Texture2D or RenderTexture) SendTexture(material.mainTexture);
+        if (texture is null && material is not null && material.mainTexture is Texture2D or RenderTexture) SendTexture(material.mainTexture, null);
     }
 
     /// <summary>Material 0, or null when the count is 0 or the slot is empty.</summary>
@@ -57,7 +57,11 @@ public sealed partial class CanvasRenderer
         var id = IdOf(material, nameof(material));
         var world = pop == 0 && index == 0 && material is { } own && own ? own.WorldLink.Id : 0UL;
         DisunityHost.ThrowIfError(NativeBindings.disunity_canvas_renderer_material_write(DisunityHost.WorldHandle, Handle, pop, (uint)index, id, world));
-        if (pop == 0 && index == 0) SendTexture(MainTexture ?? material?.mainTexture);
+        if (pop == 0 && index == 0)
+        {
+            var explicitTexture = MainTexture;
+            SendTexture(explicitTexture ?? material?.mainTexture, explicitTexture);
+        }
     }
 
     private unsafe Material? GetSlot(uint pop, int index)

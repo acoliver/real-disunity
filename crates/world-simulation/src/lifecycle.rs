@@ -1,5 +1,20 @@
 use crate::{ComponentHandle, FieldValue, ObjectHandle, World, WorldError};
 use std::collections::BTreeMap;
+use std::sync::Arc;
+
+/// The messages whose phase candidate list `Lifecycle` keeps between phases.
+const CACHED_MESSAGES: [ScriptMessage; 4] = [
+    ScriptMessage::Start,
+    ScriptMessage::FixedUpdate,
+    ScriptMessage::Update,
+    ScriptMessage::LateUpdate,
+];
+
+#[cfg(test)]
+thread_local! {
+    /// How many times a phase's candidate list was built.
+    pub(crate) static CANDIDATE_REBUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct MutationId {
@@ -101,6 +116,11 @@ pub(crate) struct Lifecycle {
     /// The scripts a phase visits, kept equal to a scan of `scripts` by the methods below. Change
     /// a script's `start`, `awake`, `active`, `messages` or presence only through them.
     index: crate::phase_index::PhaseIndex,
+    /// The delivery-ordered list of each message a phase caches, in `CACHED_MESSAGES` order. A
+    /// list stays until something that can change it does: a script's registration, removal,
+    /// index key, execution order or registration number. Those change only through the
+    /// methods below, which call `forget_candidates`.
+    candidates: [Option<Arc<[ComponentHandle]>>; CACHED_MESSAGES.len()],
     /// Objects the next frame start has to refresh. See `frame_rescan`.
     pub(crate) unsettled: crate::frame_rescan::Unsettled,
 }
@@ -109,6 +129,7 @@ impl Lifecycle {
     /// Stores a script's state and notes it for the scheduler's next look at new scripts.
     pub(crate) fn register(&mut self, script: ComponentHandle, mut state: ScriptState) {
         self.remove_script(script);
+        self.forget_candidates();
         state.registered = self.next_registration;
         self.next_registration += 1;
         self.index.add(script, crate::phase_index::Key::of(&state));
@@ -119,6 +140,7 @@ impl Lifecycle {
     /// Forgets a removed or retired script.
     pub(crate) fn remove_script(&mut self, script: ComponentHandle) {
         if let Some(state) = self.scripts.remove(&script) {
+            self.forget_candidates();
             self.index
                 .drop_entries(script, crate::phase_index::Key::of(&state));
         }
@@ -133,9 +155,14 @@ impl Lifecycle {
     ) -> Option<R> {
         let state = self.scripts.get_mut(&script)?;
         let before = crate::phase_index::Key::of(state);
+        let order_before = (state.execution_order, state.registered);
         let result = change(state);
-        self.index
-            .retarget(script, before, crate::phase_index::Key::of(state));
+        let after = crate::phase_index::Key::of(state);
+        let reordered = order_before != (state.execution_order, state.registered);
+        self.index.retarget(script, before, after);
+        if reordered || before != after {
+            self.forget_candidates();
+        }
         Some(result)
     }
 
@@ -167,15 +194,43 @@ impl Lifecycle {
         messages: &mut [T],
         script_of: impl Fn(&T) -> ComponentHandle,
     ) {
-        messages.sort_by_key(|message| {
+        // Each key is a script table lookup, so read it once per message instead of once per
+        // comparison. The cached sort keeps equal keys in their original order.
+        messages.sort_by_cached_key(|message| {
             self.scripts
                 .get(&script_of(message))
                 .map_or((0, 0), |state| (state.execution_order, state.registered))
         });
     }
 
-    /// The scripts a phase for `message` has to look at, in delivery order.
-    pub(crate) fn phase_candidates(&self, message: crate::ScriptMessage) -> Vec<ComponentHandle> {
+    fn forget_candidates(&mut self) {
+        self.candidates = Default::default();
+    }
+
+    /// The scripts a phase for `message` has to look at, in delivery order. A message the cache
+    /// does not keep is built each time.
+    pub(crate) fn phase_candidates(
+        &mut self,
+        message: crate::ScriptMessage,
+    ) -> Arc<[ComponentHandle]> {
+        let Some(slot) = CACHED_MESSAGES.iter().position(|&m| m == message) else {
+            return self.uncached_phase_candidates(message).into();
+        };
+        if let Some(list) = &self.candidates[slot] {
+            return Arc::clone(list);
+        }
+        #[cfg(test)]
+        CANDIDATE_REBUILDS.with(|count| count.set(count.get() + 1));
+        let list: Arc<[ComponentHandle]> = self.uncached_phase_candidates(message).into();
+        self.candidates[slot] = Some(Arc::clone(&list));
+        list
+    }
+
+    /// Builds the candidates from the index and the script table.
+    pub(crate) fn uncached_phase_candidates(
+        &self,
+        message: crate::ScriptMessage,
+    ) -> Vec<ComponentHandle> {
         let mut scripts = match self.index.visit(message) {
             crate::phase_index::Visit::Listed(scripts) => scripts,
             crate::phase_index::Visit::All => self.scripts.keys().copied().collect(),
@@ -239,10 +294,19 @@ impl World {
             .scripts
             .get(&script)
             .ok_or(WorldError::NotScript)?;
-        Ok(!self.lifetime.components.contains(&script)
-            && state.awake
-            && state.active
-            && self.active_in_hierarchy(self.component(script)?.object)?)
+        self.state_ready(script, state)
+    }
+
+    /// `script_ready` for a script whose state the caller already holds.
+    pub(crate) fn state_ready(
+        &self,
+        script: ComponentHandle,
+        state: &ScriptState,
+    ) -> Result<bool, WorldError> {
+        if self.lifetime.components.contains(&script) || !state.awake || !state.active {
+            return Ok(false);
+        }
+        self.active_in_hierarchy(self.component(script)?.object)
     }
 
     pub fn script_enabled(&self, script: ComponentHandle) -> Result<bool, WorldError> {
@@ -263,12 +327,18 @@ impl World {
         if !self.lifecycle.scripts.contains_key(&script) {
             return Err(WorldError::NotScript);
         }
+        let changed = self.lifecycle.scripts[&script].enabled != enabled;
         let mutation = self.reserve_mutation()?;
         self.lifecycle
             .scripts
             .get_mut(&script)
             .expect("validated script")
             .enabled = enabled;
+        if changed {
+            self.note_managed_change(object, crate::managed_revisions::ReadKind::Enabled);
+            self.note_presentation_change(crate::presentation_revisions::ENABLED);
+            self.graphics.note_unattributed_layout();
+        }
         self.refresh_lifecycle(&[object], mutation);
         Ok(mutation)
     }

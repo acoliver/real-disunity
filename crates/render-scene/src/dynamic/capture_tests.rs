@@ -290,6 +290,7 @@ fn view() -> SceneView {
             near_meters: 0.1,
             far_meters: 100.0,
         },
+        [0.0, 0.0, 1.0],
         Viewport {
             width: SIZE,
             height: SIZE,
@@ -542,7 +543,7 @@ fn render_cleared(
     }
     let staging = copy_results(device, &mut encoder, attachments.results());
     let index = encoder.finish().submit().unwrap();
-    read_results(device, index, staging)
+    read_results(device, index.index().unwrap(), staging)
 }
 
 fn capture_colors<'a>(
@@ -634,9 +635,9 @@ pub(crate) fn read_results(
             let mapped = buffer.slice(..).get_mapped_range().unwrap().to_vec();
             mapped
                 .chunks_exact(padded)
-                .flat_map(|line| &line[..row])
-                .copied()
-                .collect()
+                .map(|line| &line[..row])
+                .collect::<Vec<_>>()
+                .concat()
         })
         .collect()
 }
@@ -690,7 +691,7 @@ fn capture_expecting(
         quads,
     )
     .unwrap();
-    gpu.set_frame(context.queue(), FrameUniform::unlit(&view));
+    gpu.set_frame(context.submission(), FrameUniform::unlit(&view));
     let bind_screen = |pass: &mut worldrunner_render_gpu::submission::RecordingRenderPass<'_>| {
         if let Some(screen) = &built.screen {
             pass.set_bind_group(3, screen, &[]);
@@ -784,6 +785,7 @@ fn an_untextured_batch_draws_and_an_empty_contribution_draws_nothing() {
 
 mod clipping;
 pub(crate) mod shadow_fixture;
+pub(crate) mod shadow_receivers;
 mod world;
 
 #[test]

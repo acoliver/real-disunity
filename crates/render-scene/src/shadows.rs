@@ -42,7 +42,7 @@
 //!     target.encode_readback(encoder)?;
 //!     Ok::<_, ShadowError>(())
 //! }).map_err(worldrunner_render_gpu::submission::PrepareError::into_error)?;
-//! let image = target.read_encoded(context, prepared.submit()?)?;
+//! let image = target.read_encoded(context, prepared.submit()?.index()?)?;
 //! # Ok(())
 //! # }
 //! ```
@@ -88,7 +88,10 @@ pub(crate) use resources::SHADOW_UNIFORM_BYTES;
 #[cfg(test)]
 pub(crate) use resources::depth_source as caster_source;
 #[cfg(test)]
-pub(crate) use resources::{depth_source, receiver_sources};
+pub(crate) use resources::shadowed_terrain_source;
+pub(crate) use resources::{
+    SHADOWED_WGSL, depth_source, layout as local_receiver_layout, receiver_sources,
+};
 
 mod settings;
 mod terrain_caster;
@@ -141,6 +144,8 @@ pub enum ShadowError {
     /// Shared GPU resource validation rejected the allocation.
     #[error(transparent)]
     DepthMap(#[from] worldrunner_render_shadow::DepthMapError),
+    #[error(transparent)]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
     /// The bounded stock shader supports up to four cascades.
     #[error("directional shadows support one to four cascades")]
     UnsupportedCascades,
@@ -203,12 +208,13 @@ pub struct ShadowedScene {
     caster_slope_bits: u32,
     depth_frames: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
     depth_slots: Vec<Vec<(wgpu::Buffer, wgpu::BindGroup)>>,
+    _depth_zero_lights: Vec<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
     frame_slot: usize,
     shadow_layout: wgpu::BindGroupLayout,
     map: ShadowMap,
     settings: DirectionalShadowSettings,
     shadows_enabled: bool,
-    refresh: std::rc::Rc<std::cell::RefCell<refresh::RefreshCache>>,
+    refresh: std::sync::Arc<parking_lot::RwLock<refresh::RefreshCache>>,
     depth_fitting: Option<sdsm::scene::SceneDepthFitting>,
     effects: SceneEffects,
 }
@@ -263,15 +269,16 @@ impl ShadowedScene {
             &pipelines,
             previous,
         )?;
-        let depth_frames = resources::depth_frames(context, pipelines.frame_layout());
-        let layers =
-            u32::try_from(effects.shadows().extents_millimeters().len()).expect("four cascades");
+        let (depth_frames, first_zero_lights) =
+            resources::depth_frames(context, pipelines.frame_layout())?;
+        let layers = settings::cascade_layers(Some(effects));
         let map = ShadowMap::new(context, settings, &shadow_layout, layers)?;
-        let depth_slots = vec![
-            depth_frames.clone(),
-            resources::depth_frames(context, pipelines.frame_layout()),
-            resources::depth_frames(context, pipelines.frame_layout()),
-        ];
+        let (second_frames, second_zero_lights) =
+            resources::depth_frames(context, pipelines.frame_layout())?;
+        let (third_frames, third_zero_lights) =
+            resources::depth_frames(context, pipelines.frame_layout())?;
+        let depth_slots = vec![depth_frames.clone(), second_frames, third_frames];
+        let depth_zero_lights = vec![first_zero_lights, second_zero_lights, third_zero_lights];
         Ok(Self {
             gpu,
             pipelines,
@@ -280,9 +287,10 @@ impl ShadowedScene {
             caster_slope_bits: resources::slope_bias(sampling).to_bits(),
             depth_slots,
             depth_frames,
+            _depth_zero_lights: depth_zero_lights,
             frame_slot: 0,
             depth_fitting: None,
-            refresh: std::rc::Rc::default(),
+            refresh: std::sync::Arc::default(),
             shadow_layout,
             map,
             settings,
@@ -357,6 +365,12 @@ impl ShadowedScene {
     /// fitting is enabled, rendering instead returns [`sdsm::SdsmError::CascadeLayers`]
     /// before encoding. Rebuild the renderer or disable fitting to change layer counts.
     pub fn set_effects(&mut self, effects: &SceneEffects) -> Result<(), ShadowError> {
+        self.validate_effects_update(effects)?;
+        self.install_effects(effects);
+        Ok(())
+    }
+
+    fn validate_effects_update(&self, effects: &SceneEffects) -> Result<(), ShadowError> {
         settings::validate_effects(effects)?;
         if effects.ssao().is_some() != self.pipelines.ssao {
             return Err(FrameError::UnsupportedEffect("SSAO").into());
@@ -374,12 +388,22 @@ impl ShadowedScene {
             )
             .into());
         }
-        self.gpu.set_ssr_settings(effects.ssr().copied())?;
+        self.gpu.validate_ssr_settings(effects.ssr())?;
+        self.gpu.validate_contours(effects.contours())?;
+        Ok(())
+    }
+
+    fn install_effects(&mut self, effects: &SceneEffects) {
+        self.gpu
+            .set_ssr_settings(effects.ssr().copied())
+            .expect("validated reflection settings");
+        self.gpu
+            .set_contours(effects.contours().clone())
+            .expect("validated contour styles");
         if self.effects.shadows() != effects.shadows() {
             self.invalidate_shadows();
         }
         self.effects = effects.clone();
-        Ok(())
     }
 
     fn validate_scheduler(
@@ -481,8 +505,8 @@ impl ShadowedScene {
             gpu.prepare_terrain(screen.prepass_pipelines(), frame)?;
             gpu.prepare_objects(screen.prepass_pipelines(), frame)?;
         }
-        gpu.prepare_terrain(selected, frame)?;
-        gpu.prepare_objects(selected, frame)?;
+        gpu.prepare_forward_geometry(selected, frame)?;
+        gpu.prepare_blends(selected, frame)?;
         gpu.prepare_celestial(frame)?;
         // A frame without shadow passes draws no object casters.
         if let Some(objects) = objects {
@@ -498,8 +522,7 @@ impl ShadowedScene {
     }
 
     fn replacement_map(&self, context: &GpuContext) -> Result<Option<ShadowMap>, ShadowError> {
-        let count = u32::try_from(self.effects.shadows().extents_millimeters().len())
-            .expect("four cascades");
+        let count = settings::cascade_layers(Some(&self.effects));
         if self.map.depth.layers() == count {
             return Ok(None);
         }
@@ -557,7 +580,7 @@ pub fn capture_scene_shadowed(
             Ok::<_, ShadowError>(())
         })
         .map_err(worldrunner_render_gpu::submission::PrepareError::into_error)?;
-    let submission = prepared.submit()?;
+    let submission = prepared.submit()?.index()?;
     Ok(target.read_encoded(context, submission)?)
 }
 

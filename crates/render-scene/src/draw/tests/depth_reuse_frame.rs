@@ -244,6 +244,8 @@ fn draw_frame_with_view(
         })
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     let mut products = frame_products(context, renderer, index % 3, Some(depth.texture()));
     products.push(capture::read(context, &output));
@@ -279,15 +281,15 @@ fn frame_products(
     ];
     if renderer.water.is_some() {
         assert_ne!(
-            capture::read(context, &snapshots.depth),
-            capture::read(context, &snapshots.final_depth),
+            capture::read(context, snapshots.depth()),
+            capture::read(context, snapshots.final_depth()),
             "water fixture must write depth in front of opaque receivers"
         );
     }
-    textures.extend([&snapshots.color, &snapshots.depth, &snapshots.final_depth]);
+    textures.extend([&snapshots.color, snapshots.depth(), snapshots.final_depth()]);
     textures.extend(reflections.textures());
     if let Some(water) = &renderer.water {
-        textures.extend(water.receivers[slot].iter());
+        textures.extend(water.receivers()[slot].iter());
     }
     textures
         .iter()
@@ -403,6 +405,7 @@ fn sdsm_frame(context: &GpuContext, independent: bool) -> Vec<Vec<u8>> {
             &mut scheduler,
         )
         .unwrap()
+        .fit
         .unwrap();
     assert_eq!((fit.source_frame, fit.adopted_frame), (0, 0));
     assert_eq!(shadowed.last_depth_fit(), Some(fit));

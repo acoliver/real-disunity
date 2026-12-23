@@ -46,8 +46,8 @@ pub(super) struct CasterTerrain {
     /// The program geometry of `meshes`, apart from the camera's so that its release rule
     /// leaves these alone.
     pub(super) geometry: ChunkGeometry,
-    /// Changes whenever a cascade's casters change, so that retained cascades redraw.
-    generation: u64,
+    /// Camera residency generation used by cascades that cast the camera's chunks.
+    residency_snapshots: Vec<u64>,
 }
 
 /// What one frame's caster preparation reads.
@@ -59,14 +59,15 @@ pub(super) struct CasterFrame<'a> {
     pub resident: &'a BTreeSet<TerrainChunk>,
     /// The same chunks in a slice, which caster selections are never finer than.
     pub camera: &'a [TerrainChunk],
+    pub residency_generation: u64,
     pub uploads_per_frame: usize,
     /// The streaming budget. Caster meshes use only what the camera's chunks leave of it.
     pub maximum_resident: usize,
 }
 
 impl CasterTerrain {
-    pub fn generation(&self) -> u64 {
-        self.generation
+    pub fn generation(&self, index: usize) -> u64 {
+        self.residency_snapshots[index]
     }
 
     /// The chunks cascade `index` casts from, or `None` when it casts the camera's.
@@ -120,10 +121,12 @@ impl CasterTerrain {
                     .then_some(leaves)
             })
             .collect();
-        if drawn != self.drawn {
-            self.drawn = drawn;
-            self.generation = self.generation.wrapping_add(1);
-        }
+        advance_residency(
+            &drawn,
+            frame.residency_generation,
+            &mut self.residency_snapshots,
+        );
+        self.drawn = drawn;
         Ok(())
     }
 
@@ -151,6 +154,21 @@ impl CasterTerrain {
             }
         }
         Ok(requests)
+    }
+}
+
+/// Records the camera residency generation of each cascade that casts the camera's chunks. A
+/// cascade's own chunk list is compared with the list its map was rendered with, not counted.
+fn advance_residency(
+    drawn: &[Option<Vec<TerrainChunk>>],
+    residency_generation: u64,
+    residency_snapshots: &mut Vec<u64>,
+) {
+    residency_snapshots.resize(drawn.len(), 0);
+    for (index, drawn) in drawn.iter().enumerate() {
+        if drawn.is_none() {
+            residency_snapshots[index] = residency_generation;
+        }
     }
 }
 
@@ -198,11 +216,12 @@ impl super::Streaming {
             map_size,
             resident: &resident,
             camera: &camera,
+            residency_generation: self.residency.generation(),
             uploads_per_frame: policy.uploads_per_frame() as usize,
             maximum_resident: policy.maximum_resident_chunks() as usize,
         };
-        let mut builds = self.builds.borrow_mut();
-        let mut casters = self.casters.borrow_mut();
+        let mut builds = self.builds.write();
+        let mut casters = self.casters.write();
         casters.prepare(context, &frame, &mut builds)?;
         #[cfg(test)]
         if super::meshes::awaiting_builds() {
@@ -231,7 +250,7 @@ impl super::Streaming {
             return None;
         }
         let scene = self.scene.terrain().expect("terrain");
-        let casters = self.casters.borrow();
+        let casters = self.casters.read();
         let chunks = casters.drawn(index as usize)?;
         self.with_residents(
             worldrunner_render_gpu::submission::Publications::current().as_ref(),
@@ -277,7 +296,41 @@ mod tests {
     }
 
     #[test]
+    fn own_chunk_churn_leaves_the_residency_snapshot_unchanged() {
+        let mut snapshots = vec![4_u64];
+
+        advance_residency(&[Some(vec![chunk(0, 1)])], 7, &mut snapshots);
+        advance_residency(&[Some(vec![chunk(1, 1)])], 9, &mut snapshots);
+        advance_residency(&[Some(vec![chunk(0, 1)])], 11, &mut snapshots);
+
+        assert_eq!(snapshots, [4]);
+    }
+
+    #[test]
+    fn camera_chunk_cascade_tracks_residency_advances() {
+        let mut snapshots = vec![2_u64];
+
+        advance_residency(&[None], 3, &mut snapshots);
+        assert_eq!(snapshots, [3]);
+
+        advance_residency(&[None], 5, &mut snapshots);
+        assert_eq!(snapshots, [5]);
+    }
+
+    #[test]
+    fn switching_to_camera_chunks_takes_the_current_residency() {
+        let mut snapshots = vec![0_u64];
+
+        advance_residency(&[Some(vec![chunk(0, 1)])], 2, &mut snapshots);
+        assert_eq!(snapshots, [0]);
+
+        advance_residency(&[None], 2, &mut snapshots);
+        assert_eq!(snapshots, [2]);
+    }
+
+    #[test]
     fn caster_chunks_fit_in_the_room_the_camera_leaves_far_cascades_first() {
+        // Room for one: only the far cascade's single missing chunk fits.
         let resident: BTreeSet<_> = [chunk(0, 1), chunk(1, 1)].into();
         let near = vec![chunk(0, 1), chunk(2, 1), chunk(3, 1), chunk(4, 1)];
         let far = vec![chunk(0, 1), chunk(5, 2)];

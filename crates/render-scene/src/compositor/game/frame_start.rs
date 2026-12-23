@@ -10,7 +10,6 @@
 //! A snapshot answers only for the frame it was taken in. Once that frame is submitted,
 //! cancelled or its capture retired, no later frame matches it and it is dropped.
 use super::targets::Backing;
-use std::cell::RefCell;
 use std::sync::{Arc, Weak};
 use worldrunner_render_gpu::submission::Publications;
 #[cfg(test)]
@@ -36,7 +35,7 @@ impl Snapshot {
 }
 
 thread_local! {
-    static SNAPSHOTS: RefCell<Vec<Snapshot>> = const { RefCell::new(Vec::new()) };
+    static SNAPSHOTS: std::cell::RefCell<Vec<Snapshot>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Keeps `layers`, the published flags of `backing`, as its state at the start of `frame`,

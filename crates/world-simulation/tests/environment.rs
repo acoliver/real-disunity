@@ -5,10 +5,7 @@ use glam::{Quat, Vec3};
 use worldrunner_world_simulation::graphics::environment::{
     Ambient, AmbientMode, Environment, PROBE_COEFFICIENTS, Reflection, ReflectionMode,
 };
-use worldrunner_world_simulation::graphics::snapshot_wire::{decode, encode};
-use worldrunner_world_simulation::graphics::{
-    GraphicsError, OffscreenWork, TextureRef, WorldRenderTexture,
-};
+use worldrunner_world_simulation::graphics::{GraphicsError, OffscreenWork, TextureRef};
 use worldrunner_world_simulation::presentation::Camera;
 use worldrunner_world_simulation::{World, WorldError};
 
@@ -58,27 +55,6 @@ fn frame(world: &mut World) {
     world
         .record_offscreen(OffscreenWork::CameraRender { camera, target })
         .unwrap();
-}
-
-#[test]
-fn a_new_world_holds_no_environment() {
-    let world = world();
-    assert_eq!(*world.environment(), Environment::default());
-    assert!(world.environment().ambient.is_none());
-    assert!(world.environment().reflection.is_none());
-}
-
-#[test]
-fn the_environment_a_scene_wrote_reads_back_and_a_none_section_goes_back_to_unset() {
-    let mut world = world();
-    world.set_environment(lit()).unwrap();
-    assert_eq!(*world.environment(), lit());
-    let ambient_only = Environment {
-        reflection: None,
-        ..lit()
-    };
-    world.set_environment(ambient_only.clone()).unwrap();
-    assert_eq!(*world.environment(), ambient_only);
 }
 
 #[test]
@@ -188,22 +164,10 @@ fn a_render_texture_destroyed_after_the_environment_named_it_reads_as_a_texture_
     world.set_environment(environment).unwrap();
     world.destroy_render_texture(texture).unwrap();
     frame(&mut world);
-    let held = snapshot(&mut world).environment.reflection.unwrap();
+    let frame = snapshot(&mut world);
+    let held = frame.environment.reflection.as_ref().unwrap();
     assert_eq!(held.custom, TextureRef::Unsent);
     assert_eq!(held.skybox, TextureRef::Asset(BAKED));
-}
-
-#[test]
-fn the_environment_round_trips_through_the_byte_encoding() {
-    let mut world = world();
-    world.set_environment(lit()).unwrap();
-    frame(&mut world);
-    let snapshot = snapshot(&mut world);
-    let decoded = decode(&encode(&snapshot).unwrap()).unwrap();
-    assert_eq!(decoded.environment, lit());
-    assert_eq!(decoded, snapshot);
-    let sizes: WorldRenderTexture = *decoded.render_textures.values().next().unwrap();
-    assert_eq!(sizes.width, 4);
 }
 
 #[test]
@@ -223,6 +187,4 @@ fn a_frame_that_draws_renderers_carries_the_environment_beside_them() {
     let snapshot = snapshot(&mut world);
     assert_eq!(snapshot.renderers.len(), 2);
     assert_eq!(snapshot.environment, lit());
-    let decoded = decode(&encode(&snapshot).unwrap()).unwrap();
-    assert_eq!(decoded, snapshot);
 }

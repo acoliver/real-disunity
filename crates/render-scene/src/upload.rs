@@ -1,9 +1,10 @@
 use crate::texture::PreparedTexture;
 use wgpu::{
     BindGroupLayout, BindGroupLayoutDescriptor, BindGroupLayoutEntry, BindingType, Device,
-    FilterMode, Queue, Sampler, SamplerDescriptor, ShaderStages, Texture, TextureFormat,
+    FilterMode, Sampler, SamplerDescriptor, ShaderStages, Texture, TextureFormat,
     TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor, TextureViewDimension,
 };
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_gpu::texture::{
     TextureKind, TextureLayer, TextureUpload, UploadError, packed_mips,
 };
@@ -21,52 +22,71 @@ const PLACEHOLDER_TEXEL: [u8; 4] = [0xFF, 0xFF, 0xFF, 0xFF];
 pub fn frame_bind_group_layout(device: &Device) -> BindGroupLayout {
     device.create_bind_group_layout(&BindGroupLayoutDescriptor {
         label: Some("frame"),
-        entries: &[
-            BindGroupLayoutEntry {
-                binding: 0,
-                visibility: ShaderStages::VERTEX_FRAGMENT,
-                ty: BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            BindGroupLayoutEntry {
-                binding: 1,
-                visibility: ShaderStages::FRAGMENT,
-                ty: BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            decal_texture_entry(2),
-            decal_texture_entry(4),
-            decal_texture_entry(5),
-            BindGroupLayoutEntry {
-                binding: 3,
-                visibility: ShaderStages::FRAGMENT,
-                ty: BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-            // The previous-frame block. Binding 1 already carries the decal list, so this
-            // takes the next free slot. A shader that never names it is unaffected.
-            BindGroupLayoutEntry {
-                binding: 6,
-                visibility: ShaderStages::VERTEX_FRAGMENT,
-                ty: BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(
-                        crate::frame::temporal::PREVIOUS_FRAME_BYTES as u64,
-                    ),
-                },
-                count: None,
-            },
-        ],
+        entries: &frame_layout_entries(device),
     })
+}
+
+pub(crate) fn frame_layout_entries(device: &Device) -> Vec<BindGroupLayoutEntry> {
+    let mut entries = vec![
+        BindGroupLayoutEntry {
+            binding: 0,
+            visibility: ShaderStages::VERTEX_FRAGMENT,
+            ty: BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+        BindGroupLayoutEntry {
+            binding: 1,
+            visibility: ShaderStages::FRAGMENT,
+            ty: BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+        decal_texture_entry(2),
+        decal_texture_entry(4),
+        decal_texture_entry(5),
+        BindGroupLayoutEntry {
+            binding: 3,
+            visibility: ShaderStages::FRAGMENT,
+            ty: BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        },
+        // The previous-frame block. Binding 1 already carries the decal list, so this
+        // takes the next free slot. A shader that never names it is unaffected.
+        BindGroupLayoutEntry {
+            binding: 6,
+            visibility: ShaderStages::VERTEX_FRAGMENT,
+            ty: BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: wgpu::BufferSize::new(
+                    crate::frame::temporal::PREVIOUS_FRAME_BYTES as u64,
+                ),
+            },
+            count: None,
+        },
+    ];
+    entries.push(BindGroupLayoutEntry {
+        binding: crate::draw::local_lights::BINDING,
+        visibility: ShaderStages::FRAGMENT,
+        ty: BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only: true },
+            has_dynamic_offset: false,
+            min_binding_size: wgpu::BufferSize::new(crate::draw::local_lights::BYTES),
+        },
+        count: None,
+    });
+    entries.extend(
+        crate::draw::decals::extra_bindings(&device.limits())
+            .map(|(binding, _)| decal_texture_entry(binding)),
+    );
+    entries
 }
 
 fn decal_texture_entry(binding: u32) -> BindGroupLayoutEntry {
@@ -157,7 +177,7 @@ pub fn material_bind_group_layout(device: &Device) -> BindGroupLayout {
 /// selection exists to avoid.
 pub fn upload_type_grid(
     device: &Device,
-    queue: &Queue,
+    writer: &SubmissionAuthority,
     columns: u32,
     rows: u32,
     indices: &[u8],
@@ -173,19 +193,19 @@ pub fn upload_type_grid(
         0,
         TextureKind::D2,
     )?
-    .upload(device, queue, "terrain-type-grid", TextureUsages::empty())
+    .upload(device, writer, "terrain-type-grid", TextureUsages::empty())
 }
 
 pub fn upload_palette_array(
     device: &Device,
-    queue: &Queue,
+    writer: &SubmissionAuthority,
     label: &str,
     layers: &[PreparedTexture],
 ) -> Result<Texture, UploadError> {
     let layers: Vec<_> = layers.iter().map(texture_layer).collect();
     TextureUpload::new(&layers, 0, TextureKind::Array)?.upload(
         device,
-        queue,
+        writer,
         label,
         if cfg!(test) {
             TextureUsages::COPY_SRC
@@ -224,38 +244,41 @@ pub(crate) fn material_sampler_descriptor(
 /// Uploads all validated mip levels through the common resource implementation.
 pub fn upload_texture(
     device: &Device,
-    queue: &Queue,
+    writer: &SubmissionAuthority,
     prepared: &PreparedTexture,
 ) -> Result<Texture, UploadError> {
     if let Some(cube) = prepared.cube() {
-        return upload_cube(device, queue, cube);
+        return upload_cube(device, writer, cube);
     }
     // The engine copies resident textures into the terrain material arrays it lends a game, so
     // none is uploaded twice.
     TextureUpload::new(&[texture_layer(prepared)], 0, TextureKind::D2)?.upload(
         device,
-        queue,
+        writer,
         "material-texture",
         TextureUsages::COPY_SRC,
     )
 }
 
 /// The placeholder with its default view, which is how scene upload binds it.
-pub(crate) fn placeholder_with_view(device: &Device, queue: &Queue) -> (Texture, TextureView) {
-    let texture = placeholder_texture(device, queue);
+pub(crate) fn placeholder_with_view(
+    device: &Device,
+    writer: &SubmissionAuthority,
+) -> (Texture, TextureView) {
+    let texture = placeholder_texture(device, writer);
     let view = texture.create_view(&TextureViewDescriptor::default());
     (texture, view)
 }
 
 /// Creates the neutral texture bound where a material omits an optional map.
-pub fn placeholder_texture(device: &Device, queue: &Queue) -> Texture {
-    texel_texture(device, queue, "placeholder", PLACEHOLDER_TEXEL)
+pub fn placeholder_texture(device: &Device, writer: &SubmissionAuthority) -> Texture {
+    texel_texture(device, writer, "placeholder", PLACEHOLDER_TEXEL)
 }
 
 /// A one-texel `Rgba8Unorm` texture of `texel`.
 pub(crate) fn texel_texture(
     device: &Device,
-    queue: &Queue,
+    writer: &SubmissionAuthority,
     label: &'static str,
     texel: [u8; 4],
 ) -> Texture {
@@ -272,7 +295,7 @@ pub(crate) fn texel_texture(
         TextureKind::D2,
     )
     .expect("constant texel layout")
-    .upload(device, queue, label, TextureUsages::empty())
+    .upload(device, writer, label, TextureUsages::empty())
     .expect("constant texture supported")
 }
 
@@ -348,7 +371,7 @@ pub(crate) fn extended_material_group(
 
 fn upload_cube(
     device: &Device,
-    queue: &Queue,
+    writer: &SubmissionAuthority,
     cube: &worldrunner_render_plan::SceneSpecularCube,
 ) -> Result<Texture, UploadError> {
     let format = crate::texture::cube_format(cube);
@@ -368,7 +391,7 @@ fn upload_cube(
         .collect::<Vec<_>>();
     TextureUpload::new(&layers, 0, TextureKind::Cube)?.upload(
         device,
-        queue,
+        writer,
         "scene environment cube",
         TextureUsages::COPY_SRC,
     )

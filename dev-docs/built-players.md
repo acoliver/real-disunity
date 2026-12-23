@@ -23,6 +23,10 @@ The pipeline adds no second world, host, API or renderer. A player scene ends up
 
 Each stage reports what it cannot handle by name: a class without a layout, a script field whose type the engine does not define, a scene that fails to plan, a resource the plan does not hold, a shader module naga rejects. Planning lists engine components it leaves out as differences; it does not substitute them. A scene that fails to plan is listed in the bridge request without a plan, so only loading that scene fails.
 
+For built-player offscreen draws, a sampler whose reflected name has the form `sampler_<Filter><Wrap>` uses the named filter and wrap in place of the paired texture's state.
+`Point`, `Linear` and `Trilinear` select the filter; `Clamp`, `Repeat` and `Mirror` select the address mode on all axes.
+A binding that cannot filter still reads the nearest texel, with the named wrap preserved.
+
 ## Testing
 
 Tests use synthetic serialized files, assemblies and shader modules. No game content is committed. Comparison against a real game runs outside CI in a private harness that takes the install path, under the [source-use rules](../AGENTS.md#source-use-required-boundaries). Runtime loading of a player's package assemblies does not authorize an agent to inspect their implementation.

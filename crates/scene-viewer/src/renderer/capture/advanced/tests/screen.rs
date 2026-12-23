@@ -15,7 +15,7 @@ fn is_all(image: &RgbaImage, expected: [u8; 4]) -> bool {
 /// Submits ordinary frames until one is accepted, then waits for the GPU.
 fn ordinary_frame(host: &mut RetainedHost, renderer: &mut Renderer) {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while !renderer.render_retained(host).unwrap() {
+    while renderer.render_retained(host).unwrap().is_none() {
         renderer.poll().unwrap();
         assert!(std::time::Instant::now() < deadline, "frame timed out");
         std::thread::yield_now();
@@ -30,14 +30,14 @@ fn an_accumulated_capture_runs_the_queued_screen_writer_and_shows_the_screen() {
     let authority = renderer.context.submission().clone();
     let (operations, texture, _runtime) = screen_operations(&device, &authority);
     host.show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
 
     let image = completed(&mut host, &mut renderer, recipe(2, 1, CaptureJitter::None))
         .srgb8
         .unwrap();
 
     assert!(
-        host.offscreen.is_none(),
+        host.queued_offscreen_for_test().is_none(),
         "the capture's first submission took the queued writer"
     );
     assert!(
@@ -53,7 +53,7 @@ fn every_temporal_sample_shows_the_screen_the_first_sample_wrote() {
     let authority = renderer.context.submission().clone();
     let (operations, texture, _runtime) = screen_operations(&device, &authority);
     host.show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
 
     let image = completed(&mut host, &mut renderer, recipe(1, 3, CaptureJitter::None))
         .srgb8
@@ -77,7 +77,7 @@ fn an_accumulated_capture_does_not_show_a_screen_the_host_withdrew() {
     let authority = renderer.context.submission().clone();
     let (operations, texture, _runtime) = screen_operations(&device, &authority);
     host.show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     ordinary_frame(&mut host, &mut renderer);
     host.show_game_screen(None);
 
@@ -122,7 +122,8 @@ fn screen_preparation_fixture() -> (RetainedHost, Renderer) {
         .unwrap();
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     send.send(Ok(PreparedScene::new(&next).unwrap())).unwrap();
-    host.readiness.queue.front_mut().unwrap().scene = Some(receive);
+    host.stage_render();
+    host.render.readiness.queue.front_mut().unwrap().scene = Some(receive);
     (host, renderer)
 }
 
@@ -134,7 +135,7 @@ fn preparation_preserves_the_screen_writer_for_the_first_capture_sample() {
     let authority = renderer.context.submission().clone();
     let (operations, texture, _runtime) = screen_operations(&device, &authority);
     host.show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
-    host.admit_offscreen(operations);
+    host.offer_program_entries(operations);
     let id = host
         .request_capture_recipe(1, recipe(2, 1, CaptureJitter::None))
         .unwrap();
@@ -142,7 +143,7 @@ fn preparation_preserves_the_screen_writer_for_the_first_capture_sample() {
     let frame = renderer.streaming.captures.next_frame();
 
     assert!(
-        !renderer.render_retained(&mut host).unwrap(),
+        renderer.render_retained(&mut host).unwrap().is_none(),
         "preparation displayed a frame"
     );
     // The replacement flushes its instances and uploads one terrain batch.
@@ -150,13 +151,19 @@ fn preparation_preserves_the_screen_writer_for_the_first_capture_sample() {
     assert_eq!(host.ready_generation(), 0);
     assert_eq!(renderer.streaming.captures.next_frame(), frame);
     assert!(
-        host.offscreen.is_some(),
+        host.queued_offscreen_for_test().is_some(),
         "preparation took the screen writer"
     );
-    assert!(host.captures.waiting.iter().any(|request| request.0 == id));
+    assert!(
+        host.render
+            .captures
+            .waiting
+            .iter()
+            .any(|request| request.0 == id)
+    );
     renderer.drain().unwrap();
 
-    assert!(!renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
     let active = renderer.streaming.captures.active.as_ref().unwrap();
     assert_eq!((active.id, active.sample, active.frame), (id, 0, frame));
     assert!(
@@ -169,14 +176,14 @@ fn preparation_preserves_the_screen_writer_for_the_first_capture_sample() {
         id: actual,
         generation: 1,
         outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
-    }) = host.captures.take_event()
+    }) = host.take_capture_event()
     else {
         panic!("first sample did not complete")
     };
     assert_eq!(actual, id);
     let image = products.srgb8.unwrap();
     assert_eq!(host.ready_generation(), 1);
-    assert!(host.offscreen.is_none());
+    assert!(host.queued_offscreen_for_test().is_none());
     assert_eq!(image.pixels.len(), 64 * 64 * 4);
     assert!(
         is_all(&image, YELLOW),
@@ -192,13 +199,13 @@ fn screen_warmup_restores_the_missing_page_and_the_capture_completes() {
     let authority = renderer.context.submission().clone();
     let (ops, texture, _runtime) = screen_operations(&device, &authority);
     host.show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
-    host.admit_offscreen(ops);
+    host.offer_program_entries(ops);
     let before = authority.submitted_serial();
     let warmup_frame = renderer.streaming.captures.next_frame();
 
-    assert!(!renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
     assert_eq!(authority.submitted_serial(), before + 1);
-    assert!(host.offscreen.is_none());
+    assert!(host.queued_offscreen_for_test().is_none());
     let active = renderer.streaming.captures.active.as_ref().unwrap();
     assert_eq!((active.id, active.sample), (id, 0));
     assert!(
@@ -211,13 +218,13 @@ fn screen_warmup_restores_the_missing_page_and_the_capture_completes() {
         "screen warm-up left its required page missing"
     );
 
-    assert!(!renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
     let first_scene = renderer.scene_statistics();
     let first_reset = renderer.temporal_history_reset();
     let first_time = renderer.frame_time;
     renderer.drain().unwrap();
     renderer.collect_retained(&mut host).unwrap();
-    assert!(!renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
     renderer.drain().unwrap();
     renderer.collect_retained(&mut host).unwrap();
     let Some(RetainedEvent::Capture {
@@ -230,7 +237,7 @@ fn screen_warmup_restores_the_missing_page_and_the_capture_completes() {
                 observation,
                 products,
             },
-    }) = host.captures.take_event()
+    }) = host.take_capture_event()
     else {
         panic!("two samples after warmup did not complete");
     };
@@ -256,10 +263,10 @@ fn an_ordinary_screen_frame_makes_pages_ready_for_a_queued_capture() {
     let authority = renderer.context.submission().clone();
     let (ops, texture, _runtime) = screen_operations(&device, &authority);
     host.show_game_screen(Some(GameScreen::new(texture, false).unwrap()));
-    host.admit_offscreen(ops);
-    assert!(renderer.render_retained(&mut host).unwrap());
+    host.offer_program_entries(ops);
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     assert!(renderer.streaming.captures.active.is_none());
-    assert!(host.captures.waiting.iter().any(|r| r.0 == id));
+    assert!(host.render.captures.waiting.iter().any(|r| r.0 == id));
     renderer.drain().unwrap();
     assert!(
         renderer.view_pages_ready(&view).unwrap(),

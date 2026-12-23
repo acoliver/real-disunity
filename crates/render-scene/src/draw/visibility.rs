@@ -4,12 +4,14 @@ use glam::{Mat4, Vec3};
 use worldrunner_render_plan::{BillboardPolicy, SceneMesh, SceneTransform};
 
 use super::slice_hull::LightMap;
+use crate::foliage_bend::{FoliageBend, Solid};
 use crate::geometry::{millimeters_to_meters, model_matrix};
 use crate::instances::{BatchKey, Instances};
 #[cfg(test)]
 pub(super) use casters::caster_matrix;
-pub(super) use casters::{CasterScan, FitScratch, caster_placement};
+pub(super) use casters::{CasterScan, FitScratch, animated_reach, caster_placement};
 pub(super) use frustum::{Frustum, Region};
+pub(super) use placement::placement;
 pub(super) use select::{PlacementRows, with_placements};
 pub(super) use workers::available as selection_threads;
 
@@ -184,44 +186,49 @@ impl MeshSelection {
     }
 
     /// The bounds of a placement over the vertices of every level. `reach` is how far, in the
-    /// mesh's own space, a pose can carry a vertex from its bind position.
+    /// mesh's own space, a pose can carry a vertex from its bind position. A curved foliage bend
+    /// is bounded by where it can carry the vertices (`FoliageBend::bounds`), which includes the
+    /// shaped and capture extents the bend acts on.
     pub(super) fn wind_bounds(
         &self,
         transform: &SceneTransform,
         extent: Vec3,
-        curved: Option<Vec3>,
+        curved: Option<FoliageBend>,
         shape: [f32; 2],
         reach: f32,
     ) -> Bounds {
         let [shaped_radius, capture_radius] = shape;
         let model = model_matrix(transform);
-        let scale = model.x_axis.truncate().length();
-        let mut bounds = self
-            .world_bounds(transform)
-            .expanded(Vec3::splat(reach * scale));
-        if shaped_radius > 0.0 {
-            let center = model.w_axis.truncate();
-            let extent = Vec3::splat((shaped_radius + reach) * scale * 1.000_01);
-            bounds.min = bounds.min.min(center - extent);
-            bounds.max = bounds.max.max(center + extent);
-        }
-        let Some(origin) = curved else {
+        let scale = crate::geometry::linear_stretch(model);
+        let center = model.w_axis.truncate();
+        let shaped = (shaped_radius > 0.0).then_some((shaped_radius + reach) * scale * 1.000_01);
+        let Some(bend) = curved else {
+            let mut bounds = self
+                .world_bounds(transform)
+                .expanded(Vec3::splat(reach * scale));
+            if let Some(half) = shaped {
+                bounds.min = bounds.min.min(center - half);
+                bounds.max = bounds.max.max(center + half);
+            }
             return bounds.expanded(extent);
         };
-        // Each arc is bounded by twice its input length, including arbitrary
-        // force directions. Projection and attachment together fit six radii.
-        let radius = (self.radius() + reach)
-            .max(self.billboard_radius.unwrap_or(0.0))
-            .max(shaped_radius)
-            + capture_radius;
-        bounds.expanded(Vec3::splat((6.0 * radius + 7.0 * origin.length()) * scale))
+        let mesh = match self.billboard_radius {
+            Some(radius) => Solid::cube(center, radius * crate::geometry::max_column_length(model)),
+            None => Solid::of_box(self.bounds.min, self.bounds.max, model),
+        };
+        let pad = (reach + capture_radius) * scale;
+        let [min, max] = match shaped {
+            Some(half) => bend.bounds(model, &[mesh, Solid::cube(center, half)], pad),
+            None => bend.bounds(model, &[mesh], pad),
+        };
+        Bounds { min, max }.outward_rounded()
     }
 
     pub fn world_bounds(&self, transform: &SceneTransform) -> Bounds {
         let model = model_matrix(transform);
         let bounds = if let Some(radius) = self.billboard_radius {
             let center = model.w_axis.truncate();
-            let extent = Vec3::splat(radius * model.x_axis.truncate().length());
+            let extent = Vec3::splat(radius * crate::geometry::max_column_length(model));
             Bounds {
                 min: center - extent,
                 max: center + extent,
@@ -292,6 +299,7 @@ pub(super) struct SelectedRange {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Selection {
     pub casters_only: bool,
+    pub gpu_cull_candidates: bool,
     /// Light-space slice a cascade's receivers sample; casters missing it are culled.
     pub slice: Option<super::slice_hull::SliceHull>,
     pub ranges: Vec<SelectedRange>,
@@ -460,19 +468,31 @@ mod group_tests;
 #[cfg(test)]
 mod pin_tests;
 
+#[cfg(test)]
+mod edit_cost_tests;
+
+#[cfg(test)]
+mod bend_tests;
+
+impl MeshSelection {
+    pub(super) fn has_relief(&self, pipelines: &[usize], material: usize) -> bool {
+        let relief = |index| crate::pipeline::material_key(pipelines[index]).relief;
+        self.material_slots.iter().any(|slots| {
+            slots.as_ref().map_or_else(
+                || relief(material),
+                |slots| {
+                    slots
+                        .iter()
+                        .any(|slot| relief(slot.material().raw() as usize))
+                },
+            )
+        })
+    }
+}
+
 pub(super) fn has_relief(instances: &Instances, meshes: &[MeshSelection]) -> bool {
     instances.batches.iter().any(|(key, batch)| {
-        batch.has_instances()
-            && (crate::pipeline::PipelineKey::ALL[key.0].relief
-                || meshes[key.1]
-                    .material_slots
-                    .iter()
-                    .flatten()
-                    .flatten()
-                    .any(|slot| {
-                        let pipeline = instances.pipelines[slot.material().raw() as usize];
-                        crate::pipeline::PipelineKey::ALL[pipeline].relief
-                    }))
+        batch.has_instances() && meshes[key.1].has_relief(&instances.pipelines, key.2)
     })
 }
 

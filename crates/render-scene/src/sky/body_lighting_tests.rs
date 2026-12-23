@@ -20,7 +20,7 @@ fn world_anchored_body_parallax_tracks_camera_translation() {
         scene_tests::render(&context, &anchored, 1.0).color,
         origin.color
     );
-    let view = SceneView::orthographic_with_up(
+    let view = SceneView::orthographic(
         CameraPose {
             eye_millimeters: [10_000, 0, 0],
             target_millimeters: [10_000, 1000, 0],
@@ -170,11 +170,7 @@ fn ao_scene(intensity: u32, tint: SceneTint, ordinary: bool) -> RenderScene {
     .unwrap();
     let objects = if ordinary {
         vec![SceneObject::new(
-            SceneTransform {
-                position_millimeters: [0, 2000, 0],
-                rotation: SceneRotation::IDENTITY,
-                scale_millionths: 1_000_000,
-            },
+            SceneTransform::from_uniform_scale([0, 2000, 0], 1_000_000),
             MeshHandle::from_raw(0),
             MaterialHandle::from_raw(0),
         )]
@@ -270,5 +266,38 @@ fn gpu_each_body_contribution_matches_an_independent_cpu_oracle() {
                 "{values:?}: {actual} vs {expected}"
             );
         }
+    }
+}
+
+#[test]
+fn celestial_emission_color_scales_the_rendered_rgb() {
+    const MASK_CODE: u8 = 102;
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let lighting = SceneCelestialLighting::new(0, 0, 500_000).unwrap();
+    let body = scene_with_effects(effects_at(lighting, SceneTint::WHITE, 0));
+    let mut textures = body.resources().textures().to_vec();
+    let SceneTexture::Texels { bytes, .. } = &mut textures[0] else {
+        unreachable!();
+    };
+    *bytes = Box::new([255, MASK_CODE, 0, 255]);
+    let material = body.resources().materials()[0]
+        .with_channels(SceneMaterialChannels {
+            self_illumination: TextureChannel::G,
+            ..SceneMaterialChannels::default()
+        })
+        .unwrap()
+        .with_emission_color(SceneEmissionColor::new([2_500_000, 625_000, 1_000_000]).unwrap());
+    let colored = body
+        .with_resources(
+            SceneResources::new(textures, vec![material]).unwrap(),
+            body.geometry().clone(),
+            body.effects().cloned(),
+        )
+        .unwrap();
+    let actual = scene_tests::render(&context, &colored, 1.0).rgb(4);
+    let expected = [2.5, 0.625, 1.0].map(|lane| lane * (f32::from(MASK_CODE) / 255.0) * 0.5);
+    for (a, e) in actual.into_iter().zip(expected) {
+        assert!((a - e).abs() < 0.002, "celestial RGB: {actual:?}");
     }
 }

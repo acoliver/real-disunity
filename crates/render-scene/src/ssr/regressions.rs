@@ -73,6 +73,7 @@ pub(super) fn resolve(
     let (output, target) = targets(context, ssr, samples);
     let mut encoder = context.submission().begin(context.device()).unwrap();
     let mut feature = ReflectionFeature {
+        before_alpha: false,
         water: None,
         ssr,
         frame: frame(),
@@ -125,7 +126,7 @@ pub(super) fn resolve(
         &ssr.resolve,
         &[&group],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     read(context, &output)
 }
 

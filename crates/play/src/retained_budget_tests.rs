@@ -2,13 +2,12 @@
 //! cap. The viewer resolves the policy against the live inventory at startup and at every
 //! replacement; these tests resolve play's policy the same way, through `render-gpu`'s admission.
 
-use std::collections::BTreeSet;
 use std::convert::Infallible;
 
 use worldrunner_render_gpu::configuration::{AllocationBudgetPolicy, ConfigurationError};
 use worldrunner_scene_viewer::{PresentationBudget, PresentationBudgetPolicy};
 
-use super::{PRESENTATION_BUDGET, PlayerWindow, viewer_options};
+use super::PRESENTATION_BUDGET;
 
 /// What Old World's `RomeTurn42` needs with its units and animals drawn (gpujob 000835), over the
 /// viewer's fixed 1 GiB default.
@@ -39,20 +38,6 @@ fn cap() -> u64 {
         panic!("play's presentation budget has a cap: {PRESENTATION_BUDGET:?}");
     };
     cap
-}
-
-#[test]
-fn the_viewer_starts_with_plays_presentation_budget() {
-    let options = viewer_options(&PlayerWindow {
-        title: String::new(),
-        size: [1, 1],
-        fixed_dt: None,
-        max_frames: None,
-        capture_frames: BTreeSet::new(),
-        capture_files: Vec::new(),
-        keys: Vec::new(),
-    });
-    assert_eq!(options.presentation_budget, PRESENTATION_BUDGET);
 }
 
 #[test]

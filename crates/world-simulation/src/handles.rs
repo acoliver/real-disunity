@@ -10,6 +10,11 @@ thread_local! {
     static ARENA_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(test)]
+pub(crate) fn arena_visits() -> usize {
+    ARENA_VISITS.with(|visits| visits.replace(0))
+}
+
 pub(crate) fn next_world() -> Result<u64, WorldError> {
     NEXT_WORLD
         .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
@@ -32,6 +37,27 @@ pub struct ObjectHandle(pub(crate) Identity);
 /// A component identity, distinct from its owning object identity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ComponentHandle(pub(crate) Identity);
+
+impl ComponentHandle {
+    /// World, slot and generation for lossless transport of a detached identity.
+    #[must_use]
+    pub const fn identity_parts(self) -> (u64, u32, u32) {
+        (self.0.world, self.0.slot, self.0.generation)
+    }
+
+    /// Reconstructs a detached identity. Liveness is checked separately by the owning world.
+    #[must_use]
+    pub const fn from_identity_parts(world: u64, slot: u32, generation: u32) -> Option<Self> {
+        if world == 0 || generation == 0 {
+            return None;
+        }
+        Some(Self(Identity {
+            world,
+            slot,
+            generation,
+        }))
+    }
+}
 
 #[derive(Clone)]
 pub(crate) struct Slot<T> {
@@ -208,12 +234,12 @@ mod tests {
                 }
             })
             .collect();
-        ARENA_VISITS.with(|visits| visits.set(0));
+        arena_visits();
         for (&object, &renderer) in objects.iter().zip(&renderers) {
             assert_eq!(world.renderer(object).unwrap(), renderer);
         }
         assert_eq!(
-            ARENA_VISITS.with(std::cell::Cell::get),
+            arena_visits(),
             0,
             "renderer lookup must use owned handles, not arena scans"
         );

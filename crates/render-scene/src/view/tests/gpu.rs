@@ -15,7 +15,7 @@ const LANDMARKS: [([f32; 3], [f32; 4], [u8; 4]); 3] = [
 ];
 
 fn view(viewport: Viewport) -> SceneView {
-    SceneView::orthographic_with_up(
+    SceneView::orthographic(
         CameraPose {
             eye_millimeters: [0, -10_000, 0],
             target_millimeters: [0, 0, 0],
@@ -93,7 +93,7 @@ fn required_gpu_landmarks_match_camera_queries_and_resize() {
         },
     ] {
         let view = view(viewport);
-        gpu.set_frame(context.queue(), FrameUniform::unlit(&view));
+        gpu.set_frame(context.submission(), FrameUniform::unlit(&view));
         let mut target = OffscreenTarget::new(context.device(), viewport).unwrap();
         let image = target.render(&context, &mut gpu, &pipelines).unwrap();
         assert_landmarks(&image, &view);
@@ -163,7 +163,7 @@ fn required_gpu_shared_resolver_matches_pixels_for_lenses_and_handedness() {
             for (width, height) in [(65, 47), (130, 94)] {
                 let viewport = Viewport { width, height };
                 let view = shared_view(viewport, lens, handedness);
-                gpu.set_frame(context.queue(), FrameUniform::unlit(&view));
+                gpu.set_frame(context.submission(), FrameUniform::unlit(&view));
                 let mut target = OffscreenTarget::new(context.device(), viewport).unwrap();
                 let image = target.render(&context, &mut gpu, &pipelines).unwrap();
                 assert_landmarks(&image, &view);

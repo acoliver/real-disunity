@@ -15,11 +15,16 @@ use worldrunner_world_simulation::graphics::{ComputeKernel, ShaderSource, WorldC
 use super::super::compute::{ComputeLoadError, ComputeSupply};
 use super::super::kernels::PlayerKernels;
 
+#[path = "../../../../unity-serialized/tests/support/binding_kinds.rs"]
+mod binding_kinds;
 #[path = "../../../../unity-serialized/tests/support/compute_bytes.rs"]
-pub(super) mod compute_bytes;
+pub(crate) mod compute_bytes;
+#[path = "../../../../unity-serialized/tests/support/glsl_platform.rs"]
+mod glsl_platform;
 use compute_bytes::{
-    Binding, BufferLayout, GLSL, Kernel, Member, Platform, SPIRV, Variant, compute_shader_bytes,
+    Binding, BufferLayout, Kernel, Member, Platform, SPIRV, Variant, compute_shader_bytes,
 };
+pub(crate) use glsl_platform::GLSL;
 
 /// The shape of the terrain read-back: it reads an R16 float render texture and writes a storage
 /// buffer, and a vector in a constant buffer scales the values.
@@ -39,7 +44,7 @@ const PAINT: &str = "
     textureStore(image, vec2<i32>(id.xy), vec4<f32>(1.0));
 }";
 
-fn code(wgsl: &str) -> Vec<u8> {
+pub(crate) fn code(wgsl: &str) -> Vec<u8> {
     compute_spirv(wgsl, "main")
         .iter()
         .flat_map(|word| word.to_le_bytes())
@@ -53,6 +58,33 @@ fn copy_variant() -> Variant {
     variant.textures = vec![Binding::texture("_Heights", 0, None, 2)];
     variant.writable = vec![Binding::writable("_Output", 1)];
     variant
+}
+
+/// A kernel that writes the five words of indexed draw args at byte 20 of its output, with the
+/// instance count in `_Scale.x`. It reads `_Heights` once so that the binding stays in the module.
+const ARGS_KERNEL: &str = "
+struct Params { scale: vec4<f32> }
+@group(0) @binding(0) var heights: texture_2d<f32>;
+@group(0) @binding(1) var<storage, read_write> output: array<u32>;
+@group(0) @binding(2) var<uniform> params: Params;
+@compute @workgroup_size(2, 2, 1) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x == 0u && id.y == 0u) {
+        let count = u32(params.scale.x + textureLoad(heights, vec2<i32>(0, 0), 0).x * 0.0);
+        output[5] = 6u;
+        output[6] = count;
+        output[7] = 0u;
+        output[8] = 0u;
+        output[9] = 0u;
+    }
+}";
+
+/// The compute shader whose kernel `Copy` writes draw args at byte 20 of `_Output`.
+pub(super) fn indirect_args_object() -> Vec<u8> {
+    let mut variant = Variant::new(&code(ARGS_KERNEL), [2, 2, 1]);
+    variant.constant_buffers = vec![Binding::constant_buffer("CGlobals", 0, 2)];
+    variant.textures = vec![Binding::texture("_Heights", 0, None, 2)];
+    variant.writable = vec![Binding::writable("_Output", 1)];
+    shader_bytes("IndirectArgs", vec![Kernel::single("Copy", variant)])
 }
 
 /// The paint kernel's one variant, which binds the storage texture it writes.
@@ -74,7 +106,7 @@ fn globals() -> BufferLayout {
 }
 
 /// A compute shader with a GLSL platform and a SPIR-V one, each with the kernels `kernels`.
-pub(super) fn shader_bytes(name: &str, kernels: Vec<Kernel>) -> Vec<u8> {
+pub(crate) fn shader_bytes(name: &str, kernels: Vec<Kernel>) -> Vec<u8> {
     let glsl = Platform::new(
         GLSL,
         10,
@@ -101,7 +133,7 @@ pub(super) fn text_object() -> Vec<u8> {
 }
 
 /// Writes `file` under `directory` with one compute shader object per `(path id, bytes)`.
-pub(super) fn write_compute(directory: &Path, file: &str, objects: Vec<(i64, Vec<u8>)>) {
+pub(crate) fn write_compute(directory: &Path, file: &str, objects: Vec<(i64, Vec<u8>)>) {
     let contents = FileContents {
         version: 22,
         big_endian: false,

@@ -60,6 +60,7 @@ fn render_texture_of(world: &mut World, format: u32, srgb: bool) -> RenderTextur
             height: SIDE,
             format,
             depth_bits: 0,
+            depth_stencil_format: 0,
             mip_count: 1,
             srgb,
             dimension: 2,
@@ -81,7 +82,10 @@ fn gradient(columns: std::ops::Range<usize>, rows: std::ops::Range<usize>) -> Ve
     .collect()
 }
 
-fn flush(host: &mut OffscreenHost, world: &mut World) -> super::super::flush::FlushOutcome {
+pub(in crate::offscreen) fn flush(
+    host: &mut OffscreenHost,
+    world: &mut World,
+) -> super::super::flush::FlushOutcome {
     let snapshot = snapshot(world);
     let outcome = host.flush(&snapshot, &Quad).unwrap();
     assert!(
@@ -339,7 +343,7 @@ fn a_read_with_no_room_for_its_copy_takes_it_from_a_render_texture_no_snapshot_n
     roomy.settle();
     let held = roomy.live_bytes();
 
-    // The third flush's read stages 1024 bytes, which only the large texture's 4096 can make room for.
+    // The third flush's read stages one padded row (256 bytes), which only the large texture can make room for.
     let mut host = host_with_budget(directory.path(), held);
     let (mut world, source, drawn) = two_sizes();
     flush(&mut host, &mut world);

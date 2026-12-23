@@ -10,6 +10,8 @@ internal static class CameraRenderTests
 {
     private const string Note = "draws nothing yet: the engine has no draw surface";
 
+    [ManagedTest("CameraRenderTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 238)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -172,7 +174,10 @@ internal static class CameraRenderTests
         var short_ = new RenderTexture(16, 8, 24);
         var destroyed = new RenderTexture(16, 16, 0);
         var destroyedBuffer = destroyed.colorBuffer;
+        var ownerlessDepth = new RenderBuffer { m_BufferPtr = new IntPtr(2) };
         UnityEngine.Object.DestroyImmediate(destroyed);
+        var forged = color.colorBuffer;
+        forged.m_BufferPtr += 2;
         var refused = new (string What, Action Call)[]
         {
             ("no color buffers", () => camera.SetTargetBuffers(Array.Empty<RenderBuffer>(), depth.depthBuffer)),
@@ -181,7 +186,9 @@ internal static class CameraRenderTests
             ("a depth buffer as a color buffer", () => camera.SetTargetBuffers(depth.depthBuffer, depth.depthBuffer)),
             ("a color buffer as the depth buffer", () => camera.SetTargetBuffers(color.colorBuffer, color.colorBuffer)),
             ("no color buffer", () => camera.SetTargetBuffers(default(RenderBuffer), depth.depthBuffer)),
+            ("a forged surface token", () => camera.SetTargetBuffers(forged, depth.depthBuffer)),
             ("a destroyed texture", () => camera.SetTargetBuffers(destroyedBuffer, depth.depthBuffer)),
+            ("an ownerless non-default depth token", () => camera.SetTargetBuffers(color.colorBuffer, ownerlessDepth)),
             ("a color buffer of another size", () => camera.SetTargetBuffers([color.colorBuffer, narrow.colorBuffer], depth.depthBuffer)),
             ("a depth buffer of another size", () => camera.SetTargetBuffers(color.colorBuffer, short_.depthBuffer)),
         };

@@ -88,17 +88,17 @@ pub enum StateError {
 }
 
 /// Reads state values, remembering the properties that fell back to their defaults.
-struct Resolver<'a> {
-    layers: &'a [&'a PropertySet],
+struct Resolver<F> {
+    read: F,
     defaulted: Vec<String>,
 }
 
-impl Resolver<'_> {
+impl<'a, F: FnMut(&str) -> Option<&'a PropertyValue>> Resolver<F> {
     fn value(&mut self, value: &StateValue) -> Result<f32, StateError> {
         let Some(property) = &value.property else {
             return Ok(value.value);
         };
-        match lookup(self.layers, property) {
+        match (self.read)(property) {
             Some(PropertyValue::Float(found)) => Ok(*found),
             // State values are small enums and masks; i16 converts to f32 exactly.
             Some(PropertyValue::Int(found)) => {
@@ -168,8 +168,15 @@ pub fn resolve_state(
     state: &ShaderState,
     layers: &[&PropertySet],
 ) -> Result<ResolvedState, StateError> {
+    resolve_state_with(state, |name| lookup(layers, name))
+}
+
+pub(crate) fn resolve_state_with<'a>(
+    state: &ShaderState,
+    read: impl FnMut(&str) -> Option<&'a PropertyValue>,
+) -> Result<ResolvedState, StateError> {
     let mut reader = Resolver {
-        layers,
+        read,
         defaulted: Vec::new(),
     };
     reader.unsupported(state)?;
@@ -273,7 +280,7 @@ const MASK_BITS: [(u8, wgpu::ColorWrites); 4] = [
     (1, wgpu::ColorWrites::ALPHA),
 ];
 
-impl Resolver<'_> {
+impl<'a, F: FnMut(&str) -> Option<&'a PropertyValue>> Resolver<F> {
     /// Rejects state the renderer does not draw: depth bias, alpha to coverage, conservative
     /// rasterisation and unclipped depth.
     fn unsupported(&mut self, state: &ShaderState) -> Result<(), StateError> {

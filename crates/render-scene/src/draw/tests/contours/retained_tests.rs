@@ -22,7 +22,7 @@ impl Rig {
             .renderer
             .encode_contour_capture(context.device(), &mut encoder)
             .unwrap();
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
         capture.as_ref().map(|texture| read(context, texture))
     }
 }

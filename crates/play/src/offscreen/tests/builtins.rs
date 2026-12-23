@@ -59,14 +59,6 @@ fn a_matrix_with_no_inverse_has_no_world_to_object_value() {
 }
 
 #[test]
-fn a_draw_supplies_only_the_names_the_evidence_gives() {
-    let layer = draw_layer(&IDENTITY);
-    assert!(layer.values.get("unity_ObjectToWorld").is_some());
-    assert!(layer.values.get("unity_MatrixPreviousM").is_none());
-    assert!(layer.textures.is_empty());
-}
-
-#[test]
 fn a_camera_supplies_its_view_and_position() {
     let view = CameraView {
         settings: Camera::default(),
@@ -184,7 +176,7 @@ fn a_frame_of_a_world_with_a_sun_starts_its_globals_with_the_main_light() {
     );
     // The host's light is the fallback below every global a script sets, so it is in the
     // globals the frame starts from and not in the camera's own values.
-    let globals = &adapted.frame.globals;
+    let globals = &adapted.frame.globals.values;
     assert_close(&vector(globals, MAIN_LIGHT_POSITION), &[0.0, 1.0, 0.0, 0.0]);
     assert_close(&vector(globals, MAIN_LIGHT_COLOR), &[1.0, 1.0, 1.0, 0.0]);
     let camera = &adapted.frame.cameras[&CameraId(0)].values;
@@ -225,7 +217,7 @@ fn unlit_camera_frame(world: &mut worldrunner_world_simulation::World) -> super:
 fn a_frame_with_no_light_starts_its_globals_with_the_default_ambient() {
     let mut world = world();
     let adapted = unlit_camera_frame(&mut world);
-    let globals = &adapted.frame.globals;
+    let globals = &adapted.frame.globals.values;
     for (name, expected) in AMBIENT_DEFAULTS {
         assert_close(&vector(globals, name), &expected);
     }
@@ -246,7 +238,7 @@ fn a_global_the_world_holds_keeps_its_value_and_the_other_ambient_names_get_defa
     // An earlier take ends with the value in the state the frame starts from.
     snapshot(&mut world);
     let adapted = unlit_camera_frame(&mut world);
-    let globals = &adapted.frame.globals;
+    let globals = &adapted.frame.globals.values;
     assert_close(&vector(globals, SH_AR), &[1.0, 2.0, 3.0, 4.0]);
     for (name, expected) in &AMBIENT_DEFAULTS[1..] {
         assert_close(&vector(globals, name), expected);
@@ -282,20 +274,6 @@ fn an_orthographic_view_sets_the_ortho_flag_and_a_perspective_view_clears_it() {
         let layer = camera_layer(&at(settings), [2, 1]);
         assert_close(&vector(&layer, ORTHO_PARAMS)[3..], &[flag]);
     }
-}
-
-#[test]
-fn the_screen_params_hold_the_target_size_in_pixels_and_its_reciprocals_plus_one() {
-    let view = CameraView {
-        settings: Camera::default(),
-        world_matrix: IDENTITY,
-        target_buffers: None,
-    };
-    let layer = camera_layer(&view, [640, 360]);
-    assert_close(
-        &vector(&layer, SCREEN_PARAMS),
-        &[640.0, 360.0, 1.0 + 1.0 / 640.0, 1.0 + 1.0 / 360.0],
-    );
 }
 
 #[test]
@@ -363,25 +341,6 @@ fn the_projection_params_hold_the_screen_y_sign_and_the_near_plane() {
             "{found:?}"
         );
     }
-}
-
-#[test]
-fn a_projection_without_a_near_plane_leaves_the_projection_params_missing() {
-    let flat = Camera {
-        projection_matrix: Some([0.0; 16]),
-        ..Camera::default()
-    };
-    let view = CameraView {
-        settings: flat,
-        world_matrix: IDENTITY,
-        target_buffers: None,
-    };
-    assert!(
-        camera_layer(&view, [1, 1])
-            .values
-            .get(PROJECTION_PARAMS)
-            .is_none()
-    );
 }
 
 #[test]

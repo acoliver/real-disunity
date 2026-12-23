@@ -10,7 +10,9 @@ fn supplier_ssr_parameters_publish_without_rebuilding_after_startup() {
             .clone()
             .with_ssr(worldrunner_render_plan::SceneSsr::default())
             .unwrap();
-        Ok(InitialContent {
+        Ok(SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene: source
                 .with_objects_and_effects(source.geometry().objects().to_vec(), Some(effects))
                 .unwrap(),
@@ -19,7 +21,7 @@ fn supplier_ssr_parameters_publish_without_rebuilding_after_startup() {
     })
     .unwrap();
     let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     let effects = host.scene().effects().unwrap().clone();
     let next = effects
         .clone()
@@ -30,8 +32,9 @@ fn supplier_ssr_parameters_publish_without_rebuilding_after_startup() {
         .unwrap();
     host.apply(crate::RetainedUpdate::Settings(Box::new(next.clone())))
         .unwrap();
-    assert!(host.readiness.queue.back().unwrap().scene.is_none());
-    assert!(renderer.render_retained(&mut host).unwrap());
+    host.stage_render();
+    assert!(host.render.readiness.queue.back().unwrap().scene.is_none());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     assert_eq!(host.ready_generation(), host.accepted_generation());
     assert!(renderer.streaming.retired.is_empty());
     assert_eq!(
@@ -47,7 +50,9 @@ fn retained_and_supplier_startup_borrow_stored_scene() {
     for supplier in [false, true] {
         let mut host = if supplier {
             RetainedHost::with_initial_content(crate::tests::options(), |_| {
-                Ok(InitialContent {
+                Ok(SceneContent {
+                    camera: crate::tests::START_CAMERA,
+                    game: crate::GameRendering::default(),
                     scene: storage_scene(),
                     settings: None,
                 })
@@ -75,11 +80,7 @@ fn storage_scene() -> super::RenderScene {
     use worldrunner_render_plan::*;
     let decal = SceneDecal {
         priority: 0,
-        transform: SceneTransform {
-            position_millimeters: [0; 3],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        },
+        transform: SceneTransform::IDENTITY,
         dimensions_millimeters: [1000; 3],
         material: MaterialHandle::from_raw(0),
         axis: SceneDecalAxis::Z,
@@ -104,7 +105,9 @@ fn selected_invalid_shadows_fail_before_device_creation() {
         let mut shadows = super::retained_tests::shadow_settings();
         shadows.resolution = 0;
         frame.shadows = Some(shadows);
-        Ok(crate::InitialContent {
+        Ok(crate::SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene: crate::tests::scene(false),
             settings: Some(frame),
         })
@@ -117,7 +120,7 @@ fn selected_invalid_shadows_fail_before_device_creation() {
 }
 
 use super::{Renderer, Resident};
-use crate::{InitialContent, RetainedHost};
+use crate::{RetainedHost, SceneContent};
 use std::sync::{Arc, Mutex};
 
 #[test]
@@ -131,7 +134,9 @@ fn supplier_first_residency_uses_selected_content_frame_and_shadows() {
         received.lock().unwrap().push(context.adapter.clone());
         let mut settings = super::adapter_frame_tests::selected_frame();
         settings.shadows = Some(super::retained_tests::shadow_settings());
-        Ok(InitialContent {
+        Ok(SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene: super::retained_tests::source(),
             settings: Some(settings),
         })
@@ -146,7 +151,7 @@ fn supplier_first_residency_uses_selected_content_frame_and_shadows() {
         host.objects().count(),
         super::retained_tests::source().geometry().objects().len()
     );
-    assert_eq!(host.initial_scene(), &super::retained_tests::source());
+    assert_eq!(host.scene(), &super::retained_tests::source());
     let frame = renderer.presentation.scheduler.configuration().frame;
     assert_eq!(frame.samples, 4);
     assert_eq!(frame.size, [32, 16]);
@@ -164,8 +169,12 @@ fn supplier_first_residency_uses_selected_content_frame_and_shadows() {
             .uploaded_bytes
             > 0
     );
-    assert!(renderer.render_retained(&mut host).unwrap());
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
     renderer.drain().unwrap();
+    assert!(matches!(
+        super::startup::resolve(&mut host, renderer.context.adapter(), [64, 32], None, None),
+        Err(crate::ViewerError::InitialSceneUnavailable)
+    ));
 }
 
 #[test]
@@ -190,7 +199,9 @@ fn supplier_selected_scene_determines_required_features_before_preparation() {
             effects: None,
         })
         .unwrap();
-        Ok(InitialContent {
+        Ok(SceneContent {
+            camera: crate::tests::START_CAMERA,
+            game: crate::GameRendering::default(),
             scene,
             settings: None,
         })

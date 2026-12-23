@@ -317,13 +317,14 @@ impl OffscreenTarget {
                 Ok::<_, OffscreenError>(())
             })
             .map_err(worldrunner_render_gpu::submission::PrepareError::into_error)?;
-        let submission = prepared.submit()?;
+        let submission = prepared.submit()?.index()?;
         self.read_encoded(context, submission)
     }
 
     /// Selects a validated linear clear through the compositor, draws and captures.
     /// The clear colour stays selected for later captures of this target.
-    pub fn render_with_clear_color(
+    #[cfg(test)]
+    pub(crate) fn render_with_clear_color(
         &mut self,
         context: &GpuContext,
         scene: &mut SceneGpu,
@@ -361,6 +362,7 @@ impl OffscreenTarget {
     }
 
     /// What the capture renderer must be built for to draw `scene` with `pipelines`.
+    #[cfg(test)]
     fn scheduler_key(
         &self,
         scene: &SceneGpu,
@@ -487,7 +489,7 @@ pub fn capture_scene(
         &pipelines,
         None,
     )?;
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     target.render(context, &mut gpu, &pipelines)
 }
 

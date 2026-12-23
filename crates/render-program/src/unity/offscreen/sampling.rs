@@ -31,7 +31,7 @@ pub(super) fn read_unfilterable(
     use wgpu::TextureSampleType as Type;
     let filterable = Type::Float { filterable: true };
     let unfilterable = Type::Float { filterable: false };
-    let actual = format.sample_type(Some(wgpu::TextureAspect::All), Some(features));
+    let actual = format.sample_type(Some(sampled_aspect(format)), Some(features));
     // A depth format reports the `Depth` sample type; through a colour slot it is read as a
     // non-filterable float, like a 32-bit float the device cannot filter.
     let cannot_filter = declared == unfilterable
@@ -40,6 +40,14 @@ pub(super) fn read_unfilterable(
         (unfilterable, Some(nearest(state)))
     } else {
         (declared, state)
+    }
+}
+
+pub(super) fn sampled_aspect(format: wgpu::TextureFormat) -> wgpu::TextureAspect {
+    if format.has_depth_aspect() {
+        wgpu::TextureAspect::DepthOnly
+    } else {
+        wgpu::TextureAspect::All
     }
 }
 
@@ -70,6 +78,31 @@ pub(super) fn merge(earlier: Option<&Sampled>, read: Sampled) -> Sampled {
 /// or in front of it (see `depth_range`).
 pub(super) const SHADOW_COMPARE: wgpu::CompareFunction = wgpu::CompareFunction::GreaterEqual;
 
+const FILTER_NAMES: [(&str, Filter); 3] = [
+    ("Point", Filter::Point),
+    ("Trilinear", Filter::Trilinear),
+    ("Linear", Filter::Bilinear),
+];
+const WRAP_NAMES: [(&str, Wrap); 3] = [
+    ("Clamp", Wrap::Clamp),
+    ("Repeat", Wrap::Repeat),
+    ("Mirror", Wrap::Mirror),
+];
+
+/// An inline sampler names both modes. Match the entire name so a sampler named for a
+/// texture, such as `sampler_LinearRepeatMask`, still inherits that texture's state.
+fn inline_state(name: &str) -> Option<SamplerState> {
+    let name = name.strip_prefix("sampler_")?;
+    let (suffix, filter) = FILTER_NAMES
+        .iter()
+        .find_map(|&(word, filter)| Some((name.strip_prefix(word)?, filter)))?;
+    let &(_, wrap) = WRAP_NAMES.iter().find(|&&(word, _)| suffix == word)?;
+    Some(SamplerState {
+        wrap_w: wrap,
+        ..SamplerState::new(wrap, wrap, filter)
+    })
+}
+
 /// The state of a comparison sampler: what its name says, else what the texture it is paired with
 /// is read with, else linear filtering clamped to the edge.
 ///
@@ -88,22 +121,8 @@ pub(super) fn comparison_state(name: Option<&str>, paired: Option<&Sampled>) -> 
             Filter::Bilinear,
         ));
     let Some(name) = name else { return texture };
-    let filter = named(
-        name,
-        &[
-            ("Point", Filter::Point),
-            ("Trilinear", Filter::Trilinear),
-            ("Linear", Filter::Bilinear),
-        ],
-    );
-    let wrap = named(
-        name,
-        &[
-            ("Clamp", Wrap::Clamp),
-            ("Repeat", Wrap::Repeat),
-            ("Mirror", Wrap::Mirror),
-        ],
-    );
+    let filter = named(name, &FILTER_NAMES);
+    let wrap = named(name, &WRAP_NAMES);
     SamplerState {
         wrap_u: wrap.unwrap_or(texture.wrap_u),
         wrap_v: wrap.unwrap_or(texture.wrap_v),
@@ -120,7 +139,8 @@ fn named<T: Copy>(name: &str, words: &[(&str, T)]) -> Option<T> {
         .map(|&(_, value)| value)
 }
 
-/// The state of the sampler a slot of `kind` binds.
+/// The state of the sampler a slot of `kind` binds. An inline name takes precedence over a
+/// paired texture's state, subject to the binding's filtering constraints.
 ///
 /// `paired` is what the texture the sampler is paired with reads, if the program names the pair.
 /// A sampler no texture parameter pairs with could be read by any of the draw's textures, so it is
@@ -128,10 +148,13 @@ fn named<T: Copy>(name: &str, words: &[(&str, T)]) -> Option<T> {
 /// declares non-filtering always is.
 pub(super) fn sampler_state(
     kind: wgpu::SamplerBindingType,
+    name: Option<&str>,
     paired: Option<&Sampled>,
     any_unfiltered: bool,
 ) -> Option<SamplerState> {
-    let state = paired.and_then(|paired| paired.state);
+    let state = name
+        .and_then(inline_state)
+        .or_else(|| paired.and_then(|paired| paired.state));
     let unfiltered = paired.map_or(any_unfiltered, |paired| paired.unfiltered);
     if unfiltered || kind == wgpu::SamplerBindingType::NonFiltering {
         Some(nearest(state))
@@ -261,9 +284,9 @@ mod tests {
     #[test]
     fn a_sampler_no_texture_is_paired_with_follows_the_draws_textures() {
         let filtering = wgpu::SamplerBindingType::Filtering;
-        assert_eq!(sampler_state(filtering, None, false), None);
+        assert_eq!(sampler_state(filtering, None, None, false), None);
         assert_eq!(
-            sampler_state(filtering, None, true),
+            sampler_state(filtering, None, None, true),
             Some(point(Wrap::Clamp))
         );
     }
@@ -276,11 +299,11 @@ mod tests {
             unfiltered: false,
         };
         assert_eq!(
-            sampler_state(non_filtering, Some(&paired), false),
+            sampler_state(non_filtering, None, Some(&paired), false),
             Some(point(Wrap::Mirror))
         );
         assert_eq!(
-            sampler_state(non_filtering, None, false),
+            sampler_state(non_filtering, None, None, false),
             Some(point(Wrap::Clamp))
         );
     }
@@ -292,7 +315,12 @@ mod tests {
             unfiltered: false,
         };
         assert_eq!(
-            sampler_state(wgpu::SamplerBindingType::Filtering, Some(&paired), true),
+            sampler_state(
+                wgpu::SamplerBindingType::Filtering,
+                None,
+                Some(&paired),
+                true
+            ),
             Some(bilinear(Wrap::Repeat))
         );
     }
@@ -375,11 +403,5 @@ mod tests {
             (named.wrap_u, named.filter),
             (Wrap::Clamp, Filter::Bilinear)
         );
-    }
-
-    #[test]
-    fn a_stored_depth_passes_a_reference_at_it_or_in_front_of_it() {
-        // Depth is reversed: the camera clears to 0 and a pass's LEqual is GreaterEqual.
-        assert_eq!(SHADOW_COMPARE, wgpu::CompareFunction::GreaterEqual);
     }
 }

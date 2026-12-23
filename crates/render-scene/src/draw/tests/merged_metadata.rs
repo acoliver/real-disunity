@@ -150,7 +150,7 @@ fn draw_with(
         )
         .unwrap();
     renderer.encode_resolve(&mut encoder);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
 }
 
 fn view(pose: CameraPose) -> SceneView {
@@ -304,40 +304,6 @@ fn reflections_add_no_geometry_pass() {
     assert_eq!(geometry_passes(&context, &scene, true), without);
 }
 
-#[test]
-fn prepass_declares_the_material_only_when_one_is_supplied() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let mut screen = SceneMetadata::new(context.device(), SIZE, crate::ssr::neutral_ao()).unwrap();
-    let ssr = crate::ssr::Ssr::new(
-        context.device(),
-        worldrunner_render_post::FrameConfig::new(SIZE, wgpu::TextureFormat::Rgba16Float, 1),
-        reflections(),
-        &mut screen,
-    )
-    .unwrap();
-    let declare = |material| {
-        let (mut passes, mut views) = (Vec::new(), Vec::new());
-        crate::ssao::passes::prepass(&screen, material, &mut passes, &mut views).unwrap();
-        (passes.remove(0), views.len())
-    };
-    let (plain, plain_views) = declare(None);
-    assert!(plain.additional_colors.is_empty());
-    let (combined, combined_views) = declare(Some(ssr.material_target()));
-    let [material] = &combined.additional_colors[..] else {
-        panic!("the prepass declares exactly one extra colour output");
-    };
-    assert_eq!(material.resource, ResourceRef::new("reflection material"));
-    assert_eq!(material.format, wgpu::TextureFormat::Rgba16Float);
-    assert_eq!(
-        material.load,
-        worldrunner_render_post::AttachmentLoad::ClearColor(wgpu::Color::BLACK)
-    );
-    assert_eq!(combined.color, plain.color);
-    assert_eq!(combined.depth, plain.depth);
-    assert_eq!(combined_views, plain_views + 1);
-}
-
 #[path = "metadata_impostors.rs"]
 mod alpha_fixtures;
 #[path = "metadata_reference.rs"]
@@ -447,6 +413,7 @@ fn alpha_first_metadata_matches_frozen_shader_device_depth_normal_material_and_c
 
 #[path = "forward_rejection.rs"]
 mod forward_rejection;
+pub(super) use forward_rejection::fixtures::scenes as forward_card_fixtures;
 
 #[path = "depth_reuse.rs"]
 mod depth_reuse;

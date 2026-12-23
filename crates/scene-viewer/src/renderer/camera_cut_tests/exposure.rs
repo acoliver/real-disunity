@@ -91,7 +91,9 @@ fn frame(renderer: &mut Renderer, host: &mut RetainedHost, time: Duration, cut: 
         .execution
         .submit_prepared(ready, prepared, &renderer.context)
         .unwrap();
-    renderer.submitted_camera_history(host);
+    host.stage_render();
+    renderer.submitted_camera_history(&mut host.render);
+    host.apply_render_effects();
     renderer.streaming.captures.advance_frame();
     renderer.drain().unwrap();
     if cut {

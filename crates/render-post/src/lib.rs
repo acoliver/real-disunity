@@ -1,8 +1,12 @@
 //! Configured linear post/output chains with canonical targets, history ownership and scheduling.
 //! Shader policy, adaptation rules and LUT data remain caller-authored.
+pub mod contour;
+pub use contour::ContourComposite;
 pub mod allocation;
 #[cfg(test)]
 mod capture_tests;
+#[cfg(test)]
+mod contour_tests;
 pub mod contracts;
 #[cfg(test)]
 mod contracts_tests;
@@ -35,6 +39,8 @@ mod operations_draw_tests;
 #[cfg(test)]
 mod operations_fullscreen_streams_tests;
 #[cfg(test)]
+mod operations_indirect_tests;
+#[cfg(test)]
 mod operations_padding_tests;
 #[cfg(test)]
 mod operations_reads_tests;
@@ -50,8 +56,6 @@ mod plan_hash;
 mod raster_capture_tests;
 mod timing;
 #[cfg(test)]
-mod timing_operations_tests;
-#[cfg(test)]
 mod timing_test_support;
 pub use timing::{
     FrameTiming, PassId, PassTimer, PassTiming, StageId, TIMING_RING_SIZE, TimingError, TimingMode,
@@ -61,6 +65,10 @@ mod bloom_builder;
 pub use bloom_builder::BloomPyramid;
 mod bloom_policy;
 mod chain;
+pub use chain::{
+    PostChainDestinationAudit, PostChainDestinationClose, PostChainDestinationError,
+    encode_program_segment,
+};
 mod copy;
 pub use bloom_policy::{
     BloomLevelSelection, BloomPolicies, BloomReduction, BloomTerminal, BloomTintPass, BrightCurve,
@@ -93,6 +101,7 @@ mod cmaa2_gpu;
 #[cfg(test)]
 mod cmaa2_tests;
 mod frame_upload;
+mod fullscreen_pipeline;
 mod fxaa;
 mod hdr_taa;
 #[cfg(test)]
@@ -129,6 +138,8 @@ mod taa_gpu;
 mod taa_gpu_test_support;
 #[cfg(test)]
 mod taa_gpu_tests;
+#[cfg(test)]
+mod taa_hdr_test_input;
 #[cfg(test)]
 mod taa_history_reference;
 mod taa_mask_gpu;
@@ -216,6 +227,8 @@ mod native_rcas;
 mod tone_map;
 pub use native_rcas::{NativeRcasSettings, RcasDomain};
 mod upscale;
+mod xbr;
+pub use xbr::{XBR_FACTORS, XBR_UNIFORM_BYTES, XbrFrame, XbrUpscale, xbr_scale};
 mod upscale_temporal;
 pub use hdr_post::{AdaptiveExposure, Bloom, HdrPostSettings, histogram_bin};
 #[cfg(test)]
@@ -223,6 +236,8 @@ pub(crate) use hdr_post::{adapt_exposure, target_exposure};
 pub use tone_map::{ToneMap, ToneMapOutput};
 pub use upscale::SpatialUpscale;
 use worldrunner_render_plan::post::{UpscaleMode, UpscaleSettings};
+#[cfg(feature = "test-support")]
+pub mod entry_observation;
 mod frame;
 #[cfg(test)]
 mod frame_mip_tests;
@@ -245,12 +260,13 @@ mod upload_staging_limit_tests;
 #[cfg(test)]
 mod upload_staging_tests;
 pub use frame::{
-    AttachmentDeclaration, AttachmentLoad, AttachmentView, BorrowedFeature, BuildContext,
-    ComputeDeclaration, DrawContext, FeatureDeclaration, FeatureId, FeaturePass, FrameError,
-    FrameFeature, FrameOperations, FramePlan, GamePlace, OperationsGroup, OperationsOutput,
-    PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedAccess, PreparedCommands,
-    PreparedCompute, PreparedFeature, PreparedRefusal, PreparedWrite, ResourceRef, SampledRead,
-    StorageWrite, validate_frame,
+    AttachmentDeclaration, AttachmentLoad, AttachmentView, AuthoredEntry, BorrowedFeature,
+    BuildContext, ComputeDeclaration, DrawContext, DrawRecord, DrawRecords, FeatureDeclaration,
+    FeatureId, FeaturePass, FrameEntries, FrameError, FrameFeature, FramePlan, GamePlace,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedAccess,
+    PreparedCommands, PreparedCompute, PreparedFeature, PreparedRefusal, PreparedWrite,
+    ProgramImports, ProgramSegment, ResourceRef, SampledRead, StorageWrite, assert_send_sync,
+    validate_frame,
 };
 #[cfg(test)]
 mod copy_gpu_tests;
@@ -259,12 +275,17 @@ mod gpu_tests;
 mod readback;
 mod shader;
 mod targets;
+pub(crate) use chain::StageOutput;
 pub use chain::{
     BufferSpec, Operation, PostChain, Resources, Stage, StageFactory, StageSet, StageTarget,
     TimingState,
 };
+#[cfg(feature = "test-support")]
+pub use contracts::{StockCopyDraw, StockDraw, StockEncoderWitness};
 pub use copy::{CopyOutput, CopySource};
 pub use readback::{BufferReadback, Readback, ReadbackError, unpad_rows, wait_for_map};
+#[cfg(feature = "test-support")]
+pub use readback::{Layout, TerminalObservationResult, TerminalStagingClaim};
 pub use targets::{
     FrameConfig, FrameTargets, SceneDepth, TEMPORAL_MASK_FORMAT, TargetOptions, VELOCITY_FORMAT,
     color_texture,
@@ -409,7 +430,15 @@ pub fn fullscreen_pass(
     pipeline: &wgpu::RenderPipeline,
     groups: &[&wgpu::BindGroup],
 ) {
-    fullscreen_pass_timed(encoder, label, &[Some(attachment)], pipeline, groups, None);
+    fullscreen_pass_timed(
+        encoder,
+        label,
+        &[Some(attachment)],
+        pipeline,
+        groups,
+        None,
+        None,
+    );
 }
 
 fn fullscreen_pass_timed(
@@ -419,13 +448,21 @@ fn fullscreen_pass_timed(
     pipeline: &wgpu::RenderPipeline,
     groups: &[&wgpu::BindGroup],
     stamp: Option<&timing::Stamp>,
+    observer: Option<(
+        &mut chain::PostChainDestinationAudit<'_>,
+        &wgpu::TextureView,
+    )>,
 ) {
-    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+    let descriptor = wgpu::RenderPassDescriptor {
         label,
         timestamp_writes: stamp.map(timing::Stamp::render),
         color_attachments: attachments,
         ..Default::default()
-    });
+    };
+    if let Some((audit, supplied)) = observer {
+        audit.descriptor(&descriptor, supplied);
+    }
+    let mut pass = encoder.begin_render_pass(&descriptor);
     pass.set_pipeline(pipeline);
     for (index, group) in groups.iter().enumerate() {
         pass.set_bind_group(
@@ -486,7 +523,11 @@ fn submit_frame<E: std::fmt::Debug>(
     queue: &wgpu::Queue,
     record: impl FnOnce(&mut wgpu::CommandEncoder) -> Result<(), E>,
 ) -> wgpu::SubmissionIndex {
-    record_frame(device, queue, record).submit().unwrap()
+    record_frame(device, queue, record)
+        .submit()
+        .unwrap()
+        .index()
+        .unwrap()
 }
 
 #[cfg(test)]
@@ -509,3 +550,6 @@ mod fxaa_pc_tests;
 
 #[cfg(test)]
 mod fxaa_pc_reference;
+
+/// Resource name of the stock reflection trace and its filtered radiance levels.
+pub const REFLECTION_RADIANCE: &str = "reflection radiance";

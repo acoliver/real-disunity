@@ -32,7 +32,7 @@ use snapshots::Snapshots;
 use worldrunner_render_plan::SceneWaterBody;
 use worldrunner_render_post::{
     AttachmentLoad, AttachmentView, FeatureDeclaration, FrameError, PassDeclaration, PassEntry,
-    PassSlot, PreparedFeature, ResourceRef,
+    PassSlot, PlanningViews, PreparedFeature, ResourceRef,
 };
 
 /// What the registered water feature draws in the current frame: the frame's prepared water. A
@@ -40,11 +40,16 @@ use worldrunner_render_post::{
 /// stock passes draw it.
 #[derive(Default)]
 pub(crate) struct WaterState {
-    pub feature: Option<WaterFeature>,
+    pub input: Option<WaterInput>,
+}
+
+pub(crate) struct WaterInput {
+    pub opaque: PassEntry,
+    pub feature: WaterFeature,
 }
 
 pub(crate) struct WaterRegistration {
-    pub state: std::rc::Rc<std::cell::RefCell<WaterState>>,
+    pub state: std::sync::Arc<parking_lot::RwLock<WaterState>>,
     pub samples: u32,
 }
 impl worldrunner_render_post::FrameFeature for WaterRegistration {
@@ -63,14 +68,14 @@ impl worldrunner_render_post::FrameFeature for WaterRegistration {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
-        self.state
-            .borrow()
-            .feature
+        let state = self.state.read();
+        let input = state
+            .input
             .as_ref()
-            .ok_or(FrameError::WaterSettings("missing frame input"))?
-            .schedule(passes, views)
+            .ok_or(FrameError::WaterSettings("missing frame input"))?;
+        input.feature.schedule(passes, views, input.opaque)
     }
     fn build(
         &self,
@@ -79,38 +84,55 @@ impl worldrunner_render_post::FrameFeature for WaterRegistration {
         Ok(Box::new(WaterPrepared(self.state.clone())))
     }
 }
-struct WaterPrepared(std::rc::Rc<std::cell::RefCell<WaterState>>);
+struct WaterPrepared(std::sync::Arc<parking_lot::RwLock<WaterState>>);
+const _: () = worldrunner_render_post::assert_send_sync::<WaterPrepared>();
 impl PreparedFeature for WaterPrepared {
     fn prepare(
         &mut self,
         context: &mut worldrunner_render_post::PrepareContext<'_>,
     ) -> Result<(), FrameError> {
         self.0
-            .borrow_mut()
-            .feature
+            .write()
+            .input
             .as_mut()
             .expect("validated water input")
+            .feature
             .prepare(context)
     }
     fn commit(&mut self, context: &mut worldrunner_render_post::PrepareContext<'_>) {
         self.0
-            .borrow_mut()
-            .feature
+            .write()
+            .input
             .as_mut()
             .expect("validated water input")
+            .feature
             .commit(context);
+    }
+    fn finish_draws(
+        &mut self,
+        context: &mut worldrunner_render_post::PrepareContext<'_>,
+        drawn: worldrunner_render_post::DrawRecords,
+    ) {
+        self.0
+            .write()
+            .input
+            .as_mut()
+            .expect("validated water input")
+            .feature
+            .finish_draws(context, drawn);
     }
     fn draw(
         &self,
         context: &worldrunner_render_post::DrawContext,
         pass: &mut wgpu::RenderPass<'_>,
-    ) {
+    ) -> worldrunner_render_post::DrawRecord {
         self.0
-            .borrow()
-            .feature
+            .read()
+            .input
             .as_ref()
             .expect("validated water input")
-            .draw(context, pass);
+            .feature
+            .draw(context, pass)
     }
 }
 
@@ -140,6 +162,16 @@ pub fn transmittance(absorption_per_meter: f32, distance_meters: f32) -> f32 {
     (-absorption_per_meter * distance_meters.max(0.0)).exp()
 }
 
+/// The snapshot banks of water. The stock passes read both depths of the water they draw; a
+/// game-drawn water reads neither, so it holds none.
+fn snapshot_banks(
+    device: &wgpu::Device,
+    config: worldrunner_render_post::FrameConfig,
+    stock: bool,
+) -> [Snapshots; 3] {
+    std::array::from_fn(|_| Snapshots::with_depths(device, config, stock, stock))
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Water {
     pub draw_count: crate::draw::pass_statistics::PassCounter,
@@ -148,10 +180,11 @@ pub(crate) struct Water {
     pub snapshots: [Snapshots; 3],
     /// The runtime and programs the bodies draw with, shared by every feature made from this
     /// water and by its resized replacements.
-    programs: std::rc::Rc<std::cell::RefCell<program::Programs>>,
+    programs: std::sync::Arc<parking_lot::RwLock<program::Programs>>,
     samples: u32,
     depth: DepthMode,
-    pub receivers: [[wgpu::Texture; 3]; 3],
+    /// The stock receivers of every frame slot. Kept only for water the stock passes draw.
+    pub(crate) receivers: Option<[[wgpu::Texture; 3]; 3]>,
     pub environment: [wgpu::TextureView; 2],
     pub environment_intensity_micro: u32,
     sampler: wgpu::Sampler,
@@ -159,24 +192,36 @@ pub(crate) struct Water {
     pub surface_inputs: Vec<[Option<wgpu::TextureView>; 3]>,
 }
 impl Water {
+    /// The stock receivers of each frame slot. Only water the stock passes draw keeps them, so
+    /// this is read only by the stock passes.
+    pub fn receivers(&self) -> &[[wgpu::Texture; 3]; 3] {
+        self.receivers
+            .as_ref()
+            .expect("the stock passes read the receivers of water they draw")
+    }
+
     pub fn resized(
         &self,
         device: &wgpu::Device,
         config: worldrunner_render_post::FrameConfig,
     ) -> Result<Self, FrameError> {
-        let authority = self.programs.borrow().runtime().authority().clone();
-        let mut replacement = Self::new(device, &authority, config, self.settings.to_vec())?;
+        let authority = self.programs.read().runtime().authority().clone();
+        let stock = self.receivers.is_some();
+        let mut replacement = Self::new(device, &authority, config, self.settings.to_vec(), stock)?;
         replacement.programs = self.programs.clone();
         replacement.environment.clone_from(&self.environment);
         replacement.environment_intensity_micro = self.environment_intensity_micro;
         replacement.surface_inputs.clone_from(&self.surface_inputs);
         Ok(replacement)
     }
+    /// Water whose stock passes draw it when `stock` is set. Otherwise the game draws it, and no
+    /// receivers or depth snapshot are created for it.
     pub fn new(
         device: &wgpu::Device,
         authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
         config: worldrunner_render_post::FrameConfig,
         settings: Vec<SceneWaterBody>,
+        stock: bool,
     ) -> Result<Self, FrameError> {
         if config.format != wgpu::TextureFormat::Rgba16Float
             || !matches!(config.samples, 1 | 2 | 4 | 8)
@@ -211,7 +256,7 @@ impl Water {
             .into();
         Ok(Self {
             draw_count: crate::draw::pass_statistics::PassCounter::default(),
-            receivers: std::array::from_fn(|_| receivers::textures(device, config)),
+            receivers: stock.then(|| receivers::slots(device, config)),
             environment: receivers::empty_environment(device),
             environment_intensity_micro: 1_000_000,
             sampler: device.create_sampler(&wgpu::SamplerDescriptor {
@@ -224,8 +269,8 @@ impl Water {
             surface_samplers: surface::samplers(device, &settings),
             bodies,
             settings: settings.into(),
-            snapshots: std::array::from_fn(|_| Snapshots::new(device, config)),
-            programs: std::rc::Rc::new(std::cell::RefCell::new(program::Programs::new(
+            snapshots: snapshot_banks(device, config, stock),
+            programs: std::sync::Arc::new(parking_lot::RwLock::new(program::Programs::new(
                 device, authority,
             ))),
             samples: config.samples,
@@ -283,7 +328,7 @@ impl Water {
         Vec<Option<worldrunner_render_program::runtime::PreparedProgramDraw>>,
         worldrunner_render_program::error::ProgramError,
     > {
-        let mut programs = self.programs.borrow_mut();
+        let mut programs = self.programs.write();
         let snapshots = &self.snapshots[slot];
         let owner: worldrunner_render_program::runtime::Keepalive =
             std::sync::Arc::new(self.bodies.clone());
@@ -300,7 +345,7 @@ impl Water {
                 let inputs = program::BodyInputs {
                     uniform: &body.uniforms[slot],
                     snapshot_color: &snapshots.color,
-                    snapshot_depth: &snapshots.depth,
+                    snapshot_depth: snapshots.depth(),
                     environment: &self.environment,
                     sampler: &self.sampler,
                     surface: self.surface_inputs[index].each_ref().map(Option::as_ref),
@@ -386,41 +431,39 @@ impl WaterFeature {
     pub fn schedule(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
+        opaque: PassEntry,
     ) -> Result<FeatureDeclaration, FrameError> {
         let config = worldrunner_render_post::FrameConfig::new(
             self.snapshots.size,
             wgpu::TextureFormat::Rgba16Float,
             self.snapshots.samples,
         );
-        planning::opaque_source(passes, views, config, false)?;
-        planning::opaque_source(passes, views, config, true)?;
+        let source = passes
+            .iter()
+            .find(|pass| pass.entry() == opaque)
+            .ok_or(FrameError::MissingPass(opaque))?;
+        planning::snapshot_source(source, views, config, false)?;
+        planning::snapshot_source(source, views, config, true)?;
         let mut declaration = FeatureDeclaration::new(PassSlot::TransparentWater);
         declaration.passes.clear();
-        let mut water = passes
-            .iter()
-            .find(|pass| pass.slot == PassSlot::Opaque)
-            .ok_or(FrameError::MissingPass(PassEntry::new(PassSlot::Opaque)))?
-            .clone();
+        let mut water = source.clone();
         water.slot = PassSlot::TransparentWater;
+        water.occurrence = 0;
         water.additional_colors.clear();
         water
             .color
             .as_mut()
-            .ok_or(FrameError::AttachmentContract(PassEntry::new(
-                PassSlot::Opaque,
-            )))?
+            .ok_or(FrameError::AttachmentContract(opaque))?
             .load = AttachmentLoad::Load;
         let depth = water
             .depth
             .as_mut()
-            .ok_or(FrameError::AttachmentContract(PassEntry::new(
-                PassSlot::Opaque,
-            )))?;
+            .ok_or(FrameError::AttachmentContract(opaque))?;
         depth.load = AttachmentLoad::Load;
         // The surface writes depth even when relief card rejection made the Opaque copy read-only.
         depth.read_only = false;
-        for view in receivers::views(&self.water.receivers[self.slot])? {
+        for view in receivers::views(&self.water.receivers()[self.slot])? {
             let mut attachment = crate::compositor::attachment(view.resource(), &view, false);
             attachment.load = AttachmentLoad::ClearColor(wgpu::Color::TRANSPARENT);
             water.additional_colors.push(attachment);
@@ -456,12 +499,23 @@ impl WaterFeature {
         Ok(declaration)
     }
 }
+const _: () = worldrunner_render_post::assert_send_sync::<WaterFeature>();
 impl PreparedFeature for WaterFeature {
     fn prepare(
         &mut self,
         _: &mut worldrunner_render_post::PrepareContext<'_>,
     ) -> Result<(), FrameError> {
         Ok(())
+    }
+    fn finish_draws(
+        &mut self,
+        context: &mut worldrunner_render_post::PrepareContext<'_>,
+        drawn: worldrunner_render_post::DrawRecords,
+    ) {
+        let mut frame = context.publications();
+        for (_, count) in drawn.into_typed::<crate::draw::DrawCount>() {
+            self.water.draw_count.stage(&mut frame, count);
+        }
     }
     fn commit(&mut self, context: &mut worldrunner_render_post::PrepareContext<'_>) {
         for (s, body) in self.water.settings.iter().zip(self.water.bodies.iter()) {
@@ -483,7 +537,7 @@ impl PreparedFeature for WaterFeature {
         &self,
         context: &worldrunner_render_post::DrawContext,
         pass: &mut wgpu::RenderPass<'_>,
-    ) {
+    ) -> worldrunner_render_post::DrawRecord {
         match context.slot {
             PassSlot::TransparentWater => {
                 let mut count = crate::draw::DrawCount::default();
@@ -491,10 +545,11 @@ impl PreparedFeature for WaterFeature {
                     pass.set_bind_group(1, shadow, &[]);
                 }
                 for draw in self.draws.iter().flatten() {
-                    draw.record(pass);
+                    worldrunner_render_program::record::ProgramPass::new(pass)
+                        .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
                     count.draw(1);
                 }
-                self.water.draw_count.record(count);
+                worldrunner_render_post::DrawRecord::new(count)
             }
             _ => unreachable!("declared water slot"),
         }

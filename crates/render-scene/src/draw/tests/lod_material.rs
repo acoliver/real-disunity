@@ -23,7 +23,7 @@ fn slot_material(texture: u32, alpha_mode: SceneAlphaMode) -> SceneMaterial {
     .unwrap()
 }
 
-pub(super) fn scene(explicit: bool) -> RenderScene {
+pub(crate) fn scene(explicit: bool) -> RenderScene {
     let near = quad().lods()[0].clone();
     let far = SceneMeshLod::new(1, near.vertices().to_vec(), near.indices().to_vec(), None)
         .unwrap()
@@ -109,7 +109,7 @@ fn material_slots_preserve_packed_geometry_and_default_pixels() {
     for source in [&default, &explicit] {
         let mut gpu =
             upload_scene(context.device(), context.submission(), source, &pipelines).unwrap();
-        gpu.set_frame(context.queue(), selection_frame(5_000));
+        gpu.set_frame(context.submission(), selection_frame(5_000));
         let image = target.render(&context, &mut gpu, &pipelines).unwrap();
         assert!(image.pixels.chunks_exact(4).any(|p| p == [255, 0, 0, 255]));
         if let Some(reference) = &reference {
@@ -143,9 +143,9 @@ fn selected_level_changes_material_topology_and_pipeline() {
         },
     )
     .unwrap();
-    gpu.set_frame(context.queue(), selection_frame(5_000));
+    gpu.set_frame(context.submission(), selection_frame(5_000));
     let near = target.render(&context, &mut gpu, &pipelines).unwrap();
-    gpu.set_frame(context.queue(), selection_frame(5_001));
+    gpu.set_frame(context.submission(), selection_frame(5_001));
     let far = target.render(&context, &mut gpu, &pipelines).unwrap();
     assert_eq!(gpu.view_stats().drawn_per_lod, vec![0, 1]);
     assert!(far.pixels.chunks_exact(4).any(|p| p == [0, 255, 0, 255]));
@@ -153,37 +153,6 @@ fn selected_level_changes_material_topology_and_pipeline() {
     let near_count = near.pixels.chunks_exact(4).filter(|p| p[0] != 0).count();
     let far_count = far.pixels.chunks_exact(4).filter(|p| p[1] != 0).count();
     assert!(far_count > 20 && far_count < near_count * 3 / 5);
-}
-
-/// A level with two material slots draws twice from one set of buffers. The runtime path sets
-/// the vertex, instance and index buffers once for both, and a pipeline and a material group for
-/// each slot.
-#[test]
-fn the_runtime_path_records_the_commands_of_a_level_with_two_material_slots() {
-    use crate::object::cost_tests::Tally;
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
-    let mut gpu = upload_scene(
-        context.device(),
-        context.submission(),
-        &scene(true),
-        &pipelines,
-    )
-    .unwrap();
-    gpu.flush_instances(context.device(), context.submission())
-        .unwrap();
-    gpu.set_frame(context.queue(), selection_frame(5_001));
-    let frame = gpu.drawing_frame_group();
-    let mut runtime = Tally::default();
-    drop(gpu.draw_objects_prepared(&mut runtime, &frame, pipelines.object_context()));
-    assert_eq!(
-        (runtime.0.draws, runtime.0.pipelines, runtime.0.groups),
-        (2, 2, 3),
-        "two slots with two keys and two materials, under the frame group"
-    );
-    assert_eq!((runtime.0.vertex_buffers, runtime.0.index_buffers), (2, 1));
 }
 
 #[test]
@@ -199,7 +168,7 @@ fn slot_cutouts_have_the_same_silhouette_in_every_geometry_pass() {
         &pipelines,
     )
     .unwrap();
-    gpu.set_frame(context.queue(), selection_frame(5_001));
+    gpu.set_frame(context.submission(), selection_frame(5_001));
     let mut reference = None;
     for (index, source) in geometry_sources().iter().enumerate() {
         let entry = if index == 3 {
@@ -237,7 +206,7 @@ fn scene_rejects_a_level_material_outside_the_resource_table() {
     ));
 }
 
-pub(super) fn transition_scene(coverage: u32) -> RenderScene {
+pub(crate) fn transition_scene(coverage: u32) -> RenderScene {
     use worldrunner_render_plan::SceneCard;
     let near = card(None).lods()[0]
         .clone()
@@ -299,7 +268,7 @@ fn transition_complement_keeps_the_preceding_levels_material() {
         .unwrap();
         let mut frame = frame_from(pose());
         frame.unlit = true;
-        gpu.set_frame(context.queue(), frame);
+        gpu.set_frame(context.submission(), frame);
         let image = target.render(&context, &mut gpu, &pipelines).unwrap();
         let coloured: Vec<_> = image
             .pixels

@@ -1,6 +1,6 @@
 //! CPU UI layout. Coordinates within a rectangle are X-right/Y-up; camera planes
 //! orient that basis into the engine world. Screen roots own their effective TRS,
-//! never rewriting the authored transform. Text supports printable ASCII, Latin-1 and LF/CR,
+//! never rewriting the authored transform. Text supports simple left-to-right scalars (see `TextRun` validation) and LF/CR,
 //! with word wrapping, structured colour spans and font kerning, without shaping or substitution.
 
 pub mod annotations;
@@ -14,10 +14,16 @@ mod faces;
 mod faces_render;
 mod font_data;
 mod fonts;
-mod geometry;
-mod graphics;
+use crate::ui_geometry as geometry;
+mod depth;
+pub(crate) mod extraction_cache;
+pub(crate) use depth::CanvasOrders;
+pub(crate) use extraction_cache::PrepareTimes;
+pub use extraction_cache::PreparedUi;
+pub(crate) mod graphics;
 mod group;
 mod interaction;
+mod labels;
 mod layers;
 mod layout;
 mod layout_groups;
@@ -25,20 +31,26 @@ mod material;
 mod positioning;
 pub mod presentation;
 mod scroll;
+pub mod tint;
+pub(crate) mod world_graphics;
 pub use interaction::{
     UiAccessAction, UiAccessRequest, UiAnnouncement, UiNodeId, UiRole, UiSemanticNode,
     UiSemanticTree, UiSemanticUpdate, UiSemanticValue, UiSemantics, UiStyle,
 };
 pub use interaction::{UiAction, UiControl, UiControlKind, UiKey, UiResponse, UiRouter, UiSlider};
+pub use labels::UiLabel;
 pub use layout_groups::{UiAlign, UiAxis, UiGridFlow, UiLayoutGroup, UiLayoutRules, UiSize};
 pub use scroll::UiScrollView;
 mod distance;
 mod raster;
+pub(crate) mod rect_size_changes;
 mod renderer;
 mod sdf;
 mod text;
 mod text_metrics;
 pub use text_metrics::TextMeasurement;
+mod stream_image;
+pub use stream_image::{UiStreamFrame, UiStreamFrameKey, UiStreamImageId};
 pub mod draw_list;
 pub use draw_list::*;
 mod text_cache;
@@ -62,7 +74,7 @@ impl Default for GlyphRaster {
 pub use text_field::{TextFieldStyle, TextReject, UiTextField};
 mod texture;
 mod wrap;
-use crate::{ObjectHandle, WorldError};
+use crate::{ComponentHandle, WorldError};
 pub use atlas::GlyphAtlas;
 pub use faces::{FaceBook, FaceId, FaceInfo, FaceLimits, GlyphMetrics, GlyphPair, MAX_POINT_SIZE};
 pub use faces_render::{GlyphJob, GlyphRect, RenderMode};
@@ -135,7 +147,8 @@ impl RectTransform {
 pub enum CanvasMode {
     ScreenSpaceOverlay,
     ScreenSpaceCamera {
-        camera: ObjectHandle,
+        camera: ComponentHandle,
+        /// Zero follows the camera's current orthographic size; positive values stay explicit.
         orthographic_size: f32,
         plane_distance: f32,
     },
@@ -193,7 +206,7 @@ pub struct Canvas {
     /// glyph starts on a whole screen pixel. World-space canvases ignore it, as Unity's do.
     pub pixel_perfect: bool,
     /// Unity's `Canvas.overrideSorting`: a nested canvas sorts by its own layer and order
-    /// instead of its parent's. The engine stores it; sorting does not read it yet.
+    /// instead of inheriting its parent's effective sorting pair in authored renderer lists.
     pub override_sorting: bool,
     /// Unity's `Canvas.targetDisplay`, stored and not used: the engine has one display.
     pub target_display: u32,
@@ -236,7 +249,7 @@ impl Canvas {
             ..
         } = self.mode
             && (!orthographic_size.is_finite()
-                || orthographic_size <= 0.
+                || orthographic_size < 0.
                 || !plane_distance.is_finite()
                 || plane_distance <= 0.)
         {
@@ -252,3 +265,6 @@ impl From<UiError> for WorldError {
 }
 
 pub mod contribution;
+
+#[cfg(test)]
+mod extraction_tests;

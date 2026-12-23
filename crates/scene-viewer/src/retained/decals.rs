@@ -42,32 +42,32 @@ impl RetainedHost {
 }
 
 #[cfg(test)]
+pub(super) fn test_decal() -> SceneDecal {
+    use worldrunner_render_plan::{
+        MaterialHandle, SceneDecalAxis, SceneDecalReceivers, SceneTransform,
+    };
+    SceneDecal {
+        priority: 0,
+        transform: SceneTransform::IDENTITY,
+        dimensions_millimeters: [1000; 3],
+        material: MaterialHandle::from_raw(0),
+        axis: SceneDecalAxis::Z,
+        edge_fade_micro: 0,
+        angle_cutoff_micro: 0,
+        angle_fade_micro: 0,
+        receivers: SceneDecalReceivers::ALL,
+        mapping: worldrunner_render_plan::SceneDecalMapping::default(),
+        write_mask: worldrunner_render_plan::SceneDecalWriteMask::default(),
+        alpha_test_cutoff_micro: None,
+        color_modifier: worldrunner_render_plan::SceneDecalColorModifier::default(),
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use worldrunner_render_plan::{
-        MaterialHandle, SceneDecalAxis, SceneDecalReceivers, SceneRotation, SceneTransform,
-    };
-    fn decal() -> SceneDecal {
-        SceneDecal {
-            priority: 0,
-            transform: SceneTransform {
-                position_millimeters: [0; 3],
-                rotation: SceneRotation::IDENTITY,
-                scale_millionths: 1_000_000,
-            },
-            dimensions_millimeters: [1000; 3],
-            material: MaterialHandle::from_raw(0),
-            axis: SceneDecalAxis::Z,
-            edge_fade_micro: 0,
-            angle_cutoff_micro: 0,
-            angle_fade_micro: 0,
-            receivers: SceneDecalReceivers::ALL,
-            mapping: worldrunner_render_plan::SceneDecalMapping::default(),
-            write_mask: worldrunner_render_plan::SceneDecalWriteMask::default(),
-            alpha_test_cutoff_micro: None,
-            color_modifier: worldrunner_render_plan::SceneDecalColorModifier::default(),
-        }
-    }
+    use test_decal as decal;
+    use worldrunner_render_plan::MaterialHandle;
     #[test]
     fn invalid_write_masks_and_cutoffs_reject_before_retained_acceptance() {
         let scene = crate::renderer::retained_tests::source();
@@ -86,7 +86,7 @@ mod tests {
             assert_eq!(host.scene(), &scene);
             assert_eq!(host.accepted_generation(), 0);
             assert_eq!(host.preparations_in_flight(), 0);
-            assert!(host.readiness.queue.is_empty());
+            assert_eq!(host.progress().queued, 0);
         }
         host.apply(RetainedUpdate::Decal(DecalUpdate::Add {
             id: 7,
@@ -105,7 +105,7 @@ mod tests {
         );
         assert_eq!(host.scene(), &previous);
         assert_eq!(host.accepted_generation(), 1);
-        assert_eq!(host.readiness.queue.len(), 1);
+        assert_eq!(host.progress().queued, 1);
     }
     #[test]
     fn retained_decal_edits_are_ordered_atomic_without_scene_preparation() {
@@ -153,7 +153,11 @@ mod tests {
         host.apply(edit(DecalUpdate::Remove(7))).unwrap();
         assert!(host.apply(edit(DecalUpdate::Remove(7))).is_err());
         assert_eq!(host.scene(), &original);
-        assert_eq!(host.readiness.queue.len(), 3);
-        assert!(host.readiness.queue.iter().all(|p| p.scene.is_none()));
+        assert_eq!(host.progress().queued, 3);
+        assert!(
+            host.preparations_for_test()
+                .iter()
+                .all(|p| p.scene.is_none())
+        );
     }
 }

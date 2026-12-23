@@ -15,6 +15,8 @@ internal static class PlayerNativePluginTests
     private const string Plug = "Plug";
     private const string Arch = "x86_64";
 
+    [ManagedTest("PlayerNativePluginTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 69)]
+
     public static void Run()
     {
         FileNamesFollowThePlatform();
@@ -31,9 +33,11 @@ internal static class PlayerNativePluginTests
         Console.WriteLine("PASS: player native plugin search order, substitutes and failures");
     }
 
+    [ManagedTest("PlayerNativePluginTests.RunImport", Library = LibraryUse.Before, InFullRun = true, Order = 70)]
+
     public static void RunImport()
     {
-        var substitutes = DisunityHost.NativeLibraryDirectory ?? throw new InvalidOperationException("the engine library is configured");
+        var substitutes = GraphicsTestHost.NativeArtifactDirectory ?? DisunityHost.NativeLibraryDirectory ?? throw new InvalidOperationException("the engine library is configured");
         var data = Directory.CreateTempSubdirectory("player-data");
         try
         {

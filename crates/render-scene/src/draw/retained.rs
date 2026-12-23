@@ -1,3 +1,4 @@
+use super::decals;
 use worldrunner_render_plan::{SceneObject, SceneTransform};
 
 use super::{InstanceError, InstanceHandle, InstanceWrite, SceneGpu};
@@ -39,15 +40,24 @@ impl SceneGpu {
         &mut self,
         ssr: Option<worldrunner_render_plan::SceneSsr>,
     ) -> Result<(), worldrunner_render_post::FrameError> {
-        if let Some(settings) = &ssr {
+        self.validate_ssr_settings(ssr.as_ref())?;
+        self.ssr = ssr;
+        Ok(())
+    }
+
+    /// Checks whether the resident pipelines can accept the proposed reflection settings.
+    pub fn validate_ssr_settings(
+        &self,
+        ssr: Option<&worldrunner_render_plan::SceneSsr>,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        if let Some(settings) = ssr {
             crate::ssr::validate_settings(settings)?;
         }
-        if reflections_enabled(self.ssr.as_ref()) != reflections_enabled(ssr.as_ref()) {
+        if reflections_enabled(self.ssr.as_ref()) != reflections_enabled(ssr) {
             return Err(worldrunner_render_post::FrameError::SsrSettings(
                 "enabling or disabling reflections changes pipelines; rebuild the resident",
             ));
         }
-        self.ssr = ssr;
         Ok(())
     }
 
@@ -74,6 +84,7 @@ impl SceneGpu {
             ),
         ];
         keys.extend(geometry_keys);
+        keys.extend(self.local_lights.write_keys());
         keys.extend(self.pass_counters.write_keys());
         keys.push(crate::compositor::publication::key(&self.effect_statistics));
         keys.push(crate::compositor::publication::key(
@@ -98,7 +109,7 @@ impl SceneGpu {
                 .map(crate::instances::batch::InstanceBatch::publication_key),
         );
         if let Some(pages) = self.camera_pages() {
-            let mut pages = pages.borrow_mut();
+            let mut pages = pages.write();
             pages.prepare_capture(device)?;
             keys.extend(pages.capture_write_keys());
         }
@@ -110,15 +121,27 @@ impl SceneGpu {
     pub fn select_frame_slot(&mut self, slot: usize) {
         self.decals.slot = slot;
         let (buffer, group) = &self.frame_slots[slot];
-        if let Some(pages) = self
-            .terrain
-            .as_ref()
-            .and_then(|terrain| terrain.pages.as_ref())
-        {
-            pages.borrow_mut().frame_slot = slot;
+        if let Some(pages) = self.terrain.as_ref().and_then(super::GpuTerrain::pages) {
+            pages.write().frame_slot = slot;
         }
         self.frame_buffer = buffer.clone();
         self.frame_group = group.clone();
+    }
+
+    fn validate_relief_placement(&self, object: SceneObject) -> Result<(), InstanceError> {
+        let (mesh, material) = (
+            object.mesh().raw() as usize,
+            object.material().raw() as usize,
+        );
+        object.transform().validate()?;
+        if let Some(selection) = self.mesh_selection.get(mesh)
+            && material < self.instances.pipelines.len()
+        {
+            super::descriptors::validate_relief(object, || {
+                selection.has_relief(&self.instances.pipelines, material)
+            })?;
+        }
+        Ok(())
     }
 
     /// Adds a placement referencing this scene's existing mesh/material tables.
@@ -128,7 +151,9 @@ impl SceneGpu {
         object: SceneObject,
         visible: bool,
     ) -> Result<InstanceHandle, InstanceError> {
+        self.validate_relief_placement(object)?;
         let handle = self.instances.add(object, visible)?;
+        self.adjust_blend_placement(object, true);
         let added = self.caster_bounds(handle);
         self.record_caster_change(None, added);
         Ok(handle)
@@ -147,8 +172,10 @@ impl SceneGpu {
 
     /// Removes a placement without moving surviving batch slots or rewriting bytes.
     pub fn remove_instance(&mut self, handle: InstanceHandle) -> Result<(), InstanceError> {
+        let object = self.instances.get(handle)?.0;
         let removed = self.caster_bounds(handle);
         self.instances.remove(handle)?;
+        self.adjust_blend_placement(object, false);
         self.record_caster_change(removed, None);
         Ok(())
     }
@@ -159,7 +186,9 @@ impl SceneGpu {
         handle: InstanceHandle,
         transform: SceneTransform,
     ) -> Result<(), InstanceError> {
-        let old = *self.instances.get(handle)?.0.transform();
+        let object = self.instances.get(handle)?.0;
+        self.validate_relief_placement(object.with_transform(transform))?;
+        let old = *object.transform();
         let before = self.caster_bounds(handle);
         self.instances.set_transform(handle, transform)?;
         if old != transform {
@@ -169,7 +198,7 @@ impl SceneGpu {
         Ok(())
     }
 
-    /// Replaces all placement fields while preserving visibility and batch identity.
+    /// Replaces all placement fields while preserving visibility and handle identity.
     /// Mesh and material must be unchanged. Edits coalesce through the sparse flush.
     pub fn set_instance_object(
         &mut self,
@@ -177,12 +206,12 @@ impl SceneGpu {
         object: SceneObject,
     ) -> Result<(), InstanceError> {
         let old = self.instances.get(handle)?.0;
+        self.validate_relief_placement(object)?;
         let before = self.caster_bounds(handle);
         self.instances.set_object(handle, object)?;
         if old.lod_distance_scale_millionths() != object.lod_distance_scale_millionths() {
             self.casters.global();
         } else if old != object {
-            // A changed caster leaves its old shadow in the cascades that hold it.
             let after = self.caster_bounds(handle);
             self.record_caster_change(before, after);
         }
@@ -260,17 +289,17 @@ impl SceneGpu {
         &mut self,
         context: &mut worldrunner_render_post::PrepareContext<'_>,
     ) -> Vec<InstanceWrite> {
-        let mut candidates = self.instance_history.borrow_mut();
+        let mut candidates = self.instance_history.write();
         candidates.clear();
         self.instances.flush_all(context, &mut candidates)
     }
 }
 
 impl SceneGpu {
-    /// CPU-only last-colour state. Capture prefixes and resource uploads never own this key.
-    pub(crate) fn instance_history_key(
-        &self,
-    ) -> worldrunner_render_gpu::submission::capture::WriteKey {
+    /// The write key for publishing the last submitted colour draw's instance state.
+    /// Include it in the colour suffix's capture contract. Capture prefixes and resource
+    /// uploads never own this key; [`Self::capture_write_keys`] lists their geometry writes.
+    pub fn instance_history_key(&self) -> worldrunner_render_gpu::submission::capture::WriteKey {
         crate::compositor::publication::key(&self.instance_history)
     }
 
@@ -286,7 +315,7 @@ impl SceneGpu {
         &self,
         owner: &worldrunner_render_gpu::submission::Publications,
     ) -> Result<(), worldrunner_render_gpu::submission::capture::WriteError> {
-        let candidates = self.instance_history.borrow().clone();
+        let candidates = self.instance_history.read().clone();
         if candidates.is_empty() {
             return Ok(());
         }
@@ -306,19 +335,22 @@ impl SceneGpu {
         context: &mut worldrunner_render_post::PrepareContext<'_>,
         frame: crate::frame::FrameUniform,
     ) {
-        *self.drawing_frame.borrow_mut() = Some((context.publications(), frame));
         let published = self.frame.clone();
         let committed_group = self.committed_frame_group.clone();
         let slot = self.decals.slot;
         let bytes = self.decals.prepare(&frame, &self.frame_buffer);
-        let group = self.decals.group();
+        let group = self.decals.binding();
+        *self.drawing_frame.write() = Some((context.publications(), frame, group.clone()));
         let counts = self.decal_counts.clone();
         let count = [super::decals::selected_count(&bytes), self.decals.count()];
         crate::compositor::publication::stage(context, &published.clone(), move || {
-            published.set(Some(frame));
-            counts.set(count);
-            *committed_group.borrow_mut() = (group, slot);
+            published.store(Some(frame));
+            counts.store(count);
+            *committed_group.write() = group;
         });
+        self.record_light_upload(slot);
+        self.local_lights
+            .stage(context, slot, self.decals.light_buffer());
         context.upload_buffer(&self.frame_buffer, 0, &frame.to_bytes());
         context.upload_buffer(
             self.decals.previous_buffer(),
@@ -333,30 +365,40 @@ impl SceneGpu {
     /// Whether the draw in progress belongs to the transaction that committed the frame.
     pub(super) fn drawing_in_transaction(&self) -> bool {
         self.drawing_frame
-            .borrow()
+            .read()
             .as_ref()
-            .is_some_and(|(owner, _)| {
+            .is_some_and(|(owner, _, _)| {
                 worldrunner_render_gpu::submission::Publications::current()
                     .is_some_and(|current| current.same_transaction(owner))
             })
     }
 
-    pub(super) fn drawing_frame_group(&self) -> wgpu::BindGroup {
+    fn with_frame_binding<T>(&self, read: impl FnOnce(&decals::FrameBinding) -> T) -> T {
         if self.drawing_in_transaction() {
-            self.decals.group()
+            read(
+                &self
+                    .drawing_frame
+                    .read()
+                    .as_ref()
+                    .expect("prepared frame")
+                    .2,
+            )
         } else {
-            self.committed_frame_group.borrow().0.clone()
+            read(&self.committed_frame_group.read())
         }
     }
 
-    /// The frame slot whose uniform the group [`drawing_frame_group`](Self::drawing_frame_group)
-    /// binds, which is the one the dynamic quads' draws bind their frame buffer from.
+    pub(super) fn drawing_frame_binding(&self) -> decals::FrameBinding {
+        self.with_frame_binding(Clone::clone)
+    }
+
+    pub(super) fn drawing_frame_group(&self) -> wgpu::BindGroup {
+        self.with_frame_binding(|binding| binding.group.clone())
+    }
+
+    /// The slot whose frame buffer the dynamic quads bind.
     pub(super) fn drawing_frame_slot(&self) -> usize {
-        if self.drawing_in_transaction() {
-            self.decals.slot
-        } else {
-            self.committed_frame_group.borrow().1
-        }
+        self.with_frame_binding(|binding| binding.slot)
     }
 }
 

@@ -103,7 +103,7 @@ fn render_center(context: &GpuContext, source: &str, level: u32, bias: f32) -> [
     });
     frame.unlit = true;
     frame.material_mip_bias = bias;
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let image = pass_color(context, &gpu, &layouts, source, "fs_sample");
     let center = usize::try_from((TARGET / 2 * TARGET + TARGET / 2) * 4).unwrap();
     [image[center], image[center + 1], image[center + 2]]

@@ -57,6 +57,8 @@ fn check_abandonment(depth_test: bool, clip_rect: Option<[u32; 4]>) {
             context.submission(),
             &std::sync::Arc::new(UiOverlay {
                 textures: vec![],
+                texture_indices: std::collections::BTreeMap::new(),
+                streams: vec![],
                 quads: vec![DynamicQuad {
                     overlay: true,
                     depth_test,
@@ -71,7 +73,7 @@ fn check_abandonment(depth_test: bool, clip_rect: Option<[u32; 4]>) {
         )
         .unwrap();
     let mut renderer = FrameRenderer::new(device);
-    renderer.prepare_scene_inputs(device, &scene);
+    renderer.prepare_scene_inputs(device, &scene).unwrap();
     let snapshot = depth_test
         .then(|| crate::water::snapshots::Snapshots::new(device, renderer.targets().config()));
     renderer
@@ -134,6 +136,8 @@ fn assert_submission(
         .prepare(context.device(), encode)
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
 }
 

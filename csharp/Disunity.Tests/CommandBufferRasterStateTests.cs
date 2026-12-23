@@ -7,6 +7,7 @@ using static GraphicsTestSupport;
 /// recorded in order and reaches the world when the buffer runs.</summary>
 internal static class CommandBufferRasterStateTests
 {
+    [ManagedTest("CommandBufferRasterStateTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 227)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -31,9 +32,9 @@ internal static class CommandBufferRasterStateTests
         buffer.DisableScissorRect();
         buffer.SetGlobalDepthBias(0f, 0f);
         Expect.Equal(4, buffer.commandCount, "each call records one command");
-        Expect.Equal(0, CommandWireReader.Take().Length, "nothing reaches the world before the buffer runs");
+        Expect.Equal(0, GraphicsProbe.Take().Length, "nothing reaches the world before the buffer runs");
         Graphics.ExecuteCommandBuffer(buffer);
-        var taken = CommandWireReader.Take();
+        var taken = GraphicsProbe.Take();
         Expect.That(
             new[] { "DepthBias bias=1.25 slope=2.5", "Scissor rect=(4 5.5 56 40.25)", "ScissorOff", "DepthBias bias=0 slope=0" }.SequenceEqual(taken),
             $"the records as the world holds them: {string.Join(" | ", taken)}");

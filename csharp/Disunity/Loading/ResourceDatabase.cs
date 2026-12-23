@@ -1,3 +1,4 @@
+using Stopwatch = System.Diagnostics.Stopwatch;
 using System.Reflection;
 using System.Text.Json;
 using UnityEngine;
@@ -32,15 +33,21 @@ internal sealed partial class ResourceDatabase
     // The player's input axes, absent from plans of projects without an input manager.
     private readonly JsonElement? _axes;
     private readonly Func<string, Assembly> _assemblies;
+    private readonly Func<string, byte[]?>? _playerFontBytes;
     private readonly Dictionary<int, Object> _built = new();
     // Script assets created by the load in progress, in creation order, waiting to activate.
     private readonly List<(int Index, ScriptableObject Asset)> _binding = new();
 
-    public ResourceDatabase(string planPath, Func<string, Assembly> assemblies)
+    public ResourceDatabase(string planPath, Func<string, Assembly> assemblies, bool startup = false,
+        Func<string, byte[]?>? playerFontBytes = null)
     {
         _directory = Path.GetDirectoryName(Path.GetFullPath(planPath))!;
         _assemblies = assemblies;
+        _playerFontBytes = playerFontBytes;
+        var start = Stopwatch.GetTimestamp();
         using var plan = JsonDocument.Parse(File.ReadAllBytes(planPath));
+        if (startup) HostingStartup.Report("resource_parse", start);
+        start = Stopwatch.GetTimestamp();
         foreach (var entry in plan.RootElement.GetProperty("entries").EnumerateArray())
         {
             var asset = entry.GetProperty("asset");
@@ -50,6 +57,7 @@ internal sealed partial class ResourceDatabase
         foreach (var asset in plan.RootElement.GetProperty("assets").EnumerateArray()) _assets.Add(asset.Clone());
         if (plan.RootElement.TryGetProperty("graphics", out var graphics)) _graphics = graphics.Clone();
         if (plan.RootElement.TryGetProperty("axes", out var axes)) _axes = axes.Clone();
+        if (startup) HostingStartup.Report("resource_build", start);
     }
 
     /// <summary>What the engine left out of the resources it built, one line each. Each is also logged as a
@@ -189,7 +197,7 @@ internal sealed partial class ResourceDatabase
         return asset.Str("type") switch
         {
             "TextAsset" => _built[index] = Text(asset),
-            "Font" => _built[index] = PlayerFonts.Build(asset),
+            "Font" => _built[index] = PlayerFonts.Build(asset, _playerFontBytes),
             "Texture2D" => _built[index] = Texture(asset),
             "Texture2DArray" => _built[index] = TextureArray(asset),
             "Cubemap" => _built[index] = Cube(asset),
@@ -245,9 +253,20 @@ internal sealed partial class ResourceDatabase
         return instance;
     }
 
-    private object Resolve(JsonProperty reference) => reference.Name switch
+    private object Resolve(JsonProperty reference, Type type) => reference.Name switch
     {
-        "$asset" => Asset(reference.Value.GetInt32()),
+        "$asset" => AssetReference(reference.Value.GetInt32(), type),
         var other => throw new SceneLoadException($"resource plans have no {other} references"),
     };
+
+    /// <summary>The asset a reference names, or for a component-typed field the matching component on the
+    /// prefab's root. Without that component the prefab itself is returned, so the binder reports the
+    /// mismatch as a difference and leaves that one field null instead of failing the whole load.</summary>
+    private Object AssetReference(int index, Type type)
+    {
+        var asset = Asset(index);
+        return asset is GameObject prefab && typeof(Component).IsAssignableFrom(type)
+            ? prefab.GetComponent(type) ?? asset
+            : asset;
+    }
 }

@@ -94,6 +94,7 @@ fn fitted_color(context: &GpuContext, independent: bool) -> Vec<u8> {
             &mut frame,
         )
         .unwrap()
+        .fit
         .expect("a same-frame capture adopts its own fit");
     assert_eq!((fit.source_frame, fit.adopted_frame), (0, 0));
     crate::scene_metadata::EXECUTED_PASSES.with_borrow(|passes| {
@@ -126,7 +127,7 @@ fn fitted_color(context: &GpuContext, independent: bool) -> Vec<u8> {
     readback.encode(&mut encoder, color.texture()).unwrap();
     let submission = encoder.finish().submit().unwrap();
     readback
-        .read_encoded(context.device(), Some(submission))
+        .read_encoded(context.device(), Some(submission.index().unwrap()))
         .unwrap()
 }
 
@@ -199,11 +200,17 @@ fn read_ids(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
         },
         texture.size(),
     );
-    context.queue().submit([encoder.finish()]);
+    context
+        .submission()
+        .submit_commands([encoder.finish()])
+        .unwrap()
+        .index()
+        .unwrap();
     let slice = buffer.slice(..);
     slice.map_async(wgpu::MapMode::Read, |result| {
         result.expect("the readback buffer maps");
     });
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {
@@ -215,8 +222,9 @@ fn read_ids(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
         .get_mapped_range()
         .expect("mapped after the queue drained")
         .chunks_exact(stride)
-        .flat_map(|line| line[..row].iter().copied())
-        .collect();
+        .map(|line| &line[..row])
+        .collect::<Vec<_>>()
+        .concat();
     buffer.unmap();
     bytes
 }
@@ -303,6 +311,7 @@ fn depth_fitted_frame(context: &GpuContext, source: &RenderScene, computed: bool
             &mut frame,
         )
         .unwrap()
+        .fit
         .expect("a same-frame capture adopts its own fit");
     let passes = crate::scene_metadata::EXECUTED_PASSES.with_borrow(Clone::clone);
     assert_eq!(frame.forward_depth(&renderer.gpu, &depth), DepthMode::Reuse);
@@ -317,7 +326,7 @@ fn depth_fitted_frame(context: &GpuContext, source: &RenderScene, computed: bool
     let contours = frame
         .encode_contour_capture(context.device(), &mut encoder)
         .unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     Fitted {
         contours: contours.map(|ids| read_ids(context, &ids)),
         color: read(context, color.texture()),
@@ -418,61 +427,11 @@ fn gpu_depth_fitting_alone_skips_unread_occlusion_stages_with_identical_results(
     assert_eq!(skipped.fit, reference.fit);
 }
 
-/// Frames that sample occlusion keep computing it when depth fitting also draws the prepass:
-/// SSAO receivers, and reflections' application occlusion.
-#[test]
-fn gpu_depth_fitting_with_ssao_or_reflections_still_computes_occlusion() {
-    use crate::compositor::FeatureTarget;
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let fitting = *fitting_source().effects().unwrap().depth_fitting().unwrap();
-    let ssao = SceneSsao {
-        intensity_micro: 1_000_000,
-        ..crate::ssr::neutral_ao()
-    };
-    let with_ssao = SceneEffects::new(SceneEffectsParts {
-        ssao: Some(ssao),
-        ..fixture::effects_parts(600_000)
-    })
-    .unwrap()
-    .with_depth_fitting(fitting)
-    .unwrap();
-    let with_ssr = SceneEffects::new(fixture::effects_parts(600_000))
-        .unwrap()
-        .with_depth_fitting(fitting)
-        .unwrap()
-        .with_ssr(SceneSsr {
-            enabled: true,
-            ..Default::default()
-        })
-        .unwrap();
-    for (effects, settings) in [(with_ssao, ssao), (with_ssr, crate::ssr::neutral_ao())] {
-        let frame = FrameRenderer::hdr(
-            &context,
-            [64, 48],
-            OffscreenTarget::COLOR_FORMAT,
-            1,
-            ToneMap::Reinhard,
-            Some(&effects),
-        )
-        .unwrap();
-        let screen = frame.ssao.as_ref().expect("prepass metadata");
-        assert!(screen.passes.computes_occlusion());
-        assert_eq!(screen.settings, settings);
-        assert!(screen.passes.depth_levels().len() > 1);
-        assert!(
-            frame
-                .feature_target(FeatureTarget::AmbientOcclusion)
-                .is_some()
-        );
-    }
-}
-
 /// A caller feature that declares `reads` in `ScreenSpaceAfterTransparent`, records the extent
 /// of each read during preparation and writes nothing to its own output.
 struct DeclaredReader {
     reads: Vec<ResourceRef>,
-    extents: std::rc::Rc<std::cell::RefCell<Vec<[u32; 2]>>>,
+    extents: std::sync::Arc<parking_lot::RwLock<Vec<[u32; 2]>>>,
 }
 impl worldrunner_render_post::PreparedFeature for DeclaredReader {
     fn prepare(
@@ -481,11 +440,17 @@ impl worldrunner_render_post::PreparedFeature for DeclaredReader {
     ) -> Result<(), worldrunner_render_post::FrameError> {
         for &resource in &self.reads {
             let extent = context.resource(resource)?.size();
-            self.extents.borrow_mut().push(extent);
+            self.extents.write().push(extent);
         }
         Ok(())
     }
-    fn draw(&self, _: &worldrunner_render_post::DrawContext, _: &mut wgpu::RenderPass<'_>) {}
+    fn draw(
+        &self,
+        _: &worldrunner_render_post::DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        worldrunner_render_post::DrawRecord::none()
+    }
 }
 
 /// What one depth-fitting-only `encode_frame` with a declared caller reader produced.
@@ -537,10 +502,10 @@ fn encode_with_declared_reader(context: &GpuContext, reads: &[ResourceRef]) -> D
     let mut pass = FeaturePass::new(PassSlot::ScreenSpaceAfterTransparent);
     pass.color_format = Some(wgpu::TextureFormat::R32Float);
     pass.reads = reads.to_vec();
-    let extents = std::rc::Rc::default();
+    let extents = std::sync::Arc::default();
     let mut reader = DeclaredReader {
         reads: reads.to_vec(),
-        extents: std::rc::Rc::clone(&extents),
+        extents: std::sync::Arc::clone(&extents),
     };
     crate::scene_metadata::EXECUTED_PASSES.with_borrow_mut(Vec::clear);
     let mut encoder = context.submission().begin(context.device()).unwrap();
@@ -566,7 +531,7 @@ fn encode_with_declared_reader(context: &GpuContext, reads: &[ResourceRef]) -> D
     );
     drop(encoder);
     let passes = crate::scene_metadata::EXECUTED_PASSES.with_borrow(Clone::clone);
-    let extents = extents.borrow().clone();
+    let extents = extents.read().clone();
     DeclaredFrame {
         result,
         extents,

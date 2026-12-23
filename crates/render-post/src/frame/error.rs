@@ -3,6 +3,8 @@ use super::{PassEntry, PreparedRefusal, ResourceRef};
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum FrameError {
+    #[error("stock blended meshes require RendererConfiguration::mesh_alpha")]
+    MeshAlphaNotConfigured,
     #[error("streaming terrain already prepared for a different view in this transaction")]
     StreamingSelectionConflict,
     #[error("{feature} preparation failed: {reason}")]
@@ -49,12 +51,6 @@ pub enum FrameError {
     /// A pass reads the depth that Opaque draws with before a prepass or Opaque has written it.
     #[error("pass {pass} reads {resource:?} before the opaque depth is complete")]
     IncompleteDepth {
-        pass: PassEntry,
-        resource: ResourceRef,
-    },
-    /// A geometry pass attaches a texture that operations groups write.
-    #[error("pass {pass} attaches {resource:?}, which operations write; passes may only read it")]
-    OffscreenWrite {
         pass: PassEntry,
         resource: ResourceRef,
     },

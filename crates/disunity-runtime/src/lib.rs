@@ -1,16 +1,20 @@
 //! The CoreCLR host for Disunity: boots a configured .NET runtime, loads the
-//! managed assemblies through hostfxr, and drives one shared
-//! `worldrunner_disunity_ffi` image for both sides of the boundary.
+//! managed assemblies through hostfxr, and drives the engine image of the
+//! process for both sides of the boundary.
 //!
-//! The single-image rule is structural: this crate never links the
-//! `worldrunner-disunity-ffi` rlib. All engine-store access goes through the
-//! same cdylib the C# `DllImport`s resolve to, so C# and Rust observe one
-//! object table instead of two divergent copies.
+//! The single-image rule is structural: this crate links the
+//! `worldrunner-disunity-ffi` rlib and calls its functions directly, and the
+//! executable that links this crate exports those functions dynamically. The
+//! managed side binds its `DllImport`s to the executable itself
+//! (`NativeLibrary.GetMainProgramHandle`), so C# and Rust observe one object
+//! table in one image. An executable that boots a host needs the link argument
+//! for dynamic export; see the `build.rs` of `play` and of this crate.
 
 mod file_reads;
 mod file_reads_bridge;
 #[cfg(test)]
 mod file_reads_tests;
+mod hostfxr_path;
 #[cfg(test)]
 mod textures_tests;
 
@@ -18,7 +22,6 @@ use std::ffi::CString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use libloading::Library;
 mod gpu_assets;
 mod gpu_flush;
 mod gpu_reads;
@@ -26,24 +29,51 @@ mod graphics_snapshot;
 mod managed_entrypoints;
 pub mod monotonic;
 pub mod signal_stack;
+mod update_profile;
 
 use managed_entrypoints::ManagedBridge;
 
-#[path = "native.g.rs"]
-pub mod native;
 pub use gpu_flush::{GpuFlush, GpuFlushHandler};
 pub use gpu_reads::{GpuComputeBuffer, GpuComputeShader, GpuKernel, GpuScope, GpuShader};
 pub use monotonic::KernelMonotonic;
 pub use native::DisunityErrorReason;
 pub use native::DisunityObjectState;
+use worldrunner_disunity_ffi as ffi;
+/// The ABI's records and error reasons: the types of the engine image this process runs.
+pub use worldrunner_disunity_ffi::records as native;
+
 use native::{DisunityAdvance, DisunityResult};
+
+/// The stored assets available to an offscreen frame, whether read between frames or during a
+/// managed GPU flush.
+pub trait StoredAssetReader {
+    /// The channels stored under mesh `identity`, or `None` when the managed engine stored none or
+    /// when the stored generation is still `known_generation`, so an unchanged mesh costs no copy.
+    /// A stored generation is at least 1, so a `known_generation` of 0 always gets the channels.
+    fn mesh_channels_since(
+        &self,
+        identity: u64,
+        known_generation: u64,
+    ) -> Result<Option<MeshChannels>, HostError>;
+
+    /// The texture stored under renderer `identity`, or `None` when the managed engine stored no
+    /// such texture or its generation is still `known_generation`, so an unchanged texture costs no
+    /// byte copy.
+    fn player_texture(
+        &self,
+        identity: u64,
+        known_generation: u64,
+    ) -> Result<Option<PlayerTexture>, HostError>;
+
+    /// The sampler of the texture stored under renderer `identity`, or `None` when the managed
+    /// engine stored no such texture. Compare `generation` with the one held to see a change.
+    fn texture_sampler(&self, identity: u64) -> Result<Option<TextureSampler>, HostError>;
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum HostError {
-    #[error("disunity ffi library not found at the configured path: {0}")]
-    FfiNotFound(String),
-    #[error("native symbol {0} missing from the disunity ffi library")]
-    MissingSymbol(String),
+    #[error("the running executable, which is the engine image, cannot be resolved: {0}")]
+    EngineImage(String),
     #[error("managed assembly or runtime configuration not found: {0}")]
     ManagedArtifactsMissing(PathBuf),
     #[error("a managed host is already active in this process")]
@@ -66,16 +96,12 @@ pub enum HostError {
         "texture {identity} is stored with dimension code {dimension}, which this host does not know"
     )]
     TextureShape { identity: u64, dimension: u32 },
-    #[error("ABI revision mismatch: expected {expected}, got {actual}")]
-    AbiRevision { expected: u32, actual: u32 },
     #[error("managed callback failed: {0}")]
     Managed(String),
     #[error("native file reader startup failed: {0}")]
     FileReads(#[source] std::io::Error),
     #[error("no slice world is loaded")]
     NoWorld,
-    #[error("the graphics snapshot from the engine image is unreadable: {0}")]
-    Snapshot(worldrunner_world_simulation::graphics::snapshot_wire::WireError),
 }
 
 static CLAIMED: AtomicBool = AtomicBool::new(false);
@@ -99,11 +125,12 @@ impl Drop for HostClaim {
 
 /// Explicit application boundary. The bridge must expose the unmanaged `Run`,
 /// `WorldHandle`, `Unload`, `Dispatch`, `Error`, `ReadPosition`,
-/// `ConfigureNativeLibrary`, `TokenAlloc`, `TokenFree`, and `TokenLive` methods.
+/// `ConfigureNativeLibrary`, `TokenAlloc`, `TokenFree`, and `TokenLive` methods. It may also expose
+/// `RenderFrame`, `SetScreen`, the update timings and `MainProgramExport`, which
+/// [`DisunityHost::main_program_exports`] asks.
 /// `Run` receives a UTF-8 fixture path; no application assembly is selected implicitly.
 #[derive(Clone, Debug)]
 pub struct ManagedHostConfig {
-    pub ffi_library: PathBuf,
     pub runtime_config: PathBuf,
     pub assembly: PathBuf,
     pub bridge_type: String,
@@ -116,11 +143,6 @@ impl ManagedHostConfig {
                 return Err(HostError::ManagedArtifactsMissing(path.clone()));
             }
         }
-        if !self.ffi_library.is_file() {
-            return Err(HostError::FfiNotFound(
-                self.ffi_library.display().to_string(),
-            ));
-        }
         if self.bridge_type.trim().is_empty() {
             return Err(HostError::Hostfxr(
                 "bridge type must be explicit and nonempty".into(),
@@ -130,39 +152,12 @@ impl ManagedHostConfig {
     }
 }
 
-fn load_ffi_image(config: &ManagedHostConfig) -> Result<Library, HostError> {
-    // SAFETY: the caller explicitly selects a trusted native engine library.
-    unsafe {
-        Library::new(&config.ffi_library).map_err(|error| HostError::FfiNotFound(error.to_string()))
-    }
-}
-
-macro_rules! symbol {
-    ($lib:expr, $name:literal) => {{
-        const NAME: &[u8] = $name;
-        unsafe {
-            *$lib
-                .get(NAME)
-                .map_err(|_| HostError::MissingSymbol(String::from_utf8_lossy(NAME).into_owned()))?
-        }
-    }};
-}
-
 /// One booted host. One CLR exists per process, so hosts create exactly one
 /// and run any number of slice lifecycles through it.
 pub struct DisunityHost {
-    _library: Library,
-    advance: unsafe extern "C" fn(u64, u64, u64, *mut DisunityAdvance) -> DisunityResult,
-    resume:
-        unsafe extern "C" fn(u64, u64, u32, *const u8, u32, *mut DisunityAdvance) -> DisunityResult,
-    error_take: unsafe extern "C" fn(u64, *mut native::DisunityBuffer) -> DisunityResult,
-    buffer_copy: unsafe extern "C" fn(u64, *mut u8, u32, *mut u32) -> DisunityResult,
-    buffer_free: unsafe extern "C" fn(u64) -> DisunityResult,
-    callback_check: unsafe extern "C" fn(u64, u64) -> DisunityResult,
-    set_position: unsafe extern "C" fn(u64, u64, f32, f32, f32) -> DisunityResult,
-    export_objects:
-        unsafe extern "C" fn(u64, *mut DisunityObjectState, u32, *mut u32) -> DisunityResult,
-    store_statistics: unsafe extern "C" fn(*mut u64, *mut u64) -> DisunityResult,
+    boot_times: [std::time::Duration; 2],
+    first_dispatch: Option<std::time::Duration>,
+    measure_dispatch: bool,
     bridge: ManagedBridge,
     file_reads: Option<file_reads_bridge::FileReadBridge>,
     /// The world of the in-flight slice run; cleared by [`DisunityHost::unload_slice`].
@@ -179,8 +174,8 @@ pub struct DisunityHost {
 }
 
 impl DisunityHost {
-    /// Loads the ffi image, boots .NET from the slice assembly's
-    /// runtimeconfig, and binds the slice's `[UnmanagedCallersOnly]` entries.
+    /// Boots .NET from the slice assembly's runtimeconfig on this executable's engine image, and
+    /// binds the slice's `[UnmanagedCallersOnly]` entries.
     ///
     /// The configuration must identify trusted native and managed code.
     /// Only one host may own the process-wide managed bridge at a time.
@@ -188,33 +183,19 @@ impl DisunityHost {
         config.validate()?;
         signal_stack::release_small_signal_stack();
         let claim = HostClaim::acquire()?;
-        let library = load_ffi_image(config)?;
-        // SAFETY: symbols resolve against the explicitly configured ABI library.
-        let export_objects = symbol!(library, b"disunity_world_export_objects\0");
-        let store_statistics = symbol!(library, b"disunity_store_statistics\0");
-        let version: unsafe extern "C" fn(*mut u32) -> DisunityResult =
-            symbol!(library, b"disunity_abi_version\0");
-        let mut revision = 0;
-        let result = unsafe { version(&mut revision) };
-        if result.code != 0 {
-            return Err(HostError::Abi(result.code));
-        }
-        check_revision(revision)?;
-        let bridge = ManagedBridge::load(config)?;
-        bridge.configure(config)?;
+        // The managed side binds its imports to this executable's exports, which exist only when
+        // the linker kept the whole ABI; referencing the pin table is what keeps it.
+        std::hint::black_box(ffi::pinned_export_count());
+        let start = std::time::Instant::now();
+        let (bridge, hostfxr) = ManagedBridge::load(config)?;
+        bridge.configure()?;
+        let boot_times = [hostfxr, start.elapsed().saturating_sub(hostfxr)];
         let file_reads = file_reads_bridge::FileReadBridge::attach(config)?;
 
         Ok(Self {
-            advance: symbol!(library, b"disunity_world_advance\0"),
-            resume: symbol!(library, b"disunity_world_resume\0"),
-            error_take: symbol!(library, b"disunity_error_take\0"),
-            buffer_copy: symbol!(library, b"disunity_buffer_copy\0"),
-            buffer_free: symbol!(library, b"disunity_buffer_free\0"),
-            callback_check: symbol!(library, b"disunity_callback_check\0"),
-            set_position: symbol!(library, b"disunity_transform_set_position\0"),
-            _library: library,
-            export_objects,
-            store_statistics,
+            boot_times,
+            first_dispatch: None,
+            measure_dispatch: true,
             bridge,
             file_reads: Some(file_reads),
             world: None,
@@ -224,6 +205,22 @@ impl DisunityHost {
             _claim: claim,
             _thread_affinity: std::marker::PhantomData,
         })
+    }
+
+    /// Wall durations for hostfxr initialization and managed bridge binding/configuration.
+    pub fn boot_times(&self) -> [std::time::Duration; 2] {
+        self.boot_times
+    }
+
+    /// Wall duration of the first scheduler/managed callback batch, before rendering.
+    pub fn first_dispatch_time(&self) -> Option<std::time::Duration> {
+        self.first_dispatch
+    }
+
+    /// The ABI handle of the world of the in-flight slice run, or `None` when no slice is loaded.
+    #[must_use]
+    pub fn world_handle(&self) -> Option<u64> {
+        self.world
     }
 
     /// Loads a world and builds the slice from `fixture`; the world stays
@@ -252,47 +249,9 @@ impl DisunityHost {
         }
         self.world = Some(unsafe { (self.bridge.world_handle)() });
         self.last_mesh_objects = 0;
+        self.first_dispatch = None;
+        self.measure_dispatch = true;
         Ok(())
-    }
-
-    /// Advances the native scheduler, releasing the ABI call before managed dispatch.
-    pub fn advance(&mut self, numerator: u64, denominator: u64) -> Result<(), HostError> {
-        let world = self.world.ok_or(HostError::NoWorld)?;
-        let mut work = DisunityAdvance::default();
-        let mut result = unsafe { (self.advance)(world, numerator, denominator, &mut work) };
-        let mut failure = None;
-        while result.code == 0 && work.kind == 1 {
-            let code = unsafe { (self.bridge.dispatch)(work.script, work.message) };
-            let message = if code == 0 {
-                String::new()
-            } else {
-                self.bridge.failure()
-            };
-            if failure.is_none() && code != 0 {
-                failure = Some(message.clone());
-            }
-            result = unsafe { (self.callback_check)(world, work.ticket) };
-            if result.code != 0 {
-                break;
-            }
-            result = unsafe {
-                (self.resume)(
-                    world,
-                    work.ticket,
-                    u32::from(code != 0),
-                    message.as_ptr(),
-                    u32::try_from(message.len()).map_err(|_| HostError::Abi(2))?,
-                    &mut work,
-                )
-            };
-        }
-        if let Some(message) = failure {
-            return Err(HostError::Managed(message));
-        }
-        if result.code != 0 {
-            return Err(self.native_error(result));
-        }
-        self.render_frame()
     }
 
     /// Asks the managed side to render the frame the world just advanced. The managed host calls
@@ -311,16 +270,22 @@ impl DisunityHost {
 
     fn native_error(&self, result: DisunityResult) -> HostError {
         let mut owned = native::DisunityBuffer::default();
-        let taken = unsafe { (self.error_take)(self.world.unwrap_or(0), &mut owned) };
+        let taken =
+            unsafe { ffi::buffers::disunity_error_take(self.world.unwrap_or(0), &mut owned) };
         if taken.code != 0 {
             return HostError::Abi(taken.code);
         }
         let mut bytes = vec![0; owned.length as usize];
         let mut written = 0;
         let copied = unsafe {
-            (self.buffer_copy)(owned.handle, bytes.as_mut_ptr(), owned.length, &mut written)
+            ffi::buffers::disunity_buffer_copy(
+                owned.handle,
+                bytes.as_mut_ptr(),
+                owned.length,
+                &mut written,
+            )
         };
-        let freed = unsafe { (self.buffer_free)(owned.handle) };
+        let freed = ffi::buffers::disunity_buffer_free(owned.handle);
         if copied.code != 0 || freed.code != 0 || written != owned.length {
             return HostError::Abi(2);
         }
@@ -334,7 +299,9 @@ impl DisunityHost {
     /// Mutates the very same native object used by managed wrappers.
     pub fn set_position(&mut self, object: u64, value: [f32; 3]) -> Result<(), HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        let result = unsafe { (self.set_position)(world, object, value[0], value[1], value[2]) };
+        let result = unsafe {
+            ffi::abi::disunity_transform_set_position(world, object, value[0], value[1], value[2])
+        };
         if result.code == 0 {
             Ok(())
         } else {
@@ -358,7 +325,9 @@ impl DisunityHost {
         let world = self.world.ok_or(HostError::NoWorld)?;
         let mut written = 0_u32;
         // SAFETY: capacity-probe call with a null buffer; written is a valid out-ptr.
-        let code = unsafe { (self.export_objects)(world, std::ptr::null_mut(), 0, &mut written) };
+        let code = unsafe {
+            ffi::abi::disunity_world_export_objects(world, std::ptr::null_mut(), 0, &mut written)
+        };
         if code.code != 0 {
             return Err(HostError::Abi(code.code));
         }
@@ -375,8 +344,14 @@ impl DisunityHost {
         ];
         let mut filled = 0_u32;
         // SAFETY: states has `written` rows; filled is a valid out-ptr.
-        let code =
-            unsafe { (self.export_objects)(world, states.as_mut_ptr(), written, &mut filled) };
+        let code = unsafe {
+            ffi::abi::disunity_world_export_objects(
+                world,
+                states.as_mut_ptr(),
+                written,
+                &mut filled,
+            )
+        };
         if code.code != 0 || filled != written {
             return Err(HostError::Abi(code.code));
         }
@@ -402,10 +377,8 @@ impl DisunityHost {
 
     /// Live and allocated world-slot counts, the soak drain check.
     pub fn store_statistics(&self) -> (u64, u64) {
-        let (mut live, mut allocated) = (0_u64, 0_u64);
-        // SAFETY: both out-pointers are valid stack locals.
-        unsafe { (self.store_statistics)(&mut live, &mut allocated) };
-        (live, allocated)
+        let (live, allocated) = ffi::store_statistics();
+        (live as u64, allocated as u64)
     }
 
     /// Managed-side live token count, a genuine Rust-to-C# read.
@@ -429,15 +402,6 @@ impl Drop for DisunityHost {
     }
 }
 
-fn check_revision(actual: u32) -> Result<(), HostError> {
-    let expected = native::DISUNITY_ABI_VERSION;
-    if actual == expected {
-        Ok(())
-    } else {
-        Err(HostError::AbiRevision { expected, actual })
-    }
-}
-
 fn decode_reason(reason: u64) -> DisunityErrorReason {
     use DisunityErrorReason as R;
     match reason {
@@ -458,49 +422,22 @@ fn decode_reason(reason: u64) -> DisunityErrorReason {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use std::mem::{align_of, offset_of, size_of};
-
-    use super::{DisunityObjectState, DisunityResult};
-
-    #[test]
-    fn accepts_only_the_generated_revision() {
-        let current = super::native::DISUNITY_ABI_VERSION;
-        assert!(super::check_revision(current).is_ok());
-        for other in [0, current.wrapping_sub(1), current.wrapping_add(1)] {
-            assert!(super::check_revision(other).is_err(), "{other}");
-        }
-    }
-
-    #[test]
-    fn dynamically_loaded_native_types_match_the_abi_layout() {
-        assert_eq!(size_of::<DisunityResult>(), 16);
-        assert_eq!(align_of::<DisunityResult>(), 8);
-        assert_eq!(offset_of!(DisunityResult, code), 0);
-        assert_eq!(offset_of!(DisunityResult, detail), 8);
-        assert_eq!(size_of::<DisunityObjectState>(), 32);
-        assert_eq!(align_of::<DisunityObjectState>(), 8);
-        assert_eq!(offset_of!(DisunityObjectState, object), 0);
-        assert_eq!(offset_of!(DisunityObjectState, x), 8);
-        assert_eq!(offset_of!(DisunityObjectState, y), 12);
-        assert_eq!(offset_of!(DisunityObjectState, z), 16);
-        assert_eq!(offset_of!(DisunityObjectState, rotation_y_radians), 20);
-        assert_eq!(offset_of!(DisunityObjectState, material_slot), 24);
-    }
-}
-
 mod sprites;
 
 mod input;
+mod main_program;
 mod mesh_channels;
 mod meshes;
 mod presentation;
+mod presentation_camera;
 mod presentation_lights;
 mod presentation_ui;
 mod textures;
 
 pub use mesh_channels::{MeshChannel, MeshChannels, MeshRange};
 pub use meshes::{MeshObjectView, MeshRun, MeshSlot, PlayerMesh};
+pub use presentation::{
+    PrepareProfile, PreparedPresentation, PresentationBase, PresentationExport,
+};
 pub use presentation_lights::PresentationLight;
 pub use textures::{PlayerTexture, TextureDimension, TextureSampler};

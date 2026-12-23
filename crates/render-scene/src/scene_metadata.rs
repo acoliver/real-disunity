@@ -9,13 +9,13 @@ use crate::{frame::FrameUniform, renderer::ScenePipelines};
 pub(crate) use geometry::pipelines;
 #[cfg(test)]
 pub(crate) use geometry::pipelines_from_sources;
-#[cfg(test)]
 pub(crate) use geometry::sources;
 #[cfg(test)]
 pub(crate) use output::single_fragment;
 pub(crate) use output::{MERGED_MARKER, MetadataOutput};
 #[cfg(test)]
 pub(crate) use test_hooks::record_pass;
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_plan::SceneSsao;
 use worldrunner_render_post::{FrameError, PrepareContext};
 
@@ -67,14 +67,14 @@ impl SceneMetadata {
     /// run only for a feature that declares a read of them.
     pub fn depth_only(
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        authority: &SubmissionAuthority,
         size: [u32; 2],
     ) -> Result<Self, FrameError> {
         Self::build(
             device,
             size,
             crate::ssr::neutral_ao(),
-            Some(crate::ssao::passes::neutral_occlusion(device, queue)),
+            Some(crate::ssao::passes::neutral_occlusion(device, authority)),
         )
     }
 

@@ -27,36 +27,45 @@
 //! `SRPDefaultUnlit` and left out of the rest.
 
 use std::cmp::Ordering;
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 use glam::Vec3;
 use worldrunner_render_program::ids::RendererId;
 use worldrunner_render_program::layers::PropertyLayer;
+use worldrunner_render_program::unity::offscreen::frame::Attachments;
 use worldrunner_render_program::unity::offscreen::frame::DrawList;
+use worldrunner_render_program::unity::offscreen::frame::DrawRaster;
 use worldrunner_render_program::unity::offscreen::frame::Instances;
 use worldrunner_render_program::unity::offscreen::frame::ListDraw;
 use worldrunner_render_program::unity::offscreen::frame::Record;
 use worldrunner_render_program::unity::shader::PassSelector;
 use worldrunner_render_program::unity::shader::tag_values_match;
-use worldrunner_world_simulation::graphics::RendererListDesc;
 use worldrunner_world_simulation::graphics::RendererView;
+use worldrunner_world_simulation::graphics::{RendererListDesc, RendererMesh};
 use worldrunner_world_simulation::shadows::CASTS_NO_SHADOW;
 use worldrunner_world_simulation::shadows::SHADOWS_ONLY;
 
 use super::bounds::enclosing_sphere;
 use super::bounds::outside_planes;
 use super::bounds::touches_sphere;
-use super::builtins::view_layer;
+use super::census_text;
 use super::frame::LIST_UNTAGGED_LIGHT_MODE;
 use super::frame::Mapper;
 use super::frame::PASS_TAG;
 use super::frame::RendererSkip;
 use super::frame::ShaderInfo;
 use super::frame::Skip;
-use super::frame::fills_target;
 use super::light_data::MainLight;
-use super::light_data::item_values;
+use super::light_data::has_layer;
+use super::light_data::item_layer;
+use super::light_data::item_lit;
+use super::record_set::RecordSet;
 use super::script::Culled;
+
+mod retained;
+use retained::RetainedInputs;
 
 /// The `LightMode` value of the passes that draw a shadow caster into a shadow map. The names of
 /// the passes of the Old World player's shaders come from the decoded pass tags, which the report
@@ -79,6 +88,27 @@ const SHADOWS_ONLY_LEFT_OUT: &str = "casts shadows only";
 /// mesh and procedural draws. It follows from the clip-space Y the stages write (see
 /// `camera::clip_from_gl`).
 pub(super) const IMAGE_FRONT_FACE: wgpu::FrontFace = wgpu::FrontFace::Ccw;
+
+/// The lit pattern of a main light over every layer, in two halves: the
+/// ordinary-layer pattern and the rendering-layer pattern. The pattern is
+/// a function of the picked light's culling and rendering masks, so a
+/// change to either changes the key.
+fn main_key(main: &MainLight) -> (bool, u32, u32) {
+    let mut ordinary = 0u32;
+    let mut rendering = 0u32;
+    for layer in 0..32u32 {
+        if main.affects(layer).is_some_and(|lit| lit) {
+            ordinary |= 1u32 << layer;
+        }
+        if main
+            .affects_rendering_layer(layer, u32::MAX)
+            .is_some_and(|lit| lit)
+        {
+            rendering |= 1u32 << layer;
+        }
+    }
+    (main.affects(0).is_some(), ordinary, rendering)
+}
 
 impl ShaderInfo {
     /// Whether a pass of the shader has the `LightMode` value `mode`, by the rule that selects
@@ -112,14 +142,22 @@ pub(super) fn list_pass_selector(tags: &[String]) -> PassSelector {
 }
 
 /// One draw a list is going to make, before it is ordered.
-struct Candidate {
+pub(in crate::offscreen) struct Candidate {
     renderer: usize,
     slot: usize,
     queue: i32,
     /// The renderer's sorting layer id and order within it.
     sorting: (i32, i32),
     distance: f32,
-    tag: String,
+}
+
+struct DrawingFilter<'a> {
+    layers: u32,
+    rendering_layers: u32,
+    queues: std::ops::RangeInclusive<i32>,
+    pass_tags: &'a [String],
+    /// The tag an override material's draws are counted under, built once for the list.
+    override_tag: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -138,142 +176,270 @@ impl<'a> Mapper<'a> {
     pub(super) fn cull(&mut self, record: usize, id: u64, mask: u32, planes: &[[f32; 4]]) {
         let snapshot = self.snapshot;
         let candidates = snapshot.record_renderers(record).unwrap_or_default();
+        let candidate_inputs: Vec<(usize, Option<u64>)> = candidates
+            .iter()
+            .map(|&index| {
+                let index = index as usize;
+                (index, snapshot.renderer_revisions.get(index).copied())
+            })
+            .collect();
+        if let Some(held) = self.storage.retained_culls.get(&id)
+            && held.record == record
+            && held.mask == mask
+            && held.planes.len() == planes.len()
+            && held.planes.iter().zip(planes).all(|(held, plane)| {
+                held.iter()
+                    .zip(plane)
+                    .all(|(held, current)| held.to_bits() == current.to_bits())
+            })
+            && held.candidates == candidate_inputs
+        {
+            let report = &mut self.report.lists;
+            report.culls += 1;
+            report.kept += held.kept;
+            report.out_by_planes += held.out_by_planes;
+            self.script.culls.insert(id, Arc::clone(&held.culled));
+            self.script.cull_masks.insert(id, mask);
+            return;
+        }
         let mut by_planes = 0;
         let mut culled = Culled::default();
         for &index in candidates {
             let index = index as usize;
             let view = &snapshot.renderers[index];
-            if !planes.is_empty() && outside_planes(planes, &self.corners_of(view)) {
+            if !planes.is_empty() && {
+                let (corners, held) = self.corners_of(view);
+                outside_planes(planes, &corners[..held])
+            } {
                 by_planes += 1;
                 culled.outside_view.push(index);
             } else {
                 culled.kept.push(index);
             }
         }
+        let kept = culled.kept.len();
         let report = &mut self.report.lists;
         report.culls += 1;
-        report.kept += culled.kept.len();
+        report.kept += kept;
         report.out_by_planes += by_planes;
-        self.script.culls.insert(id, Arc::new(culled));
+        self.storage.retained_culls.insert(
+            id,
+            super::frame::storage::RetainedCull {
+                record,
+                mask,
+                planes: planes.to_vec(),
+                candidates: candidate_inputs,
+                culled: Arc::new(culled),
+                kept,
+                out_by_planes: by_planes,
+            },
+        );
+        let culled = Arc::clone(&self.storage.retained_culls[&id].culled);
+        self.script.culls.insert(id, culled);
         self.script.cull_masks.insert(id, mask);
     }
 
     /// The corners of the box of the renderer's mesh in the world, or the point its matrix places
     /// it at.
-    fn corners_of(&self, view: &RendererView) -> Vec<Vec3> {
-        match self.available.bounds.get(&view.mesh) {
-            Some(bounds) => bounds.corners(&view.local_to_world).to_vec(),
-            None => vec![origin_of(view)],
+    fn corners_of(&self, view: &RendererView) -> ([Vec3; 8], usize) {
+        match self
+            .available
+            .mesh_identity(view)
+            .and_then(|mesh| self.meshes.bounds(mesh))
+        {
+            Some(bounds) => (bounds.corners(&view.local_to_world), 8),
+            None => ([origin_of(view); 8], 1),
         }
     }
 
     /// Makes renderer `index` of the snapshot part of the frame when no camera did.
     pub(super) fn list_renderer(&mut self, index: usize) -> Result<(), RendererSkip> {
-        if let Some(known) = self.script.renderers.get(&index) {
-            return *known;
+        if let Some(known) = self.script.renderers.get(index).copied().flatten() {
+            return known;
         }
         let snapshot = self.snapshot;
-        let result = match self.renderer(&snapshot.renderers[index]) {
-            Ok(renderer) => {
-                self.frame
-                    .renderers
-                    .insert(RendererId(index as u64), renderer);
-                Ok(())
-            }
-            Err(skip) => {
-                *self.report.renderers_skipped.entry(skip).or_default() += 1;
-                Err(skip)
-            }
-        };
-        self.script.renderers.insert(index, result);
+        if self.script.renderers.len() < snapshot.renderers.len() {
+            self.script.renderers.resize(snapshot.renderers.len(), None);
+        }
+        let mut cache = std::mem::take(&mut self.renderer_cache);
+        let mapped = self.reused_renderer(
+            cache.get_mut(index),
+            self.renderer_id(index),
+            &snapshot.renderers[index],
+        );
+        self.renderer_cache = cache;
+        if let Err(skip) = mapped {
+            *self.report.renderers_skipped.entry(skip).or_default() += 1;
+        }
+        let result = mapped;
+        self.script.renderers[index] = Some(result);
         result
     }
 
     /// Notes a list for the draw record that names it.
     pub(super) fn create_list(&mut self, id: u64, desc: &RendererListDesc) {
         self.report.lists.created += 1;
-        self.script.lists.insert(id, desc.clone());
+        self.script.lists.insert(id, Arc::new(desc.clone()));
     }
 
     /// Resolves list `id` at this place in the frame into a draw record.
-    pub(super) fn draw_list(&mut self, id: u64) -> Result<Vec<Record>, Skip> {
+    pub(super) fn draw_list(&mut self, id: u64) -> Result<RecordSet, Skip> {
+        let started = crate::update_timing::Profile::enabled().then(Instant::now);
+        let result = self.draw_list_inner(id);
+        if let Some(started) = started {
+            self.report.renderer_list_ns += started.elapsed().as_nanos();
+            self.report.renderer_list_calls += 1;
+        }
+        result
+    }
+
+    fn draw_list_inner(&mut self, id: u64) -> Result<RecordSet, Skip> {
         let desc = self
             .script
             .lists
             .get(&id)
-            .cloned()
+            .map(Arc::clone)
             .ok_or(Skip::UnknownList)?;
-        let (RendererListDesc::Draw { cull, .. } | RendererListDesc::Shadow { cull, .. }) = &desc;
+        let (RendererListDesc::Draw { cull, .. } | RendererListDesc::Shadow { cull, .. }) = &*desc;
         let culled = self
             .script
             .culls
             .get(cull)
             .map(Arc::clone)
             .ok_or(Skip::UnknownList)?;
-        let (target, raster) = self.draw_target()?;
+        let raster = self.draw_target()?;
         let (values, eye) = self.current_view()?;
+        let target = self.script.target.clone().ok_or(Skip::UnboundTarget)?;
         let mask = self.script.cull_masks.get(cull).copied().unwrap_or(0);
-        let main = MainLight::picked_by(&self.snapshot.lights, mask);
-        let draws = match &desc {
+        let main = self.light_memo.main_light(&self.snapshot.lights, mask);
+        let inputs = RetainedInputs {
+            position: self.storage.retained_list_position,
+            desc: &desc,
+            culled: &culled,
+            mask,
+            target: &target,
+            raster: &raster,
+            values: &values,
+            eye,
+            main: &main,
+        };
+        self.storage.retained_list_position += 1;
+        if let Some(hit) = self.retained_hit(&inputs) {
+            return Ok(hit);
+        }
+        let counts_before = self.list_counts_snapshot();
+        let draws = match &*desc {
             RendererListDesc::Draw { .. } => self.draw_items(&culled.kept, &desc, (eye, &main)),
             RendererListDesc::Shadow { .. } => self.shadow_items(&culled, &desc, &main),
         };
-        let lists = &mut self.report.lists;
+        let mut counts = self.list_counts_delta(counts_before);
         if draws.is_empty() {
-            lists.empty += 1;
-            return Ok(Vec::new());
-        }
-        if matches!(desc, RendererListDesc::Shadow { .. }) {
-            lists.shadow_drawn += 1;
+            self.report.lists.empty += 1;
+            counts.empty = true;
+        } else if matches!(*desc, RendererListDesc::Shadow { .. }) {
+            self.report.lists.shadow_drawn += 1;
+            counts.shadow_drawn = true;
         } else {
-            lists.drawn += 1;
+            self.report.lists.drawn += 1;
+            counts.drawn = true;
         }
-        Ok(vec![Record::Draws(Arc::new(DrawList {
-            raster,
-            target,
-            values,
-            front_face: IMAGE_FRONT_FACE,
-            draws,
-        }))])
+        let list = self.retain_list(&inputs, counts, draws);
+        if list.draws.is_empty() {
+            Ok(RecordSet::None)
+        } else {
+            Ok(RecordSet::One(Record::Draws(list)))
+        }
     }
 
-    /// The values of the view the draws at this place use, and where its eye is: the camera the
-    /// script set up, with the view and projection it set last, or no values before any setup. A
-    /// camera that draws to a part of its target is not drawn.
-    pub(super) fn current_view(&self) -> Result<(PropertyLayer, Vec3), Skip> {
-        match &self.script.camera {
-            Some(setup) if !fills_target(setup.viewport) => Err(Skip::PartialViewport),
-            Some(setup) => {
-                let values = view_layer(
-                    &setup.view,
-                    &setup.projection,
-                    self.target_size(),
-                    setup.half_height,
-                );
-                Ok((values, setup.view.inverse().w_axis.truncate()))
-            }
-            None => Ok((PropertyLayer::default(), Vec3::ZERO)),
+    fn override_material_key(
+        &self,
+        desc: &RendererListDesc,
+    ) -> Option<(worldrunner_world_simulation::graphics::MaterialId, u64, u64)> {
+        let RendererListDesc::Draw {
+            override_material: Some(id),
+            ..
+        } = desc
+        else {
+            return None;
+        };
+        let material = self.snapshot.materials.get(id)?;
+        Some((
+            *id,
+            material.generation,
+            self.available
+                .shader_revisions
+                .get(&material.shader)
+                .copied()
+                .unwrap_or(0),
+        ))
+    }
+
+    /// A snapshot of the list-report counters, taken before a resolution.
+    fn list_counts_snapshot(&self) -> (BTreeMap<String, usize>, BTreeMap<String, usize>, usize) {
+        (
+            self.report.lists.left_out.clone(),
+            self.report.lists.draws_by_tag.clone(),
+            self.report.lists.shadow_outside_view,
+        )
+    }
+
+    fn list_counts_delta(
+        &self,
+        (left_before, tag_before, shadow_before): (
+            BTreeMap<String, usize>,
+            BTreeMap<String, usize>,
+            usize,
+        ),
+    ) -> super::frame::storage::RetainedCounts {
+        let delta = |before: &BTreeMap<String, usize>,
+                     now: &BTreeMap<String, usize>|
+         -> Vec<(String, usize)> {
+            now.iter()
+                .filter_map(|(key, count)| {
+                    let before = before.get(key).copied().unwrap_or(0);
+                    (*count > before).then(|| (key.clone(), *count - before))
+                })
+                .collect()
+        };
+        super::frame::storage::RetainedCounts {
+            left_out: delta(&left_before, &self.report.lists.left_out),
+            draws_by_tag: delta(&tag_before, &self.report.lists.draws_by_tag),
+            drawn: false,
+            shadow_drawn: false,
+            empty: false,
+            shadow_outside_view: self.report.lists.shadow_outside_view - shadow_before,
         }
     }
 
     fn left_out(&mut self, reason: &str, count: usize) {
         if count > 0 {
-            *self
-                .report
-                .lists
-                .left_out
-                .entry(reason.to_owned())
-                .or_default() += count;
+            census_text::count(&mut self.report.lists.left_out, reason, count);
         }
     }
 
     fn drawn_with(&mut self, tag: &str) {
-        *self
-            .report
-            .lists
-            .draws_by_tag
-            .entry(tag.to_owned())
-            .or_default() += 1;
+        census_text::count(&mut self.report.lists.draws_by_tag, tag, 1);
+    }
+
+    /// The ordinary layers the cull and list both admit. Shadow lists have no extra layer mask.
+    fn list_layer_mask(&self, desc: &RendererListDesc) -> u32 {
+        let (cull, layers) = match desc {
+            RendererListDesc::Draw {
+                cull, layer_mask, ..
+            } => (cull, *layer_mask),
+            RendererListDesc::Shadow { cull, .. } => (cull, u32::MAX),
+        };
+        self.script.cull_masks.get(cull).copied().unwrap_or(0) & layers
+    }
+
+    /// Batches use the same ordinary layer filter as the renderers in their list.
+    pub(super) fn batch_layer_allowed(&mut self, list: u64, layer: u32) -> Result<bool, Skip> {
+        let desc = self.script.lists.get(&list).ok_or(Skip::UnknownList)?;
+        let allowed = has_layer(self.list_layer_mask(desc), layer);
+        if !allowed {
+            self.left_out(LAYER_MASK, 1);
+        }
+        Ok(allowed)
     }
 
     /// The draws of the culled renderers that a drawing list admits, in the order it sorts them.
@@ -287,7 +453,6 @@ impl<'a> Mapper<'a> {
             pass_tags,
             queue_min,
             queue_max,
-            layer_mask,
             rendering_layer_mask,
             sorting,
             override_material,
@@ -305,69 +470,87 @@ impl<'a> Mapper<'a> {
                 return Vec::new();
             }
         };
-        let selector = if replacement.is_some() {
+        let selector = Arc::new(if replacement.is_some() {
             PassSelector::Index(usize::try_from(*override_pass).unwrap_or(0))
         } else {
             list_pass_selector(pass_tags)
+        });
+        let filter = DrawingFilter {
+            layers: self.list_layer_mask(desc),
+            rendering_layers: *rendering_layer_mask,
+            queues: *queue_min..=*queue_max,
+            pass_tags,
+            override_tag: replacement.map(|_| format!("override pass {override_pass}")),
         };
-        let mut candidates = Vec::new();
+        let mut candidates = std::mem::take(&mut self.storage.candidates);
         for &index in culled {
-            let view = &self.snapshot.renderers[index];
-            if view.layer >= 32 || (layer_mask >> view.layer) & 1 == 0 {
-                self.left_out(LAYER_MASK, 1);
-                continue;
-            }
-            if view.rendering_layer_mask & rendering_layer_mask == 0 {
-                self.left_out(RENDERING_LAYER_MASK, 1);
-                continue;
-            }
-            if view.shadow_casting_mode == SHADOWS_ONLY {
-                self.left_out(SHADOWS_ONLY_LEFT_OUT, 1);
-                continue;
-            }
-            if !self.usable_renderer(index) {
-                continue;
-            }
-            let slots = self.frame.renderers[&RendererId(index as u64)]
-                .materials
-                .len();
-            for (slot, material) in view.materials.iter().enumerate().take(slots) {
-                let Some(material) = *material else {
-                    continue;
-                };
-                let Some((queue, info)) = self.queue_and_modes(view, material) else {
-                    self.left_out(MATERIAL_UNAVAILABLE, 1);
-                    continue;
-                };
-                if !(*queue_min..=*queue_max).contains(&queue) {
-                    self.left_out(QUEUE_RANGE, 1);
-                    continue;
-                }
-                let tag = if replacement.is_some() {
-                    format!("override pass {override_pass}")
-                } else if let Some(tag) = info.list_tag(pass_tags) {
-                    tag.clone()
-                } else {
-                    self.left_out(NO_TAGGED_PASS, 1);
-                    continue;
-                };
-                candidates.push(Candidate {
-                    renderer: index,
-                    slot,
-                    queue,
-                    sorting: (view.sorting_layer, view.sorting_order),
-                    distance: (origin_of(view) - eye).length_squared(),
-                    tag,
-                });
-            }
+            self.add_drawing_candidates(index, &filter, eye, &mut candidates);
         }
         sort(&mut candidates, *sorting);
         self.items(
             candidates,
             replacement,
-            (&selector, main),
+            &selector,
+            main,
             ItemLightFactor::RenderingLayer,
         )
+    }
+
+    fn add_drawing_candidates(
+        &mut self,
+        index: usize,
+        filter: &DrawingFilter<'_>,
+        eye: Vec3,
+        candidates: &mut Vec<Candidate>,
+    ) {
+        let view = &self.snapshot.renderers[index];
+        if !has_layer(filter.layers, view.layer) {
+            self.left_out(LAYER_MASK, 1);
+            return;
+        }
+        if view.rendering_layer_mask & filter.rendering_layers == 0 {
+            self.left_out(RENDERING_LAYER_MASK, 1);
+            return;
+        }
+        if view.shadow_casting_mode == SHADOWS_ONLY {
+            self.left_out(SHADOWS_ONLY_LEFT_OUT, 1);
+            return;
+        }
+        if !self.usable_renderer(index) {
+            return;
+        }
+        let slots = self.frame.renderers[&self.renderer_id(index)]
+            .materials
+            .len();
+        for (slot, material) in view.materials.iter().enumerate().take(slots) {
+            let Some(material) = *material else {
+                continue;
+            };
+            let Some((queue, info)) = self.queue_and_modes(view, material) else {
+                self.left_out(MATERIAL_UNAVAILABLE, 1);
+                continue;
+            };
+            if !filter.queues.contains(&queue) {
+                self.left_out(QUEUE_RANGE, 1);
+                continue;
+            }
+            let tag = if let Some(tag) = &filter.override_tag {
+                tag.as_str()
+            } else if let Some(tag) = info.list_tag(filter.pass_tags) {
+                tag.as_str()
+            } else {
+                self.left_out(NO_TAGGED_PASS, 1);
+                continue;
+            };
+            self.drawn_with(tag);
+            candidates.push(Candidate {
+                renderer: index,
+                slot,
+                queue,
+                sorting: (view.sorting_layer, view.sorting_order),
+                distance: (sort_origin(view) - eye).length_squared(),
+            });
+        }
     }
 
     /// The draws of the renderers inside a shadow split that cast a shadow and have a pass to draw
@@ -383,11 +566,8 @@ impl<'a> Mapper<'a> {
         let RendererListDesc::Shadow { planes, sphere, .. } = desc else {
             return Vec::new();
         };
-        let selector = PassSelector::Tag {
-            key: PASS_TAG.to_owned(),
-            values: vec![SHADOW_CASTER.to_owned()],
-        };
-        let mut candidates = Vec::new();
+        let selector = shadow_selector();
+        let mut candidates = std::mem::take(&mut self.storage.candidates);
         let unseen = culled.outside_view.iter().map(|&index| (index, true));
         for (index, outside_view) in culled
             .kept
@@ -407,7 +587,8 @@ impl<'a> Mapper<'a> {
         self.items(
             candidates,
             None,
-            (&selector, main),
+            &selector,
+            main,
             ItemLightFactor::OrdinaryLayer,
         )
     }
@@ -416,7 +597,7 @@ impl<'a> Mapper<'a> {
     /// that draws a caster. The slots that have none are counted by the reason.
     fn caster_candidates(&mut self, index: usize, candidates: &mut Vec<Candidate>) {
         let view = &self.snapshot.renderers[index];
-        let slots = self.frame.renderers[&RendererId(index as u64)]
+        let slots = self.frame.renderers[&self.renderer_id(index)]
             .materials
             .len();
         for (slot, material) in view.materials.iter().enumerate().take(slots) {
@@ -431,13 +612,13 @@ impl<'a> Mapper<'a> {
                 self.left_out(NO_CASTER_PASS, 1);
                 continue;
             }
+            self.drawn_with(SHADOW_CASTER);
             candidates.push(Candidate {
                 renderer: index,
                 slot,
                 queue,
                 sorting: (0, 0),
                 distance: 0.0,
-                tag: SHADOW_CASTER.to_owned(),
             });
         }
     }
@@ -451,13 +632,14 @@ impl<'a> Mapper<'a> {
             self.left_out(NO_SHADOW_CAST, 1);
             return false;
         }
-        let corners = self.corners_of(view);
-        let (centre, radius) = enclosing_sphere(&corners);
+        let (corners, held) = self.corners_of(view);
+        let corners = &corners[..held];
+        let (centre, radius) = enclosing_sphere(corners);
         if planes.is_empty() && !touches_sphere(sphere, centre, radius) {
             self.left_out(OUTSIDE_SPHERE, 1);
             return false;
         }
-        if outside_planes(planes, &corners) {
+        if outside_planes(planes, corners) {
             self.left_out(OUTSIDE_PLANES, 1);
             return false;
         }
@@ -467,30 +649,35 @@ impl<'a> Mapper<'a> {
     /// The list's items for the candidates, counting each by the tag of the pass it will draw.
     fn items(
         &mut self,
-        candidates: Vec<Candidate>,
+        mut candidates: Vec<Candidate>,
         replacement: Option<worldrunner_render_program::ids::MaterialId>,
-        (selector, main): (&PassSelector, &MainLight),
+        selector: &Arc<PassSelector>,
+        main: &MainLight,
         light_factor: ItemLightFactor,
     ) -> Vec<ListDraw> {
-        candidates
-            .into_iter()
-            .map(|candidate| {
-                self.drawn_with(&candidate.tag);
-                let renderer = &self.snapshot.renderers[candidate.renderer];
-                let rendering_mask = match light_factor {
-                    ItemLightFactor::OrdinaryLayer => None,
-                    ItemLightFactor::RenderingLayer => Some(renderer.rendering_layer_mask),
-                };
-                ListDraw {
-                    renderer: RendererId(candidate.renderer as u64),
-                    slot: candidate.slot,
-                    material: replacement,
-                    pass: selector.clone(),
-                    instances: Instances::Count(1),
-                    per_draw: item_values(main, renderer.layer, rendering_mask),
-                }
-            })
-            .collect()
+        if candidates.is_empty() {
+            self.storage.candidates = candidates;
+            return Vec::new();
+        }
+        let mut draws = self.storage.draws.pop().unwrap_or_default();
+        for candidate in candidates.drain(..) {
+            let renderer = &self.snapshot.renderers[candidate.renderer];
+            let rendering_mask = match light_factor {
+                ItemLightFactor::OrdinaryLayer => None,
+                ItemLightFactor::RenderingLayer => Some(renderer.rendering_layer_mask),
+            };
+            let lit = item_lit(main, renderer.layer, rendering_mask);
+            draws.push(ListDraw {
+                renderer: self.renderer_id(candidate.renderer),
+                slot: candidate.slot,
+                material: replacement,
+                pass: Arc::clone(selector),
+                instances: Instances::Count(1),
+                per_draw: item_layer(&mut self.storage.item_layers, lit),
+            });
+        }
+        self.storage.candidates = candidates;
+        draws
     }
 
     /// Whether renderer `index` is in the frame, making it there when no camera did. A renderer
@@ -499,7 +686,7 @@ impl<'a> Mapper<'a> {
         match self.list_renderer(index) {
             Ok(()) => true,
             Err(skip) => {
-                self.left_out(&format!("renderer {skip:?}"), 1);
+                self.left_out(census_text::renderer_left_out(skip), 1);
                 false
             }
         }
@@ -508,31 +695,42 @@ impl<'a> Mapper<'a> {
     /// The render queue a slot's material draws in and what its shader offers, or `None` when the
     /// material or its shader is not available.
     fn queue_and_modes(
-        &self,
+        &mut self,
         view: &RendererView,
         material: worldrunner_world_simulation::graphics::MaterialId,
     ) -> Option<(i32, &'a ShaderInfo)> {
-        let (snapshot, available) = (self.snapshot, self.available);
-        let held = snapshot.materials.get(&material)?;
-        let info = available.shaders.get(&held.shader)?;
-        let own = if held.render_queue < 0 {
-            info.queue
-        } else {
-            held.render_queue
-        };
-        Some((view.render_queue.unwrap_or(own), info))
+        self.material_binding(material, view.render_queue)
+            .ok()
+            .map(|held| (held.queue, held.info))
     }
 }
 
-/// Where a renderer's matrix places the origin of its mesh.
+/// The selector every shadow list item names, made once.
+fn shadow_selector() -> Arc<PassSelector> {
+    static SELECTOR: OnceLock<Arc<PassSelector>> = OnceLock::new();
+    Arc::clone(SELECTOR.get_or_init(|| {
+        Arc::new(PassSelector::Tag {
+            key: PASS_TAG.to_owned(),
+            values: vec![SHADOW_CASTER.to_owned()],
+        })
+    }))
+}
+
 fn origin_of(view: &RendererView) -> Vec3 {
-    let matrix = &view.local_to_world;
-    Vec3::new(matrix[12], matrix[13], matrix[14])
+    Vec3::from_slice(&view.local_to_world[12..15])
+}
+
+fn sort_origin(view: &RendererView) -> Vec3 {
+    match &view.mesh {
+        RendererMesh::Generated { sort_origin, .. } => Vec3::from_array(*sort_origin),
+        RendererMesh::Asset(_) => origin_of(view),
+    }
 }
 
 /// Orders the candidates by the sorting bits of a list: bit 2 by render queue; within a queue,
 /// bit 1 by sorting layer and then by the order within it, lower first; then bit 4 back to front
-/// or else bit 8 front to back by the distance of the renderer's origin from the camera. The
+/// or else bit 8 front to back by distance from the camera. Leaves that share a sorting canvas
+/// share its distance key and retain hierarchy order, including stencil producers before children. The
 /// world keeps a renderer's sorting layer as its id, so layers are ordered by id. The other bits
 /// (state grouping, canvas order and priority) name keys a renderer here does not have. Equal
 /// keys keep the culling order.
@@ -556,4 +754,21 @@ fn sort(candidates: &mut [Candidate], sorting: u32) {
         }
         order
     });
+}
+
+/// The candidate renderer indices of a list, in the order its resolution reads them.
+fn candidate_indices<'a>(
+    culled: &'a Culled,
+    desc: &RendererListDesc,
+) -> Box<dyn Iterator<Item = usize> + 'a> {
+    match desc {
+        RendererListDesc::Draw { .. } => Box::new(culled.kept.iter().copied()),
+        RendererListDesc::Shadow { .. } => Box::new(
+            culled
+                .kept
+                .iter()
+                .copied()
+                .chain(culled.outside_view.iter().copied()),
+        ),
+    }
 }

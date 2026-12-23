@@ -194,7 +194,7 @@ fn rg8_texture(context: &GpuContext, label: &str, texels: &[u8]) -> wgpu::Textur
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    context.queue().write_texture(
+    context.submission().write_texture(
         texture.as_image_copy(),
         texels,
         wgpu::TexelCopyBufferLayout {
@@ -276,6 +276,8 @@ fn prepare(
     )
     .finish()
     .submit()
+    .unwrap()
+    .index()
     .unwrap();
     wait(context.device());
     optical_render_tests::upload_checker_snapshot(context, &renderer);
@@ -327,16 +329,18 @@ fn capture(
         (1, wgpu::LoadOp::Clear(CLEARED), depth, shadow),
         |feature, pass| match recorder {
             Recorder::Nothing => {}
-            Recorder::Live => feature.draw(
-                &worldrunner_render_post::DrawContext::new(PassEntry::new(
-                    PassSlot::TransparentWater,
-                )),
-                pass,
-            ),
+            Recorder::Live => {
+                let _ = feature.draw(
+                    &worldrunner_render_post::DrawContext::new(PassEntry::new(
+                        PassSlot::TransparentWater,
+                    )),
+                    pass,
+                );
+            }
         },
     );
     let water = renderer.water.as_ref().unwrap();
-    let receivers = &water.receivers[1];
+    let receivers = &water.receivers()[1];
     let sample_read = lighting_tests::environment_tests::sample_read;
     let samples = (0..water.samples)
         .map(|sample| {

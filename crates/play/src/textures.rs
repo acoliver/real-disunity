@@ -1,4 +1,6 @@
 //! A plan's textures as scene textures, under the identities the managed loader gives them.
+use std::sync::Arc;
+
 use worldrunner_disunity_runtime::{PlayerTexture, TextureDimension};
 use worldrunner_render_plan::{
     SceneTexture, TexelFormat, TextureColorSpace, TextureEncoding, TextureFilter, TextureSampler,
@@ -47,7 +49,7 @@ pub fn scene_textures(
         };
         result
             .textures
-            .insert(identity, texels.with_sampler(sampler));
+            .insert(identity, Arc::new(texels.with_sampler(sampler)));
     }
     Ok(result)
 }
@@ -153,14 +155,15 @@ pub fn stored_format_name(texture: &PlayerTexture) -> String {
 }
 
 /// A texture the managed engine stored, as a scene texture with its mip levels and its rows top
-/// first. RGBA32, RGB24 and Alpha8 become RGBA8 texels (Alpha8 as white with that alpha, or with the coverage of its distance field when the texture holds one). DXT1,
-/// DXT5 and BC4 follow `path`: DX10 DDS containers in their sRGB forms when the texture is not
-/// linear (BC4 holds data and is always linear), or decoded RGBA8 texels (BC4 as red). BC7 is only
-/// drawn decoded. Every level the texture holds is carried, each turned over alone; a texture
-/// whose `mips` count is more than its size has levels for is refused with
-/// [`PlayerTextureError::Mips`], and one whose bytes stop short of its levels with
-/// [`PlayerTextureError::Levels`]. A texture of layers (an array, a cube or a volume) is refused: a
-/// sprite, a UI graphic or a mesh slot draws one image.
+/// first. RGBA32, RGB24 and Alpha8 become RGBA8 texels (Alpha8 as white with that alpha, or with
+/// the coverage of its distance field when the texture holds one). DXT1, DXT5 and BC4 follow
+/// `path`: DX10 DDS containers in their sRGB forms when the texture is not linear (BC4 holds data
+/// and is always linear), or decoded RGBA8 texels (BC4 as red). BC7 is decoded on both paths,
+/// because turning its blocks over would mean re-encoding them. Every level the texture holds is
+/// carried, each turned over alone; a texture whose `mips` count is more than its size has levels
+/// for is refused with [`PlayerTextureError::Mips`], and one whose bytes stop short of its levels
+/// with [`PlayerTextureError::Levels`]. A texture of layers (an array, a cube or a volume) is
+/// refused: a sprite, a UI graphic or a mesh slot draws one image.
 pub fn player_scene_texture(
     texture: &PlayerTexture,
     path: BlockPath,
@@ -170,8 +173,10 @@ pub fn player_scene_texture(
             dimension: texture.dimension,
         });
     }
+    // BC7 blocks cannot be turned over without re-encoding them, so BC7 is decoded on every path.
     if path == BlockPath::Dds
         && let Some((format, layout)) = block_format(texture.format)
+        && layout != BlockLayout::Bc7
     {
         return block(texture, format, layout);
     }
@@ -249,14 +254,27 @@ fn levels(texture: &PlayerTexture) -> Result<Vec<Level<'_>>, PlayerTextureError>
 
 /// The base level of a texture the managed engine stored as RGBA8 texels, rows bottom first as
 /// the engine stores them. Formats are read as [`player_scene_texture`] reads them: RGBA32, RGB24
-/// and Alpha8 directly, DXT1, DXT5, BC7 and BC4 decoded.
+/// and Alpha8 directly, DXT1, DXT5, BC7 and BC4 decoded. Authored shaders receive raw
+/// Alpha8 values, including signed distance data.
 pub fn player_rgba8(texture: &PlayerTexture) -> Result<Vec<u8>, PlayerTextureError> {
     let base = Level {
         width: texture.width,
         height: texture.height,
         bytes: &texture.bytes,
     };
-    level_rgba8(texture.format, texture.distance_spread, base)
+    level_rgba8(texture.format, 0, base)
+}
+
+/// All stored mip levels as RGBA8, with bottom-first rows and raw alpha, as authored shaders read them.
+pub(crate) fn player_rgba8_mips(texture: &PlayerTexture) -> Result<Vec<u8>, PlayerTextureError> {
+    if texture.mips <= 1 {
+        return player_rgba8(texture);
+    }
+    let mut bytes = Vec::new();
+    for level in levels(texture)? {
+        bytes.extend(level_rgba8(texture.format, 0, level)?);
+    }
+    Ok(bytes)
 }
 
 /// The RGBA8 texels of one level of a texture of engine `TextureFormat` `format`, rows bottom first.
@@ -363,11 +381,6 @@ fn block(
     format: &'static str,
     layout: BlockLayout,
 ) -> Result<SceneTexture, PlayerTextureError> {
-    if layout == BlockLayout::Bc7 {
-        return Err(PlayerTextureError::Unsupported {
-            format: format.into(),
-        });
-    }
     let chain = levels(texture)?;
     let mut payload = Vec::new();
     for level in &chain {
@@ -394,7 +407,8 @@ fn block(
             (texture.width, texture.height),
             layout.dxgi(srgb),
             u32::try_from(chain.len()).unwrap_or(u32::MAX),
-            (base, &payload),
+            base,
+            &payload,
         )
         .into_boxed_slice(),
     })

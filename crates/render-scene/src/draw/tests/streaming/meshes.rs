@@ -17,14 +17,14 @@ pub(super) fn unsynchronized() -> impl Drop {
 fn resident_chunks(gpu: &SceneGpu) -> Vec<TerrainChunk> {
     streaming(gpu)
         .committed
-        .borrow()
+        .read()
         .iter()
         .map(|(chunk, _)| *chunk)
         .collect()
 }
 
 pub(super) fn finish_builds(gpu: &SceneGpu) {
-    let mut builds = streaming(gpu).builds.borrow_mut();
+    let mut builds = streaming(gpu).builds.write();
     builds.wait_idle();
     builds.collect().unwrap();
 }
@@ -50,7 +50,7 @@ impl Rig {
             &pipelines,
         )
         .unwrap();
-        gpu.set_frame(context.queue(), frame_from(pose()));
+        gpu.set_frame(context.submission(), frame_from(pose()));
         let target = target(&context);
         Self {
             context,
@@ -94,17 +94,17 @@ fn builds_are_requested_within_the_bound_and_dropped_once_unwanted() {
     rig.render();
     {
         // The worker may already be done, so only the bound is deterministic.
-        let builds = streaming(&rig.gpu).builds.borrow();
+        let builds = streaming(&rig.gpu).builds.read();
         assert!(builds.outstanding() <= builds.limit());
     }
     finish_builds(&rig.gpu);
-    assert_eq!(streaming(&rig.gpu).builds.borrow().finished_count(), 4);
+    assert_eq!(streaming(&rig.gpu).builds.read().finished_count(), 4);
     rig.render();
     assert_eq!(resident_count(&rig.gpu), 4);
     // The uploaded meshes stay one more frame in case the frame is abandoned.
-    assert_eq!(streaming(&rig.gpu).builds.borrow().finished_count(), 4);
+    assert_eq!(streaming(&rig.gpu).builds.read().finished_count(), 4);
     rig.render();
-    assert_eq!(streaming(&rig.gpu).builds.borrow().finished_count(), 0);
+    assert_eq!(streaming(&rig.gpu).builds.read().finished_count(), 0);
     wait(&rig.context);
 }
 
@@ -120,9 +120,11 @@ fn an_abandoned_frame_reuses_the_finished_meshes() {
     assert_eq!(resident_count(&rig.gpu), 1);
     prepare_completed(&rig.context, &rig.gpu, &frame, 0)
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     assert_eq!(resident_count(&rig.gpu), 4);
-    assert_eq!(streaming(&rig.gpu).builds.borrow().outstanding(), 0);
+    assert_eq!(streaming(&rig.gpu).builds.read().outstanding(), 0);
     wait(&rig.context);
 }
 

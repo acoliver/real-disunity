@@ -1,7 +1,6 @@
 //! Lookup preparation shares the environment transaction and allocation inventory.
 use super::preparation::PreparationError;
 use glam::Vec3;
-use wgpu::util::DeviceExt;
 use worldrunner_render_gpu::{
     configuration::{AllocationBudget, AllocationSet},
     submission::Publications,
@@ -23,36 +22,49 @@ pub(super) type LookupInputs = [u32; 2];
 #[derive(Debug)]
 pub(super) struct Lookup {
     pub view: wgpu::TextureView,
+    _texture: worldrunner_render_gpu::census::Tracked<wgpu::Texture>,
     settings: SceneScattering,
+    census: worldrunner_render_gpu::census::MemoryCensus,
     /// Inputs of the last upload whose transaction was submitted.
-    written: std::rc::Rc<std::cell::Cell<Option<LookupInputs>>>,
+    written: std::sync::Arc<crossbeam_utils::atomic::AtomicCell<Option<LookupInputs>>>,
 }
 impl Lookup {
-    pub fn new(device: &wgpu::Device, settings: SceneScattering) -> Self {
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("atmospheric column integrals"),
-            size: wgpu::Extent3d {
-                width: 1,
-                height: settings.lookup_rows,
-                depth_or_array_layers: 3,
+    pub fn new(
+        device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
+        settings: SceneScattering,
+    ) -> Result<Self, PreparationError> {
+        let texture = census.create_texture(
+            device,
+            "atmospheric column integrals",
+            worldrunner_render_gpu::census::ResourceClass::Texture,
+            &wgpu::TextureDescriptor {
+                label: Some("atmospheric column integrals"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: settings.lookup_rows,
+                    depth_or_array_layers: 3,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: format(settings.format),
+                usage: wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_DST
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
             },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: format(settings.format),
-            usage: wgpu::TextureUsages::TEXTURE_BINDING
-                | wgpu::TextureUsages::COPY_DST
-                | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        Self {
+        )?;
+        Ok(Self {
             view: texture.create_view(&wgpu::TextureViewDescriptor {
                 dimension: Some(wgpu::TextureViewDimension::D2Array),
                 ..Default::default()
             }),
+            _texture: texture,
             settings,
-            written: std::rc::Rc::default(),
-        }
+            census: census.clone(),
+            written: std::sync::Arc::default(),
+        })
     }
     /// Encodes the columns when their inputs changed and stages the sky publication,
     /// which records the upload only when the frame is submitted.
@@ -60,7 +72,7 @@ impl Lookup {
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        identity: &std::rc::Rc<()>,
+        identity: &std::sync::Arc<()>,
         observer: Observer,
         budget: AllocationBudget,
     ) -> Result<(), PreparationError> {
@@ -68,7 +80,7 @@ impl Lookup {
         let written = self.written.clone();
         crate::compositor::publication::encode(encoder, identity, move || {
             if uploaded.is_some() {
-                written.set(uploaded);
+                written.store(uploaded);
             }
         })?;
         Ok(())
@@ -105,15 +117,20 @@ impl Lookup {
         }
         let elevation = sun.z.clamp(-1.0, 1.0).asin();
         let inputs = [elevation.to_bits(), altitude.to_bits()];
-        if self.written.get() == Some(inputs) {
+        if self.written.load() == Some(inputs) {
             return Ok(None);
         }
         let bytes = pixels(self.settings, elevation, altitude);
-        let staging = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("atmospheric column upload"),
-            contents: &bytes,
-            usage: wgpu::BufferUsages::COPY_SRC,
-        });
+        let staging = self.census.create_buffer_init(
+            device,
+            "atmospheric column upload",
+            worldrunner_render_gpu::census::ResourceClass::Staging,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("atmospheric column upload"),
+                contents: &bytes,
+                usage: wgpu::BufferUsages::COPY_SRC,
+            },
+        )?;
         encoder.copy_buffer_to_texture(
             wgpu::TexelCopyBufferInfo {
                 buffer: &staging,

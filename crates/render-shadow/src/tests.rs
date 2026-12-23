@@ -21,6 +21,10 @@ fn descriptor(layers: u32, dimension: ReceiverDimension) -> DepthMapDescriptor<'
     }
 }
 
+fn census() -> worldrunner_render_gpu::census::MemoryCensus {
+    worldrunner_render_gpu::census::MemoryCensus::new()
+}
+
 fn device() -> (wgpu::Device, wgpu::Queue) {
     device_with_limits(wgpu::Limits::default())
 }
@@ -126,7 +130,10 @@ fn copy_layers(
     encoder: &mut wgpu::CommandEncoder,
 ) -> Vec<DepthReadback> {
     (0..map.layers())
-        .map(|layer| map.copy_layer_to_readback(device, encoder, layer).unwrap())
+        .map(|layer| {
+            map.copy_layer_to_readback(device, &census(), encoder, layer)
+                .unwrap()
+        })
         .collect()
 }
 
@@ -156,7 +163,7 @@ fn single_and_four_layer_maps_clear_draw_and_read_independently() {
     let (device, queue) = device();
     let pipeline = triangle_pipeline(&device);
     for (layers, dimension) in [(1, ReceiverDimension::D2), (4, ReceiverDimension::D2Array)] {
-        let map = DepthMap::new(&device, descriptor(layers, dimension)).unwrap();
+        let map = DepthMap::new(&device, &census(), descriptor(layers, dimension)).unwrap();
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         clear_layers(&map, &mut encoder);
         let clears = copy_layers(&map, &device, &mut encoder);
@@ -197,19 +204,19 @@ fn gpu_requests_reject_invalid_allocation_layer_and_disabled_readback() {
     let mut desc = descriptor(1, ReceiverDimension::D2Array);
     desc.resolution = 0;
     assert!(matches!(
-        DepthMap::new(&device, desc),
+        DepthMap::new(&device, &census(), desc),
         Err(DepthMapError::Resolution { .. })
     ));
     desc.resolution = 17;
     desc.readback = false;
-    let map = DepthMap::new(&device, desc).unwrap();
+    let map = DepthMap::new(&device, &census(), desc).unwrap();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     assert!(matches!(
         map.layer_view(1),
         Err(DepthMapError::LayerIndex { .. })
     ));
     assert!(matches!(
-        map.copy_layer_to_readback(&device, &mut encoder, 1),
+        map.copy_layer_to_readback(&device, &census(), &mut encoder, 1),
         Err(DepthMapError::LayerIndex { .. })
     ));
     assert!(matches!(
@@ -217,7 +224,7 @@ fn gpu_requests_reject_invalid_allocation_layer_and_disabled_readback() {
         Err(DepthMapError::LayerIndex { .. })
     ));
     assert!(matches!(
-        map.copy_layer_to_readback(&device, &mut encoder, 0),
+        map.copy_layer_to_readback(&device, &census(), &mut encoder, 0),
         Err(DepthMapError::ReadbackDisabled)
     ));
 }
@@ -232,11 +239,11 @@ fn copies_enforce_retained_budget_and_accept_exact_padded_boundary() {
             desc.resolution = resolution;
             desc.budget.max_readback_bytes = budget;
             assert_eq!(desc.validate(&device.limits()), Ok(()));
-            let map = DepthMap::new(&device, desc).unwrap();
+            let map = DepthMap::new(&device, &census(), desc).unwrap();
             let mut encoder =
                 device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
             clear_layers(&map, &mut encoder);
-            let copy = map.copy_layer_to_readback(&device, &mut encoder, 0);
+            let copy = map.copy_layer_to_readback(&device, &census(), &mut encoder, 0);
             if budget < copy_bytes {
                 assert_eq!(
                     desc.validate_readback(&device.limits()),
@@ -265,6 +272,16 @@ fn copies_enforce_retained_budget_and_accept_exact_padded_boundary() {
 }
 
 #[test]
+fn a_map_past_the_census_free_memory_is_refused_by_owner() {
+    let (device, _queue) = device();
+    let census = census();
+    census.set_device_local(worldrunner_render_gpu::census::HEADROOM_BYTES + 64);
+    let refused = DepthMap::new(&device, &census, descriptor(1, ReceiverDimension::D2));
+    assert!(matches!(refused, Err(DepthMapError::Memory(_))));
+    assert_eq!(census.snapshot().total(), 0, "nothing was created");
+}
+
+#[test]
 fn readback_limits_do_not_prevent_texture_allocation_or_rendering() {
     let copy_bytes = 256 * 17;
     let (device, queue) = device_with_limits(wgpu::Limits {
@@ -272,11 +289,11 @@ fn readback_limits_do_not_prevent_texture_allocation_or_rendering() {
         ..wgpu::Limits::default()
     });
     assert_eq!(device.limits().max_buffer_size, copy_bytes - 1);
-    let map = DepthMap::new(&device, descriptor(1, ReceiverDimension::D2)).unwrap();
+    let map = DepthMap::new(&device, &census(), descriptor(1, ReceiverDimension::D2)).unwrap();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     clear_layers(&map, &mut encoder);
     assert!(matches!(
-        map.copy_layer_to_readback(&device, &mut encoder, 0),
+        map.copy_layer_to_readback(&device, &census(), &mut encoder, 0),
         Err(DepthMapError::ReadbackBudget { required, limit })
             if required == copy_bytes && limit == copy_bytes - 1
     ));

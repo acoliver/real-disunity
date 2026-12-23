@@ -32,7 +32,11 @@ struct Material {
     alpha_factor_reserved: vec4<f32>,
     wind_modifiers: array<vec4<f32>,6>,
     fade_policy: vec4<u32>,
-    scalar_channels: array<vec4<i32>, 4>,
+    scalar_channels: array<vec4<i32>, 3>,
+    self_illumination_channel: i32,
+    emission_red: f32,
+    emission_green: f32,
+    emission_blue: f32,
     packed_atlas_channels: array<vec4<i32>, 4>,
 }
 
@@ -40,6 +44,7 @@ const FLAG_NORMAL: u32 = 1u;
 const FLAG_ROUGH_METAL: u32 = 2u;
 const FLAG_AMBIENT_OCCLUSION: u32 = 4u;
 const FLAG_SELF_ILLUMINATION: u32 = 8u;
+const FLAG_EMISSION_COLOR: u32 = 16u;
 
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var albedo_texture: texture_2d<f32>;
@@ -58,6 +63,24 @@ struct ContactHeights {
 }
 @group(1) @binding(7) var<storage, read> contact_heights: ContactHeights;
 
+fn scene_emission_radiance(albedo: vec3<f32>, mask: f32, packed: bool) -> vec3<f32> {
+    if (material.texture_flags & FLAG_EMISSION_COLOR) != 0u {
+        let emission = vec3<f32>(material.emission_red, material.emission_green, material.emission_blue);
+        if all(emission == vec3<f32>(0.0)) {
+            return vec3<f32>(0.0);
+        }
+        let mapped = packed || (material.texture_flags & FLAG_SELF_ILLUMINATION) != 0u;
+        let effective_mask = select(1.0, mask, mapped);
+        // Classify by bits so the check does not depend on floating-point NaN comparisons.
+        let magnitude = bitcast<u32>(effective_mask) & 0x7fffffffu;
+        if magnitude >= 0x7f800000u {
+            return vec3<f32>(0.0);
+        }
+        return emission * effective_mask;
+    }
+    return albedo * mask;
+}
+
 struct VertexInput {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
@@ -73,6 +96,7 @@ struct InstanceInput {
     @location(5) model_column_2: vec4<f32>,
     @location(6) model_column_3: vec4<f32>,
     @location(10) tint: vec4<f32>,
+    @location(9) foliage_and_light_mask: vec4<u32>,
 }
 
 // Draw the authored geometry unturned. Crossed quads land here too: they earn
@@ -135,7 +159,7 @@ struct VertexOutput {
     @location(2) texcoord: vec2<f32>,
     @location(3) tint: vec4<f32>,
     @location(4) ambient_occlusion: f32,
-    @location(5) @interpolate(flat) coverage: u32,
+    @location(5) @interpolate(flat) coverage_and_mask: vec2<u32>,
     @location(6) world_tangent: vec4<f32>,
     @location(7) ground_fold: vec4<f32>,
     @location(8) @interpolate(flat) atlas_eye: vec4<f32>,
@@ -145,6 +169,15 @@ struct VertexOutput {
     @location(12) @interpolate(flat) atlas_rotation: vec4<f32>,
     @location(13) @interpolate(flat) capture_rotation_0: vec3<f32>,
     @location(14) @interpolate(flat) capture_rotation_1: vec3<f32>,
+}
+
+fn scene_billboard_scale(linear: mat3x3<f32>) -> f32 {
+    return max(length(linear[0]), max(length(linear[1]), length(linear[2])));
+}
+
+fn scene_billboard_local(linear: mat3x3<f32>, local: vec3<f32>) -> vec3<f32> {
+    let mirrored = dot(linear[0], cross(linear[1], linear[2])) < 0.0;
+    return vec3<f32>(select(local.x, -local.x, mirrored), local.yz);
 }
 
 fn transform_vertex(vertex: VertexInput, instance: InstanceInput) -> VertexOutput {
@@ -166,9 +199,10 @@ fn transform_vertex(vertex: VertexInput, instance: InstanceInput) -> VertexOutpu
     if billboard_mode != BILLBOARD_FIXED {
         // The authored rotation is replaced, not composed with: a billboard's
         // whole purpose is to face the camera whatever the placement said.
-        // Position and scale survive, and scale is one column's length because
-        // SceneTransform scales all three axes alike.
-        rotation = billboard_basis(billboard_mode, pivot) * length(model[0].xyz);
+        let scale = scene_billboard_scale(rotation);
+        let right = scene_billboard_local(rotation, vec3<f32>(1.0, 0.0, 0.0)).x;
+        let facing = billboard_basis(billboard_mode, pivot) * scale;
+        rotation = mat3x3<f32>(facing[0] * right, facing[1], facing[2]);
     }
 
     let world_position = pivot + rotation * vertex.position;
@@ -190,15 +224,16 @@ fn transform_vertex(vertex: VertexInput, instance: InstanceInput) -> VertexOutpu
     out.texcoord = vertex.texcoord;
     out.tint = vec4<f32>(1.0);
     out.ambient_occlusion = 1.0;
-    out.coverage = vertex.lod_billboard_mode & 0xfffffffcu;
+    out.coverage_and_mask = vec2<u32>(vertex.lod_billboard_mode & 0xfffffffcu, instance.foliage_and_light_mask.w);
     return out;
 }
 
 fn material_vertex_pass(vertex: VertexInput, instance: InstanceInput, relief: bool) -> VertexOutput {
     var out = transform_vertex(vertex, instance);
     if material.impostor_grid.w != 0.0 && (vertex.lod_billboard_mode & 3u) != 0u {
-        let scale = length(instance.model_column_0.xyz);
-        let inverse = mat3x3<f32>(instance.model_column_0.xyz, instance.model_column_1.xyz, instance.model_column_2.xyz) * (1.0 / (scale * scale));
+        let linear = mat3x3<f32>(instance.model_column_0.xyz, instance.model_column_1.xyz, instance.model_column_2.xyz);
+        let scale = scene_billboard_scale(linear);
+        let inverse = linear * (1.0 / (scale * scale));
         let capture_center = instance.model_column_3.xyz + mat3x3<f32>(instance.model_column_0.xyz, instance.model_column_1.xyz, instance.model_column_2.xyz) * material.wind_field_mode.yzw;
         if any(material.wind_field_mode.yzw != vec3<f32>(0.0)) {
             var centered = instance;
@@ -221,7 +256,7 @@ fn material_vertex_pass(vertex: VertexInput, instance: InstanceInput, relief: bo
             let plane = (vertex.texcoord - 0.5) * material.impostor_settings.zw * (1.0-crop);
             out.texcoord = plane / material.impostor_settings.zw + 0.5;
             let shaped = vec3<f32>(plane.x, 0.0, plane.y);
-            out.world_position = capture_center + billboard_basis(vertex.lod_billboard_mode & 3u, capture_center) * scale * shaped;
+            out.world_position = capture_center + billboard_basis(vertex.lod_billboard_mode & 3u, capture_center) * scale * scene_billboard_local(linear, shaped);
             out.clip_position = frame.view_projection * vec4<f32>(out.world_position,1.0);
         }
         out.atlas_point = inverse * (out.world_position - capture_center);
@@ -275,7 +310,7 @@ fn material_vertex_pass(vertex: VertexInput, instance: InstanceInput, relief: bo
 }
 
 struct InstanceTint {
-    @location(9) tint: vec4<f32>,
+    @location(13) tint: vec4<f32>,
 }
 
 @vertex
@@ -425,9 +460,9 @@ fn scene_contact_surface(surface: vec2<f32>, weight: f32) -> vec2<f32> {
 }
 
 fn scene_geometry_covered(input: VertexOutput) -> bool {
-    let coverage = 1.0 - f32((input.coverage & 0x7fffffffu) >> 2u) / 1000000.0;
+    let coverage = 1.0 - f32((input.coverage_and_mask.x & 0x7fffffffu) >> 2u) / 1000000.0;
     let covered = scene_card_covered(input.clip_position.xy, coverage);
-    if (input.coverage & 0x80000000u) != 0u { return !covered && scene_fade_covered(input.clip_position.xy, input.atlas_rotation.z); }
+    if (input.coverage_and_mask.x & 0x80000000u) != 0u { return !covered && scene_fade_covered(input.clip_position.xy, input.atlas_rotation.z); }
     return covered && scene_fade_covered(input.clip_position.xy, input.atlas_rotation.z);
 }
 

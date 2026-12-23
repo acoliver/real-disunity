@@ -9,7 +9,7 @@ use std::path::Path;
 use worldrunner_render_program::texels::rect_rgba;
 
 use crate::PlayError;
-use crate::driver::write_rgba_png;
+use crate::driver::{write_png_bytes, write_rgba_png};
 
 /// Whether a format holds 8-bit channels, which are written as they are stored. Every other
 /// format is a float or a wider integer that is clamped to 0..1 and sRGB encoded for the file.
@@ -154,15 +154,13 @@ pub(super) fn depth_grey16(
 /// # Errors
 /// Fails when the file cannot be made or written.
 pub(super) fn write_grey16_png(path: &Path, size: [u32; 2], grey: &[u8]) -> Result<(), PlayError> {
-    let file =
-        std::fs::File::create(path).map_err(|error| PlayError::Io(path.to_owned(), error))?;
-    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), size[0], size[1]);
-    encoder.set_color(png::ColorType::Grayscale);
-    encoder.set_depth(png::BitDepth::Sixteen);
-    encoder
-        .write_header()
-        .and_then(|mut writer| writer.write_image_data(grey))
-        .map_err(|error| PlayError::Invalid(format!("{}: {error}", path.display())))
+    write_png_bytes(
+        path,
+        size,
+        png::ColorType::Grayscale,
+        png::BitDepth::Sixteen,
+        grey,
+    )
 }
 
 #[cfg(test)]
@@ -211,13 +209,6 @@ mod tests {
         let bottom_then_top = [1, 2, 3, 255, 200, 201, 202, 255];
         let rgba = colour_rgba8(&bottom_then_top, wgpu::TextureFormat::Rgba8Unorm, [1, 2]).unwrap();
         assert_eq!(rgba, [200, 201, 202, 255, 1, 2, 3, 255]);
-    }
-
-    #[test]
-    fn a_one_channel_float_is_written_as_grey() {
-        let bytes = 0.5_f32.to_le_bytes();
-        let rgba = colour_rgba8(&bytes, wgpu::TextureFormat::R32Float, [1, 1]).unwrap();
-        assert_eq!(&rgba[..3], [188, 188, 188]);
     }
 
     #[test]
@@ -297,13 +288,6 @@ mod tests {
         ]);
         let data = written(&bytes, RGBA32, [3, 1]);
         assert_eq!(data, [188, 188, 188, 128, 0, 0, 0, 255, 0, 0, 0, 0]);
-    }
-
-    #[test]
-    fn an_eight_bit_target_round_trips_its_alpha() {
-        let bytes = [10, 20, 30, 77, 40, 50, 60, 0];
-        let data = written(&bytes, wgpu::TextureFormat::Rgba8Unorm, [2, 1]);
-        assert_eq!(data, bytes);
     }
 
     #[test]

@@ -11,6 +11,11 @@ use thiserror::Error;
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum SceneValidationError {
+    #[error("object transform is non-finite or outside the supported range")]
+    ObjectTransformRange,
+    #[error("object transform has a singular linear basis")]
+    SingularObjectTransform,
+
     #[error("texture channel index {observed} is outside 0..4")]
     InvalidTextureChannel { observed: u32 },
     #[error("{part} does not support custom material scalar channels")]
@@ -35,6 +40,10 @@ pub enum SceneValidationError {
     },
     #[error("environment specular intensity {observed} exceeds 64000000 millionths")]
     EnvironmentIntensity { observed: u32 },
+    #[error("celestial mesh material {material:?} cannot use alpha blending")]
+    CelestialBlendMaterial { material: super::MaterialHandle },
+    #[error("terrain surface material {material:?} cannot use alpha blending")]
+    TerrainBlendMaterial { material: super::MaterialHandle },
     #[error("unsupported scene input: {part}")]
     UnsupportedInput { part: &'static str },
     #[error("invalid HDR post quantity: {part}")]

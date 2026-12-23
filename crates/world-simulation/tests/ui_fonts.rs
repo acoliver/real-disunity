@@ -2,7 +2,7 @@
 
 mod ui_font;
 use glam::Vec2;
-use worldrunner_world_simulation::ui::{FontBook, TextRun, UiError, UiLimits};
+use worldrunner_world_simulation::ui::{FontBook, GlyphRaster, TextRun, UiError, UiLimits};
 
 fn table_record(bytes: &[u8], tag: [u8; 4]) -> usize {
     (12..12 + usize::from(u16::from_be_bytes(bytes[4..6].try_into().unwrap())) * 16)
@@ -32,6 +32,7 @@ fn overlapping_contours_saturate_alpha_without_panicking() {
                 ..TextRun::new(id)
             },
             Vec2::splat(100.),
+            GlyphRaster::default(),
         )
         .unwrap();
     assert_eq!(text.glyphs.len(), 2);
@@ -103,6 +104,7 @@ fn zero_advance_and_intentionally_empty_glyphs_remain_valid() {
                 ..TextRun::new(id)
             },
             Vec2::splat(100.),
+            GlyphRaster::default(),
         )
         .unwrap();
     assert_eq!(text.lines[0].width.to_bits(), 0_f32.to_bits());
@@ -118,6 +120,7 @@ fn zero_advance_and_intentionally_empty_glyphs_remain_valid() {
                 ..TextRun::new(id)
             },
             Vec2::splat(100.),
+            GlyphRaster::default(),
         )
         .unwrap();
     assert!(text.lines[0].width > 0.);
@@ -196,6 +199,7 @@ fn text_layout(
                 ..TextRun::new(id)
             },
             Vec2::splat(100.),
+            GlyphRaster::default(),
         )
         .unwrap()
 }

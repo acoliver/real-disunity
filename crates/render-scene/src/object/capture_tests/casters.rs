@@ -24,7 +24,7 @@ fn map(centre: (f32, f32), half: f32) -> Mat4 {
 }
 
 /// Every card, the left column, the upper right card, and a square to the side of all of them.
-fn cascades() -> [(Mat4, &'static str, bool); 4] {
+pub(super) fn cascades() -> [(Mat4, &'static str, bool); 4] {
     [
         (map((0.0, 1.75), 2.8), "all", true),
         (map((-1.4, 1.75), 1.2), "left", true),
@@ -33,7 +33,7 @@ fn cascades() -> [(Mat4, &'static str, bool); 4] {
     ]
 }
 
-fn settings() -> DirectionalShadowSettings {
+pub(super) fn settings() -> DirectionalShadowSettings {
     DirectionalShadowSettings {
         focus_meters: Vec3::ZERO,
         half_extent_meters: 4.0,
@@ -46,12 +46,12 @@ fn settings() -> DirectionalShadowSettings {
 }
 
 /// The depth of one cascade's map drawn two ways: by the scene's casters and by nothing.
-struct Maps {
-    drawn: Vec<Vec<u8>>,
-    untouched: Vec<Vec<u8>>,
+pub(super) struct Maps {
+    pub(super) drawn: Vec<Vec<u8>>,
+    pub(super) untouched: Vec<Vec<u8>>,
 }
 
-fn capture(
+pub(super) fn capture(
     rig: &mut Rig<'_>,
     live: &crate::object::program::Context,
     cascade: crate::draw::ShadowCascade,
@@ -102,7 +102,6 @@ fn object_casters_write_the_depth_of_the_cascades_that_cover_cards() {
         };
         let buffer = worldrunner_render_gpu::resource::upload_buffer(
             device,
-            context.queue(),
             "capture caster frame",
             wgpu::BufferUsages::UNIFORM,
             &crate::shadows::light_frame(&rig.frame, matrix).to_bytes(),
@@ -161,7 +160,6 @@ fn ribbon_map(
     let matrix = ribbon_light();
     let buffer = worldrunner_render_gpu::resource::upload_buffer(
         device,
-        context.queue(),
         "skinned caster frame",
         wgpu::BufferUsages::UNIFORM,
         &crate::shadows::light_frame(&rig.frame, matrix).to_bytes(),
@@ -196,84 +194,6 @@ fn skinned_casters_write_the_posed_depth() {
         ribbon_map(&context, &skinning(400)),
         "joint 1 moves the right quad"
     );
-}
-
-/// The commands one cascade's casters record for `scene`.
-fn recorded_casters(
-    scene: &worldrunner_render_plan::RenderScene,
-) -> super::super::cost_tests::Counted {
-    let context = context();
-    let device = context.device();
-    let pipelines = crate::renderer::ScenePipelines::new(
-        device,
-        crate::renderer::ScenePipelineOptions::new(TextureFormat::Rgba16Float, 1),
-    )
-    .unwrap();
-    let mut rig = Rig::moving(&context, &pipelines, scene, false);
-    let sampling = worldrunner_render_plan::SceneShadowSampling::default();
-    let live = crate::shadows::object_casters(&pipelines, settings(), sampling);
-    rig.gpu.prepare_object_context(&live).unwrap();
-    let matrix = map((0.0, 1.75), 2.8);
-    let buffer = worldrunner_render_gpu::resource::upload_buffer(
-        device,
-        context.queue(),
-        "counted caster frame",
-        wgpu::BufferUsages::UNIFORM,
-        &crate::shadows::light_frame(&rig.frame, matrix).to_bytes(),
-    );
-    let group = crate::draw::decals::empty_group(device, pipelines.frame_layout(), &buffer);
-    let mut encoder = context.submission().begin(device).unwrap();
-    rig.gpu
-        .flush_instances_encoded(device, &mut encoder)
-        .unwrap();
-    let mut tally = super::super::cost_tests::Tally::default();
-    drop(rig.gpu.draw_casters_prepared(
-        &mut tally,
-        &group,
-        &live,
-        crate::draw::ShadowCascade { index: 0, matrix },
-    ));
-    encoder.finish().submit().unwrap();
-    tally.0
-}
-
-/// A caster's depth does not depend on a material's roughness, metalness or tint, so four
-/// materials that differ in those alone bind one material group between them, after the light
-/// frame's.
-#[test]
-fn casters_bind_one_material_group_for_materials_they_read_alike() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let counted = recorded_casters(&scenes::grid(3, 4));
-    assert_eq!(counted.draws, 12);
-    assert_eq!(counted.groups, 1 + 1, "{counted:?}");
-}
-
-/// Wind moves a caster's vertices and a cutout reads its texture, so materials that differ in
-/// either keep a group each.
-#[test]
-fn casters_bind_a_material_group_for_each_material_they_read_differently() {
-    use scenes::{Alpha, Spec};
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let specs = [
-        Spec::default(),
-        Spec {
-            wind: true,
-            ..Spec::default()
-        },
-        Spec {
-            alpha: Alpha::Cutout,
-            double_sided: true,
-            ..Spec::default()
-        },
-        Spec {
-            alpha: Alpha::Cutout,
-            double_sided: true,
-            wind: true,
-            ..Spec::default()
-        },
-    ];
-    let counted = recorded_casters(&scenes::scene(&specs));
-    assert_eq!(counted.groups, 1 + 4, "{counted:?}");
 }
 
 /// The classes the casters share a group by assume an unmasked caster binds only the material

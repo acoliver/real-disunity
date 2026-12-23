@@ -8,6 +8,7 @@
 //! used. A light that casts shadows gives the fixed [`shadow_settings`]: the light's own bias
 //! values are not used, because the engine defines no unit for them.
 use glam::Vec3;
+use worldrunner_camera::{ViewConvention, ViewHandedness};
 use worldrunner_disunity_runtime::PresentationLight;
 use worldrunner_render_plan::{
     MAXIMUM_SUN_IRRADIANCE_MICRO, SceneAmbient, SceneAntiAlias, SceneCamera, SceneColor,
@@ -16,10 +17,16 @@ use worldrunner_render_plan::{
 };
 use worldrunner_render_scene::CameraPose;
 use worldrunner_render_scene::shadows::{CascadeRefreshPolicy, DirectionalShadowSettings};
-use worldrunner_scene_viewer::CameraShadowPolicy;
+use worldrunner_scene_viewer::{
+    CameraContinuity, CameraShadowPolicy, RetainedEvent, RetainedUpdate,
+};
 use worldrunner_world_simulation::presentation::{LightKind, LightSettings, LightShadowMode};
 
-use crate::player_meshes::round_to_i64;
+use crate::{PlayError, player_meshes::round_to_i64};
+
+pub(crate) const LEFT_HANDED: ViewConvention = ViewConvention {
+    handedness: ViewHandedness::DirectXLeftHanded,
+};
 
 /// One in micro-units, the scale of scene directions and irradiance.
 const MICRO: f64 = 1_000_000.0;
@@ -92,15 +99,14 @@ const WHITE: SceneColor = SceneColor {
 };
 
 /// The scene effects of a frame lit by `sun`: the sun, an even ambient light of 0.3 from above
-/// and 0.15 from below, three shadow cascades split 10 m, 40 m and 150 m from the camera, and
-/// no SSAO, post-processing or anti-aliasing. The sky only colours the ambient light: the scene
+/// and 0.15 from below, shadow cascades within the active lens, and no SSAO, post-processing or
+/// anti-aliasing. The sky only colours the ambient light: the scene
 /// asks for no atmosphere, so the game's clear colour stays the background.
 pub(crate) fn lit_effects(sun: SceneSun, camera: SceneCamera) -> Result<SceneEffects, String> {
     let sky_irradiance_micro = round_to_i64(f64::from(AMBIENT_SKY_IRRADIANCE) * MICRO)
         .and_then(|value| u64::try_from(value).ok())
         .ok_or("the ambient sky irradiance is out of range")?;
-    let shadows = SceneShadowCascades::camera_splits(vec![10_000, 40_000, 150_000], 100_000)
-        .map_err(|error| format!("the shadow cascades: {error}"))?;
+    let shadows = shadow_cascades(camera)?;
     SceneEffects::new(SceneEffectsParts {
         water: None,
         sky: SceneSky::ProceduralHemisphere {
@@ -126,11 +132,37 @@ pub(crate) fn lit_effects(sun: SceneSun, camera: SceneCamera) -> Result<SceneEff
     .map_err(|error| format!("the lit scene effects: {error}"))
 }
 
-/// The lighting Play has given the viewer, kept so that a frame sends new scene effects only
-/// when its lighting changes.
+/// Keep the normal splits that fit. If none fit, cover the lens with one cascade.
+fn shadow_cascades(camera: SceneCamera) -> Result<SceneShadowCascades, String> {
+    let mut splits: Vec<_> = [10_000, 40_000, 150_000]
+        .into_iter()
+        .filter(|&split| splits_fit(camera, split, split))
+        .collect();
+    if splits.is_empty() {
+        splits.push(u64::from(camera.far_plane_millimeters));
+    }
+    SceneShadowCascades::camera_splits(splits, 100_000)
+        .map_err(|error| format!("the shadow cascades: {error}"))
+}
+
+/// For ordered splits it is sufficient to check the first and last.
+fn splits_fit(camera: SceneCamera, first: u64, last: u64) -> bool {
+    first > u64::from(camera.near_plane_millimeters)
+        && last <= u64::from(camera.far_plane_millimeters)
+}
+
+enum LightingOffer {
+    Sent,
+    Refused,
+    Retry,
+}
+
+/// The last lighting offered, including a refused offer so an unchanged frame can draw.
 pub(crate) struct SceneLighting {
-    camera: SceneCamera,
     sent: Option<SceneEffects>,
+    retained_splits: Option<(u64, u64)>,
+    offer: LightingOffer,
+    resend_camera: bool,
     /// Whether the viewer started with shadow resources, which it cannot add later.
     shadowed: bool,
     /// The camera shadow policy the viewer last accepted.
@@ -146,13 +178,33 @@ impl SceneLighting {
     ) -> Result<(Self, Option<DirectionalShadowSettings>), String> {
         let shadows = main_light(lights).and_then(shadow_settings);
         let mut lighting = Self {
-            camera,
             sent: None,
+            retained_splits: None,
+            offer: LightingOffer::Sent,
+            resend_camera: false,
             shadowed: shadows.is_some(),
             policy: None,
         };
-        lighting.update(lights)?;
+        lighting.update(lights, camera)?;
         Ok((lighting, shadows))
+    }
+
+    /// A resize changes the presentation peak. Reconsider a previously refused offer once.
+    pub(crate) fn allocation_changed(&mut self) {
+        if matches!(self.offer, LightingOffer::Refused) {
+            self.offer = LightingOffer::Retry;
+        }
+    }
+
+    /// Refusal discards the queued settings and later camera edits, leaving these effects live.
+    fn settings_refused(&mut self, effects: Option<&SceneEffects>) {
+        self.retained_splits = effects.and_then(|effects| {
+            let splits = effects.shadows().split_distances_millimeters()?;
+            Some((*splits.first()?, *splits.last()?))
+        });
+        self.offer = LightingOffer::Refused;
+        self.resend_camera = true;
+        self.policy = None;
     }
 
     /// The scene effects the viewer was last given, none while no frame has been lit.
@@ -160,12 +212,13 @@ impl SceneLighting {
         self.sent.as_ref()
     }
 
-    /// The scene effects to send for a frame's lights, or none when they are the ones the
-    /// viewer already has. Once a frame has been lit, a frame without a directional light keeps
-    /// the last sun's direction with no irradiance, so the ambient light stays.
+    /// Reconsider a refused offer when lighting or presentation size changes.
+    /// When the directional light disappears, keep its direction without irradiance
+    /// so the ambient light stays.
     pub(crate) fn update(
         &mut self,
         lights: &[PresentationLight],
+        camera: SceneCamera,
     ) -> Result<Option<SceneEffects>, String> {
         let sun = match (main_light(lights), &self.sent) {
             (Some(light), _) => scene_sun(light)?,
@@ -175,16 +228,25 @@ impl SceneLighting {
             },
             (None, None) => return Ok(None),
         };
-        let effects = lit_effects(sun, self.camera)?;
-        if self.sent.as_ref() == Some(&effects) {
+        let effects = lit_effects(sun, camera)?;
+        if !matches!(self.offer, LightingOffer::Retry) && self.sent.as_ref() == Some(&effects) {
             return Ok(None);
         }
+        self.offer = LightingOffer::Sent;
         self.sent = Some(effects.clone());
         Ok(Some(effects))
     }
-}
 
-impl SceneLighting {
+    /// A refused offer leaves the old splits installed. A camera can still be sent
+    /// independently if those splits fit the lens.
+    fn accepts_lens(&self, lens: SceneCamera) -> bool {
+        !self.shadowed
+            || !matches!(self.offer, LightingOffer::Refused)
+            || self
+                .retained_splits
+                .is_none_or(|(first, last)| splits_fit(lens, first, last))
+    }
+
     /// The camera shadow policy to publish for the presented camera's renderShadows, or none when
     /// there is nothing to change: the viewer started without shadows (it cannot add them), the
     /// frame reports no setting (the published policy stays), or the viewer has this policy
@@ -207,37 +269,133 @@ impl SceneLighting {
     }
 }
 
-/// The camera Play has published to the viewer. It starts at the pose the viewer opens with,
-/// so a shadow policy always has a pose to travel with, even when the game never presents a
-/// camera.
+type View = (CameraPose, SceneCamera);
+
+/// An unchanged game camera can still need a retry. An empty frame cannot take it.
+#[derive(Clone, Copy)]
+pub(crate) enum FrameCamera {
+    Retain,
+    Follow(Option<View>),
+}
+
+/// Play's desired camera and the view last queued, reset to the viewer's retained view on refusal.
+/// Both start at the opening view so a policy can travel with it before the game presents a camera.
 pub(crate) struct CameraPublication {
-    pose: CameraPose,
+    desired: View,
+    queued: View,
 }
 
 impl CameraPublication {
-    /// A publication whose last pose is `opening`, the pose the viewer starts at.
-    pub(crate) const fn new(opening: CameraPose) -> Self {
-        Self { pose: opening }
+    pub(crate) const fn new(opening: View) -> Self {
+        Self {
+            desired: opening,
+            queued: opening,
+        }
     }
 
-    /// Sends a frame's camera through `apply`: the moved pose, or the last accepted pose when
-    /// only the shadow policy changes, with the policy when it changes; nothing when neither
-    /// changed. The pose and the policy are recorded only when `apply` succeeds.
-    pub(crate) fn publish<E>(
+    /// Navigation moves the opening view without replacing its lens.
+    pub(crate) const fn lens(&self) -> SceneCamera {
+        self.desired.1
+    }
+
+    /// The view last queued for the viewer. A viewer without a renderer publishes nothing, so
+    /// tests read what Play sent here.
+    #[cfg(test)]
+    pub(crate) const fn queued_for_test(&self) -> (CameraPose, SceneCamera) {
+        self.queued
+    }
+
+    #[cfg(test)]
+    pub(crate) fn invalidate_lens_for_test(&mut self) {
+        self.desired.1.vertical_fov_millidegrees = 0;
+    }
+
+    fn requested(&self, camera: FrameCamera) -> Option<View> {
+        match camera {
+            FrameCamera::Retain => None,
+            FrameCamera::Follow(moved) => Some(moved.unwrap_or(self.desired)),
+        }
+    }
+
+    /// Offer the settings for this frame's lens before the camera so both are in the same
+    /// retained frame and rejection discards the dependent camera as well.
+    pub(crate) fn offer_frame(
         &mut self,
         lighting: &mut SceneLighting,
-        moved: Option<CameraPose>,
+        lights: &[PresentationLight],
+        camera: FrameCamera,
         render_shadows: Option<bool>,
-        apply: impl FnOnce(CameraPose, Option<CameraShadowPolicy>) -> Result<(), E>,
-    ) -> Result<(), E> {
-        let policy = lighting.camera_policy(render_shadows);
-        let Some(pose) = moved.or(policy.map(|_| self.pose)) else {
-            return Ok(());
+        mut apply: impl FnMut(RetainedUpdate) -> Result<(), PlayError>,
+    ) -> Result<(), PlayError> {
+        let requested = self.requested(camera);
+        let lens = requested.unwrap_or(self.queued).1;
+        if let Some(effects) = lighting.update(lights, lens).map_err(PlayError::Invalid)? {
+            apply(RetainedUpdate::Settings(Box::new(effects)))?;
+        }
+        self.publish(
+            lighting,
+            requested,
+            render_shadows,
+            |(pose, lens), policy| {
+                apply(RetainedUpdate::camera_with_shadow_policy(
+                    pose,
+                    lens,
+                    LEFT_HANDED,
+                    CameraContinuity::Continuous,
+                    policy,
+                ))
+            },
+        )
+    }
+
+    pub(crate) fn observe<'a>(
+        &mut self,
+        lighting: &mut SceneLighting,
+        event: &RetainedEvent,
+        retained: impl FnOnce() -> (CameraPose, SceneCamera, Option<&'a SceneEffects>),
+    ) -> Option<String> {
+        let RetainedEvent::SettingsRefused {
+            generation,
+            required,
+            budget,
+        } = event
+        else {
+            return None;
         };
-        apply(pose, policy)?;
-        self.pose = pose;
-        if let Some(policy) = policy {
-            lighting.published(policy);
+        // Draws can use the old view while edits are still queued. Read the viewer after rollback.
+        let (pose, lens, effects) = retained();
+        self.queued = (pose, lens);
+        lighting.settings_refused(effects);
+        Some(format!(
+            "viewer refused settings generation {generation}: requires {required} bytes, budget is {budget} bytes"
+        ))
+    }
+
+    /// Keep an incompatible desired view for the next lighting offer. While unable to send it,
+    /// any shadow policy alone travels with the retained view.
+    fn publish<E>(
+        &mut self,
+        lighting: &mut SceneLighting,
+        requested: Option<View>,
+        render_shadows: Option<bool>,
+        apply: impl FnOnce(View, Option<CameraShadowPolicy>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let compatible = requested.filter(|(_, lens)| lighting.accepts_lens(*lens));
+        let view = compatible.unwrap_or(self.queued);
+        let policy = lighting.camera_policy(render_shadows);
+        if view != self.queued
+            || policy.is_some()
+            || (compatible.is_some() && lighting.resend_camera)
+        {
+            apply(view, policy)?;
+            self.queued = view;
+            if let Some(policy) = policy {
+                lighting.published(policy);
+            }
+        }
+        if let Some(desired) = requested {
+            lighting.resend_camera = false;
+            self.desired = desired;
         }
         Ok(())
     }

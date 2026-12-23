@@ -28,6 +28,7 @@ pub mod construction;
 mod construction_tests;
 pub mod environment;
 pub mod errors;
+pub mod exports;
 pub mod faces;
 pub mod gpu_flush;
 pub mod graphics;
@@ -42,6 +43,7 @@ pub mod graphics_snapshot;
 pub mod hierarchy;
 pub mod input;
 pub mod input_axes;
+pub mod input_text;
 pub mod light;
 pub mod mesh_channels;
 pub mod mesh_renderer;
@@ -57,14 +59,23 @@ pub mod physics_materials;
 #[cfg(test)]
 mod physics_tests;
 pub mod presentation;
+pub mod presentation_camera;
+mod presentation_decide;
 pub mod presentation_lights;
+pub mod presentation_profile;
+#[cfg(test)]
+mod presentation_revisions_tests;
 pub mod presentation_ui;
+mod profile;
 pub mod scheduling;
 pub mod script_messages;
+pub mod shadow_gather;
 pub mod shadows;
 pub mod sorting_group;
 pub mod sprites;
 mod store;
+#[cfg(test)]
+mod text_input_tests;
 pub mod text_style;
 #[cfg(test)]
 mod texture_tests;
@@ -75,7 +86,14 @@ mod time_input_tests;
 pub mod ui;
 mod views;
 
+/// Every ABI record and the error reasons under one flat name, generated from the ABI sources.
+/// A host that calls the exports directly names the records through this module.
+pub mod records {
+    include!(concat!(env!("OUT_DIR"), "/records.g.rs"));
+}
+
 pub use abi::{DISUNITY_ABI_VERSION, DisunityResult, abi_revision, result_code};
+pub use exports::pinned_export_count;
 pub use store::{store_statistics, with_native_world};
 pub use views::{DisunityObject, DisunityWorld, export_object_states, with_world};
 

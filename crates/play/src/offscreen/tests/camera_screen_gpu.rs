@@ -40,11 +40,14 @@ use super::super::shaders::{LoadedShader, ShaderLoadError, ShaderSupply};
 use super::gpu::{SIDE, gpu, shader, target, vector};
 use super::support::{set, snapshot, texture_slot, world};
 
+mod ui_sampling;
+mod world_reconstruction;
+
 const ARGB32: u32 = 8;
 /// The quad wound clockwise for a viewer on the negative z side, and the same quad reversed.
 const FRONT: u64 = (1 << 41) + 21;
 const BACK: u64 = (1 << 41) + 22;
-const CLEARED: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
+const CLEARED: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 const DRAWN: [f32; 4] = [1.0, 0.0, 0.0, 1.0];
 
 /// Places a vertex by the draw's matrices and writes `_Tint`.
@@ -142,6 +145,9 @@ struct Shaders;
 
 impl ShaderSupply for Shaders {
     fn load(&mut self, source: &ShaderSource) -> Result<LoadedShader, ShaderLoadError> {
+        if source.file == "reconstruction" {
+            return Ok(world_reconstruction::reconstruction_shader());
+        }
         let screen = source.file == "screen";
         let mut spec = variant(
             &[],
@@ -220,11 +226,14 @@ impl Assets for Quads {
 }
 
 fn host(directory: &std::path::Path) -> OffscreenHost {
-    let gpu = gpu();
+    host_on(directory, gpu())
+}
+
+fn host_on(directory: &std::path::Path, gpu: super::gpu::Gpu) -> OffscreenHost {
     OffscreenHost::new(
         gpu.runtime,
         gpu.arena,
-        OffscreenAdapter::with_supply(Shaders, Settings::default()),
+        OffscreenAdapter::with_supply(Shaders, Settings::cameras()),
         ComputeAdapter::new(PlayerKernels::new(directory)),
     )
 }

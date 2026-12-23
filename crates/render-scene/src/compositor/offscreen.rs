@@ -1,22 +1,24 @@
 //! Offscreen operations of the player, positioned in the frame's pass list.
 //!
-//! The scene feature draws into the frame's color and depth targets. Offscreen work draws into
-//! render textures the runtime owns, so it needs none of the scene's attachments and runs ahead
-//! of the scene's passes, in the same encoder and so the same submission. It belongs to the
-//! frame plan as an operations group positioned before the first pass, which the post chain's
-//! executor encodes through its pass timer, so each operation is listed in the frame's timing as
-//! a [`PassId::Operation`].
-//!
-//! [`PassId::Operation`]: worldrunner_render_post::PassId::Operation
+//! The scene composes individual game-program entries ahead of its declared feature passes.
 
 use super::FrameRenderer;
 use crate::draw::SceneGpu;
 use crate::renderer::ScenePipelines;
-use worldrunner_render_post::FrameError;
+use worldrunner_render_post::{FrameEntries, FrameError, PassDeclaration};
 use worldrunner_render_program::offscreen::AdmittedOffscreen;
 use worldrunner_render_program::runtime::AdmittedPrograms;
 
 const FEATURE: &str = "offscreen operations";
+
+pub(crate) fn authored_entries<'a>(
+    packet: Option<&'a AdmittedOffscreen>,
+    passes: &'a [PassDeclaration],
+) -> FrameEntries<'a> {
+    packet.map_or(FrameEntries::Declared(passes), |packet| {
+        packet.frame_entries(passes)
+    })
+}
 
 /// What the player handed one frame: the draws that join the opaque pass and the offscreen
 /// operations, each present only when the player admitted any.
@@ -27,7 +29,7 @@ pub(super) struct PlayerWork {
 
 /// Takes the offscreen operations admitted to `gpu`, for a path that draws no player programs of
 /// its own (the shadowed one), and retains their arena and storage on `encoder`. They are taken
-/// whether or not the frame goes on to be accepted, so a refused frame leaves none behind.
+/// once scene capability validation succeeds, even if subsequent encoding fails.
 ///
 /// # Errors
 /// By name when the arena of the offscreen work retired or the frame belongs to another

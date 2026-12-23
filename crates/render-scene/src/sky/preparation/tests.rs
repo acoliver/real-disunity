@@ -20,6 +20,7 @@ fn specular_intensity_matches_closed_form_single_sample_without_changing_cube() 
             .prepare(device, |encoder, _| {
                 maps = Some(encode(
                     device,
+                    context.submission().census(),
                     encoder,
                     &source,
                     settings,
@@ -28,7 +29,7 @@ fn specular_intensity_matches_closed_form_single_sample_without_changing_cube() 
                 Ok::<_, PreparationError>(())
             })
             .unwrap();
-        prepared.submit().unwrap();
+        prepared.submit().unwrap().index().unwrap();
         let maps = maps.unwrap();
         assert_eq!(maps.specular_intensity_micro(), 1_000_000);
         let data = read_texture(device, context.submission(), &maps.lut, 0);
@@ -78,6 +79,7 @@ fn prefilter_uses_source_mip_footprints_but_mirror_keeps_mip_zero() {
         .prepare(device, |encoder, _| {
             maps = Some(encode(
                 device,
+                context.submission().census(),
                 encoder,
                 &source,
                 settings(),
@@ -86,7 +88,7 @@ fn prefilter_uses_source_mip_footprints_but_mirror_keeps_mip_zero() {
             Ok::<_, PreparationError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     let maps = maps.unwrap();
     let mirror = read_texture(device, context.submission(), &maps.cube, 0);
     assert_eq!(&mirror[..8], &[0, 0x40, 0, 0x40, 0, 0x40, 0, 0x3c]);
@@ -153,6 +155,7 @@ fn cancellation_does_not_publish_environment_resources() {
         .prepare(device, |encoder, _| {
             maps = Some(encode(
                 device,
+                context.submission().census(),
                 encoder,
                 &source,
                 settings(),
@@ -171,6 +174,7 @@ fn cancellation_does_not_publish_environment_resources() {
         .prepare(device, |encoder, _| {
             maps = Some(encode(
                 device,
+                context.submission().census(),
                 encoder,
                 &source,
                 settings(),
@@ -179,9 +183,10 @@ fn cancellation_does_not_publish_environment_resources() {
             Ok::<_, PreparationError>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     let maps = maps.unwrap();
     assert!(maps.views().is_ok());
+    context.submission().wait_submitted().unwrap();
     device
         .poll(wgpu::PollType::Wait {
             submission_index: None,
@@ -289,13 +294,14 @@ fn read_texture(
             Ok::<_, std::convert::Infallible>(())
         })
         .unwrap();
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     let (send, recv) = std::sync::mpsc::channel();
     buffer
         .slice(..)
         .map_async(wgpu::MapMode::Read, move |result| {
             let _ = send.send(result);
         });
+    authority.wait_submitted().unwrap();
     device
         .poll(wgpu::PollType::Wait {
             submission_index: None,
@@ -332,7 +338,7 @@ fn source_cube(context: &crate::device::GpuContext) -> wgpu::TextureView {
         .flat_map(u16::to_le_bytes)
         .collect::<Vec<_>>();
     let bytes = texel.repeat(4 * 4 * 6);
-    context.queue().write_texture(
+    context.submission().write_texture(
         wgpu::TexelCopyTextureInfo {
             texture: &source,
             mip_level: 0,
@@ -376,7 +382,7 @@ fn mip_distinct_source(context: &crate::device::GpuContext) -> wgpu::TextureView
             .into_iter()
             .flat_map(u16::to_le_bytes)
             .collect::<Vec<_>>();
-        context.queue().write_texture(
+        context.submission().write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &source,
                 mip_level: mip,
@@ -419,6 +425,7 @@ fn encode_rejects_an_under_budget_environment_job() {
             assert!(matches!(
                 encode(
                     device,
+                    context.submission().census(),
                     encoder,
                     &source,
                     settings(),
@@ -463,6 +470,7 @@ fn selected_environment_conventions_match_reference_integrals() {
                 .prepare(context.device(), |encoder, _| {
                     maps = Some(encode(
                         context.device(),
+                        context.submission().census(),
                         encoder,
                         &source,
                         settings,
@@ -472,8 +480,11 @@ fn selected_environment_conventions_match_reference_integrals() {
                 })
                 .unwrap()
                 .submit()
+                .unwrap()
+                .index()
                 .unwrap();
             let maps = maps.unwrap();
+            context.submission().wait_submitted().unwrap();
             context
                 .device()
                 .poll(wgpu::PollType::Wait {
@@ -495,3 +506,44 @@ mod reference;
 
 #[path = "policy_tests.rs"]
 mod policy_tests;
+
+#[test]
+fn environment_integration_parameters_count_while_the_job_lives() {
+    use worldrunner_render_gpu::census::ResourceClass;
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = crate::device::GpuContext::shared_for_test().unwrap();
+    let census = context.submission().census().clone();
+    let before = census.snapshot();
+    let device = context.device();
+    let source = source_cube(&context);
+    let mut maps = None;
+    let prepared = context
+        .submission()
+        .prepare(device, |encoder, _| {
+            maps = Some(encode(
+                device,
+                context.submission().census(),
+                encoder,
+                &source,
+                settings(),
+                AllocationBudget(1_000_000),
+            )?);
+            Ok::<_, PreparationError>(())
+        })
+        .unwrap();
+    prepared.submit().unwrap().index().unwrap();
+    let maps = maps.unwrap();
+    let snapshot = census.snapshot();
+    let jobs = settings().mip_count + 1;
+    assert_eq!(
+        snapshot.get(ResourceClass::Uniform) - before.get(ResourceClass::Uniform),
+        u64::from(jobs) * 32,
+        "each integration job counts its 32-byte uniform buffer"
+    );
+    assert!(snapshot.owners().contains(&(
+        "environment integration parameters".to_owned(),
+        u64::from(jobs) * 32
+    )));
+    drop(maps);
+    assert_eq!(census.snapshot(), before);
+}

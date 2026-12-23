@@ -63,13 +63,21 @@ pub(super) fn arrange(adapted: &mut Adapted, reads: &[TargetRead]) {
     let Some(first) = reads.first() else {
         return;
     };
+    adapted.record_ordinals = Some((0..adapted.frame.records.len()).collect());
+    adapted.report.raster_origin = Some(super::raster_origin::OriginContext {
+        frame: first.frame,
+        ordinals: Vec::new(),
+    });
     for (index, record) in adapted.frame.records.iter().enumerate() {
         eprintln!(
             "{}",
             listing(first.frame, index, record, &adapted.frame.render_textures)
         );
     }
-    adapted.frame.taps = reads.iter().map(|read| read.record).collect();
+    adapted
+        .frame
+        .taps
+        .extend(reads.iter().map(|read| read.record));
     adapted.report.reads = reads
         .iter()
         .filter_map(|read| {

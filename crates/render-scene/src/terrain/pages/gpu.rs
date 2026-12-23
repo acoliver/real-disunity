@@ -98,7 +98,7 @@ impl CompositionBatch {
             ),
             TypedWork::Compute {
                 pipeline,
-                bindings: vec![group],
+                bindings: vec![(0, group)],
                 workgroups: [self.texels.div_ceil(64), 1, 1],
             },
         );

@@ -1,18 +1,121 @@
+#[cfg(test)]
+#[path = "operation_admit_memo_tests.rs"]
+mod operation_admit_memo_tests;
+#[cfg(test)]
+#[path = "operation_cost_tests.rs"]
+mod operation_cost_tests;
+#[cfg(test)]
+#[path = "operation_encode_cost_tests.rs"]
+mod operation_encode_cost_tests;
+#[cfg(test)]
+#[path = "pass_state_tests.rs"]
+mod pass_state_tests;
+
 use super::{
     AccessMode, BufferUse, BufferUseKind, CompiledOperations, ContractError, RasterPass,
     ResourceRegistry, ResourceUse, TypedOperation, TypedWork, UseKind,
 };
-use super::{buffers::BufferVersions, validation::Versions};
+use super::{
+    buffers::BufferVersions,
+    run_summary::RunSummary,
+    validation::{TextureAccess, Versions},
+};
+use rustc_hash::{FxBuildHasher, FxHashSet};
+#[cfg(test)]
+use std::cell::Cell;
+use std::sync::OnceLock;
 
-type Accesses = (Vec<ResourceUse>, Vec<BufferUse>);
+#[cfg(test)]
+thread_local! {
+    static VERSION_WALKS: Cell<usize> = const { Cell::new(0) };
+    static RUN_CHECKS: Cell<usize> = const { Cell::new(0) };
+    static REFERENCE_WALK: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Takes the number of per-operation version walks (`advance_versions`) made on this thread.
+#[cfg(test)]
+pub(super) fn take_version_walks() -> usize {
+    VERSION_WALKS.replace(0)
+}
+
+/// Takes the number of summarised run version checks applied on this thread.
+#[cfg(test)]
+pub(super) fn take_run_checks() -> usize {
+    RUN_CHECKS.replace(0)
+}
+
+/// Makes the stock compile advance one operation at a time, as the reference for the summary.
+#[cfg(test)]
+pub(super) fn set_reference_walk(on: bool) {
+    REFERENCE_WALK.set(on);
+}
+
+// For short schedules the prefix scan costs less than allocating and hashing every ID.
+const OPERATION_ID_HASH_THRESHOLD: usize = 192;
+
+/// Declared accesses stay on the operation. Only transfers synthesize owned lists during
+/// validation; raster observations materialize their contiguous slice on demand.
+#[derive(Default)]
+pub(super) struct Accesses {
+    textures: Vec<ResourceUse>,
+    buffers: Vec<BufferUse>,
+    observed_raster: OnceLock<Vec<ResourceUse>>,
+}
+
+impl Accesses {
+    pub(super) fn textures<'a>(
+        &'a self,
+        operation: &'a TypedOperation,
+    ) -> impl Iterator<Item = TextureAccess<'a>> + Clone {
+        operation
+            .raster()
+            .into_iter()
+            .flat_map(RasterPass::accesses)
+            .chain(
+                self.non_raster_textures(operation)
+                    .iter()
+                    .map(TextureAccess::from),
+            )
+    }
+
+    // Declared kinds are rejected on operations that synthesize transfer accesses.
+    fn non_raster_textures<'a>(&'a self, operation: &'a TypedOperation) -> &'a [ResourceUse] {
+        if self.textures.is_empty() {
+            &operation.textures
+        } else {
+            &self.textures
+        }
+    }
+
+    pub(super) fn buffers<'a>(&'a self, operation: &'a TypedOperation) -> &'a [BufferUse] {
+        if self.buffers.is_empty() {
+            &operation.buffers
+        } else {
+            &self.buffers
+        }
+    }
+
+    pub(super) fn observed<'a>(
+        &'a self,
+        operation: &'a TypedOperation,
+    ) -> (&'a [ResourceUse], &'a [BufferUse]) {
+        let textures = match operation.raster() {
+            Some(pass) => self
+                .observed_raster
+                .get_or_init(|| pass.accesses().map(TextureAccess::into_owned).collect()),
+            None => self.non_raster_textures(operation),
+        };
+        (textures, self.buffers(operation))
+    }
+}
 impl ResourceRegistry {
-    /// Validates the entire authored list before allocating immutable upload staging.
+    /// Validates the entire list without allocating executable staging.
     pub fn compile_operations(
         &self,
         device: &wgpu::Device,
-        operations: &[TypedOperation],
+        operations: Vec<TypedOperation>,
     ) -> Result<CompiledOperations, ContractError> {
-        self.compile_operations_with_reads(device, operations, &[])
+        self.compile_operations_with_reads(device, operations, Vec::new())
     }
     /// Validates the list and then `reads`: sampled reads in work the list does not contain,
     /// such as the draws of a stock pass that sample what the list rendered. Each read follows
@@ -21,17 +124,23 @@ impl ResourceRegistry {
     pub fn compile_operations_with_reads(
         &self,
         device: &wgpu::Device,
-        operations: &[TypedOperation],
-        reads: &[ResourceUse],
+        operations: Vec<TypedOperation>,
+        reads: Vec<ResourceUse>,
     ) -> Result<CompiledOperations, ContractError> {
         let mut textures = Versions::default();
         let mut buffers = BufferVersions::default();
-        let mut accesses = Vec::new();
+        let mut operation_ids = (operations.len() > OPERATION_ID_HASH_THRESHOLD)
+            .then(|| FxHashSet::with_capacity_and_hasher(operations.len(), FxBuildHasher));
+        let mut accesses = Vec::with_capacity(operations.len());
         for (index, operation) in operations.iter().enumerate() {
-            if operations[..index]
-                .iter()
-                .any(|other| other.id == operation.id)
-            {
+            let duplicate = if let Some(operation_ids) = &mut operation_ids {
+                !operation_ids.insert(operation.id)
+            } else {
+                operations[..index]
+                    .iter()
+                    .any(|other| other.id == operation.id)
+            };
+            if duplicate {
                 return Err(ContractError::Raster(operation.id));
             }
             let usage = self
@@ -42,84 +151,145 @@ impl ResourceRegistry {
                 })?;
             accesses.push(usage);
         }
-        self.validate_reads(reads, &mut textures)?;
-        if !reads.is_empty() {
-            accesses.push((reads.to_vec(), Vec::new()));
-        }
+        self.validate_reads(&reads, &mut textures)?;
         Ok(CompiledOperations {
-            operations: operations.to_vec(),
-            labels: operations
-                .iter()
-                .map(|operation| crate::PassId::Operation(operation.id).to_string())
-                .collect(),
-            accesses,
-            staging: super::operations::stage_uploads(device, operations),
+            operations,
+            labels: OnceLock::new(),
+            accesses: std::sync::Arc::new(accesses),
+            reads,
+            device: device.clone(),
+            staging: OnceLock::new(),
+            run: OnceLock::new(),
         })
     }
-    fn validate_reads(
+    pub(super) fn validate_reads(
         &self,
         reads: &[ResourceUse],
         textures: &mut Versions,
     ) -> Result<(), ContractError> {
-        for usage in reads {
+        let reads = reads.iter().map(|usage| {
             if usage.access != AccessMode::Read || usage.kind != UseKind::Sampled {
                 return Err(ContractError::Binding(usage.view.allocation));
             }
-            self.check_view(&usage.view)?;
-            super::validation::validate_usage(self, usage)?;
-        }
-        for usage in reads {
-            super::validation::validate_versions(self, usage, textures)?;
-        }
-        Ok(())
+            Ok(TextureAccess::from(usage))
+        });
+        self.validate_texture_sequence(reads, |_| Ok(()), textures)
     }
-    fn validate_operation(
+    pub(super) fn validate_operation(
         &self,
         device: &wgpu::Device,
         operation: &TypedOperation,
         textures: &mut Versions,
         buffers: &mut BufferVersions,
     ) -> Result<Accesses, ContractError> {
+        let recording =
+            matches!(operation.work, TypedWork::Draws { .. }).then_some(&operation.recording);
+        if recording.is_some_and(|recording| recording.was_admitted(device, operation)) {
+            // Everything below that reads only the operation and the resources it names held
+            // when it was last admitted. The version cells and the freshness of every view and
+            // buffer are checked again, so cross-operation ordering and expiry still are.
+            super::encode_stats::add(super::encode_stats::Count::OperationsReused, 1);
+            let accesses = implicit_accesses(operation)?;
+            self.advance_versions(operation, &accesses, textures, buffers)?;
+            if let TypedWork::Draws { draws, .. } = &operation.work {
+                for (index, draw) in draws.iter().enumerate() {
+                    if index == 0 || !draw.same_data(&draws[index - 1]) {
+                        draw.check_fresh(self)?;
+                    }
+                }
+            }
+            return Ok(accesses);
+        }
         validate_work(device, operation)?;
-        let (mut texture_uses, mut buffer_uses) = accesses(operation)?;
+        let accesses = implicit_accesses(operation)?;
+        self.validate_operation_accesses(device, operation, &accesses, textures, buffers)?;
+        if let Some(recording) = recording {
+            recording.admit(device, operation);
+        }
+        Ok(accesses)
+    }
+
+    /// Moves the version cells past every operation of `packet` in one step, checking the views,
+    /// usages and starting versions of the run once. When any check refuses, or the run is not
+    /// plainly admitted, the timeline is untouched and the caller advances one operation at a
+    /// time, which reports the refusal.
+    pub(super) fn advance_run(
+        &self,
+        packet: &CompiledOperations,
+        textures: &mut Versions,
+        buffers: &mut BufferVersions,
+    ) -> bool {
+        #[cfg(test)]
+        if REFERENCE_WALK.get() {
+            return false;
+        }
+        let summary = packet
+            .run
+            .get_or_init(|| RunSummary::build(&packet.operations, &packet.accesses));
+        let applied = summary
+            .as_ref()
+            .is_some_and(|summary| summary.apply(self, textures, buffers).is_ok());
+        #[cfg(test)]
+        if applied {
+            RUN_CHECKS.set(RUN_CHECKS.get() + 1);
+        }
+        applied
+    }
+
+    /// Moves the version cells past an operation that `compile_operations` already admitted.
+    /// The views, usages and versions are still checked, so a read of a version the timeline no
+    /// longer holds is refused; hazards, packet coverage and buffer overlap were settled at
+    /// admission and are not walked again.
+    pub(super) fn advance_versions(
+        &self,
+        operation: &TypedOperation,
+        accesses: &Accesses,
+        textures: &mut Versions,
+        buffers: &mut BufferVersions,
+    ) -> Result<(), ContractError> {
+        #[cfg(test)]
+        VERSION_WALKS.set(VERSION_WALKS.get() + 1);
+        if let Some(pass) = operation.raster() {
+            self.validate_texture_sequence(pass.accesses().map(Ok), |_| Ok(()), textures)?;
+        } else {
+            self.validate_texture_sequence(
+                accesses
+                    .non_raster_textures(operation)
+                    .iter()
+                    .map(|usage| Ok(TextureAccess::from(usage))),
+                |_| Ok(()),
+                textures,
+            )?;
+        }
+        for usage in accesses.buffers(operation) {
+            buffers.validate(self, usage)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_operation_accesses(
+        &self,
+        device: &wgpu::Device,
+        operation: &TypedOperation,
+        accesses: &Accesses,
+        textures: &mut Versions,
+        buffers: &mut BufferVersions,
+    ) -> Result<(), ContractError> {
+        super::encode_stats::add(super::encode_stats::Count::OperationsValidated, 1);
         if let Some(pass) = operation.raster() {
             if pass.id != operation.id || !operation.textures.is_empty() {
                 return Err(ContractError::Raster(operation.id));
             }
             self.validate_pass(device, pass, textures)?;
-            texture_uses = pass.accesses();
         } else {
-            texture_uses.extend(operation.textures.clone());
-            validate_textures(self, device, &texture_uses, textures)?;
+            self.validate_accesses(device, accesses.non_raster_textures(operation), textures)?;
         }
-        buffer_uses.extend(operation.buffers.clone());
-        validate_buffers(self, &buffer_uses, buffers)?;
-        let binding_pass = RasterPass {
-            id: operation.id,
-            colors: Vec::new(),
-            depth: None,
-            uses: texture_uses.clone(),
-            bindings: Vec::new(),
-        };
-        for group in operation.bindings() {
-            group.validate(self, &binding_pass)?;
-            group.validate_buffers(self, &buffer_uses)?;
-        }
-        if let TypedWork::Draws { pass, draws } = &operation.work {
-            if !pass.bindings.is_empty() {
-                return Err(ContractError::Pipeline);
-            }
-            for draw in draws {
-                draw.validate(self, pass, &buffer_uses)?;
-            }
-        }
-        if let TypedWork::Fullscreen {
-            vertices: Some(vertices),
-            ..
-        } = &operation.work
-        {
-            vertices.validate(self, &buffer_uses)?;
-        }
+        // Exclusivity comes first: a writable storage use overlapping a read of the same buffer is
+        // a usage error before it is a byte hazard.
+        super::buffer_scopes::validate(operation)?;
+        let buffers_used = accesses.buffers(operation);
+        validate_buffers(self, buffers_used, buffers)?;
+        validate_packets(self, operation, buffers_used)?;
         if let TypedWork::Resolve {
             source,
             destination,
@@ -134,32 +304,41 @@ impl ResourceRegistry {
             };
             super::validation::validate_resolve(self, device, source, destination, &pass)?;
         }
-        super::buffer_scopes::validate(operation)?;
-        Ok((texture_uses, buffer_uses))
+        Ok(())
     }
 }
-fn validate_textures(
+fn validate_packets(
     registry: &ResourceRegistry,
-    device: &wgpu::Device,
-    accesses: &[ResourceUse],
-    versions: &mut Versions,
+    operation: &TypedOperation,
+    buffers: &[BufferUse],
 ) -> Result<(), ContractError> {
-    for (index, usage) in accesses.iter().enumerate() {
-        registry.check_view(&usage.view)?;
-        super::validation::validate_usage(registry, usage)?;
-        for previous in &accesses[..index] {
-            if previous.view.allocation == usage.view.allocation
-                && previous.view.range.overlaps(&usage.view.range)
-            {
-                super::validation::validate_overlap(device, previous, usage)?;
-            }
+    // Implicit accesses use attachment/copy kinds and cannot cover a shader binding.
+    let textures = operation
+        .raster()
+        .map_or(operation.textures.as_slice(), |pass| &pass.uses);
+    for group in operation.bindings() {
+        group.validate_uses(registry, textures)?;
+        group.validate_buffers(registry, buffers)?;
+    }
+    if let TypedWork::Draws { pass, draws } = &operation.work {
+        if !pass.bindings.is_empty() {
+            return Err(ContractError::Pipeline);
+        }
+        super::encode_stats::add(super::encode_stats::Count::DrawsValidated, draws.len());
+        for draw in draws {
+            draw.validate(registry, pass, buffers)?;
         }
     }
-    for usage in accesses {
-        super::validation::validate_versions(registry, usage, versions)?;
+    if let TypedWork::Fullscreen {
+        vertices: Some(vertices),
+        ..
+    } = &operation.work
+    {
+        vertices.validate(registry, buffers)?;
     }
     Ok(())
 }
+
 fn validate_buffers(
     registry: &ResourceRegistry,
     accesses: &[BufferUse],
@@ -182,18 +361,10 @@ fn validate_buffers(
     }
     Ok(())
 }
-fn accesses(operation: &TypedOperation) -> Result<Accesses, ContractError> {
-    let mut textures = resolve_accesses(operation);
+fn implicit_accesses(operation: &TypedOperation) -> Result<Accesses, ContractError> {
+    let mut textures = transfer_textures(operation)?;
     let mut buffers = buffer_accesses(operation)?;
     match &operation.work {
-        TypedWork::CopyTexture {
-            source,
-            destination,
-        } => {
-            super::transfers::texture_copy(source, destination)?;
-            textures.push(source.usage(true)?);
-            textures.push(destination.usage(false)?);
-        }
         TypedWork::CopyBufferToTexture {
             source,
             destination,
@@ -242,10 +413,21 @@ fn accesses(operation: &TypedOperation) -> Result<Accesses, ContractError> {
         }
         _ => {}
     }
-    Ok((textures, buffers))
+    Ok(Accesses {
+        textures,
+        buffers,
+        observed_raster: OnceLock::new(),
+    })
 }
-fn resolve_accesses(operation: &TypedOperation) -> Vec<ResourceUse> {
-    match &operation.work {
+fn transfer_textures(operation: &TypedOperation) -> Result<Vec<ResourceUse>, ContractError> {
+    Ok(match &operation.work {
+        TypedWork::CopyTexture {
+            source,
+            destination,
+        } => {
+            super::transfers::texture_copy(source, destination)?;
+            vec![source.usage(true)?, destination.usage(false)?]
+        }
         TypedWork::Resolve {
             source,
             destination,
@@ -254,7 +436,7 @@ fn resolve_accesses(operation: &TypedOperation) -> Vec<ResourceUse> {
             ResourceUse::write(destination.clone(), super::UseKind::Attachment),
         ],
         _ => Vec::new(),
-    }
+    })
 }
 fn buffer_accesses(operation: &TypedOperation) -> Result<Vec<BufferUse>, ContractError> {
     let mut buffers = Vec::new();
@@ -279,7 +461,10 @@ fn buffer_accesses(operation: &TypedOperation) -> Result<Vec<BufferUse>, Contrac
     }
     Ok(buffers)
 }
-fn validate_work(device: &wgpu::Device, operation: &TypedOperation) -> Result<(), ContractError> {
+pub(super) fn validate_work(
+    device: &wgpu::Device,
+    operation: &TypedOperation,
+) -> Result<(), ContractError> {
     match &operation.work {
         TypedWork::Compute { workgroups, .. }
             if workgroups.iter().any(|&count| {
@@ -308,12 +493,16 @@ fn validate_dynamic_limits(
 ) -> Result<(), ContractError> {
     if let TypedWork::Draws { draws, .. } = &operation.work {
         for draw in draws {
-            let groups: Vec<_> = draw.bindings.iter().collect();
-            super::layout_limits::validate(device, &groups)?;
+            super::layout_limits::validate(device, draw.bindings().iter())?;
         }
         return Ok(());
     }
-    super::layout_limits::validate(device, &operation.bindings())
+    match &operation.work {
+        TypedWork::Compute { bindings, .. } => {
+            super::layout_limits::validate(device, bindings.iter().map(|(_, group)| group))
+        }
+        _ => super::layout_limits::validate(device, operation.raster_bindings().iter()),
+    }
 }
 
 fn validate_upload(destination: &super::BufferView, bytes: &[u8]) -> Result<(), ContractError> {

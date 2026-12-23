@@ -1,5 +1,5 @@
 //! Texture bytes the managed engine loaded from a player's data, read from the same native image.
-use crate::{DisunityHost, HostError, native};
+use crate::{DisunityHost, HostError, StoredAssetReader, native};
 
 /// The shape a stored texture has, from the `dimension` of its record. The record's codes are the
 /// ones a shader declares for a property: 2 for a 2D texture, 3 for a 3D texture, 4 for a cube and
@@ -86,44 +86,40 @@ pub(crate) type Read = unsafe extern "C" fn(
     u32,
 ) -> native::DisunityResult;
 
-impl DisunityHost {
-    /// The texture stored under renderer `identity`, or `None` when the managed engine stored no
-    /// such texture or its generation is still `known_generation`, so an unchanged texture costs no
-    /// byte copy.
-    pub fn player_texture(
+impl StoredAssetReader for DisunityHost {
+    fn mesh_channels_since(
+        &self,
+        identity: u64,
+        known_generation: u64,
+    ) -> Result<Option<crate::MeshChannels>, HostError> {
+        let world = self.world.ok_or(HostError::NoWorld)?;
+        let read: crate::mesh_channels::Read =
+            crate::ffi::mesh_channels::disunity_mesh_channels_read;
+        crate::mesh_channels::read_channels(world, read, identity, known_generation, |result| {
+            self.check(result)
+        })
+    }
+
+    fn player_texture(
         &self,
         identity: u64,
         known_generation: u64,
     ) -> Result<Option<PlayerTexture>, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        // The symbol belongs to the image this host retains.
-        let read: Read = unsafe {
-            *self
-                ._library
-                .get(b"disunity_texture_read\0")
-                .map_err(|_| HostError::MissingSymbol("disunity_texture_read".into()))?
-        };
+        let read: Read = crate::ffi::textures::disunity_texture_read;
         read_texture(world, read, identity, known_generation, |result| {
             self.check(result)
         })
     }
 
-    /// The sampler of the texture stored under renderer `identity`, or `None` when the managed
-    /// engine stored no such texture. Compare `generation` with the one held to see a change.
-    pub fn texture_sampler(&self, identity: u64) -> Result<Option<TextureSampler>, HostError> {
+    fn texture_sampler(&self, identity: u64) -> Result<Option<TextureSampler>, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        // The symbol belongs to the image this host retains.
-        let read: SamplerRead = unsafe {
-            *self
-                ._library
-                .get(b"disunity_texture_sampler_read\0")
-                .map_err(|_| HostError::MissingSymbol("disunity_texture_sampler_read".into()))?
-        };
+        let read: SamplerRead = crate::ffi::textures::disunity_texture_sampler_read;
         read_sampler(world, read, identity, |result| self.check(result))
     }
 }
 
-/// Reads the texture stored under `identity` through `read`; see [`DisunityHost::player_texture`].
+/// Reads the texture stored under `identity` through `read`; see [`StoredAssetReader::player_texture`].
 pub(crate) fn read_texture(
     world: u64,
     read: Read,
@@ -158,7 +154,7 @@ pub(crate) fn read_texture(
 }
 
 /// Reads the sampler of the texture stored under `identity` through `read`; see
-/// [`DisunityHost::texture_sampler`].
+/// [`StoredAssetReader::texture_sampler`].
 pub(crate) fn read_sampler(
     world: u64,
     read: SamplerRead,

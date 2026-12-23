@@ -7,6 +7,8 @@ internal static class SortingLayerTests
 {
     private const string PlayerLayers = """[{"name":"Back","id":7},{"name":"Default","id":0},{"name":"Units","id":-5},{"name":"Top","id":9}]""";
 
+    [ManagedTest("SortingLayerTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 29)]
+
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -141,7 +143,7 @@ internal static class SortingLayerTests
             {"scene":"level0","assets":[],"sprites":[],"textures":[],"fonts":[],"axes":[],"differences":[],"sorting_layers":{{PlayerLayers}},"objects":[
             {"name":"Ui","tag":"Untagged","layer":5,"active":true,"parent":null,"template":false,"position":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],
              "rect":{"anchor_min":[0,0],"anchor_max":[1,1],"pivot":[0.5,0.5],"size_delta":[0,0],"anchored_position":[0,0]},"components":[
-            {"type":"Canvas","render_mode":"ScreenSpaceOverlay","camera":null,"plane_distance":100,"pixel_perfect":false,"sorting_layer_id":9,"sorting_order":3,"target_display":0}]}]}
+            {"type":"Canvas","render_mode":"ScreenSpaceOverlay","camera":null,"plane_distance":100,"pixel_perfect":false,"sorting_layer_id":9,"sorting_order":3,"override_sorting":false,"target_display":0}]}]}
             """;
         using var loaded = DisunityHost.LoadScene(plan, new SceneLoadOptions(typeof(SortingLayerTests).Assembly, _ => []));
         var canvas = loaded.Objects[0].GetComponent<Canvas>()!;

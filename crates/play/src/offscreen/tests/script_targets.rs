@@ -1,6 +1,8 @@
 //! Targets of several color textures: a `SetRenderTarget` that names them and a camera set up with
 //! buffers. The worlds are synthetic; each test predicts the records and the reasons.
 
+use std::path::PathBuf;
+
 use glam::{Quat, Vec3};
 use worldrunner_render_program::unity::offscreen::frame::{Attachment, Attachments, Clear, Record};
 use worldrunner_world_simulation::graphics::{
@@ -12,6 +14,7 @@ use worldrunner_world_simulation::{ComponentDesc, ComponentHandle, World};
 use super::super::frame::{Adapted, Settings, Skip, adapt};
 use super::super::ids;
 use super::support::{available, object, render_texture, snapshot, world};
+use crate::retained_driver::ui_tests::{booted_fixture_host, fixture_turn};
 
 fn run(world: &mut World) -> Adapted {
     let snapshot = snapshot(world);
@@ -65,6 +68,7 @@ fn setup(
         projection: glam::Mat4::IDENTITY.to_cols_array(),
         target,
         buffers,
+        bind_targets: true,
     }
 }
 
@@ -90,6 +94,99 @@ fn clears(adapted: &Adapted) -> Vec<Attachments> {
 /// Four textures of one size: three to draw colors into and one for depth.
 fn four(world: &mut World) -> [RenderTextureId; 4] {
     [(); 4].map(|()| render_texture(world, [8, 8]))
+}
+
+// The buffer overloads used by PipelineRenderTests select slice zero.
+fn bind_buffers(world: &mut World, colors: &[RenderTextureId], depth: Option<TargetRef>) {
+    record(
+        world,
+        OffscreenWork::SetRenderTarget {
+            color: colors.iter().copied().map(TargetRef::Render).collect(),
+            depth,
+            mip: 0,
+            face: -1,
+            slice: 0,
+        },
+    );
+}
+
+#[test]
+fn sequential_bindings_keep_order_depth_rules_and_retired_targets() {
+    let mut world = world();
+    let [first, second, depth] = [(); 3].map(|()| render_texture(&mut world, [16, 16]));
+    for id in [second, depth] {
+        let mut desc = *world.render_texture(id).unwrap();
+        desc.depth_bits = 24;
+        world.update_render_texture(id, desc).unwrap();
+    }
+    let camera = camera(&mut world);
+    let buffers = CameraBuffers::new(&[first], Some(depth)).unwrap();
+    record(
+        &mut world,
+        setup(camera, TargetRef::CameraTarget, Some(buffers)),
+    );
+    let separate = Some(TargetRef::Render(depth));
+    bind_buffers(&mut world, &[first], separate);
+    bind_buffers(&mut world, &[second, first], separate);
+    record(&mut world, clear_all());
+
+    // A direct default inherits depth. An explicit default in a command disables it.
+    bind_buffers(&mut world, &[second, first], None);
+    world.destroy_render_texture(depth).unwrap();
+    record(&mut world, clear_all());
+    bind_buffers(&mut world, &[first, second], Some(TargetRef::None));
+    record(&mut world, clear_all());
+
+    let adapted = run(&mut world);
+    let mrt = |colors: [RenderTextureId; 2], depth: Option<RenderTextureId>| Attachments {
+        colors: colors.map(whole).to_vec(),
+        depth: depth.map(whole),
+    };
+    assert_eq!(
+        clears(&adapted),
+        [
+            mrt([second, first], Some(depth)),
+            mrt([second, first], Some(second)),
+            mrt([first, second], None),
+        ]
+    );
+    assert!(
+        adapted.report.skipped.is_empty(),
+        "{:?}",
+        adapted.report.skipped
+    );
+    check_depth_retirement(&mut world, &adapted, first, second, depth);
+}
+
+fn check_depth_retirement(
+    world: &mut World,
+    adapted: &Adapted,
+    first: RenderTextureId,
+    second: RenderTextureId,
+    depth: RenderTextureId,
+) {
+    let retired = ids::render_texture(depth);
+    assert!(
+        adapted
+            .frame
+            .render_textures
+            .iter()
+            .any(|spec| spec.id == retired && spec.depth_bits == 24)
+    );
+
+    bind_buffers(world, &[first], Some(TargetRef::Render(second)));
+    record(world, clear_all());
+    let next = run(world);
+    assert_eq!(
+        clears(&next),
+        [Attachments::single(Some(whole(first)), Some(whole(second)))]
+    );
+    assert!(
+        next.frame
+            .render_textures
+            .iter()
+            .all(|spec| spec.id != retired)
+    );
 }
 
 #[test]
@@ -291,5 +388,62 @@ fn a_clear_in_every_target_clears_all_the_colors_with_one_value() {
             depth: Some(1.0),
             stencil: None,
         }
+    );
+}
+
+fn buffer_pair(work: &OffscreenWork) -> [RenderTextureId; 3] {
+    let OffscreenWork::SetRenderTarget {
+        color,
+        depth: Some(TargetRef::Render(depth)),
+        mip: 0,
+        face: -1,
+        slice: 0,
+    } = work
+    else {
+        panic!("expected a binding with separate depth at slice zero: {work:?}");
+    };
+    let [TargetRef::Render(first), TargetRef::Render(second)] = color.as_slice() else {
+        panic!("expected two render textures: {color:?}");
+    };
+    [*first, *second, *depth]
+}
+
+#[test]
+fn managed_setup_targets_keep_order_and_reject_unsupported_actions_atomically() {
+    let _turn = fixture_turn();
+    let mut host = booted_fixture_host();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    host.run_slice(&root.join("csharp/PortableFixture/setup-targets.fixture"))
+        .unwrap();
+    let snapshot = host.graphics_snapshot().unwrap();
+    host.unload_slice().unwrap();
+
+    let [direct, setup, clear] = snapshot.work.as_slice() else {
+        panic!("expected two bindings and one clear: {:?}", snapshot.work);
+    };
+    let [first, second, depth] = buffer_pair(direct);
+    assert_ne!(first, second);
+    assert_ne!(first, depth);
+    assert_ne!(second, depth);
+    assert_eq!(buffer_pair(setup), [second, first, depth]);
+    assert_eq!(*clear, clear_all());
+
+    let adapted = adapt(
+        &snapshot,
+        &available(&snapshot, 1, &[]),
+        &Settings::default(),
+    );
+    let [Record::Clear { target, clear }] = adapted.frame.records.as_slice() else {
+        panic!("expected one clear: {:?}", adapted.frame.records);
+    };
+    assert_eq!(target.colors, [whole(second), whole(first)]);
+    assert_eq!(target.depth, Some(whole(depth)));
+    assert_eq!(clear.color, Some([0.25, 0.5, 0.75, 1.0]));
+    assert_eq!(clear.depth, Some(1.0));
+    assert_eq!(clear.stencil, None);
+    assert!(
+        adapted.report.skipped.is_empty(),
+        "{:?}",
+        adapted.report.skipped
     );
 }

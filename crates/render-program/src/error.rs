@@ -10,6 +10,10 @@ use crate::variant::VariantError;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ProgramError {
+    #[error("dynamic offsets are not supported yet ({offsets} supplied)")]
+    DynamicOffsetsUnsupported { offsets: usize },
+    #[error("authored program segment refused: {0}")]
+    AuthoredFrame(#[from] worldrunner_render_post::FrameError),
     #[error(transparent)]
     Module(#[from] ModuleError),
     #[error(transparent)]
@@ -193,6 +197,8 @@ pub enum ProgramError {
         base_vertex: i32,
         vertices: u64,
     },
+    #[error("an indirect draw needs indexed geometry, which a vertex draw is not")]
+    IndirectGeometryUnsupported,
     #[error("the allocation takes the runtime to {required} bytes, over its budget of {budget}")]
     OverBudget { required: u64, budget: u64 },
     #[error("the runtime may hold {budget} bytes and the arena reserves {arena}")]
@@ -238,6 +244,11 @@ pub enum ProgramError {
     DeviceLost(String),
     #[error("the GPU rejected the operation: {0}")]
     Gpu(String),
+    /// The device could not allocate memory for something the runtime does not count in its
+    /// budget, such as a pipeline or a bind group. A failed buffer or texture allocation lowers
+    /// the budget to the bytes held and is reported as [`ProgramError::OverBudget`].
+    #[error("the device is out of memory: {0}")]
+    OutOfDeviceMemory(String),
     #[error("reading back from the GPU failed: {0}")]
     Readback(String),
 }

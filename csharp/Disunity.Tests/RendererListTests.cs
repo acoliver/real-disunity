@@ -7,6 +7,7 @@ using UnityEngine.Rendering;
 /// the list. The tests read the offscreen work back the way a host takes it.</summary>
 internal static class RendererListTests
 {
+    [ManagedTest("RendererListTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 241)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -26,8 +27,8 @@ internal static class RendererListTests
             Console.WriteLine("PASS: a list without a culling result, pass name or valid queue range, or with a destroyed override material, throws ArgumentException");
             StatusFollowsValidity();
             Console.WriteLine("PASS: QueryRendererListStatus reports invalid for the null list and populated for a list; PrepareRendererListsAsync does nothing");
-            UiOverlayListDrawsNothing();
-            Console.WriteLine("PASS: the overlay UI list is valid, reports empty, is the same for every subset and records nothing when drawn");
+            UiOverlayListsRecordNoOffscreenWork();
+            Console.WriteLine("PASS: the camera UI request records its camera and subset between the surrounding global writes");
             ListsEndWithTheirFrame();
             Console.WriteLine("PASS: a list cannot be drawn after the frame that made it, and a stale list is refused when the draw is sent");
             ParamsValidityFollowsTheCullingResult();
@@ -55,7 +56,7 @@ internal static class RendererListTests
     /// <summary>A camera's culling result, queued and not yet sent.</summary>
     private static CullingResults Cull(ScriptableRenderContext context)
     {
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Expect.That(NewCamera().TryGetCullingParameters(out var parameters), "the camera can be culled");
         return context.Cull(ref parameters);
     }
@@ -82,7 +83,7 @@ internal static class RendererListTests
         var parameters = new RendererListParams(culling, drawing, filtering);
         var list = context.CreateRendererList(ref parameters);
         Expect.That(list.isValid && list != RendererList.nullRendererList, "the list is valid");
-        var taken = CommandWireReader.Take();
+        var taken = GraphicsProbe.Take();
         Expect.Equal(2, taken.Length, "the culling result, then the list");
         Expect.That(taken[0].StartsWith("Cull id=", StringComparison.Ordinal), $"the culling result comes first: {taken[0]}");
         var sorting = (uint)SortingCriteria.CommonOpaque;
@@ -105,7 +106,7 @@ internal static class RendererListTests
             useRenderingLayerMaskTest = true,
         };
         var list = context.CreateShadowRendererList(ref settings);
-        var taken = CommandWireReader.Take();
+        var taken = GraphicsProbe.Take();
         Expect.Equal(2, taken.Length, "the culling result, then the list");
         Expect.Equal(
             $"CreateList id={list.Id} shadow cull={CullLine(taken[0])} light=3 planes=[(0 1 0 2.5),(1 0 0 -4)] sphere=(1 2 3 40) filter=2 projection=2 layerTest=1",
@@ -113,7 +114,7 @@ internal static class RendererListTests
         var second = Cull(context);
         var none = new ShadowDrawingSettings(second, 0);
         var bare = context.CreateShadowRendererList(ref none);
-        var again = CommandWireReader.Take();
+        var again = GraphicsProbe.Take();
         Expect.Equal(
             $"CreateList id={bare.Id} shadow cull={CullLine(again[0])} light=0 planes=[] sphere=(0 0 0 0) filter=0 projection=1 layerTest=0",
             again[1], "an empty split and the defaults");
@@ -147,7 +148,7 @@ internal static class RendererListTests
         Expect.Equal(3, buffer.commandCount, "the draw is one command");
         context.ExecuteCommandBuffer(buffer);
         context.Submit();
-        var taken = CommandWireReader.TakeOrdered();
+        var taken = GraphicsProbe.TakeOrdered();
         Expect.Equal(5, taken.Length, "the culling result, the list and the three commands");
         Same(["Keyword BEFORE=True", $"DrawList list={list.Id}", "Keyword BEFORE=False"], taken[2..], "the draw sits between the keywords");
     }
@@ -205,24 +206,34 @@ internal static class RendererListTests
         Expect.Equal(RendererListStatus.kRendererListPopulated, context.QueryRendererListStatus(list), "a list is populated");
         Expect.Equal(RendererListStatus.kRendererListInvalid, context.QueryRendererListStatus(default), "the null list is invalid");
         Expect.Equal(RendererListStatus.kRendererListInvalid, context.QueryRendererListStatus(RendererList.nullRendererList), "the null list again");
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         context.PrepareRendererListsAsync([list]);
-        Expect.Equal(0, CommandWireReader.Take().Length, "preparing records nothing");
+        Expect.Equal(0, GraphicsProbe.Take().Length, "preparing records nothing");
     }
 
-    private static void UiOverlayListDrawsNothing()
+    private static void UiOverlayListsRecordNoOffscreenWork()
     {
         var context = default(ScriptableRenderContext);
         var camera = DisunityHost.CreateGameObject().AddComponent<Camera>();
-        var overlay = context.CreateUIOverlayRendererList(camera);
-        Expect.That(overlay.isValid && overlay != RendererList.nullRendererList, "the overlay list is valid");
-        Expect.That(overlay == context.CreateUIOverlayRendererList(camera, UISubset.LowLevel), "every subset gives the same list");
-        Expect.Equal(RendererListStatus.kRendererListEmpty, context.QueryRendererListStatus(overlay), "the overlay list reports empty");
-        CommandWireReader.Take();
-        var buffer = new CommandBuffer();
-        buffer.DrawRendererList(overlay);
-        Graphics.ExecuteCommandBuffer(buffer);
-        Expect.Equal(0, CommandWireReader.Take().Length, "drawing it records nothing");
+        GraphicsProbe.Take();
+        var all = context.CreateUIOverlayRendererList(camera);
+        var low = context.CreateUIOverlayRendererList(camera, UISubset.LowLevel);
+        Expect.That(all.isValid && all == low, "subsets share the empty overlay list");
+        Expect.Equal(RendererListStatus.kRendererListEmpty, context.QueryRendererListStatus(all), "overlay lists have no offscreen work");
+        Expect.Equal(0, GraphicsProbe.Take().Length, "creation records no draw");
+        using var buffer = new CommandBuffer();
+        buffer.SetGlobalFloat("_UiDrawPosition", 1);
+        buffer.DrawRendererList(all);
+        buffer.SetGlobalFloat("_UiDrawPosition", 2);
+        buffer.DrawRendererList(low);
+        buffer.SetViewport(new Rect(1, 2, 3, 4));
+        context.ExecuteCommandBuffer(buffer);
+        Expect.Equal(0, GraphicsProbe.Take().Length, "the queued buffer has not executed");
+        context.Submit();
+        var taken = GraphicsProbe.Take();
+        Expect.That(taken.SequenceEqual(new[] {
+            "SetGlobal _UiDrawPosition=float (2)", "Viewport rect=(1 2 3 4)",
+        }), $"empty overlay lists do not record work or drain the pending globals: {string.Join("; ", taken)}");
         Expect.Throws<ArgumentNullException>(() => context.CreateUIOverlayRendererList(null!), "a null camera");
     }
 
@@ -232,12 +243,12 @@ internal static class RendererListTests
         var culling = Cull(context);
         var parameters = new RendererListParams(culling, Drawing("A"), FilteringSettings.defaultValue);
         var list = context.CreateRendererList(ref parameters);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var buffer = new CommandBuffer();
         buffer.DrawRendererList(list);
         context.ExecuteCommandBuffer(buffer);
         Expect.Throws<DisunityException>(context.Submit, "the world no longer holds the list");
-        Expect.Equal(0, CommandWireReader.Take().Length, "the refused draw left nothing");
+        Expect.Equal(0, GraphicsProbe.Take().Length, "the refused draw left nothing");
         var old = new RendererListParams(culling, Drawing("A"), FilteringSettings.defaultValue);
         Expect.Throws<DisunityException>(() => context.CreateRendererList(ref old), "the culling result ended with its frame");
     }

@@ -34,7 +34,7 @@ fn operation(
         id("buffer scope"),
         TypedWork::Compute {
             pipeline,
-            bindings: groups,
+            bindings: (0..).zip(groups).collect(),
             workgroups: [1, 1, 1],
         },
     );
@@ -78,7 +78,7 @@ fn actual_disjoint_bindings_reject_incompatible_whole_buffer_usages() {
         operation.buffers[1].before = Some(1);
         operation.buffers[1].view = registry.buffer_view(key, 256..272, 2).unwrap();
         if let TypedWork::Compute { bindings, .. } = &mut operation.work {
-            bindings[1] = CheckedBindings::build_with_buffers(
+            bindings[1].1 = CheckedBindings::build_with_buffers(
                 &device,
                 &registry,
                 &[],
@@ -95,7 +95,7 @@ fn actual_disjoint_bindings_reject_incompatible_whole_buffer_usages() {
         assert!(matches!(
             underlying(
                 registry
-                    .compile_operations(&device, &[operation])
+                    .compile_operations(&device, vec![operation])
                     .err()
                     .unwrap()
             ),
@@ -140,7 +140,7 @@ fn actual_disjoint_writable_storage_bindings_encode_and_submit() {
         },
     );
     let compiled = registry
-        .compile_operations(&device, &[operation, read])
+        .compile_operations(&device, vec![operation, read])
         .unwrap();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     compiled

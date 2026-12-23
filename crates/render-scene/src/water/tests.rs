@@ -230,7 +230,7 @@ fn assert_snapshots(context: &GpuContext, renderer: &crate::compositor::FrameRen
             .flat_map(u16::to_le_bytes)
             .collect();
         assert!(bytes.chunks_exact(8).all(|pixel| pixel == expected));
-        let depths = read(context, &water.snapshots[slot].depth);
+        let depths = read(context, water.snapshots[slot].depth());
         let far = f32::from_le_bytes(depths[0..4].try_into().unwrap());
         assert!((far - 100.0).abs() < 0.05, "far {far}");
     }
@@ -272,7 +272,7 @@ fn surface_depth(context: &GpuContext, renderer: &crate::compositor::FrameRender
         &snapshot.depth_pipeline,
         &[&group],
     );
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     wait(context.device());
     read(context, &texture)
 }
@@ -307,7 +307,7 @@ fn fixture_view() -> SceneView {
 }
 
 fn upload_snapshot(context: &GpuContext, texture: &wgpu::Texture, bytes: &[u8], pixel_bytes: u32) {
-    context.queue().write_texture(
+    context.submission().write_texture(
         texture.as_image_copy(),
         bytes,
         wgpu::TexelCopyBufferLayout {
@@ -344,7 +344,7 @@ fn assert_foreground_rejection(context: &GpuContext, renderer: &crate::composito
                 .to_le_bytes()
             })
             .collect();
-        upload_snapshot(context, &snapshot.depth, &depths, 4);
+        upload_snapshot(context, snapshot.depth(), &depths, 4);
         draw_water_only(context, renderer);
         let bytes = read(context, renderer.targets().texture());
         let pixel = &bytes[center * 8..center * 8 + 8];
@@ -372,7 +372,7 @@ fn draw_water_slot(context: &GpuContext, renderer: &crate::compositor::FrameRend
         renderer,
         (slot, wgpu::LoadOp::Load, DepthMode::Independent, None),
         |feature, pass| {
-            feature.draw(
+            let _ = feature.draw(
                 &worldrunner_render_post::DrawContext::new(PassEntry::new(
                     PassSlot::TransparentWater,
                 )),
@@ -414,7 +414,7 @@ fn draw_water_with(
             .depth()
             .texture()
             .create_view(&wgpu::TextureViewDescriptor::default());
-        let receiver_views: Vec<_> = water.receivers[slot]
+        let receiver_views: Vec<_> = water.receivers()[slot]
             .iter()
             .map(|t| t.create_view(&wgpu::TextureViewDescriptor::default()))
             .collect();
@@ -454,7 +454,7 @@ fn draw_water_with(
         record(&feature, &mut pass);
     }
     renderer.encode_resolve(&mut encoder);
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     wait(context.device());
 }
 

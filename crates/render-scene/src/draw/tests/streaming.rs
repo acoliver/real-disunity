@@ -29,7 +29,7 @@ fn resident_count(gpu: &SceneGpu) -> usize {
         .as_ref()
         .unwrap()
         .committed
-        .borrow()
+        .read()
         .len()
 }
 #[test]
@@ -45,7 +45,7 @@ fn chunk_uploads_are_transactional_and_forward_matches_flat_default() {
     .unwrap();
     let mut gpu = upload_scene(device, context.submission(), &source, &pipelines).unwrap();
     let frame = frame_from(pose());
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let abandoned = context
         .submission()
         .prepare(device, |encoder, _| {
@@ -67,9 +67,10 @@ fn chunk_uploads_are_transactional_and_forward_matches_flat_default() {
     assert_eq!(resident_count(&gpu), 4);
     let mut base =
         upload_scene(device, context.submission(), &terrain_scene(1), &pipelines).unwrap();
-    base.set_frame(context.queue(), frame);
+    base.set_frame(context.submission(), frame);
     let default = target.render(&context, &mut base, &pipelines).unwrap();
     assert_eq!(streamed, default);
+    context.submission().wait_submitted().unwrap();
     device
         .poll(wgpu::PollType::Wait {
             submission_index: None,
@@ -122,6 +123,7 @@ fn streaming_admits_contact_pages_and_capture_publications() {
         )
         .unwrap();
     assert!(crate::draw::PreparedScene::new(&contacted).is_ok());
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {
@@ -184,7 +186,7 @@ fn withheld_completion(budget: u32) {
         };
         let prepared = prepare_completed(&context, &gpu, &near, 0);
         assert_iteration_counts(budget, index, streaming(&gpu).allocation_counts());
-        prepared.submit().unwrap();
+        prepared.submit().unwrap().index().unwrap();
         let (allocated, pending, retired) = streaming(&gpu).allocation_counts();
         assert!(allocated + pending + retired <= budget as usize);
         saw_retired |= retired > 0;
@@ -199,7 +201,7 @@ fn withheld_completion(budget: u32) {
         streaming(&gpu).allocation_counts(),
         if budget == 5 { (4, 1, 0) } else { (1, 0, 0) }
     );
-    prepared.submit().unwrap();
+    prepared.submit().unwrap().index().unwrap();
     assert_eq!(resident_count(&gpu), 1);
 }
 
@@ -222,7 +224,7 @@ fn repeated_stock_encodes_reuse_one_preparation_and_reject_a_second_view() {
     let target = target(&context);
     let mut renderer = crate::compositor::FrameRenderer::new(context.device());
     let frame = frame_from(pose());
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     let prepared = context
         .submission()
         .prepare(context.device(), |encoder, _| {
@@ -283,30 +285,6 @@ fn repeated_stock_encodes_reuse_one_preparation_and_reject_a_second_view() {
 }
 
 #[test]
-fn streaming_allows_non_camera_resident_edits_without_replacing_chunks() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
-    let source = streamed_scene();
-    let mut gpu =
-        upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
-    let handle = gpu.instance_handles().next().unwrap();
-    let object = gpu.instance(handle).unwrap().0;
-    let buffer = streaming(&gpu).committed.borrow()[0].1.vertices.clone();
-    let added = gpu.add_instance(object, false).unwrap();
-    gpu.set_instance_transform(handle, *object.transform())
-        .unwrap();
-    gpu.set_instance_object(handle, object).unwrap();
-    gpu.set_instance_visible(handle, false).unwrap();
-    gpu.remove_instance(added).unwrap();
-    gpu.set_post_settings(&SceneEffects::new(effect_parts()).unwrap())
-        .unwrap();
-    assert_eq!(streaming(&gpu).committed.borrow()[0].1.vertices, buffer);
-    wait(&context);
-}
-
-#[test]
 fn geometry_dependency_waits_for_submitted_chunks_and_rejects_other_sources() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let (context, gpu, frame, _) = withheld_completion_setup(9);
@@ -318,6 +296,8 @@ fn geometry_dependency_waits_for_submitted_chunks_and_rejects_other_sources() {
     assert!(!gpu.terrain_geometry_ready(&request).unwrap());
     prepare_completed(&context, &gpu, &frame, 0)
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     assert!(gpu.terrain_geometry_ready(&request).unwrap());
     let pipelines =
@@ -372,6 +352,7 @@ fn target(context: &GpuContext) -> OffscreenTarget {
 }
 
 fn wait(context: &GpuContext) {
+    context.submission().wait_submitted().unwrap();
     context
         .device()
         .poll(wgpu::PollType::Wait {

@@ -67,16 +67,16 @@ fn image_identity_is_resolved_and_sampled_in_the_overlay_stage() {
     assert!(UiOverlay::new(ui.clone()).is_err());
     let textures = BTreeMap::from([(
         77,
-        SceneTexture::Texels {
+        std::sync::Arc::new(SceneTexture::Texels {
             format: TexelFormat::Rgba8Unorm,
             color_space: TextureColorSpace::Linear,
             width: 1,
             height: 1,
             mips: 1,
             bytes: vec![0, 0, 255, 255].into_boxed_slice(),
-        },
+        }),
     )]);
-    ui.graphics[0].graphic.quads[0].color = [1.; 4];
+    ui.graphics[0].graphic.quads[0].colors = [[1.; 4]; 4];
     let overlay = UiOverlay::with_textures(ui, &textures).unwrap();
     let mut driver = Driver::default();
     let events = driver.events.clone();
@@ -117,7 +117,7 @@ fn viewport_and_per_draw_clips_bound_identical_rectangles_independently() {
     ui.graphics[0].clip_rect = [0, 0, 64, 64];
     let mut front = ui.graphics[0].clone();
     front.clip_rect = [60, 8, 2, 16];
-    front.graphic.quads[0].color = [0., 1., 0., 1.];
+    front.graphic.quads[0].colors = [[0., 1., 0., 1.]; 4];
     front.hierarchy_order += 1;
     ui.graphics.push(front);
     let mut driver = Driver::default();

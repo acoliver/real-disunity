@@ -2,7 +2,7 @@
 //! what the player pairs render textures with (the `GraphicsFormat` code of each render texture a
 //! dispatch names and what the kernel declares at that binding).
 
-use worldrunner_world_simulation::graphics::{ComputeBindings, GraphicsSnapshot, TextureRef};
+use worldrunner_world_simulation::graphics::{ComputeBindings, TextureRef};
 
 use super::Kernel;
 
@@ -44,7 +44,7 @@ fn sample_kind(sample: wgpu::TextureSampleType) -> &'static str {
 /// stores and a sampled texture the kind of value it reads.
 pub(super) fn pairings(
     kernel: &Kernel,
-    snapshot: &GraphicsSnapshot,
+    render_textures: crate::offscreen::render_textures::RenderTextures<'_>,
     bindings: &ComputeBindings,
 ) -> Vec<String> {
     let render_format = |name: &str| {
@@ -56,10 +56,7 @@ pub(super) fn pairings(
         let TextureRef::Render(id) = &slot.texture else {
             return None;
         };
-        snapshot
-            .render_textures
-            .get(id)
-            .map(|texture| texture.format)
+        render_textures.get(*id).map(|texture| texture.format)
     };
     let declared = |set, binding| {
         kernel

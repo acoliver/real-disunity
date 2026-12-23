@@ -3,8 +3,9 @@ use crate::ui::{
     FontBook, RectLayout, UiError, UiExtraUv, UiGraphic, UiGraphicQuad, UiRouter,
     contribution::{self, UiGraphicContribution, UiRenderPlan},
 };
-use crate::{World, WorldError};
+use crate::{ComponentDesc, ObjectHandle, World, WorldError};
 use glam::{Vec2, Vec3};
+use std::collections::BTreeMap;
 
 /// Caller-authored colours, without a separate draw path or implicit theme.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -12,6 +13,29 @@ pub struct TextFieldStyle {
     pub caret: [f32; 4],
     pub selection: [f32; 4],
 }
+struct DrawingContext {
+    clips: crate::ui::contribution::clip::ClipContext,
+    canvases: BTreeMap<ObjectHandle, crate::ui::Canvas>,
+    style: TextFieldStyle,
+}
+
+impl DrawingContext {
+    fn new(world: &World, style: TextFieldStyle) -> Self {
+        let canvases = world
+            .published_components()
+            .filter_map(|component| match &component.desc {
+                ComponentDesc::Canvas(canvas) => Some((component.object, *canvas)),
+                _ => None,
+            })
+            .collect();
+        Self {
+            clips: crate::ui::contribution::clip::ClipContext::new(world),
+            canvases,
+            style,
+        }
+    }
+}
+
 impl UiRouter {
     pub fn text_fields_plan(
         &self,
@@ -28,6 +52,7 @@ impl UiRouter {
         {
             return Err(UiError::InvalidText.into());
         }
+        let context = DrawingContext::new(world, style);
         for (object, field) in &self.text_fields {
             if !self
                 .controls
@@ -40,7 +65,7 @@ impl UiRouter {
                 continue;
             }
             let focused = self.text_target(world, &plan.layout)? == Some(*object);
-            field.append(world, fonts, plan, (*object, focused), style)?;
+            field.append(fonts, plan, *object, focused, &context)?;
         }
         plan.texts
             .sort_by_key(|t| (t.sorting_layer, t.sorting_order, t.hierarchy_order));
@@ -91,27 +116,25 @@ impl UiTextField {
     }
     fn append(
         &self,
-        world: &World,
         fonts: &FontBook,
         plan: &mut UiRenderPlan,
-        target: (crate::ObjectHandle, bool),
-        style: TextFieldStyle,
+        target: crate::ObjectHandle,
+        focused: bool,
+        context: &DrawingContext,
     ) -> Result<(), WorldError> {
-        let rect = plan.layout.rect(target.0).expect("resolved field");
+        let rect = plan.layout.rect(target).expect("resolved field");
         if rect.mode != crate::ui::CanvasMode::ScreenSpaceOverlay || rect.size.min_element() <= 0. {
             return Err(UiError::InvalidRect.into());
         }
         let (run, positions, offset) = self.geometry(rect);
-        let canvas = world
-            .published_components()
-            .find_map(|c| match c.desc {
-                crate::ComponentDesc::Canvas(canvas) if c.object == rect.canvas => Some(canvas),
-                _ => None,
-            })
+        let canvas = context
+            .canvases
+            .get(&rect.canvas)
+            .copied()
             .unwrap_or_default();
-        let layout = fonts.layout(&run, rect.size)?;
+        let layout = fonts.layout(&run, rect.size, crate::ui::GlyphRaster::default())?;
         let mut text = contribution::contribution(rect, &layout, true, run.color, canvas);
-        let clip = field_clip(world, &plan.layout, rect)?;
+        let clip = field_clip(&plan.layout, rect, &context.clips)?;
         text.clip_rect = clip;
         let shift = rect
             .local_to_world
@@ -122,7 +145,7 @@ impl UiTextField {
             }
         }
         let mut quads = Vec::new();
-        if target.1 {
+        if focused {
             let range = self.selection();
             if !range.is_empty() && self.preedit.is_empty() {
                 quads.push(quad(
@@ -131,14 +154,14 @@ impl UiTextField {
                         positions[range.start] - offset,
                         positions[range.end] - offset,
                     ],
-                    style.selection,
+                    context.style.selection,
                 ));
             }
             let cursor = self.displayed().1;
             quads.push(quad(
                 rect,
                 [positions[cursor] - offset, positions[cursor] - offset + 1.],
-                style.caret,
+                context.style.caret,
             ));
         }
         plan.graphics.push(UiGraphicContribution {
@@ -162,11 +185,11 @@ impl UiTextField {
     }
 }
 fn field_clip(
-    world: &World,
     layout: &crate::ui::UiLayout,
     rect: &RectLayout,
+    context: &crate::ui::contribution::clip::ClipContext,
 ) -> Result<[u32; 4], WorldError> {
-    let clip = contribution::field_clip(world, layout, rect)?;
+    let clip = contribution::field_clip(layout, rect, context);
     let corners = rect.screen_corners.ok_or(UiError::InvalidRect)?;
     let min = corners
         .into_iter()
@@ -190,7 +213,7 @@ fn quad(rect: &RectLayout, x: [f32; 2], color: [f32; 4]) -> UiGraphicQuad {
         corners: [min, Vec2::new(max.x, min.y), max, Vec2::new(min.x, max.y)]
             .map(|p| rect.drawn_point(p.extend(0.)).to_array()),
         uv_rect: [0., 0., 1., 1.],
-        color,
+        colors: [color; 4],
         extra_uv: [UiExtraUv::default(); 4],
     }
 }

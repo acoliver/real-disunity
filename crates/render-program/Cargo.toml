@@ -25,11 +25,15 @@ rspirv = "0.13.0"
 # `naga-ir` accepts the parsed module as a shader source.
 wgpu = { workspace = true, features = ["naga-ir"] }
 blake3.workspace = true
+rustc-hash.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+allocation-counter = "0.8.1"
 worldrunner-unity-serialized = { path = "../unity-serialized" }
 worldrunner-render-gpu = { path = "../render-gpu", features = ["test-support"] }
+# Its encode counts show which operations an admission checked in full.
+worldrunner-render-post = { path = "../render-post", features = ["test-support"] }
 naga = { version = "30.0.0", features = ["spv-in", "spv-out", "wgsl-in", "msl-out"] }
 pollster.workspace = true
 # `noop` gives tests a device with chosen features that validates bindings without a GPU.

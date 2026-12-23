@@ -25,8 +25,8 @@ pub use glam;
 
 pub use worldrunner_asset_id::{AssetIdentityError, ContentHash, LogicalAssetId};
 pub use worldrunner_core_types::{
-    AssetCatalogVersion, AssetId, GenerationVersion, SchemaVersion, WorldDimensions, WorldId,
-    WorldPosition, WorldSeed, WorldStateHash,
+    AssetCatalogVersion, GenerationVersion, SchemaVersion, WorldDimensions, WorldId, WorldPosition,
+    WorldSeed, WorldStateHash,
 };
 
 /// Asset identity, packaging, and resource formats (engine layer L0).
@@ -69,6 +69,25 @@ pub use worldrunner_world_simulation as simulation;
 #[cfg(feature = "ui")]
 pub use worldrunner_world_simulation::ui;
 
+/// CPU-only 3D segment queries over caller-owned axis-aligned boxes, backed by Rapier (f64).
+///
+/// ```
+/// use worldrunner::glam::DVec3;
+/// use worldrunner::physics3d::{
+///     Box3, ColliderDesc, ColliderGroup, QueryService, RapierQueries, Segment,
+/// };
+///
+/// let mut queries = RapierQueries::new();
+/// let door = Box3::try_from_min_max(DVec3::new(-1.0, 3.0, 0.0), DVec3::new(1.0, 3.2, 2.0))?;
+/// queries.replace_group(ColliderGroup(0), vec![ColliderDesc { id: "door".into(), shape: door }])?;
+/// let view = Segment::try_new(DVec3::new(0.0, 0.0, 1.0), DVec3::new(0.0, 6.0, 1.0))?;
+/// let hit = queries.cast_segment(ColliderGroup(0), view)?;
+/// assert_eq!(hit.map(|hit| hit.id), Some("door"));
+/// # Ok::<(), worldrunner::physics3d::Physics3dError>(())
+/// ```
+#[cfg(feature = "physics3d")]
+pub use worldrunner_world_simulation::physics3d;
+
 /// Pathless scene planning and GPU capture, without asset lookup or an application host.
 ///
 /// ```no_run
@@ -89,6 +108,7 @@ pub use worldrunner_world_simulation::ui;
 pub mod scene {
     pub use worldrunner_camera as camera;
     pub use worldrunner_render_gpu as resources;
+    /// Validated 3D scene types, including point and spot lighting and blended materials.
     pub use worldrunner_render_plan as plan;
     pub use worldrunner_render_post as post;
     pub use worldrunner_render_scene as gpu;
@@ -96,3 +116,7 @@ pub mod scene {
     #[cfg(feature = "scene-viewer")]
     pub use worldrunner_scene_viewer as viewer;
 }
+
+/// GPU-free native glTF 2.0 content loader.
+#[cfg(feature = "gltf")]
+pub use worldrunner_render_plan::gltf;

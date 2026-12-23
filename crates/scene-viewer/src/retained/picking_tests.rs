@@ -1,5 +1,5 @@
 use super::*;
-use worldrunner_render_plan::{MaterialHandle, MeshHandle, SceneRotation, SceneTransform};
+use worldrunner_render_plan::{MaterialHandle, MeshHandle, SceneTransform};
 
 fn host() -> RetainedHost {
     RetainedHost::with_preparation_limit(
@@ -12,11 +12,7 @@ fn host() -> RetainedHost {
 
 fn object_at(x_millimeters: i16) -> SceneObject {
     SceneObject::new(
-        SceneTransform {
-            position_millimeters: [i64::from(x_millimeters), 0, 0],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        },
+        SceneTransform::from_uniform_scale([i64::from(x_millimeters), 0, 0], 1_000_000),
         MeshHandle::from_raw(0),
         MaterialHandle::from_raw(0),
     )
@@ -36,12 +32,13 @@ fn pixel(host: &RetainedHost, x_millimeters: i16) -> [f64; 2] {
 
 fn present(host: &mut RetainedHost) {
     let view = *host.view().unwrap().unwrap().resolved_view();
-    host.present_pick(&view);
+    host.render.present_pick(&view);
+    host.apply_render_effects();
 }
 
 fn publish_all(host: &mut RetainedHost) {
-    while !host.readiness.queue.is_empty() {
-        host.publish_pick_front();
+    while host.progress().queued != 0 {
+        host.publish_front();
     }
 }
 
@@ -64,7 +61,7 @@ fn each_frame_sees_the_edits_published_up_to_it_and_no_later_ones() {
             object: object_at(x),
         })
         .unwrap();
-        host.publish_pick_front();
+        host.publish_front();
         let presented = round - 1;
         assert_eq!(hit(&host, from), Some((ObjectId(0), presented)));
         assert_eq!(hit(&host, to), None);
@@ -131,4 +128,247 @@ fn presenting_twice_without_edits_keeps_the_same_objects() {
     present(&mut host);
     assert_eq!(hit(&host, 1500), Some((ObjectId(0), 1)));
     assert_eq!(hit(&host, 0), None);
+}
+
+fn add_distant_objects(host: &mut RetainedHost, count: u64) {
+    let edits = (0..count)
+        .map(|index| SceneObjectEdit::Add {
+            id: ObjectId(100 + index),
+            object: SceneObject::new(
+                SceneTransform::from_uniform_scale(
+                    [200_000 + i64::try_from(index).unwrap() * 4000, 0, 0],
+                    1_000_000,
+                ),
+                MeshHandle::from_raw(0),
+                MaterialHandle::from_raw(0),
+            ),
+        })
+        .collect();
+    host.apply(RetainedUpdate::Objects(edits)).unwrap();
+    publish_all(host);
+}
+
+#[test]
+fn a_miss_on_the_presented_snapshot_does_no_scene_wide_work() {
+    let mut host = host();
+    add_distant_objects(&mut host, 40);
+    present(&mut host);
+    let mut consulted = 0;
+    let miss = host.pick(pixel(&host, 1500), |_| {
+        consulted += 1;
+        true
+    });
+    assert!(miss.is_none());
+    assert_eq!(consulted, 0, "a miss consulted the include predicate");
+    assert_eq!(hit(&host, 0), Some((ObjectId(0), 1)));
+}
+
+#[test]
+fn repeated_picks_of_one_presentation_build_the_index_once() {
+    let mut host = host();
+    assert_eq!(host.picking.index_builds(), 0);
+    present(&mut host);
+    assert_eq!(
+        host.picking.index_builds(),
+        0,
+        "building is deferred to the first pick"
+    );
+    for _ in 0..3 {
+        assert_eq!(hit(&host, 0), Some((ObjectId(0), 0)));
+        assert_eq!(hit(&host, 1500), None);
+    }
+    assert_eq!(host.picking.index_builds(), 1);
+    present(&mut host);
+    assert_eq!(hit(&host, 0), Some((ObjectId(0), 0)));
+    assert_eq!(
+        host.picking.index_builds(),
+        1,
+        "an unchanged scene and objects keep the index"
+    );
+}
+
+#[test]
+fn an_edit_is_indexed_only_for_the_presentation_that_carries_it() {
+    let mut host = host();
+    present(&mut host);
+    assert_eq!(hit(&host, 0), Some((ObjectId(0), 0)));
+    host.apply(RetainedUpdate::Replace {
+        id: ObjectId(0),
+        object: object_at(1500),
+    })
+    .unwrap();
+    publish_all(&mut host);
+    assert_eq!(hit(&host, 1500), None);
+    assert_eq!(hit(&host, 0), Some((ObjectId(0), 0)));
+    assert_eq!(
+        host.picking.index_builds(),
+        1,
+        "a published edit does not rebuild the shown index"
+    );
+    present(&mut host);
+    assert_eq!(hit(&host, 1500), Some((ObjectId(0), 1)));
+    assert_eq!(hit(&host, 0), None);
+    assert_eq!(host.picking.index_builds(), 2);
+}
+
+#[test]
+fn visibility_survives_materialization_and_picking_replay() {
+    let mut host = host();
+    present(&mut host);
+    let before = host.object(ObjectId(0)).unwrap();
+    host.apply(RetainedUpdate::Objects(vec![SceneObjectEdit::SetVisible {
+        id: ObjectId(0),
+        visible: false,
+    }]))
+    .unwrap();
+    assert_eq!(host.object(ObjectId(0)), Some(before));
+    host.materialize_objects().unwrap();
+    assert_eq!(host.scene().geometry().objects(), [before]);
+    publish_all(&mut host);
+    assert_eq!(
+        host.picking.published_visibility().get(&ObjectId(0)),
+        Some(&false)
+    );
+    present(&mut host);
+    assert_eq!(hit(&host, 0), None);
+}
+
+#[test]
+fn visibility_edits_replay_into_presented_picking_snapshots() {
+    let mut host = host();
+    present(&mut host);
+    assert_eq!(hit(&host, 0), Some((ObjectId(0), 0)));
+    host.apply(RetainedUpdate::Objects(vec![SceneObjectEdit::SetVisible {
+        id: ObjectId(0),
+        visible: false,
+    }]))
+    .unwrap();
+    host.materialize_objects().unwrap();
+    publish_all(&mut host);
+    present(&mut host);
+    assert_eq!(hit(&host, 0), None);
+    host.apply(RetainedUpdate::Objects(vec![SceneObjectEdit::SetVisible {
+        id: ObjectId(0),
+        visible: true,
+    }]))
+    .unwrap();
+    publish_all(&mut host);
+    present(&mut host);
+    assert_eq!(hit(&host, 0), Some((ObjectId(0), 2)));
+}
+
+#[test]
+fn batched_remove_and_add_survive_between_presentations() {
+    let mut host = host();
+    present(&mut host);
+    assert_eq!(hit(&host, 0), Some((ObjectId(0), 0)));
+    host.apply(RetainedUpdate::Objects(vec![
+        SceneObjectEdit::Remove(ObjectId(0)),
+        SceneObjectEdit::Add {
+            id: ObjectId(0),
+            object: object_at(0),
+        },
+    ]))
+    .unwrap();
+    publish_all(&mut host);
+    present(&mut host);
+    assert_eq!(hit(&host, 0), Some((ObjectId(0), 1)));
+}
+
+#[test]
+fn batched_remove_and_add_survive_with_separate_presentations() {
+    let mut host = host();
+    present(&mut host);
+    host.apply(RetainedUpdate::Objects(vec![SceneObjectEdit::SetVisible {
+        id: ObjectId(0),
+        visible: false,
+    }]))
+    .unwrap();
+    publish_all(&mut host);
+    present(&mut host);
+    assert_eq!(hit(&host, 0), None);
+    host.apply(RetainedUpdate::Objects(vec![
+        SceneObjectEdit::Remove(ObjectId(0)),
+        SceneObjectEdit::Add {
+            id: ObjectId(0),
+            object: object_at(0),
+        },
+    ]))
+    .unwrap();
+    publish_all(&mut host);
+    present(&mut host);
+    assert_eq!(hit(&host, 0), Some((ObjectId(0), 2)));
+}
+
+#[test]
+fn single_object_add_survives_remove_between_presentations() {
+    let mut host = host();
+    present(&mut host);
+    assert_eq!(hit(&host, 0), Some((ObjectId(0), 0)));
+    host.apply(RetainedUpdate::Objects(vec![SceneObjectEdit::SetVisible {
+        id: ObjectId(0),
+        visible: false,
+    }]))
+    .unwrap();
+    host.apply(RetainedUpdate::Remove(ObjectId(0))).unwrap();
+    host.apply(RetainedUpdate::Add {
+        id: ObjectId(0),
+        object: object_at(0),
+    })
+    .unwrap();
+    publish_all(&mut host);
+    present(&mut host);
+    assert_eq!(hit(&host, 0), Some((ObjectId(0), 3)));
+}
+
+#[test]
+fn single_object_add_survives_remove_with_separate_presentations() {
+    let mut host = host();
+    present(&mut host);
+    host.apply(RetainedUpdate::Objects(vec![SceneObjectEdit::SetVisible {
+        id: ObjectId(0),
+        visible: false,
+    }]))
+    .unwrap();
+    publish_all(&mut host);
+    present(&mut host);
+    assert_eq!(hit(&host, 0), None);
+    host.apply(RetainedUpdate::Remove(ObjectId(0))).unwrap();
+    publish_all(&mut host);
+    host.apply(RetainedUpdate::Add {
+        id: ObjectId(0),
+        object: object_at(0),
+    })
+    .unwrap();
+    publish_all(&mut host);
+    present(&mut host);
+    assert_eq!(hit(&host, 0), Some((ObjectId(0), 3)));
+}
+
+#[test]
+fn an_id_added_again_after_a_hidden_removal_starts_visible_for_rebuilds_and_rollback() {
+    let mut host = host();
+    present(&mut host);
+    host.apply(RetainedUpdate::Objects(vec![SceneObjectEdit::SetVisible {
+        id: ObjectId(0),
+        visible: false,
+    }]))
+    .unwrap();
+    publish_all(&mut host);
+    assert!(!host.visible_for_test(ObjectId(0)));
+    assert_eq!(
+        host.picking.published_visibility().get(&ObjectId(0)),
+        Some(&false)
+    );
+    host.apply(RetainedUpdate::Objects(vec![
+        SceneObjectEdit::Remove(ObjectId(0)),
+        SceneObjectEdit::Add {
+            id: ObjectId(0),
+            object: object_at(0),
+        },
+    ]))
+    .unwrap();
+    publish_all(&mut host);
+    assert!(host.visible_for_test(ObjectId(0)));
+    assert_eq!(host.picking.published_visibility().get(&ObjectId(0)), None);
 }

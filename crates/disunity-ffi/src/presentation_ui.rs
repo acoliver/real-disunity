@@ -6,7 +6,7 @@ mod tests;
 use crate::canvas_geometry::texture_kind;
 use crate::{
     DisunityResult,
-    callbacks::mutate,
+    callbacks::read,
     presentation::{DisunityCoverage, DisunityQuad},
 };
 use worldrunner_world_simulation::ui::{
@@ -14,16 +14,25 @@ use worldrunner_world_simulation::ui::{
     presentation::{UiDraw, UiDrawKind},
 };
 
-fn draw_order(draw: &UiDraw) -> (i32, i32, usize, UiDrawKind) {
+fn draw_order(draw: &UiDraw) -> (i32, i32, usize, bool) {
     (
         draw.sorting_layer,
         draw.sorting_order,
         draw.hierarchy_order,
-        draw.kind,
+        draw.kind == UiDrawKind::Text,
     )
 }
 
 fn validate_draw(draw: &UiDraw, previous: Option<&UiDraw>) -> Result<(), crate::errors::AbiError> {
+    if matches!(draw.kind, UiDrawKind::StreamImage(_)) {
+        return Err("presentation UI ABI does not expose streamed image draws".into());
+    }
+    if matches!(
+        draw.kind,
+        UiDrawKind::BackBuffer(_) | UiDrawKind::BackBufferSlice
+    ) {
+        return Err("presentation UI ABI does not expose back-buffer draws".into());
+    }
     if previous.is_some_and(|before| draw_order(before) > draw_order(draw)) {
         return Err("presentation UI draw order is descending".into());
     }
@@ -97,12 +106,17 @@ pub struct DisunityUiDraw {
     /// 0 when `DisunityQuad::texture` is a stored image identity (graphics) or a coverage index
     /// (text); 1 when it is a render texture id (`RenderTextureId::to_bits`).
     pub texture_kind: u32,
-    pub padding: u32,
+    /// GameObject layer of the root camera canvas; zero without a canvas camera.
+    pub canvas_layer: u32,
     /// The world material of a graphic the game draws with its own shader, from
     /// `MaterialId::to_bits`; zero for the engine's look and for text.
     pub material: u64,
     /// The generation of that material's state; zero when `material` is zero.
     pub material_generation: u64,
+    /// The canvas camera's native component identity; all zero for no camera.
+    pub canvas_camera_world: u64,
+    pub canvas_camera_slot: u32,
+    pub canvas_camera_generation: u32,
     /// The texture coordinates the game set beyond `u` and `v` of the first set, at each corner
     /// in BL/BR/TR/TL order: the third and fourth components of the first set (`uv0_z`,
     /// `uv0_w`) and the four of the second (`uv1_*`). A triangle repeats its third corner.
@@ -130,6 +144,9 @@ pub struct DisunityUiDraw {
     pub corner_3_uv1_y: f32,
     pub corner_3_uv1_z: f32,
     pub corner_3_uv1_w: f32,
+    /// World units per viewport pixel of the canvas plane of a camera canvas draw (`2 *
+    /// orthographic size / viewport height`); zero without a canvas camera.
+    pub canvas_world_per_pixel: f32,
 }
 
 /// # Safety
@@ -143,7 +160,7 @@ pub unsafe extern "C" fn disunity_presentation_ui_count(
     if draws.is_null() || textures.is_null() {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |s| {
+    read(world, |s| {
         let ui = s
             .ui_presentation
             .as_ref()
@@ -175,7 +192,7 @@ pub unsafe extern "C" fn disunity_presentation_ui_draw(
     if output.is_null() || quad.is_null() {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |s| {
+    read(world, |s| {
         let ui = s
             .ui_presentation
             .as_ref()
@@ -207,7 +224,7 @@ pub unsafe extern "C" fn disunity_presentation_ui_coverage(
     if output.is_null() || (capacity != 0 && bytes.is_null()) {
         return DisunityResult::invalid_argument();
     }
-    mutate(world, |s| {
+    read(world, |s| {
         let (identity, texture) = s
             .ui_presentation
             .as_ref()
@@ -224,18 +241,19 @@ fn encode_metadata(draw: &UiDraw) -> DisunityUiDraw {
         [triangle_u1, triangle_v1],
         [triangle_u2, triangle_v2],
     ] = draw.triangle_uv.unwrap_or([[0.; 2]; 3]);
-    let [
-        [corner_0_r, corner_0_g, corner_0_b, corner_0_a],
-        [corner_1_r, corner_1_g, corner_1_b, corner_1_a],
-        [corner_2_r, corner_2_g, corner_2_b, corner_2_a],
-        [corner_3_r, corner_3_g, corner_3_b, corner_3_a],
-    ] = draw.corner_colors.unwrap_or([[1.; 4]; 4]);
     let (distance_mode, distance_spread, distance_radius, effect) =
         draw.distance_field.map_or((0, 0., 0., [0.; 4]), |s| {
             (s.mode as u32, s.spread_px, s.radius_px, s.effect_color)
         });
     let [effect_r, effect_g, effect_b, effect_a] = effect;
+    let (canvas_camera_world, canvas_camera_slot, canvas_camera_generation) = draw
+        .canvas_camera
+        .map_or((0, 0, 0), |owner| owner.camera.identity_parts());
     DisunityUiDraw {
+        canvas_world_per_pixel: draw.canvas_camera.map_or(0., |owner| owner.world_per_pixel),
+        canvas_camera_world,
+        canvas_camera_slot,
+        canvas_camera_generation,
         distance_mode,
         distance_spread,
         distance_radius,
@@ -247,13 +265,19 @@ fn encode_metadata(draw: &UiDraw) -> DisunityUiDraw {
             Some(UiTexture::Target(_)) => texture_kind::TARGET,
             _ => texture_kind::IMAGE,
         },
-        padding: 0,
+        canvas_layer: draw.canvas_camera.map_or(0, |owner| u32::from(owner.layer)),
         kind: (if draw.triangle_uv.is_some() {
             2
         } else {
             match draw.kind {
                 UiDrawKind::Graphic => 0,
                 UiDrawKind::Text => 1,
+                UiDrawKind::BackBuffer(_) | UiDrawKind::BackBufferSlice => {
+                    unreachable!("world UI extraction does not emit immediate back-buffer draws")
+                }
+                UiDrawKind::StreamImage(_) => {
+                    unreachable!("streamed image draws are refused before ABI encoding")
+                }
             }
         }) | (u32::from(draw.depth_test) << 2),
         hierarchy_order: draw.hierarchy_order as u64,
@@ -267,6 +291,20 @@ fn encode_metadata(draw: &UiDraw) -> DisunityUiDraw {
         triangle_v1,
         triangle_u2,
         triangle_v2,
+        material: draw.material.map_or(0, |m| m.id.to_bits()),
+        material_generation: draw.material.map_or(0, |m| m.generation),
+        ..encode_corners(draw)
+    }
+}
+
+fn encode_corners(draw: &UiDraw) -> DisunityUiDraw {
+    let [
+        [corner_0_r, corner_0_g, corner_0_b, corner_0_a],
+        [corner_1_r, corner_1_g, corner_1_b, corner_1_a],
+        [corner_2_r, corner_2_g, corner_2_b, corner_2_a],
+        [corner_3_r, corner_3_g, corner_3_b, corner_3_a],
+    ] = draw.corner_colors.unwrap_or([[1.; 4]; 4]);
+    DisunityUiDraw {
         corner_colors_present: u32::from(draw.corner_colors.is_some()),
         corner_0_r,
         corner_0_g,
@@ -284,8 +322,6 @@ fn encode_metadata(draw: &UiDraw) -> DisunityUiDraw {
         corner_3_g,
         corner_3_b,
         corner_3_a,
-        material: draw.material.map_or(0, |m| m.id.to_bits()),
-        material_generation: draw.material.map_or(0, |m| m.generation),
         ..encode_extra_uv(draw.extra_uv)
     }
 }

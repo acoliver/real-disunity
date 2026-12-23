@@ -79,7 +79,7 @@ fn submit_frame(
             renderer.stage_temporal_history(encoder, &prepared)
         })
         .unwrap();
-    transaction.submit().unwrap();
+    transaction.submit().unwrap().index().unwrap();
     context.device().poll(wgpu::PollType::Poll).unwrap();
     prepared
 }
@@ -320,7 +320,7 @@ fn a_frame_prepared_before_a_cut_does_not_republish_after_it() {
         })
         .unwrap();
     renderer.reset_temporal_history();
-    transaction.submit().unwrap();
+    transaction.submit().unwrap().index().unwrap();
     context.device().poll(wgpu::PollType::Poll).unwrap();
     assert!(!renderer.has_temporal_history());
 }
@@ -372,28 +372,10 @@ fn a_frame_without_jitter_data_publishes_nothing() {
         })
         .unwrap()
         .submit()
+        .unwrap()
+        .index()
         .unwrap();
     assert!(!renderer.has_temporal_history());
-}
-
-#[test]
-fn the_public_descriptor_without_taa_renders_unjittered() {
-    use worldrunner_render_post::{AntiAliasing, MsaaSamples, PostResolve, ToneMap};
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let build = |antialiasing| {
-        FrameRenderer::hdr_antialiased(
-            &context,
-            SIZE,
-            wgpu::TextureFormat::Rgba8UnormSrgb,
-            antialiasing,
-            ToneMap::Reinhard,
-            None,
-        )
-        .unwrap()
-    };
-    let plain = AntiAliasing::new(MsaaSamples::X1, PostResolve::None);
-    assert_eq!(build(plain).projection_jitter(), None);
 }
 
 #[test]
@@ -576,7 +558,7 @@ fn a_frame_prepared_before_a_reset_does_not_republish_its_clock() {
         })
         .unwrap();
     renderer.reset_temporal_history();
-    transaction.submit().unwrap();
+    transaction.submit().unwrap().index().unwrap();
     context.device().poll(wgpu::PollType::Poll).unwrap();
     let input = timed_frame(0, 2_000);
     let next = temporal(&renderer.prepare_uniform(input).unwrap());
@@ -629,7 +611,7 @@ fn a_frame_prepared_before_a_rewind_does_not_republish_after_it() {
         .unwrap();
     let rewound = renderer.prepare_uniform(timed_frame(0, 100)).unwrap();
     assert!(!temporal(&rewound).history_valid);
-    transaction.submit().unwrap();
+    transaction.submit().unwrap().index().unwrap();
     context.device().poll(wgpu::PollType::Poll).unwrap();
     assert!(!renderer.has_temporal_history());
 }

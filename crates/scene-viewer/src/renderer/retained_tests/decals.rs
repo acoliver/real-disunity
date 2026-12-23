@@ -1,5 +1,6 @@
 use super::*;
-use crate::{DecalUpdate, RetainedHost, RetainedUpdate};
+use crate::{DecalUpdate, RetainedHost, RetainedUpdate, ViewerError};
+use worldrunner_render_scene::{draw::DrawError, frame::FrameError};
 
 fn source_with_normal_controls() -> RenderScene {
     use worldrunner_render_plan::{SceneNormalEncoding, SceneNormalY};
@@ -41,7 +42,8 @@ fn unsupported_decal_normal_controls_preserve_scene_and_pending_edits() {
     }))
     .unwrap();
     let previous = host.scene().clone();
-    let pending = format!("{:?}", host.readiness.queue.front().unwrap().update);
+    host.stage_render();
+    let pending = format!("{:?}", host.render.readiness.queue.front().unwrap().update);
     for material in first + 1..first + 4 {
         for update in [
             DecalUpdate::Add {
@@ -57,8 +59,10 @@ fn unsupported_decal_normal_controls_preserve_scene_and_pending_edits() {
             assert_eq!(host.scene(), &previous);
             assert_eq!(host.accepted_generation(), 1);
             assert_eq!(host.preparations_in_flight(), 1);
-            assert_eq!(host.readiness.queue.len(), 1);
-            let queued = host.readiness.queue.front().unwrap();
+            host.stage_render();
+            assert_eq!(host.render.readiness.queue.len(), 1);
+            host.stage_render();
+            let queued = host.render.readiness.queue.front().unwrap();
             assert_eq!(queued.generation, 1);
             assert_eq!(format!("{:?}", queued.update), pending);
             assert_eq!(queued.decal_ids, vec![7]);
@@ -70,11 +74,7 @@ fn unsupported_decal_normal_controls_preserve_scene_and_pending_edits() {
 fn decal(material: u32) -> SceneDecal {
     SceneDecal {
         priority: 0,
-        transform: SceneTransform {
-            position_millimeters: [0; 3],
-            rotation: SceneRotation::IDENTITY,
-            scale_millionths: 1_000_000,
-        },
+        transform: SceneTransform::IDENTITY,
         dimensions_millimeters: [1000; 3],
         material: MaterialHandle::from_raw(material),
         axis: SceneDecalAxis::Z,
@@ -125,12 +125,21 @@ fn source_with_materials() -> RenderScene {
         mips: 1,
         bytes: vec![255, 0, 0, 255].into(),
     });
+    textures.push(SceneTexture::Texels {
+        format: TexelFormat::Rgba8Unorm,
+        color_space: TextureColorSpace::Srgb,
+        width: 4,
+        height: 1,
+        mips: 1,
+        bytes: vec![255; 16].into(),
+    });
     let mut materials = base.resources().materials().to_vec();
     materials.extend([
         material(0, Some(TextureHandle::from_raw(0)), None),
         material(0, None, Some(TextureHandle::from_raw(0))),
         material(1, None, None),
         material(2, None, None),
+        material(3, None, None),
     ]);
     base.with_resources(
         SceneResources::new(textures, materials).unwrap(),
@@ -140,37 +149,67 @@ fn source_with_materials() -> RenderScene {
     .unwrap()
 }
 
+fn assert_third_shape_rejected(scene: &RenderScene) {
+    let mut host = RetainedHost::new(scene.clone(), crate::tests::options()).unwrap();
+    host.apply(RetainedUpdate::Decal(DecalUpdate::Add {
+        id: 10,
+        decal: decal(3),
+    }))
+    .unwrap();
+    let two_shapes = host.scene().clone();
+    assert!(matches!(
+        host.apply(RetainedUpdate::Decal(DecalUpdate::Add {
+            id: 11,
+            decal: decal(5),
+        })),
+        Err(ViewerError::Draw(DrawError::Frame(
+            FrameError::UnsupportedEffect("decal channel exceeds two texture shapes")
+        )))
+    ));
+    assert_eq!(host.scene(), &two_shapes);
+    assert_eq!(host.accepted_generation(), 1);
+    assert_eq!(host.preparations_in_flight(), 1);
+    host.stage_render();
+    assert_eq!(host.render.readiness.queue.len(), 1);
+}
+
 #[test]
 fn unsupported_maps_and_incompatible_arrays_reject_before_acceptance_then_valid_edit_publishes() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let context = GpuContext::shared_for_test_with_features(wgpu::Features::empty()).unwrap();
     let scene = source_with_materials().with_decals(vec![decal(0)]).unwrap();
+    assert_third_shape_rejected(&scene);
     let mut host = RetainedHost::new(scene.clone(), crate::tests::options()).unwrap();
-    for material in [1, 2, 3] {
-        assert!(
+    for material in [1, 2] {
+        assert!(matches!(
             host.apply(RetainedUpdate::Decal(DecalUpdate::Add {
                 id: 10,
                 decal: decal(material)
-            }))
-            .is_err()
-        );
+            })),
+            Err(ViewerError::Draw(DrawError::Frame(
+                FrameError::UnsupportedEffect("unsupported decal channel format")
+            )))
+        ));
         assert_eq!(host.scene(), &scene);
         assert_eq!(host.accepted_generation(), 0);
         assert_eq!(host.preparations_in_flight(), 0);
-        assert!(host.readiness.queue.is_empty());
+        host.stage_render();
+        assert!(host.render.readiness.queue.is_empty());
     }
     host.apply(RetainedUpdate::Decal(DecalUpdate::Replace {
         id: 0,
         decal: decal(4),
     }))
     .unwrap();
-    assert!(host.readiness.queue.front().unwrap().scene.is_none());
+    host.stage_render();
+    assert!(host.render.readiness.queue.front().unwrap().scene.is_none());
     let mut resident = Resident::new(&context, &scene, None, crate::tests::CLAMP).unwrap();
     let mut streaming = super::super::readiness::Streaming::new(None, crate::tests::CLAMP);
     publish(&context, &mut streaming, &mut resident, &mut host);
     assert_eq!(host.ready_generation(), 1);
     assert_eq!(resident.scene_mut().decal_placements(), vec![(0, decal(4))]);
-    assert!(host.readiness.queue.is_empty());
+    host.stage_render();
+    assert!(host.render.readiness.queue.is_empty());
 }
 
 #[test]
@@ -238,7 +277,8 @@ fn retained_modifier_only_replace_publishes_without_scene_preparation() {
         decal: changed,
     }))
     .unwrap();
-    assert!(host.readiness.queue.front().unwrap().scene.is_none());
+    host.stage_render();
+    assert!(host.render.readiness.queue.front().unwrap().scene.is_none());
     publish(&context, &mut streaming, &mut resident, &mut host);
     assert_eq!(host.ready_generation(), 1);
     assert_eq!(resident.scene_mut().decal_placements(), vec![(0, changed)]);

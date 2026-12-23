@@ -52,7 +52,7 @@ fn read(context: &GpuContext, buffer: &wgpu::Buffer, bytes: u64) -> Vec<u8> {
     readback.encode(&mut encoder, buffer).unwrap();
     let submission = encoder.finish().submit().unwrap();
     readback
-        .read_encoded(context.device(), Some(submission))
+        .read_encoded(context.device(), Some(submission.index().unwrap()))
         .unwrap()
 }
 
@@ -108,7 +108,7 @@ pub(super) fn assert_gather_equals_plain_copies(
             );
         }
     }
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     assert_eq!(
         read(context, &gather.current, gather.bytes),
         read(context, &current, gather.bytes)
@@ -176,8 +176,10 @@ fn gpu_gather_matches_plain_copies_of_a_fragmented_selection() {
             })
             .unwrap()
             .submit()
+            .unwrap()
+            .index()
             .unwrap();
-        assert!(gpu.views[0].compaction.observed.compacted_draws.get() > 0);
+        assert!(gpu.views[0].compaction.observed.compacted_draws.load() > 0);
         assert_gather_matches_copies(&context, &gpu, false);
     }
 }

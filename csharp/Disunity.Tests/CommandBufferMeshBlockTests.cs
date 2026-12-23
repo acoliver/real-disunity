@@ -10,6 +10,7 @@ using static GraphicsTestSupport;
 /// world's refusal are also checked through ScriptableRenderContext.Submit.</summary>
 internal static class CommandBufferMeshBlockTests
 {
+    [ManagedTest("CommandBufferMeshBlockTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 140)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
@@ -43,9 +44,9 @@ internal static class CommandBufferMeshBlockTests
 
     private static string[] Execute(CommandBuffer buffer)
     {
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         Graphics.ExecuteCommandBuffer(buffer);
-        return CommandWireReader.Take();
+        return GraphicsProbe.Take();
     }
 
     private static void ABlockIsRecordedWithItsDraw()
@@ -129,12 +130,12 @@ internal static class CommandBufferMeshBlockTests
         block.SetVector(new string('x', 300), Vector4.one);
         var refused = new CommandBuffer();
         refused.DrawMesh(mesh, Matrix4x4.identity, material, 0, 0, block);
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var threw = false;
         try { Graphics.ExecuteCommandBuffer(refused); }
         catch (DisunityException) { threw = true; }
         Ensure(threw, "a block value with a name the world refuses fails the draw when the buffer runs");
-        var leftover = CommandWireReader.Take();
+        var leftover = GraphicsProbe.Take();
         Ensure(leftover.Length == 0, $"the refused draw records nothing: {string.Join(" | ", leftover)}");
         var next = new CommandBuffer();
         next.DrawMesh(mesh, Matrix4x4.identity, material, 0, 0);
@@ -151,13 +152,13 @@ internal static class CommandBufferMeshBlockTests
         var buffer = new CommandBuffer();
         buffer.DrawMesh(mesh, Matrix4x4.identity, material, 0, 0, block);
         new ScriptableRenderContext().Submit();
-        CommandWireReader.Take();
+        GraphicsProbe.Take();
         var context = new ScriptableRenderContext();
         context.ExecuteCommandBuffer(buffer);
         block.SetFloat("_Fade", 0.75f);
-        Ensure(CommandWireReader.Take().Length == 0, "the context holds the draw until Submit");
+        Ensure(GraphicsProbe.Take().Length == 0, "the context holds the draw until Submit");
         context.Submit();
-        Expect.Sequence(new[] { Line(mesh, material, "_Fade=float (0.5)") }, CommandWireReader.Take(),
+        Expect.Sequence(new[] { Line(mesh, material, "_Fade=float (0.5)") }, GraphicsProbe.Take(),
             "Submit records the block copied when DrawMesh was called");
         var refusedBlock = new MaterialPropertyBlock();
         refusedBlock.SetFloat("_Good", 1);
@@ -169,7 +170,7 @@ internal static class CommandBufferMeshBlockTests
         try { context.Submit(); }
         catch (DisunityException) { threw = true; }
         Ensure(threw, "a block value with a name the world refuses fails the draw when Submit runs it");
-        Ensure(CommandWireReader.Take().Length == 0, "the draw Submit refused records nothing");
+        Ensure(GraphicsProbe.Take().Length == 0, "the draw Submit refused records nothing");
         var next = new CommandBuffer();
         next.DrawMesh(mesh, Matrix4x4.identity, material, 0, 0);
         Expect.Sequence(new[] { Line(mesh, material, "-") }, Execute(next), "nothing staged before the refusal reaches a later draw");

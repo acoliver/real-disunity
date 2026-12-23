@@ -12,10 +12,19 @@ public static partial class DisunityHost
 
     internal static unsafe ulong ParentHandle(GameObject value)
     {
-        ulong handle;
-        ThrowIfError(NativeBindings.disunity_transform_get_parent(WorldHandle, value.NativeHandle, &handle));
-        return handle;
+        var objectHandle = value.NativeHandle;
+        var stamp = PresentationReadCache.Current(value, PresentationReadRevision.Parent);
+        if (value.ParentObservation.TryRead(stamp, out var handle)) return handle;
+#if DEBUG
+        Transform.OnNativeParentQuery?.Invoke();
+#endif
+        PresentationReadInstrumentation.Record(PresentationReadKind.Parent);
+        ThrowIfError(NativeBindings.disunity_transform_get_parent(WorldHandle, objectHandle, &handle));
+        return value.ParentObservation.Store(stamp, handle);
     }
+
+
+    internal static GameObject? TrackedObject(ulong handle) => TrackedByHandle.GetValueOrDefault(handle);
 
     /// <summary>The live objects whose parent is <paramref name="parent"/> (0 for the roots), in sibling order.</summary>
     internal static List<GameObject> ChildrenOf(ulong parent) => parent == 0 ? Roots() : ChildrenBelow(parent);
@@ -29,22 +38,45 @@ public static partial class DisunityHost
     private static List<GameObject> ChildrenBelow(ulong parent)
     {
         var children = new List<GameObject>();
-        if (!TrackedByHandle.TryGetValue(parent, out var owner) || owner.IsDestroyed) return children;
-        foreach (var handle in NativeChildren(parent))
-            if (TrackedByHandle.TryGetValue(handle, out var child) && !child.IsDestroyed) children.Add(child);
-        children.Sort((first, second) => first.SiblingKey.CompareTo(second.SiblingKey));
+        AddChildren(parent, children);
         return children;
     }
 
-    private static unsafe ulong[] NativeChildren(ulong parent)
+    // Sorting a span with a cached delegate allocates nothing; List.Sort with a comparer wraps it in a new delegate.
+    private static readonly Comparison<GameObject> SiblingOrder = (first, second) => first.SiblingKey.CompareTo(second.SiblingKey);
+
+    /// <summary>Appends the live children of a non-root object in sibling order without allocating, for walks that
+    /// reuse one list.</summary>
+    internal static void AddChildren(ulong parent, List<GameObject> into)
     {
-        var handles = new ulong[8];
+        if (!TrackedByHandle.TryGetValue(parent, out var owner) || owner.IsDestroyed) return;
+        PresentationReadInstrumentation.Record(PresentationReadKind.ChildEnumeration);
+        var start = into.Count;
+        foreach (var handle in NativeChildren(owner))
+            if (TrackedByHandle.TryGetValue(handle, out var child) && !child.IsDestroyed) into.Add(child);
+        System.Runtime.InteropServices.CollectionsMarshal.AsSpan(into)[start..].Sort(SiblingOrder);
+    }
+
+    internal static IEnumerable<GameObject> UnorderedChildren(GameObject owner)
+    {
+        PresentationReadInstrumentation.Record(PresentationReadKind.ChildEnumeration);
+        foreach (var handle in NativeChildren(owner))
+            if (TrackedByHandle.TryGetValue(handle, out var child) && !child.IsDestroyed) yield return child;
+    }
+
+    private static unsafe ulong[] NativeChildren(GameObject parent)
+    {
+        var stamp = PresentationReadCache.Current(parent, PresentationReadRevision.Children);
+        if (parent.ChildrenObservation.TryRead(stamp, out var previous)) return previous;
+        Span<ulong> handles = stackalloc ulong[16];
+        if (previous is { Length: > 16 }) handles = new ulong[previous.Length];
         while (true)
         {
             uint count;
             DisunityResult result;
-            fixed (ulong* buffer = handles) result = NativeBindings.disunity_transform_children(WorldHandle, parent, buffer, (uint)handles.Length, &count);
-            if (result.code == 0) return handles[..(int)count];
+            PresentationReadInstrumentation.Record(PresentationReadKind.Children);
+            fixed (ulong* buffer = handles) result = NativeBindings.disunity_transform_children(WorldHandle, parent.RawHandle, buffer, (uint)handles.Length, &count);
+            if (result.code == 0) return parent.ChildrenObservation.Store(stamp, handles[..(int)count].ToArray());
             if (result.code != BufferTooSmall) ThrowIfError(result);
             handles = new ulong[count];
         }

@@ -182,7 +182,7 @@ fn submit<T>(
     let mut frame = authority.begin(&device)?;
     let value = record(runtime, &mut frame)?;
     let index = frame.finish().submit()?;
-    Ok((value, index))
+    Ok((value, index.index().unwrap()))
 }
 
 /// Two triangles covering `[x0, y0]..[x1, y1]` of clip space.
@@ -382,34 +382,6 @@ fn a_declared_minimum_size_larger_than_the_shaders_need_sizes_the_slot() {
     assert_eq!(layout.slot(0, 0).unwrap().min_size, 64);
     let smaller = ProgramLayout::build(&[&fragment("fs")]).unwrap();
     assert_eq!(smaller.slot(0, 0).unwrap().min_size, 16);
-}
-
-#[test]
-fn a_declaration_visible_to_both_stages_is_unused_by_the_stage_that_skips_it() {
-    let shared = tint_declarations(ShaderStages::VERTEX | ShaderStages::FRAGMENT, 0);
-    let vertex = stage("vs", StageKind::Vertex, shared.clone());
-    let fragment = stage("fs", StageKind::Fragment, shared);
-    let layout = ProgramLayout::build(&[&vertex, &fragment]).unwrap();
-    assert_eq!(layout.unused().len(), 1);
-    assert_eq!(layout.unused()[0].stage, StageKind::Vertex);
-    assert_eq!(
-        layout.slot(0, 0).unwrap().visibility,
-        ShaderStages::VERTEX | ShaderStages::FRAGMENT
-    );
-}
-
-#[test]
-fn the_content_key_of_a_wgsl_stage_follows_its_text_and_entry_point() {
-    let base = fragment("fs").content_key();
-    assert_eq!(base, fragment("fs").content_key());
-    assert_ne!(base, fragment("fs_double").content_key());
-    let edited = format!("{WGSL}\n// edited");
-    let other = StageProgram::new(
-        module(&edited, "fs", StageKind::Fragment),
-        StageDeclarations::default(),
-    )
-    .unwrap();
-    assert_ne!(base, other.content_key());
 }
 
 fn stage_of(

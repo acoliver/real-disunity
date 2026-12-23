@@ -63,7 +63,7 @@ fn assert_missed(run: &mut WindowlessRetained<'_>, events: &RefCell<Vec<Retained
     let mut watchdog =
         CaptureWatchdog::new(run, format!("SSR capture {id} generation {generation}"));
     loop {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
         let products = events.borrow().iter().find_map(|event| match event {
             RetainedEvent::Capture {

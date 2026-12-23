@@ -7,17 +7,16 @@
 //! range `0..instances`, in the draw's topology. A pass whose vertex stage declares vertex inputs
 //! is refused by name, since nothing feeds them; there is no constant stand-in.
 
-use worldrunner_render_post::contracts::DrawGeometry;
-
-use crate::layers::{Layers, PropertyLayer};
+use crate::layers::Layers;
 use crate::packet::TargetSignature;
 
 use super::error::OffscreenError;
 use super::frame::{OffscreenFrame, ProceduralDraw};
+use super::frame_draws::CameraDrawIndex;
 use super::list_steps::{self, Loads};
-use super::plan::{DrawSpec, Services, VertexPlan};
+use super::plan::{DrawSpec, Services};
 use super::raster::{self, PassRaster};
-use super::steps::{CameraDraw, Globals, Step, counted, keywords, raster_id};
+use super::steps::{CameraDraw, Globals, Step, counted, raster_id};
 
 /// The raster step of a procedural draw: one draw for each pass that plans, into the draw's
 /// attachments, loading what they hold.
@@ -39,40 +38,47 @@ pub(super) fn procedural_step(
     let shader = material
         .shader
         .ok_or(OffscreenError::NoShader(draw.material))?;
-    // The same seven places a list item's values come from; a procedural draw has no property block.
-    let block = PropertyLayer::default();
     let layers = [
         &draw.per_draw,
         &draw.values,
-        &block,
         &material.properties,
         &material.fallback,
         globals.layer,
         &material.below_globals,
     ];
     let cells = list_steps::written(svc, &target)?;
-    let mut draws = Vec::new();
     // A scissor with no texel in it leaves nothing to draw.
     let passes = raster.map_or(&[][..], |_| draw.passes.as_slice());
+    let start = svc.draws.reserve(passes.len());
     for selector in passes {
         let spec = DrawSpec {
             shader,
-            keywords: keywords(material, globals),
-            selector: selector.clone(),
+            source: super::selection::DrawSource::Generated(
+                draw.material,
+                draw.topology,
+                draw.vertices,
+                draw.instances,
+            ),
+            keywords: svc.keywords((draw.material, material), globals, false),
+            selector,
             layers: Layers::new(&layers),
+            global_scope: super::packed_blocks::GlobalScope {
+                globals: &globals.layer.values,
+                view: Some(&draw.values.values),
+            },
             dots: None,
         };
-        let mark = svc.constants.mark();
+        let mark = svc.draw_mark();
         let planned = generated(svc, &spec, draw, signature)
-            .and_then(|planned| list_steps::refuse_feedback(planned, &cells));
+            .and_then(|planned| list_steps::refuse_feedback(svc.draws, planned, &cells));
         if planned.is_err() {
-            svc.constants.rollback(mark);
+            svc.rollback_draw(mark);
         }
-        if let Some(mut planned) = counted(svc, &spec, planned)? {
-            planned.raster = raster.unwrap_or_default();
-            draws.push(planned);
+        if let Some(planned) = counted(svc, &spec, planned)? {
+            svc.draws.camera[planned.0].raster = raster.unwrap_or_default();
         }
     }
+    let draws = start..svc.draws.camera.len();
     let loads = Loads {
         color: None,
         depth: None,
@@ -80,9 +86,9 @@ pub(super) fn procedural_step(
     let pass = list_steps::attachments_pass(
         svc,
         raster_id("offscreen procedural", index),
-        &target,
+        &cells,
         &loads,
-        &draws,
+        draws.clone(),
     )?;
     Ok(Step::Camera {
         id: pass.id,
@@ -97,40 +103,18 @@ fn generated(
     spec: &DrawSpec<'_>,
     draw: &ProceduralDraw,
     signature: TargetSignature,
-) -> Result<CameraDraw, OffscreenError> {
-    // The vertex stage is checked before any constant or texture is planned, so a pass that reads
-    // vertex inputs is refused by that cause even when it also lacks a texture.
-    let chosen = svc.choose(spec)?;
-    let inputs = chosen.entry.vertex_input_count();
-    if inputs > 0 {
-        return Err(OffscreenError::ProceduralVertexInputs {
-            shader: spec.shader,
-            pass: chosen.entry.pass,
-            inputs,
-        });
-    }
-    let plan = svc.plan_chosen(spec, chosen)?;
-    Ok(CameraDraw {
+) -> Result<CameraDrawIndex, OffscreenError> {
+    let (plan, geometry) = svc.plan_program(spec)?;
+    Ok(svc.draws.push_camera(CameraDraw {
         shader: spec.shader,
         mesh: None,
         topology: draw.topology,
         plan,
-        vertices: VertexPlan {
-            inputs: Vec::new(),
-            views: Vec::new(),
-            uses: Vec::new(),
-            defaulted: Vec::new(),
-        },
-        geometry: DrawGeometry {
-            vertex_buffers: Vec::new(),
-            index: None,
-            elements: 0..draw.vertices,
-            base_vertex: 0,
-            instances: 0..draw.instances,
-        },
+        instances: geometry.draw.instances.clone(),
+        indirect: None,
+        geometry,
         signature,
         front_face: draw.front_face,
-        index_use: None,
         raster: PassRaster::default(),
-    })
+    }))
 }

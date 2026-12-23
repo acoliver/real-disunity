@@ -8,7 +8,7 @@ use super::{
     residency_tests::{context, settings},
     selection::PageKey,
 };
-use worldrunner_render_gpu::{configuration::AllocationBudget, submission::SubmissionAuthority};
+use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::contracts::ResourceRegistry;
 
 #[test]
@@ -16,7 +16,7 @@ fn prepared_gpu_antipodal_normals_publish_only_defined_reductions() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let device = context.device();
-    let authority = SubmissionAuthority::new(context.queue().clone());
+    let authority = context.submission().clone();
     let mut parts = settings().parts();
     parts.interior = [4, 4];
     parts.border = 2;
@@ -67,7 +67,7 @@ fn prepared_gpu_antipodal_normals_publish_only_defined_reductions() {
         .unwrap();
     assert!(cache.lookup(PageKey::ROOT, 0).is_none());
     let reads = encode_reads(device, &mut frame, &cache.storage().texture, &expected, 0);
-    frame.finish().submit().unwrap();
+    frame.finish().submit().unwrap().index().unwrap();
     assert!(cache.lookup(PageKey::ROOT, 0).is_some());
     assert_reads(device, &reads, &expected);
 }

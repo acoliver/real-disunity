@@ -13,7 +13,8 @@ use glam::DVec3;
 /// Each destination cell integrates its exact source-area footprint. Odd edges
 /// are neither dropped nor duplicated. UVs retain the base padded domain at all
 /// levels; settings restrict sampling to mips that still contain a full gutter.
-pub fn build_mips(base: MaterialImage) -> Result<Vec<MaterialImage>, CompositionError> {
+#[cfg(test)]
+pub(crate) fn build_mips(base: MaterialImage) -> Result<Vec<MaterialImage>, CompositionError> {
     let mut levels = vec![base];
     while levels.last().expect("base level exists").extent() != [1, 1] {
         let source = levels.last().expect("base level exists");

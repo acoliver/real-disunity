@@ -1,7 +1,7 @@
 //! A renderer, caller-authored passes and a feature that counts what the executor asks of it.
 use crate::compositor::{FrameRenderer, attachment};
 use crate::device::GpuContext;
-use std::{cell::Cell, cell::RefCell, rc::Rc};
+use std::sync::Arc;
 use worldrunner_render_gpu::submission::PrepareError;
 use worldrunner_render_post::{
     AttachmentDeclaration, AttachmentView, BorrowedFeature, DrawContext, FeatureDeclaration,
@@ -16,19 +16,24 @@ pub(super) const OUTPUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSr
 /// Counts its preparations and records the entry of every pass it is asked to draw in.
 #[derive(Default)]
 pub(super) struct Counting {
-    pub prepared: Rc<Cell<u32>>,
-    pub draws: Rc<RefCell<Vec<PassEntry>>>,
+    pub prepared: Arc<crossbeam_utils::atomic::AtomicCell<u32>>,
+    pub draws: Arc<parking_lot::RwLock<Vec<PassEntry>>>,
 }
 
 pub(super) struct Feature(pub Counting);
 
 impl PreparedFeature for Feature {
     fn prepare(&mut self, _: &mut PrepareContext<'_>) -> Result<(), FrameError> {
-        self.0.prepared.set(self.0.prepared.get() + 1);
+        self.0.prepared.store(self.0.prepared.load() + 1);
         Ok(())
     }
-    fn draw(&self, context: &DrawContext, _: &mut wgpu::RenderPass<'_>) {
-        self.0.draws.borrow_mut().push(context.entry);
+    fn draw(
+        &self,
+        context: &DrawContext,
+        _: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        self.0.draws.write().push(context.entry);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -114,10 +119,9 @@ impl Rig {
                     device,
                     encoder,
                     &FramePlan {
-                        passes: plan.0,
+                        entries: worldrunner_render_post::FrameEntries::Declared(plan.0),
                         views: plan.1,
                         requested: &[],
-                        operations: &[],
                     },
                     features,
                 )
@@ -126,7 +130,7 @@ impl Rig {
                 PrepareError::Preparation(error) => error,
                 other => panic!("the transaction did not start: {other:?}"),
             })?;
-        transaction.submit().unwrap();
+        transaction.submit().unwrap().index().unwrap();
         Ok(())
     }
 }

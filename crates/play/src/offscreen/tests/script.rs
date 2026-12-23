@@ -66,6 +66,7 @@ fn temporary_desc(size: u32) -> WorldRenderTexture {
         height: size,
         format: 8,
         depth_bits: 32,
+        depth_stencil_format: 0,
         mip_count: 1,
         srgb: false,
         dimension: 2,
@@ -279,7 +280,15 @@ fn a_refused_mesh_draw_is_counted_by_its_reason_and_leaves_the_running_state_alo
         );
     }
     record(&mut world, clear(true, false, false));
-    let adapted = run(&mut world);
+    let snapshot = snapshot(&mut world);
+    let available = available(&snapshot, 1, &[]);
+    let map = || adapt(&snapshot, &available, &Settings::default());
+    let plain = map();
+    assert_eq!(plain.report.mesh_list_calls, 0);
+    assert_eq!(plain.report.mesh_list_ns, 0);
+    let _profile = crate::update_timing::Profile::begin().unwrap();
+    let adapted = map();
+    assert_eq!(adapted.report.skipped, plain.report.skipped);
     assert_eq!(adapted.report.skipped.get(&Skip::MeshUnavailable), Some(&2));
     assert_eq!(
         adapted
@@ -294,6 +303,7 @@ fn a_refused_mesh_draw_is_counted_by_its_reason_and_leaves_the_running_state_alo
         "the clear after the draws still lands"
     );
     assert_eq!(adapted.report.built_by_kind.get("DrawMesh"), None);
+    assert_eq!(adapted.report.mesh_list_calls, 2);
 }
 
 #[test]
@@ -323,6 +333,7 @@ fn a_temporary_render_texture_is_made_for_the_target_that_names_it() {
             dimension: RenderDimension::D2,
             graphics_format: 8,
             depth_bits: 32,
+            depth_stencil_format: 0,
             mips: 1,
             srgb: false,
             generation: 0,
@@ -542,6 +553,7 @@ fn a_camera_setup_binds_its_texture_and_the_camera_target_names_it_after() {
             projection: Mat4::IDENTITY.to_cols_array(),
             target: TargetRef::Render(a),
             buffers: None,
+            bind_targets: true,
         },
     );
     record(&mut world, clear(true, false, false));
@@ -576,6 +588,7 @@ fn the_camera_target_of_a_camera_that_has_no_texture_is_skipped() {
             projection: Mat4::IDENTITY.to_cols_array(),
             target: TargetRef::CameraTarget,
             buffers: None,
+            bind_targets: true,
         },
     );
     record(&mut world, target(&[TargetRef::CameraTarget], None));
@@ -601,6 +614,7 @@ fn the_camera_target_as_a_depth_target_binds_the_camera_texture_depth() {
             projection: Mat4::IDENTITY.to_cols_array(),
             target: TargetRef::Render(a),
             buffers: None,
+            bind_targets: true,
         },
     );
     record(
@@ -614,4 +628,46 @@ fn the_camera_target_as_a_depth_target_binds_the_camera_texture_depth() {
         .map(|(target, _)| (target.colors[0].texture, target.depth.unwrap().texture))
         .collect();
     assert_eq!(bound, [(ids::render_texture(b), ids::render_texture(a))]);
+}
+
+#[test]
+fn render_texture_and_temporary_keep_their_explicit_depth_formats() {
+    let mut world = world();
+    let persistent = world
+        .create_render_texture(WorldRenderTexture {
+            format: 0,
+            depth_bits: 16,
+            depth_stencil_format: 151,
+            ..temporary_desc(4)
+        })
+        .unwrap();
+    let temporary = TargetRef::Temporary(54);
+    world
+        .record_offscreen(OffscreenWork::AllocateTemporary {
+            name_id: 54,
+            desc: WorldRenderTexture {
+                format: 0,
+                depth_bits: 32,
+                depth_stencil_format: 94,
+                ..temporary_desc(4)
+            },
+        })
+        .unwrap();
+    for target_ref in [TargetRef::Render(persistent), temporary] {
+        world
+            .record_offscreen(target(&[], Some(target_ref)))
+            .unwrap();
+        world.record_offscreen(clear(false, true, false)).unwrap();
+    }
+    let mut rig = super::gpu::Rig::new();
+    let (adapted, _, _) = rig.frame(&mut world, &[]);
+    assert_eq!(adapted.frame.render_textures.len(), 2);
+    for spec in &adapted.frame.render_textures {
+        let (format, _) = rig.state.texture_storage(spec.id).unwrap();
+        assert!(
+            format.has_stencil_aspect(),
+            "{:?} allocated {format:?}",
+            spec.id
+        );
+    }
 }

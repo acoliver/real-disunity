@@ -2,12 +2,13 @@
 //! colour, a soft fade that tests the frame's depth read-only and samples it in the same pass,
 //! and a frame whose game plans nothing there.
 use super::common::{self, texture_binding};
-use super::fixture::{Rig, SIZE, quad_scene};
+use super::fixture::{Rig, SCENE_FORMAT, SIZE, quad_scene};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature,
+    AttachmentDeclaration, AttachmentLoad, AttachmentView, BuildContext, DrawContext,
+    FeatureDeclaration, FeaturePass, FrameError, FrameFeature, GamePlace, PassDeclaration,
+    PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature, ResourceRef,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::StageDeclarations;
@@ -112,7 +113,10 @@ const ALPHA_OVER_RGB: ColorState = ColorState {
     write_mask: wgpu::ColorWrites::COLOR,
 };
 
+type AuxiliaryChoice = Arc<Mutex<Option<(Auxiliary, bool)>>>;
+
 struct ParticleGame {
+    auxiliary: AuxiliaryChoice,
     mode: Mode,
     recorded: Arc<Mutex<Vec<PassEntry>>>,
 }
@@ -161,6 +165,7 @@ impl GameFeatureFactory for ParticleGame {
             ),
         };
         Ok(Box::new(ParticleFeature {
+            auxiliary: self.auxiliary.clone(),
             mode: self.mode,
             targets: context.targets.clone(),
             parts: Arc::new(Mutex::new(Parts {
@@ -186,6 +191,7 @@ struct Parts {
 }
 
 struct ParticleFeature {
+    auxiliary: AuxiliaryChoice,
     mode: Mode,
     targets: GameTargets,
     parts: Arc<Mutex<Parts>>,
@@ -218,9 +224,12 @@ impl FrameFeature for ParticleFeature {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let mut declared = Vec::new();
+        if let Some((auxiliary, first)) = self.auxiliary.lock().unwrap().as_ref() {
+            declared.push(auxiliary.add_to(passes, views, *first)?);
+        }
         for spec in self.specs() {
             declared.push(self.targets.plan_pass(&spec, passes, views)?);
         }
@@ -316,15 +325,24 @@ impl PreparedFeature for ParticleFrame {
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
+        if context.entry == AUXILIARY {
+            return worldrunner_render_post::DrawRecord::none();
+        }
         let parts = self.parts.lock().unwrap();
         let (_, draw) = parts
             .draws
             .iter()
             .find(|(entry, _)| *entry == context.entry)
             .expect("prepared");
-        draw.record(pass);
+        worldrunner_render_program::record::ProgramPass::new(pass)
+            .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
         self.recorded.lock().unwrap().push(context.entry);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -334,6 +352,7 @@ fn render(mode: Option<Mode>) -> (Vec<[f32; 4]>, Vec<PassEntry>) {
     let recorded = Arc::new(Mutex::new(Vec::new()));
     let game = mode.map(|mode| {
         Arc::new(ParticleGame {
+            auxiliary: Arc::default(),
             mode,
             recorded: recorded.clone(),
         })
@@ -349,7 +368,7 @@ fn render(mode: Option<Mode>) -> (Vec<[f32; 4]>, Vec<PassEntry>) {
         .begin(rig.context.device())
         .unwrap();
     rig.encode(&mut encoder).unwrap();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let image = rig.read_half(rig.renderer.targets().scene().texture());
     let recorded = recorded.lock().unwrap().clone();
     (image, recorded)
@@ -467,4 +486,223 @@ fn the_stock_frame_is_unchanged_by_a_game_with_nothing_or_nothing_visible_before
         stock,
         "a pass before post that blends with no coverage"
     );
+}
+
+const AUXILIARY: PassEntry = PassEntry::nth(PassSlot::Opaque, 1);
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
+/// A clear-only Opaque entry with its own physical colour and depth, unrelated to the scene.
+#[derive(Clone)]
+struct Auxiliary {
+    color: AttachmentView,
+    depth: AttachmentView,
+    clear_color: wgpu::Color,
+    clear_depth: f32,
+}
+
+impl Auxiliary {
+    fn new(device: &wgpu::Device, names: [&'static str; 2], tint: wgpu::Color, z: f32) -> Self {
+        let make_view = |name, format, usage| {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(name),
+                size: wgpu::Extent3d {
+                    width: SIZE[0],
+                    height: SIZE[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
+                view_formats: &[],
+            });
+            AttachmentView::new(ResourceRef::new(name), &texture).unwrap()
+        };
+        Self {
+            color: make_view(names[0], SCENE_FORMAT, wgpu::TextureUsages::COPY_SRC),
+            depth: make_view(names[1], DEPTH_FORMAT, wgpu::TextureUsages::TEXTURE_BINDING),
+            clear_color: tint,
+            clear_depth: z,
+        }
+    }
+
+    fn add_to(
+        &self,
+        passes: &mut Vec<PassDeclaration>,
+        views: &mut PlanningViews<'_>,
+        first: bool,
+    ) -> Result<FeaturePass, FrameError> {
+        let attachment = |view: &AttachmentView, load| AttachmentDeclaration {
+            resource: view.resource(),
+            format: view.format(),
+            size: SIZE,
+            samples: 1,
+            load,
+            store: wgpu::StoreOp::Store,
+            read_only: false,
+        };
+        let mut pass = PassDeclaration::nth(AUXILIARY.slot(), AUXILIARY.occurrence());
+        pass.color = Some(attachment(
+            &self.color,
+            AttachmentLoad::ClearColor(self.clear_color),
+        ));
+        pass.depth = Some(attachment(
+            &self.depth,
+            AttachmentLoad::ClearDepth(self.clear_depth),
+        ));
+        views.extend_checked(vec![self.color.clone(), self.depth.clone()])?;
+        // Exercise authored order as seen by GameTargets::plan_pass. The stock executor later
+        // orders the resulting pass list by slot and occurrence before submission.
+        let stock = passes
+            .iter()
+            .position(|p| p.entry() == PassEntry::new(PassSlot::Opaque))
+            .expect("the retained fixture supplies stock Opaque#0");
+        passes.insert(stock + usize::from(!first), pass);
+        let mut feature = FeaturePass::nth(AUXILIARY.slot(), AUXILIARY.occurrence());
+        feature.color_format = Some(SCENE_FORMAT);
+        feature.depth_format = Some(DEPTH_FORMAT);
+        Ok(feature)
+    }
+}
+
+/// One near probe on the stock quad, one far probe behind it, and the same far probe in the open.
+#[derive(Debug)]
+struct Probes {
+    near: [f32; 4],
+    behind: [f32; 4],
+    open: [f32; 4],
+}
+
+impl Probes {
+    fn read(rig: &Rig, texture: &wgpu::Texture) -> Self {
+        let image = rig.read_half(texture);
+        Self {
+            near: at(&image, 20, 24),
+            behind: at(&image, 36, 24),
+            open: at(&image, 58, 24),
+        }
+    }
+
+    fn assert_stock(&self, label: &str, stock: [f32; 4], camera_height: f32) {
+        let z = (camera_height - 0.1) / (10.0 - 0.1);
+        assert_near(self.near[1], z, &format!("{label}: sampled stock depth"));
+        assert_near(
+            self.near[0],
+            (z - NEAR) / FADE_RANGE,
+            &format!("{label}: near fade"),
+        );
+        assert_near(
+            self.near[2],
+            NEAR,
+            &format!("{label}: near probe is visible"),
+        );
+        assert_eq!(
+            self.near[3].to_bits(),
+            1.0_f32.to_bits(),
+            "{label}: near alpha"
+        );
+        assert_eq!(
+            self.behind.map(f32::to_bits),
+            stock.map(f32::to_bits),
+            "{label}: stock depth rejects the far probe and preserves stock colour"
+        );
+        for (actual, expected) in
+            self.open
+                .into_iter()
+                .zip([(1.0 - FAR) / FADE_RANGE, 1.0, FAR, 1.0])
+        {
+            assert_near(
+                actual,
+                expected,
+                &format!("{label}: the far probe draws in the open"),
+            );
+        }
+    }
+}
+
+#[test]
+fn warm_before_post_uses_stock_color_and_depth_with_auxiliary_opaque_authored_first() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let (bare, _) = render(None);
+    let stock = at(&bare, 36, 24);
+    assert_ne!(stock.map(f32::to_bits), at(&bare, 58, 24).map(f32::to_bits));
+
+    let auxiliary: AuxiliaryChoice = Arc::default();
+    let mut rig = Rig::hdr(&quad_scene(), SIZE, |settings| {
+        settings.game_passes = GamePasses::new().with(Arc::new(ParticleGame {
+            auxiliary: auxiliary.clone(),
+            mode: Mode::Soft,
+            recorded: Arc::default(),
+        }));
+    });
+    let a = Auxiliary::new(
+        rig.context.device(),
+        ["aux A color", "aux A depth"],
+        wgpu::Color {
+            r: 1.0,
+            g: 0.0,
+            b: 1.0,
+            a: 1.0,
+        },
+        0.875,
+    );
+    let b = Auxiliary::new(
+        rig.context.device(),
+        ["aux B color", "aux B depth"],
+        wgpu::Color {
+            r: 0.0,
+            g: 1.0,
+            b: 0.0,
+            a: 1.0,
+        },
+        0.625,
+    );
+    let frames = [
+        (
+            "warmup stock-first",
+            &a,
+            false,
+            5000,
+            5.0,
+            [1.0_f32, 0.0, 1.0, 1.0],
+        ),
+        ("A-first", &a, true, 4500, 4.5, [1.0, 0.0, 1.0, 1.0]),
+        ("B-first", &b, true, 5500, 5.5, [0.0, 1.0, 0.0, 1.0]),
+        (
+            "A-first revisit",
+            &a,
+            true,
+            5250,
+            5.25,
+            [1.0, 0.0, 1.0, 1.0],
+        ),
+        (
+            "restore stock-first",
+            &a,
+            false,
+            5000,
+            5.0,
+            [1.0, 0.0, 1.0, 1.0],
+        ),
+    ];
+    let seen = frames.map(|(label, target, first, height_mm, _, _)| {
+        *auxiliary.lock().unwrap() = Some((target.clone(), first));
+        rig.render_in_slot(0, height_mm).expect(label);
+        let scene = Probes::read(&rig, rig.renderer.targets().scene().texture());
+        let aux = Probes::read(&rig, target.color.texture());
+        (scene, aux)
+    });
+    for index in [0, 4, 1, 2, 3] {
+        let (label, _, _, _, height, clear) = frames[index];
+        let (scene, aux) = &seen[index];
+        scene.assert_stock(label, stock, height);
+        for pixel in [aux.near, aux.behind, aux.open] {
+            assert_eq!(
+                pixel.map(f32::to_bits),
+                clear.map(f32::to_bits),
+                "{label}: the probe leaves the auxiliary clear colour alone"
+            );
+        }
+    }
 }

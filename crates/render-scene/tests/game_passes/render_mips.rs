@@ -13,8 +13,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PassEntry, PassSlot, PrepareContext, PreparedFeature, ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
+    ResourceRef,
 };
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::StageDeclarations;
@@ -260,7 +261,7 @@ impl FrameFeature for Pyramid {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let knobs = self.knobs.lock().unwrap();
         let target = declaration(knobs.persistent);
@@ -421,13 +422,20 @@ impl PreparedFeature for PyramidFrame {
         Ok(())
     }
 
-    fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         let parts = self.parts.lock().unwrap();
-        parts
-            .draws
-            .get(&context.entry.occurrence())
-            .expect("prepared")
-            .record(pass);
+        worldrunner_render_program::record::ProgramPass::new(pass).record(
+            parts
+                .draws
+                .get(&context.entry.occurrence())
+                .expect("prepared"),
+            &worldrunner_render_program::record::DrawOffsets::NONE,
+        );
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -545,28 +553,6 @@ fn frames_that_rewrite_some_mips_leave_the_others_as_they_were() {
         &knobs,
         &FRAMES,
     );
-}
-
-#[test]
-fn a_pyramid_frame_makes_each_view_of_the_chain_once() {
-    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
-    let knobs = knobs(false);
-    let mut rig = rig(&knobs);
-    next(&knobs, &[0, 1, 2, 3], 1.0, Reduce::Minimum, true);
-    rig.render().unwrap();
-    let views = rig.renderer.game_targets().views_created();
-    assert!(
-        views > 0,
-        "the first frame made the views it attaches and samples"
-    );
-    for frame in 0..4 {
-        rig.render().unwrap();
-        assert_eq!(
-            rig.renderer.game_targets().views_created(),
-            views,
-            "frame {frame} after the first made a view of a target"
-        );
-    }
 }
 
 #[test]

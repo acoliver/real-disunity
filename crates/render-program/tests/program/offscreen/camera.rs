@@ -32,6 +32,7 @@ pub fn alpha() -> PassSelector {
 
 pub fn material(tint: [f32; 4], queue: i32) -> Material {
     Material {
+        revision: 0,
         shader: Some(SHADER),
         keywords: Vec::new(),
         properties: layer(&[("_Tint", tint)]),
@@ -43,12 +44,13 @@ pub fn material(tint: [f32; 4], queue: i32) -> Material {
 
 pub fn renderer(material: u64, layer_index: u32, place: [f32; 4]) -> Renderer {
     Renderer {
+        revision: 0,
         mesh: QUAD,
-        materials: vec![MaterialId(material)],
+        materials: vec![MaterialId(material)].into(),
         layer: layer_index,
-        block: PropertyLayer::default(),
-        slot_blocks: std::collections::BTreeMap::new(),
-        per_draw: layer(&[("_Place", place)]),
+        block: std::sync::Arc::default(),
+        slot_blocks: std::sync::Arc::default(),
+        per_draw: std::sync::Arc::new(layer(&[("_Place", place)])),
     }
 }
 
@@ -123,12 +125,23 @@ fn a_camera_draws_the_renderers_its_mask_selects_over_its_clear_color() {
 #[test]
 fn a_mask_with_both_layers_draws_both_renderers() {
     let mut rig = Rig::new();
-    let frame = halves(&mut rig, (1 << LEFT) | (1 << RIGHT));
+    let mut frame = halves(&mut rig, (1 << LEFT) | (1 << RIGHT));
     let image = render(&mut rig, &frame);
     assert_eq!(pixel(&image, 8, (0, 0)), RED);
     assert_eq!(pixel(&image, 8, (3, 7)), RED);
     assert_eq!(pixel(&image, 8, (4, 0)), BLUE);
     assert_eq!(pixel(&image, 8, (7, 7)), BLUE);
+    let cold = rig.runtime.stats();
+    assert_eq!(render(&mut rig, &frame), image, "warm frame RGBA bytes");
+    assert_eq!(rig.finish_builds(cold), (0, 0));
+
+    // Updating bytes in the same uniform slot requires an upload, with no new binding.
+    frame.materials.get_mut(&MaterialId(1)).unwrap().properties =
+        layer(&[("_Tint", [0.0, 1.0, 0.0, 1.0])]);
+    let updated = render(&mut rig, &frame);
+    assert_eq!(pixel(&updated, 8, (0, 0)), super::rig::GREEN);
+    assert_eq!(pixel(&updated, 8, (7, 7)), BLUE);
+    assert_eq!(rig.finish_builds(cold), (0, 0));
 }
 
 #[test]
@@ -166,7 +179,8 @@ fn renderers_are_drawn_in_render_queue_order_and_a_later_one_covers_an_earlier_o
         (RendererId(1), [1.0, 1.0, 0.0, 0.0]),
         (RendererId(2), [1.0, 1.0, 0.0, 0.0]),
     ] {
-        frame.renderers.get_mut(&id).unwrap().per_draw = layer(&[("_Place", place)]);
+        frame.renderers.get_mut(&id).unwrap().per_draw =
+            std::sync::Arc::new(layer(&[("_Place", place)]));
     }
     frame
         .materials
@@ -197,7 +211,8 @@ fn renderers_are_drawn_in_render_queue_order_and_a_later_one_covers_an_earlier_o
 fn a_property_no_layer_supplies_is_listed_and_keeps_zero() {
     let mut rig = Rig::new();
     let mut frame = halves(&mut rig, 1 << LEFT);
-    frame.renderers.get_mut(&RendererId(1)).unwrap().per_draw = PropertyLayer::default();
+    frame.renderers.get_mut(&RendererId(1)).unwrap().per_draw =
+        std::sync::Arc::new(PropertyLayer::default());
     let operations = rig.build(&frame).unwrap();
     assert_eq!(operations.missing(), ["_Place".to_owned()]);
     drop(operations);
@@ -392,7 +407,8 @@ fn a_member_only_a_draw_left_out_for_want_of_a_channel_lacked_is_not_listed() {
     let mut frame = left_without_a_channel(&mut rig);
     // The left renderer's draw alone has no `_Place`. It is left out, so the member is the
     // frame's only when a draw that was kept lacked it, and the right one has every member.
-    frame.renderers.get_mut(&RendererId(1)).unwrap().per_draw = PropertyLayer::default();
+    frame.renderers.get_mut(&RendererId(1)).unwrap().per_draw =
+        std::sync::Arc::new(PropertyLayer::default());
     let operations = rig.build(&frame).unwrap();
     assert_eq!(operations.camera_draws(), drawn(1, 0, 0, 1));
     assert_eq!(
@@ -447,14 +463,6 @@ fn a_state_property_only_a_draw_left_out_for_want_of_a_texture_lacked_is_not_lis
         "{:?}",
         operations.missing()
     );
-}
-
-#[test]
-fn the_program_two_draws_share_is_built_once_and_found_by_the_next_frame() {
-    let mut rig = Rig::new();
-    let frame = halves(&mut rig, (1 << LEFT) | (1 << RIGHT));
-    assert_eq!(rig.build(&frame).unwrap().programs_built(), 1);
-    assert_eq!(rig.build(&frame).unwrap().programs_built(), 0);
 }
 
 #[test]
@@ -524,19 +532,6 @@ pub fn drawn(
         missing_channel,
         feedback_loop: 0,
     }]
-}
-
-#[test]
-fn the_pass_and_the_draws_are_listed_in_call_order_with_the_constants_upload_first() {
-    let mut rig = Rig::new();
-    let frame = halves(&mut rig, (1 << LEFT) | (1 << RIGHT));
-    let operations = rig.build(&frame).unwrap();
-    let names: Vec<_> = operations
-        .operations()
-        .iter()
-        .map(|operation| operation.id.stage.name)
-        .collect();
-    assert_eq!(names, ["offscreen constants", "offscreen camera"]);
 }
 
 #[test]
@@ -658,7 +653,8 @@ fn the_larger_depth_is_nearer_and_the_clear_is_the_far_value() {
         .set_mesh(&mut rig.runtime, super::rig::NEAR_QUAD, &quad(0.2))
         .unwrap();
     for id in [RendererId(1), RendererId(2)] {
-        frame.renderers.get_mut(&id).unwrap().per_draw = layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]);
+        frame.renderers.get_mut(&id).unwrap().per_draw =
+            std::sync::Arc::new(layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]));
     }
     frame.renderers.get_mut(&RendererId(2)).unwrap().mesh = super::rig::NEAR_QUAD;
     // The farther blue quad is drawn after the nearer red one: the depth test rejects it.

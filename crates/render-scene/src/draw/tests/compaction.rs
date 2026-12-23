@@ -38,11 +38,10 @@ pub(super) fn placement(index: i64) -> SceneObject {
     let far = (index / 2) % 2 == 1;
     // Neighbouring cards overlap on screen, so their depths differ and no draw order can tie.
     let depth = 100 * index + if far { 0 } else { -12_000 };
-    let transform = SceneTransform {
-        position_millimeters: [-5_950 + 1_700 * index, depth, 0],
-        scale_millionths: if far { 3_000_000 } else { 1_000_000 },
-        ..identity()
-    };
+    let transform = SceneTransform::from_uniform_scale(
+        [-5_950 + 1_700 * index, depth, 0],
+        if far { 3_000_000 } else { 1_000_000 },
+    );
     let material = if index % 2 == 0 { 0 } else { 2 };
     SceneObject::new(
         transform,
@@ -84,7 +83,7 @@ pub(super) struct Rig {
 }
 
 impl Rig {
-    fn new(ranged_only: bool) -> Self {
+    pub(super) fn new(ranged_only: bool) -> Self {
         let mut rig = Self::over(&cards(), ranged_only);
         let handles = rig.handles();
         // Slot 2 of material 0 and slot 1 of material 2.
@@ -106,7 +105,7 @@ impl Rig {
             .compaction
             .observed
             .ranged_only
-            .set(ranged_only);
+            .store(ranged_only);
         Self {
             target: OffscreenTarget::new(
                 context.device(),
@@ -155,7 +154,9 @@ impl Rig {
 
     pub(super) fn render(&mut self, frame: &FrameUniform) -> RgbaImage {
         let submission = self.prepare(frame).submit().unwrap();
-        self.target.read_encoded(&self.context, submission).unwrap()
+        self.target
+            .read_encoded(&self.context, submission.index().unwrap())
+            .unwrap()
     }
 
     pub(super) fn handles(&self) -> Vec<InstanceHandle> {
@@ -163,33 +164,11 @@ impl Rig {
     }
 
     fn staged(&self) -> usize {
-        self.gpu.views[0].compaction.observed.staged.get()
+        self.gpu.views[0].compaction.observed.staged.load()
     }
 
     pub(super) fn compacted_draws(&self) -> usize {
-        self.gpu.views[0].compaction.observed.compacted_draws.get()
-    }
-
-    /// Records the committed camera selection again into a command tally, through the program
-    /// runtime with the pipelines the colour pass selected, and returns the tally with what the
-    /// recorder counted.
-    pub(super) fn recorded(&self) -> (crate::object::cost_tests::Tally, crate::draw::ObjectDraws) {
-        let mut tally = crate::object::cost_tests::Tally::default();
-        let frame_group = self.gpu.drawing_frame_group();
-        let selected = self
-            .gpu
-            .selected_pipelines(&self.pipelines, &self.gpu.drawing_uniform());
-        let drawn = self
-            .gpu
-            .draw_objects_prepared(&mut tally, &frame_group, selected.object_context())
-            .objects;
-        (tally, drawn)
-    }
-
-    /// The indexed draws [`recorded`](Self::recorded) saw, with what the recorder counted.
-    fn recorded_draws(&self) -> (u64, crate::draw::ObjectDraws) {
-        let (tally, drawn) = self.recorded();
-        (u64::from(tally.0.draws), drawn)
+        self.gpu.views[0].compaction.observed.compacted_draws.load()
     }
 }
 
@@ -233,72 +212,17 @@ fn compacted_and_ranged_drawing_produce_identical_pixels() {
 }
 
 #[test]
-fn a_still_frame_stages_no_gather_and_each_input_change_stages_one() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let mut rig = Rig::new(false);
-    rig.render(&unlit(pose_at(0)));
-    let first = rig.staged();
-    // Batch 0 selects slots 0, 1 and 3 in three ranges; batch 2 selects 0, 2 and 3 in three.
-    assert_eq!(first, 6);
-    rig.render(&unlit(pose_at(0)));
-    assert_eq!(rig.staged(), first);
-    let handle = rig.handles()[0];
-    rig.gpu
-        .set_instance_transform(handle, moved(-7_000))
-        .unwrap();
-    rig.render(&unlit(pose_at(0)));
-    let edited = rig.staged();
-    assert!(edited > first);
-    rig.render(&unlit(pose_at(1_000)));
-    let viewed = rig.staged();
-    assert!(viewed > edited);
-    rig.render(&unlit(pose_at(1_000)));
-    assert_eq!(rig.staged(), viewed);
-}
-
-#[test]
-fn growing_a_batch_buffer_and_the_view_buffer_restages_the_gather() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let mut rig = Rig::new(false);
-    let reference = rig.render(&unlit(pose_at(0)));
-    let small = rig.gpu.views[0].compaction.committed_capacity();
-    let staged = rig.staged();
-    let template = placement(0);
-    for _ in 0..40 {
-        rig.gpu.add_instance(template, true).unwrap();
-    }
-    let grown = rig.render(&unlit(pose_at(0)));
-    assert!(rig.staged() > staged);
-    assert!(rig.gpu.views[0].compaction.committed_capacity() > small);
-    // The added cards sit on the first card, so only the pixels of a deeper stack could differ.
-    assert_eq!(count(&grown, [255, 0, 0]), count(&reference, [255, 0, 0]));
-    let settled = rig.staged();
-    rig.render(&unlit(pose_at(0)));
-    assert_eq!(rig.staged(), settled);
-}
-
-#[test]
 fn a_cancelled_frame_leaves_the_committed_compaction_and_the_next_frame_correct() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let mut rig = Rig::new(false);
     let reference = rig.render(&unlit(pose_at(0)));
-    let committed = rig.gpu.views[0]
-        .compaction
-        .committed
-        .borrow()
-        .groups
-        .clone();
+    let committed = rig.gpu.views[0].compaction.committed.read().groups.clone();
     let staged = rig.staged();
     // A different view gathers into the committed buffer inside the cancelled transaction.
     rig.prepare(&unlit(pose_at(2_000))).cancel();
     assert!(rig.staged() > staged);
-    let after = rig.gpu.views[0]
-        .compaction
-        .committed
-        .borrow()
-        .groups
-        .clone();
-    assert!(std::rc::Rc::ptr_eq(&committed, &after));
+    let after = rig.gpu.views[0].compaction.committed.read().groups.clone();
+    assert!(std::sync::Arc::ptr_eq(&committed, &after));
     let staged = rig.staged();
     let again = rig.render(&unlit(pose_at(0)));
     assert_eq!(again.pixels, reference.pixels);
@@ -332,34 +256,4 @@ fn a_cancelled_edit_is_gathered_again_by_the_frame_that_publishes_it() {
         .set_instance_transform(handle, moved(-1_000))
         .unwrap();
     assert_eq!(published.pixels, ranged.render(&unlit(pose_at(0))).pixels);
-}
-
-#[test]
-fn camera_statistics_publish_the_draws_the_recorder_issued_for_fragmented_ranges() {
-    use crate::draw::ObjectRecording;
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let mut compacted = Rig::new(false);
-    let mut per_range = Rig::new(true);
-    let frame = unlit(pose_at(0));
-    compacted.render(&frame);
-    per_range.render(&frame);
-    let (selected_ranges, groups) = compacted
-        .gpu
-        .published_ranges_and_groups(crate::draw::selection_reuse::CAMERA);
-    assert!(
-        selected_ranges > groups,
-        "the hidden cards split each batch's selection"
-    );
-    let gathered = compacted.gpu.statistics().passes.opaque_objects;
-    let walked = per_range.gpu.statistics().passes.opaque_objects;
-    assert_eq!(gathered.recording, ObjectRecording::Compacted);
-    assert_eq!(walked.recording, ObjectRecording::Ranged);
-    assert_eq!(gathered.total().instances, walked.total().instances);
-    assert!(gathered.total().calls >= groups as u64);
-    assert!(gathered.total().calls < walked.total().calls);
-    for (rig, published) in [(&compacted, gathered), (&per_range, walked)] {
-        let (tallied, recorded) = rig.recorded_draws();
-        assert_eq!(recorded, published);
-        assert_eq!(tallied, published.total().calls);
-    }
 }

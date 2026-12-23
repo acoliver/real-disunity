@@ -49,6 +49,8 @@ fn render(
     )
     .finish()
     .submit()
+    .unwrap()
+    .index()
     .unwrap();
     renderer
 }
@@ -81,7 +83,7 @@ fn install_encoded_maps(
     for level in 0..texture.mip_level_count() {
         let side = width >> level;
         let encoded = if level == 0 { base } else { [128, 204] };
-        context.queue().write_texture(
+        context.submission().write_texture(
             wgpu::TexelCopyTextureInfo {
                 mip_level: level,
                 ..texture.as_image_copy()
@@ -111,7 +113,7 @@ fn receiver_normal(
 ) -> [f32; 3] {
     let bytes = lighting_tests::environment_tests::sample_read(
         context,
-        &renderer.water.as_ref().unwrap().receivers[0][0],
+        &renderer.water.as_ref().unwrap().receivers()[0][0],
         sample,
     );
     let center = (16 * 32 + 16) * 8;
@@ -446,12 +448,12 @@ fn metallic_receiver_keeps_rgb_f0_and_oct_normal_with_no_extra_textures() {
             let water = renderer.water.as_ref().unwrap();
             let normal = lighting_tests::environment_tests::sample_read(
                 &context,
-                &water.receivers[0][0],
+                &water.receivers()[0][0],
                 sample,
             );
             let material = lighting_tests::environment_tests::sample_read(
                 &context,
-                &water.receivers[0][1],
+                &water.receivers()[0][1],
                 sample,
             );
             let offset = (16 * 32 + 16) * 8;
@@ -541,8 +543,8 @@ fn zero_wind_has_identical_pixels_and_receiver_bytes_at_every_supported_sample_c
         );
         for sample in 0..samples {
             for receiver in 0..3 {
-                let a = &original.water.as_ref().unwrap().receivers[0][receiver];
-                let b = &disabled.water.as_ref().unwrap().receivers[0][receiver];
+                let a = &original.water.as_ref().unwrap().receivers()[0][receiver];
+                let b = &disabled.water.as_ref().unwrap().receivers()[0][receiver];
                 assert_eq!(
                     lighting_tests::environment_tests::sample_read(&context, a, sample),
                     lighting_tests::environment_tests::sample_read(&context, b, sample)
@@ -581,7 +583,7 @@ fn opposing_wind_and_tangent_normal_use_flat_limit_at_every_supported_sample_cou
             .view
             .transform_vector3(glam::Vec3::Z);
         for sample in 0..samples {
-            for receiver in &renderer.water.as_ref().unwrap().receivers[0] {
+            for receiver in &renderer.water.as_ref().unwrap().receivers()[0] {
                 assert_finite_half(&lighting_tests::environment_tests::sample_read(
                     &context, receiver, sample,
                 ));

@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use worldrunner_disunity_runtime::{DisunityHost, GpuFlush, HostError, ManagedHostConfig};
+use worldrunner_disunity_runtime::{
+    DisunityHost, GpuFlush, HostError, ManagedHostConfig, StoredAssetReader,
+};
 use worldrunner_world_simulation::graphics::{OffscreenWork, TargetRef, TextureRef};
 use worldrunner_world_simulation::ui::UiTexture;
 
@@ -24,7 +26,6 @@ fn run(command: &mut Command) {
 #[test]
 fn missing_explicit_artifacts_fail_without_claiming_the_runtime() {
     let config = ManagedHostConfig {
-        ffi_library: workspace().join("missing-engine-library"),
         runtime_config: workspace().join("missing-runtime-config"),
         assembly: workspace().join("missing-managed-assembly"),
         bridge_type: "PortableFixture.NativeBridge, PortableFixture".into(),
@@ -37,7 +38,28 @@ fn missing_explicit_artifacts_fail_without_claiming_the_runtime() {
     }
 }
 
+/// The parent target's `fixture` child: this test's nested FFI builds and native
+/// consumers use it so they never overwrite the unversioned FFI artifacts the
+/// outer Cargo run already compiled. A nested `cargo build` in the parent
+/// target rewrites `debug/deps/libworldrunner_disunity_ffi.rlib`, which
+/// invalidates the `--extern` fingerprints of a later rustdoc run (E0463).
+fn fixture_target(root: &Path) -> PathBuf {
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(
+        || root.join("target"),
+        |dir| {
+            let dir = PathBuf::from(dir);
+            if dir.is_absolute() {
+                dir
+            } else {
+                root.join(dir)
+            }
+        },
+    );
+    target.join("fixture")
+}
+
 fn build_fixture(root: &Path) -> ManagedHostConfig {
+    let target = fixture_target(root);
     run(
         Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
             .args([
@@ -50,36 +72,26 @@ fn build_fixture(root: &Path) -> ManagedHostConfig {
                 "-p",
                 "worldrunner-silent-wwise",
             ])
+            .env("CARGO_TARGET_DIR", &target)
             .current_dir(root),
     );
-    let target =
-        std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
-    let target = if target.is_absolute() {
-        target
-    } else {
-        root.join(target)
-    };
-    let name = format!(
+    let library = format!(
         "{}worldrunner_disunity_ffi{}",
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
     );
     let dotnet = std::env::var_os("DOTNET_HOST_PATH").unwrap_or_else(|| "dotnet".into());
+    // The console build also produces its PortableFixture project reference.
     run(Command::new(&dotnet)
         .args(["build", "--warnaserror"])
-        .arg(root.join("csharp/UnityConsumer/UnityConsumer.csproj")));
+        .arg(root.join("csharp/Disunity.Tests/Disunity.Tests.csproj")));
     run(Command::new(&dotnet)
-        .args(["run", "--project"])
-        .arg(root.join("csharp/Disunity.Tests/Disunity.Tests.csproj"))
-        .arg("-p:TreatWarningsAsErrors=true")
-        .arg("--")
-        .arg(target.join("debug").join(&name)));
-    run(Command::new(&dotnet)
-        .args(["build", "--warnaserror"])
-        .arg(root.join("csharp/PortableFixture/PortableFixture.csproj")));
+        // GraphicsTestHost launches Cargo for managed_console; it must inherit the same target.
+        .env("CARGO_TARGET_DIR", &target)
+        .arg(root.join("csharp/Disunity.Tests/bin/Debug/net8.0/Disunity.Tests.dll"))
+        .arg(target.join("debug").join(library)));
     let managed = root.join("csharp/PortableFixture/bin/Debug/net8.0");
     ManagedHostConfig {
-        ffi_library: target.join("debug").join(name),
         runtime_config: managed.join("PortableFixture.runtimeconfig.json"),
         assembly: managed.join("PortableFixture.dll"),
         bridge_type: "PortableFixture.NativeBridge, PortableFixture".into(),
@@ -131,16 +143,8 @@ fn assert_lifecycle_soak(host: &mut DisunityHost, fixture: &Path) {
     );
 }
 
-fn assert_failed_boots_release_the_claim(root: &Path, config: &ManagedHostConfig) {
+fn assert_failed_boots_release_the_claim(config: &ManagedHostConfig) {
     let mut invalid = config.clone();
-    invalid.ffi_library = root.join("missing-engine-library");
-    for _ in 0..2 {
-        assert!(matches!(
-            DisunityHost::boot(&invalid),
-            Err(HostError::FfiNotFound(_))
-        ));
-    }
-    invalid = config.clone();
     invalid.bridge_type = "PortableFixture.MissingBridge, PortableFixture".into();
     assert!(matches!(
         DisunityHost::boot(&invalid),
@@ -152,7 +156,7 @@ fn assert_failed_boots_release_the_claim(root: &Path, config: &ManagedHostConfig
 fn explicit_bridge_exports_transforms_and_drains_for_one_hundred_cycles() {
     let root = workspace();
     let config = build_fixture(&root);
-    assert_failed_boots_release_the_claim(&root, &config);
+    assert_failed_boots_release_the_claim(&config);
     let mut host = DisunityHost::boot(&config).expect("explicit host boots after failed boots");
     assert!(matches!(
         DisunityHost::boot(&config),
@@ -167,6 +171,7 @@ fn explicit_bridge_exports_transforms_and_drains_for_one_hundred_cycles() {
     assert_failed_runs_drain(&mut host, &root);
     assert_lifecycle_soak(&mut host, &fixture);
     assert_managed_lighting(&mut host, &root);
+    presentation_base::assert_export_from_base(&mut host, &root);
     assert_pipeline_renders_after_each_advance(&mut host, &root);
     assert_presentation_cameras(&mut host, &root);
     assert_player_textures(&mut host, &root);
@@ -177,6 +182,7 @@ fn explicit_bridge_exports_transforms_and_drains_for_one_hundred_cycles() {
     assert_a_canvas_renderer_over_a_render_texture_reaches_the_ui_draw_as_a_target(
         &mut host, &root,
     );
+    presentation_base::assert_ui_samples_the_drawn_render_target(&mut host, &root);
     assert_gpu_flush(&mut host, &root);
     assert_graphics_snapshot(&mut host, &root);
     host.run_slice(&fixture).unwrap();
@@ -321,6 +327,8 @@ fn assert_presentation_cameras(host: &mut DisunityHost, root: &Path) {
 
 #[path = "managed/array.rs"]
 mod array;
+#[path = "managed/presentation_base.rs"]
+mod presentation_base;
 
 fn assert_player_textures(host: &mut DisunityHost, root: &Path) {
     use worldrunner_disunity_runtime::{PlayerTexture, TextureDimension};
@@ -532,12 +540,14 @@ fn answer_read(
 fn fake_executor(
     log: std::rc::Rc<std::cell::RefCell<Vec<Seen>>>,
     assets: std::rc::Rc<std::cell::RefCell<Vec<SeenAssets>>>,
+    work_log: std::rc::Rc<std::cell::RefCell<Vec<Vec<OffscreenWork>>>>,
 ) -> impl FnMut(&mut GpuFlush<'_>) -> Result<(), String> + 'static {
     move |flush| {
         assets
             .borrow_mut()
             .push(flush_assets(flush).map_err(|error| error.to_string())?);
         let snapshot = flush.snapshot().map_err(|error| error.to_string())?;
+        work_log.borrow_mut().push(snapshot.work.to_vec());
         let mut seen = Seen::new();
         for item in &snapshot.work {
             if let OffscreenWork::ReadPixels {
@@ -660,8 +670,13 @@ fn assert_gpu_flush(host: &mut DisunityHost, root: &Path) {
     let fixture = root.join("csharp/PortableFixture/compute.fixture");
     let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let assets = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    host.set_gpu_flush(Box::new(fake_executor(log.clone(), assets.clone())))
-        .unwrap();
+    let work_log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    host.set_gpu_flush(Box::new(fake_executor(
+        log.clone(),
+        assets.clone(),
+        work_log.clone(),
+    )))
+    .unwrap();
     host.run_slice(&fixture).unwrap();
     let positions: Vec<_> = host
         .export_objects()
@@ -681,7 +696,27 @@ fn assert_gpu_flush(host: &mut DisunityHost, root: &Path) {
     assert_eq!(
         flushes.len(),
         3,
-        "one flush for the group size, one for the buffer read and one for the pixel read"
+        "one flush for the group size, one for the queued blit before the buffer read and one for the pixel read"
+    );
+    let work = work_log.borrow();
+    assert!(
+        matches!(work[1].as_slice(), [OffscreenWork::Blit { .. }]),
+        "the middle flush must take the fixture's Graphics.Blit and no other work: {:?}",
+        work[1]
+    );
+    assert!(
+        matches!(
+            work[2].as_slice(),
+            [OffscreenWork::ReadPixels {
+                x: 1,
+                y: 1,
+                width: 2,
+                height: 1,
+                ..
+            }]
+        ),
+        "the final flush must take only the fixture's pixel read: {:?}",
+        work[2]
     );
     let names = vec!["_Width".to_owned(), "_Output".to_owned()];
     assert_eq!(

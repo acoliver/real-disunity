@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_gpu::tolerance_test_support::{assert_code_within, encoded_steps};
 use worldrunner_render_post::{
-    AttachmentView, BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature,
-    GamePlace, PassDeclaration, PrepareContext, PreparedAccess, PreparedFeature, ResourceRef,
+    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
+    PassDeclaration, PlanningViews, PrepareContext, PreparedAccess, PreparedFeature, ResourceRef,
 };
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
@@ -292,7 +292,7 @@ impl FrameFeature for BlockFeature {
     fn plan(
         &self,
         passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let knobs = self.knobs.lock().unwrap();
         let target = declaration();
@@ -493,7 +493,11 @@ impl PreparedFeature for BlockFrame {
         Ok(())
     }
 
-    fn finish_draws(&mut self, context: &mut PrepareContext<'_>) {
+    fn finish_draws(
+        &mut self,
+        context: &mut PrepareContext<'_>,
+        _drawn: worldrunner_render_post::DrawRecords,
+    ) {
         let mut knobs = self.knobs.lock().unwrap();
         if knobs.fault != Fault::FinishDraws {
             return;
@@ -502,9 +506,17 @@ impl PreparedFeature for BlockFrame {
         knobs.finish_draws = Some(Self::stage_dispatch(context, &mut parts, 0));
     }
 
-    fn draw(&self, _context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw(
+        &self,
+        _context: &DrawContext,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> worldrunner_render_post::DrawRecord {
         let parts = self.parts.lock().unwrap();
-        parts.reader.as_ref().expect("prepared").record(pass);
+        worldrunner_render_program::record::ProgramPass::new(pass).record(
+            parts.reader.as_ref().expect("prepared"),
+            &worldrunner_render_program::record::DrawOffsets::NONE,
+        );
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 

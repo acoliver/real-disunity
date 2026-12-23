@@ -3,7 +3,11 @@ using System.Runtime.InteropServices;
 
 namespace Disunity.Hosting;
 
-/// <summary>Resolves all engine imports to the native image explicitly selected by the host.</summary>
+/// <summary>
+/// Resolves all engine imports to the native image explicitly selected by the host. The image is
+/// either a shared library loaded by path, for a process that dotnet hosts, or the process
+/// itself, for an executable that links the engine and exports its ABI.
+/// </summary>
 internal static class NativeLibrary
 {
     private static readonly object Gate = new();
@@ -62,8 +66,21 @@ internal static class NativeLibrary
         }
         lock (Gate)
         {
-            return System.Runtime.InteropServices.NativeLibrary.Load(_path
-                ?? throw new InvalidOperationException("native engine library is not configured"));
+            var path = _path ?? throw new InvalidOperationException("native engine library is not configured");
+            // An executable that is the engine exports the ABI itself. The operating system does
+            // not load an executable by path (glibc refuses a position-independent one), and a
+            // second copy of the engine would hold a second object table, so the imports bind to
+            // the main program.
+            return IsProcessImage(path)
+                ? System.Runtime.InteropServices.NativeLibrary.GetMainProgramHandle()
+                : System.Runtime.InteropServices.NativeLibrary.Load(path);
         }
+    }
+
+    private static bool IsProcessImage(string path)
+    {
+        var process = Environment.ProcessPath;
+        return process != null
+            && string.Equals(Path.GetFullPath(process), path, StringComparison.Ordinal);
     }
 }

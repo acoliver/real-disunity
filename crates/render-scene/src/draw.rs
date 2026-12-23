@@ -1,14 +1,13 @@
 //! Retained scene uploads, pipeline-compatible batches, and draw submission.
+use crossbeam_utils::atomic::AtomicCell;
 use std::array;
-use std::cell::Cell;
-use std::cell::RefCell;
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 
 use wgpu::BindGroup;
 use wgpu::BindGroupLayout;
 use wgpu::Buffer;
 use wgpu::BufferUsages;
 use wgpu::Device;
-use wgpu::Queue;
 use wgpu::RenderPass;
 use wgpu::Sampler;
 use wgpu::Texture;
@@ -39,22 +38,36 @@ use crate::upload::upload_texture;
 use crate::upload::upload_type_grid;
 use worldrunner_render_gpu::resource::upload_buffer;
 
+mod admission;
 mod append;
 pub use append::PreparedAppend;
 pub use append::PreparedMeshReplacement;
 pub use append::PreparedTextureReplacement;
 pub use append::ResourceBase;
+mod blend_summary;
 mod caster_edits;
 mod celestial;
 mod compaction;
+#[cfg(test)]
+pub(crate) use compaction::cull::outside_clip;
 mod contact;
 mod contours;
 pub(crate) mod decals;
+pub(crate) mod local_light_diagnostics;
+pub(crate) mod local_lights;
+mod skin_poses;
 pub(crate) use contours::ContourDraw;
 pub use decals::validate_decal_materials;
 pub(crate) use lent_meshes::LentLevel;
 pub(crate) use lent_meshes::LentMesh;
+pub use local_light_diagnostics::{
+    LOCAL_LIGHT_HISTOGRAM_BINS, LocalLightCapture, LocalLightDiagnostics,
+    LocalLightDiagnosticsError, LocalLightHistogram, LocalLightHistogramSummary,
+    PendingLocalLightDiagnostics,
+};
+pub use local_lights::LocalLightFrameStatistics;
 mod descriptors;
+pub use descriptors::validate_object_placement;
 mod dynamic;
 mod lent_meshes;
 mod lod_material;
@@ -63,6 +76,7 @@ use mesh_arena::GpuMesh;
 use mesh_arena::MeshArena;
 mod object_runtime;
 pub(crate) mod overlay;
+pub use overlay::OverlayInstallError;
 mod pages;
 pub(crate) mod pass_statistics;
 mod programs;
@@ -92,6 +106,7 @@ mod terrain_runtime;
 pub(crate) use publication::ColorDraw;
 pub(crate) use publication::DrawPublications;
 pub(crate) use publication::DrawnObjects;
+pub(crate) use publication::SceneDrawn;
 pub(crate) use publication::SelectionPublication;
 pub use statistics::DrawCount;
 pub use statistics::ResourceStatistics;
@@ -130,7 +145,7 @@ enum Route {
 
 #[cfg(test)]
 thread_local! {
-    pub(crate) static STREAMING_PREPARATIONS: RefCell<Option<Vec<StreamingPreparation>>> = const { RefCell::new(None) };
+    pub(crate) static STREAMING_PREPARATIONS: std::cell::RefCell<Option<Vec<StreamingPreparation>>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Why one scene could not be turned into GPU resources.
@@ -170,11 +185,34 @@ pub enum DrawError {
         /// Smaller of the buffer and storage binding limits.
         limit: u64,
     },
+    /// The device refused to create a buffer or texture of a scene upload, almost always because
+    /// it is out of memory.
+    #[error("the device could not allocate {bytes} bytes for {label}: {reason}")]
+    DeviceAllocation {
+        /// What the allocation was for.
+        label: &'static str,
+        /// Bytes the allocation asked for.
+        bytes: u64,
+        /// What the driver reported.
+        reason: String,
+    },
+    /// The upload would not fit the device's free memory beside what is resident.
+    #[error("the scene upload does not fit the device: {0}")]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
     /// The scene's skin palettes need more entries than the shader indexes with 32 bits.
     #[error("skin palettes need {entries} entries, beyond the 32-bit palette index")]
     SkinPalette {
         /// Entries the palettes of every pose need.
         entries: u64,
+    },
+    /// A replacement mesh has a material slot outside the resident table.
+    #[error("mesh {mesh} does not fit the resident material table: {source}")]
+    MeshMaterialReference {
+        /// Table index of the mesh.
+        mesh: usize,
+        /// The out-of-range material handle.
+        #[source]
+        source: worldrunner_render_plan::SceneValidationError,
     },
     /// A mesh's skin references do not fit the resident skeleton and pose tables.
     #[error("mesh {mesh} does not fit the resident skin tables: {source}")]
@@ -261,6 +299,9 @@ pub(crate) struct GpuLod {
     pub(crate) vertices: Buffer,
     pub(crate) indices: Buffer,
     pub(crate) index_count: u32,
+    /// The census count of a streamed level's buffers, released with its last clone; `None` for
+    /// a level counted elsewhere.
+    pub(crate) _counted: Option<worldrunner_render_gpu::census::CensusEntry>,
 }
 
 /// The terrain surface, as the one draw it has become.
@@ -277,7 +318,13 @@ struct GpuTerrain {
     bounds: visibility::Bounds,
     page_bounds: [f32; 4],
     page_elevation: [f32; 2],
-    pages: Option<RefCell<crate::terrain::pages::scene::ScenePages>>,
+    /// The stock page pool, present while the camera passes draw the terrain.
+    pages: parking_lot::RwLock<
+        Option<std::sync::Arc<parking_lot::RwLock<crate::terrain::pages::scene::ScenePages>>>,
+    >,
+    /// What the stock page pool is made from, kept so that it is made again when the terrain
+    /// stops being replaced.
+    page_setup: Option<crate::terrain::pages::scene::PageSetup>,
     layered: Option<std::sync::Arc<crate::terrain::pages::layered_gpu::LayeredGpuSource>>,
     /// What the program runtime draws are lent, held by every draw made from it.
     resources: std::sync::Arc<crate::terrain::prepared::Resources>,
@@ -299,21 +346,22 @@ struct Retained {
     textures: Vec<worldrunner_render_gpu::census::Tracked<Texture>>,
     /// The table as the game's passes are lent it, made on first use and dropped whenever
     /// `textures` changes.
-    lent_textures: RefCell<Option<std::rc::Rc<[Texture]>>>,
+    lent_textures: parking_lot::RwLock<Option<std::sync::Arc<[Texture]>>>,
     /// The mesh table as the game's passes are lent it, kept the same way.
-    lent_meshes: RefCell<Option<std::rc::Rc<[lent_meshes::LentMesh]>>>,
+    lent_meshes: parking_lot::RwLock<Option<std::sync::Arc<[lent_meshes::LentMesh]>>>,
     placeholder: Texture,
     sampler: Sampler,
     material_uniforms: Vec<Buffer>,
 }
 
-/// One scene resident on the GPU, ready to draw.
+/// One scene resident on the GPU, ready to draw. Every pass of a frame may read it from the
+/// thread that records the pass.
 #[derive(Debug)]
 pub struct SceneGpu {
     pub(crate) pass_counters: pass_statistics::PassCounters,
-    effect_statistics: std::rc::Rc<Cell<EffectStatistics>>,
+    effect_statistics: std::sync::Arc<crossbeam_utils::atomic::AtomicCell<EffectStatistics>>,
     resource_counters: statistics::ResourceCounters,
-    decal_counts: std::rc::Rc<Cell<[usize; 2]>>,
+    decal_counts: std::sync::Arc<crossbeam_utils::atomic::AtomicCell<[usize; 2]>>,
     decals: decals::Decals,
     sky: Option<crate::sky::Sky>,
     celestial: Option<crate::sky::meshes::Meshes>,
@@ -325,9 +373,11 @@ pub struct SceneGpu {
     pub(crate) water_inputs: Vec<[Option<TextureView>; 3]>,
     frame_buffer: Buffer,
     frame_group: BindGroup,
+    local_lights: local_lights::PackedLights,
+    light_capture: std::sync::Weak<local_light_diagnostics::Capture>,
     frame_slots: Vec<(Buffer, BindGroup)>,
     /// The committed frame group and the frame slot whose uniform it binds.
-    committed_frame_group: std::rc::Rc<RefCell<(BindGroup, usize)>>,
+    committed_frame_group: std::sync::Arc<parking_lot::RwLock<decals::FrameBinding>>,
     /// What the program runtime draws objects with: the resources each material lends, and the
     /// sets and pipelines prepared from them.
     objects: crate::object::prepared::PreparedObjects,
@@ -336,36 +386,47 @@ pub struct SceneGpu {
     meshes: Vec<GpuMesh>,
     mesh_selection: Vec<MeshSelection>,
     instances: Instances,
-    instance_history: std::rc::Rc<RefCell<Vec<crate::instances::history::Candidate>>>,
-    frame: std::rc::Rc<Cell<Option<FrameUniform>>>,
-    drawing_frame: RefCell<
+    instance_history:
+        std::sync::Arc<parking_lot::RwLock<Vec<crate::instances::history::Candidate>>>,
+    frame: std::sync::Arc<crossbeam_utils::atomic::AtomicCell<Option<FrameUniform>>>,
+    drawing_frame: parking_lot::RwLock<
         Option<(
             worldrunner_render_gpu::submission::Publications,
             FrameUniform,
+            decals::FrameBinding,
         )>,
     >,
     views: [selection_reuse::View; 5],
     caster_fits: selection_reuse::CasterFits,
     /// The pairs the batches draw, until a placement or table changes.
-    drawn_pair_memo: RefCell<object_runtime::DrawnPairs>,
-    /// What the recording sinks of the scene's passes fill, reused from pass to pass.
-    sink_scratch: RefCell<object_runtime::SinkScratch>,
+    drawn_pair_memo: parking_lot::RwLock<object_runtime::DrawnPairs>,
+    blend_summary: blend_summary::BlendSummary,
+    /// What the recording sinks of the scene's passes fill: each recording takes one for itself
+    /// and returns it, so a pass reuses the storage an earlier pass grew.
+    sink_scratch: object_runtime::ScratchPool,
     /// What every view's selection reads of each batch that holds while no placement or table
     /// changes.
-    placement_rows: RefCell<visibility::PlacementRows>,
-    /// The threads a frame's view selection may use.
-    selection_threads: usize,
+    placement_rows: parking_lot::RwLock<visibility::PlacementRows>,
+    /// The render task pool a frame's view selection runs on.
+    tasks: std::sync::Arc<worldrunner_render_gpu::tasks::RenderTasks>,
     /// The instance mirror and pipelines every view's compaction gathers with.
     gather: compaction::Shared,
     terrain: Option<GpuTerrain>,
     /// Whether a game feature draws the terrain surface; set by the renderer each frame.
-    terrain_surface_replaced: Cell<bool>,
-    pub(crate) overlay: Option<std::rc::Rc<overlay::OverlayGpu>>,
+    terrain_surface_replaced: crossbeam_utils::atomic::AtomicCell<bool>,
+    /// Whether the device runs indirect draws, from the negotiated device at upload; a test
+    /// override replaces it so the direct path can be exercised on a capable device.
+    pub(crate) indirect_draws: crossbeam_utils::atomic::AtomicCell<bool>,
+    pub(crate) overlay: Option<std::sync::Arc<overlay::OverlayGpu>>,
+    // Scene replacements can share buffers until one of the two scenes is dropped.
+    overlay_lineage: std::sync::Arc<parking_lot::RwLock<crate::dynamic::StreamResidency>>,
     dynamic: crate::dynamic::DynamicGpu,
     player: programs::PlayerWork,
     unlit: crate::dynamic::UnlitRuntime,
     retained: Retained,
 }
+
+const _: () = worldrunner_render_post::assert_send_sync::<SceneGpu>();
 
 fn mesh_selections(scene: &RenderScene) -> Vec<MeshSelection> {
     scene
@@ -376,13 +437,76 @@ fn mesh_selections(scene: &RenderScene) -> Vec<MeshSelection> {
         .collect()
 }
 
+fn upload_skin_palette(device: &Device, palette: &crate::skinning::ScenePalette) -> Option<Buffer> {
+    // Written in place when the host updates a pose.
+    (!palette.is_empty()).then(|| {
+        upload_buffer(
+            device,
+            "scene skin palette",
+            BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            palette.bytes(),
+        )
+    })
+}
+
+fn upload_scene_materials(
+    device: &Device,
+    scene: &RenderScene,
+    views: &[TextureView],
+    placeholder: &TextureView,
+    heights: &Buffer,
+) -> resources::MaterialUpload {
+    resources::upload_materials(
+        device,
+        scene,
+        &resources::MaterialBindings {
+            views,
+            placeholder,
+            heights,
+        },
+    )
+}
+
+fn material_sampler(device: &Device) -> Sampler {
+    device.create_sampler(&crate::upload::material_sampler_descriptor(
+        worldrunner_render_plan::TextureAnisotropy::default(),
+    ))
+}
+
+fn upload_sky(
+    device: &Device,
+    authority: &SubmissionAuthority,
+    scene: &RenderScene,
+    pipelines: &ScenePipelines,
+    views: &[TextureView],
+    white: &TextureView,
+) -> Result<Option<crate::sky::Sky>, DrawError> {
+    crate::sky::Sky::upload(device, scene, pipelines, views, white, authority).map_err(|error| {
+        match error {
+            crate::sky::preparation::PreparationError::Memory(memory) => DrawError::Memory(memory),
+            error => DrawError::Atmosphere(error),
+        }
+    })
+}
+
 impl SceneGpu {
+    /// The full-resolution terrain type grid for game programs, when terrain is resident.
+    pub fn terrain_type_grid(&self) -> Option<(&wgpu::TextureView, [u32; 2])> {
+        self.terrain.as_ref().map(|terrain| {
+            let scene = terrain.resources.scene.as_ref();
+            (
+                &terrain.resources.grid_view,
+                [scene.columns(), scene.rows()],
+            )
+        })
+    }
+
     /// Every resident scene texture by table index, as one shared snapshot that stays the same
     /// object until an append or a texture replacement changes the table.
-    pub(crate) fn lent_textures(&self) -> std::rc::Rc<[Texture]> {
+    pub(crate) fn lent_textures(&self) -> std::sync::Arc<[Texture]> {
         self.retained
             .lent_textures
-            .borrow_mut()
+            .write()
             .get_or_insert_with(|| {
                 self.retained
                     .textures
@@ -407,69 +531,54 @@ impl SceneGpu {
         previous: Option<&Self>,
     ) -> Result<Self, DrawError> {
         let scene = &prepared.scene;
-        let queue = authority.queue();
         prepared.validate_device(device, pipelines)?;
-        let contact_heights = contact::height_buffer(device, queue, &prepared.contact)?;
+        admission::admit(device, authority.census(), &prepared.resident_allocations())?;
+        let contact_heights = contact::height_buffer(device, &prepared.contact)?;
         let (textures, views) = upload_textures(device, authority, &prepared.textures)?;
-        let (placeholder, placeholder_view) = placeholder_with_view(device, queue);
-        let sampler = device.create_sampler(&crate::upload::material_sampler_descriptor(
-            worldrunner_render_plan::TextureAnisotropy::default(),
-        ));
-        let (material_uniforms, material_imports) = resources::upload_materials(
-            device,
-            queue,
-            scene,
-            &resources::MaterialBindings {
-                views: &views,
-                placeholder: &placeholder_view,
-                heights: &contact_heights,
-            },
-        );
+        let (placeholder, placeholder_view) = placeholder_with_view(device, authority);
+        let sampler = material_sampler(device);
+        let (material_uniforms, material_imports) =
+            upload_scene_materials(device, scene, &views, &placeholder_view, &contact_heights);
         let arena =
             MeshArena::new(mesh_arena::MAX_CHUNK_BYTES.min(device.limits().max_buffer_size));
-        let meshes = arena.upload(device, authority.census(), &prepared.meshes);
-        let palette = (!prepared.palette.is_empty()).then(|| {
-            upload_buffer(
-                device,
-                queue,
-                "scene skin palette",
-                BufferUsages::STORAGE,
-                prepared.palette.bytes(),
-            )
-        });
+        let meshes = arena.upload(device, authority.census(), &prepared.meshes)?;
+        let palette = upload_skin_palette(device, &prepared.palette);
         let objects = crate::object::prepared::PreparedObjects::new(
             authority.clone(),
             material_imports,
             palette,
         );
         objects.warm(pipelines.object_context());
-        let terrain = resources::upload_terrain(
-            device,
-            authority,
-            &prepared.scene,
-            &sampler,
-            (prepared.terrain.as_ref(), previous),
-        )?;
+        let terrain = resources::upload_terrain(device, authority, &prepared, &sampler, previous)?;
         let (decals, frame_slots) =
-            decals::Decals::allocate(device, queue, &prepared, pipelines.frame_layout())?;
+            decals::Decals::allocate(device, authority, &prepared, pipelines.frame_layout())?;
         let gpu = Self {
             pass_counters: pass_statistics::PassCounters::default(),
-            effect_statistics: std::rc::Rc::default(),
+            effect_statistics: std::sync::Arc::default(),
             resource_counters: statistics::ResourceCounters::new(&prepared),
-            decal_counts: std::rc::Rc::default(),
+            decal_counts: std::sync::Arc::default(),
+            committed_frame_group: std::sync::Arc::new(parking_lot::RwLock::new(decals.binding())),
             decals,
-            celestial: celestial::upload(device, scene, pipelines, &meshes),
-            sky: crate::sky::Sky::upload(device, scene, pipelines, &views, &placeholder_view)?,
+            celestial: celestial::upload(device, authority, scene, pipelines, &meshes)?,
+            sky: upload_sky(
+                device,
+                authority,
+                scene,
+                pipelines,
+                &views,
+                &placeholder_view,
+            )?,
             casters: caster_edits::CasterEdits::default(),
             post: resources::post_settings(scene)?,
             ssr: scene.effects().and_then(|effects| effects.ssr()).copied(),
             ssao: scene.effects().and_then(|effects| effects.ssao()).copied(),
             water: water_bodies(scene),
             water_inputs: crate::water::surface::inputs(scene, &views),
-            committed_frame_group: std::rc::Rc::new(RefCell::new((frame_slots[0].1.clone(), 0))),
             frame_buffer: frame_slots[0].0.clone(),
             frame_group: frame_slots[0].1.clone(),
             frame_slots,
+            local_lights: local_lights::PackedLights::new(prepared.scene.local_lights()),
+            light_capture: std::sync::Weak::new(),
             objects,
             arena,
             meshes,
@@ -477,27 +586,30 @@ impl SceneGpu {
             instances: Instances::new(scene)
                 .tracking_previous(pipelines.writes_velocity())
                 .counted(authority.census().clone()),
-            frame: std::rc::Rc::new(Cell::new(None)),
-            drawing_frame: RefCell::new(None),
-            instance_history: std::rc::Rc::default(),
+            frame: std::sync::Arc::new(crossbeam_utils::atomic::AtomicCell::new(None)),
+            drawing_frame: parking_lot::RwLock::new(None),
+            instance_history: std::sync::Arc::default(),
             views: Default::default(),
             caster_fits: selection_reuse::CasterFits::default(),
-            drawn_pair_memo: RefCell::default(),
-            sink_scratch: RefCell::default(),
-            placement_rows: RefCell::default(),
-            selection_threads: visibility::selection_threads(),
+            drawn_pair_memo: parking_lot::RwLock::default(),
+            blend_summary: blend_summary::BlendSummary::default(),
+            sink_scratch: object_runtime::ScratchPool::default(),
+            placement_rows: parking_lot::RwLock::default(),
+            tasks: std::sync::Arc::clone(authority.tasks()),
             gather: compaction::Shared::default(),
             terrain,
-            terrain_surface_replaced: Cell::new(false),
+            terrain_surface_replaced: AtomicCell::new(prepared.terrain_surface_replaced),
+            indirect_draws: AtomicCell::new(authority.supports_indirect_draws()),
             overlay: previous.and_then(|gpu| gpu.overlay.clone()),
+            overlay_lineage: overlay::lineage(device, authority, previous),
             dynamic: crate::dynamic::DynamicGpu::default(),
             player: programs::PlayerWork::default(),
             unlit: crate::dynamic::UnlitRuntime::default(),
             retained: Retained {
                 contact_heights,
                 textures,
-                lent_textures: RefCell::new(None),
-                lent_meshes: RefCell::new(None),
+                lent_textures: parking_lot::RwLock::new(None),
+                lent_meshes: parking_lot::RwLock::new(None),
                 placeholder,
                 sampler,
                 material_uniforms,
@@ -507,20 +619,22 @@ impl SceneGpu {
     }
 
     /// Writes the per-frame uniform the next draw will read.
-    pub fn set_frame(&self, queue: &Queue, frame: FrameUniform) {
+    pub fn set_frame(&self, writer: &SubmissionAuthority, frame: FrameUniform) {
         let bytes = self.decals.prepare(&frame, &self.frame_buffer);
         self.decal_counts
-            .set([decals::selected_count(&bytes), self.decals.count()]);
-        self.frame.set(Some(frame));
-        *self.committed_frame_group.borrow_mut() = (self.decals.group(), self.decals.slot);
-        *self.drawing_frame.borrow_mut() = None;
-        queue.write_buffer(&self.frame_buffer, 0, &frame.to_bytes());
-        queue.write_buffer(
+            .store([decals::selected_count(&bytes), self.decals.count()]);
+        self.frame.store(Some(frame));
+        *self.committed_frame_group.write() = self.decals.binding();
+        *self.drawing_frame.write() = None;
+        self.local_lights
+            .write(writer, self.decals.slot, self.decals.light_buffer());
+        writer.write_buffer(&self.frame_buffer, 0, &frame.to_bytes());
+        writer.write_buffer(
             self.decals.previous_buffer(),
             0,
             &frame.previous_frame_bytes(),
         );
-        queue.write_buffer(&self.decals.buffers[self.decals.slot], 0, &bytes);
+        writer.write_buffer(&self.decals.buffers[self.decals.slot], 0, &bytes);
     }
 
     pub(crate) fn draw_prepass(
@@ -588,14 +702,14 @@ impl SceneGpu {
 
     fn drawing_uniform(&self) -> FrameUniform {
         self.drawing_frame
-            .borrow()
+            .read()
             .as_ref()
-            .and_then(|(owner, frame)| {
+            .and_then(|(owner, frame, _)| {
                 worldrunner_render_gpu::submission::Publications::current()
                     .filter(|current| current.same_transaction(owner))
                     .map(|_| *frame)
             })
-            .or_else(|| self.frame.get())
+            .or_else(|| self.frame.load())
             .expect("set frame before drawing")
     }
 
@@ -630,12 +744,23 @@ impl SceneGpu {
         }
         let frame = self.drawing_uniform();
         let selected = self.selected_pipelines(pipelines, &frame);
-        let pipelines = &selected;
         let frame_group = self.drawing_frame_group();
-        let drawn = self.draw_objects_prepared(pass, &frame_group, pipelines.object_context());
-        let (terrain, terrain_bound) = self.draw_terrain_runtime(pass, pipelines, shadow);
+        let diagnostic = (route == Route::Forward)
+            .then(|| self.instrument_forward(&selected))
+            .flatten();
+        let diagnostic_group = diagnostic.as_ref().map(|lit| self.forward_frame_group(lit));
+        let light_statistics = diagnostic
+            .as_ref()
+            .and_then(|_| self.forward_light_statistics());
+        let lit = diagnostic.as_ref().unwrap_or(&selected);
+        let drawn = self.draw_objects_prepared(
+            pass,
+            diagnostic_group.as_ref().unwrap_or(&frame_group),
+            lit.object_context(),
+        );
+        let (terrain, terrain_bound) = self.draw_terrain_runtime(pass, lit, shadow);
         let sky_count = if route == Route::Forward {
-            self.draw_forward_tail(pass, &frame_group, pipelines)
+            self.draw_forward_tail(pass, &frame_group, &selected)
         } else {
             DrawCount::default()
         };
@@ -645,9 +770,10 @@ impl SceneGpu {
             sky: sky_count,
             shadows: ReceiverBindings::new(shadow.is_some(), terrain_bound && shadow.is_some()),
             ssao: ReceiverBindings::new(
-                pipelines.has_ao_receiver(),
-                terrain_bound && pipelines.has_ao_receiver(),
+                lit.has_ao_receiver(),
+                terrain_bound && lit.has_ao_receiver(),
             ),
+            light_statistics,
         }
     }
 
@@ -655,7 +781,7 @@ impl SceneGpu {
     pub fn view_stats(&self) -> ViewStats {
         self.views[selection_reuse::CAMERA]
             .published
-            .borrow()
+            .read()
             .stats
             .clone()
     }
@@ -667,7 +793,7 @@ impl SceneGpu {
 
     /// Owned statistics for one of the four supported shadow view indices.
     pub fn cascade_view_stats(&self, index: usize) -> ViewStats {
-        self.views[index + 1].published.borrow().stats.clone()
+        self.views[index + 1].published.read().stats.clone()
     }
 
     pub(crate) fn has_transmission(&self) -> bool {
@@ -719,48 +845,6 @@ mod test_hooks;
 pub(crate) use test_hooks::StreamingPreparation;
 #[cfg(test)]
 pub(crate) mod tests;
-
-fn validate_profile(scene: &RenderScene, pipelines: &ScenePipelines) -> Result<(), DrawError> {
-    if let Some(effects) = scene.effects() {
-        crate::frame::validate_stock_effects(effects)?;
-        if matches!(
-            effects.sky(),
-            worldrunner_render_plan::SceneSky::DomeTexture { .. }
-        ) && effects.atmosphere().is_none()
-        {
-            return Err(crate::frame::FrameError::UnsupportedEffect(
-                "dome sky requires atmosphere",
-            )
-            .into());
-        }
-        if crate::post::requested(effects)
-            && pipelines.color_format != wgpu::TextureFormat::Rgba16Float
-        {
-            return Err(crate::frame::FrameError::UnsupportedEffect(
-                "post-processing requires HDR",
-            )
-            .into());
-        }
-        if effects.atmosphere().is_some()
-            && pipelines.color_format != wgpu::TextureFormat::Rgba16Float
-        {
-            return Err(crate::frame::FrameError::UnsupportedEffect("sky requires HDR").into());
-        }
-        if effects.ssr().is_some_and(|settings| settings.enabled)
-            && pipelines.color_format != wgpu::TextureFormat::Rgba16Float
-        {
-            return Err(crate::frame::FrameError::UnsupportedEffect("SSR requires HDR").into());
-        }
-        if effects.water().is_some() && pipelines.color_format != wgpu::TextureFormat::Rgba16Float {
-            return Err(crate::frame::FrameError::UnsupportedEffect("water requires HDR").into());
-        }
-        if effects.ssao().is_some() && !pipelines.ssao {
-            return Err(crate::frame::FrameError::UnsupportedEffect("SSAO").into());
-        }
-    }
-
-    Ok(())
-}
 
 fn water_bodies(scene: &RenderScene) -> Vec<worldrunner_render_plan::SceneWaterBody> {
     scene

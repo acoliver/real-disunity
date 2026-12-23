@@ -1,0 +1,258 @@
+"""Summarize one inclusive frame range from a single Play timer log."""
+
+import argparse
+import json
+import math
+import re
+from statistics import median
+
+from selected_adapter import MARKER, parse_adapter
+
+PHASES = ("game", "scene", "render", "wait", "other")
+DETAILS = ("gap", "advance", "sync_drain", "sync_drain_exclusive", "build", "snapshot",
+           "scene_fetch", "presentation_prepare", "scene_tables", "ui_prepare",
+           "ui_update", "adapt", "adapter_mapping", "managed_render", "viewer_render",
+           "viewer_acquire", "viewer_offscreen_admit", "viewer_scene_encode",
+           "viewer_submit", "viewer_finish", "viewer_poll", "gpu_submit",
+           "surface_acquire", "present", "read_resolve")
+ADDITIVE_DETAILS = ("offscreen_offer_plan", "offscreen_offer_pack_constants")
+DETAILS += ADDITIVE_DETAILS
+LIST_TIMINGS_NS = {
+    "renderer_list_ns": "renderer_list", "mesh_list_ns": "mesh_list",
+    "renderer_list_plan_ns": "renderer_list_plan", "mesh_list_plan_ns": "mesh_list_plan",
+}
+COUNTERS = ("drains", "lists_replayed", "lists_built", "draws_replayed", "draws_planned",
+            "renderer_list_calls", "mesh_list_calls", "renderer_list_plan_calls",
+            "mesh_list_plan_calls")
+# The renderer cache counters of `mapper_counters`, summed within an update. The window reports
+# each as a sum over its updates and as the spread of the per-update values.
+RENDERER_CACHE_COUNTERS = (
+    "renderers_reused", "renderers_remapped", "remap_view", "remap_mesh", "remap_slots",
+    "remap_readings", "remap_new", "renderer_cache_dropped", "renderer_cache_prev",
+    "renderer_cache_now", "per_draw_builds", "main_light_picks", "renderer_mappings",
+    "light_agreements")
+COUNTERS += RENDERER_CACHE_COUNTERS
+ENCODE_COUNTERS = ("operations_validated", "operations_reused", "draws_validated",
+                   "draws_recorded", "bundles_built", "bundles_executed", "passes_begun",
+                   "draw_ops_fresh", "draw_ops_unremembered", "draw_ops_changed")
+BUILD_COUNTS = ("lists_replayed", "lists_built")
+REPLAY_FIELDS = tuple(f"replay_{name}" for name in (
+    "eligible", "disabled", "missing_none", "missing_ordinary", "missing_sync", "effects",
+    "effects_imports", "effects_tracker", "effects_constants", "stamp_list", "stamp_list_shape",
+    "stamp_list_draws", "stamp_list_values", "stamp_globals", "stamp_state_names", "stamp_record",
+    "stamp_draws", "stamp_world"))
+BUILD_FIELDS = BUILD_COUNTS + REPLAY_FIELDS
+BUILD_KEYS = BUILD_FIELDS + ("replay_sync",)
+BUILD_START = "offscreen_offer_targets"
+BUILD_KINDS = {"0": "ordinary", "1": "synchronous", None: "unclassified"}
+HOST_STAGES = ("scheduler", "dispatch", "check", "resume", "render_frame")
+HOST_FIELDS = HOST_STAGES + ("total_inclusive", "remainder")
+UPDATE = re.compile(r"\[upd\] F(\d+) (.*)")
+ADVANCE = re.compile(r"\[advance-phase\] f(\d+)\b(.*)")
+ADVANCE_STAGE = re.compile(r"(\w+) calls=\d+ ns=(\d+)")
+ADVANCE_FOOTER = re.compile(r"total ns=(\d+) remainder_ns=(\d+)")
+
+
+def stats(values):
+    ordered = sorted(values)
+    return {"samples": len(ordered), "sum": math.fsum(ordered),
+            "median": median(ordered) if ordered else None,
+            "p90": ordered[-1 - len(ordered) // 10] if ordered else None}
+
+
+def build_value(key, value):
+    if key == "replay_sync":
+        if value not in ("0", "1"):
+            raise ValueError(f"invalid {key}")
+        return value
+    count = int(value)
+    if count < 0:
+        raise ValueError(f"negative {key}")
+    return count
+
+
+def build_groups(line):
+    """Split one update row into the build detail groups Play writes, one per offer."""
+    groups = []
+    current = None
+    for token in line.split():
+        key, _, value = token.partition("=")
+        if key == BUILD_START or (key in BUILD_KEYS and (current is None or key in current)):
+            groups.append(current := {})
+        if key in BUILD_KEYS:
+            current[key] = build_value(key, value)
+    return groups
+
+
+def fields(line, frame=None):
+    values = {}
+    offers = []
+    prefix = []
+    timers = prefix
+    for token in line.split():
+        key, _, value = token.partition("=")
+        if key in COUNTERS or key in ENCODE_COUNTERS or key in LIST_TIMINGS_NS:
+            count = int(value)
+            if count < 0:
+                raise ValueError(f"negative {key}")
+            values[key] = values.get(key, 0) + count
+            if key in ("renderer_list_plan_ns", "mesh_list_plan_ns"):
+                timers.append((key, count))
+        elif key in ADDITIVE_DETAILS:
+            number = float(value) * 1000
+            if not math.isfinite(number) or number < 0:
+                raise ValueError(f"invalid {key}")
+            total = values.get(key, 0) + number
+            if not math.isfinite(total):
+                raise ValueError(f"invalid {key}")
+            values[key] = total
+            if key == "offscreen_offer_plan":
+                timers = []
+                offers.append((number, timers))
+        elif key in PHASES + DETAILS + ("total", "dropped"):
+            number = int(value) if key == "dropped" else float(value) * 1000
+            if key in values or not math.isfinite(number) or number < 0:
+                raise ValueError(f"invalid or repeated {key}")
+            values[key] = number
+    for nanoseconds, name in LIST_TIMINGS_NS.items():
+        if nanoseconds in values:
+            values[name] = values.pop(nanoseconds) / 1_000_000
+    for key in PHASES + ("total", "dropped"):
+        if key not in values:
+            raise ValueError(f"missing {key}")
+    values["build_groups"] = build_groups(line)
+    if offers and not values["dropped"]:
+        add_unattributed_list_plan(values, frame, offers, prefix)
+    return values
+
+
+def record_host(row, frame, line):
+    text = line.strip()
+    if match := ADVANCE_FOOTER.fullmatch(text):
+        if "total_inclusive" in row:
+            raise ValueError(f"duplicate host footer at F{frame}")
+        row["total_inclusive"] = int(match[1]) / 1_000_000
+        row["remainder"] = int(match[2]) / 1_000_000
+    elif (match := ADVANCE_STAGE.fullmatch(text)) and match[1] in HOST_STAGES:
+        stage = match[1]
+        if stage in row:
+            raise ValueError(f"duplicate host stage {stage} at F{frame}")
+        row[stage] = int(match[2]) / 1_000_000
+
+
+def read_window(lines, first, last, adapter_lines=None):
+    updates, host = {}, {}
+    marker = MARKER.encode("ascii")
+    for line in lines:
+        if isinstance(line, bytes):
+            if line.startswith(marker):
+                if adapter_lines is not None and len(adapter_lines) < 2:
+                    adapter_lines.append(line)
+                continue
+            if b"[upd]" not in line and b"[advance-phase]" not in line:
+                continue
+            line = line.decode("utf-8")
+        elif line.startswith(MARKER):
+            if adapter_lines is not None and len(adapter_lines) < 2:
+                adapter_lines.append(line)
+            continue
+        match = UPDATE.search(line) or ADVANCE.search(line)
+        if not match:
+            continue
+        frame = int(match[1])
+        if not first <= frame <= last:
+            continue
+        if match.re is ADVANCE:
+            record_host(host.setdefault(frame, {}), frame, match[2])
+        else:
+            if frame in updates:
+                raise ValueError(f"duplicate update F{frame}")
+            updates[frame] = fields(match[2], frame)
+    return updates, host
+
+
+def add_unattributed_list_plan(row, frame, offers, prefix):
+    # Play emits the plan before its timers. Only a single offer can own a prefix unambiguously.
+    if len(offers) == 1:
+        offers[0][1].extend(prefix)
+    complete = not prefix or len(offers) == 1
+    residual_ns = 0
+    for index, (plan_ms, timers) in enumerate(offers):
+        if len(timers) != 2 or timers[0][0] == timers[1][0]:
+            complete = False
+            continue
+        # The six-place seconds field rounds each offer independently to a microsecond.
+        remaining = round(plan_ms * 1_000_000) - sum(ns for _, ns in timers)
+        if remaining < -500:
+            raise ValueError(f"list planning exceeds offer time at F{frame} offer0={index}")
+        residual_ns += max(0, remaining)
+    if complete:
+        row["unattributed_list_plan"] = residual_ns / 1_000_000
+
+
+def bucket(groups):
+    """Sum each build field over the builds that report it; None when none of them do."""
+    result = {"builds": len(groups),
+              "without_replay_detail": sum(
+                  any(key not in group for key in REPLAY_FIELDS) for group in groups)}
+    for key in BUILD_FIELDS:
+        present = [group[key] for group in groups if key in group]
+        result[key] = sum(present) if present else None
+    return result
+
+
+def build_split(rows):
+    """Ordinary, synchronous and unflagged builds, with a total over all of them."""
+    groups = [group for row in rows for group in row["build_groups"]]
+    split = {name: bucket([group for group in groups
+                           if BUILD_KINDS[group.get("replay_sync")] == name])
+             for name in BUILD_KINDS.values()}
+    split["total"] = bucket(groups)
+    return split
+
+
+def summarize(lines, first, last):
+    if first < 0 or last < first:
+        raise ValueError("expected 0 <= first <= last")
+    adapter_lines = []
+    updates, host = read_window(lines, first, last, adapter_lines)
+    selected_adapter = parse_adapter(adapter_lines)
+    if len(updates) != last - first + 1:
+        raise ValueError(f"incomplete range F{first}..F{last} ({len(updates)} updates)")
+    dropped = sorted(frame for frame, row in updates.items() if row["dropped"])
+    kept = {frame: row for frame, row in updates.items() if not row["dropped"]}
+    incomplete_host = {frame for frame, row in host.items() if len(row) != len(HOST_FIELDS)}
+    kept_host = [row for frame, row in host.items() if frame in kept and frame not in incomplete_host]
+
+    def group(rows, keys):
+        return {key: stats(samples) for key in keys
+                if (samples := [row[key] for row in rows if key in row])}
+
+    return {
+        "first": first, "last": last, "included": len(kept), "dropped_frames": dropped,
+        "selected_adapter": selected_adapter,
+        "elapsed_ms": math.fsum(row["total"] for row in updates.values()),
+        "update_ms": stats(row["total"] for row in kept.values()),
+        "phases_ms": group(kept.values(), PHASES),
+        "details_ms": group(kept.values(), DETAILS + tuple(LIST_TIMINGS_NS.values()) +
+                             ("unattributed_list_plan",)),
+        "encode_counters": group(kept.values(), ENCODE_COUNTERS),
+        "host_ms": group(kept_host, HOST_FIELDS),
+        "host_incomplete_frames": sorted(incomplete_host),
+        "counters_per_update": group(kept.values(), RENDERER_CACHE_COUNTERS),
+        "builds": build_split(kept.values()),
+        "counters": {key: sum(row.get(key, 0) for row in kept.values())
+                     for key in COUNTERS if any(key in row for row in kept.values())},
+    }
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("log", type=argparse.FileType("rb"))
+    parser.add_argument("first", type=int)
+    parser.add_argument("last", type=int)
+    args = parser.parse_args()
+    try:
+        print(json.dumps(summarize(args.log, args.first, args.last), indent=2))
+    except ValueError as error:
+        parser.error(str(error))

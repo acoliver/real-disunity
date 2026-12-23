@@ -150,7 +150,7 @@ fn render(
             )
             .unwrap();
         renderer.encode_resolve(&mut encoder);
-        encoder.finish().submit().unwrap();
+        encoder.finish().submit().unwrap().index().unwrap();
     }
     Readback::new(
         context.device(),
@@ -184,7 +184,7 @@ fn through_reconfiguration(source: Source) {
     let pipelines =
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(HDR, 1)).unwrap();
     let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
-    gpu.set_frame(context.queue(), frame);
+    gpu.set_frame(context.submission(), frame);
     if source.pages() {
         gpu.enable_terrain_pages(
             context.device(),

@@ -49,7 +49,7 @@ fn tiers() -> TextureTiers {
 #[test]
 fn new_fixed_textures_consume_the_budget_before_reducible_textures() {
     let choice = tiers()
-        .prepare(&mut prepared(&[0]), Some(30_000), CensusSnapshot::default())
+        .prepare(&mut prepared(&[0]), Some(30_000), 0, 0)
         .unwrap();
     assert_eq!(choice.dropped_levels, 1);
     assert_eq!(choice.authored_bytes, 21_844);
@@ -59,11 +59,136 @@ fn new_fixed_textures_consume_the_budget_before_reducible_textures() {
 }
 
 #[test]
+fn storage_the_scene_allocates_besides_textures_deepens_the_tier() {
+    let choice = tiers()
+        .prepare(&mut prepared(&[0]), Some(30_000), 0, 3_000)
+        .unwrap();
+    assert_eq!(choice.dropped_levels, 2);
+    assert_eq!((choice.budget_bytes, choice.other_bytes), (30_000, 24_844));
+    assert!(choice.fits);
+}
+
+#[test]
+fn a_replacement_generation_and_shadow_maps_are_planned_before_upload() {
+    let limits = wgpu::Limits::default();
+    let source = prepared(&[0]);
+    let base = planned_bytes(&source, &limits, None, 0);
+    assert_eq!(planned_bytes(&source, &limits, None, 1_000), base + 1_000);
+    let shadows = super::super::retained_tests::shadow_settings();
+    let depth = shadows.depth_map_bytes(source.scene().effects());
+    assert!(depth >= u64::from(shadows.resolution).pow(2) * 4);
+    assert_eq!(
+        planned_bytes(&source, &limits, Some(shadows), 1_000),
+        base + 1_000 + depth
+    );
+}
+
+const GIB: u64 = 1 << 30;
+
+/// A 5 GiB device whose census already holds bytes, beside a scene whose fixed and reducible
+/// textures do not fit at tier 0, drops to the deeper tier that fits.
+#[test]
+fn a_five_gib_device_drops_to_a_deeper_tier_for_fixed_and_reducible_textures() {
+    let census = MemoryCensus::new();
+    census.set_capacity(5 * GIB);
+    let mut source = prepared(&[0]);
+    let planned = planned_bytes(&source, &wgpu::Limits::default(), None, 0);
+    let fixed = source.texture_bytes_where(|handle| handle != TextureHandle::from_raw(0));
+    // Held leaves room for the tier 2 kept bytes but not for tier 1's.
+    let held = 5 * GIB - planned - fixed - 3_000;
+    let _held = census.track_owned(ResourceClass::Mesh, "held", held);
+    let choice = tiers()
+        .apply_to_census(&mut source, &census, planned)
+        .unwrap();
+    assert_eq!(choice.dropped_levels, 2);
+    assert_eq!(choice.authored_bytes, 21_844);
+    assert_eq!(choice.kept_bytes, 1_364);
+    assert!(choice.fits);
+}
+
+/// A reservation held in the census lowers the tier chosen for the same scene, so the choice
+/// counts reserved bytes as well as live ones.
+#[test]
+fn a_reservation_lowers_the_chosen_tier() {
+    let census = MemoryCensus::new();
+    census.set_capacity(5 * GIB);
+    let mut source = prepared(&[0]);
+    let planned = planned_bytes(&source, &wgpu::Limits::default(), None, 0);
+    let fixed = source.texture_bytes_where(|handle| handle != TextureHandle::from_raw(0));
+    // Held leaves room for tier 1's kept bytes but not for the authored chain.
+    let held = 5 * GIB - planned - fixed - 20_000;
+    let _held = census.track_owned(ResourceClass::Mesh, "held", held);
+    let first = tiers()
+        .apply_to_census(&mut source, &census, planned)
+        .unwrap();
+    assert_eq!(first.dropped_levels, 1);
+    assert!(first.fits);
+    let _reservation = census
+        .reserve(ResourceClass::ShadowMap, "test reservation", 15_000)
+        .unwrap();
+    let second = tiers()
+        .apply_to_census(&mut prepared(&[0]), &census, planned)
+        .unwrap();
+    assert_eq!(second.dropped_levels, 2);
+    assert!(second.fits);
+}
+
+#[test]
+fn cross_class_resident_total_above_u64_max_cannot_fit_a_texture_tier() {
+    let census = MemoryCensus::new();
+    let _texture = census.track_owned(ResourceClass::Texture, "held", u64::MAX);
+    let _mesh = census.track_owned(ResourceClass::Mesh, "held", 1);
+    let choice = tiers()
+        .prepare(
+            &mut prepared(&[0]),
+            Some(u64::MAX),
+            census.snapshot().total(),
+            0,
+        )
+        .unwrap();
+
+    assert_eq!(choice.dropped_levels, 2);
+    assert!(!choice.fits);
+}
+
+#[test]
+fn exact_u64_max_resident_total_fits_at_the_maximum_device_budget() {
+    let mut source = prepared(&[0]);
+    let fixed = source.texture_bytes_where(|handle| handle != TextureHandle::from_raw(0));
+    let census = MemoryCensus::new();
+    let _mesh = census.track_owned(ResourceClass::Mesh, "held", u64::MAX - fixed - 5_460);
+    let choice = tiers()
+        .prepare(&mut source, Some(u64::MAX), census.snapshot().total(), 0)
+        .unwrap();
+    assert_eq!(choice.dropped_levels, 1);
+    assert_eq!(choice.kept_bytes, 5_460);
+    assert!(choice.fits);
+}
+
+#[test]
+fn fixed_bytes_crossing_u64_max_with_no_eligible_textures_never_fits() {
+    let mut source = prepared(&[]);
+    let fixed = source.texture_bytes_where(|_| true);
+    let census = MemoryCensus::new();
+    let _mesh = census.track_owned(ResourceClass::Mesh, "held", u64::MAX - fixed + 1);
+    let choice = tiers()
+        .prepare(&mut source, Some(u64::MAX), census.snapshot().total(), 0)
+        .unwrap();
+    assert_eq!(choice.dropped_levels, 2);
+    assert!(!choice.fits);
+}
+
+#[test]
 fn previous_textures_stay_counted_while_a_replacement_uploads() {
     let census = MemoryCensus::new();
-    let _previous = census.track(ResourceClass::Texture, 30_000);
+    let _previous = census.track_owned(ResourceClass::Texture, "previous", 30_000);
     let choice = tiers()
-        .prepare(&mut prepared(&[0, 1]), Some(60_000), census.snapshot())
+        .prepare(
+            &mut prepared(&[0, 1]),
+            Some(60_000),
+            census.snapshot().total(),
+            0,
+        )
         .unwrap();
     assert_eq!(choice.dropped_levels, 1);
     assert!(choice.fits);
@@ -72,13 +197,11 @@ fn previous_textures_stay_counted_while_a_replacement_uploads() {
 #[test]
 fn unknown_memory_keeps_authored_levels_and_disabled_policy_has_no_choice() {
     let mut source = prepared(&[0]);
-    let choice = tiers()
-        .prepare(&mut source, None, CensusSnapshot::default())
-        .unwrap();
+    let choice = tiers().prepare(&mut source, None, 0, 0).unwrap();
     assert_eq!(choice.dropped_levels, 0);
     assert_eq!(choice.saved_bytes(), 0);
     assert_eq!(
-        TextureTiers::default().prepare(&mut source, Some(1), CensusSnapshot::default()),
+        TextureTiers::default().prepare(&mut source, Some(1), 0, 0),
         None
     );
 }
@@ -86,11 +209,7 @@ fn unknown_memory_keeps_authored_levels_and_disabled_policy_has_no_choice() {
 #[test]
 fn preparation_does_not_publish_a_pending_generations_statistics() {
     let state = tiers();
-    let pending = state.prepare(
-        &mut prepared(&[0, 1]),
-        Some(30_000),
-        CensusSnapshot::default(),
-    );
+    let pending = state.prepare(&mut prepared(&[0, 1]), Some(30_000), 0, 0);
     assert!(pending.is_some());
     assert_eq!(state.chosen, None);
 }
@@ -116,7 +235,8 @@ fn texture_edits_with_a_policy_queue_a_complete_tier_recalculation() {
         options.texture_tiers = tiers().policy;
         let mut host = crate::RetainedHost::new(source.scene().clone(), options).unwrap();
         host.apply(update).unwrap();
-        let pending = host.readiness.queue.back().unwrap();
+        host.stage_render();
+        let pending = host.render.readiness.queue.back().unwrap();
         assert!(
             pending.scene.is_some(),
             "texture edits must reselect the tier"
@@ -146,11 +266,11 @@ fn frame_statistics_follow_the_committed_texture_generation() {
     let host = crate::RetainedHost::new(prepared(&[0]).scene().clone(), options).unwrap();
     let mut driver = Driver;
     let mut run = host.windowless(&mut driver, None).unwrap();
-    run.frame().unwrap();
+    run.frame_settled().unwrap();
     let initial = run.host().statistics().unwrap().texture_tier.unwrap();
     assert_eq!(initial.authored_bytes, 21_844);
     let (send, receive) = std::sync::mpsc::sync_channel(1);
-    run.host_mut().readiness.preparation_hook = Some(Box::new(move || {
+    run.host_mut().preparation_hook = Some(Box::new(move || {
         receive.recv_timeout(Duration::from_secs(10)).unwrap();
     }));
     let replacement = super::super::retained_tests::source()
@@ -163,13 +283,13 @@ fn frame_statistics_follow_the_committed_texture_generation() {
             texture: replacement,
         })
         .unwrap();
-    run.frame().unwrap();
+    run.frame_settled().unwrap();
     assert_eq!(run.host().statistics().unwrap().generation, 0);
     assert_eq!(run.host().statistics().unwrap().texture_tier, Some(initial));
     send.send(()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     while run.host().statistics().unwrap().generation == 0 {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
         assert!(Instant::now() < deadline);
     }

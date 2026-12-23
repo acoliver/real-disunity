@@ -138,7 +138,7 @@ fn metadata(
     values: &[[u16; 4]],
 ) -> wgpu::Texture {
     let source = texture(context.device(), size, wgpu::TextureFormat::Rgba16Float);
-    context.queue().write_texture(
+    context.submission().write_texture(
         source.as_image_copy(),
         &values
             .iter()

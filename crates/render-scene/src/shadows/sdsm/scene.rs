@@ -1,7 +1,7 @@
 //! Stock geometry uses the shared metadata shaders before depth-driven fitting.
 use super::{
-    AdoptedFit, AdoptionPolicy, CaptureInput, DepthFitting, HostFrame, PendingReduction,
-    ReductionSources, SdsmError, SdsmSettings,
+    AdoptedFit, AdoptionPolicy, CaptureInput, DepthFitting, DepthRange, FittedFrame, HostFrame,
+    PendingReduction, ReductionSources, SdsmError, SdsmSettings,
 };
 use crate::{
     compositor::ColorDepth,
@@ -20,6 +20,7 @@ pub(crate) struct SceneDepthFitting {
     fitting: Option<DepthFitting>,
     pending: Vec<PendingReduction>,
     current: Option<AdoptedFit>,
+    opaque_current: Option<AdoptedFit>,
     pub next_frame: u64,
     last_time: Option<std::time::Duration>,
 }
@@ -29,7 +30,7 @@ impl ShadowedScene {
     /// The host resets its own renderer's temporal history.
     pub fn reset_camera_history(&mut self) {
         self.gpu.reset_velocity_history();
-        self.refresh.borrow_mut().invalidate();
+        self.refresh.write().invalidate();
         if let Some(state) = &mut self.depth_fitting {
             state.reset_history();
         }
@@ -40,14 +41,30 @@ impl ShadowedScene {
         context: &GpuContext,
         settings: Option<&worldrunner_render_plan::SceneDepthFitting>,
     ) -> Result<(), ShadowError> {
-        if let Some(settings) = settings {
-            settings
-                .validate()
-                .map_err(|_| ShadowError::InvalidSettings)?;
-        }
-        let settings = settings.map(SdsmSettings::from);
+        let settings = authored_fitting(settings)?;
         if settings != self.depth_fitting_settings() {
             self.set_depth_fitting(context, settings)?;
+        }
+        Ok(())
+    }
+
+    /// Commits effects and depth fitting only after the host replaces its scheduler.
+    /// The callback runs once, after resident checks and before any resident change.
+    pub fn reconfigure_effects<E: From<ShadowError>>(
+        &mut self,
+        effects: &worldrunner_render_plan::SceneEffects,
+        replace_scheduler: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), E> {
+        self.validate_effects_update(effects)?;
+        let settings = authored_fitting(effects.depth_fitting())?;
+        let change = (settings != self.depth_fitting_settings())
+            .then(|| settings.map(SceneDepthFitting::new).transpose())
+            .transpose()
+            .map_err(ShadowError::from)?;
+        replace_scheduler()?;
+        self.install_effects(effects);
+        if let Some(next) = change {
+            self.depth_fitting = next;
         }
         Ok(())
     }
@@ -58,20 +75,7 @@ impl ShadowedScene {
         _context: &GpuContext,
         settings: Option<SdsmSettings>,
     ) -> Result<(), ShadowError> {
-        if let Some(settings) = settings {
-            super::AdoptionState::new(settings)?;
-            self.depth_fitting = Some(SceneDepthFitting {
-                settings,
-                metadata: None,
-                fitting: None,
-                pending: Vec::new(),
-                current: None,
-                next_frame: 0,
-                last_time: None,
-            });
-        } else {
-            self.depth_fitting = None;
-        }
+        self.depth_fitting = settings.map(SceneDepthFitting::new).transpose()?;
         Ok(())
     }
 
@@ -94,7 +98,8 @@ impl ShadowedScene {
         attachments: ColorDepth<'_>,
         frame: HostFrame<'_>,
         scheduler: &mut crate::compositor::FrameRenderer,
-    ) -> Result<Option<AdoptedFit>, ShadowError> {
+    ) -> Result<FittedFrame, ShadowError> {
+        scheduler.validate_scene_mesh_alpha(&self.gpu)?;
         let mut state = self
             .depth_fitting
             .take()
@@ -123,7 +128,7 @@ impl ShadowedScene {
         attachments: ColorDepth<'_>,
         work: FrameWork<'_>,
         state: &mut SceneDepthFitting,
-    ) -> Result<Option<AdoptedFit>, ShadowError> {
+    ) -> Result<FittedFrame, ShadowError> {
         let FrameWork {
             source_frame,
             terms,
@@ -132,6 +137,17 @@ impl ShadowedScene {
         self.prepare_sdsm_producers(context, attachments.depth, source_frame, state, scheduler)?;
         let metadata = state.bind(context, scheduler, attachments.color.size())?;
         let frame = scheduler.prepare_uniform(FrameUniform::new(view, Some(&self.effects))?)?;
+        let clip = view.clip_distances_meters();
+        let blend_depth = self
+            .gpu
+            .blended_receiver_depths(&frame, clip)
+            .map_or(Ok(DepthRange::EmptyDepth), |[near, far]| {
+                state
+                    .settings
+                    .range
+                    .fit(DepthRange::Receivers { near, far }, clip)
+            })
+            .map_err(SdsmError::from)?;
         let input = RenderInput {
             context,
             view,
@@ -139,6 +155,7 @@ impl ShadowedScene {
             source_frame,
             frame,
             metadata,
+            blend_depth,
             terms,
         };
         let mut fitting = state.fitting.take().expect("fitting installed");
@@ -158,10 +175,11 @@ impl ShadowedScene {
             fitting.invalidate();
             state.pending.clear();
             state.current = None;
+            state.opaque_current = None;
         }
         state.fitting = Some(fitting);
-        if let Ok(fit) = &result {
-            state.current = *fit;
+        if let Ok(rendered) = &result {
+            state.current = rendered.fit;
             state.next_frame = source_frame
                 .checked_add(1)
                 .ok_or(SdsmError::FrameIdentity)?;
@@ -195,7 +213,7 @@ impl ShadowedScene {
             &self.gpu,
             self.settings.normal_bias_meters,
         )?;
-        scheduler.prepare_scene_inputs(context.device(), &self.gpu);
+        scheduler.prepare_scene_inputs(context.device(), &self.gpu)?;
         let depth = scheduler.forward_depth(&self.gpu, depth);
         let selected = scheduler.receiver_pipelines(&self.pipelines, depth);
         let velocity = selected.writes_velocity();
@@ -209,13 +227,13 @@ impl ShadowedScene {
         scheduler: &mut crate::compositor::FrameRenderer,
         key: worldrunner_render_gpu::submission::capture::WriteKey,
     ) -> Result<CaptureWrites, ShadowError> {
-        scheduler.prepare_scene_inputs(input.context.device(), &self.gpu);
+        scheduler.prepare_scene_inputs(input.context.device(), &self.gpu)?;
         let scene_keys = self.gpu.capture_write_keys(input.context.device())?;
         let mut suffix = scene_keys.clone();
         suffix.push(self.gpu.instance_history_key());
         suffix.push(crate::compositor::publication::key(&self.refresh));
         suffix.extend(scheduler.capture_write_keys());
-        suffix.extend(scheduler.capture_effect_keys(input.context.device())?);
+        suffix.extend(scheduler.capture_effect_keys_for_scene(input.context.device(), &self.gpu)?);
         suffix.extend(scheduler.capture_contour_keys(
             input.context.device(),
             &self.gpu,
@@ -294,10 +312,10 @@ impl ShadowedScene {
     fn render_capture(
         &mut self,
         input: &RenderInput<'_>,
-        state: &SceneDepthFitting,
+        state: &mut SceneDepthFitting,
         fitting: &DepthFitting,
         scheduler: &mut crate::compositor::FrameRenderer,
-    ) -> Result<Option<AdoptedFit>, ShadowError> {
+    ) -> Result<FittedFrame, ShadowError> {
         self.request_shadow_capture();
         let context = input.context;
         drain_capture(context)?;
@@ -323,9 +341,13 @@ impl ShadowedScene {
             )
             .map_err(capture_error)?;
         let continuation = prefix.submit().map_err(capture_error)?;
+        let scene = continuation.continuation.prefix_submission().clone();
         let mut adopted = None;
+        let mut opaque = None;
         let suffix = continuation
-            .resume(context.device(), |encoder, _, frozen, fit| {
+            .resume(context.device(), |encoder, _, frozen, mut fit| {
+                opaque = Some(fit);
+                fit.depth = receiver_union(fit.depth, input.blend_depth);
                 let fitted = FitInput {
                     scheduler: &mut *scheduler,
                     fitting: Some(CascadeFitting {
@@ -344,7 +366,11 @@ impl ShadowedScene {
             .map_err(capture_error)?
             .finish(context.device(), |_, _| Ok::<_, ShadowError>(()))
             .map_err(capture_error)?;
-        Ok(adopted)
+        state.opaque_current = opaque;
+        Ok(FittedFrame {
+            fit: adopted,
+            scene,
+        })
     }
 
     fn render_interactive(
@@ -353,7 +379,7 @@ impl ShadowedScene {
         state: &mut SceneDepthFitting,
         fitting: &mut DepthFitting,
         scheduler: &mut crate::compositor::FrameRenderer,
-    ) -> Result<Option<AdoptedFit>, ShadowError> {
+    ) -> Result<FittedFrame, ShadowError> {
         let context = input.context;
         let mut index = 0;
         while index < state.pending.len() {
@@ -370,7 +396,13 @@ impl ShadowedScene {
         } else {
             fitting.adopt(input.source_frame, clip)?
         };
-        let current = adopted.or(state.current);
+        state.opaque_current = adopted.or(state.opaque_current);
+        // Keep declared cascades until opaque evidence is available. An adopted empty
+        // result still lets the visible blended receivers supply the range.
+        let current = state.opaque_current.map(|mut fit| {
+            fit.depth = receiver_union(fit.depth, input.blend_depth);
+            fit
+        });
         let mut pending = None;
         let prepared = context
             .submission()
@@ -394,11 +426,12 @@ impl ShadowedScene {
                 Ok::<_, ShadowError>(())
             })
             .map_err(worldrunner_render_gpu::submission::PrepareError::into_error)?;
-        prepared.submit()?;
-        let mut pending = pending.expect("encoded reduction");
-        pending.begin_mapping()?;
-        state.pending.push(pending);
-        Ok(current)
+        let scene = prepared.submit()?;
+        state.pending.push(pending.expect("encoded reduction"));
+        Ok(FittedFrame {
+            fit: current,
+            scene,
+        })
     }
 }
 /// The frame a depth-fitted render draws: its identity, the opaque terms replayed in its
@@ -415,15 +448,54 @@ struct RenderInput<'a> {
     source_frame: u64,
     frame: FrameUniform,
     metadata: crate::scene_metadata::SceneMetadata,
+    blend_depth: DepthRange,
     terms: &'a [crate::compositor::terms::TermCapture],
 }
+fn receiver_union(opaque: DepthRange, blended: DepthRange) -> DepthRange {
+    match (opaque, blended) {
+        (DepthRange::EmptyDepth, range) | (range, DepthRange::EmptyDepth) => range,
+        (DepthRange::Receivers { near, far }, DepthRange::Receivers { near: lo, far: hi }) => {
+            DepthRange::Receivers {
+                near: near.min(lo),
+                far: far.max(hi),
+            }
+        }
+    }
+}
+
+fn authored_fitting(
+    settings: Option<&worldrunner_render_plan::SceneDepthFitting>,
+) -> Result<Option<SdsmSettings>, ShadowError> {
+    if let Some(settings) = settings {
+        settings
+            .validate()
+            .map_err(|_| ShadowError::InvalidSettings)?;
+    }
+    Ok(settings.map(SdsmSettings::from))
+}
+
 impl SceneDepthFitting {
+    fn new(settings: SdsmSettings) -> Result<Self, SdsmError> {
+        super::AdoptionState::new(settings)?;
+        Ok(Self {
+            settings,
+            metadata: None,
+            fitting: None,
+            pending: Vec::new(),
+            current: None,
+            opaque_current: None,
+            next_frame: 0,
+            last_time: None,
+        })
+    }
+
     fn reset_history(&mut self) {
         if let Some(fitting) = &mut self.fitting {
             fitting.invalidate();
         }
         self.pending.clear();
         self.current = None;
+        self.opaque_current = None;
     }
 
     fn select_time(&mut self, time: Option<std::time::Duration>) {
@@ -465,6 +537,7 @@ impl SceneDepthFitting {
         let normals = FrameProduct::normals().attachment(&metadata.normals)?;
         if let Some(fitting) = &mut self.fitting {
             if fitting.rebind(
+                context.submission().census(),
                 context.device(),
                 ReductionSources {
                     depth: &depth,
@@ -473,9 +546,11 @@ impl SceneDepthFitting {
             )? {
                 self.pending.clear();
                 self.current = None;
+                self.opaque_current = None;
             }
         } else {
             self.fitting = Some(DepthFitting::new(
+                context.submission().census(),
                 context.device(),
                 self.settings,
                 ReductionSources {
@@ -503,6 +578,7 @@ where
 }
 
 fn drain_capture(context: &GpuContext) -> Result<(), ShadowError> {
+    context.submission().wait_submitted()?;
     context
         .device()
         .poll(wgpu::PollType::Wait {

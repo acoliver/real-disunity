@@ -1,13 +1,14 @@
 use crate::compositor::forward_order::forward_position;
-use crate::compositor::pass_plan::PassPlanMut;
+use crate::compositor::pass_plan::{OpaqueRouting, PassPlanMut};
 use crate::frame::metadata::FrameProduct;
+use worldrunner_render_gpu::submission::SubmissionAuthority;
 #[path = "kernels.rs"]
 mod kernels;
 #[path = "scalable.rs"]
 mod scalable;
 use worldrunner_render_post::{
-    AttachmentView, FeatureDeclaration, FeaturePass, FrameError, PassDeclaration, PassSlot,
-    PreparedFeature, ResourceRef,
+    AttachmentView, FeatureDeclaration, FeaturePass, FrameError, PassDeclaration, PassEntry,
+    PassSlot, PreparedFeature, ResourceRef,
 };
 
 pub(crate) fn texture(
@@ -140,7 +141,10 @@ pub(crate) struct ScreenPasses {
 /// none. Receivers clamp their load into the texture, so every one reads 1.0, which is what the
 /// neutral kernel (zero intensity) and its box filter write at every covered pixel. Only
 /// uncovered pixels, which no receiver reads, can come out one ulp below 1.0 from the division.
-pub(crate) fn neutral_occlusion(device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Texture {
+pub(crate) fn neutral_occlusion(
+    device: &wgpu::Device,
+    authority: &SubmissionAuthority,
+) -> wgpu::Texture {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("neutral ambient occlusion"),
         size: wgpu::Extent3d {
@@ -157,7 +161,7 @@ pub(crate) fn neutral_occlusion(device: &wgpu::Device, queue: &wgpu::Queue) -> w
             | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    queue.write_texture(
+    authority.write_texture(
         texture.as_image_copy(),
         &1.0f32.to_le_bytes(),
         wgpu::TexelCopyBufferLayout {
@@ -435,6 +439,7 @@ impl<'a> ScreenFeature<'a> {
         })
     }
 }
+const _: () = worldrunner_render_post::assert_send_sync::<ScreenFeature<'static>>();
 impl PreparedFeature for ScreenFeature<'_> {
     fn prepare(
         &mut self,
@@ -449,7 +454,7 @@ impl PreparedFeature for ScreenFeature<'_> {
         &self,
         context: &worldrunner_render_post::DrawContext,
         pass: &mut wgpu::RenderPass<'_>,
-    ) {
+    ) -> worldrunner_render_post::DrawRecord {
         #[cfg(test)]
         crate::scene_metadata::record_pass(context.slot);
         let stage = self
@@ -462,6 +467,7 @@ impl PreparedFeature for ScreenFeature<'_> {
         pass.set_pipeline(&stage.pipeline);
         pass.set_bind_group(0, &stage.group, &[]);
         pass.draw(0..3, 0..1);
+        worldrunner_render_post::DrawRecord::none()
     }
 }
 
@@ -543,23 +549,68 @@ pub(crate) fn geometry_declaration(
     }
 }
 
+fn validate_opaque_extent(opaque: &OpaqueRouting<'_>, size: [u32; 2]) -> Result<(), FrameError> {
+    let extent_error = FrameError::SsaoSettings("prepass and opaque render extents must match");
+    let source = match opaque.select() {
+        // Preserve the metadata diagnostic for a missing opaque color source.
+        Err(FrameError::MissingPass(entry)) if entry == PassEntry::new(PassSlot::Opaque) => {
+            return Err(extent_error);
+        }
+        result => result?,
+    };
+    if source
+        .pass
+        .color
+        .as_ref()
+        .is_none_or(|color| color.size != size)
+    {
+        return Err(extent_error);
+    }
+    Ok(())
+}
+
+#[test]
+fn metadata_extent_follows_the_stock_target_even_if_only_the_auxiliary_matches() {
+    use worldrunner_render_post::{AttachmentDeclaration, AttachmentLoad};
+    let pass = |occurrence, size| {
+        let mut opaque = PassDeclaration::nth(PassSlot::Opaque, occurrence);
+        opaque.color = Some(AttachmentDeclaration {
+            resource: ResourceRef::new(if occurrence == 0 {
+                "scene"
+            } else {
+                "auxiliary"
+            }),
+            format: wgpu::TextureFormat::Rgba16Float,
+            size,
+            samples: 1,
+            load: AttachmentLoad::ClearColor(wgpu::Color::BLACK),
+            store: wgpu::StoreOp::Store,
+            read_only: false,
+        });
+        opaque
+    };
+    let passes = [pass(1, [8, 4]), pass(0, [16, 8])];
+    for mesh_alpha in [None, Some(false)] {
+        let opaque = OpaqueRouting::new(&passes, mesh_alpha);
+        assert_eq!(
+            validate_opaque_extent(&opaque, [8, 4]),
+            Err(FrameError::SsaoSettings(
+                "prepass and opaque render extents must match"
+            ))
+        );
+        validate_opaque_extent(&opaque, [16, 8]).unwrap();
+    }
+}
+
 impl ScreenFeature<'_> {
     pub(crate) fn schedule(
         &self,
-        passes: &mut Vec<PassDeclaration>,
-        views: &mut Vec<AttachmentView>,
+        opaque: &OpaqueRouting<'_>,
+        plan: PassPlanMut<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         let ssao = self.ssao;
-        if passes
-            .iter()
-            .find(|pass| pass.slot == PassSlot::Opaque)
-            .and_then(|pass| pass.color.as_ref())
-            .is_none_or(|color| color.size != ssao.size)
-        {
-            return Err(FrameError::SsaoSettings(
-                "prepass and opaque render extents must match",
-            ));
-        }
+        validate_opaque_extent(opaque, ssao.size)?;
+        let PassPlanMut { passes, views } = plan;
         let mut screen_passes = Vec::new();
         crate::ssao::passes::prepass(ssao, self.material, &mut screen_passes, views)?;
         let declaration = ssao.passes.schedule(&mut screen_passes, views)?;

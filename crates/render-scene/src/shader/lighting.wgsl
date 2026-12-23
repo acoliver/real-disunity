@@ -115,8 +115,7 @@ fn scene_surface_lighting_with_visibility(world_position: vec3<f32>, normal: vec
     let specular = scene_specular_brdf(vec4<f32>(normal_dot_view, normal_dot_light, normal_dot_half, view_dot_half), roughness, fresnel);
     // Metals have no diffuse lobe; their absorbed light does not re-emerge.
     let diffuse_colour = albedo * (1.0 - metalness);
-    var diffuse = (vec3<f32>(1.0) - fresnel) * diffuse_colour / PI;
-    if SCENE_DIRECT_DIFFUSE != 0u { diffuse = diffuse_colour; }
+    let diffuse = scene_direct_diffuse_brdf(diffuse_colour, fresnel);
     let shadow = visibility.diffuse;
     let ao = scene_ao(ambient_occlusion, world_position, normal_dot_light, scene_surface_ambient_visibility(world_position, normal, visibility.ambient));
     var environment_roughness = roughness;
@@ -155,7 +154,15 @@ fn scene_surface_lighting_with_visibility(world_position: vec3<f32>, normal: vec
 }
 
 fn apply_exposure(radiance: vec3<f32>) -> vec3<f32> {
-    return rd_post_exposure(radiance, frame.grading.x);
+    return scene_limit_hdr_colour(rd_post_exposure(radiance, frame.grading.x));
+}
+
+// Keep the scene-colour store within the largest finite binary16 value.
+const SCENE_HDR_MAX: f32 = 65504.0;
+
+fn scene_limit_hdr_colour(colour: vec3<f32>) -> vec3<f32> {
+    let peak = max(max(abs(colour.r), abs(colour.g)), abs(colour.b));
+    return colour * (SCENE_HDR_MAX / max(peak, SCENE_HDR_MAX));
 }
 
 // Builds a tangent frame from screen-space derivatives.
@@ -179,9 +186,12 @@ fn cotangent_frame(normal: vec3<f32>, position: vec3<f32>, uv: vec2<f32>) -> mat
     return mat3x3<f32>(tangent * scale, bitangent * scale, normal);
 }
 
+override SCENE_ADDITIVE_BLEND: bool = false;
+
 fn apply_height_fog(radiance: vec3<f32>, position: vec3<f32>) -> vec3<f32> {
     if frame.sun_direction.w >= 0.0 { return radiance; }
     let transmittance = scene_surface_transmission(position);
+    if SCENE_ADDITIVE_BLEND { return radiance * transmittance; }
     return mix(vec3(frame.ambient_sky.w, frame.ambient_ground.w, frame.grading.w), radiance, transmittance);
 }
 
@@ -240,6 +250,11 @@ fn scene_specular_ao(no_v: f32, ao: f32, roughness: f32) -> f32 {
 }
 fn scene_complete_lighting(direct: vec3<f32>, shadow: f32, ambient: vec3<f32>, environment: vec3<f32>) -> vec3<f32> {
     return direct * shadow + ambient + environment;
+}
+
+fn scene_direct_diffuse_brdf(diffuse_colour: vec3<f32>, fresnel: vec3<f32>) -> vec3<f32> {
+    if SCENE_DIRECT_DIFFUSE != 0u { return diffuse_colour; }
+    return (vec3<f32>(1.0) - fresnel) * diffuse_colour / PI;
 }
 
 fn scene_specular_brdf(dots: vec4<f32>, roughness: f32, fresnel: vec3<f32>) -> vec3<f32> {

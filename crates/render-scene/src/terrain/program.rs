@@ -18,13 +18,14 @@
 //! buffer, so there is one source of truth for its offsets.
 
 mod family;
+mod frame_bindings;
+pub(crate) use frame_bindings::frame_bindings;
 pub(crate) mod source;
 
 pub(crate) use family::{Family, RuntimeTarget, WeakFamily};
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use wgpu::{BindGroupLayout, Device, FrontFace, ShaderStages, TextureFormat};
@@ -319,54 +320,6 @@ fn palette_bindings() -> Vec<ResourceBinding> {
     bindings
 }
 
-/// What the shader reads from the frame group, set 0.
-pub(crate) fn frame_bindings() -> ResourceLayout {
-    use wgpu::TextureViewDimension::D2Array;
-    let (fragment, both) = (ShaderStages::FRAGMENT, ShaderStages::VERTEX_FRAGMENT);
-    ResourceLayout::new(vec![
-        declare(
-            BindingAddress { set: 0, binding: 0 },
-            semantic::FRAME,
-            both,
-            ResourceKind::Uniform {
-                min_size: crate::frame::FRAME_UNIFORM_BYTES as u64,
-            },
-        ),
-        declare(
-            BindingAddress { set: 0, binding: 1 },
-            semantic::DECALS,
-            fragment,
-            ResourceKind::Uniform {
-                min_size: crate::draw::decals::BYTES as u64,
-            },
-        ),
-        declare(
-            BindingAddress { set: 0, binding: 2 },
-            semantic::DECAL_ALBEDO,
-            fragment,
-            float(D2Array),
-        ),
-        declare(
-            BindingAddress { set: 0, binding: 3 },
-            semantic::DECAL_SAMPLER,
-            fragment,
-            filtering(),
-        ),
-        declare(
-            BindingAddress { set: 0, binding: 4 },
-            semantic::DECAL_NORMAL,
-            fragment,
-            float(D2Array),
-        ),
-        declare(
-            BindingAddress { set: 0, binding: 5 },
-            semantic::DECAL_SURFACE,
-            fragment,
-            float(D2Array),
-        ),
-    ])
-}
-
 /// What the shader reads from the shadow map group, set 2.
 pub(crate) fn shadow_bindings(receiver: bool) -> ResourceLayout {
     let fragment = ShaderStages::FRAGMENT;
@@ -541,6 +494,7 @@ pub(crate) fn forward_sampled_textures(
     terrain: Option<Surface>,
     screen: Screen,
     receiver: bool,
+    limits: &wgpu::Limits,
 ) -> u32 {
     let textures = |bindings: &[ResourceBinding]| {
         u32::try_from(
@@ -556,7 +510,7 @@ pub(crate) fn forward_sampled_textures(
     };
     // Object material layout: five surface maps and the fragment relief map.
     let material = terrain.map_or(6, |surface| textures(&material_bindings(surface)).max(6));
-    textures(&frame_bindings().bindings)
+    textures(&frame_bindings(limits, "").bindings)
         + material
         + textures(&shadow_bindings(receiver).bindings)
         + textures(&screen.bindings().bindings)
@@ -565,7 +519,7 @@ pub(crate) fn forward_sampled_textures(
 /// Everything a context's programs are built from.
 pub(crate) struct Description {
     pub device: Device,
-    pub terrain_source: Rc<str>,
+    pub terrain_source: Arc<str>,
     pub colors: Vec<TextureFormat>,
     pub samples: u32,
     pub front_face: FrontFace,
@@ -581,7 +535,7 @@ pub(crate) struct Description {
 
 /// A context that does not keep its programs alive.
 #[derive(Clone, Debug)]
-pub(crate) struct WeakContext(std::rc::Weak<ContextState>);
+pub(crate) struct WeakContext(std::sync::Weak<ContextState>);
 
 impl WeakContext {
     pub(crate) fn alive(&self) -> bool {
@@ -593,21 +547,21 @@ static CONTEXTS: AtomicU64 = AtomicU64::new(0);
 
 /// The terrain programs of one `ScenePipelines`: made on first use, one per surface source.
 #[derive(Clone)]
-pub(crate) struct Context(Rc<ContextState>);
+pub(crate) struct Context(Arc<ContextState>);
 
 struct ContextState {
     id: u64,
     description: Description,
     family: Family,
     screen: Option<Screen>,
-    programs: RefCell<BTreeMap<FeatureSet, GraphicsProgram>>,
+    programs: parking_lot::RwLock<BTreeMap<FeatureSet, GraphicsProgram>>,
 }
 
 impl std::fmt::Debug for Context {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Context")
             .field("id", &self.0.id)
-            .field("programs", &self.0.programs.borrow().len())
+            .field("programs", &self.0.programs.read().len())
             .finish_non_exhaustive()
     }
 }
@@ -618,12 +572,12 @@ impl Context {
             .screen
             .as_ref()
             .and_then(|_| Screen::of(&description.terrain_source));
-        Self(Rc::new(ContextState {
+        Self(Arc::new(ContextState {
             id: CONTEXTS.fetch_add(1, Ordering::Relaxed),
             description,
             family: family.clone(),
             screen,
-            programs: RefCell::default(),
+            programs: parking_lot::RwLock::default(),
         }))
     }
 
@@ -632,7 +586,7 @@ impl Context {
     }
 
     pub(crate) fn downgrade(&self) -> WeakContext {
-        WeakContext(Rc::downgrade(&self.0))
+        WeakContext(Arc::downgrade(&self.0))
     }
 
     pub(crate) fn family(&self) -> &Family {
@@ -674,7 +628,7 @@ impl Context {
         let mut sets = vec![ExternalSet {
             set: 0,
             layout: description.frame.clone(),
-            bindings: frame_bindings(),
+            bindings: frame_bindings(&description.device.limits(), &description.terrain_source),
         }];
         if let Some(shadow) = &description.shadow {
             sets.push(ExternalSet {
@@ -708,19 +662,19 @@ impl Context {
         surface: Surface,
     ) -> Result<GraphicsProgram, ProgramError> {
         let features = surface.features();
-        if let Some(program) = self.0.programs.borrow().get(&features) {
+        if let Some(program) = self.0.programs.read().get(&features) {
             return Ok(program.clone());
         }
         let description = &self.0.description;
-        let composed: std::sync::Arc<str> =
-            source::compose(surface, &description.terrain_source).into();
+        let composed = source::compose(surface, &description.terrain_source);
+        let composed = crate::draw::decals::shader_source(&composed, &description.device.limits());
         let declarations = || StageDeclarations {
             resources: ResourceLayout::new(material_bindings(surface)),
             constants: Vec::new(),
         };
         let vertex = StageProgram::new(
             StageModule {
-                source: StageSource::Wgsl(composed),
+                source: StageSource::Wgsl(composed.into()),
                 entry_point: VERTEX_ENTRY.to_owned(),
                 kind: StageKind::Vertex,
             },
@@ -733,10 +687,7 @@ impl Context {
             .with_declarations(declarations())
             .with_overrides(&description.constants)?;
         let program = runtime.graphics_program_in(&vertex, &fragment, &self.external())?;
-        self.0
-            .programs
-            .borrow_mut()
-            .insert(features, program.clone());
+        self.0.programs.write().insert(features, program.clone());
         Ok(program)
     }
 }

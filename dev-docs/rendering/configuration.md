@@ -17,10 +17,11 @@ The allocation closure creates private replacement objects. It must not publish 
 ## Stock renderer
 
 `render-scene::compositor::ConfiguredFrameRenderer` supplies the stock inventory and replacement builder. `RendererConfiguration` describes targets, HDR output, post settings, SSAO, reflections, shadow depth fitting, water, active frame slots and timing. Depth fitting, like SSAO and reflections, makes the frame own the depth and normal prepass and budgets its metadata. Storage whose lifetime follows compositor replacement belongs in `additional`; imported references do not create additional physical allocations. Work and scene resources with independent owners use `ConfiguredFrameRenderer::reserve`.
+The compositor's `ResourceClass::RenderTarget` census tracks the GPU-backed allocations admitted for each live renderer generation. SSR accounting includes each separate radiance level or one shared mip-chain backing, final-depth levels, material and forward targets, slot-local color and depth snapshots, uniforms, reduction buffers, environment storage and staging buffers. Prepass metadata is inventoried once by its owning feature; borrowed metadata inputs and texture views add no backing storage. The census entry retires with its renderer generation.
 
 Stock effect implementations retain three physical slots. `frame_slots` restricts the active subset and does not reduce the physical inventory. Timing capability selection is fixed at device setup. Exposure carry and slot history remain retained across replacement, including temporary disabling of the HDR output. Exposure reset stays explicit. Unread timing storage is also retained.
 
-The stock wrapper exposes explicit frame operations and a restricted `FrameEncoding` handle for stock scene composition. It does not dereference to the low-level renderer or expose resize, timing setup, registration or arbitrary borrowed features. Reconfiguration rejects a foreign device with `ConfigurationError::ForeignDevice` before validation or construction. Existing low-level renderer APIs remain separately available for unbudgeted use.
+The stock wrapper exposes explicit frame operations and a restricted `FrameEncoding` handle for stock scene composition. It does not dereference to the low-level renderer or expose resize, timing setup, registration or arbitrary borrowed features. Reconfiguration rejects a foreign device with `ConfigurationError::ForeignDevice` before validation or construction. The raw `FrameRenderer` remains unbudgeted, including its pre-alpha depth snapshot.
 
 Custom compositions can use `Configuration<T>` with a builder that includes their feature objects and allocation inventory.
 
@@ -63,3 +64,30 @@ attachment replacement still counts the old and new generations because the
 allocator constructs new targets before publishing and retiring the old ones.
 Surface configuration remains a separate native operation requiring idle
 submission exclusion.
+
+`RendererConfiguration::mesh_alpha` defaults to `false`.
+Set it for scenes that place stock blended meshes, including meshes with blended LOD material slots.
+With screen-space reflections enabled, the flag reserves and allocates one single-sample `R32Float` pre-alpha depth texture per physical snapshot bank: three textures at the internal render extent, for 12 bytes per pixel.
+The normal configuration budget covers the allocation on startup and replacement, even before any blended placement is resident.
+With reflections disabled, the capability adds no storage.
+A stock blended placement without the capability returns `FrameError::MeshAlphaNotConfigured`.
+The retained host reads the capability from `SceneEffects::with_mesh_alpha`; changing it takes the settings rebuild path.
+
+## Retained settings admission
+
+`RetainedHost::apply` can refuse an invalid edit immediately, before changing CPU state or queuing GPU work.
+For a settings edit that `apply` accepts and queues, the renderer configuration validates the candidate before publishing its effects, shadow fitting state or scheduler.
+If the replacement peak exceeds the presentation budget, the viewer discards the refused settings and queued edits based on them.
+The last published generation remains drawable and supplies the base for the next edit.
+The session delivers `RetainedEvent::SettingsRefused` before any capture cancellations for the discarded edits.
+The viewer cancels the pending offscreen packet and its receipt. The next frame can offer another packet.
+The refused attempt advances neither the submitted frame count nor its statistics.
+Play reports the required peak and the limit that refused it, in bytes.
+For a derived budget, this limit can differ from the effective budget reported for the last successful frame.
+The same rule applies with or without mesh alpha.
+
+## Reusing the FXAA input
+
+For active FXAA followed by CAS and spatial upscaling, tone mapping writes texture A, FXAA reads A and writes B, CAS reads B and overwrites A, and the upscale reads A. Both targets use the render extent and `Rgba16Float`. No stage samples its own attachment. A later consumer of the original tone output would invalidate this reuse.
+
+The builder and admission check share `reuse_tone_for_cas`. The budget now charges two eight-byte texels per render pixel per slot. The previous budget charged an additional sixteen-byte upscale input even though CAS actually wrote eight bytes per pixel. The physical saving is one eight-byte texture per slot. An optional output-sized RCAS input remains separate. Slots share no scratch textures and rebuilding the chain reevaluates the condition.

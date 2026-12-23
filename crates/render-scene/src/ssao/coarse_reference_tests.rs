@@ -135,12 +135,12 @@ fn prepare(context: &crate::device::GpuContext, screen: &SceneMetadata) {
     let mut prepare = PrepareContext::new(context.device(), &mut encoder).unwrap();
     screen.upload(&mut prepare, &frame);
     let _uploads = prepare.finish();
-    encoder.finish().submit().unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
     let normals: Vec<_> = (0..769 * 769)
         .flat_map(|_| [0u16, 0, 0x3c00, 0x3c00])
         .flat_map(u16::to_le_bytes)
         .collect();
-    context.queue().write_texture(
+    context.submission().write_texture(
         screen.normals.as_image_copy(),
         &normals,
         wgpu::TexelCopyBufferLayout {
@@ -193,7 +193,7 @@ fn render(
     levels: &[Vec<f32>],
 ) -> Vec<f32> {
     let linear = &screen.passes.stages[0].target;
-    context.queue().write_texture(
+    context.submission().write_texture(
         linear.as_image_copy(),
         &levels[0]
             .iter()

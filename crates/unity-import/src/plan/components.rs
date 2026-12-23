@@ -36,8 +36,11 @@ impl Planner<'_> {
         Ok(PlanComponent::SpriteRenderer {
             enabled: view.renderer.enabled,
             sorting_order: view.renderer.sorting_order,
-            material: view.renderer.material,
+            sorting_layer_id: None,
+            rendering_layer_mask: None,
+            material: super::PlanSpriteMaterial::Builtin(view.renderer.material),
             sprite: sprite_index(self, id, &view.sprite)?,
+            sprite_asset: None,
             color: view.color,
             flip_x: view.flip_x,
             flip_y: view.flip_y,
@@ -84,6 +87,7 @@ impl Planner<'_> {
             pixel_perfect: view.pixel_perfect,
             sorting_layer_id: view.sorting_layer_id,
             sorting_order: view.sorting_order,
+            override_sorting: view.override_sorting,
             target_display: view.target_display,
         })
     }

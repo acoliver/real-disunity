@@ -1,5 +1,5 @@
 use super::*;
-use crate::{GpuTiming, GpuTimingUnavailable, PassEntry, PassId, PassSlot, StageId};
+use crate::{FrameGpuTiming, GpuTiming, PassEntry, PassId, PassSlot, StageId};
 
 fn assert_usable_durations(frame: &crate::FrameTiming) {
     assert!(frame.passes.iter().all(|pass| {
@@ -31,7 +31,7 @@ fn shadow_metadata_ao_forward_ssr_water_resolve_and_post_have_query_pairs() {
     .unwrap();
     let mut driver = Driver::default();
     let mut run = host.windowless(&mut driver, None).unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     let Some(frame) = completed_sample(&mut run) else {
         run.shutdown().unwrap();
         return;
@@ -115,7 +115,7 @@ fn effects_scene() -> RenderScene {
     .unwrap()
 }
 
-fn depth_fitted(effects: SceneEffects) -> SceneEffects {
+pub(super) fn depth_fitted(effects: SceneEffects) -> SceneEffects {
     use worldrunner_render_plan::{SceneDepthAdoption, SceneDepthFitting, SceneDepthSplits};
     effects
         .with_depth_fitting(SceneDepthFitting {
@@ -163,12 +163,13 @@ fn requesting_timing_preserves_rendered_bytes() {
 fn timing_is_disabled_without_a_request() {
     let host = host(crate::renderer::retained_tests::source());
     assert!(!host.options.gpu_timing);
-    assert_eq!(host.gpu_timing(), &GpuTiming::Disabled);
+    assert_eq!(host.gpu_timing(), GpuTiming::Disabled);
     let mut driver = Driver::default();
     let mut run = host.windowless(&mut driver, None).unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     run.poll().unwrap();
-    assert_eq!(run.host().gpu_timing(), &GpuTiming::Disabled);
+    assert_eq!(run.host().gpu_timing(), GpuTiming::Disabled);
+    assert!(run.host_mut().take_gpu_timings().is_empty());
     run.shutdown().unwrap();
 }
 
@@ -178,7 +179,7 @@ fn requested_timing_reports_capability_or_completed_frame_without_more_rendering
     host.options.gpu_timing = true;
     let mut driver = Driver::default();
     let mut run = host.windowless(&mut driver, None).unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     let Some(frame) = completed_sample(&mut run) else {
         run.shutdown().unwrap();
         return;
@@ -198,26 +199,29 @@ fn requested_timing_reports_capability_or_completed_frame_without_more_rendering
             .iter()
             .any(|pass| pass.pass_id == PassId::Stage(StageId::new("tone", 0)))
     );
-    assert_resize_retains_sample_and_labels(&mut run);
+    assert_resize_keeps_status_and_labels(&mut run, &frame);
     run.shutdown().unwrap();
 }
 
-fn assert_resize_retains_sample_and_labels(run: &mut WindowlessRetained<'_>) {
-    let previous = run.host().gpu_timing().clone();
+fn assert_resize_keeps_status_and_labels(
+    run: &mut WindowlessRetained<'_>,
+    previous: &crate::FrameTiming,
+) {
+    let status = run.host().gpu_timing();
     run.poll().unwrap();
-    assert_eq!(run.host().gpu_timing(), &previous);
     run.resize([48, 48]).unwrap();
-    assert_eq!(run.host().gpu_timing(), &previous);
-    let GpuTiming::Complete(previous) = previous else {
-        unreachable!()
-    };
+    assert_eq!(run.host().gpu_timing(), status);
     let deadline = Instant::now() + Duration::from_secs(10);
+    let mut ids = vec![previous.frame_id];
     loop {
-        run.frame().unwrap();
+        run.frame_settled().unwrap();
         run.poll().unwrap();
-        if let GpuTiming::Complete(next) = run.host().gpu_timing()
-            && next.frame_id > previous.frame_id
-        {
+        let frames = run.host_mut().take_gpu_timings();
+        ids.extend(frames.iter().map(FrameGpuTiming::frame_id));
+        if let Some(next) = frames.iter().find_map(|frame| match frame {
+            FrameGpuTiming::Complete(next) => Some(next),
+            FrameGpuTiming::InvalidTimestampPair { .. } => None,
+        }) {
             assert_usable_durations(next);
             assert_eq!(
                 next.passes.iter().map(|p| p.pass_id).collect::<Vec<_>>(),
@@ -232,45 +236,51 @@ fn assert_resize_retains_sample_and_labels(run: &mut WindowlessRetained<'_>) {
         assert!(Instant::now() < deadline);
         std::thread::yield_now();
     }
+    assert!(
+        ids.windows(2).all(|pair| pair[1] > pair[0]),
+        "each frame's timing arrives once, oldest first: {ids:?}"
+    );
 }
 
 fn completed_sample(run: &mut WindowlessRetained<'_>) -> Option<crate::FrameTiming> {
-    let (supported, backend) = crate::renderer::timing::adapter_timing(&run.renderer);
+    let (supported, backend) =
+        run.with_renderer(|renderer| crate::renderer::timing::adapter_timing(renderer));
     let deadline = Instant::now() + Duration::from_secs(10);
-    while matches!(run.host().gpu_timing(), GpuTiming::Pending) {
+    loop {
         run.poll().unwrap();
+        if let GpuTiming::MissingFeatures(missing) = run.host().gpu_timing() {
+            assert!(supported.is_empty(), "selected adapter supports timestamps");
+            assert_eq!(missing, wgpu::Features::TIMESTAMP_QUERY);
+            eprintln!("selected adapter lacks timestamps: {missing:?}");
+            return None;
+        }
+        let frames = run.host_mut().take_gpu_timings();
+        if let Some(first) = frames.into_iter().next() {
+            assert_eq!(run.host().gpu_timing(), GpuTiming::Enabled);
+            assert!(!supported.is_empty());
+            return match first {
+                FrameGpuTiming::Complete(frame) => {
+                    assert_usable_durations(&frame);
+                    Some(frame)
+                }
+                FrameGpuTiming::InvalidTimestampPair { frame_id, pass_id } => {
+                    assert_eq!(
+                        backend,
+                        wgpu::Backend::Metal,
+                        "invalid counters on a usable backend"
+                    );
+                    assert_eq!(frame_id, 0);
+                    eprintln!(
+                        "explicit unusable Metal timestamp pair: frame={frame_id} pass={pass_id:?}"
+                    );
+                    None
+                }
+            };
+        }
         assert!(
             Instant::now() < deadline,
             "timestamp mapping did not complete"
         );
         std::thread::yield_now();
-    }
-    match run.host().gpu_timing() {
-        GpuTiming::Complete(frame) => {
-            assert!(!supported.is_empty());
-            assert_usable_durations(frame);
-            Some(frame.clone())
-        }
-        GpuTiming::Unavailable(GpuTimingUnavailable::MissingFeatures(missing)) => {
-            assert!(supported.is_empty(), "selected adapter supports timestamps");
-            assert_eq!(*missing, wgpu::Features::TIMESTAMP_QUERY);
-            eprintln!("selected adapter lacks timestamps: {missing:?}");
-            None
-        }
-        GpuTiming::Unavailable(GpuTimingUnavailable::InvalidTimestampPair {
-            frame_id,
-            pass_id,
-        }) => {
-            assert!(!supported.is_empty());
-            assert_eq!(
-                backend,
-                wgpu::Backend::Metal,
-                "invalid counters on a usable backend"
-            );
-            assert_eq!(*frame_id, 0);
-            eprintln!("explicit unusable Metal timestamp pair: frame={frame_id} pass={pass_id:?}");
-            None
-        }
-        other => panic!("expected a completed timing observation, got {other:?}"),
     }
 }

@@ -2,11 +2,10 @@ use super::snapshots::{
     COLOR, DEVICE_DEPTH, LINEAR_DEPTH, POST_WATER_DEPTH, POST_WATER_DEVICE_DEPTH, SnapshotFeature,
     Snapshots,
 };
-use crate::compositor::pass_plan::{PassPlan, PassPlanMut};
+use crate::compositor::pass_plan::{OpaqueRouting, PassPlanMut};
 use crate::frame::FrameUniform;
 use worldrunner_render_post::{
-    AttachmentView, FeatureDeclaration, FrameConfig, FrameError, PassDeclaration, PassEntry,
-    PassSlot, ResourceRef,
+    AttachmentView, FeatureDeclaration, FrameConfig, FrameError, PassDeclaration, ResourceRef,
 };
 
 /// The frame a snapshot executor is built for.
@@ -16,9 +15,10 @@ pub(crate) struct SnapshotFrame<'a> {
     pub uniform: &'a FrameUniform,
     /// The frame slot, which selects the snapshot bank the executor reads and writes.
     pub slot: usize,
+    pub raw: bool,
 }
 
-/// The Opaque pass's views the snapshots are taken from. A view is present when the request
+/// The scene views the snapshots are taken from. A view is present when the request
 /// snapshots it.
 #[derive(Clone, Copy)]
 struct SnapshotSources<'a> {
@@ -31,6 +31,7 @@ pub(crate) struct SnapshotRequest {
     pub color: bool,
     pub depth: bool,
     pub final_depth: bool,
+    pub before_alpha: bool,
     /// The device depth copies, which only a game reads.
     pub device: DeviceCopies,
 }
@@ -45,21 +46,16 @@ pub(crate) struct DeviceCopies {
     pub post_water: bool,
 }
 
-pub(crate) fn opaque_source<'a>(
-    passes: &[PassDeclaration],
+pub(crate) fn snapshot_source<'a>(
+    source: &PassDeclaration,
     views: &'a [AttachmentView],
     config: FrameConfig,
     depth: bool,
 ) -> Result<&'a AttachmentView, FrameError> {
-    let opaque = passes
-        .iter()
-        .find(|pass| pass.slot == PassSlot::Opaque)
-        .ok_or(FrameError::MissingPass(PassEntry::new(PassSlot::Opaque)))?;
-    let attachment = if depth { &opaque.depth } else { &opaque.color }
+    let entry = source.entry();
+    let attachment = if depth { &source.depth } else { &source.color }
         .as_ref()
-        .ok_or(FrameError::AttachmentContract(PassEntry::new(
-            PassSlot::Opaque,
-        )))?;
+        .ok_or(FrameError::AttachmentContract(entry))?;
     let view = views
         .iter()
         .find(|view| view.resource() == attachment.resource)
@@ -82,22 +78,39 @@ pub(crate) fn opaque_source<'a>(
             .usage()
             .contains(wgpu::TextureUsages::TEXTURE_BINDING)
     {
-        return Err(FrameError::AttachmentContract(PassEntry::new(
-            PassSlot::Opaque,
-        )));
+        return Err(FrameError::AttachmentContract(entry));
     }
     Ok(view)
 }
 
 impl SnapshotRequest {
     pub(crate) const fn any(self) -> bool {
-        self.color || self.depth || self.final_depth || self.device.opaque || self.device.post_water
+        self.color
+            || self.depth
+            || self.final_depth
+            || self.before_alpha
+            || self.device.opaque
+            || self.device.post_water
+    }
+
+    pub(crate) fn ensure_depths(
+        self,
+        snapshot: &mut Snapshots,
+        device: &wgpu::Device,
+        config: FrameConfig,
+    ) {
+        *snapshot = snapshot.with_device_depths(device, self.device.opaque, self.device.post_water);
+        snapshot.ensure_depths(device, config, self.depth, self.final_depth);
     }
 }
 
 /// The snapshots the declared reads ask for. Water the stock passes draw always asks for the
 /// final depth; a read of it, or of its device depth, asks for it whether or not they do.
-pub(crate) fn snapshot_request(reads: &[ResourceRef], water: bool) -> SnapshotRequest {
+pub(crate) fn snapshot_request(
+    reads: &[ResourceRef],
+    water: bool,
+    before_alpha: bool,
+) -> SnapshotRequest {
     let reads_named = |name: &str| reads.iter().any(|read| read.name == name);
     let device = DeviceCopies {
         opaque: reads_named(DEVICE_DEPTH),
@@ -106,27 +119,45 @@ pub(crate) fn snapshot_request(reads: &[ResourceRef], water: bool) -> SnapshotRe
     SnapshotRequest {
         color: reads_named(COLOR),
         depth: reads_named(LINEAR_DEPTH) || device.opaque,
-        final_depth: water || reads_named(POST_WATER_DEPTH) || device.post_water,
+        final_depth: water || reads_named(POST_WATER_DEPTH) || device.post_water || before_alpha,
+        before_alpha,
         device,
     }
 }
 
-/// The Opaque pass's colour and depth views, as far as `request` snapshots them.
+/// The depth snapshots requested by configured stock reflection and water passes.
+pub(crate) fn stock_snapshot_request(
+    ssr: bool,
+    water: bool,
+    before_alpha: bool,
+) -> SnapshotRequest {
+    let reads = if ssr {
+        vec![
+            ResourceRef::new(LINEAR_DEPTH),
+            ResourceRef::new(DEVICE_DEPTH),
+        ]
+    } else {
+        Vec::new()
+    };
+    snapshot_request(&reads, water, before_alpha)
+}
+
+/// The colour and depth views requested by the snapshot plan.
 fn sources(
-    plan: PassPlan<'_>,
+    source: &PassDeclaration,
+    views: &[AttachmentView],
     config: FrameConfig,
     request: SnapshotRequest,
 ) -> Result<(Option<AttachmentView>, Option<AttachmentView>), FrameError> {
     if request.color && config.format != wgpu::TextureFormat::Rgba16Float {
         return Err(FrameError::UnsupportedEffect("snapshots require HDR"));
     }
-    let PassPlan { passes, views } = plan;
     let color = request
         .color
-        .then(|| opaque_source(passes, views, config, false).cloned())
+        .then(|| snapshot_source(source, views, config, false).cloned())
         .transpose()?;
-    let depth = (request.depth || request.final_depth)
-        .then(|| opaque_source(passes, views, config, true).cloned())
+    let depth = (request.depth || request.final_depth || request.before_alpha)
+        .then(|| snapshot_source(source, views, config, true).cloned())
         .transpose()?;
     Ok((color, depth))
 }
@@ -143,17 +174,15 @@ fn executor(
         config,
         uniform,
         slot,
+        raw,
     } = input;
     let snapshots =
         slots.get_or_insert_with(|| std::array::from_fn(|_| Snapshots::new(device, config)));
-    if request.device.opaque || request.device.post_water {
-        snapshots[slot] = snapshots[slot].with_device_depths(
-            device,
-            request.device.opaque,
-            request.device.post_water,
-        );
+    let snapshot = &mut snapshots[slot];
+    request.ensure_depths(snapshot, device, config);
+    if request.before_alpha && raw {
+        snapshot.ensure_before_alpha_depth(device, config);
     }
-    let snapshot = &snapshots[slot];
     SnapshotFeature {
         snapshots: snapshot.clone(),
         frame: *uniform,
@@ -176,13 +205,14 @@ pub(crate) fn snapshot_executor(
     device: &wgpu::Device,
     slots: &mut Option<[Snapshots; 3]>,
     input: SnapshotFrame<'_>,
-    plan: PassPlan<'_>,
+    views: &[AttachmentView],
+    routing: &OpaqueRouting<'_>,
     request: SnapshotRequest,
 ) -> Result<Option<SnapshotFeature>, FrameError> {
     if !request.any() {
         return Ok(None);
     }
-    let (color, depth) = sources(plan, input.config, request)?;
+    let (color, depth) = sources(routing.select()?.pass, views, input.config, request)?;
     Ok(Some(executor(
         device,
         slots,
@@ -218,10 +248,9 @@ pub(crate) fn snapshot_feature(
     slots: &mut Option<[Snapshots; 3]>,
     input: SnapshotFrame<'_>,
     plan: PassPlanMut<'_>,
-    reads: &[ResourceRef],
-    water: bool,
+    routing: &OpaqueRouting<'_>,
+    request: SnapshotRequest,
 ) -> Result<SnapshotPlan, FrameError> {
-    let request = snapshot_request(reads, water);
     if !request.any() {
         return Ok(SnapshotPlan {
             request,
@@ -229,7 +258,7 @@ pub(crate) fn snapshot_feature(
         });
     }
     let PassPlanMut { passes, views } = plan;
-    let (color, depth) = sources(PassPlan { passes, views }, input.config, request)?;
+    let (color, depth) = sources(routing.select()?.pass, views, input.config, request)?;
     let feature = executor(
         device,
         slots,
@@ -251,4 +280,14 @@ pub(crate) fn snapshot_feature(
             feature,
         }),
     })
+}
+
+#[test]
+fn a_caller_owned_resource_name_does_not_request_pre_alpha_depth() {
+    let reads = [ResourceRef::new(super::snapshots::BEFORE_ALPHA_DEPTH)];
+    assert_eq!(
+        snapshot_request(&reads, false, false),
+        SnapshotRequest::default()
+    );
+    assert!(snapshot_request(&[], false, true).before_alpha);
 }

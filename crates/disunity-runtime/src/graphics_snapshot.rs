@@ -1,38 +1,35 @@
 //! The frame's graphics snapshot: the offscreen work scripts recorded and everything the work
-//! names, taken from the engine image's world and decoded into plain data.
+//! names, taken from the engine image's world as a value.
 //!
-//! The engine image encodes the snapshot (see
-//! `worldrunner_world_simulation::graphics::snapshot_wire`); the host decodes it here into the
-//! same [`GraphicsSnapshot`] that `GraphicsSnapshot::take` gives a host whose world is in its own
-//! process.
-use worldrunner_world_simulation::graphics::{GraphicsSnapshot, snapshot_wire};
+//! Both the frame and a synchronous GPU flush call
+//! [`worldrunner_disunity_ffi::graphics_snapshot::take_graphics_snapshot`] directly. The take
+//! can copy resources, but the host never serializes the snapshot. Drop it before the next
+//! advance when possible: editing a retained section still held by a reader requires a copy.
+use worldrunner_disunity_ffi::{errors::AbiError, result_code};
+use worldrunner_world_simulation::graphics::GraphicsSnapshot;
 
-use crate::gpu_flush::symbol;
-use crate::native::DisunityResult;
 use crate::{DisunityHost, GpuFlush, HostError};
 
-/// `disunity_graphics_snapshot`: world, buffer, capacity and the length written.
-pub(crate) type SnapshotCall = unsafe extern "C" fn(u64, *mut u8, u32, *mut u32) -> DisunityResult;
-
-/// Asks the engine image for the snapshot's size, then for its bytes, and decodes them. The size
-/// query holds the snapshot in the engine image, so the copy that follows gets the same one and
-/// no record is lost or taken twice.
-fn fetch(
-    call: SnapshotCall,
-    world: u64,
-    check: impl Fn(DisunityResult) -> Result<(), HostError>,
-) -> Result<GraphicsSnapshot, HostError> {
-    let mut length = 0_u32;
-    // SAFETY: a zero capacity writes only the length; `length` is writable for one value.
-    check(unsafe { call(world, std::ptr::null_mut(), 0, &mut length) })?;
-    let mut bytes = vec![0_u8; length as usize];
-    // SAFETY: `bytes` holds `length` writable bytes, the capacity passed.
-    check(unsafe { call(world, bytes.as_mut_ptr(), length, &mut length) })?;
-    bytes.truncate(length as usize);
-    snapshot_wire::decode(&bytes).map_err(HostError::Snapshot)
+/// The take's refusal as the host error an ABI call with the same refusal would give.
+fn refused(error: &AbiError) -> HostError {
+    HostError::Native {
+        code: result_code::ERROR,
+        reason: error.reason(),
+        message: error.to_string(),
+    }
 }
 
 impl DisunityHost {
+    /// Enables graphics boundary timing for this update on the calling thread.
+    pub fn profile_graphics_update(&self, frame: u64) -> Result<(), HostError> {
+        let world = self.world.ok_or(HostError::NoWorld)?;
+        let result = crate::ffi::graphics_snapshot::disunity_profile_graphics_update(world, frame);
+        if result.code != 0 {
+            return Err(self.native_error(result));
+        }
+        Ok(())
+    }
+
     /// Takes the offscreen work scripts recorded since the last take, with the cameras, renderers,
     /// materials, shaders, render textures, global state and compute resources that work names,
     /// from the world of the running slice. Like `GraphicsSnapshot::take` it drains: the next call
@@ -40,14 +37,7 @@ impl DisunityHost {
     /// with no records that still lists every live render texture.
     pub fn graphics_snapshot(&mut self) -> Result<GraphicsSnapshot, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
-        let call: SnapshotCall = symbol(&self._library, b"disunity_graphics_snapshot\0")?;
-        fetch(call, world, |result| {
-            if result.code == 0 {
-                Ok(())
-            } else {
-                Err(self.native_error(result))
-            }
-        })
+        crate::ffi::graphics_snapshot::take_graphics_snapshot(world).map_err(|e| refused(&e))
     }
 }
 
@@ -57,6 +47,6 @@ impl GpuFlush<'_> {
     /// textures, compute shaders and compute buffers it names. A flush handler takes it to
     /// execute the work, then writes results with [`GpuFlush::write_compute_buffer`].
     pub fn snapshot(&mut self) -> Result<GraphicsSnapshot, HostError> {
-        fetch(self.calls.snapshot, self.world, |result| self.check(result))
+        crate::ffi::graphics_snapshot::take_graphics_snapshot(self.world).map_err(|e| refused(&e))
     }
 }

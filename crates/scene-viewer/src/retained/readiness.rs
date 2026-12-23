@@ -247,6 +247,14 @@ impl RetainedHost {
         self.progress().ready
     }
 
+    /// The generation of the latest frame main published, which a frame drawn
+    /// before an accepted update still shows. A step may reply only once a
+    /// presentation reports a generation at least as new as the one its
+    /// update accepted.
+    pub fn published_generation(&self) -> u64 {
+        self.progress().published
+    }
+
     pub fn accepted_generation(&self) -> u64 {
         self.progress().accepted
     }

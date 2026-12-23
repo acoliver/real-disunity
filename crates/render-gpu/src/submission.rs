@@ -157,16 +157,16 @@ impl Publications {
         Ok(())
     }
     /// The dynamically scoped write set lets encoder-only adapters stage publication. It is the
-    /// recording thread's: a render task thread has no transaction, and a draw that looks for
+    /// recording thread's: a job system thread has no transaction, and a draw that looks for
     /// one there would lose what it stages, so the lookup panics there instead.
     ///
     /// # Panics
     ///
-    /// On a render task pool thread.
+    /// On a shared job-system worker thread.
     pub fn current() -> Option<Self> {
         assert!(
-            !crate::tasks::on_render_task(),
-            "a render task thread has no transaction; return the value to the recording thread"
+            !worldrunner_jobs::on_worker_thread(),
+            "a job system thread has no transaction; return the value to the recording thread"
         );
         PREPARATION.with(|current| current.borrow().clone())
     }
@@ -273,8 +273,6 @@ struct Inner {
     census: crate::census::MemoryCensus,
     staging: Arc<staging::Staging>,
     transactions: AtomicU64,
-    /// The render task pool, started on first use.
-    tasks: std::sync::OnceLock<Arc<crate::tasks::RenderTasks>>,
 }
 
 /// Runs once the GPU has finished a submission, on whichever thread collects the completion.
@@ -330,7 +328,6 @@ impl SubmissionAuthority {
             census: crate::census::MemoryCensus::new(),
             staging,
             transactions: AtomicU64::new(0),
-            tasks: std::sync::OnceLock::new(),
         }))
     }
     /// The resident-byte tally for resources created on this queue's device. Clones of the
@@ -349,13 +346,6 @@ impl SubmissionAuthority {
         let supported = flags.contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
             && features.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE);
         self.0.indirect_draws.store(supported, Ordering::Relaxed);
-    }
-    /// The render task pool the renderer runs its parallel work on, sized for this machine. It is
-    /// started on the first call and shared by every clone of the authority after it.
-    pub fn tasks(&self) -> &Arc<crate::tasks::RenderTasks> {
-        self.0
-            .tasks
-            .get_or_init(|| Arc::new(crate::tasks::RenderTasks::for_machine()))
     }
     /// Counters of the reusable upload staging behind [`Publications::stage_upload`].
     pub fn upload_staging(&self) -> StagingStatistics {

@@ -98,3 +98,10 @@ fn a_device_asks_for_the_adapters_storage_images_from_four_up_to_sixteen() {
         );
     }
 }
+
+#[test]
+fn a_union_of_requirements_without_profiles_has_none() {
+    let both = needs(Features::empty(), Limits::default())
+        .union(&needs(Features::empty(), Limits::default()));
+    assert!(both.optional_limits.is_none());
+}

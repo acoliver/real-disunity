@@ -167,9 +167,10 @@ fn every_field_reaches_the_frame_as_one_batch_draw() {
                 metadata: vec![
                     ("unity_ObjectToWorld".into(), 0x8000_0010),
                     ("_Color".into(), 0x40),
-                ],
+                ]
+                .into(),
                 visible: vec![2, 0, 1],
-                pass_tags: vec!["UniversalForward".into(), "SRPDefaultUnlit".into()],
+                pass_tags: vec!["UniversalForward".into(), "SRPDefaultUnlit".into()].into(),
                 split_visibility_mask: 3,
                 flags: 2,
             },
@@ -290,5 +291,56 @@ fn a_call_the_pointers_the_names_or_the_world_refuse_records_nothing() {
     }
     assert!(snapshot(world).work.is_empty());
     assert_eq!(call(&good, world), 0, "the good call still records");
+    unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
+}
+
+#[test]
+fn repeated_calls_share_one_metadata_list_and_one_tag_list() {
+    let world = new_world();
+    let (material, buffer) = (material(world), buffer(world));
+    store_mesh(world, FIRST_PLAYER_MESH);
+    let desc = description(buffer, material);
+    let other_words = [0x8000_0020_u32, 0x40];
+    let changed = Lists {
+        words: other_words.as_ptr(),
+        ..lists()
+    };
+    assert_eq!(call(&desc, world), 0);
+    assert_eq!(call(&desc, world), 0);
+    assert_eq!(call_lists(world, &desc, &changed), 0);
+
+    let taken = snapshot(world).work;
+    let batches: Vec<&DrawBatch> = taken
+        .iter()
+        .map(|work| match work {
+            OffscreenWork::DrawMeshBatch { batch, .. } => batch,
+            other => panic!("expected a batch draw, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(batches.len(), 3);
+    assert!(std::sync::Arc::ptr_eq(
+        &batches[0].metadata,
+        &batches[1].metadata
+    ));
+    assert!(std::sync::Arc::ptr_eq(
+        &batches[0].pass_tags,
+        &batches[1].pass_tags
+    ));
+    assert!(std::sync::Arc::ptr_eq(
+        &batches[0].pass_tags,
+        &batches[2].pass_tags
+    ));
+    assert!(!std::sync::Arc::ptr_eq(
+        &batches[0].metadata,
+        &batches[2].metadata
+    ));
+    assert_eq!(
+        batches[2].metadata[..],
+        [
+            ("unity_ObjectToWorld".to_owned(), 0x8000_0020),
+            ("_Color".to_owned(), 0x40)
+        ],
+        "other words keep their own values"
+    );
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }

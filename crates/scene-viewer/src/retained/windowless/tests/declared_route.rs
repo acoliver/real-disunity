@@ -91,6 +91,6 @@ fn the_first_scene_lends_its_route_targets_to_the_game() {
         })),
     };
     let mut run = host.windowless(&mut driver, None).unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     run.shutdown().unwrap();
 }

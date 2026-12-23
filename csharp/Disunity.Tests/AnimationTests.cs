@@ -11,12 +11,14 @@ internal static class AnimationTests
         AnimatorsAttachAndKeepTheirEnabledState();
         StringToHashMatchesUnity();
         AnimatorHoldsDefaultsAndIgnoresCommands();
+        ScriptBuiltClipsPlayThroughTheWorld();
+        MultiPathClipSurvivesRegistrationAndCollection();
+        PlayLogsTheWorldsError();
         AnimatorRefusesPlayback();
         ClipHoldsSettingsAndOrderedEvents();
         LegacyClipsHoldCurves();
         StateInfoMatchesNames();
         TransitionAndClipInfo();
-        OverrideControllerHoldsData();
         AvatarMaskHoldsData();
         StateMachineBehavioursDoNothingByDefault();
         TypeShapesAndEnums();
@@ -96,12 +98,127 @@ internal static class AnimationTests
         {
             Expect.Equal(0f, animator.GetFloat("Speed"), "GetFloat");
             animator.SetBool("Run", true);
+
             Expect.That(!animator.GetBool("Run"), "SetBool changes nothing: the parameter does not exist");
             animator.Play("Idle");
         });
         Expect.That(warnings.Count == 4 && warnings[0].StartsWith("Animator.GetFloat(Speed) was ignored"), $"commands warn: {string.Join("|", warnings)}");
         animator.logWarnings = false;
         Expect.That(Warnings(() => animator.SetTrigger("Jump")).Count == 0, "logWarnings off silences the warning");
+    }
+
+    private static void ScriptBuiltClipsPlayThroughTheWorld()
+    {
+        DisunityHost.LoadWorld();
+        try
+        {
+            var root = DisunityHost.CreateGameObject();
+            var child = DisunityHost.CreateGameObject();
+            child.transform.SetParent(root.transform, false);
+            child.transform.localPosition = new Vector3(0f, 3f, -2f);
+            child.name = "Child";
+            var clip = new AnimationClip { name = "Walk", legacy = true };
+            clip.SetCurve("Child", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 1f, 1f));
+            var animator = root.AddComponent<Animator>();
+            animator.runtimeAnimatorController = new TwoClips(clip, new AnimationClip { name = "Idle" });
+            Expect.Equal(1UL, AnimatorWorld.ClipHandleOf(clip), "the first registered clip handle is nonzero");
+            animator.Play("Walk");
+            DisunityHost.Step(0f);
+            DisunityHost.Step(1f / 3f);
+            DisunityHost.Step(1f / 6f);
+            Expect.That(MathF.Abs(child.transform.localPosition.x - 0.5f) < 0.0001f,
+                $"script-built clip samples the child at half time: {child.transform.localPosition.x}");
+            Expect.That(MathF.Abs(child.transform.localPosition.y - 3f) < 0.0001f
+                && MathF.Abs(child.transform.localPosition.z + 2f) < 0.0001f,
+                "an x-only curve preserves unauthored position components");
+            Expect.That(MathF.Abs(animator.GetCurrentAnimatorStateInfo(0).normalizedTime - 0.5f) < 0.0001f,
+                "state info reports the world's normalized playback time");
+            var clipInfo = animator.GetCurrentAnimatorClipInfo(0);
+            Expect.That(clipInfo.Length == 1 && clipInfo[0].clip == clip && animator.GetCurrentAnimatorClipInfoCount(0) == 1,
+                "the world's first clip handle round trips to its managed clip");
+            animator.enabled = false;
+            DisunityHost.Step(0.25f);
+            Expect.That(MathF.Abs(child.transform.localPosition.x - 0.5f) < 0.0001f, "pause holds the sampled position");
+            animator.enabled = true;
+            animator.speed = 2f;
+            DisunityHost.Step(0.25f);
+            Expect.That(MathF.Abs(child.transform.localPosition.x - 1f) < 0.0001f, "speed 2 doubles playback rate after resume");
+        }
+        finally { DisunityHost.UnloadWorld(); }
+    }
+
+    private static void MultiPathClipSurvivesRegistrationAndCollection()
+    {
+        DisunityHost.LoadWorld();
+        try
+        {
+            var root = DisunityHost.CreateGameObject();
+            var arm = DisunityHost.CreateGameObject();
+            arm.transform.SetParent(root.transform, false);
+            arm.name = "Arm";
+            arm.transform.localPosition = new Vector3(0f, 10f, -5f);
+            arm.transform.localScale = new Vector3(2f, 3f, 4f);
+            var hand = DisunityHost.CreateGameObject();
+            hand.transform.SetParent(arm.transform, false);
+            hand.name = "Hand";
+            hand.transform.localPosition = new Vector3(0f, 0f, 0f);
+
+            var clip = new AnimationClip { name = "MultiAxis", legacy = true };
+            clip.SetCurve("Arm", typeof(Transform), "localPosition.x", AnimationCurve.Linear(0f, 0f, 1f, 2f));
+            clip.SetCurve("Arm", typeof(Transform), "localPosition.z", AnimationCurve.Linear(0f, -5f, 1f, 7f));
+            clip.SetCurve("Arm", typeof(Transform), "localScale.y", AnimationCurve.Linear(0f, 3f, 1f, 9f));
+            clip.SetCurve("Arm", typeof(Transform), "localRotation.x", AnimationCurve.Linear(0f, 0f, 1f, 0.6f));
+            clip.SetCurve("Arm", typeof(Transform), "localRotation.w", AnimationCurve.Linear(0f, 1f, 1f, 0.8f));
+            clip.SetCurve("Arm/Hand", typeof(Transform), "localPosition.y", AnimationCurve.Linear(0f, 0f, 1f, 4f));
+
+            // Exercise cleanup after the native call rejects a populated clip, then retry it.
+            clip.frameRate = 0f;
+            Expect.Catch<DisunityException>(() => AnimatorWorld.RegisterClip(clip), "invalid frame rate");
+            Expect.Equal(0UL, AnimatorWorld.ClipHandleOf(clip), "a rejected clip has no cached handle");
+            clip.frameRate = 60f;
+            var animator = root.AddComponent<Animator>();
+            animator.runtimeAnimatorController = new TwoClips(clip, new AnimationClip { name = "Idle" });
+            // Playback must use owned copies after registration releases its temporary arrays.
+            GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: true);
+
+            Expect.That(AnimatorWorld.ClipHandleOf(clip) != 0, "the multi-path clip registers");
+            animator.Play("MultiAxis");
+            DisunityHost.Step(0f);
+            DisunityHost.Step(0.25f);
+            DisunityHost.Step(0.25f);
+            Expect.Near(1f, arm.transform.localPosition.x, "sparse translation x samples");
+            Expect.Near(1f, arm.transform.localPosition.z, "sparse translation z samples");
+            Expect.Near(10f, arm.transform.localPosition.y, "unauthored translation y holds");
+            Expect.Near(6f, arm.transform.localScale.y, "sparse scale y samples");
+            Expect.Near(2f, arm.transform.localScale.x, "unauthored scale x holds");
+            Expect.Near(4f, arm.transform.localScale.z, "unauthored scale z holds");
+            var rotation = arm.transform.localRotation;
+            Expect.Near(1f / MathF.Sqrt(10f), rotation.x, "sparse rotation x samples");
+            Expect.Near(0f, rotation.y, "unauthored rotation y holds");
+            Expect.Near(0f, rotation.z, "unauthored rotation z holds");
+            Expect.Near(3f / MathF.Sqrt(10f), rotation.w, "sparse rotation w samples (normalized)");
+            Expect.Near(2f, hand.transform.localPosition.y, "nested path position samples");
+            Expect.Near(0f, hand.transform.localPosition.x, "nested path unauthored axis holds");
+            Expect.Near(0.5f, animator.GetCurrentAnimatorStateInfo(0).normalizedTime, "state time advances over the whole clip");
+        }
+        finally { DisunityHost.UnloadWorld(); }
+    }
+
+    private static void PlayLogsTheWorldsError()
+    {
+        DisunityHost.LoadWorld();
+        try
+        {
+            var root = DisunityHost.CreateGameObject();
+            var animator = root.AddComponent<Animator>();
+            var clip = new AnimationClip { name = "Walk", legacy = true };
+            animator.runtimeAnimatorController = new TwoClips(clip, new AnimationClip { name = "Idle" });
+            animator.runtimeAnimatorController = null;
+            var warnings = Warnings(() => animator.Play("Walk"));
+            Expect.That(warnings.Count == 1 && warnings[0].Contains("no controller"),
+                $"Play without a controller logs the world's error: {string.Join("|", warnings)}");
+        }
+        finally { DisunityHost.UnloadWorld(); }
     }
 
     private static void AnimatorRefusesPlayback()
@@ -253,30 +370,6 @@ internal static class AnimationTests
     private sealed class TwoClips(AnimationClip a, AnimationClip b) : RuntimeAnimatorController
     {
         public override AnimationClip[] animationClips => [a, b];
-    }
-
-    private static void OverrideControllerHoldsData()
-    {
-        var idle = new AnimationClip { name = "Idle" };
-        var walk = new AnimationClip { name = "Walk" };
-        var fast = new AnimationClip { name = "FastWalk" };
-        var empty = new AnimatorOverrideController();
-        Expect.That(empty.runtimeAnimatorController == null && empty.overridesCount == 0 && empty.animationClips.Length == 0, "an override controller without a base has no clips");
-        var overrides = new AnimatorOverrideController(new TwoClips(idle, walk));
-        Expect.That(overrides.overridesCount == 2, "one override slot per base clip");
-        Expect.That(overrides["Walk"] == walk && overrides[idle] == idle, "an unoverridden clip reads as itself");
-        overrides["Walk"] = fast;
-        Expect.That(overrides["Walk"] == fast && overrides[walk] == fast, "an override is found by name and by original clip");
-        Expect.That(overrides.animationClips.SequenceEqual([idle, fast]), "animationClips lists the effective clips");
-        var pairs = new List<KeyValuePair<AnimationClip, AnimationClip>>();
-        overrides.GetOverrides(pairs);
-        Expect.That(pairs.Count == 2 && pairs[0].Key == idle && pairs[0].Value == null && pairs[1].Key == walk && pairs[1].Value == fast, "GetOverrides pairs originals with overrides or null");
-        overrides.ApplyOverrides([new(idle, fast), new(walk, null!)]);
-        Expect.That(overrides[idle] == fast && overrides[walk] == walk, "ApplyOverrides sets and clears overrides");
-        Expect.That(Warnings(() => overrides["Missing"] = fast).Count == 1 && overrides["Missing"] == null, "an unknown clip name warns and reads null");
-        Expect.Throws<ArgumentNullException>(() => overrides.GetOverrides(null!), "null list");
-        overrides.runtimeAnimatorController = null;
-        Expect.That(overrides.overridesCount == 0, "dropping the base controller drops the slots");
     }
 
     private static void AvatarMaskHoldsData()

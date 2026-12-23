@@ -29,6 +29,7 @@ pub mod lz4;
 pub mod managers;
 pub mod mesh;
 pub mod object;
+pub mod particles;
 pub mod player_settings;
 pub mod render_settings;
 pub mod render_texture;

@@ -9,7 +9,7 @@
 use std::ops::Range;
 
 use glam::{Mat4, Vec3};
-use worldrunner_render_gpu::tasks::RenderTasks;
+use worldrunner_jobs::JobSystem;
 use worldrunner_render_plan::SceneObject;
 
 use super::fade::FadeReach;
@@ -481,7 +481,7 @@ impl Placements<'_> {
     pub fn select_each(
         &self,
         views: &mut [(Mat4, &mut Selection)],
-        tasks: &RenderTasks,
+        tasks: &JobSystem,
         threads: usize,
     ) {
         let tests: Vec<_> = views

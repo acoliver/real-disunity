@@ -142,16 +142,6 @@ pub(crate) fn card_reject_source(source: &str, layout: ReceiverLayout) -> String
     reject::card_reject_source(source, layout)
 }
 
-/// The receiver admission of the device and layout, for the stock digest.
-#[cfg(test)]
-pub(crate) fn validate_for_digest(
-    limits: &wgpu::Limits,
-    layout: ReceiverLayout,
-    metadata_colors: u32,
-) -> Result<(), worldrunner_render_post::FrameError> {
-    admission::validate_for_digest(limits, layout, metadata_colors)
-}
-
 impl crate::compositor::FrameRenderer {
     pub(crate) fn prepare_receiver_gradients(
         &mut self,

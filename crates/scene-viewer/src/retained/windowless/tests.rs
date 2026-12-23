@@ -1,9 +1,11 @@
 mod audio;
 mod budget;
+mod capture_waiting;
 mod celestial;
 mod convention;
 mod environment;
 mod errors;
+mod frame_reports;
 mod game_screen;
 mod lifecycle;
 mod local_lights;
@@ -207,11 +209,11 @@ use worldrunner_render_scene::offscreen::RgbaImage;
 #[derive(Default)]
 struct Driver {
     events: Rc<RefCell<Vec<RetainedEvent>>>,
-    ticks: u64,
+    ticks: Rc<std::cell::Cell<u64>>,
 }
 impl RetainedDriver for Driver {
     fn update(&mut self, _: &mut RetainedHost, _: &RetainedTick) -> Result<(), String> {
-        self.ticks += 1;
+        self.ticks.set(self.ticks.get() + 1);
         Ok(())
     }
     fn event(

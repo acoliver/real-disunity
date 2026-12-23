@@ -12,7 +12,7 @@ Start with [CONTRIBUTING.md](../CONTRIBUTING.md) for contributor policy. Coding 
 | `crates/<name>/tests/` | Integration tests for that crate, with small synthetic fixtures. Tests never read from `.work/`. Public original-game tests fetch pinned sources through committed tooling. |
 | `crates/<name>/README.md` | Contracts that are local to one crate and that a caller of that crate needs: units, ranges, ordering, error behavior. Only some crates have one. |
 | `crates/worldrunner/examples/` | Runnable examples that use only the public facade. |
-| `crates/xtask/` | The `cargo xtask` task runner, the layer table (`src/layers.rs`) and the explicit policy registry (`policy/explicit.toml`). |
+| `crates/xtask/` | The `cargo xtask` task runner. `src/layers.rs` checks [engine dependencies](architecture.md#crates) using `.hn/quality-rules.toml`. The explicit policy registry is `.hn/explicit.toml`. |
 | `csharp/Disunity/` | `Disunity.Engine`: the only `UnityEngine` implementation. Files ending in `.g.cs` are generated from the Rust ABI and must not be hand-edited. |
 | `csharp/Disunity.Tests/` | Console tests for the managed API, run by `cargo xtask ci-managed`. |
 | `csharp/Disunity.SceneTests/` | Loads the pinned Snake, Pong and Breakout scenes and checks loader rules and scene state; run by `crates/disunity-runtime/tests/original_scenes.rs`. |

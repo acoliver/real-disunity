@@ -101,7 +101,7 @@ fn translucent_rect_blends_straight_alpha_over_retained_geometry() {
             [px + 1., py + 1., 0.],
             [px, py + 1., 0.],
         ];
-        ui.graphics[0].graphic.quads[0].color = [1., 0., 0., 0.5];
+        ui.graphics[0].graphic.quads[0].colors = [[1., 0., 0., 0.5]; 4];
         apply(&mut run, ui);
         let source = pixel(&baseline, x, y);
         assert_half_blended(
@@ -126,7 +126,7 @@ fn graphic_pixels_survive_resize_exposure_and_ui_only_replacement() {
     run.resize([48, 32]).unwrap();
     region(&capture(&mut run, &events).1, [255, 0, 0, 255]);
     let mut ui = extracted(&world);
-    ui.graphics[0].graphic.quads[0].color = [0., 1., 0., 1.];
+    ui.graphics[0].graphic.quads[0].colors = [[0., 1., 0., 1.]; 4];
     apply(&mut run, ui);
     region(&capture(&mut run, &events).1, [0, 255, 0, 255]);
     assert_statistics(&run, run.host().accepted_generation(), 1);

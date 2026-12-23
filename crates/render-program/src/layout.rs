@@ -361,6 +361,63 @@ fn used_by(stage: &StageProgram, declared: &ResourceBinding) -> bool {
         .any(|r| r.set == declared.at.set && r.binding == declared.at.binding)
 }
 
+/// The slot of one resource `stage` uses, which must be in the external set `set`.
+fn external_slot<F>(
+    stage: &StageProgram,
+    resource: &Reflected,
+    set: u32,
+    map: &mut F,
+) -> Result<Slot, LayoutError>
+where
+    F: FnMut(&str, ResourceKind) -> (crate::binding::EngineSemantic, ResourceKind),
+{
+    if resource.set != set {
+        return Err(LayoutError::Declaration {
+            reason: format!(
+                "reflected resource {} is at unexpected set {}; expected set {set}",
+                resource.name, resource.set
+            ),
+        });
+    }
+    let kind = external_kind(set, resource.binding, &resource.ty, resource.min_size)?;
+    let (semantic, kind) = map(&resource.name, kind);
+    Ok(Slot {
+        set,
+        binding: resource.binding,
+        visibility: stage.module().kind.visibility(),
+        ty: kind.binding_type(),
+        min_size: kind.min_size().max(resource.min_size),
+        source: BindingSource::Engine(semantic),
+    })
+}
+
+fn external_kind(
+    set: u32,
+    binding: u32,
+    ty: &wgpu::BindingType,
+    min_size: u64,
+) -> Result<ResourceKind, LayoutError> {
+    ResourceKind::of_binding_type(ty, min_size).ok_or_else(|| LayoutError::Mismatch {
+        set,
+        binding,
+        declared: "supported external resource".into(),
+        found: format!("{ty:?}"),
+    })
+}
+
+fn external_binding(slot: Slot) -> Result<ResourceBinding, LayoutError> {
+    let kind = external_kind(slot.set, slot.binding, &slot.ty, slot.min_size)?;
+    Ok(ResourceBinding {
+        at: BindingAddress {
+            set: slot.set,
+            binding: slot.binding,
+        },
+        source: slot.source,
+        visibility: slot.visibility,
+        kind,
+    })
+}
+
 /// Reflects one external set from the resources used by the supplied stages.
 /// The mapping selects each engine semantic and may refine its reflected resource kind.
 pub fn reflected_external_layout<F>(
@@ -375,34 +432,7 @@ where
     let mut names = BTreeMap::new();
     for stage in stages {
         for resource in stage.reflected() {
-            if resource.set != set {
-                return Err(LayoutError::Declaration {
-                    reason: format!(
-                        "reflected resource {} is at unexpected set {}; expected set {set}",
-                        resource.name, resource.set
-                    ),
-                });
-            }
-            let kind = ResourceKind::of_binding_type(&resource.ty, resource.min_size).ok_or_else(
-                || LayoutError::Mismatch {
-                    set,
-                    binding: resource.binding,
-                    declared: "supported external resource".into(),
-                    found: format!("{:?}", resource.ty),
-                },
-            )?;
-            let (semantic, kind) = map(&resource.name, kind);
-            merge(
-                &mut merged,
-                Slot {
-                    set,
-                    binding: resource.binding,
-                    visibility: stage.module().kind.visibility(),
-                    ty: kind.binding_type(),
-                    min_size: kind.min_size().max(resource.min_size),
-                    source: BindingSource::Engine(semantic),
-                },
-            )?;
+            merge(&mut merged, external_slot(stage, resource, set, &mut map)?)?;
             names
                 .entry(resource.binding)
                 .or_insert_with(|| resource.name.clone());
@@ -411,17 +441,8 @@ where
     let names = names.into_values().collect();
     let bindings = merged
         .into_values()
-        .map(|slot| crate::binding::ResourceBinding {
-            at: BindingAddress {
-                set: slot.set,
-                binding: slot.binding,
-            },
-            source: slot.source,
-            visibility: slot.visibility,
-            kind: ResourceKind::of_binding_type(&slot.ty, slot.min_size)
-                .expect("reflected binding types have resource kinds"),
-        })
-        .collect();
+        .map(external_binding)
+        .collect::<Result<_, _>>()?;
     Ok((ResourceLayout::new(bindings), names))
 }
 #[cfg(test)]

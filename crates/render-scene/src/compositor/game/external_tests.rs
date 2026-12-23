@@ -410,18 +410,13 @@ fn fourth_distinct_import_set_evicts_the_oldest() {
     );
     let params = uniform_buffer(device, 0);
     let linear = sampler(device, true);
-    let sample_a = texture(device);
-    let sample_b = texture(device);
-    let sample_c = texture(device);
-    let sample_d = texture(device);
-    let view =
-        |texture: &wgpu::Texture| texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let view_a = view(&sample_a);
-    let view_b = view(&sample_b);
-    let view_c = view(&sample_c);
-    let view_d = view(&sample_d);
-    let imports = |texture: &wgpu::Texture, view: &wgpu::TextureView| {
-        vec![
+    let [a, b, c, d] = std::array::from_fn(|_| {
+        let texture = texture(device);
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        (texture, view)
+    });
+    let mut resolve = |(texture, view): &(wgpu::Texture, wgpu::TextureView)| {
+        let imports = [
             Import::buffer(EngineSemantic::named("params"), params.clone()),
             Import::texture(
                 EngineSemantic::named("sample"),
@@ -429,49 +424,34 @@ fn fourth_distinct_import_set_evicts_the_oldest() {
                 view.clone(),
             ),
             Import::sampler(EngineSemantic::named("sampled"), linear.clone()),
-        ]
+        ];
+        external.resolve(&resources, &imports).unwrap();
     };
     let before = resources.runtime().stats().bind_groups_built;
-    external
-        .resolve(&resources, &imports(&sample_a, &view_a))
-        .unwrap();
-    external
-        .resolve(&resources, &imports(&sample_b, &view_b))
-        .unwrap();
-    external
-        .resolve(&resources, &imports(&sample_c, &view_c))
-        .unwrap();
-    external
-        .resolve(&resources, &imports(&sample_d, &view_d))
-        .unwrap();
+    resolve(&a);
+    resolve(&b);
+    resolve(&c);
+    resolve(&d);
     assert_eq!(resources.runtime().stats().bind_groups_built, before + 4);
-    external
-        .resolve(&resources, &imports(&sample_a, &view_a))
-        .unwrap();
+    resolve(&a);
     assert_eq!(
         resources.runtime().stats().bind_groups_built,
         before + 5,
         "returning to the first set after four distinct sets rebuilds"
     );
-    external
-        .resolve(&resources, &imports(&sample_c, &view_c))
-        .unwrap();
+    resolve(&c);
     assert_eq!(
         resources.runtime().stats().bind_groups_built,
         before + 5,
         "returning to a set among the last three hits"
     );
-    external
-        .resolve(&resources, &imports(&sample_d, &view_d))
-        .unwrap();
+    resolve(&d);
     assert_eq!(
         resources.runtime().stats().bind_groups_built,
         before + 5,
         "returning to another of the last three hits"
     );
-    external
-        .resolve(&resources, &imports(&sample_b, &view_b))
-        .unwrap();
+    resolve(&b);
     assert_eq!(
         resources.runtime().stats().bind_groups_built,
         before + 6,

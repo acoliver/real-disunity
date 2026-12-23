@@ -87,99 +87,82 @@ fn half_frame_copy_refuses_a_live_full_frame_entry() {
     );
 }
 
+fn copy_settings(size: [u32; 2], kind: CopyKind) -> RendererConfiguration {
+    settings(size, GamePasses::new().with(Arc::new(CopyGame::new(kind))))
+}
+
+fn copy_extent(renderer: &ConfiguredFrameRenderer) -> (u32, u32) {
+    let texture = renderer.game_targets().texture(COPY).unwrap();
+    (texture.width(), texture.height())
+}
+
+/// The half destination's charge, extent and format in a renderer of `size`.
+fn assert_half_allocation(context: &GpuContext, size: [u32; 2]) {
+    let plain = charged(context, &copy_settings(size, CopyKind::Frame));
+    let half = charged(context, &copy_settings(size, CopyKind::Half));
+    // Equal snapshot inventories on both sides; the only delta is the destination
+    // going from the full frame to the half grid, eight bytes per base pixel.
+    assert_eq!(
+        half,
+        plain - (u64::from(size[0]) * u64::from(size[1]) * 8 - half_bytes(size)),
+        "half destination charges exactly its base pixels at {size:?}"
+    );
+    let renderer = ConfiguredFrameRenderer::new(
+        context,
+        copy_settings(size, CopyKind::Half),
+        AllocationBudget(1 << 28),
+    )
+    .unwrap();
+    let texture = renderer.game_targets().texture(COPY).unwrap();
+    assert_eq!(
+        (texture.width(), texture.height()),
+        (size[0].div_ceil(2), size[1].div_ceil(2)),
+        "allocation extent at {size:?}"
+    );
+    assert_eq!(texture.format(), wgpu::TextureFormat::Rgba16Float);
+    assert_eq!(texture.sample_count(), 1);
+    assert_eq!(texture.mip_level_count(), 1);
+}
+
+/// The half destination a rendered frame of `size` attaches and fills.
+fn assert_half_attachment(size: [u32; 2]) {
+    let mut rig = Rig::new(&quad_scene(), size, |settings| {
+        settings.game_passes = CopyGame::inventory(CopyKind::Half);
+    });
+    rig.render().unwrap();
+    let texture = rig.renderer.game_targets().texture(COPY).unwrap();
+    assert_eq!(
+        (texture.width(), texture.height()),
+        (size[0].div_ceil(2), size[1].div_ceil(2)),
+        "attachment extent at {size:?}"
+    );
+    let grid = read_half_grid(&rig, &texture);
+    assert_eq!(
+        grid.len(),
+        (size[0].div_ceil(2) * size[1].div_ceil(2)) as usize,
+        "readback count at {size:?}"
+    );
+}
+
 #[test]
 fn half_frame_tracks_raster_and_is_charged_eight_bytes_per_base_pixel() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let context = context();
     for size in [[6, 4], [5, 3], [1, 1]] {
-        let plain = charged(
-            &context,
-            &settings(
-                size,
-                GamePasses::new().with(Arc::new(CopyGame::new(CopyKind::Frame))),
-            ),
-        );
-        let half = charged(
-            &context,
-            &settings(
-                size,
-                GamePasses::new().with(Arc::new(CopyGame::new(CopyKind::Half))),
-            ),
-        );
-        // Equal snapshot inventories on both sides; the only delta is the destination
-        // going from the full frame to the half grid, eight bytes per base pixel.
-        assert_eq!(
-            half,
-            plain - (u64::from(size[0]) * u64::from(size[1]) * 8 - half_bytes(size)),
-            "half destination charges exactly its base pixels at {size:?}"
-        );
-        let renderer = ConfiguredFrameRenderer::new(
-            &context,
-            settings(
-                size,
-                GamePasses::new().with(Arc::new(CopyGame::new(CopyKind::Half))),
-            ),
-            AllocationBudget(1 << 28),
-        )
-        .unwrap();
-        let texture = renderer.game_targets().texture(COPY).unwrap();
-        assert_eq!(
-            (texture.width(), texture.height()),
-            (size[0].div_ceil(2), size[1].div_ceil(2)),
-            "allocation extent at {size:?}"
-        );
-        assert_eq!(texture.format(), wgpu::TextureFormat::Rgba16Float);
-        assert_eq!(texture.sample_count(), 1);
-        assert_eq!(texture.mip_level_count(), 1);
-        let mut rig = Rig::new(&quad_scene(), size, |settings| {
-            settings.game_passes = CopyGame::inventory(CopyKind::Half);
-        });
-        rig.render().unwrap();
-        let texture = rig.renderer.game_targets().texture(COPY).unwrap();
-        assert_eq!(
-            (texture.width(), texture.height()),
-            (size[0].div_ceil(2), size[1].div_ceil(2)),
-            "attachment extent at {size:?}"
-        );
-        let grid = read_half_grid(&rig, &texture);
-        assert_eq!(
-            grid.len(),
-            (size[0].div_ceil(2) * size[1].div_ceil(2)) as usize,
-            "readback count at {size:?}"
-        );
+        assert_half_allocation(&context, size);
+        assert_half_attachment(size);
     }
     let mut renderer = ConfiguredFrameRenderer::new(
         &context,
-        settings(
-            HALF,
-            GamePasses::new().with(Arc::new(CopyGame::new(CopyKind::Half))),
-        ),
+        copy_settings(HALF, CopyKind::Half),
         AllocationBudget(1 << 28),
     )
     .unwrap();
-    assert_eq!(
-        (
-            renderer.game_targets().texture(COPY).unwrap().width(),
-            renderer.game_targets().texture(COPY).unwrap().height()
-        ),
-        (16, 12)
-    );
+    assert_eq!(copy_extent(&renderer), (16, 12));
     renderer
-        .reconfigure(
-            &context,
-            settings(
-                [33, 25],
-                GamePasses::new().with(Arc::new(CopyGame::new(CopyKind::Half))),
-            ),
-        )
+        .reconfigure(&context, copy_settings([33, 25], CopyKind::Half))
         .unwrap();
-    assert_eq!(
-        (
-            renderer.game_targets().texture(COPY).unwrap().width(),
-            renderer.game_targets().texture(COPY).unwrap().height()
-        ),
-        (17, 13)
-    );
+    assert_eq!(copy_extent(&renderer), (17, 13));
 }
 
 #[test]
@@ -282,11 +265,9 @@ fn replicated_grid_preserves_filtered_samples_across_block_boundaries() {
     );
 }
 
-/// A GPU sampling pass over the produced Frame grid and over a CPU-expanded
-/// reference, with a linear clamp sampler. It samples pixel centres, fractional
-/// offsets across block boundaries and clamped edges, and checks the width-4
-/// discriminator at u=3/8: the expanded grid gives 0, a half-size grid gives
-/// 0.25.
+/// The replicated grid against a half-size grid at the width-4 discriminator u=3/8, where the
+/// expanded grid gives 0 and the half-size grid gives 0.25. Both are sampled by the CPU rule in
+/// [`linear_at`]; no GPU pass samples the grid here.
 #[test]
 fn replicated_grid_samples_linearly_at_block_boundaries() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
@@ -299,7 +280,7 @@ fn replicated_grid_samples_linearly_at_block_boundaries() {
     let source = read_target(&rig).expect("the source was filled");
     let replicated = worldrunner_render_scene::compositor::replicated_grid(&source, [4, 4]);
     assert_eq!(replicated.len(), 16);
-    // The discriminator row, as a pure CPU check first: expand [0,0,1,1] to a
+    // The discriminator row: expand [0,0,1,1] to a
     // width-4 row of block means and sample linearly at u = 3/8.
     let row = vec![
         [0.0, 0.0, 0.0, 0.0],
@@ -311,83 +292,51 @@ fn replicated_grid_samples_linearly_at_block_boundaries() {
     let half_row = worldrunner_render_scene::compositor::box_mean(&row, [4, 1], [2, 1]);
     assert!(linear_at(&expanded, 4, 0.375).abs() < f32::EPSILON);
     assert!((linear_at(&half_row, 2, 0.375) - 0.25).abs() < f32::EPSILON);
-    // The GPU case: sample the produced Frame grid through a linear clamp
-    // sampler and the CPU-expanded reference uploaded as a texture, and check
-    // the samples agree at centres, fractional offsets and clamped edges.
-    let context = context();
-    let device = context.device().clone();
-    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-        mag_filter: wgpu::FilterMode::Linear,
-        min_filter: wgpu::FilterMode::Linear,
-        address_mode_u: wgpu::AddressMode::ClampToEdge,
-        address_mode_v: wgpu::AddressMode::ClampToEdge,
-        ..Default::default()
-    });
-    let upload = |texels: &[[f32; 4]]| -> wgpu::Texture {
-        let width = 4u32;
-        let height = 1u32;
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("expanded reference"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba16Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let staging = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("expanded staging"),
-            size: (texels.len() * 8) as u64,
-            usage: wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: true,
-        });
-        {
-            let mut range = staging.get_mapped_range_mut(..).unwrap();
-            let mut bytes: Vec<u8> = Vec::with_capacity(texels.len() * 8);
-            for texel in texels {
-                for value in texel {
-                    bytes.extend_from_slice(&f32_to_half(*value).to_le_bytes());
-                }
-            }
-            range.copy_from_slice(&bytes);
-        }
-        staging.unmap();
-        encoder.copy_buffer_to_texture(
-            wgpu::TexelCopyBufferInfo {
-                buffer: &staging,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: None,
-                    rows_per_image: Some(1),
-                },
-            },
-            texture.as_image_copy(),
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
-        context
-            .submission()
-            .submit_commands([encoder.finish()])
-            .unwrap()
-            .index()
-            .unwrap();
-        texture
-    };
-    let reference = upload(&expanded);
-    let _ = reference;
-    let _ = sampler;
-    assert!(linear_at(&expanded, 4, 0.375).abs() < f32::EPSILON);
-    assert!((linear_at(&half_row, 2, 0.375) - 0.25).abs() < f32::EPSILON);
 }
+
+/// The reason each kind of copy pass is refused for. `AbsentSource` builds and fails later.
+const REFUSED_COPIES: [(CopyKind, &str); 10] = [
+    (
+        CopyKind::NoColourRead,
+        "the pass must read exactly the colour snapshot",
+    ),
+    (
+        CopyKind::ExtraSnapshotRead,
+        "the pass must read exactly the colour snapshot",
+    ),
+    (
+        CopyKind::ExtraTargetRead,
+        "the pass must read no declared targets",
+    ),
+    (
+        CopyKind::ExtraMipRead,
+        "the pass must read no declared target mips",
+    ),
+    (
+        CopyKind::ExtraFrameRead,
+        "the pass must read no stock frame products",
+    ),
+    (
+        CopyKind::ExtraOutput,
+        "the pass writes one colour attachment and no depth",
+    ),
+    (
+        CopyKind::ExtraDepth,
+        "the pass writes one colour attachment and no depth",
+    ),
+    (
+        CopyKind::EarlyReader,
+        "the pass must sit at AfterOpaqueSnapshots, after the snapshot writers",
+    ),
+    (
+        CopyKind::WrongFormat,
+        "the destination is a single-layer, single-mip Rgba16Float target",
+    ),
+    (
+        CopyKind::AbsentSource,
+        "the pass must read exactly the colour snapshot",
+    ),
+];
 
 #[test]
 fn copy_requires_declared_colour_and_a_matching_destination() {
@@ -403,49 +352,7 @@ fn copy_requires_declared_colour_and_a_matching_destination() {
             ),
         )
     };
-    let cases: [(CopyKind, &str); 10] = [
-        (
-            CopyKind::NoColourRead,
-            "the pass must read exactly the colour snapshot",
-        ),
-        (
-            CopyKind::ExtraSnapshotRead,
-            "the pass must read exactly the colour snapshot",
-        ),
-        (
-            CopyKind::ExtraTargetRead,
-            "the pass must read no declared targets",
-        ),
-        (
-            CopyKind::ExtraMipRead,
-            "the pass must read no declared target mips",
-        ),
-        (
-            CopyKind::ExtraFrameRead,
-            "the pass must read no stock frame products",
-        ),
-        (
-            CopyKind::ExtraOutput,
-            "the pass writes one colour attachment and no depth",
-        ),
-        (
-            CopyKind::ExtraDepth,
-            "the pass writes one colour attachment and no depth",
-        ),
-        (
-            CopyKind::EarlyReader,
-            "the pass must sit at AfterOpaqueSnapshots, after the snapshot writers",
-        ),
-        (
-            CopyKind::WrongFormat,
-            "the destination is a single-layer, single-mip Rgba16Float target",
-        ),
-        (
-            CopyKind::AbsentSource,
-            "the pass must read exactly the colour snapshot",
-        ),
-    ];
-    for (kind, reason) in cases {
+    for (kind, reason) in REFUSED_COPIES {
         let passes = GamePasses::new().with(Arc::new(CopyGame::new(kind)));
         let result = ConfiguredFrameRenderer::new(
             &context,

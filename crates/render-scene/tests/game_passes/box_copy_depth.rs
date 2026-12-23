@@ -19,11 +19,15 @@ struct DepthRig {
     signature: worldrunner_render_program::runtime::TargetSignature,
 }
 
-fn depth_rig() -> DepthRig {
-    let context = context();
-    let device = context.device().clone();
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("device depth ramp"),
+/// A 4x1 single-mip texture.
+fn strip(
+    device: &wgpu::Device,
+    label: &str,
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
         size: wgpu::Extent3d {
             width: 4,
             height: 1,
@@ -32,10 +36,37 @@ fn depth_rig() -> DepthRig {
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::R32Float,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        format,
+        usage,
         view_formats: &[],
-    });
+    })
+}
+
+fn opaque_state() -> worldrunner_render_program::state::RenderState {
+    worldrunner_render_program::state::RenderState {
+        raster: worldrunner_render_program::state::RasterState {
+            cull: None,
+            front_face: wgpu::FrontFace::Ccw,
+            alpha_to_coverage: false,
+        },
+        colors: vec![Some(worldrunner_render_program::state::ColorState {
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        })],
+        depth: None,
+        stencil: None,
+    }
+}
+
+fn depth_rig() -> DepthRig {
+    let context = context();
+    let device = context.device().clone();
+    let texture = strip(
+        &device,
+        "device depth ramp",
+        wgpu::TextureFormat::R32Float,
+        wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+    );
     upload_ramp(&context, &device, &texture);
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         mag_filter: wgpu::FilterMode::Linear,
@@ -50,39 +81,18 @@ fn depth_rig() -> DepthRig {
         AllocationBudget(1 << 24),
     );
     let program = depth_program(&runtime);
-    let target = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("device depth sampled"),
-        size: wgpu::Extent3d {
-            width: 4,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
+    let target = strip(
+        &device,
+        "device depth sampled",
+        wgpu::TextureFormat::Rgba8Unorm,
+        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+    );
     let signature = worldrunner_render_program::runtime::TargetSignature::new(
         &[wgpu::TextureFormat::Rgba8Unorm],
         None,
         1,
     )
     .unwrap();
-    let state = worldrunner_render_program::state::RenderState {
-        raster: worldrunner_render_program::state::RasterState {
-            cull: None,
-            front_face: wgpu::FrontFace::Ccw,
-            alpha_to_coverage: false,
-        },
-        colors: vec![Some(worldrunner_render_program::state::ColorState {
-            blend: None,
-            write_mask: wgpu::ColorWrites::ALL,
-        })],
-        depth: None,
-        stencil: None,
-    };
     DepthRig {
         context,
         device,
@@ -91,7 +101,7 @@ fn depth_rig() -> DepthRig {
         texture,
         sampler,
         target,
-        state,
+        state: opaque_state(),
         signature,
     }
 }

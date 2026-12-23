@@ -16,6 +16,51 @@ use worldrunner_render_scene::compositor::{
     ColorOutput, DepthAccess, GameBuild, GameDraw, GameFeatureFactory, GamePassSpec, GamePasses,
     IndexDeclaration, IndexedGeometry, PassTarget, VertexInputDeclaration,
 };
+
+/// One frame-covering triangle in declared vertex and index buffers.
+fn triangle_geometry(build: &GameBuild<'_>) -> Result<IndexedGeometry, FrameError> {
+    let vertices = [-1.0_f32, -1.0, 3.0, -1.0, -1.0, 3.0]
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect::<Vec<_>>();
+    let indices = [0_u16, 1, 2]
+        .into_iter()
+        .flat_map(u16::to_le_bytes)
+        .collect::<Vec<_>>();
+    let vertex_buffer = build.resources.declare_buffer(
+        &worldrunner_render_scene::compositor::GameBufferDeclaration {
+            label: "indexed vertices",
+            usage: worldrunner_render_scene::compositor::GameBufferUsage::Vertex,
+            contents: &vertices,
+        },
+    )?;
+    let index_buffer = build.resources.declare_buffer(
+        &worldrunner_render_scene::compositor::GameBufferDeclaration {
+            label: "indexed indices",
+            usage: worldrunner_render_scene::compositor::GameBufferUsage::Index,
+            contents: &indices,
+        },
+    )?;
+    Ok(IndexedGeometry {
+        vertices: vec![VertexInputDeclaration {
+            buffer: vertex_buffer,
+            stride: 8,
+            step: wgpu::VertexStepMode::Vertex,
+            attributes: vec![wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x2,
+                offset: 0,
+                shader_location: 0,
+            }],
+        }],
+        indices: IndexDeclaration {
+            buffer: index_buffer,
+            format: wgpu::IndexFormat::Uint16,
+            range: 0..3,
+        },
+        instances: 0..1,
+    })
+}
+
 struct IndexedGame;
 
 impl GameFeatureFactory for IndexedGame {
@@ -24,28 +69,7 @@ impl GameFeatureFactory for IndexedGame {
     }
 
     fn build(&self, build: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
-        let vertices = [-1.0_f32, -1.0, 3.0, -1.0, -1.0, 3.0]
-            .into_iter()
-            .flat_map(f32::to_le_bytes)
-            .collect::<Vec<_>>();
-        let indices = [0_u16, 1, 2]
-            .into_iter()
-            .flat_map(u16::to_le_bytes)
-            .collect::<Vec<_>>();
-        let vertex_buffer = build.resources.declare_buffer(
-            &worldrunner_render_scene::compositor::GameBufferDeclaration {
-                label: "indexed vertices",
-                usage: worldrunner_render_scene::compositor::GameBufferUsage::Vertex,
-                contents: &vertices,
-            },
-        )?;
-        let index_buffer = build.resources.declare_buffer(
-            &worldrunner_render_scene::compositor::GameBufferDeclaration {
-                label: "indexed indices",
-                usage: worldrunner_render_scene::compositor::GameBufferUsage::Index,
-                contents: &indices,
-            },
-        )?;
+        let geometry = triangle_geometry(build)?;
         let (program, layout) = color_program(&build.resources)?;
         let color = [0.0_f32, 1.0, 0.0, 1.0]
             .into_iter()
@@ -60,24 +84,7 @@ impl GameFeatureFactory for IndexedGame {
             "indexed public draw",
             build.resources.clone(),
             program,
-            IndexedGeometry {
-                vertices: vec![VertexInputDeclaration {
-                    buffer: vertex_buffer,
-                    stride: 8,
-                    step: wgpu::VertexStepMode::Vertex,
-                    attributes: vec![wgpu::VertexAttribute {
-                        format: wgpu::VertexFormat::Float32x2,
-                        offset: 0,
-                        shader_location: 0,
-                    }],
-                }],
-                indices: IndexDeclaration {
-                    buffer: index_buffer,
-                    format: wgpu::IndexFormat::Uint16,
-                    range: 0..3,
-                },
-                instances: 0..1,
-            },
+            geometry,
             layout,
             Vec::new(),
         )?;

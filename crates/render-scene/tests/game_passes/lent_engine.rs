@@ -360,23 +360,19 @@ fn lent_body(normal: Option<u32>) -> worldrunner_render_plan::SceneWaterBody {
     body
 }
 
-#[test]
-fn normal_rebinds_on_replacement() {
-    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
-    let _clear = ClearKept;
-    let (scene, installed) = water_scene(&[true]);
-    let (mut rig, seen) = water_rig(&scene, installed.clone());
-    run_frame(&mut rig);
-    assert_eq!(
-        take_water(&seen),
-        vec![
-            Ok(true),
-            Err(FrameWaterNormalError::UnknownBody { body: 1, bodies: 1 }),
-            Err(FrameWaterNormalError::UnknownBody { body: 2, bodies: 1 }),
-        ],
-        "the first body samples the resident texture"
-    );
-    let first_view = take_view(&seen).unwrap();
+/// What the game pass sees for bodies 0, 1 and 2 of a scene with one body.
+fn one_body(
+    first: Result<bool, FrameWaterNormalError>,
+) -> Vec<Result<bool, FrameWaterNormalError>> {
+    vec![
+        first,
+        Err(FrameWaterNormalError::UnknownBody { body: 1, bodies: 1 }),
+        Err(FrameWaterNormalError::UnknownBody { body: 2, bodies: 1 }),
+    ]
+}
+
+/// Replaces the resident water normal map of `rig` at the same handle.
+fn replace_normal(rig: &mut Rig) {
     // Replacement is refused while the scene's own water effects hold views of the texture
     // table, so the swap runs against a plain-effects scene with the same resident texture;
     // the cache checks run on the live rig's views instead.
@@ -402,14 +398,26 @@ fn normal_rebinds_on_replacement() {
             &replacement,
         )
         .unwrap();
+}
+
+#[test]
+fn normal_rebinds_on_replacement() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let _clear = ClearKept;
+    let (scene, installed) = water_scene(&[true]);
+    let (mut rig, seen) = water_rig(&scene, installed.clone());
     run_frame(&mut rig);
     assert_eq!(
         take_water(&seen),
-        vec![
-            Ok(true),
-            Err(FrameWaterNormalError::UnknownBody { body: 1, bodies: 1 }),
-            Err(FrameWaterNormalError::UnknownBody { body: 2, bodies: 1 }),
-        ],
+        one_body(Ok(true)),
+        "the first body samples the resident texture"
+    );
+    let first_view = take_view(&seen).unwrap();
+    replace_normal(&mut rig);
+    run_frame(&mut rig);
+    assert_eq!(
+        take_water(&seen),
+        one_body(Ok(true)),
         "the replacement at the same handle is lent after the swap"
     );
     let second_view = take_view(&seen).unwrap();
@@ -429,11 +437,7 @@ fn normal_rebinds_on_replacement() {
     run_frame(&mut moved_rig);
     assert_eq!(
         take_water(&moved_seen),
-        vec![
-            Ok(false),
-            Err(FrameWaterNormalError::UnknownBody { body: 1, bodies: 1 }),
-            Err(FrameWaterNormalError::UnknownBody { body: 2, bodies: 1 }),
-        ],
+        one_body(Ok(false)),
         "a changed handle on the same table binds the other texture"
     );
     let third_view = take_view(&moved_seen).unwrap();
@@ -447,11 +451,7 @@ fn normal_rebinds_on_replacement() {
     run_frame(&mut unmapped_rig);
     assert_eq!(
         take_water(&unmapped_seen),
-        vec![
-            Err(FrameWaterNormalError::NoNormalMap { body: 0 }),
-            Err(FrameWaterNormalError::UnknownBody { body: 1, bodies: 1 }),
-            Err(FrameWaterNormalError::UnknownBody { body: 2, bodies: 1 }),
-        ],
+        one_body(Err(FrameWaterNormalError::NoNormalMap { body: 0 })),
         "a missing map returns the typed error"
     );
     assert_eq!(

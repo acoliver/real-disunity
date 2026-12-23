@@ -513,7 +513,7 @@ impl FrameRenderer {
             textures.extend(ssr.textures());
         }
         if let Some(snapshot) = self.snapshots.as_ref().map(|banks| &banks[self.frame_slot]) {
-            textures.extend(snapshot.requested_textures(request));
+            textures.extend(snapshot.requested_textures(request)?);
         }
         let game = self.game_capture_imports();
         let imports: Vec<_> = textures

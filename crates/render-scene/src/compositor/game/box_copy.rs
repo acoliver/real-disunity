@@ -130,7 +130,7 @@ impl OpaqueBoxCopy {
         spec: &GamePassSpec,
         declaration: &TargetDeclaration,
     ) -> Result<Self, FrameError> {
-        validate(build, spec, declaration)?;
+        let extent = validate(build, spec, declaration)?;
         let mut runtime = build.resources.runtime();
         let (program, external) = build_program(&mut runtime, declaration)?;
         drop(runtime);
@@ -150,8 +150,7 @@ impl OpaqueBoxCopy {
             draw: Arc::new(std::sync::Mutex::new(draw)),
             destination: BoxCopyDestination {
                 declaration: declaration.clone(),
-                extent: output_extent(declaration.extent, build.frame.size)
-                    .expect("validated extent"),
+                extent,
                 source_extent: build.frame.size,
             },
             source_origin: if matches!(declaration.extent, TargetExtent::HalfFrame) {
@@ -208,6 +207,17 @@ impl OpaqueBoxCopy {
     }
 }
 
+fn refuse(reason: impl Into<String>) -> FrameError {
+    FrameError::FeaturePreparation {
+        feature: "opaque box copy",
+        reason: reason.into(),
+    }
+}
+
+fn refused(error: impl std::fmt::Display) -> FrameError {
+    refuse(error.to_string())
+}
+
 fn check_live(
     context: &PrepareContext<'_>,
     target: &PassTarget,
@@ -215,10 +225,17 @@ fn check_live(
     source: &SnapshotImage,
     validated_entry: PassEntry,
 ) -> Result<(), FrameError> {
-    let refuse = |reason: String| FrameError::FeaturePreparation {
-        feature: "opaque box copy",
-        reason,
-    };
+    check_target(target, destination, validated_entry)?;
+    check_attachment(context, destination, validated_entry)?;
+    check_source(context, destination, source, validated_entry)
+}
+
+/// The live target is the validated entry's single-sample colour, without a depth.
+fn check_target(
+    target: &PassTarget,
+    destination: &BoxCopyDestination,
+    validated_entry: PassEntry,
+) -> Result<(), FrameError> {
     if target.entry() != validated_entry {
         return Err(refuse(format!(
             "the live entry {} is not the validated entry {validated_entry}",
@@ -240,6 +257,16 @@ fn check_live(
     if target.depth_format().is_some() {
         return Err(refuse("the live destination attaches a depth".to_owned()));
     }
+    Ok(())
+}
+
+/// The live pass attaches the backing of the validated declaration.
+fn check_attachment(
+    context: &PrepareContext<'_>,
+    destination: &BoxCopyDestination,
+    validated_entry: PassEntry,
+) -> Result<(), FrameError> {
+    let expected = destination.extent;
     let view = context
         .resource(destination.declaration.layer(0))
         .map_err(|_| refuse("the frame lends no view of the validated destination".to_owned()))?;
@@ -263,6 +290,16 @@ fn check_live(
             "the live pass attaches a different backing than the validated destination".to_owned(),
         ));
     }
+    Ok(())
+}
+
+/// The live entry samples the frame's opaque colour snapshot and nothing else.
+fn check_source(
+    context: &PrepareContext<'_>,
+    destination: &BoxCopyDestination,
+    source: &SnapshotImage,
+    validated_entry: PassEntry,
+) -> Result<(), FrameError> {
     let reads = context.sampled_reads(validated_entry)?;
     if reads.len() != 1 || reads[0].range().mips != (0..1) || reads[0].range().layers != (0..1) {
         return Err(refuse(
@@ -290,6 +327,23 @@ fn check_live(
         return Err(refuse("the live source is multisampled".to_owned()));
     }
     Ok(())
+}
+
+/// The fragment stage reads the opaque colour snapshot at set 0, binding 0.
+fn fragment_declarations() -> StageDeclarations {
+    StageDeclarations {
+        resources: ResourceLayout::new(vec![ResourceBinding {
+            at: BindingAddress { set: 0, binding: 0 },
+            source: BindingSource::Engine(EngineSemantic::named("opaque box copy source")),
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            kind: ResourceKind::Texture {
+                dimension: wgpu::TextureViewDimension::D2,
+                sample: wgpu::TextureSampleType::Float { filterable: false },
+                multisampled: false,
+            },
+        }]),
+        constants: Vec::new(),
+    }
 }
 
 fn build_program(
@@ -325,52 +379,28 @@ fn build_program(
             },
             declarations,
         )
-        .map_err(|error| FrameError::FeaturePreparation {
-            feature: "opaque box copy",
-            reason: error.to_string(),
-        })
+        .map_err(refused)
     };
-    let fragment = StageDeclarations {
-        resources: ResourceLayout::new(vec![ResourceBinding {
-            at: BindingAddress { set: 0, binding: 0 },
-            source: BindingSource::Engine(EngineSemantic::named("opaque box copy source")),
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            kind: ResourceKind::Texture {
-                dimension: wgpu::TextureViewDimension::D2,
-                sample: wgpu::TextureSampleType::Float { filterable: false },
-                multisampled: false,
-            },
-        }]),
-        constants: Vec::new(),
-    };
+    let fragment = fragment_declarations();
     let external = runtime
         .external_set(fragment.resources.clone())
-        .map_err(|error| FrameError::FeaturePreparation {
-            feature: "opaque box copy",
-            reason: error.to_string(),
-        })?;
+        .map_err(refused)?;
     let program = runtime
         .graphics_program_in(
             &stage("vs", StageKind::Vertex, StageDeclarations::default())?,
             &stage("fs", StageKind::Fragment, fragment)?,
             std::slice::from_ref(&external),
         )
-        .map_err(|error| FrameError::FeaturePreparation {
-            feature: "opaque box copy",
-            reason: error.to_string(),
-        })?;
+        .map_err(refused)?;
     Ok((program, external))
 }
 
+/// Checks the pass against its declaration and answers the destination extent.
 fn validate(
     build: &GameBuild<'_>,
     spec: &GamePassSpec,
     declaration: &TargetDeclaration,
-) -> Result<(), FrameError> {
-    let refuse = |reason: &str| FrameError::FeaturePreparation {
-        feature: "opaque box copy",
-        reason: reason.to_owned(),
-    };
+) -> Result<[u32; 2], FrameError> {
     if spec.place != GamePlace::AfterOpaqueSnapshots {
         return Err(refuse(
             "the pass must sit at AfterOpaqueSnapshots, after the snapshot writers",
@@ -412,10 +442,8 @@ fn validate(
             "the destination is a single-layer, single-mip Rgba16Float target",
         ));
     }
-    if output_extent(declaration.extent, build.frame.size).is_none() {
-        return Err(refuse("the destination extent is not HalfFrame or Frame"));
-    }
-    Ok(())
+    output_extent(declaration.extent, build.frame.size)
+        .ok_or_else(|| refuse("the destination extent is not HalfFrame or Frame"))
 }
 
 #[cfg(test)]

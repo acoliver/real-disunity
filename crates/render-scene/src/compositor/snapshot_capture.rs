@@ -107,7 +107,7 @@ impl FrameRenderer {
         };
         let mut planned = stock_plan::plan_frame(device, parts, &environment, &authored)?;
         let (schedule, views) = (planned.schedule.clone(), planned.views.clone());
-        self.publish_game_snapshots(schedule.request);
+        self.publish_game_snapshots(schedule.request)?;
         let mut combined = planned.features(features);
         frozen::encode_frozen_plan(
             &mut self.chain,

@@ -194,8 +194,10 @@ impl ReflectedBlock {
             })
         })?;
         Ok(bytes
-            .chunks_exact(4)
-            .map(|chunk| u32::from_ne_bytes(chunk.try_into().expect("four bytes")))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|word| u32::from_ne_bytes(*word))
             .collect())
     }
     pub fn has(&self, path: &str) -> bool {
@@ -256,26 +258,9 @@ fn resolve_parts(
         ty = member.ty;
         offset += member.offset as usize;
         if let Some(index) = index {
-            let TypeInner::Array { base, size, stride } = module.types[ty].inner else {
-                return Err(BlockError::InvalidIndex {
-                    block: block.into(),
-                    path: path.into(),
-                });
-            };
-            let ArraySize::Constant(count) = size else {
-                return Err(BlockError::RuntimeArray {
-                    block: block.into(),
-                    path: path.into(),
-                });
-            };
-            if index >= count.get() as usize {
-                return Err(BlockError::IndexOutOfBounds {
-                    block: block.into(),
-                    path: path.into(),
-                });
-            }
-            offset += index * stride as usize;
-            ty = base;
+            let (element, start) = array_element(module, ty, index, block, path)?;
+            offset += start;
+            ty = element;
         }
     }
     if matches!(
@@ -291,6 +276,35 @@ fn resolve_parts(
         });
     }
     Ok((ty, offset))
+}
+
+/// The element type of the constant-size array `ty` and the byte offset of element `index`.
+fn array_element(
+    module: &Module,
+    ty: Handle<naga::Type>,
+    index: usize,
+    block: &str,
+    path: &str,
+) -> Result<(Handle<naga::Type>, usize), BlockError> {
+    let TypeInner::Array { base, size, stride } = module.types[ty].inner else {
+        return Err(BlockError::InvalidIndex {
+            block: block.into(),
+            path: path.into(),
+        });
+    };
+    let ArraySize::Constant(count) = size else {
+        return Err(BlockError::RuntimeArray {
+            block: block.into(),
+            path: path.into(),
+        });
+    };
+    if index >= count.get() as usize {
+        return Err(BlockError::IndexOutOfBounds {
+            block: block.into(),
+            path: path.into(),
+        });
+    }
+    Ok((base, index * stride as usize))
 }
 
 fn field_words(module: &Module, ty: Handle<naga::Type>) -> Option<usize> {

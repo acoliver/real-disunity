@@ -2,6 +2,65 @@ use super::*;
 use crate::compositor::pass_plan::{OpaqueRouting, PassPlanMut};
 use crate::water::{planning, snapshots};
 
+/// An opaque pass that writes a colour and a depth of the given names, whose views join `views`.
+fn opaque_pass(
+    device: &wgpu::Device,
+    config: FrameConfig,
+    views: &mut Vec<AttachmentView>,
+    occurrence: u32,
+    names: [&'static str; 2],
+) -> PassDeclaration {
+    let view = |name, format| {
+        let texture = crate::ssao::passes::texture(device, config.size, format);
+        AttachmentView::new(ResourceRef::new(name), &texture).unwrap()
+    };
+    let color = view(names[0], config.format);
+    let depth = view(names[1], wgpu::TextureFormat::Depth32Float);
+    let mut pass = PassDeclaration::nth(PassSlot::Opaque, occurrence);
+    pass.color = Some(crate::compositor::attachment(
+        color.resource(),
+        &color,
+        false,
+    ));
+    pass.depth = Some(crate::compositor::attachment(
+        depth.resource(),
+        &depth,
+        true,
+    ));
+    views.extend([color, depth]);
+    pass
+}
+
+/// The snapshot passes of a frame whose game reads the colour and the post-water depth.
+fn snapshot_declaration(
+    device: &wgpu::Device,
+    (config, uniform): (FrameConfig, &FrameUniform),
+    plan: PassPlanMut<'_>,
+    opaque: &OpaqueRouting<'_>,
+    before_alpha: bool,
+) -> worldrunner_render_post::FeatureDeclaration {
+    planning::snapshot_feature(
+        device,
+        &mut None,
+        planning::SnapshotFrame {
+            config,
+            uniform,
+            slot: 0,
+        },
+        plan,
+        opaque,
+        planning::snapshot_request(&[
+            ResourceRef::new(snapshots::COLOR),
+            ResourceRef::new(snapshots::POST_WATER_DEPTH),
+        ])
+        .union(planning::stock_snapshot_request(true, false, before_alpha)),
+    )
+    .unwrap()
+    .drawing
+    .unwrap()
+    .declaration
+}
+
 #[test]
 fn stock_alpha_reflections_use_stock_attachments_with_auxiliary_opaque_first() {
     let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
@@ -10,30 +69,12 @@ fn stock_alpha_reflections_use_stock_attachments_with_auxiliary_opaque_first() {
     let ssr = Ssr::new(&device, config, settings(), &mut screen).unwrap();
     let frame = frame();
     let mut views = Vec::new();
-    let mut opaque = |occurrence, names: [&'static str; 2]| {
-        let view = |name, format| {
-            let texture = crate::ssao::passes::texture(&device, config.size, format);
-            AttachmentView::new(ResourceRef::new(name), &texture).unwrap()
-        };
-        let color = view(names[0], config.format);
-        let depth = view(names[1], wgpu::TextureFormat::Depth32Float);
-        let mut pass = PassDeclaration::nth(PassSlot::Opaque, occurrence);
-        pass.color = Some(crate::compositor::attachment(
-            color.resource(),
-            &color,
-            false,
-        ));
-        pass.depth = Some(crate::compositor::attachment(
-            depth.resource(),
-            &depth,
-            true,
-        ));
-        views.extend([color, depth]);
-        pass
-    };
     let aux = ["auxiliary color", "auxiliary depth"];
     let stock = ["stock color", "stock depth"];
-    let passes = vec![opaque(1, aux), opaque(0, stock)];
+    let passes = vec![
+        opaque_pass(&device, config, &mut views, 1, aux),
+        opaque_pass(&device, config, &mut views, 0, stock),
+    ];
     for before_alpha in [false, true] {
         let mut passes = passes.clone();
         let mut views = views.clone();
@@ -51,53 +92,57 @@ fn stock_alpha_reflections_use_stock_attachments_with_auxiliary_opaque_first() {
             .schedule(&mut passes, &mut views, source.pass.entry())
             .unwrap();
         assert_receiver_producer(&passes, stock[0]);
-        let snapshot = planning::snapshot_feature(
+        let snapshot = snapshot_declaration(
             &device,
-            &mut None,
-            planning::SnapshotFrame {
-                config,
-                uniform: &frame,
-                slot: 0,
-            },
+            (config, &frame),
             PassPlanMut::new(&mut passes, &mut views),
             &opaque,
-            planning::snapshot_request(&[
-                ResourceRef::new(snapshots::COLOR),
-                ResourceRef::new(snapshots::POST_WATER_DEPTH),
-            ])
-            .union(planning::stock_snapshot_request(true, false, before_alpha)),
-        )
-        .unwrap()
-        .drawing
-        .unwrap()
-        .declaration;
-        let resolve = passes
-            .iter()
-            .find(|pass| pass.slot == reflection.resolve_slot())
-            .unwrap();
-        let source = |slot| {
-            snapshot
-                .passes
-                .iter()
-                .find(|pass| pass.slot == slot)
-                .unwrap()
-                .reads[0]
-        };
-        let depth_slot = if before_alpha {
-            PassSlot::BeforeAlphaDepth
-        } else {
-            PassSlot::AfterWaterDepth
-        };
-        assert_eq!(
-            [
-                resolve.color.as_ref().unwrap().resource,
-                source(PassSlot::AfterOpaqueSnapshot),
-                source(depth_slot)
-            ],
-            [stock[0], stock[0], stock[1]].map(ResourceRef::new),
-            "before_alpha={before_alpha}",
+            before_alpha,
+        );
+        assert_stock_sources(
+            &passes,
+            &snapshot,
+            reflection.resolve_slot(),
+            stock,
+            before_alpha,
         );
     }
+}
+
+/// The reflection resolve writes the stock colour, and the snapshots copy the stock attachments.
+fn assert_stock_sources(
+    passes: &[PassDeclaration],
+    snapshot: &worldrunner_render_post::FeatureDeclaration,
+    resolve_slot: PassSlot,
+    stock: [&'static str; 2],
+    before_alpha: bool,
+) {
+    let resolve = passes
+        .iter()
+        .find(|pass| pass.slot == resolve_slot)
+        .unwrap();
+    let source = |slot| {
+        snapshot
+            .passes
+            .iter()
+            .find(|pass| pass.slot == slot)
+            .unwrap()
+            .reads[0]
+    };
+    let depth_slot = if before_alpha {
+        PassSlot::BeforeAlphaDepth
+    } else {
+        PassSlot::AfterWaterDepth
+    };
+    assert_eq!(
+        [
+            resolve.color.as_ref().unwrap().resource,
+            source(PassSlot::AfterOpaqueSnapshot),
+            source(depth_slot)
+        ],
+        [stock[0], stock[0], stock[1]].map(ResourceRef::new),
+        "before_alpha={before_alpha}",
+    );
 }
 
 fn assert_receiver_producer(passes: &[PassDeclaration], expected: &'static str) {

@@ -291,52 +291,66 @@ impl GamePasses {
         renderer.game.engine = Some(engine.clone());
         let shared = SharedTextures::default();
         for factory in &self.factories {
-            let resources =
-                GameResources::new(context.device(), context.submission(), shared.clone());
-            resources.install_target_store(store.clone());
-            renderer.game.resources.push(resources.clone());
-            let reservation = factory.snapshot_reads();
-            let build = |targets: GameTargets| GameBuild {
-                context,
-                resources: resources.clone(),
-                frame,
-                targets: targets.with_snapshot_reads(factory.snapshot_reads()),
-                camera: renderer.game_camera.clone(),
-                terrain: renderer.game_terrain.clone(),
-                shadows: renderer.game.shadows.clone(),
-                occlusion: renderer.game.occlusion.clone(),
-                environment: renderer.game.environment.clone(),
-                scene_textures: renderer.game_textures.clone(),
-                scene_meshes: renderer.game.meshes.clone(),
-                engine: engine.charged_to(&resources),
-                snapshots: renderer.game.snapshots.clone(),
-            };
-            let prefix =
-                factory.build_depth_prefix(&build(GameTargets::for_depth_prefix(store.clone())))?;
-            let feature = factory.build(&build(GameTargets::new(store.clone())))?;
-            if let Some(prefix) = prefix {
-                renderer.chain.register_prefix(context.device(), prefix)?;
-                renderer.game.features += 1;
-            }
-            let retained_index = renderer.chain.registered_feature_count();
-            renderer.chain.register(
-                context.device(),
-                Box::new(Registered {
-                    feature,
-                    store: store.clone(),
-                }),
-            )?;
-            renderer.game.features += 1;
-            renderer.game.factories.push(InstalledFactory {
-                factory: factory.clone(),
-                reservation,
-                retained_index,
-            });
+            install_factory(renderer, context, factory, &store, &engine, &shared)?;
         }
         renderer.game.store = Some(store);
         renderer.game.snapshot_reads = self.snapshot_reads();
         Ok(())
     }
+}
+
+/// Builds the features of one `factory` for the generation `store` belongs to and registers them
+/// on `renderer`.
+fn install_factory(
+    renderer: &mut FrameRenderer,
+    context: &GpuContext,
+    factory: &Arc<dyn GameFeatureFactory>,
+    store: &Arc<TargetStore>,
+    engine: &EngineConstants,
+    shared: &SharedTextures,
+) -> Result<(), PostError> {
+    let frame = renderer.targets().config();
+    let resources = GameResources::new(context.device(), context.submission(), shared.clone());
+    resources.install_target_store(store.clone());
+    renderer.game.resources.push(resources.clone());
+    let reservation = factory.snapshot_reads();
+    let build = |targets: GameTargets| GameBuild {
+        context,
+        resources: resources.clone(),
+        frame,
+        targets: targets.with_snapshot_reads(factory.snapshot_reads()),
+        camera: renderer.game_camera.clone(),
+        terrain: renderer.game_terrain.clone(),
+        shadows: renderer.game.shadows.clone(),
+        occlusion: renderer.game.occlusion.clone(),
+        environment: renderer.game.environment.clone(),
+        scene_textures: renderer.game_textures.clone(),
+        scene_meshes: renderer.game.meshes.clone(),
+        engine: engine.charged_to(&resources),
+        snapshots: renderer.game.snapshots.clone(),
+    };
+    let prefix =
+        factory.build_depth_prefix(&build(GameTargets::for_depth_prefix(store.clone())))?;
+    let feature = factory.build(&build(GameTargets::new(store.clone())))?;
+    if let Some(prefix) = prefix {
+        renderer.chain.register_prefix(context.device(), prefix)?;
+        renderer.game.features += 1;
+    }
+    let retained_index = renderer.chain.registered_feature_count();
+    renderer.chain.register(
+        context.device(),
+        Box::new(Registered {
+            feature,
+            store: store.clone(),
+        }),
+    )?;
+    renderer.game.features += 1;
+    renderer.game.factories.push(InstalledFactory {
+        factory: factory.clone(),
+        reservation,
+        retained_index,
+    });
+    Ok(())
 }
 
 /// What the game inventory installed on one renderer generation.

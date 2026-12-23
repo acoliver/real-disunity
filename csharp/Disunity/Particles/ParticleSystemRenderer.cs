@@ -53,6 +53,6 @@ public sealed class ParticleSystemRenderer : Renderer
     internal override void CopyManagedState(NativeComponent source, Func<Object, Object> remap)
     {
         base.CopyManagedState(source, remap);
-        _settings.CopyFrom(((ParticleSystemRenderer)source)._settings);
+        _settings.CopyFrom(((ParticleSystemRenderer)source)._settings, remap);
     }
 }

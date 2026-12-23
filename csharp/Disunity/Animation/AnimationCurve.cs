@@ -126,6 +126,13 @@ public class AnimationCurve : IEquatable<AnimationCurve>
         rotationOrder = other.rotationOrder;
     }
 
+    internal AnimationCurve Copy()
+    {
+        var copy = new AnimationCurve();
+        copy.CopyFrom(this);
+        return copy;
+    }
+
     public override bool Equals(object? o) => o is AnimationCurve other && Equals(other);
 
     public bool Equals(AnimationCurve? other) =>

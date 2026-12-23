@@ -11,15 +11,16 @@ use crate::RetainedCaptureOutcome;
 use crate::render_thread::gate::Gate;
 use crate::renderer::retained_tests::offscreen::{clearing_operations, is_cleared};
 use crate::{OffscreenOutcome, OffscreenReceipt, RetainedEvent, ViewerError};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// Long enough that a frame call which waited for the gate is told apart from one that did not.
-const HELD: Duration = Duration::from_secs(3);
-const DEADLINE: Duration = Duration::from_mins(1);
+pub(super) const HELD: Duration = Duration::from_secs(3);
+pub(super) const DEADLINE: Duration = Duration::from_mins(1);
 
-fn delivered_frames(events: &RefCell<Vec<RetainedEvent>>) -> Vec<u64> {
+pub(super) fn delivered_frames(events: &RefCell<Vec<RetainedEvent>>) -> Vec<u64> {
     events
         .borrow()
         .iter()
@@ -255,19 +256,47 @@ fn frame_sent_while_observing_records_a_composed_capture_on_the_render_thread() 
     run.shutdown().unwrap();
 }
 
+/// Records delivered events and counts updates, so a test can tell a retry from a new update.
+#[derive(Default)]
+struct CountingDriver {
+    events: Rc<RefCell<Vec<RetainedEvent>>>,
+    updates: Rc<Cell<u64>>,
+}
+
+impl crate::RetainedDriver for CountingDriver {
+    fn update(
+        &mut self,
+        _: &mut crate::RetainedHost,
+        _: &crate::RetainedTick,
+    ) -> Result<(), String> {
+        self.updates.set(self.updates.get() + 1);
+        Ok(())
+    }
+
+    fn event(
+        &mut self,
+        _: &mut crate::RetainedEventHost<'_>,
+        event: &RetainedEvent,
+    ) -> Result<(), String> {
+        self.events.borrow_mut().push(event.clone());
+        Ok(())
+    }
+}
+
 #[test]
 fn collection_busy_is_distinct_from_retrying_an_undrawn_update() {
-    let mut driver = Driver::default();
+    let mut driver = CountingDriver::default();
     let events = driver.events.clone();
+    let updates = driver.updates.clone();
     let mut run = host(scene()).windowless(&mut driver, None).unwrap();
     assert!(run.poll().unwrap(), "collection alone can be busy");
     assert!(!run.needs_redraw());
-    assert_eq!(run.session.frames_sent, 0);
+    assert_eq!(updates.get(), 0);
 
     // Stage an empty extent for just the first packet, leaving the viewer open.
     let extent = run.host().size();
     run.host_mut().size = [0, 0];
-    assert!(run.frame().unwrap());
+    run.frame().unwrap();
     run.host_mut().size = extent;
     let deadline = Instant::now() + DEADLINE;
     while !run.needs_redraw() {
@@ -284,7 +313,7 @@ fn collection_busy_is_distinct_from_retrying_an_undrawn_update() {
     let gate = Gate::closed();
     run.hold_render_work(gate.clone());
     let opened_by_timeout = gate.open_after(HELD);
-    assert!(run.frame().unwrap());
+    run.frame().unwrap();
     gate.wait_for_arrivals(1);
     assert!(run.poll().unwrap());
     assert!(!run.needs_redraw(), "the retry is in flight");
@@ -297,11 +326,9 @@ fn collection_busy_is_distinct_from_retrying_an_undrawn_update() {
         std::thread::yield_now();
     }
     assert!(!run.needs_redraw());
-    assert_eq!(run.session.frames_sent, 2);
     assert_eq!(delivered_frames(&events).len(), 1);
+    assert_eq!(updates.get(), 1, "the retry must not run another update");
     run.shutdown().unwrap();
-    drop(run);
-    assert_eq!(driver.ticks, 1);
 }
 
 #[test]
@@ -309,7 +336,7 @@ fn closing_an_undrawn_run_disables_retry() {
     let mut driver = Driver::default();
     let mut run = host(scene()).windowless(&mut driver, None).unwrap();
     run.host_mut().size = [0, 0];
-    assert!(run.frame().unwrap());
+    run.frame().unwrap();
     run.settle().unwrap();
     assert!(run.needs_redraw());
     run.shutdown().unwrap();

@@ -223,10 +223,19 @@ pub use smaa::{SmaaEdgeDetection, SmaaPreset, SmaaSettings};
 pub use taa::{TAA_UNIFORM_BYTES, TaaSettings, TaaUniform};
 pub use temporal_block::{TEMPORAL_BLOCK_BYTES, TemporalBlock};
 pub use temporal_camera::{TEMPORAL_CAMERA_BYTES, TemporalCamera};
+mod integer_2d;
+#[cfg(test)]
+mod integer_2d_tests;
+pub use integer_2d::{
+    BlendDivisor, Integer2dError, Layer, LayerCompositePass, MAX_LAYERS, MAX_SPRITE_WORK,
+    MAX_SPRITES, Sprite, SpriteMode, SpriteStampPass,
+};
 mod native_rcas;
 mod tone_map;
 pub use native_rcas::{NativeRcasSettings, RcasDomain};
 mod upscale;
+mod xbr;
+pub use xbr::{XBR_FACTORS, XBR_UNIFORM_BYTES, XbrFrame, XbrUpscale, xbr_scale};
 mod upscale_temporal;
 pub use hdr_post::{AdaptiveExposure, Bloom, HdrPostSettings, histogram_bin};
 #[cfg(test)]

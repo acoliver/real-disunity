@@ -214,6 +214,7 @@ pub enum SceneObjectEdit {
     Add { id: ObjectId, object: SceneObject },
     Replace { id: ObjectId, object: SceneObject },
     Remove(ObjectId),
+    SetVisible { id: ObjectId, visible: bool },
 }
 
 /// Native retained directional-shadow reception for the existing resident scene.
@@ -425,6 +426,8 @@ pub struct RetainedHost {
     pub(crate) remote_failure: Option<ViewerError>,
     /// Capture notifications the renderer handed over, not yet delivered to the driver.
     pub(crate) capture_events: std::collections::VecDeque<capture::CaptureEvent>,
+    /// Main's counts of the captures it requested.
+    pub(crate) capture_counts: capture::CaptureCounts,
     /// The latest submitted frame's statistics, which main builds from the frame's result.
     pub(crate) statistics: Option<RetainedFrameStatistics>,
     /// The generation whose first presented drawable main asked for, until its outcome arrives.
@@ -449,6 +452,8 @@ pub struct RetainedHost {
     initial_content: Option<startup::Supplier>,
     pub(crate) options: ViewerOptions,
     objects: BTreeMap<ObjectId, SceneObject>,
+    /// Explicit hidden states; absent IDs are visible.
+    visible: BTreeMap<ObjectId, bool>,
     /// `scene`'s object list predates edits to `objects`; see `materialize_objects`.
     objects_stale: bool,
     decals: BTreeMap<u64, worldrunner_render_plan::SceneDecal>,
@@ -561,6 +566,12 @@ impl RetainedHost {
     pub fn object(&self, id: ObjectId) -> Option<SceneObject> {
         self.objects.get(&id).copied()
     }
+
+    #[cfg(test)]
+    pub(crate) fn visible_for_test(&self, id: ObjectId) -> bool {
+        self.visible.get(&id).copied().unwrap_or(true)
+    }
+
     pub fn size(&self) -> [u32; 2] {
         self.size
     }

@@ -105,6 +105,7 @@ fn edits(world: &mut World, ids: &mut ObjectIdMap) -> Vec<Edit> {
         SceneObjectEdit::Add { id, object } => Edit::Add(id, object),
         SceneObjectEdit::Replace { id, object } => Edit::Replace(id, object),
         SceneObjectEdit::Remove(id) => Edit::Remove(id),
+        SceneObjectEdit::SetVisible { .. } => unreachable!(),
     })
     .collect()
 }

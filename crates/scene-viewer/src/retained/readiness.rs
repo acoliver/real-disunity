@@ -105,6 +105,7 @@ pub(crate) struct Preparation {
     pub scene: Option<mpsc::Receiver<Result<PreparedScene, ViewerError>>>,
     pub ids: Vec<ObjectId>,
     pub decal_ids: Vec<u64>,
+    pub visibility: BTreeMap<ObjectId, bool>,
     pub metadata: SceneReadiness,
     pub(super) dependencies: Dependencies,
     /// The prepared bytes of an in-place resource edit, until publication uploads them.
@@ -438,6 +439,11 @@ impl RetainedHost {
             scene,
             ids,
             decal_ids,
+            visibility: if replacement {
+                BTreeMap::new()
+            } else {
+                self.visible.clone()
+            },
             edit: None,
         });
         self.queued.push_back(Queued {

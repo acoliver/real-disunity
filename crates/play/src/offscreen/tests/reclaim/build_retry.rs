@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::offscreen::adapter::{Reclaiming, build_for};
-use worldrunner_render_program::unity::offscreen::BuildKind;
+use worldrunner_render_program::unity::offscreen::BuildOffer;
 
 impl Room {
     /// Maps the snapshot, makes room for its render textures as the host does and builds it,
@@ -36,7 +36,7 @@ impl Room {
             &mut self.runtime,
             &self.device.2,
             &mut adapted,
-            BuildKind::Ordinary,
+            BuildOffer::default(),
             reclaiming.then_some(Reclaiming {
                 adapter: &mut self.adapter,
                 settling: Settling::Wait,

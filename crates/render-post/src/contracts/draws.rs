@@ -137,18 +137,24 @@ impl CheckedDraw {
         )
     }
 
-    /// Whether this checked draw has indexed elements, instances and a nonempty write mask at `slot`.
-    /// An indirect draw counts: its instance count is unknown, so it may write.
-    pub fn has_indexed_color_write(&self, slot: usize) -> bool {
-        self.data.geometry.index.is_some()
-            && self.data.geometry.elements.start < self.data.geometry.elements.end
-            && self.data.geometry.instances.start < self.data.geometry.instances.end
+    /// Whether this draw may write colour at `slot`: it has elements, instances and a nonempty
+    /// write mask there. An indirect draw counts: its instance count is unknown, so it may write.
+    #[must_use]
+    pub fn may_write_color(&self, slot: usize) -> bool {
+        !self.data.geometry.elements.is_empty()
+            && !self.data.geometry.instances.is_empty()
             && self
                 .data
                 .targets
                 .get(slot)
                 .and_then(Option::as_ref)
                 .is_some_and(|target| !target.write_mask.is_empty())
+    }
+
+    /// Whether this checked draw is indexed and [`may_write_color`](Self::may_write_color) at
+    /// `slot`.
+    pub fn has_indexed_color_write(&self, slot: usize) -> bool {
+        self.data.geometry.index.is_some() && self.may_write_color(slot)
     }
 
     /// Attests the fixed atlas draw contract from this packet's original descriptor and geometry.

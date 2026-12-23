@@ -685,6 +685,7 @@ Neither consumer needs the adapter feature in production.
 `AdmittedOffscreen::texture_writer` resolves the final checked writer of a texture mip and layer, including the admitted operation index.
 `export_writer` additionally requires the exact resource/texture export.
 A discarded final write has no export writer.
+`OffscreenOperations::writes_contents` answers before admission whether the built operations leave new contents in a mip and layer, by the same rule (`render-post`'s `writes_texture_contents`), and `OffscreenOperations::export` refuses a cell they do not.
 `ids`, `layers` and `sampler` (mesh, texture and shader ids, property layers and sampler states) are neutral too.
 
 For a standalone target diagnostic, call `OffscreenOperations::diagnostic_external_keys` before admission to include the staging buffers that the host reads after submission.

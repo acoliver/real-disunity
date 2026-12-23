@@ -44,7 +44,6 @@ use super::pixels::{self, Copied, PixelAnswer, Wanted};
 use super::probe::{BeforeDispatch, Probe};
 #[cfg(test)]
 use super::screen::ScreenImage;
-use super::screen::writes_screen;
 use super::sink::BufferSink;
 use super::trace::WorkTrace;
 use super::{AuthoredProducerRequest, FrameWork};
@@ -578,6 +577,12 @@ impl OffscreenHost {
         built: Result<BuiltOperations, Refusal>,
         raster_candidates: Vec<(worldrunner_render_program::ids::TextureId, wgpu::Texture)>,
     ) -> Result<FrameBuild, Refusal> {
+        let built = built.and_then(|built| -> Result<_, Refusal> {
+            let writes = built
+                .operations
+                .writes_contents(ids::screen_color(), 0, 0)?;
+            Ok((built, writes))
+        });
         if let (Some(context), Some(ordinals)) = (
             &mut adapted.report.raster_origin,
             adapted.record_ordinals.as_ref(),
@@ -591,10 +596,10 @@ impl OffscreenHost {
         }
         let error = built.as_ref().err().map(|r| r.error.to_string());
         self.note("frame", live_before, &adapted.report, error);
-        self.frame_writes_screen = built.is_ok() && writes_screen(&adapted.frame.records);
+        self.frame_writes_screen = matches!(built, Ok((_, true)));
         let report = self.adapter.recycle_frame(adapted);
         Ok(FrameBuild {
-            built: Some(built?),
+            built: Some(built?.0),
             report,
             raster_candidates,
         })

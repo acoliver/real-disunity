@@ -30,6 +30,7 @@ fn draw(order: i32, hierarchy: usize, clip_rect: [u32; 4]) -> UiDraw {
         sorting_layer: 2,
         sorting_order: order,
         hierarchy_order: hierarchy,
+        pop_of: None,
         clip_rect,
     }
 }

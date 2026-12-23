@@ -19,14 +19,14 @@ internal static partial class ParticleSystemTests
             Console.WriteLine("PASS: particle components load every planned value and create one renderer in either component order");
             PlayState();
             Console.WriteLine("PASS: Play, Pause, Stop, Clear and Simulate move the play state and time");
-            NoParticlesAreEmitted();
-            Console.WriteLine("PASS: Emit makes no particles and GetParticles returns 0; SetParticles particles come back");
+            EmittedAndSetParticles();
+            Console.WriteLine("PASS: Emit adds particles and GetParticles returns them; SetParticles particles come back");
             ParticleMembers();
             Console.WriteLine("PASS: Particle members, GetCurrentSize and GetCurrentColor follow the size and color modules");
             Attach();
             Console.WriteLine("PASS: AddComponent<ParticleSystem> brings its renderer, once; the renderer stores its settings");
             Cloning();
-            Console.WriteLine("PASS: Instantiate copies module values, particles and renderer settings");
+            Console.WriteLine("PASS: Instantiate copies module values and renderer settings");
             ClonesOwnTheirValues();
             Console.WriteLine("PASS: a clone owns its curves, gradients and bursts and remaps its custom simulation space");
             PlayOnAwake();
@@ -171,16 +171,18 @@ internal static partial class ParticleSystemTests
         return p;
     }).ToArray();
 
-    private static void NoParticlesAreEmitted()
+    private static void EmittedAndSetParticles()
     {
         var system = NewSystem();
+        var emission = system.emission;
+        emission.enabled = false;
         system.Play();
         system.Emit(25);
         system.Simulate(3f, false, false);
-        Expect.Equal(0, system.particleCount, "nothing is emitted");
+        Expect.Equal(25, system.particleCount, "Emit adds particles that live on");
         var buffer = Sample(4);
-        Expect.Equal(0, system.GetParticles(buffer), "GetParticles returns 0");
-        Expect.Near(3f, buffer[3].position.x, "the buffer is left as it was");
+        Expect.Equal(4, system.GetParticles(buffer), "GetParticles fills the buffer");
+        Expect.Near(0f, buffer[3].position.x, "the buffer holds emitted particles");
         Expect.Throws<ArgumentOutOfRangeException>(() => system.Emit(-1), "negative emit");
 
         system.SetParticles(Sample(3));
@@ -192,8 +194,11 @@ internal static partial class ParticleSystemTests
         Expect.Equal(1, system.GetParticles(back, 5, 2), "GetParticles honors offset");
         Expect.Near(2f, back[0].position.x, "the offset particle lands first");
         Expect.That(system.IsAlive(), "a stopped system with particles is alive");
+        var lasting = Sample(3);
+        for (var i = 0; i < lasting.Length; i++) lasting[i].remainingLifetime = 5f;
+        system.SetParticles(lasting);
         system.Simulate(2f, false, false);
-        Expect.Equal(3, system.particleCount, "particles do not age");
+        Expect.Equal(3, system.particleCount, "Simulate keeps particles within their lifetime");
         system.SetParticles(Sample(2), 2, 1);
         Expect.Equal(3, system.particleCount, "an offset keeps the first particles and appends");
         var main = system.main;
@@ -294,7 +299,7 @@ internal static partial class ParticleSystemTests
         Expect.That(!ReferenceEquals(copy, system), "the clone has its own system");
         Expect.Near(7f, copy.main.duration, "the clone has the duration");
         Expect.Equal(33, copy.main.maxParticles, "the clone has maxParticles");
-        Expect.Equal(2, copy.particleCount, "the clone has the particles");
+        Expect.Equal(0, copy.particleCount, "the clone has no particles");
         var copyMain = copy.main;
         copyMain.duration = 1f;
         Expect.Near(7f, system.main.duration, "the clone's values are its own");

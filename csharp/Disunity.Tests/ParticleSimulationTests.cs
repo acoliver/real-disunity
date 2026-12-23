@@ -1,8 +1,8 @@
 using Disunity.Hosting;
 using UnityEngine;
 
-/// <summary>ParticleSystem simulation: birth, emission over time, bursts, ageing, movement, death and the step the
-/// host runs once a frame.</summary>
+/// <summary>ParticleSystem simulation: birth, emission over time, bursts, ageing, movement, death, the step the
+/// host runs once a frame, prewarm, Emit, Simulate and what a clone starts with.</summary>
 internal static class ParticleSimulationTests
 {
     [ManagedTest("ParticleSimulationTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 282)]
@@ -25,12 +25,30 @@ internal static class ParticleSimulationTests
             AFinishedSystemStops, PlayAfterStopStartsTheEmissionAgain, InactiveAndDestroyedSystemsAreNotStepped,
             ForceUpdateCanvasesDoesNotAdvance,
         ];
+        Action[] starts =
+        [
+            APrewarmedSystemStartsAfterOneDuration, APrewarmStepsByTheFixedStep, APrewarmFiresABurstAtZeroOnce,
+            APrewarmIgnoresTheStartDelay, ASystemThatDoesNotLoopIgnoresPrewarm, APrewarmKeepsLiveParticles,
+            ResumingDoesNotPrewarm, PlayOnAwakePrewarms, ReactivationClearsTheEmission,
+        ];
+        Action[] calls =
+        [
+            EmitAddsParticlesAtOnce, SimulateAdvancesAStoppedAndAPausedSystem, SimulateWithRestartRepeats,
+            SimulateReturnsToANewSystemsFirstSeed, SimulateStepsByTheFixedStepWhenAsked,
+        ];
+        Action[] clones = [ACloneStartsWithoutRuntimeState, AClonesSeedIsItsOwn, ACloneIsPrewarmed];
         InWorlds(births);
         Console.WriteLine("PASS: particles are born with their start values, age, move and die");
         InWorlds(emission);
         Console.WriteLine("PASS: rate, bursts, limit, delay and duration emit the expected particles from a seeded generator");
         InWorlds(frames);
         Console.WriteLine("PASS: each frame steps the active particle systems once");
+        InWorlds(starts);
+        Console.WriteLine("PASS: Play and play on awake start a system alike, with prewarm for a looping one");
+        InWorlds(calls);
+        Console.WriteLine("PASS: Emit adds particles at once and Simulate steps a system in any play state");
+        InWorlds(clones);
+        Console.WriteLine("PASS: a clone starts fresh from its source's settings");
     }
 
     private static void InWorlds(Action[] tests)
@@ -249,6 +267,21 @@ internal static class ParticleSimulationTests
         SetBursts(never, new ParticleSystem.Burst(0f, 5f, 1, 0f, 0f));
         never.Step(1f);
         Expect.Equal(0, never.particleCount, "a burst with probability 0 does not fire");
+
+        Expect.Equal(6, BurstAfterOneSecond(new ParticleSystem.Burst(0.1f, 2f, 3, 0f, 1f)),
+            "a counted burst with no interval fires every repeat at its time");
+        Expect.Equal(1, BurstAfterOneSecond(new ParticleSystem.Burst(0f, 1f, 0, 0f, 1f)),
+            "an endless burst with no interval fires once a cycle");
+        Expect.Equal(1, BurstAfterOneSecond(new ParticleSystem.Burst(0f, 1f, 0, 1e-30f, 1f)),
+            "an endless burst with a tiny interval fires once a cycle");
+    }
+
+    private static int BurstAfterOneSecond(in ParticleSystem.Burst burst)
+    {
+        var system = NewSystem(0f, 100f);
+        SetBursts(system, burst);
+        system.Step(1f);
+        return system.particleCount;
     }
 
     private static void StartDelayHoldsBackEmission()
@@ -305,10 +338,12 @@ internal static class ParticleSimulationTests
     {
         system.Step(0.5f);
         system.Step(0.75f);
-        return Particles(system).Select(p =>
-            $"{p.randomSeed} {p.startLifetime} {p.remainingLifetime} {p.position.z} {p.velocity.z} {p.startSize} {p.rotation} {p.startColor.r}")
-            .ToArray();
+        return Snapshot(system);
     }
+
+    private static string[] Snapshot(ParticleSystem system) => Particles(system).Select(p =>
+        $"{p.randomSeed} {p.startLifetime} {p.remainingLifetime} {p.position.z} {p.velocity.z} {p.startSize} {p.rotation} {p.startColor.r}")
+        .ToArray();
 
     private static void EqualSeedsGiveEqualParticles()
     {
@@ -469,5 +504,243 @@ internal static class ParticleSimulationTests
         Canvas.ForceUpdateCanvases();
         Expect.Equal(2, system.particleCount, "ForceUpdateCanvases does not emit");
         Expect.Near(0.25f, system.time, "ForceUpdateCanvases does not advance a system");
+    }
+
+    /// <summary>A looping system with prewarm and a duration of 1 s.</summary>
+    private static ParticleSystem Prewarmed(float rate, float lifetime)
+    {
+        var system = NewSystem(rate, lifetime);
+        SetCycle(system, 1f, true);
+        var main = system.main;
+        main.prewarm = true;
+        return system;
+    }
+
+    /// <summary>A rate that rises from 0 to 20 over the cycle. One step of a whole cycle reads it as 0.</summary>
+    private static void SetRisingRate(ParticleSystem system)
+    {
+        var emission = system.emission;
+        emission.rateOverTime = new ParticleSystem.MinMaxCurve(20f, AnimationCurve.Linear(0f, 0f, 1f, 1f));
+    }
+
+    private static void APrewarmedSystemStartsAfterOneDuration()
+    {
+        var system = Prewarmed(10.5f, 100f);
+        system.Play();
+        Expect.Equal(10, system.particleCount, "Play prewarms a looping system with one duration of particles");
+        Expect.Near(0f, system.time, "a prewarmed system starts at time 0");
+        var ages = Particles(system).Select(p => 100f - p.remainingLifetime).ToArray();
+        Expect.That(ages.Max() > 0.85f && ages.Min() < 0.1f, $"the prewarm ages its particles, got {string.Join(",", ages)}");
+
+        var still = Prewarmed(10.5f, 100f);
+        SetCycle(still, 0f, true);
+        still.Play();
+        Expect.Equal(0, still.particleCount, "a system with a duration of 0 prewarms nothing");
+    }
+
+    private static void APrewarmStepsByTheFixedStep()
+    {
+        var system = Prewarmed(0f, 100f);
+        SetRisingRate(system);
+        system.Play();
+        Expect.Equal(9, system.particleCount, "a prewarm reads the rate at each fixed step");
+    }
+
+    private static void APrewarmFiresABurstAtZeroOnce()
+    {
+        var system = Prewarmed(0f, 100f);
+        SetCycle(system, 5f, true);
+        SetBursts(system, new ParticleSystem.Burst(0f, 3f, 1, 0f, 1f));
+        system.Play();
+        Expect.Equal(3, system.particleCount, "a prewarm ends before the next cycle's burst");
+        system.Step(0.25f);
+        Expect.Equal(6, system.particleCount, "the first step after a prewarm fires the burst at 0");
+    }
+
+    private static void APrewarmIgnoresTheStartDelay()
+    {
+        var system = Prewarmed(10.5f, 100f);
+        var main = system.main;
+        main.startDelay = 10f;
+        system.Play();
+        Expect.Equal(10, system.particleCount, "a prewarm does not wait for the start delay");
+        system.Step(0.25f);
+        Expect.Equal(13, system.particleCount, "a prewarmed system goes on emitting without a delay");
+    }
+
+    private static void ASystemThatDoesNotLoopIgnoresPrewarm()
+    {
+        var system = Prewarmed(10.5f, 100f);
+        SetCycle(system, 1f, false);
+        var main = system.main;
+        main.startDelay = 0.5f;
+        system.Play();
+        Expect.Equal(0, system.particleCount, "a system that does not loop is not prewarmed");
+        system.Step(0.25f);
+        Expect.Equal(0, system.particleCount, "a system that does not loop keeps its start delay with prewarm set");
+    }
+
+    private static void APrewarmKeepsLiveParticles()
+    {
+        var system = Prewarmed(10.5f, 100f);
+        system.SetParticles([Moving(0.5f)]);
+        system.Play();
+        Expect.Equal(11, system.particleCount, "a prewarm keeps a live particle and adds its own");
+        var held = Particles(system)[0];
+        Expect.Near(0.5f, held.remainingLifetime, "a prewarm does not age a particle that was alive");
+        Expect.Near(0f, held.position.x, "a prewarm does not move a particle that was alive");
+    }
+
+    private static void ResumingDoesNotPrewarm()
+    {
+        var system = Prewarmed(10.5f, 100f);
+        system.Play();
+        system.Clear();
+        system.Pause();
+        system.Play();
+        Expect.Equal(0, system.particleCount, "resuming a paused system does not prewarm it");
+    }
+
+    private static void PlayOnAwakePrewarms()
+    {
+        var system = Prewarmed(10.5f, 100f);
+        system.gameObject.SetActive(false);
+        system.gameObject.SetActive(true);
+        Expect.That(system.isPlaying, "activation starts the prewarmed system");
+        Expect.Equal(10, system.particleCount, "play on awake prewarms a looping system");
+    }
+
+    private static void ReactivationClearsTheEmission()
+    {
+        var system = NewSystem(2f, 100f);
+        SetCycle(system, 1f, true);
+        SetBursts(system, new ParticleSystem.Burst(0.5f, 3f, 1, 0f, 1f));
+        system.Play();
+        system.Step(0.75f);
+        system.gameObject.SetActive(false);
+        system.gameObject.SetActive(true);
+        Expect.Near(0f, system.time, "reactivation starts at time 0");
+        system.Clear();
+        system.Step(0.25f);
+        Expect.Equal(0, system.particleCount, "reactivation clears the emission fraction");
+        system.Step(0.5f);
+        Expect.Equal(4, system.particleCount, "a burst fires again after reactivation");
+    }
+
+    private static void EmitAddsParticlesAtOnce()
+    {
+        var system = NewSystem(0f, 4f);
+        var main = system.main;
+        main.maxParticles = 8;
+        system.Emit(3);
+        Expect.Equal(3, system.particleCount, "Emit adds particles to a stopped system");
+        Expect.That(system.isStopped, "Emit leaves the play state");
+        Expect.Near(4f, Particles(system)[0].remainingLifetime, "an emitted particle has its whole lifetime");
+        system.Play();
+        system.Emit(2);
+        Expect.Equal(5, system.particleCount, "Emit adds particles to a playing system");
+        system.Pause();
+        system.Emit(10);
+        Expect.Equal(8, system.particleCount, "Emit stops at maxParticles");
+    }
+
+    private static void SimulateAdvancesAStoppedAndAPausedSystem()
+    {
+        var stopped = NewSystem(10.25f, 100f);
+        stopped.Simulate(1f, false, false);
+        Expect.Equal(10, stopped.particleCount, "Simulate emits for a stopped system");
+        Expect.That(stopped.isStopped, "Simulate leaves a stopped system stopped");
+
+        var paused = NewSystem(10.25f, 100f);
+        paused.Play();
+        paused.Pause();
+        paused.Simulate(1f, false, false);
+        Expect.Equal(10, paused.particleCount, "Simulate emits for a paused system");
+        Expect.That(paused.isPaused, "Simulate leaves a paused system paused");
+        paused.Simulate(1f, false, false);
+        Expect.Equal(20, paused.particleCount, "Simulate without restart continues");
+        Expect.That(Particles(paused).Max(p => 100f - p.remainingLifetime) > 1.8f, "Simulate ages the particles");
+    }
+
+    private static void SimulateWithRestartRepeats()
+    {
+        var system = Varied(7);
+        var main = system.main;
+        main.startDelay = 0.25f;
+        SetBursts(system, new ParticleSystem.Burst(0.5f, 3f, 1, 0f, 0.5f));
+        system.Simulate(1f, false, true);
+        var first = Snapshot(system);
+        Expect.That(first.Length > 0, "Simulate with restart emits");
+        system.Simulate(1f, false, true);
+        Expect.Sequence(first, Snapshot(system), "two calls of Simulate with restart give identical particles");
+        Expect.Near(0.75f, system.time, "Simulate with restart starts the time and the start delay again");
+    }
+
+    private static void SimulateReturnsToANewSystemsFirstSeed()
+    {
+        var system = new GameObject("unseeded").AddComponent<ParticleSystem>();
+        var main = system.main;
+        main.startLifetime = new ParticleSystem.MinMaxCurve(2f, 8f);
+        system.Simulate(1f, false, true);
+        var first = Snapshot(system);
+        Expect.That(first.Length > 0, "the unseeded system emits");
+        system.Simulate(1f, false, true);
+        Expect.Sequence(first, Snapshot(system), "Simulate with restart returns to a new system's first seed");
+    }
+
+    private static void SimulateStepsByTheFixedStepWhenAsked()
+    {
+        var stepped = NewSystem(0f, 100f);
+        SetCycle(stepped, 1f, true);
+        SetRisingRate(stepped);
+        stepped.Simulate(1f, false, false, true);
+        Expect.Equal(9, stepped.particleCount, "Simulate with a fixed time step reads the rate at each step");
+        stepped.Simulate(0.05f, false, true, true);
+        Expect.Near(0.05f, stepped.time, "the fixed steps end with a shorter one");
+
+        var whole = NewSystem(0f, 100f);
+        SetCycle(whole, 1f, true);
+        SetRisingRate(whole);
+        whole.Simulate(1f, false, false, false);
+        Expect.Equal(0, whole.particleCount, "Simulate without a fixed time step takes one step");
+    }
+
+    private static ParticleSystem Clone(ParticleSystem system) =>
+        UnityEngine.Object.Instantiate(system.gameObject).GetComponent<ParticleSystem>()!;
+
+    private static void ACloneStartsWithoutRuntimeState()
+    {
+        var source = NewSystem(2f, 10f);
+        var main = source.main;
+        main.startDelay = 0.5f;
+        source.Play();
+        source.Step(1.25f);
+        var copy = Clone(source);
+        Expect.Equal(0, copy.particleCount, "a clone has no particles");
+        Expect.Near(0f, copy.time, "a clone starts at time 0");
+        copy.Step(0.5f);
+        Expect.Equal(0, copy.particleCount, "a clone waits its own start delay");
+        copy.Step(0.25f);
+        Expect.Equal(0, copy.particleCount, "a clone carries no emission fraction");
+        Expect.Equal(1, source.particleCount, "a clone leaves its source's particles");
+    }
+
+    private static void AClonesSeedIsItsOwn()
+    {
+        var source = Varied(1_000_000);
+        var copy = Clone(source);
+        source.Simulate(1f, false, true);
+        copy.Simulate(1f, false, true);
+        Expect.That(copy.particleCount > 0, "the clone emits with its settings");
+        Expect.That(!Snapshot(source).SequenceEqual(Snapshot(copy)), "a clone has a seed of its own");
+    }
+
+    private static void ACloneIsPrewarmed()
+    {
+        var source = Prewarmed(10.5f, 100f);
+        var copy = Clone(source);
+        Expect.That(copy.isPlaying, "a clone with play on awake plays");
+        Expect.Equal(10, copy.particleCount, "a clone of a looping system with prewarm is prewarmed");
+        Expect.Equal(0, source.particleCount, "cloning leaves the source unstarted");
     }
 }

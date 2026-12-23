@@ -1,6 +1,6 @@
 //! Test-only hooks of this module's types, kept out of the production impls.
 
-use super::*;
+use super::Renderer;
 
 impl Renderer {
     #[cfg(test)]

@@ -535,6 +535,19 @@ pub fn drawn(
 }
 
 #[test]
+fn the_pass_and_the_draws_are_listed_in_call_order_with_the_constants_upload_first() {
+    let mut rig = Rig::new();
+    let frame = halves(&mut rig, (1 << LEFT) | (1 << RIGHT));
+    let operations = rig.build(&frame).unwrap();
+    let names: Vec<_> = operations
+        .operations()
+        .iter()
+        .map(|operation| operation.id.stage.name)
+        .collect();
+    assert_eq!(names, ["offscreen constants", "offscreen camera"]);
+}
+
+#[test]
 fn each_camera_render_reports_the_draws_it_recorded_and_the_ones_it_left_out() {
     use worldrunner_render_program::unity::synthetic::shaders::blit_passes;
     let mut rig = Rig::new();

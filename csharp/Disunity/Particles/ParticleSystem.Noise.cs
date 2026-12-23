@@ -2,8 +2,9 @@ namespace UnityEngine;
 
 /// <summary>
 /// The noise module: a velocity read from a smooth field of position and time, in units per second in the simulation
-/// space, which is neither scaled nor turned and not accumulated into <see cref="Particle.velocity"/>. These meanings
-/// are the engine's choice and have not been checked against the original game. Each axis is a value from -1 to 1
+/// space, which the step neither scales nor turns and does not accumulate into <see cref="Particle.velocity"/>. In
+/// local space drawing therefore scales it by <see cref="ParticleScale"/>. These meanings are the engine's choice and
+/// have not been checked against the original game. Each axis is a value from -1 to 1
 /// times that axis's strength at the particle's age. The field is read at the particle's position times the frequency,
 /// moved along each axis by the scroll speed times the time the system has run since its last start, which does not
 /// wrap with the loop. Each further octave multiplies the amplitude by the octave multiplier, taken as 0 when it is

@@ -9,9 +9,10 @@ namespace UnityEngine;
 /// mode names. Hierarchy uses the object's whole scale, parents included, and Local only its own
 /// <see cref="Transform.localScale"/>. Shape uses the whole scale for the place of birth alone and scales neither
 /// velocity nor size. The whole scale is <see cref="Transform.lossyScale"/>, which holds no mirroring sign. In world
-/// space the scale is applied at birth to the offset from the object and to the start velocity. In local space the
-/// stored values stay unscaled and drawing applies <see cref="ParticleScale"/>, except for the birth place of the
-/// Shape mode. Sizes are stored unscaled in every mode.</para>
+/// space the scale is applied at birth to the offset from the object and to the start velocity. In local space
+/// drawing applies <see cref="ParticleScale"/>, so a birth is stored unscaled, except for its place in the Shape
+/// mode, and gravity and a world velocity are stored divided by that scale. Sizes are stored unscaled in every
+/// mode.</para>
 /// </summary>
 public sealed partial class ParticleSystem
 {

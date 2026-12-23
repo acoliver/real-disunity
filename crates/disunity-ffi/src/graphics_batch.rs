@@ -2,6 +2,8 @@
 //! instance data a game's shader reads from a window of a compute buffer. The call validates its
 //! pointers, decodes the names and forwards one record; the world checks the rest.
 use crate::{DisunityResult, callbacks::mutate, errors::AbiError};
+use rustc_hash::FxHashMap;
+use std::sync::Arc;
 use worldrunner_world_simulation::graphics::{
     ComputeBufferId, DrawBatch, MaterialId, OffscreenWork,
 };
@@ -55,10 +57,7 @@ unsafe fn elements<'a, T>(data: *const T, count: u32) -> Result<&'a [T], AbiErro
 
 /// The metadata of the call: each name paired with its word. The names must be as many as
 /// `count` says.
-fn metadata(lists: &Lists<'_>, count: u32) -> Result<Vec<(String, u32)>, AbiError> {
-    if count == 0 && lists.names.is_empty() {
-        return Ok(Vec::new());
-    }
+fn decode_metadata(lists: &Lists<'_>) -> Result<Vec<(String, u32)>, AbiError> {
     let names: Vec<&[u8]> = lists.names.split(|byte| *byte == 0).collect();
     if names.len() != lists.words.len() {
         return Err("a batch draw needs one metadata word for each name".into());
@@ -74,11 +73,8 @@ fn metadata(lists: &Lists<'_>, count: u32) -> Result<Vec<(String, u32)>, AbiErro
         .collect()
 }
 
-/// The pass tags of the call: the names in `tags` joined by zero bytes, none for no bytes.
-fn pass_tags(tags: &[u8]) -> Result<Vec<String>, AbiError> {
-    if tags.is_empty() {
-        return Ok(Vec::new());
-    }
+/// The pass tags of the call: the names in `tags` joined by zero bytes.
+fn decode_pass_tags(tags: &[u8]) -> Result<Vec<String>, AbiError> {
     tags.split(|byte| *byte == 0)
         .map(|tag| {
             std::str::from_utf8(tag)
@@ -86,6 +82,69 @@ fn pass_tags(tags: &[u8]) -> Result<Vec<String>, AbiError> {
                 .map_err(|_| "pass tags must be UTF-8".into())
         })
         .collect()
+}
+
+/// A decoded metadata list: each property name with its word.
+type Metadata = Arc<[(String, u32)]>;
+
+/// The metadata lists decoded for one set of names, each with the words it decoded with.
+type ByWords = Vec<(Box<[u32]>, Metadata)>;
+
+/// Most decoded lists a session keeps for each kind before it lets them all go.
+const MAX_HELD_LISTS: usize = 4096;
+
+/// The metadata and pass tag lists earlier batch draws decoded, by their raw bytes. A game sends
+/// the same names, words and tags every frame, so a call that repeats them shares the list it
+/// decoded before instead of decoding and allocating it again. Only lists that decoded are kept.
+#[derive(Debug, Default)]
+pub(crate) struct BatchLists {
+    /// By the names' bytes, each set of words with the list it decoded to.
+    metadata: FxHashMap<Box<[u8]>, ByWords>,
+    held_metadata: usize,
+    tags: FxHashMap<Box<[u8]>, Arc<[String]>>,
+}
+
+impl BatchLists {
+    /// The metadata of the call: each name paired with its word, none for no names.
+    fn metadata(&mut self, lists: &Lists<'_>, count: u32) -> Result<Metadata, AbiError> {
+        if count == 0 && lists.names.is_empty() {
+            return Ok(Arc::from([]));
+        }
+        let held = self
+            .metadata
+            .get(lists.names)
+            .and_then(|by_words| by_words.iter().find(|(words, _)| **words == *lists.words));
+        if let Some((_, list)) = held {
+            return Ok(list.clone());
+        }
+        let list: Metadata = decode_metadata(lists)?.into();
+        if self.held_metadata >= MAX_HELD_LISTS {
+            self.metadata.clear();
+            self.held_metadata = 0;
+        }
+        self.held_metadata += 1;
+        self.metadata
+            .entry(lists.names.into())
+            .or_default()
+            .push((lists.words.into(), list.clone()));
+        Ok(list)
+    }
+
+    /// The pass tags of the call, none for no bytes.
+    fn pass_tags(&mut self, tags: &[u8]) -> Result<Arc<[String]>, AbiError> {
+        if tags.is_empty() {
+            return Ok(Arc::from([]));
+        }
+        if let Some(list) = self.tags.get(tags) {
+            return Ok(list.clone());
+        }
+        let list: Arc<[String]> = decode_pass_tags(tags)?.into();
+        if self.tags.len() >= MAX_HELD_LISTS {
+            self.tags.clear();
+        }
+        self.tags.insert(tags.into(), list.clone());
+        Ok(list)
+    }
 }
 
 /// Records a draw of instances of sub-mesh `submesh` of the stored mesh `mesh`, with the
@@ -132,7 +191,7 @@ pub unsafe extern "C" fn disunity_offscreen_draw_mesh_batch(
             visible: visible?,
             tags: tags?,
         };
-        let pass_tags = pass_tags(lists.tags)?;
+        let pass_tags = s.batch_lists.pass_tags(lists.tags)?;
         if !pass_tags.is_empty() && batch.pass != -1 {
             return Err("a batch draw with pass tags has the pass -1".into());
         }
@@ -148,7 +207,7 @@ pub unsafe extern "C" fn disunity_offscreen_draw_mesh_batch(
                 buffer: ComputeBufferId::from_bits(batch.buffer),
                 offset: batch.offset,
                 size: batch.size,
-                metadata: metadata(&lists, batch.metadata_count)?,
+                metadata: s.batch_lists.metadata(&lists, batch.metadata_count)?,
                 visible: lists.visible.to_vec(),
                 pass_tags,
                 layer: batch.layer,

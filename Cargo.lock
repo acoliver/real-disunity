@@ -4726,6 +4726,8 @@ dependencies = [
 name = "worldrunner-package"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
+ "miniz_oxide 0.8.9",
  "postcard",
  "serde",
  "thiserror 2.0.21",
@@ -4819,6 +4821,7 @@ dependencies = [
  "parking_lot",
  "pollster",
  "rustc-hash 2.1.3",
+ "serde_json",
  "smallvec",
  "thiserror 2.0.21",
  "wgpu",

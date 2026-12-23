@@ -36,9 +36,11 @@ internal static class ValueReader
     /// Unity writes 2 for every curve whose ends hold their value, which is how
     /// <c>AnimationCurve.preWrapMode</c> reports <see cref="WrapMode.ClampForever"/>. Unity's other stored
     /// values are not established by any data available here, so they fail the load instead of guessing.</summary>
-    internal static WrapMode InfinityMode(int stored) => stored == 2
+    internal static WrapMode InfinityMode(int stored) => KnowsInfinityMode(stored)
         ? WrapMode.ClampForever
         : throw new FormatException($"the curve infinity mode {stored} is not one this loader knows");
+
+    internal static bool KnowsInfinityMode(int stored) => stored == 2;
 
     private static float Float(JsonElement value, string name) =>
         float.Parse(Text(value.GetProperty(name)), NumberStyles.Float, CultureInfo.InvariantCulture);

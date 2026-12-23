@@ -327,6 +327,46 @@ fn move_schedules_only_position_on_its_requested_frame() {
 }
 
 #[test]
+fn session_pointer_scripts_ignore_window_frame_limits_but_check_coordinates() {
+    let mut options = parsed(&[
+        "--player",
+        "Game_Data",
+        "--session",
+        "run.sock",
+        "--frames",
+        "1",
+        "--move",
+        "1",
+        "16",
+        "8",
+    ])
+    .unwrap();
+    super::check_pointer_scripts(&options).unwrap();
+    options.size = Some([16, 16]);
+    assert!(
+        super::check_pointer_scripts(&options)
+            .unwrap_err()
+            .contains("outside the 16x16 client")
+    );
+}
+
+#[test]
+fn session_pointer_scripts_allow_a_click_release_beyond_the_window_limit() {
+    let click = ["--frames", "1", "--click", "0", "32", "32"];
+    let player = ["--player", "Game_Data"];
+    let socket = ["--session", "run.sock"];
+    let session = parsed(&[&player[..], &socket, &click].concat()).unwrap();
+    super::check_pointer_scripts(&session).unwrap();
+    for mode in [player, socket] {
+        let ordinary = parsed(&[&mode[..], &click].concat()).unwrap();
+        assert_eq!(
+            super::check_pointer_scripts(&ordinary).unwrap_err(),
+            "pointer event at frame 1 is outside --frames 1"
+        );
+    }
+}
+
+#[test]
 fn pointer_scripts_reject_bad_coordinates_frames_and_headless_modes() {
     for args in [
         &["--move", "0", "-1", "2"][..],
@@ -544,4 +584,83 @@ fn player_guard_errors_precede_the_timing_check() {
         error, "--update-phase-timers requires a windowed --player run",
         "{error}"
     );
+}
+
+#[test]
+fn session_mode_requires_player_even_when_a_game_name_is_given() {
+    for args in [
+        &["--session", "run.sock"][..],
+        &["snake", "--session", "run.sock"][..],
+    ] {
+        let error =
+            super::play(parsed(args).expect("parses"), std::time::Instant::now()).unwrap_err();
+        assert_eq!(error, "--session requires --player", "{args:?}");
+    }
+}
+
+#[test]
+fn session_mode_rejects_screen_and_read_target_before_player_preparation() {
+    for (option, file) in [("--screen", "0:out.png"), ("--read-target", "0:0:out.png")] {
+        let args = [
+            "--player",
+            "Game_Data",
+            "--session",
+            "run.sock",
+            option,
+            file,
+        ];
+        let error =
+            super::play(parsed(&args).expect("parses"), std::time::Instant::now()).unwrap_err();
+        assert!(
+            error.contains("--session") && error.contains(option),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn session_mode_rejects_update_phase_timers_with_every_window_selector() {
+    for extra in [
+        &[][..],
+        &["--size", "64x64"][..],
+        &["--capture", "0:out.png"][..],
+        &["--key", "0:w:down"][..],
+    ] {
+        let mut args = vec![
+            "--player",
+            "Game_Data",
+            "--session",
+            "run.sock",
+            "--update-phase-timers",
+        ];
+        args.extend_from_slice(extra);
+        let arguments = parsed(&args).expect("parses");
+        assert_eq!(
+            arguments.check_update_timings().unwrap_err(),
+            "--update-phase-timers requires a windowed --player run",
+            "{extra:?}"
+        );
+    }
+}
+
+#[test]
+fn session_mode_selects_the_default_extent_without_changing_other_launches() {
+    let screen = |extra: &[&str]| {
+        let mut args = vec!["--player", "Game_Data"];
+        args.extend_from_slice(extra);
+        super::launch_screen(&parsed(&args).expect("parses"))
+    };
+    assert_eq!(screen(&[]), None);
+    assert_eq!(screen(&["--session", "run.sock"]), Some([1920, 1080]));
+    assert_eq!(
+        screen(&["--session", "run.sock", "--size", "64x32"]),
+        Some([64, 32])
+    );
+    assert_eq!(screen(&["--size", "64x32"]), Some([64, 32]));
+    assert_eq!(screen(&["--screen", "0:out.png"]), Some([1920, 1080]));
+    assert_eq!(
+        screen(&["--read-target", "0:0:out.png"]),
+        Some([1920, 1080])
+    );
+    assert_eq!(screen(&["--move", "0", "12", "15"]), Some([1920, 1080]));
 }

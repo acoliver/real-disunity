@@ -446,7 +446,7 @@ fn viewer_budget_error(what: &str, error: ViewerError) -> PlayError {
 }
 
 /// Reports what the run did, then gives its captures or the reason it failed.
-fn finish(
+pub(crate) fn finish(
     mut driver: PlayerRetainedDriver,
     ran: Result<(), PlayError>,
 ) -> Result<Vec<Capture>, PlayError> {
@@ -465,10 +465,12 @@ pub(crate) fn start_driver_for_session(
     prepared: &PreparedPlayer,
     window: &PlayerWindow,
 ) -> Result<(RetainedHost, PlayerRetainedDriver, SharedGpu), PlayError> {
-    window.validate()?;
-    let (viewer, mut driver, shared) = start_windowless(prepared, window)?;
-    driver.write_frames();
-    Ok((viewer, driver, shared))
+    // The client decides when the session ends, including for scheduled input and captures.
+    let mut scheduled = window.clone();
+    scheduled.max_frames = None;
+    scheduled.validate()?;
+    // Capture the composed UI even before the game draws a screen texture.
+    start_windowless(prepared, &scheduled)
 }
 
 fn start_windowless(

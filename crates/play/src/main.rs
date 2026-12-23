@@ -38,7 +38,7 @@ const USAGE: &str = "usage: play <snake|pong|breakout> [--size WxH] [--frames N]
        play --player <player data directory> [--scene FILE] [--frames N] [--fixed-dt MS]
             [--size WxH] [--key FRAME:KEY:down|up]... [--capture FRAME:FILE.png]... [--arg VALUE]...
             [--move FRAME X Y]... [--click FRAME X Y]... [--wheel FRAME DX DY]...
-            [--screen FRAME:FILE.png]... [--stand-ins declared|magenta]
+            [--session SOCKET] [--screen FRAME:FILE.png]... [--stand-ins declared|magenta]
             [--report-each-frame] [--update-phase-timers] [--trace-lifecycle SCRIPT] [--global NAME=v0,v1,v2,v3]...
             [--player-font NAME=FILE]... [--read-target FRAME:RECORD:FILE.png]... [--plugins DIRECTORY]...";
 
@@ -79,7 +79,8 @@ struct Arguments {
 
 impl Arguments {
     fn player_windowed(&self) -> bool {
-        self.screens.is_empty()
+        self.session_socket.is_none()
+            && self.screens.is_empty()
             && self.reads.is_empty()
             && (self.size.is_some() || !self.keys.is_empty() || !self.captures.is_empty())
     }
@@ -308,7 +309,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Arguments, String> {
 /// Pointer events also open a player window, but do not by themselves enable timers.
 fn player_is_windowed(arguments: &Arguments) -> bool {
     arguments.player_windowed()
-        || (!arguments.pointer_events.is_empty()
+        || (arguments.session_socket.is_none()
+            && !arguments.pointer_events.is_empty()
             && arguments.screens.is_empty()
             && arguments.reads.is_empty())
 }
@@ -317,20 +319,18 @@ struct PlayerRun<'a> {
     data: &'a std::path::Path,
     arguments: &'a Arguments,
     origin: std::time::Instant,
-    size: [u32; 2],
+    /// The screen the player reads as its own; `None` when nothing displays or reads it.
+    screen: Option<[u32; 2]>,
     dt: Duration,
-    screens: bool,
     windowed: bool,
 }
 
 impl PlayerRun<'_> {
-    /// Builds the run's launch, preparing the player. A windowless run that writes a screen
-    /// reads the same size a window would open at, which the player reads as its own screen.
+    /// Builds the run's launch, preparing the player.
     fn prepare(&self, scene: &str) -> Result<worldrunner_play::PreparedPlayer, String> {
         let launch = PlayerLaunch {
             arguments: &self.arguments.command_line,
-            screen: (self.windowed || self.screens || !self.arguments.reads.is_empty())
-                .then_some(self.size),
+            screen: self.screen,
             plugins: &self.arguments.plugins,
             player_fonts: &self.arguments.player_fonts,
             globals: &self.arguments.globals,
@@ -354,7 +354,7 @@ impl PlayerRun<'_> {
     ) -> PlayerWindow {
         PlayerWindow {
             title: format!("Disunity: {}", self.data.display()),
-            size: self.size,
+            size: self.screen.unwrap_or(WINDOW_SIZE),
             fixed_dt,
             max_frames: frames,
             capture_frames: BTreeSet::new(),
@@ -368,7 +368,7 @@ impl PlayerRun<'_> {
         if let Some(path) = &self.arguments.session_socket {
             return self.session(prepared, path);
         }
-        if self.screens {
+        if !self.arguments.screens.is_empty() {
             let window = self.window(
                 Some(self.arguments.frames.unwrap_or(1)),
                 &self.arguments.screens,
@@ -390,9 +390,6 @@ impl PlayerRun<'_> {
         prepared: &worldrunner_play::PreparedPlayer,
         path: &std::path::Path,
     ) -> Result<(), String> {
-        if !self.arguments.screens.is_empty() || !self.arguments.reads.is_empty() {
-            return Err("--session cannot be combined with --screen or --read-target".into());
-        }
         let session_window = self.window(None, &self.arguments.captures, self.arguments.fixed_dt);
         worldrunner_play::play_player_windowless_session(prepared, &session_window, path, self.dt)
             .map(drop)
@@ -416,7 +413,17 @@ impl PlayerRun<'_> {
     }
 }
 
-/// Starts a player's scene, `level0` unless `--scene` names another. With `--size`,
+fn launch_screen(arguments: &Arguments) -> Option<[u32; 2]> {
+    (arguments.session_socket.is_some()
+        || arguments.player_windowed()
+        || !arguments.pointer_events.is_empty()
+        || !arguments.screens.is_empty()
+        || !arguments.reads.is_empty())
+    .then_some(arguments.size.unwrap_or(WINDOW_SIZE))
+}
+
+/// Starts a player's scene, `level0` unless `--scene` names another. `--session` gives the
+/// socket client control of the windowless player. Otherwise, with `--size`,
 /// `--capture` or `--key` it plays in a window like an original game; with `--screen` it plays
 /// the same driver in a windowless host, at `--size` (else the window's default) with no display,
 /// for `--frames` frames (one by default) of `--fixed-dt` (60 Hz by default), and writes the
@@ -441,12 +448,10 @@ fn player(
         data,
         arguments,
         origin,
-        // The window opens at `--size`, else at `WINDOW_SIZE`.
-        size: arguments.size.unwrap_or(WINDOW_SIZE),
+        screen: launch_screen(arguments),
         dt: arguments
             .fixed_dt
             .unwrap_or(Duration::from_nanos(1_000_000_000 / 60)),
-        screens: !arguments.screens.is_empty(),
         windowed,
     };
     let prepared = run.prepare(arguments.scene.as_deref().unwrap_or("level0"))?;
@@ -490,6 +495,19 @@ fn check_screens(arguments: &Arguments) -> Result<(), String> {
         return Err(
             "--screen writes from a windowless run, which takes no --key, --move, --click, --wheel or --capture".into(),
         );
+    }
+    Ok(())
+}
+
+fn check_session_mode(arguments: &Arguments) -> Result<(), String> {
+    if arguments.session_socket.is_none() {
+        return Ok(());
+    }
+    if arguments.player.is_none() {
+        return Err("--session requires --player".into());
+    }
+    if !arguments.screens.is_empty() || !arguments.reads.is_empty() {
+        return Err("--session cannot be combined with --screen or --read-target".into());
     }
     Ok(())
 }
@@ -540,6 +558,7 @@ fn check_reads(arguments: &Arguments) -> Result<(), String> {
 }
 
 fn play(arguments: Arguments, origin: std::time::Instant) -> Result<(), String> {
+    check_session_mode(&arguments)?;
     arguments.check_update_timings()?;
     check_plugins(&arguments)?;
     check_screens(&arguments)?;
@@ -549,9 +568,6 @@ fn play(arguments: Arguments, origin: std::time::Instant) -> Result<(), String> 
     check_pointer_scripts(&arguments)?;
     if let Some(data) = arguments.player.clone() {
         return player(&data, &arguments, origin);
-    }
-    if arguments.update_phase_timers {
-        return Err("--update-phase-timers requires a windowed --player run".into());
     }
     let game = arguments.game.ok_or("name a game")?;
     let prepared = prepare(game, arguments.font.as_deref(), arguments.seed)
@@ -565,7 +581,9 @@ fn play(arguments: Arguments, origin: std::time::Instant) -> Result<(), String> 
 }
 
 fn check_pointer_scripts(arguments: &Arguments) -> Result<(), String> {
-    if let Some(frames) = arguments.frames
+    let session = arguments.player.is_some() && arguments.session_socket.is_some();
+    if !session
+        && let Some(frames) = arguments.frames
         && let Some(event) = arguments
             .pointer_events
             .iter()

@@ -53,7 +53,7 @@ public sealed partial class ParticleSystem : NativeComponent
 
     private void StartPlaying()
     {
-        if (_state == PlayState.Stopped) _time = 0f;
+        if (_state == PlayState.Stopped) ResetEmission();
         _state = PlayState.Playing;
     }
 

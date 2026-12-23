@@ -1,4 +1,5 @@
 use super::*;
+use std::{cell::RefCell, rc::Rc};
 use worldrunner_scene_viewer::entry_observation::{
     ColorTarget, Observation, PassEntry, PassSlot, Record, Recording, observe,
 };
@@ -372,6 +373,162 @@ fn run_stack_fixture(
     resize: bool,
     frames: &[u64],
 ) -> (Vec<Capture>, Observation) {
+    checked_captures(run_held_stack(stage, request, resize, frames, None))
+}
+
+/// Which capture's finished readback the fixture keeps back.
+#[derive(Clone, Copy, PartialEq)]
+enum Hold {
+    /// The one before the last, while its frame is drawn.
+    Earlier,
+    /// The last one, through shutdown.
+    Last,
+}
+
+impl Hold {
+    fn frame(self, last: u64) -> u64 {
+        match self {
+            Self::Earlier => last - 1,
+            Self::Last => last,
+        }
+    }
+}
+
+/// What the window script had done when it last ran.
+#[derive(Clone, Debug, Default)]
+struct Progress {
+    advanced: u64,
+    pending: Vec<u64>,
+}
+
+/// The player's driver, with the script's progress readable while the run borrows it.
+struct Watched<'a> {
+    driver: &'a mut PlayerRetainedDriver,
+    progress: Rc<RefCell<Progress>>,
+}
+
+impl Watched<'_> {
+    fn note(&self) {
+        *self.progress.borrow_mut() = Progress {
+            advanced: self.driver.script.advanced(),
+            pending: self.driver.script.pending_frames(),
+        };
+    }
+}
+
+impl RetainedDriver for Watched<'_> {
+    fn update(&mut self, host: &mut RetainedHost, tick: &RetainedTick) -> Result<(), String> {
+        let result = self.driver.update(host, tick);
+        self.note();
+        result
+    }
+
+    fn render_thread_drain(&mut self, drain: worldrunner_scene_viewer::RenderDrain) {
+        self.driver.render_thread_drain(drain);
+    }
+
+    fn render_clock(&self) -> Option<worldrunner_scene_viewer::RenderClock> {
+        self.driver.render_clock()
+    }
+
+    fn event(
+        &mut self,
+        host: &mut RetainedEventHost<'_>,
+        event: &RetainedEvent,
+    ) -> Result<(), String> {
+        let result = self.driver.event(host, event);
+        self.note();
+        result
+    }
+}
+
+fn draw_stack_frame(
+    run: &mut worldrunner_scene_viewer::WindowlessRetained<'_>,
+    authority: &SubmissionAuthority,
+    deadline: Instant,
+    frame: u64,
+) {
+    let before = authority.submitted_serial();
+    while !run.frame_settled().unwrap() {
+        assert!(Instant::now() < deadline, "frame {frame} was not submitted");
+        std::thread::yield_now();
+    }
+    let serial = before + 1;
+    assert_eq!(
+        authority.submitted_serial(),
+        serial,
+        "one enqueue for frame {frame}"
+    );
+    while !authority.settled_through(serial) {
+        run.poll_settled().unwrap();
+        assert!(Instant::now() < deadline, "frame {frame} did not complete");
+        std::thread::yield_now();
+    }
+    if !run.is_closed() {
+        run.poll().unwrap();
+    }
+}
+
+/// Waits, drawing nothing, until the script has played `frame` and holds no capture. While one is
+/// outstanding the script holds the game, so a frame drawn then would play no game frame.
+fn wait_for_script(
+    run: &mut worldrunner_scene_viewer::WindowlessRetained<'_>,
+    progress: &RefCell<Progress>,
+    deadline: Instant,
+    frame: u64,
+) {
+    while progress.borrow().advanced <= frame || !progress.borrow().pending.is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "the script did not finish frame {frame}: {:?}",
+            progress.borrow()
+        );
+        run.poll_settled().unwrap();
+        std::thread::yield_now();
+    }
+}
+
+/// Draws `frame` and waits for the script, keeping back the frame's readback as `held` asks.
+fn play_stack_frame(
+    run: &mut worldrunner_scene_viewer::WindowlessRetained<'_>,
+    authority: &SubmissionAuthority,
+    progress: &RefCell<Progress>,
+    deadline: Instant,
+    frame: u64,
+    held: Option<Hold>,
+) {
+    if held.is_some() {
+        run.hold_capture_readback(true).unwrap();
+    }
+    draw_stack_frame(run, authority, deadline, frame);
+    if held.is_some() {
+        assert_eq!(progress.borrow().pending, [frame], "not held");
+    }
+    if held == Some(Hold::Earlier) {
+        run.hold_capture_readback(false).unwrap();
+    }
+    // The last readback stays held through shutdown, so nothing can wait for it.
+    if held != Some(Hold::Last) {
+        wait_for_script(run, progress, deadline, frame);
+    }
+}
+
+/// A stack run that has shut down, before its captures are read.
+struct StackRun {
+    driver: PlayerRetainedDriver,
+    authority: SubmissionAuthority,
+    observation: Observation,
+    last: u64,
+    at_shutdown: Progress,
+}
+
+fn run_held_stack(
+    stage: &tempfile::TempDir,
+    request: PathBuf,
+    resize: bool,
+    frames: &[u64],
+    hold: Option<Hold>,
+) -> StackRun {
     let last = *frames.last().unwrap();
     let mut settings = window(frames);
     settings.max_frames = Some(last + 1);
@@ -380,35 +537,43 @@ fn run_stack_fixture(
     std::fs::rename(stage.path().join("Resources"), data.join("Resources")).unwrap();
     let (viewer, mut driver, (gpu, authority)) = start_prepared_fixture(request, &data, &settings);
     driver.terminal_frame = Some(last);
+    let progress = Rc::new(RefCell::new(Progress::default()));
+    let mut at_shutdown = Progress::default();
     let observation = observe(|| {
-        let mut run = viewer.windowless(&mut driver, Some(gpu)).unwrap();
+        let mut watched = Watched {
+            driver: &mut driver,
+            progress: Rc::clone(&progress),
+        };
+        let mut run = viewer.windowless(&mut watched, Some(gpu)).unwrap();
         let deadline = Instant::now() + Duration::from_mins(1);
         for frame in 0..=last {
-            let before = authority.submitted_serial();
-            while !run.frame_settled().unwrap() {
-                assert!(Instant::now() < deadline, "frame {frame} was not submitted");
-                std::thread::yield_now();
-            }
-            let serial = before + 1;
-            assert_eq!(
-                authority.submitted_serial(),
-                serial,
-                "one enqueue for frame {frame}"
-            );
-            while !authority.settled_through(serial) {
-                run.poll_settled().unwrap();
-                assert!(Instant::now() < deadline, "frame {frame} did not complete");
-                std::thread::yield_now();
-            }
-            if !run.is_closed() {
-                run.poll().unwrap();
-            }
+            let active = hold.filter(|hold| hold.frame(last) == frame);
+            play_stack_frame(&mut run, &authority, &progress, deadline, frame, active);
             if resize && frame == 0 {
                 run.resize([SIZE * 2, SIZE]).unwrap();
             }
         }
+        // Shutdown cancels what is still pending, so read it first.
+        at_shutdown = progress.borrow().clone();
         run.shutdown().unwrap();
     });
+    StackRun {
+        driver,
+        authority,
+        observation,
+        last,
+        at_shutdown,
+    }
+}
+
+fn checked_captures(run: StackRun) -> (Vec<Capture>, Observation) {
+    let StackRun {
+        mut driver,
+        authority,
+        observation,
+        last,
+        at_shutdown,
+    } = run;
     let report = driver.gpu.report();
     assert!(report.errors.is_empty(), "GPU errors: {:?}", report.errors);
     assert!(
@@ -422,15 +587,22 @@ fn run_stack_fixture(
         "pixel read refusals: {:?}",
         report.pixel_reads_refused
     );
-    let captures = driver.script.finish().unwrap();
+    let captures = driver
+        .script
+        .finish()
+        .unwrap_or_else(|error| panic!("{error}; before shutdown: {at_shutdown:?}"));
     let terminal = driver
         .script
         .take_terminal_captures()
         .pop()
-        .unwrap()
+        .unwrap_or_else(|| panic!("no capture of frame {last}; before shutdown: {at_shutdown:?}"))
         .terminal;
     assert_eq!(terminal.frame, last);
-    assert_eq!(observation.captures.len(), captures.len());
+    assert_eq!(
+        observation.captures.len(),
+        captures.len(),
+        "before shutdown: {at_shutdown:?}"
+    );
     assert!(
         observation
             .captures
@@ -500,6 +672,26 @@ fn retained_camera_stack_replaces_the_screen_after_resize() {
 }
 
 #[test]
+fn a_late_earlier_capture_does_not_cost_the_last_frame_its_capture() {
+    let _turn = fixture_turn();
+    let (stage, request) = camera_fixture(false);
+    let run = run_held_stack(&stage, request, true, &[0, 1, 2, 3, 4], Some(Hold::Earlier));
+    let (captures, _) = checked_captures(run);
+    assert_pixels(capture_of(&captures, 4), YELLOW);
+}
+
+#[test]
+fn shutdown_reports_a_last_capture_still_in_readback() {
+    let _turn = fixture_turn();
+    let (stage, request) = camera_fixture(false);
+    let mut run = run_held_stack(&stage, request, true, &[0, 1, 2, 3, 4], Some(Hold::Last));
+    assert_eq!(run.at_shutdown.advanced, 5, "{:?}", run.at_shutdown);
+    assert_eq!(run.at_shutdown.pending, [4], "{:?}", run.at_shutdown);
+    let error = run.driver.script.finish().unwrap_err().to_string();
+    assert!(error.contains("frame 4 cancelled at shutdown"), "{error}");
+}
+
+#[test]
 fn retained_camera_stack_records_offscreen_work_alongside_stock_scene() {
     let _turn = fixture_turn();
     let (stage, request) = camera_fixture(true);
@@ -559,10 +751,15 @@ fn authored_resize_reuses_the_flushed_writer_on_the_new_screen_and_idle() {
     let request = marker_resources(stage.path(), "resize");
     let (viewer, mut driver, (gpu, authority)) =
         start_prepared_fixture(request, stage.path(), &window(&[0, 1, 2, 3]));
+    let progress = Rc::new(RefCell::new(Progress::default()));
     let trace = observe(|| {
-        let mut run = viewer.windowless(&mut driver, Some(gpu)).unwrap();
+        let mut watched = Watched {
+            driver: &mut driver,
+            progress: Rc::clone(&progress),
+        };
+        let mut run = viewer.windowless(&mut watched, Some(gpu)).unwrap();
         let deadline = Instant::now() + Duration::from_mins(1);
-        for (frame, submissions) in [2, 1, 2, 1].into_iter().enumerate() {
+        for (frame, submissions) in (0..).zip([2, 1, 2, 1]) {
             let before = authority.submitted_serial();
             while !run.frame_settled().unwrap() {
                 run.poll().unwrap();
@@ -573,6 +770,7 @@ fn authored_resize_reuses_the_flushed_writer_on_the_new_screen_and_idle() {
                 run.poll_settled().unwrap();
                 assert!(Instant::now() < deadline, "frame {frame} did not settle");
             }
+            wait_for_script(&mut run, &progress, deadline, frame);
             if frame == 0 {
                 run.resize([SIZE * 2, SIZE]).unwrap();
             }

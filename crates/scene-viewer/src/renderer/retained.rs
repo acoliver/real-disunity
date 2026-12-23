@@ -9,7 +9,7 @@ use worldrunner_render_scene::{
     SceneView,
     draw::{InstanceHandle, SceneGpu},
 };
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) mod test_hooks;
 
 pub(super) fn finish_admitted_frame(

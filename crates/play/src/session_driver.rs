@@ -294,22 +294,22 @@ fn drive_session(
         }
         // Collection alone keeps poll busy. Only the viewer's pending bit means
         // the same update needs another submission, without advancing the script.
-        match session_action(fence.is_outstanding(), run.needs_redraw()) {
+        let submitted = match session_action(fence.is_outstanding(), run.needs_redraw()) {
             SessionAction::Update => {
                 let submitted = run.frame().map_err(failed)?;
                 if frame_is_progress(submitted, progress_flag.is_outstanding()) {
                     progress = std::time::Instant::now();
-                } else {
-                    std::thread::yield_now();
                 }
+                submitted
             }
-            SessionAction::Poll => {
-                run.poll().map_err(failed)?;
-                std::thread::yield_now();
-            }
-            SessionAction::Retry => {
-                run.frame().map_err(failed)?;
-            }
+            SessionAction::Retry => run.frame().map_err(failed)?,
+            SessionAction::Poll => false,
+        };
+        if !submitted && !run.is_closed() {
+            // With every frame slot taken, `frame` sends nothing, and a slot comes free only
+            // when the device is polled.
+            run.poll().map_err(failed)?;
+            std::thread::yield_now();
         }
     }
     Ok(())

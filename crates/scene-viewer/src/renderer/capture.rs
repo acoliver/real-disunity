@@ -116,7 +116,7 @@ pub(super) struct Captures {
     frame: u64,
     pub(super) active: Option<advanced::Active>,
     /// Keeps finished readbacks undelivered, so tests can render later frames first.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) readback_held: bool,
 }
 impl Captures {
@@ -237,7 +237,7 @@ impl Captures {
                 .finish(host, sample);
         }
         let mut index = 0;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.readback_held {
             return Ok(());
         }

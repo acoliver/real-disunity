@@ -222,3 +222,6 @@ const _: () = {
     const fn send<T: Send>() {}
     send::<WindowlessStart>();
 };
+
+#[cfg(any(test, feature = "test-support"))]
+mod slot_hooks;

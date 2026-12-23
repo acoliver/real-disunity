@@ -437,6 +437,12 @@ impl WindowlessRetained<'_> {
         let _ = self.call(|renderer| renderer.test_hooks.panic_once = true);
     }
 
+    /// Takes every free frame slot with submitted work that only a poll of the device completes.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fill_frame_slots(&mut self) -> Result<(), ViewerError> {
+        self.call(|renderer| renderer.fill_frame_slots())
+    }
+
     /// Runs `work` against the renderer. This is the one way tests reach it; once the renderer
     /// lives on its own thread the closure runs there, after a drain.
     #[cfg(test)]

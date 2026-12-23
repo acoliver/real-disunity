@@ -6,6 +6,7 @@ pub(crate) mod resource_budget;
 mod resource_edits;
 mod scene_replacement;
 mod shadow_direction;
+mod visibility_edits;
 #[test]
 fn retained_lighting_settings_change_the_next_frame_without_reupload() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();

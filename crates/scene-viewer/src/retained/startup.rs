@@ -87,6 +87,7 @@ impl RetainedHost {
             preparation_limit: 64,
             initial_content: supplier,
             objects: super::BTreeMap::new(),
+            visible: super::BTreeMap::new(),
             objects_stale: false,
             decals: super::BTreeMap::new(),
             input_state: super::input::InputState::default(),
@@ -106,6 +107,7 @@ impl RetainedHost {
     }
 
     pub(super) fn derive_maps(&mut self, scene: Arc<RenderScene>) {
+        self.visible.clear();
         self.objects = scene
             .geometry()
             .objects()

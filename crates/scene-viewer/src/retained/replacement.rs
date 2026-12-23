@@ -95,6 +95,7 @@ impl RetainedHost {
         self.initial_scene = None;
         self.scene = Some((*scene).clone());
         self.derive_maps(scene);
+        self.visible.clear();
         self.objects_stale = false;
     }
 
@@ -115,6 +116,7 @@ impl RetainedHost {
             .collect();
         self.scene = Some(*scene);
         self.objects.clone_from(self.picking.published_objects());
+        self.visible.clone_from(self.picking.published_visibility());
         self.objects_stale = true;
         (
             self.options.pose,

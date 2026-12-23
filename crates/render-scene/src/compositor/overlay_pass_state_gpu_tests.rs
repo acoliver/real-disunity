@@ -51,6 +51,7 @@ fn quad(image: u64, size: f32, clip_rect: [u32; 4]) -> UiDraw {
         sorting_layer: 0,
         sorting_order: 0,
         hierarchy_order: 0,
+        pop_of: None,
         clip_rect,
     }
 }

@@ -26,6 +26,14 @@ internal static partial class ParticleSimulationTests
         Console.WriteLine("PASS: gravity and force accelerate particles in the system's simulation space");
         InWorlds(velocities);
         Console.WriteLine("PASS: velocity and rotation over lifetime move and turn particles");
+        Action[] edges =
+        [
+            AnInfiniteLifetimeReadsCurvesAtAgeZero, GravityKeepsItsWorldSpeedInAScaledLocalSystem,
+            AWorldVelocityKeepsItsWorldSpeedInAScaledLocalSystem, ShapeScalingOnlyTurnsWorldDirections,
+            AZeroScaleAxisStoresNoWorldMotion,
+        ];
+        InWorlds(edges);
+        Console.WriteLine("PASS: infinite lifetimes stay finite and world directions keep their speed in a scaled local system");
         InWorlds(rest);
         Console.WriteLine("PASS: unsimulated modules are logged once and the END YEAR system stays in bounds");
     }
@@ -148,6 +156,106 @@ internal static partial class ParticleSimulationTests
         SetForce(system, 2f);
         SetVelocity(system, 4f);
         ExpectMotion(StepOne(system, 0.5f), new Vector3(2.5f, 0f, 0f), new Vector3(1f, 0f, 0f), "local motion is stored unscaled");
+    }
+
+    private static void AnInfiniteLifetimeReadsCurvesAtAgeZero()
+    {
+        var system = NewSystem(0f, float.PositiveInfinity);
+        var (force, size) = (system.forceOverLifetime, system.sizeOverLifetime);
+        (force.enabled, force.x) = (true, new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 2f, 1f, 10f)));
+        (size.enabled, size.size) = (true, new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 3f, 1f, 7f)));
+        StepOne(system, 0.5f);
+        system.Step(0.5f);
+        Expect.Equal(1, system.particleCount, "a particle with an infinite lifetime stays alive");
+        var particle = Particles(system)[0];
+        var current = particle.GetCurrentSize3D(system);
+        Expect.That(IsFinite(particle.position), $"the position of an endless particle is finite, got {particle.position}");
+        Expect.That(IsFinite(particle.velocity), $"the velocity of an endless particle is finite, got {particle.velocity}");
+        Expect.That(IsFinite(current), $"the current size of an endless particle is finite, got {current}");
+        Expect.That(Close(particle.velocity, new Vector3(2f, 0f, 0f)), $"the force curve is read at age 0, got {particle.velocity}");
+        Expect.That(Close(current, new Vector3(3f, 3f, 3f)), $"the size curve is read at age 0, got {current}");
+    }
+
+    /// <summary>A local system on an object turned about all three axes, so that with an uneven scale, turning
+    /// before dividing by it differs from dividing first.</summary>
+    private static ParticleSystem Skewed(ParticleSystemScalingMode mode, Vector3 scale)
+    {
+        var system = InSpace(ParticleSystemSimulationSpace.Local);
+        var main = system.main;
+        main.startSpeed = 0f;
+        main.scalingMode = mode;
+        system.transform.rotation = Quaternion.Euler(30f, 40f, 50f);
+        system.transform.localScale = scale;
+        return system;
+    }
+
+    /// <summary>The world vector that drawing makes of a local system's stored one.</summary>
+    private static Vector3 Drawn(ParticleSystem system, Vector3 stored) =>
+        system.transform.rotation * Vector3.Scale(stored, system.ParticleScale);
+
+    private static void SetWorldVelocity(ParticleSystem system, Vector3 speed)
+    {
+        var velocity = system.velocityOverLifetime;
+        velocity.enabled = true;
+        velocity.space = ParticleSystemSimulationSpace.World;
+        (velocity.x, velocity.y, velocity.z) = (speed.x, speed.y, speed.z);
+    }
+
+    private static void GravityKeepsItsWorldSpeedInAScaledLocalSystem()
+    {
+        var system = Skewed(ParticleSystemScalingMode.Hierarchy, new Vector3(3f, 2f, 5f));
+        SetGravity(system);
+        var particle = StepOne(system, 0.5f);
+        var (velocity, position) = (Drawn(system, particle.velocity), Drawn(system, particle.position));
+        Expect.That(Close(velocity, Physics.gravity * 0.5f), $"gravity velocity as drawn from a scaled local system, got {velocity}");
+        Expect.That(Close(position, Physics.gravity * 0.25f), $"gravity position as drawn from a scaled local system, got {position}");
+    }
+
+    private static void AWorldVelocityKeepsItsWorldSpeedInAScaledLocalSystem()
+    {
+        var system = Skewed(ParticleSystemScalingMode.Hierarchy, new Vector3(3f, 2f, 5f));
+        var speed = new Vector3(1f, 2f, 3f);
+        SetWorldVelocity(system, speed);
+        var particle = StepOne(system, 0.5f);
+        var (velocity, position) = (Drawn(system, particle.totalVelocity), Drawn(system, particle.position));
+        Expect.That(Close(velocity, speed), $"a world velocity as drawn from a scaled local system, got {velocity}");
+        Expect.That(Close(position, speed * 0.5f), $"a world velocity's movement as drawn from a scaled local system, got {position}");
+    }
+
+    private static void ShapeScalingOnlyTurnsWorldDirections()
+    {
+        var system = Skewed(ParticleSystemScalingMode.Shape, new Vector3(3f, 2f, 5f));
+        var speed = new Vector3(1f, 2f, 3f);
+        SetGravity(system);
+        SetWorldVelocity(system, speed);
+        var particle = StepOne(system, 0.5f);
+        var turn = system.transform.rotation;
+        var (fallen, added) = (turn * particle.velocity, turn * (particle.totalVelocity - particle.velocity));
+        Expect.That(system.ParticleScale == Vector3.one, $"shape scaling has a particle scale of 1, got {system.ParticleScale}");
+        Expect.That(Close(fallen, Physics.gravity * 0.5f), $"shape scaling only turns gravity, got {fallen}");
+        Expect.That(Close(added, speed), $"shape scaling only turns a world velocity, got {added}");
+    }
+
+    private static void AZeroScaleAxisStoresNoWorldMotion()
+    {
+        var system = Skewed(ParticleSystemScalingMode.Hierarchy, new Vector3(3f, 0f, 5f));
+        var speed = new Vector3(1f, 2f, 3f);
+        SetGravity(system);
+        SetWorldVelocity(system, speed);
+        var particle = StepOne(system, 0.5f);
+        var inverse = Quaternion.Inverse(system.transform.rotation);
+        var (fall, added) = (inverse * (Physics.gravity * 0.5f), inverse * speed);
+        var velocity = new Vector3(fall.x / 3f, 0f, fall.z / 5f);
+        var total = velocity + new Vector3(added.x / 3f, 0f, added.z / 5f);
+        var (position, stored, moving) = (particle.position, particle.velocity, particle.totalVelocity);
+        Expect.That(IsFinite(position), $"a scale of 0 keeps the position finite, got {position}");
+        Expect.That(IsFinite(stored), $"a scale of 0 keeps the velocity finite, got {stored}");
+        Expect.That(IsFinite(moving), $"a scale of 0 keeps the total velocity finite, got {moving}");
+        Expect.That(position.y == 0f, $"no position is stored along a scale of 0, got {position}");
+        Expect.That(stored.y == 0f, $"no velocity is stored along a scale of 0, got {stored}");
+        Expect.That(moving.y == 0f, $"no total velocity is stored along a scale of 0, got {moving}");
+        Expect.That(Close(stored, velocity), $"gravity on the other axes beside a scale of 0, expected {velocity}, got {stored}");
+        Expect.That(Close(moving, total), $"total velocity on the other axes beside a scale of 0, expected {total}, got {moving}");
     }
 
     private static void CurvesAreReadAtTheAgeAtTheStartOfTheStep()

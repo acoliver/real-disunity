@@ -107,6 +107,7 @@ impl GraphicsState {
         self.keep_global_start();
         if let Some(start) = &mut self.global_start {
             start.properties = super::ShaderProperties::default();
+            start.generation += 1;
         }
         self.global.properties = super::ShaderProperties::default();
         self.global.generation += 1;

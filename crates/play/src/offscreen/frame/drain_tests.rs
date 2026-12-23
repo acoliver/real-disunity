@@ -468,10 +468,10 @@ fn repeated_direct_writes_keep_their_order_without_remapping_the_next_start() {
         settled.global.as_ref().unwrap().generation,
         warm.global.as_ref().unwrap().generation + 2
     );
-    assert_eq!(scene.adapt(&settled).report.global_work, [0, 0]);
+    assert_eq!(scene.adapt(&settled).report.global_work, [1, 0]);
     scene.world.clear_global_properties();
     let cleared = scene.take();
-    assert_eq!(
+    assert_ne!(
         cleared.global.as_ref().unwrap().generation,
         settled.global.as_ref().unwrap().generation
     );

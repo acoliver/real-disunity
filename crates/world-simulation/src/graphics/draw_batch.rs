@@ -3,6 +3,7 @@
 use super::properties::check_name;
 use super::{ComputeBufferId, GraphicsError, MAX_PROPERTIES_PER_KIND};
 use crate::{World, WorldError};
+use std::sync::Arc;
 
 /// Most instance indexes one batch draw lists.
 pub const MAX_BATCH_VISIBLE: usize = 1 << 20;
@@ -18,8 +19,9 @@ pub struct DrawBatch {
     pub offset: u64,
     pub size: u64,
     /// The metadata word of each per-instance property the game set, by the property's name. The
-    /// host copies a word into the shader's metadata member of that name as it is.
-    pub metadata: Vec<(String, u32)>,
+    /// host copies a word into the shader's metadata member of that name as it is. Calls that
+    /// repeat a list share it.
+    pub metadata: Arc<[(String, u32)]>,
     /// The index of each instance to draw, in the order they draw. An empty list draws nothing
     /// and keeps the record's place among the frame's records.
     pub visible: Vec<u32>,
@@ -27,7 +29,7 @@ pub struct DrawBatch {
     /// renderer list names them. A draw with tags draws the pass of the first tag any pass of the
     /// material's shader has, and is skipped when no pass has one. A draw without tags uses the
     /// record's pass.
-    pub pass_tags: Vec<String>,
+    pub pass_tags: Arc<[String]>,
     /// The ordinary layer from the draw range's filter settings.
     pub layer: u32,
     /// The frame-local renderer list that owns this draw, or zero for an explicit batch draw.
@@ -65,7 +67,7 @@ impl World {
             .metadata
             .iter()
             .map(|(name, _)| name)
-            .chain(&batch.pass_tags)
+            .chain(batch.pass_tags.iter())
         {
             check_name(name)?;
         }

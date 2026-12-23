@@ -206,6 +206,22 @@ fn trilinear(wrap_w: Wrap, anisotropy: u16) -> SamplerState {
 }
 
 #[test]
+fn states_that_differ_only_in_anisotropy_or_wrap_w_get_samplers_of_their_own() {
+    let rig = Rig::new();
+    let mut cache = SamplerCache::new(&rig.gpu.device);
+    let base = trilinear(Wrap::Clamp, 1);
+    for state in [base, trilinear(Wrap::Clamp, 8), trilinear(Wrap::Repeat, 1)] {
+        let _sampler = cache.get(Some(state));
+    }
+    assert_eq!(cache.states(), 3);
+    let _again = cache.get(Some(trilinear(Wrap::Clamp, 8)));
+    assert_eq!(cache.states(), 3);
+    let _compared = cache.comparison(trilinear(Wrap::Clamp, 8), wgpu::CompareFunction::Less);
+    let _other = cache.comparison(trilinear(Wrap::Clamp, 16), wgpu::CompareFunction::Less);
+    assert_eq!(cache.comparisons(), 2);
+}
+
+#[test]
 fn a_trilinear_sampler_with_anisotropy_sixteen_is_made_on_a_device_without_a_validation_error() {
     let rig = Rig::new();
     let device = &rig.gpu.device;

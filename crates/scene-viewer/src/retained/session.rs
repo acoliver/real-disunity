@@ -522,6 +522,10 @@ impl Content for Session<'_> {
 }
 
 impl Session<'_> {
+    pub(super) fn needs_redraw(&self) -> bool {
+        self.pending
+    }
+
     /// Sends the next frame to the render thread and finishes the frames it already drew.
     pub(super) fn redraw_remote(&mut self) -> Result<bool, ViewerError> {
         if let Some(error) = self.failure.take() {
@@ -726,9 +730,7 @@ impl Session<'_> {
         }
         Ok(self.host.exit)
     }
-}
 
-impl Session<'_> {
     /// Runs `work` on the render thread after the frames sent so far, and finishes nothing here:
     /// the frames it drew wait in the host for the next finish.
     fn call_renderer<T: Send + 'static>(

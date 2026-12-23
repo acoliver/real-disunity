@@ -1,4 +1,4 @@
-use super::{SceneFxaaKernel, SceneFxaaQuality, SceneHdrPost};
+use super::{SceneFxaaKernel, SceneFxaaLuminance, SceneFxaaQuality, SceneHdrPost};
 
 fn recipe() -> SceneHdrPost {
     SceneHdrPost {
@@ -17,6 +17,40 @@ fn omitted_quality_preserves_existing_serialized_recipe() {
     let value: SceneHdrPost = serde_json::from_str(json).unwrap();
     assert_eq!(value, recipe());
     assert_eq!(serde_json::to_string(&value).unwrap(), json);
+}
+
+#[test]
+fn complete_quality_round_trips_for_all_kernels_and_luminance_inputs() {
+    for kernel in [
+        SceneFxaaKernel::Sobel,
+        SceneFxaaKernel::SecondDifference,
+        SceneFxaaKernel::Quality {
+            preset: 12,
+            sample_scale_micro: [500_000, 1_000_000],
+        },
+    ] {
+        for luminance in [
+            SceneFxaaLuminance::Linear,
+            SceneFxaaLuminance::Srgb,
+            SceneFxaaLuminance::Green,
+        ] {
+            let value = SceneHdrPost {
+                fxaa_quality: Some(SceneFxaaQuality {
+                    edge_threshold_micro: 125_000,
+                    minimum_threshold_micro: 31_250,
+                    subpixel_blend_micro: 500_000,
+                    kernel,
+                    luminance,
+                }),
+                ..recipe()
+            };
+            value.validate().unwrap();
+            let bytes = serde_json::to_vec(&value).unwrap();
+            let decoded: SceneHdrPost = serde_json::from_slice(&bytes).unwrap();
+            decoded.validate().unwrap();
+            assert_eq!(decoded, value);
+        }
+    }
 }
 
 #[test]

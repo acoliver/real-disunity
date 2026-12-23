@@ -142,6 +142,7 @@ fn synthetic(file: &str) -> SyntheticShader {
         }
         "sampled" => block::sampled_passes(),
         "ui_clip" => ui_frame::clip_rect::sampling_pass(),
+        "ui_sampling" => ui_frame::sampling::sampling_pass(),
         "ui_volume" => ui_frame::clip_rect::volume_sampling_pass(),
         "ui_colour" => ui_frame::colour::sampling_pass(),
         "ui_screen_gradient" => ui_frame::screen_space::gradient_shader(),

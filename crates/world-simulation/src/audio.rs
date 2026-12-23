@@ -10,7 +10,7 @@ pub use buses::{
     MAX_DUCKING_RULES, MAX_DUCKING_TIME,
 };
 use glam::Vec3;
-pub use mixer::AudioMixer;
+pub use mixer::{AudioMixer, VoicePhase};
 pub use positional::{Attenuation, Listener, MAX_POSITION, Panning, Positional, RAMP_FRAMES};
 use std::{num::NonZeroU32, sync::Arc};
 pub use wav::Clip;

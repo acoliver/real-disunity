@@ -8,6 +8,12 @@ use std::{
     time::Duration,
 };
 
+/// The worker's step, shared with tests that drive it without a thread.
+pub(super) fn render_block(state: &mut State, ring: &Ring, output: &mut [[f32; 2]; BLOCK]) {
+    state.render(ring.written(), output);
+    ring.push(output);
+}
+
 pub(super) fn start(state: Arc<Mutex<State>>, ring: Arc<Ring>) -> std::io::Result<JoinHandle<()>> {
     thread::Builder::new()
         .name("short-clip-mixer".into())
@@ -16,11 +22,7 @@ pub(super) fn start(state: Arc<Mutex<State>>, ring: Arc<Ring>) -> std::io::Resul
             while ring.running.load(Ordering::Acquire) {
                 if ring.free() >= BLOCK {
                     let mut state = state.lock().expect("audio mixer poisoned");
-                    state.mixer.render(&mut output);
-                    let end = ring.push(&output);
-                    while let Some(voice) = state.mixer.take_finished() {
-                        state.pending.push_back((voice, end));
-                    }
+                    render_block(&mut state, &ring, &mut output);
                 } else {
                     thread::sleep(Duration::from_millis(2));
                 }

@@ -245,6 +245,20 @@ generic engine choices; they do not establish another engine's ducking or device
 behavior. `tests/audio_pause.rs` uses synthetic PCM to check cursor retention,
 admission, mask transitions, capacity, detectors and render-block independence.
 
+### Per-voice pause
+
+`pause_voice(handle)` and `resume_voice(handle)` pause and resume one voice on
+its own flag, separate from global suspension. Both return `false` when the
+handle is no longer playing, as `stop` and `set_voice_position` do. A paused
+voice keeps its cursor, stays in its slot, emits silence, cannot finish, and
+still blocks unloading its clip. `set_voices_paused(handles, paused)` applies
+the same change to several voices under one call and returns how many handles
+were playing and changed state. Global pause and resume never touch the
+per-voice flag, and resuming a voice does not start it while a global pause
+suspends it. `voice_phases()` lists the live voices with their position, step per
+output frame and clip end, in source frames times the output rate. The step is
+zero while a voice is paused or suspended.
+
 ### Option buses and ducking
 
 `configure_bus(name, BusConfig { gain, muted, tier })` creates or updates a named

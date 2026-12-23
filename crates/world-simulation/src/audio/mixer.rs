@@ -1,5 +1,7 @@
 #[cfg(test)]
 mod pause_tests;
+#[cfg(test)]
+mod voice_pause_tests;
 
 use super::buses::Routing;
 use super::positional::{PositionalState, check_position};
@@ -16,6 +18,16 @@ struct LoadedClip {
     clip: Clip,
 }
 
+/// Where a live voice stands, in source frames times the output rate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VoicePhase {
+    pub position: u64,
+    /// Added per output frame; zero while the voice is paused or suspended.
+    pub step: u64,
+    /// The clip's length in the same units.
+    pub end: u64,
+}
+
 struct Voice {
     handle: VoiceHandle,
     clip_index: usize,
@@ -26,6 +38,7 @@ struct Voice {
     bus: Option<usize>,
     pause_eligible: bool,
     suspended: bool,
+    paused: bool,
     positional: Option<PositionalState>,
 }
 
@@ -72,6 +85,18 @@ impl AudioMixer {
     }
     pub fn active_voices(&self) -> usize {
         self.voices.len()
+    }
+    /// Live voices and their phases, in admission order.
+    pub fn voice_phases(&self) -> impl Iterator<Item = (&VoiceHandle, VoicePhase)> {
+        self.voices.iter().map(|voice| {
+            let silent = voice.paused || voice.suspended;
+            let phase = VoicePhase {
+                position: voice.position,
+                step: if silent { 0 } else { voice.step },
+                end: voice.clip.frame_count() as u64 * u64::from(self.rate),
+            };
+            (&voice.handle, phase)
+        })
     }
     pub fn pause_mask(&self) -> u32 {
         self.pause_mask
@@ -298,11 +323,43 @@ impl AudioMixer {
             bus,
             pause_eligible,
             suspended: false,
+            paused: false,
             positional: positional
                 .zip(gains)
                 .map(|(source, gains)| PositionalState::new(source, gains)),
         });
         Ok(handle)
+    }
+    /// Pauses one voice. Returns false when the handle is no longer playing.
+    pub fn pause_voice(&mut self, handle: &VoiceHandle) -> bool {
+        self.set_voice_paused(handle, true)
+    }
+    /// Resumes one voice, leaving global suspension untouched. Returns false
+    /// when the handle is no longer playing.
+    pub fn resume_voice(&mut self, handle: &VoiceHandle) -> bool {
+        self.set_voice_paused(handle, false)
+    }
+    fn set_voice_paused(&mut self, handle: &VoiceHandle, paused: bool) -> bool {
+        let Some(voice) = self.voices.iter_mut().find(|voice| &voice.handle == handle) else {
+            return false;
+        };
+        voice.paused = paused;
+        true
+    }
+    /// Pauses or resumes several voices in one call. Returns how many voices
+    /// changed state; unknown and finished handles do not count.
+    pub fn set_voices_paused(&mut self, handles: &[VoiceHandle], paused: bool) -> usize {
+        let mut count = 0;
+        for voice in &mut self.voices {
+            if paused == voice.paused {
+                continue;
+            }
+            if handles.iter().any(|handle| &voice.handle == handle) {
+                voice.paused = paused;
+                count += 1;
+            }
+        }
+        count
     }
     /// Explicit stop produces no natural-completion event.
     pub fn stop(&mut self, handle: &VoiceHandle) -> bool {
@@ -419,6 +476,7 @@ impl AudioMixer {
             while index < self.voices.len() {
                 let voice = &self.voices[index];
                 if !voice.suspended
+                    && !voice.paused
                     && voice.position >= voice.clip.frame_count() as u64 * u64::from(self.rate)
                 {
                     self.finished.push_back(self.voices.remove(index).handle);
@@ -467,7 +525,7 @@ fn accumulate_sample(frame: &mut [f32; 2], sample: [f32; 2], gain: Option<f32>) 
     }
 }
 fn voice_sample(voice: &mut Voice, rate: u32) -> Option<[f32; 2]> {
-    if voice.suspended {
+    if voice.suspended || voice.paused {
         return None;
     }
     let index = usize::try_from(voice.position / u64::from(rate)).ok()?;

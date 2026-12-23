@@ -5,6 +5,8 @@ use std::sync::{
 };
 pub(super) const CAPACITY: usize = 2048;
 pub(super) const BLOCK: usize = 128;
+/// Blocks a full ring holds. Any older block has been played.
+pub(super) const POSITION_RECORDS: usize = CAPACITY / BLOCK;
 
 // Every count of queued frames is at most `CAPACITY`, so its low 16 bits hold it exactly.
 const _: () = assert!(CAPACITY <= u16::MAX as usize);

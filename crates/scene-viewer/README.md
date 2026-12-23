@@ -56,6 +56,19 @@ Pause and resume affect subsequent mixing only. They cannot withdraw samples
 already queued in the physical output ring; no instantaneous speaker silence is
 promised.
 
+`pause_voice` and `resume_voice` pause and resume one voice on its own flag,
+returning `false` when the handle is no longer playing. `set_voices_paused`
+applies the change to several voices under one lock and returns how many
+handles were playing and changed state. Global pause and resume do not touch
+the per-voice flag, and a resumed voice stays silent while a global pause
+suspends it. `played_position(voice)` returns whole source frames at the clip
+rate that the device has played, not what has been mixed, and it never goes
+backwards. The worker records where each voice stood at the start of every
+128-frame block and keeps the 16 blocks the ring can hold, so the callback stays
+free of locks and allocation. After a natural end the position stays at the clip
+end; after device loss it stays at the last played frame. The 32 most recent of
+these are kept. With the null device, rendered frames count as played.
+
 `status()` distinguishes `Ready`, `Closed` and `Unavailable` reasons: not started,
 null device, no device, open failure, unsupported configuration and device loss.
 Transitions deliver `AudioStatusChanged`; startup failures also provide

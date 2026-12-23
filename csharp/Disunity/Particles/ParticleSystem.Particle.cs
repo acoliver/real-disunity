@@ -11,7 +11,8 @@ public sealed partial class ParticleSystem
     {
         private Vector3 _startSize;
         private Color32 _startColor;
-        private bool _initialized;
+        private bool _hasStartSize;
+        private bool _hasStartColor;
 
         public Vector3 position { get; set; }
 
@@ -31,8 +32,8 @@ public sealed partial class ParticleSystem
 
         public Vector3 startSize3D
         {
-            readonly get => _initialized ? _startSize : Vector3.one;
-            set => (_startSize, _initialized) = (value, true);
+            readonly get => _hasStartSize ? _startSize : Vector3.one;
+            set => (_startSize, _hasStartSize) = (value, true);
         }
 
         public float startSize
@@ -43,8 +44,8 @@ public sealed partial class ParticleSystem
 
         public Color32 startColor
         {
-            readonly get => _initialized ? _startColor : new Color32(255, 255, 255, 255);
-            set => (_startColor, _initialized) = (value, true);
+            readonly get => _hasStartColor ? _startColor : new Color32(255, 255, 255, 255);
+            set => (_startColor, _hasStartColor) = (value, true);
         }
 
         public float rotation
@@ -61,14 +62,21 @@ public sealed partial class ParticleSystem
 
         public readonly Vector3 totalVelocity => velocity;
 
-        /// <summary>The start size times the system's size over lifetime curve at this particle's age, when that module is enabled.</summary>
+        /// <summary>The x of <see cref="GetCurrentSize3D"/>.</summary>
         public readonly float GetCurrentSize(ParticleSystem system) => GetCurrentSize3D(system).x;
 
+        /// <summary>The start size times the system's size over lifetime at this particle's age, when that module is
+        /// enabled. With separate axes, y and z have curves of their own, read with the same random factor as x.</summary>
         public readonly Vector3 GetCurrentSize3D(ParticleSystem system)
         {
             ArgumentNullException.ThrowIfNull(system);
             var module = system.sizeOverLifetime;
-            return module.enabled ? startSize3D * module.size.Evaluate(Age, Fixed(randomSeed)) : startSize3D;
+            if (!module.enabled) return startSize3D;
+            var (age, factor) = (Age, Fixed(randomSeed));
+            var x = module.size.Evaluate(age, factor);
+            return module.separateAxes
+                ? Vector3.Scale(startSize3D, new Vector3(x, module.sizeY.Evaluate(age, factor), module.sizeZ.Evaluate(age, factor)))
+                : startSize3D * x;
         }
 
         /// <summary>The start color times the system's color over lifetime at this particle's age, when that module is enabled.</summary>

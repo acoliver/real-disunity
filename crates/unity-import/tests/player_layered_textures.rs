@@ -296,8 +296,29 @@ fn a_volume_keeps_its_size_depth_and_graphics_format_and_names_its_bytes() {
     });
     expected["data"] = json!({"file": format!("resources/{index}.bin"), "offset": 0, "size": 2});
     assert_eq!(asset, expected);
+    let inline = dir
+        .path()
+        .join("out")
+        .join(format!("resources/{index}.bin"));
+    assert_eq!(std::fs::read(inline).unwrap(), [6, 5]);
     let streamed = as_json(&plan, index_of(&written, "streamed_noise"));
+    let file = streamed["data"]["file"].as_str().unwrap();
+    assert!(std::path::Path::new(file).is_absolute(), "{file}");
+    assert!(file.ends_with("resources.assets.resS"), "{file}");
     assert_eq!(streamed["name"], "Fog");
+    assert_eq!(streamed["width"], 4);
+    assert_eq!(streamed["height"], 2);
+    assert_eq!(streamed["depth"], 3);
+    assert_eq!(streamed["graphics_format"], 88);
+    assert_eq!(streamed["mip_count"], 2);
+    assert_eq!(streamed["readable"], true);
+    assert_eq!(streamed["color_space"], 0);
+    assert_eq!(streamed["filter_mode"], 2);
+    assert_eq!(streamed["aniso_level"], 0);
+    assert_eq!(streamed["mip_bias"], 0.5);
+    assert_eq!(streamed["wrap_u"], 2);
+    assert_eq!(streamed["wrap_v"], 2);
+    assert_eq!(streamed["wrap_w"], 2);
     assert_eq!(
         (&streamed["data"]["offset"], &streamed["data"]["size"]),
         (&json!(4), &json!(8))

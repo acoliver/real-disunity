@@ -1,4 +1,5 @@
 using Disunity.Hosting;
+using Disunity.Native;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -33,6 +34,73 @@ internal static class SortingGroupTests
             Console.WriteLine("PASS: a planned SortingGroup builds with its enabled state, layer, order and sortAtRoot");
         }
         finally { DisunityHost.UnloadWorld(); }
+    }
+
+    /// <summary>Changes each property after a frame was prepared and reads the order of the next frame's quads.</summary>
+    [ManagedTest("SortingGroupTests.DrawOrder", Library = LibraryUse.Before, InFullRun = true, Order = 127)]
+    public static void DrawOrder()
+    {
+        DisunityHost.LoadWorld();
+        try
+        {
+            var camera = new GameObject("camera").AddComponent<Camera>();
+            camera.orthographic = true;
+            camera.orthographicSize = 5;
+            var outer = NewGroup();
+            outer.sortingOrder = 5;
+            var inner = NewGroup();
+            inner.sortingOrder = -10;
+            inner.transform.SetParent(outer.transform, false);
+            var sprite = Sprite.Create(new Texture2D(1, 1, TextureFormat.RGBA32, false), new Rect(0, 0, 1, 1), new Vector2(0.5f, 0.5f), 1);
+            NewSprite(sprite, "red", Color.red, 0, outer.transform);
+            NewSprite(sprite, "green", Color.green, 20, outer.transform);
+            NewSprite(sprite, "blue", Color.blue, 0, inner.transform);
+            NewSprite(sprite, "white", Color.white, 10, null);
+            Expect.Equal("blue red green white", QuadOrder(), "the first frame");
+            outer.sortingOrder = 15;
+            Expect.Equal("white blue red green", QuadOrder(), "sortingOrder moves the whole group past the outside sprite");
+            inner.sortAtRoot = true;
+            Expect.Equal("blue white red green", QuadOrder(), "sortAtRoot takes the inner group out of the outer one");
+            outer.enabled = false;
+            Expect.Equal("blue red white green", QuadOrder(), "the members of a disabled group sort by their own order");
+            outer.enabled = true;
+            Expect.Equal("blue white red green", QuadOrder(), "enabling the group groups its members again");
+        }
+        finally { DisunityHost.UnloadWorld(); }
+        Console.WriteLine("PASS: sortingOrder, sortAtRoot and enabled of a SortingGroup reorder the next frame's quads");
+    }
+
+    private static void NewSprite(Sprite sprite, string name, Color color, int order, Transform? parent)
+    {
+        var renderer = new GameObject(name).AddComponent<SpriteRenderer>();
+        renderer.sprite = sprite;
+        renderer.color = color;
+        renderer.sortingOrder = order;
+        renderer.transform.position = new Vector3(0, 0, 5);
+        if (parent is not null) renderer.transform.SetParent(parent, true);
+    }
+
+    /// <summary>The sprites of a newly prepared frame by colour, first drawn first.</summary>
+    private static unsafe string QuadOrder()
+    {
+        var world = DisunityHost.WorldHandle;
+        var header = new DisunityPresentation();
+        DisunityHost.ThrowIfError(NativeBindings.disunity_presentation_prepare(world, 80, 40, 18, &header));
+        var names = new List<string>();
+        for (uint index = 0; index < header.quads; index++)
+        {
+            var quad = new DisunityQuad();
+            DisunityHost.ThrowIfError(NativeBindings.disunity_presentation_quad(world, index, &quad));
+            names.Add((quad.r > 0.5f, quad.g > 0.5f, quad.b > 0.5f) switch
+            {
+                (true, false, false) => "red",
+                (false, true, false) => "green",
+                (false, false, true) => "blue",
+                (true, true, true) => "white",
+                _ => $"({quad.r}, {quad.g}, {quad.b})",
+            });
+        }
+        return string.Join(' ', names);
     }
 
     private static SortingGroup NewGroup() => new GameObject("group").AddComponent<SortingGroup>();

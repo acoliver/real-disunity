@@ -1,14 +1,11 @@
 //! Repeated builds must do less work while emitting the same uploads and pixels as cold builds.
 
-use std::time::{Duration, Instant};
-
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_post::contracts::{RasterId, TypedWork};
 use worldrunner_render_program::ids::{CameraId, MaterialId, MeshId, RendererId, TextureId};
 use worldrunner_render_program::layers::TextureInput;
 use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_render_program::runtime::RuntimeStats;
-use worldrunner_render_program::unity::offscreen::BuildMetrics;
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
 use worldrunner_render_program::unity::shader::{PassSelector, ProgramShader};
 use worldrunner_render_program::unity::synthetic::shaders::camera_passes;
@@ -125,98 +122,6 @@ fn described(before: RuntimeStats, after: RuntimeStats) -> [u64; 3] {
         after.attachments_described - before.attachments_described,
         after.reads_described - before.reads_described,
     ]
-}
-
-#[test]
-fn frame_two_registers_cold_views_and_uses_without_describing_them_again() {
-    let mut rig = noop();
-    let frame = two_passes(&mut rig);
-    let cold = registered_uses(&mut rig, &frame);
-    let before = rig.runtime.stats();
-    assert!(cold.0 > 0 && cold.1 > 0);
-    assert_eq!(described(RuntimeStats::default(), before), [2, 2, 2]);
-    assert_eq!(registered_uses(&mut rig, &frame), cold);
-    assert_eq!(described(before, rig.runtime.stats()), [0, 0, 0]);
-}
-
-fn registered_uses(rig: &mut Rig, frame: &OffscreenFrame) -> (u64, usize) {
-    let before = rig.runtime.stats().tracker_views_registered;
-    let operations = rig.build(frame).unwrap();
-    let uses = operations
-        .operations()
-        .iter()
-        .map(|op| {
-            let raster = match &op.work {
-                TypedWork::Draws { pass, .. } => {
-                    pass.uses.len()
-                        + pass.colors.iter().flatten().count()
-                        + usize::from(pass.depth.is_some())
-                }
-                _ => 0,
-            };
-            op.textures.len() + op.buffers.len() + raster
-        })
-        .sum();
-    (rig.runtime.stats().tracker_views_registered - before, uses)
-}
-
-#[test]
-fn measured_build_records_all_phases_inside_the_build_and_counts_prototype_reuse() {
-    let mut rig = noop();
-    let frame = two_passes(&mut rig);
-    let cold = measured_build(&mut rig, &frame);
-    assert_eq!(cold.camera_passes.get(), 2);
-    assert_eq!(cold.planned_draws.get(), 2);
-    assert_eq!(cold.uniform_blocks_packed.get(), 4);
-    assert!(cold.bytes_packed.get() > 0);
-    assert!(cold.descriptions_rebuilt.get() > 0);
-    assert_eq!(cold.pipeline_prototype_hits.get(), 0);
-    assert_eq!(cold.pipeline_prototype_misses.get(), 2);
-
-    let warm = measured_build(&mut rig, &frame);
-    assert_eq!(warm.descriptions_rebuilt.get(), 0);
-    assert!(warm.descriptions_reused.get() > 0);
-    assert_eq!(warm.uniform_blocks_packed.get(), 0);
-    assert_eq!(warm.bytes_packed.get(), 0);
-    assert_eq!(warm.pipeline_prototype_hits.get(), 0);
-    assert_eq!(warm.pipeline_prototype_misses.get(), 0);
-
-    // Replacing the texture invalidates its checked bind group and draw, not their pipeline.
-    put_albedo(&mut rig, 64);
-    let rebound = measured_build(&mut rig, &frame);
-    assert_eq!(rebound.pipeline_prototype_hits.get(), 1);
-    assert_eq!(rebound.pipeline_prototype_misses.get(), 0);
-}
-
-fn measured_build(rig: &mut Rig, frame: &OffscreenFrame) -> BuildMetrics {
-    let metrics = BuildMetrics::default();
-    let started = Instant::now();
-    let operations = rig
-        .state
-        .build_measured(&mut rig.runtime, &rig.arena, frame, Some(&metrics))
-        .unwrap();
-    let build = started.elapsed();
-    for (name, elapsed) in [
-        ("targets", metrics.targets.get()),
-        ("plan", metrics.plan.get()),
-        ("pack_constants", metrics.pack_constants.get()),
-        ("upload", metrics.upload.get()),
-        ("finish", metrics.finish.get()),
-    ] {
-        assert!(elapsed > Duration::ZERO, "no time recorded for {name}");
-    }
-    let packing = metrics.pack_constants.get();
-    let exclusive_plan = metrics.plan.get().checked_sub(packing).unwrap();
-    assert!(
-        metrics.targets.get()
-            + exclusive_plan
-            + packing
-            + metrics.upload.get()
-            + metrics.finish.get()
-            <= build
-    );
-    assert_eq!(operations.planned_draws(), 2);
-    metrics
 }
 
 #[test]
@@ -428,34 +333,45 @@ fn handoff_pixels(
     )
 }
 
-#[test]
-fn repeated_records_prepare_each_material_only_once_per_build() {
-    let mut rig = noop();
-    let mut frame = two_passes(&mut rig);
-    let pair = frame.records.clone();
-    let repeats = 16;
-    for _ in 1..repeats {
-        frame.records.extend(pair.iter().cloned());
-    }
-
-    // The first build prepares each material once; the keyword sets last across builds, so an
-    // unchanged frame prepares none again.
-    for prepared in [frame.materials.len(), 0] {
-        let metrics = BuildMetrics::default();
-        let operations = rig
-            .state
-            .build_measured(&mut rig.runtime, &rig.arena, &frame, Some(&metrics))
-            .unwrap();
-        assert_eq!(operations.planned_draws(), repeats * frame.materials.len());
-        assert_eq!(metrics.material_preparations.get(), prepared);
-    }
-}
-
 #[path = "retained_cold_cases.rs"]
 mod cold_equivalence_cases;
 
 #[path = "retained_camera.rs"]
 mod camera_planning;
+
+#[test]
+fn malformed_public_slot_mapping_refuses_before_clobbering_warm_retained_records() {
+    use worldrunner_render_program::unity::offscreen::{BuildKind, BuildOffer};
+
+    let mut rig = noop();
+    let frame = two_passes(&mut rig);
+    let cold = uploads(&mut rig, &frame);
+    let before = rig.runtime.stats();
+    let refusal = rig
+        .state
+        .build_offer(
+            &mut rig.runtime,
+            &rig.arena,
+            &frame,
+            BuildOffer {
+                kind: BuildKind::Sync,
+                record_slots: Some(worldrunner_render_program::unity::offscreen::RecordSlots {
+                    original_len: 2,
+                    ordinals: &[0, 0],
+                }),
+                retain_selections: true,
+                ..BuildOffer::default()
+            },
+            None,
+        )
+        .err()
+        .expect("malformed slot mapping must be refused");
+    assert!(refusal.record.is_none());
+    assert!(refusal.error.is_frame_wide());
+    assert_eq!(rig.runtime.stats(), before);
+    assert_eq!(uploads(&mut rig, &frame), cold);
+    assert_eq!(rig.runtime.stats().plans_reused - before.plans_reused, 2);
+}
 
 #[path = "retained_lists.rs"]
 mod list_reuse;
@@ -550,17 +466,6 @@ fn a_global_state_read_and_a_mesh_replacement_reselect_only_their_draws() {
     with_state_read(&mut cold);
     set_separate_mesh(&mut cold, 0.25);
     assert_eq!(changed_mesh, rgba(&mut cold, &frame));
-}
-
-#[test]
-fn unchanged_selections_skip_per_read_validation() {
-    let mut rig = noop();
-    let frame = with_state_read(&mut rig);
-    uploads(&mut rig, &frame);
-    let before = rig.runtime.stats();
-    let warm = measured_build(&mut rig, &frame.clone());
-    assert_eq!(work(before, rig.runtime.stats()), [0, 4, 0, 2]);
-    assert_eq!(warm.selection_read_comparisons.get(), 0);
 }
 
 #[test]

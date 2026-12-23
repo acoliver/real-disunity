@@ -366,20 +366,7 @@ fn play_player_windowless_inner(
             "terminal frame {frame} is not among the window's captured frames"
         )));
     }
-    let mut shared = headless_shared_gpu();
-    let options = ViewerOptions {
-        render_clock: RenderClock::Fixed(Duration::ZERO),
-        ..viewer_options(window)
-    };
-    let gpu = window_gpu(
-        &prepared.data,
-        &prepared.gpu,
-        &mut SharedDevice {
-            gpu: &mut shared,
-            options: &options,
-        },
-    )?;
-    let (viewer, mut driver) = start_window(prepared, window, options, gpu)?;
+    let (viewer, mut driver, shared) = start_windowless(prepared, window)?;
     driver.terminal_frame = terminal_frame;
     #[cfg(feature = "test-support")]
     match diagnostic {
@@ -459,7 +446,7 @@ fn viewer_budget_error(what: &str, error: ViewerError) -> PlayError {
 }
 
 /// Reports what the run did, then gives its captures or the reason it failed.
-fn finish(
+pub(crate) fn finish(
     mut driver: PlayerRetainedDriver,
     ran: Result<(), PlayError>,
 ) -> Result<Vec<Capture>, PlayError> {
@@ -470,6 +457,41 @@ fn finish(
     driver.report_gpu();
     ran?;
     driver.script.finish()
+}
+
+/// Starts a session run's viewer, driver and shared GPU, windowless. The caller
+/// drives the windowless host until the session script quits.
+pub(crate) fn start_driver_for_session(
+    prepared: &PreparedPlayer,
+    window: &PlayerWindow,
+) -> Result<(RetainedHost, PlayerRetainedDriver, SharedGpu), PlayError> {
+    // The client decides when the session ends, including for scheduled input and captures.
+    let mut scheduled = window.clone();
+    scheduled.max_frames = None;
+    scheduled.validate()?;
+    // Capture the composed UI even before the game draws a screen texture.
+    start_windowless(prepared, &scheduled)
+}
+
+fn start_windowless(
+    prepared: &PreparedPlayer,
+    window: &PlayerWindow,
+) -> Result<(RetainedHost, PlayerRetainedDriver, SharedGpu), PlayError> {
+    let mut shared = headless_shared_gpu();
+    let options = ViewerOptions {
+        render_clock: RenderClock::Fixed(Duration::ZERO),
+        ..viewer_options(window)
+    };
+    let gpu = window_gpu(
+        &prepared.data,
+        &prepared.gpu,
+        &mut SharedDevice {
+            gpu: &mut shared,
+            options: &options,
+        },
+    )?;
+    let (viewer, driver) = start_window(prepared, window, options, gpu)?;
+    Ok((viewer, driver, shared))
 }
 
 /// Boots the host, loads the scene and makes the viewer and the driver that plays it. `gpu`
@@ -600,8 +622,8 @@ struct ScreenOffer {
     producer: Option<capture_offer::PendingProducer>,
 }
 
-struct PlayerRetainedDriver {
-    host: DisunityHost,
+pub(crate) struct PlayerRetainedDriver {
+    pub(crate) host: DisunityHost,
     #[cfg(test)]
     drain_seen: std::sync::Arc<std::sync::Mutex<Option<bool>>>,
     accepted_base: Option<scene_frame::SceneBase>,
@@ -760,6 +782,10 @@ impl PlayerRetainedDriver {
             #[cfg(feature = "test-support")]
             display,
         )
+    }
+
+    pub(super) fn window_size(&self) -> [u32; 2] {
+        self.size
     }
 
     /// The screen the UI is drawn over, on the player's device.

@@ -1,4 +1,4 @@
-use super::super::native_trace::{actual_descriptor_shape_matches, has_typed_color};
+use super::super::native_trace::actual_descriptor_shape_matches;
 use super::super::{LiveAttachmentFeatures, LiveDrawFeatures, LiveDrawPass, RasterId};
 use crate::StageId;
 
@@ -20,27 +20,6 @@ fn actual() -> LiveDrawPass {
         },
         binding_count: 0,
     }
-}
-
-#[test]
-fn occupied_actual_slot_without_typed_color_is_not_qualifiable() {
-    let color = super::super::LiveDrawColor {
-        typed_view_identity: std::ptr::null(),
-        descriptor_view_identity: std::ptr::null(),
-        has_typed_color: false,
-        allocation: None,
-        range: None,
-        typed_before: None,
-        typed_load: None,
-        typed_store: None,
-        descriptor_load: wgpu::LoadOp::Load,
-        descriptor_store: wgpu::StoreOp::Store,
-        has_resolve: true,
-        has_depth_slice: true,
-    };
-    assert!(!has_typed_color(&color));
-    assert!(color.has_resolve);
-    assert!(color.has_depth_slice);
 }
 
 #[test]

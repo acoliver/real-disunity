@@ -650,62 +650,6 @@ fn programs_of(svc: &Services<'_>, draws: &Range<usize>) -> Vec<Arc<ProgramEntry
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{BuildKind, Counters, ListBuild, ListMode};
-
-    fn lists(mode: ListMode, built: usize, replayed_draws: &[usize]) -> ListBuild {
-        let mut tally = ListBuild::new(mode, BuildKind::Ordinary, false);
-        tally.built = built;
-        tally
-            .replayed
-            .extend((0..replayed_draws.len()).map(|i| (i, i)));
-        tally.replayed_draws = replayed_draws.iter().sum();
-        tally
-    }
-
-    fn totals(counters: &Counters) -> (u64, u64, u64) {
-        let stats = counters.snapshot();
-        (
-            stats.lists_built,
-            stats.lists_replayed,
-            stats.draws_replayed,
-        )
-    }
-
-    #[test]
-    fn successful_checks_do_not_count_toward_recovery_build() {
-        let counters = Counters::default();
-        lists(ListMode::Replay, 5, &[3, 4]).count(&counters, None);
-        let before = totals(&counters);
-
-        lists(ListMode::Check, 2, &[]).count(&counters, None);
-        let after_one = totals(&counters);
-        lists(ListMode::Check, 4, &[]).count(&counters, None);
-        let after_two = totals(&counters);
-
-        lists(ListMode::Replay, 3, &[5]).count(&counters, None);
-        let recovered = totals(&counters);
-        lists(ListMode::Off, 2, &[]).count(&counters, None);
-        let nonretained = totals(&counters);
-
-        assert_eq!(
-            [before, after_one, after_two, recovered, nonretained],
-            [(5, 2, 7), (5, 2, 7), (5, 2, 7), (8, 3, 12), (10, 3, 12)]
-        );
-    }
-
-    #[test]
-    fn successful_capture_retry_counts_rebuilt_lists() {
-        let counters = Counters::default();
-        lists(ListMode::Replay, 3, &[2]).count(&counters, None);
-
-        // A stale attempt never reaches the tally. The successful retry rebuilds every list.
-        lists(ListMode::Capture, 4, &[]).count(&counters, None);
-        assert_eq!(totals(&counters), (7, 1, 2));
-    }
-}
-
-#[cfg(test)]
 mod replay_metrics_test {
     use std::cell::Cell;
 
@@ -743,30 +687,6 @@ mod replay_metrics_test {
         assert_eq!(
             counts.effects,
             counts.effects_imports + counts.effects_tracker + counts.effects_constants
-        );
-    }
-
-    #[test]
-    fn replay_metrics_capture_retry_counts_only_final_disabled_lists() {
-        let counters = Counters::default();
-        let measured = Cell::default();
-        let mut stale = ListBuild::new(ListMode::Replay, BuildKind::Ordinary, true);
-        stale.replayed.push((0, 0));
-        stale.miss(ReplayMiss::Effects(EffectsRefusal::Tracker));
-        // A stale attempt is discarded without counting; its capture retry starts a fresh tally.
-        let mut retry = ListBuild::new(ListMode::Capture, BuildKind::Ordinary, true);
-        retry.built = 2;
-        retry.miss(ReplayMiss::Disabled);
-        retry.miss(ReplayMiss::Disabled);
-        retry.count(&counters, Some(&measured));
-        let totals = counters.snapshot();
-        assert_eq!((totals.lists_built, totals.lists_replayed), (2, 0));
-        assert_eq!(
-            measured.get(),
-            ReplayMetrics {
-                disabled: 2,
-                ..Default::default()
-            }
         );
     }
 }

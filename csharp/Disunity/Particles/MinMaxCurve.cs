@@ -66,6 +66,14 @@ public sealed partial class ParticleSystem
         /// <summary>The upper curve of <see cref="ParticleSystemCurveMode.TwoCurves"/>, null in the other modes.</summary>
         public AnimationCurve? curveMax { readonly get => _mode == ParticleSystemCurveMode.TwoCurves ? _curveMax : null; set => _curveMax = value; }
 
+        /// <summary>This value with curves of its own, those of the other modes included.</summary>
+        internal readonly MinMaxCurve Copy()
+        {
+            var copy = this;
+            (copy._curve, copy._curveMin, copy._curveMax) = (_curve?.Copy(), _curveMin?.Copy(), _curveMax?.Copy());
+            return copy;
+        }
+
         public readonly float Evaluate(float time) => Evaluate(time, Random.value);
 
         public readonly float Evaluate(float time, float lerpFactor) => _mode switch

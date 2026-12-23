@@ -44,9 +44,10 @@ fn batch(buffer: ComputeBufferId) -> DrawBatch {
         metadata: vec![
             ("unity_ObjectToWorld".into(), 0x8000_0010),
             ("_Color".into(), 0x0000_0040),
-        ],
+        ]
+        .into(),
         visible: vec![2, 0, 1],
-        pass_tags: vec!["UniversalForward".into(), "SRPDefaultUnlit".into()],
+        pass_tags: vec!["UniversalForward".into(), "SRPDefaultUnlit".into()].into(),
         split_visibility_mask: 3,
         flags: 7,
     }
@@ -166,7 +167,7 @@ fn metadata_and_visible_lists_over_their_limits_are_refused_by_name() {
         record(
             material,
             DrawBatch {
-                metadata,
+                metadata: metadata.into(),
                 visible,
                 ..batch(held)
             },
@@ -207,7 +208,7 @@ fn pass_tags_over_their_limits_are_refused_by_name() {
         record(
             material,
             DrawBatch {
-                pass_tags,
+                pass_tags: pass_tags.into(),
                 ..batch(held)
             },
         )

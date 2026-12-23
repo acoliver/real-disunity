@@ -22,8 +22,8 @@ use super::super::super::{
 use super::super::ALBEDO;
 use super::{
     BuildMetrics, GlobalState, MaterialId, OffscreenFrame, OffscreenOperations, PassSelector,
-    PropertyLayer, PropertyValue, Record, Rig, TARGET, alpha, item, list, lists_frame, measured,
-    noop, upload_bytes,
+    PropertyLayer, PropertyValue, Record, Rig, TARGET, alpha, item, list, lists_frame, masked,
+    measured, noop, upload_bytes,
 };
 use std::sync::Arc;
 use worldrunner_render_program::unity::shader::ProgramShader;
@@ -407,6 +407,17 @@ fn global_buffer_reads_rebuild_on_rebinding_and_ignore_other_buffer_names() {
         check(&mut rig, &frame, (1, 0, verdict(1, 1)), storage),
         first
     );
+}
+
+#[test]
+fn the_globals_reason_precedes_a_target_change_for_a_read_state_name() {
+    let mut rig = noop();
+    let mut frame = lists_frame(&mut rig);
+    frame.records.truncate(2);
+    fresh(&mut rig, &frame);
+    frame.records[0] = Record::Globals(masked(0.0));
+    frame.render_textures[0].size = [12, 8];
+    check(&mut rig, &frame, (1, 0, verdict(1, 1)), |_| {});
 }
 
 #[test]

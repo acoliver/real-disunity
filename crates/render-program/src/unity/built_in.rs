@@ -57,9 +57,8 @@ struct Varying {
 }
 @vertex fn vs_main(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>,
                    @location(2) color: vec4<f32>) -> Varying {
-    var clip = draw.view_projection * draw.object_to_world * vec4<f32>(position, 1.0);
-    // Negate clip Y as an imported SPIR-V stage does, so UI draws of both kinds share rows.
-    clip.y = -clip.y;
+    // WGSL keeps clip Y as written. An imported stage negates it once itself and once on import.
+    let clip = draw.view_projection * draw.object_to_world * vec4<f32>(position, 1.0);
     return Varying(clip, uv, color, position.xy);
 }
 @fragment fn fs_main(in: Varying) -> @location(0) vec4<f32> {

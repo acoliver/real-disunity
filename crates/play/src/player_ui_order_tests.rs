@@ -395,35 +395,92 @@ fn a_default_draw_is_unchanged() {
     assert!(player.game_material_draws().is_empty());
 }
 
-#[test]
-fn a_render_texture_draw_with_a_game_material_is_left_out_before_its_offer() {
+/// The render texture the draw of [`over_target`] reads.
+fn read_target() -> RenderTextureId {
+    RenderTextureId::from_bits((1 << 32) | 4)
+}
+
+/// A default draw, and a draw with a game material that reads [`read_target`].
+fn over_target() -> UiPresentation {
     let material = game_material();
-    let target = RenderTextureId::from_bits((1 << 32) | 4);
     let shaped = UiDraw {
         material: Some(material),
-        texture: Some(UiTexture::Target(target)),
+        texture: Some(UiTexture::Target(read_target())),
         ..draw(7, 2, [0, 0, 64, 64])
     };
-    let mut plan = UiPresentation {
+    UiPresentation {
         draws: vec![draw(-3, 1, [0, 0, 64, 64]), shaped],
         shaders: BTreeMap::from([(material, "Game/Silhouette".to_owned())]),
         ..Default::default()
-    };
+    }
+}
+
+/// What the host offers of [`read_target`] while no frame made a device texture for it.
+fn bare_target() -> UiTarget {
     let sampler = TextureSampler {
         filter: TextureFilter::Point,
         wrap_u: TextureWrap::Clamp,
         wrap_v: TextureWrap::Clamp,
     };
-    let offers = vec![(
-        target,
-        UiOffer::Written(UiTarget::new(target, None, sampler).unwrap()),
-    )];
+    UiTarget::new(read_target(), None, sampler).unwrap()
+}
+
+#[test]
+fn a_render_texture_draw_with_a_game_material_keeps_both_draws_over_a_written_offer() {
+    let mut plan = over_target();
+    let offers = vec![(read_target(), UiOffer::Written(bare_target()))];
     let mut lines = Vec::new();
     let shown = PlayerUi::default().offer_targets(&mut plan, offers, |line| lines.push(line));
-    assert_eq!(plan.draws.len(), 1);
-    assert!(shown.is_empty(), "a left-out draw binds no texture");
-    assert_eq!(lines.len(), 1);
-    assert!(lines[0].contains("Game/Silhouette") && lines[0].contains("is left out"));
+    assert_eq!(plan.draws.len(), 2, "{lines:?}");
+    assert_eq!(
+        shown.iter().map(UiTarget::id).collect::<Vec<_>>(),
+        [read_target()]
+    );
+    assert!(lines.is_empty(), "{lines:?}");
+}
+
+#[test]
+fn a_render_texture_draw_with_a_game_material_over_an_unavailable_offer_is_left_out_and_named_once()
+{
+    let mut ui = PlayerUi::default();
+    let mut lines = Vec::new();
+    for _ in 0..2 {
+        let mut plan = over_target();
+        let offers = vec![(read_target(), UiOffer::Unavailable("destroyed"))];
+        let shown = ui.offer_targets(&mut plan, offers, |line| lines.push(line));
+        assert_eq!(plan.draws, over_target().draws[..1]);
+        assert!(shown.is_empty(), "a left-out draw binds no texture");
+    }
+    assert_eq!(
+        lines,
+        [format!(
+            "UI render texture {:?} is left out: destroyed",
+            read_target()
+        )]
+    );
+}
+
+#[test]
+fn a_render_texture_draw_with_a_game_material_over_an_unwritten_offer_stays_and_is_named_once() {
+    let mut ui = PlayerUi::default();
+    let mut lines = Vec::new();
+    for _ in 0..2 {
+        let mut plan = over_target();
+        let offers = vec![(read_target(), UiOffer::Unwritten(bare_target()))];
+        let shown = ui.offer_targets(&mut plan, offers, |line| lines.push(line));
+        assert_eq!(plan.draws.len(), 2, "{lines:?}");
+        assert_eq!(
+            shown.iter().map(UiTarget::id).collect::<Vec<_>>(),
+            [read_target()]
+        );
+    }
+    assert_eq!(
+        lines,
+        [format!(
+            "UI render texture {:?} shows nothing until a frame draws it",
+            read_target()
+        )]
+    );
 }
 
 #[test]

@@ -18,6 +18,7 @@ internal static class CommandBufferRendererTests
             TheRenderersPropertyBlockTravelsWithTheDraw();
             Console.WriteLine("PASS: CommandBuffer.DrawRenderer carries the property block the renderer holds when the buffer runs");
             WhatCannotBeDrawnIsRefusedByName();
+            AParticleRendererDrawsItsCurrentMeshOrNothing();
             Console.WriteLine("PASS: CommandBuffer.DrawRenderer refuses a null or released input, a renderer that is not a MeshRenderer, and a renderer with no mesh or sub-mesh when the buffer runs");
         }
         finally { DisunityHost.UnloadWorld(); }
@@ -108,4 +109,24 @@ internal static class CommandBufferRendererTests
         released.Release();
         Expect.Throws<ObjectDisposedException>(() => released.DrawRenderer(Renderer(1), material), "a released buffer");
     }
+
+    private static void AParticleRendererDrawsItsCurrentMeshOrNothing()
+    {
+        var material = new Material(Material.SpriteLit);
+        var system = new GameObject("particle draw").AddComponent<ParticleSystem>();
+        var renderer = system.GetComponent<ParticleSystemRenderer>()!;
+        system.SetParticles([new ParticleSystem.Particle { startLifetime = 1, remainingLifetime = 1 }]);
+        DisunityHost.Step(0.001f);
+        var buffer = new CommandBuffer();
+        buffer.DrawRenderer(renderer, material);
+        var mesh = renderer.DrawnMesh!;
+        const string identity = "(1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1)";
+        Expect.Sequence([Line(mesh, renderer, material, identity)], Execute(buffer), "a particle renderer draws its current mesh");
+        system.Clear();
+        DisunityHost.Step(0.001f);
+        Expect.Equal(0, Execute(buffer).Length, "an empty particle renderer draws nothing when the buffer runs");
+    }
+
+    private static string Line(Mesh mesh, Renderer renderer, Material material, string matrix) =>
+        $"DrawMesh mesh={mesh.RendererIdentity} matrix={matrix} material={material.WorldLink.Id} submesh=0 pass=-1 block=[-]";
 }

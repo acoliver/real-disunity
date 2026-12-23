@@ -31,7 +31,7 @@ namespace UnityEngine;
 /// as collision and sub emitters. An enabled module or setting of these that the system holds is logged once for each
 /// system, except a particle's angular velocity and the noise quality. Size and colour over lifetime are applied when
 /// read, by <see cref="Particle.GetCurrentSize3D"/> and <see cref="Particle.GetCurrentColor"/>, and texture sheet
-/// animation is left to drawing.</para>
+/// animation is not drawn; live particles are built as camera-facing billboards.</para>
 /// <para>The native component marks the object; settings and particles live on the managed component. A clone copies
 /// the settings and none of the runtime state, which is the engine's choice: it has no particles, is stopped at time
 /// 0 and has random numbers of its own. A new system is stopped at time 0 too. With <c>main.playOnAwake</c> set, a
@@ -46,10 +46,12 @@ public sealed partial class ParticleSystem : NativeComponent
 
     /// <summary>What a system has already logged as not simulated.</summary>
     [Flags]
-    private enum Warned
+    internal enum Warned
     {
         None = 0, RateOverDistance = 1, ShapeType = 2, BoxThickness = 4, SimulationSpace = 8, Trails = 16,
         CustomData = 32, InheritVelocity = 64, ExternalForces = 128, LimitVelocity = 256, OrbitalVelocity = 512,
+        DrawSort = 1024, DrawFudge = 2048, DrawStreams = 4096, DrawSheet = 8192, DrawMode = 16384,
+        DrawSecondCamera = 32768, DrawZeroScale = 65536,
     }
 
     private Warned _warned;
@@ -229,10 +231,30 @@ public sealed partial class ParticleSystem : NativeComponent
         Debug.LogWarning($"ParticleSystem '{name}': {message}", this);
     }
 
+    private void WarnOnce(Warned what, bool applies, string message)
+    {
+        if (applies) WarnOnce(what, message);
+    }
+
+    internal void WarnUnsupportedDrawing(ParticleSystemRenderer renderer)
+    {
+        WarnOnce(Warned.DrawSort, renderer.sortMode != ParticleSystemSortMode.None, "particle sort mode is not drawn");
+        WarnOnce(Warned.DrawFudge, renderer.sortingFudge != 0f, "particle sorting fudge is not drawn");
+        WarnOnce(Warned.DrawStreams, renderer.vertexStreams.Length > 4, "extra particle vertex streams are not drawn");
+        WarnOnce(Warned.DrawSheet, textureSheetAnimation.enabled, "particle texture sheet animation is not drawn");
+        WarnOnce(Warned.DrawMode, renderer.renderMode is not (ParticleSystemRenderMode.Billboard or ParticleSystemRenderMode.None),
+            "particle render mode is not drawn");
+    }
+
+    internal void WarnSecondCamera() => WarnOnce(Warned.DrawSecondCamera, "a second camera with another camera view is not drawn");
+
+    internal void WarnZeroScale() => WarnOnce(Warned.DrawZeroScale, "a scale of 0 prevents particle billboards from being drawn");
+
     private void Each(bool withChildren, Action<ParticleSystem> action)
     {
         foreach (var system in Children(withChildren)) action(system);
     }
+
 
     /// <summary>A clone takes the settings and none of the runtime state.</summary>
     internal override void CopyManagedState(NativeComponent source, Func<Object, Object> remap) =>

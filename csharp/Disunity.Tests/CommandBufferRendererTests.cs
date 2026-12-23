@@ -4,7 +4,7 @@ using UnityEngine.Rendering;
 
 /// <summary>CommandBuffer.DrawRenderer through a real world and the public execution path: the renderer is read when the buffer
 /// runs, so its transform, mesh and property block are the ones it has then, and the draw reaches the world as the matching
-/// DrawMesh would. Only a MeshRenderer is drawn; what cannot be drawn is refused by name.</summary>
+/// DrawMesh would. Mesh and particle renderers draw; other renderer types are refused by name.</summary>
 internal static class CommandBufferRendererTests
 {
     [ManagedTest("CommandBufferRendererTests.Run", Library = LibraryUse.Before, TypedGraphics = true, InFullRun = true, Order = 141)]
@@ -19,7 +19,8 @@ internal static class CommandBufferRendererTests
             Console.WriteLine("PASS: CommandBuffer.DrawRenderer carries the property block the renderer holds when the buffer runs");
             WhatCannotBeDrawnIsRefusedByName();
             AParticleRendererDrawsItsCurrentMeshOrNothing();
-            Console.WriteLine("PASS: CommandBuffer.DrawRenderer refuses a null or released input, a renderer that is not a MeshRenderer, and a renderer with no mesh or sub-mesh when the buffer runs");
+            AnUnsupportedRendererIsNamedWithItsMaterialAndShader();
+            Console.WriteLine("PASS: CommandBuffer.DrawRenderer refuses invalid inputs, skips empty particles, and names unsupported renderers");
         }
         finally { DisunityHost.UnloadWorld(); }
     }
@@ -129,4 +130,26 @@ internal static class CommandBufferRendererTests
 
     private static string Line(Mesh mesh, Renderer renderer, Material material, string matrix) =>
         $"DrawMesh mesh={mesh.RendererIdentity} matrix={matrix} material={material.WorldLink.Id} submesh=0 pass=-1 block=[-]";
+
+    private static void AnUnsupportedRendererIsNamedWithItsMaterialAndShader()
+    {
+        var host = new GameObject("unsupported renderer");
+        var unsupported = host.AddComponent<SkinnedMeshRenderer>();
+        var material = new Material(Material.SpriteLit) { name = "soft smoke" };
+        Expect.That(material.shader.name.Length > 0, "the test shader has a name");
+        var buffer = new CommandBuffer();
+        var refused = Expect.Catch<NotSupportedException>(() => buffer.DrawRenderer(unsupported, material), "a skinned renderer").Message;
+        foreach (var part in new[] { "CommandBuffer.DrawRenderer", "SkinnedMeshRenderer", "'unsupported renderer'", "'soft smoke'", $"'{material.shader.name}'" })
+            Expect.That(refused.Contains(part, StringComparison.Ordinal), $"the refusal names {part}: {refused}");
+
+        var bare = new Material(Material.SpriteLit) { name = "bare", shader = null! };
+        var shaderless = Expect.Catch<NotSupportedException>(() => buffer.DrawRenderer(unsupported, bare), "a material without a shader").Message;
+        Expect.That(shaderless.Contains("'bare'", StringComparison.Ordinal) && shaderless.Contains("no shader", StringComparison.Ordinal),
+            $"the refusal says the material has no shader: {shaderless}");
+
+        UnityEngine.Object.DestroyImmediate(host);
+        var destroyed = Expect.Catch<ArgumentException>(() => buffer.DrawRenderer(unsupported, material), "a destroyed skinned renderer");
+        Expect.That(destroyed.Message.Contains("the renderer was destroyed", StringComparison.Ordinal), destroyed.Message);
+        Expect.Equal(0, Execute(buffer).Length, "refused draws record nothing");
+    }
 }

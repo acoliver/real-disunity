@@ -20,6 +20,15 @@ public sealed class ParticleSystemRenderer : Renderer
 
     internal Mesh? ReusableMesh => _mesh is { } mesh && mesh ? mesh : null;
 
+    internal Mesh GetOrCreateMesh(ParticleSystem owner)
+    {
+        if (ReusableMesh is { } mesh) return mesh;
+        mesh = new Mesh { name = "Particle billboards" };
+        mesh.SetLifetimeOwner(owner);
+        _mesh = mesh;
+        return mesh;
+    }
+
     internal override Mesh? BoundsMesh => DrawnMesh;
 
     private ModuleStore Store => new(_settings, "renderer");

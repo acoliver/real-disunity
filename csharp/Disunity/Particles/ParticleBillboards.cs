@@ -32,9 +32,7 @@ internal static class ParticleBillboards
         var frame = new BillboardFrame(system, renderer, matrix, MakeAxes(system, renderer, camera), ModeScale(system), camera);
         var data = new BillboardData(vertices, colors, uvs, indices);
         for (var i = 0; i < count; i++) AddParticle(frame, particles[i], i, data);
-        var mesh = renderer.DrawnMesh;
-        if (mesh is null || !mesh) mesh = new Mesh { name = "Particle billboards" };
-        mesh.SetLifetimeOwner(system);
+        var mesh = renderer.GetOrCreateMesh(system);
         mesh.Clear();
         mesh.vertices = vertices;
         mesh.colors32 = colors;

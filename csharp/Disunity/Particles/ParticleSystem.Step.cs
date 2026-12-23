@@ -39,7 +39,7 @@ public sealed partial class ParticleSystem
     private void StepFrame(float scaled, float unscaled)
     {
         var playing = _state == PlayState.Playing;
-        if (_state == PlayState.Paused || !playing && _particles.Count == 0 || !gameObject.activeInHierarchy) return;
+        if (_state == PlayState.Paused || (!playing && _particles.Count == 0) || !gameObject.activeInHierarchy) return;
         var settings = main;
         var seconds = (settings.useUnscaledTime ? unscaled : scaled) * settings.simulationSpeed;
         if (!(seconds > 0f && float.IsFinite(seconds))) return;
@@ -115,7 +115,8 @@ public sealed partial class ParticleSystem
 
     private void EmitBursts(in Window window)
     {
-        var end = window.From + window.Emitting;
+        // A system that does not loop has one cycle, even when rounding puts the window's end past the duration.
+        var end = main.loop ? window.From + window.Emitting : Math.Min(window.From + window.Emitting, window.Duration);
         foreach (var burst in emission.bursts)
         {
             for (var cycle = 0; cycle * window.Duration < end; cycle++) EmitBurst(burst, cycle * window.Duration, window);

@@ -49,6 +49,8 @@ pub(crate) struct Session {
     pub clones: BTreeMap<u64, crate::cloning::PendingClone>,
     pub constructions: BTreeMap<u64, crate::construction::PendingConstruction>,
     pub dispatch: crate::scheduling::Dispatch,
+    /// The batch draw lists earlier calls decoded, which repeated calls share.
+    pub(crate) batch_lists: crate::graphics_batch::BatchLists,
     pub objects: crate::object_ids::ObjectIds,
     pub rect_size_snapshot: Vec<crate::ui::DisunityRectSizeChange>,
     pub pending_commands: Vec<DisunityCommand>,
@@ -179,6 +181,7 @@ pub(crate) fn create_world(store: &mut Store) -> Result<u64, AllocationError> {
             clones: BTreeMap::new(),
             constructions: BTreeMap::new(),
             dispatch: Default::default(),
+            batch_lists: Default::default(),
             objects: crate::object_ids::ObjectIds::default(),
             rect_size_snapshot: Vec::new(),
             pending_commands: Vec::new(),

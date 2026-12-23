@@ -359,8 +359,8 @@ pub struct DotsBatch {
     pub window: Range<u64>,
     /// The metadata word of each per-instance property the game set, by the property's name
     /// (`unity_ObjectToWorld`, `_Color`). The word is the value the game gave the property's
-    /// metadata, copied as it is.
-    pub metadata: Vec<(String, u32)>,
+    /// metadata, copied as it is. Draws that repeat a list share it.
+    pub metadata: std::sync::Arc<[(String, u32)]>,
     /// The index of each instance to draw, in the order they draw.
     pub visible: Vec<u32>,
 }

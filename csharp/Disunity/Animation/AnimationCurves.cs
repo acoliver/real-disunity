@@ -29,7 +29,7 @@ internal sealed class AnimationCurves
             if (at >= 0) _curves.RemoveAt(at);
             return;
         }
-        var entry = (path, type, property, Copy(curve));
+        var entry = (path, type, property, curve.Copy());
         if (at >= 0) _curves[at] = entry;
         else _curves.Add(entry);
     }
@@ -46,7 +46,7 @@ internal sealed class AnimationCurves
 
     public void CopyTo(AnimationCurves other)
     {
-        foreach (var (path, type, property, curve) in _curves) other._curves.Add((path, type, property, Copy(curve)));
+        foreach (var (path, type, property, curve) in _curves) other._curves.Add((path, type, property, curve.Copy()));
     }
 
     /// <summary>
@@ -84,12 +84,5 @@ internal sealed class AnimationCurves
         key.inTangent = -key.inTangent;
         key.outTangent = -key.outTangent;
         return key;
-    }
-
-    private static AnimationCurve Copy(AnimationCurve curve)
-    {
-        var copy = new AnimationCurve();
-        copy.CopyFrom(curve);
-        return copy;
     }
 }

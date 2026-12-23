@@ -23,6 +23,7 @@ allocation-counter = "0.8.1"
 wgpu = { workspace = true, features = ["noop"] }
 worldrunner-render-gpu = { version = "0.1.0", path = "../render-gpu", features = ["test-support"] }
 pollster.workspace = true
+serde_json.workspace = true
 naga = { version = "30.0.0", features = ["wgsl-in"] }
 # What the test features share with the test that reads their draws, from any thread.
 parking_lot = "0.12.5"

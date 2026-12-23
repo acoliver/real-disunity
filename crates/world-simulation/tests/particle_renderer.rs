@@ -1,9 +1,9 @@
 //! A particle renderer draws the mesh it names itself, with its first material slot, and casts
 //! shadows from it. One that names no mesh, or does not show, lists nothing.
 use worldrunner_world_simulation::presentation::{Camera, mesh_objects::extract_mesh_objects};
-use worldrunner_world_simulation::shadows::gather::CasterSource;
+use worldrunner_world_simulation::shadows::{CasterSource, LocalBounds};
 use worldrunner_world_simulation::{
-    ComponentDesc, ComponentHandle, LocalBounds, MeshRenderer, ObjectDesc, ObjectHandle,
+    ComponentDesc, ComponentHandle, MeshRenderer, ObjectDesc, ObjectHandle,
     RendererKind, SkinBinding, SkinRoot, World, WorldSettings,
 };
 

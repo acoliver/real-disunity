@@ -124,3 +124,222 @@ impl<'p, P: PassCommands + ?Sized> ProgramPass<'p, P> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::ops::Range;
+
+    use super::*;
+    use crate::batch::{GeometryDraw, VertexLayoutId};
+    use crate::packet::{Bound, RecordableDraw, TargetSignature};
+
+    type DrawState = (
+        wgpu::RenderPipeline,
+        BTreeMap<u32, wgpu::BindGroup>,
+        BTreeMap<u32, wgpu::Buffer>,
+        Option<(wgpu::Buffer, wgpu::IndexFormat)>,
+    );
+
+    #[derive(Default)]
+    struct Log {
+        pipeline: Option<wgpu::RenderPipeline>,
+        groups: BTreeMap<u32, wgpu::BindGroup>,
+        vertices: BTreeMap<u32, wgpu::Buffer>,
+        index: Option<(wgpu::Buffer, wgpu::IndexFormat)>,
+        states: Vec<DrawState>,
+        commands: usize,
+    }
+
+    impl PassCommands for Log {
+        fn set_pipeline(&mut self, pipeline: &wgpu::RenderPipeline) {
+            self.pipeline = Some(pipeline.clone());
+            self.commands += 1;
+        }
+        fn set_bind_group(&mut self, set: u32, group: &wgpu::BindGroup, _: &[u32]) {
+            self.groups.insert(set, group.clone());
+            self.commands += 1;
+        }
+        fn set_vertex_buffer(&mut self, slot: u32, buffer: &wgpu::Buffer) {
+            self.vertices.insert(slot, buffer.clone());
+            self.commands += 1;
+        }
+        fn set_index_buffer(&mut self, buffer: &wgpu::Buffer, format: wgpu::IndexFormat) {
+            self.index = Some((buffer.clone(), format));
+            self.commands += 1;
+        }
+        fn draw(&mut self, _: Range<u32>, _: Range<u32>) {
+            self.snapshot();
+        }
+        fn draw_indexed(&mut self, _: Range<u32>, _: i32, _: Range<u32>) {
+            self.snapshot();
+        }
+        fn draw_indexed_indirect(&mut self, _: &wgpu::Buffer, _: u64) {
+            self.snapshot();
+        }
+    }
+
+    impl Log {
+        fn snapshot(&mut self) {
+            self.states.push((
+                self.pipeline.clone().expect("pipeline set"),
+                self.groups.clone(),
+                self.vertices.clone(),
+                self.index.clone(),
+            ));
+            self.commands += 1;
+        }
+    }
+
+    fn pipeline(device: &wgpu::Device, module: &wgpu::ShaderModule) -> wgpu::RenderPipeline {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("record state test"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module,
+                entry_point: Some("vs"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module,
+                entry_point: Some("fs"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::TextureFormat::Rgba8Unorm.into())],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+
+    fn draw(
+        pipeline: wgpu::RenderPipeline,
+        group: wgpu::BindGroup,
+        vertex: wgpu::Buffer,
+        index: wgpu::Buffer,
+    ) -> RecordableDraw {
+        RecordableDraw {
+            bound: Bound {
+                signature: TargetSignature::new(&[wgpu::TextureFormat::Rgba8Unorm], None, 1)
+                    .unwrap(),
+                pipeline,
+                groups: vec![(0, group)],
+                external: vec![],
+            },
+            geometry: GeometryDraw {
+                layout: VertexLayoutId::of(&[]),
+                vertex_buffers: vec![vertex],
+                geometry: PreparedGeometry::Indexed {
+                    buffer: index,
+                    format: wgpu::IndexFormat::Uint16,
+                    first: 0,
+                    count: 3,
+                    base_vertex: 0,
+                },
+                instances: 0..1,
+            },
+        }
+    }
+
+    const SHADER: &str = "@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { return vec4<f32>(f32(i), 0.0, 0.0, 1.0); } @fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }";
+
+    fn group(device: &wgpu::Device, label: &str) -> wgpu::BindGroup {
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("empty"),
+            entries: &[],
+        });
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label),
+            layout: &layout,
+            entries: &[],
+        })
+    }
+
+    fn buffer(device: &wgpu::Device, label: &str) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: 16,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::INDEX,
+            mapped_at_creation: false,
+        })
+    }
+
+    /// Two equal draws, one with another group and vertex buffer, and one with another pipeline
+    /// and index buffer; also the group the first draw binds.
+    fn changing_draws(device: &wgpu::Device) -> ([RecordableDraw; 4], wgpu::BindGroup) {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("record test"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+        let pipe_a = pipeline(device, &module);
+        let pipe_b = pipeline(device, &module);
+        let group_a = group(device, "group a");
+        let vertex_a = buffer(device, "vertex a");
+        let index_a = buffer(device, "index a");
+        let first = || {
+            draw(
+                pipe_a.clone(),
+                group_a.clone(),
+                vertex_a.clone(),
+                index_a.clone(),
+            )
+        };
+        let draws = [
+            first(),
+            first(),
+            draw(
+                pipe_a.clone(),
+                group(device, "group b"),
+                buffer(device, "vertex b"),
+                index_a.clone(),
+            ),
+            draw(
+                pipe_b,
+                group_a.clone(),
+                vertex_a.clone(),
+                buffer(device, "index b"),
+            ),
+        ];
+        (draws, group_a)
+    }
+
+    #[test]
+    fn program_pass_elides_equal_state_and_preserves_state_at_each_draw() {
+        let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let (draws, group_a) = changing_draws(&device);
+        let mut log = Log::default();
+        let mut recording = ProgramPass::new(&mut log);
+        for draw in &draws {
+            recording.record_inner(draw);
+        }
+        let external = ExternalGroup {
+            set: 1,
+            group: group_a,
+        };
+        recording.bind_external(&external);
+        recording.record_inner(&draws[1]);
+        let counts = recording.counts();
+        assert_eq!(counts.draws, 5);
+        assert_eq!(counts.pipelines_set, 3);
+        assert_eq!(counts.groups_set, 4);
+        assert_eq!(counts.groups_skipped, 2);
+        assert_eq!(counts.buffers_set, 6);
+        assert_eq!(log.states.len(), draws.len() + 1);
+        assert_eq!(log.states[0].0, draws[0].bound.pipeline);
+        assert_eq!(log.states[1], log.states[0]);
+        assert_eq!(log.states[2].0, draws[2].bound.pipeline);
+        assert_eq!(log.states[2].1[&0], draws[2].bound.groups[0].1);
+        assert_eq!(log.states[3].0, draws[3].bound.pipeline);
+        assert_eq!(
+            log.states[3].3.as_ref().unwrap().0,
+            match &draws[3].geometry.geometry {
+                PreparedGeometry::Indexed { buffer, .. } => buffer.clone(),
+                PreparedGeometry::Vertices { .. } => unreachable!(),
+            }
+        );
+        assert_eq!(log.states[4].1[&1], external.group);
+        assert_eq!(log.commands, 18);
+    }
+}

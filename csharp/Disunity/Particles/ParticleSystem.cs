@@ -11,8 +11,8 @@ namespace UnityEngine;
 /// whatever its play state.
 /// <para>These are the engine's choices and have not been checked against the original game. Each system has its own
 /// seeded random numbers and leaves <see cref="Random"/> alone; systems take their first seeds in the order they are
-/// built. The shape module places a particle and gives its direction; with the module off it is born at the origin and
-/// moves along +z, the system's forward axis. The eleven shapes are box, cone, circle, sphere, rectangle, hemisphere,
+/// built. The shape module places a particle and gives its direction; with the module off it is born at the system's
+/// origin and moves along +z, its forward axis. The eleven shapes are box, cone, circle, sphere, rectangle, hemisphere,
 /// cone volume, donut, box shell, box edge and single-sided edge. An enabled shape of another type emits at the shape's
 /// position along its forward axis and is logged once for each system, and so is a box thickness other than 0 on a box
 /// shell or box edge, which is not simulated. A particle is stored in <c>main.simulationSpace</c>, where a custom space

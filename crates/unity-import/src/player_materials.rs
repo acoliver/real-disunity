@@ -33,8 +33,8 @@ impl Serialize for PlanNumber {
     }
 }
 
-fn number_pair<S: Serializer>(values: &[f32; 2], serializer: S) -> Result<S::Ok, S::Error> {
-    values.map(PlanNumber).serialize(serializer)
+fn number_pair<S: Serializer>(values: &[f32], serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(values.iter().copied().map(PlanNumber))
 }
 
 fn named_numbers<S: Serializer>(

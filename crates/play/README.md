@@ -899,6 +899,7 @@ text, clipping and unchanged-frame UI update counts without opening a window.
 It checks every pixel of the first and fourth window captures and that the update with the script's clears numbered the screen.
 A separate managed readback fixture checks that the first update after a resize flushes into the new screen allocation before any viewer submission.
 `offscreen/tests/reclaim/pending_completion.rs` holds completion bookkeeping after GPU execution and checks that an evicted texture remains charged until completion is recorded, then releases exactly its bytes and admits the next upload.
+It also holds that record on another thread while `OffscreenHost::settle` and a waiting upload retry run, and checks that both wait for it before they collect.
 `offscreen/adapter/reclaim_targets_test.rs` checks that render textures held by global, material, and per-draw properties stay named while an unreferenced texture does not.
 Viewer and compositor tests cover row order, UI ordering, dropped writers and resize.
 `screen_run_tests.rs` runs the fixtures through `play_player_windowless`.

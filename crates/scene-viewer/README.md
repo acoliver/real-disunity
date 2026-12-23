@@ -988,12 +988,21 @@ the operations; a later call checks compatibility before rendering.
 
 `SharedGpu` is the same instance, adapter and device without a window: `SharedGpu::headless` makes one, and `RetainedHost::windowless(driver, Some(gpu))` runs a windowless session on its device, refusing a scene feature the device lacks as a window does. `WindowlessRetained::is_closed` says when the session has ended, because the driver asked to exit or `shutdown` ran, so a loop that calls `frame` and `poll` knows when to stop.
 
-A windowless `frame()` can return `Ok(false)` while the renderer submits a
-sample for an accumulated capture. Read `submitted_recipe_sample()` after each
-successful `frame()` to get that sample's logical frame number. Ordinary frames,
-blocked requests and page warmup return `None` from the accessor. `poll()` does
-not clear it. The next `frame()` replaces it, so repeated polls do not count as
-new submissions. Use the capture outcome to identify the completed image.
+A windowless `frame()` returns `Ok(true)` once for each ordinary frame that has
+finished drawing, including frames completed by `poll()` since the previous call.
+It returns `Ok(false)` when admission has no room, when the frame it sent is still
+being drawn and no earlier draw is left to report, or when the submitted work is a
+capture-only subframe. With no capture outstanding, a call does not wait for the
+render thread. While any capture is outstanding, `frame()` waits for its submitted
+frame so that the draw event is delivered before the next update. While a capture
+still waits for the frame that takes it, `frame()` returns `Ok(false)` and later
+calls report the draws finished before it. A caller with a stall timeout should
+count `Presented` and `RenderedOffscreen` events as progress, because they arrive
+for every drawn frame during that wait. For an accumulated recipe sample, read
+`submitted_recipe_sample()` immediately after
+`frame()`; that call returns false and the accessor gives the sample's logical
+frame number. Ordinary frames, blocked requests and page warmup return `None`.
+Polling for readback does not clear the accessor; the next `frame()` replaces it.
 
 ## World-space procedural triangles
 

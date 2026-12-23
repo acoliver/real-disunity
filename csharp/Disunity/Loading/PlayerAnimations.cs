@@ -3,9 +3,11 @@ using UnityEngine;
 
 namespace Disunity.Hosting;
 
-/// <summary>Builds clips, controllers and override controllers from a resource plan.
-/// A controller lists clips and ordered parameter definitions (name, name_hash, type and default).
-/// An override controller inherits its base's parameters and replaces clips with complete pairs.</summary>
+/// <summary>Builds clips, controllers and override controllers from a resource or scene
+/// plan. A controller lists clips and ordered parameter definitions (name, name_hash, type
+/// and default). An override controller inherits its base's parameters and replaces clips with
+/// complete pairs. Scene plans keep dependencies before the assets that name them, so a scene
+/// load resolves each index from the assets already built.</summary>
 internal static class PlayerAnimations
 {
     public static AnimationClip Clip(JsonElement plan) => new() { name = plan.Str("name") };

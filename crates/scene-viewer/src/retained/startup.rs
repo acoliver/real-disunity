@@ -53,6 +53,7 @@ impl RetainedHost {
             changed_inputs: super::render_host::ChangedInputs::default(),
             statistics: None,
             capture_events: std::collections::VecDeque::new(),
+            capture_counts: super::capture::CaptureCounts::default(),
             remote: None,
             remote_flight: None,
             finished_frames: std::collections::VecDeque::new(),
@@ -76,12 +77,7 @@ impl RetainedHost {
             work: super::work::WorkServices::default(),
             timers: super::timers::Timers::default(),
             audio: super::AudioService::default(),
-            render: super::RenderHost::new(
-                capture_pool,
-                &options,
-                initial_readiness(scene.as_ref(), &options),
-                scene.is_some(),
-            ),
+            render: initial_render(capture_pool, &options, scene.as_ref()),
             initial_scene: scene.clone(),
             scene,
             preparation_limit: 64,
@@ -209,6 +205,19 @@ fn concrete_content(
         game: options.game.clone(),
         settings,
     }
+}
+
+fn initial_render(
+    capture_pool: u64,
+    options: &ViewerOptions,
+    scene: Option<&RenderScene>,
+) -> super::RenderHost {
+    super::RenderHost::new(
+        capture_pool,
+        options,
+        initial_readiness(scene, options),
+        scene.is_some(),
+    )
 }
 
 pub(super) fn initial_readiness(

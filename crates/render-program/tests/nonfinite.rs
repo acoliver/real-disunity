@@ -202,6 +202,12 @@ fn assert_pixel(image: &TargetImage, (x, y): (u32, u32), want: [f32; 4]) {
 }
 
 #[test]
+fn a_vertex_stage_that_writes_a_nan_position_is_admitted() {
+    let vertex = discarding_vertex();
+    assert_eq!(vertex.module().entry_point, "vs");
+}
+
+#[test]
 fn a_nan_position_discards_its_primitives_and_the_others_draw() {
     let image = draw_quads(&discarding_vertex());
     for y in 0..2 {

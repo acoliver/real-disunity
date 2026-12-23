@@ -3,6 +3,7 @@
 pub mod abi;
 #[cfg(test)]
 mod allocation;
+pub mod animation;
 pub mod assets;
 mod bindings;
 pub mod buffers;

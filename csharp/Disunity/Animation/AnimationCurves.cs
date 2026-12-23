@@ -29,7 +29,7 @@ internal sealed class AnimationCurves
             if (at >= 0) _curves.RemoveAt(at);
             return;
         }
-        var entry = (path, type, property, Copy(curve));
+        var entry = (path, type, property, curve.Copy());
         if (at >= 0) _curves[at] = entry;
         else _curves.Add(entry);
     }
@@ -40,9 +40,13 @@ internal sealed class AnimationCurves
     public AnimationCurve? Find(string path, Type type, string property) =>
         _curves.FirstOrDefault(entry => entry.Path == path && entry.Type == type && entry.Property == property).Curve;
 
+    /// <summary>The clip's curves in the order they were set, for registration with the world.</summary>
+    public List<(string Path, Type Type, string Property, AnimationCurve Curve)> Snapshot() =>
+        _curves.ToList();
+
     public void CopyTo(AnimationCurves other)
     {
-        foreach (var (path, type, property, curve) in _curves) other._curves.Add((path, type, property, Copy(curve)));
+        foreach (var (path, type, property, curve) in _curves) other._curves.Add((path, type, property, curve.Copy()));
     }
 
     /// <summary>
@@ -80,12 +84,5 @@ internal sealed class AnimationCurves
         key.inTangent = -key.inTangent;
         key.outTangent = -key.outTangent;
         return key;
-    }
-
-    private static AnimationCurve Copy(AnimationCurve curve)
-    {
-        var copy = new AnimationCurve();
-        copy.CopyFrom(curve);
-        return copy;
     }
 }

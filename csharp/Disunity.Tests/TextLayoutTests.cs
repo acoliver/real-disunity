@@ -60,13 +60,15 @@ internal static class TextLayoutTests
         CheckEnd(Lay("AB", Plain(font)), 2, new Vector2(24f, 0f), "AB");
         CheckEnd(Lay("AB\nC", Plain(font)), 4, new Vector2(12f, -20f), "AB then C");
         CheckEnd(Lay("A\n", Plain(font)), 2, new Vector2(0f, -20f), "A then a newline");
+        var spaced = DisunityHost.RegisterFont(SyntheticFont.Bytes(emptySpace: true));
+        CheckEnd(Lay("A ", Plain(spaced)), 2, new Vector2(18f, 0f), "A then a space");
         var centered = Plain(font);
         centered.textAnchor = TextAnchor.UpperCenter;
         var anchored = Lay("AB", centered);
         CheckEnd(anchored, 2, new Vector2(anchored.characters[1].cursorPos.x + 12f, anchored.characters[1].cursorPos.y), "centered AB");
     }
 
-    private static void CheckEnd(TextGenerator generator, int index, Vector2 position, string what)
+    internal static void CheckEnd(TextGenerator generator, int index, Vector2 position, string what)
     {
         Expect.That(generator.characterCount == index + 1 && generator.characters.Count == index + 1 && generator.GetCharactersArray().Length == index + 1,
             $"{what}: the end position is the last character entry");

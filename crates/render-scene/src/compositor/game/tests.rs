@@ -236,6 +236,24 @@ fn a_frame_without_a_game_pass_keeps_every_clear() {
 }
 
 #[test]
+fn deferred_lighting_loads_scene_depth_written_by_a_game_pass() {
+    let mut writer = game(GamePlace::BeforeOpaque, 0);
+    writer.depth = Some(depth(AttachmentLoad::ClearDepth(0.5), false));
+    let lighting = pass(
+        PassSlot::DeferredLighting,
+        None,
+        Some(depth(AttachmentLoad::ClearDepth(1.0), false)),
+    );
+    let mut passes = vec![writer, lighting];
+    reconcile_loads(&mut passes);
+    assert_eq!(
+        passes[1].depth.as_ref().unwrap().load,
+        AttachmentLoad::Load,
+        "lighting must preserve a scene depth written by a game pass"
+    );
+}
+
+#[test]
 fn opaque_and_later_game_passes_load_what_an_earlier_game_pass_wrote() {
     let mut first = game(GamePlace::BeforeOpaque, 0);
     first.color = Some(attachment("scene color", COLOR, clear_color(), false));

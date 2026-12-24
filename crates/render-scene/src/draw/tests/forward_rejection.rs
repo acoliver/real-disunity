@@ -182,7 +182,8 @@ fn capture(
         });
         pass.set_bind_group(2, &shadow_group, &[]);
         pass.set_bind_group(3, &group, &[]);
-        gpu.draw_shadowed(&mut pass, &pipelines, &shadow_group);
+        gpu.draw_shadowed(&mut pass, &pipelines, &shadow_group)
+            .unwrap();
     }
     encoder.finish().submit().unwrap().index().unwrap();
     targets

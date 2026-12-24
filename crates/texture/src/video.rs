@@ -152,8 +152,8 @@ fn fixed_point(value: f64) -> i32 {
     let mut lower = i64::from(i32::MIN);
     let mut upper = i64::from(i32::MAX);
     while lower < upper {
-        let middle = (lower + (upper - lower + 1) / 2) as i32;
-        let boundary = f64::from(middle) - 0.5;
+        let middle = lower + (upper - lower + 1) / 2;
+        let boundary = f64::from(middle as i32) - 0.5;
         let rounds_at_least_middle = if middle <= 0 {
             value > boundary
         } else {

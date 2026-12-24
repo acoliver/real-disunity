@@ -165,7 +165,7 @@ impl ResourceLayout {
     ///
     /// # Errors
     /// Refusal and unsupported reflected binding types are `Declaration`; incompatible kinds
-    /// are `Mismatch`; stages that disagree about a binding or its engine semantic are `Conflict`.
+    /// are `Mismatch`; stages that disagree about a binding or name different sources for it are `Conflict`.
     pub fn from_stages(
         stages: &[&StageProgram],
         mut declare: impl FnMut(&str, ResourceKind) -> Result<(BindingSource, ResourceKind), String>,
@@ -173,25 +173,57 @@ impl ResourceLayout {
         let mut merged = BTreeMap::new();
         for stage in stages {
             for resource in stage.reflected() {
-                merge(&mut merged, reflected_slot(stage, resource, &mut declare)?)?;
+                let slot = reflected_slot(stage, resource, &mut declare)?;
+                merge_reflected(&mut merged, slot)?;
             }
         }
-        Ok(Self::new(
-            merged
-                .into_values()
-                .map(|slot| ResourceBinding {
-                    at: BindingAddress {
-                        set: slot.set,
-                        binding: slot.binding,
-                    },
-                    source: slot.source,
-                    visibility: slot.visibility,
-                    kind: ResourceKind::of_binding_type(&slot.ty, slot.min_size)
-                        .expect("reflected binding types have a ResourceKind"),
-                })
-                .collect(),
-        ))
+        let bindings = merged
+            .into_values()
+            .map(slot_binding)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self::new(bindings))
     }
+}
+
+fn slot_binding(slot: Slot) -> Result<ResourceBinding, LayoutError> {
+    let kind = ResourceKind::of_binding_type(&slot.ty, slot.min_size).ok_or_else(|| {
+        LayoutError::Declaration {
+            reason: format!(
+                "set {} binding {} has no ResourceKind",
+                slot.set, slot.binding
+            ),
+        }
+    })?;
+    Ok(ResourceBinding {
+        at: BindingAddress {
+            set: slot.set,
+            binding: slot.binding,
+        },
+        source: slot.source,
+        visibility: slot.visibility,
+        kind,
+    })
+}
+
+/// Like [`merge`], for sources named once per stage: a named source is kept over `Unnamed` in
+/// either order, and two different named sources conflict.
+fn merge_reflected(
+    merged: &mut BTreeMap<(u32, u32), Slot>,
+    mut slot: Slot,
+) -> Result<(), LayoutError> {
+    if let Some(existing) = merged.get(&(slot.set, slot.binding)) {
+        if slot.source == BindingSource::Unnamed {
+            slot.source = existing.source.clone();
+        } else if existing.source != BindingSource::Unnamed && existing.source != slot.source {
+            return Err(LayoutError::Conflict {
+                set: slot.set,
+                binding: slot.binding,
+                first: format!("{:?}", existing.source),
+                second: format!("{:?}", slot.source),
+            });
+        }
+    }
+    merge(merged, slot)
 }
 
 fn reflected_slot(

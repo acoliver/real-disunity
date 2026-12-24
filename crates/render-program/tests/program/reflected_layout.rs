@@ -220,6 +220,65 @@ fn type_and_engine_semantic_disagreements_conflict() {
     assert!(matches!(error, LayoutError::Conflict { .. }));
 }
 
+/// The source kept for one uniform when the vertex stage names `first` and the fragment stage
+/// names `second`.
+fn merged_source(
+    first: BindingSource,
+    second: BindingSource,
+) -> Result<BindingSource, LayoutError> {
+    let source = "@group(0) @binding(0) var<uniform> tint: vec4<f32>; @vertex fn vs() -> @builtin(position) vec4<f32> { return tint; } @fragment fn fs() -> @location(0) vec4<f32> { return tint; }";
+    let vertex = stage(source, "vs", StageKind::Vertex);
+    let fragment = stage(source, "fs", StageKind::Fragment);
+    let mut sources = [first, second].into_iter();
+    let layout = ResourceLayout::from_stages(&[&vertex, &fragment], |_, kind| {
+        Ok((sources.next().unwrap(), kind))
+    })?;
+    Ok(binding(&layout, 0, 0).source.clone())
+}
+
+fn property(name: &str) -> BindingSource {
+    BindingSource::Property(PropertyId::new(name))
+}
+
+#[test]
+fn a_named_source_is_kept_when_a_later_stage_leaves_it_unnamed() {
+    for named in [
+        property("a"),
+        BindingSource::Engine(EngineSemantic::named("a")),
+    ] {
+        let kept = merged_source(named.clone(), BindingSource::Unnamed).unwrap();
+        assert_eq!(kept, named);
+    }
+}
+
+#[test]
+fn a_later_named_source_replaces_an_unnamed_one() {
+    for named in [
+        property("a"),
+        BindingSource::Engine(EngineSemantic::named("a")),
+    ] {
+        let kept = merged_source(BindingSource::Unnamed, named.clone()).unwrap();
+        assert_eq!(kept, named);
+    }
+}
+
+#[test]
+fn two_different_named_sources_conflict_and_equal_ones_merge() {
+    let engine = BindingSource::Engine(EngineSemantic::named("a"));
+    for (first, second) in [
+        (property("a"), property("b")),
+        (property("a"), engine.clone()),
+        (engine, property("a")),
+    ] {
+        let error = merged_source(first, second).unwrap_err();
+        assert!(matches!(error, LayoutError::Conflict { .. }), "{error}");
+    }
+    assert_eq!(
+        merged_source(property("a"), property("a")).unwrap(),
+        property("a")
+    );
+}
+
 #[test]
 fn refusal_names_resource_address_and_reason() {
     let s = stage(

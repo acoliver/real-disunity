@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::sync::PoisonError;
+use std::sync::Weak;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 pub(crate) use store::TargetStore;
@@ -468,6 +469,17 @@ pub struct GameTargets {
     plan_memo: Arc<PlanMemo>,
 }
 
+/// Opaque identity for a declared target's physical allocation.
+#[derive(Clone)]
+pub struct TargetBackingId(Weak<Backing>);
+
+impl TargetBackingId {
+    /// Whether two identities name the same backing allocation.
+    pub fn same_backing(&self, other: &Self) -> bool {
+        Weak::ptr_eq(&self.0, &other.0)
+    }
+}
+
 impl GameTargets {
     pub(crate) fn new(store: Arc<TargetStore>) -> Self {
         Self {
@@ -582,6 +594,24 @@ impl GameTargets {
     /// Whether `name` is a route target this store borrows.
     pub fn is_route_target(&self, name: &str) -> bool {
         self.store.is_route_target(name)
+    }
+
+    /// Shape and persistence of an owned target, excluding borrowed route targets.
+    pub fn page_target_shape(&self, name: &str) -> Option<(u32, u32, bool)> {
+        let backing = self.store.backing(name)?;
+        Some((
+            backing.declaration.layers,
+            backing.declaration.mips,
+            backing.persistent(),
+        ))
+    }
+
+    /// Identity of a target allocation, stable when a renderer generation keeps its backing.
+    pub fn target_backing_id(&self, name: &str) -> Option<TargetBackingId> {
+        self.store
+            .backing(name)
+            .map(Arc::downgrade)
+            .map(TargetBackingId)
     }
 
     /// The texture of a declared target through [`Self::sampled_view`], for the binding sourced

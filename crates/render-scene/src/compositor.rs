@@ -28,6 +28,7 @@ mod frozen;
 #[cfg(test)]
 mod frozen_tests;
 mod game;
+pub use game::{PageArrays, PageArraysError, PagePlan, PageState, PageWrite, TargetBackingId};
 mod game_screen;
 mod game_screen_sampling;
 #[cfg(test)]

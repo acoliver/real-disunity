@@ -418,7 +418,7 @@ fn check_wheel_world(
 }
 
 fn check_wheel_snapshot(
-    host: &DisunityHost,
+    host: &mut DisunityHost,
     pending: &[OffscreenWork],
     material: MaterialId,
     position: [f32; 3],

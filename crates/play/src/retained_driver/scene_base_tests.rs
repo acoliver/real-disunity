@@ -254,7 +254,6 @@ fn check_offer(
     rows: &[worldrunner_scene_viewer::cpu_profile::CpuSpan],
     old: [i64; 3],
 ) {
-    let name = case.name;
     let stages: Vec<_> = rows.iter().map(|row| row.stage).collect();
     let counters = counter_detail(rows);
     if case.withdrawn {

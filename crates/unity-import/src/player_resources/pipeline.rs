@@ -519,11 +519,6 @@ fn decode_one(
     true
 }
 
-/// Run decodes from a shared receiver until a `Done` message or a closed
-/// channel. The receiver guard must drop before decoding: taking the message
-/// in a `let` statement releases it, so the other decoders can take work
-/// while this one decodes. A `while let` on the lock expression would hold
-/// the guard for the whole body and serialize the pool.
 fn lock_receiver<T>(receiver: &Mutex<Receiver<T>>) -> std::sync::MutexGuard<'_, Receiver<T>> {
     // The guard covers only recv; workers decode after releasing it.
     receiver
@@ -531,6 +526,11 @@ fn lock_receiver<T>(receiver: &Mutex<Receiver<T>>) -> std::sync::MutexGuard<'_, 
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Run decodes from a shared receiver until a `Done` message or a closed
+/// channel. The receiver guard must drop before decoding: taking the message
+/// in a `let` statement releases it, so the other decoders can take work
+/// while this one decodes. A `while let` on the lock expression would hold
+/// the guard for the whole body and serialize the pool.
 fn decode_worker<F>(rx: &Arc<Mutex<Receiver<DecodeMsg>>>, mut handle: F)
 where
     F: FnMut(DecodeMsg) -> bool,

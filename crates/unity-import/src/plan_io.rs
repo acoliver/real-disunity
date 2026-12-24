@@ -65,13 +65,7 @@ impl PlanIo {
     }
 
     pub fn admitter_wait(&self) -> Duration {
-        self.0
-            .lock()
-            .expect("plan io totals")
-            .class_busy
-            .values()
-            .map(|row| row.wait)
-            .sum()
+        lock_totals(&self.0).class_busy.values().map(|row| row.wait).sum()
     }
 
     pub(crate) fn read<T>(&self, work: impl FnOnce() -> T) -> T {

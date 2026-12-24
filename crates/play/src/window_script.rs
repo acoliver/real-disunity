@@ -154,6 +154,11 @@ pub(crate) struct WindowScript {
     captures: Vec<Capture>,
     /// Game frames lost to refused settings, reported when the run finishes.
     cancelled: BTreeSet<u64>,
+    /// Game frames with a capture the viewer cancelled, for any reason.
+    withdrawn: BTreeSet<u64>,
+    /// The withdrawn frames once the viewer has shut down, which cancels every pending capture.
+    /// Before that a cancellation is not an error.
+    lost_at_shutdown: BTreeSet<u64>,
     terminal_captures: Vec<CheckedCapture>,
     /// First generation discarded by the latest settings refusal, retained across retries.
     refused_generation: Option<u64>,
@@ -182,6 +187,8 @@ impl WindowScript {
             pending: BTreeMap::new(),
             captures: Vec::new(),
             cancelled: BTreeSet::new(),
+            withdrawn: BTreeSet::new(),
+            lost_at_shutdown: BTreeSet::new(),
             terminal_captures: Vec::new(),
             refused_generation: None,
             #[cfg(feature = "test-support")]
@@ -297,6 +304,12 @@ impl WindowScript {
     /// The game frames advanced so far.
     pub(crate) fn advanced(&self) -> u64 {
         self.advanced
+    }
+
+    /// The game frames whose captures were asked for and have not arrived.
+    #[cfg(test)]
+    pub(crate) fn pending_frames(&self) -> Vec<u64> {
+        self.pending.values().map(|pending| pending.frame).collect()
     }
 
     /// How long each game frame took, as the window and the headless runs report it.
@@ -490,12 +503,13 @@ impl WindowScript {
             }
             RetainedEvent::SettingsRefused { generation, .. } => self.settings_refused(*generation),
             RetainedEvent::Presented { .. } => self.close_time(),
+            RetainedEvent::Shutdown => self.shut_down(),
             RetainedEvent::Capture {
                 id,
                 generation,
                 outcome,
             } => {
-                self.delivered(*id, outcome, *generation)
+                self.receive_capture(*id, outcome, *generation)
                     .map_err(|error| error.to_string())?;
                 self.close_time();
             }
@@ -507,6 +521,12 @@ impl WindowScript {
         Ok(())
     }
 
+    /// Shutdown cancels every pending capture before it is reported, so the frames withdrawn by
+    /// now are ones the run lost.
+    fn shut_down(&mut self) {
+        self.lost_at_shutdown.append(&mut self.withdrawn);
+    }
+
     /// Ends the running game frame's time unless it waits for its capture.
     fn close_time(&mut self) {
         if !self.pending.is_empty() {
@@ -515,6 +535,22 @@ impl WindowScript {
         if let Some(started) = self.started.take() {
             self.times.push(started.elapsed());
         }
+    }
+
+    /// Takes the viewer's answer to one capture request. A cancelled frame is noted here, while
+    /// the request still names it, in case shutdown is what cancelled it.
+    fn receive_capture(
+        &mut self,
+        id: u64,
+        outcome: &RetainedCaptureOutcome,
+        generation: u64,
+    ) -> Result<(), PlayError> {
+        if matches!(outcome, RetainedCaptureOutcome::Cancelled)
+            && let Some(request) = self.pending.get(&id)
+        {
+            self.withdrawn.insert(request.frame);
+        }
+        self.delivered(id, outcome, generation)
     }
 
     /// Write only the files owned by this request. A direct capture can share a frame
@@ -633,19 +669,28 @@ impl WindowScript {
     /// The captures the run kept, once every file asked for has been written.
     ///
     /// # Errors
-    /// Names missing files and requested frames lost to refused settings.
+    /// Names missing files, requested frames lost to refused settings and, once the viewer has
+    /// shut down, frames whose captures it cancelled. A frame without a file is named once.
     pub(crate) fn finish(&mut self) -> Result<Vec<Capture>, PlayError> {
-        if !self.unwritten.is_empty() || !self.cancelled.is_empty() {
-            let mut missing: Vec<String> = self
-                .unwritten
+        let mut missing: Vec<String> = self
+            .unwritten
+            .iter()
+            .map(|(frame, file)| format!("frame {frame} to {}", file.display()))
+            .collect();
+        let unfiled = |frame: &&u64| !self.unwritten.iter().any(|(number, _)| number == *frame);
+        missing.extend(
+            self.cancelled
                 .iter()
-                .map(|(frame, file)| format!("frame {frame} to {}", file.display()))
-                .collect();
-            for frame in &self.cancelled {
-                if !self.unwritten.iter().any(|(number, _)| number == frame) {
-                    missing.push(format!("frame {frame} cancelled after settings refusal"));
-                }
-            }
+                .filter(unfiled)
+                .map(|frame| format!("frame {frame} cancelled after settings refusal")),
+        );
+        missing.extend(
+            self.lost_at_shutdown
+                .difference(&self.cancelled)
+                .filter(unfiled)
+                .map(|frame| format!("frame {frame} cancelled at shutdown")),
+        );
+        if !missing.is_empty() {
             return Err(PlayError::Invalid(format!(
                 "{} requested frames were not captured: {}",
                 missing.len(),
@@ -659,6 +704,10 @@ impl WindowScript {
 #[cfg(test)]
 #[path = "window_script_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "window_script_shutdown_tests.rs"]
+mod shutdown_tests;
 
 /// The window input Play forwards to the host besides keys, which go through [`WindowScript`]'s key path:
 /// pointer, focus, and committed text and IME composition, so a text field such as a save name can be typed into.

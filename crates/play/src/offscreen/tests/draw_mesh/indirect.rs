@@ -13,9 +13,9 @@ use super::super::kernels::{indirect_args_object, write_compute};
 use super::super::support::{compute_buffer, dispatch};
 use super::buffers::{FIRST, SECOND, THIRD, material_over, whole};
 use super::{
-    ComputeShaderId, GREEN, MESH, Mat4, MaterialId, OffscreenWork, PlayerKernels, Skip, TargetRef,
-    World, bind_and_clear, flush, flush_in, gpu, host, host_over, identity_view, record, scene,
-    stored, target,
+    GREEN, MESH, Mat4, MaterialId, OffscreenWork, PlayerKernels, Skip, TargetRef, World,
+    bind_and_clear, flush, flush_in, gpu, host, host_over, identity_view, record, scene, stored,
+    target,
 };
 
 /// The byte of the args in the buffers of these tests.
@@ -165,7 +165,7 @@ fn target_and_clear_heights(
 
 fn scale_dispatch_and_draw(
     world: &mut World,
-    kernel: ComputeShaderId,
+    kernel: worldrunner_world_simulation::graphics::ComputeShaderId,
     heights: worldrunner_world_simulation::graphics::RenderTextureId,
     args: ComputeBufferId,
     count: f32,

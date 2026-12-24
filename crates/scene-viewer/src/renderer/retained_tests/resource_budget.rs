@@ -98,7 +98,7 @@ impl Budgeted {
 
     fn publish(&mut self) -> Result<(), crate::ViewerError> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
-        let result = self.publish_until_ready(deadline);
+        let result = self.publish_until_ready(deadline, true);
         // Main applies the frame's effects after it, including the restore of a refused edit.
         self.host.apply_render_effects();
         result
@@ -107,9 +107,12 @@ impl Budgeted {
     fn publish_until_ready(
         &mut self,
         deadline: std::time::Instant,
+        polls: bool,
     ) -> Result<(), crate::ViewerError> {
         while self.host.ready_generation() != self.host.accepted_generation() {
-            self.context.device().poll(wgpu::PollType::Poll).unwrap();
+            if polls {
+                self.context.device().poll(wgpu::PollType::Poll).unwrap();
+            }
             self.host.stage_render();
             self.streaming.publish(
                 &self.context,
@@ -128,6 +131,22 @@ impl Budgeted {
     fn apply(&mut self, update: RetainedUpdate) -> Result<(), crate::ViewerError> {
         self.host.apply(update).unwrap();
         self.publish()
+    }
+
+    /// [`Self::apply`] without polling the device, so only the renderer can notice that a
+    /// submission has finished.
+    fn apply_without_polling(&mut self, update: RetainedUpdate) -> Result<(), crate::ViewerError> {
+        self.host.apply(update).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
+        let result = self.publish_until_ready(deadline, false);
+        self.host.apply_render_effects();
+        result
+    }
+
+    /// Whether the device has work that is not yet recorded as complete.
+    fn in_flight(&self) -> bool {
+        let authority = self.context.submission();
+        authority.completed_serial() < authority.submitted_serial()
     }
 
     fn rebuild(&mut self) {
@@ -379,6 +398,70 @@ fn appends_after_a_rebuild_are_admitted_against_the_whole_rebuilt_set() {
     );
 }
 
+/// `count` large textures, each on a material of its own, for a scene that has `first` textures.
+fn large_textures(first: u32, count: u32) -> RetainedUpdate {
+    RetainedUpdate::AppendResources(SceneAppend {
+        textures: (0..count).map(|_| large_texture()).collect(),
+        materials: (first..first + count).map(material_on).collect(),
+        meshes: Vec::new(),
+    })
+}
+
+/// Room for two large textures but not three. Two were appended, and the first was then replaced
+/// by a texel while a submission was in flight. The submission is empty: the renderer holds
+/// replaced storage until every earlier submission completes, whatever each one reads.
+fn replaced_in_flight() -> Budgeted {
+    let mut fixture = Budgeted::new(9 * 1024 * 1024);
+    fixture.apply(large_textures(1, 2)).unwrap();
+    fixture.retire();
+    let authority = fixture.context.submission();
+    authority.submit_commands([]).unwrap();
+    authority.wait_submitted().unwrap();
+    fixture
+        .apply_without_polling(RetainedUpdate::ReplaceTexture {
+            handle: TextureHandle::from_raw(1),
+            texture: texture(120),
+        })
+        .unwrap();
+    assert!(
+        fixture.in_flight(),
+        "the earlier submission is not recorded as complete"
+    );
+    assert!(fixture.reserved() > fixture.resident());
+    fixture
+}
+
+#[test]
+fn an_append_waits_for_replaced_storage_that_is_still_in_flight() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let mut fixture = replaced_in_flight();
+    fixture.apply_without_polling(large_textures(3, 1)).unwrap();
+    assert_eq!(fixture.reserved(), fixture.resident());
+}
+
+#[test]
+fn an_append_that_never_fits_is_refused_after_the_wait() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let mut fixture = replaced_in_flight();
+    let error = fixture
+        .apply_without_polling(large_textures(3, 2))
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            crate::ViewerError::Configuration(
+                worldrunner_render_gpu::configuration::ConfigurationError::Budget { .. }
+            )
+        ),
+        "{error}"
+    );
+    assert_eq!(
+        fixture.reserved(),
+        fixture.resident(),
+        "the replaced storage is released and the refused append reserves nothing"
+    );
+}
+
 pub(crate) fn reflection_source_with_unused_blend() -> RenderScene {
     use worldrunner_render_plan::{SceneBlend, SceneBlendKind, SceneSsr};
     let base = source();
@@ -568,7 +651,11 @@ fn alpha_settings_use_the_configuration_budget_before_publication() {
     let probe = Budgeted::with_source(scene.clone(), 0);
     let limits = probe.context.device().limits();
     let candidate = worldrunner_render_scene::draw::PreparedScene::new(&scene).unwrap();
-    let resident = candidate.resident_allocations().validate(&limits).unwrap();
+    let resident = candidate
+        .resident_allocations()
+        .merged()
+        .validate(&limits)
+        .unwrap();
     let transient =
         worldrunner_render_scene::draw::source_environment::transient_allocations(&scene)
             .unwrap()
@@ -619,7 +706,11 @@ fn refused_settings_preserve_published_hide_and_do_not_apply_queued_hide() {
     let probe = Budgeted::with_source(scene.clone(), 0);
     let limits = probe.context.device().limits();
     let candidate = worldrunner_render_scene::draw::PreparedScene::new(&scene).unwrap();
-    let resident = candidate.resident_allocations().validate(&limits).unwrap();
+    let resident = candidate
+        .resident_allocations()
+        .merged()
+        .validate(&limits)
+        .unwrap();
     let transient =
         worldrunner_render_scene::draw::source_environment::transient_allocations(&scene)
             .unwrap()

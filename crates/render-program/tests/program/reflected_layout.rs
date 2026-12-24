@@ -4,10 +4,12 @@ use wgpu::{SamplerBindingType, ShaderStages, TextureSampleType, TextureViewDimen
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, PropertyId, ResourceKind, ResourceLayout,
 };
+use worldrunner_render_program::constants::{BoundConstantLayout, ConstantLayout};
 use worldrunner_render_program::layout::{LayoutError, ProgramLayout};
 use worldrunner_render_program::module::{
-    StageDeclarations, StageKind, StageModule, StageProgram, StageSource,
+    ModuleError, StageDeclarations, StageKind, StageModule, StageProgram, StageSource,
 };
+use worldrunner_render_program::unity::synthetic::stage_spirv;
 
 const BOTH: &str = "
 struct Params { value: vec4<f32> }
@@ -335,4 +337,117 @@ fn reflected_layout_is_accepted_as_the_stage_declarations() {
         })
         .collect::<Vec<_>>();
     assert!(ProgramLayout::build(&[&declared[0], &declared[1]]).is_ok());
+}
+
+const SPIRV_SOURCE: &str = "
+@group(0) @binding(0) var<uniform> tint: vec4<f32>;
+@group(1) @binding(3) var image: texture_2d<f32>;
+@fragment fn fs() -> @location(0) vec4<f32> { return textureLoad(image, vec2<i32>(0), 0) + tint; }";
+
+fn spirv_words() -> Vec<u32> {
+    stage_spirv(SPIRV_SOURCE, "fs", naga::ShaderStage::Fragment)
+}
+
+fn spirv_bytes() -> Vec<u8> {
+    spirv_words()
+        .iter()
+        .flat_map(|word| word.to_le_bytes())
+        .collect()
+}
+
+fn loaded() -> StageProgram {
+    StageProgram::from_spirv_bytes(&spirv_bytes(), "fs", StageKind::Fragment).unwrap()
+}
+
+#[test]
+fn a_stage_loaded_from_bytes_equals_one_made_from_the_words() {
+    let from_words = StageProgram::new(
+        StageModule {
+            source: StageSource::SpirV(Arc::from(spirv_words())),
+            entry_point: "fs".into(),
+            kind: StageKind::Fragment,
+        },
+        StageDeclarations::default(),
+    )
+    .unwrap();
+    let from_bytes = loaded();
+    assert_eq!(from_bytes.content_key(), from_words.content_key());
+    assert_eq!(from_bytes.reflected(), from_words.reflected());
+    assert_eq!(from_bytes.reflected().len(), 2);
+}
+
+#[test]
+fn spirv_bytes_that_are_not_whole_words_are_refused_with_their_length() {
+    for extra in 1..=3 {
+        let mut bytes = spirv_bytes();
+        bytes.extend(std::iter::repeat_n(0, extra));
+        let error = StageProgram::from_spirv_bytes(&bytes, "fs", StageKind::Fragment).unwrap_err();
+        assert!(
+            matches!(&error, ModuleError::Parse(reason) if reason.contains(&bytes.len().to_string())),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_stage_loaded_with_a_wrong_entry_name_is_refused() {
+    let error =
+        StageProgram::from_spirv_bytes(&spirv_bytes(), "main", StageKind::Fragment).unwrap_err();
+    assert_eq!(
+        error,
+        ModuleError::EntryPointMissing {
+            name: "main".into(),
+            kind: StageKind::Fragment
+        }
+    );
+}
+
+#[test]
+fn reflected_resources_declare_everything_a_loaded_stage_uses() {
+    let stage = loaded();
+    assert!(ProgramLayout::build(&[&stage]).is_err());
+    let declared = stage.with_reflected_resources(unnamed()).unwrap();
+    let resources = &declared.declarations().resources;
+    assert_eq!(resources.bindings.len(), 2);
+    assert_eq!(binding(resources, 0, 0).visibility, ShaderStages::FRAGMENT);
+    assert_eq!(binding(resources, 1, 3).visibility, ShaderStages::FRAGMENT);
+    assert!(ProgramLayout::build(&[&declared]).is_ok());
+}
+
+#[test]
+fn reflected_resources_keep_the_declared_constants() {
+    let constants = vec![BoundConstantLayout {
+        at: BindingAddress { set: 0, binding: 0 },
+        layout: ConstantLayout {
+            name: "Tint".into(),
+            byte_size: 16,
+            members: vec![],
+        },
+    }];
+    let declared = loaded()
+        .with_declarations(StageDeclarations {
+            resources: ResourceLayout::default(),
+            constants: constants.clone(),
+        })
+        .with_reflected_resources(unnamed())
+        .unwrap();
+    assert_eq!(declared.declarations().constants, constants);
+    assert_eq!(declared.declarations().resources.bindings.len(), 2);
+}
+
+#[test]
+fn a_refused_resource_of_a_loaded_stage_is_named_with_its_address() {
+    let error = loaded()
+        .with_reflected_resources(|name, kind| {
+            if name == "image" {
+                Err("no such texture".into())
+            } else {
+                Ok((BindingSource::Unnamed, kind))
+            }
+        })
+        .unwrap_err()
+        .to_string();
+    for part in ["image", "1", "3", "no such texture"] {
+        assert!(error.contains(part), "{error}");
+    }
 }

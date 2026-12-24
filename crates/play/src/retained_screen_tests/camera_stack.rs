@@ -133,17 +133,6 @@ fn retained_terrain_mip_history_is_visible_in_raw_and_load_composed_witnesses() 
             _ => None,
         })
         .collect();
-    let raw_entries: Vec<_> = draws
-        .iter()
-        .filter_map(|(targets, entry)| {
-            targets
-                .contains(&ColorTarget {
-                    extent: [4, 4],
-                    levels: 1,
-                })
-                .then_some(*entry)
-        })
-        .collect();
     assert_raw_witness_entries(&draws);
 }
 

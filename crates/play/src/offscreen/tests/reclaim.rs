@@ -16,8 +16,8 @@ use worldrunner_render_program::unity::offscreen::OffscreenError;
 use worldrunner_render_program::unity::offscreen::OffscreenState;
 use worldrunner_world_simulation::World;
 use worldrunner_world_simulation::graphics::{
-    GraphicsSnapshot, OffscreenWork, PropertyValue as WorldValue, RenderTextureId, TargetRef,
-    TextureRef,
+    GraphicsSnapshot, MaterialId, OffscreenWork, PropertyValue as WorldValue, RenderTextureId,
+    TargetRef, TextureRef,
 };
 
 use super::super::adapter::{OffscreenAdapter, Settling};

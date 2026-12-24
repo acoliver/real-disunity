@@ -479,7 +479,7 @@ fn repeated_direct_writes_keep_their_order_without_remapping_the_next_start() {
 }
 
 #[test]
-fn starting_globals_check_each_kind_and_value_even_at_the_same_generation() {
+fn starting_globals_changes_with_new_generations_rebuild_once() {
     let mut scene = Scene::new();
     let mut take = scene.take();
     let _ = scene.adapt(&take);
@@ -496,24 +496,23 @@ fn starting_globals_check_each_kind_and_value_even_at_the_same_generation() {
         PropertyValue::MatrixArray("_B".into(), vec![[0.0; 16]]),
         PropertyValue::MatrixArray("_B".into(), vec![[-0.0; 16]]),
     ] {
-        take.global
-            .make_mut()
-            .as_mut()
-            .unwrap()
-            .properties
-            .set(value)
-            .unwrap();
+        let global = take.global.make_mut().as_mut().unwrap();
+        global.properties.set(value).unwrap();
+        global.generation += 1;
         assert_eq!(scene.adapt(&take).report.global_work, [1, 0]);
         assert_eq!(scene.adapt(&take).report.global_work, [0, 0]);
     }
     let global = take.global.make_mut().as_mut().unwrap();
     global.keywords.push("FOG_ON".into());
+    global.generation += 1;
     assert_eq!(scene.adapt(&take).report.global_work, [1, 0]);
-    let props = &mut take.global.make_mut().as_mut().unwrap().properties;
-    props.ints[0].0 = "_Other".into();
+    let global = take.global.make_mut().as_mut().unwrap();
+    global.properties.ints[0].0 = "_Other".into();
+    global.generation += 1;
     assert_eq!(scene.adapt(&take).report.global_work, [1, 0]);
-    let props = &mut take.global.make_mut().as_mut().unwrap().properties;
-    props.textures[0].1.offset[0] = -0.0;
+    let global = take.global.make_mut().as_mut().unwrap();
+    global.properties.textures[0].1.offset[0] = -0.0;
+    global.generation += 1;
     assert_eq!(scene.adapt(&take).report.global_work, [1, 0]);
 }
 

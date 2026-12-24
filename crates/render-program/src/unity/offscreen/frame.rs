@@ -458,10 +458,19 @@ pub struct ProceduralDraw {
 }
 
 /// The global values and keywords the records after it read, in place of the frame's own.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct GlobalState {
+    /// Nonzero content identity supplied by the host; zero compares the state by value.
+    pub revision: u64,
     pub values: PropertyLayer,
     pub keywords: Vec<String>,
+}
+
+/// Equal content. The revision is a cache identity a host assigns, so it is left out.
+impl PartialEq for GlobalState {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values && self.keywords == other.keywords
+    }
 }
 
 /// One call, in call order.

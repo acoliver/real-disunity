@@ -38,6 +38,7 @@ impl GlobalCache {
         snapshot: &GraphicsSnapshot,
         settings: &Settings,
         textures: &mut Textures<'_>,
+        revision: u64,
     ) -> (ReflectionCube, bool) {
         let rebuild = self.entry.as_ref().is_none_or(|held| {
             held.global_revision != snapshot.global.as_ref().map(|global| global.generation)
@@ -47,7 +48,7 @@ impl GlobalCache {
                 || !revisions(snapshot, textures.stored).eq(held.textures.iter().copied())
         });
         if rebuild {
-            self.entry = Some(Initial::map(snapshot, settings, textures));
+            self.entry = Some(Initial::map(snapshot, settings, textures, revision));
         }
         let held = self.entry.as_ref().expect("initial globals were resolved");
         textures.apply_notes(&held.notes);
@@ -64,7 +65,12 @@ impl GlobalCache {
 }
 
 impl Initial {
-    fn map(snapshot: &GraphicsSnapshot, settings: &Settings, textures: &Textures<'_>) -> Self {
+    fn map(
+        snapshot: &GraphicsSnapshot,
+        settings: &Settings,
+        textures: &Textures<'_>,
+        revision: u64,
+    ) -> Self {
         let mut local = textures.without_notes();
         let mut values = snapshot
             .global
@@ -86,7 +92,11 @@ impl Initial {
             lights: (*snapshot.lights).clone(),
             supplied: settings.supplied.clone(),
             textures: revisions(snapshot, textures.stored).collect(),
-            state: Arc::new(GlobalState { values, keywords }),
+            state: Arc::new(GlobalState {
+                revision,
+                values,
+                keywords,
+            }),
             reflection,
             notes: local.into_notes(),
         }

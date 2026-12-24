@@ -715,38 +715,71 @@ fn a_material_shader_change_gives_draws_for_material() {
 }
 
 #[test]
-fn revision_zero_takes_the_value_path() {
-    let (frame, record) = revision_frame(0);
+fn global_revisions_gate_exact_reuse_and_keep_per_list_read_checks() {
+    let (mut frame, record) = revision_frame(7);
+    frame.globals = Arc::new(GlobalState {
+        revision: 17,
+        ..GlobalState::default()
+    });
+    let value = |globals: &mut GlobalState, amount| {
+        globals.values.values.set(
+            "_Tint",
+            crate::properties::PropertyValue::Float(amount),
+        );
+    };
+    value(Arc::make_mut(&mut frame.globals), 0.25);
     let frame = leak_frame(frame);
     let env = env_leaked(frame);
+    let reads = |name: &str| {
+        GlobalReads::Names(Box::new(super::super::list_globals::ReadNames {
+            values: BTreeSet::from([name.to_owned()]),
+            constants: BTreeSet::from([name.to_owned()]),
+            ..Default::default()
+        }))
+    };
     let stamp = ListStamp::capture(
         &env,
         &mut Interned::default(),
         (&record, &frame.globals),
         vec![],
-        GlobalReads::All,
+        reads("_Tint"),
     )
     .unwrap();
-    list_values::take_layer_compares();
+    let mut same_revision = frame.globals.as_ref().clone();
+    value(&mut same_revision, 0.75);
+    let mut same_memo = Interned::default();
     assert_eq!(
-        stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
+        stamp.validate(&env, &mut same_memo, (&record, &same_revision)),
         Ok(Verdict::Exact)
     );
-    assert!(
-        list_values::take_layer_compares() > 0,
-        "revision 0 must compare layer values"
+    assert_eq!(same_memo.diff_computes, 0);
+
+    let mut changed = frame.globals.as_ref().clone();
+    changed.revision = 18;
+    value(&mut changed, 0.5);
+    assert_eq!(
+        stamp.validate(&env, &mut Interned::default(), (&record, &changed)),
+        Ok(Verdict::Repack)
     );
-    let mut changed = (*frame).clone();
-    set_float(
-        Arc::make_mut(&mut changed.renderers.get_mut(&RendererId(9)).unwrap().block),
-        "_Tint",
-        0.5,
+    let unread_stamp = ListStamp::capture(
+        &env,
+        &mut Interned::default(),
+        (&record, &frame.globals),
+        vec![],
+        reads("_Other"),
+    )
+    .unwrap();
+    assert_eq!(
+        unread_stamp.validate(&env, &mut Interned::default(), (&record, &changed)),
+        Ok(Verdict::Exact)
     );
-    let env = env_leaked(leak_frame(changed));
-    assert!(
-        stamp
-            .validate(&env, &mut Interned::default(), (&record, &frame.globals))
-            .is_err(),
-        "a value change under revision 0 is refused, not identified"
+
+    let mut zero = frame.globals.as_ref().clone();
+    zero.revision = 0;
+    let mut zero_memo = Interned::default();
+    assert_eq!(
+        stamp.validate(&env, &mut zero_memo, (&record, &zero)),
+        Ok(Verdict::Exact)
     );
+    assert_eq!(zero_memo.diff_computes, 1);
 }

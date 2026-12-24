@@ -2,7 +2,10 @@
 //! name and builds again, so a drained camera list keeps the texture snapshot copy it needs.
 
 use worldrunner_render_program::ids::TextureId;
-use worldrunner_world_simulation::graphics::{OffscreenWork, TargetRef, TextureRef};
+use worldrunner_world_simulation::graphics::{
+    MaterialId, OffscreenWork, RenderTextureId, TargetRef, TextureRef,
+};
+use worldrunner_world_simulation::{ComponentHandle, World};
 
 use super::segment_recovery::{adapt, camera_record};
 use super::*;
@@ -26,6 +29,51 @@ struct Segment {
     unchanged_selected: u64,
 }
 
+/// Flushes an unreferenced large texture into the host so the next frame does not name it.
+fn hold_unnamed_texture(host: &mut OffscreenHost, world: &mut World) {
+    let blit = shader(world, "blit");
+    let blit = material(world, blit);
+    let source = render_texture(world, [SIDE, SIDE]);
+    let big = render_texture(world, [BIG, BIG]);
+    world
+        .record_offscreen(OffscreenWork::Blit {
+            source: TextureRef::Render(source),
+            target: TargetRef::Render(big),
+            material: Some(blit),
+            pass: 0,
+        })
+        .unwrap();
+    host.flush(&snapshot(world), &Quad).unwrap();
+    host.settle();
+}
+
+fn changed_material_builds_fresh_constants(
+    host: &mut OffscreenHost,
+    world: &mut World,
+    material: MaterialId,
+    camera: ComponentHandle,
+    height: RenderTextureId,
+) {
+    vector(world, material, "_Tint", [0.75, 0.0, 0.0, 1.0]);
+    record_render(world, camera, height);
+    let mut changed = adapt(host, &snapshot(world));
+    let (_, changed_source) = camera_record(&changed.frame);
+    let changed_copy = matching_copy(&mut changed.frame, changed_source, ids::ui_snapshot(10));
+    changed.frame.records.push(changed_copy);
+    let changed_records = changed.frame.records.clone();
+    let before_changed = host.test_runtime_stats();
+    let mut changed_report = Report::default();
+    let changed_build =
+        host.build_segment(&mut changed.frame, changed_records, 11, &mut changed_report);
+    assert!(changed_build.is_ok(), "{:?}", changed_report.failures);
+    let after_changed = host.test_runtime_stats();
+    assert!(
+        after_changed.blocks_packed > before_changed.blocks_packed,
+        "changed material must build fresh constants for the retained later slot: {before_changed:?} -> {after_changed:?}"
+    );
+    assert!(after_changed.plans_reused > before_changed.plans_reused);
+}
+
 /// Flushes a blit into a `BIG` render texture when `hold_unnamed`, so that the host holds storage
 /// the next frame does not name, then builds the camera segment and its copy on a host that may
 /// hold `budget` bytes.
@@ -34,20 +82,7 @@ fn segment(budget: u64, hold_unnamed: bool) -> Segment {
     let mut host = host_with_budget(directory.path(), budget);
     let mut world = world();
     if hold_unnamed {
-        let blit = shader(&mut world, "blit");
-        let blit = material(&mut world, blit);
-        let source = render_texture(&mut world, [SIDE, SIDE]);
-        let big = render_texture(&mut world, [BIG, BIG]);
-        world
-            .record_offscreen(OffscreenWork::Blit {
-                source: TextureRef::Render(source),
-                target: TargetRef::Render(big),
-                material: Some(blit),
-                pass: 0,
-            })
-            .unwrap();
-        host.flush(&snapshot(&mut world), &Quad).unwrap();
-        host.settle();
+        hold_unnamed_texture(&mut host, &mut world);
     }
     let height = render_texture(&mut world, [BIG, BIG]);
     let (camera, material) = camera_and_renderer(&mut world, "camera");
@@ -77,24 +112,7 @@ fn segment(budget: u64, hold_unnamed: bool) -> Segment {
     let unchanged = host.build_segment(&mut adapted.frame, records, 11, &mut unchanged_report);
     assert!(unchanged.is_ok(), "{:?}", unchanged_report.failures);
     let after_unchanged = host.test_runtime_stats();
-    vector(&mut world, material, "_Tint", [0.75, 0.0, 0.0, 1.0]);
-    record_render(&mut world, camera, height);
-    let mut changed = adapt(&mut host, &snapshot(&mut world));
-    let (_, changed_source) = camera_record(&changed.frame);
-    let changed_copy = matching_copy(&mut changed.frame, changed_source, ids::ui_snapshot(10));
-    changed.frame.records.push(changed_copy);
-    let changed_records = changed.frame.records.clone();
-    let before_changed = host.test_runtime_stats();
-    let mut changed_report = Report::default();
-    let changed_build =
-        host.build_segment(&mut changed.frame, changed_records, 11, &mut changed_report);
-    assert!(changed_build.is_ok(), "{:?}", changed_report.failures);
-    let after_changed = host.test_runtime_stats();
-    assert!(
-        after_changed.blocks_packed > before_changed.blocks_packed,
-        "changed material must build fresh constants for the retained later slot: {before_changed:?} -> {after_changed:?}"
-    );
-    assert!(after_changed.plans_reused > before_changed.plans_reused);
+    changed_material_builds_fresh_constants(&mut host, &mut world, material, camera, height);
     Segment {
         built,
         report,

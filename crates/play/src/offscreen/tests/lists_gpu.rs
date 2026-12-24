@@ -218,17 +218,22 @@ fn sampling_quad(world: &mut World, layer: u8, texture: RenderTextureId) {
     renderer_with(world, (layer, true), MESH, renderer);
 }
 
-/// Sets `target` as the render target, clears it to `clear`, culls everything and draws the list
-/// of the passes tagged `tag` on the layers of `layer_mask` into it.
+/// The pass tag and layer mask that select renderers for a list draw.
+struct ListSelection {
+    pass_tag: &'static str,
+    layer_mask: u32,
+}
+
+/// Sets `target` as the render target, clears it to `clear`, culls everything and draws the
+/// selected pass and layers into it.
 fn clear_and_draw(
     world: &mut World,
     camera: ComponentHandle,
     target: RenderTextureId,
     clear: [f32; 4],
     id: u64,
-    selection: (&str, u32),
+    selection: ListSelection,
 ) {
-    let (tag, layer_mask) = selection;
     let commands = [
         OffscreenWork::SetRenderTarget {
             color: vec![TargetRef::Render(target)],
@@ -267,10 +272,10 @@ fn clear_and_draw(
     let list = world
         .create_renderer_list(RendererListDesc::Draw {
             cull: id,
-            pass_tags: vec![tag.to_owned()],
+            pass_tags: vec![selection.pass_tag.to_owned()],
             queue_min: 0,
             queue_max: 5000,
-            layer_mask,
+            layer_mask: selection.layer_mask,
             rendering_layer_mask: u32::MAX,
             sorting: 0,
             per_object: 0,
@@ -308,7 +313,10 @@ fn a_list_draw_that_samples_its_own_target_is_refused_alone_and_the_rest_of_the_
         looped,
         [0.0, 0.0, 1.0, 1.0],
         5,
-        ("Gamma", 1 << 1),
+        ListSelection {
+            pass_tag: "Gamma",
+            layer_mask: 1 << 1,
+        },
     );
     clear_and_draw(
         &mut world,
@@ -316,7 +324,10 @@ fn a_list_draw_that_samples_its_own_target_is_refused_alone_and_the_rest_of_the_
         independent,
         [0.0, 1.0, 0.0, 1.0],
         6,
-        ("Alpha", 1 << 0),
+        ListSelection {
+            pass_tag: "Alpha",
+            layer_mask: 1 << 0,
+        },
     );
     let looped_read = world
         .request_texture_pixels(looped, 0, 0, SIDE, SIDE)

@@ -166,18 +166,11 @@ pub(super) fn unorm(value: f32) -> f32 {
     (value * 255.0).round() / 255.0
 }
 
-/// Sets a pipeline up that draws the renderers of layer 0 into the left half of a target and
-/// those of layer 1 into the right half, as two lists. `before` records the commands that go
-/// before the first draw, and `between` those between the two draws.
-pub(super) fn two_lists(
-    world: &mut World,
-    drawn: RenderTextureId,
-    (before, between): (Commands<'_>, Commands<'_>),
-) {
+/// Sets up the scene for drawing two renderer lists.
+fn prepare_two_list_scene(world: &mut World, drawn: RenderTextureId) -> ComponentHandle {
     let unrelated = target(world, ARGB32);
     let camera = camera(world, Camera::default(), Vec3::ZERO, Quat::IDENTITY);
     let commands = [
-        // A camera render into another target makes the world copy the renderers.
         OffscreenWork::CameraRender {
             camera,
             target: unrelated,
@@ -223,6 +216,18 @@ pub(super) fn two_lists(
     for command in commands {
         record(world, command);
     }
+    camera
+}
+
+/// Sets a pipeline up that draws the renderers of layer 0 into the left half of a target and
+/// those of layer 1 into the right half, as two lists. `before` records the commands that go
+/// before the first draw, and `between` those between the two draws.
+pub(super) fn two_lists(
+    world: &mut World,
+    drawn: RenderTextureId,
+    (before, between): (Commands<'_>, Commands<'_>),
+) {
+    let camera = prepare_two_list_scene(world, drawn);
     let mut list = |cull| {
         world
             .create_renderer_list(RendererListDesc::Draw {
@@ -368,6 +373,7 @@ pub(super) fn camera_renders(
     }
     record(
         &mut world,
+        // A camera render into another target makes the world copy the renderers.
         OffscreenWork::CameraRender {
             camera,
             target: targets[0],

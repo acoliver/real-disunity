@@ -801,6 +801,9 @@ mod quality_tests {
         player.receiver = Some(receiver);
         player.playing = true;
 
-        assert!(matches!(player.update(Duration::ZERO), Err(VideoError::InvalidHeader)));
+        assert!(matches!(
+            player.update(Duration::ZERO),
+            Err(VideoError::InvalidHeader)
+        ));
     }
 }

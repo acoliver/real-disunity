@@ -137,6 +137,34 @@ fn assert_recovery_deltas(
     assert_plan_delta(outcome.refusal.after, outcome.clean.after, 0, 2);
 }
 
+fn assert_copy_mismatch_diagnostics(host: &mut OffscreenHost, frame: &OffscreenFrame) {
+    use worldrunner_render_program::unity::offscreen::BuildMetrics;
+
+    let error = host
+        .state
+        .check(&mut host.runtime, &host.arena, frame)
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            worldrunner_render_program::unity::offscreen::OffscreenError::CopyMismatch { .. }
+        ),
+        "{error:?}"
+    );
+    let metrics = BuildMetrics::default();
+    let measured_error = host
+        .state
+        .check_measured(&mut host.runtime, &host.arena, frame, Some(&metrics))
+        .unwrap_err();
+    assert!(
+        matches!(
+            measured_error,
+            worldrunner_render_program::unity::offscreen::OffscreenError::CopyMismatch { .. }
+        ),
+        "{measured_error:?}"
+    );
+}
+
 #[test]
 fn camera_after_isolated_copy_mismatch_uses_borrowed_tables() {
     let directory = tempfile::tempdir().unwrap();
@@ -292,7 +320,6 @@ fn fresh_drain_after_required_snapshot_refusal_draws_changed_material_and_remove
 #[test]
 fn diagnostic_checks_do_not_consume_retained_selection_slots() {
     use std::sync::Arc;
-    use worldrunner_render_program::unity::offscreen::BuildMetrics;
 
     let directory = tempfile::tempdir().unwrap();
     let mut host = host(directory.path());
@@ -330,29 +357,7 @@ fn diagnostic_checks_do_not_consume_retained_selection_slots() {
             .clone(),
     );
     failed.records.push(bad_copy.clone());
-    let error = host
-        .state
-        .check(&mut host.runtime, &host.arena, &failed)
-        .unwrap_err();
-    assert!(
-        matches!(
-            error,
-            worldrunner_render_program::unity::offscreen::OffscreenError::CopyMismatch { .. }
-        ),
-        "{error:?}"
-    );
-    let metrics = BuildMetrics::default();
-    let measured_error = host
-        .state
-        .check_measured(&mut host.runtime, &host.arena, &failed, Some(&metrics))
-        .unwrap_err();
-    assert!(
-        matches!(
-            measured_error,
-            worldrunner_render_program::unity::offscreen::OffscreenError::CopyMismatch { .. }
-        ),
-        "{measured_error:?}"
-    );
+    assert_copy_mismatch_diagnostics(&mut host, &failed);
 
     let before_refusal = host.test_runtime_stats();
     let outcome = refuse_then_recover(&mut host, &mut frame, draw, bad_copy, seed, 1);

@@ -194,12 +194,11 @@ impl RetainedRenderers {
             .graphics
             .note_renderer_rebuild(refusal.unwrap_or("view"));
         let started = world.graphics.phase_start();
-        let held = cache
-            .take()
-            .filter(|held| !interpolating && held.can_merge(world));
-        let (read, section) = match held {
-            Some(held) => (held.merge(world, handles, changes), "renderer merge"),
-            None => (Self::read(world, handles, interpolating), "renderers"),
+        let (read, section) = match cache.take() {
+            Some(held) if !interpolating && held.can_merge(world) => {
+                (held.merge(world, handles, changes), "renderer merge")
+            }
+            held => (Self::read(world, handles, held, interpolating), "renderers"),
         };
         world
             .graphics
@@ -228,17 +227,31 @@ impl RetainedRenderers {
         changes: &[PresentationChange],
     ) -> Result<Self, WorldError> {
         let stale = self.merge_stale(world, changes);
-        let next_revision = self.views.next_revision;
+        let builder = self.read_over(world, handles, Some(&stale))?;
+        Ok(Self::from_builder(world, handles, builder, false))
+    }
+
+    /// Lists `handles`, reading the `stale` ones again, or all of them for `None`. A view equal to
+    /// the held one keeps its revision.
+    fn read_over(
+        self,
+        world: &mut World,
+        handles: &[Vec<ComponentHandle>],
+        stale: Option<&FxHashSet<ComponentHandle>>,
+    ) -> Result<RendererBuilder, WorldError> {
         let held = HeldViews {
             indices: &self.indices,
             views: self.views.views.into_iter().map(Some).collect(),
             revisions: self.views.revisions.into_iter().map(Some).collect(),
             content_revisions: self.views.content_revisions.into_iter().map(Some).collect(),
-            next_revision,
-            stale: &stale,
+            stale,
         };
-        let builder = RendererBuilder::merge(world, handles, Some(held))?;
-        Ok(Self::from_builder(world, handles, builder, false))
+        RendererBuilder::merge(world, handles, Some(held))
+    }
+
+    /// Makes the next update read every renderer again. The views stay, for their revisions.
+    pub(super) fn expire(&mut self) {
+        self.handles = None;
     }
 
     /// The held renderers whose view a merge must read again: those a placement, rect or render
@@ -270,9 +283,13 @@ impl RetainedRenderers {
     fn read(
         world: &mut World,
         handles: &[Vec<ComponentHandle>],
+        held: Option<Self>,
         interpolating: bool,
     ) -> Result<Self, WorldError> {
-        let builder = RendererBuilder::read(world, handles)?;
+        let builder = match held {
+            Some(held) => held.read_over(world, handles, None)?,
+            None => RendererBuilder::read(world, handles)?,
+        };
         Ok(Self::from_builder(world, handles, builder, interpolating))
     }
 
@@ -363,13 +380,12 @@ impl RetainedRenderers {
             let view_changed = previous != &view;
             let content_changed = !super::renderer_content::same_content(previous, &view);
             materials_changed |= previous.materials != view.materials;
-            if view_changed {
-                let next = self.views.next_revision();
+            if view_changed || content_changed {
+                let next = world.graphics.next_renderer_revision();
                 self.views.revisions.make_mut()[index as usize] = next;
-            }
-            if content_changed {
-                let next = self.views.next_revision();
-                self.views.content_revisions.make_mut()[index as usize] = next;
+                if content_changed {
+                    self.views.content_revisions.make_mut()[index as usize] = next;
+                }
             }
             self.views.views.make_mut()[index as usize] = view;
         }

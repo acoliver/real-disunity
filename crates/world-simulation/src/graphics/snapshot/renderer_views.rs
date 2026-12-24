@@ -10,9 +10,15 @@ pub struct RendererViews {
     /// content, so content equality of snapshots ignores them.
     pub(super) revisions: SharedSection<Vec<u64>>,
     pub(super) content_revisions: SharedSection<Vec<u64>>,
-    pub(super) next_revision: u64,
     pub(super) skinned_not_drawn: u32,
     pub(super) unsupported_clips: u32,
+}
+
+impl super::super::GraphicsState {
+    pub(super) fn next_renderer_revision(&mut self) -> u64 {
+        self.renderer_revision = self.renderer_revision.saturating_add(1);
+        self.renderer_revision
+    }
 }
 
 impl RendererViews {
@@ -27,11 +33,6 @@ impl RendererViews {
         snapshot.canvas_unsupported_clips = self.unsupported_clips;
     }
 
-    /// The revision a new view takes, unique within this retained renderer table.
-    pub(super) fn next_revision(&mut self) -> u64 {
-        self.next_revision = self.next_revision.saturating_add(1);
-        self.next_revision
-    }
 }
 
 /// The views of a held renderer table that a merge may reuse: an entry is reused once, for its
@@ -41,13 +42,12 @@ pub struct HeldViews<'a> {
     pub(super) views: Vec<Option<RendererView>>,
     pub(super) revisions: Vec<Option<u64>>,
     pub(super) content_revisions: Vec<Option<u64>>,
-    pub(super) next_revision: u64,
-    pub(super) stale: &'a FxHashSet<ComponentHandle>,
+    pub(super) stale: Option<&'a FxHashSet<ComponentHandle>>,
 }
 
 impl HeldViews<'_> {
     pub(super) fn reuse(&mut self, handle: ComponentHandle) -> Option<(RendererView, u64, u64)> {
-        if self.stale.contains(&handle) {
+        if self.stale.is_none_or(|stale| stale.contains(&handle)) {
             return None;
         }
         let index = (*self.indices.get(&handle)?)?;
@@ -55,6 +55,20 @@ impl HeldViews<'_> {
         let revision = self.revisions.get_mut(index as usize)?.take()?;
         let content_revision = self.content_revisions.get_mut(index as usize)?.take()?;
         Some((view, revision, content_revision))
+    }
+
+    fn unchanged(&self, handle: ComponentHandle, view: &RendererView) -> Option<(Option<u64>, u64)> {
+        let index = (*self.indices.get(&handle)?)? as usize;
+        let held = self.views.get(index)?.as_ref()?;
+        let revision = self.revisions.get(index)?.as_ref().copied()?;
+        let content_revision = self.content_revisions.get(index)?.as_ref().copied()?;
+        if held == view {
+            Some((Some(revision), content_revision))
+        } else if super::renderer_content::same_content(held, view) {
+            Some((None, content_revision))
+        } else {
+            None
+        }
     }
 }
 
@@ -102,9 +116,6 @@ impl RendererBuilder {
         mut held: Option<HeldViews<'_>>,
     ) -> Result<Self, WorldError> {
         let mut builder = Self::new(captured.len());
-        if let Some(held) = &held {
-            builder.listing.next_revision = held.next_revision;
-        }
         for set in captured {
             let indices = builder.set_indices(world, set, held.as_mut())?;
             builder.listing.sets.make_mut().push(indices);
@@ -126,15 +137,19 @@ impl RendererBuilder {
                 continue;
             }
             let reused = held.as_deref_mut().and_then(|held| held.reuse(handle));
-            let (view, reused_revision, reused_content_revision) = match reused {
-                Some((view, revision, content_revision)) => {
-                    (Some(view), Some(revision), Some(content_revision))
+            let (view, reused_revision, reused_content_revision) = if let Some((view, revision, content_revision)) = reused {
+                (Some(view), Some(revision), Some(content_revision))
+            } else {
+                let view = self.read_view(world, handle)?;
+                let unchanged = held.as_deref().zip(view.as_ref()).and_then(|(held, view)| held.unchanged(handle, view));
+                match unchanged {
+                    Some((revision, content_revision)) => (view, revision, Some(content_revision)),
+                    None => (view, None, None),
                 }
-                None => (self.read_view(world, handle)?, None, None),
             };
             let at = view.map(|view| {
                 let at = index_of(self.listing.views.len());
-                let revision = reused_revision.unwrap_or_else(|| self.listing.next_revision());
+                let revision = reused_revision.unwrap_or_else(|| world.graphics.next_renderer_revision());
                 let content_revision = reused_content_revision.unwrap_or(revision);
                 self.listing.views.make_mut().push(view);
                 self.listing.revisions.make_mut().push(revision);

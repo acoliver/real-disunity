@@ -16,7 +16,7 @@ use super::{
 };
 use crate::offscreen::UiBatch;
 use crate::offscreen::adapter::{Reclaiming, build_for};
-use crate::offscreen::compute::ComputeDispatch;
+use crate::offscreen::compute::{ComputeDispatch, ComputePrepareInputs};
 use crate::offscreen::frame::{Adapted, is_test_render};
 use crate::offscreen::pass_notes;
 
@@ -408,20 +408,20 @@ impl OffscreenHost {
             return None;
         };
         let mut trace = DispatchTrace::default();
-        let prepared = self.compute.prepare(
-            &mut self.runtime,
-            &self.state,
+        let prepared = self.compute.prepare(ComputePrepareInputs {
+            runtime: &mut self.runtime,
+            state: &self.state,
             snapshot,
-            &mut self.game_buffers,
-            ComputeDispatch {
+            buffers: &mut self.game_buffers,
+            dispatch: ComputeDispatch {
                 shader: *shader,
                 kernel: *kernel,
                 groups: *groups,
                 bindings,
                 render_textures,
             },
-            &mut trace,
-        );
+            trace: &mut trace,
+        });
         for texture in &mut trace.textures {
             for list in report
                 .list_draws

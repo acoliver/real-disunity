@@ -568,6 +568,11 @@ pub struct PlayerGpu {
     render_drain: Rc<RefCell<RenderDrain>>,
 }
 
+struct BuildReportSource<'a> {
+    origin: &'a str,
+    source: &'a str,
+}
+
 fn selected_adapter_line(info: &wgpu::AdapterInfo) -> String {
     #[derive(serde::Serialize)]
     struct SelectedAdapter<'a> {
@@ -662,8 +667,10 @@ impl PlayerGpu {
             SubmissionAuthority::new(queue),
             AllocationBudget(wanted.choice.bytes),
             data,
-            &format!("adapter {} ({:?})", info.name, info.backend),
-            wanted.choice.source,
+            BuildReportSource {
+                origin: &format!("adapter {} ({:?})", info.name, info.backend),
+                source: wanted.choice.source,
+            },
             settings,
         )?;
         player.set_indirect_draws(negotiated.supports_indirect_draws());
@@ -715,11 +722,13 @@ impl PlayerGpu {
             authority,
             AllocationBudget(wanted.choice.bytes),
             data,
-            &format!(
-                "adapter {} ({:?}), shared with the viewer",
-                info.name, info.backend
-            ),
-            wanted.choice.source,
+            BuildReportSource {
+                origin: &format!(
+                    "adapter {} ({:?}), shared with the viewer",
+                    info.name, info.backend
+                ),
+                source: wanted.choice.source,
+            },
             settings,
         )?;
         player.set_indirect_draws(
@@ -751,8 +760,10 @@ impl PlayerGpu {
             authority,
             budget,
             data,
-            "the caller's device",
-            "caller",
+            BuildReportSource {
+                origin: "the caller's device",
+                source: "caller",
+            },
             Settings::cameras(),
         )
     }
@@ -764,10 +775,10 @@ impl PlayerGpu {
         authority: SubmissionAuthority,
         budget: AllocationBudget,
         data: &Path,
-        origin: &str,
-        source: &str,
+        report_source: BuildReportSource<'_>,
         settings: Settings,
     ) -> Result<Self, String> {
+        let BuildReportSource { origin, source } = report_source;
         let mut runtime = ProgramRuntime::new(device.clone(), authority.clone(), budget);
         runtime.count_viewer();
         let limits = device.limits();

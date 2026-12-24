@@ -307,6 +307,15 @@ pub struct ComputeDispatch<'a> {
     pub(super) render_textures: super::render_textures::RenderTextures<'a>,
 }
 
+pub(super) struct ComputePrepareInputs<'a> {
+    pub runtime: &'a mut ProgramRuntime,
+    pub state: &'a OffscreenState,
+    pub snapshot: &'a GraphicsSnapshot,
+    pub buffers: &'a mut GpuBuffers,
+    pub dispatch: ComputeDispatch<'a>,
+    pub trace: &'a mut DispatchTrace,
+}
+
 /// A dispatch ready to record.
 pub struct Prepared {
     kernel: Arc<Kernel>,
@@ -674,13 +683,16 @@ impl ComputeAdapter {
     /// on the GPU.
     pub(super) fn prepare(
         &mut self,
-        runtime: &mut ProgramRuntime,
-        state: &OffscreenState,
-        snapshot: &GraphicsSnapshot,
-        buffers: &mut GpuBuffers,
-        dispatch: ComputeDispatch<'_>,
-        trace: &mut DispatchTrace,
+        inputs: ComputePrepareInputs<'_>,
     ) -> Result<Prepared, String> {
+        let ComputePrepareInputs {
+            runtime,
+            state,
+            snapshot,
+            buffers,
+            dispatch,
+            trace,
+        } = inputs;
         let ComputeDispatch {
             shader: id,
             kernel: index,

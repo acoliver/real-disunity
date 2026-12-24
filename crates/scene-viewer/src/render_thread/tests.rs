@@ -82,8 +82,7 @@ fn assert_draw_counters(
 
 #[test]
 fn render_thread_encode_counters_reach_the_update_and_are_taken_once() {
-    type Lines = Rc<RefCell<Vec<Vec<(String, Option<String>)>>>>;
-    let lines: Lines = Rc::new(RefCell::new(Vec::new()));
+    let lines = Rc::new(RefCell::new(Vec::new()));
     let sink = Rc::clone(&lines);
     let profile = CpuProfile::begin_updates(move |update| {
         sink.borrow_mut().push(
@@ -92,7 +91,7 @@ fn render_thread_encode_counters_reach_the_update_and_are_taken_once() {
                 .iter()
                 .filter(|row| row.stage == "encode_counters")
                 .map(|row| (row.stage.to_string(), row.detail.clone()))
-                .collect(),
+                .collect::<Vec<_>>(),
         );
     })
     .unwrap();

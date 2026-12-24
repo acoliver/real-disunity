@@ -151,7 +151,7 @@ impl PlayerTextures {
         sampler: &TextureSampler,
         textures: &mut SpriteTextures,
     ) {
-        let Entry::Occupied(mut entry) = textures.textures.entry(identity) else {
+        let Entry::Occupied(entry) = textures.textures.entry(identity) else {
             return;
         };
         let new_sampler = sampler_of_stored_plan(sampler);

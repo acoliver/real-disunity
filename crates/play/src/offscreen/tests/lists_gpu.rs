@@ -14,7 +14,7 @@ use worldrunner_world_simulation::graphics::{
 use worldrunner_world_simulation::presentation::Camera;
 use worldrunner_world_simulation::{ComponentHandle, MeshRenderer, World};
 
-use super::flush::host;
+use super::flush::{FlushOutcome, host};
 use super::gpu::{MESH, Quad, SIDE, shader, target, vector};
 use super::support::{camera, renderer_with, snapshot, world};
 
@@ -225,9 +225,9 @@ fn clear_and_draw(
     target: RenderTextureId,
     clear: [f32; 4],
     id: u64,
-    tag: &str,
-    layer_mask: u32,
+    selection: (&str, u32),
 ) {
+    let (tag, layer_mask) = selection;
     let commands = [
         OffscreenWork::SetRenderTarget {
             color: vec![TargetRef::Render(target)],
@@ -307,8 +307,7 @@ fn a_list_draw_that_samples_its_own_target_is_refused_alone_and_the_rest_of_the_
         looped,
         [0.0, 0.0, 1.0, 1.0],
         5,
-        "Gamma",
-        1 << 1,
+        ("Gamma", 1 << 1),
     );
     clear_and_draw(
         &mut world,
@@ -316,8 +315,7 @@ fn a_list_draw_that_samples_its_own_target_is_refused_alone_and_the_rest_of_the_
         independent,
         [0.0, 1.0, 0.0, 1.0],
         6,
-        "Alpha",
-        1 << 0,
+        ("Alpha", 1 << 0),
     );
     let looped_read = world
         .request_texture_pixels(looped, 0, 0, SIDE, SIDE)
@@ -330,6 +328,11 @@ fn a_list_draw_that_samples_its_own_target_is_refused_alone_and_the_rest_of_the_
     let outcome = host.flush(&snapshot, &Quad).unwrap();
     outcome.apply(&mut world).unwrap();
 
+    assert_target_pixels(&mut world, independent_read, looped_read);
+    assert_list_report(&outcome);
+}
+
+fn assert_target_pixels(world: &mut World, independent_read: u64, looped_read: u64) {
     assert_eq!(
         world.take_texture_pixels(independent_read),
         Some(texels(2, [1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0])),
@@ -340,6 +343,9 @@ fn a_list_draw_that_samples_its_own_target_is_refused_alone_and_the_rest_of_the_
         Some(texels(0, [0.0; 4], [0.0, 0.0, 1.0, 1.0])),
         "the self-sampling list left the cleared target as it was"
     );
+}
+
+fn assert_list_report(outcome: &FlushOutcome) {
     assert_eq!(outcome.report.failures.get("draw:FeedbackLoop"), Some(&1));
     assert_eq!(
         outcome.report.failures.len(),

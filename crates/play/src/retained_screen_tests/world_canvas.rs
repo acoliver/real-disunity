@@ -208,11 +208,22 @@ fn assert_pixels(captures: &[Capture]) {
     let failures: Vec<_> = samples
         .into_iter()
         .filter_map(|(frame, x, y, expected, reason)| {
-            let got = capture_of(captures, frame).rgb(x, y);
-            (got != expected).then(|| {
-                format!("frame {frame} ({x},{y}) {reason}: expected {expected:?}, got {got:?}")
-            })
+            sample_failure(captures, frame, x, y, expected, reason)
         })
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+fn sample_failure(
+    captures: &[Capture],
+    frame: usize,
+    x: u32,
+    y: u32,
+    expected: [u8; 3],
+    reason: &str,
+) -> Option<String> {
+    let got = capture_of(captures, frame).rgb(x, y);
+    (got != expected).then(|| {
+        format!("frame {frame} ({x},{y}) {reason}: expected {expected:?}, got {got:?}")
+    })
 }

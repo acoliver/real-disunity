@@ -1,6 +1,7 @@
 //! Clips and voices that belong to one video and are released together.
 use super::{AudioService, AudioServiceError, ClipHandle, PlaybackOptions, State, VoiceHandle};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::io::Write;
+use std::sync::{Arc, Mutex};
 
 /// What a track does when a looping picture starts again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,7 +18,8 @@ pub enum TrackLoop {
 #[derive(Clone, Debug)]
 pub struct PcmTrack {
     pub sample_rate: u32,
-    pub samples: Vec<[i16; 2]>,
+    /// Shared with the mixer while the track is loaded.
+    pub samples: Arc<[[i16; 2]]>,
     pub gain: f32,
     pub bus: Option<String>,
     pub repeat: TrackLoop,
@@ -56,7 +58,7 @@ impl TrackSet {
             tracks: Vec::new(),
         };
         for track in tracks {
-            let clip = audio.load_pcm(track.sample_rate, &track.samples)?;
+            let clip = audio.load_shared_pcm(track.sample_rate, Arc::clone(&track.samples))?;
             set.tracks.push(Track {
                 clip,
                 frames: track.samples.len() as u64,
@@ -98,8 +100,8 @@ impl TrackSet {
         Ok(())
     }
 
-    pub fn stop(&mut self, repeat: TrackLoop) {
-        let mut state = self.state.lock().expect("audio mixer poisoned");
+    pub fn stop(&mut self, repeat: TrackLoop, audio: &AudioService) {
+        let mut state = audio.lock();
         for track in &mut self.tracks {
             if track.repeat == repeat
                 && let Some(voice) = track.voice.take()
@@ -109,13 +111,13 @@ impl TrackSet {
         }
     }
 
-    pub fn set_paused(&self, paused: bool) {
+    pub fn set_paused(&self, paused: bool, audio: &AudioService) {
         let voices: Vec<_> = self
             .tracks
             .iter()
             .filter_map(|track| track.voice.clone())
             .collect();
-        self.lock().mixer.set_voices_paused(&voices, paused);
+        audio.lock().mixer.set_voices_paused(&voices, paused);
     }
 
     /// How far the first track has been heard. A set with no voice there is over.
@@ -132,7 +134,8 @@ impl TrackSet {
         };
         let frames = audio.played_position(voice);
         // An undelivered ending is still held, since the device may not have reached it.
-        let over = frames.is_some_and(|played| played >= track.frames) || !self.lock().holds(voice);
+        let over =
+            frames.is_some_and(|played| played >= track.frames) || !audio.lock().holds(voice);
         Heard { frames, over }
     }
 
@@ -143,10 +146,6 @@ impl TrackSet {
             .map(|track| (track.clip.clone(), track.voice.clone()))
             .collect()
     }
-
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().expect("audio mixer poisoned")
-    }
 }
 
 impl Drop for TrackSet {
@@ -155,14 +154,18 @@ impl Drop for TrackSet {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
+        let mut unloaded = Ok(0);
         for track in self.tracks.drain(..) {
             if let Some(voice) = track.voice {
                 state.stop(&voice);
             }
-            state
-                .mixer
-                .unload(&track.clip)
-                .expect("a loaded clip with no voices left");
+            unloaded = unloaded.and(state.mixer.unload(&track.clip));
+        }
+        // The mixer thread must not wait for stderr.
+        drop(state);
+        if let Err(error) = unloaded {
+            // An I/O failure must not panic in Drop.
+            let _ = writeln!(std::io::stderr(), "video track stayed loaded: {error}");
         }
     }
 }

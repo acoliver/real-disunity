@@ -137,7 +137,7 @@ impl VideoPlayback {
             VideoState::Paused => {
                 self.clock.at = now;
                 if let Some(tracks) = &self.tracks {
-                    tracks.set_paused(false);
+                    tracks.set_paused(false, audio);
                 }
                 self.state = VideoState::Playing;
             }
@@ -154,13 +154,16 @@ impl VideoPlayback {
 
     /// Holds the picture and this video's voices. Sound already queued in the device
     /// still plays, and the picture catches up with it on resume.
+    ///
+    /// Only a playing video can be paused. Once the picture has finished, tracks that
+    /// outlast it play to their end unless `stop` or a global pause cuts them.
     pub fn pause(&mut self, now: Duration, audio: &AudioService) {
         if !matches!(self.state, VideoState::Playing) {
             return;
         }
         self.move_clock(now, audio);
         if let Some(tracks) = &self.tracks {
-            tracks.set_paused(true);
+            tracks.set_paused(true, audio);
         }
         self.state = VideoState::Paused;
     }
@@ -218,7 +221,7 @@ impl VideoPlayback {
         }
         self.move_clock(now, audio);
         if self.core.update(self.clock.position)?.is_some() {
-            self.end_run()?;
+            self.end_run(audio)?;
         }
         Ok(())
     }
@@ -267,14 +270,14 @@ impl VideoPlayback {
         }
     }
 
-    fn end_run(&mut self) -> Result<(), VideoPlaybackError> {
+    fn end_run(&mut self, audio: &AudioService) -> Result<(), VideoPlaybackError> {
         let ending = if self.looping {
             TrackLoop::WithPicture
         } else {
             TrackLoop::Own
         };
         if let Some(tracks) = &mut self.tracks {
-            tracks.stop(ending);
+            tracks.stop(ending, audio);
         }
         if self.looping {
             self.core.stop();

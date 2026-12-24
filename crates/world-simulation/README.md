@@ -108,6 +108,7 @@ and convert while mixing, so a track of 5,128,708 frames at 22050 Hz is
 admitted and counts as 20,514,832 bytes towards the 64 MiB decoded total. The
 8 MiB limit applies only to WAV input. Pitch, start frame, voice frame counts,
 buses and positional playback behave the same for PCM clips as for WAV clips.
+`load_shared_pcm` takes an `Arc` and keeps it, where `load_pcm` copies the samples.
 
 `unload(handle)` returns the clip's decoded byte count and frees its slot for
 reuse. A handle to an unloaded clip is refused, including after its slot is

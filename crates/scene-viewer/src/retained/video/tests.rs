@@ -60,7 +60,7 @@ fn at(millis: u64) -> Duration {
 fn track(frames: usize, repeat: TrackLoop) -> PcmTrack {
     PcmTrack {
         sample_rate: RATE,
-        samples: vec![[100, -100]; frames],
+        samples: vec![[100, -100]; frames].into(),
         gain: 1.0,
         bus: None,
         repeat,
@@ -290,6 +290,17 @@ fn the_longest_clip_plays_again_and_again() {
         video.stop();
         assert!(matches!(video.state, VideoState::Stopped));
     }
+}
+
+#[test]
+fn a_playing_track_is_in_memory_once() {
+    let mut audio = null_audio();
+    let sound = clip(TENTH);
+    let samples = Arc::clone(&sound.clip.as_ref().unwrap().samples);
+    let mut video = playback(Fake::every(10), sound, false);
+    start(&mut video, &mut audio, 0);
+    // This test, the player, and the mixer's clip and voice. A copy would not be counted.
+    assert_eq!(Arc::strong_count(&samples), 4);
 }
 
 #[test]

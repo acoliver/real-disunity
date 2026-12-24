@@ -5,6 +5,7 @@ mod voice_pause_tests;
 
 use super::buses::Routing;
 use super::positional::{PositionalState, check_position};
+use super::wav::Source;
 use super::{
     AudioCommand, AudioError, AudioReply, BusConfig, Clip, ClipHandle, DuckingRule, ExistingVoices,
     Listener, MAX_CLIPS, MAX_DECODED_BYTES, MAX_VOICES, Owner, Pitch, PlaybackOptions, Positional,
@@ -15,7 +16,7 @@ use std::{collections::VecDeque, sync::Arc};
 
 struct LoadedClip {
     generation: u64,
-    clip: Clip,
+    clip: Source,
 }
 
 /// Where a live voice stands, in source frames times the output rate.
@@ -44,7 +45,7 @@ impl VoicePhase {
 struct Voice {
     handle: VoiceHandle,
     clip_index: usize,
-    clip: Clip,
+    clip: Source,
     position: u64,
     step: u64,
     gain: f32,
@@ -160,15 +161,23 @@ impl AudioMixer {
         self.voices.len() + self.finished.len()
     }
     pub fn load_wav(&mut self, bytes: &[u8]) -> Result<ClipHandle, AudioError> {
-        self.admit_clip(Clip::from_wav(bytes)?)
+        self.admit_clip(Clip::from_wav(bytes)?.into())
     }
     /// Loads interleaved stereo i16 samples at `rate`, with no WAV wrapper. The
     /// samples stay 16-bit until mixing and count as four bytes per frame towards
     /// the decoded-memory total, so a track of 5,128,708 frames costs 20,514,832 bytes.
     pub fn load_pcm(&mut self, rate: u32, samples: &[[i16; 2]]) -> Result<ClipHandle, AudioError> {
-        self.admit_clip(Clip::from_pcm(rate, samples)?)
+        self.load_shared_pcm(rate, samples.into())
     }
-    fn admit_clip(&mut self, clip: Clip) -> Result<ClipHandle, AudioError> {
+    /// Like `load_pcm`, without copying the samples.
+    pub fn load_shared_pcm(
+        &mut self,
+        rate: u32,
+        samples: Arc<[[i16; 2]]>,
+    ) -> Result<ClipHandle, AudioError> {
+        self.admit_clip(Source::from_pcm(rate, samples)?)
+    }
+    fn admit_clip(&mut self, clip: Source) -> Result<ClipHandle, AudioError> {
         let size = clip.byte_len();
         if self.decoded_bytes + size > MAX_DECODED_BYTES {
             return Err(AudioError::ClipLimit);
@@ -211,7 +220,7 @@ impl AudioMixer {
         self.decoded_bytes -= size;
         Ok(size)
     }
-    fn clip_for(&self, handle: &ClipHandle) -> Result<&Clip, AudioError> {
+    fn clip_for(&self, handle: &ClipHandle) -> Result<&Source, AudioError> {
         if handle.owner != self.owner {
             return Err(AudioError::UnknownClip);
         }

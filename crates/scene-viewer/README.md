@@ -131,10 +131,12 @@ with the picture. The clip track cannot use `Own`. Each loop decodes the first
 picture again, and `WithPicture` tracks are silent until it is ready.
 
 `play` loads the tracks; `stop`, a failure and dropping the player stop and unload
-them. `pause` holds only this video. During a global pause a clip track stops, and
-the picture with it; a video without one runs on `now`, so hold that clock too.
-Tracks that end by themselves deliver `RetainedEvent::AudioFinished` like any
-other voice.
+them. The mixer shares each `PcmTrack`'s samples, so a loaded track is in memory
+once. `pause` holds only this video, and does nothing once the picture has finished:
+tracks that outlast it play on until they end or `stop` is called. During a global
+pause a clip track stops, and the picture with it; a video without one runs on
+`now`, so hold that clock too. Tracks that end by themselves deliver
+`RetainedEvent::AudioFinished` like any other voice.
 
 ## Native window focus
 

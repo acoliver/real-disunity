@@ -130,8 +130,9 @@ impl State {
             self.pending.push_back((handle, end));
         }
         // A full ring holds POSITION_RECORDS blocks, so a displaced one was played.
-        if self.blocks.len() == ring::POSITION_RECORDS {
-            let played = self.blocks.pop_front().expect("full record queue");
+        if self.blocks.len() == ring::POSITION_RECORDS
+            && let Some(played) = self.blocks.pop_front()
+        {
             for span in played.voices.into_iter().filter(|span| span.finished) {
                 self.retain(span.handle, span.phase.end);
             }
@@ -262,6 +263,17 @@ impl AudioService {
             return Err(AudioServiceError::Unavailable(self.status));
         }
         Ok(self.lock().mixer.load_pcm(rate, samples)?)
+    }
+    /// Like `load_pcm`, without copying the samples.
+    pub fn load_shared_pcm(
+        &mut self,
+        rate: u32,
+        samples: Arc<[[i16; 2]]>,
+    ) -> Result<ClipHandle, AudioServiceError> {
+        if self.status == AudioStatus::Closed {
+            return Err(AudioServiceError::Unavailable(self.status));
+        }
+        Ok(self.lock().mixer.load_shared_pcm(rate, samples)?)
     }
     /// Unloads a clip, returning its decoded byte count. Uses the same status
     /// check as `load_wav`. Unloading a clip with active voices returns

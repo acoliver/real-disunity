@@ -810,5 +810,7 @@ fn a_target_graphic_adds_no_sprite_quad() {
 mod canvas_camera;
 #[path = "ui_graphics/corner_colours.rs"]
 mod corner_colours;
+#[path = "ui_graphics/replaced.rs"]
+mod replaced;
 #[path = "ui_graphics/tint.rs"]
 mod tint;

@@ -67,14 +67,8 @@ fn waking_or_removing_a_thread_without_a_key_returns_false() {
         .create_thread(lua.load("coroutine.yield()").into_function().unwrap())
         .unwrap();
     let mut scheduler = Scheduler::default();
-    assert_eq!(scheduler.wake(&thread, None).unwrap(), false);
-    assert_eq!(
-        scheduler.wake(&thread, Some(MultiValue::new())).unwrap(),
-        false
-    );
-    assert_eq!(
-        scheduler.wake_kind(&thread, 0, MultiValue::new()).unwrap(),
-        false
-    );
-    assert_eq!(scheduler.remove(&thread).unwrap(), false);
+    assert!(!scheduler.wake(&thread, None).unwrap());
+    assert!(!scheduler.wake(&thread, Some(MultiValue::new())).unwrap());
+    assert!(!scheduler.wake_kind(&thread, 0, MultiValue::new()).unwrap());
+    assert!(!scheduler.remove(&thread).unwrap());
 }

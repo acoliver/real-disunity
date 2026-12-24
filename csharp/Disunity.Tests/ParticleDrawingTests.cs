@@ -14,6 +14,7 @@ internal static partial class ParticleDrawingTests
             QuadsAreInEmissionOrder, TheAlignmentChoosesTheAxes, AParticleWithoutDirectionStaysFinite,
             SizeLimitsFollowTheView, PerspectiveLimitsUseFieldOfView, SizeLimitsIncludeObjectScale,
             LimitedSizeAlsoLimitsThePivot, RollOffUsesCameraFacingAxes, UnsupportedAlignmentIsLoggedOnce,
+            MaximumWinsWhenTheMinimumIsLarger, RotationOnOtherAxesWarnsOnce, ParticleNormalFacesCameraUnderNonUniformScale,
         ];
         Action[] placement =
         [

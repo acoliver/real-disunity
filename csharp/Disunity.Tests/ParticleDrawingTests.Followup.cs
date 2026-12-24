@@ -94,4 +94,48 @@ internal static partial class ParticleDrawingTests
             Expect.Equal(1, warnings.Count(w => w.Contains("alignment")), $"{alignment} alignment is logged once");
         }
     }
+
+    private static void MaximumWinsWhenTheMinimumIsLarger()
+    {
+        NewCamera();
+        var system = With(At(Vector3.zero, 2f));
+        var renderer = RendererOf(system);
+        renderer.minParticleSize = 0.3f;
+        renderer.maxParticleSize = 0.1f;
+        Frame();
+        ExpectPoints(Square(Vector3.zero, 0.5f), WorldVertices(system),
+            "the maximum size wins when the minimum is larger");
+    }
+
+    private static void RotationOnOtherAxesWarnsOnce()
+    {
+        NewCamera();
+        var particle = At(Vector3.zero);
+        particle.rotation3D = new Vector3(30f, 0f, 0f);
+        var system = With(particle);
+        var warnings = AnimationTests.Warnings(() =>
+        {
+            Frame();
+            Frame();
+        });
+        Expect.Equal(1, warnings.Count(w => w.Contains("rotation on the x or y axis")), "unsupported particle axes warn once");
+
+        particle.rotation3D = new Vector3(0f, 0f, 30f);
+        _ = With(particle);
+        warnings = AnimationTests.Warnings(Frame);
+        Expect.Equal(0, warnings.Count(w => w.Contains("rotation on the x or y axis")), "z rotation does not warn");
+    }
+
+    private static void ParticleNormalFacesCameraUnderNonUniformScale()
+    {
+        NewCamera();
+        var system = With(At(Vector3.zero));
+        system.transform.rotation = Quaternion.Euler(0f, 45f, 0f);
+        system.transform.localScale = new Vector3(1f, 1f, 4f);
+        Frame();
+        var matrix = system.transform.localToWorldMatrix;
+        var worldNormal = matrix.inverse.transpose.MultiplyVector(Drawn(system).normals[0]).normalized;
+        Expect.That((worldNormal - new Vector3(0f, 0f, -1f)).magnitude < 1e-3f,
+            $"the inverse-transformed mesh normal faces the camera, got {worldNormal}");
+    }
 }

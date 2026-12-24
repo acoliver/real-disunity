@@ -25,6 +25,7 @@ internal static class ParticleBillboards
         }
         var particles = new ParticleSystem.Particle[system.particleCount];
         var count = system.GetParticles(particles);
+        system.WarnUnsupportedRotation3D(particles.Take(count).Any(particle => particle.rotation3D.x != 0f || particle.rotation3D.y != 0f));
         var vertices = new Vector3[count * 4];
         var colors = new Color32[count * 4];
         var uvs = new Vector2[count * 4];
@@ -38,7 +39,7 @@ internal static class ParticleBillboards
         mesh.colors32 = colors;
         mesh.uv = uvs;
         mesh.triangles = indices;
-        mesh.normals = Enumerable.Repeat(matrix.inverse.MultiplyVector(-frame.Axes.Forward).normalized, vertices.Length).ToArray();
+        mesh.normals = Enumerable.Repeat(matrix.transpose.MultiplyVector(-frame.Axes.Forward).normalized, vertices.Length).ToArray();
         mesh.RecalculateBounds();
         renderer.SetDrawnMesh(mesh);
     }
@@ -82,7 +83,7 @@ internal static class ParticleBillboards
         if (!(height > 0f) || !float.IsFinite(height)) return 1f;
         var length = MathF.Max(MathF.Abs(size.x), MathF.Abs(size.y));
         if (!(length > 0f)) return 1f;
-        var fraction = Math.Clamp(length / height, renderer.minParticleSize, renderer.maxParticleSize);
+        var fraction = MathF.Min(MathF.Max(length / height, renderer.minParticleSize), renderer.maxParticleSize);
         return fraction * height / length;
     }
 

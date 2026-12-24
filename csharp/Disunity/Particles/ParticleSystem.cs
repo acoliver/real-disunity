@@ -52,7 +52,7 @@ public sealed partial class ParticleSystem : NativeComponent
         None = 0, RateOverDistance = 1, ShapeType = 2, BoxThickness = 4, SimulationSpace = 8, Trails = 16,
         CustomData = 32, InheritVelocity = 64, ExternalForces = 128, LimitVelocity = 256, OrbitalVelocity = 512,
         DrawSort = 1024, DrawFudge = 2048, DrawStreams = 4096, DrawSheet = 8192, DrawMode = 16384,
-        DrawSecondCamera = 32768, DrawZeroScale = 65536, DrawAlignment = 131072,
+        DrawSecondCamera = 32768, DrawZeroScale = 65536, DrawAlignment = 131072, DrawRotation3D = 262144,
     }
 
     private Warned _warned;
@@ -252,6 +252,9 @@ public sealed partial class ParticleSystem : NativeComponent
     internal void WarnSecondCamera() => WarnOnce(Warned.DrawSecondCamera, "a second camera with another camera view is not drawn");
 
     internal void WarnZeroScale() => WarnOnce(Warned.DrawZeroScale, "a scale of 0 prevents particle billboards from being drawn");
+
+    internal void WarnUnsupportedRotation3D(bool applies) =>
+        WarnOnce(Warned.DrawRotation3D, applies, "particle rotation on the x or y axis is not drawn");
 
     private void Each(bool withChildren, Action<ParticleSystem> action)
     {

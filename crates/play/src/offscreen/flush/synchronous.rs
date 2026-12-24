@@ -422,54 +422,7 @@ impl OffscreenHost {
             },
             trace: &mut trace,
         });
-        for texture in &mut trace.textures {
-            for list in report
-                .list_draws
-                .iter()
-                .filter(|list| Some(list.target) == texture.texture)
-            {
-                texture.camera_renders += 1;
-                texture.camera_draws += list.drawn;
-                texture.camera_unmatched += list.unmatched;
-                texture.camera_missing_texture += list.missing_texture;
-                texture.camera_missing_channel += list.missing_channel;
-            }
-            for (camera, pass) in report
-                .camera_draws
-                .iter()
-                .zip(&report.camera_passes)
-                .filter(|(camera, _)| Some(camera.target) == texture.texture)
-            {
-                texture.camera_renders += 1;
-                texture.camera_draws += camera.drawn;
-                texture.camera_unmatched += camera.unmatched;
-                texture.camera_missing_texture += camera.missing_texture;
-                texture.camera_missing_channel += camera.missing_channel;
-                texture.camera_notes.push(format!(
-                    "camera {:?} drew {} into color {:?} depth {:?}, states {:?}, without a \
-                     value {:?}",
-                    camera.camera,
-                    camera.drawn,
-                    pass.color,
-                    pass.depth,
-                    pass.states,
-                    pass.without_value
-                ));
-                texture.camera_notes.extend(pass_notes::notes(pass));
-                for source in pass_notes::sampled(pass) {
-                    if !texture
-                        .sampled
-                        .iter()
-                        .any(|held| held.texture == source.texture)
-                    {
-                        texture.sampled.push(source);
-                    }
-                }
-            }
-        }
-        for pairing in &trace.pairings {
-            *report.census.entry(pairing.clone()).or_default() += 1;
-        }
+        add_camera_trace(&mut trace, report);
         let outcome = match prepared {
             Ok(prepared) => Some(prepared),
             Err(name) => {
@@ -487,6 +440,57 @@ impl OffscreenHost {
         };
         report.traces.push(trace);
         outcome
+    }
+}
+
+fn add_camera_trace(trace: &mut DispatchTrace, report: &mut Report) {
+    for texture in &mut trace.textures {
+        for list in report
+            .list_draws
+            .iter()
+            .filter(|list| Some(list.target) == texture.texture)
+        {
+            texture.camera_renders += 1;
+            texture.camera_draws += list.drawn;
+            texture.camera_unmatched += list.unmatched;
+            texture.camera_missing_texture += list.missing_texture;
+            texture.camera_missing_channel += list.missing_channel;
+        }
+        for (camera, pass) in report
+            .camera_draws
+            .iter()
+            .zip(&report.camera_passes)
+            .filter(|(camera, _)| Some(camera.target) == texture.texture)
+        {
+            texture.camera_renders += 1;
+            texture.camera_draws += camera.drawn;
+            texture.camera_unmatched += camera.unmatched;
+            texture.camera_missing_texture += camera.missing_texture;
+            texture.camera_missing_channel += camera.missing_channel;
+            texture.camera_notes.push(format!(
+                "camera {:?} drew {} into color {:?} depth {:?}, states {:?}, without a \
+                     value {:?}",
+                camera.camera,
+                camera.drawn,
+                pass.color,
+                pass.depth,
+                pass.states,
+                pass.without_value
+            ));
+            texture.camera_notes.extend(pass_notes::notes(pass));
+            for source in pass_notes::sampled(pass) {
+                if !texture
+                    .sampled
+                    .iter()
+                    .any(|held| held.texture == source.texture)
+                {
+                    texture.sampled.push(source);
+                }
+            }
+        }
+    }
+    for pairing in &trace.pairings {
+        *report.census.entry(pairing.clone()).or_default() += 1;
     }
 }
 

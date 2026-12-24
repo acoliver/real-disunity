@@ -98,46 +98,7 @@ impl DispatchTrace {
         if !self.reason.is_empty() {
             lines.push(format!("  left out: {}", self.reason));
         }
-        for texture in &self.textures {
-            lines.push(format!(
-                "  texture {} from {}, on the GPU {}, camera renders before {} drew {} left out {} \
-                 for want of a pass, {} for want of a texture and {} for want of a mesh channel",
-                texture.name,
-                texture.source,
-                texture.resolved,
-                texture.camera_renders,
-                texture.camera_draws,
-                texture.camera_unmatched,
-                texture.camera_missing_texture,
-                texture.camera_missing_channel
-            ));
-            if let Some(after) = &texture.after_operations {
-                lines.push(format!(
-                    "    after the operations before the dispatch: {after}"
-                ));
-            }
-            if let Some(before) = &texture.before_dispatch {
-                lines.push(format!("    right before the dispatch: {before}"));
-            }
-            for note in &texture.camera_notes {
-                lines.push(format!("    {note}"));
-            }
-            if let Some(test) = &texture.test_render {
-                lines.push(format!("    test render: {test}"));
-            }
-            for variant in &texture.variant_renders {
-                lines.push(format!("    test render with {variant}"));
-            }
-            for source in &texture.sampled {
-                lines.push(format!(
-                    "    sampled {} (texture {}): uploaded {}, read back from the GPU {}",
-                    source.name,
-                    source.texture.0,
-                    source.uploaded,
-                    source.on_the_gpu.as_deref().unwrap_or("not read")
-                ));
-            }
-        }
+        lines.extend(self.textures.iter().flat_map(TextureTrace::lines));
         for image in &self.images {
             lines.push(format!(
                 "  storage image {} from {}, on the GPU {}",
@@ -155,6 +116,51 @@ impl DispatchTrace {
 }
 
 /// A texture a kernel declares and what the dispatch bound to it.
+impl TextureTrace {
+    fn lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        lines.push(format!(
+            "  texture {} from {}, on the GPU {}, camera renders before {} drew {} left out {} \
+             for want of a pass, {} for want of a texture and {} for want of a mesh channel",
+            self.name,
+            self.source,
+            self.resolved,
+            self.camera_renders,
+            self.camera_draws,
+            self.camera_unmatched,
+            self.camera_missing_texture,
+            self.camera_missing_channel
+        ));
+        if let Some(after) = &self.after_operations {
+            lines.push(format!(
+                "    after the operations before the dispatch: {after}"
+            ));
+        }
+        if let Some(before) = &self.before_dispatch {
+            lines.push(format!("    right before the dispatch: {before}"));
+        }
+        for note in &self.camera_notes {
+            lines.push(format!("    {note}"));
+        }
+        if let Some(test) = &self.test_render {
+            lines.push(format!("    test render: {test}"));
+        }
+        for variant in &self.variant_renders {
+            lines.push(format!("    test render with {variant}"));
+        }
+        for source in &self.sampled {
+            lines.push(format!(
+                "    sampled {} (texture {}): uploaded {}, read back from the GPU {}",
+                source.name,
+                source.texture.0,
+                source.uploaded,
+                source.on_the_gpu.as_deref().unwrap_or("not read")
+            ));
+        }
+        lines
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextureTrace {
     pub name: String,

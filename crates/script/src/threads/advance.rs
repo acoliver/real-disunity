@@ -130,7 +130,7 @@ impl GameScripts {
     pub fn wake_thread(&self, thread: &Thread, values: Vec<Value>) -> Result<bool, ScriptError> {
         let values = MultiValue::from_iter(values);
         let mut scheduler = crate::error::lock(self.scheduler(), "scheduler")?;
-        Ok(scheduler.wake(thread, Some(values)))
+        scheduler.wake(thread, Some(values))
     }
 
     /// Advances the clocks by `ms` and runs every thread due by then. Returns the threads that
@@ -167,7 +167,7 @@ impl GameScripts {
         let mut elapsed = 0;
         loop {
             let due =
-                crate::error::lock(self.scheduler(), "scheduler")?.next_due(&start, ms, elapsed);
+                crate::error::lock(self.scheduler(), "scheduler")?.next_due(&start, ms, elapsed)?;
             let Some((waiting, at)) = due else { break };
             elapsed = at;
             if let Some(failure) = self.resume(waiting)? {

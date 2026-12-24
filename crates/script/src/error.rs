@@ -32,6 +32,8 @@ pub enum ScriptError {
     Patch(crate::patches::PatchError),
     /// A panic left a scheduler or loader in an unusable state.
     Poisoned { what: &'static str },
+    /// A scheduler key names an entry missing from its clock queue.
+    SchedulerIndexMissing { clock: usize, wake: u64 },
 }
 
 impl fmt::Display for ScriptError {
@@ -61,6 +63,10 @@ impl fmt::Display for ScriptError {
             }
             Self::Patch(error) => write!(f, "{error}"),
             Self::Poisoned { what } => write!(f, "an earlier panic left the {what} state unusable"),
+            Self::SchedulerIndexMissing { clock, wake } => write!(
+                f,
+                "scheduler index names a missing queue entry at clock {clock}, wake time {wake}"
+            ),
         }
     }
 }

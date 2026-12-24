@@ -34,14 +34,20 @@ pub(crate) fn spawn(
 
 pub(crate) fn wakeup(lua: &Lua, shared: &Shared) -> mlua::Result<Function> {
     let shared = Arc::clone(shared);
-    lua.create_function(move |_, thread: Thread| Ok(lock(&shared)?.wake(&thread, None)))
+    lua.create_function(move |_, thread: Thread| {
+        lock(&shared)?
+            .wake(&thread, None)
+            .map_err(mlua::Error::external)
+    })
 }
 
 /// `wake(thread, ...)` resumes a thread in a wait with the values.
 pub(crate) fn wake(lua: &Lua, shared: &Shared) -> mlua::Result<Function> {
     let shared = Arc::clone(shared);
     lua.create_function(move |_, (thread, values): (Thread, MultiValue)| {
-        Ok(lock(&shared)?.wake(&thread, Some(values)))
+        lock(&shared)?
+            .wake(&thread, Some(values))
+            .map_err(mlua::Error::external)
     })
 }
 
@@ -53,7 +59,9 @@ pub(crate) fn wake_kind(lua: &Lua, shared: &Shared, kind: usize) -> mlua::Result
         let Some(thread) = thread_of(&thread) else {
             return Ok(false);
         };
-        Ok(lock(&shared)?.wake_kind(thread, kind, values))
+        lock(&shared)?
+            .wake_kind(thread, kind, values)
+            .map_err(mlua::Error::external)
     })
 }
 
@@ -65,7 +73,7 @@ pub(crate) fn kill(lua: &Lua, shared: &Shared) -> mlua::Result<Function> {
             scheduler.killed_running = true;
             return Ok(true);
         }
-        Ok(scheduler.remove(&thread))
+        scheduler.remove(&thread).map_err(mlua::Error::external)
     })
 }
 

@@ -1,11 +1,9 @@
 namespace UnityEngine;
 
 /// <summary>
-/// The one place where a color property meets the project's color space. A color a game sets (a material's, a property block's or
-/// a global) is kept in the vector slot as the shader reads it: converted to linear, RGB only, when
-/// <see cref="QualitySettings.activeColorSpace"/> is Linear, and as it was set in Gamma space. The matching getter converts it back,
-/// so a game that sets a color and reads it gets its own value. A vector is never converted. A color a plan stores with a material
-/// is set through the same setters, so it follows the same rule.
+/// The one place where color values meet the project's color space. Property blocks and globals are converted to linear in linear
+/// space and read back as set. Materials apply the shader declaration to scalar colors: HDR colors pass through, and other colors
+/// follow the same conversion. Vectors are never converted, and gamma space converts nothing.
 /// </summary>
 internal sealed partial class PropertyStore
 {

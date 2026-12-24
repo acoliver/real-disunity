@@ -7,8 +7,8 @@ namespace UnityEngine;
 /// shader's declared properties are not known yet, so HasProperty and the Has methods do not report a default
 /// the shader would declare. An unset property reads as zero, a matrix as identity and a texture as null.
 /// Colors share the vector slot, so HasColor and HasVector agree, and SetInt stores a float as Unity does. In a linear color space
-/// SetColor keeps the color converted to linear, as the shader reads it, and GetColor returns the color that was set; GetVector
-/// returns the linear value, and SetVector is never converted (see <c>PropertyStore.SetColor</c>).
+/// SetColor converts to linear unless this shader declares the property with <see cref="ShaderPropertyFlags.HDR"/>. GetColor
+/// returns the color that was set, GetVector returns the stored value, and SetVector is never converted.
 /// </summary>
 public partial class Material
 {

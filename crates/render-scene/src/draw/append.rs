@@ -299,6 +299,9 @@ fn require_plain_effects(
 #[derive(Debug)]
 pub struct PreparedTextureReplacement {
     index: usize,
+    handle: TextureHandle,
+    /// The contents decals placed later are built from. Shares its bytes with the scene's copy.
+    source: SceneTexture,
     texture: OwnedPreparedTexture,
     materials: Vec<(usize, SceneMaterial)>,
 }
@@ -344,6 +347,8 @@ impl PreparedTextureReplacement {
         }
         Ok(Self {
             index,
+            handle,
+            source: texture.clone(),
             texture: prepare_plain_texture(index, texture)?,
             materials: uses,
         })
@@ -591,6 +596,8 @@ impl SceneGpu {
                 })
                 .collect::<Vec<_>>()
         };
+        self.decals
+            .replace_texture(replacement.handle, replacement.source.clone())?;
         self.resource_counters.replace_texture(index, bytes);
         self.retained.textures[index] = texture;
         self.retained.lent_textures.get_mut().take();

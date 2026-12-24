@@ -103,7 +103,7 @@ fn scene() -> RenderScene {
         width: 1,
         height: 1,
         mips: 1,
-        bytes: vec![200; 4].into_boxed_slice(),
+        bytes: vec![200; 4].into(),
     };
     let material = SceneMaterial::new(SceneMaterialParts {
         albedo: TextureHandle::from_raw(0),

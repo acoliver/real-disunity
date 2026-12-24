@@ -73,7 +73,7 @@ fn image_identity_is_resolved_and_sampled_in_the_overlay_stage() {
             width: 1,
             height: 1,
             mips: 1,
-            bytes: vec![0, 0, 255, 255].into_boxed_slice(),
+            bytes: vec![0, 0, 255, 255].into(),
         }),
     )]);
     ui.graphics[0].graphic.quads[0].colors = [[1.; 4]; 4];

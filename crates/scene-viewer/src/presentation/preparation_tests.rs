@@ -35,7 +35,7 @@ pub(crate) fn source(size: u32) -> RenderScene {
     let scene = crate::renderer::retained_tests::source();
     let mut textures = scene.resources().textures().to_vec();
     textures.push(SceneTexture::SpecularCube(
-        SceneSpecularCube::rgba16_float(1, 1, vec![0; 48].into_boxed_slice())
+        SceneSpecularCube::rgba16_float(1, 1, vec![0; 48].into())
             .unwrap()
             .with_preparation(SceneSpecularPreparation {
                 convention: worldrunner_render_plan::SceneSpecularConvention::default(),

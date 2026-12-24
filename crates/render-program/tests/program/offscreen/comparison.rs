@@ -180,3 +180,26 @@ fn a_comparison_sampler_reads_the_depth_aspect_of_a_stencil_camera_target() {
         assert_columns(&image, LEFT_DEPTH, RIGHT_DEPTH);
     }
 }
+
+#[test]
+fn a_receiver_exactly_at_the_stored_depth_is_lit_and_one_behind_it_is_not() {
+    // Depth is reversed, so a smaller reference is behind the surface. Each reference equals one
+    // half's stored depth; the second is also behind the left half's.
+    for (reference, left, right) in [(LEFT_DEPTH, 255, 255), (RIGHT_DEPTH, 0, 255)] {
+        let mut rig = Rig::new();
+        let frame = shadow_frame(&mut rig, BOTH, SHADOW_MAP);
+        let synthetic = shadow_blit("_MainTex", reference);
+        rig.state.add_shader(
+            SHADOW_SHADER,
+            ProgramShader::new(synthetic.shader, synthetic.chunks).unwrap(),
+        );
+        let image = rig.run(&frame, &[(LIT_MAP, 0, 0)]).unwrap().remove(0);
+        for (x, lit) in [(1, left), (SIDE - 2, right)] {
+            assert_eq!(
+                pixel(&image, SIDE, (x, 3)),
+                [lit, lit, lit, 255],
+                "reference {reference}, column {x}"
+            );
+        }
+    }
+}

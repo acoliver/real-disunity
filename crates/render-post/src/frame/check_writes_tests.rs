@@ -119,3 +119,23 @@ fn a_write_of_a_texture_the_frame_does_not_show_is_the_owners_own() {
         },
     );
 }
+
+#[test]
+fn a_write_among_many_views_is_named_by_the_views_of_its_own_texture() {
+    let names = ["v0", "v1", "v2", "v3"];
+    let views: Vec<_> = names
+        .iter()
+        .enumerate()
+        .map(|(index, &name)| (index, layer(name, 0)))
+        .collect();
+    with_views(&views, |context, textures| {
+        for (index, &name) in names.iter().enumerate() {
+            let writes = [PreparedWrite::layer(&textures[index], 0, 0)];
+            assert_eq!(
+                context.check_writes("transfer", &[layer(name, 0)], &writes),
+                Ok(()),
+                "{name}"
+            );
+        }
+    });
+}

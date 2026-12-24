@@ -793,8 +793,7 @@ come from a cull of the exact camera component, the culling mask must admit the 
 GameObject layer, and the queue range must include the span's effective material queue. The
 last matching draw in the frame wins, including draws drained by a synchronous flush. Each
 span uses the globals and keywords from the selected draw. A visible camera span without a
-matching list refuses the frame and names the camera. Screen Space - Overlay spans use
-frame-end globals at the frame tail, even when the canvas names an event camera.
+matching list refuses the frame and names the camera. Screen Space - Overlay spans use the globals at the last drawn UI overlay renderer list whose subset includes `UIToolkit_UGUI`. With no such list they use frame-end globals. Synchronous prefixes retain the globals from their last overlay list until the final batch; a final-batch list supersedes the prefix capture.
 
 The atlas is cleared once. Consecutive, non-overlapping runs at the same draw position share a
 scratch pass. Each pass copies its run rectangles from the atlas into scratch before drawing

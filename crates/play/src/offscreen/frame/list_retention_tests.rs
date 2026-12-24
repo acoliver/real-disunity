@@ -502,7 +502,10 @@ fn alternating_list_counts_keep_the_previous_long_positions() {
         .position(|work| matches!(work, OffscreenWork::DrawRendererList { .. }))
         .unwrap();
     let draw = many.work[draw_position].clone();
-    many.work.make_mut().splice(draw_position + 1..draw_position + 1, (0..2).map(|_| draw.clone()));
+    many.work.make_mut().splice(
+        draw_position + 1..draw_position + 1,
+        (0..2).map(|_| draw.clone()),
+    );
     let mut storage = FrameStorage::default();
     for current in [&many, &short, &many, &short] {
         let adapted = adapt_with(current, &mut storage);
@@ -519,6 +522,78 @@ fn retained_list_counts_match_storage_after_mapping() {
     let adapted = adapt_with(&current, &mut storage);
     assert_eq!(storage.retained_lists.iter().flatten().count(), 1);
     assert_eq!(storage.retained_culls.len(), 1);
-    assert_eq!(storage.retained_lists[0].as_ref().unwrap().candidates.len(), RENDERERS as usize);
+    assert_eq!(
+        storage.retained_lists[0].as_ref().unwrap().candidates.len(),
+        RENDERERS as usize
+    );
+    storage.recycle(adapted.frame, adapted.placements);
+}
+
+#[test]
+fn candidate_material_sequences_cover_empty_single_and_multiple_slots() {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    placed(&mut world, (0, 0, Vec3::ZERO), &[], None);
+    placed(&mut world, (1, 0, Vec3::X), &[lit], None);
+    placed(&mut world, (2, 0, Vec3::Y), &[lit, lit, lit], None);
+    scene(&mut world, Mat4::IDENTITY, u32::MAX);
+    draw(&mut world, drawing(&[FORWARD]));
+    let current = snapshot(&mut world);
+    let mut storage = FrameStorage::default();
+    let first = adapt_with(&current, &mut storage);
+    let held = storage.retained_lists[0].as_ref().unwrap();
+    assert_eq!(held.candidates.len(), 3);
+    assert_eq!(held.candidates[0].materials.len(), 0);
+    assert_eq!(held.candidates[1].materials.len(), 1);
+    assert_eq!(held.candidates[2].materials.len(), 3);
+    let list = draw_lists(&first)[0].clone();
+    storage.recycle(first.frame, first.placements);
+
+    let same = adapt_with(&current, &mut storage);
+    assert!(Arc::ptr_eq(&list, &draw_lists(&same)[0]));
+    storage.recycle(same.frame, same.placements);
+
+    let mut edited = current.clone();
+    let middle_last = current.renderers[1].materials[0].unwrap();
+    let entry = edited.materials.make_mut().get_mut(&middle_last).unwrap();
+    let mut changed = (**entry).clone();
+    changed.generation += 1;
+    *entry = Arc::new(changed);
+    let refused = adapt_with(&edited, &mut storage);
+    assert!(!Arc::ptr_eq(&list, &draw_lists(&refused)[0]));
+    let cold = adapt_with(&edited, &mut FrameStorage::uncached());
+    assert_eq!(
+        super::canonical(&refused.frame),
+        super::canonical(&cold.frame)
+    );
+    storage.recycle(refused.frame, refused.placements);
+}
+
+#[test]
+fn material_moved_between_candidate_boundaries_refuses_the_retained_list() {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    placed(&mut world, (0, 0, Vec3::ZERO), &[lit], None);
+    placed(&mut world, (1, 0, Vec3::X), &[lit], None);
+    scene(&mut world, Mat4::IDENTITY, u32::MAX);
+    draw(&mut world, drawing(&[FORWARD]));
+    let current = snapshot(&mut world);
+    let mut storage = FrameStorage::default();
+    let first = adapt_with(&current, &mut storage);
+    let held = draw_lists(&first)[0].clone();
+    storage.recycle(first.frame, first.placements);
+
+    let mut moved = current.clone();
+    moved.renderers.make_mut()[0].materials.clear();
+    moved.renderers.make_mut()[1].materials.insert(0, None);
+    moved.renderer_revisions.make_mut()[0] += 1;
+    moved.renderer_revisions.make_mut()[1] += 1;
+    let adapted = adapt_with(&moved, &mut storage);
+    assert!(!Arc::ptr_eq(&held, &draw_lists(&adapted)[0]));
+    let cold = adapt_with(&moved, &mut FrameStorage::uncached());
+    assert_eq!(
+        super::canonical(&adapted.frame),
+        super::canonical(&cold.frame)
+    );
     storage.recycle(adapted.frame, adapted.placements);
 }

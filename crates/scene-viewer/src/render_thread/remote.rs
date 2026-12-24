@@ -6,6 +6,8 @@
 //! ([`Remote::lend`]) or run a call on the renderer ([`Remote::call`]); both first wait for the
 //! frames already sent.
 
+#[cfg(test)]
+use super::gate::Gate;
 use super::{Queued, RenderThread};
 use crate::ViewerError;
 #[cfg(feature = "test-support")]
@@ -68,6 +70,8 @@ pub(crate) struct Remote {
     outstanding: usize,
     /// Set at shutdown: frames still queued are dropped undrawn, which cancels their packets.
     cancel: Arc<AtomicBool>,
+    #[cfg(test)]
+    pub(crate) open_on_stop: Option<Gate>,
 }
 
 impl Remote {
@@ -95,6 +99,8 @@ impl Remote {
             lent: true,
             outstanding: 0,
             cancel: Arc::new(AtomicBool::new(false)),
+            #[cfg(test)]
+            open_on_stop: None,
         })
     }
 
@@ -216,6 +222,10 @@ impl Remote {
     /// Fails when the thread has panicked.
     pub(crate) fn stop(&mut self, home: &mut RenderHost) -> Result<Vec<Finished>, ViewerError> {
         self.cancel.store(true, Ordering::SeqCst);
+        #[cfg(test)]
+        if let Some(gate) = self.open_on_stop.take() {
+            gate.open();
+        }
         self.lend(home)
     }
 
@@ -376,7 +386,7 @@ fn draw_frame_done(
         .as_mut()
         .expect("the render thread holds the host");
     let drawn = if cancel.load(Ordering::SeqCst) {
-        drop(packet);
+        packet.cancel(host);
         Ok(None)
     } else {
         packet.apply(host);

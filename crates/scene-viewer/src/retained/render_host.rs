@@ -82,6 +82,12 @@ pub(crate) struct ChangedInputs {
 }
 
 impl ChangedInputs {
+    /// Takes out a first-drawable request for a generation the refusal of `first` discarded.
+    fn take_refused_drawable(&mut self, first: u64) -> Option<u64> {
+        self.first_drawable
+            .take_if(|generation| *generation >= first)
+    }
+
     fn apply(self, render: &mut RenderHost) {
         if let Some(Replace(screen)) = self.game_screen {
             render.game_screen = screen;
@@ -107,6 +113,8 @@ impl ChangedInputs {
 /// What main hands the renderer for one frame: see [`super::RetainedHost::stage_packet`].
 pub(crate) struct StagePacket {
     preparations: Vec<Preparation>,
+    /// The last refused generation main had applied when it staged this.
+    refusal_applied: u64,
     changed: ChangedInputs,
     offscreen: OffscreenSlot<PendingOffscreen, CompletionTicket>,
     accepted: u64,
@@ -115,7 +123,10 @@ pub(crate) struct StagePacket {
 }
 
 impl StagePacket {
-    pub(crate) fn apply(self, render: &mut RenderHost) {
+    pub(crate) fn apply(mut self, render: &mut RenderHost) {
+        if self.refusal_applied < render.last_refusal {
+            self.drop_refused(render);
+        }
         render.readiness.queue.extend(self.preparations);
         self.changed.apply(render);
         let mut offscreen = self.offscreen;
@@ -124,6 +135,45 @@ impl StagePacket {
         render.gpu_timing_requested = self.gpu_timing_requested;
         render.staged = self.staged;
     }
+
+    /// Ends a packet that shutdown dropped undrawn. The renderer never took its preparations, so
+    /// their outcomes are reported here.
+    pub(crate) fn cancel(mut self, render: &mut RenderHost) {
+        self.cancel_preparations(render);
+        if self.refusal_applied < render.last_refusal {
+            self.drop_refused(render);
+        }
+    }
+
+    fn cancel_preparations(&mut self, render: &mut RenderHost) {
+        for generation in cancelled_replacements(&self.preparations) {
+            render.scene_replacement_event(generation, SceneReplacementOutcome::Cancelled);
+        }
+        self.preparations.clear();
+    }
+
+    /// Main staged this before it knew of the renderer's last refusal, which discarded the scene
+    /// these edits were made against. The other inputs do not depend on that scene.
+    fn drop_refused(&mut self, render: &mut RenderHost) {
+        self.cancel_preparations(render);
+        if let Some(generation) = self.changed.take_refused_drawable(render.last_refusal) {
+            render
+                .first_drawable_events
+                .push(generation, SUPERSEDED_DRAWABLE);
+        }
+    }
+}
+
+const SUPERSEDED_DRAWABLE: FirstPresentedDrawableOutcome =
+    FirstPresentedDrawableOutcome::Failed(crate::FirstPresentedDrawableFailure::Superseded);
+
+/// The generations of the whole-scene replacements among `preparations`.
+fn cancelled_replacements<'a>(preparations: impl IntoIterator<Item = &'a Preparation>) -> Vec<u64> {
+    preparations
+        .into_iter()
+        .filter(|entry| matches!(entry.update, QueuedUpdate::ReplaceScene(_)))
+        .map(|entry| entry.generation)
+        .collect()
 }
 
 /// What the renderer hands back to main after a frame or a renderer call: its effects in order,
@@ -201,6 +251,8 @@ pub(crate) struct RenderHost {
     pub(crate) staged: StagedInputs,
     /// Effects on main-owned state, in the order they happened, until main applies them.
     outbox: Vec<MainEffect>,
+    /// The generation of the last refused settings, or 0. A later refusal has a higher one.
+    last_refusal: u64,
 
     pub(crate) gpu_timing: super::timing::GpuTimings,
     pub(crate) light_diagnostics: super::light_diagnostics::LightDiagnosticsState,
@@ -239,6 +291,7 @@ impl RenderHost {
                 has_scene,
             },
             outbox: Vec::new(),
+            last_refusal: 0,
             gpu_timing: super::timing::GpuTimings::new(gpu_timing_requested),
             light_diagnostics: super::light_diagnostics::LightDiagnosticsState::default(),
             first_drawable_generation: None,
@@ -454,13 +507,10 @@ impl RenderHost {
         if let Some(generation) = self.first_drawable_generation
             && generation >= first
         {
-            self.first_drawable_events.push(
-                generation,
-                crate::FirstPresentedDrawableOutcome::Failed(
-                    crate::FirstPresentedDrawableFailure::Superseded,
-                ),
-            );
+            self.first_drawable_events
+                .push(generation, SUPERSEDED_DRAWABLE);
         }
+        self.last_refusal = first;
         self.push_effect(MainEffect::RefusedSettings(first));
         true
     }
@@ -479,6 +529,7 @@ impl super::RetainedHost {
     pub(crate) fn stage_packet(&mut self) -> StagePacket {
         StagePacket {
             preparations: self.staged_preparations.drain(..).collect(),
+            refusal_applied: self.refusal_applied,
             changed: std::mem::take(&mut self.changed_inputs),
             offscreen: self.offscreen_offer.take_offer(),
             // The renderer sees the generations main had accepted when it staged the frame.
@@ -542,7 +593,7 @@ impl super::RetainedHost {
                         self.picking.present(&view, published);
                     }
                 }
-                MainEffect::RefusedSettings(generation) => self.refused_settings = Some(generation),
+                MainEffect::RefusedSettings(generation) => self.apply_refusal(generation),
                 MainEffect::QueueCleared => self.queued.clear(),
                 MainEffect::QueuePopped => {
                     self.queued.pop_front();
@@ -573,6 +624,20 @@ impl super::RetainedHost {
         self.capture_events.append(&mut captures);
     }
 
+    /// Drops what main staged after the refused settings of generation `first`.
+    fn apply_refusal(&mut self, first: u64) {
+        self.refused_settings = Some(super::session::RefusedSettings::of(self, first));
+        self.refusal_applied = first;
+        for generation in cancelled_replacements(&self.staged_preparations) {
+            self.replacement_events
+                .push_back((generation, SceneReplacementOutcome::Cancelled));
+        }
+        self.staged_preparations.clear();
+        if let Some(generation) = self.changed_inputs.take_refused_drawable(first) {
+            self.drawable_events.push(generation, SUPERSEDED_DRAWABLE);
+        }
+    }
+
     /// The renderer's own state, for rare requests main makes between frames (capture requests,
     /// limits, startup and shutdown). With the render thread this waits for the frame in flight
     /// and borrows the state back until the next frame is staged; per-update paths never use it.
@@ -596,6 +661,16 @@ impl super::RetainedHost {
         &mut self.render
     }
 
+    /// Applies what the render thread has already returned, without waiting for a frame in flight.
+    pub(crate) fn take_finished(&mut self) {
+        if let Some(remote) = self.remote.as_mut() {
+            match remote.finished() {
+                Ok(finished) => self.take_all(finished),
+                Err(error) => self.remote_failure = Some(error),
+            }
+        }
+    }
+
     /// Applies what came back from the render thread, keeping frames for the session to finish.
     pub(crate) fn take_all(&mut self, finished: Vec<crate::render_thread::remote::Finished>) {
         use crate::render_thread::remote::Finished;
@@ -603,7 +678,15 @@ impl super::RetainedHost {
             match done {
                 Finished::Frame(frame) => {
                     self.apply_returns(frame.returns);
-                    self.finished_frames.push_back((frame.drawn, frame.facts));
+                    // Kept with its frame, so finishing an earlier one cannot take it.
+                    let refused = self.refused_settings.take();
+                    self.finished_frames
+                        .push_back(super::session::FinishedFrame {
+                            drawn: frame.drawn,
+                            facts: frame.facts,
+                            refused,
+                            retry: true,
+                        });
                 }
                 Finished::Collected(collected) => {
                     self.apply_returns(collected.returns);

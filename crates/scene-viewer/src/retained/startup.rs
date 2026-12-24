@@ -71,6 +71,8 @@ impl RetainedHost {
             replacement_events: std::collections::VecDeque::new(),
             published: readiness::Publication::of(&initial_readiness(scene.as_ref(), &options)),
             refused_settings: None,
+            refusal_shown: None,
+            refusal_applied: 0,
             clipboard: super::clipboard::HostClipboard::default(),
             accessibility: super::accessibility::Accessibility::default(),
             picking: super::picking::Picking::default(),

@@ -531,7 +531,9 @@ impl RetainedHost {
         else {
             unreachable!();
         };
-        let generation = self.refused_settings.take().unwrap();
+        let refused = self.refused_settings.take().unwrap();
+        let generation = refused.generation;
+        self.refusal_shown = Some(refused);
         driver
             .event(
                 &mut super::RetainedEventHost { host: self },
@@ -542,6 +544,7 @@ impl RetainedHost {
                 },
             )
             .unwrap();
+        self.refusal_shown = None;
     }
 
     /// Snapshot the accepted edits, including object changes still awaiting publication.

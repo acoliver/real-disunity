@@ -111,7 +111,12 @@ fn checked_display_identity(
     if !diagnostic.matches_ticket(&join.terminal.ticket) {
         return Err(invalid());
     }
-    Ok((*frame, signature.extent, signature.points, signature.samples))
+    Ok((
+        *frame,
+        signature.extent,
+        signature.points,
+        signature.samples,
+    ))
 }
 
 fn display_receipt(

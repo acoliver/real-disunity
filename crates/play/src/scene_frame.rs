@@ -81,12 +81,7 @@ fn entry_mut(entries: &mut [Entry], slot: usize) -> &mut Entry {
 }
 
 /// Marks the entry at `slot` for placing once in the frame `generation`.
-fn mark(
-    entries: &mut [Entry],
-    marked: &mut Vec<(usize, usize)>,
-    generation: u64,
-    slot: usize,
-) {
+fn mark(entries: &mut [Entry], marked: &mut Vec<(usize, usize)>, generation: u64, slot: usize) {
     let entry = entry_mut(entries, slot);
     if entry.marked != generation {
         entry.marked = generation;

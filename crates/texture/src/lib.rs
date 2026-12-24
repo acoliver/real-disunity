@@ -120,14 +120,13 @@ impl TextureFormat {
 
     /// Computes the payload byte length for a single mip level of the given dimensions.
     /// Block-compressed formats use 4x4 texel blocks; R8G8B8A8 uses 4 bytes per texel.
-    #[allow(clippy::manual_div_ceil)]
     const fn bytes_per_mip(self, width: u32, height: u32) -> u64 {
         if self.is_block_compressed() {
-            let blocks_wide = ((width as u64) + 3) / 4;
-            let blocks_high = ((height as u64) + 3) / 4;
+            let blocks_wide = u64::from(width).div_ceil(4);
+            let blocks_high = u64::from(height).div_ceil(4);
             blocks_wide * blocks_high * self.block_bytes()
         } else {
-            (width as u64) * (height as u64) * 4
+            u64::from(width) * u64::from(height) * 4
         }
     }
 
@@ -269,6 +268,69 @@ fn describe_mip_chain(
     Ok((mips, payload_offset))
 }
 
+struct ArtifactHeader {
+    width: u32,
+    height: u32,
+    mip_count: u32,
+    array_layers: u32,
+    format: TextureFormat,
+    semantic: TextureSemantic,
+    payload_length: usize,
+}
+
+impl ArtifactHeader {
+    fn parse(bytes: &[u8]) -> Result<Self, TextureError> {
+        if bytes.len() < TEXTURE_HEADER_BYTES {
+            return Err(TextureError::TruncatedArtifact);
+        }
+        if bytes[..8] != TEXTURE_MAGIC {
+            return Err(TextureError::InvalidArtifactMagic);
+        }
+        let version = read_u32(bytes, 8)?;
+        if version != TEXTURE_VERSION {
+            return Err(TextureError::UnsupportedArtifactVersion(version));
+        }
+        Ok(Self {
+            width: read_u32(bytes, 12)?,
+            height: read_u32(bytes, 16)?,
+            mip_count: read_u32(bytes, 20)?,
+            array_layers: read_u32(bytes, 24)?,
+            format: TextureFormat::from_artifact(read_u32(bytes, 28)?)?,
+            semantic: TextureSemantic::from_artifact(read_u32(bytes, 32)?)?,
+            payload_length: usize::try_from(read_u64(bytes, 36)?)
+                .map_err(|_| TextureError::SizeOverflow)?,
+        })
+    }
+
+    fn mip_table(&self, bytes: &[u8]) -> Result<(Vec<MipDescriptor>, usize, usize), TextureError> {
+        let count = usize::try_from(self.mip_count).map_err(|_| TextureError::SizeOverflow)?;
+        let payload_start = TEXTURE_HEADER_BYTES
+            .checked_add(
+                count
+                    .checked_mul(MIP_DESCRIPTOR_BYTES)
+                    .ok_or(TextureError::SizeOverflow)?,
+            )
+            .ok_or(TextureError::SizeOverflow)?;
+        let payload_end = payload_start
+            .checked_add(self.payload_length)
+            .ok_or(TextureError::SizeOverflow)?;
+        if payload_end != bytes.len() {
+            return Err(TextureError::InvalidArtifactExtent);
+        }
+        let mut mips = Vec::with_capacity(count);
+        for index in 0..count {
+            let offset = TEXTURE_HEADER_BYTES + index * MIP_DESCRIPTOR_BYTES;
+            mips.push(MipDescriptor {
+                width: read_u32(bytes, offset)?,
+                height: read_u32(bytes, offset + 4)?,
+                payload_offset: read_u64(bytes, offset + 8)?,
+                payload_length: read_u64(bytes, offset + 16)?,
+            });
+        }
+        Ok((mips, payload_start, payload_end))
+    }
+}
+
 impl TextureArtifact {
     pub fn from_dx10_dds(bytes: &[u8], semantic: TextureSemantic) -> Result<Self, TextureError> {
         let Dx10Header {
@@ -347,56 +409,16 @@ impl TextureArtifact {
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, TextureError> {
-        if bytes.len() < TEXTURE_HEADER_BYTES {
-            return Err(TextureError::TruncatedArtifact);
-        }
-        if bytes[..8] != TEXTURE_MAGIC {
-            return Err(TextureError::InvalidArtifactMagic);
-        }
-        let version = read_u32(bytes, 8)?;
-        if version != TEXTURE_VERSION {
-            return Err(TextureError::UnsupportedArtifactVersion(version));
-        }
-        let width = read_u32(bytes, 12)?;
-        let height = read_u32(bytes, 16)?;
-        let mip_count = read_u32(bytes, 20)?;
-        let array_layers = read_u32(bytes, 24)?;
-        let format = TextureFormat::from_artifact(read_u32(bytes, 28)?)?;
-        let semantic = TextureSemantic::from_artifact(read_u32(bytes, 32)?)?;
-        let payload_length =
-            usize::try_from(read_u64(bytes, 36)?).map_err(|_| TextureError::SizeOverflow)?;
-        let mip_count_usize = usize::try_from(mip_count).map_err(|_| TextureError::SizeOverflow)?;
-        let payload_start = TEXTURE_HEADER_BYTES
-            .checked_add(
-                mip_count_usize
-                    .checked_mul(MIP_DESCRIPTOR_BYTES)
-                    .ok_or(TextureError::SizeOverflow)?,
-            )
-            .ok_or(TextureError::SizeOverflow)?;
-        let payload_end = payload_start
-            .checked_add(payload_length)
-            .ok_or(TextureError::SizeOverflow)?;
-        if payload_end != bytes.len() {
-            return Err(TextureError::InvalidArtifactExtent);
-        }
-        let mut mips = Vec::with_capacity(mip_count_usize);
-        for index in 0..mip_count_usize {
-            let offset = TEXTURE_HEADER_BYTES + index * MIP_DESCRIPTOR_BYTES;
-            mips.push(MipDescriptor {
-                width: read_u32(bytes, offset)?,
-                height: read_u32(bytes, offset + 4)?,
-                payload_offset: read_u64(bytes, offset + 8)?,
-                payload_length: read_u64(bytes, offset + 16)?,
-            });
-        }
+        let header = ArtifactHeader::parse(bytes)?;
+        let (mips, payload_start, payload_end) = header.mip_table(bytes)?;
         let artifact = Self {
             descriptor: TextureDescriptor {
-                width,
-                height,
-                mip_count,
-                array_layers,
-                format,
-                semantic,
+                width: header.width,
+                height: header.height,
+                mip_count: header.mip_count,
+                array_layers: header.array_layers,
+                format: header.format,
+                semantic: header.semantic,
             },
             mips,
             payload: bytes[payload_start..payload_end].to_vec(),

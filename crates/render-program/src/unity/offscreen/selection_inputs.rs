@@ -9,6 +9,7 @@ use crate::layers::{PropertyLayer, TextureInput};
 use crate::properties::PropertyValue;
 use crate::resources::BufferHandle;
 
+use super::error::OffscreenError;
 use super::frame::UndeclaredTextures;
 use super::selection::TextureRevision;
 use super::textures::TextureTable;
@@ -62,7 +63,11 @@ impl InputStamp {
 }
 
 impl SelectionInputs {
-    pub(super) fn begin(&mut self, textures: &TextureTable, defaults: UndeclaredTextures) {
+    pub(super) fn begin(
+        &mut self,
+        textures: &TextureTable,
+        defaults: UndeclaredTextures,
+    ) -> Result<(), OffscreenError> {
         self.prepared.clear();
         std::mem::swap(&mut self.previous, &mut self.current);
         self.current.clear();
@@ -74,9 +79,10 @@ impl SelectionInputs {
         let revised = [defaults.d2, defaults.cube, defaults.d3]
             .map(|id| id.map(|id| (id, TextureRevision::read(textures, id))));
         if revised != self.defaults {
+            self.default_revision = advance(self.default_revision)?;
             self.defaults = revised;
-            self.default_revision = advance(self.default_revision);
         }
+        Ok(())
     }
 
     /// The names of the render state any shader reads, which only grow.
@@ -96,7 +102,7 @@ impl SelectionInputs {
         transient_first: bool,
         dots: Option<u64>,
         textures: &TextureTable,
-    ) -> InputStamp {
+    ) -> Result<InputStamp, OffscreenError> {
         let mut ids = [0; 9];
         assert!(
             layers.len() <= ids.len(),
@@ -105,52 +111,60 @@ impl SelectionInputs {
         for (index, (id, layer)) in ids.iter_mut().zip(layers).enumerate() {
             // Blits build a short-lived source overlay at the same address for many records.
             *id = if index == 0 && transient_first {
-                self.project(layer, textures)
+                self.project(layer, textures)?
             } else {
                 let key = std::ptr::from_ref(*layer).addr();
                 if let Some(&id) = self.prepared.get(&key) {
                     id
                 } else {
-                    let id = self.project(layer, textures);
+                    let id = self.project(layer, textures)?;
                     self.prepared.insert(key, id);
                     id
                 }
             };
         }
-        InputStamp {
+        Ok(InputStamp {
             layers: ids,
             state_names: self.active_names.len(),
             defaults: self.default_revision,
             dots,
-        }
+        })
     }
 
     /// The id of what selection reads in `layer`. The layer's content is hashed and compared
     /// where it lies; an owned key is built only for content neither build has seen.
-    fn project(&mut self, layer: &PropertyLayer, textures: &TextureTable) -> u64 {
+    fn project(
+        &mut self,
+        layer: &PropertyLayer,
+        textures: &TextureTable,
+    ) -> Result<u64, OffscreenError> {
         let view = LayerView {
             layer,
             names: &self.active_names,
             textures,
         };
         if view.is_empty() {
-            return 0;
+            return Ok(0);
         }
         let hash = view.hash();
         if let Some(id) = find(&self.current, hash, &view) {
-            return id;
+            return Ok(id);
         }
-        let projection = take(&mut self.previous, hash, &view).unwrap_or_else(|| {
+        let projection = if let Some(held) = take(&mut self.previous, hash, &view) {
+            held
+        } else {
+            let id = advance(self.last_id)?;
             #[cfg(test)]
             {
                 self.keys_built += 1;
             }
-            self.last_id = advance(self.last_id);
-            (view.owned(), self.last_id)
-        });
+            let owned = view.owned();
+            self.last_id = id;
+            (owned, id)
+        };
         let id = projection.1;
         self.current.entry(hash).or_default().push(projection);
-        id
+        Ok(id)
     }
 }
 
@@ -289,10 +303,10 @@ impl From<&PropertyValue> for StateValue {
     }
 }
 
-fn advance(revision: u64) -> u64 {
+fn advance(revision: u64) -> Result<u64, OffscreenError> {
     revision
         .checked_add(1)
-        .expect("selection generation exhausted")
+        .ok_or_else(|| OffscreenError::Refused("selection generation exhausted".into()))
 }
 
 #[cfg(test)]

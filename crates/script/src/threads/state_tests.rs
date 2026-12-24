@@ -11,8 +11,8 @@ fn damaged_scheduler(wait: Option<usize>) -> (Lua, Scheduler, Thread, (u64, u64)
     let mut scheduler = Scheduler::default();
     let mut waiting = scheduler.waiting(thread.clone(), MultiValue::new(), 0);
     waiting.wait = wait;
-    let key = (25, waiting.reg);
-    scheduler.schedule(waiting, key.0);
+    scheduler.schedule(waiting, 25);
+    let key = scheduler.keys[&id(&thread)].1;
     scheduler.clocks[0].queue.remove(&key);
     (lua, scheduler, thread, key)
 }

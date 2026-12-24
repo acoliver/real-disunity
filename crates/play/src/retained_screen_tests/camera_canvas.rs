@@ -287,7 +287,11 @@ fn camera_canvas_survives_a_synchronous_flush_at_its_list_draw() {
                 )
             })
             .collect();
-        assert_eq!(draws, expected_authored_targets(index, scratch), "frame {index}");
+        assert_eq!(
+            draws,
+            expected_authored_targets(index, scratch),
+            "frame {index}"
+        );
     }
     assert!(transactions.next().is_none());
 }

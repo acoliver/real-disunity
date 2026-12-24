@@ -714,10 +714,17 @@ fn evicting_meshes_releases_their_metadata_and_later_draws_reload_them() {
     }
 }
 
-fn record_mesh_draw(world: &mut World, target: RenderTextureId, material: MaterialId, identity: u64) {
+fn record_mesh_draw(
+    world: &mut World,
+    target: RenderTextureId,
+    material: MaterialId,
+    identity: u64,
+) {
     world
         .record_offscreen(OffscreenWork::SetRenderTarget {
-            color: vec![worldrunner_world_simulation::graphics::TargetRef::Render(target)],
+            color: vec![worldrunner_world_simulation::graphics::TargetRef::Render(
+                target,
+            )],
             depth: None,
             mip: 0,
             face: -1,

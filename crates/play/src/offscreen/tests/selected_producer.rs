@@ -243,16 +243,28 @@ fn assert_selected_record(adapted: &Adapted, fixture: &Fixture) {
     else {
         panic!("a synthesized prefix, indexed draw and authored overwrite");
     };
-    assert_eq!(before.values.values.get("_Producer"), Some(&PropertyValue::Int(17)));
-    assert_eq!(after.values.values.get("_Producer"), Some(&PropertyValue::Int(29)));
+    assert_eq!(
+        before.values.values.get("_Producer"),
+        Some(&PropertyValue::Int(17))
+    );
+    assert_eq!(
+        after.values.values.get("_Producer"),
+        Some(&PropertyValue::Int(29))
+    );
     assert_eq!(after.keywords, ["OVERWRITE"]);
     assert_eq!(*texture, fixture.auxiliary);
     assert_eq!(list.target, *target);
     assert_eq!(
         target.colors,
         [
-            Attachment { texture: fixture.other_color, mip: MIP },
-            Attachment { texture: fixture.output.texture, mip: MIP },
+            Attachment {
+                texture: fixture.other_color,
+                mip: MIP
+            },
+            Attachment {
+                texture: fixture.output.texture,
+                mip: MIP
+            },
         ]
     );
     assert_eq!(clear.color, Some([0.25, 0.5, 0.75, 1.0]));
@@ -263,7 +275,10 @@ fn assert_selected_record(adapted: &Adapted, fixture: &Fixture) {
     assert_eq!(draw.material, Some(ids::material(fixture.material)));
     assert_eq!(*draw.pass, PassSelector::Index(1));
     assert!(matches!(&draw.instances, Instances::Count(1)));
-    assert_eq!(adapted.frame.renderers[&draw.renderer].mesh, ids::mesh(MESH));
+    assert_eq!(
+        adapted.frame.renderers[&draw.renderer].mesh,
+        ids::mesh(MESH)
+    );
 }
 
 #[test]

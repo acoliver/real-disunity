@@ -246,14 +246,35 @@ fn assert_reflection_environment(
     next: &GraphicsSnapshot,
     reflection: worldrunner_world_simulation::graphics::RenderTextureId,
 ) {
-    assert_eq!(destroyed.environment.reflection.as_ref().unwrap().custom, TextureRef::Unsent);
-    assert_eq!(frame.environment.reflection.as_ref().unwrap().custom, TextureRef::Render(reflection));
-    assert_eq!(same.environment.reflection.as_ref().unwrap().custom, TextureRef::Render(reflection));
+    assert_eq!(
+        destroyed.environment.reflection.as_ref().unwrap().custom,
+        TextureRef::Unsent
+    );
+    assert_eq!(
+        frame.environment.reflection.as_ref().unwrap().custom,
+        TextureRef::Render(reflection)
+    );
+    assert_eq!(
+        same.environment.reflection.as_ref().unwrap().custom,
+        TextureRef::Render(reflection)
+    );
     assert_eq!(destroyed.environment.ambient, first.environment.ambient);
-    assert!(!same.environment.ptr_eq(&destroyed.environment), "destroying a reflection texture must split the storage");
-    assert!(first.environment.ptr_eq(&same.environment), "unchanged synchronous flushes must share environment storage");
-    assert!(frame.environment.ptr_eq(&first.environment), "the frame and flush use the same retained section");
-    assert!(destroyed.environment.ptr_eq(&next.environment), "the next frame reuses the invalidated section");
+    assert!(
+        !same.environment.ptr_eq(&destroyed.environment),
+        "destroying a reflection texture must split the storage"
+    );
+    assert!(
+        first.environment.ptr_eq(&same.environment),
+        "unchanged synchronous flushes must share environment storage"
+    );
+    assert!(
+        frame.environment.ptr_eq(&first.environment),
+        "the frame and flush use the same retained section"
+    );
+    assert!(
+        destroyed.environment.ptr_eq(&next.environment),
+        "the next frame reuses the invalidated section"
+    );
 }
 
 #[test]

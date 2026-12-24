@@ -170,7 +170,10 @@ fn assert_raw_witness_entries(draws: &[(&Vec<ColorTarget>, Option<PassEntry>)]) 
         .iter()
         .filter_map(|(targets, entry)| {
             targets
-                .contains(&ColorTarget { extent: [4, 4], levels: 1 })
+                .contains(&ColorTarget {
+                    extent: [4, 4],
+                    levels: 1,
+                })
                 .then_some(*entry)
         })
         .collect();
@@ -191,7 +194,11 @@ fn assert_raw_witness_entries(draws: &[(&Vec<ColorTarget>, Option<PassEntry>)]) 
         .iter()
         .filter_map(|(targets, entry)| targets.contains(&INTERMEDIATE).then_some(*entry))
         .collect();
-    assert_eq!(source_entries.len(), 2, "the retained source is rewritten twice");
+    assert_eq!(
+        source_entries.len(),
+        2,
+        "the retained source is rewritten twice"
+    );
 }
 
 #[test]

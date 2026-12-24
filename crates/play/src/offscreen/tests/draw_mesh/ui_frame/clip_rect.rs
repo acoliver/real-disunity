@@ -186,7 +186,11 @@ fn pack_clip_block(
     let layers = Layers::new(&sources);
     assert_eq!(
         layers.texture(MAIN).map(|t| t.texture),
-        if has_image { ids::stored_texture(IMAGE) } else { None }
+        if has_image {
+            ids::stored_texture(IMAGE)
+        } else {
+            None
+        }
     );
     let packed = pack_variant_buffer(clip, &layers.values(), 16).unwrap();
     let values = std::array::from_fn(|i| {

@@ -333,7 +333,7 @@ pub fn declared(shader: &Shader) -> Vec<(String, DefaultTexture)> {
 }
 
 /// `value` as an integer, when it is a whole number an `i32` holds.
-fn whole_number(value: f32) -> Option<i32> {
+pub(super) fn whole_number(value: f32) -> Option<i32> {
     let bits = value.to_bits();
     let negative = bits >> 31 != 0;
     let exponent = i32::try_from((bits >> 23) & 0xff).ok()? - 127;

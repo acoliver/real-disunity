@@ -432,3 +432,11 @@ Separately, the strict entry points return `StockConversionError` for these cond
 - `KHR_materials_specular` has a non-unit factor or colour component, or specifies a texture.
 - `KHR_materials_transmission` has a positive factor.
 - The material declares an unrecognized extension, including an optional one.
+
+## Procedural assets
+
+`worldrunner::scene::plan::primitives` builds validated CPU resources without
+a viewer. Use `mesh(Primitive { kind, size })` for boxes, beveled boxes,
+spheres and Z cylinders (positive full dimensions in mm). `resources(&materials)`
+keeps input order for material handles. Set `Material.rgb` for solid sRGB or
+supply RGBA8 `albedo` and optional linear `surface` (roughness G, metalness B).

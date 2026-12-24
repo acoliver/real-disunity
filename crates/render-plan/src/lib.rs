@@ -7,6 +7,7 @@
 #[cfg(feature = "gltf")]
 pub mod gltf;
 pub mod picking;
+pub mod primitives;
 pub use picking::ObjectId;
 pub use picking::PickHit;
 pub use picking::{PickIndex, PickWork};

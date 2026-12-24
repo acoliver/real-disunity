@@ -24,6 +24,8 @@ worldrunner-render-gpu = { path = "../render-gpu" }
 worldrunner-render-program = { path = "../render-program" }
 glam.workspace = true
 pollster.workspace = true
+png.workspace = true
+same-file = "1"
 thiserror.workspace = true
 worldrunner-render-plan = { path = "../render-plan", features = ["simulation"] }
 worldrunner-world-simulation = { path = "../world-simulation", features = ["ui"] }

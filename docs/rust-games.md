@@ -269,6 +269,8 @@ for the existing retained compositor.
 
 The viewer example in `crates/worldrunner/examples/scene-viewer.rs` builds a scene with meshes, terrain, water and shadows from code, and orbits it with `OrbitNavigation`. It is the best reference for the scene API. [Rendering features](rendering.md) lists what a scene can turn on.
 
+For programmatic assets, [CPU primitive and material builders](../crates/render-plan/README.md#procedural-assets) are available without a GPU. For a smaller fixed-step application, the [desktop driver](../crates/scene-viewer/README.md#fixed-step-applications) handles retained edits, input and optional replay without any language binding.
+
 ### Change effects within the presentation budget
 
 `viewer.apply(RetainedUpdate::Settings(...))` queues a settings change.

@@ -23,11 +23,28 @@ pub(super) fn split(
     let mut held = 0_usize;
     for (index, record) in records.iter().enumerate().take(run.end).skip(run.start) {
         let bound = frame.planned_draw_bound(record);
-        if held > 0 && held.saturating_add(bound) > budget {
-            parts.push(start..index);
-            start = index;
-            held = 0;
-        }
+        add_record_bound(&mut parts, &mut start, &mut held, index, bound, budget);
+    }
+    parts.push(start..run.end);
+    parts
+}
+
+fn add_record_bound(
+    parts: &mut Vec<Range<usize>>,
+    start: &mut usize,
+    held: &mut usize,
+    index: usize,
+    bound: usize,
+    budget: usize,
+) {
+    if *held > 0 && held.saturating_add(bound) > budget {
+        parts.push(*start..index);
+        *start = index;
+        *held = 0;
+    }
+    *held = held.saturating_add(bound);
+}
+
         held = held.saturating_add(bound);
     }
     parts.push(start..run.end);

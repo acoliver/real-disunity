@@ -59,7 +59,14 @@ public readonly struct LocalKeywordSpace : IEquatable<LocalKeywordSpace>
 
     internal LocalKeywordSpace(Shader shader, string[] names) => (_shader, _names) = (shader, names.ToArray());
 
-    public LocalKeyword[] keywords => (_names ?? []).Select(name => new LocalKeyword(_shader!, name)).ToArray();
+    public LocalKeyword[] keywords
+    {
+        get
+        {
+            Shader? shader = _shader;
+            return (_names ?? []).Select(name => new LocalKeyword(shader!, name)).ToArray();
+        }
+    }
     public string[] keywordNames => (_names ?? []).ToArray();
     public uint keywordCount => (uint)(_names?.Length ?? 0);
 

@@ -34,6 +34,16 @@ enum TextureUpload {
     OverBudget,
 }
 
+struct StoredTexture<'a> {
+    texture: &'a PlayerTexture,
+    sampler: Option<&'a TextureSampler>,
+}
+
+struct TextureGenerations {
+    texture: u64,
+    sampler: u64,
+}
+
 impl OffscreenAdapter {
     /// Reads, uploads and records each texture of `identities` the engine has a new generation
     /// of, or a new sampler for.
@@ -76,19 +86,27 @@ impl OffscreenAdapter {
                     continue;
                 }
             };
-            let upload =
-                self.upload_texture(id, &stored, stored_sampler.as_ref(), gpu, notes, settling);
+            let upload = self.upload_texture(
+                id,
+                StoredTexture {
+                    texture: &stored,
+                    sampler: stored_sampler.as_ref(),
+                },
+                gpu,
+                notes,
+                settling,
+            );
             if matches!(upload, TextureUpload::Held)
                 && let Some(bytes) = self.residency.evicted_textures.take(identity)
             {
                 notes.reclaimed.reuploaded_textures += 1;
                 notes.reclaimed.reuploaded_bytes += bytes;
             }
-            let generations = (
-                stored.generation,
-                stored_sampler.map_or(0, |found| found.generation),
-            );
-            self.note_texture(identity, id, generations.0, generations.1, upload, gpu);
+            let generations = TextureGenerations {
+                texture: stored.generation,
+                sampler: stored_sampler.map_or(0, |found| found.generation),
+            };
+            self.note_texture(identity, id, generations, upload, gpu);
         }
     }
 
@@ -96,12 +114,12 @@ impl OffscreenAdapter {
     fn upload_texture(
         &mut self,
         id: TextureId,
-        stored: &PlayerTexture,
-        sampler: Option<&TextureSampler>,
+        stored: StoredTexture<'_>,
         gpu: &mut Gpu<'_>,
         notes: &mut Report,
         settling: Settling,
     ) -> TextureUpload {
+        let StoredTexture { texture: stored, sampler } = stored;
         let blocks = self.block_sources
             && gpu
                 .runtime
@@ -159,8 +177,7 @@ impl OffscreenAdapter {
         &mut self,
         identity: u64,
         id: TextureId,
-        generation: u64,
-        sampler_generation: u64,
+        generations: TextureGenerations,
         upload: TextureUpload,
         gpu: &mut Gpu<'_>,
     ) {
@@ -182,8 +199,8 @@ impl OffscreenAdapter {
         self.residency.textures.insert(
             identity,
             Stored {
-                generation,
-                sampler_generation,
+                generation: generations.texture,
+                sampler_generation: generations.sampler,
                 usable,
                 empty: false,
                 last_named: self.epoch,

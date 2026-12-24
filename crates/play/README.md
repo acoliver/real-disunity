@@ -165,7 +165,7 @@ The same group reports whether the renderer cache that Play keeps from one updat
 `renderers_reused` counts the renderers whose view, mesh, material slots and texture readings were unchanged, so only their placement was recomputed.
 `renderers_remapped` counts the renderers mapped from scratch. `remap_new`, `remap_view`, `remap_mesh`, `remap_slots` and `remap_readings` split it by reason and sum to it.
 `remap_new` is a renderer with no cache entry, `remap_view` one whose view changed apart from its placement, `remap_mesh` one whose mesh resolves differently, `remap_slots` one whose material slots map to other materials and `remap_readings` one whose texture readings changed.
-`renderer_cache_dropped` is 1 when the whole cache was discarded because the snapshot's renderer count differed from the previous update's, and `renderer_cache_prev` and `renderer_cache_now` are the previous and current renderer counts.
+`renderer_cache_dropped` is 1 when at least one held mapping was discarded because its renderer left the snapshot. The other mappings stay. `renderer_cache_prev` and `renderer_cache_now` are the previous and current renderer counts.
 The first update has nothing to drop and reports 0.
 `per_draw_builds` counts per-draw layers built, `main_light_picks` and `light_agreements` count the main-light picks and camera light agreements worked out rather than taken from the memo, and `renderer_mappings` counts renderer slot lists mapped rather than taken from the drain's cache.
 

@@ -38,7 +38,7 @@ impl GameFeatureFactory for Pads {
     fn name(&self) -> &'static str {
         "pads"
     }
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         self.declarations.clone()
     }
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {

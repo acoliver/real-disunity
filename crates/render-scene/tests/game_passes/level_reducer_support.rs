@@ -72,7 +72,7 @@ impl GameFeatureFactory for ReducerGame {
     fn name(&self) -> &'static str {
         "level reducer test"
     }
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![
             declaration(&self.0.lock().unwrap()),
             TargetDeclaration::new(

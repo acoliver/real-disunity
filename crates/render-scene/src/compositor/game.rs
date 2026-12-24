@@ -50,6 +50,8 @@
 //! [`GamePlace::BeforePost`]: worldrunner_render_post::GamePlace::BeforePost
 mod box_copy;
 mod camera;
+#[cfg(test)]
+mod camera_tests;
 mod compute;
 mod declared_textures;
 #[cfg(test)]

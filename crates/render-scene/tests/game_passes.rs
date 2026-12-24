@@ -27,6 +27,8 @@ mod draw_import_refusals;
 mod environment;
 #[path = "game_passes/fixture.rs"]
 mod fixture;
+#[path = "game_passes/frame_camera.rs"]
+mod frame_camera;
 #[path = "game_passes/kept_reads.rs"]
 mod kept_reads;
 #[path = "game_passes/layers.rs"]

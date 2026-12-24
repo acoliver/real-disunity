@@ -141,10 +141,7 @@ fn request_operation(
         1 => request.status() as i64,
         2 => request.bytes_read() as i64,
         3 => {
-            let error = match request.error() {
-                Some(error) => error,
-                None => String::new(),
-            };
+            let error = request.error().map_or_else(String::new, std::convert::identity);
             // SAFETY: copy borrows the caller's output only for the duration of this invocation.
             unsafe { copy(error.as_bytes(), buffer, length) }
         }

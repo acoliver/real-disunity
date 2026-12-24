@@ -156,6 +156,37 @@ fn validate_count(width: u32, height: u32, count: usize) -> Result<(), UploadErr
     Ok(())
 }
 
+fn validate_layer(
+    image: TextureLayer<'_>,
+    first: TextureLayer<'_>,
+    layer: usize,
+) -> Result<(), UploadError> {
+    if image.format != first.format
+        || image.width != first.width
+        || image.height != first.height
+        || image.mips.len() != first.mips.len()
+    {
+        return Err(UploadError::LayerMismatch { layer });
+    }
+    for (level, mip) in image.mips.iter().enumerate() {
+        let width = (image.width >> level).max(1);
+        let height = (image.height >> level).max(1);
+        let (pitch, rows, expected) = layout(image.format, width, height)?;
+        if (mip.width, mip.height, mip.bytes_per_row, mip.rows) != (width, height, pitch, rows) {
+            return Err(UploadError::MipLayout { layer, level });
+        }
+        if mip.bytes.len() != expected {
+            return Err(UploadError::Payload {
+                layer,
+                level,
+                expected,
+                actual: mip.bytes.len(),
+            });
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 pub struct TextureUpload<'a> {
     layers: Vec<TextureLayer<'a>>,
@@ -184,31 +215,7 @@ impl<'a> TextureUpload<'a> {
             return Err(UploadError::CubeLayers);
         }
         for (layer, image) in layers.iter().enumerate() {
-            if image.format != first.format
-                || image.width != first.width
-                || image.height != first.height
-                || image.mips.len() != first.mips.len()
-            {
-                return Err(UploadError::LayerMismatch { layer });
-            }
-            for (level, mip) in image.mips.iter().enumerate() {
-                let width = (image.width >> level).max(1);
-                let height = (image.height >> level).max(1);
-                let (pitch, rows, expected) = layout(image.format, width, height)?;
-                if (mip.width, mip.height, mip.bytes_per_row, mip.rows)
-                    != (width, height, pitch, rows)
-                {
-                    return Err(UploadError::MipLayout { layer, level });
-                }
-                if mip.bytes.len() != expected {
-                    return Err(UploadError::Payload {
-                        layer,
-                        level,
-                        expected,
-                        actual: mip.bytes.len(),
-                    });
-                }
-            }
+            validate_layer(*image, first, layer)?;
         }
         let width = (first.width >> base_mip).max(1);
         let height = (first.height >> base_mip).max(1);

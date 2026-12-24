@@ -1,6 +1,7 @@
 //! Bounded submission admission. Polling and waiting are explicit host decisions.
 #[cfg(test)]
 mod concurrency;
+use crate::PoisonedMutexGuard;
 use std::collections::VecDeque;
 use std::sync::{
     Arc, Mutex,
@@ -26,6 +27,8 @@ struct Pending {
 
 #[derive(Debug)]
 struct State {
+    // Pending slots are preallocated. Tracking disarms the admission only after insertion;
+    // retirement frees the same in-bounds slot immediately after removing its ticket.
     occupied: Vec<bool>,
     pending: VecDeque<Pending>,
 }
@@ -42,17 +45,18 @@ pub struct FrameAdmission {
 #[derive(Debug)]
 pub struct Admission {
     owner: FrameAdmission,
-    slot: Option<usize>,
+    slot: usize,
+    armed: bool,
 }
 impl Admission {
     pub fn slot(&self) -> usize {
-        self.slot.expect("unconsumed admission")
+        self.slot
     }
 }
 impl Drop for Admission {
     fn drop(&mut self) {
-        if let Some(slot) = self.slot {
-            self.owner.state.lock().unwrap().occupied[slot] = false;
+        if self.armed {
+            self.owner.state.lock().into_inner_or_poison().occupied[self.slot] = false;
         }
     }
 }
@@ -113,7 +117,7 @@ impl FrameAdmission {
         Ok(Self {
             state: Arc::new(Mutex::new(State {
                 occupied: vec![false; capacity],
-                pending: VecDeque::new(),
+                pending: VecDeque::with_capacity(capacity),
             })),
             submission: Arc::new(Mutex::new(())),
         })
@@ -122,7 +126,7 @@ impl FrameAdmission {
     /// Nonblocking, including when called repeatedly by an input/event loop.
     pub fn try_acquire(&self) -> Result<Admission, AdmissionError> {
         self.retire();
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().into_inner_or_poison();
         let slot = state
             .occupied
             .iter()
@@ -131,7 +135,8 @@ impl FrameAdmission {
         state.occupied[slot] = true;
         Ok(Admission {
             owner: self.clone(),
-            slot: Some(slot),
+            slot,
+            armed: true,
         })
     }
 
@@ -238,21 +243,21 @@ impl FrameAdmission {
             submission,
             completed,
         };
-        self.state.lock().unwrap().pending.push_back(Pending {
-            slot: admission.slot.take().expect("unconsumed admission"),
+        let mut state = self.state.lock().into_inner_or_poison();
+        state.pending.push_back(Pending {
+            slot: admission.slot,
             ticket: ticket.clone(),
         });
+        admission.armed = false;
         ticket
     }
 
     pub fn retire(&self) {
-        let mut state = self.state.lock().unwrap();
-        while state
+        let mut state = self.state.lock().into_inner_or_poison();
+        while let Some(pending) = state
             .pending
-            .front()
-            .is_some_and(|pending| pending.ticket.is_complete())
+            .pop_front_if(|pending| pending.ticket.is_complete())
         {
-            let pending = state.pending.pop_front().unwrap();
             state.occupied[pending.slot] = false;
         }
     }
@@ -261,7 +266,7 @@ impl FrameAdmission {
         self.retire();
         self.state
             .lock()
-            .unwrap()
+            .into_inner_or_poison()
             .pending
             .front()
             .map(|pending| pending.ticket.clone())
@@ -273,7 +278,7 @@ impl FrameAdmission {
     pub fn oldest_incomplete(&self) -> Option<CompletionTicket> {
         self.state
             .lock()
-            .unwrap()
+            .into_inner_or_poison()
             .pending
             .iter()
             .find(|pending| !pending.ticket.is_complete())
@@ -285,7 +290,7 @@ impl FrameAdmission {
         self.retire();
         self.state
             .lock()
-            .unwrap()
+            .into_inner_or_poison()
             .occupied
             .iter()
             .any(|occupied| !*occupied)
@@ -296,7 +301,7 @@ impl FrameAdmission {
         !self
             .state
             .lock()
-            .unwrap()
+            .into_inner_or_poison()
             .occupied
             .iter()
             .any(|occupied| *occupied)

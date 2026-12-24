@@ -59,7 +59,7 @@ internal static class MaterialHdrColorTests
                 lerpStart.SetColor("_FogColor2", Hdr);
                 lerpEnd.SetVector("_FogColor2", (Vector4)Plain);
                 lerped.Lerp(lerpStart, lerpEnd, .5f);
-                var expectedLerp = Vector4.Lerp((Vector4)(space == ColorSpace.Linear ? Hdr : Hdr), (Vector4)Plain, .5f);
+                var expectedLerp = Vector4.Lerp((Vector4)Hdr, (Vector4)Plain, .5f);
                 Same((Color)expectedLerp, (Color)lerped.GetVector("_FogColor2"), "Lerp keeps vector interpolation");
                 Same((Color)expectedLerp, lerped.GetColor("_FogColor2"), "Lerp color matches shader rule");
                 lerped.shader = plain;

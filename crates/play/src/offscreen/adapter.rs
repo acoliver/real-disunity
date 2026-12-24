@@ -259,6 +259,10 @@ impl OffscreenAdapter {
                 adapted.report.agreements,
             )
         });
+        self.finish_frame(adapted, notes)
+    }
+
+    fn finish_frame(&mut self, mut adapted: Adapted, notes: Report) -> Adapted {
         for spec in &adapted.frame.render_textures {
             self.targets.insert(spec.id, self.epoch);
         }

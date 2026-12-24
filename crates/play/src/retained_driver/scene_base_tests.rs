@@ -258,35 +258,90 @@ fn check_offer(
     let stages: Vec<_> = rows.iter().map(|row| row.stage).collect();
     let counters = counter_detail(rows);
     if case.withdrawn {
-        assert!(
-            !driver.screen_offered,
-            "{name}: screen offer must be withdrawn before checking export"
-        );
-        assert!(
-            stages.contains(&"presentation_export"),
-            "{name}: withdrawal must export: {stages:?}"
-        );
-        assert!(
-            stages.contains(&"scene_fetch"),
-            "{name}: withdrawal must fetch"
-        );
-        assert!(
-            counters.contains("presentation=full"),
-            "{name}: full export: {counters}"
-        );
-        let base = driver.accepted_base.as_ref().expect("frame accepted");
-        assert_eq!(
-            base.objects_for_test().len(),
-            1,
-            "{name}: objects on the withdrawal update"
-        );
-        assert_eq!(
-            viewer.objects().count(),
-            1,
-            "{name}: stock scene draws again"
-        );
+        assert_withdrawn_offer(case, driver, viewer, &stages, &counters);
         return;
     }
+    assert_active_offer(case, driver, &stages, &counters, old);
+}
+
+fn move_offer_camera(driver: &mut PlayerRetainedDriver, to: [f32; 3]) {
+    // ScreenMeshFixture places its camera, and nothing else, at z = -10.
+    let objects = driver.host.export_objects().unwrap();
+    let cameras: Vec<_> = objects
+        .iter()
+        .filter(|o| o.z.to_bits() == (-10_f32).to_bits())
+        .collect();
+    assert_eq!(cameras.len(), 1, "one camera object: {objects:?}");
+    driver.host.set_position(cameras[0].object, to).unwrap();
+}
+
+fn assert_reoffer_after_withdrawal(
+    driver: &mut PlayerRetainedDriver,
+    viewer: &mut super::RetainedHost,
+) {
+    driver.gpu.set_screen(Some([64, 64]));
+    viewer.input(worldrunner_scene_viewer::RetainedInput::Resized([64, 64]));
+    advance(driver, viewer, 7);
+    assert!(driver.screen_offered, "screen re-offered after withdrawal");
+    let profile = crate::update_timing::Profile::frame_profile(8).unwrap();
+    advance(driver, viewer, 8);
+    let (rows, _) = profile.finish();
+    assert!(
+        counter_detail(&rows).contains("presentation=screen"),
+        "re-offer update uses the screen path: {}",
+        counter_detail(&rows)
+    );
+    assert!(
+        !rows.iter().any(|row| row.stage == "presentation_export"),
+        "re-offer update skips export"
+    );
+}
+
+fn assert_withdrawn_offer(
+    case: &OfferCheck,
+    driver: &PlayerRetainedDriver,
+    viewer: &super::RetainedHost,
+    stages: &[&str],
+    counters: &str,
+) {
+    let name = case.name;
+    assert!(
+        !driver.screen_offered,
+        "{name}: screen offer must be withdrawn before checking export"
+    );
+    assert!(
+        stages.contains(&"presentation_export"),
+        "{name}: withdrawal must export: {stages:?}"
+    );
+    assert!(
+        stages.contains(&"scene_fetch"),
+        "{name}: withdrawal must fetch"
+    );
+    assert!(
+        counters.contains("presentation=full"),
+        "{name}: full export: {counters}"
+    );
+    let base = driver.accepted_base.as_ref().expect("frame accepted");
+    assert_eq!(
+        base.objects_for_test().len(),
+        1,
+        "{name}: objects on the withdrawal update"
+    );
+    assert_eq!(
+        viewer.objects().count(),
+        1,
+        "{name}: stock scene draws again"
+    );
+}
+
+fn assert_active_offer(
+    case: &OfferCheck,
+    driver: &PlayerRetainedDriver,
+    stages: &[&str],
+    counters: &str,
+    old: [i64; 3],
+) {
+    let name = case.name;
     for stage in ["presentation_export", "presentation_prepare", "scene_fetch"] {
         assert!(
             !stages.contains(&stage),
@@ -374,14 +429,7 @@ fn the_offered_screen_skips_export_until_withdrawal() {
             driver.gpu.set_screen(None);
         }
         if let Some(to) = case.moved {
-            // ScreenMeshFixture places its camera, and nothing else, at z = -10.
-            let objects = driver.host.export_objects().unwrap();
-            let cameras: Vec<_> = objects
-                .iter()
-                .filter(|o| o.z.to_bits() == (-10_f32).to_bits())
-                .collect();
-            assert_eq!(cameras.len(), 1, "one camera object: {objects:?}");
-            driver.host.set_position(cameras[0].object, to).unwrap();
+            move_offer_camera(&mut driver, to);
         }
         let profile = crate::update_timing::Profile::frame_profile(6).unwrap();
         advance(&mut driver, &mut viewer, 6);
@@ -389,22 +437,7 @@ fn the_offered_screen_skips_export_until_withdrawal() {
         assert_eq!(driver.size, case.resize, "the update took the resize");
         check_offer(&case, &mut driver, &mut viewer, &rows, old);
         if case.withdrawn {
-            driver.gpu.set_screen(Some([64, 64]));
-            viewer.input(worldrunner_scene_viewer::RetainedInput::Resized([64, 64]));
-            advance(&mut driver, &mut viewer, 7);
-            assert!(driver.screen_offered, "screen re-offered after withdrawal");
-            let profile = crate::update_timing::Profile::frame_profile(8).unwrap();
-            advance(&mut driver, &mut viewer, 8);
-            let (rows, _) = profile.finish();
-            assert!(
-                counter_detail(&rows).contains("presentation=screen"),
-                "re-offer update uses the screen path: {}",
-                counter_detail(&rows)
-            );
-            assert!(
-                !rows.iter().any(|row| row.stage == "presentation_export"),
-                "re-offer update skips export"
-            );
+            assert_reoffer_after_withdrawal(&mut driver, &mut viewer);
         }
     }
 }

@@ -462,6 +462,7 @@ fn take_wheel_frame(
 ) -> (GraphicsSnapshot, ComponentHandle, MaterialId) {
     advance_wheel(host, [x, value]);
 
+    // Check the managed producers at the world boundary before testing retained extraction.
     let position = [x, 0., 4.];
     let (renderer, material, pending) = check_wheel_world(host, position, value, blit_width);
 

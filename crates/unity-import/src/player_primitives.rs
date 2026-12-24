@@ -76,30 +76,27 @@ fn plane() -> Geometry {
                 to_f32(x) / to_f32(PLANE_CELLS),
                 to_f32(z) / to_f32(PLANE_CELLS),
             );
-            geometry
-                .positions
-                .push([(u - 0.5) * 10.0, 0.0, (v - 0.5) * 10.0]);
-            geometry.vertex_count += 1;
-            geometry.normals.push([0.0, 1.0, 0.0]);
-            geometry.uvs.push([u, v]);
+            geometry.push_vertex(
+                [(u - 0.5) * 10.0, 0.0, (v - 0.5) * 10.0],
+                [0.0, 1.0, 0.0],
+                [u, v],
+            );
         }
     }
     for z in 0..PLANE_CELLS {
         for x in 0..PLANE_CELLS {
             let bottom_left = z * side + x;
             let top_left = bottom_left + side;
-            geometry.indices.extend([
+            geometry.push_indices(&[
                 u32::from(bottom_left),
                 u32::from(top_left),
                 u32::from(bottom_left + 1),
             ]);
-            geometry.index_count += 3;
-            geometry.indices.extend([
+            geometry.push_indices(&[
                 u32::from(bottom_left + 1),
                 u32::from(top_left),
                 u32::from(top_left + 1),
             ]);
-            geometry.index_count += 3;
         }
     }
     geometry
@@ -129,19 +126,17 @@ fn face(geometry: &mut Geometry, centre: Vec3, right: Vec3, up: Vec3, normal: Ve
     let first = geometry.vertex_count;
     for (u, v) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
         let (a, b) = (u - 0.5, v - 0.5);
-        geometry.positions.push([
-            centre[0] + right[0] * a + up[0] * b,
-            centre[1] + right[1] * a + up[1] * b,
-            centre[2] + right[2] * a + up[2] * b,
-        ]);
-        geometry.normals.push(normal);
-        geometry.uvs.push([u, v]);
-        geometry.vertex_count += 1;
+        geometry.push_vertex(
+            [
+                centre[0] + right[0] * a + up[0] * b,
+                centre[1] + right[1] * a + up[1] * b,
+                centre[2] + right[2] * a + up[2] * b,
+            ],
+            normal,
+            [u, v],
+        );
     }
-    geometry
-        .indices
-        .extend([first, first + 3, first + 1, first + 3, first, first + 2]);
-    geometry.index_count += 6;
+    geometry.push_indices(&[first, first + 3, first + 1, first + 3, first, first + 2]);
 }
 
 fn sphere() -> Geometry {
@@ -155,13 +150,14 @@ fn sphere() -> Geometry {
                 polar.cos(),
                 polar.sin() * turn.sin(),
             ];
-            geometry.positions.push(direction.map(|c| c * 0.5));
-            geometry.vertex_count += 1;
-            geometry.normals.push(direction);
-            geometry.uvs.push([
-                to_f32(segment) / to_f32(SPHERE_SEGMENTS),
-                1.0 - to_f32(ring) / to_f32(SPHERE_RINGS),
-            ]);
+            geometry.push_vertex(
+                direction.map(|c| c * 0.5),
+                direction,
+                [
+                    to_f32(segment) / to_f32(SPHERE_SEGMENTS),
+                    1.0 - to_f32(ring) / to_f32(SPHERE_RINGS),
+                ],
+            );
         }
     }
     let row = SPHERE_SEGMENTS + 1;
@@ -172,12 +168,10 @@ fn sphere() -> Geometry {
             // The first ring meets at the top and the last at the bottom, where one of the two
             // triangles of a cell would have no area.
             if ring > 0 {
-                geometry.indices.extend([upper, upper + 1, lower]);
-                geometry.index_count += 3;
+                geometry.push_indices(&[upper, upper + 1, lower]);
             }
             if ring + 1 < SPHERE_RINGS {
-                geometry.indices.extend([upper + 1, lower + 1, lower]);
-                geometry.index_count += 3;
+                geometry.push_indices(&[upper + 1, lower + 1, lower]);
             }
         }
     }
@@ -189,6 +183,18 @@ fn to_f32(count: u16) -> f32 {
 }
 
 impl Geometry {
+    fn push_vertex(&mut self, position: Vec3, normal: Vec3, uv: [f32; 2]) {
+        self.positions.push(position);
+        self.normals.push(normal);
+        self.uvs.push(uv);
+        self.vertex_count += 1;
+    }
+
+    fn push_indices(&mut self, indices: &[u32]) {
+        self.indices.extend_from_slice(indices);
+        self.index_count += u32::try_from(indices.len()).expect("few indices");
+    }
+
     fn into_mesh(self, name: &str) -> DecodedMesh {
         let (mut low, mut high) = ([f32::MAX; 3], [f32::MIN; 3]);
         for position in &self.positions {
@@ -239,5 +245,35 @@ impl Geometry {
             },
             bytes,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn primitive_hash(path_id: i64) -> u64 {
+        primitive_mesh(&(PathBuf::from(DEFAULT_RESOURCES), path_id))
+            .expect("known primitive")
+            .bytes
+            .into_iter()
+            .fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+            })
+    }
+
+    #[test]
+    fn primitive_bytes_match_the_recorded_meshes() {
+        let hashes = [QUAD, PLANE, CUBE, SPHERE].map(primitive_hash);
+        assert_eq!(
+            hashes,
+            [
+                8_935_613_717_360_584_390,
+                3_037_018_705_703_281_144,
+                12_448_174_240_456_202_085,
+                2_683_722_045_078_068_778,
+            ]
+        );
     }
 }

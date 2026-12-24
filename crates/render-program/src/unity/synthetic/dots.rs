@@ -293,8 +293,7 @@ fn dots_parameters(entries: i32, reads_indirect: bool, fragment: Fragment) -> Va
         ));
     }
     match fragment {
-        Fragment::Colour => {}
-        Fragment::Light => {}
+        Fragment::Colour | Fragment::Light => {}
         Fragment::Ambient => {
             parameters.constant_buffers.push(constant_buffer(
                 GLOBAL_VALUES,

@@ -2,6 +2,7 @@
 
 use worldrunner_render_post::contracts::{AllocationKey, BufferUseKind, TypedWork};
 use worldrunner_render_program::layers::TextureInput;
+use worldrunner_render_program::properties::PropertySet;
 use worldrunner_render_program::sampler::{Filter, SamplerState, Wrap};
 use worldrunner_render_program::unity::offscreen::ReplayMetrics;
 use worldrunner_render_program::unity::synthetic::dots::ambient_dots_passes;
@@ -520,20 +521,27 @@ fn draw_light(frame: &mut OffscreenFrame, value: Option<f32>) {
     let item = &mut Arc::make_mut(list).draws[0];
     let mut values = PropertyLayer::default();
     if let Some(z) = value {
-        values.values.set(LIGHT_DATA, PropertyValue::Vector([0.0, 0.0, z, 0.0]));
+        values
+            .values
+            .set(LIGHT_DATA, PropertyValue::Vector([0.0, 0.0, z, 0.0]));
     }
     item.per_draw = Arc::new(values);
 }
 
 fn global_light(frame: &mut OffscreenFrame, value: Option<f32>) {
-    let values = &mut state(frame).values.values;
-    values.values.remove(LIGHT_DATA);
+    let globals = &mut state(frame).values.values;
+    let mut values = PropertySet::new();
+    for (name, held) in globals.iter().filter(|(name, _)| *name != LIGHT_DATA) {
+        values.set(name, held.clone());
+    }
     if let Some(z) = value {
         values.set(LIGHT_DATA, PropertyValue::Vector([0.0, 0.0, z, 0.0]));
     }
+    *globals = values;
 }
 
-fn visibility_rows(uploads: &[Vec<u8>]) -> Vec<[i32; 4]> {
+/// The indexes of the uploaded visible entries that carry the main-light bit.
+fn lit_entries(uploads: &[Vec<u8>]) -> Vec<i32> {
     uploads
         .iter()
         .flat_map(|upload| upload.chunks_exact(16))
@@ -542,25 +550,18 @@ fn visibility_rows(uploads: &[Vec<u8>]) -> Vec<[i32; 4]> {
                 let start = index * 4;
                 i32::from_le_bytes(bytes[start..start + 4].try_into().unwrap())
             });
-            (words[0] >= 0 && words[0] < 3 && words[1..3] == [0, 0]).then_some(words)
+            (words[1..] == [0, 0, 16]).then_some(words[0])
         })
         .collect()
 }
 
 #[test]
 fn dots_visibility_carries_only_the_draws_main_light_bit() {
-    for (light, bit) in [(Some(0.0), 0), (Some(1.0), 16)] {
+    for (light, lit) in [(0.0, vec![]), (1.0, vec![0, 1, 2])] {
         let mut rig = noop();
         let mut frame = light_frame(&mut rig);
-        draw_light(&mut frame, light);
-        let result = measured(&mut rig, &frame);
-        let rows = visibility_rows(&result.uploads);
-        assert_eq!(rows.len(), 3);
-        assert_eq!(
-            rows.iter().map(|row| row[0]).collect::<Vec<_>>(),
-            [0, 1, 2]
-        );
-        assert!(rows.iter().all(|row| row[3] == bit), "{rows:?}");
+        draw_light(&mut frame, Some(light));
+        assert_eq!(lit_entries(&fresh(&mut rig, &frame)), lit, "light {light}");
     }
 }
 
@@ -571,49 +572,39 @@ fn a_per_draw_light_change_replays_visibility_like_a_fresh_build() {
     draw_light(&mut frame, Some(0.0));
     measured(&mut rig, &frame);
     draw_light(&mut frame, Some(1.0));
-    let changed = measured(&mut rig, &frame);
+    let changed = check(&mut rig, &frame, (0, 1, repacked(1, 1)), upload_bytes);
     let mut fresh_rig = noop();
     let mut fresh_frame = light_frame(&mut fresh_rig);
     draw_light(&mut fresh_frame, Some(1.0));
-    assert_eq!(changed.uploads, measured(&mut fresh_rig, &fresh_frame).uploads);
+    assert_eq!(changed, fresh(&mut fresh_rig, &fresh_frame));
 }
 
 #[test]
-fn global_light_changes_repack_visibility_or_replan_when_presence_changes() {
+fn a_global_light_change_repacks_visibility_like_a_fresh_build() {
     let mut rig = noop();
     let mut frame = light_frame(&mut rig);
     global_light(&mut frame, Some(0.0));
-    measured(&mut rig, &frame);
-    for value in [Some(1.0), Some(0.0)] {
+    fresh(&mut rig, &frame);
+    for value in [Some(1.0), Some(0.0), Some(1.0), None, Some(1.0)] {
         global_light(&mut frame, value);
-        let changed = measured(&mut rig, &frame);
+        let changed = check(&mut rig, &frame, (0, 1, repacked(1, 1)), upload_bytes);
         let mut fresh_rig = noop();
         let mut fresh_frame = light_frame(&mut fresh_rig);
         global_light(&mut fresh_frame, value);
-        assert_eq!(changed.uploads, measured(&mut fresh_rig, &fresh_frame).uploads);
-    }
-    for value in [None, Some(1.0)] {
-        global_light(&mut frame, value);
-        let changed = measured(&mut rig, &frame);
-        let mut fresh_rig = noop();
-        let mut fresh_frame = light_frame(&mut fresh_rig);
-        global_light(&mut fresh_frame, value);
-        assert_eq!(changed.uploads, measured(&mut fresh_rig, &fresh_frame).uploads);
+        assert_eq!(changed, fresh(&mut fresh_rig, &fresh_frame), "{value:?}");
     }
 }
 
 #[test]
-fn unrelated_global_change_replays_per_draw_light_without_visibility_repack() {
+fn a_global_the_draws_light_hides_replays_without_a_repack() {
     let mut rig = noop();
     let mut frame = light_frame(&mut rig);
     draw_light(&mut frame, Some(1.0));
-    let cold = measured(&mut rig, &frame);
+    let cold = fresh(&mut rig, &frame);
     global_light(&mut frame, Some(0.0));
-    state(&mut frame)
-        .values
-        .values
-        .set("_Unread", PropertyValue::Float(3.0));
-    let changed = measured(&mut rig, &frame);
-    assert_eq!(changed.outcome.planned_draws, 0);
-    assert_eq!(changed.uploads, cold.uploads);
+    let hidden = check(&mut rig, &frame, (0, 1, verdict(1, 0)), upload_bytes);
+    assert_eq!(hidden, cold);
+    unread(state(&mut frame));
+    let unrelated = check(&mut rig, &frame, (0, 1, verdict(1, 0)), upload_bytes);
+    assert_eq!(unrelated, cold);
 }

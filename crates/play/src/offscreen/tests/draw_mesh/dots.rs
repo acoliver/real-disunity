@@ -425,7 +425,10 @@ fn a_batch_without_a_directional_light_has_no_light_factor() {
 
     let run = flush(&mut world, drawn, &stored([(MESH, whole())]));
 
-    assert_eq!(run.columns(), [GREEN, [0, 0, 0, 255], [0, 0, 0, 255], GREEN]);
+    assert_eq!(
+        run.columns(),
+        [GREEN, [0, 0, 0, 255], [0, 0, 0, 255], GREEN]
+    );
 }
 
 #[test]

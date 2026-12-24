@@ -16,7 +16,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("cargo:rerun-if-env-changed={name}");
     }
     let os = std::env::var("CARGO_CFG_TARGET_OS")?;
-    let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    let target_env = match std::env::var("CARGO_CFG_TARGET_ENV") {
+        Ok(value) => value,
+        Err(std::env::VarError::NotPresent) => String::new(),
+        Err(error) => return Err(error.into()),
+    };
     let arch = std::env::var("CARGO_CFG_TARGET_ARCH")?;
     let rid = nethost_discovery::target_rid(&os, &target_env, &arch)?;
     let dotnet_root = std::env::var_os("DOTNET_ROOT")

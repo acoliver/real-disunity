@@ -18,6 +18,7 @@ impl DisunityHost {
         let push: Push = crate::ffi::input::disunity_input_push;
         let nanos = u64::try_from(timestamp.as_nanos()).map_err(|_| HostError::Abi(2))?;
         let value = if pressed { 1.0 } else { 0.0 };
+        // SAFETY: this input ABI call takes scalars only; world is a live host handle.
         let result = unsafe { push(world, nanos, 1_000_000_000, 0, u32::from(key), value) };
         if result.code == 0 {
             Ok(())
@@ -34,6 +35,7 @@ impl DisunityHost {
         type Push = unsafe extern "C" fn(u64, u64, u64, u32, u32, f32) -> native::DisunityResult;
         let push: Push = crate::ffi::input::disunity_input_push;
         let nanos = u64::try_from(timestamp.as_nanos()).map_err(|_| HostError::Abi(2))?;
+        // SAFETY: this input ABI call takes scalars only; world is a live host handle.
         let result = unsafe { push(world, nanos, 1_000_000_000, 2, 0, f32::from(focused)) };
         if result.code == 0 {
             Ok(())
@@ -56,6 +58,7 @@ impl DisunityHost {
             unsafe extern "C" fn(u64, u64, u64, u32, u32, f64, f64) -> native::DisunityResult;
         let push: Push = crate::ffi::input::disunity_input_pointer_push;
         let nanos = u64::try_from(timestamp.as_nanos()).map_err(|_| HostError::Abi(2))?;
+        // SAFETY: this pointer-input ABI call takes scalars only; world is a live host handle.
         let result = unsafe { push(world, nanos, 1_000_000_000, kind, code, x, y) };
         if result.code == 0 {
             Ok(())
@@ -128,6 +131,7 @@ impl DisunityHost {
                 ) -> native::DisunityResult;
                 let push: Push = crate::ffi::input_text::disunity_input_text_push;
                 let length = u32::try_from(text.len()).map_err(|_| HostError::Abi(2))?;
+                // SAFETY: text owns length readable UTF-8 bytes until push returns.
                 unsafe { push(world, nanos, 1_000_000_000, kind, text.as_ptr(), length) }
             }
             TextPayload::Preedit(text, cursor) => {
@@ -144,6 +148,7 @@ impl DisunityHost {
                 let cursor = cursor
                     .as_ref()
                     .map_or(std::ptr::null(), |pair| pair.as_ptr());
+                // SAFETY: text owns length readable bytes, or null for zero length, through push.
                 unsafe { push(world, nanos, 1_000_000_000, text.as_ptr(), length, cursor) }
             }
             TextPayload::Invalid => return Err(HostError::Abi(2)),
@@ -161,6 +166,7 @@ impl DisunityHost {
         let Some(set_screen) = self.bridge.set_screen else {
             return Ok(());
         };
+        // SAFETY: the managed bridge function accepts only two scalar dimensions.
         let result = unsafe { set_screen(width, height) };
         if result == 0 {
             Ok(())
@@ -175,6 +181,7 @@ impl DisunityHost {
             unsafe extern "C" fn(u64, *mut native::DisunityClock) -> native::DisunityResult;
         let clock: Clock = crate::ffi::scheduling::disunity_world_clock;
         let mut value = native::DisunityClock::default();
+        // SAFETY: value is writable for one clock record and lives through the call.
         let result = unsafe { clock(world, &mut value) };
         if result.code != 0 {
             return Err(self.native_error(result));

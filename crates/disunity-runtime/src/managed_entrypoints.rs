@@ -147,7 +147,7 @@ impl ManagedBridge {
             .map_err(|error| HostError::EngineImage(error.to_string()))?;
         let native_path = CString::new(native_path.to_string_lossy().as_bytes())
             .map_err(|error| HostError::EngineImage(error.to_string()))?;
-        // SAFETY: the configured bridge follows the documented unmanaged contract.
+        // SAFETY: native_path owns a nul-terminated string kept alive until configure returns.
         let code = unsafe { (self.configure)(native_path.as_ptr()) };
         if code != 0 {
             return Err(HostError::Abi(code));
@@ -159,8 +159,10 @@ impl ManagedBridge {
 impl ManagedBridge {
     pub fn failure(&self) -> String {
         let mut length = 0;
+        // SAFETY: null is the documented zero-capacity probe; length is one writable output.
         unsafe { (self.error)(std::ptr::null_mut(), 0, &mut length) };
         let mut bytes = vec![0; length as usize];
+        // SAFETY: bytes owns length writable bytes and length remains a writable output word.
         unsafe { (self.error)(bytes.as_mut_ptr(), length, &mut length) };
         String::from_utf8_lossy(&bytes).into_owned()
     }

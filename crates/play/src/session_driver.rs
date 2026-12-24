@@ -92,16 +92,21 @@ impl SessionDriver {
         }
         if let Some(path) = self.session.claim_capture_request() {
             let frame = self.session.advanced().saturating_sub(1);
-            if let Err(error) = self.driver.request_session_capture(viewer, frame, path) {
-                self.session
-                    .finish_capture(&self.driver.host, Err(error.to_string()));
-                return Err(error);
+            match self.driver.request_session_capture(viewer, frame, path) {
+                Ok(true) => {}
+                Ok(false) => self.session.release_capture_request(),
+                Err(error) => {
+                    self.session
+                        .finish_capture(&self.driver.host, Err(error.to_string()));
+                    return Err(error);
+                }
             }
         }
         Ok(())
     }
 
     fn step(&mut self, viewer: &mut RetainedHost, tick: &RetainedTick) -> Result<(), PlayError> {
+        self.driver.retry_capture(viewer)?;
         // Do not consume a tick or a command while the window still needs its frame.
         if self.driver.holding_for_capture()? {
             return Ok(());

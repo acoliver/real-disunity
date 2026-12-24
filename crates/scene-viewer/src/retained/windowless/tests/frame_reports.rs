@@ -24,7 +24,7 @@ fn recipe() -> crate::RetainedCaptureRecipe {
     .unwrap()
 }
 
-fn plain_recipe() -> crate::RetainedCaptureRecipe {
+pub(super) fn plain_recipe() -> crate::RetainedCaptureRecipe {
     crate::RetainedCaptureRecipe::new(
         1,
         1,

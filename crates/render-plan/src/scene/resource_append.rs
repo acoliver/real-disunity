@@ -65,22 +65,21 @@ impl SceneResources {
         Ok(())
     }
 
-    /// Replaces one texture and revalidates the materials against it. On error the table is as
-    /// it was.
+    /// Replaces one texture, revalidates the materials against it and returns the old texture.
+    /// On error the table is as it was.
     pub(in crate::scene) fn replace_texture(
         &mut self,
         index: usize,
         texture: SceneTexture,
-    ) -> Result<(), SceneValidationError> {
+    ) -> Result<SceneTexture, SceneValidationError> {
         texture.validate()?;
         let total = self.total_replacing(index, &texture)?;
         let old = std::mem::replace(&mut Arc::make_mut(&mut self.textures)[index], texture);
-        let result = self.validate_from(self.textures.len(), 0);
-        if result.is_err() {
+        if let Err(error) = self.validate_from(self.textures.len(), 0) {
             Arc::make_mut(&mut self.textures)[index] = old;
-        } else {
-            self.logical_bytes = total;
+            return Err(error);
         }
-        result
+        self.logical_bytes = total;
+        Ok(old)
     }
 }

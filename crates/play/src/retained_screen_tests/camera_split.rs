@@ -3,7 +3,8 @@
 use std::{cell::RefCell, rc::Rc};
 
 use worldrunner_world_simulation::graphics::{
-    GraphicsSnapshot, OffscreenWork, PropertyValue, RendererListDesc, TargetRef, TextureRef,
+    GraphicsSnapshot, OffscreenWork, PropertyValue, RenderTextureId, RendererListDesc, TargetRef,
+    TextureRef,
 };
 
 use super::fixture;
@@ -150,18 +151,6 @@ fn assert_camera(
     let desc = &snapshot.render_textures[target];
     assert_eq!([desc.width, desc.height], [size; 2]);
     assert_values(rect, [x, 4., 8., 8.]);
-    assert_camera_grab(snapshot, grab, reset, *target, mesh, mask);
-}
-
-fn assert_camera_grab(
-    snapshot: &GraphicsSnapshot,
-    grab: &[OffscreenWork],
-    reset: Option<&OffscreenWork>,
-    target: u64,
-    mesh: &OffscreenWork,
-    mask: u32,
-) {
-    let (x, size) = if mask == 256 { (4., 8) } else { (20., 12) };
     if let Some(black) = reset {
         let [binding, screen] = grab else {
             panic!("A must reset without a scene draw or grab: {grab:?}");
@@ -169,34 +158,45 @@ fn assert_camera_grab(
         assert_eq!(binding, black);
         assert_screen(screen);
     } else {
-        use OffscreenWork::{Blit, SetGlobal};
-        let [
-            DrawRendererList { list },
-            Blit {
-                source,
-                target: TargetRef::Render(grab_target),
-                material: None,
-                pass: -1,
-            },
-            SetGlobal(PropertyValue::Texture(name, slot)),
-            screen,
-            EnableScissor { rect: probe },
-            draw,
-        ] = grab
-        else {
-            panic!("expected scene draw, grab, binding and probe: {grab:?}");
-        };
-        assert_eq!(list, scene);
-        assert_eq!(*source, TextureRef::Render(target));
-        assert_ne!(*grab_target, target);
-        let desc = &snapshot.render_textures[grab_target];
-        assert_eq!([desc.width, desc.height], [size; 2]);
-        assert_eq!(name, "_CanvasGrab");
-        assert_eq!(slot.texture, TextureRef::Render(*grab_target));
-        assert_screen(screen);
-        assert_values(probe, [x, 0., 8., 4.]);
-        assert_eq!(draw, mesh);
+        assert_camera_grab(snapshot, grab, *scene, *target, mesh, (x, size));
     }
+}
+
+fn assert_camera_grab(
+    snapshot: &GraphicsSnapshot,
+    grab: &[OffscreenWork],
+    scene: u64,
+    target: RenderTextureId,
+    mesh: &OffscreenWork,
+    (x, size): (f32, u32),
+) {
+    use OffscreenWork::{Blit, DrawRendererList, EnableScissor, SetGlobal};
+    let [
+        DrawRendererList { list },
+        Blit {
+            source,
+            target: TargetRef::Render(grab_target),
+            material: None,
+            pass: -1,
+        },
+        SetGlobal(PropertyValue::Texture(name, slot)),
+        screen,
+        EnableScissor { rect: probe },
+        draw,
+    ] = grab
+    else {
+        panic!("expected scene draw, grab, binding and probe: {grab:?}");
+    };
+    assert_eq!(*list, scene);
+    assert_eq!(*source, TextureRef::Render(target));
+    assert_ne!(*grab_target, target);
+    let desc = &snapshot.render_textures[grab_target];
+    assert_eq!([desc.width, desc.height], [size; 2]);
+    assert_eq!(name, "_CanvasGrab");
+    assert_eq!(slot.texture, TextureRef::Render(*grab_target));
+    assert_screen(screen);
+    assert_values(probe, [x, 0., 8., 4.]);
+    assert_eq!(draw, mesh);
 }
 
 fn assert_lists(

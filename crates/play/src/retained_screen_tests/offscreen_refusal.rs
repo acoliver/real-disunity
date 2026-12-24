@@ -424,9 +424,7 @@ fn refused_managed_take_stays_drained_through_idle_and_fresh_input() {
     let moved = driver.accepted_base.as_ref().unwrap().objects_for_test();
     assert_eq!(moved[0].local_to_world[12..15], [-3., -4., 0.]);
 
-    accept_fresh_input(&mut viewer, &mut driver, frames, work, || {
-        assert!(matches!(earlier.outcome(), OffscreenOutcome::Replaced));
-    });
+    accept_fresh_input(&mut viewer, &mut driver, frames, work, &earlier);
 }
 
 fn occupy_remaining_storage(
@@ -451,15 +449,13 @@ fn assert_refusal_trace(driver: &PlayerRetainedDriver) {
     assert_eq!(trace.phases.refusals, 1);
 }
 
-fn accept_fresh_input<F>(
+fn accept_fresh_input(
     viewer: &mut RetainedHost,
     driver: &mut PlayerRetainedDriver,
     frames: u64,
     work: u64,
-    verify_replacement: F,
-) where
-    F: FnOnce(),
-{
+    earlier: &OffscreenReceipt,
+) {
     let at = driver.host.input_time().unwrap() + std::time::Duration::from_nanos(1);
     driver
         .host
@@ -467,7 +463,7 @@ fn accept_fresh_input<F>(
         .unwrap();
     step_frame(viewer, driver, 3).unwrap();
     assert_eq!(frame_counts(driver), (frames + 3, work + 2));
-    verify_replacement();
+    assert!(matches!(earlier.outcome(), OffscreenOutcome::Replaced));
     assert_fresh_pair(viewer, driver);
     let drained = driver.host.graphics_snapshot().unwrap();
     assert!(drained.work.is_empty() && drained.record_sets.is_empty());

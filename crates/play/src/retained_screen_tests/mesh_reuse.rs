@@ -430,7 +430,7 @@ fn check_eviction(empty: bool) {
             &rows,
             driver.accepted_base.as_ref().unwrap().objects_for_test()
         ));
-        assert_evicted_draw(viewer, driver, id, mesh, broken.generation);
+        assert_evicted_draw(&viewer, &driver, id, mesh, broken.generation);
     }
     assert_eq!(driver.tables.reconciliations, calls + 2);
     wheel(&mut driver, if empty { 6. } else { 2. });
@@ -469,6 +469,18 @@ fn assert_broken_mesh(broken: &worldrunner_disunity_runtime::PlayerMesh, empty: 
     }
 }
 
+fn assert_evicted_draw(
+    viewer: &RetainedHost,
+    driver: &PlayerRetainedDriver,
+    id: worldrunner_scene_viewer::ObjectId,
+    mesh: u64,
+    generation: u64,
+) {
+    assert!(driver.host.player_mesh(mesh, generation).unwrap().is_none());
+    assert!(viewer.object(id).is_none(), "stale draw after refusal");
+    assert_eq!(viewer.objects().count(), 0);
+}
+
 #[test]
 fn stable_rows_skip_tables_until_texels_change_or_the_base_is_lost() {
     let _turn = fixture_turn();
@@ -499,18 +511,6 @@ fn stable_rows_skip_tables_until_texels_change_or_the_base_is_lost() {
     assert_eq!(driver.tables.reconciliations, calls + 2);
     step_frame(&mut viewer, &mut driver, 5).unwrap();
     assert_eq!(driver.tables.reconciliations, calls + 2);
-}
-
-fn assert_evicted_draw(
-    viewer: &RetainedHost,
-    driver: &PlayerRetainedDriver,
-    id: worldrunner_scene_viewer::ObjectId,
-    mesh: u64,
-    generation: u64,
-) {
-    assert!(driver.host.player_mesh(mesh, generation).unwrap().is_none());
-    assert!(viewer.object(id).is_none(), "stale draw after refusal");
-    assert_eq!(viewer.objects().count(), 0);
 }
 
 fn queue_settings(viewer: &mut RetainedHost, irradiance_micro: u64) {

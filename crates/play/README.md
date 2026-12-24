@@ -298,7 +298,7 @@ cargo run -p worldrunner-play -- --player OW_Data --frames 43 --size 1920x1080 -
 Every player run draws with reversed depth: near is 1 and far is 0, depth clears to 0, a pass's `ZTest LEqual` is `GreaterEqual` (and `Less` is `Greater`), a shadow lookup's comparison is `GreaterEqual`, and a camera's `unity_MatrixVP` maps near to w and far to 0.
 There is no setting for it, so the GPU side and the managed side cannot disagree:
 
-- `prepare_player`: Writes `"reversed_z_buffer": true` into the bridge's request, and the managed `PlayerDevice` declares a reversed depth buffer (`SystemInfo.usesReversedZBuffer`).
+- `prepare_player`: Stops at startup with `NoSpirvPrograms` when a player has shaders but none with Vulkan, and writes `"reversed_z_buffer": true` into the bridge's request, so the managed `PlayerDevice` declares a reversed depth buffer (`SystemInfo.usesReversedZBuffer`).
 - `OffscreenState`: Clears depth to `1 - d`, reverses depth tests and the shadow comparison, and negates the constant and slope terms of a depth bias.
 - `clip_from_gl`: The adapter builds the clip space of every camera render and renderer list view with it.
   It also negates clip Y, ahead of the negation every compiled player stage applies, so the scene's up lands in the last rows and a render texture's rows are bottom first like a stored texture's (a shader's texture coordinate, a pixel read and a blit then agree on which row is which).

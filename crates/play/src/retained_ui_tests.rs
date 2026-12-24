@@ -287,7 +287,7 @@ fn start_host_advance() -> (RetainedHost, PlayerRetainedDriver) {
         },
     )
     .expect("the test needs a GPU adapter");
-    let mut driver = PlayerRetainedDriver::new(
+    let driver = PlayerRetainedDriver::new(
         fixture_host("triangle.fixture"),
         &window,
         crate::scene_light::SceneLighting::start(&[], viewer_options_camera())

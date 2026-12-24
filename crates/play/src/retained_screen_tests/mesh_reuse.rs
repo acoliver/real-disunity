@@ -451,7 +451,7 @@ fn check_eviction(empty: bool) {
     );
 }
 
-fn allow_eviction_retry(driver: &mut PlayerRetainedDriver, needed: usize) {
+fn allow_eviction_retry(driver: &mut PlayerRetainedDriver, needed: u64) {
     driver.test_frame_input = None;
     driver
         .gpu

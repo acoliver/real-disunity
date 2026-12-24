@@ -13,6 +13,7 @@ use crate::retained_driver::{
 use std::{path::Path, sync::Arc};
 use worldrunner_render_program::unity::offscreen::OffscreenError;
 use worldrunner_scene_viewer::{OffscreenOutcome, OffscreenReceipt};
+use worldrunner_world_simulation::{PointerEvent, PointerWheel};
 
 #[test]
 fn offscreen_refusal_preserves_the_queued_pair_and_recovers_on_explicit_advance() {
@@ -131,7 +132,6 @@ fn check_mesh_recovery(idle: bool) {
 }
 
 fn edit_scene(driver: &mut PlayerRetainedDriver) {
-    use worldrunner_world_simulation::{PointerEvent, PointerWheel};
     let rows = driver.accepted_base.as_ref().unwrap().objects_for_test();
     if rows.is_empty() {
         let sprite = driver
@@ -369,8 +369,6 @@ fn mesh_row_counter_reports_only_reuse_of_the_accepted_allocation() {
 
 #[test]
 fn refused_managed_take_stays_drained_through_idle_and_fresh_input() {
-    use worldrunner_world_simulation::{PointerEvent, PointerWheel};
-
     let _turn = fixture_turn();
     let (mut viewer, mut driver) = driver_and_viewer("next-take.fixture");
     advance_idle(&mut viewer, &mut driver);

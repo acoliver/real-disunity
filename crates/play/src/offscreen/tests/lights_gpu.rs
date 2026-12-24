@@ -19,7 +19,7 @@ use worldrunner_world_simulation::graphics::{
     OffscreenWork, PropertyValue, RenderTextureId, RendererListDesc, ShaderProperties, TargetRef,
 };
 use worldrunner_world_simulation::presentation::{Camera, Light, LightKind, LightSettings};
-use worldrunner_world_simulation::{ComponentDesc, MeshRenderer, World};
+use worldrunner_world_simulation::{ComponentDesc, ComponentHandle, MeshRenderer, World};
 
 use super::flush::host;
 use super::gpu::shader as world_shader;

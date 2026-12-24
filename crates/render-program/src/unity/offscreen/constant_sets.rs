@@ -56,11 +56,13 @@ impl DerivedSets {
             ),
             None => false,
         };
+        // The last two layers are the globals and the declared defaults below them.
+        let above_globals = &sets[1..1 + end.saturating_sub(4)];
         let dots_reads_globals = dots.is_some_and(|dots| {
             matches!(
                 dots.uniform_overrides(buffer),
                 Ok(UniformOverrides::Visibility)
-            ) && layers.above_globals().value("unity_LightData").is_none()
+            ) && lookup(above_globals, "unity_LightData").is_none()
         });
         Ok(Self {
             texel_sizes,

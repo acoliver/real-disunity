@@ -112,8 +112,9 @@ impl<'a> DotsDraw<'a> {
         let mut set = PropertySet::new();
         match self.uniform_overrides(layout)? {
             UniformOverrides::Visibility => {
-                let lit = lookup(layers, "unity_LightData")
-                    .is_some_and(|value| matches!(value, PropertyValue::Vector(vector) if vector[2] != 0.0));
+                let lit = lookup(layers, "unity_LightData").is_some_and(
+                    |value| matches!(value, PropertyValue::Vector(vector) if vector[2] != 0.0),
+                );
                 let indexes = self
                     .indexes(capacity(layout)?)
                     .iter()

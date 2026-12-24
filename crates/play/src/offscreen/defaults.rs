@@ -344,6 +344,11 @@ pub(super) fn whole_number(value: f32) -> Option<i32> {
     if exponent == 31 && (!negative || fraction != 0) {
         return None;
     }
+    if (0..23).contains(&exponent)
+        && u64::from(fraction) & ((1_u64 << u32::try_from(23 - exponent).ok()?) - 1) != 0
+    {
+        return None;
+    }
     let significand = (1_u64 << 23) | u64::from(fraction);
     let magnitude = if exponent < 23 {
         significand >> u32::try_from(23 - exponent).ok()?

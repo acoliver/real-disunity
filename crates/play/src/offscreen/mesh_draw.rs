@@ -99,8 +99,12 @@ impl PassPlans {
 struct Prepared<'a> {
     block: Arc<PropertyLayer>,
     per_draw: Arc<PropertyLayer>,
-    instances: Option<Instances>,
-    batch: Option<BatchInput<'a>>,
+    instances: PreparedInstances<'a>,
+}
+
+enum PreparedInstances<'a> {
+    Draw(Instances),
+    Batch(BatchInput<'a>),
 }
 
 struct BatchInput<'a> {
@@ -112,15 +116,15 @@ struct BatchInput<'a> {
 
 impl Prepared<'_> {
     fn owned_instances(&self) -> Instances {
-        self.instances.clone().unwrap_or_else(|| {
-            let batch = self.batch.as_ref().expect("batch draw has batch inputs");
-            Instances::Dots(DotsBatch {
+        match &self.instances {
+            PreparedInstances::Draw(instances) => instances.clone(),
+            PreparedInstances::Batch(batch) => Instances::Dots(DotsBatch {
                 buffer: batch.identity.runtime_buffer,
                 window: batch.window.clone(),
                 metadata: Arc::clone(batch.metadata),
                 visible: batch.visible.to_vec(),
-            })
-        })
+            }),
+        }
     }
 }
 
@@ -452,8 +456,14 @@ impl Mapper<'_> {
             matrix,
             block: &prepared.block,
             per_draw: &prepared.per_draw,
-            batch: prepared.batch.as_ref(),
-            instances: prepared.instances.as_ref(),
+            batch: match &prepared.instances {
+                PreparedInstances::Batch(batch) => Some(batch),
+                PreparedInstances::Draw(_) => None,
+            },
+            instances: match &prepared.instances {
+                PreparedInstances::Draw(instances) => Some(instances),
+                PreparedInstances::Batch(_) => None,
+            },
             layer,
         };
         let index = usize::try_from(number).unwrap_or(usize::MAX);
@@ -573,8 +583,7 @@ impl Mapper<'_> {
                 Ok(Some(Prepared {
                     block,
                     per_draw,
-                    instances: Some(Instances::Count(*instances)),
-                    batch: None,
+                    instances: PreparedInstances::Draw(Instances::Count(*instances)),
                 }))
             }
             Instanced::Indirect {
@@ -596,11 +605,10 @@ impl Mapper<'_> {
                 Ok(Some(Prepared {
                     block,
                     per_draw,
-                    instances: Some(Instances::Indirect(IndirectArgs {
+                    instances: PreparedInstances::Draw(Instances::Indirect(IndirectArgs {
                         buffer,
                         offset: *offset,
                     })),
-                    batch: None,
                 }))
             }
             Instanced::Batch(batch) => {
@@ -620,8 +628,7 @@ impl Mapper<'_> {
                 Ok(Some(Prepared {
                     block,
                     per_draw,
-                    instances: None,
-                    batch: Some(BatchInput {
+                    instances: PreparedInstances::Batch(BatchInput {
                         identity: BatchIdentity::of(batch, buffer),
                         metadata: &batch.metadata,
                         visible: &batch.visible,

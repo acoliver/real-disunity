@@ -99,6 +99,7 @@ fn call_inner(
     }
 }
 
+// Poisoning returns -5 because a panic may have interrupted a FileReads mutation.
 fn submit(reader: &Mutex<FileReads>, id: u64, buffer: *mut u8, length: u32, value: u64) -> i64 {
     if length == 0 || length > 4096 || value > u64::from(u32::MAX) {
         return -2;

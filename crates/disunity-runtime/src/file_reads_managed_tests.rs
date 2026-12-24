@@ -174,3 +174,16 @@ fn callback_returns_a_distinct_code_for_poisoned_reader_state() {
         -5
     );
 }
+
+#[test]
+fn callback_rejects_nonzero_buffer_lengths_without_storage_for_each_operation() {
+    let mut reader = Mutex::new(FileReads::new(ReadLimits::default()).unwrap());
+    let context = (&mut reader as *mut Mutex<FileReads>).cast();
+    for operation in 0..=8 {
+        assert_eq!(
+            unsafe { call(context, operation, 1, std::ptr::null_mut(), 1, 0) },
+            -2,
+            "operation {operation} must reject a null nonempty buffer"
+        );
+    }
+}

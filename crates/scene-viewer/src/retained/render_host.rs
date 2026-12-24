@@ -16,7 +16,7 @@ use std::sync::Arc;
 use worldrunner_camera::ViewConvention;
 use worldrunner_render_gpu::flight::CompletionTicket;
 use worldrunner_render_plan::world_procedural::WorldProceduralFrame;
-use worldrunner_render_plan::{RenderScene, SceneCamera};
+use worldrunner_render_plan::{PickTables, RenderScene, SceneCamera};
 use worldrunner_render_program::offscreen::PendingOffscreen;
 use worldrunner_render_scene::CameraPose;
 use worldrunner_render_scene::SceneView;
@@ -153,10 +153,10 @@ impl StagedInputs {
 /// A change to main-owned state the renderer decided on while it drew. Main applies the outbox
 /// after the frame, in the order the effects happened.
 pub(crate) enum MainEffect {
-    /// An edit published: picking takes the edit and the scene snapshot it was made against.
+    /// An edit published: picking takes the edit and the tables it changed.
     PublishEdit {
         update: RetainedUpdate,
-        pick_scene: Option<Arc<RenderScene>>,
+        pick_tables: Option<PickTables>,
     },
     /// A whole-scene replacement published: main commits the scene and the options it carried.
     InstallReplacement {
@@ -370,7 +370,7 @@ impl RenderHost {
         match front.update {
             QueuedUpdate::Edit(update) => self.push_effect(MainEffect::PublishEdit {
                 update,
-                pick_scene: front.pick_scene,
+                pick_tables: front.pick_tables,
             }),
             QueuedUpdate::ReplaceScene(candidate) => {
                 self.install_replacement(
@@ -529,12 +529,15 @@ impl super::RetainedHost {
         self.submitted_sample = submitted_sample.or(self.submitted_sample);
         for effect in effects {
             match effect {
-                MainEffect::PublishEdit { update, pick_scene } => {
-                    self.picking.publish(update, pick_scene);
+                MainEffect::PublishEdit {
+                    update,
+                    pick_tables,
+                } => {
+                    self.picking.publish(update, pick_tables);
                 }
                 MainEffect::InstallReplacement { replacement, scene } => {
                     self.rebase_queued();
-                    self.install_replacement(replacement, scene);
+                    self.install_replacement(replacement, &scene);
                 }
                 MainEffect::Present { view, published } => self.picking.present(&view, published),
                 MainEffect::PresentCaptured { view, published } => {

@@ -31,18 +31,18 @@ struct ClassBusy {
 
 impl PlanIo {
     pub fn reads(&self) -> Duration {
-        self.0.lock().expect("plan io totals").read
+        lock_totals(&self.0).read
     }
     pub fn decodes(&self) -> Duration {
-        self.0.lock().expect("plan io totals").decode
+        lock_totals(&self.0).decode
     }
     pub fn writes(&self) -> Duration {
-        self.0.lock().expect("plan io totals").write
+        lock_totals(&self.0).write
     }
     /// Busy time of the single admitter thread: admission and discovery only,
     /// excluding time spent waiting for a decoded asset.
     pub fn admitter_busy(&self) -> Duration {
-        self.0.lock().expect("plan io totals").busy
+        lock_totals(&self.0).busy
     }
 
     /// Time the admitter spent blocked waiting for a prefetched decode result:
@@ -55,13 +55,13 @@ impl PlanIo {
         peak_by_class: BTreeMap<String, u64>,
         peak_in_flight: usize,
     ) {
-        let mut totals = self.0.lock().expect("plan io totals");
+        let mut totals = lock_totals(&self.0);
         totals.decode_peak = Some((peak_live, peak_by_class, peak_in_flight));
     }
 
     /// The recorded peak live decoded bytes, when the pipeline reported it.
     pub fn decode_peak_report(&self) -> Option<(u64, BTreeMap<String, u64>, usize)> {
-        self.0.lock().expect("plan io totals").decode_peak.clone()
+        lock_totals(&self.0).decode_peak.clone()
     }
 
     pub fn admitter_wait(&self) -> Duration {
@@ -89,7 +89,7 @@ impl PlanIo {
     /// and discovery; wait is time blocked in `recv` for a prefetched result,
     /// measured on a separate span so the two never double-count.
     pub fn class_busy(&self) -> Vec<(String, usize, f64, f64, f64, f64)> {
-        let totals = self.0.lock().expect("plan io totals");
+        let totals = lock_totals(&self.0);
         let mut rows: Vec<_> = totals
             .class_busy
             .iter()
@@ -112,7 +112,7 @@ impl PlanIo {
     /// condvar waiting for a prefetched result. Wait never enters the busy
     /// total, so own-work and wait stay separate.
     pub(crate) fn class_wait(&self, class: &str, elapsed: Duration) {
-        let mut totals = self.0.lock().expect("plan io totals");
+        let mut totals = lock_totals(&self.0);
         let row = totals.class_busy.entry(class.to_owned()).or_default();
         row.wait += elapsed;
         if elapsed > row.max_wait {
@@ -125,7 +125,7 @@ impl PlanIo {
         let start = Instant::now();
         let result = work();
         let elapsed = start.elapsed();
-        let mut totals = self.0.lock().expect("plan io totals");
+        let mut totals = lock_totals(&self.0);
         let row = totals.class_busy.entry(class.to_owned()).or_default();
         row.count += 1;
         row.total += elapsed;
@@ -138,7 +138,7 @@ impl PlanIo {
         let start = Instant::now();
         let result = work();
         let elapsed = start.elapsed();
-        let mut totals = self.0.lock().expect("plan io totals");
+        let mut totals = lock_totals(&self.0);
         totals.busy += elapsed;
         let row = totals.class_busy.entry(class.to_owned()).or_default();
         row.count += 1;
@@ -150,6 +150,13 @@ impl PlanIo {
     }
 }
 
+fn lock_totals(totals: &Mutex<Totals>) -> std::sync::MutexGuard<'_, Totals> {
+    // A panic can interrupt only one timing update; partial report totals are harmless.
+    totals
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn measure<T>(
     totals: &Mutex<Totals>,
     pick: impl FnOnce(&mut Totals) -> &mut Duration,
@@ -157,7 +164,7 @@ fn measure<T>(
 ) -> T {
     let start = Instant::now();
     let result = work();
-    let mut guard = totals.lock().expect("plan io totals");
+    let mut guard = lock_totals(totals);
     *pick(&mut guard) += start.elapsed();
     result
 }

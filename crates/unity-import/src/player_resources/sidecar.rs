@@ -36,7 +36,10 @@ fn write_temp(
     write: impl FnOnce(&mut BufWriter<TimedFile<'_>>) -> io::Result<()>,
 ) -> Result<(), PlayerError> {
     static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let parent = path.parent().expect("resource sidecar directory");
+    let parent = path.parent().ok_or_else(|| PlayerError::Io {
+        path: path.to_owned(),
+        source: io::Error::new(io::ErrorKind::InvalidInput, "resource path has no parent"),
+    })?;
     let temporary = parent.join(format!(
         ".sidecar-{}-{}.tmp",
         std::process::id(),

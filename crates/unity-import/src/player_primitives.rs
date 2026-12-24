@@ -22,9 +22,9 @@ const SPHERE: i64 = 10207;
 const PLANE: i64 = 10209;
 const QUAD: i64 = 10210;
 
-const PLANE_CELLS: u32 = 10;
-const SPHERE_SEGMENTS: u32 = 24;
-const SPHERE_RINGS: u32 = 16;
+const PLANE_CELLS: u16 = 10;
+const SPHERE_SEGMENTS: u16 = 24;
+const SPHERE_RINGS: u16 = 16;
 
 type Vec3 = [f32; 3];
 
@@ -35,6 +35,8 @@ struct Geometry {
     normals: Vec<Vec3>,
     uvs: Vec<[f32; 2]>,
     indices: Vec<u32>,
+    vertex_count: u32,
+    index_count: u32,
 }
 
 /// The mesh the default resources hold as `key`, when the engine generates it.
@@ -77,6 +79,7 @@ fn plane() -> Geometry {
             geometry
                 .positions
                 .push([(u - 0.5) * 10.0, 0.0, (v - 0.5) * 10.0]);
+            geometry.vertex_count += 1;
             geometry.normals.push([0.0, 1.0, 0.0]);
             geometry.uvs.push([u, v]);
         }
@@ -85,12 +88,18 @@ fn plane() -> Geometry {
         for x in 0..PLANE_CELLS {
             let bottom_left = z * side + x;
             let top_left = bottom_left + side;
-            geometry
-                .indices
-                .extend([bottom_left, top_left, bottom_left + 1]);
-            geometry
-                .indices
-                .extend([bottom_left + 1, top_left, top_left + 1]);
+            geometry.indices.extend([
+                u32::from(bottom_left),
+                u32::from(top_left),
+                u32::from(bottom_left + 1),
+            ]);
+            geometry.index_count += 3;
+            geometry.indices.extend([
+                u32::from(bottom_left + 1),
+                u32::from(top_left),
+                u32::from(top_left + 1),
+            ]);
+            geometry.index_count += 3;
         }
     }
     geometry
@@ -117,7 +126,7 @@ fn cube() -> Geometry {
 /// A unit square centred on `centre`, spanned by `right` and `up`, as four vertices and two
 /// triangles that run clockwise seen from `normal`.
 fn face(geometry: &mut Geometry, centre: Vec3, right: Vec3, up: Vec3, normal: Vec3) {
-    let first = u32::try_from(geometry.positions.len()).expect("few vertices");
+    let first = geometry.vertex_count;
     for (u, v) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
         let (a, b) = (u - 0.5, v - 0.5);
         geometry.positions.push([
@@ -127,10 +136,12 @@ fn face(geometry: &mut Geometry, centre: Vec3, right: Vec3, up: Vec3, normal: Ve
         ]);
         geometry.normals.push(normal);
         geometry.uvs.push([u, v]);
+        geometry.vertex_count += 1;
     }
     geometry
         .indices
         .extend([first, first + 3, first + 1, first + 3, first, first + 2]);
+    geometry.index_count += 6;
 }
 
 fn sphere() -> Geometry {
@@ -145,6 +156,7 @@ fn sphere() -> Geometry {
                 polar.sin() * turn.sin(),
             ];
             geometry.positions.push(direction.map(|c| c * 0.5));
+            geometry.vertex_count += 1;
             geometry.normals.push(direction);
             geometry.uvs.push([
                 to_f32(segment) / to_f32(SPHERE_SEGMENTS),
@@ -155,23 +167,25 @@ fn sphere() -> Geometry {
     let row = SPHERE_SEGMENTS + 1;
     for ring in 0..SPHERE_RINGS {
         for segment in 0..SPHERE_SEGMENTS {
-            let upper = ring * row + segment;
-            let lower = upper + row;
+            let upper = u32::from(ring * row + segment);
+            let lower = upper + u32::from(row);
             // The first ring meets at the top and the last at the bottom, where one of the two
             // triangles of a cell would have no area.
             if ring > 0 {
                 geometry.indices.extend([upper, upper + 1, lower]);
+                geometry.index_count += 3;
             }
             if ring + 1 < SPHERE_RINGS {
                 geometry.indices.extend([upper + 1, lower + 1, lower]);
+                geometry.index_count += 3;
             }
         }
     }
     geometry
 }
 
-fn to_f32(count: u32) -> f32 {
-    f32::from(u16::try_from(count).expect("small counts"))
+fn to_f32(count: u16) -> f32 {
+    f32::from(count)
 }
 
 impl Geometry {
@@ -183,8 +197,8 @@ impl Geometry {
                 high[axis] = high[axis].max(position[axis]);
             }
         }
-        let vertex_count = u32::try_from(self.positions.len()).expect("few vertices");
-        let index_count = u32::try_from(self.indices.len()).expect("few indices");
+        let vertex_count = self.vertex_count;
+        let index_count = self.index_count;
         let floats = self
             .positions
             .iter()

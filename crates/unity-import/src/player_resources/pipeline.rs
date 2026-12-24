@@ -524,6 +524,13 @@ fn decode_one(
 /// in a `let` statement releases it, so the other decoders can take work
 /// while this one decodes. A `while let` on the lock expression would hold
 /// the guard for the whole body and serialize the pool.
+fn lock_receiver<T>(receiver: &Mutex<Receiver<T>>) -> std::sync::MutexGuard<'_, Receiver<T>> {
+    // The guard covers only recv; workers decode after releasing it.
+    receiver
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn decode_worker<F>(rx: &Arc<Mutex<Receiver<DecodeMsg>>>, mut handle: F)
 where
     F: FnMut(DecodeMsg) -> bool,
@@ -531,7 +538,7 @@ where
     loop {
         // Bind the recv result first so the receiver guard drops at the end
         // of this statement, before `handle` decodes.
-        let msg = rx.lock().expect("decode receiver").recv();
+        let msg = lock_receiver(rx).recv();
         let Ok(msg) = msg else { break };
         if !handle(msg) {
             break;
@@ -589,7 +596,7 @@ impl Pipeline {
                 builder
                     .spawn(move || {
                         loop {
-                            let msg = rx.lock().expect("encode receiver").recv();
+                            let msg = lock_receiver(&rx).recv();
                             match msg {
                                 Ok(EncodeMsg::Write { seq, path, io, job }) => {
                                     let (result, bytes) = match job {
@@ -731,7 +738,7 @@ impl Pipeline {
     /// above is not wait.
     pub(super) fn take(&mut self, seq: usize, class: ClassId) -> Option<Decoded> {
         if let Some(pos) = self.pending.iter().position(|d| d.seq == seq) {
-            let decoded = self.pending.remove(pos).expect("position checked");
+            let decoded = self.pending.remove(pos)?;
             self.release_in_flight(&decoded);
             return Some(decoded);
         }

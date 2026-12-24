@@ -54,7 +54,7 @@ pub(in crate::offscreen) struct FrameStorage {
     pub(crate) retained_list_position: usize,
     previous_retained_list_count: usize,
     pub(crate) retained_culls: FxHashMap<u64, RetainedCull>,
-    current_cull_ids: FxHashSet<u64>,
+    pub(super) current_cull_ids: FxHashSet<u64>,
     previous_cull_ids: FxHashSet<u64>,
     pub(crate) next_revision: u64,
 }

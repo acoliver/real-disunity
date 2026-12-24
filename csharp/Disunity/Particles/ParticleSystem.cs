@@ -51,7 +51,7 @@ public sealed partial class ParticleSystem : NativeComponent
         None = 0, RateOverDistance = 1, ShapeType = 2, BoxThickness = 4, SimulationSpace = 8, Trails = 16,
         CustomData = 32, InheritVelocity = 64, ExternalForces = 128, LimitVelocity = 256, OrbitalVelocity = 512,
         DrawSort = 1024, DrawFudge = 2048, DrawStreams = 4096, DrawSheet = 8192, DrawMode = 16384,
-        DrawSecondCamera = 32768, DrawZeroScale = 65536,
+        DrawSecondCamera = 32768, DrawZeroScale = 65536, DrawAlignment = 131072,
     }
 
     private Warned _warned;
@@ -244,6 +244,8 @@ public sealed partial class ParticleSystem : NativeComponent
         WarnOnce(Warned.DrawSheet, textureSheetAnimation.enabled, "particle texture sheet animation is not drawn");
         WarnOnce(Warned.DrawMode, renderer.renderMode is not (ParticleSystemRenderMode.Billboard or ParticleSystemRenderMode.None),
             "particle render mode is not drawn");
+        WarnOnce(Warned.DrawAlignment, renderer.alignment is ParticleSystemRenderSpace.Facing or ParticleSystemRenderSpace.Velocity,
+            "particle alignment is not drawn; using view alignment");
     }
 
     internal void WarnSecondCamera() => WarnOnce(Warned.DrawSecondCamera, "a second camera with another camera view is not drawn");

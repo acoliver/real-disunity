@@ -52,14 +52,14 @@ internal static class ParticleBillboards
         var worldPosition = system.main.simulationSpace == ParticleSystemSimulationSpace.Local
             ? system.transform.position + system.transform.rotation * Vector3.Scale(particle.position, modeScale)
             : particle.position;
-        var size = particle.GetCurrentSize3D(system);
+        var size = Vector3.Scale(particle.GetCurrentSize3D(system), modeScale);
         var viewScale = ViewScale(frame.Camera, worldPosition, size, renderer);
-        var right = axes.Right * size.x * viewScale * modeScale.x;
-        var up = axes.Up * size.y * viewScale * modeScale.y;
+        var right = axes.Right * size.x * viewScale;
+        var up = axes.Up * size.y * viewScale;
         var rotation = particle.rotation * (MathF.PI / 180f);
         (right, up) = (right * MathF.Cos(rotation) + up * MathF.Sin(rotation),
             up * MathF.Cos(rotation) - right * MathF.Sin(rotation));
-        var pivot = Vector3.Scale(Vector3.Scale(renderer.pivot, size), modeScale);
+        var pivot = Vector3.Scale(renderer.pivot, size) * viewScale;
         var centre = worldPosition + axes.Right * pivot.x + axes.Up * pivot.y;
         var inverse = frame.Matrix.inverse;
         var color = particle.GetCurrentColor(system);
@@ -76,7 +76,9 @@ internal static class ParticleBillboards
     private static float ViewScale(Camera? camera, Vector3 position, Vector3 size, ParticleSystemRenderer renderer)
     {
         if (camera is null) return 1f;
-        var height = camera.orthographic ? camera.orthographicSize * 2f : MathF.Abs(camera.WorldToScreenPoint(position).z);
+        var distance = MathF.Abs(camera.WorldToScreenPoint(position).z);
+        var height = camera.orthographic ? camera.orthographicSize * 2f
+            : 2f * distance * MathF.Tan(camera.fieldOfView * (MathF.PI / 360f));
         if (!(height > 0f) || !float.IsFinite(height)) return 1f;
         var length = MathF.Max(MathF.Abs(size.x), MathF.Abs(size.y));
         if (!(length > 0f)) return 1f;
@@ -93,8 +95,16 @@ internal static class ParticleBillboards
             ParticleSystemRenderSpace.Local => new(transform.right, transform.up, transform.forward),
             _ when renderer.allowRoll => new(camera?.transform.right ?? Vector3.right,
                 camera?.transform.up ?? Vector3.up, camera?.transform.forward ?? Vector3.forward),
-            _ => new(Vector3.right, Vector3.up, camera?.transform.forward ?? Vector3.forward),
+            _ => UprightAxes(camera),
         };
+    }
+
+    private static BillboardAxes UprightAxes(Camera? camera)
+    {
+        var forward = (camera?.transform.forward ?? Vector3.forward).normalized;
+        var right = Vector3.Cross(Vector3.up, forward).normalized;
+        if (right.sqrMagnitude < 1e-6f) right = camera?.transform.right ?? Vector3.right;
+        return new(right, Vector3.Cross(forward, right).normalized, forward);
     }
 
     private static Vector3 ModeScale(ParticleSystem system) => system.main.scalingMode switch

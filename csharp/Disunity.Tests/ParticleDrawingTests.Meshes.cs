@@ -25,7 +25,7 @@ internal static partial class ParticleDrawingTests
         Expect.Equal(default(Bounds), renderer.localBounds, "and the zero box again");
         system.SetParticles([At(new Vector3(3f, 0f, 0f))]);
         Frame();
-        Expect.That(renderer.DrawnMesh == drawn, "a system reuses its mesh after becoming empty");
+        Expect.That(ReferenceEquals(renderer.DrawnMesh, drawn), "a system reuses its mesh after becoming empty");
     }
 
     private static void ARendererThatDoesNotShowHasNoMesh()

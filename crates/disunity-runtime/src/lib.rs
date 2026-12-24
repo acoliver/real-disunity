@@ -292,7 +292,7 @@ impl DisunityHost {
         HostError::Native {
             code: result.code,
             reason: decode_reason(result.detail),
-            message: String::from_utf8(bytes).expect("native diagnostics are UTF-8"),
+            message: String::from_utf8_lossy(&bytes).into_owned(),
         }
     }
 

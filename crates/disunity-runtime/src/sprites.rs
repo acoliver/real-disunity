@@ -48,18 +48,31 @@ impl DisunityHost {
                 "native sprite count changed during copy-out".into(),
             ));
         }
-        Ok(sprites
+        sprites
             .into_iter()
             .zip(matrices)
             .map(|(v, matrix)| decode(v, matrix))
-            .collect())
+            .collect()
     }
 }
 
 fn decode(
     v: native::DisunitySprite,
     matrix: native::DisunityMatrix,
-) -> (SpriteRenderer, glam::Mat4) {
+) -> Result<(SpriteRenderer, glam::Mat4), HostError> {
+    let placement = match v.placement {
+        0 => SpritePlacement::FullRect,
+        1 => SpritePlacement::Trimmed {
+            size: [v.original_width, v.original_height],
+            offset: [v.trim_x, v.trim_y],
+        },
+        2 => SpritePlacement::Unsupported,
+        code => {
+            return Err(HostError::Managed(format!(
+                "unknown native sprite placement {code}"
+            )));
+        }
+    };
     let sprite = (v.present == 1).then_some(Sprite {
         identity: v.identity,
         texture: v.texture,
@@ -67,16 +80,12 @@ fn decode(
         pivot: [v.pivot_x, v.pivot_y],
         pixels_per_unit: v.pixels_per_unit,
         texture_size: [v.width, v.height],
-        placement: match v.placement {
-            0 => SpritePlacement::FullRect,
-            1 => SpritePlacement::Trimmed {
-                size: [v.original_width, v.original_height],
-                offset: [v.trim_x, v.trim_y],
-            },
-            2 => SpritePlacement::Unsupported,
-            _ => unreachable!("native sprite placement is validated"),
-        },
+        placement,
     });
+    let lighting = worldrunner_world_simulation::presentation::SpriteLighting::try_from(v.lighting)
+        .map_err(|_| {
+            HostError::Managed(format!("unknown native sprite lighting {}", v.lighting))
+        })?;
     let renderer = SpriteRenderer {
         sprite,
         enabled: v.enabled == 1,
@@ -85,8 +94,7 @@ fn decode(
         flip_y: v.flip_y == 1,
         sorting_layer: v.sorting_layer,
         sorting_order: v.sorting_order,
-        lighting: worldrunner_world_simulation::presentation::SpriteLighting::try_from(v.lighting)
-            .expect("native sprite material is validated"),
+        lighting,
         material: (v.material != 0).then(|| MaterialId::from_bits(v.material)),
         draw_mode: v.draw_mode,
         rendering_layer_mask: v.rendering_layer_mask,
@@ -97,5 +105,24 @@ fn decode(
         matrix.m8, matrix.m9, matrix.m10, matrix.m11, matrix.m12, matrix.m13, matrix.m14,
         matrix.m15,
     ]);
-    (renderer, matrix)
+    Ok((renderer, matrix))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_native_sprite_placement_is_returned_as_a_host_error() {
+        let sprite = native::DisunitySprite {
+            placement: 99,
+            ..Default::default()
+        };
+        let error = decode(sprite, native::DisunityMatrix::default()).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("unknown native sprite placement 99")
+        );
+    }
 }

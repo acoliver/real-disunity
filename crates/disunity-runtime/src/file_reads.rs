@@ -3,8 +3,14 @@ use std::collections::BTreeMap;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, mpsc};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 use std::thread::JoinHandle;
+
+// These critical sections use only bounded state assignments and counter updates; recovering the
+// guard preserves the worker's ownership invariants when an unrelated panic poisoned the mutex.
+fn recover_poison<T>(result: Result<T, PoisonError<T>>) -> T {
+    result.unwrap_or_else(PoisonError::into_inner)
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct ReadLimits {
@@ -50,7 +56,7 @@ struct Reservation {
 
 impl Drop for Reservation {
     fn drop(&mut self) {
-        let mut budget = self.budget.lock().expect("read budget panicked");
+        let mut budget = recover_poison(self.budget.lock());
         budget.requests -= 1;
         budget.bytes -= self.bytes;
     }
@@ -72,31 +78,27 @@ pub(crate) struct ReadRequest {
 
 impl ReadRequest {
     pub fn status(&self) -> ReadStatus {
-        self.state.lock().expect("read state panicked").status
+        recover_poison(self.state.lock()).status
     }
     pub fn bytes_read(&self) -> usize {
-        self.state.lock().expect("read state panicked").data.len()
+        recover_poison(self.state.lock()).data.len()
     }
     pub fn error(&self) -> Option<String> {
-        self.state
-            .lock()
-            .expect("read state panicked")
-            .error
-            .clone()
+        recover_poison(self.state.lock()).error.clone()
     }
     pub fn cancel(&self) {
         self.canceled.store(true, Ordering::Release);
     }
 
     pub fn complete(&self) {
-        let mut state = self.state.lock().expect("read state panicked");
+        let mut state = recover_poison(self.state.lock());
         while state.status == ReadStatus::InProgress {
-            state = self.done.wait(state).expect("read state panicked");
+            state = recover_poison(self.done.wait(state));
         }
     }
 
     pub fn copy_data(&self, target: &mut [u8]) -> Result<usize, &'static str> {
-        let state = self.state.lock().expect("read state panicked");
+        let state = recover_poison(self.state.lock());
         if state.status == ReadStatus::InProgress {
             return Err("read is still in progress");
         }
@@ -109,7 +111,7 @@ impl ReadRequest {
 
     fn release(&self) {
         self.cancel();
-        let mut state = self.state.lock().expect("read state panicked");
+        let mut state = recover_poison(self.state.lock());
         state.released = true;
         if state.status != ReadStatus::InProgress {
             state.data = Vec::new();
@@ -118,7 +120,7 @@ impl ReadRequest {
     }
 
     fn finish(&self, data: Vec<u8>, outcome: io::Result<ReadStatus>) {
-        let mut state = self.state.lock().expect("read state panicked");
+        let mut state = recover_poison(self.state.lock());
         match outcome {
             Ok(status) => state.status = status,
             Err(error) => {
@@ -219,7 +221,7 @@ impl FileReads {
             .filter(|id| *id <= i64::MAX as u64)
             .ok_or(AdmissionError::Capacity)?;
         let reservation = {
-            let mut budget = self.budget.lock().expect("read budget panicked");
+            let mut budget = recover_poison(self.budget.lock());
             if budget.requests == self.limits.requests || size > self.limits.bytes - budget.bytes {
                 return Err(AdmissionError::Capacity);
             }

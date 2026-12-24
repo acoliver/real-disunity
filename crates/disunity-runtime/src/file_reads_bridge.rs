@@ -8,7 +8,7 @@ use netcorehost::pdcstring::PdCString;
 
 // Operations: submit=0, status=1, count=2, error=3, data=4, cancel=5,
 // release=6, complete=7, valid=8. Negative results: stale=-1, argument=-2,
-// capacity=-3, pending=-4. Submit uses id as offset and value as size.
+// capacity=-3, pending=-4, poisoned=-5, panic=-6. Submit uses id as offset and value as size.
 type Callback = unsafe extern "C" fn(*mut c_void, u32, u64, *mut u8, u32, u64) -> i64;
 
 pub(crate) struct FileReadBridge {
@@ -66,44 +66,76 @@ unsafe extern "C" fn call(
     length: u32,
     value: u64,
 ) -> i64 {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        call_inner(context, operation, id, buffer, length, value)
+    }));
+    result.unwrap_or(-6)
+}
+
+fn call_inner(
+    context: *mut c_void,
+    operation: u32,
+    id: u64,
+    buffer: *mut u8,
+    length: u32,
+    value: u64,
+) -> i64 {
     if context.is_null() || (buffer.is_null() && length != 0) {
         return -2;
     }
     // SAFETY: the owning bridge lends its stable context until managed detachment drains callers.
     let reader = unsafe { &*context.cast::<Mutex<FileReads>>() };
-    if operation == 0 {
-        if length == 0 || length > 4096 || value > u64::from(u32::MAX) {
-            return -2;
+    match operation {
+        0 => submit(reader, id, buffer, length, value),
+        6 => release(reader, id),
+        _ => {
+            let request = match reader.lock() {
+                Ok(reader) => reader.request(id),
+                Err(_) => return -5,
+            };
+            let Some(request) = request else { return -1 };
+            request_operation(operation, request, buffer, length)
         }
-        // SAFETY: submit borrows exactly length UTF-8 path bytes for this call only.
-        let bytes = unsafe { std::slice::from_raw_parts(buffer, length as usize) };
-        let Ok(path) = std::str::from_utf8(bytes) else {
-            return -2;
-        };
-        if path.contains('\0') {
-            return -2;
-        }
-        return match reader.lock().expect("file reader panicked").submit(
-            path.into(),
-            id,
-            value as usize,
-        ) {
-            Ok(handle) => handle as i64,
-            Err(AdmissionError::InvalidRange) => -2,
-            Err(AdmissionError::Capacity) => -3,
-            Err(AdmissionError::Closed) => -1,
-        };
     }
-    if operation == 6 {
-        return if reader.lock().expect("file reader panicked").release(id) {
-            0
-        } else {
-            -1
-        };
+}
+
+fn submit(reader: &Mutex<FileReads>, id: u64, buffer: *mut u8, length: u32, value: u64) -> i64 {
+    if length == 0 || length > 4096 || value > u64::from(u32::MAX) {
+        return -2;
     }
-    let Some(request) = reader.lock().expect("file reader panicked").request(id) else {
-        return -1;
+    // SAFETY: call rejects null for nonzero length; the caller keeps these exact path bytes
+    // readable through this callback, and the slice is not retained.
+    let bytes = unsafe { std::slice::from_raw_parts(buffer, length as usize) };
+    let Ok(path) = std::str::from_utf8(bytes) else {
+        return -2;
     };
+    if path.contains('\0') {
+        return -2;
+    }
+    let Ok(mut reader) = reader.lock() else {
+        return -5;
+    };
+    match reader.submit(path.into(), id, value as usize) {
+        Ok(handle) => handle as i64,
+        Err(AdmissionError::InvalidRange) => -2,
+        Err(AdmissionError::Capacity) => -3,
+        Err(AdmissionError::Closed) => -1,
+    }
+}
+
+fn release(reader: &Mutex<FileReads>, id: u64) -> i64 {
+    let Ok(mut reader) = reader.lock() else {
+        return -5;
+    };
+    if reader.release(id) { 0 } else { -1 }
+}
+
+fn request_operation(
+    operation: u32,
+    request: std::sync::Arc<crate::file_reads::ReadRequest>,
+    buffer: *mut u8,
+    length: u32,
+) -> i64 {
     match operation {
         1 => request.status() as i64,
         2 => request.bytes_read() as i64,
@@ -124,7 +156,8 @@ unsafe extern "C" fn call(
             let output = if length == 0 {
                 &mut empty[..]
             } else {
-                // SAFETY: output is writable for length bytes and is never retained.
+                // SAFETY: call rejects null for nonzero length; the caller lends length writable
+                // bytes for this callback and the slice is not retained.
                 unsafe { std::slice::from_raw_parts_mut(buffer, length as usize) }
             };
             request.copy_data(output).map_or(-2, |count| count as i64)

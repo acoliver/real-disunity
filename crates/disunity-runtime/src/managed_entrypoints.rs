@@ -162,6 +162,6 @@ impl ManagedBridge {
         unsafe { (self.error)(std::ptr::null_mut(), 0, &mut length) };
         let mut bytes = vec![0; length as usize];
         unsafe { (self.error)(bytes.as_mut_ptr(), length, &mut length) };
-        String::from_utf8(bytes).expect("managed diagnostics are UTF-8")
+        String::from_utf8_lossy(&bytes).into_owned()
     }
 }

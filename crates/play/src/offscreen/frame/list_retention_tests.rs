@@ -467,11 +467,17 @@ fn culls_from_only_the_last_two_recorded_passes_are_retained() {
     for id in 0..20 {
         let mut current = base.clone();
         for work in current.work.make_mut() {
-            if let OffscreenWork::Cull { id: current_id, .. } = work {
-                *current_id = id;
+            match work {
+                OffscreenWork::Cull { id: named, .. }
+                | OffscreenWork::CreateRendererList {
+                    desc: RendererListDesc::Draw { cull: named, .. },
+                    ..
+                } => *named = id,
+                _ => {}
             }
         }
         let adapted = adapt_with(&current, &mut storage);
+        assert_eq!(draw_lists(&adapted).len(), 1);
         storage.recycle(adapted.frame, adapted.placements);
     }
     assert!(storage.retained_culls.len() <= 2);
@@ -557,10 +563,10 @@ fn retained_list_counts_match_storage_after_mapping() {
 #[test]
 fn candidate_material_sequences_cover_empty_single_and_multiple_slots() {
     let mut world = world();
-    let [lit, ..] = shaders(&mut world);
+    let [lit, unlit, forward] = shaders(&mut world);
     placed(&mut world, (0, 0, Vec3::ZERO), &[], None);
-    placed(&mut world, (1, 0, Vec3::X), &[lit], None);
-    placed(&mut world, (2, 0, Vec3::Y), &[lit, lit, lit], None);
+    placed(&mut world, (1, 0, Vec3::X), &[lit, unlit, forward], None);
+    placed(&mut world, (2, 0, Vec3::Y), &[lit], None);
     scene(&mut world, Mat4::IDENTITY, u32::MAX);
     draw(&mut world, drawing(&[FORWARD]));
     let current = snapshot(&mut world);
@@ -569,8 +575,8 @@ fn candidate_material_sequences_cover_empty_single_and_multiple_slots() {
     let held = storage.retained_lists[0].as_ref().unwrap();
     assert_eq!(held.candidates.len(), 3);
     assert_eq!(held.candidates[0].materials.len(), 0);
-    assert_eq!(held.candidates[1].materials.len(), 1);
-    assert_eq!(held.candidates[2].materials.len(), 3);
+    assert_eq!(held.candidates[1].materials.len(), 3);
+    assert_eq!(held.candidates[2].materials.len(), 1);
     assert_eq!(held.materials.len(), 4);
     let list = draw_lists(&first)[0].clone();
     storage.recycle(first.frame, first.placements);
@@ -580,8 +586,7 @@ fn candidate_material_sequences_cover_empty_single_and_multiple_slots() {
     storage.recycle(same.frame, same.placements);
 
     let mut edited = current.clone();
-    let middle_last = current.renderers[1].materials[0].unwrap();
-    let entry = edited.materials.make_mut().get_mut(&middle_last).unwrap();
+    let entry = edited.materials.make_mut().get_mut(&forward).unwrap();
     let mut changed = (**entry).clone();
     changed.generation += 1;
     *entry = Arc::new(changed);
@@ -615,10 +620,15 @@ fn material_moved_between_candidate_boundaries_refuses_the_retained_list() {
     moved.renderers.make_mut()[1]
         .materials
         .insert(0, Some(transferred));
-    moved.renderer_revisions.make_mut()[0] += 1;
-    moved.renderer_revisions.make_mut()[1] += 1;
+    // The revisions stay as they were, so only the materials can refuse the list.
+    let refused = adapt_with(&moved, &mut storage);
+    assert!(!Arc::ptr_eq(&held, &draw_lists(&refused)[0]));
+    storage.recycle(refused.frame, refused.placements);
+
+    for revision in moved.renderer_revisions.make_mut() {
+        *revision += 2;
+    }
     let adapted = adapt_with(&moved, &mut storage);
-    assert!(!Arc::ptr_eq(&held, &draw_lists(&adapted)[0]));
     let cold = adapt_with(&moved, &mut FrameStorage::uncached());
     assert_eq!(
         super::canonical(&adapted.frame),

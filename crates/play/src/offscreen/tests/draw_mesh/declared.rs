@@ -128,7 +128,7 @@ fn texel(colour: [f32; 4]) -> [u8; 4] {
         let scaled = (channel * 255.0).round();
         assert!((0.0..=255.0).contains(&scaled), "{colour:?}");
         (0_u8..=u8::MAX)
-            .find(|byte| f32::from(*byte) == scaled)
+            .find(|byte| f32::from(*byte).to_bits() == scaled.to_bits())
             .expect("a rounded in-range texel is an exact byte")
     })
 }

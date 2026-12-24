@@ -136,7 +136,9 @@ impl SampledPayloads {
     ) -> Result<(), OffscreenError> {
         let mut start = 0;
         for run in versions.chunk_by(|a, b| a == b) {
-            let end = start + u32::try_from(run.len()).expect("run fits texture mip count");
+            let run_length = u32::try_from(run.len())
+                .map_err(|_| OffscreenError::Refused("sampled mip run exceeds u32".into()))?;
+            let end = start + run_length;
             let mut range = key.range.clone();
             range.mips = start..end;
             let view = tracker.shared_view(backing, range, run[0], Some(key.dimension))?;

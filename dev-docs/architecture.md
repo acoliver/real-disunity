@@ -37,6 +37,8 @@ Among engine workspace members under `crates/`, only Graphics crates, `scene-vie
 
 Running object state belongs to `world-simulation`.
 
+`world-simulation::navigation` owns caller-populated tile-cost grids, directed links, deterministic synchronous path searches and cost-bounded floods. Grid clones share immutable copy-on-write cost blocks and link indexes; tile and link changes advance a revision that paths report and can validate against newer grids. Profiles control area multipliers, link-kind masks and expanded-node budgets. Queries can select several goals, constrain movement to a circle measured from the grid's first outer corner in tile-size units, or request a potentially expensive partial route to the reachable tile nearest a goal. Region labels are lazily cached by blocked-tile layout, and an early unreachable refusal ignores the circle. Searches use an admissible octile estimate scaled by the lowest area cost, or zero when permitted links may invalidate that estimate. Eight-way movement prevents blocked-corner cuts. Partial paths end at expanded tiles and break equal nearness by cost, then tile index.
+
 ## A frame
 
 For a Rust game:

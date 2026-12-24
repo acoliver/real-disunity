@@ -103,6 +103,7 @@ fn check_deferred(check_presentation: bool) {
     let old_bytes = PreparedScene::new(&old)
         .unwrap()
         .resident_allocations()
+        .merged()
         .validate(&limits)
         .unwrap();
     assert_eq!(before - after, old_bytes);
@@ -121,6 +122,7 @@ fn assert_pending_bytes(
         + PreparedScene::new(next)
             .unwrap()
             .resident_allocations()
+            .merged()
             .validate(&context.device().limits())
             .unwrap()
         - worldrunner_render_scene::draw::source_environment::resident_allocations(next)

@@ -189,20 +189,7 @@ impl World {
         let mut node = root;
         let mut affects_camera = false;
         loop {
-            #[cfg(feature = "ui")]
-            if size == SizeChange::Dirty {
-                self.rect_size_changes
-                    .mark(node, matches!(kind, ReadKind::Flags));
-            }
-            if let Some(managed) = managed {
-                managed.bump(node, kind);
-                if matches!(kind, ReadKind::Flags) {
-                    managed.bump(node, ReadKind::Extent);
-                }
-                if size != SizeChange::None {
-                    managed.bump(node, ReadKind::Size);
-                }
-            }
+            self.publish_subtree_node(node, kind, managed, size);
             if let Some(stored) = self.objects.get(node.0) {
                 pending.extend(stored.children.iter().copied());
                 affects_camera |= managed.is_some() && !affects_camera && self.has_camera(stored);
@@ -212,6 +199,29 @@ impl World {
         }
         if affects_camera && let Some(managed) = managed {
             managed.camera_layout_changed();
+        }
+    }
+
+    fn publish_subtree_node(
+        &mut self,
+        node: ObjectHandle,
+        kind: ReadKind,
+        managed: Option<&ManagedRevisions>,
+        size: SizeChange,
+    ) {
+        #[cfg(feature = "ui")]
+        if size == SizeChange::Dirty {
+            self.rect_size_changes
+                .mark(node, matches!(kind, ReadKind::Flags));
+        }
+        if let Some(managed) = managed {
+            managed.bump(node, kind);
+            if matches!(kind, ReadKind::Flags) {
+                managed.bump(node, ReadKind::Extent);
+            }
+            if size != SizeChange::None {
+                managed.bump(node, ReadKind::Size);
+            }
         }
     }
 

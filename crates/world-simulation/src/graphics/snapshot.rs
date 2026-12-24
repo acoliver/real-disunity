@@ -626,13 +626,15 @@ impl RendererBuilder {
                 Some((view, revision)) => (Some(view), Some(revision)),
                 None => (self.read_view(world, handle)?, None),
             };
-            let at = view.map(|view| {
-                let at = index_of(self.listing.views.len());
+            let at = if let Some(view) = view {
+                let at = index_of(self.listing.views.len())?;
                 let revision = reused_revision.unwrap_or_else(|| self.listing.next_revision());
                 self.listing.views.make_mut().push(view);
                 self.listing.revisions.make_mut().push(revision);
-                at
-            });
+                Some(at)
+            } else {
+                None
+            };
             self.indices.insert(handle, at);
             indices.extend(at);
         }

@@ -91,8 +91,8 @@ impl AudioMixer {
         if self.occupied_voices() != 0 {
             return Err(AudioError::OutputBusy);
         }
+        self.routing.reset(rate)?;
         self.rate = rate;
-        self.routing.reset(self.rate);
         Ok(())
     }
     pub fn occupied_voices(&self) -> usize {
@@ -168,10 +168,11 @@ impl AudioMixer {
         if pause_eligible && self.pause_mask != 0 {
             return Err(AudioError::Paused);
         }
-        self.generation = self
+        let generation = self
             .generation
             .checked_add(1)
-            .expect("audio voice identity exhausted");
+            .ok_or(AudioError::IdentityExhausted)?;
+        self.generation = generation;
         let handle = VoiceHandle {
             owner: self.owner.clone(),
             generation: self.generation,
@@ -247,7 +248,7 @@ impl AudioMixer {
     pub fn clear_voices(&mut self) {
         self.voices.clear();
         self.finished.clear();
-        self.routing.reset(self.rate);
+        self.routing.reset_envelopes();
     }
     pub fn render(&mut self, output: &mut [[f32; 2]]) {
         for frame in output {
@@ -280,7 +281,10 @@ impl AudioMixer {
             if voice.suspended {
                 continue;
             }
-            *sample = voice_sample(voice, self.rate);
+            let Some(mixed) = voice_sample(voice, self.rate) else {
+                continue;
+            };
+            *sample = mixed;
             if let Some(bus) = voice.bus {
                 self.routing.observe(bus, *sample);
             }
@@ -297,17 +301,16 @@ impl AudioMixer {
         }
     }
 }
-fn voice_sample(voice: &mut Voice, rate: u32) -> [f32; 2] {
-    let index = usize::try_from(voice.position / u64::from(rate)).expect("bounded clip position");
+fn voice_sample(voice: &mut Voice, rate: u32) -> Option<[f32; 2]> {
+    let index = usize::try_from(voice.position / u64::from(rate)).ok()?;
     let samples = voice.clip.samples();
-    let next = (index + 1).min(samples.len() - 1);
+    let current = samples.get(index)?;
+    let next = samples.get((index + 1).min(samples.len().saturating_sub(1)))?;
     let fraction =
-        small_float(u32::try_from(voice.position % u64::from(rate)).expect("rate remainder"))
-            / small_float(rate);
+        small_float(u32::try_from(voice.position % u64::from(rate)).ok()?) / small_float(rate);
     let frame = std::array::from_fn(|channel| {
-        (samples[index][channel] + (samples[next][channel] - samples[index][channel]) * fraction)
-            * voice.gain
+        (current[channel] + (next[channel] - current[channel]) * fraction) * voice.gain
     });
     voice.position += u64::from(voice.clip.sample_rate());
-    frame
+    Some(frame)
 }

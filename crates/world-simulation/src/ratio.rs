@@ -89,9 +89,14 @@ impl TimeSpan {
         let nanos = u128::from(self.num) * 1_000_000_000 / u128::from(self.den);
         u64::try_from(nanos).unwrap_or(u64::MAX)
     }
-    #[allow(clippy::cast_precision_loss)]
     pub fn seconds(self) -> f64 {
-        self.num as f64 / self.den as f64
+        fn exact(value: u64) -> f64 {
+            let [h3, h2, h1, h0, l3, l2, l1, l0] = value.to_be_bytes();
+            let high = u32::from_be_bytes([h3, h2, h1, h0]);
+            let low = u32::from_be_bytes([l3, l2, l1, l0]);
+            f64::from(high) * 4_294_967_296.0 + f64::from(low)
+        }
+        exact(self.num) / exact(self.den)
     }
     /// The rate multiplier of physics and axis smoothing. It comes straight from the fraction:
     /// a `Duration` would round a short span to whole nanoseconds.

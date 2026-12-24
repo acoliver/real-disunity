@@ -177,13 +177,10 @@ impl SceneSections {
         let lights = self.lights(world, !snapshot.cameras.is_empty(), &changes);
         world.graphics.phase_end(TakePhase::Lights, started);
         snapshot.lights.clone_from(lights?);
-        RetainedRenderers::update(&mut self.renderers, world, &frame.captured.sets, &changes)?;
+        let drawn =
+            RetainedRenderers::update(&mut self.renderers, world, &frame.captured.sets, &changes)?;
         self.cursor = cursor;
         let started = world.graphics.phase_start();
-        let drawn = &self
-            .renderers
-            .as_ref()
-            .expect("renderer section was updated");
         let materials = drawn.copy_into(snapshot);
         world.graphics.phase_end(TakePhase::CopyRenderers, started);
         Ok(materials)
@@ -221,27 +218,22 @@ impl SceneSections {
                 ))
             })
             .collect();
-        if self
+        let current = self
             .cameras
-            .as_ref()
-            .is_none_or(|old| old.key != key || old.poses.camera_changed(changes))
-        {
+            .take_if(|old| old.key == key && !old.poses.camera_changed(changes));
+        let section = current.unwrap_or_else(|| {
             let mut poses = PoseDependencies::new(rev[TRANSFORM]);
             let value = camera_views(world, key.keys().copied(), |world, object| {
                 poses.add(world, object);
             });
-            self.cameras = Some(SceneSection {
+            rebuilt(world, "cameras");
+            SceneSection {
                 key,
                 value: value.into(),
                 poses,
-            });
-            rebuilt(world, "cameras");
-        }
-        &self
-            .cameras
-            .as_ref()
-            .expect("camera section was updated")
-            .value
+            }
+        });
+        &self.cameras.insert(section).value
     }
 
     fn lights(
@@ -256,28 +248,26 @@ impl SceneSections {
             membership: [rev[ENABLED], rev[ACTIVITY], rev[HIERARCHY]],
             settings: world.graphics.light_settings_revision,
         };
-        if self
+        // An outdated section stays in place until its replacement is read without an error.
+        let current = self
             .lights
-            .as_ref()
-            .is_none_or(|old| old.key != key || old.poses.moved(rev[TRANSFORM], changes))
-        {
+            .take_if(|old| old.key == key && !old.poses.moved(rev[TRANSFORM], changes));
+        let section = if let Some(section) = current {
+            section
+        } else {
             let mut poses = PoseDependencies::new(rev[TRANSFORM]);
             let value = if has_camera {
                 light_views(world, |world, object| poses.add(world, object))?
             } else {
                 Vec::new()
             };
-            self.lights = Some(SceneSection {
+            rebuilt(world, "lights");
+            SceneSection {
                 key,
                 value: value.into(),
                 poses,
-            });
-            rebuilt(world, "lights");
-        }
-        Ok(&self
-            .lights
-            .as_ref()
-            .expect("light section was updated")
-            .value)
+            }
+        };
+        Ok(&self.lights.insert(section).value)
     }
 }

@@ -23,7 +23,7 @@ public sealed class ParticleSystemRenderer : Renderer
     internal Mesh GetOrCreateMesh(ParticleSystem owner)
     {
         if (ReusableMesh is { } mesh) return mesh;
-        mesh = new Mesh { name = "Particle billboards" };
+        mesh = new Mesh { name = "Particle billboards", indexFormat = IndexFormat.UInt32 };
         mesh.SetLifetimeOwner(owner);
         _mesh = mesh;
         return mesh;

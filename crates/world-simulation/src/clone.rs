@@ -1,6 +1,6 @@
 use crate::{
-    ComponentDesc, ComponentHandle, Construction, MutationId, ObjectDesc, ObjectHandle, World,
-    WorldError,
+    ComponentDesc, ComponentHandle, Construction, MutationId, ObjectDesc, ObjectHandle,
+    RendererKind, SkinBinding, World, WorldError,
 };
 use std::collections::BTreeMap;
 
@@ -120,7 +120,13 @@ impl World {
     ) -> Result<(), WorldError> {
         for old in source {
             if !matches!(old.desc, ComponentDesc::Transform(_)) {
-                let new = self.add_component(objects[&old.object], old.desc.clone())?;
+                let mut desc = old.desc.clone();
+                if let ComponentDesc::MeshRenderer(renderer) = &mut desc
+                    && renderer.kind == RendererKind::Particle
+                {
+                    renderer.skin = SkinBinding::default();
+                }
+                let new = self.add_component(objects[&old.object], desc)?;
                 remap.insert(old.handle, new);
             }
         }

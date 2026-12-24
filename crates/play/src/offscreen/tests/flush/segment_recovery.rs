@@ -129,6 +129,14 @@ fn assert_recovered(outcome: &RecoveryOutcome) {
     assert_eq!((outcome.clean.kept, outcome.clean.emitted), (2, 2));
 }
 
+fn assert_recovery_deltas(
+    before: worldrunner_render_program::runtime::RuntimeStats,
+    outcome: &RecoveryOutcome,
+) {
+    assert_plan_delta(before, outcome.refusal.after, 0, 3);
+    assert_plan_delta(outcome.refusal.after, outcome.clean.after, 0, 2);
+}
+
 #[test]
 fn camera_after_isolated_copy_mismatch_uses_borrowed_tables() {
     let directory = tempfile::tempdir().unwrap();
@@ -284,6 +292,7 @@ fn fresh_drain_after_required_snapshot_refusal_draws_changed_material_and_remove
 #[test]
 fn diagnostic_checks_do_not_consume_retained_selection_slots() {
     use std::sync::Arc;
+    use worldrunner_render_program::unity::offscreen::BuildMetrics;
 
     let directory = tempfile::tempdir().unwrap();
     let mut host = host(directory.path());
@@ -348,8 +357,7 @@ fn diagnostic_checks_do_not_consume_retained_selection_slots() {
     let before_refusal = host.test_runtime_stats();
     let outcome = refuse_then_recover(&mut host, &mut frame, draw, bad_copy, seed, 1);
     assert_recovered(&outcome);
-    assert_plan_delta(before_refusal, outcome.refusal.after, 0, 3);
-    assert_plan_delta(outcome.refusal.after, outcome.clean.after, 0, 2);
+    assert_recovery_deltas(before_refusal, &outcome);
     host.settle();
 }
 

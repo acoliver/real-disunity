@@ -120,7 +120,7 @@ impl TextureFormat {
 
     /// Computes the payload byte length for a single mip level of the given dimensions.
     /// Block-compressed formats use 4x4 texel blocks; R8G8B8A8 uses 4 bytes per texel.
-    const fn bytes_per_mip(self, width: u32, height: u32) -> u64 {
+    fn bytes_per_mip(self, width: u32, height: u32) -> u64 {
         if self.is_block_compressed() {
             let blocks_wide = u64::from(width).div_ceil(4);
             let blocks_high = u64::from(height).div_ceil(4);

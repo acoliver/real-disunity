@@ -290,6 +290,8 @@ fn admission_plan() -> (tempfile::TempDir, ResourcesPlan) {
 #[test]
 fn admission_preserves_serial_asset_order_and_indexes() {
     let (_, plan) = admission_plan();
+    // Entries: a -> 0, b -> 1. The queue then admits C at index 2 via A's ref_c
+    // (before B's own references are planned), and D is refused.
     assert_eq!(
         plan.entries
             .iter()

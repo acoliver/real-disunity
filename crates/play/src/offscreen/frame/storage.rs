@@ -191,7 +191,7 @@ impl FrameStorage {
 
     /// Drops retention entries beyond the pass-specific reuse windows.
     pub(super) fn finish_retention(&mut self) -> RetentionCounts {
-        let started = Instant::now();
+        let started = crate::update_timing::Profile::enabled().then(Instant::now);
         if self.cache_drain() {
             self.trim_lists();
             self.trim_culls();
@@ -200,7 +200,7 @@ impl FrameStorage {
             self.current_cull_ids.clear();
             self.previous_cull_ids.clear();
         }
-        let drop_ns = started.elapsed().as_nanos();
+        let drop_ns = started.map_or(0, |started| started.elapsed().as_nanos());
         RetentionCounts {
             lists: self.retained_lists.iter().flatten().count(),
             candidates: self

@@ -42,11 +42,10 @@ fn pipeline(
     entry: &'static str,
     products: u32,
 ) -> wgpu::ComputePipeline {
-    let entries: Vec<_> = types
-        .into_iter()
-        .enumerate()
-        .map(|(i, ty)| wgpu::BindGroupLayoutEntry {
-            binding: u32::try_from(i).expect("two bindings"),
+    let entries: Vec<_> = (0_u32..)
+        .zip(types)
+        .map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
+            binding,
             visibility: wgpu::ShaderStages::COMPUTE,
             ty,
             count: None,

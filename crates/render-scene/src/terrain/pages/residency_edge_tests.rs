@@ -63,34 +63,41 @@ fn terrain_pages_all_neighbours_and_ancestor_indices_are_exact() {
         for y in 0..side {
             for x in 0..side {
                 let key = PageKey::new(depth, [x, y]).unwrap();
-                for offset in [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, 1]] {
-                    let neighbor = key.neighbor(offset);
-                    let expected = x
-                        .checked_add_signed(offset[0])
-                        .zip(y.checked_add_signed(offset[1]))
-                        .filter(|(x, y)| *x < side && *y < side);
-                    assert_eq!(
-                        neighbor.map(PageKey::coordinate),
-                        expected.map(|(x, y)| [x, y])
-                    );
-                    if let Some(neighbor) = neighbor {
-                        assert_eq!(neighbor.neighbor(offset.map(|v| -v)), Some(key));
-                    }
-                }
-                for ancestor_depth in 0..=depth {
-                    let ancestor = key.ancestor(ancestor_depth).unwrap();
-                    let scale = 1_u32 << (depth - ancestor_depth);
-                    assert_eq!(ancestor.coordinate(), [x / scale, y / scale]);
-                    let expected =
-                        [x % scale, y % scale].map(|v| (f64::from(v) + 0.5) / f64::from(scale));
-                    assert_eq!(
-                        key.uv_in_ancestor([0.5, 0.5], ancestor)
-                            .unwrap()
-                            .map(f64::to_bits),
-                        expected.map(f64::to_bits)
-                    );
-                }
+                assert_neighbours(key, x, y, side);
+                assert_ancestors(key, x, y, depth);
             }
         }
+    }
+}
+
+fn assert_neighbours(key: PageKey, x: u32, y: u32, side: u32) {
+    for offset in [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, 1]] {
+        let neighbor = key.neighbor(offset);
+        let expected = x
+            .checked_add_signed(offset[0])
+            .zip(y.checked_add_signed(offset[1]))
+            .filter(|(x, y)| *x < side && *y < side);
+        assert_eq!(
+            neighbor.map(PageKey::coordinate),
+            expected.map(|(x, y)| [x, y])
+        );
+        if let Some(neighbor) = neighbor {
+            assert_eq!(neighbor.neighbor(offset.map(|v| -v)), Some(key));
+        }
+    }
+}
+
+fn assert_ancestors(key: PageKey, x: u32, y: u32, depth: u8) {
+    for ancestor_depth in 0..=depth {
+        let ancestor = key.ancestor(ancestor_depth).unwrap();
+        let scale = 1_u32 << (depth - ancestor_depth);
+        assert_eq!(ancestor.coordinate(), [x / scale, y / scale]);
+        let expected = [x % scale, y % scale].map(|v| (f64::from(v) + 0.5) / f64::from(scale));
+        assert_eq!(
+            key.uv_in_ancestor([0.5, 0.5], ancestor)
+                .unwrap()
+                .map(f64::to_bits),
+            expected.map(f64::to_bits)
+        );
     }
 }

@@ -8,8 +8,7 @@ use std::path::Path;
 
 use serde_json::{Value as Json, json};
 use worldrunner_unity_import::{
-    Camera, CameraOutput, CanvasGroupInput, ClearFlags, Light3D, plan::PlanComponent,
-    player_plan::plan_player_scene,
+    Camera, CameraOutput, ClearFlags, Light3D, plan::PlanComponent, player_plan::plan_player_scene,
 };
 use worldrunner_unity_serialized::{
     ClassId,

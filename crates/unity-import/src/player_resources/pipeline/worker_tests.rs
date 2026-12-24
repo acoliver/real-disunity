@@ -19,10 +19,10 @@ fn key(seq: usize) -> ObjectKey {
     (PathBuf::from(format!("level{seq}")), 7)
 }
 
-fn decode_or_panic(msg: DecodeMsg) -> Option<Decoded> {
+fn decode_or_panic(msg: &DecodeMsg) -> Option<Decoded> {
     match msg {
         DecodeMsg::Work(0, _) => panic!("boom"),
-        DecodeMsg::Work(seq, _) => Some(test_decoded(seq, 64)),
+        DecodeMsg::Work(seq, _) => Some(test_decoded(*seq, 64)),
         _ => None,
     }
 }
@@ -52,7 +52,7 @@ fn pipeline(decoders: usize, encoders: usize) -> Pipeline {
     let workers = (0..decoders)
         .map(|_| {
             let (rx, tx) = (decode_rx.clone(), decoded_tx.clone());
-            std::thread::spawn(move || run_decoder(&rx, &tx, decode_or_panic))
+            std::thread::spawn(move || run_decoder(&rx, &tx, |msg| decode_or_panic(&msg)))
         })
         .collect();
     let encoders = (0..encoders)

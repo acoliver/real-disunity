@@ -16,7 +16,7 @@ use worldrunner_unity_serialized::{
     ClassId,
     object::PPtr,
     script_data::{FieldType, ScriptField, ScriptLayouts, ScriptType},
-    write::ObjectWriter,
+    write::{ObjectData, ObjectWriter},
 };
 
 #[path = "support/renderer_bytes.rs"]
@@ -180,7 +180,7 @@ fn planned_resource_objects(
             &TYPES,
             10,
             ClassId::MATERIAL,
-            material("Lit", ptr(0, 2), &slots),
+            material("Lit", ptr(0, 2), slots),
         ),
         object(&TYPES, 11, ClassId::MATERIAL, broken()),
         object(
@@ -205,7 +205,7 @@ fn planned_resource_objects(
             &TYPES,
             22,
             ClassId::MESH_RENDERER,
-            mesh_renderer_bytes(20, &distinct(), &renderer_materials),
+            mesh_renderer_bytes(20, &distinct(), renderer_materials),
         ),
         object(
             &TYPES,

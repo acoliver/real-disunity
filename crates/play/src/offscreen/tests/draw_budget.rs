@@ -216,6 +216,22 @@ fn six_draw_fixture() -> SelectionFixture {
     }
 }
 
+fn assert_reexpanded_counts(
+    before: worldrunner_render_program::runtime::RuntimeStats,
+    after: worldrunner_render_program::runtime::RuntimeStats,
+) {
+    assert_eq!(
+        after.plans_selected - before.plans_selected,
+        6,
+        "reexpanding after the short drain selects every draw in the two-target segments: {before:?} -> {after:?}"
+    );
+    assert_eq!(
+        after.plans_reused - before.plans_reused,
+        0,
+        "the short drain's truncated tail cannot be reused: {before:?} -> {after:?}"
+    );
+}
+
 fn assert_six_draws(outcome: &FlushOutcome) {
     assert_eq!(
         outcome
@@ -295,16 +311,7 @@ fn unchanged_sync_segments_reuse_every_selection_after_variant_warmup() {
     let reexpanded = host.flush(&fixture.snapshot, &Quad).unwrap();
     let after_reexpanded = host.test_runtime_stats();
     assert!(reexpanded.report.failures.is_empty());
-    assert_eq!(
-        after_reexpanded.plans_selected - before_reexpanded.plans_selected,
-        6,
-        "reexpanding after the short drain selects every draw in the two-target segments: {before_reexpanded:?} -> {after_reexpanded:?}"
-    );
-    assert_eq!(
-        after_reexpanded.plans_reused - before_reexpanded.plans_reused,
-        0,
-        "the short drain's truncated tail cannot be reused: {before_reexpanded:?} -> {after_reexpanded:?}"
-    );
+    assert_reexpanded_counts(before_reexpanded, after_reexpanded);
 }
 
 #[test]

@@ -21,7 +21,7 @@ impl OffscreenHost {
         let mut operations = operations.unwrap_or_else(|| self.empty_segment());
         let before = probe.map(|probe| probe.record(&self.runtime, &mut operations));
         if let Some((dispatch, ordinal)) = dispatch {
-            operations.dispatch(&mut self.runtime, dispatch.request(), ordinal_id(ordinal))?;
+            operations.dispatch(&mut self.runtime, dispatch.request(), ordinal_id(ordinal)?)?;
         }
         let read = wanted.map(|wanted| self.copy_for(wanted, &mut operations));
         let submission = self.enqueue(operations)?;
@@ -113,7 +113,7 @@ impl OffscreenHost {
         let mut pending = Vec::new();
         for (ordinal, (id, handle)) in bound.enumerate() {
             let read =
-                operations.read_runtime_buffer(&self.runtime, handle, ordinal_id(ordinal))?;
+                operations.read_runtime_buffer(&self.runtime, handle, ordinal_id(ordinal)?)?;
             pending.push((id, read));
         }
         let submission = self.enqueue(operations)?;
@@ -150,6 +150,20 @@ impl OffscreenHost {
     }
 }
 
-fn ordinal_id(ordinal: usize) -> u32 {
-    u32::try_from(ordinal).expect("bounded flush work")
+fn ordinal_id(ordinal: usize) -> Result<u32, ProgramError> {
+    u32::try_from(ordinal)
+        .map_err(|_| ProgramError::InvalidAllocation("flush work ordinal exceeds u32"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ordinal_id;
+
+    #[test]
+    fn ordinal_ids_reject_values_outside_the_gpu_id_range() {
+        assert_eq!(ordinal_id(u32::MAX as usize).unwrap(), u32::MAX);
+        if usize::BITS > u32::BITS {
+            assert!(ordinal_id(u32::MAX as usize + 1).is_err());
+        }
+    }
 }

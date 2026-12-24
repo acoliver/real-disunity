@@ -7,7 +7,7 @@ mod tests;
 mod ui_tests;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
     sync::Arc,
 };
 
@@ -151,16 +151,16 @@ impl PlayerTextures {
         sampler: &TextureSampler,
         textures: &mut SpriteTextures,
     ) {
-        let Some(held) = textures.textures.get(&identity) else {
+        let Entry::Occupied(mut entry) = textures.textures.entry(identity) else {
             return;
         };
         let new_sampler = sampler_of_stored_plan(sampler);
-        if held.sampler() == new_sampler {
+        if entry.get().sampler() == new_sampler {
             self.sampler_generations
                 .insert(identity, sampler.generation);
             return;
         }
-        let held = textures.textures.remove(&identity).expect("checked above");
+        let held = entry.remove();
         let rewrapped = Arc::unwrap_or_clone(held).with_sampler(new_sampler);
         textures.textures.insert(identity, Arc::new(rewrapped));
         self.sampler_generations

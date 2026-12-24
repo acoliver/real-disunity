@@ -357,6 +357,7 @@ fn bind_buffers(
             .name
             .resolve(&[])
             .map_err(|_| "BufferName".to_owned())?;
+        let trace_index = trace.buffers.len();
         trace.buffers.push(BufferTrace {
             name: name.to_owned(),
             ..BufferTrace::default()
@@ -370,10 +371,9 @@ fn bind_buffers(
             .bind_dispatch(runtime, snapshot, *buffer, writable(kernel, target))
             .map_err(str::to_owned)?;
         let original = &snapshot.compute_buffers[buffer].contents;
-        let entry = trace.buffers.last_mut().unwrap();
-        entry.id = Some(*buffer);
-        entry.bytes = original.len();
-        entry.nonzero_before = nonzero_words(original);
+        trace.buffers[trace_index].id = Some(*buffer);
+        trace.buffers[trace_index].bytes = original.len();
+        trace.buffers[trace_index].nonzero_before = nonzero_words(original);
         bound.push(BoundResource::buffer(target.set, target.binding, handle));
     }
     Ok(bound)

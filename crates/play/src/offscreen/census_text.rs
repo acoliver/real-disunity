@@ -83,10 +83,7 @@ pub(super) fn constants_filled(rule: &'static str) -> &'static str {
 /// `name: kind`, for a texture global of `name` that holds a texture of `kind`.
 pub(super) fn global_texture(name: &str, kind: &'static str) -> &'static str {
     TEXTS.with_borrow_mut(|texts| {
-        if !texts.globals.contains_key(name) {
-            texts.globals.insert(name.to_owned(), Vec::new());
-        }
-        let held = texts.globals.get_mut(name).expect("inserted above");
+        let held = texts.globals.entry(name.to_owned()).or_default();
         if let Some((_, text)) = held.iter().find(|(held_kind, _)| *held_kind == kind) {
             return *text;
         }

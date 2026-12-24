@@ -5,9 +5,9 @@ use super::resource_edits::large_texture;
 use super::*;
 use crate::presentation::Presentation;
 use crate::renderer::readiness::Streaming;
-use crate::retained::resource_edits::tests::{append, material_on};
+use crate::retained::resource_edits::tests::{append, material_on, mesh, texture};
 use crate::{RetainedHost, RetainedUpdate};
-use worldrunner_render_plan::SceneAppend;
+use worldrunner_render_plan::{SceneAppend, TextureHandle};
 
 struct Budgeted {
     context: GpuContext,
@@ -197,6 +197,146 @@ fn reserved_scene_bytes_equal_the_resident_bytes_through_append_rebuild_append()
     let again = fixture.resident();
     assert!(again > appended);
     assert_eq!(fixture.reserved(), again, "after the append that follows");
+}
+
+/// The handles the next appended texture and mesh get.
+fn next_handles(fixture: &Budgeted) -> (TextureHandle, MeshHandle) {
+    let scene = fixture.host.scene();
+    let raw = |len: usize| u32::try_from(len).unwrap();
+    (
+        TextureHandle::from_raw(raw(scene.resources().textures().len())),
+        MeshHandle::from_raw(raw(scene.geometry().meshes().len())),
+    )
+}
+
+#[test]
+fn replaced_texture_and_mesh_release_their_reservations_on_retire() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let mut fixture = Budgeted::new(256 * 1024 * 1024);
+    let (image, shape) = next_handles(&fixture);
+    fixture
+        .apply(RetainedUpdate::AppendResources(SceneAppend {
+            textures: vec![large_texture()],
+            materials: vec![material_on(image.raw())],
+            meshes: vec![mesh(500)],
+        }))
+        .unwrap();
+    let large = fixture.resident();
+    assert_eq!(fixture.reserved(), large, "after the append");
+
+    fixture
+        .apply(RetainedUpdate::ReplaceTexture {
+            handle: image,
+            texture: texture(120),
+        })
+        .unwrap();
+    assert!(
+        fixture.reserved() > large,
+        "the replaced texture stays reserved until the queue is done with it"
+    );
+    fixture
+        .apply(RetainedUpdate::ReplaceMesh {
+            handle: shape,
+            mesh: mesh(300),
+        })
+        .unwrap();
+    let small = fixture.resident();
+    assert!(small < large);
+    fixture.retire();
+    assert_eq!(
+        fixture.reserved(),
+        small,
+        "after the replaced storage retires"
+    );
+}
+
+#[test]
+fn repeated_replacements_do_not_grow_the_reserved_total() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let mut fixture = Budgeted::new(256 * 1024 * 1024);
+    let (image, shape) = next_handles(&fixture);
+    fixture
+        .apply(RetainedUpdate::AppendResources(SceneAppend {
+            textures: vec![texture(200)],
+            materials: vec![material_on(image.raw())],
+            meshes: vec![mesh(500)],
+        }))
+        .unwrap();
+    let start = fixture.reserved();
+    for round in 0..4 {
+        for (contents, half) in [(large_texture(), 300), (texture(200), 500)] {
+            fixture
+                .apply(RetainedUpdate::ReplaceTexture {
+                    handle: image,
+                    texture: contents,
+                })
+                .unwrap();
+            fixture
+                .apply(RetainedUpdate::ReplaceMesh {
+                    handle: shape,
+                    mesh: mesh(half),
+                })
+                .unwrap();
+            fixture.retire();
+            assert_eq!(fixture.reserved(), fixture.resident(), "round {round}");
+        }
+        assert_eq!(fixture.reserved(), start, "round {round}");
+    }
+}
+
+/// Appends two squares, which share buffers, and returns the first handle and the bytes of one.
+fn append_two_squares(fixture: &mut Budgeted) -> (MeshHandle, u64) {
+    let (_, first) = next_handles(fixture);
+    let before = fixture.resident();
+    fixture
+        .apply(RetainedUpdate::AppendResources(SceneAppend {
+            textures: Vec::new(),
+            materials: Vec::new(),
+            meshes: vec![mesh(500), mesh(250)],
+        }))
+        .unwrap();
+    (first, (fixture.resident() - before) / 2)
+}
+
+/// The device frees the shared buffers of an append when the last of its meshes goes.
+#[test]
+fn a_replaced_mesh_stays_reserved_while_another_mesh_shares_its_buffers() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let mut fixture = Budgeted::new(256 * 1024 * 1024);
+    let (first, square) = append_two_squares(&mut fixture);
+    let appended = fixture.reserved();
+    fixture
+        .apply(RetainedUpdate::ReplaceMesh {
+            handle: first,
+            mesh: mesh(300),
+        })
+        .unwrap();
+    fixture.retire();
+    assert_eq!(
+        fixture.reserved(),
+        appended + square,
+        "the second mesh still reads the shared buffers"
+    );
+}
+
+#[test]
+fn replacing_every_mesh_of_an_append_releases_its_buffers() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let mut fixture = Budgeted::new(256 * 1024 * 1024);
+    let (first, _) = append_two_squares(&mut fixture);
+    let appended = fixture.reserved();
+    for round in 0..3 {
+        for raw in [first.raw(), first.raw() + 1] {
+            fixture
+                .apply(RetainedUpdate::ReplaceMesh {
+                    handle: MeshHandle::from_raw(raw),
+                    mesh: mesh(300),
+                })
+                .unwrap();
+        }
+        fixture.retire();
+        assert_eq!(fixture.reserved(), appended, "round {round}");
+    }
 }
 
 #[test]

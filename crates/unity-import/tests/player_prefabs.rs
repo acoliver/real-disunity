@@ -139,17 +139,7 @@ fn layouts() -> ScriptLayouts {
     ])
 }
 
-fn objects() -> Vec<ObjectData> {
-    let crate_fields = [ptr(0, 12), ptr(0, 50), ptr(0, 40), ptr(1, 99)];
-    let mut crate_behaviour = behaviour(10, 16, "", &[]);
-    let mut level = ObjectWriter::new(false);
-    level.i32(4);
-    crate_behaviour.extend(level.finish());
-    for target in crate_fields {
-        let mut w = ObjectWriter::new(false);
-        w.pptr(target);
-        crate_behaviour.extend(w.finish());
-    }
+fn crate_objects(crate_behaviour: Vec<u8>) -> Vec<ObjectData> {
     vec![
         object(
             &TYPES,
@@ -185,6 +175,11 @@ fn objects() -> Vec<ObjectData> {
             ClassId::MONO_BEHAVIOUR,
             behaviour(0, 18, "main", &[ptr(0, 40), ptr(0, 12)]),
         ),
+    ]
+}
+
+fn unrelated_objects() -> Vec<ObjectData> {
+    vec![
         object(
             &TYPES,
             30,
@@ -217,6 +212,22 @@ fn objects() -> Vec<ObjectData> {
         ),
         object(&TYPES, 50, ClassId::TEXT_ASSET, text_asset()),
     ]
+}
+
+fn objects() -> Vec<ObjectData> {
+    let crate_fields = [ptr(0, 12), ptr(0, 50), ptr(0, 40), ptr(1, 99)];
+    let mut crate_behaviour = behaviour(10, 16, "", &[]);
+    let mut level = ObjectWriter::new(false);
+    level.i32(4);
+    crate_behaviour.extend(level.finish());
+    for target in crate_fields {
+        let mut writer = ObjectWriter::new(false);
+        writer.pptr(target);
+        crate_behaviour.extend(writer.finish());
+    }
+    let mut objects = crate_objects(crate_behaviour);
+    objects.extend(unrelated_objects());
+    objects
 }
 
 fn planned() -> (tempfile::TempDir, ResourcesPlan) {
@@ -373,21 +384,7 @@ fn a_prefab_that_does_not_plan_keeps_its_error_and_the_rest_still_plan() {
     );
 }
 
-fn sprite_prefab(components: Vec<ObjectData>) -> (Json, Json) {
-    let dir = tempfile::tempdir().unwrap();
-    write_file(
-        dir.path(),
-        "globalgamemanagers",
-        &TYPES,
-        Some([7; 16]),
-        vec![object(
-            &TYPES,
-            1,
-            ClassId::RESOURCE_MANAGER,
-            resource_manager(&[("prefabs/crest", 10)]),
-        )],
-        &["resources.assets"],
-    );
+fn sprite_prefab_objects(components: Vec<ObjectData>) -> Vec<ObjectData> {
     let mut all = vec![
         object(
             &TYPES,
@@ -438,6 +435,25 @@ fn sprite_prefab(components: Vec<ObjectData>) -> (Json, Json) {
         game_object("Leaf", &slots),
     ));
     all.extend(components);
+    all
+}
+
+fn sprite_prefab(components: Vec<ObjectData>) -> (Json, Json) {
+    let dir = tempfile::tempdir().unwrap();
+    write_file(
+        dir.path(),
+        "globalgamemanagers",
+        &TYPES,
+        Some([7; 16]),
+        vec![object(
+            &TYPES,
+            1,
+            ClassId::RESOURCE_MANAGER,
+            resource_manager(&[("prefabs/crest", 10)]),
+        )],
+        &["resources.assets"],
+    );
+    let all = sprite_prefab_objects(components);
     write_file(
         dir.path(),
         "resources.assets",

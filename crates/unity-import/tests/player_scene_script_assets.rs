@@ -107,7 +107,7 @@ fn layouts() -> ScriptLayouts {
 
 /// A scene whose root script holds the settings asset 10 twice, the asset 12 and the component
 /// 13; asset 10 names asset 12 and asset 12 names asset 10.
-fn write_player(dir: &Path) {
+fn write_scene(dir: &Path) {
     let game_object = {
         let mut w = ObjectWriter::new(false);
         w.pptrs(&[ptr(0, 3), ptr(0, 4)])
@@ -143,6 +143,9 @@ fn write_player(dir: &Path) {
         ],
         &["sharedassets0.assets"],
     );
+}
+
+fn write_shared_assets(dir: &Path) {
     let settings = |count: i32, next: i64| {
         behaviour(0, ptr(0, 11), &format!("settings {count}"), |w| {
             w.i32(count)
@@ -192,7 +195,8 @@ fn write_player(dir: &Path) {
 
 fn planned_in_dir() -> (tempfile::TempDir, ScenePlan) {
     let dir = tempfile::tempdir().unwrap();
-    write_player(dir.path());
+    write_scene(dir.path());
+    write_shared_assets(dir.path());
     let plan = plan_player_scene(dir.path(), "level0", &layouts()).unwrap();
     (dir, plan)
 }

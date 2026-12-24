@@ -4,19 +4,37 @@ use player_file::{object, ptr, write_file};
 use std::path::Path;
 
 use serde_json::json;
-use worldrunner_unity_import::{CanvasGroupInput, plan::PlanComponent, player_plan::plan_player_scene};
-use worldrunner_unity_serialized::{ClassId, object::PPtr, script_data::ScriptLayouts, write::ObjectWriter};
+use worldrunner_unity_import::{
+    CanvasGroupInput, plan::PlanComponent, player_plan::plan_player_scene,
+};
+use worldrunner_unity_serialized::{
+    ClassId, object::PPtr, script_data::ScriptLayouts, write::ObjectWriter,
+};
 
 const TYPES: [ClassId; 11] = [
-    ClassId::GAME_OBJECT, ClassId::TRANSFORM, ClassId::MONO_BEHAVIOUR,
-    ClassId::MONO_SCRIPT, ClassId::LIGHT, ClassId::TAG_MANAGER, ClassId::CAMERA,
-    ClassId::AUDIO_LISTENER, ClassId::CANVAS_GROUP, ClassId::CANVAS_RENDERER,
+    ClassId::GAME_OBJECT,
+    ClassId::TRANSFORM,
+    ClassId::MONO_BEHAVIOUR,
+    ClassId::MONO_SCRIPT,
+    ClassId::LIGHT,
+    ClassId::TAG_MANAGER,
+    ClassId::CAMERA,
+    ClassId::AUDIO_LISTENER,
+    ClassId::CANVAS_GROUP,
+    ClassId::CANVAS_RENDERER,
     ClassId::RENDER_TEXTURE,
 ];
 
 fn game_object(name: &str, tag: u16, components: &[PPtr]) -> Vec<u8> {
     let mut writer = ObjectWriter::new(false);
-    writer.pptrs(components).unwrap().u32(8).string(name).unwrap().u16(tag).u8(1);
+    writer
+        .pptrs(components)
+        .unwrap()
+        .u32(8)
+        .string(name)
+        .unwrap()
+        .u16(tag)
+        .u8(1);
     writer.finish()
 }
 
@@ -30,14 +48,28 @@ fn transform(owner: i64, father: PPtr, children: &[PPtr]) -> Vec<u8> {
 
 fn light_bytes() -> Vec<u8> {
     let mut writer = ObjectWriter::new(false);
-    writer.pptr(ptr(0, 0)).u8(1).align().i32(0).floats(&[1.0, 0.5, 0.25, 1.0]);
+    writer
+        .pptr(ptr(0, 0))
+        .u8(1)
+        .align()
+        .i32(0)
+        .floats(&[1.0, 0.5, 0.25, 1.0]);
     writer.floats(&[2.0, 12.0, 30.0, 20.0]).floats(&[4.0, 4.0]);
-    writer.i32(0).i32(-1).i32(512).floats(&[0.75, 0.0625, 0.5, 0.25]);
+    writer
+        .i32(0)
+        .i32(-1)
+        .i32(512)
+        .floats(&[0.75, 0.0625, 0.5, 0.25]);
     writer.floats(&[0.0; 16]).u8(0).align();
     writer.pptr(ptr(0, 0)).u8(0).align();
     writer.i32(-1).i32(0).i32(2).i32(0).u8(0).align();
     writer.pptr(ptr(0, 0)).i32(0).u32(0xff).u32(3).i32(2).i32(0);
-    writer.floats(&[1.0, 1.0]).f32(1.5).f32(5_000.0).u8(1).align();
+    writer
+        .floats(&[1.0, 1.0])
+        .f32(1.5)
+        .f32(5_000.0)
+        .u8(1)
+        .align();
     writer.floats(&[0.0; 4]).bytes(&[0, 0, 0]).align();
     writer.i32(0).f32(1.0).u8(0).align();
     writer.finish()

@@ -255,8 +255,7 @@ fn value_layouts() -> ScriptLayouts {
     ])
 }
 
-#[test]
-fn maps_user_tags_and_writes_every_value_kind_as_the_loader_reads_it() {
+fn value_plan() -> worldrunner_unity_import::ScenePlan {
     let dir = tempfile::tempdir().unwrap();
     let mut tags = ObjectWriter::new(false);
     tags.i32(1).string("Enemy").unwrap();
@@ -301,9 +300,20 @@ fn maps_user_tags_and_writes_every_value_kind_as_the_loader_reads_it() {
         ],
         &[],
     );
-    let plan = plan_player_scene(dir.path(), "level0", &value_layouts()).unwrap();
+    plan_player_scene(dir.path(), "level0", &value_layouts()).unwrap()
+}
+
+#[test]
+fn maps_user_tags_and_reports_undefined_tags() {
+    let plan = value_plan();
     let tags: Vec<_> = plan.objects.iter().map(|o| o.tag.as_str()).collect();
     assert_eq!(tags, ["Enemy", "Untagged"]);
+    assert_eq!(plan.differences, ["Child: tag 20005 is not defined"]);
+}
+
+#[test]
+fn writes_every_script_value_kind_as_the_loader_reads_it() {
+    let plan = value_plan();
     let [PlanComponent::Script { fields, .. }] = &plan.objects[0].components[..] else {
         panic!("the root has one script: {:?}", plan.objects[0].components)
     };
@@ -318,7 +328,6 @@ fn maps_user_tags_and_writes_every_value_kind_as_the_loader_reads_it() {
             "shape": Json::Null,
         })
     );
-    assert_eq!(plan.differences, ["Child: tag 20005 is not defined"]);
 }
 
 /// A camera as the player serializes it: perspective, with the viewport, mask, display and
@@ -419,17 +428,19 @@ fn null() -> PPtr {
     ptr(0, 0)
 }
 
-#[test]
-fn plans_a_perspective_camera_and_a_light_with_their_decoded_values() {
-    let plan = plan_rig(
+fn perspective_rig_plan() -> worldrunner_unity_import::ScenePlan {
+    plan_rig(
         camera_bytes(2, null(), 1),
         light_bytes(0, 2, null(), null()),
     )
-    .unwrap();
-    let [
-        PlanComponent::Camera(camera),
-        PlanComponent::Light { enabled, light },
-    ] = &plan.objects[0].components[..]
+    .unwrap()
+}
+
+#[test]
+fn plans_perspective_camera_fields() {
+    let plan = perspective_rig_plan();
+    let [PlanComponent::Camera(camera), PlanComponent::Light { .. }] =
+        &plan.objects[0].components[..]
     else {
         panic!(
             "the rig has a camera and a light: {:?}",
@@ -458,6 +469,21 @@ fn plans_a_perspective_camera_and_a_light_with_their_decoded_values() {
         target_texture: None,
     };
     assert_eq!(*camera, expected);
+}
+
+#[test]
+fn plans_spot_light_fields_and_reports_no_differences() {
+    let plan = perspective_rig_plan();
+    let [
+        PlanComponent::Camera(_),
+        PlanComponent::Light { enabled, light },
+    ] = &plan.objects[0].components[..]
+    else {
+        panic!(
+            "the rig has a camera and a light: {:?}",
+            plan.objects[0].components
+        )
+    };
     let expected = Light3D {
         kind: "Spot".to_owned(),
         color: [1.0, 0.5, 0.25, 1.0],
@@ -482,7 +508,6 @@ fn plans_a_perspective_camera_and_a_light_with_their_decoded_values() {
     assert_eq!(*light, expected);
     assert_eq!(plan.differences, Vec::<String>::new());
 }
-
 #[test]
 fn camera_clear_flags_map_to_the_plan_and_skybox_does_not_fail() {
     let expected = [

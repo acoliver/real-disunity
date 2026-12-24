@@ -52,7 +52,7 @@ struct MeshUsers {
 
 #[derive(Default)]
 pub(crate) struct FrameTracker {
-    entries: Vec<Option<Entry>>,
+    entries: Vec<Entry>,
     free: Vec<usize>,
     by_identity: FxHashMap<u64, usize>,
     /// The last frame's objects in its order, each with the slab slot of its entry.
@@ -76,15 +76,13 @@ fn textures_of(view: &MeshObjectView) -> impl Iterator<Item = u64> + '_ {
     view.slots.iter().map(|slot| slot.texture)
 }
 
-fn entry_mut(entries: &mut [Option<Entry>], slot: usize) -> &mut Entry {
-    entries[slot]
-        .as_mut()
-        .expect("a listed slot holds an entry")
+fn entry_mut(entries: &mut [Entry], slot: usize) -> &mut Entry {
+    &mut entries[slot]
 }
 
 /// Marks the entry at `slot` for placing once in the frame `generation`.
 fn mark(
-    entries: &mut [Option<Entry>],
+    entries: &mut [Entry],
     marked: &mut Vec<(usize, usize)>,
     generation: u64,
     slot: usize,
@@ -224,10 +222,10 @@ impl FrameTracker {
             counted: Counted::Nothing,
         };
         let slot = if let Some(slot) = self.free.pop() {
-            self.entries[slot] = Some(entry);
+            self.entries[slot] = entry;
             slot
         } else {
-            self.entries.push(Some(entry));
+            self.entries.push(entry);
             self.entries.len() - 1
         };
         self.by_identity.insert(view.object, slot);
@@ -314,8 +312,7 @@ impl FrameTracker {
         let mut gone = Vec::new();
         let last = std::mem::take(&mut self.next_order);
         for &(_, slot) in &last {
-            let stale =
-                matches!(&self.entries[slot], Some(entry) if entry.stamp != self.generation);
+            let stale = self.entries[slot].stamp != self.generation;
             if stale {
                 gone.push(self.remove(slot));
             }
@@ -325,15 +322,15 @@ impl FrameTracker {
     }
 
     fn remove(&mut self, slot: usize) -> u64 {
-        let entry = self.entries[slot]
-            .take()
-            .expect("a stale slot holds an entry");
-        self.unindex_view(slot, &entry.view, true, true);
-        self.by_identity.remove(&entry.view.object);
+        let identity = self.entries[slot].view.object;
+        self.unindex_view(slot, &self.entries[slot].view, true, true);
+        self.by_identity.remove(&identity);
         self.unplaced.remove(&slot);
-        self.census.uncount(entry.counted);
+        self.census.uncount(self.entries[slot].counted);
+        self.entries[slot].stamp = self.generation;
+        self.entries[slot].view.slots = std::sync::Arc::from([]);
         self.free.push(slot);
-        entry.view.object
+        identity
     }
 
     /// Marks the objects that must be placed again though their views are the same: the users

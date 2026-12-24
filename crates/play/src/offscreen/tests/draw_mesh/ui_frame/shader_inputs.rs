@@ -52,44 +52,11 @@ fn check_texcoords(file: &str, first: usize) {
     }
 }
 
-#[test]
-fn a_game_material_ui_draw_uses_screen_globals_and_screen_pixel_projection() {
-    let mut world = world();
-    let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
-    let (plan, layers) = plan(vec![quad(
-        Some(material(&world, red)),
-        None,
-        [2., 3., 5., 4.],
-    )]);
-    let frame = UiFrame::new(&plan, &layers, [1280, 720]).unwrap();
-    world
-        .set_global_property(
-            worldrunner_world_simulation::graphics::PropertyValue::Vector(
-                "_ProjectionParams".to_owned(),
-                [1.0, 0.3, 1000.0, 0.001],
-            ),
-        )
-        .unwrap();
-    let mut snapshot = snapshot(&mut world);
-    snapshot.include_materials(&world, [red]);
-    let mut available = available(&snapshot, 1, &[]);
-    let mesh = 1_u64 << 62;
-    available.meshes.insert(mesh);
-    available.sub_meshes.insert(mesh, vec![6]);
-    let adapted = adapt_snapshot(
-        FrameWork {
-            snapshot: &snapshot,
-            ui: Some(&frame),
-            batch: crate::offscreen::UiBatch::Whole,
-        },
-        &available,
-        &Settings {
-            screen: Some([1280, 720]),
-            ..Settings::default()
-        },
-        false,
-        None,
-    );
+fn assert_screen_ui_draw(
+    frame: &UiFrame,
+    layers: &UiLayers,
+    adapted: &super::super::super::frame::Adapted,
+) {
     let draw = adapted
         .frame
         .records
@@ -146,6 +113,47 @@ fn a_game_material_ui_draw_uses_screen_globals_and_screen_pixel_projection() {
     let y_pixels_per_canvas_pixel = view_projection[5].abs() * height * 0.5;
     assert_eq!(x_pixels_per_canvas_pixel.to_bits(), 1.0_f32.to_bits());
     assert_eq!(y_pixels_per_canvas_pixel.to_bits(), 1.0_f32.to_bits());
+}
+
+#[test]
+fn a_game_material_ui_draw_uses_screen_globals_and_screen_pixel_projection() {
+    let mut world = world();
+    let red = flat(&mut world, [1.0, 0.0, 0.0, 1.0]);
+    let (plan, layers) = plan(vec![quad(
+        Some(material(&world, red)),
+        None,
+        [2., 3., 5., 4.],
+    )]);
+    let frame = UiFrame::new(&plan, &layers, [1280, 720]).unwrap();
+    world
+        .set_global_property(
+            worldrunner_world_simulation::graphics::PropertyValue::Vector(
+                "_ProjectionParams".to_owned(),
+                [1.0, 0.3, 1000.0, 0.001],
+            ),
+        )
+        .unwrap();
+    let mut snapshot = snapshot(&mut world);
+    snapshot.include_materials(&world, [red]);
+    let mut available = available(&snapshot, 1, &[]);
+    let mesh = 1_u64 << 62;
+    available.meshes.insert(mesh);
+    available.sub_meshes.insert(mesh, vec![6]);
+    let adapted = adapt_snapshot(
+        FrameWork {
+            snapshot: &snapshot,
+            ui: Some(&frame),
+            batch: crate::offscreen::UiBatch::Whole,
+        },
+        &available,
+        &Settings {
+            screen: Some([1280, 720]),
+            ..Settings::default()
+        },
+        false,
+        None,
+    );
+    assert_screen_ui_draw(&frame, &layers, &adapted);
 }
 
 #[test]

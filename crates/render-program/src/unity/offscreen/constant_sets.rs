@@ -21,6 +21,8 @@ pub(super) struct DerivedSets {
     dots: Option<PropertySet>,
     /// Whether the batch's set holds only values that no global can change.
     dots_fixed: bool,
+    /// Whether visibility derives its main-light bit from the globals.
+    dots_reads_globals: bool,
 }
 
 /// The slots of a stack below the batch's: the layers, then the sizes of the textures.
@@ -54,10 +56,17 @@ impl DerivedSets {
             ),
             None => false,
         };
+        let dots_reads_globals = dots.is_some_and(|dots| {
+            matches!(
+                dots.uniform_overrides(buffer),
+                Ok(UniformOverrides::Visibility)
+            ) && layers.above_globals().value("unity_LightData").is_none()
+        });
         Ok(Self {
             texel_sizes,
             dots: derived,
             dots_fixed,
+            dots_reads_globals,
         })
     }
 
@@ -75,6 +84,7 @@ impl DerivedSets {
             sets,
             values: start..end,
             above_globals: usize::from(!self.dots_fixed)..1 + globals,
+            dots_reads_globals: self.dots_reads_globals,
         }
     }
 }
@@ -84,6 +94,7 @@ pub(super) struct SetStack<'a> {
     sets: [&'a PropertySet; MAX_DRAW_LAYERS + 2],
     values: Range<usize>,
     above_globals: Range<usize>,
+    dots_reads_globals: bool,
 }
 
 impl SetStack<'_> {
@@ -94,7 +105,9 @@ impl SetStack<'_> {
     /// Whether the globals, or a layer below them, can supply a member of `buffer`, so that
     /// a change of a global value can change the packed bytes.
     pub(super) fn reads_globals(&self, buffer: &BufferLayout) -> bool {
-        let above = &self.sets[self.above_globals.clone()];
-        member_names(buffer).any(|name| name.is_none_or(|name| lookup(above, name).is_none()))
+        self.dots_reads_globals || {
+            let above = &self.sets[self.above_globals.clone()];
+            member_names(buffer).any(|name| name.is_none_or(|name| lookup(above, name).is_none()))
+        }
     }
 }

@@ -9,7 +9,8 @@
 //! - the metadata blocks, whose members `unity_DOTSInstancing<type><size>_Metadata<property>` each
 //!   hold one word: the game's word for `<property>`, copied as it is;
 //! - the visibility block, a struct array `unity_DOTSVisibleInstances` whose element `k` holds in
-//!   `VisibleData.x` the index of the instance the draw's instance `k` shows;
+//!   `VisibleData.x` the index of the instance the draw's instance `k` shows and in `VisibleData.w`
+//!   bit 16 when the draw has a nonzero main-light factor;
 //! - the block `unity_DOTSInstanceGlobalValues`, whose member `unity_DOTS_<name>` holds the value
 //!   the variant reads for the builtin `unity_<name>` (the ambient spherical harmonics and the
 //!   reflection decode) when the batch gives no per-instance value for it: the value the
@@ -111,10 +112,12 @@ impl<'a> DotsDraw<'a> {
         let mut set = PropertySet::new();
         match self.uniform_overrides(layout)? {
             UniformOverrides::Visibility => {
+                let lit = lookup(layers, "unity_LightData")
+                    .is_some_and(|value| matches!(value, PropertyValue::Vector(vector) if vector[2] != 0.0));
                 let indexes = self
                     .indexes(capacity(layout)?)
                     .iter()
-                    .map(|index| [index.cast_signed(), 0, 0, 0])
+                    .map(|index| [index.cast_signed(), 0, 0, if lit { 16 } else { 0 }])
                     .collect();
                 set.set(VISIBLE_MEMBER, PropertyValue::IntVectorArray(indexes));
             }

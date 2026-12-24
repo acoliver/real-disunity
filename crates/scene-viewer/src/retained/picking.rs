@@ -8,7 +8,7 @@ use std::{
     },
 };
 use worldrunner_camera::ResolvedView;
-use worldrunner_render_plan::{PickIndex, RenderScene, SceneObject};
+use worldrunner_render_plan::{PickIndex, PickTables, SceneObject};
 
 /// A geometric hit against the last presented (or windowless captured) generation.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -19,16 +19,16 @@ pub struct RetainedPickHit {
 
 /// What the displayed frame can be asked about.
 struct Snapshot {
-    scene: Arc<RenderScene>,
+    tables: PickTables,
     objects: BTreeMap<ObjectId, SceneObject>,
     visible: BTreeMap<ObjectId, bool>,
-    /// Shared with the next presentation when it changes neither scene nor objects.
+    /// Shared with the next presentation when it changes neither tables nor objects.
     index: Arc<LazyIndex>,
     view: ResolvedView,
     generation: u64,
 }
 
-/// Spatial index of one scene and object table, built by the first pick that needs it so a
+/// Spatial index of one set of tables and objects, built by the first pick that needs it so a
 /// presentation nobody picks against costs nothing.
 #[derive(Default)]
 struct LazyIndex {
@@ -37,17 +37,10 @@ struct LazyIndex {
 }
 
 impl LazyIndex {
-    fn get(
-        &self,
-        snapshot_scene: &RenderScene,
-        objects: &BTreeMap<ObjectId, SceneObject>,
-    ) -> &PickIndex {
+    fn get(&self, tables: &PickTables, objects: &BTreeMap<ObjectId, SceneObject>) -> &PickIndex {
         self.built.get_or_init(|| {
             self.builds.fetch_add(1, Ordering::Relaxed);
-            PickIndex::new(
-                snapshot_scene,
-                objects.iter().map(|(&id, &object)| (id, object)),
-            )
+            PickIndex::new(tables, objects.iter().map(|(&id, &object)| (id, object)))
         })
     }
 }
@@ -56,7 +49,8 @@ impl LazyIndex {
 /// the previous presentation into it, so a frame's cost follows its edits and not the scene.
 #[derive(Default)]
 pub(super) struct Picking {
-    scene: Option<Arc<RenderScene>>,
+    /// Tables only: holding the scene would make the next texture edit copy every texture.
+    tables: Option<PickTables>,
     objects: BTreeMap<ObjectId, SceneObject>,
     visible: BTreeMap<ObjectId, bool>,
     since_presented_visible: BTreeMap<ObjectId, bool>,
@@ -77,10 +71,10 @@ impl Picking {
 
     pub(super) fn initialize(
         &mut self,
-        scene: Arc<RenderScene>,
+        tables: PickTables,
         objects: &BTreeMap<ObjectId, SceneObject>,
     ) {
-        self.scene = Some(scene);
+        self.tables = Some(tables);
         self.objects = objects.clone();
         self.visible.clear();
         self.since_presented.clear();
@@ -96,9 +90,9 @@ impl Picking {
         &self.visible
     }
 
-    pub(super) fn publish(&mut self, update: RetainedUpdate, scene: Option<Arc<RenderScene>>) {
-        if scene.is_some() {
-            self.scene = scene;
+    pub(super) fn publish(&mut self, update: RetainedUpdate, tables: Option<PickTables>) {
+        if tables.is_some() {
+            self.tables = tables;
         }
         match update {
             RetainedUpdate::Add { id, object } => {
@@ -153,15 +147,15 @@ impl Picking {
     }
 
     pub(super) fn present(&mut self, view: &ResolvedView, generation: u64) {
-        let scene = self.scene.clone().expect("resolved initial scene");
+        let tables = self.tables.clone().expect("resolved initial scene");
         let edited = !self.since_presented.is_empty() || !self.since_presented_visible.is_empty();
         let (mut objects, mut visible, reusable) = match self.presented.take() {
             Some(previous) => {
-                let same_scene = Arc::ptr_eq(&previous.scene, &scene);
+                let same_tables = previous.tables.shares_tables(&tables);
                 (
                     previous.objects,
                     previous.visible,
-                    same_scene.then_some(previous.index),
+                    same_tables.then_some(previous.index),
                 )
             }
             None => (self.objects.clone(), self.visible.clone(), None),
@@ -179,7 +173,7 @@ impl Picking {
             .filter(|_| !edited)
             .unwrap_or_else(|| self.new_index());
         self.presented = Some(Snapshot {
-            scene,
+            tables,
             objects,
             visible,
             index,
@@ -228,11 +222,11 @@ impl RetainedHost {
             .view
             .screen_ray(glam::DVec2::from_array(point).as_vec2())
             .ok()?;
-        let index = snapshot.index.get(&snapshot.scene, &snapshot.objects);
+        let index = snapshot.index.get(&snapshot.tables, &snapshot.objects);
         let mut visible_include =
             |id| snapshot.visible.get(&id).copied().unwrap_or(true) && include(id);
         let hit = snapshot
-            .scene
+            .tables
             .pick_indexed(ray, index, &mut visible_include)?;
         snapshot
             .view

@@ -271,9 +271,7 @@ fn retained_play_delivers_mouse_down_to_the_world_pick_fixture() {
 /// under the update's `game_loop`. The exclusive contribution of a span counts the nested spans
 /// it covers, so summing the exclusive times of one level of the nesting adds back to the
 /// update's own measured wall.
-#[test]
-fn the_script_advance_through_the_real_host_reports_host_advance_under_the_update() {
-    let _turn = fixture_turn();
+fn start_host_advance() -> (RetainedHost, PlayerRetainedDriver) {
     let window = PlayerWindow {
         title: "host advance".into(),
         size: [64, 64],
@@ -306,6 +304,29 @@ fn the_script_advance_through_the_real_host_reports_host_advance_under_the_updat
     .unwrap();
     let scene = SceneTables::initial_scene(None).unwrap();
     let mut viewer = RetainedHost::new(scene, options).unwrap();
+    (viewer, driver)
+}
+
+fn run_host_advance_update(viewer: &mut RetainedHost, driver: &mut PlayerRetainedDriver) {
+    CpuProfile::start_updates();
+    CpuProfile::start_update(0);
+    driver
+        .step(
+            viewer,
+            &RetainedTick {
+                frame: 0,
+                elapsed: Duration::ZERO,
+                dt: Duration::from_millis(10),
+            },
+        )
+        .unwrap();
+    CpuProfile::complete_update();
+}
+
+#[test]
+fn the_script_advance_through_the_real_host_reports_host_advance_under_the_update() {
+    let _turn = fixture_turn();
+    let (mut viewer, mut driver) = start_host_advance();
     // One update, as the window loop makes it: the script decides the frame, and the frame runs
     // through the driver's own step, which opens `game_loop` around the script's advance. The
     // profile must be dropped before the host unloads, so the run is closed while it lives.
@@ -349,20 +370,7 @@ fn the_script_advance_through_the_real_host_reports_host_advance_under_the_updat
         );
     })
     .expect("the test thread owns the CPU profile");
-    CpuProfile::start_updates();
-    CpuProfile::start_update(0);
-    let dt = Duration::from_millis(10);
-    driver
-        .step(
-            &mut viewer,
-            &RetainedTick {
-                frame: 0,
-                elapsed: Duration::ZERO,
-                dt,
-            },
-        )
-        .unwrap();
-    CpuProfile::complete_update();
+    run_host_advance_update(&mut viewer, &mut driver);
     drop(profile);
     drop(driver);
     drop(viewer);

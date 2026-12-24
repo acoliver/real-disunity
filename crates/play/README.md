@@ -308,7 +308,7 @@ The evidence is an Old World RomeTurn42 run, frame 16 (board 133, posts 3214, 32
 With forward depth (clear 1, `ZTest LEqual` as `LessEqual`), every camera texture held one value across the screen: the normals were exactly (0, 0, -1, 0) and the depth 0.0076.
 With reversed depth and the request field declaring it to the managed side, the normals varied across the screen (mean z -0.99) and real geometry won the depth test.
 
-`_ZBufferParams` is the projection's near and far planes as `(f/n - 1, 1, (f/n - 1)/f, 1/f)`, the reversed-depth pair, and `unity_MatrixInvV` is the inverse of `unity_MatrixV` (see `builtins` for the captured run's evidence and for what is still left missing). `glstate_matrix_projection` shares `unity_MatrixVP`'s reversed depth. It also shares its clip Y for a camera whose destination is a render texture or explicit target buffers, and keeps OpenGL's clip Y for a presenting camera. Intermediate attachments do not change the camera's convention. Both context and command-buffer camera setup capture the destination when called. Command-buffer setup preserves the existing attachments and `CameraTarget` binding. Both destinations store color and depth bottom first and use `_ProjectionParams.x = -1` for screen-space sampling.
+`_ZBufferParams` is the projection's near and far planes as `(f/n - 1, 1, (f/n - 1)/f, 1/f)`, the reversed-depth pair, and `unity_MatrixInvV` is the inverse of `unity_MatrixV` (see `builtins` for the captured run's evidence and for what is still left missing). `glstate_matrix_projection` shares `unity_MatrixVP`'s reversed depth. It also shares its clip Y, for every camera: one that renders to a texture and one that presents to the screen get the same matrix. Command-buffer setup preserves the existing attachments and `CameraTarget` binding. Render textures and the screen both store color and depth bottom first and use `_ProjectionParams.x = -1` for screen-space sampling.
 A depth clear record maps its value d to 1 - d, so a record that clears to 1 stores 0.
 A windowed player run (`--size`, `--capture` or `--key`) draws the same way.
 
@@ -793,8 +793,7 @@ come from a cull of the exact camera component, the culling mask must admit the 
 GameObject layer, and the queue range must include the span's effective material queue. The
 last matching draw in the frame wins, including draws drained by a synchronous flush. Each
 span uses the globals and keywords from the selected draw. A visible camera span without a
-matching list refuses the frame and names the camera. Screen Space - Overlay spans use
-frame-end globals at the frame tail, even when the canvas names an event camera.
+matching list refuses the frame and names the camera. Screen Space - Overlay spans use the globals at the last drawn UI overlay renderer list whose subset includes `UIToolkit_UGUI`. With no such list they use frame-end globals. Synchronous prefixes retain the globals from their last overlay list until the final batch; a final-batch list supersedes the prefix capture.
 
 The atlas is cleared once. Consecutive, non-overlapping runs at the same draw position share a
 scratch pass. Each pass copies its run rectangles from the atlas into scratch before drawing

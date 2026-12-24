@@ -1,4 +1,5 @@
 use super::SubmissionAuthority;
+use crate::PoisonedMutexGuard;
 use std::{
     any::Any,
     marker::PhantomData,
@@ -31,7 +32,7 @@ pub struct FrameLease(Arc<State>);
 impl std::fmt::Debug for FrameLease {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FrameLease")
-            .field("active", &*self.0.active.lock().unwrap())
+            .field("active", &*self.0.active.lock().into_inner_or_poison())
             .field("last_submission", &self.last_submission())
             .finish_non_exhaustive()
     }
@@ -60,7 +61,7 @@ impl<T: Send + 'static> FrameOwner<T> {
         self.lease.clone()
     }
     pub fn retire(&mut self) -> Result<T, LeaseError> {
-        let mut active = self.lease.0.active.lock().unwrap();
+        let mut active = self.lease.0.active.lock().into_inner_or_poison();
         if !*active {
             return Err(LeaseError::Expired);
         }
@@ -69,17 +70,19 @@ impl<T: Send + 'static> FrameOwner<T> {
         {
             return Err(LeaseError::Busy);
         }
-        *active = false;
-        Ok(self
+        // Keep active true until we have moved the owner's value out under the same lock.
+        let owner = self
             .lease
             .0
             .owner
             .downcast_ref::<Mutex<Option<T>>>()
-            .expect("owner type")
+            .ok_or(LeaseError::Expired)?
             .lock()
-            .unwrap()
+            .into_inner_or_poison()
             .take()
-            .expect("active owner"))
+            .ok_or(LeaseError::Expired)?;
+        *active = false;
+        Ok(owner)
     }
 }
 impl<T: Send + 'static> FrameOwner<T> {
@@ -115,12 +118,12 @@ impl<T: Send + 'static> FrameOwner<T> {
 }
 impl<T: Send + 'static> Drop for FrameOwner<T> {
     fn drop(&mut self) {
-        *self.lease.0.active.lock().unwrap() = false;
+        *self.lease.0.active.lock().into_inner_or_poison() = false;
     }
 }
 impl FrameLease {
     pub fn check(&self) -> Result<(), LeaseError> {
-        if *self.0.active.lock().unwrap() {
+        if *self.0.active.lock().into_inner_or_poison() {
             Ok(())
         } else {
             Err(LeaseError::Expired)
@@ -136,7 +139,7 @@ impl FrameLease {
         if !self.0.authority.same_authority(authority) {
             return Err(LeaseError::ForeignAuthority);
         }
-        let active = self.0.active.lock().unwrap();
+        let active = self.0.active.lock().into_inner_or_poison();
         if !*active {
             return Err(LeaseError::Expired);
         }

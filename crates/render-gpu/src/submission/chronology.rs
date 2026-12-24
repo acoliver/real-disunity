@@ -518,14 +518,8 @@ fn fail<T>(
     Err(error)
 }
 
-/// Arm a recorder only around a fallible body for the exact current Preparing transaction.
-pub fn record<T, E>(
-    publications: &Publications,
-    encoder: &mut wgpu::CommandEncoder,
-    max_events: usize,
-    body: impl FnOnce(&mut wgpu::CommandEncoder, &mut Recorder) -> Result<T, E>,
-) -> RecordResult<T, E> {
-    let nested = ACTIVE_SCOPE.with(|active| {
+fn reject_nested_scope() -> bool {
+    ACTIVE_SCOPE.with(|active| {
         let active = active.borrow();
         if let Some(outer_scope) = active.as_ref() {
             let outer_failure = &outer_scope.state.failure;
@@ -536,21 +530,50 @@ pub fn record<T, E>(
         } else {
             false
         }
-    });
-    if nested {
-        return Err(RunError::Start(RecorderError::Nested));
-    }
+    })
+}
+
+fn check_transaction(
+    publications: &Publications,
+    encoder: &wgpu::CommandEncoder,
+) -> Result<u64, RecorderError> {
     if publications.status() != TransactionStatus::Preparing {
-        return Err(RunError::Start(RecorderError::WrongPhase));
+        return Err(RecorderError::WrongPhase);
     }
     let encoder_id = encoder_identity(encoder);
-    let current = Publications::for_encoder(encoder)
-        .map_err(|_| RunError::Start(RecorderError::ForeignEncoder))?;
+    let current = Publications::for_encoder(encoder).map_err(|_| RecorderError::ForeignEncoder)?;
     if !current.same_transaction(publications)
         || !current.authority().same_authority(publications.authority())
     {
-        return Err(RunError::Start(RecorderError::ForeignTransaction));
+        return Err(RecorderError::ForeignTransaction);
     }
+    Ok(encoder_id)
+}
+
+fn close_recorder(
+    recorder: &mut Recorder,
+    publications: &Publications,
+    encoder: &wgpu::CommandEncoder,
+) -> Result<Vec<Event>, RecorderError> {
+    let _ = recorder.authenticate(publications, encoder);
+    match recorder.failure.get() {
+        Some(error) => Err(error),
+        None if recorder.pending_emissions.get() != 0 => Err(RecorderError::IncompleteEmission),
+        None => Ok(std::mem::take(&mut *recorder.shared_events.borrow_mut())),
+    }
+}
+
+/// Arm a recorder only around a fallible body for the exact current Preparing transaction.
+pub fn record<T, E>(
+    publications: &Publications,
+    encoder: &mut wgpu::CommandEncoder,
+    max_events: usize,
+    body: impl FnOnce(&mut wgpu::CommandEncoder, &mut Recorder) -> Result<T, E>,
+) -> RecordResult<T, E> {
+    if reject_nested_scope() {
+        return Err(RunError::Start(RecorderError::Nested));
+    }
+    let encoder_id = check_transaction(publications, encoder).map_err(RunError::Start)?;
     let scope = NEXT_SCOPE
         .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
             value.checked_add(1)
@@ -592,16 +615,6 @@ pub fn record<T, E>(
     };
     match body(encoder, &mut recorder) {
         Err(error) => Err(RunError::Body(error)),
-        Ok(value) => {
-            let _ = recorder.authenticate(publications, encoder);
-            let close = match recorder.failure.get() {
-                Some(error) => Err(error),
-                None if recorder.pending_emissions.get() != 0 => {
-                    Err(RecorderError::IncompleteEmission)
-                }
-                None => Ok(std::mem::take(&mut *recorder.shared_events.borrow_mut())),
-            };
-            Ok((value, close))
-        }
+        Ok(value) => Ok((value, close_recorder(&mut recorder, publications, encoder))),
     }
 }

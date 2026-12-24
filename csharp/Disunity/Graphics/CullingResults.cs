@@ -26,6 +26,9 @@ public struct CullingResults : IEquatable<CullingResults>
     /// <summary>The casters the shadow queries ask about, or null for the default value.</summary>
     internal ShadowCasterSet? Casters;
 
+    /// <summary>The splits shadow lists take and each light's position among them, or null for the default value.</summary>
+    internal ShadowSplitPositions? ShadowSplits;
+
     /// <summary>The visible lights. The array stays valid while this result, or a copy of it, is reachable; do not dispose it.</summary>
     public readonly NativeArray<VisibleLight> visibleLights => Lights?.AsNativeArray() ?? default;
     public readonly NativeArray<VisibleLight> visibleOffscreenVertexLights => default;

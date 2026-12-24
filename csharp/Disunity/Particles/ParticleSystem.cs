@@ -35,8 +35,9 @@ namespace UnityEngine;
 /// <para>The native component marks the object; settings and particles live on the managed component. A clone copies
 /// the settings and none of the runtime state, which is the engine's choice: it has no particles, is stopped at time
 /// 0 and has random numbers of its own. A new system is stopped at time 0 too. With <c>main.playOnAwake</c> set, a
-/// system starts when its object goes from inactive to active in the hierarchy, which an active clone's object does,
-/// and stops when the object goes inactive. Adding it to an active object does not start it. It requires a
+/// system starts when its object goes from inactive to active in the hierarchy, which an active clone's object does.
+/// Going inactive always stops it and clears its particles, including when a parent goes
+/// inactive. Adding it to an active object does not start it. It requires a
 /// <see cref="ParticleSystemRenderer"/>, which <see cref="GameObject.AddComponent(Type)"/> adds first.</para>
 /// </summary>
 [RequireComponent(typeof(ParticleSystemRenderer))]

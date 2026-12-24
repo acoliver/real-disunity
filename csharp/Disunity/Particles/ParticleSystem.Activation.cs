@@ -2,7 +2,7 @@ using Disunity.Hosting;
 
 namespace UnityEngine;
 
-/// <summary>Play on awake: a system starts when its object goes from inactive to active in the hierarchy.</summary>
+/// <summary>An inactive object stops and clears its system; play on awake controls whether activation starts it.</summary>
 public sealed partial class ParticleSystem
 {
     // Whether the object was active in the hierarchy when last looked at. A clone does not copy it.
@@ -40,8 +40,12 @@ public sealed partial class ParticleSystem
         var active = gameObject.activeInHierarchy;
         if (active == _seenActive) return;
         _seenActive = active;
-        if (!main.playOnAwake) return;
-        if (active) StartPlaying();
-        else _state = PlayState.Stopped;
+        if (!active)
+        {
+            _state = PlayState.Stopped;
+            _particles.Clear();
+            return;
+        }
+        if (main.playOnAwake) StartPlaying();
     }
 }

@@ -15,7 +15,14 @@ internal static class PlayerShaders
             asset.TryGetProperty("file", out var file) ? file.GetString() : null, asset.TryGetProperty("path_id", out var pathId) ? pathId.GetInt64() : 0);
 
     private static ShaderDeclaration Declaration(JsonElement asset) => new(asset.Int("render_queue"), asset.Int("pass_count"), asset.Int("subshader_count"), PassNames(asset),
-        asset.GetProperty("tags").EnumerateArray().Select(tag => KeyValuePair.Create(tag[0].GetString() ?? "", tag[1].GetString() ?? "")).ToArray(), asset.Str("fallback"));
+        asset.GetProperty("tags").EnumerateArray().Select(tag => KeyValuePair.Create(tag[0].GetString() ?? "", tag[1].GetString() ?? "")).ToArray(), asset.Str("fallback"), KeywordNames: KeywordNames(asset));
+
+    private static string[]? KeywordNames(JsonElement asset)
+    {
+        return asset.TryGetProperty("keyword_names", out var keywords)
+            ? keywords.EnumerateArray().Select(name => name.GetString() ?? "").ToArray()
+            : null;
+    }
 
     /// <summary>The names of the first sub-shader's passes in order, as many as <c>pass_count</c> says; a plan that disagrees with
     /// itself is refused.</summary>

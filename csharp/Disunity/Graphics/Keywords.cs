@@ -51,22 +51,29 @@ public readonly struct LocalKeyword : IEquatable<LocalKeyword>
     public static bool operator !=(LocalKeyword lhs, LocalKeyword rhs) => !lhs.Equals(rhs);
 }
 
-/// <summary>The keywords a shader declares. A shader's keyword table is not available, so the lists throw
-/// <see cref="NotSupportedException"/>; a Shader hands out no space, so only a default space exists.</summary>
+/// <summary>The keywords a shader declares, in declaration order.</summary>
 public readonly struct LocalKeywordSpace : IEquatable<LocalKeywordSpace>
 {
-    public LocalKeyword[] keywords => throw Unsupported(nameof(keywords));
-    public string[] keywordNames => throw Unsupported(nameof(keywordNames));
-    public uint keywordCount => throw Unsupported(nameof(keywordCount));
-    public LocalKeyword FindKeyword(string name) => throw Unsupported(nameof(FindKeyword));
+    private readonly Shader? _shader;
+    private readonly string[]? _names;
 
-    public override bool Equals(object? o) => o is LocalKeywordSpace;
-    public bool Equals(LocalKeywordSpace rhs) => true;
-    public override int GetHashCode() => 0;
-    public static bool operator ==(LocalKeywordSpace lhs, LocalKeywordSpace rhs) => true;
-    public static bool operator !=(LocalKeywordSpace lhs, LocalKeywordSpace rhs) => false;
+    internal LocalKeywordSpace(Shader shader, string[] names) => (_shader, _names) = (shader, names.ToArray());
 
-    private static NotSupportedException Unsupported(string member) => new($"LocalKeywordSpace.{member} is not supported yet: the engine has no shader keyword tables");
+    public LocalKeyword[] keywords => (_names ?? []).Select(name => new LocalKeyword(_shader!, name)).ToArray();
+    public string[] keywordNames => (_names ?? []).ToArray();
+    public uint keywordCount => (uint)(_names?.Length ?? 0);
+
+    public LocalKeyword FindKeyword(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return _names?.Contains(name, StringComparer.Ordinal) == true ? new LocalKeyword(_shader!, name) : default;
+    }
+
+    public override bool Equals(object? o) => o is LocalKeywordSpace other && Equals(other);
+    public bool Equals(LocalKeywordSpace rhs) => ReferenceEquals(_shader, rhs._shader) && (_shader is not null || _names is null && rhs._names is null);
+    public override int GetHashCode() => _shader is null ? 0 : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(_shader);
+    public static bool operator ==(LocalKeywordSpace lhs, LocalKeywordSpace rhs) => lhs.Equals(rhs);
+    public static bool operator !=(LocalKeywordSpace lhs, LocalKeywordSpace rhs) => !lhs.Equals(rhs);
 }
 
 /// <summary>The second-order spherical harmonics of a light probe: 9 coefficients for each of red, green and blue.</summary>

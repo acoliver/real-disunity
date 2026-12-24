@@ -39,6 +39,8 @@ mod lent_terrain_budget;
 mod lent_terrain_game;
 #[path = "game_passes/level_import.rs"]
 mod level_import;
+#[path = "game_passes/level_reducer.rs"]
+mod level_reducer;
 #[path = "game_passes/lighting.rs"]
 mod lighting;
 #[path = "game_passes/mips.rs"]

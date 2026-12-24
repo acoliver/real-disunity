@@ -58,6 +58,7 @@ mod environment;
 mod frame_start;
 mod lent;
 mod level_import;
+mod level_reducer;
 mod occlusion;
 mod pass_target;
 mod plan;
@@ -94,6 +95,9 @@ pub use environment::FrameEnvironment;
 pub use environment::FrameEnvironmentHandle;
 pub use lent::FrameInputError;
 pub use level_import::LevelAccess;
+pub use level_reducer::{
+    LevelReducer, LevelReducerError, ReduceKernel, ReduceRequest, ReducedLevel,
+};
 pub use occlusion::FrameOcclusion;
 pub use occlusion::FrameOcclusionHandle;
 pub use occlusion::OcclusionDepth;

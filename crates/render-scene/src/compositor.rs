@@ -153,6 +153,7 @@ pub(crate) use game::declaring_stock;
 pub use game::prepass_writes_frame_depth;
 #[cfg(test)]
 pub(crate) use game::terrain_probe;
+pub use game::{LevelReducer, LevelReducerError, ReduceKernel, ReduceRequest, ReducedLevel};
 pub use output::FrameProfile;
 pub(crate) use stock_plan::SceneInputs;
 pub use stock_plan::StockPlanStatistics;

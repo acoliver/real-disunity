@@ -13,4 +13,5 @@ internal enum DeclarationOrigin
 /// order and the name of the fallback shader (the empty string for none). A count, the names, the tags or the fallback left
 /// out are unknown.</summary>
 internal sealed record ShaderDeclaration(int RenderQueue, int? PassCount, int? SubshaderCount, IReadOnlyList<string>? PassNames = null,
-    IReadOnlyList<KeyValuePair<string, string>>? Tags = null, string? Fallback = null, DeclarationOrigin Origin = DeclarationOrigin.Plan);
+    IReadOnlyList<KeyValuePair<string, string>>? Tags = null, string? Fallback = null, DeclarationOrigin Origin = DeclarationOrigin.Plan,
+    IReadOnlyList<string>? HdrColors = null);

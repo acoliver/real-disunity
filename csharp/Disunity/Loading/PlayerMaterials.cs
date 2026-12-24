@@ -8,7 +8,7 @@ namespace Disunity.Hosting;
 /// "disabled_passes", "floats" [[name, value]], "ints", "colors" [[name, [r, g, b, a]]], "vectors" [[name, [x, y, z, w]]] (optional), "textures" [{"name", "texture"
 /// (asset index or null), "unsent" (true for a texture the plan did not build; it is not a null slot), "scale", "offset"}]}</c>. The material is <c>new Material(shader)</c> with the planned values
 /// set through the public setters: a color as authored (gamma), which <see cref="Material.SetColor(string, Color)"/> converts to linear in a
-/// linear color space unless the shader declares the color with flag 0x10, and a vector as it is. A material stores both in one list; the plan carries the properties its shader declares as
+/// linear color space unless the shader declares the color with <see cref="ShaderPropertyFlags.HDR"/>, and a vector as it is. A material stores both in one list; the plan carries the properties its shader declares as
 /// colors apart, and every other saved property, one the shader declares as a vector or reads without declaring, is a vector sent as
 /// saved. A material without a shader (none, or one that did not plan, which the plan lists
 /// as a difference) gets the shader named <c>Hidden/InternalErrorShader</c> (the engine's choice of fallback: queue 2000, one pass, no tags and no fallback shader of its own). Nothing

@@ -665,6 +665,7 @@ impl ResourcePlanner {
                 fallback: decl.fallback,
                 file: decl.file,
                 path_id: decl.path_id,
+                hdr_colors: decl.hdr_colors.into_iter().collect(),
             },
             Err(error) => {
                 let (file, path_id) = key;

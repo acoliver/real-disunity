@@ -118,6 +118,7 @@ pub enum ResourceAsset {
         fallback: String,
         file: String,
         path_id: i64,
+        hdr_colors: Vec<String>,
     },
     /// A shader the planner could not decode, with the reason loading it reports.
     UnplannedShader { error: String },

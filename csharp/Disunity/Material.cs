@@ -116,8 +116,13 @@ public partial class Material : Object
         get => _shader;
         set
         {
+            ArgumentNullException.ThrowIfNull(value);
+            var previous = _shader;
+            if (previous is not null)
+                foreach (var id in _properties.MaterialColors)
+                    _properties.ChangeMaterialColorSpace(id, previous.HasHdrColor(id), value.HasHdrColor(id));
             _shader = value;
-            if (_world.IsCurrent && value is { } own && own) WorldGraphics.WriteMaterialShader(_world, own.WorldLink);
+            if (_world.IsCurrent && value) WorldGraphics.WriteMaterialShader(_world, value.WorldLink);
         }
     }
 

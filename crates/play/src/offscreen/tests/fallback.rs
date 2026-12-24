@@ -144,7 +144,10 @@ fn flagged_colour_defaults_stay_as_declared_while_unflagged_defaults_convert() {
     let linear = declared_fill(&shader).in_colour_space(true);
     assert_eq!(
         linear.values[0],
-        ("_FogColor2".to_owned(), PropertyValue::Vector([0.1703, 0.2712, 0.4057, 1.0]))
+        (
+            "_FogColor2".to_owned(),
+            PropertyValue::Vector([0.1703, 0.2712, 0.4057, 1.0])
+        )
     );
     let PropertyValue::Vector(unflagged) = linear.values[1].1 else {
         panic!("unflagged colour is a vector");
@@ -152,7 +155,10 @@ fn flagged_colour_defaults_stay_as_declared_while_unflagged_defaults_convert() {
     assert!((unflagged[1] - 0.8391).abs() < 0.001, "{unflagged:?}");
     assert_eq!(
         declared_fill(&shader).in_colour_space(false).values[0],
-        ("_FogColor2".to_owned(), PropertyValue::Vector([0.1703, 0.2712, 0.4057, 1.0]))
+        (
+            "_FogColor2".to_owned(),
+            PropertyValue::Vector([0.1703, 0.2712, 0.4057, 1.0])
+        )
     );
 }
 

@@ -24,6 +24,7 @@ public sealed partial class Shader : Object
 
     private int? _renderQueue, _passCount, _subshaderCount, _maximumLod;
     private string[]? _passNames;
+    private HashSet<int>? _hdrColors;
     private bool _engineDefined;
     private WorldGraphics.Link _world;
     private string? _sourceFile;
@@ -52,6 +53,8 @@ public sealed partial class Shader : Object
         if (_world.IsCurrent) WorldGraphics.WriteShaderSource(_world, file, pathId);
     }
 
+    internal bool HasHdrColor(int id) => _hdrColors?.Contains(id) == true;
+
     internal string? SourceFile => _sourceFile;
     internal long SourcePathId => _sourcePathId;
 
@@ -68,13 +71,14 @@ public sealed partial class Shader : Object
         _passCount = declaration.PassCount ?? _passCount;
         _subshaderCount = declaration.SubshaderCount ?? _subshaderCount;
         _passNames = declaration.PassNames?.ToArray() ?? _passNames;
+        _hdrColors = declaration.HdrColors?.Select(PropertyToID).ToHashSet() ?? _hdrColors;
         DeclareTags(declaration);
         return this;
     }
 
     private void ForgetDeclaration()
     {
-        (_renderQueue, _passCount, _subshaderCount, _passNames) = (null, null, null, null);
+        (_renderQueue, _passCount, _subshaderCount, _passNames, _hdrColors) = (null, null, null, null, null);
         (_tags, _fallback) = (null, null);
     }
 
@@ -84,7 +88,9 @@ public sealed partial class Shader : Object
     internal bool Agrees(ShaderDeclaration declaration) =>
         _renderQueue is null || _engineDefined || declaration.Origin == DeclarationOrigin.Engine
         || (_renderQueue == declaration.RenderQueue && Same(_passCount, declaration.PassCount) && Same(_subshaderCount, declaration.SubshaderCount)
-            && (_passNames is null || declaration.PassNames is null || _passNames.SequenceEqual(declaration.PassNames)) && TagsAgree(declaration));
+            && (_passNames is null || declaration.PassNames is null || _passNames.SequenceEqual(declaration.PassNames))
+            && (_hdrColors is null || declaration.HdrColors is null || _hdrColors.SetEquals(declaration.HdrColors.Select(PropertyToID)))
+            && TagsAgree(declaration));
 
     private static bool Same(int? known, int? other) => known is null || other is null || known == other;
 

@@ -21,6 +21,22 @@ internal sealed partial class PropertyStore
 
     internal Color GetColor(int id) => FromShader(Vectors.GetValueOrDefault(id));
 
+    internal void SetMaterialColor(int id, Color color, bool hdr)
+    {
+        MaterialColors.Add(id);
+        Vectors[id] = hdr ? color : ToShader(color);
+    }
+
+    internal Color GetMaterialColor(int id, bool hdr) =>
+        hdr ? (Color)Vectors.GetValueOrDefault(id) : FromShader(Vectors.GetValueOrDefault(id));
+
+    internal void ChangeMaterialColorSpace(int id, bool oldHdr, bool newHdr)
+    {
+        if (oldHdr == newHdr) return;
+        var value = (Color)Vectors.GetValueOrDefault(id);
+        Vectors[id] = newHdr ? FromShader(value) : ToShader(value);
+    }
+
     internal void SetColorArray(int id, Color[]? values, string member) => ColorArrays[id] = MapColors(PropertyStore.Copy(values, member), ToShader);
 
     internal void SetColorArray(int id, List<Color>? values, string member) => ColorArrays[id] = MapColors(PropertyStore.Copy(values, member), ToShader);

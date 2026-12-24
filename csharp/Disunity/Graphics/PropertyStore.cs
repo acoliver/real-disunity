@@ -21,6 +21,7 @@ internal sealed partial class PropertyStore
     internal readonly PropertyMap<float> Floats;
     internal readonly PropertyMap<int> Ints;
     internal readonly PropertyMap<Vector4> Vectors;
+    internal readonly HashSet<int> MaterialColors = [];
     internal readonly PropertyMap<Matrix4x4> Matrices;
     internal readonly PropertyMap<TextureBinding> Textures;
     internal readonly PropertyMap<Vector2> Offsets;
@@ -61,7 +62,7 @@ internal sealed partial class PropertyStore
     internal void Clear()
     {
         Floats.Clear(); Ints.Clear(); Vectors.Clear(); Matrices.Clear(); Textures.Clear(); Offsets.Clear(); Scales.Clear();
-        FloatArrays.Clear(); VectorArrays.Clear(); ColorArrays.Clear(); MatrixArrays.Clear(); Buffers.Clear(); ConstantBuffers.Clear();
+        FloatArrays.Clear(); VectorArrays.Clear(); ColorArrays.Clear(); MatrixArrays.Clear(); Buffers.Clear(); ConstantBuffers.Clear(); MaterialColors.Clear();
         Cleared?.Invoke();
     }
 
@@ -77,6 +78,7 @@ internal sealed partial class PropertyStore
         foreach (var (id, value) in other.Floats) Floats[id] = value;
         foreach (var (id, value) in other.Ints) Ints[id] = value;
         foreach (var (id, value) in other.Vectors) Vectors[id] = value;
+        MaterialColors.UnionWith(other.MaterialColors);
         foreach (var (id, value) in other.Matrices) Matrices[id] = value;
         foreach (var (id, value) in other.Textures) Textures[id] = value;
         foreach (var (id, value) in other.Offsets) Offsets[id] = value;

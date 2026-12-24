@@ -334,6 +334,7 @@ pub enum PlanAsset {
         fallback: String,
         file: String,
         path_id: i64,
+        hdr_colors: Vec<String>,
     },
     /// A compute shader of a player, as [`crate::player_resources::ResourceAsset::ComputeShader`].
     ComputeShader {

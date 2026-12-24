@@ -74,11 +74,7 @@ impl RetainedHost {
 
     /// Commits main's side of a whole-scene replacement after the renderer has exchanged its
     /// resident and frame configuration.
-    pub(super) fn install_replacement(
-        &mut self,
-        replacement: Replacement,
-        scene: Arc<RenderScene>,
-    ) {
+    pub(super) fn install_replacement(&mut self, replacement: Replacement, scene: &RenderScene) {
         let Replacement {
             camera,
             game,
@@ -93,7 +89,7 @@ impl RetainedHost {
         self.options.shadows = frame.shadows;
         self.options.presentation_budget = frame.presentation_budget;
         self.initial_scene = None;
-        self.scene = Some((*scene).clone());
+        self.scene = Some(scene.clone());
         self.derive_maps(scene);
         self.visible.clear();
         self.objects_stale = false;

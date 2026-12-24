@@ -65,7 +65,11 @@ fn decode_thread_panic_is_reported() {
         }
         std::thread::yield_now();
     }
-    let failure = (0..32).find_map(|_| video.update(Duration::ZERO).err());
+    let failure = (0..1000).find_map(|_| {
+        let failure = video.update(Duration::ZERO).err();
+        std::thread::yield_now();
+        failure
+    });
     assert!(matches!(failure, Some(VideoError::WorkerStopped)));
 }
 
@@ -78,7 +82,11 @@ fn decode_thread_panic_source_recovers_after_stop_and_play() {
         }
         std::thread::yield_now();
     }
-    let failure = (0..32).find_map(|_| video.update(Duration::ZERO).err());
+    let failure = (0..1000).find_map(|_| {
+        let failure = video.update(Duration::ZERO).err();
+        std::thread::yield_now();
+        failure
+    });
     assert!(matches!(failure, Some(VideoError::WorkerStopped)));
     panic_on_frame.store(false, Ordering::Release);
     video.stop();

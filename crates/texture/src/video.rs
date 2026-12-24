@@ -410,6 +410,16 @@ impl VideoPlayer {
         if self.receiver.is_none() {
             self.start_generation()?;
         }
+        self.receive_messages()?;
+        self.report_error()?;
+        let paused = self.paused_at.take();
+        if let Some(elapsed) = paused {
+            self.play_started = Some(now.saturating_sub(elapsed));
+        }
+        Ok(self.update_position(now, paused))
+    }
+
+    fn receive_messages(&mut self) -> Result<(), VideoError> {
         let receiver = self.receiver.as_ref().ok_or(VideoError::WorkerStopped)?;
         loop {
             match receiver.try_recv() {
@@ -428,25 +438,23 @@ impl VideoPlayer {
                     self.error = Some(error);
                 }
                 Ok(_) => {}
-                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Empty) => return Ok(()),
                 Err(mpsc::TryRecvError::Disconnected) if self.finished || self.error.is_some() => {
-                    break;
+                    return Ok(());
                 }
                 Err(mpsc::TryRecvError::Disconnected) => return Err(VideoError::WorkerStopped),
             }
         }
-        self.report_error()?;
-        let paused = self.paused_at.take();
-        if let Some(elapsed) = paused {
-            self.play_started = Some(now.saturating_sub(elapsed));
-        }
+    }
+
+    fn update_position(&mut self, now: Duration, paused: Option<Duration>) -> Option<VideoEvent> {
         let first_pts = self
             .queued
             .front()
             .map(|frame| frame.pts)
             .or_else(|| self.current.as_ref().map(|frame| frame.pts));
         let Some(first_pts) = first_pts else {
-            return Ok(None);
+            return None;
         };
         let elapsed = paused.unwrap_or_else(|| {
             let start = *self
@@ -454,6 +462,16 @@ impl VideoPlayer {
                 .get_or_insert(now.saturating_sub(first_pts));
             now.saturating_sub(start)
         });
+        self.select_due_frame(elapsed);
+        if self.should_end(elapsed) {
+            self.ended_sent = true;
+            self.playing = false;
+            return Some(VideoEvent::Ended);
+        }
+        None
+    }
+
+    fn select_due_frame(&mut self, elapsed: Duration) {
         let mut newest = None;
         while self
             .queued
@@ -475,7 +493,10 @@ impl VideoPlayer {
             self.current = Some(frame);
             self.revision = self.revision.wrapping_add(1);
         }
-        if self.finished
+    }
+
+    fn should_end(&self, elapsed: Duration) -> bool {
+        self.finished
             && self
                 .final_pts
                 .is_some_and(|pts| self.current.as_ref().is_some_and(|frame| frame.pts == pts))
@@ -484,12 +505,6 @@ impl VideoPlayer {
                 .current
                 .as_ref()
                 .is_some_and(|frame| elapsed >= frame.pts.saturating_add(self.last_interval))
-        {
-            self.ended_sent = true;
-            self.playing = false;
-            return Ok(Some(VideoEvent::Ended));
-        }
-        Ok(None)
     }
     pub fn wait_for_next_frame(&mut self) -> Result<(), VideoError> {
         self.report_error()?;

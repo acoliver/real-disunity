@@ -401,9 +401,36 @@ fn allocate_grab(world: &mut World, name_id: i32) {
     );
 }
 
+fn flush_prefixes(
+    host: &mut crate::offscreen::OffscreenHost,
+    snapshots: [&GraphicsSnapshot; 2],
+    assets: &dyn Assets,
+) -> crate::offscreen::UiProgress {
+    let mut progress = crate::offscreen::UiProgress::default();
+    for snapshot in snapshots {
+        let flushed = host
+            .flush_work(
+                crate::offscreen::FrameWork {
+                    snapshot,
+                    ui: None,
+                    batch: crate::offscreen::UiBatch::Prefix(&mut progress),
+                },
+                assets,
+            )
+            .unwrap();
+        assert!(
+            flushed.report.failures.is_empty(),
+            "{:?}",
+            flushed.report.examples
+        );
+        assert!(!flushed.report.built_by_kind.contains_key("DrawMesh"));
+    }
+    progress
+}
+
 #[test]
 fn camera_canvas_keeps_the_list_texture_through_overwrite_release_and_reuse() {
-    use crate::offscreen::{FrameWork, UiBatch, UiProgress};
+    use crate::offscreen::{FrameWork, UiBatch};
 
     let mut world = world();
     start_with_asset(&mut world);
@@ -427,25 +454,7 @@ fn camera_canvas_keeps_the_list_texture_through_overwrite_release_and_reuse() {
     let (frame, mut suffix, assets) = sampling_frame(&mut world, &[Some(camera), None], BLACK);
     let directory = tempfile::tempdir().unwrap();
     let mut host = host(PlayerKernels::new(directory.path()));
-    let mut progress = UiProgress::default();
-    for snapshot in [&prefix, &reuse] {
-        let flushed = host
-            .flush_work(
-                FrameWork {
-                    snapshot,
-                    ui: None,
-                    batch: UiBatch::Prefix(&mut progress),
-                },
-                &assets,
-            )
-            .unwrap();
-        assert!(
-            flushed.report.failures.is_empty(),
-            "{:?}",
-            flushed.report.examples
-        );
-        assert!(!flushed.report.built_by_kind.contains_key("DrawMesh"));
-    }
+    let progress = flush_prefixes(&mut host, [&prefix, &reuse], &assets);
     let finished = host
         .flush_work(
             FrameWork {
@@ -462,6 +471,15 @@ fn camera_canvas_keeps_the_list_texture_through_overwrite_release_and_reuse() {
         finished.report.examples
     );
     assert_eq!(finished.report.built_by_kind["DrawMesh"], 2);
+    assert_readback_keeps_list_allocation(&mut host, &frame, &mut suffix, &assets);
+}
+
+fn assert_readback_keeps_list_allocation(
+    host: &mut crate::offscreen::OffscreenHost,
+    frame: &UiFrame,
+    suffix: &mut GraphicsSnapshot,
+    assets: &Meshes,
+) {
     let [width, height] = frame.atlas_size();
     suffix.work.make_mut().push(OffscreenWork::ReadPixels {
         request: 1,
@@ -472,11 +490,11 @@ fn camera_canvas_keeps_the_list_texture_through_overwrite_release_and_reuse() {
         height,
     });
     let read = flush_canvas_batch(
-        &mut host,
-        &suffix,
-        &frame,
-        UiBatch::Prefix(&mut crate::offscreen::UiProgress::default()),
-        &frame.assets(&assets),
+        host,
+        suffix,
+        frame,
+        crate::offscreen::UiBatch::Prefix(&mut crate::offscreen::UiProgress::default()),
+        &frame.assets(assets),
     )
     .unwrap();
     assert_eq!(read.pixels.len(), 1);

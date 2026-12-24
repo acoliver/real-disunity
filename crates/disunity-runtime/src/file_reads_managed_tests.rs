@@ -79,7 +79,7 @@ fn managed_owned_reads_use_the_real_native_worker() {
     // SAFETY: verifies a fresh host session can submit after the old one ended.
     assert_eq!(unsafe { run(path.as_ptr()) }, 0);
     drop(bridge);
-    // SAFETY: the callback borrows the live local reader and only the supplied buffers.
+    // SAFETY: the same test assembly remains mapped in CoreCLR after callback detachment.
     assert_eq!(unsafe { after_detach() }, 0);
 }
 

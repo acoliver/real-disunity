@@ -336,7 +336,6 @@ impl DisunityHost {
     pub fn export_objects(&self) -> Result<Vec<DisunityObjectState>, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
         let mut written = 0_u32;
-        // SAFETY: capacity-probe call with a null buffer; written is a valid out-ptr.
         // SAFETY: null states with zero capacity probes the count; written is one writable local word.
         let code = unsafe {
             ffi::abi::disunity_world_export_objects(world, std::ptr::null_mut(), 0, &mut written)

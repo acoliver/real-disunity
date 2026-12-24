@@ -44,6 +44,18 @@ pub(crate) fn discover_with_command_reason(
     })
 }
 
+pub(crate) fn include_discovery_errors(
+    result: Result<PathBuf, String>,
+    explicit_error: Option<&str>,
+) -> Result<PathBuf, String> {
+    result.map_err(|later_error| match explicit_error {
+        Some(explicit_error) => {
+            format!("{later_error} Explicit DOTNET_ROOT search: {explicit_error}")
+        }
+        None => later_error,
+    })
+}
+
 pub(crate) fn apphost_packs(root: &Path, rid: &str) -> PathBuf {
     root.join("packs")
         .join(format!("Microsoft.NETCore.App.Host.{rid}"))
@@ -318,5 +330,28 @@ mod tests {
         .unwrap_err();
         assert!(error.contains(&standard.path().display().to_string()));
         assert!(error.contains("exit status: 1; SDK directory is unreadable"));
+    }
+
+    #[test]
+    fn includes_explicit_root_and_later_discovery_errors() {
+        let standard = Fixture::new();
+        let roots = [PackRoot::new(standard.path(), "standard install location")];
+        let error = super::include_discovery_errors(
+            discover_nethost(RID, &roots),
+            Some("explicit pack missing"),
+        )
+        .unwrap_err();
+        assert!(error.contains("explicit pack missing"));
+        assert!(error.contains(&standard.path().display().to_string()));
+    }
+
+    #[test]
+    fn omits_explicit_root_error_when_none_was_recorded() {
+        let standard = Fixture::new();
+        let roots = [PackRoot::new(standard.path(), "standard install location")];
+        let error =
+            super::include_discovery_errors(discover_nethost(RID, &roots), None).unwrap_err();
+        assert!(!error.contains("Explicit DOTNET_ROOT search"));
+        assert!(error.contains(&standard.path().display().to_string()));
     }
 }

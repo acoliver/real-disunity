@@ -91,9 +91,14 @@ fn discover_archive(
     dotnet_root: Option<PathBuf>,
     explicit_roots: &[nethost_discovery::PackRoot],
 ) -> Result<PathBuf, Box<dyn std::error::Error>> {
-    if let Ok(archive) = nethost_discovery::discover_nethost(rid, explicit_roots) {
-        return Ok(archive);
-    }
+    let explicit_error = if explicit_roots.is_empty() {
+        None
+    } else {
+        match nethost_discovery::discover_nethost(rid, explicit_roots) {
+            Ok(archive) => return Ok(archive),
+            Err(error) => Some(error),
+        }
+    };
     let command_reason = match Command::new("dotnet")
         .arg("--list-sdks")
         .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
@@ -106,7 +111,11 @@ fn discover_archive(
             for root in &roots {
                 watch_pack_root(&root.path, rid);
             }
-            return nethost_discovery::discover_nethost(rid, &roots).map_err(Into::into);
+            return nethost_discovery::include_discovery_errors(
+                nethost_discovery::discover_nethost(rid, &roots),
+                explicit_error.as_deref(),
+            )
+            .map_err(Into::into);
         }
         Ok(output) => format!(
             "exit status {}; stderr: {}",
@@ -119,7 +128,8 @@ fn discover_archive(
     for root in &roots {
         watch_pack_root(&root.path, rid);
     }
-    nethost_discovery::discover_with_command_reason(rid, &roots, &command_reason)
+    let result = nethost_discovery::discover_with_command_reason(rid, &roots, &command_reason);
+    nethost_discovery::include_discovery_errors(result, explicit_error.as_deref())
         .map_err(Into::into)
 }
 

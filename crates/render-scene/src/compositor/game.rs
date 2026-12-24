@@ -62,6 +62,8 @@ mod occlusion;
 mod page_arrays;
 #[cfg(test)]
 mod page_arrays_tests;
+#[cfg(test)]
+mod page_arrays_transaction_tests;
 mod pass_target;
 mod plan;
 mod plan_memo;
@@ -75,6 +77,8 @@ mod shadows;
 mod snapshots;
 mod targets;
 mod terrain;
+#[cfg(test)]
+mod test_rig;
 
 pub use camera::FrameCamera;
 pub use camera::FrameCameraHandle;
@@ -101,9 +105,12 @@ pub use occlusion::FrameOcclusion;
 pub use occlusion::FrameOcclusionHandle;
 pub use occlusion::OcclusionDepth;
 pub use page_arrays::PageArrays;
+pub use page_arrays::PageArraysDescription;
 pub use page_arrays::PageArraysError;
 pub use page_arrays::PagePlan;
+pub use page_arrays::PageRequest;
 pub use page_arrays::PageState;
+pub use page_arrays::PageWork;
 pub use page_arrays::PageWrite;
 pub use pass_target::PassTarget;
 pub use plan::ColorOutput;
@@ -217,6 +224,10 @@ impl super::FrameRenderer {
 mod frame_start_tests;
 #[cfg(test)]
 mod inputs_tests;
+#[cfg(test)]
+mod page_arrays_pixel_tests;
+#[cfg(test)]
+mod page_arrays_rig;
 #[cfg(test)]
 mod plan_memo_frame_tests;
 #[cfg(test)]

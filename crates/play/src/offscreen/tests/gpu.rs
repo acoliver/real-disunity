@@ -170,7 +170,8 @@ fn light_shader(name: &str, source: &ShaderSource) -> Option<SyntheticShader> {
     Some(synthetic)
 }
 
-/// The camera shader's 2D `_Albedo` default texture is the file suffix.
+/// The camera shader with `_Albedo` declared a 2D texture property of the default named after the
+/// file.
 fn default_shader(name: &str) -> Option<SyntheticShader> {
     if !matches!(
         name,

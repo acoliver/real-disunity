@@ -2,7 +2,10 @@
 //! name and builds again, so a drained camera list keeps the texture snapshot copy it needs.
 
 use worldrunner_render_program::ids::TextureId;
-use worldrunner_world_simulation::graphics::{OffscreenWork, TargetRef, TextureRef};
+use worldrunner_world_simulation::graphics::{
+    MaterialId, OffscreenWork, RenderTextureId, TargetRef, TextureRef,
+};
+use worldrunner_world_simulation::{ComponentHandle, World};
 
 use super::segment_recovery::{adapt, camera_record};
 use super::*;
@@ -47,9 +50,9 @@ fn hold_unnamed_texture(host: &mut OffscreenHost, world: &mut World) {
 fn changed_material_builds_fresh_constants(
     host: &mut OffscreenHost,
     world: &mut World,
-    material: worldrunner_world_simulation::graphics::MaterialId,
-    camera: worldrunner_render_program::ids::CameraId,
-    height: worldrunner_world_simulation::graphics::RenderTextureId,
+    material: MaterialId,
+    camera: ComponentHandle,
+    height: RenderTextureId,
 ) {
     vector(world, material, "_Tint", [0.75, 0.0, 0.0, 1.0]);
     record_render(world, camera, height);

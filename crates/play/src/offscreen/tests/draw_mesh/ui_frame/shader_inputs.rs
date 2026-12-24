@@ -55,7 +55,7 @@ fn check_texcoords(file: &str, first: usize) {
 fn assert_screen_ui_draw(
     frame: &UiFrame,
     layers: &UiLayers,
-    adapted: &super::super::super::frame::Adapted,
+    adapted: &crate::offscreen::frame::Adapted,
 ) {
     let draw = adapted
         .frame

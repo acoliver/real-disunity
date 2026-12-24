@@ -165,7 +165,6 @@ fn assert_copy_mismatch_diagnostics(host: &mut OffscreenHost, frame: &OffscreenF
     );
 }
 
-/// A restored table has the same address even if the build used a temporary clone.
 fn run_next_camera(
     host: &mut OffscreenHost,
     frame: &mut OffscreenFrame,
@@ -174,6 +173,7 @@ fn run_next_camera(
     source: TextureId,
     original: [*const (); 3],
 ) {
+    // A restored table has the same address even if the build used a temporary clone.
     let next_segment = records.to_vec();
     let loan = records.to_vec();
     with_segment(frame, loan, |part| {

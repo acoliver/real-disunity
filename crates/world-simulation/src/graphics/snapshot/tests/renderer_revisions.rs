@@ -55,8 +55,8 @@ fn renderer_revision_changes_on_own_transform_move() {
         "own transform move must give a new revision"
     );
     assert_eq!(
-        moved.renderer_content_revisions[0],
-        first.renderer_content_revisions[0]
+        moved.renderer_content_revisions[0], first.renderer_content_revisions[0],
+        "own transform move must keep its content revision"
     );
     assert_eq!(
         moved.renderer_content_revisions[1],

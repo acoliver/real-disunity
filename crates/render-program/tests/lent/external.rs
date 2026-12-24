@@ -161,8 +161,13 @@ fn stats_count_pipelines_modules_groups_and_prepared_draws() {
         bindings: vec![BoundResource::buffer(1, 0, own)],
         state,
     };
-    // Building programs compiles nothing: layouts only.
-    assert_eq!(runtime.stats(), RuntimeStats::default());
+    // Building programs compiles nothing: layouts only. Both own equal slots at set 1, so they
+    // share its layout, and set 0 is lent.
+    let layouts_only = RuntimeStats {
+        set_layouts_built: 1,
+        ..RuntimeStats::default()
+    };
+    assert_eq!(runtime.stats(), layouts_only);
 
     // Each step adds `[modules, pipelines, bind groups, sets, draws]`. A draw builds one group,
     // for set 1: set 0 is lent.

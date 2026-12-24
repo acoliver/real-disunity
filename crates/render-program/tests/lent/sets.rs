@@ -654,6 +654,16 @@ fn a_registered_variant_resolves_to_the_program_of_its_feature_set() {
 }
 
 #[test]
+fn programs_with_equal_slots_create_each_set_layout_once() {
+    let gpu = Gpu::new();
+    let runtime = gpu.runtime();
+    let _left = program(&runtime, "vs_left");
+    assert_eq!(runtime.stats().set_layouts_built, 2);
+    let _right = program(&runtime, "vs_right");
+    assert_eq!(runtime.stats().set_layouts_built, 2);
+}
+
+#[test]
 fn two_programs_with_equal_slots_share_a_set_layout_and_a_prepared_set() {
     let gpu = Gpu::new();
     let mut runtime = gpu.runtime();

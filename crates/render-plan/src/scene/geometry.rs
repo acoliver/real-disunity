@@ -5,6 +5,8 @@
 //! data. Level indices, triangle lists, and handle references are validated
 //! by construction.
 
+use std::sync::Arc;
+
 use super::SceneTransform;
 use super::skinning::{SceneSkinInfluence, SkeletonHandle, SkinPoseHandle};
 use crate::scene::error::SceneValidationError;
@@ -340,7 +342,8 @@ fn vertex_bounds(vertices: &[SceneVertex]) -> ([i64; 3], [i64; 3]) {
 /// One owned mesh as a contiguous zero-based chain of LOD levels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneMesh {
-    lods: Box<[SceneMeshLod]>,
+    /// Shared, so copying a mesh table copies no vertices.
+    lods: Arc<[SceneMeshLod]>,
     max_distances_millimeters: Box<[u64]>,
 }
 
@@ -354,7 +357,7 @@ impl SceneMesh {
     /// [`Self::with_distances`] instead, because their thresholds cannot be inferred.
     pub fn new(lods: Vec<SceneMeshLod>) -> Result<Self, SceneValidationError> {
         let mesh = Self {
-            lods: lods.into_boxed_slice(),
+            lods: lods.into(),
             max_distances_millimeters: Box::default(),
         };
         mesh.validate()?;
@@ -370,7 +373,7 @@ impl SceneMesh {
         max_distances_millimeters: Vec<u64>,
     ) -> Result<Self, SceneValidationError> {
         let mesh = Self {
-            lods: lods.into_boxed_slice(),
+            lods: lods.into(),
             max_distances_millimeters: max_distances_millimeters.into_boxed_slice(),
         };
         mesh.validate()?;
@@ -391,7 +394,9 @@ impl SceneMesh {
 
     #[cfg(feature = "gltf")]
     pub(crate) fn vertices_mut(&mut self) -> impl Iterator<Item = &mut SceneVertex> {
-        self.lods.iter_mut().flat_map(|lod| &mut lod.vertices)
+        Arc::make_mut(&mut self.lods)
+            .iter_mut()
+            .flat_map(|lod| &mut lod.vertices)
     }
 
     /// Validates chain presence, contiguity, and every level.

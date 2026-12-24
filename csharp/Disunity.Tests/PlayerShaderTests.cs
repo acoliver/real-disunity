@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Disunity.Hosting;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 /// <summary>Shaders a player's plans reference: built once under their name, shared by every reference, found by
 /// <c>Shader.Find</c>, accepted by <c>new Material</c>, loadable through Resources, and left null when they did not
@@ -158,6 +159,13 @@ internal static class PlayerShaderTests
         material.EnableKeyword(ref keyword);
         Expect.That(material.IsKeywordEnabled(ref keyword), "a found keyword enables on a material");
         Expect.That(space == shader.keywordSpace, "spaces for the same shader compare equal");
+        Expect.That(space != default && !space.Equals(default(LocalKeywordSpace)), "a declared space differs from a default one");
+        var twin = DisunityHost.DeclareShader("Test/PlayerShaders/KeywordTwin", new ShaderDeclaration(2000, 1, 1, KeywordNames: ["FOG", "ALPHA"]), _ => { });
+        Expect.That(twin.keywordSpace.keywordNames.SequenceEqual(space.keywordNames) && twin.keywordSpace != space, "spaces of two shaders with the same keywords differ");
+        var notes = new List<string>();
+        DisunityHost.DeclareShader(twin.name, new ShaderDeclaration(2000, 1, 1, KeywordNames: ["ALPHA", "FOG"]), notes.Add);
+        Expect.That(notes.Count == 1 && notes[0].Contains("keywords (ALPHA, FOG)"), $"a declaration that differs only in keyword order is noted, got {string.Join("; ", notes)}");
+        Expect.That(twin.keywordSpace.keywordNames.SequenceEqual(["FOG", "ALPHA"]), "the first declaration's keywords stay");
         var unknown = DisunityHost.RegisterShader("Test/PlayerShaders/UnknownKeywords");
         var error = Expect.Catch<NotSupportedException>(() => _ = unknown.keywordSpace, "unknown shader keywords");
         Expect.That(error.Message.Contains("Test/PlayerShaders/UnknownKeywords"), $"the error names its shader, got {error.Message}");

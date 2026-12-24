@@ -1,3 +1,27 @@
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use crate::PlayerError;
+
+    use super::write_temp;
+
+    #[test]
+    fn path_without_parent_returns_invalid_input_with_path() {
+        let path = Path::new("");
+        let error = write_temp(path, None, |_| Ok(())).expect_err("empty path has no parent");
+        let PlayerError::Io {
+            path: found,
+            source,
+        } = error
+        else {
+            panic!("expected an I/O error");
+        };
+        assert_eq!(found, path);
+        assert_eq!(source.kind(), std::io::ErrorKind::InvalidInput);
+    }
+}
+
 use std::{
     fs::{self, File},
     io::{self, BufWriter, Write},

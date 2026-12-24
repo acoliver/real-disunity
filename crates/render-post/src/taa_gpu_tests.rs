@@ -465,6 +465,20 @@ fn top_row(size: [i32; 2]) -> Image {
     Image::from_fn(size, |_, y| gray(if y == 1 { 1.0 } else { 0.0 }))
 }
 
+/// A static pixel on a step from 0.25 to 1.0 under a history of 4.0: the history is clipped to
+/// the brightest neighbour, 1.0, and blended as 0.1 * 0.25 + 0.9 * 1.0.
+#[test]
+fn default_settings_keep_nine_tenths_of_history_clipped_to_the_box() {
+    let step = Image::from_fn([9, 7], |x, _| gray(if x < 4 { 0.25 } else { 1.0 }));
+    let mut case = Case::new(step, Image::from_fn([9, 7], |_, _| gray(4.0)));
+    case.settings = TaaSettings::default();
+    let (out, _) = run(&case);
+    for (x, want) in [(1, 0.25), (3, 0.925), (4, 1.0), (7, 1.0)] {
+        let got = out[3 * 9 + x][0];
+        assert!((got - want).abs() < 2e-3, "pixel {x}: {got}, want {want}");
+    }
+}
+
 #[test]
 fn a_constant_image_with_valid_identity_history_is_a_fixed_point() {
     let image = Image::from_fn([9, 7], |_, _| [0.5, 0.25, 0.125, 0.75]);

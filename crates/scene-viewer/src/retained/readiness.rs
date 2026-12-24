@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, mpsc},
     task::Poll,
 };
-use worldrunner_render_plan::{SceneGeometry, SceneResources};
+use worldrunner_render_plan::{PickTables, SceneGeometry, SceneResources};
 use worldrunner_render_scene::draw::PreparedScene;
 
 #[derive(Debug)]
@@ -101,6 +101,8 @@ pub(crate) struct Preparation {
     /// The scene immediately before a settings edit, moved here until it publishes.
     pub(super) before_settings: Option<Box<RenderScene>>,
     pub pick_scene: Option<Arc<RenderScene>>,
+    /// What picking reads once this edit publishes, when the edit can change it.
+    pub pick_tables: Option<PickTables>,
     pub update: QueuedUpdate,
     pub scene: Option<mpsc::Receiver<Result<PreparedScene, ViewerError>>>,
     pub ids: Vec<ObjectId>,
@@ -382,6 +384,10 @@ impl RetainedHost {
             "a rebuild prepares the materialized scene, so its objects must be current"
         );
         let pick_scene = rebuild.then(|| Arc::new(self.scene().clone()));
+        // Only for edits that can change the tables: UI edits queued behind a scene replacement
+        // are accepted against the tables it replaces.
+        let pick_tables = (rebuild || super::resource_edits::is_resource_edit(&update))
+            .then(|| self.scene().pick_tables());
         let metadata = SceneReadiness::new(self.scene.as_ref(), &self.options);
         let ids = if rebuild {
             self.objects.keys().copied().collect()
@@ -396,6 +402,10 @@ impl RetainedHost {
             ids,
             self.decals.keys().copied().collect(),
         );
+        self.staged_preparations
+            .back_mut()
+            .expect("queued edit")
+            .pick_tables = pick_tables;
     }
 
     pub(super) fn enqueue_preparation(
@@ -433,6 +443,7 @@ impl RetainedHost {
             before_settings: None,
             generation,
             pick_scene,
+            pick_tables: None,
             metadata,
             dependencies,
             update,

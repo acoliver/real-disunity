@@ -121,6 +121,10 @@ pub struct Report {
     /// The view layers built for draws, lists and procedural draws.
     pub view_layers_built: usize,
     pub(crate) renderer_list_ns: u128,
+    pub(crate) retained_lists: usize,
+    pub(crate) retained_candidates: usize,
+    pub(crate) retained_culls: usize,
+    pub(crate) retained_drop_ns: u128,
     pub(crate) renderer_list_calls: usize,
     pub(crate) mesh_list_ns: u128,
     pub(crate) mesh_list_calls: usize,
@@ -263,6 +267,13 @@ pub struct ListReport {
     /// The renderers and material slots the lists left out, by the reason. A reason about a
     /// renderer counts the renderer; one about a material counts the slot.
     pub left_out: BTreeMap<String, usize>,
+}
+
+pub(crate) fn record_retention(&mut self, counts: super::frame::storage::RetentionCounts) {
+    self.retained_lists = counts.lists;
+    self.retained_candidates = counts.candidates;
+    self.retained_culls = counts.culls;
+    self.retained_drop_ns = counts.drop_ns;
 }
 
 impl Report {

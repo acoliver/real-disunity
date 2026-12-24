@@ -194,6 +194,7 @@ impl<'a> Mapper<'a> {
             })
             && held.candidates == candidate_inputs
         {
+            self.storage.current_cull_ids.insert(id);
             let report = &mut self.report.lists;
             report.culls += 1;
             report.kept += held.kept;
@@ -222,6 +223,7 @@ impl<'a> Mapper<'a> {
         report.culls += 1;
         report.kept += kept;
         report.out_by_planes += by_planes;
+        self.storage.current_cull_ids.insert(id);
         self.storage.retained_culls.insert(
             id,
             super::frame::storage::RetainedCull {

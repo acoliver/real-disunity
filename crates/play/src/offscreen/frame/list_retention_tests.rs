@@ -571,6 +571,7 @@ fn candidate_material_sequences_cover_empty_single_and_multiple_slots() {
     assert_eq!(held.candidates[0].materials.len(), 0);
     assert_eq!(held.candidates[1].materials.len(), 1);
     assert_eq!(held.candidates[2].materials.len(), 3);
+    assert_eq!(held.materials.len(), 4);
     let list = draw_lists(&first)[0].clone();
     storage.recycle(first.frame, first.placements);
 

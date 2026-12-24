@@ -169,7 +169,7 @@ fn at(pixels: &[u8], [x, y]: [u32; 2]) -> [u8; 4] {
     pixels[start..start + 4].try_into().unwrap()
 }
 
-fn material_draw(material: Option<UiMaterial>, color: [f32; 4]) -> UiDraw {
+fn material_draw(material: Option<UiMaterial>, color: [f32; 4], sorting_order: i32) -> UiDraw {
     UiDraw {
         canvas_camera: None,
         kind: UiDrawKind::Graphic,
@@ -186,7 +186,7 @@ fn material_draw(material: Option<UiMaterial>, color: [f32; 4]) -> UiDraw {
         texture: None,
         material,
         sorting_layer: 0,
-        sorting_order: 0,
+        sorting_order,
         hierarchy_order: 0,
         clip_rect: [0, 0, 10, 10],
     }
@@ -199,8 +199,8 @@ fn layer_scene(fixture: &Fixture, atlas: &wgpu::Texture) -> SceneGpu {
     };
     let presentation = UiPresentation {
         draws: vec![
-            material_draw(None, [0.25, 0.25, 0.25, 1.]),
-            material_draw(Some(material), [1.; 4]),
+            material_draw(None, [0.25, 0.25, 0.25, 1.], 0),
+            material_draw(Some(material), [1.; 4], 1),
         ],
         ..UiPresentation::default()
     };
@@ -256,12 +256,7 @@ fn additive_layer_light_survives_alpha_blending() {
     let atlas = additive_atlas(&fixture, [112, 33, 3, 10]);
     let scene = layer_scene(&fixture, &atlas);
     let pixel = at(&fixture.pixels(&scene), [5, 5]);
-    let expected = [
-        encode_srgb(0.25 + 112. / 255.),
-        encode_srgb(0.25 + 33. / 255.),
-        encode_srgb(0.25 + 3. / 255.),
-        255.,
-    ];
+    let expected = layer_blend([112, 33, 3, 10]);
     close(pixel, expected);
 }
 
@@ -272,12 +267,7 @@ fn faint_additive_layer_light_survives_alpha_blending() {
     let atlas = additive_atlas(&fixture, [90, 27, 3, 8]);
     let scene = layer_scene(&fixture, &atlas);
     let pixel = at(&fixture.pixels(&scene), [5, 5]);
-    let expected = [
-        encode_srgb(0.25 + 90. / 255.),
-        encode_srgb(0.25 + 27. / 255.),
-        encode_srgb(0.25 + 3. / 255.),
-        255.,
-    ];
+    let expected = layer_blend([90, 27, 3, 8]);
     close(pixel, expected);
 }
 
@@ -293,6 +283,41 @@ fn bilinear(plane: &[u8], [width, height]: [u32; 2], [u, v]: [f64; 2]) -> f64 {
         }
     }
     sum / 255.
+}
+
+#[test]
+fn ordinary_partial_alpha_layer_blends_over_the_background() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let fixture = Fixture::new();
+    let texel = [64, 32, 16, 128];
+    let atlas = additive_atlas(&fixture, texel);
+    let scene = layer_scene(&fixture, &atlas);
+    close(at(&fixture.pixels(&scene), [5, 5]), layer_blend(texel));
+}
+
+/// The game's shader applies a draw's tint before the layer is stored, so a faded draw reaches the
+/// overlay as a texel with less light and less coverage.
+#[test]
+fn faded_additive_layer_scales_light_and_coverage() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let fixture = Fixture::new();
+    let texel = [56, 17, 2, 5];
+    let atlas = additive_atlas(&fixture, texel);
+    let scene = layer_scene(&fixture, &atlas);
+    close(at(&fixture.pixels(&scene), [5, 5]), layer_blend(texel));
+}
+
+/// A layer texel, already multiplied by its alpha, over the opaque background of `layer_scene`.
+fn layer_blend(texel: [u8; 4]) -> [f64; 4] {
+    let alpha = f64::from(texel[3]) / 255.;
+    std::array::from_fn(|channel| {
+        if channel == 3 {
+            255.
+        } else {
+            let light = f64::from(texel[channel]) / 255.;
+            encode_srgb(light + decode_srgb(0.25) * (1. - alpha))
+        }
+    })
 }
 
 fn decode_srgb(x: f64) -> f64 {
@@ -477,7 +502,7 @@ fn back_buffer_blur_reads_earlier_video_and_keeps_later_video_above_it() {
     let blur = UiBackBuffer {
         source: FULL,
         radius_px: 10.,
-        tint: [0.25, 1., 1., 1.],
+        tint: [0.25, 1., 1., 0.5],
         scale: Vec2::ONE,
         insets: UiInsets::default(),
         desaturation: 0.,
@@ -496,7 +521,10 @@ fn back_buffer_blur_reads_earlier_video_and_keeps_later_video_above_it() {
     fixture.install(&mut scene, &overlay).unwrap();
     let pixels = fixture.pixels(&scene);
     let mut expected = reference(&base, [8, 8], 1., 0., [1.; 4], [0; 4]);
-    expected[0] = encode_srgb(decode_srgb(expected[0] / 255.) * 0.25);
+    for (channel, tint) in [0.25, 1., 1.].into_iter().enumerate() {
+        let factor = 0.5 + 0.5 * tint;
+        expected[channel] = encode_srgb(decode_srgb(expected[channel] / 255.) * factor);
+    }
     close(at(&pixels, [8, 8]), expected);
     close(
         at(&pixels, [2, 3]),

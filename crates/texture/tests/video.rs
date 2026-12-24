@@ -10,12 +10,14 @@ use std::{
 struct PanicAfterHeader {
     bytes: Cursor<Vec<u8>>,
     panic_on_frame: Arc<AtomicBool>,
+    frame_read_attempted: Arc<AtomicBool>,
 }
 
 impl Read for PanicAfterHeader {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         let position = self.bytes.position();
         if position >= 32 && self.panic_on_frame.load(Ordering::Acquire) {
+            self.frame_read_attempted.store(true, Ordering::Release);
             panic!("injected frame read panic");
         }
         if position < 32 {
@@ -33,43 +35,50 @@ impl Seek for PanicAfterHeader {
     }
 }
 
-fn panic_source() -> (PanicAfterHeader, Arc<AtomicBool>) {
+fn panic_source() -> (PanicAfterHeader, Arc<AtomicBool>, Arc<AtomicBool>) {
     let panic_on_frame = Arc::new(AtomicBool::new(true));
+    let frame_read_attempted = Arc::new(AtomicBool::new(false));
     (
         PanicAfterHeader {
             bytes: Cursor::new(FIXTURE.to_vec()),
             panic_on_frame: panic_on_frame.clone(),
+            frame_read_attempted: frame_read_attempted.clone(),
         },
         panic_on_frame,
+        frame_read_attempted,
     )
 }
 
-fn panicking_video() -> (VideoPlayer, Arc<AtomicBool>) {
-    let (source, panic_on_frame) = panic_source();
+fn panicking_video() -> (VideoPlayer, Arc<AtomicBool>, Arc<AtomicBool>) {
+    let (source, panic_on_frame, frame_read_attempted) = panic_source();
     let mut video = VideoPlayer::open(source).unwrap();
     video.play().unwrap();
-    (video, panic_on_frame)
+    (video, panic_on_frame, frame_read_attempted)
 }
 
 #[test]
 fn decode_thread_panic_is_reported() {
-    let (mut video, _) = panicking_video();
-    let failure = (0..32).find_map(|_| {
-        let failure = video.update(Duration::ZERO).err();
+    let (mut video, _, attempted) = panicking_video();
+    for _ in 0..1000 {
+        if attempted.load(Ordering::Acquire) {
+            break;
+        }
         std::thread::yield_now();
-        failure
-    });
+    }
+    let failure = (0..32).find_map(|_| video.update(Duration::ZERO).err());
     assert!(matches!(failure, Some(VideoError::WorkerStopped)));
 }
 
 #[test]
 fn decode_thread_panic_source_recovers_after_stop_and_play() {
-    let (mut video, panic_on_frame) = panicking_video();
-    let failure = (0..32).find_map(|_| {
-        let failure = video.update(Duration::ZERO).err();
+    let (mut video, panic_on_frame, attempted) = panicking_video();
+    for _ in 0..1000 {
+        if attempted.load(Ordering::Acquire) {
+            break;
+        }
         std::thread::yield_now();
-        failure
-    });
+    }
+    let failure = (0..32).find_map(|_| video.update(Duration::ZERO).err());
     assert!(matches!(failure, Some(VideoError::WorkerStopped)));
     panic_on_frame.store(false, Ordering::Release);
     video.stop();

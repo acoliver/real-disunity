@@ -178,7 +178,7 @@ impl GameScripts {
             .collect();
         let known = self.permanents_for(&names, &listed);
         let restored = self.restore_graph(&snapshot.graph, &known)?;
-        let scheduled = scheduled_threads(snapshot, &standins, &restored)?;
+        let scheduled = scheduled_threads(snapshot, &standins, &restored.roots, &restored.threads)?;
         for (root, value) in &restored.roots {
             if !is_start_root(root) {
                 set_root(&lua, root, value.clone())?;
@@ -228,17 +228,18 @@ fn thread_starts(
 fn scheduled_threads(
     snapshot: &LuaSnapshot,
     standins: &[Option<Thread>],
-    restored: &Restored,
+    roots: &[(String, Value)],
+    threads: &[Thread],
 ) -> Result<Vec<Restored>, ScriptError> {
     let mut scheduled = Vec::new();
-    let mut running = restored.threads.iter();
+    let mut running = threads.iter();
     for (index, (saved, schedule)) in snapshot.threads.iter().zip(&snapshot.schedules).enumerate() {
         let (thread, start) = match saved.start {
             Some(count) => {
                 let Some(standin) = standins.get(index).and_then(Clone::clone) else {
                     return Err(refused(format!("thread {index} has no start stand-in")));
                 };
-                let start = start_of(&restored.roots, index, count)?;
+                let start = start_of(roots, index, count)?;
                 standin.reset(start.0.clone())?;
                 (standin, Some(start))
             }

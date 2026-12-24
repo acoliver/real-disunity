@@ -429,3 +429,96 @@ fn a_second_camera_setup_with_another_projection_returns_new_list_equal_to_cold(
     let cold = adapt_with(&changed, &mut FrameStorage::uncached());
     assert_eq!(adapted.frame, cold.frame);
 }
+
+#[test]
+fn shrinking_drawn_passes_trim_positions_after_the_previous_pass_grace() {
+    let (mut crowded, _) = listed();
+    let draw_position = crowded
+        .work
+        .iter()
+        .position(|work| matches!(work, OffscreenWork::DrawRendererList { .. }))
+        .unwrap();
+    let draw = crowded.work[draw_position].clone();
+    crowded.work.make_mut().splice(
+        draw_position + 1..draw_position + 1,
+        (0..19).map(|_| draw.clone()),
+    );
+    let (short, _) = listed();
+    let mut storage = FrameStorage::default();
+    for snapshot in [&crowded, &short, &short] {
+        let adapted = adapt_with(snapshot, &mut storage);
+        storage.recycle(adapted.frame, adapted.placements);
+    }
+    assert_eq!(storage.retained_lists.len(), 1);
+    assert!(storage.retained_lists[0].is_some());
+}
+
+#[test]
+fn culls_from_only_the_last_two_recorded_passes_are_retained() {
+    let (base, _) = listed();
+    let mut storage = FrameStorage::default();
+    for id in 0..20 {
+        let mut current = base.clone();
+        for work in current.work.make_mut() {
+            if let OffscreenWork::Cull { id: current_id, .. } = work {
+                *current_id = id;
+            }
+        }
+        let adapted = adapt_with(&current, &mut storage);
+        storage.recycle(adapted.frame, adapted.placements);
+    }
+    assert!(storage.retained_culls.len() <= 2);
+}
+
+#[test]
+fn list_and_cull_survive_passes_without_their_records() {
+    let (current, _) = listed();
+    let mut storage = FrameStorage::default();
+    let first = adapt_with(&current, &mut storage);
+    let list = draw_lists(&first)[0].clone();
+    let cull = Arc::clone(&storage.retained_culls[&5].culled);
+    storage.recycle(first.frame, first.placements);
+
+    let mut empty = current.clone();
+    empty.work.make_mut().clear();
+    let omitted = adapt_with(&empty, &mut storage);
+    storage.recycle(omitted.frame, omitted.placements);
+    assert!(Arc::ptr_eq(&cull, &storage.retained_culls[&5].culled));
+
+    let again = adapt_with(&current, &mut storage);
+    assert!(Arc::ptr_eq(&list, &draw_lists(&again)[0]));
+    assert!(Arc::ptr_eq(&cull, &storage.retained_culls[&5].culled));
+    storage.recycle(again.frame, again.placements);
+}
+
+#[test]
+fn alternating_list_counts_keep_the_previous_long_positions() {
+    let (long, _) = listed();
+    let (short, _) = listed();
+    let mut many = long.clone();
+    let draw_position = many
+        .work
+        .iter()
+        .position(|work| matches!(work, OffscreenWork::DrawRendererList { .. }))
+        .unwrap();
+    let draw = many.work[draw_position].clone();
+    many.work.make_mut().splice(draw_position + 1..draw_position + 1, (0..2).map(|_| draw.clone()));
+    let mut storage = FrameStorage::default();
+    for current in [&many, &short, &many, &short] {
+        let adapted = adapt_with(current, &mut storage);
+        storage.recycle(adapted.frame, adapted.placements);
+    }
+    assert_eq!(storage.retained_lists.len(), 3);
+    assert!(storage.retained_lists.iter().all(Option::is_some));
+}
+
+#[test]
+fn retained_list_counts_match_storage_after_mapping() {
+    let (current, _) = listed();
+    let mut storage = FrameStorage::default();
+    let adapted = adapt_with(&current, &mut storage);
+    assert_eq!(storage.retained_lists.iter().flatten().count(), 1);
+    assert_eq!(storage.retained_culls.len(), 1);
+    assert_eq!(storage.retained_lists[0].as_ref().unwrap().candidates.len(), RENDERERS as usize);
+    storage.recycle(adapted.frame, adapted.placements);
+}

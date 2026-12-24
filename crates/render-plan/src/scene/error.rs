@@ -38,6 +38,9 @@ pub enum SceneValidationError {
         #[source]
         source: Box<SceneValidationError>,
     },
+    /// One `RenderScene::replace_resources` batch names the same entry twice.
+    #[error("a batch replaces {resource} {handle} more than once")]
+    DuplicateReplacement { resource: &'static str, handle: u32 },
     #[error("environment specular intensity {observed} exceeds 64000000 millionths")]
     EnvironmentIntensity { observed: u32 },
     #[error("celestial mesh material {material:?} cannot use alpha blending")]

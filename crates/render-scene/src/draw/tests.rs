@@ -84,6 +84,7 @@ mod normal_frames;
 mod pass_pipelines;
 mod program_frame;
 mod relief_mip_bias;
+mod replace_batch;
 mod resident_sampling;
 mod retained;
 mod scene_blend;

@@ -85,7 +85,7 @@ impl Bounds {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct MeshSelection {
     pub(super) material_slots: Vec<Option<Vec<worldrunner_render_plan::SceneLodMaterialSlot>>>,
     bounds: Bounds,

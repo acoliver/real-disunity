@@ -42,8 +42,7 @@ use worldrunner_render_gpu::resource::upload_buffer;
 mod admission;
 mod append;
 pub use append::PreparedAppend;
-pub use append::PreparedMeshReplacement;
-pub use append::PreparedTextureReplacement;
+pub use append::PreparedReplacements;
 pub use append::ResourceBase;
 mod resource_storage;
 pub use resource_storage::ResourceAllocations;
@@ -189,6 +188,9 @@ pub enum DrawError {
         /// Smaller of the buffer and storage binding limits.
         limit: u64,
     },
+    /// A replacement names a handle outside its table, or one handle twice.
+    #[error("{0}")]
+    Replacement(#[source] worldrunner_render_plan::SceneValidationError),
     /// The device refused to create a buffer or texture of a scene upload, almost always because
     /// it is out of memory.
     #[error("the device could not allocate {bytes} bytes for {label}: {reason}")]

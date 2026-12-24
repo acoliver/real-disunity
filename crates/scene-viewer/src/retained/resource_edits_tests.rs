@@ -8,6 +8,9 @@ use worldrunner_render_plan::{
 };
 use worldrunner_render_scene::draw::DrawError;
 
+#[path = "resource_batch_tests.rs"]
+mod batches;
+
 fn host(limit: usize) -> RetainedHost {
     RetainedHost::with_preparation_limit(
         crate::renderer::retained_tests::source(),

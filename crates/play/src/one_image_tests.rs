@@ -213,49 +213,47 @@ fn typed_flushes_share_environment_and_invalidate_a_destroyed_reflection() {
         disunity_render_texture_destroy(world, reflection.to_bits()).code,
         0
     );
-    with_native_world(world, |world| {
-        assert_eq!(
-            &world.environment().reflection.as_ref().unwrap().custom,
-            custom
-        );
-        assert!(world.render_texture(*reflection).is_err());
-    })
-    .unwrap();
+    assert_destroyed_reflection(world, custom, *reflection);
 
     let destroyed = take_wheel_flush(&mut host, &observations, [-3., 0.25]);
     let (next, _, _) = take_wheel_frame(&mut host, [2., 0.75], 16);
     assert!(host.graphics_snapshot().unwrap().work.is_empty());
     host.unload_slice().unwrap();
 
-    assert_eq!(
-        destroyed.environment.reflection.as_ref().unwrap().custom,
-        TextureRef::Unsent
-    );
-    assert_eq!(
-        frame.environment.reflection.as_ref().unwrap().custom,
-        TextureRef::Render(*reflection)
-    );
-    assert_eq!(
-        same.environment.reflection.as_ref().unwrap().custom,
-        TextureRef::Render(*reflection)
-    );
+    assert_reflection_environment(&destroyed, &frame, &same, &first, &next, *reflection);
+}
+
+fn assert_destroyed_reflection(
+    world: u64,
+    custom: &TextureRef,
+    reflection: worldrunner_world_simulation::graphics::RenderTextureId,
+) {
+    with_native_world(world, |world| {
+        assert_eq!(
+            &world.environment().reflection.as_ref().unwrap().custom,
+            custom
+        );
+        assert!(world.render_texture(reflection).is_err());
+    })
+    .unwrap();
+}
+
+fn assert_reflection_environment(
+    destroyed: &GraphicsSnapshot,
+    frame: &GraphicsSnapshot,
+    same: &GraphicsSnapshot,
+    first: &GraphicsSnapshot,
+    next: &GraphicsSnapshot,
+    reflection: worldrunner_world_simulation::graphics::RenderTextureId,
+) {
+    assert_eq!(destroyed.environment.reflection.as_ref().unwrap().custom, TextureRef::Unsent);
+    assert_eq!(frame.environment.reflection.as_ref().unwrap().custom, TextureRef::Render(reflection));
+    assert_eq!(same.environment.reflection.as_ref().unwrap().custom, TextureRef::Render(reflection));
     assert_eq!(destroyed.environment.ambient, first.environment.ambient);
-    assert!(
-        !same.environment.ptr_eq(&destroyed.environment),
-        "destroying a reflection texture must split the storage"
-    );
-    assert!(
-        first.environment.ptr_eq(&same.environment),
-        "unchanged synchronous flushes must share environment storage"
-    );
-    assert!(
-        frame.environment.ptr_eq(&first.environment),
-        "the frame and flush use the same retained section"
-    );
-    assert!(
-        destroyed.environment.ptr_eq(&next.environment),
-        "the next frame reuses the invalidated section"
-    );
+    assert!(!same.environment.ptr_eq(&destroyed.environment), "destroying a reflection texture must split the storage");
+    assert!(first.environment.ptr_eq(&same.environment), "unchanged synchronous flushes must share environment storage");
+    assert!(frame.environment.ptr_eq(&first.environment), "the frame and flush use the same retained section");
+    assert!(destroyed.environment.ptr_eq(&next.environment), "the next frame reuses the invalidated section");
 }
 
 #[test]

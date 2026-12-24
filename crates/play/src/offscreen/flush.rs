@@ -44,6 +44,7 @@ use super::pixels::{self, Copied, PixelAnswer, Wanted};
 use super::probe::{BeforeDispatch, Probe};
 #[cfg(test)]
 use super::screen::ScreenImage;
+use super::settle::wait_and_collect;
 use super::sink::BufferSink;
 use super::trace::WorkTrace;
 use super::{AuthoredProducerRequest, FrameWork};
@@ -611,16 +612,7 @@ impl OffscreenHost {
     /// last one's temporaries.
     pub fn settle(&mut self) {
         let _span = crate::update_timing::Profile::span("settle");
-        // Waiting covers only work the lane has handed to the queue.
-        let _ = self.runtime.authority().wait_submitted();
-        let waited = self.runtime.device().poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: None,
-        });
-        // A device that cannot be waited on has nothing further to collect.
-        if waited.is_ok() {
-            self.runtime.collect();
-        }
+        wait_and_collect(&self.runtime, ());
     }
 
     /// Frees the storage released meanwhile that the GPU has finished with, without waiting for

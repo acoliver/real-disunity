@@ -26,25 +26,6 @@ pub(super) fn split(
         add_record_bound(&mut parts, &mut start, &mut held, index, bound, budget);
     }
     parts.push(start..run.end);
-    parts
-}
-
-fn add_record_bound(
-    parts: &mut Vec<Range<usize>>,
-    start: &mut usize,
-    held: &mut usize,
-    index: usize,
-    bound: usize,
-    budget: usize,
-) {
-    if *held > 0 && held.saturating_add(bound) > budget {
-        parts.push(*start..index);
-        *start = index;
-        *held = 0;
-    }
-    *held = held.saturating_add(bound);
-}
-
     let mut active_globals = records[..run.start].iter().rev().find_map(|record| {
         if let Record::Globals(state) = record {
             Some(Arc::clone(state))
@@ -68,4 +49,20 @@ fn add_record_bound(
     }
     frame.register_split_prefixes(prefixes);
     parts
+}
+
+fn add_record_bound(
+    parts: &mut Vec<Range<usize>>,
+    start: &mut usize,
+    held: &mut usize,
+    index: usize,
+    bound: usize,
+    budget: usize,
+) {
+    if *held > 0 && held.saturating_add(bound) > budget {
+        parts.push(*start..index);
+        *start = index;
+        *held = 0;
+    }
+    *held = held.saturating_add(bound);
 }

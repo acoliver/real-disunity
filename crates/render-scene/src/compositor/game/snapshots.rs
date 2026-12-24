@@ -150,11 +150,10 @@ pub struct SnapshotImage {
 }
 
 impl SnapshotImage {
-    pub(crate) fn of(texture: &wgpu::Texture) -> Self {
-        Self {
-            view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
-            texture: texture.clone(),
-        }
+    /// The image of `texture` through the view it was created with, so a slot's view stays
+    /// identical across frames.
+    pub(crate) fn from_view(texture: wgpu::Texture, view: wgpu::TextureView) -> Self {
+        Self { texture, view }
     }
 }
 
@@ -281,55 +280,74 @@ pub struct SnapshotStatistics {
     pub post_water_device_depth_slots: usize,
 }
 
+/// The depth snapshot a frame lends when its schedule requested one, which the bank must hold.
+fn lent_depth(
+    requested: bool,
+    held: Option<&crate::water::snapshots::SnapshotTarget>,
+) -> Result<Option<SnapshotImage>, FrameError> {
+    if !requested {
+        return Ok(None);
+    }
+    let target = held.ok_or(FrameError::UnsupportedEffect(
+        "a requested depth snapshot is not allocated",
+    ))?;
+    Ok(Some(SnapshotImage::from_view(
+        target.texture.clone(),
+        target.view.clone(),
+    )))
+}
+
 impl FrameRenderer {
-    /// Allocates the snapshots the game's factories declared they read, in every frame slot, and
-    /// gives the slots the device depth copies when a factory reads them. It does nothing for a
-    /// renderer whose game reads none, so such a renderer allocates no snapshot of its own.
-    pub(crate) fn ensure_game_snapshots(&mut self, device: &wgpu::Device) {
-        let reads = self.game.snapshot_reads;
-        if !reads.any() {
+    pub(crate) fn ensure_snapshots(&mut self, device: &wgpu::Device, request: SnapshotRequest) {
+        let game = crate::water::planning::snapshot_request(&self.game.snapshot_reads.resources());
+        let request = request.union(game);
+        if !request.any() {
             return;
         }
         let config = self.targets().config();
         let slots = self.snapshots.get_or_insert_with(|| {
             std::array::from_fn(|_| crate::water::snapshots::Snapshots::new(device, config))
         });
-        let post_water_device = reads.post_water_depth == PostWaterDepth::LinearAndDevice;
-        if reads.device_depth || post_water_device {
-            for slot in slots.iter_mut() {
-                *slot = slot.with_device_depths(device, reads.device_depth, post_water_device);
-            }
+        for slot in slots {
+            request.ensure_depths(slot, device, config);
         }
     }
 
     /// Lends the snapshots the frame's schedule `request`s to the game's features. A renderer with
     /// no game features, or a frame that writes none of the snapshots a game can read, publishes
     /// nothing.
-    pub(crate) fn publish_game_snapshots(&self, request: SnapshotRequest) {
+    pub(crate) fn publish_game_snapshots(
+        &self,
+        request: SnapshotRequest,
+    ) -> Result<(), FrameError> {
         let Some(slots) = self.snapshots.as_ref().filter(|_| self.game.features > 0) else {
-            return;
+            return Ok(());
         };
         let bank = &slots[self.frame_slot];
         let lent = FrameSnapshots {
-            color: request.color.then(|| SnapshotImage::of(&bank.color)),
-            linear_depth: request.depth.then(|| SnapshotImage::of(bank.depth())),
+            color: request
+                .color
+                .then(|| SnapshotImage::from_view(bank.color.clone(), bank.color_view.clone())),
+            linear_depth: lent_depth(request.depths.linear, bank.linear_depth.as_ref())?,
             device_depth: bank
                 .device_depth
                 .as_ref()
                 .filter(|_| request.device.opaque)
-                .map(|depth| SnapshotImage::of(&depth.texture)),
-            post_water_depth: request
-                .final_depth
-                .then(|| SnapshotImage::of(bank.final_depth())),
+                .map(|depth| SnapshotImage::from_view(depth.texture.clone(), depth.view.clone())),
+            post_water_depth: lent_depth(
+                request.depths.post_water,
+                bank.post_water_depth.as_ref(),
+            )?,
             post_water_device_depth: bank
                 .final_device_depth
                 .as_ref()
                 .filter(|_| request.device.post_water)
-                .map(|depth| SnapshotImage::of(&depth.texture)),
+                .map(|depth| SnapshotImage::from_view(depth.texture.clone(), depth.view.clone())),
         };
         if lent.any() {
             self.game.snapshots.publish(lent);
         }
+        Ok(())
     }
 
     /// What snapshot storage this renderer holds now.

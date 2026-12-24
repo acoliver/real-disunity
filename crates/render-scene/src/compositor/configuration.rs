@@ -9,7 +9,7 @@ use scene_install::{FrameContinuity, Replacement};
 mod encoding;
 use build::{Carried, allocate};
 mod retained;
-mod snapshots;
+pub(crate) mod snapshots;
 use super::FrameRenderer;
 use crate::device::GpuContext;
 pub use encoding::FrameEncoding;

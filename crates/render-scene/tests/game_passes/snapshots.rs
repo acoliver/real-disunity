@@ -6,10 +6,14 @@ use super::snapshot_game::{
     COLOR_COPY, COLOR_PASS, DEPTH_PROBE, FILL_PASS, FRAME_PASS, Fill, LATE_COLOR_PASS,
     OPAQUE_FILL_PASS, Plan, SnapGame, TRANSPARENT_PASS, built_handle, read_texels, texel,
 };
+use std::collections::BTreeMap;
 use worldrunner_render_post::{FrameConfig, FrameError};
 use worldrunner_render_scene::{
     compositor::{FrameSnapshotError, PostWaterDepth, SnapshotReads, SnapshotStatistics},
     wgpu,
+};
+use worldrunner_world_simulation::ui::presentation::{
+    UiDraw, UiDrawKind, UiLayers, UiPresentation,
 };
 
 /// A pixel the quad covers, and one it does not.
@@ -306,6 +310,83 @@ fn depth_tested_overlay_snapshots_gain_the_device_depth_a_game_reads() {
 }
 
 #[test]
+fn ui_depth_tests_a_real_overlay_without_game_snapshot_reads() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let mut baseline = Rig::new(&quad_scene(), SIZE, |settings| settings.ui_depth = true);
+    let without_overlay = baseline.render().unwrap();
+
+    let mut rig = Rig::new(&quad_scene(), SIZE, |settings| settings.ui_depth = true);
+    let overlay = depth_tested_red_overlay();
+    rig.gpu
+        .set_ui_overlay(
+            rig.context.device(),
+            rig.context.submission(),
+            &std::sync::Arc::new(overlay),
+            &[],
+        )
+        .unwrap();
+    let rendered = rig.render();
+    assert!(
+        rendered.is_ok(),
+        "ui_depth frame remains renderable: {rendered:?}"
+    );
+    let with_overlay = rendered.unwrap();
+    let covered = COVERED.1 * SIZE[0] as usize + COVERED.0;
+    let uncovered = UNCOVERED.1 * SIZE[0] as usize + UNCOVERED.0;
+    assert_eq!(
+        with_overlay[covered], without_overlay[covered],
+        "the quad occludes the overlay"
+    );
+    assert_ne!(
+        with_overlay[uncovered], without_overlay[uncovered],
+        "the overlay appears beyond the quad"
+    );
+    assert!(
+        with_overlay[uncovered][0] > with_overlay[uncovered][1],
+        "the visible overlay pixel is red: {:?}",
+        with_overlay[uncovered]
+    );
+}
+
+fn depth_tested_red_overlay() -> worldrunner_render_scene::simulation::UiOverlay {
+    let draw = UiDraw {
+        canvas_camera: None,
+        kind: UiDrawKind::Graphic,
+        depth_test: true,
+        triangle_uv: None,
+        // Ground depth is (5 - 0.1) / 9.9 = 0.495; 0.7 is behind it and before clear 1.0.
+        corners: [
+            [0., 0., 0.7],
+            [64., 0., 0.7],
+            [64., 48., 0.7],
+            [0., 48., 0.7],
+        ],
+        uv_rect: [0., 0., 1., 1.],
+        color: [1., 0., 0., 1.],
+        desaturation: 0.,
+        gamma: 1.,
+        extra_uv: Default::default(),
+        distance_field: None,
+        corner_colors: None,
+        texture: None,
+        material: None,
+        sorting_layer: 0,
+        sorting_order: 0,
+        hierarchy_order: 0,
+        clip_rect: [0, 0, 64, 48],
+    };
+    worldrunner_render_scene::simulation::UiOverlay::from_presentation(
+        &UiPresentation {
+            draws: vec![draw],
+            ..UiPresentation::default()
+        },
+        &BTreeMap::new(),
+        &UiLayers::default(),
+    )
+    .unwrap()
+}
+
+#[test]
 fn the_handle_refuses_outside_a_frame_by_name() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let (inventory, _) = SnapGame::inventory(
@@ -358,12 +439,11 @@ fn the_allocation_budget_charges_the_snapshots_a_game_declares_it_reads() {
         })
         .resident_bytes()
     };
-    // A colour snapshot per frame slot, two depths a slot (linear and post-water), and the
-    // uniform and staging buffers of the snapshot executor, one each per slot.
-    let shared = charged(wgpu::TextureFormat::Rgba16Float, 3)
-        + charged(wgpu::TextureFormat::R32Float, 6)
-        + 3 * (304 + 192);
-    let device_depth = charged(wgpu::TextureFormat::R32Float, 3);
+    // A colour snapshot and the executor buffers are shared. Depth textures are allocated
+    // only for readers that declare them.
+    let shared = charged(wgpu::TextureFormat::Rgba16Float, 3) + 3 * (304 + 192);
+    let depth = charged(wgpu::TextureFormat::R32Float, 3);
+    let device_depth = depth;
     let none = resident(SnapshotReads::NONE);
     let colour = resident(COLOR);
     assert_eq!(
@@ -373,8 +453,8 @@ fn the_allocation_budget_charges_the_snapshots_a_game_declares_it_reads() {
     );
     assert_eq!(
         resident(DEPTHS) - colour,
-        device_depth,
-        "the device depth copy is reserved when a game reads it, and the colour is not"
+        depth + device_depth,
+        "linear and device depth are reserved when a game reads both"
     );
     let post_water_linear = SnapshotReads {
         post_water_depth: PostWaterDepth::Linear,
@@ -382,14 +462,13 @@ fn the_allocation_budget_charges_the_snapshots_a_game_declares_it_reads() {
     };
     assert_eq!(
         resident(post_water_linear) - colour,
-        0,
-        "the post-water linear depth is one of the shared depths"
+        depth,
+        "a post-water linear reader reserves three R32Float depths"
     );
     assert_eq!(
         resident(SnapshotReads::ALL) - colour,
-        2 * device_depth,
-        "reading everything costs the shared snapshots, the device depth and the post-water \
-         device depth once each"
+        2 * depth + 2 * device_depth,
+        "all reads reserve linear, post-water, device and post-water device depths"
     );
 }
 

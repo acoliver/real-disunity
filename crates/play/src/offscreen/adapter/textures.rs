@@ -119,7 +119,10 @@ impl OffscreenAdapter {
         notes: &mut Report,
         settling: Settling,
     ) -> TextureUpload {
-        let StoredTexture { texture: stored, sampler } = stored;
+        let StoredTexture {
+            texture: stored,
+            sampler,
+        } = stored;
         let blocks = self.block_sources
             && gpu
                 .runtime

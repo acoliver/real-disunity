@@ -89,6 +89,35 @@ fn frame_with_reads(host: &mut OffscreenHost, reads: &[TargetRead]) -> Taken {
     }
 }
 
+fn assert_raster_rows_keep_slot_then_entry_order(lines: &[String]) {
+    let first_detail = lines
+        .iter()
+        .position(|line| line.contains("kind=attachment") || line.contains("kind=draw"))
+        .expect("raster details are present");
+    assert!(
+        lines[..first_detail]
+            .iter()
+            .all(|line| line.contains("kind=color"))
+    );
+    assert!(
+        lines[first_detail..]
+            .iter()
+            .all(|line| { !line.contains("kind=color") })
+    );
+    let detail_origins: Vec<_> = lines[first_detail..]
+        .iter()
+        .filter(|line| line.contains("kind=attachment"))
+        .map(|line| {
+            if line.contains("original-record=0") {
+                0
+            } else {
+                1
+            }
+        })
+        .collect();
+    assert_eq!(detail_origins, [0, 1]);
+}
+
 const RED: [u8; 4] = [255, 0, 0, 255];
 const GREEN: [u8; 4] = [0, 255, 0, 255];
 #[test]
@@ -148,6 +177,7 @@ fn a_read_after_each_of_two_clears_gives_that_clears_result() {
         .into_iter()
         .filter(|tap| is_kind(&taken.labels, tap.record, "Clear"))
         .collect();
+    assert_raster_rows_keep_slot_then_entry_order(&taken.raster_lines);
     assert_eq!(clears.len(), 2, "{:?}", taken.labels);
     let texels = (SIDE * SIDE) as usize;
     for (tap, expected) in clears.into_iter().zip([RED, GREEN]) {

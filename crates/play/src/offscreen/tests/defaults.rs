@@ -42,12 +42,7 @@ fn integer_defaults_require_a_finite_whole_number_inside_i32() {
     ] {
         assert_eq!(whole_number(value), None, "{value}");
     }
-    for (value, expected) in [
-        (0.0, 0),
-        (-0.0, 0),
-        (-7.0, -7),
-        (16_777_216.0, 16_777_216),
-    ] {
+    for (value, expected) in [(0.0, 0), (-0.0, 0), (-7.0, -7), (16_777_216.0, 16_777_216)] {
         assert_eq!(whole_number(value), Some(expected), "{value}");
     }
 }

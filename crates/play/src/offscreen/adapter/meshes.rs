@@ -147,7 +147,16 @@ impl OffscreenAdapter {
                 .map_or(0, |held| held.stored.generation);
             let generated = named.generated.get(&identity);
             let stored = if let Some(source) = generated {
-                source.changed_mesh(known)
+                match source.changed_mesh(known) {
+                    Ok(stored) => stored,
+                    Err(error) => {
+                        notes.fail("mesh", None, &error);
+                        let generation =
+                            generated_generation(source.geometry, source.tint, source.colour);
+                        self.note_mesh(identity, generation, MeshUpload::Malformed, gpu);
+                        continue;
+                    }
+                }
             } else {
                 let Ok(stored) = assets.mesh(identity, known) else {
                     notes.count("mesh:Read");
@@ -266,9 +275,10 @@ impl NamedMeshes<'_> {
 }
 
 impl GeneratedSource<'_> {
-    fn changed_mesh(self, known: u64) -> Option<MeshChannels> {
+    fn changed_mesh(self, known: u64) -> Result<Option<MeshChannels>, String> {
         let generation = generated_generation(self.geometry, self.tint, self.colour);
         (generation != known)
             .then(|| generated_channels(self.geometry, self.tint, self.colour, generation))
+            .transpose()
     }
 }

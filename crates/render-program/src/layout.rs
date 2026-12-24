@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::binding::{BindingAddress, BindingSource, ResourceBinding, ResourceLayout};
+use crate::binding::{
+    BindingAddress, BindingSource, ResourceBinding, ResourceKind, ResourceLayout,
+};
 use crate::module::{StageKind, StageProgram};
 use crate::program::ExternalSet;
 use crate::reflect::Reflected;
@@ -154,6 +156,117 @@ impl ProgramLayout {
     pub fn unused(&self) -> &[UnusedDeclaration] {
         &self.unused
     }
+}
+
+impl ResourceLayout {
+    /// Builds one binding declaration from the resources the stages' entry points reflect.
+    /// `declare` selects each resource's source, and may narrow its kind or ask for a larger
+    /// buffer than the shader needs.
+    ///
+    /// # Errors
+    /// Refusal and unsupported reflected binding types are `Declaration`; incompatible kinds
+    /// are `Mismatch`; stages that disagree about a binding or name different sources for it are `Conflict`.
+    pub fn from_stages(
+        stages: &[&StageProgram],
+        mut declare: impl FnMut(&str, ResourceKind) -> Result<(BindingSource, ResourceKind), String>,
+    ) -> Result<Self, LayoutError> {
+        let mut merged = BTreeMap::new();
+        for stage in stages {
+            for resource in stage.reflected() {
+                let slot = reflected_slot(stage, resource, &mut declare)?;
+                merge_reflected(&mut merged, slot)?;
+            }
+        }
+        let bindings = merged
+            .into_values()
+            .map(slot_binding)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self::new(bindings))
+    }
+}
+
+fn slot_binding(slot: Slot) -> Result<ResourceBinding, LayoutError> {
+    let kind = ResourceKind::of_binding_type(&slot.ty, slot.min_size).ok_or_else(|| {
+        LayoutError::Declaration {
+            reason: format!(
+                "set {} binding {} has no ResourceKind",
+                slot.set, slot.binding
+            ),
+        }
+    })?;
+    Ok(ResourceBinding {
+        at: BindingAddress {
+            set: slot.set,
+            binding: slot.binding,
+        },
+        source: slot.source,
+        visibility: slot.visibility,
+        kind,
+    })
+}
+
+/// Like [`merge`], for sources named once per stage: a named source is kept over `Unnamed` in
+/// either order, and two different named sources conflict.
+fn merge_reflected(
+    merged: &mut BTreeMap<(u32, u32), Slot>,
+    mut slot: Slot,
+) -> Result<(), LayoutError> {
+    if let Some(existing) = merged.get(&(slot.set, slot.binding)) {
+        if slot.source == BindingSource::Unnamed {
+            slot.source = existing.source.clone();
+        } else if existing.source != BindingSource::Unnamed && existing.source != slot.source {
+            return Err(LayoutError::Conflict {
+                set: slot.set,
+                binding: slot.binding,
+                first: format!("{:?}", existing.source),
+                second: format!("{:?}", slot.source),
+            });
+        }
+    }
+    merge(merged, slot)
+}
+
+fn reflected_slot(
+    stage: &StageProgram,
+    resource: &Reflected,
+    declare: &mut impl FnMut(&str, ResourceKind) -> Result<(BindingSource, ResourceKind), String>,
+) -> Result<Slot, LayoutError> {
+    let at = BindingAddress {
+        set: resource.set,
+        binding: resource.binding,
+    };
+    let found =
+        ResourceKind::of_binding_type(&resource.ty, resource.min_size).ok_or_else(|| {
+            LayoutError::Declaration {
+                reason: format!(
+                    "resource {} at set {} binding {} has no ResourceKind",
+                    resource.name, at.set, at.binding
+                ),
+            }
+        })?;
+    let (source, kind) =
+        declare(&resource.name, found).map_err(|reason| LayoutError::Declaration {
+            reason: format!(
+                "resource {} at set {} binding {}: {reason}",
+                resource.name, at.set, at.binding
+            ),
+        })?;
+    if !kind.matches(&resource.ty) {
+        return Err(LayoutError::Mismatch {
+            set: at.set,
+            binding: at.binding,
+            declared: format!("{kind:?}"),
+            found: format!("{found:?}"),
+        });
+    }
+    Ok(Slot {
+        set: at.set,
+        binding: at.binding,
+        visibility: stage.module().kind.visibility(),
+        ty: kind.refine(&resource.ty),
+        min_size: resource.min_size.max(kind.min_size()),
+        source,
+    })
 }
 
 /// A texture declared unfilterable is not sampled with a sampler declared filtering: wgpu refuses

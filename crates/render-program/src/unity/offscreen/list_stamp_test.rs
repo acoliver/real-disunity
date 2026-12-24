@@ -3,14 +3,24 @@ use crate::unity::offscreen::frame::{Attachments, DrawList, DrawRaster, Instance
 use crate::unity::offscreen::list_values;
 use crate::unity::shader::PassSelector;
 
+fn initialized_frame() -> OffscreenFrame {
+    OffscreenFrame {
+        globals: Arc::new(GlobalState {
+            revision: 1,
+            ..GlobalState::default()
+        }),
+        ..Default::default()
+    }
+}
+
 #[test]
 fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
-    let mut frame = OffscreenFrame::default();
+    let mut frame = initialized_frame();
     let id = RendererId(7);
     frame.renderers.insert(
         id,
         Renderer {
-            revision: 0,
+            revision: 1,
             mesh: MeshId(3),
             materials: Arc::default(),
             layer: 1,
@@ -72,6 +82,7 @@ fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
         Ok(Verdict::Exact)
     );
     let mut changed = frame.clone();
+    changed.renderers.get_mut(&id).unwrap().revision = 2;
     changed.renderers.get_mut(&id).unwrap().layer = 2;
     let edited = Env {
         frame: &changed,
@@ -93,12 +104,12 @@ fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
 
 #[test]
 fn a_refreshed_stamp_keeps_the_copy_of_a_material_whose_values_did_not_change() {
-    let mut frame = OffscreenFrame::default();
+    let mut frame = initialized_frame();
     let id = RendererId(7);
     frame.renderers.insert(
         id,
         Renderer {
-            revision: 0,
+            revision: 1,
             mesh: MeshId(3),
             materials: Arc::new(vec![MaterialId(9)]),
             layer: 1,
@@ -107,7 +118,13 @@ fn a_refreshed_stamp_keeps_the_copy_of_a_material_whose_values_did_not_change() 
             per_draw: PropertyLayer::default().into(),
         },
     );
-    frame.materials.insert(MaterialId(9), Material::default());
+    frame.materials.insert(
+        MaterialId(9),
+        Material {
+            revision: 1,
+            ..Material::default()
+        },
+    );
     let list = Arc::new(DrawList {
         camera_ui: None,
         target: Attachments::default(),
@@ -160,6 +177,7 @@ fn a_refreshed_stamp_keeps_the_copy_of_a_material_whose_values_did_not_change() 
     ));
 
     let mut changed = next.clone();
+    changed.materials.get_mut(&MaterialId(9)).unwrap().revision = 2;
     changed
         .materials
         .get_mut(&MaterialId(9))
@@ -181,11 +199,11 @@ fn a_refreshed_stamp_keeps_the_copy_of_a_material_whose_values_did_not_change() 
 /// A frame with one renderer and materials 10 and 11, and a list whose two draws of the renderer
 /// override their material with `ids`.
 fn override_frame(eleven: Material, ids: [u64; 2]) -> (OffscreenFrame, Record) {
-    let mut frame = OffscreenFrame::default();
+    let mut frame = initialized_frame();
     frame.renderers.insert(
         RendererId(7),
         Renderer {
-            revision: 0,
+            revision: 1,
             mesh: MeshId(3),
             materials: Arc::new(vec![MaterialId(9)]),
             layer: 1,
@@ -195,6 +213,7 @@ fn override_frame(eleven: Material, ids: [u64; 2]) -> (OffscreenFrame, Record) {
         },
     );
     let ten = Material {
+        revision: 1,
         shader: Some(ShaderId(4)),
         keywords: vec!["_FOG".to_owned()],
         ..Material::default()
@@ -247,6 +266,7 @@ fn verdict_after_override(eleven: Material, now: [u64; 2]) -> Result<Verdict, St
 
 fn copy_of_ten() -> Material {
     Material {
+        revision: 1,
         shader: Some(ShaderId(4)),
         keywords: vec!["_FOG".to_owned()],
         ..Material::default()
@@ -264,9 +284,11 @@ fn a_list_whose_material_is_a_new_copy_with_the_same_content_is_reused() {
 #[test]
 fn a_new_material_id_with_different_content_is_still_refused() {
     let mut other_shader = copy_of_ten();
+    other_shader.revision = 2;
     other_shader.shader = Some(ShaderId(5));
     assert!(verdict_after_override(other_shader, [11, 11]).is_err());
     let mut other_keywords = copy_of_ten();
+    other_keywords.revision = 3;
     other_keywords.keywords.clear();
     assert!(verdict_after_override(other_keywords, [11, 11]).is_err());
 }
@@ -280,12 +302,12 @@ fn draws_that_shared_a_material_must_move_to_the_same_new_one() {
 
 #[test]
 fn same_arc_replays_via_identity_path_without_value_compare() {
-    let mut frame = OffscreenFrame::default();
+    let mut frame = initialized_frame();
     let id = RendererId(7);
     frame.renderers.insert(
         id,
         Renderer {
-            revision: 0,
+            revision: 1,
             mesh: MeshId(3),
             materials: Arc::new(vec![MaterialId(9)]),
             layer: 1,
@@ -294,7 +316,13 @@ fn same_arc_replays_via_identity_path_without_value_compare() {
             per_draw: PropertyLayer::default().into(),
         },
     );
-    frame.materials.insert(MaterialId(9), Material::default());
+    frame.materials.insert(
+        MaterialId(9),
+        Material {
+            revision: 1,
+            ..Material::default()
+        },
+    );
     let list = Arc::new(DrawList {
         camera_ui: None,
         target: Attachments::default(),
@@ -344,7 +372,7 @@ fn same_arc_replays_via_identity_path_without_value_compare() {
 
 #[test]
 fn nonzero_renderer_and_material_revisions_identify_unchanged_draw_inputs() {
-    let mut frame = OffscreenFrame::default();
+    let mut frame = initialized_frame();
     let id = RendererId(17);
     frame.renderers.insert(
         id,
@@ -427,7 +455,7 @@ fn nonzero_renderer_and_material_revisions_identify_unchanged_draw_inputs() {
 
 #[test]
 fn changed_nonzero_renderer_revision_still_checks_mesh_identity() {
-    let mut frame = OffscreenFrame::default();
+    let mut frame = initialized_frame();
     let id = RendererId(18);
     frame.renderers.insert(
         id,
@@ -490,7 +518,7 @@ fn changed_nonzero_renderer_revision_still_checks_mesh_identity() {
 
 /// A one-draw frame whose renderer and material carry `revision` when nonzero.
 fn revision_frame(revision: u64) -> (OffscreenFrame, Record) {
-    let mut frame = OffscreenFrame::default();
+    let mut frame = initialized_frame();
     frame.renderers.insert(
         RendererId(9),
         Renderer {

@@ -60,6 +60,9 @@ const TEXTURE_PROPERTY: i32 = 4;
 /// the default of each in the four floats of its declaration: a colour or vector all four, a
 /// float or integer the first, a range its default first and then its limits.
 const COLOR_PROPERTY: i32 = 0;
+
+/// A colour carrying this shader-property flag is passed through as stored, as observed in Old World.
+const NO_GAMMA_CONVERSION: u32 = 0x10;
 const VECTOR_PROPERTY: i32 = 1;
 const FLOAT_PROPERTY: i32 = 2;
 const RANGE_PROPERTY: i32 = 3;
@@ -404,7 +407,9 @@ pub fn declared_fill(shader: &Shader) -> ShaderFill {
                 continue;
             }
             COLOR_PROPERTY => {
-                fill.colours.push(property.name.clone());
+                if property.flags & NO_GAMMA_CONVERSION == 0 {
+                    fill.colours.push(property.name.clone());
+                }
                 PropertyValue::Vector(default)
             }
             VECTOR_PROPERTY => PropertyValue::Vector(default),

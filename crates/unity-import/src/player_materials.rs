@@ -80,8 +80,8 @@ pub struct PlanTextureSlot {
 /// `None` when the material has none or it did not plan. `render_queue` is the material's own
 /// queue, -1 for the shader's. A material saves its color and vector properties in one list; a
 /// property its shader declares as a color is planned in `colors`, which the engine converts to
-/// the project's color space as a game's own colors are (a linear project sends the linear
-/// color). Every other saved property is planned in `vectors` and sent as saved: one the shader
+/// the project's color space as a game's own colors are unless the shader declaration has flag
+/// `0x10` (observed to pass the stored value through). Every other saved property is planned in `vectors` and sent as saved: one the shader
 /// declares as a vector, and one it reads without declaring it, such as the clip box of Old
 /// World's `Mohawk/Projectors/ProjectorShader`, whose `_ClipMinimum` (-0.5, -0.6, -0.5) would
 /// otherwise reach the shader as (-0.039, -0.046, -0.039). `vectors` is left out when empty.

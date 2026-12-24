@@ -341,7 +341,7 @@ pub(super) fn whole_number(value: f32) -> Option<i32> {
     let negative = bits >> 31 != 0;
     let exponent = i32::try_from((bits >> 23) & 0xff).ok()? - 127;
     let fraction = bits & 0x7f_ff_ff;
-    if exponent < 0 || exponent > 31 {
+    if !(0..=31).contains(&exponent) {
         return None;
     }
     if (0..23).contains(&exponent)

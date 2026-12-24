@@ -227,7 +227,7 @@ pub(super) fn two_lists(
     drawn: RenderTextureId,
     (before, between): (Commands<'_>, Commands<'_>),
 ) {
-    let camera = prepare_two_list_scene(world, drawn);
+    prepare_two_list_scene(world, drawn);
     let mut list = |cull| {
         world
             .create_renderer_list(RendererListDesc::Draw {

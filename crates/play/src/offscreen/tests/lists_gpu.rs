@@ -219,6 +219,7 @@ fn sampling_quad(world: &mut World, layer: u8, texture: RenderTextureId) {
 }
 
 /// The pass tag and layer mask that select renderers for a list draw.
+#[derive(Clone, Copy)]
 struct ListSelection {
     pass_tag: &'static str,
     layer_mask: u32,

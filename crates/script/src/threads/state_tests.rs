@@ -3,7 +3,7 @@ use mlua::{Lua, MultiValue, Thread};
 use super::{Scheduler, id};
 use crate::error::ScriptError;
 
-fn damaged_scheduler(wait: Option<usize>) -> (Scheduler, Thread, (u64, u64)) {
+fn damaged_scheduler(wait: Option<usize>) -> (Lua, Scheduler, Thread, (u64, u64)) {
     let lua = Lua::new();
     let thread = lua
         .create_thread(lua.load("coroutine.yield()").into_function().unwrap())
@@ -14,7 +14,7 @@ fn damaged_scheduler(wait: Option<usize>) -> (Scheduler, Thread, (u64, u64)) {
     let key = (25, waiting.reg);
     scheduler.schedule(waiting, key.0);
     scheduler.clocks[0].queue.remove(&key);
-    (scheduler, thread, key)
+    (lua, scheduler, thread, key)
 }
 
 fn assert_missing_queue_entry(result: Result<bool, ScriptError>, clock: usize, wake: u64) {
@@ -34,28 +34,28 @@ fn assert_missing_queue_entry(result: Result<bool, ScriptError>, clock: usize, w
 
 #[test]
 fn wake_without_values_reports_a_damaged_index() {
-    let (mut scheduler, thread, _) = damaged_scheduler(None);
+    let (_lua, mut scheduler, thread, _) = damaged_scheduler(None);
     assert_missing_queue_entry(scheduler.wake(&thread, None), 0, 25);
     assert!(scheduler.keys.contains_key(&id(&thread)));
 }
 
 #[test]
 fn wake_with_values_reports_a_damaged_index() {
-    let (mut scheduler, thread, _) = damaged_scheduler(Some(0));
+    let (_lua, mut scheduler, thread, _) = damaged_scheduler(Some(0));
     assert_missing_queue_entry(scheduler.wake(&thread, Some(MultiValue::new())), 0, 25);
     assert!(scheduler.keys.contains_key(&id(&thread)));
 }
 
 #[test]
 fn wake_kind_reports_a_damaged_index() {
-    let (mut scheduler, thread, _) = damaged_scheduler(Some(0));
+    let (_lua, mut scheduler, thread, _) = damaged_scheduler(Some(0));
     assert_missing_queue_entry(scheduler.wake_kind(&thread, 0, MultiValue::new()), 0, 25);
     assert!(scheduler.keys.contains_key(&id(&thread)));
 }
 
 #[test]
 fn remove_reports_a_damaged_index() {
-    let (mut scheduler, thread, _) = damaged_scheduler(None);
+    let (_lua, mut scheduler, thread, _) = damaged_scheduler(None);
     assert_missing_queue_entry(scheduler.remove(&thread), 0, 25);
     assert!(scheduler.keys.contains_key(&id(&thread)));
 }

@@ -276,7 +276,7 @@ impl OffscreenAdapter {
         gpu: &mut Gpu<'_>,
         inputs: AdaptInputs<'_>,
     ) {
-        available.default_textures = self.defaults.clone();
+        available.default_textures.clone_from(&self.defaults);
         available.test_variants = inputs.probe && !self.variants_made;
         available.buffers.clone_from(inputs.buffers);
         available.float32_filterable = gpu

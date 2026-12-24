@@ -516,7 +516,7 @@ impl Mapper<'_> {
         }
         let inputs = input_ref.to_owned(&context.prepared, Arc::clone(&context.plan.passes));
         let target = target.clone();
-        self.build_mesh_draw(context, inputs, renderer, index, target)
+        Ok(self.build_mesh_draw(context, inputs, renderer, index, target))
     }
 
     fn build_mesh_draw(
@@ -526,7 +526,7 @@ impl Mapper<'_> {
         renderer: worldrunner_render_program::ids::RendererId,
         index: usize,
         target: Attachments,
-    ) -> Result<RecordSet, Skip> {
+    ) -> RecordSet {
         let MeshDrawContext {
             draw,
             plan,
@@ -571,7 +571,7 @@ impl Mapper<'_> {
             list: Arc::clone(&list),
             revision,
         });
-        Ok(RecordSet::One(Record::Draws(list)))
+        RecordSet::One(Record::Draws(list))
     }
 
     fn mesh_plan(&mut self, draw: MeshDraw, tags: &[String]) -> Result<MeshPlan, Skip> {

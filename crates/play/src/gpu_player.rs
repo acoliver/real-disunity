@@ -576,6 +576,7 @@ pub struct PlayerGpu {
     render_drain: Rc<RefCell<RenderDrain>>,
 }
 
+#[derive(Clone, Copy)]
 struct BuildReportSource<'a> {
     origin: &'a str,
     source: &'a str,

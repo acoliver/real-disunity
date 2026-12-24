@@ -91,7 +91,7 @@ impl GameScripts {
     ) -> Result<LuaSnapshot, ScriptError> {
         let names = permanent_names(self.lua(), self.natives(), permanents)?;
         let (records, clocks) = {
-            let scheduler = self.scheduler().lock().expect("scheduler");
+            let scheduler = crate::error::lock(self.scheduler(), "scheduler")?;
             if scheduler.is_running() {
                 return Err(refused("cannot save from inside a scheduler thread".into()));
             }
@@ -165,7 +165,7 @@ impl GameScripts {
         let lua = self.lua().clone();
         let names = permanent_names(&lua, self.natives(), permanents)?;
         let live = !snapshot.threads.is_empty();
-        if live && !self.scheduler().lock().expect("scheduler").is_idle() {
+        if live && !crate::error::lock(self.scheduler(), "scheduler")?.is_idle() {
             return Err(refused(
                 "cannot restore threads into a scheduler that already has threads".into(),
             ));
@@ -184,7 +184,10 @@ impl GameScripts {
         for (index, (saved, schedule)) in saved_threads.enumerate() {
             let (thread, start) = match saved.start {
                 Some(count) => {
-                    let standin = standins[index].clone().expect("a stand-in");
+                    let Some(standin) = standins.get(index).and_then(|thread| thread.clone())
+                    else {
+                        return Err(refused(format!("thread {index} has no start stand-in")));
+                    };
                     let start = start_of(&restored.roots, index, count)?;
                     standin.reset(start.0.clone())?;
                     (standin, Some(start))
@@ -207,7 +210,7 @@ impl GameScripts {
             }
         }
         if live {
-            let mut scheduler = self.scheduler().lock().expect("scheduler");
+            let mut scheduler = crate::error::lock(self.scheduler(), "scheduler")?;
             scheduler
                 .restore(&snapshot.clocks, scheduled)
                 .map_err(refused)?;
@@ -305,7 +308,9 @@ fn start_of(
 
 fn set_root(lua: &Lua, root: &str, value: Value) -> Result<(), ScriptError> {
     let path = segments(root)?;
-    let (leaf, parent) = path.split_last().expect("paths have a segment");
+    let Some((leaf, parent)) = path.split_last() else {
+        return Err(refused(format!("cannot restore {root}: its path is empty")));
+    };
     let Value::Table(parent) = lookup(lua, parent)? else {
         return Err(refused(format!(
             "cannot restore {root}: its parent is not a table"

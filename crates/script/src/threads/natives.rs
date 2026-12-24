@@ -8,8 +8,8 @@ use super::state::{Origin, Scheduler, id};
 
 pub(crate) type Shared = Arc<Mutex<Scheduler>>;
 
-fn lock(shared: &Shared) -> std::sync::MutexGuard<'_, Scheduler> {
-    shared.lock().expect("scheduler")
+fn lock(shared: &Shared) -> mlua::Result<std::sync::MutexGuard<'_, Scheduler>> {
+    crate::error::lock(shared, "scheduler").map_err(mlua::Error::external)
 }
 
 /// `spawn(f, ...)` on the clock at index `clock`, the new thread carrying `flags`.
@@ -22,7 +22,7 @@ pub(crate) fn spawn(
     let shared = Arc::clone(shared);
     lua.create_function(move |lua, (function, args): (Function, MultiValue)| {
         let thread = lua.create_thread(function.clone())?;
-        let mut scheduler = lock(&shared);
+        let mut scheduler = lock(&shared)?;
         let mut origin = Origin::new(Some((function, args.clone())));
         origin.flags = flags;
         scheduler.origins.insert(id(&thread), origin);
@@ -34,14 +34,14 @@ pub(crate) fn spawn(
 
 pub(crate) fn wakeup(lua: &Lua, shared: &Shared) -> mlua::Result<Function> {
     let shared = Arc::clone(shared);
-    lua.create_function(move |_, thread: Thread| Ok(lock(&shared).wake(&thread, None)))
+    lua.create_function(move |_, thread: Thread| Ok(lock(&shared)?.wake(&thread, None)))
 }
 
 /// `wake(thread, ...)` resumes a thread in a wait with the values.
 pub(crate) fn wake(lua: &Lua, shared: &Shared) -> mlua::Result<Function> {
     let shared = Arc::clone(shared);
     lua.create_function(move |_, (thread, values): (Thread, MultiValue)| {
-        Ok(lock(&shared).wake(&thread, Some(values)))
+        Ok(lock(&shared)?.wake(&thread, Some(values)))
     })
 }
 
@@ -50,14 +50,17 @@ pub(crate) fn wake(lua: &Lua, shared: &Shared) -> mlua::Result<Function> {
 pub(crate) fn wake_kind(lua: &Lua, shared: &Shared, kind: usize) -> mlua::Result<Function> {
     let shared = Arc::clone(shared);
     lua.create_function(move |_, (thread, values): (Value, MultiValue)| {
-        Ok(thread_of(&thread).is_some_and(|thread| lock(&shared).wake_kind(thread, kind, values)))
+        let Some(thread) = thread_of(&thread) else {
+            return Ok(false);
+        };
+        Ok(lock(&shared)?.wake_kind(thread, kind, values))
     })
 }
 
 pub(crate) fn kill(lua: &Lua, shared: &Shared) -> mlua::Result<Function> {
     let shared = Arc::clone(shared);
     lua.create_function(move |_, thread: Thread| {
-        let mut scheduler = lock(&shared);
+        let mut scheduler = lock(&shared)?;
         if scheduler.is_running_thread(&thread) {
             scheduler.killed_running = true;
             return Ok(true);
@@ -68,19 +71,19 @@ pub(crate) fn kill(lua: &Lua, shared: &Shared) -> mlua::Result<Function> {
 
 pub(crate) fn current(lua: &Lua, shared: &Shared) -> mlua::Result<Function> {
     let shared = Arc::clone(shared);
-    lua.create_function(move |_, ()| Ok(lock(&shared).running()))
+    lua.create_function(move |_, ()| Ok(lock(&shared)?.running()))
 }
 
 /// `now()` reads the clock of the running thread, or the default clock outside one.
 pub(crate) fn now(lua: &Lua, shared: &Shared) -> mlua::Result<Function> {
     let shared = Arc::clone(shared);
-    lua.create_function(move |_, ()| Ok(lock(&shared).running_now()))
+    lua.create_function(move |_, ()| Ok(lock(&shared)?.running_now()))
 }
 
 /// A native that reads the clock at index `clock`.
 pub(crate) fn read_clock(lua: &Lua, shared: &Shared, clock: usize) -> mlua::Result<Function> {
     let shared = Arc::clone(shared);
-    lua.create_function(move |_, ()| Ok(lock(&shared).clocks[clock].now))
+    lua.create_function(move |_, ()| Ok(lock(&shared)?.clocks[clock].now))
 }
 
 /// `adopt(thread, clock, flags, source, remaining)` for a thread noted as parked.
@@ -95,7 +98,7 @@ pub(crate) fn adopt(lua: &Lua, shared: &Shared) -> mlua::Result<Function> {
             Option<String>,
             Option<i64>,
         )| {
-            let mut scheduler = lock(&shared);
+            let mut scheduler = lock(&shared)?;
             let kind = scheduler.parked.get(&id(&thread)).cloned().ok_or_else(|| {
                 mlua::Error::runtime("thread is not parked in a scheduler native")
             })?;
@@ -126,7 +129,10 @@ fn thread_of(value: &Value) -> Option<&Thread> {
 pub(crate) fn get_flags(lua: &Lua, shared: &Shared) -> mlua::Result<Function> {
     let shared = Arc::clone(shared);
     lua.create_function(move |_, thread: Value| {
-        Ok(thread_of(&thread).and_then(|thread| lock(&shared).flags_of(thread)))
+        let Some(thread) = thread_of(&thread) else {
+            return Ok(None);
+        };
+        Ok(lock(&shared)?.flags_of(thread))
     })
 }
 
@@ -135,7 +141,7 @@ pub(crate) fn set_flags(lua: &Lua, shared: &Shared) -> mlua::Result<Function> {
     let shared = Arc::clone(shared);
     lua.create_function(move |_, (thread, flags): (Value, Option<i64>)| {
         if let Some(thread) = thread_of(&thread) {
-            lock(&shared).add_flags(thread, flags.unwrap_or(0));
+            lock(&shared)?.add_flags(thread, flags.unwrap_or(0));
         }
         Ok(())
     })
@@ -146,7 +152,10 @@ pub(crate) fn has_flags(lua: &Lua, shared: &Shared) -> mlua::Result<Function> {
     let shared = Arc::clone(shared);
     lua.create_function(move |_, (thread, mask): (Value, Option<i64>)| {
         let mask = mask.unwrap_or(0);
-        let flags = thread_of(&thread).and_then(|thread| lock(&shared).flags_of(thread));
+        let flags = match thread_of(&thread) {
+            Some(thread) => lock(&shared)?.flags_of(thread),
+            None => None,
+        };
         Ok(flags.is_some_and(|flags| flags & mask == mask))
     })
 }
@@ -156,7 +165,7 @@ pub(crate) fn set_source(lua: &Lua, shared: &Shared) -> mlua::Result<Function> {
     let shared = Arc::clone(shared);
     lua.create_function(move |_, (thread, name): (Value, String)| {
         if let Some(thread) = thread_of(&thread) {
-            lock(&shared).set_source(thread, &name);
+            lock(&shared)?.set_source(thread, &name);
         }
         Ok(())
     })
@@ -166,7 +175,10 @@ pub(crate) fn set_source(lua: &Lua, shared: &Shared) -> mlua::Result<Function> {
 pub(crate) fn clock_of(lua: &Lua, shared: &Shared) -> mlua::Result<Function> {
     let shared = Arc::clone(shared);
     lua.create_function(move |_, thread: Value| {
-        Ok(thread_of(&thread).and_then(|thread| lock(&shared).clock_name_of(thread)))
+        let Some(thread) = thread_of(&thread) else {
+            return Ok(None);
+        };
+        Ok(lock(&shared)?.clock_name_of(thread))
     })
 }
 
@@ -175,7 +187,7 @@ pub(crate) fn set_clock(lua: &Lua, shared: &Shared, clock: usize) -> mlua::Resul
     let shared = Arc::clone(shared);
     lua.create_function(move |_, ms: Option<i64>| {
         let ms = u64::try_from(ms.unwrap_or(0)).unwrap_or(0);
-        lock(&shared).clocks[clock].now = ms;
+        lock(&shared)?.clocks[clock].now = ms;
         Ok(())
     })
 }
@@ -184,7 +196,7 @@ pub(crate) fn set_clock(lua: &Lua, shared: &Shared, clock: usize) -> mlua::Resul
 pub(crate) fn interrupt(lua: &Lua, shared: &Shared) -> mlua::Result<Function> {
     let shared = Arc::clone(shared);
     lua.create_function(move |_, ()| {
-        lock(&shared).interrupted = true;
+        lock(&shared)?.interrupted = true;
         Ok(())
     })
 }

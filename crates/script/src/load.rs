@@ -49,17 +49,17 @@ pub(crate) struct Loader {
 pub(crate) type SharedLoader = Arc<Mutex<Loader>>;
 
 impl Loader {
-    pub(crate) fn shared() -> SharedLoader {
+    pub(crate) fn shared() -> Result<SharedLoader, ScriptError> {
         let hooks = OperatorHooks::none()
             .with_divide(DIVIDE_HOOK)
-            .expect("the division hook is a valid name");
-        Arc::new(Mutex::new(Self {
+            .map_err(|error| refused("<division hook>", &error.to_string()))?;
+        Ok(Arc::new(Mutex::new(Self {
             sources: Sources::default(),
             chunks: BTreeMap::new(),
             digests: BTreeMap::new(),
             plain: BTreeMap::new(),
             hooks,
-        }))
+        })))
     }
 
     /// The trees a restore regenerates code from, printed with the operator hooks the chunks
@@ -153,15 +153,15 @@ impl Loader {
 impl GameScripts {
     /// The chunks that loaded as plain text, by chunk name, with the reason. Threads running
     /// their code cannot be saved.
-    pub fn plain_chunks(&self) -> BTreeMap<String, String> {
-        self.loader().lock().expect("loader").plain()
+    pub fn plain_chunks(&self) -> Result<BTreeMap<String, String>, ScriptError> {
+        Ok(crate::error::lock(self.loader(), "loader")?.plain())
     }
 
     /// The rewritten chunks loaded so far, by the source name a save made by the original
     /// build gives them (`@path` for a chunk loaded as `=path`), for importing such a save.
     /// Host only: scripts cannot reach it.
-    pub fn import_sources(&self) -> ImportSources {
-        self.loader().lock().expect("loader").import_sources()
+    pub fn import_sources(&self) -> Result<ImportSources, ScriptError> {
+        Ok(crate::error::lock(self.loader(), "loader")?.import_sources())
     }
 }
 
@@ -200,7 +200,9 @@ pub(crate) fn install(lua: &Lua, loader: &SharedLoader) -> mlua::Result<()> {
             Some(Value::String(name)) => name.to_string_lossy().to_string(),
             _ => default_name,
         };
-        let prepared = loader.lock().expect("loader").prepare(lua, &text, &name);
+        let prepared = crate::error::lock(&loader, "loader")
+            .map_err(mlua::Error::external)?
+            .prepare(lua, &text, &name);
         let mut forwarded = args;
         if forwarded.len() < 3 {
             forwarded.resize(3, Value::Nil);
@@ -214,8 +216,9 @@ pub(crate) fn install(lua: &Lua, loader: &SharedLoader) -> mlua::Result<()> {
                     Value::String(lua.create_string(message)?),
                 ]));
             }
-            // Base `load` reports a syntax error in Lua's own words.
-            Err(_) => Value::String(lua.create_string(&text)?),
+            // Base `load` reports syntax errors in Lua's own words.
+            Err(ScriptError::Parse { .. }) => Value::String(lua.create_string(&text)?),
+            Err(error) => return Err(mlua::Error::external(error)),
         };
         forwarded[2] = Value::String(lua.create_string("t")?);
         base.call::<MultiValue>(args_of(forwarded))

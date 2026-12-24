@@ -618,8 +618,10 @@ impl Scheduler {
 
     /// Takes a timed thread out of its queue.
     fn take(&mut self, thread: &Thread) -> Option<Waiting> {
-        let (clock, key) = self.keys.remove(&id(thread))?;
-        self.clocks[clock].queue.remove(&key)
+        let &(clock, key) = self.keys.get(&id(thread))?;
+        let waiting = self.clocks.get_mut(clock)?.queue.remove(&key)?;
+        self.keys.remove(&id(thread));
+        Some(waiting)
     }
 
     /// Makes a timed thread due now. With `values` it must be in a wait and is resumed with them.
@@ -627,10 +629,15 @@ impl Scheduler {
         let Some(&(clock, key)) = self.keys.get(&id(thread)) else {
             return false;
         };
-        if values.is_some() && self.clocks[clock].queue[&key].wait.is_none() {
+        let Some(queued) = self.clocks[clock].queue.get(&key) else {
+            return false;
+        };
+        if values.is_some() && queued.wait.is_none() {
             return false;
         }
-        let mut waiting = self.take(thread).expect("indexed");
+        let Some(mut waiting) = self.take(thread) else {
+            return false;
+        };
         waiting.woken = true;
         if let Some(values) = values {
             waiting.args = values;
@@ -644,8 +651,10 @@ impl Scheduler {
     /// resumes it with `values`. Any other thread is left as it is.
     pub(crate) fn wake_kind(&mut self, thread: &Thread, kind: usize, values: MultiValue) -> bool {
         let in_kind = self.keys.get(&id(thread)).is_some_and(|&(clock, key)| {
-            let waiting = &self.clocks[clock].queue[&key];
-            waiting.wait == Some(kind) && !waiting.woken
+            self.clocks
+                .get(clock)
+                .and_then(|clock| clock.queue.get(&key))
+                .is_some_and(|waiting| waiting.wait == Some(kind) && !waiting.woken)
         });
         in_kind && self.wake(thread, Some(values))
     }
@@ -702,7 +711,7 @@ impl Scheduler {
             best = Some((at, index));
         }
         let (at, index) = best?;
-        let (_, waiting) = self.clocks[index].queue.pop_first().expect("first key");
+        let (_, waiting) = self.clocks.get_mut(index)?.queue.pop_first()?;
         self.keys.remove(&id(&waiting.thread));
         self.set_elapsed(start, at);
         Some((waiting, at))

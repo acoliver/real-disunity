@@ -34,6 +34,7 @@ pub unsafe extern "C" fn disunity_offscreen_cull(
         let floats: &[f32] = if count == 0 {
             &[]
         } else {
+            // SAFETY: The caller guarantees `planes` has `plane_count` readable four-float planes, and the checks above reject null and counts over MAX_CULL_PLANES.
             unsafe { std::slice::from_raw_parts(planes, count * 4) }
         };
         let planes = floats
@@ -70,11 +71,14 @@ pub unsafe extern "C" fn disunity_offscreen_setup_camera(
     if matrices.is_null() || target.is_null() || bind_targets > 1 {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller's documented buffer-list contract is enforced by `camera_buffers`, which checks the count before reading the count-prefixed list.
     let buffers = match unsafe { camera_buffers(buffers) } {
         Ok(buffers) => buffers,
         Err(error) => return error,
     };
+    // SAFETY: The caller guarantees `matrices` holds 32 readable floats, and the initial null check rejects null.
     let [view, projection] = unsafe { *matrices.cast::<[[f32; 16]; 2]>() };
+    // SAFETY: The caller guarantees `target` is readable for one target record, and the initial null check rejects null.
     let target = unsafe { *target };
     mutate(world, |s| {
         s.native.record_offscreen(OffscreenWork::SetupCamera {
@@ -90,15 +94,21 @@ pub unsafe extern "C" fn disunity_offscreen_setup_camera(
 }
 
 /// Reads the nullable count-prefixed buffer list under the setup call's safety contract.
+///
+/// # Safety
+/// A non-null `buffers` points to at least the count and depth ids, and to the declared color ids when the count is in 1..=MAX_COLOR_TARGETS.
 unsafe fn camera_buffers(buffers: *const u64) -> Result<Option<CameraBuffers>, DisunityResult> {
     if buffers.is_null() {
         return Ok(None);
     }
+    // SAFETY: The caller contract requires `buffers` to point to the count and depth ids, and the null check above rejects null.
     let count = unsafe { *buffers };
     if !(1..=MAX_COLOR_TARGETS as u64).contains(&count) {
         return Err(DisunityResult::invalid_argument());
     }
+    // SAFETY: The caller contract guarantees `buffers` contains the depth id after the count.
     let depth = unsafe { *buffers.add(1) };
+    // SAFETY: The validated count is at most MAX_COLOR_TARGETS and the caller contract guarantees that many color ids follow the depth id.
     let colors = unsafe { std::slice::from_raw_parts(buffers.add(2), count as usize) }
         .iter()
         .copied()
@@ -125,6 +135,7 @@ pub unsafe extern "C" fn disunity_offscreen_set_view_projection(
         return DisunityResult::invalid_argument();
     }
     let mut matrices = [[0.0_f32; 16]; 2];
+    // SAFETY: The caller guarantees `view` and `projection` each hold 16 readable floats, and the null check above rejects both null pointers.
     unsafe {
         std::ptr::copy_nonoverlapping(view, matrices[0].as_mut_ptr(), 16);
         std::ptr::copy_nonoverlapping(projection, matrices[1].as_mut_ptr(), 16);
@@ -218,6 +229,7 @@ pub unsafe extern "C" fn disunity_offscreen_draw_mesh(
     submesh: u32,
     pass: i32,
 ) -> DisunityResult {
+    // SAFETY: The caller guarantees `matrix` is readable for 16 floats, as required by `draw_mesh`.
     unsafe { draw_mesh(world, (mesh, matrix), material, (submesh, pass, 1)) }
 }
 
@@ -236,6 +248,7 @@ pub unsafe extern "C" fn disunity_offscreen_draw_mesh_instanced(
     pass: i32,
     instances: u32,
 ) -> DisunityResult {
+    // SAFETY: The caller guarantees `matrix` is readable for 16 floats, as required by `draw_mesh`.
     unsafe { draw_mesh(world, (mesh, matrix), material, (submesh, pass, instances)) }
 }
 
@@ -253,6 +266,7 @@ unsafe fn draw_mesh(
             return Err("a mesh draw needs a matrix".into());
         }
         let mut values = [0.0_f32; 16];
+        // SAFETY: The caller contract guarantees `matrix` holds 16 readable floats, and the null check above rejects null.
         unsafe { std::ptr::copy_nonoverlapping(matrix, values.as_mut_ptr(), 16) };
         if !s.meshes.contains_key(&mesh) {
             return Err("a mesh draw names a mesh identity nothing stored".into());
@@ -294,6 +308,7 @@ pub unsafe extern "C" fn disunity_offscreen_draw_mesh_indirect(
             return Err("a mesh draw needs a matrix".into());
         }
         let mut values = [0.0_f32; 16];
+        // SAFETY: The caller contract guarantees `matrix` holds 16 readable floats, and the null check above rejects null.
         unsafe { std::ptr::copy_nonoverlapping(matrix, values.as_mut_ptr(), 16) };
         if !s.meshes.contains_key(&mesh) {
             return Err("a mesh draw names a mesh identity nothing stored".into());
@@ -343,6 +358,7 @@ pub unsafe extern "C" fn disunity_offscreen_draw_procedural(
         return DisunityResult::invalid_argument();
     }
     let mut values = [0.0_f32; 16];
+    // SAFETY: `matrix` is non-null by the check above and the caller guarantees 16 readable floats.
     unsafe { std::ptr::copy_nonoverlapping(matrix, values.as_mut_ptr(), 16) };
     mutate(world, |s| {
         s.native.record_offscreen(OffscreenWork::DrawProcedural {

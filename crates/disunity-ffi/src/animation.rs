@@ -117,6 +117,7 @@ fn curve(value: DisunityCurve) -> Result<Curve, AbiError> {
     if value.count == 0 {
         return Err("a curve has no keys".into());
     }
+    // SAFETY: The caller contract guarantees `keys` is aligned, live, and readable for `count` records; the zero-address check above rejects null and count bounds the slice.
     let keys = unsafe {
         std::slice::from_raw_parts(value.keys as *const DisunityKey, value.count as usize)
     };
@@ -134,6 +135,7 @@ fn read_text(value: u64, null_message: &str, utf8_message: &str) -> Result<Strin
     let mut bytes = Vec::new();
     let mut offset = 0usize;
     loop {
+        // SAFETY: The caller contract guarantees `value` points to a live null-terminated string; the nonzero check above rejects null, and the terminator ends these reads.
         let byte = unsafe { *value.add(offset) };
         if byte == 0 {
             break;
@@ -186,6 +188,7 @@ fn target(value: DisunityTransformCurve) -> Result<CurveTarget, AbiError> {
     if value.curves == 0 {
         return Err("a transform curve with curves has no curve pointer".into());
     }
+    // SAFETY: The caller contract guarantees `curves` is aligned, live, and readable for `curve_count` records; the zero-address check above rejects null and count bounds the slice.
     let curves = unsafe {
         std::slice::from_raw_parts(
             value.curves as *const DisunityCurve,
@@ -279,24 +282,28 @@ pub unsafe extern "C" fn disunity_animation_clip_register(
     let raw = if curve_count == 0 {
         &[]
     } else {
+        // SAFETY: The caller guarantees `curves` is aligned and live for `curve_count` records; the null check above rejects null and count bounds the slice.
         unsafe { std::slice::from_raw_parts(curves, curve_count as usize) }
     };
     let parsed: Result<Vec<TransformCurve>, AbiError> =
         raw.iter().map(|&value| transform_curve(value)).collect();
-    let Ok(parsed) = parsed else {
-        return crate::abi::translate_error(Some(world), &parsed.unwrap_err());
+    let parsed = match parsed {
+        Ok(parsed) => parsed,
+        Err(error) => return crate::abi::translate_error(Some(world), &error),
     };
     let raw_unsupported = if unsupported_count == 0 {
         &[]
     } else {
+        // SAFETY: The caller guarantees `unsupported` is aligned and live for `unsupported_count` records; the null check above rejects null and count bounds the slice.
         unsafe { std::slice::from_raw_parts(unsupported, unsupported_count as usize) }
     };
     let parsed_unsupported: Result<Vec<String>, AbiError> = raw_unsupported
         .iter()
         .map(|&value| unsupported_description(value.text))
         .collect();
-    let Ok(parsed_unsupported) = parsed_unsupported else {
-        return crate::abi::translate_error(Some(world), &parsed_unsupported.unwrap_err());
+    let parsed_unsupported = match parsed_unsupported {
+        Ok(parsed) => parsed,
+        Err(error) => return crate::abi::translate_error(Some(world), &error),
     };
     mutate(world, |session| {
         let id = session.native.add_animation_clip(AnimationClip {
@@ -307,6 +314,7 @@ pub unsafe extern "C" fn disunity_animation_clip_register(
             curves: parsed,
             unsupported: parsed_unsupported,
         })?;
+        // SAFETY: The caller provides one writable `output` and the null check above rejects null.
         unsafe { *output = handle_of(id.to_u32()) };
         Ok(())
     })
@@ -337,6 +345,7 @@ pub unsafe extern "C" fn disunity_animation_controller_register(
     let raw = if state_count == 0 {
         &[]
     } else {
+        // SAFETY: The caller guarantees `states` is aligned and live for `state_count` records; the null check above rejects null and count bounds the slice.
         unsafe { std::slice::from_raw_parts(states, state_count as usize) }
     };
     let parsed: Result<Vec<ControllerState>, AbiError> = raw
@@ -355,8 +364,9 @@ pub unsafe extern "C" fn disunity_animation_controller_register(
             })
         })
         .collect();
-    let Ok(parsed) = parsed else {
-        return crate::abi::translate_error(Some(world), &parsed.unwrap_err());
+    let parsed = match parsed {
+        Ok(parsed) => parsed,
+        Err(error) => return crate::abi::translate_error(Some(world), &error),
     };
     mutate(world, |session| {
         let id = session.native.add_animator_controller(AnimatorController {
@@ -364,6 +374,7 @@ pub unsafe extern "C" fn disunity_animation_controller_register(
             states: parsed,
             default_state: default_state as usize,
         })?;
+        // SAFETY: The caller provides one writable `output` and the null check above rejects null.
         unsafe { *output = handle_of(id.to_u32()) };
         Ok(())
     })
@@ -448,6 +459,7 @@ pub unsafe extern "C" fn disunity_animator_has_state(
     }
     read(world, |session| {
         let id = animator(session, handle)?;
+        // SAFETY: The caller provides one writable `output` and the null check above rejects null.
         unsafe { *output = u32::from(session.native.animator_has_state(id, state_hash)?) };
         Ok(())
     })
@@ -482,6 +494,7 @@ pub unsafe extern "C" fn disunity_animator_speed_read(
     }
     read(world, |session| {
         let id = animator(session, handle)?;
+        // SAFETY: The caller provides one writable `output` and the null check above rejects null.
         unsafe { *output = session.native.animator_speed(id)? };
         Ok(())
     })
@@ -536,6 +549,7 @@ pub unsafe extern "C" fn disunity_animator_state_read(
                 speed: state.speed,
             },
         };
+        // SAFETY: The caller provides one writable `output` record and the null check above rejects null.
         unsafe { *output = value };
         Ok(())
     })
@@ -558,6 +572,7 @@ pub unsafe extern "C" fn disunity_animator_diagnostics_count(
         let id = animator(session, handle)?;
         let count = u32::try_from(session.native.animator_diagnostics(id)?.len())
             .map_err(|_| AbiError::from("the diagnostic count does not fit a u32"))?;
+        // SAFETY: The caller provides one writable `output` and the null check above rejects null.
         unsafe { *output = count };
         Ok(())
     })

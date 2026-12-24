@@ -79,6 +79,7 @@ pub unsafe extern "C" fn disunity_renderer_list_create_draw(
     if desc.is_null() || list.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: `desc` is non-null and readable for one record, as checked above.
     let desc = unsafe { *desc };
     let length = desc.tags_len as usize;
     if length > 0 && tags.is_null() {
@@ -87,6 +88,7 @@ pub unsafe extern "C" fn disunity_renderer_list_create_draw(
     let bytes: &[u8] = if length == 0 {
         &[]
     } else {
+        // SAFETY: `tags` is non-null and readable for `length` bytes, as checked above.
         unsafe { std::slice::from_raw_parts(tags, length) }
     };
     mutate(world, |s| {
@@ -103,6 +105,7 @@ pub unsafe extern "C" fn disunity_renderer_list_create_draw(
                 .then(|| MaterialId::from_bits(desc.override_material)),
             override_pass: desc.override_pass,
         })?;
+        // SAFETY: `list` is writable for one value, as checked above.
         unsafe { *list = id };
         Ok(())
     })
@@ -126,6 +129,7 @@ pub unsafe extern "C" fn disunity_renderer_list_create_shadow(
     if desc.is_null() || list.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: `desc` is non-null and readable for one record, as checked above.
     let desc = unsafe { *desc };
     let count = desc.plane_count as usize;
     if (count > 0 && planes.is_null()) || desc.rendering_layer_test > 1 {
@@ -134,6 +138,7 @@ pub unsafe extern "C" fn disunity_renderer_list_create_shadow(
     let floats: &[f32] = if count == 0 {
         &[]
     } else {
+        // SAFETY: `planes` is non-null and readable for four floats per plane, as checked above.
         unsafe { std::slice::from_raw_parts(planes, count * 4) }
     };
     mutate(world, |s| {
@@ -154,6 +159,7 @@ pub unsafe extern "C" fn disunity_renderer_list_create_shadow(
             projection: desc.projection,
             use_rendering_layer_mask_test: desc.rendering_layer_test == 1,
         })?;
+        // SAFETY: `list` is writable for one value, as checked above.
         unsafe { *list = id };
         Ok(())
     })

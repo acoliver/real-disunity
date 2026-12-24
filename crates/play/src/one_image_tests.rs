@@ -368,16 +368,13 @@ fn advance_wheel(host: &mut DisunityHost, [x, value]: [f32; 2]) {
     host.advance(16_000_000, 1_000_000_000).unwrap();
 }
 
-fn take_wheel_frame(
+fn check_wheel_world(
     host: &mut DisunityHost,
-    [x, value]: [f32; 2],
+    position: [f32; 3],
+    value: f32,
     blit_width: u32,
-) -> (GraphicsSnapshot, ComponentHandle, MaterialId) {
-    advance_wheel(host, [x, value]);
-
-    // Check the managed producers at the world boundary before testing retained extraction.
-    let position = [x, 0., 4.];
-    let (renderer, material, pending) = with_native_world(host.world_handle().unwrap(), |world| {
+) -> (ComponentHandle, MaterialId, Vec<OffscreenWork>) {
+    with_native_world(host.world_handle().unwrap(), |world| {
         let (renderer, mesh) = world
             .published_components()
             .find_map(|component| match &component.desc {
@@ -417,8 +414,16 @@ fn take_wheel_frame(
         );
         (renderer.handle, material, pending.to_vec())
     })
-    .unwrap();
+    .unwrap()
+}
 
+fn check_wheel_snapshot(
+    host: &DisunityHost,
+    pending: &[OffscreenWork],
+    material: MaterialId,
+    position: [f32; 3],
+    value: f32,
+) -> GraphicsSnapshot {
     let snapshot = host.graphics_snapshot().unwrap();
     assert_eq!(
         snapshot.work.as_slice(),
@@ -447,5 +452,19 @@ fn take_wheel_frame(
         Some(value),
         "typed material contents"
     );
+    snapshot
+}
+
+fn take_wheel_frame(
+    host: &mut DisunityHost,
+    [x, value]: [f32; 2],
+    blit_width: u32,
+) -> (GraphicsSnapshot, ComponentHandle, MaterialId) {
+    advance_wheel(host, [x, value]);
+
+    let position = [x, 0., 4.];
+    let (renderer, material, pending) = check_wheel_world(host, position, value, blit_width);
+
+    let snapshot = check_wheel_snapshot(host, &pending, material, position, value);
     (snapshot, renderer, material)
 }

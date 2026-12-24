@@ -28,15 +28,15 @@ fn shader_with(properties: Vec<ShaderProperty>) -> Shader {
 }
 
 #[test]
-#[test]
 fn integer_defaults_require_a_finite_whole_number_inside_i32() {
-    assert_eq!(whole_number(i32::MIN as f32), Some(i32::MIN));
-    assert_eq!(whole_number(i32::MAX as f32), None);
+    assert_eq!(whole_number(-2_147_483_648.0), Some(i32::MIN));
+    assert_eq!(whole_number(2_147_483_647.0), None);
     assert_eq!(whole_number(4.5), None);
     assert_eq!(whole_number(f32::NAN), None);
     assert_eq!(whole_number(f32::INFINITY), None);
 }
 
+#[test]
 fn the_default_textures_have_names_of_their_own_that_no_stored_texture_takes() {
     let ids: Vec<TextureId> = DefaultTexture::ALL
         .iter()

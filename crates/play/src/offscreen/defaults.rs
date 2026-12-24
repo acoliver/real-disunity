@@ -333,7 +333,7 @@ pub fn declared(shader: &Shader) -> Vec<(String, DefaultTexture)> {
 }
 
 /// `value` as an integer, when it is a whole number an `i32` holds.
-fn whole_number(value: f32) -> Option<i32> {
+pub(super) fn whole_number(value: f32) -> Option<i32> {
     let value = f64::from(value);
     (value.fract() == 0.0 && value >= f64::from(i32::MIN) && value < 2_147_483_648.0)
         .then(|| value.to_string().parse().ok())

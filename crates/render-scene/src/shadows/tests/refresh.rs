@@ -713,6 +713,12 @@ fn settled_streamed_scene(
     for frame in 0..12 {
         render_target(&mut renderer, &mut scheduler, context, &view(), &target).unwrap();
         if cascade_passes() == 0 && frame > 0 {
+            // Replaced chunks count against the resident limit until the GPU finishes with them.
+            context.submission().wait_submitted().unwrap();
+            context
+                .device()
+                .poll(wgpu::PollType::wait_indefinitely())
+                .unwrap();
             return (renderer, scheduler, target);
         }
     }

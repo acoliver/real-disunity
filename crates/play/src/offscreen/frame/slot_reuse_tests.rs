@@ -205,6 +205,7 @@ fn render_queue_changes_give_the_queued_ids_a_fresh_adapt_gives() {
     let mut moved = scene.take();
     moved.renderers.make_mut()[3].render_queue = Some(2600);
     moved.renderer_revisions.make_mut()[3] += 1;
+    moved.renderer_content_revisions.make_mut()[3] += 1;
     scene.step(&moved, None);
     let next = scene.take();
     scene.step(&next, None);
@@ -214,6 +215,7 @@ fn render_queue_changes_give_the_queued_ids_a_fresh_adapt_gives() {
         if view.render_queue == Some(2500) {
             view.render_queue = Some(2000);
             dropped.renderer_revisions.make_mut()[index] += 1;
+            dropped.renderer_content_revisions.make_mut()[index] += 1;
         }
     }
     scene.step(&dropped, None);
@@ -222,6 +224,7 @@ fn render_queue_changes_give_the_queued_ids_a_fresh_adapt_gives() {
     let mut returned = scene.take();
     returned.renderers.make_mut()[5].render_queue = Some(2500);
     returned.renderer_revisions.make_mut()[5] += 1;
+    returned.renderer_content_revisions.make_mut()[5] += 1;
     scene.step(&returned, None);
     let settled = scene.take();
     scene.step(&settled, None);

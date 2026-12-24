@@ -274,6 +274,7 @@ fn bump_renderer_revision(snapshot: &mut GraphicsSnapshot, index: usize) {
         .unwrap_or(0)
         + 1;
     snapshot.renderer_revisions.make_mut()[index] = next;
+    snapshot.renderer_content_revisions.make_mut()[index] = next;
 }
 
 fn check_sort_ties_and_reuse(room: &mut Room, mut tied: GraphicsSnapshot, canvas_mesh: MeshId) {

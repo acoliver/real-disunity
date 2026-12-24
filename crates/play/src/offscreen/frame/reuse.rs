@@ -1,6 +1,5 @@
-//! Keeps the mapping of each renderer from one update to the next. Almost every renderer of a
-//! frame is the one the update before drew, at most moved. A renderer whose view, mesh, slots and
-//! texture readings are unchanged keeps its mapped layers and recomputes only its per-draw values.
+//! Keeps mappings when a renderer's component and content revision are unchanged. Placement changes
+//! keep the mapping and recompute per-draw values through the draw-input comparison.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -78,19 +77,17 @@ impl Remap {
 }
 
 impl<'a> Mapper<'a> {
-    /// The renderer of `view`, from its entry in the cache when nothing it was mapped from has
-    /// changed, and mapped afresh (and remembered) otherwise.
+    /// The renderer at `index`, reusing its mapping only when its component and content revision
+    /// match the cached values, and mapping it afresh otherwise.
     pub(in crate::offscreen) fn reused_renderer(
         &mut self,
         entry: Option<&mut Option<Cached>>,
         index: usize,
     ) -> Result<(), RendererSkip> {
         let snapshot = self.snapshot;
-        let Some(view) = snapshot.renderers.get(index) else {
-            return Err(RendererSkip::MeshUnavailable);
-        };
+        let view = &snapshot.renderers[index];
         let id = self.renderer_id(index);
-        let revision = snapshot.renderer_content_revisions.get(index).copied();
+        let content_revision = snapshot.renderer_content_revisions.get(index).copied();
         let Some(entry) = entry else {
             self.report.renderer_remaps += 1;
             self.report.remap_new += 1;
@@ -129,7 +126,7 @@ impl<'a> Mapper<'a> {
             parts,
             readings: held,
             drawn,
-            revision: snapshot.renderer_content_revisions.get(index).copied(),
+            revision: content_revision,
             produced_revision: revision,
             epoch: self.storage.kept.epoch(),
         });
@@ -137,17 +134,18 @@ impl<'a> Mapper<'a> {
         Ok(())
     }
 
-    /// Puts the renderer `known` maps into the frame as renderer `id`, when `view` is the same
-    /// renderer and the mesh, material slots and textures its blocks name resolve as they did.
+    /// Puts `known` into the frame as renderer `id` when the component and content revision of
+    /// `view` match, and the mesh, slots and texture readings still resolve as before.
     /// The side effects of mapping it are repeated: each slot's material is bound, and its blocks
     /// note their textures. A frame that already holds this very mapping under `id` keeps it.
     fn reuse(&mut self, known: &mut Cached, index: usize) -> Result<(), Remap> {
         let snapshot = self.snapshot;
-        let view = snapshot.renderers.get(index).ok_or(Remap::View)?;
-        let view_revision = snapshot.renderer_content_revisions.get(index).copied();
+        let id = self.renderer_id(index);
+        let view = &snapshot.renderers[index];
+        let content_revision = snapshot.renderer_content_revisions.get(index).copied();
         if known.view.component != view.component
             || known.revision.is_none()
-            || known.revision != view_revision
+            || known.revision != content_revision
         {
             return Err(Remap::View);
         }
@@ -160,15 +158,7 @@ impl<'a> Mapper<'a> {
             materials: &view.materials,
             queue: view.render_queue,
         };
-        if self.keep_slots(known.epoch, &known.parts.materials) {
-            self.report.slots_kept += 1;
-        } else {
-            self.report.slot_checks += 1;
-            if !self.slots_match(slots, &known.parts.materials) {
-                return Err(Remap::Slots);
-            }
-            known.epoch = self.storage.kept.epoch();
-        }
+        self.keep_renderer_slots(known, slots)?;
         let mut probe = self.textures.without_notes();
         if readings(view.blocks(), &mut probe) != known.readings {
             return Err(Remap::Readings);
@@ -185,7 +175,7 @@ impl<'a> Mapper<'a> {
             self.storage.next_revision()
         };
         known.produced_revision = revision;
-        known.revision = view_revision;
+        known.revision = content_revision;
         if self.frame_holds(id, known, view.layer) {
             self.storage.renderers_written.insert(id);
             return Ok(());
@@ -201,6 +191,19 @@ impl<'a> Mapper<'a> {
             Arc::clone(&known.drawn.values),
         );
         self.insert_renderer(id, renderer);
+        Ok(())
+    }
+
+    fn keep_renderer_slots(&mut self, known: &mut Cached, slots: Slots<'_>) -> Result<(), Remap> {
+        if self.keep_slots(known.epoch, &known.parts.materials) {
+            self.report.slots_kept += 1;
+            return Ok(());
+        }
+        self.report.slot_checks += 1;
+        if !self.slots_match(slots, &known.parts.materials) {
+            return Err(Remap::Slots);
+        }
+        known.epoch = self.storage.kept.epoch();
         Ok(())
     }
 

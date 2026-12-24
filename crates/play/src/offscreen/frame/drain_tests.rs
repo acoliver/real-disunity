@@ -327,6 +327,8 @@ fn edited_property_block_remaps_only_that_renderer() {
     scene.step(&first);
     let mut edited = scene.take();
     edited.renderers.make_mut()[2].property_block = Some(textured_block(2.0, scene.target));
+    edited.renderer_revisions.make_mut()[2] += 1;
+    edited.renderer_content_revisions.make_mut()[2] += 1;
     let after = scene.step(&edited);
     assert_eq!(after.report.renderer_remaps, 1);
     assert!(
@@ -365,6 +367,8 @@ fn removed_renderer_shifts_the_ones_after_it() {
     scene.step(&first);
     let mut removed = scene.take();
     removed.renderers.make_mut().remove(3);
+    removed.renderer_revisions.make_mut().remove(3);
+    removed.renderer_content_revisions.make_mut().remove(3);
     let after = scene.step(&removed);
     assert_eq!(after.frame.renderers.len(), 11);
     assert_eq!(after.report.renderer_remaps, 11);
@@ -429,6 +433,7 @@ fn camera_mask_that_changes_the_light_agreement_rebuilds_the_renderers_it_reache
     assert_eq!(after.report.per_draw_builds, 6);
     assert_eq!(light_z(&after.frame, 0), Some(0.0));
     restored.renderers.make_mut()[1].local_to_world[13] = 2.0;
+    restored.renderer_revisions.make_mut()[1] += 1;
     assert_eq!(scene.step(&restored).report.per_draw_builds, 1);
 }
 

@@ -12,6 +12,8 @@ const RENDERERS: u8 = 6;
 fn bump_renderer_revision(snapshot: &mut GraphicsSnapshot, index: usize) {
     let revisions = snapshot.renderer_revisions.make_mut();
     revisions[index] = revisions[index].saturating_add(1);
+    let content_revisions = snapshot.renderer_content_revisions.make_mut();
+    content_revisions[index] = content_revisions[index].saturating_add(1);
 }
 
 /// Renderers on layers 0 and 1 drawn by a forward list under a cull that keeps every layer.
@@ -94,7 +96,7 @@ fn a_moved_listed_renderer_is_not_mapped_from_scratch() {
     step(&mut storage, &current);
     let mut moved = current.clone();
     moved.renderers.make_mut()[3].local_to_world[13] = 5.0;
-    bump_renderer_revision(&mut moved, 3);
+    moved.renderer_revisions.make_mut()[3] += 1;
     let after = step(&mut storage, &moved);
     assert_eq!(after.renderer_remaps, 0);
     assert_eq!(after.per_draw_builds, 1);

@@ -300,6 +300,7 @@ fn renderer_leaving_set_returns_new_list_equal_to_cold() {
     let mut removed = current.clone();
     removed.renderers.make_mut().remove(2);
     removed.renderer_revisions.make_mut().remove(2);
+    removed.renderer_content_revisions.make_mut().remove(2);
     // Fix the set indices: renderer_sets refer to the removed index; rebuild by
     // dropping that index from each set.
     for set in removed.renderer_sets.make_mut() {

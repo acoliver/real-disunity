@@ -72,6 +72,7 @@ fn changed_content_revision_remaps_renderer() {
     let first = adapt(&current, &mut storage);
     storage.recycle(first.frame, first.placements);
 
+    current.renderer_revisions.make_mut()[0] += 1;
     current.renderer_content_revisions.make_mut()[0] += 1;
     let edited = adapt(&current, &mut storage);
     assert_eq!(edited.report.remap_view, 1);

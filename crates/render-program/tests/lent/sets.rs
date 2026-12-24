@@ -424,14 +424,21 @@ fn a_depth_texture_loads_the_depth_a_pass_cleared_it_to() {
     assert_halves(&image, [0.25, 0.25, 0.25, 1.0], [0.25, 0.25, 0.25, 1.0]);
 }
 
-#[test]
-fn a_view_that_disagrees_with_its_binding_is_refused_by_name() {
-    let gpu = Gpu::new();
-    let mut runtime = gpu.runtime();
+fn mismatch_programs(
+    gpu: &Gpu,
+    runtime: &ProgramRuntime,
+) -> (
+    wgpu::Texture,
+    wgpu::Texture,
+    wgpu::Texture,
+    GraphicsProgram,
+    GraphicsProgram,
+    GraphicsProgram,
+) {
     let texels = LAYERS.as_flattened();
-    let array = texture_of(&gpu, (1, 1, 4), wgpu::TextureFormat::Rgba8Unorm, texels);
+    let array = texture_of(gpu, (1, 1, 4), wgpu::TextureFormat::Rgba8Unorm, texels);
     let flat = texture_of(
-        &gpu,
+        gpu,
         (1, 1, 1),
         wgpu::TextureFormat::Rgba8Unorm,
         &texels[..4],
@@ -450,19 +457,28 @@ fn a_view_that_disagrees_with_its_binding_is_refused_by_name() {
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
     });
-    let default_view =
-        |texture: &wgpu::Texture| texture.create_view(&wgpu::TextureViewDescriptor::default());
     let array_slot = arrays_program(
-        &runtime,
+        runtime,
         "fs_layer0",
         texture_binding((0, "layers"), (D2_ARRAY, FLOAT)),
     );
-    let flat_slot = arrays_program(&runtime, "fs_one", texture_binding((1, "one"), (D2, FLOAT)));
+    let flat_slot = arrays_program(runtime, "fs_one", texture_binding((1, "one"), (D2, FLOAT)));
     let uint_slot = arrays_program(
-        &runtime,
+        runtime,
         "fs_grid",
         texture_binding((2, "grid"), (D2, wgpu::TextureSampleType::Uint)),
     );
+    (array, flat, multisampled, array_slot, flat_slot, uint_slot)
+}
+
+#[test]
+fn a_view_that_disagrees_with_its_binding_is_refused_by_name() {
+    let gpu = Gpu::new();
+    let mut runtime = gpu.runtime();
+    let (array, flat, multisampled, array_slot, flat_slot, uint_slot) =
+        mismatch_programs(&gpu, &runtime);
+    let default_view =
+        |texture: &wgpu::Texture| texture.create_view(&wgpu::TextureViewDescriptor::default());
     let layers = texture_semantic("layers");
     let one = texture_semantic("one");
     let grid = texture_semantic("grid");
@@ -678,6 +694,42 @@ fn two_programs_with_equal_slots_share_a_set_layout_and_a_prepared_set() {
     assert_eq!(left.set_layout(0), wider.set_layout(0));
 }
 
+fn assert_prepared_set_refusals(
+    runtime: &mut ProgramRuntime,
+    left: &GraphicsProgram,
+    table: &ImportTable,
+    passbound: &GraphicsProgram,
+    refusals: Vec<Result<PreparedProgramDraw, ProgramError>>,
+) {
+    let errors: Vec<_> = refusals.into_iter().map(Result::err).collect();
+    assert_eq!(
+        errors,
+        [
+            Some(ProgramError::PreparedSetConflict { set: 1 }),
+            Some(ProgramError::PreparedSetConflict { set: 1 }),
+            Some(ProgramError::SetLayoutMismatch { set: 1 }),
+            Some(ProgramError::SetLayoutMismatch { set: 1 }),
+            Some(ProgramError::ExternalSetConflict { set: 0 }),
+        ]
+    );
+
+    // Preparing a set the program cannot have is refused too.
+    assert_eq!(
+        runtime.prepare_set(left, 2, table, Vec::new()).err(),
+        Some(ProgramError::UnknownSet { set: 2 })
+    );
+    assert_eq!(
+        runtime.prepare_set(passbound, 0, table, Vec::new()).err(),
+        Some(ProgramError::ExternalSetConflict { set: 0 })
+    );
+    // A binding the engine does not name has nothing to come from.
+    let property = crate::common::plain_program(runtime, "vs_left");
+    assert_eq!(
+        runtime.prepare_set(&property, 1, table, Vec::new()).err(),
+        Some(ProgramError::MissingBinding { set: 1, binding: 0 })
+    );
+}
+
 #[test]
 fn a_prepared_set_the_draw_cannot_use_is_refused_by_name() {
     let gpu = Gpu::new();
@@ -730,31 +782,5 @@ fn a_prepared_set_the_draw_cannot_use_is_refused_by_name() {
     .unwrap();
     refusals.push(draw_with(&mut runtime, &passbound, (&[], &[&set0, &set1])));
 
-    let errors: Vec<_> = refusals.into_iter().map(Result::err).collect();
-    assert_eq!(
-        errors,
-        [
-            Some(ProgramError::PreparedSetConflict { set: 1 }),
-            Some(ProgramError::PreparedSetConflict { set: 1 }),
-            Some(ProgramError::SetLayoutMismatch { set: 1 }),
-            Some(ProgramError::SetLayoutMismatch { set: 1 }),
-            Some(ProgramError::ExternalSetConflict { set: 0 }),
-        ]
-    );
-
-    // Preparing a set the program cannot have is refused too.
-    assert_eq!(
-        runtime.prepare_set(&left, 2, &table, Vec::new()).err(),
-        Some(ProgramError::UnknownSet { set: 2 })
-    );
-    assert_eq!(
-        runtime.prepare_set(&passbound, 0, &table, Vec::new()).err(),
-        Some(ProgramError::ExternalSetConflict { set: 0 })
-    );
-    // A binding the engine does not name has nothing to come from.
-    let property = crate::common::plain_program(&runtime, "vs_left");
-    assert_eq!(
-        runtime.prepare_set(&property, 1, &table, Vec::new()).err(),
-        Some(ProgramError::MissingBinding { set: 1, binding: 0 })
-    );
+    assert_prepared_set_refusals(&mut runtime, &left, &table, &passbound, refusals);
 }

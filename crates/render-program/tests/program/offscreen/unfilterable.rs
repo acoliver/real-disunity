@@ -89,13 +89,11 @@ fn blitted_up(rig: &mut Rig) -> Vec<u8> {
     images.into_iter().next().unwrap()
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "the value is clamped to 0..=1 and rounded, so it scales into 0..=255"
-)]
 fn byte(value: f32) -> u8 {
-    (value.clamp(0.0, 1.0) * 255.0).round() as u8
+    let rounded = (value.clamp(0.0, 1.0) * 255.0).round();
+    (0..=u8::MAX)
+        .find(|&byte| f32::from(byte).to_bits() == rounded.to_bits())
+        .unwrap()
 }
 
 /// The texel of column `x` of the 8 across when the 2-texel texture is read at the nearest texel:

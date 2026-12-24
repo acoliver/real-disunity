@@ -51,36 +51,9 @@ fn submit(unit: Unit, units: usize) -> Option<Result<(), Vec<String>>> {
             .push(format!("lost: {reason:?} {message}"));
     });
     let mut frame = gpu.authority.begin(&gpu.device).unwrap();
-    if let Unit::RawPass = unit {
-        let (pipeline, group) = counter(&gpu.device);
-        for _ in 0..units {
-            let mut pass = frame.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
-            pass.set_pipeline(&pipeline);
-            pass.set_bind_group(0, &group, &[]);
-            pass.dispatch_workgroups(1, 1, 1);
-        }
-    } else {
-        let blocks: Vec<Vec<u8>> = bc4_blocks().iter().map(|block| block.bytes()).collect();
-        let mut runtime = gpu.runtime();
-        let image = texture(&mut runtime, wgpu::TextureFormat::Rg32Uint, GRID, 1, 1);
-        let program = writer_program(&runtime, GRID, &blocks).unwrap();
-        let bindings = [BoundResource::texture(0, 0, image)];
-        let dispatch = runtime
-            .prepare_dispatch(&writer_dispatch(&program, &bindings, GRID, &blocks))
-            .unwrap();
-        PreparedCommands::retain(&dispatch, &frame).unwrap();
-        if let Unit::SharedPass = unit {
-            let compute = PreparedCommands::compute(&dispatch)
-                .expect("a prepared dispatch has a compute form");
-            let mut pass = frame.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
-            for _ in 0..units {
-                compute.record_in_pass(&mut pass, "dispatch").unwrap();
-            }
-        } else {
-            for _ in 0..units {
-                PreparedCommands::record(&dispatch, &mut frame, "dispatch").unwrap();
-            }
-        }
+    match unit {
+        Unit::RawPass => record_raw_passes(&gpu.device, &mut frame, units),
+        Unit::Prepared | Unit::SharedPass => record_prepared(&gpu, &mut frame, unit, units),
     }
     if let Err(error) = frame
         .finish()
@@ -96,6 +69,49 @@ fn submit(unit: Unit, units: usize) -> Option<Result<(), Vec<String>>> {
     } else {
         Err(errors)
     })
+}
+
+fn record_raw_passes(
+    device: &wgpu::Device,
+    frame: &mut worldrunner_render_gpu::submission::RecordingFrame,
+    units: usize,
+) {
+    let (pipeline, group) = counter(device);
+    for _ in 0..units {
+        let mut pass = frame.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.dispatch_workgroups(1, 1, 1);
+    }
+}
+
+fn record_prepared(
+    gpu: &Gpu,
+    frame: &mut worldrunner_render_gpu::submission::RecordingFrame,
+    unit: Unit,
+    units: usize,
+) {
+    let blocks: Vec<Vec<u8>> = bc4_blocks().iter().map(|block| block.bytes()).collect();
+    let mut runtime = gpu.runtime();
+    let image = texture(&mut runtime, wgpu::TextureFormat::Rg32Uint, GRID, 1, 1);
+    let program = writer_program(&runtime, GRID, &blocks).unwrap();
+    let bindings = [BoundResource::texture(0, 0, image)];
+    let dispatch = runtime
+        .prepare_dispatch(&writer_dispatch(&program, &bindings, GRID, &blocks))
+        .unwrap();
+    PreparedCommands::retain(&dispatch, frame).unwrap();
+    if let Unit::SharedPass = unit {
+        let compute =
+            PreparedCommands::compute(&dispatch).expect("a prepared dispatch has a compute form");
+        let mut pass = frame.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+        for _ in 0..units {
+            compute.record_in_pass(&mut pass, "dispatch").unwrap();
+        }
+    } else {
+        for _ in 0..units {
+            PreparedCommands::record(&dispatch, frame, "dispatch").unwrap();
+        }
+    }
 }
 
 /// A kernel that counts its invocations into a buffer, and its bind group.

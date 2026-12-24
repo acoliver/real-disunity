@@ -45,9 +45,6 @@ fn add_record_bound(
     *held = held.saturating_add(bound);
 }
 
-        held = held.saturating_add(bound);
-    }
-    parts.push(start..run.end);
     let mut active_globals = records[..run.start].iter().rev().find_map(|record| {
         if let Record::Globals(state) = record {
             Some(Arc::clone(state))

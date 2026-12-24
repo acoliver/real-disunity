@@ -90,6 +90,7 @@ mod report;
 mod residency;
 mod screen;
 mod script;
+mod settle;
 mod shaders;
 mod sink;
 mod stand_ins;

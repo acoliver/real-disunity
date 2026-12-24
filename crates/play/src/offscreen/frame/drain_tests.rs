@@ -129,6 +129,9 @@ impl Scene {
         for (i, view) in (0_u8..).zip(current.renderers.make_mut()) {
             view.local_to_world[12] = f32::from(i);
         }
+        for revision in current.renderer_revisions.make_mut() {
+            *revision = revision.saturating_add(1);
+        }
         current
     }
 
@@ -279,6 +282,7 @@ fn moved_renderer_changes_only_its_draw_values() {
     let before = scene.step(&first);
     let mut moved = scene.take();
     moved.renderers.make_mut()[4].local_to_world[13] = 5.0;
+    moved.renderer_revisions.make_mut()[4] += 1;
     let after = scene.step(&moved);
     assert_eq!(after.report.renderer_remaps, 0);
     let changed: Vec<RendererId> = after
@@ -390,6 +394,7 @@ fn moved_renderer_builds_only_its_own_per_draw_layer() {
     let before = scene.step(&first);
     let mut moved = scene.take();
     moved.renderers.make_mut()[4].local_to_world[13] = 5.0;
+    moved.renderer_revisions.make_mut()[4] += 1;
     let after = scene.step(&moved);
     assert_eq!(after.report.per_draw_builds, 1);
     let changed: Vec<RendererId> = after
@@ -533,4 +538,26 @@ fn changed_texture_revisions_rebuild_the_starting_globals() {
         [1, 0],
         "the revision the global texture reached changed"
     );
+}
+
+#[test]
+fn light_only_and_environment_only_changes_rebuild_starting_globals() {
+    let mut scene = Scene::lit();
+    let warm = scene.take();
+    assert_eq!(scene.adapt(&warm).report.global_work, [1, 0]);
+    let unchanged = scene.take();
+    assert_eq!(scene.adapt(&unchanged).report.global_work, [0, 0]);
+
+    let mut light_changed = scene.take();
+    light_changed.lights.make_mut()[0].settings.intensity += 1.0;
+    assert_eq!(scene.adapt(&light_changed).report.global_work, [1, 0]);
+
+    let mut environment_changed = scene.take();
+    environment_changed.environment.make_mut().ambient = Some(
+        worldrunner_world_simulation::graphics::environment::Ambient {
+            intensity: 2.0,
+            ..Default::default()
+        },
+    );
+    assert_eq!(scene.adapt(&environment_changed).report.global_work, [1, 0]);
 }

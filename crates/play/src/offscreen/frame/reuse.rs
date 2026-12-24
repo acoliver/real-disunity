@@ -77,6 +77,34 @@ impl Remap {
     }
 }
 
+/// Whether `a` and `b` are the same renderer apart from its placement in the world.
+fn same_but_placement(a: &RendererView, b: &RendererView) -> bool {
+    let RendererView {
+        local_to_world: _,
+        component: _,
+        mesh,
+        layer,
+        rendering_layer_mask,
+        shadow_casting_mode,
+        materials,
+        render_queue,
+        sorting_layer,
+        sorting_order,
+        property_block,
+        slot_blocks,
+    } = a;
+    *mesh == b.mesh
+        && *layer == b.layer
+        && *rendering_layer_mask == b.rendering_layer_mask
+        && *shadow_casting_mode == b.shadow_casting_mode
+        && *materials == b.materials
+        && *render_queue == b.render_queue
+        && *sorting_layer == b.sorting_layer
+        && *sorting_order == b.sorting_order
+        && *property_block == b.property_block
+        && *slot_blocks == b.slot_blocks
+}
+
 impl<'a> Mapper<'a> {
     /// The renderer of `view`, from its entry in the cache when nothing it was mapped from has
     /// changed, and mapped afresh (and remembered) otherwise.
@@ -146,7 +174,7 @@ impl<'a> Mapper<'a> {
         let same_revision = known.view.component == view.component
             && known.revision.is_some()
             && known.revision == view_revision;
-        if !same_revision {
+        if !same_revision && !same_but_placement(&known.view, view) {
             return Err(Remap::View);
         }
         let mesh = self.renderer_mesh(view).ok_or(Remap::Mesh)?;

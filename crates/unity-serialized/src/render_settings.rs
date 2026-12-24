@@ -66,35 +66,52 @@ pub struct RenderSettings {
     pub indirect_specular_color: [f32; 4],
 }
 
+fn read_fog(r: &mut ObjectReader<'_>) -> Result<SceneFog, SerializedError> {
+    let enabled = r.bool()?;
+    r.align()?;
+    Ok(SceneFog {
+        enabled,
+        color: r.floats()?,
+        mode: r.i32()?,
+        density: r.f32()?,
+        linear_start: r.f32()?,
+        linear_end: r.f32()?,
+    })
+}
+
+fn read_halo_and_flare(r: &mut ObjectReader<'_>) -> Result<HaloAndFlare, SerializedError> {
+    Ok(HaloAndFlare {
+        halo_strength: r.f32()?,
+        flare_strength: r.f32()?,
+        flare_fade_speed: r.f32()?,
+        halo_texture: r.pptr()?,
+    })
+}
+
+fn read_reflection_header(
+    r: &mut ObjectReader<'_>,
+) -> Result<(i32, i32, i32, f32, PPtr), SerializedError> {
+    let mode = r.i32()?;
+    let resolution = r.i32()?;
+    let bounces = r.i32()?;
+    let intensity = r.f32()?;
+    let custom = r.pptr()?;
+    Ok((mode, resolution, bounces, intensity, custom))
+}
+
 impl Layout for RenderSettings {
     const CLASS: ClassId = ClassId::RENDER_SETTINGS;
 
     fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
-        let fog_enabled = r.bool()?;
-        r.align()?;
-        let fog = SceneFog {
-            enabled: fog_enabled,
-            color: r.floats()?,
-            mode: r.i32()?,
-            density: r.f32()?,
-            linear_start: r.f32()?,
-            linear_end: r.f32()?,
-        };
+        let fog = read_fog(r)?;
         let [sky_color, equator_color, ground_color] = [r.floats()?, r.floats()?, r.floats()?];
         let ambient_intensity = r.f32()?;
         let ambient_mode = r.i32()?;
         let subtractive_shadow_color = r.floats()?;
         let skybox_material = r.pptr()?;
-        let halo_and_flare = HaloAndFlare {
-            halo_strength: r.f32()?,
-            flare_strength: r.f32()?,
-            flare_fade_speed: r.f32()?,
-            halo_texture: r.pptr()?,
-        };
+        let halo_and_flare = read_halo_and_flare(r)?;
         let spot_cookie = r.pptr()?;
-        let [mode, resolution, bounces] = [r.i32()?, r.i32()?, r.i32()?];
-        let intensity = r.f32()?;
-        let custom = r.pptr()?;
+        let (mode, resolution, bounces, intensity, custom) = read_reflection_header(r)?;
         let probe = r.floats()?;
         let reflections = SceneReflections {
             mode,

@@ -502,3 +502,118 @@ fn a_repack_that_would_share_a_slice_with_an_earlier_block_is_planned_afresh() {
     let planned = check(&mut rig, &frame, (1, 1, verdict(2, 1)), upload_bytes);
     assert_eq!(planned, fresh(&mut cold, &frame));
 }
+
+const LIGHT_DATA: &str = "unity_LightData";
+
+fn light_frame(rig: &mut Rig) -> OffscreenFrame {
+    let data = instance_data(rig, &[0, 1, 2], 3, 0);
+    let item = dots_item(&data, vec![0, 1, 2]);
+    let synthetic = worldrunner_render_program::unity::synthetic::dots::lit_dots_passes(2);
+    let program = ProgramShader::new(synthetic.shader, synthetic.chunks).unwrap();
+    dots_frame(rig, program, 3, vec![item])
+}
+
+fn draw_light(frame: &mut OffscreenFrame, value: Option<f32>) {
+    let Record::Draws(list) = &mut frame.records[1] else {
+        unreachable!()
+    };
+    let item = &mut Arc::make_mut(list).draws[0];
+    let mut values = PropertyLayer::default();
+    if let Some(z) = value {
+        values.values.set(LIGHT_DATA, PropertyValue::Vector([0.0, 0.0, z, 0.0]));
+    }
+    item.per_draw = Arc::new(values);
+}
+
+fn global_light(frame: &mut OffscreenFrame, value: Option<f32>) {
+    let values = &mut state(frame).values.values;
+    values.values.remove(LIGHT_DATA);
+    if let Some(z) = value {
+        values.set(LIGHT_DATA, PropertyValue::Vector([0.0, 0.0, z, 0.0]));
+    }
+}
+
+fn visibility_rows(uploads: &[Vec<u8>]) -> Vec<[i32; 4]> {
+    uploads
+        .iter()
+        .flat_map(|upload| upload.chunks_exact(16))
+        .filter_map(|bytes| {
+            let words: [i32; 4] = std::array::from_fn(|index| {
+                let start = index * 4;
+                i32::from_le_bytes(bytes[start..start + 4].try_into().unwrap())
+            });
+            (words[0] >= 0 && words[0] < 3 && words[1..3] == [0, 0]).then_some(words)
+        })
+        .collect()
+}
+
+#[test]
+fn dots_visibility_carries_only_the_draws_main_light_bit() {
+    for (light, bit) in [(Some(0.0), 0), (Some(1.0), 16)] {
+        let mut rig = noop();
+        let mut frame = light_frame(&mut rig);
+        draw_light(&mut frame, light);
+        let result = measured(&mut rig, &frame);
+        let rows = visibility_rows(&result.uploads);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(
+            rows.iter().map(|row| row[0]).collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
+        assert!(rows.iter().all(|row| row[3] == bit), "{rows:?}");
+    }
+}
+
+#[test]
+fn a_per_draw_light_change_replays_visibility_like_a_fresh_build() {
+    let mut rig = noop();
+    let mut frame = light_frame(&mut rig);
+    draw_light(&mut frame, Some(0.0));
+    measured(&mut rig, &frame);
+    draw_light(&mut frame, Some(1.0));
+    let changed = measured(&mut rig, &frame);
+    let mut fresh_rig = noop();
+    let mut fresh_frame = light_frame(&mut fresh_rig);
+    draw_light(&mut fresh_frame, Some(1.0));
+    assert_eq!(changed.uploads, measured(&mut fresh_rig, &fresh_frame).uploads);
+}
+
+#[test]
+fn global_light_changes_repack_visibility_or_replan_when_presence_changes() {
+    let mut rig = noop();
+    let mut frame = light_frame(&mut rig);
+    global_light(&mut frame, Some(0.0));
+    measured(&mut rig, &frame);
+    for value in [Some(1.0), Some(0.0)] {
+        global_light(&mut frame, value);
+        let changed = measured(&mut rig, &frame);
+        let mut fresh_rig = noop();
+        let mut fresh_frame = light_frame(&mut fresh_rig);
+        global_light(&mut fresh_frame, value);
+        assert_eq!(changed.uploads, measured(&mut fresh_rig, &fresh_frame).uploads);
+    }
+    for value in [None, Some(1.0)] {
+        global_light(&mut frame, value);
+        let changed = measured(&mut rig, &frame);
+        let mut fresh_rig = noop();
+        let mut fresh_frame = light_frame(&mut fresh_rig);
+        global_light(&mut fresh_frame, value);
+        assert_eq!(changed.uploads, measured(&mut fresh_rig, &fresh_frame).uploads);
+    }
+}
+
+#[test]
+fn unrelated_global_change_replays_per_draw_light_without_visibility_repack() {
+    let mut rig = noop();
+    let mut frame = light_frame(&mut rig);
+    draw_light(&mut frame, Some(1.0));
+    let cold = measured(&mut rig, &frame);
+    global_light(&mut frame, Some(0.0));
+    state(&mut frame)
+        .values
+        .values
+        .set("_Unread", PropertyValue::Float(3.0));
+    let changed = measured(&mut rig, &frame);
+    assert_eq!(changed.outcome.planned_draws, 0);
+    assert_eq!(changed.uploads, cold.uploads);
+}

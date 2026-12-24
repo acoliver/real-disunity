@@ -262,7 +262,15 @@ fn dots_parameters(entries: i32, reads_indirect: bool, fragment: Fragment) -> Va
         bindings: vec![
             binding(
                 "UnityInstancingDOTS_InstanceVisibility",
-                slot(1, 2, if fragment == Fragment::Light { FRAGMENT } else { VERTEX }),
+                slot(
+                    1,
+                    2,
+                    if fragment == Fragment::Light {
+                        VERTEX | FRAGMENT
+                    } else {
+                        VERTEX
+                    },
+                ),
                 ResourceKind::ConstantBuffer,
             ),
             binding(

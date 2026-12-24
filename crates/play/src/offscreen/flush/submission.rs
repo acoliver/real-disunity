@@ -141,7 +141,8 @@ impl OffscreenHost {
                 }
             }
             if bytes == original.contents {
-                self.game_buffers.confirm_unchanged(id, original.generation)?;
+                self.game_buffers
+                    .confirm_unchanged(id, original.generation)?;
             } else {
                 writes.push(BufferWrite { id, bytes });
             }

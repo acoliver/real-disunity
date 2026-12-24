@@ -199,3 +199,19 @@ impl GpuBuffers {
         Some(self.held.get(&id)?.handle)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::GpuBuffers;
+    use worldrunner_world_simulation::graphics::ComputeBufferId;
+
+    #[test]
+    fn confirming_an_unheld_buffer_returns_an_error() {
+        let mut buffers = GpuBuffers::default();
+        assert!(
+            buffers
+                .confirm_unchanged(ComputeBufferId::from_bits(1), 0)
+                .is_err()
+        );
+    }
+}

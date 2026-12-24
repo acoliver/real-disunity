@@ -1,5 +1,12 @@
-use super::*;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+#[cfg(test)]
+use super::renderers;
+use super::{
+    DrawPlacement, GraphicsSnapshot, RendererView, SharedSection, index_of, renderer_view,
+};
 use crate::graphics::sprite_view;
+use crate::{ComponentDesc, ComponentHandle, World, WorldError};
 
 /// The renderers a snapshot lists, and the sets of its records as indices into them.
 #[derive(Clone, Default)]

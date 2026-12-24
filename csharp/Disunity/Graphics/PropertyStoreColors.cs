@@ -2,8 +2,8 @@ namespace UnityEngine;
 
 /// <summary>
 /// The one place where color values meet the project's color space. Property blocks and globals are converted to linear in linear
-/// space and read back as set. Materials apply the shader declaration to scalar colors: HDR colors pass through, and other colors
-/// follow the same conversion. Vectors are never converted, and gamma space converts nothing.
+/// space and read back as set. Material colors retain their original value while the vector slot holds the shader-space value;
+/// HDR colors pass through, and other colors follow the same conversion. Vectors are never converted, and gamma space converts nothing.
 /// </summary>
 internal sealed partial class PropertyStore
 {
@@ -21,18 +21,23 @@ internal sealed partial class PropertyStore
 
     internal void SetMaterialColor(int id, Color color, bool hdr)
     {
-        MaterialColors.Add(id);
+        MaterialColors[id] = color;
         Vectors[id] = hdr ? color : ToShader(color);
     }
 
-    internal Color GetMaterialColor(int id, bool hdr) =>
-        hdr ? (Color)Vectors.GetValueOrDefault(id) : FromShader(Vectors.GetValueOrDefault(id));
+    internal Color GetMaterialColor(int id, bool hdr) => MaterialColors.TryGetValue(id, out var color)
+        ? color
+        : hdr ? (Color)Vectors.GetValueOrDefault(id) : FromShader((Color)Vectors.GetValueOrDefault(id));
 
-    internal void ChangeMaterialColorSpace(int id, bool oldHdr, bool newHdr)
+    internal void ChangeMaterialColorSpace(int id, bool hdr)
     {
-        if (oldHdr == newHdr) return;
-        var value = (Color)Vectors.GetValueOrDefault(id);
-        Vectors[id] = newHdr ? FromShader(value) : ToShader(value);
+        if (MaterialColors.TryGetValue(id, out var color)) Vectors[id] = hdr ? color : ToShader(color);
+    }
+
+    internal void SetLerpedMaterialColor(int id, Vector4 value, bool hdr)
+    {
+        MaterialColors[id] = hdr ? (Color)value : FromShader((Color)value);
+        Vectors[id] = value;
     }
 
     internal void SetColorArray(int id, Color[]? values, string member) => ColorArrays[id] = MapColors(PropertyStore.Copy(values, member), ToShader);

@@ -16,7 +16,9 @@ internal static class PlayerShaders
 
     private static ShaderDeclaration Declaration(JsonElement asset) => new(asset.Int("render_queue"), asset.Int("pass_count"), asset.Int("subshader_count"), PassNames(asset),
         asset.GetProperty("tags").EnumerateArray().Select(tag => KeyValuePair.Create(tag[0].GetString() ?? "", tag[1].GetString() ?? "")).ToArray(), asset.Str("fallback"),
-        HdrColors: asset.GetProperty("hdr_colors").EnumerateArray().Select(color => color.GetString() ?? "").ToArray());
+        HdrColors: asset.TryGetProperty("hdr_colors", out var hdrColors)
+            ? hdrColors.EnumerateArray().Select(color => color.GetString() ?? "").ToArray()
+            : []);
 
     /// <summary>The names of the first sub-shader's passes in order, as many as <c>pass_count</c> says; a plan that disagrees with
     /// itself is refused.</summary>

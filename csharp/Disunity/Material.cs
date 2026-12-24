@@ -116,13 +116,10 @@ public partial class Material : Object
         get => _shader;
         set
         {
-            ArgumentNullException.ThrowIfNull(value);
-            var previous = _shader;
-            if (previous is not null)
-                foreach (var id in _properties.MaterialColors)
-                    _properties.ChangeMaterialColorSpace(id, previous.HasHdrColor(id), value.HasHdrColor(id));
-            _shader = value;
-            if (_world.IsCurrent && value) WorldGraphics.WriteMaterialShader(_world, value.WorldLink);
+            _shader = value!;
+            if (_world.IsCurrent && value is { } own && own) WorldGraphics.WriteMaterialShader(_world, own.WorldLink);
+            foreach (var id in _properties.MaterialColors.Keys.ToArray())
+                _properties.ChangeMaterialColorSpace(id, value is { } current && current && current.HasHdrColor(id));
         }
     }
 
@@ -306,7 +303,17 @@ public partial class Material : Object
         foreach (var (id, from) in start._properties.Floats)
             if (end._properties.Floats.TryGetValue(id, out var to)) _properties.Floats[id] = Mathf.Lerp(from, to, t);
         foreach (var (id, from) in start._properties.Vectors)
-            if (end._properties.Vectors.TryGetValue(id, out var to)) _properties.Vectors[id] = Vector4.Lerp(from, to, t);
+            if (end._properties.Vectors.TryGetValue(id, out var to))
+            {
+                var value = Vector4.Lerp(from, to, t);
+                if (start._properties.MaterialColors.ContainsKey(id))
+                    _properties.SetLerpedMaterialColor(id, value, shader is { } own && own && own.HasHdrColor(id));
+                else
+                {
+                    _properties.MaterialColors.Remove(id);
+                    _properties.Vectors[id] = value;
+                }
+            }
     }
 
     public void SetTextureOffset(string name, Vector2 value) => SetTextureOffset(Shader.PropertyToID(name), value);

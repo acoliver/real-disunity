@@ -664,6 +664,41 @@ fn an_infinite_saved_value_is_planned_as_text_the_loader_reads() {
 }
 
 #[test]
+fn a_shader_plans_only_its_flagged_color_names_and_keeps_the_saved_value() {
+    let saved = [
+        ("_FogColor2", [0.1703, 0.2712, 0.4057, 1.0]),
+        ("_UnselectedColor", [1.0, 0.9256, 0.8512, 1.0]),
+    ];
+    let plan = planned_single(&saved, &[("_FogColor2", 0x1000), ("_UnselectedColor", 0)]);
+    let shader_index = plan
+        .assets
+        .iter()
+        .position(|asset| matches!(asset, ResourceAsset::Shader { .. }))
+        .unwrap();
+    let shader = as_json(&plan, shader_index);
+    let material = as_json(&plan, material_named(&plan, "Tinted"));
+    assert_eq!(shader["hdr_colors"], json!(["_FogColor2"]));
+    assert_eq!(material["colors"], json!(saved));
+}
+
+#[test]
+fn shaders_with_different_flags_for_one_color_plan_different_hdr_names() {
+    let saved = [("_FogColor2", [0.1703, 0.2712, 0.4057, 1.0])];
+    let flagged = planned_single(&saved, &[("_FogColor2", 0x1000)]);
+    let unflagged = planned_single(&saved, &[("_FogColor2", 0)]);
+    let shader_json = |plan: &ResourcesPlan| {
+        let index = plan
+            .assets
+            .iter()
+            .position(|asset| matches!(asset, ResourceAsset::Shader { .. }))
+            .unwrap();
+        as_json(plan, index)
+    };
+    assert_eq!(shader_json(&flagged)["hdr_colors"], json!(["_FogColor2"]));
+    assert!(shader_json(&unflagged).get("hdr_colors").is_none());
+}
+
+#[test]
 fn a_material_whose_saved_values_are_all_declared_colors_plans_no_vectors_key() {
     let colors = [("_Tint", [0.5, 0.0625, 0.375, 0.75])];
     let plan = planned_single(&colors, &[("_Tint", 0)]);

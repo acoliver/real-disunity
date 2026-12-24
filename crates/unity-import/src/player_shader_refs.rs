@@ -59,8 +59,8 @@ pub(crate) struct ShaderDecl {
     pub(crate) file: String,
     pub(crate) path_id: i64,
     /// The properties the shader declares as colors, which a material saves with its vectors.
-    /// The plan of the shader does not hold them; the plans of its materials use them.
     pub(crate) colors: BTreeSet<String>,
+    /// The color properties declared with HDR, which bypass linear conversion.
     pub(crate) hdr_colors: BTreeSet<String>,
 }
 

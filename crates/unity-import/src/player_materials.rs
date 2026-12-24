@@ -109,7 +109,7 @@ pub struct PlanMaterial {
 /// `ShaderPropertyType` of a color property in a shader's declaration.
 const COLOR_PROPERTY: i32 = 0;
 /// Shader-property flag that marks a color whose saved value passes through unchanged.
-const HDR: u32 = 0x10;
+pub const HDR_COLOR_FLAG: u32 = 0x10;
 
 /// The names of the properties `shader` declares as colors.
 pub(crate) fn declared_colors(shader: &Shader) -> BTreeSet<String> {
@@ -128,7 +128,7 @@ pub(crate) fn declared_hdr_colors(shader: &Shader) -> BTreeSet<String> {
         .parsed
         .properties
         .iter()
-        .filter(|property| property.kind == COLOR_PROPERTY && property.flags & HDR != 0)
+        .filter(|property| property.kind == COLOR_PROPERTY && property.flags & HDR_COLOR_FLAG != 0)
         .map(|property| property.name.clone())
         .collect()
 }

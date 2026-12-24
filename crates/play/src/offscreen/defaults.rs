@@ -333,11 +333,29 @@ pub fn declared(shader: &Shader) -> Vec<(String, DefaultTexture)> {
 }
 
 /// `value` as an integer, when it is a whole number an `i32` holds.
-pub(super) fn whole_number(value: f32) -> Option<i32> {
-    let value = f64::from(value);
-    (value.fract() == 0.0 && value >= f64::from(i32::MIN) && value < 2_147_483_648.0)
-        .then(|| value.to_string().parse().ok())
-        .flatten()
+fn whole_number(value: f32) -> Option<i32> {
+    let bits = value.to_bits();
+    let negative = bits >> 31 != 0;
+    let exponent = i32::try_from((bits >> 23) & 0xff).ok()? - 127;
+    let fraction = bits & 0x7f_ff_ff;
+    if exponent == 128 || exponent < 0 && value != 0.0 || exponent > 31 {
+        return None;
+    }
+    if exponent == 31 && (!negative || fraction != 0) {
+        return None;
+    }
+    let significand = (1_u64 << 23) | u64::from(fraction);
+    let magnitude = if exponent < 23 {
+        significand >> u32::try_from(23 - exponent).ok()?
+    } else {
+        significand.checked_shl(u32::try_from(exponent - 23).ok()?)?
+    };
+    let signed = if negative {
+        i64::try_from(magnitude).ok()?.checked_neg()?
+    } else {
+        i64::try_from(magnitude).ok()?
+    };
+    i32::try_from(signed).ok()
 }
 
 /// What a shader declares that fills the properties a material does not set.

@@ -317,8 +317,9 @@ impl FrameTracker {
     }
 
     fn remove(&mut self, slot: usize) -> u64 {
-        let identity = self.entries[slot].view.object;
-        self.unindex_view(slot, &self.entries[slot].view, true, true);
+        let view = self.entries[slot].view.clone();
+        let identity = view.object;
+        self.unindex_view(slot, &view, true, true);
         self.by_identity.remove(&identity);
         self.unplaced.remove(&slot);
         self.census.uncount(self.entries[slot].counted);

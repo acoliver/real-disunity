@@ -120,6 +120,11 @@ impl UiProgress {
         !self.draws.is_empty()
     }
 
+    #[cfg(test)]
+    pub(super) fn global_revisions(&self) -> impl Iterator<Item = u64> + '_ {
+        self.draws.values().map(|draw| draw.globals.revision)
+    }
+
     pub(super) fn textures(&self) -> impl Iterator<Item = TextureId> + '_ {
         self.draws.values().flat_map(|draw| {
             draw.globals

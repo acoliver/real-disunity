@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::binding::{BindingAddress, BindingSource, ResourceBinding, ResourceLayout};
+use crate::binding::{
+    BindingAddress, BindingSource, ResourceBinding, ResourceKind, ResourceLayout,
+};
 use crate::module::{StageKind, StageProgram};
 use crate::program::ExternalSet;
 use crate::reflect::Reflected;
@@ -154,6 +156,85 @@ impl ProgramLayout {
     pub fn unused(&self) -> &[UnusedDeclaration] {
         &self.unused
     }
+}
+
+impl ResourceLayout {
+    /// Builds one binding declaration from the resources the stages' entry points reflect.
+    /// `declare` selects each resource's source, and may narrow its kind or ask for a larger
+    /// buffer than the shader needs.
+    ///
+    /// # Errors
+    /// Refusal and unsupported reflected binding types are `Declaration`; incompatible kinds
+    /// are `Mismatch`; stages that disagree about a binding or its engine semantic are `Conflict`.
+    pub fn from_stages(
+        stages: &[&StageProgram],
+        mut declare: impl FnMut(&str, ResourceKind) -> Result<(BindingSource, ResourceKind), String>,
+    ) -> Result<Self, LayoutError> {
+        let mut merged = BTreeMap::new();
+        for stage in stages {
+            for resource in stage.reflected() {
+                merge(&mut merged, reflected_slot(stage, resource, &mut declare)?)?;
+            }
+        }
+        Ok(Self::new(
+            merged
+                .into_values()
+                .map(|slot| ResourceBinding {
+                    at: BindingAddress {
+                        set: slot.set,
+                        binding: slot.binding,
+                    },
+                    source: slot.source,
+                    visibility: slot.visibility,
+                    kind: ResourceKind::of_binding_type(&slot.ty, slot.min_size)
+                        .expect("reflected binding types have a ResourceKind"),
+                })
+                .collect(),
+        ))
+    }
+}
+
+fn reflected_slot(
+    stage: &StageProgram,
+    resource: &Reflected,
+    declare: &mut impl FnMut(&str, ResourceKind) -> Result<(BindingSource, ResourceKind), String>,
+) -> Result<Slot, LayoutError> {
+    let at = BindingAddress {
+        set: resource.set,
+        binding: resource.binding,
+    };
+    let found =
+        ResourceKind::of_binding_type(&resource.ty, resource.min_size).ok_or_else(|| {
+            LayoutError::Declaration {
+                reason: format!(
+                    "resource {} at set {} binding {} has no ResourceKind",
+                    resource.name, at.set, at.binding
+                ),
+            }
+        })?;
+    let (source, kind) =
+        declare(&resource.name, found).map_err(|reason| LayoutError::Declaration {
+            reason: format!(
+                "resource {} at set {} binding {}: {reason}",
+                resource.name, at.set, at.binding
+            ),
+        })?;
+    if !kind.matches(&resource.ty) {
+        return Err(LayoutError::Mismatch {
+            set: at.set,
+            binding: at.binding,
+            declared: format!("{kind:?}"),
+            found: format!("{found:?}"),
+        });
+    }
+    Ok(Slot {
+        set: at.set,
+        binding: at.binding,
+        visibility: stage.module().kind.visibility(),
+        ty: kind.refine(&resource.ty),
+        min_size: resource.min_size.max(kind.min_size()),
+        source,
+    })
 }
 
 /// A texture declared unfilterable is not sampled with a sampler declared filtering: wgpu refuses

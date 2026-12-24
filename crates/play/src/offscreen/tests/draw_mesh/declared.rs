@@ -127,10 +127,9 @@ fn texel(colour: [f32; 4]) -> [u8; 4] {
     colour.map(|channel| {
         let scaled = (channel * 255.0).round();
         assert!((0.0..=255.0).contains(&scaled), "{colour:?}");
-        // The range was checked, and a rounded value in it is a whole byte.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let byte = scaled as u8;
-        byte
+        (0_u8..=u8::MAX)
+            .find(|byte| f32::from(*byte) == scaled)
+            .expect("a rounded in-range texel is an exact byte")
     })
 }
 

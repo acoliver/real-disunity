@@ -483,6 +483,14 @@ fn list_and_cull_survive_passes_without_their_records() {
     empty.work.make_mut().clear();
     let omitted = adapt_with(&empty, &mut storage);
     storage.recycle(omitted.frame, omitted.placements);
+
+    let mut without_cull = current.clone();
+    without_cull
+        .work
+        .make_mut()
+        .retain(|work| !matches!(work, OffscreenWork::Cull { .. }));
+    let omitted_cull = adapt_with(&without_cull, &mut storage);
+    storage.recycle(omitted_cull.frame, omitted_cull.placements);
     assert!(Arc::ptr_eq(&cull, &storage.retained_culls[&5].culled));
 
     let again = adapt_with(&current, &mut storage);
@@ -507,10 +515,16 @@ fn alternating_list_counts_keep_the_previous_long_positions() {
         (0..2).map(|_| draw.clone()),
     );
     let mut storage = FrameStorage::default();
-    for current in [&many, &short, &many, &short] {
-        let adapted = adapt_with(current, &mut storage);
-        storage.recycle(adapted.frame, adapted.placements);
-    }
+    let first_long = adapt_with(&many, &mut storage);
+    let retained = draw_lists(&first_long)[2].clone();
+    storage.recycle(first_long.frame, first_long.placements);
+    let shortened = adapt_with(&short, &mut storage);
+    storage.recycle(shortened.frame, shortened.placements);
+    let longer_again = adapt_with(&many, &mut storage);
+    assert!(Arc::ptr_eq(&retained, &draw_lists(&longer_again)[2]));
+    storage.recycle(longer_again.frame, longer_again.placements);
+    let shortened_again = adapt_with(&short, &mut storage);
+    storage.recycle(shortened_again.frame, shortened_again.placements);
     assert_eq!(storage.retained_lists.len(), 3);
     assert!(storage.retained_lists.iter().all(Option::is_some));
 }

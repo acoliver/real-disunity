@@ -86,71 +86,11 @@ impl ShaderSupply for Synthetic {
             "cubeslot" => cube_blit("_BlitCubeTexture"),
             // A pass that reads the 3D slot `_3DNoiseTexture` that nothing sets.
             "volumeslot" => volume_blit("_3DNoiseTexture"),
-            "global_sampler" => super::ordered_globals_gpu::sampling_passes(),
-            "arrays" => super::global_arrays::arrays_blit_passes(),
-            "caster" => super::shadow_gpu::caster_passes(),
-            "receiver" => super::shadow_gpu::receiver_passes(),
-            "comparing" => super::shadow_gpu::comparing_passes(),
-            "arrayslices" => super::array_gpu::array_slices_passes(),
-            "arraylevels" => super::array_gpu::array_levels_passes(),
-            "cubebase" => super::cube_volume_gpu::cube_base_passes(),
-            "speccube" => super::cube_volume_gpu::spec_cube_passes(),
-            "cubetop" => super::cube_volume_gpu::cube_top_passes(),
-            "volumeslices" => super::cube_volume_gpu::volume_slices_passes(),
-            "volumelevels" => super::cube_volume_gpu::volume_levels_passes(),
-            "light_color" => super::lights_gpu::per_frame_passes("fs_color"),
-            "light_position" => super::lights_gpu::per_frame_passes("fs_position"),
-            // The colour shader of `_PerFrame` with `_MainLightColor` declared a colour property
-            // (`declared_light`) or a vector property (`declared_vector`), of the default
-            // `declared_light::DECLARED`.
-            "declared_light" | "declared_vector" => {
-                let kind = i32::from(source.file != "declared_light");
-                let mut synthetic = super::lights_gpu::per_frame_passes("fs_color");
-                synthetic.shader.parsed.properties = vec![ShaderProperty {
-                    name: "_MainLightColor".to_owned(),
-                    description: String::new(),
-                    attributes: Vec::new(),
-                    kind,
-                    flags: 0,
-                    default_value: super::declared_light::DECLARED,
-                    default_texture: String::new(),
-                    texture_dimension: 0,
-                }];
-                synthetic
-            }
-            // The main light colour times `unity_LightData.z`.
-            "light_factor" => super::lights_gpu::per_frame_passes_named(
-                "fs_factor",
-                [super::lights_gpu::COLOR, super::supplied_gpu::NAME],
-            ),
-            "light_data" => super::lights_gpu::per_frame_passes_named(
-                "fs_color",
-                [super::supplied_gpu::NAME, "_MainLightPosition"],
-            ),
-            // The fourth component of `unity_SHAr` as grey.
-            "ambient" => super::lights_gpu::per_frame_passes_named(
-                "fs_color_w",
-                [crate::offscreen::SH_AR, "_MainLightPosition"],
-            ),
+            name if let Some(synthetic) = extended_shader(name) => synthetic,
+            name if let Some(synthetic) = light_shader(name, source) => synthetic,
             "procedural" => super::procedural::procedural_passes(),
             "procedural_inputs" => super::procedural::input_reading_passes(),
-            // The camera shader with `_Albedo` declared a 2D texture property of the default
-            // named after the file.
-            "default_white" | "default_black" | "default_bump" | "default_mystery" => {
-                let mut synthetic = camera_passes();
-                let name = source.file.trim_start_matches("default_");
-                synthetic.shader.parsed.properties = vec![ShaderProperty {
-                    name: "_Albedo".to_owned(),
-                    description: String::new(),
-                    attributes: Vec::new(),
-                    kind: 4,
-                    flags: 0,
-                    default_value: [0.0; 4],
-                    default_texture: name.to_owned(),
-                    texture_dimension: 2,
-                }];
-                synthetic
-            }
+            name if let Some(synthetic) = default_shader(name) => synthetic,
             _ => return Err(ShaderLoadError::NoVulkanPlatform),
         };
         let texture_defaults = declared(&synthetic.shader);
@@ -169,6 +109,89 @@ impl ShaderSupply for Synthetic {
             fill,
         })
     }
+}
+
+fn extended_shader(name: &str) -> Option<SyntheticShader> {
+    match name {
+        "global_sampler" => Some(super::ordered_globals_gpu::sampling_passes()),
+        "arrays" => Some(super::global_arrays::arrays_blit_passes()),
+        "caster" => Some(super::shadow_gpu::caster_passes()),
+        "receiver" => Some(super::shadow_gpu::receiver_passes()),
+        "comparing" => Some(super::shadow_gpu::comparing_passes()),
+        "arrayslices" => Some(super::array_gpu::array_slices_passes()),
+        "arraylevels" => Some(super::array_gpu::array_levels_passes()),
+        "cubebase" => Some(super::cube_volume_gpu::cube_base_passes()),
+        "speccube" => Some(super::cube_volume_gpu::spec_cube_passes()),
+        "cubetop" => Some(super::cube_volume_gpu::cube_top_passes()),
+        "volumeslices" => Some(super::cube_volume_gpu::volume_slices_passes()),
+        "volumelevels" => Some(super::cube_volume_gpu::volume_levels_passes()),
+        _ => None,
+    }
+}
+
+fn light_shader(name: &str, source: &ShaderSource) -> Option<SyntheticShader> {
+    let synthetic = match name {
+        "light_color" => super::lights_gpu::per_frame_passes("fs_color"),
+        "light_position" => super::lights_gpu::per_frame_passes("fs_position"),
+        // The colour shader of `_PerFrame` with `_MainLightColor` declared a colour property
+        // (`declared_light`) or a vector property (`declared_vector`), of the default
+        // `declared_light::DECLARED`.
+        "declared_light" | "declared_vector" => {
+            let kind = i32::from(source.file != "declared_light");
+            let mut synthetic = super::lights_gpu::per_frame_passes("fs_color");
+            synthetic.shader.parsed.properties = vec![ShaderProperty {
+                name: "_MainLightColor".to_owned(),
+                description: String::new(),
+                attributes: Vec::new(),
+                kind,
+                flags: 0,
+                default_value: super::declared_light::DECLARED,
+                default_texture: String::new(),
+                texture_dimension: 0,
+            }];
+            synthetic
+        }
+        // The main light colour times `unity_LightData.z`.
+        "light_factor" => super::lights_gpu::per_frame_passes_named(
+            "fs_factor",
+            [super::lights_gpu::COLOR, super::supplied_gpu::NAME],
+        ),
+        "light_data" => super::lights_gpu::per_frame_passes_named(
+            "fs_color",
+            [super::supplied_gpu::NAME, "_MainLightPosition"],
+        ),
+        // The fourth component of `unity_SHAr` as grey.
+        "ambient" => super::lights_gpu::per_frame_passes_named(
+            "fs_color_w",
+            [crate::offscreen::SH_AR, "_MainLightPosition"],
+        ),
+        _ => return None,
+    };
+    Some(synthetic)
+}
+
+/// The camera shader with `_Albedo` declared a 2D texture property of the default named after
+/// the file.
+fn default_shader(name: &str) -> Option<SyntheticShader> {
+    if !matches!(
+        name,
+        "default_white" | "default_black" | "default_bump" | "default_mystery"
+    ) {
+        return None;
+    }
+    let mut synthetic = camera_passes();
+    let name = name.trim_start_matches("default_");
+    synthetic.shader.parsed.properties = vec![ShaderProperty {
+        name: "_Albedo".to_owned(),
+        description: String::new(),
+        attributes: Vec::new(),
+        kind: 4,
+        flags: 0,
+        default_value: [0.0; 4],
+        default_texture: name.to_owned(),
+        texture_dimension: 2,
+    }];
+    Some(synthetic)
 }
 
 /// A fragment stage that writes the texture coordinates as red and green over blue and alpha of

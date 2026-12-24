@@ -163,7 +163,7 @@ public sealed partial class ParticleSystem
         public int numTilesY { get => _m.Get(1); set => _m.Set(Math.Max(1, value)); }
         public ParticleSystemAnimationType animation { get => _m.Get(ParticleSystemAnimationType.WholeSheet); set => _m.Set(value); }
         public int rowIndex { get => _m.Get(0); set => _m.Set(value); }
-        public float cycleCount { get => _m.Get(1f); set => _m.Set(value); }
+        public int cycleCount { get => _m.Get(1); set => _m.Set(value); }
         public float fps { get => _m.Get(30f); set => _m.Set(value); }
         public MinMaxCurve startFrame { get => _m.Get<MinMaxCurve>(0f); set => _m.Set(value); }
 

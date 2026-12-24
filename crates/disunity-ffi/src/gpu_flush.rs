@@ -1,12 +1,14 @@
 //! The synchronous GPU flush: a host registers a callback that runs every piece of pending
 //! offscreen work, dispatches included, and the managed engine calls the flush when a script
-//! reads a result back.
+//! reads a result back. The linked Rust host starts it too, with [`flush_gpu_dispatches`], when
+//! a frame it is about to take holds a dispatch.
 //!
 //! The callback runs with no world lock or borrow held. The linked Rust host takes the pending work
 //! with [`crate::graphics_snapshot::take_graphics_snapshot`], which carries each dispatch with the
 //! values it ran with. The host can call the ABI to write the results into compute buffers. A
 //! flush started inside the callback is refused.
-use crate::{DisunityResult, abi::translate_error, lock_store};
+use crate::{DisunityResult, abi::translate_error, errors::AbiError, lock_store};
+use worldrunner_world_simulation::graphics::OffscreenWork;
 
 /// The host's flush: called with the world and the `user` word it was registered with, it fills
 /// `message` (`capacity` bytes) and writes the message's length to `length` when it fails. A
@@ -72,6 +74,30 @@ pub unsafe extern "C" fn disunity_gpu_flush_register_default(
 /// not called: what a graphics take would clear stays for the frame's own take.
 #[unsafe(no_mangle)]
 pub extern "C" fn disunity_gpu_flush(world: u64) -> DisunityResult {
+    flush_when(world, |work| !work.is_empty())
+}
+
+/// [`disunity_gpu_flush`] for the linked Rust host, which calls the callback only when the
+/// pending offscreen work holds a compute dispatch. Only a flush runs a dispatch.
+pub fn flush_gpu_dispatches(world: u64) -> DisunityResult {
+    flush_when(world, holds_dispatch)
+}
+
+/// Whether the pending offscreen work of `world` holds a compute dispatch.
+///
+/// # Errors
+/// Fails when `world` is not a live world.
+pub fn gpu_dispatch_pending(world: u64) -> Result<bool, AbiError> {
+    crate::with_native_world(world, |native| holds_dispatch(native.offscreen_work()))
+}
+
+fn holds_dispatch(work: &[OffscreenWork]) -> bool {
+    work.iter()
+        .any(|record| matches!(record, OffscreenWork::Dispatch { .. }))
+}
+
+/// Calls the callback of `world` when `wanted` accepts its pending offscreen work.
+fn flush_when(world: u64, wanted: fn(&[OffscreenWork]) -> bool) -> DisunityResult {
     let hook = {
         let mut store = lock_store();
         let Ok(session) = store.session_mut(world) else {
@@ -80,7 +106,7 @@ pub extern "C" fn disunity_gpu_flush(world: u64) -> DisunityResult {
         match session.gpu_flush {
             None => return DisunityResult::ok(),
             Some(_) if session.flushing => None,
-            Some(_) if session.native.offscreen_work().is_empty() => return DisunityResult::ok(),
+            Some(_) if !wanted(session.native.offscreen_work()) => return DisunityResult::ok(),
             Some(hook) => {
                 session.flushing = true;
                 Some(hook)
@@ -95,6 +121,8 @@ pub extern "C" fn disunity_gpu_flush(world: u64) -> DisunityResult {
     };
     let mut message = vec![0_u8; MESSAGE_CAPACITY as usize];
     let mut length = 0_u32;
+    // SAFETY: the host keeps `hook.user` valid for its callback until it registers another. The
+    // message buffer holds `MESSAGE_CAPACITY` bytes, and it and `length` outlive the call.
     let result = unsafe {
         (hook.callback)(
             world,
@@ -116,3 +144,7 @@ pub extern "C" fn disunity_gpu_flush(world: u64) -> DisunityResult {
     let text = String::from_utf8_lossy(kept);
     translate_error(Some(world), &format!("the GPU flush failed: {text}").into())
 }
+
+#[cfg(test)]
+#[path = "gpu_flush_tests.rs"]
+mod tests;

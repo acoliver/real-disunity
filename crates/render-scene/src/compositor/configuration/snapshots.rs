@@ -1,47 +1,35 @@
 use super::{AllocationSet, RendererConfiguration};
-use crate::compositor::{PostWaterDepth, SnapshotReads};
+use crate::water::planning::{DepthWrites, SnapshotRequest};
 
-/// The opaque depth snapshots of a frame's bank. With water, the bank holds the depths that the
-/// stock passes write and that the game reads, and no others. Without water, both are allocated
-/// as they always were, because the bank also serves the snapshots that a game reads.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct DepthSnapshots {
-    pub linear: bool,
-    pub post_water: bool,
+pub(super) fn reservation(settings: &RendererConfiguration) -> SnapshotRequest {
+    let stock_water = !settings.water.is_empty() && !settings.game_passes.stock_replacement().water;
+    let reflections = stock_reflections(settings);
+    let game = crate::water::planning::snapshot_request(
+        &settings.game_passes.snapshot_reads().resources(),
+    );
+    let stock = crate::water::planning::stock_snapshot_request(
+        reflections,
+        stock_water,
+        settings.needs_before_alpha_depth(),
+    );
+    stock.union(game).union(SnapshotRequest {
+        depths: DepthWrites {
+            post_water: settings.ui_depth,
+            ..DepthWrites::default()
+        },
+        ..SnapshotRequest::default()
+    })
 }
 
-pub(super) fn depth_snapshots(settings: &RendererConfiguration) -> DepthSnapshots {
-    if settings.water.is_empty() {
-        return DepthSnapshots {
-            linear: true,
-            post_water: true,
-        };
-    }
-    let replaced = settings.game_passes.stock_replacement();
-    let game = settings.game_passes.snapshot_reads();
-    let stock_water = !replaced.water;
-    let stock_reflections = stock_reflections(settings);
-    DepthSnapshots {
-        linear: stock_water || stock_reflections || game.linear_depth || game.device_depth,
-        post_water: stock_water
-            || stock_reflections
-            || game.post_water_depth != PostWaterDepth::Unread
-            || settings.ui_depth
-            || settings.needs_before_alpha_depth(),
-    }
-}
-
-/// Whether the stock screen-space reflections are planned: enabled, and not drawn by a game.
 pub(super) fn stock_reflections(settings: &RendererConfiguration) -> bool {
     settings.ssr.is_some_and(|ssr| ssr.enabled)
         && !settings.game_passes.stock_replacement().reflections
 }
 
 pub(super) fn allocations(settings: &RendererConfiguration, set: &mut AllocationSet) {
-    let game = settings.game_passes.snapshot_reads();
-    if settings.ui_depth || !settings.water.is_empty() || stock_reflections(settings) || game.any()
-    {
-        bank_allocations(settings, set, game);
+    let request = reservation(settings);
+    if !settings.water.is_empty() || request.any() {
+        bank_allocations(settings, set, request);
         if !settings.water.is_empty() {
             water_allocations(settings, set);
         }
@@ -49,7 +37,7 @@ pub(super) fn allocations(settings: &RendererConfiguration, set: &mut Allocation
             crate::water::allocations(water, set);
         }
     }
-    if settings.needs_before_alpha_depth() {
+    if request.depths.before_alpha {
         let [w, h] = settings.frame.size;
         set.texture(
             "reflection depth before mesh alpha",
@@ -69,7 +57,7 @@ pub(super) fn allocations(settings: &RendererConfiguration, set: &mut Allocation
 fn bank_allocations(
     settings: &RendererConfiguration,
     set: &mut AllocationSet,
-    game: SnapshotReads,
+    request: SnapshotRequest,
 ) {
     let [w, h] = settings.frame.size;
     set.texture(
@@ -79,8 +67,7 @@ fn bank_allocations(
         [1, 1],
         3,
     );
-    let depths = depth_snapshots(settings);
-    if depths.linear {
+    if request.depths.linear {
         set.texture(
             "snapshot depths",
             [w, h, 1],
@@ -89,7 +76,7 @@ fn bank_allocations(
             3,
         );
     }
-    if depths.post_water {
+    if request.depths.post_water {
         set.texture(
             "snapshot post-water depths",
             [w, h, 1],
@@ -98,7 +85,7 @@ fn bank_allocations(
             3,
         );
     }
-    if game.device_depth {
+    if request.device.opaque {
         set.texture(
             "snapshot device depths",
             [w, h, 1],
@@ -107,7 +94,7 @@ fn bank_allocations(
             3,
         );
     }
-    if game.post_water_depth == PostWaterDepth::LinearAndDevice {
+    if request.device.post_water {
         set.texture(
             "snapshot post-water device depths",
             [w, h, 1],

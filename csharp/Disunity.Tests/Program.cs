@@ -362,6 +362,7 @@ CheckImport("disunity_shadow_casters", u64, AbiType("DisunityShadowSource").Make
 CheckImport("disunity_shadow_mesh_bounds_write", u64, u64, f32.MakePointerType());
 CheckImport("disunity_shadow_query", AbiType("DisunityShadowRequest").MakePointerType(), f32.MakePointerType(), AbiType("DisunityShadowCaster").MakePointerType(), AbiType("DisunityShadowResult").MakePointerType(), f32.MakePointerType());
 CheckImport("disunity_offscreen_draw_renderer_list", u64, u64);
+CheckImport("disunity_offscreen_draw_ui_overlay", u64);
 CheckImport("disunity_render_texture_read_pixels", u64, u64, u32, u32, u32, u32, u64.MakePointerType());
 CheckImport("disunity_render_texture_pixels_write", u64, u64, f32.MakePointerType(), u32);
 var takePixels = bindings.GetMethod("disunity_render_texture_pixels_take", Imports)

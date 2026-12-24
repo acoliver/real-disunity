@@ -244,6 +244,7 @@ pub(super) fn kind(work: &OffscreenWork) -> &'static str {
         OffscreenWork::ReadPixels { .. } => "ReadPixels",
         OffscreenWork::CreateRendererList { .. } => "CreateRendererList",
         OffscreenWork::DrawRendererList { .. } => "DrawRendererList",
+        OffscreenWork::DrawUiOverlay => "DrawUiOverlay",
         OffscreenWork::SetViewProjection { .. } => "SetViewProjection",
         OffscreenWork::SetViewport { .. } => "SetViewport",
         OffscreenWork::EnableScissor { .. } => "EnableScissor",
@@ -292,6 +293,7 @@ impl Mapper<'_> {
                 *stencil_value,
             ),
             OffscreenWork::DrawRendererList { list } => self.draw_list(*list),
+            OffscreenWork::DrawUiOverlay => Ok(RecordSet::None),
             OffscreenWork::DrawMesh {
                 mesh,
                 matrix,

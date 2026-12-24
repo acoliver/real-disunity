@@ -1,7 +1,7 @@
 use std::{
     fs::{self, File},
     io::{self, BufWriter, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -30,6 +30,21 @@ pub(super) fn publish_bytes(
     })
 }
 
+/// A temporary file, removed on drop unless it was renamed into place, so an
+/// error and a panic clean up the same way.
+struct Temporary {
+    path: PathBuf,
+    renamed: bool,
+}
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        if !self.renamed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
 fn write_temp(
     path: &Path,
     io: Option<&PlanIo>,
@@ -54,15 +69,20 @@ fn write_temp(
         File::create_new(&temporary)
     })
     .map_err(io_error)?;
+    // Declared before `output`, so the file is closed before it is removed.
+    let mut temporary = Temporary {
+        path: temporary,
+        renamed: false,
+    };
     let mut output = BufWriter::with_capacity(128 * 1024, TimedFile { file, io });
     let written = write(&mut output);
     // Close before renaming, and don't flush more of a failed encoding on drop.
     drop(output.into_parts());
-    let result = written.and_then(|()| timed(io, || fs::rename(&temporary, path)));
-    if result.is_err() {
-        let _ = fs::remove_file(temporary);
-    }
-    result.map_err(io_error)
+    written
+        .and_then(|()| timed(io, || fs::rename(&temporary.path, path)))
+        .map_err(io_error)?;
+    temporary.renamed = true;
+    Ok(())
 }
 
 /// Time only file operations, below the encoding buffer.
@@ -99,7 +119,7 @@ mod tests {
 
     use crate::PlayerError;
 
-    use super::write_temp;
+    use super::{publish, write_temp};
 
     #[test]
     fn path_without_parent_returns_invalid_input_with_path() {
@@ -114,5 +134,17 @@ mod tests {
         };
         assert_eq!(found, path);
         assert_eq!(source.kind(), std::io::ErrorKind::InvalidInput);
+    }
+
+    #[test]
+    fn panicking_encode_leaves_no_temporary_file() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let path = dir.path().join("asset.bin");
+        let outcome = std::panic::catch_unwind(|| publish(&path, None, |_| panic!("boom")));
+        assert!(outcome.is_err());
+        let left = std::fs::read_dir(dir.path())
+            .expect("readable directory")
+            .count();
+        assert_eq!(left, 0);
     }
 }

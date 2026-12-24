@@ -1,7 +1,9 @@
 //! The pipeline's worker threads: the messages they take and the loops they run.
 
 use std::{
+    any::Any,
     collections::BTreeMap,
+    panic::{AssertUnwindSafe, catch_unwind},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -30,6 +32,44 @@ pub(super) enum DecodeMsg {
     Texture(usize, ObjectKey, ClassId),
     Sprite(usize, ObjectKey),
     Done,
+}
+
+impl DecodeMsg {
+    /// The queue position and object to decode, or `None` for `Done`.
+    fn target(&self) -> Option<(usize, ObjectKey)> {
+        match self {
+            Self::Work(seq, key)
+            | Self::Mesh(seq, key)
+            | Self::Texture(seq, key, _)
+            | Self::Sprite(seq, key) => Some((*seq, key.clone())),
+            Self::Done => None,
+        }
+    }
+}
+
+fn panic_text(payload: &(dyn Any + Send)) -> &str {
+    if let Some(text) = payload.downcast_ref::<&str>() {
+        text
+    } else if let Some(text) = payload.downcast_ref::<String>() {
+        text
+    } else {
+        "unknown panic"
+    }
+}
+
+/// The result of a decode that panicked: every payload is the same error.
+fn panicked_decode(seq: usize, key: &ObjectKey, message: &str) -> Decoded {
+    let error = || PlayerError::Io {
+        path: key.0.clone(),
+        source: std::io::Error::other(format!("decoder panicked on object {}: {message}", key.1)),
+    };
+    Decoded {
+        seq,
+        result: Err(error()),
+        mesh: Err(error()),
+        texture: Err(error()),
+        sprite: Err(error()),
+    }
 }
 
 pub(super) fn not_script(
@@ -181,15 +221,23 @@ where
     }
 }
 
-/// Decode messages and send each result until `decode` returns `None`.
+/// Decode messages and send each result until `decode` returns `None`. A panic
+/// in `decode` becomes that object's error and the worker keeps running, so
+/// the admitter never waits for a result that cannot arrive. `decode` must not
+/// carry half-updated state into its next call.
 pub(super) fn run_decoder(
     rx: &Arc<Mutex<Receiver<DecodeMsg>>>,
     tx: &Sender<Decoded>,
     mut decode: impl FnMut(DecodeMsg) -> Option<Decoded>,
 ) {
     decode_worker(rx, |msg| {
-        let Some(decoded) = decode(msg) else {
+        let Some((seq, key)) = msg.target() else {
             return false;
+        };
+        let decoded = match catch_unwind(AssertUnwindSafe(|| decode(msg))) {
+            Ok(Some(decoded)) => decoded,
+            Ok(None) => return false,
+            Err(payload) => panicked_decode(seq, &key, panic_text(payload.as_ref())),
         };
         let _ = tx.send(decoded);
         true
@@ -206,10 +254,17 @@ pub(super) fn decoder_body(
     tx: Sender<Decoded>,
 ) -> impl FnOnce() + Send + 'static {
     move || {
-        let mut files = WorkerFiles::with_metadata(&dir, io.as_ref(), metadata);
-        let mut scratch = Vec::new();
+        // Taken for each decode and put back after it, so a panic drops the
+        // open files and scratch buffer it may have left half-updated.
+        let mut state = None;
         run_decoder(&rx, &tx, |msg| {
-            decode_one(&mut files, &layouts, msg, &mut scratch)
+            let (mut files, mut scratch) = state.take().unwrap_or_else(|| {
+                let files = WorkerFiles::with_metadata(&dir, io.as_ref(), metadata.clone());
+                (files, Vec::new())
+            });
+            let decoded = decode_one(&mut files, &layouts, msg, &mut scratch);
+            state = Some((files, scratch));
+            decoded
         });
     }
 }
@@ -231,7 +286,8 @@ pub(super) fn write_job(
     }
 }
 
-/// Write jobs and report each outcome until a `Done` message or a closed channel.
+/// Write jobs and report each outcome until a `Done` message or a closed
+/// channel. A panic in `write` is reported as that job's error.
 pub(super) fn run_encoder(
     rx: &Mutex<Receiver<EncodeMsg>>,
     done: &Sender<EncodeDone>,
@@ -248,7 +304,14 @@ pub(super) fn run_encoder(
             EncodeJob::Fields { .. } => 0,
             EncodeJob::Bytes(bytes) => bytes.len() as u64,
         };
-        let result = write(&path, io.as_ref(), job);
+        let result = catch_unwind(AssertUnwindSafe(|| write(&path, io.as_ref(), job)))
+            .unwrap_or_else(|payload| {
+                let message = panic_text(payload.as_ref());
+                Err(PlayerError::Io {
+                    path: path.clone(),
+                    source: std::io::Error::other(format!("encoder panicked: {message}")),
+                })
+            });
         let _ = done.send(EncodeDone { seq, result, bytes });
     }
 }

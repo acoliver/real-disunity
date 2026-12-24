@@ -645,3 +645,5 @@ impl Drop for Pipeline {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod worker_tests;

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-fn test_decoded(seq: usize, bytes: usize) -> Decoded {
+pub(super) fn test_decoded(seq: usize, bytes: usize) -> Decoded {
     let key: ObjectKey = (PathBuf::new(), 0);
     Decoded {
         seq,

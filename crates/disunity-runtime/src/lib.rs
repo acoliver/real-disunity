@@ -246,7 +246,6 @@ impl DisunityHost {
             let message = self.bridge.failure();
             // SAFETY: the loaded bridge unload entry point takes no pointers.
             unsafe { (self.bridge.unload)() };
-            // SAFETY: token was allocated by this bridge and has not been freed.
             // SAFETY: token was allocated by this bridge and is freed once after unload.
             unsafe { (self.bridge.token_free)(token) };
             self.live_token = None;
@@ -338,9 +337,7 @@ impl DisunityHost {
         let world = self.world.ok_or(HostError::NoWorld)?;
         let mut written = 0_u32;
         // SAFETY: capacity-probe call with a null buffer; written is a valid out-ptr.
-        // SAFETY: null states with zero capacity is a probe; filled is one writable local word.
-        // SAFETY: states owns written writable rows; filled is one writable local output. The ABI
-        // bounds writes to capacity even if the world changes after the probe.
+        // SAFETY: null states with zero capacity probes the count; written is one writable local word.
         let code = unsafe {
             ffi::abi::disunity_world_export_objects(world, std::ptr::null_mut(), 0, &mut written)
         };
@@ -359,7 +356,7 @@ impl DisunityHost {
             written as usize
         ];
         let mut filled = 0_u32;
-        // SAFETY: states has `written` rows; filled is a valid out-ptr.
+        // SAFETY: states owns `written` writable rows; filled is one writable local output word.
         let code = unsafe {
             ffi::abi::disunity_world_export_objects(
                 world,
@@ -382,6 +379,7 @@ impl DisunityHost {
         }
         // SAFETY: the loaded managed bridge unload entry point takes no pointers.
         let code = unsafe { (self.bridge.unload)() };
+        // SAFETY: token was allocated by this bridge and is freed once after unload.
         unsafe { (self.bridge.token_free)(token) };
         self.world = None;
         self.live_token = None;

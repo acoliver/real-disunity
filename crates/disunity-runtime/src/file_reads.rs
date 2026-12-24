@@ -6,8 +6,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 use std::thread::JoinHandle;
 
-// These critical sections use only bounded state assignments and counter updates; recovering the
-// guard preserves the worker's ownership invariants when an unrelated panic poisoned the mutex.
+// Budget guards only pair submit's increments with Reservation::drop's decrements. Request-state
+// guards serialize finish/release/complete and notify the condition variable after terminal state.
+// These operations do not call user code while locked, so poison cannot expose a partial mutation.
 fn recover_poison<T>(result: Result<T, PoisonError<T>>) -> T {
     result.unwrap_or_else(PoisonError::into_inner)
 }
@@ -280,11 +281,12 @@ impl FileReads {
 impl Drop for FileReads {
     fn drop(&mut self) {
         self.close();
-        self.worker
-            .take()
-            .expect("file reader worker")
-            .join()
-            .expect("file reader panicked");
+        let Some(worker) = self.worker.take() else {
+            panic!("file reader worker was already taken");
+        };
+        if worker.join().is_err() {
+            panic!("file reader panicked");
+        }
     }
 }
 

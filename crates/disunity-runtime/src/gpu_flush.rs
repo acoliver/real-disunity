@@ -46,6 +46,7 @@ impl GpuFlush<'_> {
         }
         let mut bytes = vec![0; owned.length as usize];
         let mut written = 0;
+        // SAFETY: bytes owns the transferred length; written is one writable local output word.
         let copied = unsafe {
             crate::ffi::buffers::disunity_buffer_copy(
                 owned.handle,

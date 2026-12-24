@@ -30,26 +30,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for root in &explicit_roots {
         watch_pack_root(&root.path, rid);
     }
-    let archive = match nethost_discovery::discover_nethost(rid, &explicit_roots) {
-        Ok(archive) => archive,
-        Err(_) => {
-            let output = Command::new("dotnet")
-                .arg("--list-sdks")
-                .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
-                .env("DOTNET_NOLOGO", "1")
-                .output()?;
-            if !output.status.success() {
-                return Err(format!("dotnet --list-sdks failed with {}", output.status).into());
-            }
-            let sdk_output = String::from_utf8_lossy(&output.stdout).into_owned();
-            let roots =
-                nethost_discovery::sdk_roots(dotnet_root, &sdk_output, &standard_roots(&os));
-            for root in &roots {
-                watch_pack_root(&root.path, rid);
-            }
-            nethost_discovery::discover_nethost(rid, &roots)?
-        }
-    };
+    let archive = discover_archive(rid, &os, dotnet_root, &explicit_roots)?;
     stage_archive(&archive)?;
     export_dynamic_symbols(&os);
     let linker_name = if os == "windows" {
@@ -90,16 +71,56 @@ fn stage_archive(archive: &std::path::Path) -> std::io::Result<()> {
     let output = std::env::var_os("OUT_DIR")
         .ok_or_else(|| std::io::Error::other("Cargo did not provide OUT_DIR"))?;
     let staging = PathBuf::from(output).join("nethost-static");
-    std::fs::create_dir_all(&staging)?;
+    std::fs::create_dir_all(&staging)
+        .map_err(|error| std::io::Error::other(format!("create {}: {error}", staging.display())))?;
     let filename = archive.file_name().ok_or_else(|| {
-        std::io::Error::other(format!(
-            "nethost archive has no filename: {}",
-            archive.display()
-        ))
+        std::io::Error::other(format!("nethost archive has no filename: {}", archive.display()))
     })?;
-    std::fs::copy(archive, staging.join(filename))?;
+    std::fs::copy(archive, staging.join(filename))
+        .map_err(|error| std::io::Error::other(format!("stage {}: {error}", archive.display())))?;
     println!("cargo:rustc-link-search=native={}", staging.display());
     Ok(())
+}
+
+fn discover_archive(
+    rid: &str,
+    os: &str,
+    dotnet_root: Option<PathBuf>,
+    explicit_roots: &[nethost_discovery::PackRoot],
+) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    if let Ok(archive) = nethost_discovery::discover_nethost(rid, explicit_roots) {
+        return Ok(archive);
+    }
+    let command_reason = match Command::new("dotnet")
+        .arg("--list-sdks")
+        .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+        .env("DOTNET_NOLOGO", "1")
+        .output()
+    {
+        Ok(output) if output.status.success() => {
+            let sdk_output = String::from_utf8_lossy(&output.stdout).into_owned();
+            let roots = nethost_discovery::sdk_roots(
+                dotnet_root,
+                &sdk_output,
+                &standard_roots(os),
+            );
+            for root in &roots {
+                watch_pack_root(&root.path, rid);
+            }
+            return nethost_discovery::discover_nethost(rid, &roots).map_err(Into::into);
+        }
+        Ok(output) => format!(
+            "exit status {}; stderr: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ),
+        Err(error) => format!("could not start dotnet --list-sdks: {error}"),
+    };
+    let roots = nethost_discovery::sdk_roots(dotnet_root, "", &standard_roots(os));
+    for root in &roots {
+        watch_pack_root(&root.path, rid);
+    }
+    nethost_discovery::discover_with_command_reason(rid, &roots, &command_reason).map_err(Into::into)
 }
 
 fn watch_pack_root(root: &std::path::Path, rid: &str) {

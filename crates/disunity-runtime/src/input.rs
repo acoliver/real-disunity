@@ -148,7 +148,7 @@ impl DisunityHost {
                 let cursor = cursor
                     .as_ref()
                     .map_or(std::ptr::null(), |pair| pair.as_ptr());
-                // SAFETY: text owns length readable bytes, or null for zero length, through push.
+                // SAFETY: text's pointer stays readable for length bytes (including its non-null empty-string pointer); cursor is null or two readable u32s borrowed through push.
                 unsafe { push(world, nanos, 1_000_000_000, text.as_ptr(), length, cursor) }
             }
             TextPayload::Invalid => return Err(HostError::Abi(2)),

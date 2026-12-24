@@ -34,6 +34,16 @@ pub(crate) fn discover_nethost(rid: &str, roots: &[PackRoot]) -> Result<PathBuf,
     ))
 }
 
+pub(crate) fn discover_with_command_reason(
+    rid: &str,
+    roots: &[PackRoot],
+    command_reason: &str,
+) -> Result<PathBuf, String> {
+    discover_nethost(rid, roots).map_err(|discovery_error| {
+        format!("{discovery_error} dotnet --list-sdks discovery reason: {command_reason}")
+    })
+}
+
 pub(crate) fn apphost_packs(root: &Path, rid: &str) -> PathBuf {
     root.join("packs")
         .join(format!("Microsoft.NETCore.App.Host.{rid}"))
@@ -284,5 +294,29 @@ mod tests {
         );
         let parsed = super::sdk_roots(None, "8.0.100 [/sdk/root/sdk]", &[]);
         assert_eq!(parsed[0].path, PathBuf::from("/sdk/root"));
+    }
+
+    #[test]
+    fn failed_sdk_command_still_finds_a_standard_root() {
+        let standard = Fixture::new();
+        add_pack(standard.path(), RID, "8.0.40", true);
+        let roots = [PackRoot::new(standard.path(), "standard install location")];
+        let found = super::discover_with_command_reason(RID, &roots, "exit status: 1; denied")
+            .unwrap();
+        assert!(found.ends_with(super::static_library_name(RID)));
+    }
+
+    #[test]
+    fn failed_sdk_command_reason_is_added_to_missing_pack_error() {
+        let standard = Fixture::new();
+        let roots = [PackRoot::new(standard.path(), "standard install location")];
+        let error = super::discover_with_command_reason(
+            RID,
+            &roots,
+            "exit status: 1; SDK directory is unreadable",
+        )
+        .unwrap_err();
+        assert!(error.contains(&standard.path().display().to_string()));
+        assert!(error.contains("exit status: 1; SDK directory is unreadable"));
     }
 }

@@ -95,8 +95,8 @@ impl GpuFlush<'_> {
     /// A material's shader, queue, keyword and disabled pass counts and generation.
     pub fn material(&self, id: u64) -> Result<native::DisunityMaterialInfo, HostError> {
         let mut info = native::DisunityMaterialInfo::default();
-        // SAFETY: info is writable for one material record for this synchronous call.
         let read =
+            // SAFETY: info is writable for one material record for this synchronous call.
             unsafe { crate::ffi::graphics::disunity_material_read(self.world, id, &mut info) };
         self.check(read)?;
         Ok(info)
@@ -223,8 +223,8 @@ impl GpuFlush<'_> {
     /// A compute buffer's shape and generation.
     pub fn compute_buffer(&self, id: u64) -> Result<GpuComputeBuffer, HostError> {
         let mut info = native::DisunityComputeBufferInfo::default();
-        // SAFETY: info is writable for one compute-buffer record for this synchronous call.
         let read =
+            // SAFETY: info is writable for one compute-buffer record for this synchronous call.
             unsafe { crate::ffi::compute::disunity_compute_buffer_info(self.world, id, &mut info) };
         self.check(read)?;
         Ok(GpuComputeBuffer {

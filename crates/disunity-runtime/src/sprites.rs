@@ -16,8 +16,7 @@ impl DisunityHost {
         // The image stays loaded for the host's lifetime; its scalar ABI is generated.
         let export: Export = crate::ffi::presentation::disunity_world_export_sprites;
         let mut count = 0;
-        // SAFETY: null arrays with zero capacity request a count; count is one writable local.
-        // SAFETY: both vectors hold count writable records; written is one writable output.
+        // SAFETY: null arrays with zero capacity request the count; count is one writable local.
         let result = unsafe {
             export(
                 world,
@@ -33,6 +32,7 @@ impl DisunityHost {
         let mut sprites = vec![native::DisunitySprite::default(); count as usize];
         let mut matrices = vec![native::DisunityMatrix::default(); count as usize];
         let mut written = 0;
+        // SAFETY: both vectors own count writable records; written is one writable output word.
         let result = unsafe {
             export(
                 world,

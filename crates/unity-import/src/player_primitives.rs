@@ -87,16 +87,16 @@ fn plane() -> Geometry {
         for x in 0..PLANE_CELLS {
             let bottom_left = z * side + x;
             let top_left = bottom_left + side;
-            geometry.push_indices(&[
+            geometry.push_triangle(
                 u32::from(bottom_left),
                 u32::from(top_left),
                 u32::from(bottom_left + 1),
-            ]);
-            geometry.push_indices(&[
+            );
+            geometry.push_triangle(
                 u32::from(bottom_left + 1),
                 u32::from(top_left),
                 u32::from(top_left + 1),
-            ]);
+            );
         }
     }
     geometry
@@ -136,7 +136,8 @@ fn face(geometry: &mut Geometry, centre: Vec3, right: Vec3, up: Vec3, normal: Ve
             [u, v],
         );
     }
-    geometry.push_indices(&[first, first + 3, first + 1, first + 3, first, first + 2]);
+    geometry.push_triangle(first, first + 3, first + 1);
+    geometry.push_triangle(first + 3, first, first + 2);
 }
 
 fn sphere() -> Geometry {
@@ -168,10 +169,10 @@ fn sphere() -> Geometry {
             // The first ring meets at the top and the last at the bottom, where one of the two
             // triangles of a cell would have no area.
             if ring > 0 {
-                geometry.push_indices(&[upper, upper + 1, lower]);
+                geometry.push_triangle(upper, upper + 1, lower);
             }
             if ring + 1 < SPHERE_RINGS {
-                geometry.push_indices(&[upper + 1, lower + 1, lower]);
+                geometry.push_triangle(upper + 1, lower + 1, lower);
             }
         }
     }
@@ -190,9 +191,9 @@ impl Geometry {
         self.vertex_count += 1;
     }
 
-    fn push_indices(&mut self, indices: &[u32]) {
-        self.indices.extend_from_slice(indices);
-        self.index_count += u32::try_from(indices.len()).expect("few indices");
+    fn push_triangle(&mut self, first: u32, second: u32, third: u32) {
+        self.indices.extend_from_slice(&[first, second, third]);
+        self.index_count += 3;
     }
 
     fn into_mesh(self, name: &str) -> DecodedMesh {

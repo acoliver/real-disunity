@@ -32,7 +32,6 @@ impl RendererViews {
         snapshot.skinned_not_drawn = self.skinned_not_drawn;
         snapshot.canvas_unsupported_clips = self.unsupported_clips;
     }
-
 }
 
 /// The views of a held renderer table that a merge may reuse: an entry is reused once, for its
@@ -57,7 +56,11 @@ impl HeldViews<'_> {
         Some((view, revision, content_revision))
     }
 
-    fn unchanged(&self, handle: ComponentHandle, view: &RendererView) -> Option<(Option<u64>, u64)> {
+    fn unchanged(
+        &self,
+        handle: ComponentHandle,
+        view: &RendererView,
+    ) -> Option<(Option<u64>, u64)> {
         let index = (*self.indices.get(&handle)?)? as usize;
         let held = self.views.get(index)?.as_ref()?;
         let revision = self.revisions.get(index)?.as_ref().copied()?;
@@ -137,19 +140,26 @@ impl RendererBuilder {
                 continue;
             }
             let reused = held.as_deref_mut().and_then(|held| held.reuse(handle));
-            let (view, reused_revision, reused_content_revision) = if let Some((view, revision, content_revision)) = reused {
-                (Some(view), Some(revision), Some(content_revision))
-            } else {
-                let view = self.read_view(world, handle)?;
-                let unchanged = held.as_deref().zip(view.as_ref()).and_then(|(held, view)| held.unchanged(handle, view));
-                match unchanged {
-                    Some((revision, content_revision)) => (view, revision, Some(content_revision)),
-                    None => (view, None, None),
-                }
-            };
+            let (view, reused_revision, reused_content_revision) =
+                if let Some((view, revision, content_revision)) = reused {
+                    (Some(view), Some(revision), Some(content_revision))
+                } else {
+                    let view = self.read_view(world, handle)?;
+                    let unchanged = held
+                        .as_deref()
+                        .zip(view.as_ref())
+                        .and_then(|(held, view)| held.unchanged(handle, view));
+                    match unchanged {
+                        Some((revision, content_revision)) => {
+                            (view, revision, Some(content_revision))
+                        }
+                        None => (view, None, None),
+                    }
+                };
             let at = view.map(|view| {
                 let at = index_of(self.listing.views.len());
-                let revision = reused_revision.unwrap_or_else(|| world.graphics.next_renderer_revision());
+                let revision =
+                    reused_revision.unwrap_or_else(|| world.graphics.next_renderer_revision());
                 let content_revision = reused_content_revision.unwrap_or(revision);
                 self.listing.views.make_mut().push(view);
                 self.listing.revisions.make_mut().push(revision);

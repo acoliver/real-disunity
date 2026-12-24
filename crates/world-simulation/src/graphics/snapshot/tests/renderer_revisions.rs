@@ -280,7 +280,10 @@ fn a_move_changes_the_revision_across_a_resync() {
     force_resync(&mut scene);
     let moved = scene.frame();
     assert_ne!(moved.renderer_revisions[0], first.renderer_revisions[0]);
-    assert_eq!(moved.renderer_content_revisions[0], first.renderer_content_revisions[0]);
+    assert_eq!(
+        moved.renderer_content_revisions[0],
+        first.renderer_content_revisions[0]
+    );
 }
 
 #[test]
@@ -307,7 +310,10 @@ fn a_move_changes_the_revision_while_bodies_interpolate() {
     let moved = scene.frame();
     assert_full_read(&scene);
     assert_ne!(moved.renderer_revisions[0], first.renderer_revisions[0]);
-    assert_eq!(moved.renderer_content_revisions[0], first.renderer_content_revisions[0]);
+    assert_eq!(
+        moved.renderer_content_revisions[0],
+        first.renderer_content_revisions[0]
+    );
 }
 
 #[test]

@@ -58,9 +58,7 @@ impl<'a> Mapper<'a> {
             {
                 continue;
             }
-            if let Err(skip) =
-                self.reused_renderer(cache.get_mut(index), self.renderer_id(index), view)
-            {
+            if let Err(skip) = self.reused_renderer(cache.get_mut(index), index) {
                 *self.report.renderers_skipped.entry(skip).or_default() += 1;
             }
         }

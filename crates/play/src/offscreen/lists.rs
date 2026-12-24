@@ -262,11 +262,7 @@ impl<'a> Mapper<'a> {
             self.script.renderers.resize(snapshot.renderers.len(), None);
         }
         let mut cache = std::mem::take(&mut self.renderer_cache);
-        let mapped = self.reused_renderer(
-            cache.get_mut(index),
-            self.renderer_id(index),
-            &snapshot.renderers[index],
-        );
+        let mapped = self.reused_renderer(cache.get_mut(index), index);
         self.renderer_cache = cache;
         if let Err(skip) = mapped {
             *self.report.renderers_skipped.entry(skip).or_default() += 1;

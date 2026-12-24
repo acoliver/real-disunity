@@ -302,6 +302,32 @@ impl GpuWorkReport {
         }
         let room = MAX_TRACES.saturating_sub(self.traces.len());
         self.traces.extend(report.traces.iter().take(room).cloned());
+        self.add_render_counts(report, source);
+        self.unset_constants.extend(report.unset_constants.clone());
+        for (name, count) in &report.census {
+            *self.census.entry(name.clone()).or_default() += count;
+        }
+        self.pixel_reads += report.pixel_reads;
+        for (reason, count) in &report.pixel_reads_refused {
+            *self.pixel_reads_refused.entry(reason.clone()).or_default() += count;
+        }
+        for entry in &report.unmatched_passes {
+            let name = format!(
+                "{} selected {:?}, the shader's {} passes have {:?}",
+                entry.key, entry.selected, entry.passes, entry.tags
+            );
+            *self.unmatched_passes.entry(name).or_default() += entry.draws;
+        }
+        for entry in &report.partial_reads {
+            let name = format!(
+                "{} {} of {} levels, read by the pass with {} {:?}",
+                entry.texture, entry.written, entry.total, entry.key, entry.tag
+            );
+            *self.partial_reads.entry(name).or_default() += entry.reads;
+        }
+    }
+
+    fn add_render_counts(&mut self, report: &Report, source: &'static str) {
         self.camera_renders += report.camera_draws.len();
         self.camera_draws += report.camera_draws.iter().map(|c| c.drawn).sum::<usize>();
         self.camera_unmatched += report
@@ -344,28 +370,6 @@ impl GpuWorkReport {
             ));
         }
         self.add_texture_counts(report);
-        self.unset_constants.extend(report.unset_constants.clone());
-        for (name, count) in &report.census {
-            *self.census.entry(name.clone()).or_default() += count;
-        }
-        self.pixel_reads += report.pixel_reads;
-        for (reason, count) in &report.pixel_reads_refused {
-            *self.pixel_reads_refused.entry(reason.clone()).or_default() += count;
-        }
-        for entry in &report.unmatched_passes {
-            let name = format!(
-                "{} selected {:?}, the shader's {} passes have {:?}",
-                entry.key, entry.selected, entry.passes, entry.tags
-            );
-            *self.unmatched_passes.entry(name).or_default() += entry.draws;
-        }
-        for entry in &report.partial_reads {
-            let name = format!(
-                "{} {} of {} levels, read by the pass with {} {:?}",
-                entry.texture, entry.written, entry.total, entry.key, entry.tag
-            );
-            *self.partial_reads.entry(name).or_default() += entry.reads;
-        }
     }
 
     /// Adds the counts of the draws left out for want of a texture and of the draws and
@@ -414,6 +418,32 @@ impl GpuWorkReport {
         if let Some(line) = self.global_reads.line(TOP_UNREAD_GLOBALS) {
             eprintln!("[gpu] {line}");
         }
+    }
+
+    fn print_failure_counts(&self) {
+        for (title, counts) in [
+            ("skipped records", &self.skipped),
+            ("skipped renderers", &self.renderers_skipped),
+            ("failures", &self.failures),
+            ("notes", &self.notes),
+            ("causes", &self.causes),
+            ("errors", &self.errors),
+        ] {
+            for (name, count) in counts {
+                eprintln!("[gpu] {title}: {name} {count}");
+            }
+        }
+        for (cause, example) in &self.examples {
+            eprintln!("[gpu] example of {cause}: {example}");
+        }
+        eprintln!(
+            "[gpu] camera renders {}, draws recorded {}, draws left out for want of a pass {}",
+            self.camera_renders, self.camera_draws, self.camera_unmatched
+        );
+        eprintln!(
+            "[gpu] draw lists {}, draws recorded {}, draws left out for want of a pass, texture or channel {}",
+            self.list_renders, self.list_draws, self.list_unmatched
+        );
     }
 
     fn print_unset_constants(&self) {
@@ -468,29 +498,7 @@ impl GpuWorkReport {
             "[gpu] frames with work {}, flushes {}, records {}, built {}, dispatches {}",
             self.frames_with_work, self.flushes, self.records, self.built, self.dispatches
         );
-        for (title, counts) in [
-            ("skipped records", &self.skipped),
-            ("skipped renderers", &self.renderers_skipped),
-            ("failures", &self.failures),
-            ("notes", &self.notes),
-            ("causes", &self.causes),
-            ("errors", &self.errors),
-        ] {
-            for (name, count) in counts {
-                eprintln!("[gpu] {title}: {name} {count}");
-            }
-        }
-        for (cause, example) in &self.examples {
-            eprintln!("[gpu] example of {cause}: {example}");
-        }
-        eprintln!(
-            "[gpu] camera renders {}, draws recorded {}, draws left out for want of a pass {}",
-            self.camera_renders, self.camera_draws, self.camera_unmatched
-        );
-        eprintln!(
-            "[gpu] draw lists {}, draws recorded {}, draws left out for want of a pass, texture or channel {}",
-            self.list_renders, self.list_draws, self.list_unmatched
-        );
+        self.print_failure_counts();
         self.print_texture_lines(&stand_in_lines);
         for (title, counts) in [
             ("draws without a pass", &self.unmatched_passes),

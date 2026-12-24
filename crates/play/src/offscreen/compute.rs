@@ -297,6 +297,37 @@ struct Held {
 }
 
 /// What the adapter keeps between frames: the kernels it has loaded.
+fn bind_constants(
+    kernel: &Kernel,
+    runtime: &mut ProgramRuntime,
+    buffers: &mut GpuBuffers,
+    bindings: &ComputeBindings,
+    trace: &mut DispatchTrace,
+    bound: &mut Vec<BoundResource>,
+) -> Result<(), String> {
+    let set = values(&bindings.properties);
+    for target in &kernel.constants {
+        let slot = kernel
+            .program
+            .layout()
+            .slot(target.set, target.binding)
+            .map_or(0, |slot| {
+                usize::try_from(slot.min_size).unwrap_or(usize::MAX)
+            });
+        let packed =
+            pack_layout(&target.buffer, &[], &[&set], slot).map_err(|_| "Constants".to_owned())?;
+        trace
+            .constants_missing
+            .extend(packed.missing.iter().cloned());
+        let handle = runtime
+            .create_buffer("compute constants", &packed.bytes)
+            .map_err(|_| "BufferUpload".to_owned())?;
+        buffers.constants.push(handle);
+        bound.push(BoundResource::buffer(target.set, target.binding, handle));
+    }
+    Ok(())
+}
+
 pub struct ComputeAdapter {
     supply: Box<dyn ComputeSupply>,
     pub(super) shader_decode: std::time::Duration,
@@ -725,26 +756,7 @@ impl ComputeAdapter {
         let kernel = self.kernel(runtime, id, shader, index)?;
         trace.pairings = pairings(&kernel, render_textures, bindings);
         let mut bound = Vec::new();
-        let set = values(&bindings.properties);
-        for target in &kernel.constants {
-            let slot = kernel
-                .program
-                .layout()
-                .slot(target.set, target.binding)
-                .map_or(0, |slot| {
-                    usize::try_from(slot.min_size).unwrap_or(usize::MAX)
-                });
-            let packed = pack_layout(&target.buffer, &[], &[&set], slot)
-                .map_err(|_| "Constants".to_owned())?;
-            trace
-                .constants_missing
-                .extend(packed.missing.iter().cloned());
-            let handle = runtime
-                .create_buffer("compute constants", &packed.bytes)
-                .map_err(|_| "BufferUpload".to_owned())?;
-            buffers.constants.push(handle);
-            bound.push(BoundResource::buffer(target.set, target.binding, handle));
-        }
+        bind_constants(&kernel, runtime, buffers, bindings, trace, &mut bound)?;
         bound.extend(textures(&kernel, state, bindings, trace)?);
         bound.extend(images(&kernel, state, bindings, trace)?);
         bound.extend(bind_buffers(

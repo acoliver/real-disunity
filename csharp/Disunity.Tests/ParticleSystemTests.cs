@@ -110,11 +110,13 @@ internal static partial class ParticleSystemTests
         sheet.numTilesY = 2;
         sheet.animation = ParticleSystemAnimationType.SingleRow;
         sheet.rowIndex = 1;
-        sheet.cycleCount = 3f;
+        sheet.cycleCount = 3;
         var read = system.textureSheetAnimation;
         Expect.That(read.enabled && read.numTilesX == 4 && read.numTilesY == 2 && read.rowIndex == 1, "sheet values");
         Expect.Equal(ParticleSystemAnimationType.SingleRow, read.animation, "sheet animation");
         Expect.Near(3f, read.cycleCount, "sheet cycleCount");
+        Expect.Equal(typeof(int), typeof(ParticleSystem.TextureSheetAnimationModule).GetProperty("cycleCount")!.PropertyType,
+            "sheet cycleCount is an int, as games compiled against it expect");
 
         var (colorModule, sizeModule, noiseModule, trailModule) = (system.colorOverLifetime, system.sizeOverLifetime, system.noise, system.trails);
         var (dataModule, shapeModule, velocityModule) = (system.customData, system.shape, system.velocityOverLifetime);

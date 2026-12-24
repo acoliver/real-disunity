@@ -10,14 +10,54 @@
 
 use std::collections::BTreeSet;
 
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use worldrunner_unity_serialized::{
     graphics::{Material, TexEnv},
     object::PPtr,
     shader::Shader,
 };
 
-use crate::{player_files::PlayerFiles, player_resources::ObjectKey};
+use crate::{player_files::PlayerFiles, player_resources::ObjectKey, player_values::FloatText};
+
+/// A saved number in the plan. JSON has no NaN or infinity and serde writes them as `null`, so
+/// one that is not finite is written as the text the loader parses.
+struct PlanNumber(f32);
+
+impl Serialize for PlanNumber {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.0.is_finite() {
+            serializer.serialize_f32(self.0)
+        } else {
+            serializer.collect_str(&FloatText(f64::from(self.0)))
+        }
+    }
+}
+
+fn number_pair<S: Serializer>(values: &[f32], serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(values.iter().copied().map(PlanNumber))
+}
+
+fn named_numbers<S: Serializer>(
+    values: &[(String, f32)],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(
+        values
+            .iter()
+            .map(|(name, value)| (name, PlanNumber(*value))),
+    )
+}
+
+fn named_vectors<S: Serializer>(
+    values: &[(String, [f32; 4])],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(
+        values
+            .iter()
+            .map(|(name, value)| (name, value.map(PlanNumber))),
+    )
+}
 
 /// A texture property of a material: the planned texture, or `None` for an empty slot or a
 /// texture the plan does not hold, with the UV scale and offset. `unsent` is set when the slot
@@ -30,7 +70,9 @@ pub struct PlanTextureSlot {
     pub texture: Option<usize>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unsent: bool,
+    #[serde(serialize_with = "number_pair")]
     pub scale: [f32; 2],
+    #[serde(serialize_with = "number_pair")]
     pub offset: [f32; 2],
 }
 
@@ -51,10 +93,15 @@ pub struct PlanMaterial {
     pub keywords: Vec<String>,
     pub tags: Vec<(String, String)>,
     pub disabled_passes: Vec<String>,
+    #[serde(serialize_with = "named_numbers")]
     pub floats: Vec<(String, f32)>,
     pub ints: Vec<(String, i32)>,
+    #[serde(serialize_with = "named_vectors")]
     pub colors: Vec<(String, [f32; 4])>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "named_vectors"
+    )]
     pub vectors: Vec<(String, [f32; 4])>,
     pub textures: Vec<PlanTextureSlot>,
 }
@@ -278,5 +325,39 @@ mod tests {
                 "material Sky: texture slots _Sky bind unsent: references object 3, which the plan does not hold"
             ]
         );
+    }
+
+    #[test]
+    fn numbers_that_are_not_finite_plan_as_text_and_finite_ones_as_numbers() {
+        let mut material = material_with(&[("_Main", 2)]);
+        let properties = &mut material.properties;
+        properties.textures[0].1.scale = [f32::NAN, 2.0];
+        properties.textures[0].1.offset = [0.5, f32::INFINITY];
+        properties.floats = vec![
+            ("_Cutoff".to_owned(), 0.5),
+            ("_Far".to_owned(), f32::NEG_INFINITY),
+        ];
+        properties.colors = vec![
+            ("_Tint".to_owned(), [1.0, 0.5, 0.25, f32::INFINITY]),
+            ("_Fade".to_owned(), [0.0, f32::NAN, 0.0, 0.0]),
+        ];
+        let mut planned = plan_material(&material, resolve, &mut Vec::new());
+        planned.separate_colors(&BTreeSet::from(["_Tint".to_owned()]));
+        let json = serde_json::to_value(&planned).unwrap();
+        assert_eq!(
+            json["floats"],
+            serde_json::json!([["_Cutoff", 0.5], ["_Far", "-Infinity"]])
+        );
+        assert_eq!(
+            json["colors"],
+            serde_json::json!([["_Tint", [1.0, 0.5, 0.25, "Infinity"]]])
+        );
+        assert_eq!(
+            json["vectors"],
+            serde_json::json!([["_Fade", [0.0, "NaN", 0.0, 0.0]]])
+        );
+        let slot = &json["textures"][0];
+        assert_eq!(slot["scale"], serde_json::json!(["NaN", 2.0]));
+        assert_eq!(slot["offset"], serde_json::json!([0.5, "Infinity"]));
     }
 }

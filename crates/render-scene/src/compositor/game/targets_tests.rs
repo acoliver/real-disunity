@@ -83,6 +83,40 @@ fn a_renderable_target_may_carry_a_chain_to_one_texel() {
 }
 
 #[test]
+fn half_frame_resolves_each_axis_by_ceil_half_and_rejects_zero() {
+    for (frame, extent) in [([6, 4], [3, 2]), ([5, 3], [3, 2]), ([1, 1], [1, 1])] {
+        let declaration = TargetDeclaration::new(
+            "half",
+            wgpu::TextureFormat::Rgba16Float,
+            TargetExtent::HalfFrame,
+        );
+        assert_eq!(declaration.extent_in(frame), extent);
+        assert_eq!(validate(&declaration, frame), Ok(()), "{frame:?}");
+    }
+    let declaration = TargetDeclaration::new(
+        "half",
+        wgpu::TextureFormat::Rgba16Float,
+        TargetExtent::HalfFrame,
+    );
+    assert!(validate(&declaration, [0, 4]).is_err());
+    assert!(validate(&declaration, [4, 0]).is_err());
+    let chain = TargetDeclaration::new(
+        "half",
+        wgpu::TextureFormat::Rgba16Float,
+        TargetExtent::HalfFrame,
+    )
+    .mips(2);
+    assert_eq!(validate(&chain, [5, 3]), Ok(()), "3x2 has a chain of two");
+    let too_deep = TargetDeclaration::new(
+        "half",
+        wgpu::TextureFormat::Rgba16Float,
+        TargetExtent::HalfFrame,
+    )
+    .mips(3);
+    assert!(validate(&too_deep, [5, 3]).is_err());
+}
+
+#[test]
 fn a_chain_on_a_format_that_cannot_render_is_refused_by_name() {
     for format in [
         wgpu::TextureFormat::Rg11b10Ufloat,

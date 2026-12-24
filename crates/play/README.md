@@ -408,7 +408,8 @@ It is in `play` because it needs the world's types (`world-simulation`), the imp
   A blit with a material has no renderer and no camera, so the adapter gives it the identity as `unity_ObjectToWorld`, `unity_WorldToObject` and `unity_MatrixVP` (`blit_layer`, the frame's `blit_values`): its quad is in clip space, and a pass that places the quad by those matrices drew nothing before.
   A record that names a destroyed texture, camera or material, or something the host cannot supply, is skipped and counted by reason in the `Report`.
   A renderer the cameras can see that the frame leaves out is counted in `Report::renderers_skipped` (the `[gpu] skipped renderers:` line of `play`) by cause: `MeshUnavailable`, `EmptySlot` (a slot with no usable material before one that has), `NoMaterial` (no slot names a material), and, when the slots name materials but none of them can be drawn, the cause of the first one left out, `ShaderUnavailable` (the material's shader has no source or failed to load) or `StaleMaterial`. A skinned renderer with no root bone in the world has no placement and is counted as `SkinnedNotDrawn`.
-  A dispatch is not a frame record: `Adapted::dispatches` says how many records come before it, and the render textures its properties name are in the frame.
+  A dispatch is not a frame record: `Adapted::placements` says how many records come before it, and the render textures its properties name are in the frame.
+  Only the synchronous flush runs a placed dispatch (see "Wiring a frame").
 - Renderer sets (`GraphicsSnapshot::record_sets`): A camera render becomes a render-program `Camera` whose `renderers` holds its set (a renderer's id is its index in the snapshot's `renderers`), so the camera draws those renderers that its mask also admits.
   A camera render with no set, which the world leaves for a camera it cannot read, is skipped as a stale camera.
   Records that share a set share a camera of the frame, and the probe's scratch renders of a camera draw the same set.
@@ -723,15 +724,19 @@ The flush uses the existing submission path without adding an export or a wait.
 `run_player` makes one and fails naming the missing adapter or device when the machine has none, registers its flush handler with `DisunityHost::set_gpu_flush` before the scene loads, and after each advance calls `PlayerGpu::frame`, which takes `graphics_snapshot()`.
 A frame whose snapshot holds no work returns at once and leaves the device alone, so the run is the one it was before.
 With work, the records are adapted, built, admitted against a frame of the authority, encoded, submitted and waited for; the counts of records, dispatches, skips and failures print at the end as `[gpu]` lines.
+A headless frame counts a dispatch still pending at this point and does not run it.
 
 The flush handler and `PlayerGpu::frame` read meshes, textures and samplers through `StoredAssetReader`, so a mesh or texture the first flush names is read for that flush.
 `tests` in `gpu_flush_tests.rs` runs a managed fixture whose flush reads a stored texture, its sampler and a stored mesh with no frame before it.
 
 `play_player_window` (the windowed built player, used when `play --player` gets `--size`, `--capture` or `--key`) runs the same offscreen work and answers the same synchronous flushes as the headless run.
 It makes the viewer's `ViewerStart` first and builds its `PlayerGpu` on the one device the viewer makes through `ViewerStart::gpu` (`PlayerGpu::shared`; a machine whose device cannot be made fails the run naming the reason), installs it before the scene loads, calls `PlayerGpu::frame_for_viewer` once per update after the frame's meshes are refreshed and before the frame's UI and textures go to the viewer, and prints the `[gpu]` report when the window closes.
-`frame_for_viewer` builds the frame's operations and returns them without submitting or waiting; the driver hands them to `RetainedHost::offer_program_entries`, and the viewer runs them and samples any exported `GAME_SCREEN` in its opaque pass in the same submission, through the same authority.
+A window's frame with a pending dispatch waits for the render thread and the GPU, as a script flush does: `frame_for_viewer` first calls `DisunityHost::flush_pending_dispatches`, which runs the flush handler over all the pending work, in call order, and the frame then takes what is left.
+A flush that fails there is counted in `[gpu] errors:` and the run goes on; one the GPU refuses whole ends the run, as any refused flush does.
+A terminal capture (`frame_for_viewer_with_terminal`) with a pending dispatch fails naming it, because a flush would take the work its packet must hold.
+Otherwise `frame_for_viewer` builds the frame's operations and returns them without submitting or waiting; the driver hands them to `RetainedHost::offer_program_entries`, and the viewer runs them and samples any exported `GAME_SCREEN` in its opaque pass in the same submission, through the same authority.
 Storage the GPU has finished with is freed by the non-blocking `OffscreenHost::collect_completed`, and a frame that must give meshes, textures or render textures back for room collects only what the GPU has finished (`Settling::Poll`): the bytes of the viewer's work still in flight stay counted, and an allocation they leave without room is refused as over budget until a later frame collects them.
-The synchronous paths (`PlayerGpu::frame`, which only a run with no viewer uses, and a flush) wait (`Settling::Wait`).
+The synchronous paths (`PlayerGpu::frame`, which only a run with no viewer uses, and a flush, the one a window's frame starts included) wait (`Settling::Wait`).
 The window samples a frame's screen in that same submission.
 A script's synchronous flush still runs and waits in its own submission, between the viewer's frames.
 A script's `Texture2D.ReadPixels` after a `Graphics.Blit` therefore fills its texture, and `Apply` stores the new texels under a higher generation, which `PlayerTextures::refresh` and the UI's image generations pick up in the same frame.

@@ -307,18 +307,18 @@ impl VideoPlayer {
         }
         let width = u32::from(u16::from_le_bytes([header[12], header[13]]));
         let height = u32::from(u16::from_le_bytes([header[14], header[15]]));
-        let den = u32::from_le_bytes(header[16..20].try_into().unwrap());
-        let num = u32::from_le_bytes(header[20..24].try_into().unwrap());
+        let den = u32::from_le_bytes([header[16], header[17], header[18], header[19]]);
+        let num = u32::from_le_bytes([header[20], header[21], header[22], header[23]]);
         if width == 0 || height == 0 || den == 0 || num == 0 {
             return Err(VideoError::InvalidHeader);
         }
-        let frame_count = u32::from_le_bytes(header[24..28].try_into().unwrap());
+        let frame_count = u32::from_le_bytes([header[24], header[25], header[26], header[27]]);
         let seconds = u128::from(frame_count) * u128::from(num) / u128::from(den);
         let nanos = (u128::from(frame_count) * u128::from(num) % u128::from(den)) * 1_000_000_000
             / u128::from(den);
         let duration = Duration::new(
             u64::try_from(seconds).map_err(|_| VideoError::TimestampOverflow)?,
-            u32::try_from(nanos).unwrap(),
+            u32::try_from(nanos).map_err(|_| VideoError::TimestampOverflow)?,
         );
         let source = Arc::new(Mutex::new(Box::new(reader) as Box<dyn ReadSeek>));
         Ok(Self {

@@ -384,14 +384,7 @@ fn refused_managed_take_stays_drained_through_idle_and_fresh_input() {
 
     // Occupy the remaining storage for one update. Leave the real managed host
     // installed so only the driver can take the wheel's camera and blit.
-    let pressure = {
-        let mut offscreen = driver.gpu.test_offscreen();
-        let runtime = offscreen.runtime_mut();
-        let free = usize::try_from(runtime.budget().0 - runtime.live_bytes()).unwrap();
-        runtime
-            .create_buffer("viewer refusal", &vec![0; free])
-            .unwrap()
-    };
+    let pressure = occupy_remaining_storage(&mut driver);
     edit_scene(&mut driver);
     let error = step_frame(&mut viewer, &mut driver, 1).unwrap_err();
     assert!(
@@ -402,16 +395,7 @@ fn refused_managed_take_stays_drained_through_idle_and_fresh_input() {
     assert!(Arc::ptr_eq(&plan, kept.plan()));
     assert!(Arc::ptr_eq(&rows, kept.objects_for_test()));
     assert_eq!(frame_counts(&driver), (frames + 1, work + 1));
-    {
-        let report = driver.gpu.report();
-        let trace = report.work.last().unwrap();
-        // Both input records reached the adapter. Neither survived storage admission.
-        assert_eq!(
-            (trace.records, trace.built, trace.camera_renders),
-            (2, 0, 0)
-        );
-        assert_eq!(trace.phases.refusals, 1);
-    }
+    assert_refusal_trace(&driver);
     assert_eq!(
         inspect_pending(viewer.queued_offscreen_for_test().unwrap()),
         baseline
@@ -443,6 +427,28 @@ fn refused_managed_take_stays_drained_through_idle_and_fresh_input() {
     accept_fresh_input(&mut viewer, &mut driver, frames, work, || {
         assert!(matches!(earlier.outcome(), OffscreenOutcome::Replaced));
     });
+}
+
+fn occupy_remaining_storage(
+    driver: &mut PlayerRetainedDriver,
+) -> worldrunner_render_program::runtime::BufferHandle {
+    let mut offscreen = driver.gpu.test_offscreen();
+    let runtime = offscreen.runtime_mut();
+    let free = usize::try_from(runtime.budget().0 - runtime.live_bytes()).unwrap();
+    runtime
+        .create_buffer("viewer refusal", &vec![0; free])
+        .unwrap()
+}
+
+fn assert_refusal_trace(driver: &PlayerRetainedDriver) {
+    let report = driver.gpu.report();
+    let trace = report.work.last().unwrap();
+    // Both input records reached the adapter. Neither survived storage admission.
+    assert_eq!(
+        (trace.records, trace.built, trace.camera_renders),
+        (2, 0, 0)
+    );
+    assert_eq!(trace.phases.refusals, 1);
 }
 
 fn accept_fresh_input<F>(

@@ -106,6 +106,13 @@ impl<'a> PrepareContext<'a> {
     pub fn publications(&self) -> worldrunner_render_gpu::submission::Publications {
         self.publications.clone()
     }
+
+    /// The identity of the transaction this context prepares, distinct for every
+    /// frame and every capture segment. A draw prepared under one identity refuses
+    /// under another.
+    pub fn frame_id(&self) -> u64 {
+        self.publications.transaction_id()
+    }
     /// Stages an infallible resident edit in the active prepared frame.
     pub fn publish(&mut self, publish: impl FnOnce() + Send + 'static) {
         self.publications.stage(publish);

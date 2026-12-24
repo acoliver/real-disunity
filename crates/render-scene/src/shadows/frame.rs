@@ -1,4 +1,5 @@
 use crate::compositor::pass_plan::PassPlanMut;
+use crate::compositor::snapshot_capture::ComposedCapture;
 use crate::compositor::{ColorDepth, ComposedFrameInput, FrameInput, PassPlan};
 
 use super::{
@@ -247,16 +248,51 @@ impl ShadowFrameResources<'_> {
                 self.effects.shadows().sampling(),
             )
         });
-        let mut feature = ShadowFeature {
+        let frame = scene.frame;
+        let mut feature = self.make_shadow_feature(scene, shadow, &groups, contour, map);
+        scheduler.encode_authored_frame(
+            context.device(),
+            encoder,
+            ComposedCapture {
+                plan: PassPlan {
+                    passes: &schedule.passes,
+                    views: &schedule.views,
+                },
+                program: offscreen.as_ref(),
+                features: &mut [BorrowedFeature {
+                    declaration: schedule.declaration,
+                    prepared: &mut feature,
+                }],
+                input: &ComposedFrameInput {
+                    frame: FrameInput {
+                        uniform: frame,
+                        shadow: Some(&map.group),
+                    },
+                    mesh_alpha: Some(schedule.mesh_alpha),
+                },
+            },
+        )?;
+        Ok(())
+    }
+
+    fn make_shadow_feature<'a>(
+        &'a mut self,
+        scene: SceneFrame,
+        shadow: ShadowWork,
+        groups: &'a crate::scene_metadata::receiver::SetTwo,
+        contour: Option<crate::draw::ContourDraw>,
+        map: &'a ShadowMap,
+    ) -> ShadowFeature<'a> {
+        ShadowFeature {
             publications: crate::draw::DrawPublications::default(),
             screen: scene.screen,
             contour,
             gpu: self.gpu,
-            pipelines: &scene.selected,
+            pipelines: scene.selected,
             object_caster: self.object_caster,
             terrain_caster: self.terrain_caster,
             depth_frames: self.depth_frames,
-            shadow_groups: &groups,
+            shadow_groups: groups,
             alpha_shadow: &map.group,
             cascades: shadow.cascades,
             refresh: shadow.refresh,
@@ -264,28 +300,7 @@ impl ShadowFrameResources<'_> {
             shadow_uniform: &map.uniform,
             settings: self.settings,
             sampling: self.effects.shadows().sampling(),
-        };
-        scheduler.encode_authored_frame(
-            context.device(),
-            encoder,
-            PassPlan {
-                passes: &schedule.passes,
-                views: &schedule.views,
-            },
-            offscreen.as_ref(),
-            &mut [BorrowedFeature {
-                declaration: schedule.declaration,
-                prepared: &mut feature,
-            }],
-            &ComposedFrameInput {
-                frame: FrameInput {
-                    uniform: scene.frame,
-                    shadow: Some(&map.group),
-                },
-                mesh_alpha: Some(schedule.mesh_alpha),
-            },
-        )?;
-        Ok(())
+        }
     }
 }
 
@@ -349,7 +364,7 @@ struct ShadowFeature<'a> {
     screen: Option<crate::scene_metadata::Geometry>,
     contour: Option<crate::draw::ContourDraw>,
     gpu: &'a mut SceneGpu,
-    pipelines: &'a ScenePipelines,
+    pipelines: ScenePipelines,
     object_caster: &'a crate::object::program::Context,
     terrain_caster: &'a terrain_caster::TerrainCaster,
     depth_frames: &'a [(wgpu::Buffer, wgpu::BindGroup)],
@@ -448,7 +463,7 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
                     pass.set_bind_group(3, group, &[]);
                 }
                 crate::draw::SceneDrawn::Blends {
-                    light_statistics: self.gpu.draw_blends(pass, self.pipelines),
+                    light_statistics: self.gpu.draw_blends(pass, &self.pipelines),
                 }
             }
             _ => self.draw_color(pass),
@@ -518,7 +533,7 @@ impl ShadowFeature<'_> {
         self.bind_receivers(pass);
         self.gpu.colour_drawn(self.gpu.draw_shadowed(
             pass,
-            self.pipelines,
+            &self.pipelines,
             &self.shadow_groups.terrain,
         ))
     }

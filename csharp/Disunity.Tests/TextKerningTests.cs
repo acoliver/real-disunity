@@ -22,6 +22,7 @@ internal static class TextKerningTests
             KerningRestartsAtEveryLineStart(kerned);
             KerningPairsGlyphsOfOneSizeOnly(kerned);
             GeometryAlignmentIncludesKerning(kerned);
+            TextLayoutTests.CheckEnd(TextLayoutTests.Lay("AAA", TextLayoutTests.Plain(kerned)), 3, new Vector2(32f, 0f), "kerned AAA");
         }
         finally { DisunityHost.UnloadWorld(); }
         Console.WriteLine("PASS: TextGenerator applies kern table pairs between glyphs of one size on one line");

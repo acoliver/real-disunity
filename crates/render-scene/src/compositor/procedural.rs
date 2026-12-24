@@ -2,6 +2,7 @@
 mod pipeline;
 
 use super::pass_plan::OpaqueRouting;
+use super::snapshot_capture::ComposedCapture;
 use super::{ComposedFrameInput, FrameInput, FrameRenderer, PassPlan, PassTarget};
 use pipeline::{Pipelines, Signature};
 use std::sync::Arc;
@@ -77,12 +78,14 @@ impl FrameRenderer {
         self.encode_authored_frame(
             device,
             encoder,
-            plan,
-            program,
-            features,
-            &ComposedFrameInput {
-                frame: input,
-                mesh_alpha: None,
+            ComposedCapture {
+                plan,
+                program,
+                features,
+                input: &ComposedFrameInput {
+                    frame: input,
+                    mesh_alpha: None,
+                },
             },
         )
     }
@@ -91,14 +94,17 @@ impl FrameRenderer {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        plan: PassPlan<'_>,
-        program: Option<&worldrunner_render_program::offscreen::AdmittedOffscreen>,
-        features: &mut [BorrowedFeature<'_>],
-        input: &ComposedFrameInput<'_>,
+        composed: ComposedCapture<'_, '_, '_, '_, '_>,
     ) -> Result<(), FrameError> {
         let Some(frame) = self.procedural.frame.clone() else {
-            return self.encode_composed_frame(device, encoder, plan, program, features, input);
+            return self.encode_composed_frame(device, encoder, composed);
         };
+        let ComposedCapture {
+            plan,
+            program,
+            features,
+            input,
+        } = composed;
         let (pass, declaration) = schedule(&OpaqueRouting::new(plan.passes, input.mesh_alpha))?;
         let mut draw = Feature {
             entry: pass.entry(),
@@ -128,7 +134,16 @@ impl FrameRenderer {
             passes: &passes,
             views: plan.views,
         };
-        self.encode_composed_frame(device, encoder, plan, program, &mut combined, input)
+        self.encode_composed_frame(
+            device,
+            encoder,
+            ComposedCapture {
+                plan,
+                program,
+                features: &mut combined,
+                input,
+            },
+        )
     }
 }
 

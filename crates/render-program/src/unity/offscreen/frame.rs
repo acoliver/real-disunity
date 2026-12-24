@@ -458,7 +458,7 @@ pub struct ProceduralDraw {
 }
 
 /// The global values and keywords the records after it read, in place of the frame's own.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct GlobalState {
     /// Nonzero content identity supplied by the host; zero never matches another state.
     pub revision: u64,
@@ -466,7 +466,16 @@ pub struct GlobalState {
     pub keywords: Vec<String>,
 }
 
-/// Equal content. The revision is a cache identity a host assigns, so it is left out.
+impl std::fmt::Debug for GlobalState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GlobalState")
+            .field("values", &self.values)
+            .field("keywords", &self.keywords)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Equal content, leaving out the revision as [`Material`]'s equality does.
 impl PartialEq for GlobalState {
     fn eq(&self, other: &Self) -> bool {
         self.values == other.values && self.keywords == other.keywords

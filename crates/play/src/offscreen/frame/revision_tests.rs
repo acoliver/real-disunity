@@ -355,6 +355,7 @@ fn a_new_storage_starts_revisions_from_one() {
                 .values()
                 .map(|material| material.revision),
         )
+        .chain([adapted.frame.globals.revision])
         .collect();
     assert!(
         revisions.contains(&1),

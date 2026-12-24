@@ -408,11 +408,14 @@ fn renderer_joining_at_front_maps_only_the_new_renderer() {
     let mut scene = Scene::new();
     let first = scene.take();
     scene.step(&first);
-    let without_front = reorder_renderers(&scene.take(), &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
-    let _ = scene.step(&without_front);
-    let returned_at_front = scene.take();
-    let after = scene.step(&returned_at_front);
+    // Renderer 3 has the materials and queue of renderer 0, so the queued material ids stay.
+    let without_front = reorder_renderers(&first, &[3, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11]);
+    let left = scene.step(&without_front);
+    assert_eq!(left.report.renderer_remaps, 0);
+    let joined = reorder_renderers(&first, &[0, 3, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11]);
+    let after = scene.step(&joined);
     assert_eq!(after.report.renderer_remaps, 1);
+    assert_eq!(after.report.remap_new, 1);
 }
 
 #[test]
@@ -430,11 +433,25 @@ fn renderer_that_left_and_returns_is_mapped_again() {
     let mut scene = Scene::new();
     let first = scene.take();
     scene.step(&first);
-    let without = reorder_renderers(&first, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    let without = reorder_renderers(&first, &[0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11]);
     let left = scene.step(&without);
     assert_eq!(left.report.renderer_remaps, 0);
     let returned = scene.step(&first);
     assert_eq!(returned.report.renderer_remaps, 1);
+    assert_eq!(returned.report.remap_new, 1);
+}
+
+/// Queued material ids follow the order in which the update meets them. Without renderer 0 the
+/// first one met has another queue, so every slot list names other ids.
+#[test]
+fn removal_that_renumbers_queued_materials_remaps_by_slots() {
+    let mut scene = Scene::new();
+    let first = scene.take();
+    scene.step(&first);
+    let without_front = reorder_renderers(&first, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    let after = scene.step(&without_front);
+    assert_eq!(after.report.renderer_remaps, 11);
+    assert_eq!(after.report.remap_slots, 11);
 }
 
 #[test]

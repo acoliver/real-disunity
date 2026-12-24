@@ -13,9 +13,11 @@ use glam::{UVec2, Vec2};
 use std::{collections::BTreeMap, num::NonZeroU64, sync::Arc};
 use worldrunner_render_gpu::submission::PreparedFrame;
 use worldrunner_render_plan::{RenderScene, SceneGeometry, SceneParts, SceneResources};
+use worldrunner_world_simulation::graphics::MaterialId;
 use worldrunner_world_simulation::ui::{
     FontBook, UiBackBuffer, UiDrawLimits, UiDrawList, UiImageOptions, UiInsets, UiLimits, UiOrder,
-    UiRect, UiStreamFrame, UiStreamFrameKey, UiStreamImageId, presentation::UiLayers,
+    UiRect, UiStreamFrame, UiStreamFrameKey, UiStreamImageId,
+    presentation::{UiDraw, UiDrawKind, UiLayers, UiMaterial, UiPresentation},
 };
 
 const SIDE: u32 = 10;
@@ -165,6 +167,118 @@ fn picture(id: u64, revision: u64, y: [u8; 15]) -> UiStreamFrame {
 fn at(pixels: &[u8], [x, y]: [u32; 2]) -> [u8; 4] {
     let start = ((y * SIDE + x) * 4) as usize;
     pixels[start..start + 4].try_into().unwrap()
+}
+
+fn material_draw(material: Option<UiMaterial>, color: [f32; 4]) -> UiDraw {
+    UiDraw {
+        canvas_camera: None,
+        kind: UiDrawKind::Graphic,
+        depth_test: false,
+        triangle_uv: None,
+        corners: [[0., 0., 0.], [10., 0., 0.], [10., 10., 0.], [0., 10., 0.]],
+        uv_rect: [0., 0., 1., 1.],
+        color,
+        desaturation: 0.,
+        gamma: 1.,
+        extra_uv: Default::default(),
+        distance_field: None,
+        corner_colors: None,
+        texture: None,
+        material,
+        sorting_layer: 0,
+        sorting_order: 0,
+        hierarchy_order: 0,
+        clip_rect: [0, 0, 10, 10],
+    }
+}
+
+fn layer_scene(fixture: &Fixture, atlas: &wgpu::Texture) -> SceneGpu {
+    let material = UiMaterial {
+        id: MaterialId::from_bits(1),
+        generation: 1,
+    };
+    let presentation = UiPresentation {
+        draws: vec![
+            material_draw(None, [0.25, 0.25, 0.25, 1.]),
+            material_draw(Some(material), [1.; 4]),
+        ],
+        ..UiPresentation::default()
+    };
+    let layers = presentation.layers([SIDE, SIDE], SIDE);
+    let overlay =
+        Arc::new(UiOverlay::from_presentation(&presentation, &BTreeMap::new(), &layers).unwrap());
+    let mut scene = fixture.scene(None);
+    fixture.install(&mut scene, &overlay).unwrap();
+    scene
+        .bind_ui_layers(
+            fixture.context.device(),
+            fixture.context.submission(),
+            Some(atlas),
+        )
+        .unwrap();
+    scene
+}
+
+fn additive_atlas(fixture: &Fixture, rgba: [u8; 4]) -> wgpu::Texture {
+    let device = fixture.context.device();
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("premultiplied UI layer test atlas"),
+        size: wgpu::Extent3d {
+            width: SIDE,
+            height: SIDE,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let bytes: Vec<_> = (0..SIDE * SIDE).flat_map(|_| rgba).collect();
+    fixture.context.submission().write_texture(
+        texture.as_image_copy(),
+        &bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(SIDE * 4),
+            rows_per_image: Some(SIDE),
+        },
+        texture.size(),
+    );
+    texture
+}
+
+#[test]
+fn additive_layer_light_survives_alpha_blending() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let fixture = Fixture::new();
+    let atlas = additive_atlas(&fixture, [112, 33, 3, 10]);
+    let scene = layer_scene(&fixture, &atlas);
+    let pixel = at(&fixture.pixels(&scene), [5, 5]);
+    let expected = [
+        encode_srgb(0.25 + 112. / 255.),
+        encode_srgb(0.25 + 33. / 255.),
+        encode_srgb(0.25 + 3. / 255.),
+        255.,
+    ];
+    close(pixel, expected);
+}
+
+#[test]
+fn faint_additive_layer_light_survives_alpha_blending() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let fixture = Fixture::new();
+    let atlas = additive_atlas(&fixture, [90, 27, 3, 8]);
+    let scene = layer_scene(&fixture, &atlas);
+    let pixel = at(&fixture.pixels(&scene), [5, 5]);
+    let expected = [
+        encode_srgb(0.25 + 90. / 255.),
+        encode_srgb(0.25 + 27. / 255.),
+        encode_srgb(0.25 + 3. / 255.),
+        255.,
+    ];
+    close(pixel, expected);
 }
 
 fn bilinear(plane: &[u8], [width, height]: [u32; 2], [u, v]: [f64; 2]) -> f64 {

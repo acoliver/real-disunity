@@ -1,4 +1,10 @@
+use super::stats::ArrivalClass;
+use super::workers::{
+    SCRATCH_KEEP_CAPACITY, decode_worker, not_mesh, not_script, not_sprite, not_texture,
+    shrink_scratch,
+};
 use super::*;
+use crate::player_resources::ObjectKey;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};

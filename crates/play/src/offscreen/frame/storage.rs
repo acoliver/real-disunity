@@ -118,6 +118,14 @@ pub(super) struct CacheTake {
     pub(super) asked: usize,
 }
 
+/// Where each id sits in the last update's table.
+fn held_positions(ids: &[Option<RendererId>]) -> FxHashMap<RendererId, usize> {
+    ids.iter()
+        .enumerate()
+        .filter_map(|(position, id)| id.map(|id| (id, position)))
+        .collect()
+}
+
 #[derive(Default)]
 enum DrainCache {
     #[default]
@@ -175,6 +183,10 @@ impl FrameStorage {
         let mut old_ids = std::mem::take(&mut self.renderer_cache_ids);
         let mut cache = std::mem::take(&mut self.renderer_cache);
         let held = cache.len();
+        // Room for every new index, so that an entry can move past the old end of a table that grew.
+        let room = held.max(count);
+        cache.resize_with(room, || None);
+        old_ids.resize(room, None);
         let mut positions = None;
         for index in 0..count {
             let Some(id) = self.renderer_ids.get(index) else {
@@ -183,19 +195,7 @@ impl FrameStorage {
             if old_ids.get(index).copied().flatten() == Some(id) {
                 continue;
             }
-            let positions = positions.get_or_insert_with(|| {
-                old_ids
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(position, id)| {
-                        cache
-                            .get(position)
-                            .is_some_and(Option::is_some)
-                            .then_some((*id, position))
-                            .and_then(|(id, position)| id.map(|id| (id, position)))
-                    })
-                    .collect::<FxHashMap<_, _>>()
-            });
+            let positions = positions.get_or_insert_with(|| held_positions(&old_ids));
             if let Some(position) = positions.get(&id).copied() {
                 let displaced = old_ids.get(index).copied().flatten();
                 cache.swap(index, position);
@@ -215,7 +215,6 @@ impl FrameStorage {
                 old_ids[index] = self.renderer_ids.get(index);
             }
         }
-        cache.truncate(count);
         let taken = CacheTake {
             dropped: self.cache_drain() && dropped,
             held,

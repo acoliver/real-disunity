@@ -5,7 +5,7 @@ use worldrunner_render_program::unity::offscreen::frame::SourceDimension;
 use worldrunner_render_program::unity::synthetic::shaders::camera_passes;
 use worldrunner_unity_serialized::shader::{Shader, ShaderProperty};
 
-use super::super::defaults::{DefaultTexture, StandInLook, declared, declared_names};
+use super::super::defaults::{DefaultTexture, StandInLook, declared, declared_names, whole_number};
 use super::super::ids;
 
 fn property(name: &str, kind: i32, default: &str, dimension: i32) -> ShaderProperty {
@@ -28,6 +28,15 @@ fn shader_with(properties: Vec<ShaderProperty>) -> Shader {
 }
 
 #[test]
+#[test]
+fn integer_defaults_require_a_finite_whole_number_inside_i32() {
+    assert_eq!(whole_number(i32::MIN as f32), Some(i32::MIN));
+    assert_eq!(whole_number(i32::MAX as f32), None);
+    assert_eq!(whole_number(4.5), None);
+    assert_eq!(whole_number(f32::NAN), None);
+    assert_eq!(whole_number(f32::INFINITY), None);
+}
+
 fn the_default_textures_have_names_of_their_own_that_no_stored_texture_takes() {
     let ids: Vec<TextureId> = DefaultTexture::ALL
         .iter()

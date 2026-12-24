@@ -333,10 +333,11 @@ pub fn declared(shader: &Shader) -> Vec<(String, DefaultTexture)> {
 }
 
 /// `value` as an integer, when it is a whole number an `i32` holds.
-#[allow(clippy::cast_possible_truncation)] // a whole number inside the range, checked first
 fn whole_number(value: f32) -> Option<i32> {
-    let limit = 2_147_483_648.0_f32;
-    (value.fract() == 0.0 && (-limit..limit).contains(&value)).then_some(value as i32)
+    let value = f64::from(value);
+    (value.fract() == 0.0 && value >= f64::from(i32::MIN) && value < 2_147_483_648.0)
+        .then(|| value.to_string().parse().ok())
+        .flatten()
 }
 
 /// What a shader declares that fills the properties a material does not set.

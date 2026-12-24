@@ -301,8 +301,8 @@ mod tests {
         let standard = Fixture::new();
         add_pack(standard.path(), RID, "8.0.40", true);
         let roots = [PackRoot::new(standard.path(), "standard install location")];
-        let found = super::discover_with_command_reason(RID, &roots, "exit status: 1; denied")
-            .unwrap();
+        let found =
+            super::discover_with_command_reason(RID, &roots, "exit status: 1; denied").unwrap();
         assert!(found.ends_with(super::static_library_name(RID)));
     }
 

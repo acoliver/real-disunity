@@ -74,7 +74,10 @@ fn stage_archive(archive: &std::path::Path) -> std::io::Result<()> {
     std::fs::create_dir_all(&staging)
         .map_err(|error| std::io::Error::other(format!("create {}: {error}", staging.display())))?;
     let filename = archive.file_name().ok_or_else(|| {
-        std::io::Error::other(format!("nethost archive has no filename: {}", archive.display()))
+        std::io::Error::other(format!(
+            "nethost archive has no filename: {}",
+            archive.display()
+        ))
     })?;
     std::fs::copy(archive, staging.join(filename))
         .map_err(|error| std::io::Error::other(format!("stage {}: {error}", archive.display())))?;
@@ -99,11 +102,7 @@ fn discover_archive(
     {
         Ok(output) if output.status.success() => {
             let sdk_output = String::from_utf8_lossy(&output.stdout).into_owned();
-            let roots = nethost_discovery::sdk_roots(
-                dotnet_root,
-                &sdk_output,
-                &standard_roots(os),
-            );
+            let roots = nethost_discovery::sdk_roots(dotnet_root, &sdk_output, &standard_roots(os));
             for root in &roots {
                 watch_pack_root(&root.path, rid);
             }
@@ -120,7 +119,8 @@ fn discover_archive(
     for root in &roots {
         watch_pack_root(&root.path, rid);
     }
-    nethost_discovery::discover_with_command_reason(rid, &roots, &command_reason).map_err(Into::into)
+    nethost_discovery::discover_with_command_reason(rid, &roots, &command_reason)
+        .map_err(Into::into)
 }
 
 fn watch_pack_root(root: &std::path::Path, rid: &str) {

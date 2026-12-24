@@ -15,6 +15,7 @@ use std::{
         Arc, Mutex,
         mpsc::{self, Receiver, SyncSender},
     },
+    thread::JoinHandle,
 };
 
 use super::PlayerError;
@@ -147,8 +148,8 @@ pub(crate) struct Pipeline {
     encode_tx: SyncSender<EncodeMsg>,
     decode_rx: Receiver<Decoded>,
     encode_done: Receiver<EncodeDone>,
-    workers: Vec<std::thread::JoinHandle<()>>,
-    encoders: Vec<std::thread::JoinHandle<()>>,
+    workers: Vec<JoinHandle<()>>,
+    encoders: Vec<JoinHandle<()>>,
     io: Option<crate::plan_io::PlanIo>,
     next_submit: usize,
     prefetched: Vec<bool>,
@@ -232,49 +233,103 @@ fn transient_allows(transient_total: u64, charge: u64, budget: u64) -> bool {
     charge == 0 || transient_total == 0 || transient_total.saturating_add(charge) <= budget
 }
 
+type ThreadBody = Box<dyn FnOnce() + Send>;
+
+/// Start one thread per body, named `role-index`, adding each to `started`.
+fn start_threads(
+    role: &str,
+    bodies: Vec<ThreadBody>,
+    spawn: &mut impl FnMut(std::thread::Builder, ThreadBody) -> std::io::Result<JoinHandle<()>>,
+    started: &mut Vec<JoinHandle<()>>,
+) -> std::io::Result<()> {
+    for (index, body) in bodies.into_iter().enumerate() {
+        let name = format!("{role}-{index}");
+        let builder = std::thread::Builder::new().name(name.clone());
+        let handle = spawn(builder, body).map_err(|error| {
+            std::io::Error::new(error.kind(), format!("cannot start thread {name}: {error}"))
+        })?;
+        started.push(handle);
+    }
+    Ok(())
+}
+
+fn decoder_bodies(
+    data_dir: &Path,
+    layouts: &ScriptLayouts,
+    io: Option<&crate::plan_io::PlanIo>,
+    rx: Receiver<DecodeMsg>,
+    tx: &mpsc::Sender<Decoded>,
+) -> Vec<ThreadBody> {
+    // One shared metadata cache for every decoder: each worker opens its
+    // own handle per path, but a file's header and object table are read
+    // once and shared, instead of once per worker.
+    let metadata = SharedMetadata::default();
+    let rx = Arc::new(Mutex::new(rx));
+    (0..DECODERS)
+        .map(|_| {
+            Box::new(decoder_body(
+                data_dir.to_owned(),
+                layouts.clone(),
+                io.cloned(),
+                metadata.clone(),
+                rx.clone(),
+                tx.clone(),
+            )) as ThreadBody
+        })
+        .collect()
+}
+
+fn encoder_bodies(rx: Receiver<EncodeMsg>, done: &mpsc::Sender<EncodeDone>) -> Vec<ThreadBody> {
+    let rx = Arc::new(Mutex::new(rx));
+    (0..ENCODERS)
+        .map(|_| {
+            let (rx, done) = (rx.clone(), done.clone());
+            Box::new(move || run_encoder(&rx, &done, write_job)) as ThreadBody
+        })
+        .collect()
+}
+
 impl Pipeline {
     pub(super) fn new(
         data_dir: &Path,
         layouts: &ScriptLayouts,
         io: Option<&crate::plan_io::PlanIo>,
-    ) -> Self {
+    ) -> Result<Self, PlayerError> {
+        Self::with_spawner(data_dir, layouts, io, std::thread::Builder::spawn)
+    }
+
+    /// Start every worker through `spawn`. If one cannot start, the ones
+    /// already running are stopped and joined before the error is returned.
+    fn with_spawner(
+        data_dir: &Path,
+        layouts: &ScriptLayouts,
+        io: Option<&crate::plan_io::PlanIo>,
+        mut spawn: impl FnMut(std::thread::Builder, ThreadBody) -> std::io::Result<JoinHandle<()>>,
+    ) -> Result<Self, PlayerError> {
         let (decode_tx, decode_rx) = mpsc::sync_channel::<DecodeMsg>(LOOKAHEAD * 2);
         let (decoded_tx, decoded_rx) = mpsc::channel::<Decoded>();
         let (encode_tx, encode_rx) = mpsc::sync_channel::<EncodeMsg>(LOOKAHEAD);
         let (done_tx, done_rx) = mpsc::channel::<EncodeDone>();
-        // One shared metadata cache for every decoder: each worker opens its
-        // own handle per path, but a file's header and object table are read
-        // once and shared, instead of once per worker.
-        let metadata = SharedMetadata::default();
-        let decode_rx = Arc::new(Mutex::new(decode_rx));
-        let mut workers = Vec::new();
-        for index in 0..DECODERS {
-            let body = decoder_body(
-                data_dir.to_owned(),
-                layouts.clone(),
-                io.cloned(),
-                metadata.clone(),
-                decode_rx.clone(),
-                decoded_tx.clone(),
-            );
-            let builder = std::thread::Builder::new().name(format!("decode-{index}"));
-            workers.push(builder.spawn(body).expect("decode worker"));
-        }
+        let decoder_bodies = decoder_bodies(data_dir, layouts, io, decode_rx, &decoded_tx);
         drop(decoded_tx);
-        let encode_rx = Arc::new(Mutex::new(encode_rx));
-        let mut encoders = Vec::new();
-        for index in 0..ENCODERS {
-            let rx = encode_rx.clone();
-            let done = done_tx.clone();
-            let builder = std::thread::Builder::new().name(format!("encode-{index}"));
-            encoders.push(
-                builder
-                    .spawn(move || run_encoder(&rx, &done, write_job))
-                    .expect("encode worker"),
-            );
-        }
+        let encoder_bodies = encoder_bodies(encode_rx, &done_tx);
         drop(done_tx);
-        Self {
+        let mut workers = Vec::new();
+        let mut encoders = Vec::new();
+        let started = start_threads("decode", decoder_bodies, &mut spawn, &mut workers)
+            .and_then(|()| start_threads("encode", encoder_bodies, &mut spawn, &mut encoders));
+        if let Err(source) = started {
+            // Closing the channels ends the threads that did start.
+            drop((decode_tx, encode_tx));
+            for handle in workers.into_iter().chain(encoders) {
+                let _ = handle.join();
+            }
+            return Err(PlayerError::Io {
+                path: data_dir.to_owned(),
+                source,
+            });
+        }
+        Ok(Self {
             decode_tx,
             encode_tx,
             decode_rx: decoded_rx,
@@ -294,7 +349,7 @@ impl Pipeline {
             transient: Vec::new(),
             transient_total: 0,
             stats: DecodeStats::default(),
-        }
+        })
     }
 
     /// Decode every script asset and mesh in `registry`'s queue starting at

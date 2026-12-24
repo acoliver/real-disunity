@@ -2,6 +2,7 @@ use super::tests::test_decoded;
 use super::workers::run_decoder;
 use super::*;
 use crate::player_resources::ObjectKey;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 /// Runs `work` on its own thread, so a lost worker fails the test instead of hanging it.
@@ -179,4 +180,54 @@ fn dropping_the_pipeline_after_an_encoder_panic_returns() {
         pipe.encode_bytes(0, PathBuf::from("panics"), vec![0; 3]);
         drop(pipe);
     });
+}
+
+/// Fails the spawn after `limit` threads. Returns the error and how many bodies ran to their end.
+fn fail_spawn_after(limit: usize) -> (PlayerError, usize) {
+    bounded(move || {
+        let finished = Arc::new(AtomicUsize::new(0));
+        let mut started = 0;
+        let result = Pipeline::with_spawner(
+            Path::new("game_Data"),
+            &ScriptLayouts::default(),
+            None,
+            |builder, body| {
+                if started == limit {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::WouldBlock,
+                        "no threads left",
+                    ));
+                }
+                started += 1;
+                let finished = finished.clone();
+                builder.spawn(move || {
+                    body();
+                    finished.fetch_add(1, Ordering::SeqCst);
+                })
+            },
+        );
+        let error = result.err().expect("the spawn failure is returned");
+        (error, finished.load(Ordering::SeqCst))
+    })
+}
+
+fn assert_spawn_failure(limit: usize, text: &str) {
+    let (error, finished) = fail_spawn_after(limit);
+    assert_eq!(finished, limit);
+    let PlayerError::Io { path, source } = error else {
+        panic!("expected an I/O error");
+    };
+    assert_eq!(path, Path::new("game_Data"));
+    assert_eq!(source.kind(), std::io::ErrorKind::WouldBlock);
+    assert_eq!(source.to_string(), text);
+}
+
+#[test]
+fn failed_decoder_spawn_stops_the_started_threads() {
+    assert_spawn_failure(3, "cannot start thread decode-3: no threads left");
+}
+
+#[test]
+fn failed_encoder_spawn_stops_the_started_threads() {
+    assert_spawn_failure(8, "cannot start thread encode-0: no threads left");
 }

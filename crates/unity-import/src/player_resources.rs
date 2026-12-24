@@ -150,7 +150,7 @@ fn plan_resources(
     // as it is walked and asset `i` is always `queue[i]`.
     // One loop for both entry points: decode-ahead decoders, the in-order
     // admitter, and encoder threads. `io` only instruments the busy span.
-    let mut pipe = pipeline::Pipeline::new(data_dir, layouts, io);
+    let mut pipe = pipeline::Pipeline::new(data_dir, layouts, io)?;
     let mut next = 0;
     while let Some((key, class)) = planner.registry.queue.get(next).cloned() {
         // Decode ahead: submit every script asset in the window before

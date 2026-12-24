@@ -23,7 +23,7 @@ internal static partial class ParticleDrawingTests
         Action[] meshes =
         [
             OnlyLiveParticlesHaveAMesh, ARendererThatDoesNotShowHasNoMesh, SystemsAndClonesHaveTheirOwnMesh,
-            ADestroyedSystemLeavesNoMesh, TheMeshCastsTheShadow,
+            ADestroyedSystemLeavesNoMesh, TheMeshCastsTheShadow, MoreThanSixteenThousandParticlesDraw,
         ];
         Action[] choices = [TheMainCameraIsFaced, WhatIsNotDrawnIsLoggedOnce];
         InWorlds(billboards);

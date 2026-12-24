@@ -2,6 +2,18 @@ using UnityEngine;
 
 internal static partial class ParticleDrawingTests
 {
+    private static void MoreThanSixteenThousandParticlesDraw()
+    {
+        NewCamera();
+        var system = NewSystem();
+        var main = system.main;
+        main.maxParticles = 16_385;
+        var particles = Enumerable.Range(0, 16_385).Select(_ => At(Vector3.zero, 0.1f)).ToArray();
+        system.SetParticles(particles);
+        Frame();
+        Expect.Equal(65_540, Drawn(system).vertices.Length, "16,385 particles each draw four vertices");
+    }
+
     private static void PerspectiveLimitsUseFieldOfView()
     {
         var camera = NewCamera();

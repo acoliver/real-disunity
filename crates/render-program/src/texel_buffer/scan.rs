@@ -55,7 +55,7 @@ impl Scan {
     }
 
     fn image(&self, module: &Module, i: &Instruction) -> Result<Image, ModuleError> {
-        let image = i.result_id.unwrap();
+        let image = i.result_id.ok_or_else(|| malformed("image ID"))?;
         let a = &i.operands;
         if a[3] != Operand::LiteralBit32(0) {
             return Err(self.refusal(image, "arrays of buffer images"));
@@ -107,89 +107,139 @@ impl Scan {
     }
 
     fn find_resources(&mut self, module: &Module) -> Result<(), ModuleError> {
+        self.find_image_pointers(module)?;
+        self.find_image_variables(module)?;
+        self.find_image_loads(module)
+    }
+
+    fn find_image_pointers(&mut self, module: &Module) -> Result<(), ModuleError> {
         for i in &module.types_global_values {
-            if matches!(i.class.opcode, Op::TypeArray | Op::TypeRuntimeArray)
-                && let Some(image) = i
-                    .operands
-                    .first()
-                    .and_then(id)
-                    .filter(|t| self.images.contains_key(t))
-            {
-                return Err(self.refusal(image, "arrays of buffer images"));
+            self.reject_image_arrays(i)?;
+            let Some(image) = i.operands.get(1).and_then(id) else {
+                continue;
+            };
+            if i.class.opcode != Op::TypePointer || !self.images.contains_key(&image) {
+                continue;
             }
-            if i.class.opcode == Op::TypePointer
-                && let Some(image) = i.operands.get(1).and_then(id)
-                && self.images.contains_key(&image)
-            {
-                if i.operands[0] != Operand::StorageClass(StorageClass::UniformConstant) {
-                    return Err(self.refusal(image, "non-fetch use: image pointer storage class"));
-                }
-                self.pointers.insert(i.result_id.unwrap(), image);
+            if i.operands.first() != Some(&Operand::StorageClass(StorageClass::UniformConstant)) {
+                return Err(self.refusal(image, "non-fetch use: image pointer storage class"));
             }
+            let pointer = i.result_id.ok_or_else(|| malformed("image pointer ID"))?;
+            self.pointers.insert(pointer, image);
         }
+        Ok(())
+    }
+
+    fn reject_image_arrays(&self, i: &Instruction) -> Result<(), ModuleError> {
+        if matches!(i.class.opcode, Op::TypeArray | Op::TypeRuntimeArray)
+            && let Some(image) = i.operands.first().and_then(id)
+            && self.images.contains_key(&image)
+        {
+            return Err(self.refusal(image, "arrays of buffer images"));
+        }
+        Ok(())
+    }
+
+    fn find_image_variables(&mut self, module: &Module) -> Result<(), ModuleError> {
         for i in &module.types_global_values {
-            if i.class.opcode == Op::Variable
-                && let Some(image) = i.result_type.and_then(|ty| self.pointers.get(&ty))
-            {
-                if i.operands != [Operand::StorageClass(StorageClass::UniformConstant)] {
-                    return Err(self.refusal(*image, "non-fetch use: image variable initializer"));
-                }
-                let variable = i.result_id.unwrap();
-                self.addresses
-                    .insert(variable, descriptor_address(module, Some(variable))?);
-                self.variables.insert(variable, *image);
+            if i.class.opcode != Op::Variable {
+                continue;
             }
+            let Some(image) = i.result_type.and_then(|ty| self.pointers.get(&ty)).copied() else {
+                continue;
+            };
+            if i.operands != [Operand::StorageClass(StorageClass::UniformConstant)] {
+                return Err(self.refusal(image, "non-fetch use: image variable initializer"));
+            }
+            let variable = i.result_id.ok_or_else(|| malformed("image variable ID"))?;
+            self.addresses
+                .insert(variable, descriptor_address(module, Some(variable))?);
+            self.variables.insert(variable, image);
         }
+        Ok(())
+    }
+
+    fn find_image_loads(&mut self, module: &Module) -> Result<(), ModuleError> {
         for i in module.all_inst_iter() {
-            if i.class.opcode == Op::Load
-                && let Some(image) = i.result_type.filter(|t| self.images.contains_key(t))
-            {
-                let variable = i.operands.first().and_then(id);
-                if i.operands.len() != 1
-                    || variable.and_then(|v| self.variables.get(&v)) != Some(&image)
-                {
-                    return Err(self.refusal(image, "non-fetch use: indirect image load"));
-                }
-                self.loads.insert(i.result_id.unwrap(), variable.unwrap());
+            if i.class.opcode != Op::Load {
+                continue;
             }
+            let Some(image) = i.result_type.filter(|ty| self.images.contains_key(ty)) else {
+                continue;
+            };
+            let variable = i.operands.first().and_then(id);
+            if i.operands.len() != 1
+                || variable.and_then(|value| self.variables.get(&value)) != Some(&image)
+            {
+                return Err(self.refusal(image, "non-fetch use: indirect image load"));
+            }
+            let variable = variable.ok_or_else(|| malformed("image load variable ID"))?;
+            let load = i.result_id.ok_or_else(|| malformed("image load ID"))?;
+            self.loads.insert(load, variable);
         }
         Ok(())
     }
 
     fn check_uses(&self, module: &Module) -> Result<(), ModuleError> {
         for i in module.all_inst_iter() {
-            if matches!(
-                i.class.opcode,
-                Op::Name | Op::MemberName | Op::Decorate | Op::EntryPoint
-            ) {
+            if ignored_use(i) {
                 continue;
             }
-            for used in i.operands.iter().filter_map(id) {
-                let Some(image) = self.image_for(used) else {
-                    continue;
-                };
-                let allowed = match i.class.opcode {
-                    Op::TypePointer => self.pointers.contains_key(&i.result_id.unwrap()),
-                    Op::Load => self.loads.contains_key(&i.result_id.unwrap()),
-                    Op::ImageFetch => self.valid_fetch(module, i, used, image)?,
-                    _ => false,
-                };
-                if !allowed {
-                    return Err(self.use_error(used, i));
-                }
-            }
-            if let Some(image) = i.result_type.and_then(|ty| self.image_for(ty)) {
-                let allowed = match i.class.opcode {
-                    Op::Variable => self.variables.contains_key(&i.result_id.unwrap()),
-                    Op::Load => self.loads.contains_key(&i.result_id.unwrap()),
-                    _ => false,
-                };
-                if !allowed {
-                    return Err(self.use_error(image, i));
-                }
+            self.check_operand_uses(module, i)?;
+            self.check_result_use(i)?;
+        }
+        Ok(())
+    }
+
+    fn check_operand_uses(&self, module: &Module, i: &Instruction) -> Result<(), ModuleError> {
+        for used in i.operands.iter().filter_map(id) {
+            let Some(image) = self.image_for(used) else {
+                continue;
+            };
+            if !self.allowed_operand_use(module, i, used, image)? {
+                return Err(self.use_error(used, image, i));
             }
         }
         Ok(())
+    }
+
+    fn allowed_operand_use(
+        &self,
+        module: &Module,
+        i: &Instruction,
+        used: u32,
+        image: u32,
+    ) -> Result<bool, ModuleError> {
+        Ok(match i.class.opcode {
+            Op::TypePointer => i
+                .result_id
+                .is_some_and(|result| self.pointers.contains_key(&result)),
+            Op::Load => i
+                .result_id
+                .is_some_and(|result| self.loads.contains_key(&result)),
+            Op::ImageFetch => self.valid_fetch(module, i, used, image)?,
+            _ => false,
+        })
+    }
+
+    fn check_result_use(&self, i: &Instruction) -> Result<(), ModuleError> {
+        let Some(image) = i.result_type.and_then(|ty| self.image_for(ty)) else {
+            return Ok(());
+        };
+        let allowed = match i.class.opcode {
+            Op::Variable => i
+                .result_id
+                .is_some_and(|result| self.variables.contains_key(&result)),
+            Op::Load => i
+                .result_id
+                .is_some_and(|result| self.loads.contains_key(&result)),
+            _ => false,
+        };
+        if allowed {
+            Ok(())
+        } else {
+            Err(self.use_error(image, image, i))
+        }
     }
 
     fn image_for(&self, used: u32) -> Option<u32> {
@@ -215,7 +265,10 @@ impl Scan {
             && i.operands.get(2..)
                 != Some(&[Operand::ImageOperands(rspirv::spirv::ImageOperands::NONE)])
         {
-            return Err(self.refusal(self.origin(used), "non-fetch use: image fetch operands"));
+            return Err(self.refusal(
+                self.origin(used, image),
+                "non-fetch use: image fetch operands",
+            ));
         }
         let scalar = self.images[&image].scalar;
         Ok(module.types_global_values.iter().any(|t| {
@@ -225,15 +278,16 @@ impl Scan {
         }))
     }
 
-    fn origin(&self, used: u32) -> u32 {
+    fn origin(&self, used: u32, image: u32) -> u32 {
         self.loads
             .get(&used)
             .copied()
             .or_else(|| self.variables.contains_key(&used).then_some(used))
-            .unwrap_or_else(|| self.image_for(used).unwrap())
+            .unwrap_or(image)
     }
 
-    fn use_error(&self, used: u32, i: &Instruction) -> ModuleError {
+    fn use_error(&self, used: u32, image: u32, i: &Instruction) -> ModuleError {
+        let origin = self.origin(used, image);
         let what = match i.class.opcode {
             Op::ImageWrite | Op::ImageRead => "write or storage-image read",
             Op::ImageQuerySize | Op::ImageQuerySizeLod => "size query",
@@ -244,14 +298,18 @@ impl Scan {
             }
             Op::CopyObject => "non-fetch use: OpCopyObject",
             _ => {
-                return self.refusal(
-                    self.origin(used),
-                    format!("non-fetch use: {:?}", i.class.opcode),
-                );
+                return self.refusal(origin, format!("non-fetch use: {:?}", i.class.opcode));
             }
         };
-        self.refusal(self.origin(used), what)
+        self.refusal(origin, what)
     }
+}
+
+fn ignored_use(i: &Instruction) -> bool {
+    matches!(
+        i.class.opcode,
+        Op::Name | Op::MemberName | Op::Decorate | Op::EntryPoint
+    )
 }
 
 fn buffer_image(i: &Instruction) -> bool {

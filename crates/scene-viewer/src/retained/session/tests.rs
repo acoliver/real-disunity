@@ -156,7 +156,7 @@ fn refused_settings_report_once_without_submitting_or_stalling_the_next_tick() {
             budget: 268_615_936,
         })
     };
-    session.host.refused_settings = Some(7);
+    session.host.refused_settings = Some(RefusedSettings::of(&session.host, 7));
     assert!(session.frame_output(Err(refused())).unwrap().is_none());
     assert!(!session.pending);
     assert_eq!(session.frame, 0);

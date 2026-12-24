@@ -1,6 +1,6 @@
 //! Commands that leave the running state as it was build no new state. A global written with the
 //! value it already holds adds no globals record and copies nothing, and the draws under one view
-//! setup share one view layer, which a setup, a new target size or a different destination
+//! setup share one view layer, which a setup with another view or projection or a new target size
 //! replaces.
 //!
 //! What a draw sees is read back from the frame the way the build reads it: the last globals
@@ -466,7 +466,7 @@ fn a_target_of_another_size_rebuilds_the_view_layer() {
 }
 
 #[test]
-fn a_camera_setup_for_another_destination_rebuilds_the_view_layer() {
+fn camera_setups_for_a_texture_and_the_screen_share_one_view_layer() {
     let mut rig = rig();
     let destination = render_texture(&mut rig.world, [8, 8]);
     rig.bind();
@@ -488,9 +488,9 @@ fn a_camera_setup_for_another_destination_rebuilds_the_view_layer() {
     let adapted = rig.run();
     let layers = draw_lists(&adapted);
     assert_eq!(layers.len(), 3);
-    assert_ne!(*layers[0], *layers[2], "texture and screen projections");
     assert_eq!(*layers[0], *layers[1]);
-    assert_eq!(adapted.report.view_layers_built, 2);
+    assert_eq!(*layers[0], *layers[2], "shared camera projection");
+    assert_eq!(adapted.report.view_layers_built, 1);
 }
 
 fn partial_camera(world: &mut World) -> worldrunner_world_simulation::ComponentHandle {

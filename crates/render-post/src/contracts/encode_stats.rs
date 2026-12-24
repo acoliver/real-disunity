@@ -11,6 +11,12 @@ pub struct EncodeStats {
     pub operations_reused: usize,
     /// Draw packets checked against their pass and buffers.
     pub draws_validated: usize,
+    /// Draw packets checked for freshness on a reused operation, because their packet
+    /// data had not been checked before or had changed.
+    pub draws_fresh_checked: usize,
+    /// Draw packets on a reused operation whose packet data was already checked and
+    /// reused without a freshness walk.
+    pub draws_packet_reused: usize,
     /// Draws recorded one at a time into a render pass, with their pipeline, groups and streams.
     pub draws_recorded: usize,
     /// Render bundles recorded from a draw list.
@@ -34,6 +40,8 @@ pub(super) enum Count {
     OperationsValidated,
     OperationsReused,
     DrawsValidated,
+    DrawsFreshChecked,
+    DrawsPacketReused,
     DrawsRecorded,
     BundlesBuilt,
     BundlesExecuted,
@@ -48,6 +56,8 @@ thread_local! {
         operations_validated: 0,
         operations_reused: 0,
         draws_validated: 0,
+        draws_fresh_checked: 0,
+        draws_packet_reused: 0,
         draws_recorded: 0,
         bundles_built: 0,
         bundles_executed: 0,
@@ -65,6 +75,8 @@ pub(super) fn add(count: Count, amount: usize) {
         Count::OperationsValidated => &mut stats.operations_validated,
         Count::OperationsReused => &mut stats.operations_reused,
         Count::DrawsValidated => &mut stats.draws_validated,
+        Count::DrawsFreshChecked => &mut stats.draws_fresh_checked,
+        Count::DrawsPacketReused => &mut stats.draws_packet_reused,
         Count::DrawsRecorded => &mut stats.draws_recorded,
         Count::BundlesBuilt => &mut stats.bundles_built,
         Count::BundlesExecuted => &mut stats.bundles_executed,
@@ -80,6 +92,26 @@ pub(super) fn add(count: Count, amount: usize) {
 /// The counts of this thread since the last call, which resets them.
 pub fn take() -> EncodeStats {
     STATS.replace(EncodeStats::default())
+}
+
+/// Adds `stats` to this thread's counts, so a test can stand in for admission and encoding work
+/// and check what a report of the counts carries.
+#[cfg(any(test, feature = "test-support"))]
+pub fn seed(stats: EncodeStats) {
+    let mut current = STATS.get();
+    current.operations_validated += stats.operations_validated;
+    current.operations_reused += stats.operations_reused;
+    current.draws_validated += stats.draws_validated;
+    current.draws_fresh_checked += stats.draws_fresh_checked;
+    current.draws_packet_reused += stats.draws_packet_reused;
+    current.draws_recorded += stats.draws_recorded;
+    current.bundles_built += stats.bundles_built;
+    current.bundles_executed += stats.bundles_executed;
+    current.passes_begun += stats.passes_begun;
+    current.draw_ops_fresh += stats.draw_ops_fresh;
+    current.draw_ops_unremembered += stats.draw_ops_unremembered;
+    current.draw_ops_changed += stats.draw_ops_changed;
+    STATS.set(current);
 }
 
 /// The render-pass set calls one thread has recorded or skipped since the counts were last taken.

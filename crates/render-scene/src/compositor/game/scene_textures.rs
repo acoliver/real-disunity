@@ -182,6 +182,10 @@ impl FrameSceneTexturesHandle {
     pub(crate) fn publish(&self, textures: impl FnOnce() -> FrameSceneTextures) {
         self.0.publish_with(textures);
     }
+
+    pub(crate) fn empty(&self) {
+        self.0.empty();
+    }
 }
 
 /// A cache of the default views of installed water bodies' normal maps, keyed by the
@@ -258,6 +262,15 @@ impl From<FrameSceneTextureError> for worldrunner_render_post::FrameError {
 }
 
 impl crate::compositor::FrameRenderer {
+    /// Drops snapshots that can retain texture or mesh storage replaced between frames.
+    pub(crate) fn empty_replaced_scene_lends(&self) {
+        self.game_textures.empty();
+        self.game.meshes.empty();
+        if let Some(engine) = &self.game.engine {
+            engine.empty_scene();
+        }
+    }
+
     /// Lends `gpu`'s resident textures and meshes to the game's features, when there are any.
     /// Every route calls it before features prepare, and the depth prefix calls it before its
     /// game passes.

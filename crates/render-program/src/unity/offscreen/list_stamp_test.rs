@@ -13,8 +13,28 @@ fn initialized_frame() -> OffscreenFrame {
     }
 }
 
-#[test]
-fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
+fn capture_stamp(frame: &OffscreenFrame, record: &Record) -> ListStamp {
+    let textures = TextureTable::default();
+    let meshes = MeshTable::default();
+    let programs = FxHashMap::default();
+    let env = Env {
+        frame,
+        textures: &textures,
+        meshes: &meshes,
+        programs: &programs,
+        state_names: 0,
+    };
+    ListStamp::capture(
+        &env,
+        &mut Interned::default(),
+        (record, &frame.globals),
+        vec![],
+        GlobalReads::All,
+    )
+    .unwrap()
+}
+
+fn repeated_pass_frame() -> (OffscreenFrame, Record) {
     let mut frame = initialized_frame();
     let id = RendererId(7);
     frame.renderers.insert(
@@ -29,7 +49,7 @@ fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
             per_draw: PropertyLayer::default().into(),
         },
     );
-    let mut record = Record::Draws(Arc::new(DrawList {
+    let record = Record::Draws(Arc::new(DrawList {
         camera_ui: None,
         target: Attachments::default(),
         raster: DrawRaster::default(),
@@ -46,6 +66,13 @@ fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
             })
             .collect(),
     }));
+    (frame, record)
+}
+
+#[test]
+fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
+    let (frame, mut record) = repeated_pass_frame();
+    let id = RendererId(7);
     let textures = TextureTable::default();
     let meshes = MeshTable::default();
     let programs = FxHashMap::default();
@@ -56,14 +83,7 @@ fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
         programs: &programs,
         state_names: 0,
     };
-    let stamp = ListStamp::capture(
-        &env,
-        &mut Interned::default(),
-        (&record, &frame.globals),
-        vec![],
-        GlobalReads::All,
-    )
-    .unwrap();
+    let stamp = capture_stamp(&frame, &record);
     assert_eq!(stamp.draws.len(), 3);
     assert_eq!(
         stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
@@ -102,8 +122,7 @@ fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
     );
 }
 
-#[test]
-fn a_refreshed_stamp_keeps_the_copy_of_a_material_whose_values_did_not_change() {
+fn material_refresh_frame() -> (OffscreenFrame, Arc<DrawList>, Record) {
     let mut frame = initialized_frame();
     let id = RendererId(7);
     frame.renderers.insert(
@@ -141,6 +160,12 @@ fn a_refreshed_stamp_keeps_the_copy_of_a_material_whose_values_did_not_change() 
         }],
     });
     let record = Record::Draws(list.clone());
+    (frame, list, record)
+}
+
+#[test]
+fn a_refreshed_stamp_keeps_the_copy_of_a_material_whose_values_did_not_change() {
+    let (frame, list, record) = material_refresh_frame();
     let textures = TextureTable::default();
     let meshes = MeshTable::default();
     let programs = FxHashMap::default();
@@ -349,14 +374,7 @@ fn same_arc_replays_via_identity_path_without_value_compare() {
         programs: &programs,
         state_names: 0,
     };
-    let stamp = ListStamp::capture(
-        &env,
-        &mut Interned::default(),
-        (&record, &frame.globals),
-        vec![],
-        GlobalReads::All,
-    )
-    .unwrap();
+    let stamp = capture_stamp(&frame, &record);
     assert_eq!(
         stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
         Ok(Verdict::Exact)
@@ -370,8 +388,7 @@ fn same_arc_replays_via_identity_path_without_value_compare() {
     );
 }
 
-#[test]
-fn nonzero_renderer_and_material_revisions_identify_unchanged_draw_inputs() {
+fn nonzero_revision_frame() -> (OffscreenFrame, Record) {
     let mut frame = initialized_frame();
     let id = RendererId(17);
     frame.renderers.insert(
@@ -408,6 +425,13 @@ fn nonzero_renderer_and_material_revisions_identify_unchanged_draw_inputs() {
             per_draw: PropertyLayer::default().into(),
         }],
     }));
+    (frame, record)
+}
+
+#[test]
+fn nonzero_renderer_and_material_revisions_identify_unchanged_draw_inputs() {
+    let (frame, record) = nonzero_revision_frame();
+    let id = RendererId(17);
     let textures = TextureTable::default();
     let meshes = MeshTable::default();
     let programs = FxHashMap::default();
@@ -418,14 +442,7 @@ fn nonzero_renderer_and_material_revisions_identify_unchanged_draw_inputs() {
         programs: &programs,
         state_names: 0,
     };
-    let stamp = ListStamp::capture(
-        &env,
-        &mut Interned::default(),
-        (&record, &frame.globals),
-        vec![],
-        GlobalReads::All,
-    )
-    .unwrap();
+    let stamp = capture_stamp(&frame, &record);
 
     let unchanged = Env {
         frame: &frame,
@@ -494,14 +511,7 @@ fn changed_nonzero_renderer_revision_still_checks_mesh_identity() {
         programs: &programs,
         state_names: 0,
     };
-    let stamp = ListStamp::capture(
-        &env,
-        &mut Interned::default(),
-        (&record, &frame.globals),
-        vec![],
-        GlobalReads::All,
-    )
-    .unwrap();
+    let stamp = capture_stamp(&frame, &record);
     let mut changed = frame.clone();
     let renderer = changed.renderers.get_mut(&id).unwrap();
     renderer.revision = 2;
@@ -581,14 +591,7 @@ fn unchanged_nonzero_revisions_validate_exact_with_no_value_compares() {
     let (frame, record) = revision_frame(7);
     let frame = leak_frame(frame);
     let env = env_leaked(frame);
-    let stamp = ListStamp::capture(
-        &env,
-        &mut Interned::default(),
-        (&record, &frame.globals),
-        vec![],
-        GlobalReads::All,
-    )
-    .unwrap();
+    let stamp = capture_stamp(frame, &record);
     list_values::take_layer_compares();
     list_values::take_material_compares();
     assert_eq!(
@@ -611,15 +614,7 @@ fn unchanged_nonzero_revisions_validate_exact_with_no_value_compares() {
 fn changed_revision_with_equal_values_is_exact_for_renderer_and_material() {
     let (frame, record) = revision_frame(7);
     let frame = leak_frame(frame);
-    let env = env_leaked(frame);
-    let stamp = ListStamp::capture(
-        &env,
-        &mut Interned::default(),
-        (&record, &frame.globals),
-        vec![],
-        GlobalReads::All,
-    )
-    .unwrap();
+    let stamp = capture_stamp(frame, &record);
     let mut changed = (*frame).clone();
     changed.renderers.get_mut(&RendererId(9)).unwrap().revision = 8;
     changed.materials.get_mut(&MaterialId(9)).unwrap().revision = 9;
@@ -666,15 +661,7 @@ fn values_changed_only_in_what_constants_read_give_repack_values_for_renderer() 
 fn a_mesh_change_gives_draws_for_renderer() {
     let (frame, record) = revision_frame(7);
     let frame = leak_frame(frame);
-    let env = env_leaked(frame);
-    let stamp = ListStamp::capture(
-        &env,
-        &mut Interned::default(),
-        (&record, &frame.globals),
-        vec![],
-        GlobalReads::All,
-    )
-    .unwrap();
+    let stamp = capture_stamp(frame, &record);
     let mut changed = (*frame).clone();
     let renderer = changed.renderers.get_mut(&RendererId(9)).unwrap();
     renderer.revision = 8;
@@ -722,15 +709,7 @@ fn values_changed_only_in_what_constants_read_give_repack_values_for_material() 
 fn a_material_shader_change_gives_draws_for_material() {
     let (frame, record) = revision_frame(7);
     let frame = leak_frame(frame);
-    let env = env_leaked(frame);
-    let stamp = ListStamp::capture(
-        &env,
-        &mut Interned::default(),
-        (&record, &frame.globals),
-        vec![],
-        GlobalReads::All,
-    )
-    .unwrap();
+    let stamp = capture_stamp(frame, &record);
     let mut changed = (*frame).clone();
     let material = changed.materials.get_mut(&MaterialId(9)).unwrap();
     material.revision = 8;

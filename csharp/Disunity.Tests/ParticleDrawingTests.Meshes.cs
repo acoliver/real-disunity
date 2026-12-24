@@ -17,11 +17,15 @@ internal static partial class ParticleDrawingTests
         Frame();
         var bounds = renderer.localBounds;
         Expect.That(bounds.min.x <= 2.001f && bounds.max.x >= 3.999f, $"the bounds enclose the particle, got {bounds}");
-        Expect.That(renderer.DrawnMesh != renderer.mesh, "the drawn mesh is not the assigned one");
+        var drawn = renderer.DrawnMesh;
+        Expect.That(drawn != renderer.mesh, "the drawn mesh is not the assigned one");
         system.Clear();
         Frame();
         Expect.That(renderer.DrawnMesh is null, "a cleared system has no mesh");
         Expect.Equal(default(Bounds), renderer.localBounds, "and the zero box again");
+        system.SetParticles([At(new Vector3(3f, 0f, 0f))]);
+        Frame();
+        Expect.That(renderer.DrawnMesh == drawn, "a system reuses its mesh after becoming empty");
     }
 
     private static void ARendererThatDoesNotShowHasNoMesh()

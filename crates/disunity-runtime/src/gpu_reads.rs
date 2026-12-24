@@ -65,6 +65,7 @@ impl GpuFlush<'_> {
     /// A shader by id.
     pub fn shader(&self, id: u64) -> Result<GpuShader, HostError> {
         let mut info = native::DisunityShaderInfo::default();
+        // SAFETY: info is one writable local record; null text requests sizes only.
         let probe = unsafe {
             crate::ffi::graphics::disunity_shader_read(
                 self.world,
@@ -75,6 +76,7 @@ impl GpuFlush<'_> {
         };
         self.check(probe)?;
         let mut text = vec![0_u8; info.text_capacity as usize];
+        // SAFETY: text owns the probed capacity; the FFI checks the current size before copying.
         let read = unsafe {
             crate::ffi::graphics::disunity_shader_read(self.world, id, &mut info, text.as_mut_ptr())
         };
@@ -93,6 +95,7 @@ impl GpuFlush<'_> {
     /// A material's shader, queue, keyword and disabled pass counts and generation.
     pub fn material(&self, id: u64) -> Result<native::DisunityMaterialInfo, HostError> {
         let mut info = native::DisunityMaterialInfo::default();
+        // SAFETY: info is writable for one material record for this synchronous call.
         let read =
             unsafe { crate::ffi::graphics::disunity_material_read(self.world, id, &mut info) };
         self.check(read)?;
@@ -102,6 +105,7 @@ impl GpuFlush<'_> {
     /// A render texture's description and generation.
     pub fn render_texture(&self, id: u64) -> Result<native::DisunityRenderTexture, HostError> {
         let mut texture = native::DisunityRenderTexture::default();
+        // SAFETY: texture is writable for one render-texture record for this synchronous call.
         let read = unsafe {
             crate::ffi::graphics::disunity_render_texture_read(self.world, id, &mut texture)
         };
@@ -118,6 +122,7 @@ impl GpuFlush<'_> {
     ) -> Result<native::DisunityPropertyRead, HostError> {
         let (scope, target) = scope.parts();
         let mut read = native::DisunityPropertyRead::default();
+        // SAFETY: name remains readable for its checked UTF-8 byte length; read is one local output record.
         let result = unsafe {
             crate::ffi::graphics_properties::disunity_shader_property_read(
                 self.world,
@@ -136,6 +141,7 @@ impl GpuFlush<'_> {
     pub fn keyword(&self, scope: GpuScope, name: &str) -> Result<bool, HostError> {
         let (scope, target) = scope.parts();
         let mut enabled = 0_u32;
+        // SAFETY: name remains readable for its checked UTF-8 byte length; enabled is one output word.
         let result = unsafe {
             crate::ffi::graphics_properties::disunity_shader_keyword_read(
                 self.world,
@@ -153,6 +159,7 @@ impl GpuFlush<'_> {
     /// A compute shader by id, with its kernels and the group sizes known so far.
     pub fn compute_shader(&self, id: u64) -> Result<GpuComputeShader, HostError> {
         let mut info = native::DisunityComputeShaderInfo::default();
+        // SAFETY: info is one writable local record; both null arrays request sizes only.
         let probe = unsafe {
             crate::ffi::compute::disunity_compute_shader_read(
                 self.world,
@@ -166,6 +173,7 @@ impl GpuFlush<'_> {
         let mut kernels =
             vec![native::DisunityComputeKernel::default(); info.kernel_count as usize];
         let mut text = vec![0_u8; info.text_length as usize];
+        // SAFETY: both vectors own the capacities recorded in info; the FFI checks current sizes.
         let read = unsafe {
             crate::ffi::compute::disunity_compute_shader_read(
                 self.world,
@@ -215,6 +223,7 @@ impl GpuFlush<'_> {
     /// A compute buffer's shape and generation.
     pub fn compute_buffer(&self, id: u64) -> Result<GpuComputeBuffer, HostError> {
         let mut info = native::DisunityComputeBufferInfo::default();
+        // SAFETY: info is writable for one compute-buffer record for this synchronous call.
         let read =
             unsafe { crate::ffi::compute::disunity_compute_buffer_info(self.world, id, &mut info) };
         self.check(read)?;
@@ -236,6 +245,7 @@ impl GpuFlush<'_> {
     ) -> Result<(), HostError> {
         let count = u32::try_from(bytes.len())
             .map_err(|_| HostError::Managed("a buffer write is at most 4 GiB".into()))?;
+        // SAFETY: bytes stays readable for count bytes through this call; zero-length is allowed.
         let result = unsafe {
             crate::ffi::compute::disunity_compute_buffer_write(
                 self.world,
@@ -255,6 +265,7 @@ impl GpuFlush<'_> {
     pub fn write_texture_pixels(&mut self, request: u64, rgba: &[f32]) -> Result<(), HostError> {
         let count = u32::try_from(rgba.len())
             .map_err(|_| HostError::Managed("a pixel read is at most 2^32 floats".into()))?;
+        // SAFETY: rgba stays readable for count floats through this call; zero-length is allowed.
         let result = unsafe {
             crate::ffi::graphics_readback::disunity_render_texture_pixels_write(
                 self.world,

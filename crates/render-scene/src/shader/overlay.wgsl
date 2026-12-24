@@ -67,7 +67,8 @@ fn distance_colour(alpha: f32, tint: vec4<f32>, gx: vec2<f32>, gy: vec2<f32>) ->
 @fragment
 fn fs_ui_overlay(input: UiOverlayVertex) -> @location(0) vec4<f32> {
     var sample = textureSample(albedo_texture, material_sampler, input.uv);
-    if ui_distance.premultiplied != 0u {
+    let layer = ui_distance.premultiplied != 0u;
+    if layer && ui_distance.gamma != 1.0 {
         sample = vec4<f32>(sample.rgb / max(sample.a, 1.0e-6), sample.a);
     }
     let texel = input.uv * vec2<f32>(textureDimensions(albedo_texture));
@@ -76,11 +77,16 @@ fn fs_ui_overlay(input: UiOverlayVertex) -> @location(0) vec4<f32> {
     var colour = sample * input.tint;
     if ui_distance.mode != 0u {
         colour = distance_colour(sample.a, input.tint, gx, gy);
+    } else if layer && ui_distance.gamma == 1.0 {
+        colour = vec4<f32>(sample.rgb * input.tint.rgb * input.tint.a, sample.a * input.tint.a);
     }
     let luminance = dot(colour.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
     colour = vec4<f32>(mix(colour.rgb, vec3<f32>(luminance), ui_distance.desaturation), colour.a);
     if ui_distance.gamma != 1.0 {
         colour = vec4<f32>(pow(max(colour.rgb, vec3<f32>(0.0)), vec3<f32>(ui_distance.gamma)), colour.a);
+    }
+    if !layer || ui_distance.gamma != 1.0 || ui_distance.mode != 0u {
+        colour = vec4<f32>(colour.rgb * colour.a, colour.a);
     }
     UI_DEPTH_TEST
     return colour;
@@ -102,5 +108,5 @@ fn fs_ui_stream(input: UiOverlayVertex) -> @location(0) vec4<f32> {
     }
     let luminance = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
     rgb = mix(rgb, vec3<f32>(luminance), ui_distance.desaturation);
-    return vec4<f32>(rgb * input.tint.rgb, input.tint.a);
+    return vec4<f32>(rgb * input.tint.rgb * input.tint.a, input.tint.a);
 }

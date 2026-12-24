@@ -78,10 +78,11 @@ public sealed class ParticleSystemRenderer : Renderer
             var layer = 1 << system.gameObject.layer;
             if (camera is null || (camera.cullingMask & layer) == 0)
                 camera = cameras.FirstOrDefault(candidate => (candidate.cullingMask & layer) != 0);
-            if (cameras.Any(candidate => candidate != camera && camera is not null
+            renderer.BuildSystemFrame(system, camera);
+            if (renderer.DrawnMesh is null || camera is null) continue;
+            if (cameras.Any(candidate => candidate != camera && (candidate.cullingMask & layer) != 0
                 && (candidate.transform.position != camera.transform.position || candidate.transform.rotation != camera.transform.rotation)))
                 system.WarnSecondCamera();
-            renderer.BuildSystemFrame(system, camera);
         }
     }
 

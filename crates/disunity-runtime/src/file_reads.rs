@@ -281,12 +281,12 @@ impl FileReads {
 impl Drop for FileReads {
     fn drop(&mut self) {
         self.close();
-        if let Some(worker) = self.worker.take() {
-            if let Err(payload) = worker.join() {
-                // Preserve the worker failure without causing a double panic during unwinding.
-                if !std::thread::panicking() {
-                    std::panic::resume_unwind(payload);
-                }
+        if let Some(worker) = self.worker.take()
+            && let Err(payload) = worker.join()
+        {
+            // Preserve the worker failure without causing a double panic during unwinding.
+            if !std::thread::panicking() {
+                std::panic::resume_unwind(payload);
             }
         }
     }

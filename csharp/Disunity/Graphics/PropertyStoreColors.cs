@@ -1,9 +1,10 @@
 namespace UnityEngine;
 
 /// <summary>
-/// The one place where color values meet the project's color space. Property blocks and globals are converted to linear in linear
-/// space and read back as set. Material colors retain their original value while the vector slot holds the shader-space value;
-/// HDR colors pass through, and other colors follow the same conversion. Vectors are never converted, and gamma space converts nothing.
+/// The one place where a material or property-block color meets the project's color space. Property blocks are converted to linear
+/// in linear space and read back as set. Material colors retain their original value while the vector slot holds the shader-space
+/// value; HDR colors pass through, and other colors follow the same conversion. Vectors are never converted, and gamma space converts
+/// nothing. Shader globals preserve their values and do not use these conversions.
 /// </summary>
 internal sealed partial class PropertyStore
 {

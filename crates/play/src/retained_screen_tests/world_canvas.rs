@@ -216,14 +216,13 @@ fn assert_pixels(captures: &[Capture]) {
 
 fn sample_failure(
     captures: &[Capture],
-    frame: usize,
+    frame: u64,
     x: u32,
     y: u32,
     expected: [u8; 3],
     reason: &str,
 ) -> Option<String> {
     let got = capture_of(captures, frame).rgb(x, y);
-    (got != expected).then(|| {
-        format!("frame {frame} ({x},{y}) {reason}: expected {expected:?}, got {got:?}")
-    })
+    (got != expected)
+        .then(|| format!("frame {frame} ({x},{y}) {reason}: expected {expected:?}, got {got:?}"))
 }

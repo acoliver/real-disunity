@@ -14,7 +14,8 @@ use worldrunner_world_simulation::graphics::{
 use worldrunner_world_simulation::presentation::Camera;
 use worldrunner_world_simulation::{ComponentHandle, MeshRenderer, World};
 
-use super::flush::{FlushOutcome, host};
+use super::super::flush::FlushOutcome;
+use super::flush::host;
 use super::gpu::{MESH, Quad, SIDE, shader, target, vector};
 use super::support::{camera, renderer_with, snapshot, world};
 

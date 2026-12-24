@@ -2,7 +2,8 @@
 //! `unity_DOTSInstanceData` at set 0, binding 5, a metadata block whose words are byte offsets
 //! into it, and a block of visible-instance entries indexed by the instance index. The vertex
 //! stage reads one matrix of four packed float3 columns, 48 bytes, at the metadata offset plus 48
-//! times the visible entry. The plain variant draws the whole target in [`MARKER`].
+//! times the visible entry; the lit fragment reads the main-light bit from that entry. The plain
+//! variant draws the whole target in [`MARKER`].
 
 use super::shaders::{no_cull, variant};
 use super::{
@@ -167,9 +168,8 @@ fn raw(i: u32) -> f32 { return instances[i]; }"
     let (light, fragment) = match fragment {
         Fragment::Colour => ("", "in.color"),
         Fragment::Light => (
-            "struct Light { data: vec4<f32> }
-@group(0) @binding(7) var<uniform> light: Light;",
-            "vec4<f32>(light.data.z, 0.0, 0.0, 1.0)",
+            "",
+            "vec4<f32>(select(0.0, 1.0, (visible.entries[0].data.w & 16u) != 0u), 0.0, 0.0, 1.0)",
         ),
         Fragment::Ambient => (
             "struct Defaults { sh: vec4<f32> }
@@ -262,7 +262,7 @@ fn dots_parameters(entries: i32, reads_indirect: bool, fragment: Fragment) -> Va
         bindings: vec![
             binding(
                 "UnityInstancingDOTS_InstanceVisibility",
-                slot(1, 2, VERTEX),
+                slot(1, 2, if fragment == Fragment::Light { FRAGMENT } else { VERTEX }),
                 ResourceKind::ConstantBuffer,
             ),
             binding(
@@ -286,11 +286,7 @@ fn dots_parameters(entries: i32, reads_indirect: bool, fragment: Fragment) -> Va
     }
     match fragment {
         Fragment::Colour => {}
-        Fragment::Light => {
-            let (light, light_binding) = light_parameters();
-            parameters.constant_buffers.push(light);
-            parameters.bindings.push(light_binding);
-        }
+        Fragment::Light => {}
         Fragment::Ambient => {
             parameters.constant_buffers.push(constant_buffer(
                 GLOBAL_VALUES,

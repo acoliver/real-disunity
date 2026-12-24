@@ -32,11 +32,7 @@ impl Globals {
         }
     }
 
-    fn edit(
-        &mut self,
-        report: &mut crate::offscreen::Report,
-        revision: u64,
-    ) -> &mut GlobalState {
+    fn edit(&mut self, report: &mut crate::offscreen::Report, revision: u64) -> &mut GlobalState {
         self.edits = match self.edits {
             Edits::None => Edits::One,
             Edits::One | Edits::Multiple => Edits::Multiple,

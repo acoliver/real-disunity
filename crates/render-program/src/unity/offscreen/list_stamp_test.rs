@@ -722,10 +722,10 @@ fn global_revisions_gate_exact_reuse_and_keep_per_list_read_checks() {
         ..GlobalState::default()
     });
     let value = |globals: &mut GlobalState, amount| {
-        globals.values.values.set(
-            "_Tint",
-            crate::properties::PropertyValue::Float(amount),
-        );
+        globals
+            .values
+            .values
+            .set("_Tint", crate::properties::PropertyValue::Float(amount));
     };
     value(Arc::make_mut(&mut frame.globals), 0.25);
     let frame = leak_frame(frame);

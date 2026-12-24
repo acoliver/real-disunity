@@ -3,8 +3,8 @@
 //!
 //! The stamp holds equal copies of the list, the globals in force, each draw's renderer and
 //! material, and the revisions of the textures and meshes they name, and the program each draw
-//! used. The globals and materials are copied once for a build. Exact value equality is shared
-//! across lists; each list checks its own global reads when exact equality fails.
+//! used. The globals and materials are copied once for a build. Equal nonzero revisions mean equal
+//! content; when they differ, each list checks the values it reads.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeMap, BTreeSet};
@@ -59,15 +59,13 @@ impl Interned {
         Arc::clone(copy)
     }
 
-    /// The build's copy of the frame's material, which is `held` when that has the same values.
+    /// The build's copy of the frame's material, which is `held` when that has the same revision.
     fn material_like(&mut self, frame: &Material, held: Option<&Arc<Material>>) -> Arc<Material> {
         if let Some(copy) = self.materials.get(&address(frame)) {
             return Arc::clone(copy);
         }
         let copy = match held {
-            Some(held) if held.revision != 0 && held.revision == frame.revision => {
-                Arc::clone(held)
-            }
+            Some(held) if held.revision != 0 && held.revision == frame.revision => Arc::clone(held),
             _ => Arc::new(frame.clone()),
         };
         self.materials.insert(address(frame), Arc::clone(&copy));

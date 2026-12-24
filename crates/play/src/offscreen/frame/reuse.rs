@@ -81,6 +81,8 @@ impl Remap {
 fn same_but_placement(a: &RendererView, b: &RendererView) -> bool {
     let RendererView {
         local_to_world: _,
+        // The id a renderer is drawn under comes from its component, so a mapping is the same
+        // whichever component's view it is applied to.
         component: _,
         mesh,
         layer,

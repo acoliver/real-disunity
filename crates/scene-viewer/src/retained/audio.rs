@@ -9,17 +9,35 @@ pub(super) mod test_support;
 mod tests;
 mod worker;
 use super::{RetainedEvent, RetainedEventHost, RetainedHost};
+use glam::Vec3;
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
     thread::JoinHandle,
     time::Duration,
 };
 pub use worldrunner_world_simulation::audio::{
     AudioCommand, AudioError, AudioReply, BusConfig, ClipHandle, DuckingDetector, DuckingRule,
-    EnvelopeMode, ExistingVoices, PlaybackOptions, VoiceHandle,
+    EnvelopeMode, ExistingVoices, Listener, Pitch, PlaybackOptions, VoiceHandle,
 };
-use worldrunner_world_simulation::audio::{AudioMixer, MAX_VOICES};
+use worldrunner_world_simulation::audio::{
+    AudioMixer, MAX_VOICES,
+    headless::{AudioSink, BufferSink, HashSink},
+};
+
+#[derive(Clone, Debug)]
+pub enum AudioCapture {
+    Hash(Box<HashSink>),
+    Buffer(BufferSink),
+}
+impl AudioSink for AudioCapture {
+    fn accept(&mut self, frames: &[[f32; 2]]) {
+        match self {
+            Self::Hash(sink) => sink.accept(frames),
+            Self::Buffer(sink) => sink.accept(frames),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioUnavailable {
@@ -68,6 +86,7 @@ pub struct AudioService {
     stream: Option<cpal::Stream>,
     worker: Option<JoinHandle<()>>,
     fractional_frames: u128,
+    capture: Option<AudioCapture>,
 }
 impl Default for AudioService {
     fn default() -> Self {
@@ -80,10 +99,14 @@ impl Default for AudioService {
             stream: None,
             worker: None,
             fractional_frames: 0,
+            capture: None,
         }
     }
 }
 impl AudioService {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().expect("audio mixer poisoned")
+    }
     pub fn status(&self) -> AudioStatus {
         if self
             .ring
@@ -102,12 +125,7 @@ impl AudioService {
         if self.status == AudioStatus::Closed {
             return Err(AudioServiceError::Unavailable(self.status));
         }
-        Ok(self
-            .state
-            .lock()
-            .expect("audio mixer poisoned")
-            .mixer
-            .load_wav(bytes)?)
+        Ok(self.lock().mixer.load_wav(bytes)?)
     }
     /// Null-device playback is explicit simulated playback, never a Ready device.
     pub fn play(&mut self, clip: &ClipHandle, gain: f32) -> Result<VoiceHandle, AudioServiceError> {
@@ -214,6 +232,43 @@ impl AudioService {
             .set_mute(muted);
         Ok(())
     }
+    /// Installs a capture for the null device, returning the previous one.
+    pub fn set_capture(
+        &mut self,
+        capture: AudioCapture,
+    ) -> Result<Option<AudioCapture>, AudioServiceError> {
+        let status = self.status();
+        if status != AudioStatus::Unavailable(AudioUnavailable::NullDevice) {
+            return Err(AudioServiceError::Unavailable(status));
+        }
+        Ok(self.capture.replace(capture))
+    }
+    /// Removes and returns the capture in every service status.
+    pub fn take_capture(&mut self) -> Option<AudioCapture> {
+        self.capture.take()
+    }
+    pub fn set_listener(&mut self, listener: Listener) -> Result<(), AudioServiceError> {
+        self.require_open()?;
+        self.lock().mixer.set_listener(listener);
+        Ok(())
+    }
+    pub fn set_voice_position(
+        &mut self,
+        voice: &VoiceHandle,
+        position: Vec3,
+    ) -> Result<bool, AudioServiceError> {
+        self.require_open()?;
+        Ok(self.lock().mixer.set_voice_position(voice, position)?)
+    }
+    pub fn voice_frames(
+        &self,
+        clip: &ClipHandle,
+        pitch: Pitch,
+        start_frame: u64,
+    ) -> Result<u64, AudioServiceError> {
+        self.require_open()?;
+        Ok(self.lock().mixer.voice_frames(clip, pitch, start_frame)?)
+    }
     pub fn command(&mut self, command: AudioCommand) -> Result<AudioReply, AudioServiceError> {
         Ok(match command {
             AudioCommand::Play { clip, gain } => AudioReply::Playing(self.play(&clip, gain)?),
@@ -267,6 +322,9 @@ impl AudioService {
         while frames != 0 {
             let count = usize::try_from(frames.min(ring::BLOCK as u128)).expect("bounded block");
             state.mixer.render(&mut output[..count]);
+            if let Some(capture) = &mut self.capture {
+                capture.accept(&output[..count]);
+            }
             frames -= count as u128;
         }
     }

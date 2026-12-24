@@ -2,8 +2,8 @@ namespace UnityEngine;
 
 /// <summary>
 /// The modules of a <see cref="ParticleSystem"/>. Each is a view onto the system's settings, so a copy of a module
-/// struct reads and writes the same values. Defaults are the engine's choice. The engine does not simulate, so the
-/// values are stored and read back and nothing acts on them.
+/// struct reads and writes the same values. Defaults are the engine's choice. Every value is stored and read back;
+/// the class summary of <see cref="ParticleSystem"/> names those the simulation does not act on.
 /// </summary>
 public sealed partial class ParticleSystem
 {

@@ -26,7 +26,7 @@ internal static partial class ParticleDrawingTests
             OnlyLiveParticlesHaveAMesh, ARendererThatDoesNotShowHasNoMesh, SystemsAndClonesHaveTheirOwnMesh,
             ADestroyedSystemLeavesNoMesh, TheMeshCastsTheShadow, MoreThanSixteenThousandParticlesDraw,
         ];
-        Action[] choices = [TheMainCameraIsFaced, WhatIsNotDrawnIsLoggedOnce];
+        Action[] choices = [TheMainCameraIsFaced, AnotherViewIsLoggedOnlyWhenItShowsParticles, WhatIsNotDrawnIsLoggedOnce];
         InWorlds(billboards);
         Console.WriteLine("PASS: particle billboards face their camera with rotation, pivot, colour and size limits");
         InWorlds(placement);

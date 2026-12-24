@@ -119,6 +119,24 @@ internal static partial class ParticleDrawingTests
             "a main camera that leaves the layer out is not faced");
     }
 
+    private static void AnotherViewIsLoggedOnlyWhenItShowsParticles()
+    {
+        NewCamera().gameObject.tag = "MainCamera";
+        var other = NewCamera();
+        other.transform.position = new Vector3(-10f, 0f, 0f);
+        other.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
+        other.cullingMask = 0;
+        var system = With(At(Vector3.zero));
+        Expect.Equal(0, OtherViewWarnings(), "a camera that leaves the layer out logs nothing");
+        system.Clear();
+        other.cullingMask = ~0;
+        Expect.Equal(0, OtherViewWarnings(), "a system without particles logs nothing");
+        system.SetParticles([At(Vector3.zero)]);
+        Expect.Equal(1, OtherViewWarnings(), "a second view of live particles is logged");
+    }
+
+    private static int OtherViewWarnings() => AnimationTests.Warnings(Frame).Count(w => w.Contains("another camera"));
+
     private static void WhatIsNotDrawnIsLoggedOnce()
     {
         NewCamera();

@@ -223,11 +223,10 @@ impl GamePasses {
         self.stock_replacement().terrain_surface
     }
 
-    fn declarations(&self, _frame: &FrameConfig) -> Vec<TargetDeclaration> {
-        let frame = FrameConfig::new([1, 1], _frame.format, _frame.samples);
+    fn declarations(&self, frame: &FrameConfig) -> Vec<TargetDeclaration> {
         self.factories
             .iter()
-            .flat_map(|factory| factory.targets(&frame))
+            .flat_map(|factory| factory.targets(frame))
             .collect()
     }
 

@@ -38,9 +38,10 @@ impl FrameCamera {
         frame_slot: usize,
         selected_time: Option<Duration>,
     ) -> Self {
-        let _ = selected_time;
         Self {
-            animation_time: Duration::ZERO,
+            animation_time: selected_time.unwrap_or_else(|| {
+                Duration::from_millis(u64::from(frame.animation_time_milliseconds))
+            }),
             animation_time_milliseconds: frame.animation_time_milliseconds,
             view_projection: frame.view_projection,
             unjittered_view_projection: frame.selection_view_projection(),

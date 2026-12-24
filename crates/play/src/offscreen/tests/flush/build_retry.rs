@@ -26,6 +26,24 @@ struct Segment {
     unchanged_selected: u64,
 }
 
+/// Flushes an unreferenced large texture into the host so the next frame does not name it.
+fn hold_unnamed_texture(host: &mut OffscreenHost, world: &mut World) {
+    let blit = shader(world, "blit");
+    let blit = material(world, blit);
+    let source = render_texture(world, [SIDE, SIDE]);
+    let big = render_texture(world, [BIG, BIG]);
+    world
+        .record_offscreen(OffscreenWork::Blit {
+            source: TextureRef::Render(source),
+            target: TargetRef::Render(big),
+            material: Some(blit),
+            pass: 0,
+        })
+        .unwrap();
+    host.flush(&snapshot(world), &Quad).unwrap();
+    host.settle();
+}
+
 /// Flushes a blit into a `BIG` render texture when `hold_unnamed`, so that the host holds storage
 /// the next frame does not name, then builds the camera segment and its copy on a host that may
 /// hold `budget` bytes.
@@ -34,20 +52,7 @@ fn segment(budget: u64, hold_unnamed: bool) -> Segment {
     let mut host = host_with_budget(directory.path(), budget);
     let mut world = world();
     if hold_unnamed {
-        let blit = shader(&mut world, "blit");
-        let blit = material(&mut world, blit);
-        let source = render_texture(&mut world, [SIDE, SIDE]);
-        let big = render_texture(&mut world, [BIG, BIG]);
-        world
-            .record_offscreen(OffscreenWork::Blit {
-                source: TextureRef::Render(source),
-                target: TargetRef::Render(big),
-                material: Some(blit),
-                pass: 0,
-            })
-            .unwrap();
-        host.flush(&snapshot(&mut world), &Quad).unwrap();
-        host.settle();
+        hold_unnamed_texture(&mut host, &mut world);
     }
     let height = render_texture(&mut world, [BIG, BIG]);
     let (camera, material) = camera_and_renderer(&mut world, "camera");

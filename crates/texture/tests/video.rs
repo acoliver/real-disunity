@@ -14,8 +14,15 @@ struct PanicAfterHeader {
 
 impl Read for PanicAfterHeader {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        if self.bytes.position() >= 32 && self.panic_on_frame.load(Ordering::Acquire) {
+        let position = self.bytes.position();
+        if position >= 32 && self.panic_on_frame.load(Ordering::Acquire) {
             panic!("injected frame read panic");
+        }
+        if position < 32 {
+            let header_bytes = (32 - position) as usize;
+            return self
+                .bytes
+                .read(&mut buffer[..buffer.len().min(header_bytes)]);
         }
         self.bytes.read(buffer)
     }

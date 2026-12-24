@@ -209,6 +209,7 @@ pub struct GameResources {
     authority: SubmissionAuthority,
     store: Arc<parking_lot::RwLock<Store>>,
     shared: SharedTextures,
+    targets: Arc<parking_lot::RwLock<Option<Arc<super::targets::TargetStore>>>>,
     runtime: Arc<parking_lot::RwLock<ProgramRuntime>>,
 }
 
@@ -242,6 +243,7 @@ impl GameResources {
             authority: authority.clone(),
             store: Arc::default(),
             shared,
+            targets: Arc::default(),
             runtime: Arc::new(parking_lot::RwLock::new(runtime)),
         }
     }
@@ -277,6 +279,19 @@ impl GameResources {
     /// Names this factory's store in the engine's records of who holds a shared resource.
     pub(super) fn id(&self) -> u64 {
         self.id
+    }
+
+    pub(super) fn install_target_store(&self, targets: Arc<super::targets::TargetStore>) {
+        *self.targets.write() = Some(targets);
+    }
+
+    pub(super) fn owns_target_texture(&self, texture: &wgpu::Texture) -> bool {
+        self.targets.read().as_ref().is_some_and(|targets| {
+            targets
+                .imports()
+                .iter()
+                .any(|(target, _)| *target == texture)
+        })
     }
 
     /// Bytes of the declared buffers and textures.
@@ -721,6 +736,8 @@ impl GameResources {
 #[cfg(test)]
 #[path = "allocation_tests.rs"]
 mod allocation_tests;
+#[path = "uniforms.rs"]
+mod uniforms;
 #[path = "resource_work.rs"]
 mod work;
 pub use work::{

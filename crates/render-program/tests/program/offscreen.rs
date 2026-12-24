@@ -30,6 +30,8 @@ mod multiple_targets;
 mod plan_bench;
 mod procedural;
 mod raster_override;
+mod rekeyed_frames;
+mod replay_output;
 mod resample;
 mod resolve;
 mod retained_planning;

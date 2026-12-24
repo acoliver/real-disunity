@@ -2,17 +2,17 @@
 //!
 //! A mesh, procedural or list draw reads the view the script set up last, and building that layer
 //! costs several matrix inverses and a dozen named values. The layer depends on the view and
-//! projection, the size of the bound target, the camera's orthographic half height and whether it
-//! draws to a texture or the screen, so it is built once for each distinct set of those and the
-//! draws after it hold the same allocation. A build packs the view's global blocks once for each
-//! allocation, which is what makes the sharing matter downstream.
+//! projection, the size of the bound target and the camera's orthographic half height, so it is
+//! built once for each distinct set of those and the draws after it hold the same allocation. A
+//! build packs the view's global blocks once for each allocation, which is what makes the sharing
+//! matter downstream.
 
 use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
 use worldrunner_render_program::layers::PropertyLayer;
 
-use super::super::builtins::{ProjectionTarget, view_layer};
+use super::super::builtins::view_layer;
 use super::super::frame::{Mapper, Skip, fills_target};
 use super::CameraSetup;
 
@@ -23,7 +23,6 @@ struct ViewInputs {
     projection: Mat4,
     size: Option<[u32; 2]>,
     half_height: Option<f32>,
-    destination: ProjectionTarget,
 }
 
 impl ViewInputs {
@@ -33,18 +32,11 @@ impl ViewInputs {
             projection: setup.projection,
             size,
             half_height: setup.half_height,
-            destination: setup.destination,
         }
     }
 
     fn build(&self) -> PropertyLayer {
-        view_layer(
-            &self.view,
-            &self.projection,
-            self.size,
-            self.half_height,
-            self.destination,
-        )
+        view_layer(&self.view, &self.projection, self.size, self.half_height)
     }
 }
 

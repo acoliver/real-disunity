@@ -5,6 +5,10 @@
 mod accounting;
 #[path = "game_passes/before_post.rs"]
 mod before_post;
+#[path = "game_passes/box_copy.rs"]
+mod box_copy;
+#[path = "game_passes/box_copy_game.rs"]
+mod box_copy_game;
 #[path = "game_passes/common.rs"]
 mod common;
 #[path = "game_passes/composition.rs"]
@@ -13,6 +17,12 @@ mod composition;
 mod compute;
 #[path = "game_passes/declaring.rs"]
 mod declaring;
+#[path = "game_passes/draw_admission.rs"]
+mod draw_admission;
+#[path = "game_passes/draw_entry_refusals.rs"]
+mod draw_entry_refusals;
+#[path = "game_passes/draw_import_refusals.rs"]
+mod draw_import_refusals;
 #[path = "game_passes/environment.rs"]
 mod environment;
 #[path = "game_passes/fixture.rs"]
@@ -63,6 +73,8 @@ mod prefix_loads;
 mod prefix_state;
 #[path = "game_passes/prepared.rs"]
 mod prepared;
+#[path = "game_passes/prepared_draw.rs"]
+mod prepared_draw;
 #[path = "game_passes/pyramid_model.rs"]
 mod pyramid_model;
 #[path = "game_passes/refusals.rs"]
@@ -103,3 +115,6 @@ mod terrain_lender;
 mod transfer_readback;
 #[path = "game_passes/window_readback.rs"]
 mod window_readback;
+
+#[path = "game_passes/box_copy_depth.rs"]
+mod box_copy_depth;

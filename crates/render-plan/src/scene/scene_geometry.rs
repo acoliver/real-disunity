@@ -69,6 +69,10 @@ impl SceneGeometry {
         &self.meshes
     }
 
+    pub(crate) fn shared_meshes(&self) -> std::sync::Arc<Vec<SceneMesh>> {
+        self.meshes.clone()
+    }
+
     /// Returns reusable skeleton resources.
     #[must_use]
     pub fn skeletons(&self) -> &[SceneSkeleton] {

@@ -94,8 +94,7 @@ pub(crate) fn project_named(
     axes: &std::collections::BTreeMap<AxisId, InputAxis>,
     elapsed: crate::TimeSpan,
 ) {
-    // Input projection intervals are bounded by the clock's finite frame duration.
-    let seconds = std::time::Duration::from_secs_f64(elapsed.seconds()).as_secs_f32();
+    let seconds = elapsed.seconds_f32();
     for (&id, axis) in axes {
         let raw = axis.raw(view.axes.get(&id).copied().unwrap_or(0.0));
         let previous = view.smoothed.get(&id).copied().unwrap_or(0.0);

@@ -396,10 +396,14 @@ mod tests {
                 field("build").is_some_and(|seconds| seconds >= 0.005),
                 "ordered graphics build missing from update: {line}"
             );
-            assert!(phases[3] >= Duration::from_millis(5));
-            // The 5 ms build belongs to render; "other" only holds the profiler's own
-            // bookkeeping, whose wall time varies on a loaded machine.
-            assert!(phases[5] < Duration::from_millis(5), "{line}");
+            let span = |stage: &str| update.rows.iter().find(|row| row.stage == stage).unwrap();
+            let offer = span("offscreen_offer");
+            let build = span("build");
+            assert!(build.exclusive >= Duration::from_millis(5));
+            assert_eq!(offer.exclusive + build.exclusive, offer.duration);
+            assert_eq!(phases[3], offer.duration, "{line}");
+            // Time outside the offer can include an arbitrary scheduling delay.
+            assert_eq!(offer.duration + phases[5], update.total, "{line}");
             assert_eq!(phases[0], phases[1..].iter().sum());
         })
         .unwrap();

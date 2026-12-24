@@ -93,6 +93,12 @@ impl TimeSpan {
     pub fn seconds(self) -> f64 {
         self.num as f64 / self.den as f64
     }
+    /// The rate multiplier of physics and axis smoothing. It comes straight from the fraction:
+    /// a `Duration` would round a short span to whole nanoseconds.
+    #[allow(clippy::cast_possible_truncation)]
+    pub(crate) fn seconds_f32(self) -> f32 {
+        self.seconds() as f32
+    }
 }
 impl PartialOrd for TimeSpan {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {

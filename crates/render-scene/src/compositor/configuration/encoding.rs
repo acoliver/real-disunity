@@ -1,5 +1,6 @@
 //! Stock-only operations, without allocation-changing access to the renderer.
 use super::{ConfiguredFrameRenderer, FrameRenderer};
+use crate::compositor::snapshot_capture::ComposedCapture;
 use crate::compositor::{FrameInput, PassPlan};
 use worldrunner_render_post::{BorrowedFeature, FrameError, PostError};
 #[cfg(test)]
@@ -235,21 +236,23 @@ impl FrameEncoding<'_> {
         self.0.encode_authored_frame(
             device,
             encoder,
-            PassPlan {
-                passes: &passes,
-                views: &views,
-            },
-            offscreen.as_ref(),
-            &mut [BorrowedFeature {
-                declaration,
-                prepared: &mut stock,
-            }],
-            &super::super::ComposedFrameInput {
-                frame: FrameInput {
-                    uniform: frame,
-                    shadow: None,
+            ComposedCapture {
+                plan: PassPlan {
+                    passes: &passes,
+                    views: &views,
                 },
-                mesh_alpha: Some(mesh_alpha),
+                program: offscreen.as_ref(),
+                features: &mut [BorrowedFeature {
+                    declaration,
+                    prepared: &mut stock,
+                }],
+                input: &super::super::ComposedFrameInput {
+                    frame: FrameInput {
+                        uniform: frame,
+                        shadow: None,
+                    },
+                    mesh_alpha: Some(mesh_alpha),
+                },
             },
         )
     }

@@ -92,8 +92,15 @@ public sealed partial class Canvas
         set { var c = Read(); c.additional_shader_channels = (uint)value; Write(c); }
     }
 
-    /// <summary>Pixels per world unit for sprites on this canvas. Stored; layout does not read it.</summary>
-    public float referencePixelsPerUnit { get => Read().reference_pixels_per_unit; set { var c = Read(); c.reference_pixels_per_unit = value; Write(c); } }
+    /// <summary>
+    /// The sprite pixels per unit that images on this canvas size their borders by. A nested canvas reads its root's
+    /// value; a value set on it is stored and takes effect while the canvas is a root.
+    /// </summary>
+    public float referencePixelsPerUnit
+    {
+        get => rootCanvas.Read().reference_pixels_per_unit;
+        set { var c = Read(); c.reference_pixels_per_unit = value; Write(c); }
+    }
 
     /// <summary>The root canvas camera. The setter configures this canvas for use as a root.</summary>
     /// <exception cref="NotSupportedException">Set to null on a ScreenSpaceCamera canvas, which cannot draw without a camera.</exception>

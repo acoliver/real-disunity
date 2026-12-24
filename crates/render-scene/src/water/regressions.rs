@@ -263,14 +263,13 @@ fn assert_only_producer(
         context.device(),
         &mut snapshots,
         SnapshotFrame {
-            raw: true,
             config,
             uniform: frame,
             slot: 0,
         },
         plan,
         &opaque,
-        planning::snapshot_request(&[ResourceRef::new(name)], false, false),
+        planning::snapshot_request(&[ResourceRef::new(name)]),
     )
     .unwrap();
     let declaration = plan.drawing.unwrap().declaration;

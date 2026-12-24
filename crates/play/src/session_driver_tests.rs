@@ -16,6 +16,17 @@ fn drive_until(
     limit: Duration,
     feed: impl FnOnce(mpsc::Sender<SessionCommand>, mpsc::Receiver<SessionResult>) + Send + 'static,
 ) -> Result<(), PlayError> {
+    drive_prepared(fixture, waiting_generation, limit, |_| {}, feed)
+}
+
+/// Like [`drive_until`], and calls `prepare` on the run before the loop starts.
+fn drive_prepared(
+    fixture: &str,
+    waiting_generation: Option<u64>,
+    limit: Duration,
+    prepare: impl FnOnce(&mut worldrunner_scene_viewer::WindowlessRetained<'_>),
+    feed: impl FnOnce(mpsc::Sender<SessionCommand>, mpsc::Receiver<SessionResult>) + Send + 'static,
+) -> Result<(), PlayError> {
     let _turn = fixture_turn();
     let (prepared, _data) = prepared(fixture);
     let (viewer, driver, shared) =
@@ -30,6 +41,7 @@ fn drive_until(
     let mut run = viewer
         .windowless(&mut session_driver, Some(shared))
         .unwrap();
+    prepare(&mut run);
     let feeder = std::thread::spawn(move || feed(commands, results));
     let result = drive_session(&mut run, &fence, &progress_flag, limit);
     feeder.join().unwrap();
@@ -55,6 +67,23 @@ fn a_waiting_generation_that_never_publishes_expires_the_watchdog() {
     .unwrap_err();
     assert!(error.to_string().contains("submitted no frame"), "{error}");
     assert!(error.to_string().contains("400ms"), "{error}");
+}
+
+#[test]
+fn a_session_whose_frame_slots_are_all_taken_polls_until_one_is_free() {
+    // Nothing else polls the device here, so without a poll from the loop no slot comes free.
+    let result = drive_prepared(
+        "session-ui.fixture",
+        None,
+        Duration::from_secs(10),
+        |run| run.fill_frame_slots().unwrap(),
+        |commands, results| {
+            commands.send(SessionCommand::Quit).unwrap();
+            // Outlasts the watchdog, so that a stuck loop reports its own error.
+            let _ = results.recv_timeout(Duration::from_secs(20));
+        },
+    );
+    result.unwrap();
 }
 
 #[test]

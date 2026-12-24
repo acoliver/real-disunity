@@ -30,6 +30,8 @@ use worldrunner_render_post::ResourceRef;
 pub enum TargetExtent {
     /// The frame's raster extent, which follows every frame resize.
     Frame,
+    /// Half the frame's raster extent, rounded up per axis, which follows every frame resize.
+    HalfFrame,
     /// A fixed extent in texels, whatever the frame does.
     Fixed([u32; 2]),
 }
@@ -151,6 +153,7 @@ impl TargetDeclaration {
     pub(super) fn extent_in(&self, frame: [u32; 2]) -> [u32; 2] {
         match self.extent {
             TargetExtent::Frame => frame,
+            TargetExtent::HalfFrame => [frame[0].div_ceil(2), frame[1].div_ceil(2)],
             TargetExtent::Fixed(extent) => extent,
         }
     }

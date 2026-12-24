@@ -48,6 +48,7 @@
 //! [`GamePlace`]: worldrunner_render_post::GamePlace
 //! [`GamePlace::AfterOpaqueSnapshots`]: worldrunner_render_post::GamePlace::AfterOpaqueSnapshots
 //! [`GamePlace::BeforePost`]: worldrunner_render_post::GamePlace::BeforePost
+mod box_copy;
 mod camera;
 mod compute;
 mod declared_textures;
@@ -55,6 +56,7 @@ mod declared_textures;
 mod declaring;
 mod engine;
 mod environment;
+mod external;
 mod frame_start;
 mod lent;
 mod level_import;
@@ -62,6 +64,7 @@ mod occlusion;
 mod pass_target;
 mod plan;
 mod plan_memo;
+mod prepared_draw;
 mod registry;
 mod replacement;
 mod resources;
@@ -73,6 +76,11 @@ mod snapshots;
 mod targets;
 mod terrain;
 
+pub use box_copy::OpaqueBoxCopy;
+pub use box_copy::box_mean;
+pub use box_copy::device_depth_filterable;
+pub use box_copy::output_extent;
+pub use box_copy::replicated_grid;
 pub use camera::FrameCamera;
 pub use camera::FrameCameraHandle;
 pub use compute::GameComputeSpec;
@@ -104,6 +112,12 @@ pub use plan::GamePassSpec;
 pub(crate) use plan::place_after_prepass;
 pub use plan::prepass_writes_frame_depth;
 pub(crate) use plan::reconcile_loads;
+pub use prepared_draw::GameDraw;
+pub use prepared_draw::GameDrawGeometry;
+pub use prepared_draw::IndexDeclaration;
+pub use prepared_draw::IndexedGeometry;
+pub use prepared_draw::ReadyDraw;
+pub use prepared_draw::VertexInputDeclaration;
 pub use registry::GameBuild;
 pub use registry::GameFeatureFactory;
 pub use registry::GamePasses;
@@ -136,6 +150,7 @@ pub use scene_textures::FrameSceneTextureError;
 pub use scene_textures::FrameSceneTextures;
 pub use scene_textures::FrameSceneTexturesHandle;
 pub use scene_textures::FrameWaterNormalError;
+pub use scene_textures::SceneViewCache;
 pub use shadows::CascadeSelection;
 pub use shadows::FrameShadowHandle;
 pub use shadows::FrameShadows;

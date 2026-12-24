@@ -4,7 +4,7 @@
 //! as left out; a mesh renderer is placed at its own object.
 
 use glam::{Mat4, Quat, Vec3};
-use worldrunner_world_simulation::graphics::{OffscreenWork, RendererMesh};
+use worldrunner_world_simulation::graphics::{OffscreenWork, RendererMesh, RendererView};
 use worldrunner_world_simulation::presentation::{Camera, mesh_objects::extract_mesh_objects};
 use worldrunner_world_simulation::{
     ComponentDesc, LocalTransform, MeshFilter, MeshRenderer, ObjectHandle, ParentSpace,
@@ -315,4 +315,78 @@ fn the_presentation_list_places_a_mesh_renderer_below_an_animator_at_itself() {
         .unwrap();
     let placed = listed_matrix(&world, held).expect("the mesh renderer is listed");
     assert!(same_matrix(placed, in_view_basis(&world, held)));
+}
+
+/// The one renderer a fresh camera of the frame draws.
+fn only_view(world: &mut World) -> RendererView {
+    let snapshot = drawn(world);
+    let [view] = &snapshot.renderers[..] else {
+        panic!("one renderer: {:?}", snapshot.renderers)
+    };
+    view.clone()
+}
+
+/// An object at (1, 2, 3) to serve as a root bone, and a bind pose of distinct values.
+fn bone_and_pose(world: &mut World) -> (SkinRoot, [f32; 16]) {
+    let bone = child(world, None, (Vec3::new(1.0, 2.0, 3.0), Quat::IDENTITY));
+    let bind_pose = [
+        1.0, 2.0, 3.0, 0.0, 4.0, 5.0, 6.0, 0.0, 7.0, 8.0, 10.0, 0.0, 11.0, 12.0, 13.0, 1.0,
+    ];
+    let placed = [
+        1.0, 2.0, 3.0, 0.0, 4.0, 5.0, 6.0, 0.0, 7.0, 8.0, 10.0, 0.0, 12.0, 14.0, 16.0, 1.0,
+    ];
+    (SkinRoot { bone, bind_pose }, placed)
+}
+
+#[test]
+fn a_mesh_renderer_replaced_by_a_skinned_one_is_viewed_as_the_new_one() {
+    let mut world = world();
+    let (root, placed) = bone_and_pose(&mut world);
+    let used = shader(&mut world, "skin");
+    let held = material(&mut world, used);
+    let body = child(&mut world, None, (Vec3::ZERO, Quat::IDENTITY));
+    let filter = MeshFilter {
+        mesh: 3,
+        drawn_mesh: MESH,
+    };
+    world
+        .add_component(body, ComponentDesc::MeshFilter(filter))
+        .unwrap();
+    let component = world
+        .add_component(body, ComponentDesc::MeshRenderer(MeshRenderer::default()))
+        .unwrap();
+    assert_eq!(only_view(&mut world).mesh, RendererMesh::Asset(MESH));
+
+    let mut skinned = MeshRenderer::of_kind(RendererKind::Skinned);
+    skinned.shadow_casting_mode = 2;
+    skinned.rendering_layer_mask = 0xF0F0;
+    skinned.sorting_order = 42;
+    skinned.material_count = 1;
+    skinned.slot_materials = vec![Some(held)];
+    skinned.render_queue = Some(2450);
+    skinned.skin = SkinBinding {
+        drawn_mesh: 5,
+        root: Some(root),
+    };
+    world
+        .set_component(component, ComponentDesc::MeshRenderer(skinned.clone()))
+        .unwrap();
+    let view = only_view(&mut world);
+    assert_eq!(view.mesh, RendererMesh::Asset(5));
+    assert!(
+        same_matrix(view.local_to_world, placed),
+        "{:?} against {placed:?}",
+        view.local_to_world
+    );
+    assert_eq!(view.materials, [Some(held)]);
+    assert_eq!(view.shadow_casting_mode, 2);
+    assert_eq!(view.rendering_layer_mask, 0xF0F0);
+    assert_eq!(view.sorting_order, 42);
+    assert_eq!(view.render_queue, Some(2450));
+
+    skinned.switches.force_rendering_off = true;
+    world
+        .set_component(component, ComponentDesc::MeshRenderer(skinned))
+        .unwrap();
+    assert!(drawn(&mut world).renderers.is_empty(), "forced off");
 }

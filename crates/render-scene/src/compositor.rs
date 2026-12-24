@@ -1,6 +1,7 @@
 //! Stock composition uses the same feature and attachment boundary as external draws.
 mod capture;
 mod contours;
+mod snapshot_resize;
 pub(crate) use contours::{ContourEncoding, ContourScene};
 #[cfg(all(test, feature = "test-support"))]
 mod overlay_pass_state_gpu_tests;
@@ -35,8 +36,10 @@ mod game_screen_tests;
 pub use game_screen::GameScreenComposite;
 pub use game_screen_sampling::SamplingRefusal as GameScreenSamplingRefusal;
 mod game_screen_frame;
+pub(crate) mod snapshot_capture;
 pub use game_screen_frame::GameScreenFrame;
 pub use game_screen_frame::GameScreenPass;
+pub use snapshot_capture::SceneCapture;
 mod hdr;
 pub(crate) mod offscreen;
 mod output;
@@ -112,6 +115,8 @@ pub use game::GameBufferDeclaration;
 pub use game::GameBufferUsage;
 pub use game::GameBuild;
 pub use game::GameComputeSpec;
+pub use game::GameDraw;
+pub use game::GameDrawGeometry;
 pub use game::GameFeatureFactory;
 pub use game::GameLevel;
 pub use game::GamePassSpec;
@@ -128,15 +133,20 @@ pub use game::GameWindowDeclaration;
 pub use game::GameWindowRead;
 pub use game::GameWindowReadback;
 pub use game::GameWindowRequest;
+pub use game::IndexDeclaration;
+pub use game::IndexedGeometry;
 pub use game::LayerShape;
 pub use game::LevelAccess;
 pub use game::MAX_WINDOW_SLOTS;
 pub use game::OcclusionDepth;
+pub use game::OpaqueBoxCopy;
 pub use game::PassTarget;
 pub use game::PostWaterDepth;
+pub use game::ReadyDraw;
 pub use game::RouteHandle;
 pub use game::SampledMatch;
 pub use game::SceneMeshSlot;
+pub use game::SceneViewCache;
 pub use game::ShadowCascade;
 pub use game::SnapshotImage;
 pub use game::SnapshotReads;
@@ -147,11 +157,16 @@ pub use game::TargetExtent;
 pub use game::TargetLifetime;
 pub use game::TerrainMaterialArrayError;
 pub use game::TerrainMaterialChannel;
+pub use game::VertexInputDeclaration;
 pub use game::WINDOW_FORMATS;
 pub use game::WindowReadbackError;
+pub use game::box_mean;
 #[cfg(test)]
 pub(crate) use game::declaring_stock;
+pub use game::device_depth_filterable;
+pub use game::output_extent;
 pub use game::prepass_writes_frame_depth;
+pub use game::replicated_grid;
 #[cfg(test)]
 pub(crate) use game::terrain_probe;
 pub use output::FrameProfile;
@@ -232,6 +247,8 @@ pub struct FrameRenderer {
     game_terrain: FrameTerrainHandle,
     /// Where every route lends the scene's resident textures to the game's features.
     game_textures: game::FrameSceneTexturesHandle,
+    capture_state: snapshot_capture::CaptureState,
+    capture_retained: Vec<(usize, crate::water::planning::SnapshotRequest)>,
 }
 impl std::fmt::Debug for FrameRenderer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -239,6 +256,10 @@ impl std::fmt::Debug for FrameRenderer {
     }
 }
 impl FrameRenderer {
+    pub(crate) fn snapshot_overlay_depth(&self) -> bool {
+        self.overlay.needs_depth()
+    }
+
     pub fn set_clear_color(&mut self, color: wgpu::Color) -> Result<(), PostError> {
         validate_clear(color)?;
         self.clear_color = color;
@@ -260,6 +281,7 @@ impl FrameRenderer {
     }
     /// Select the host's admitted frame slot before preparing any features.
     pub fn select_frame_slot(&mut self, slot: usize) {
+        self.capture_state.spend();
         self.chain.select_frame_slot(slot);
         self.frame_slot = slot;
         self.snapshot_ready.write()[slot] = crate::water::planning::SnapshotRequest::default();
@@ -315,6 +337,8 @@ impl FrameRenderer {
             game_camera: FrameCameraHandle::default(),
             game_terrain: FrameTerrainHandle::default(),
             game_textures: game::FrameSceneTexturesHandle::default(),
+            capture_state: snapshot_capture::CaptureState::Idle,
+            capture_retained: Vec::new(),
             water: None,
             water_state: std::sync::Arc::default(),
             snapshots: None,
@@ -428,7 +452,7 @@ impl FrameRenderer {
         let water =
             crate::water::Water::new(device, authority, self.targets().config(), settings, stock)?;
         *self.snapshot_ready.write() = Default::default();
-        self.snapshots = Some(water.snapshots.clone());
+        snapshot_resize::adopt_water_banks(self, &water, device);
         self.register_water(device)?;
         self.water = Some(water);
         Ok(())
@@ -453,7 +477,7 @@ impl FrameRenderer {
             .as_ref()
             .filter(|_| {
                 self.snapshot_ready.read()[self.frame_slot].color
-                    && self.snapshot_ready.read()[self.frame_slot].depth
+                    && self.snapshot_ready.read()[self.frame_slot].depths.linear
             })
             .map(|snapshots| {
                 let snapshot = &snapshots[self.frame_slot];
@@ -472,7 +496,11 @@ impl FrameRenderer {
     pub fn post_water_depth(&self) -> Option<wgpu::TextureView> {
         self.snapshots
             .as_ref()
-            .filter(|_| self.snapshot_ready.read()[self.frame_slot].final_depth)
+            .filter(|_| {
+                self.snapshot_ready.read()[self.frame_slot]
+                    .depths
+                    .post_water
+            })
             .map(|snapshots| {
                 snapshots[self.frame_slot]
                     .final_depth()
@@ -488,6 +516,7 @@ impl FrameRenderer {
         device: &wgpu::Device,
         size: [u32; 2],
     ) -> Result<bool, worldrunner_render_post::PostError> {
+        self.capture_state.spend();
         let config = FrameConfig {
             size,
             ..self.targets().config()
@@ -528,30 +557,45 @@ impl FrameRenderer {
                 None
             };
         let changed = self.chain.resize(device, size)?;
+        self.update_resized_state(device, changed, replacement, water, reflection);
+        Ok(changed)
+    }
+
+    fn update_resized_state(
+        &mut self,
+        device: &wgpu::Device,
+        changed: bool,
+        replacement: Option<crate::scene_metadata::SceneMetadata>,
+        water: Option<crate::water::Water>,
+        reflection: Option<crate::ssr::Ssr>,
+    ) {
         if let Some(reflection) = reflection {
             self.ssr = Some(reflection);
         }
-        if let Some(water) = water {
-            self.snapshots = Some(water.snapshots.clone());
-            self.water = Some(water);
-        } else if changed && self.snapshots.is_some() {
-            let config = self.targets().config();
-            self.snapshots = self
-                .snapshots
-                .as_ref()
-                .map(|banks| resized_banks(banks, device, config));
-        }
         if changed {
-            self.ensure_game_snapshots(device);
+            let config = self.targets().config();
+            if let Some(water) = water {
+                snapshot_resize::adopt_water_banks(self, &water, device);
+                self.water = Some(water);
+            } else {
+                self.snapshots = self
+                    .snapshots
+                    .as_ref()
+                    .map(|banks| snapshot_resize::resized_banks(banks, device, config));
+            }
+            self.ensure_snapshots(device, crate::water::planning::SnapshotRequest::default());
             *self.snapshot_ready.write() = Default::default();
             self.reset_temporal_history();
+        } else if let Some(water) = water {
+            snapshot_resize::adopt_water_banks(self, &water, device);
+            self.water = Some(water);
         }
         if let Some(replacement) = replacement {
             self.ssao = Some(replacement);
         }
         self.share_metadata_depth(device);
-        Ok(changed)
     }
+
     pub fn encode_output(
         &self,
         encoder: &mut wgpu::CommandEncoder,
@@ -617,7 +661,11 @@ impl FrameRenderer {
         device: &wgpu::Device,
         feature: Box<dyn worldrunner_render_post::FrameFeature>,
     ) -> Result<worldrunner_render_post::FeatureId, FrameError> {
-        self.chain.register(device, feature)
+        let index = self.chain.registered_feature_count();
+        let reads = snapshot_capture::declaration_request(&feature.declare());
+        let id = self.chain.register(device, feature)?;
+        self.capture_retained.push((index, reads));
+        Ok(id)
     }
     fn set_water_input(
         &mut self,
@@ -665,81 +713,7 @@ impl FrameRenderer {
         self.water_state.write().input = input;
         Ok(())
     }
-    fn encode_composed_frame(
-        &mut self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        plan: PassPlan<'_>,
-        program: Option<&worldrunner_render_program::offscreen::AdmittedOffscreen>,
-        features: &mut [BorrowedFeature<'_>],
-        input: &ComposedFrameInput<'_>,
-    ) -> Result<(), FrameError> {
-        let config = self.targets().config();
-        let frame = &input.frame.uniform;
-        let shadow = input.frame.shadow;
-        self.game_camera
-            .set(&FrameCamera::of(frame, self.frame_slot));
-        self.validate_environment_conventions(frame.specular_convention)?;
-        let listed = self.with_prefix_prepass(encoder, plan)?;
-        let PassPlan { passes, views } = listed
-            .as_ref()
-            .map_or(plan, depth_prefix::ListedPlan::as_plan);
-        worldrunner_render_gpu::submission::Publications::for_encoder(encoder)?;
-        self.publish_game_inputs();
-        let opaque = pass_plan::OpaqueRouting::new(passes, input.mesh_alpha);
-        self.set_water_input(frame, shadow, encoder, &opaque)?;
-        let declarations: Vec<_> = features
-            .iter()
-            .map(|feature| feature.declaration.clone())
-            .collect();
-        let environment = stock_plan::Environment {
-            config,
-            frame: *frame,
-            slot: self.frame_slot,
-            ssao: self.ssao.as_ref(),
-            ssr: self.ssr.as_ref(),
-            raw: self.configured_mesh_alpha.is_none(),
-            water: self.game.replaces.stock_water(self.water.as_ref()),
-            velocity: self.chain.targets().velocity_texture().cloned(),
-            ssao_requested: self.ssao_requested,
-            ssr_requested: self.ssr_requested,
-            deferred: stock_plan::shape::DeferredShape::from_passes(opaque.passes),
-            overlay_depth: self.overlay.needs_depth(),
-            shadow: shadow.is_some(),
-        };
-        let authored = stock_plan::Authored {
-            opaque,
-            views,
-            features: &declarations,
-        };
-        let parts = stock_plan::Parts {
-            cache: &self.plan_cache,
-            chain: &mut self.chain,
-            snapshots: &mut self.snapshots,
-            overlay: &mut self.overlay,
-        };
-        let mut planned = stock_plan::plan_frame(device, parts, &environment, &authored)?;
-        let (schedule, views) = (planned.schedule.clone(), planned.views.clone());
-        let views = views.as_slice();
-        self.publish_game_snapshots(schedule.request);
-        {
-            let mut combined = planned.features(features);
-            frozen::encode_frozen_plan(
-                &mut self.chain,
-                device,
-                encoder,
-                &worldrunner_render_post::FramePlan {
-                    entries: offscreen::authored_entries(program, &schedule.passes),
-                    views,
-                    requested: &[],
-                },
-                &mut combined,
-            )?;
-        }
-        self.record_game_work(encoder)?;
-        self.publish_snapshots(encoder, schedule.request);
-        self.stage_temporal_history(encoder, frame)
-    }
+
     fn publish_snapshots(
         &self,
         encoder: &wgpu::CommandEncoder,
@@ -781,15 +755,6 @@ impl FrameRenderer {
         )?;
         self.record_game_work(encoder)
     }
-}
-
-/// The banks of a resized frame, each holding the depths it held before.
-fn resized_banks(
-    banks: &[crate::water::snapshots::Snapshots; 3],
-    device: &wgpu::Device,
-    config: FrameConfig,
-) -> [crate::water::snapshots::Snapshots; 3] {
-    banks.each_ref().map(|bank| bank.resized(device, config))
 }
 
 pub(crate) fn attachment_resource(
@@ -850,3 +815,5 @@ mod test_hooks;
 
 #[cfg(test)]
 mod procedural_tests;
+#[cfg(test)]
+mod snapshot_exact_tests;

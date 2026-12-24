@@ -45,16 +45,19 @@ impl PassTarget {
     ) -> Result<SampledMatch, FrameError> {
         let reads = context.sampled_reads(self.entry())?;
         let mut current = true;
-        for (semantic, layer) in binds {
-            let cells: Vec<&SampledRead> = reads
-                .iter()
-                .filter(|read| same_layer(read.resource(), *layer))
-                .collect();
-            if cells.is_empty() {
-                let why =
-                    format!("binding {semantic} names {layer:?}, which the pass does not read");
-                return Err(refusal(program, self.entry(), &why));
+        for (index, (semantic, _)) in binds.iter().enumerate() {
+            if binds[..index].iter().any(|(seen, _)| seen == semantic) {
+                continue;
             }
+            let mapped: Vec<_> = binds
+                .iter()
+                .filter(|(candidate, _)| candidate == semantic)
+                .map(|(_, layer)| *layer)
+                .collect();
+            let Some(cells) = mapped_cells(reads, &mapped) else {
+                let why = format!("binding {semantic} names a layer the pass does not read");
+                return Err(refusal(program, self.entry(), &why));
+            };
             let lent = draw.imported_texture(semantic).ok_or_else(|| {
                 let why = format!("no import of the draw lends a texture for binding {semantic}");
                 refusal(program, self.entry(), &why)
@@ -122,20 +125,95 @@ fn same_layer(read: ResourceRef, layer: ResourceRef) -> bool {
     read.name == layer.name && read.layer == layer.layer
 }
 
-/// Whether `lent` covers exactly the subresources of `cells`, which are the mips the pass reads
-/// of one layer, of the texture the frame holds for them, through a 2D view.
-fn lends_exactly(lent: &ImportedTexture, cells: &[&SampledRead]) -> bool {
-    let range = &lent.range;
-    let layer = cells[0].resource().layer;
-    let same_texture = cells.iter().all(|cell| cell.texture() == &lent.texture);
-    let mips_covered = usize::try_from(range.mips.end - range.mips.start)
-        .is_ok_and(|count| count == cells.len())
-        && cells
+pub(super) fn mapped_cells<'a>(
+    reads: &'a [SampledRead],
+    mapped: &[ResourceRef],
+) -> Option<Vec<&'a SampledRead>> {
+    let cells: Vec<_> = reads
+        .iter()
+        .filter(|read| {
+            mapped
+                .iter()
+                .any(|layer| same_layer(read.resource(), *layer))
+        })
+        .collect();
+    (!cells.is_empty()
+        && mapped
             .iter()
-            .all(|cell| range.mips.contains(&cell.resource().mip));
-    same_texture
-        && mips_covered
-        && range.layers == (layer..layer + 1)
+            .all(|layer| reads.iter().any(|read| same_layer(read.resource(), *layer))))
+    .then_some(cells)
+}
+
+/// Whether `lent` covers exactly the mips and layers represented by `cells`.
+pub(super) fn lends_exactly(lent: &ImportedTexture, cells: &[&SampledRead]) -> bool {
+    let Some(first) = cells.first() else {
+        return false;
+    };
+    let (min_mip, max_mip, min_layer, max_layer) = cells.iter().fold(
+        (u32::MAX, 0, u32::MAX, 0),
+        |(min_mip, max_mip, min_layer, max_layer), cell| {
+            let resource = cell.resource();
+            (
+                min_mip.min(resource.mip),
+                max_mip.max(resource.mip),
+                min_layer.min(resource.layer),
+                max_layer.max(resource.layer),
+            )
+        },
+    );
+    let layer_count = max_layer - min_layer + 1;
+    let range = &lent.range;
+    let expected_mips = min_mip..max_mip.saturating_add(1);
+    let expected_layers = min_layer..max_layer.saturating_add(1);
+    cells.iter().all(|cell| cell.texture() == &lent.texture)
+        && range.mips == expected_mips
+        && range.layers == expected_layers
+        && covers_every_cell(cells, range.mips.clone(), range.layers.clone())
         && range.aspect == wgpu::TextureAspect::All
-        && lent.dimension == wgpu::TextureViewDimension::D2
+        && if layer_count == 1 {
+            lent.dimension == wgpu::TextureViewDimension::D2
+        } else {
+            lent.dimension == wgpu::TextureViewDimension::D2Array
+        }
+        && first.texture() == &lent.texture
+}
+
+fn covers_every_cell(
+    cells: &[&SampledRead],
+    mips: std::ops::Range<u32>,
+    layers: std::ops::Range<u32>,
+) -> bool {
+    let coordinates: Vec<_> = cells
+        .iter()
+        .map(|cell| (cell.resource().mip, cell.resource().layer))
+        .collect();
+    covers_grid(&coordinates, mips, layers)
+}
+
+fn covers_grid(
+    cells: &[(u32, u32)],
+    mips: std::ops::Range<u32>,
+    layers: std::ops::Range<u32>,
+) -> bool {
+    let count = (mips.end - mips.start).checked_mul(layers.end - layers.start);
+    count.is_some_and(|count| {
+        usize::try_from(count).ok() == Some(cells.len())
+            && mips.clone().all(|mip| {
+                layers
+                    .clone()
+                    .all(|layer| cells.iter().filter(|cell| **cell == (mip, layer)).count() == 1)
+            })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::covers_grid;
+
+    #[test]
+    fn sampled_range_requires_each_mip_layer_pair() {
+        assert!(!covers_grid(&[(0, 0), (1, 1)], 0..2, 0..2));
+        assert!(!covers_grid(&[(0, 0), (2, 0)], 0..3, 0..1));
+        assert!(covers_grid(&[(0, 0), (0, 1)], 0..1, 0..2));
+    }
 }

@@ -98,6 +98,14 @@ pub trait GameFeatureFactory: Send + Sync {
         SnapshotReads::NONE
     }
 
+    /// Reads selected for the capture of `slot`; fixed readers use the generation reservation.
+    ///
+    /// # Errors
+    /// Returns a preparation error when selecting reads fails.
+    fn capture_snapshot_reads(&self, _slot: usize) -> Result<SnapshotReads, FrameError> {
+        Ok(self.snapshot_reads())
+    }
+
     /// The stock surfaces this contribution's passes draw themselves. The default replaces
     /// nothing. When any factory of the inventory declares the terrain surface or the water, the
     /// renderer built from it draws neither in its stock frames, and the declaration holds for
@@ -326,39 +334,7 @@ impl GamePasses {
         renderer.game.engine = Some(engine.clone());
         let shared = SharedTextures::default();
         for factory in &self.factories {
-            let resources =
-                GameResources::new(context.device(), context.submission(), shared.clone());
-            renderer.game.resources.push(resources.clone());
-            let build = |targets: GameTargets| GameBuild {
-                context,
-                resources: resources.clone(),
-                frame,
-                targets: targets.with_snapshot_reads(factory.snapshot_reads()),
-                camera: renderer.game_camera.clone(),
-                terrain: renderer.game_terrain.clone(),
-                shadows: renderer.game.shadows.clone(),
-                occlusion: renderer.game.occlusion.clone(),
-                environment: renderer.game.environment.clone(),
-                scene_textures: renderer.game_textures.clone(),
-                scene_meshes: renderer.game.meshes.clone(),
-                engine: engine.charged_to(&resources),
-                snapshots: renderer.game.snapshots.clone(),
-            };
-            let prefix =
-                factory.build_depth_prefix(&build(GameTargets::for_depth_prefix(store.clone())))?;
-            let feature = factory.build(&build(GameTargets::new(store.clone())))?;
-            if let Some(prefix) = prefix {
-                renderer.chain.register_prefix(context.device(), prefix)?;
-                renderer.game.features += 1;
-            }
-            renderer.chain.register(
-                context.device(),
-                Box::new(Registered {
-                    feature,
-                    store: store.clone(),
-                }),
-            )?;
-            renderer.game.features += 1;
+            install_factory(renderer, context, factory, &store, &engine, &shared)?;
         }
         renderer.game.store = Some(store);
         renderer.game.snapshot_reads = self.snapshot_reads();
@@ -405,6 +381,60 @@ impl RouteHandle {
     }
 }
 
+/// Builds the features of one `factory` for the generation `store` belongs to and registers them
+/// on `renderer`.
+fn install_factory(
+    renderer: &mut FrameRenderer,
+    context: &GpuContext,
+    factory: &Arc<dyn GameFeatureFactory>,
+    store: &Arc<TargetStore>,
+    engine: &EngineConstants,
+    shared: &SharedTextures,
+) -> Result<(), PostError> {
+    let frame = renderer.targets().config();
+    let resources = GameResources::new(context.device(), context.submission(), shared.clone());
+    resources.install_target_store(store.clone());
+    renderer.game.resources.push(resources.clone());
+    let reservation = factory.snapshot_reads();
+    let build = |targets: GameTargets| GameBuild {
+        context,
+        resources: resources.clone(),
+        frame,
+        targets: targets.with_snapshot_reads(factory.snapshot_reads()),
+        camera: renderer.game_camera.clone(),
+        terrain: renderer.game_terrain.clone(),
+        shadows: renderer.game.shadows.clone(),
+        occlusion: renderer.game.occlusion.clone(),
+        environment: renderer.game.environment.clone(),
+        scene_textures: renderer.game_textures.clone(),
+        scene_meshes: renderer.game.meshes.clone(),
+        engine: engine.charged_to(&resources),
+        snapshots: renderer.game.snapshots.clone(),
+    };
+    let prefix =
+        factory.build_depth_prefix(&build(GameTargets::for_depth_prefix(store.clone())))?;
+    let feature = factory.build(&build(GameTargets::new(store.clone())))?;
+    if let Some(prefix) = prefix {
+        renderer.chain.register_prefix(context.device(), prefix)?;
+        renderer.game.features += 1;
+    }
+    let retained_index = renderer.chain.registered_feature_count();
+    renderer.chain.register(
+        context.device(),
+        Box::new(Registered {
+            feature,
+            store: store.clone(),
+        }),
+    )?;
+    renderer.game.features += 1;
+    renderer.game.factories.push(InstalledFactory {
+        factory: factory.clone(),
+        reservation,
+        retained_index,
+    });
+    Ok(())
+}
+
 /// What the game inventory installed on one renderer generation.
 #[derive(Default)]
 pub(crate) struct Installed {
@@ -438,6 +468,7 @@ pub(crate) struct Installed {
     /// The deferred route the inventory borrows G-buffer targets from, when one is
     /// registered on the renderer before the inventory installs.
     pub(crate) route: Option<RouteHandle>,
+    pub(crate) factories: Vec<InstalledFactory>,
 }
 
 /// A factory's feature as the chain holds it: the feature itself, plus the one thing the
@@ -445,6 +476,13 @@ pub(crate) struct Installed {
 struct Registered {
     feature: Box<dyn FrameFeature>,
     store: Arc<TargetStore>,
+}
+
+/// A conditional reader's immutable generation contract and retained feature index.
+pub(crate) struct InstalledFactory {
+    pub(crate) factory: Arc<dyn GameFeatureFactory>,
+    pub(crate) reservation: SnapshotReads,
+    pub(crate) retained_index: usize,
 }
 
 impl FrameFeature for Registered {

@@ -11,7 +11,7 @@ use worldrunner_world_simulation::graphics::GraphicsSnapshot;
 use crate::{DisunityHost, GpuFlush, HostError};
 
 /// The take's refusal as the host error an ABI call with the same refusal would give.
-fn refused(error: &AbiError) -> HostError {
+pub(crate) fn refused(error: &AbiError) -> HostError {
     HostError::Native {
         code: result_code::ERROR,
         reason: error.reason(),

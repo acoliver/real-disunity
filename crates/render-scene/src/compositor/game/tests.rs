@@ -420,7 +420,7 @@ mod resize_keeps_device_depth {
             .with(Arc::new(DepthReader))
             .install(&mut renderer, &context, None)
             .unwrap();
-        renderer.ensure_game_snapshots(device);
+        renderer.ensure_snapshots(device, crate::water::planning::SnapshotRequest::default());
         let owned = SnapshotStatistics {
             slots: 3,
             device_depth_slots: 3,

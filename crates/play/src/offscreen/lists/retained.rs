@@ -61,7 +61,7 @@ impl Mapper<'_> {
         {
             return None;
         }
-        if !self.candidates_match(&held, desc) {
+        if !self.candidates_match(held, desc) {
             return None;
         }
         if let RendererListDesc::Draw {

@@ -439,10 +439,11 @@ fn shrinking_drawn_passes_trim_positions_after_the_previous_pass_grace() {
         .position(|work| matches!(work, OffscreenWork::DrawRendererList { .. }))
         .unwrap();
     let draw = crowded.work[draw_position].clone();
-    crowded.work.make_mut().splice(
-        draw_position + 1..draw_position + 1,
-        (0..19).map(|_| draw.clone()),
-    );
+    let after_draw = draw_position + 1;
+    crowded
+        .work
+        .make_mut()
+        .splice(after_draw..after_draw, (0..19).map(|_| draw.clone()));
     let (short, _) = listed();
     let mut storage = FrameStorage::default();
     for snapshot in [&crowded, &short, &short] {
@@ -523,10 +524,10 @@ fn alternating_list_counts_keep_the_previous_long_positions() {
         .position(|work| matches!(work, OffscreenWork::DrawRendererList { .. }))
         .unwrap();
     let draw = many.work[draw_position].clone();
-    many.work.make_mut().splice(
-        draw_position + 1..draw_position + 1,
-        (0..2).map(|_| draw.clone()),
-    );
+    let after_draw = draw_position + 1;
+    many.work
+        .make_mut()
+        .splice(after_draw..after_draw, (0..2).map(|_| draw.clone()));
     let mut storage = FrameStorage::default();
     let first_long = adapt_with(&many, &mut storage);
     let retained = draw_lists(&first_long)[2].clone();
@@ -556,7 +557,6 @@ fn retained_list_counts_match_storage_after_mapping() {
     assert_eq!(adapted.report.retained_lists, 1);
     assert_eq!(adapted.report.retained_candidates, RENDERERS as usize);
     assert_eq!(adapted.report.retained_culls, 1);
-    let _drop_time = adapted.report.retained_drop_ns;
     storage.recycle(adapted.frame, adapted.placements);
 }
 
@@ -578,11 +578,11 @@ fn candidate_material_sequences_cover_empty_single_and_multiple_slots() {
     assert_eq!(held.candidates[1].materials.len(), 3);
     assert_eq!(held.candidates[2].materials.len(), 1);
     assert_eq!(held.materials.len(), 4);
-    let list = draw_lists(&first)[0].clone();
+    let drawn = draw_lists(&first)[0].clone();
     storage.recycle(first.frame, first.placements);
 
     let same = adapt_with(&current, &mut storage);
-    assert!(Arc::ptr_eq(&list, &draw_lists(&same)[0]));
+    assert!(Arc::ptr_eq(&drawn, &draw_lists(&same)[0]));
     storage.recycle(same.frame, same.placements);
 
     let mut edited = current.clone();
@@ -591,7 +591,7 @@ fn candidate_material_sequences_cover_empty_single_and_multiple_slots() {
     changed.generation += 1;
     *entry = Arc::new(changed);
     let refused = adapt_with(&edited, &mut storage);
-    assert!(!Arc::ptr_eq(&list, &draw_lists(&refused)[0]));
+    assert!(!Arc::ptr_eq(&drawn, &draw_lists(&refused)[0]));
     let cold = adapt_with(&edited, &mut FrameStorage::uncached());
     assert_eq!(
         super::canonical(&refused.frame),

@@ -270,7 +270,7 @@ pub struct ListReport {
 }
 
 impl Report {
-    pub(crate) fn record_retention(&mut self, counts: super::frame::storage::RetentionCounts) {
+    pub(crate) fn record_retention(&mut self, counts: &super::frame::storage::RetentionCounts) {
         self.retained_lists = counts.lists;
         self.retained_candidates = counts.candidates;
         self.retained_culls = counts.culls;

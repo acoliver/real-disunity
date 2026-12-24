@@ -286,7 +286,7 @@ impl<'a> Mapper<'a> {
         ] = self.light_memo.counts();
         self.storage.kept.finish();
         self.report
-            .record_retention(self.storage.finish_retention());
+            .record_retention(&self.storage.finish_retention());
         self.storage.discard_unwritten(&mut self.frame);
         if self.storage.log_counts {
             self.log_drain_counts();

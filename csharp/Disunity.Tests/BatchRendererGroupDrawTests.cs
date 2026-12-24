@@ -28,6 +28,7 @@ internal static unsafe class BatchRendererGroupDrawTests
         public byte Layer;
         public int Calls;
         public Plane[] SeenPlanes = [];
+        public readonly List<Plane[]> SeenPlaneSets = [];
         public BatchCullingViewType SeenView;
         public uint SeenLayerMask;
         public Action<BatchRendererGroup>? BeforeEmit;
@@ -37,6 +38,7 @@ internal static unsafe class BatchRendererGroupDrawTests
             Calls++;
             BeforeEmit?.Invoke(group);
             SeenPlanes = context.cullingPlanes.ToArray();
+            SeenPlaneSets.Add(SeenPlanes);
             (SeenView, SeenLayerMask) = (context.viewType, context.cullingLayerMask);
             if (Runs.Length == 0) return default;
             var result = (BatchCullingOutputDrawCommands*)output.drawCommands.GetUnsafePtr();
@@ -131,6 +133,8 @@ internal static unsafe class BatchRendererGroupDrawTests
             Console.WriteLine("PASS: a shadow list with default split data still draws its casters");
             SplitVisibilityMasksSelectCameraAndCascadeDraws();
             Console.WriteLine("PASS: camera lists select batch commands by bit 0 and shadow lists draw every caster their culling returned");
+            ShadowInfosReachEachBatchListCull();
+            Console.WriteLine("PASS: each shadow batch callback receives its light's next split and draws only its own callback result");
             EachListTakesTheDrawsItsFilterAccepts();
             Console.WriteLine("PASS: each renderer list of a camera takes the batch draws whose material is in its queue range and whose range shares a rendering layer");
             ACallbackMayRemoveTheEmptyBatchBeforeEmitting();
@@ -492,6 +496,41 @@ internal static unsafe class BatchRendererGroupDrawTests
             group.Line(0, "21", "ShadowCaster", 1),
         }, DrawAll(context, camera, first, second),
             "the camera uses bit 0 and each shadow list draws every caster its culling returned");
+    }
+
+    private static void ShadowInfosReachEachBatchListCull()
+    {
+        using var group = new Group(2000);
+        group.Emitter.BeforeEmit = _ =>
+        {
+            var instance = group.Emitter.Calls == 2 ? 20 : 21;
+            group.Emitter.Runs = [(0, 1)];
+            group.Emitter.Visible = [instance];
+        };
+        var context = default(ScriptableRenderContext);
+        var parameters = CameraParameters();
+        var culling = context.Cull(ref parameters);
+        using var splits = new NativeArray<ShadowSplitData>([SplitForBatch(1f), SplitForBatch(2f)], Allocator.Temp);
+        using var lights = new NativeArray<LightShadowCasterCullingInfo>(
+            [new LightShadowCasterCullingInfo { splitRange = new RangeInt(0, 2) }], Allocator.Temp);
+        context.CullShadowCasters(culling, new ShadowCastersCullingInfos { splitBuffer = splits, perLightInfos = lights });
+        group.Emitter.SeenPlaneSets.Clear();
+        var settings = new ShadowDrawingSettings(culling, 0);
+        var first = context.CreateShadowRendererList(ref settings);
+        var second = context.CreateShadowRendererList(ref settings);
+        Expect.That(group.Emitter.SeenPlaneSets[0].SequenceEqual(new[] { splits[0].GetCullingPlane(0) })
+            && group.Emitter.SeenPlaneSets[1].SequenceEqual(new[] { splits[1].GetCullingPlane(0) }),
+            "the two batch callbacks see the planes of their corresponding split, got plane counts "
+            + string.Join(",", group.Emitter.SeenPlaneSets.Select(planes => planes.Length)));
+        Expect.Sequence(new[] { group.Line(0, "20", "ShadowCaster"), group.Line(0, "21", "ShadowCaster") }, DrawAll(context, first, second),
+            "each shadow list draws only the caster returned by its own callback, in list order");
+    }
+
+    private static ShadowSplitData SplitForBatch(float offset)
+    {
+        var split = new ShadowSplitData { cullingSphere = new Vector4(offset, 0f, 0f, 20f), cullingPlaneCount = 1 };
+        split.SetCullingPlane(0, new Plane(new Vector3(1f, 0f, 0f), -offset));
+        return split;
     }
 
     private static RendererList ShadowList(ScriptableRenderContext context, CullingResults culling)

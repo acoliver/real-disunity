@@ -97,35 +97,37 @@ fn unescape(text: &str, line: usize) -> Result<String, YamlError> {
             .next()
             .ok_or_else(|| YamlError::syntax(line, "dangling escape"))?;
         out.push(match escape {
-            '0' => '\0',
-            'a' => '\u{7}',
-            'b' => '\u{8}',
-            't' | '\t' => '\t',
-            'n' => '\n',
-            'v' => '\u{b}',
-            'f' => '\u{c}',
-            'r' => '\r',
-            'e' => '\u{1b}',
-            ' ' => ' ',
-            '"' => '"',
-            '/' => '/',
-            '\\' => '\\',
-            'N' => '\u{85}',
-            '_' => '\u{a0}',
-            'L' => '\u{2028}',
-            'P' => '\u{2029}',
             'x' => hex(&mut chars, 2, line)?,
             'u' => hex(&mut chars, 4, line)?,
             'U' => hex(&mut chars, 8, line)?,
-            other => {
-                return Err(YamlError::syntax(
-                    line,
-                    format!("unknown escape `\\{other}`"),
-                ));
-            }
+            other => one_character_escape(other)
+                .ok_or_else(|| YamlError::syntax(line, format!("unknown escape `\\{other}`")))?,
         });
     }
     Ok(out)
+}
+
+fn one_character_escape(escape: char) -> Option<char> {
+    Some(match escape {
+        '0' => '\0',
+        'a' => '\u{7}',
+        'b' => '\u{8}',
+        't' | '\t' => '\t',
+        'n' => '\n',
+        'v' => '\u{b}',
+        'f' => '\u{c}',
+        'r' => '\r',
+        'e' => '\u{1b}',
+        ' ' => ' ',
+        '\"' => '\"',
+        '/' => '/',
+        '\\' => '\\',
+        'N' => '\u{85}',
+        '_' => '\u{a0}',
+        'L' => '\u{2028}',
+        'P' => '\u{2029}',
+        _ => return None,
+    })
 }
 
 fn hex(chars: &mut std::str::Chars<'_>, digits: usize, line: usize) -> Result<char, YamlError> {

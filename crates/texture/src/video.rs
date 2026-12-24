@@ -116,7 +116,7 @@ fn sample_table(mut value: impl FnMut(u8) -> i32) -> [i32; 256] {
 }
 
 fn table_index(value: i32) -> usize {
-    value.clamp(0, COLOR_FIXED_SCALE) as usize
+    usize::try_from(value.clamp(0, COLOR_FIXED_SCALE)).unwrap_or(0)
 }
 
 fn rounded_byte(value: f64) -> u8 {
@@ -153,7 +153,8 @@ fn fixed_point(value: f64) -> i32 {
     let mut upper = i64::from(i32::MAX);
     while lower < upper {
         let middle = lower + (upper - lower + 1) / 2;
-        let boundary = f64::from(middle as i32) - 0.5;
+        let middle = i32::try_from(middle).unwrap_or(i32::MAX);
+        let boundary = f64::from(middle) - 0.5;
         let rounds_at_least_middle = if middle <= 0 {
             value > boundary
         } else {
@@ -165,7 +166,7 @@ fn fixed_point(value: f64) -> i32 {
             upper = middle - 1;
         }
     }
-    lower.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    i32::try_from(lower).unwrap_or(i32::MIN)
 }
 
 impl VideoFrame {
@@ -453,9 +454,7 @@ impl VideoPlayer {
             .front()
             .map(|frame| frame.pts)
             .or_else(|| self.current.as_ref().map(|frame| frame.pts));
-        let Some(first_pts) = first_pts else {
-            return None;
-        };
+        let first_pts = first_pts?;
         let elapsed = paused.unwrap_or_else(|| {
             let start = *self
                 .play_started

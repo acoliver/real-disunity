@@ -368,3 +368,70 @@ impl FrameTracker {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use worldrunner_disunity_runtime::{MeshObjectView, MeshSlot};
+    use worldrunner_render_plan::{SceneMesh, SceneTexture};
+
+    use super::FrameTracker;
+    use crate::{
+        scene_census::Counted,
+        scene_tables::{Changes, FrameContent},
+    };
+
+    struct Content;
+
+    impl FrameContent for Content {
+        fn mesh(&self, _identity: u64) -> Option<&SceneMesh> {
+            None
+        }
+
+        fn texture(&self, _identity: u64) -> Option<&SceneTexture> {
+            None
+        }
+    }
+
+    fn object(identity: u64) -> MeshObjectView {
+        MeshObjectView {
+            object: identity,
+            mesh: identity,
+            local_to_world: [1.0; 16],
+            slots: std::sync::Arc::from([MeshSlot {
+                color: [1.0; 4],
+                texture: 0,
+            }]),
+        }
+    }
+
+    fn record_marked(tracker: &mut FrameTracker) {
+        for (_, slot) in tracker.take_marked() {
+            tracker.record(slot, Counted::Nothing, false);
+        }
+    }
+
+    #[test]
+    fn duplicate_identity_is_removed_once_before_reusing_distinct_slots() {
+        let content = Content;
+        let changes = Changes::default();
+        let mut tracker = FrameTracker::default();
+        tracker.observe(&[object(1), object(1)], &content, &changes);
+        record_marked(&mut tracker);
+
+        let removed = tracker.observe(&[], &content, &changes);
+        assert_eq!(removed, [1]);
+        record_marked(&mut tracker);
+
+        let last = [object(2), object(3)];
+        tracker.observe(&last, &content, &changes);
+        let slots: Vec<_> = tracker.order.iter().map(|(_, slot)| *slot).collect();
+        assert_eq!(slots.len(), 2);
+        assert_ne!(slots[0], slots[1]);
+        record_marked(&mut tracker);
+
+        let mut fresh = FrameTracker::default();
+        fresh.observe(&last, &content, &changes);
+        record_marked(&mut fresh);
+        assert_eq!(tracker.census(), fresh.census());
+    }
+}

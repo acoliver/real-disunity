@@ -20,7 +20,7 @@ public readonly struct GlobalKeyword
 }
 
 /// <summary>
-/// A keyword of one shader. The engine has no shader keyword tables, so a keyword is valid when it has a
+/// A keyword of one shader. The constructor does not check the shader's declared keywords, so a keyword is valid when it has a
 /// name, it is a user-defined keyword, and it is neither dynamic nor overridable. Two keywords are equal
 /// when they have the same name and belong to the same shader.
 /// </summary>

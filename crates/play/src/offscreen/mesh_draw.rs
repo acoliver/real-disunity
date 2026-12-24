@@ -523,7 +523,7 @@ impl Mapper<'_> {
         &mut self,
         context: MeshDrawContext<'_>,
         inputs: MeshDrawListInputs,
-        renderer: u64,
+        renderer: worldrunner_render_program::ids::RendererId,
         index: usize,
         target: Attachments,
     ) -> Result<RecordSet, Skip> {

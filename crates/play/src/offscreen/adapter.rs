@@ -217,7 +217,7 @@ impl OffscreenAdapter {
         let (mut available, wanted) =
             self.register_frame_assets(&work, assets, gpu, &mut notes, inputs.settling);
         self.configure_available(&mut available, gpu, inputs);
-        let mut adapted = adapt_retained(
+        let adapted = adapt_retained(
             work,
             FrameAssets::resident(&available, &self.residency, &wanted),
             &self.settings,

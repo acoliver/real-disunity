@@ -17,6 +17,8 @@ internal static class CanvasMemberTests
             Console.WriteLine("PASS: Canvas.sortingLayerName maps the Default layer and keeps the layer for an unregistered name");
             RootCanvas();
             Console.WriteLine("PASS: isRootCanvas and rootCanvas follow the enabled canvases above");
+            NestedReferencePixels();
+            Console.WriteLine("PASS: a nested canvas reads referencePixelsPerUnit from its root and keeps its own value for when it is a root");
             PixelRect();
             Console.WriteLine("PASS: Canvas.pixelRect is the screen, or the world camera's pixels in world space");
             RenderingDisplaySize();
@@ -118,6 +120,28 @@ internal static class CanvasMemberTests
         Expect.Throws<DisunityException>(() => canvas.referencePixelsPerUnit = 0f, "zero reference pixels");
         Expect.Throws<DisunityException>(() => canvas.additionalShaderChannels = (AdditionalCanvasShaderChannels)64, "unknown channel");
         Expect.Near(32f, canvas.referencePixelsPerUnit, "rejected write leaves the value");
+    }
+
+    // Old World's toolbar and END YEAR button sit on nested canvases; their sliced borders are sized from this value.
+    private static void NestedReferencePixels()
+    {
+        var root = NewCanvas();
+        root.referencePixelsPerUnit = 187.5f;
+        var middle = NewCanvas(root.gameObject);
+        var leaf = NewCanvas(middle.gameObject);
+        leaf.overrideSorting = true;
+        Expect.Near(187.5f, middle.referencePixelsPerUnit, "a nested canvas reads the root's value");
+        Expect.Near(187.5f, leaf.referencePixelsPerUnit, "a deeper canvas that overrides sorting reads the root's value");
+        root.referencePixelsPerUnit = 50f;
+        Expect.Near(50f, leaf.referencePixelsPerUnit, "a change on the root reaches nested canvases");
+        middle.referencePixelsPerUnit = 32f;
+        Expect.Near(50f, middle.referencePixelsPerUnit, "a value set on a nested canvas does not replace the root's");
+        Expect.Near(50f, root.referencePixelsPerUnit, "a value set on a nested canvas leaves the root alone");
+        root.enabled = false;
+        Expect.Near(32f, leaf.referencePixelsPerUnit, "a disabled root is skipped");
+        root.enabled = true;
+        middle.transform.SetParent(null, false);
+        Expect.Near(32f, middle.referencePixelsPerUnit, "a detached canvas uses its own value");
     }
 
     private static void SortingLayerName()

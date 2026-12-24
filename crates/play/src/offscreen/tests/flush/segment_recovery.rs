@@ -90,6 +90,45 @@ fn assert_copy_isolated(report: &Report) {
     assert_eq!((report.phases.refusals, report.phases.probes), (1, 1));
 }
 
+fn assert_profile_offer(detail: &str, record_count: usize) {
+    let field = |name: &str| {
+        detail.split_ascii_whitespace().find_map(|item| {
+            let (key, value) = item.split_once('=')?;
+            (key == name).then_some(value)
+        })
+    };
+    assert_eq!(field("list_runs"), Some("-"));
+    assert_eq!(field("draws_planned"), Some("1"), "{detail}");
+    assert_eq!(
+        field("records_planned"),
+        Some(record_count.to_string().as_str())
+    );
+    assert_eq!(field("records_reused"), Some("0"));
+}
+
+fn check_diagnostics(host: &mut OffscreenHost, frame: &OffscreenFrame) {
+    use worldrunner_render_program::unity::offscreen::BuildMetrics;
+
+    host.state
+        .check(&mut host.runtime, &host.arena, frame)
+        .unwrap();
+    let metrics = BuildMetrics::default();
+    host.state
+        .check_measured(&mut host.runtime, &host.arena, frame, Some(&metrics))
+        .unwrap();
+}
+
+fn assert_recovered(outcome: &RecoveryOutcome) {
+    assert_copy_isolated(&outcome.refusal.report);
+    assert!(
+        outcome.clean.report.failures.is_empty(),
+        "{:?}",
+        outcome.clean.report.failures
+    );
+    assert_eq!((outcome.refusal.kept, outcome.refusal.emitted), (2, 2));
+    assert_eq!((outcome.clean.kept, outcome.clean.emitted), (2, 2));
+}
+
 #[test]
 fn camera_after_isolated_copy_mismatch_uses_borrowed_tables() {
     let directory = tempfile::tempdir().unwrap();
@@ -152,20 +191,7 @@ fn camera_after_isolated_copy_mismatch_uses_borrowed_tables() {
         panic!("expected recovered and normal builds")
     };
     for offer in [next, recovered] {
-        let detail = offer.detail.as_deref().unwrap();
-        let field = |name: &str| {
-            detail.split_ascii_whitespace().find_map(|item| {
-                let (key, value) = item.split_once('=')?;
-                (key == name).then_some(value)
-            })
-        };
-        assert_eq!(field("list_runs"), Some("-"));
-        assert_eq!(field("draws_planned"), Some("1"), "{detail}");
-        assert_eq!(
-            field("records_planned"),
-            Some(records.len().to_string().as_str())
-        );
-        assert_eq!(field("records_reused"), Some("0"));
+        assert_profile_offer(offer.detail.as_deref().unwrap(), records.len());
     }
     host.settle();
 }
@@ -258,7 +284,6 @@ fn fresh_drain_after_required_snapshot_refusal_draws_changed_material_and_remove
 #[test]
 fn diagnostic_checks_do_not_consume_retained_selection_slots() {
     use std::sync::Arc;
-    use worldrunner_render_program::unity::offscreen::BuildMetrics;
 
     let directory = tempfile::tempdir().unwrap();
     let mut host = host(directory.path());
@@ -276,23 +301,11 @@ fn diagnostic_checks_do_not_consume_retained_selection_slots() {
 
     let mut short = frame.clone();
     short.records = vec![Record::Globals(Arc::default())];
-    host.state
-        .check(&mut host.runtime, &host.arena, &short)
-        .unwrap();
-    let metrics = BuildMetrics::default();
-    host.state
-        .check_measured(&mut host.runtime, &host.arena, &short, Some(&metrics))
-        .unwrap();
+    check_diagnostics(&mut host, &short);
     check_preserved(&mut host, &mut frame, &seed);
 
     let conflicting = conflicting_probe(&frame, camera);
-    host.state
-        .check(&mut host.runtime, &host.arena, &conflicting)
-        .unwrap();
-    let metrics = BuildMetrics::default();
-    host.state
-        .check_measured(&mut host.runtime, &host.arena, &conflicting, Some(&metrics))
-        .unwrap();
+    check_diagnostics(&mut host, &conflicting);
     let after_conflicting = host.test_runtime_stats();
     let conflict_control = submit_recovery_segment(&mut host, &mut frame, seed.clone(), 1, 2);
     assert_plan_delta(after_conflicting, conflict_control, 0, 2);
@@ -334,14 +347,7 @@ fn diagnostic_checks_do_not_consume_retained_selection_slots() {
 
     let before_refusal = host.test_runtime_stats();
     let outcome = refuse_then_recover(&mut host, &mut frame, draw, bad_copy, seed, 1);
-    assert_copy_isolated(&outcome.refusal.report);
-    assert!(
-        outcome.clean.report.failures.is_empty(),
-        "{:?}",
-        outcome.clean.report.failures
-    );
-    assert_eq!((outcome.refusal.kept, outcome.refusal.emitted), (2, 2));
-    assert_eq!((outcome.clean.kept, outcome.clean.emitted), (2, 2));
+    assert_recovered(&outcome);
     assert_plan_delta(before_refusal, outcome.refusal.after, 0, 3);
     assert_plan_delta(outcome.refusal.after, outcome.clean.after, 0, 2);
     host.settle();
@@ -371,14 +377,7 @@ fn compaction_keeps_retained_draws_on_original_slots() {
     let bad_copy = mismatched_copy(&mut frame, source, TextureId(91));
     let before_refusal = host.test_runtime_stats();
     let outcome = refuse_then_recover(&mut host, &mut frame, draw, bad_copy, seed, 1);
-    assert_copy_isolated(&outcome.refusal.report);
-    assert!(
-        outcome.clean.report.failures.is_empty(),
-        "{:?}",
-        outcome.clean.report.failures
-    );
-    assert_eq!((outcome.refusal.kept, outcome.refusal.emitted), (2, 2));
-    assert_eq!((outcome.clean.kept, outcome.clean.emitted), (2, 2));
+    assert_recovered(&outcome);
     assert_plan_delta(before_refusal, outcome.refusal.after, 0, 3);
     assert_plan_delta(outcome.refusal.after, outcome.clean.after, 0, 2);
     host.settle();

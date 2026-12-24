@@ -21,7 +21,7 @@ impl Read for PanicAfterHeader {
             panic!("injected frame read panic");
         }
         if position < 32 {
-            let header_bytes = (32 - position) as usize;
+            let header_bytes = usize::try_from(32 - position).unwrap();
             let read_len = buffer.len().min(header_bytes);
             return self.bytes.read(&mut buffer[..read_len]);
         }

@@ -244,6 +244,8 @@ fn a_gap_that_opens_in_a_view_maps_again() {
     assert_eq!(report.renderer_remaps, 1);
     let mut replaced = current;
     replaced.renderers.make_mut()[1].materials[1] = replaced.renderers[0].materials[0];
+    // Twice, so that its revision differs from the one `edited` was given.
+    bump_renderer_revision(&mut replaced, 1);
     bump_renderer_revision(&mut replaced, 1);
     let report = step(&mut storage, &replaced, |_| {});
     assert!(report.renderer_remaps >= 1);

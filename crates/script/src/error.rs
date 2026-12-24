@@ -74,7 +74,9 @@ pub(crate) fn lock<'a, T>(
     mutex.lock().map_err(|_| ScriptError::Poisoned { what })
 }
 
-/// These locks protect one collection mutation at a time, so poisoning cannot split an invariant.
+/// Recover host module maps and record queues because each mutation leaves a valid collection.
+/// Budget locks hold counters, limits, and the active coroutine stack; a panic leaves each value
+/// valid to inspect or replace, and none carries scheduler or loader invariants across mutations.
 pub(crate) fn recover_lock<T>(result: std::sync::LockResult<T>) -> T {
     result.unwrap_or_else(PoisonError::into_inner)
 }

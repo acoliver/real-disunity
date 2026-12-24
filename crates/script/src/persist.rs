@@ -178,32 +178,7 @@ impl GameScripts {
             .collect();
         let known = self.permanents_for(&names, &listed);
         let restored = self.restore_graph(&snapshot.graph, &known)?;
-        let mut scheduled = Vec::new();
-        let mut running = restored.threads.iter();
-        let saved_threads = snapshot.threads.iter().zip(&snapshot.schedules);
-        for (index, (saved, schedule)) in saved_threads.enumerate() {
-            let (thread, start) = match saved.start {
-                Some(count) => {
-                    let Some(standin) = standins.get(index).and_then(|thread| thread.clone())
-                    else {
-                        return Err(refused(format!("thread {index} has no start stand-in")));
-                    };
-                    let start = start_of(&restored.roots, index, count)?;
-                    standin.reset(start.0.clone())?;
-                    (standin, Some(start))
-                }
-                None => match running.next() {
-                    Some(thread) => (thread.clone(), None),
-                    None => return Err(refused(format!("thread {index} is not in the snapshot"))),
-                },
-            };
-            scheduled.push(Restored {
-                thread,
-                start,
-                wake: wake_of(saved.wake),
-                schedule: schedule.clone(),
-            });
-        }
+        let scheduled = scheduled_threads(snapshot, &standins, &restored)?;
         for (root, value) in &restored.roots {
             if !is_start_root(root) {
                 set_root(&lua, root, value.clone())?;
@@ -248,6 +223,40 @@ fn thread_starts(
         });
     }
     (threads, running)
+}
+
+fn scheduled_threads(
+    snapshot: &LuaSnapshot,
+    standins: &[Option<Thread>],
+    restored: &Restored,
+) -> Result<Vec<Restored>, ScriptError> {
+    let mut scheduled = Vec::new();
+    let mut running = restored.threads.iter();
+    for (index, (saved, schedule)) in snapshot.threads.iter().zip(&snapshot.schedules).enumerate() {
+        let (thread, start) = match saved.start {
+            Some(count) => {
+                let Some(standin) = standins.get(index).and_then(Clone::clone) else {
+                    return Err(refused(format!("thread {index} has no start stand-in")));
+                };
+                let start = start_of(&restored.roots, index, count)?;
+                standin.reset(start.0.clone())?;
+                (standin, Some(start))
+            }
+            None => {
+                let Some(thread) = running.next() else {
+                    return Err(refused(format!("thread {index} is not in the snapshot")));
+                };
+                (thread.clone(), None)
+            }
+        };
+        scheduled.push(Restored {
+            thread,
+            start,
+            wake: wake_of(saved.wake),
+            schedule: schedule.clone(),
+        });
+    }
+    Ok(scheduled)
 }
 
 fn wake_of(wake: SavedWake) -> Wake {
@@ -307,6 +316,9 @@ fn start_of(
 }
 
 fn set_root(lua: &Lua, root: &str, value: Value) -> Result<(), ScriptError> {
+    if root.is_empty() {
+        return Err(refused("cannot restore an empty root path".into()));
+    }
     let path = segments(root)?;
     let Some((leaf, parent)) = path.split_last() else {
         return Err(refused(format!("cannot restore {root}: its path is empty")));
@@ -374,4 +386,17 @@ fn identity(value: &Value) -> usize {
 
 pub(crate) fn refused(message: String) -> ScriptError {
     ScriptError::Sandbox { message }
+}
+
+#[cfg(test)]
+mod tests {
+    use mlua::{Lua, Value};
+
+    use super::set_root;
+
+    #[test]
+    fn empty_restore_root_reports_its_path_problem() {
+        let error = set_root(&Lua::new(), "", Value::Nil).unwrap_err();
+        assert!(error.to_string().contains("empty root path"));
+    }
 }

@@ -52,7 +52,7 @@ impl Loader {
     pub(crate) fn shared() -> Result<SharedLoader, ScriptError> {
         let hooks = OperatorHooks::none()
             .with_divide(DIVIDE_HOOK)
-            .map_err(|error| refused("<division hook>", &error.to_string()))?;
+            .map_err(|error| division_hook_refused(&error.to_string()))?;
         Ok(Arc::new(Mutex::new(Self {
             sources: Sources::default(),
             chunks: BTreeMap::new(),
@@ -181,6 +181,12 @@ fn refused(chunk: &str, reason: &str) -> ScriptError {
     }
 }
 
+fn division_hook_refused(reason: &str) -> ScriptError {
+    ScriptError::Sandbox {
+        message: format!("cannot install integer division hook {DIVIDE_HOOK}: {reason}"),
+    }
+}
+
 /// Replaces `load` in the shared namespace with one that prepares text chunks the same way.
 /// Arguments and results follow Lua's `load`, which takes text only here: a binary chunk, or
 /// any chunk that does not compile, gives `nil` and a message.
@@ -252,5 +258,42 @@ fn chunk_text(chunk: &Value) -> mlua::Result<Option<(Vec<u8>, String)>> {
             Ok(Some((text, "=(load)".to_owned())))
         }
         _ => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mlua::Value;
+
+    use crate::config::ScriptConfig;
+
+    use super::{GameScripts, division_hook_refused};
+
+    #[test]
+    fn division_hook_refusal_names_the_failed_operation() {
+        let error = division_hook_refused("invalid operator name");
+        assert_eq!(
+            error.to_string(),
+            "sandbox violation: cannot install integer division hook __lr_div: invalid operator name"
+        );
+    }
+
+    #[test]
+    fn load_propagates_a_poisoned_loader_error() {
+        let scripts = GameScripts::new(ScriptConfig::default()).unwrap();
+        let loader = scripts.loader().clone();
+        let worker = std::thread::spawn(move || {
+            let _guard = loader.lock().unwrap();
+            panic!("poison loader");
+        });
+        assert!(worker.join().is_err());
+
+        let error = scripts
+            .lua()
+            .load("return load('return 1')")
+            .eval::<Value>()
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("loader state unusable"), "{error}");
     }
 }

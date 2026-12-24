@@ -160,7 +160,9 @@ impl GameScripts {
         let env = root_environment(&self.lua, &levels[&Vec::new()])?;
         for path in levels.keys().filter(|path| !path.is_empty()) {
             let Some((last, parent)) = path.split_last() else {
-                return Err(refused("a source namespace path is empty".into()));
+                return Err(refused(format!(
+                    "source {name} has an empty namespace path"
+                )));
             };
             if let Value::Table(view) = levels[parent].raw_get::<Value>(last.as_str())? {
                 self.environments
@@ -353,7 +355,7 @@ fn grant_native(
         }
     }
     let Some((last, parent)) = path.split_last() else {
-        return Err(refused("a native path is empty".into()));
+        return Err(refused(format!("native path {path:?} is empty")));
     };
     levels[parent].raw_set(last.as_str(), native.clone())?;
     Ok(())

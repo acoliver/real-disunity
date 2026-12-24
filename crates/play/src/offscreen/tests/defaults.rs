@@ -34,8 +34,8 @@ fn integer_defaults_require_a_finite_whole_number_inside_i32() {
     for value in [2_147_483_648.0, f32::NEG_INFINITY, f32::INFINITY, f32::NAN, 1.5] {
         assert_eq!(whole_number(value), None, "{value}");
     }
-    for value in [0.0, -0.0, -7.0] {
-        assert_eq!(whole_number(value), Some(value as i32), "{value}");
+    for (value, expected) in [(0.0, 0), (-0.0, 0), (-7.0, -7)] {
+        assert_eq!(whole_number(value), Some(expected), "{value}");
     }
 }
 

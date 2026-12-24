@@ -69,6 +69,82 @@ fn assert_pending_reclaim(room: &mut Room, live: u64, serial: u64, b_only: &Grap
     assert!(!room.device.1.settled_through(serial));
 }
 
+/// Longer than a collection that does not wait for the completion record takes to run.
+const RELEASE_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+
+#[test]
+fn settle_frees_released_storage_whose_completion_record_another_thread_holds() {
+    let mut room = Room::new(64 << 20);
+    room.submit_for_viewer(&blitting_from(A, 4));
+    let live = room.runtime.live_bytes();
+    assert_eq!(
+        room.state
+            .release_source_texture(&mut room.runtime, ids::stored_texture(A).unwrap()),
+        Some(TEXTURE_BYTES),
+    );
+    let Room {
+        runtime,
+        adapter,
+        state: _state,
+        device: (device, authority, arena),
+        ..
+    } = room;
+    let serial = authority.submitted_serial();
+    let kernels = tempfile::tempdir().unwrap();
+    let compute = ComputeAdapter::new(PlayerKernels::new(kernels.path()));
+    let mut host = OffscreenHost::new(runtime, arena, adapter, compute);
+
+    let held = HeldPoller::start(&device);
+    let releaser = held.release_after(RELEASE_DELAY);
+    let settled = catch_unwind(AssertUnwindSafe(|| {
+        assert!(!authority.settled_through(serial));
+        host.settle();
+        assert_eq!(host.live_bytes(), live - TEXTURE_BYTES);
+    }));
+
+    releaser.join().unwrap();
+    held.join();
+    if let Err(panic) = settled {
+        resume_unwind(panic);
+    }
+}
+
+#[test]
+fn a_waiting_upload_retry_succeeds_when_another_thread_holds_the_completion_record() {
+    let base = base_bytes();
+    // Room for one stored texture and the first frame's storage, and not for a second texture.
+    let mut room = Room::new(base + TEXTURE_BYTES + 8192);
+    room.submit_for_viewer(&blitting_from(A, 4));
+    let live = room.runtime.live_bytes();
+    let serial = room.device.1.submitted_serial();
+    let b_only = naming(&[B], 4);
+
+    let held = HeldPoller::start(room.runtime.device());
+    let releaser = held.release_after(RELEASE_DELAY);
+    let uploaded = catch_unwind(AssertUnwindSafe(|| {
+        assert!(!room.device.1.settled_through(serial));
+        let next = room.adapt(&b_only);
+        assert_eq!(over_budget(&next), 0, "{:?}", next.causes);
+        assert_eq!(
+            (
+                next.reclaimed.textures,
+                next.reclaimed.bytes,
+                next.reclaimed.waits,
+            ),
+            (1, TEXTURE_BYTES, 1)
+        );
+        let stored = ids::stored_texture(B).unwrap();
+        assert!(room.state.texture_handle(stored).is_some());
+        assert_eq!(room.runtime.live_bytes(), live);
+    }));
+
+    releaser.join().unwrap();
+    held.join();
+    if let Err(panic) = uploaded {
+        resume_unwind(panic);
+    }
+}
+
 #[test]
 fn viewer_offers_collect_only_newly_completed_storage() {
     let mut room = Room::new(64 << 20);

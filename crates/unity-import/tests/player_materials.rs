@@ -643,6 +643,27 @@ fn a_value_the_shader_reads_without_declaring_it_is_planned_as_saved() {
 }
 
 #[test]
+fn an_infinite_saved_value_is_planned_as_text_the_loader_reads() {
+    // Old World's fireball and unit selection particles save `_CameraFadeParams` as
+    // (0, infinity, 0, 0). JSON has no infinite number, so it was planned as null and the
+    // prefab did not load.
+    let colors = [
+        ("_CameraFadeParams", [0.0, f32::INFINITY, 0.0, 0.0]),
+        ("_Tint", [0.5, f32::NEG_INFINITY, 0.25, 1.0]),
+    ];
+    let plan = planned_single(&colors, &[("_Tint", 0)]);
+    let material = as_json(&plan, material_named(&plan, "Tinted"));
+    assert_eq!(
+        material["vectors"],
+        json!([["_CameraFadeParams", [0.0, "Infinity", 0.0, 0.0]]])
+    );
+    assert_eq!(
+        material["colors"],
+        json!([["_Tint", [0.5, "-Infinity", 0.25, 1.0]]])
+    );
+}
+
+#[test]
 fn a_material_whose_saved_values_are_all_declared_colors_plans_no_vectors_key() {
     let colors = [("_Tint", [0.5, 0.0625, 0.375, 0.75])];
     let plan = planned_single(&colors, &[("_Tint", 0)]);

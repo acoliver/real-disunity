@@ -29,6 +29,7 @@ use super::{
 use crate::presentation::{Camera, LightSettings};
 use crate::{ComponentDesc, ComponentHandle, MeshRenderer, ObjectHandle, World, WorldError};
 
+mod renderer_content;
 mod renderers;
 mod resources;
 mod shared;
@@ -156,6 +157,8 @@ pub struct GraphicsSnapshot {
     /// whenever any field of the view changes. It is excluded from content equality by
     /// construction, since it is a separate section, not a field of [`RendererView`].
     pub renderer_revisions: SharedSection<Vec<u64>>,
+    /// One revision per view, changing with view content and ignoring its world placement.
+    pub renderer_content_revisions: SharedSection<Vec<u64>>,
     /// The sets of renderers that camera renders and culls drew when the script called them, each
     /// as indices into `renderers`. A set is listed once however many records share it.
     pub renderer_sets: SharedSection<Vec<Vec<u32>>>,
@@ -514,6 +517,7 @@ struct RendererViews {
     /// One revision per view in `views`, in the same order. Revisions are identity, not
     /// content, so content equality of snapshots ignores them.
     revisions: SharedSection<Vec<u64>>,
+    content_revisions: SharedSection<Vec<u64>>,
     next_revision: u64,
     skinned_not_drawn: u32,
     unsupported_clips: u32,
@@ -523,6 +527,9 @@ impl RendererViews {
     fn copy_into(&self, snapshot: &mut GraphicsSnapshot) {
         snapshot.renderers.clone_from(&self.views);
         snapshot.renderer_revisions.clone_from(&self.revisions);
+        snapshot
+            .renderer_content_revisions
+            .clone_from(&self.content_revisions);
         snapshot.renderer_sets.clone_from(&self.sets);
         snapshot.skinned_not_drawn = self.skinned_not_drawn;
         snapshot.canvas_unsupported_clips = self.unsupported_clips;
@@ -541,19 +548,21 @@ struct HeldViews<'a> {
     indices: &'a FxHashMap<ComponentHandle, Option<u32>>,
     views: Vec<Option<RendererView>>,
     revisions: Vec<Option<u64>>,
+    content_revisions: Vec<Option<u64>>,
     next_revision: u64,
     stale: &'a FxHashSet<ComponentHandle>,
 }
 
 impl HeldViews<'_> {
-    fn reuse(&mut self, handle: ComponentHandle) -> Option<(RendererView, u64)> {
+    fn reuse(&mut self, handle: ComponentHandle) -> Option<(RendererView, u64, u64)> {
         if self.stale.contains(&handle) {
             return None;
         }
         let index = (*self.indices.get(&handle)?)?;
         let view = self.views.get_mut(index as usize)?.take()?;
         let revision = self.revisions.get_mut(index as usize)?.take()?;
-        Some((view, revision))
+        let content_revision = self.content_revisions.get_mut(index as usize)?.take()?;
+        Some((view, revision, content_revision))
     }
 }
 
@@ -622,15 +631,22 @@ impl RendererBuilder {
                 continue;
             }
             let reused = held.as_deref_mut().and_then(|held| held.reuse(handle));
-            let (view, reused_revision) = match reused {
-                Some((view, revision)) => (Some(view), Some(revision)),
-                None => (self.read_view(world, handle)?, None),
+            let (view, reused_revision, reused_content_revision) = match reused {
+                Some((view, revision, content_revision)) => {
+                    (Some(view), Some(revision), Some(content_revision))
+                }
+                None => (self.read_view(world, handle)?, None, None),
             };
             let at = view.map(|view| {
                 let at = index_of(self.listing.views.len());
                 let revision = reused_revision.unwrap_or_else(|| self.listing.next_revision());
+                let content_revision = reused_content_revision.unwrap_or(revision);
                 self.listing.views.make_mut().push(view);
                 self.listing.revisions.make_mut().push(revision);
+                self.listing
+                    .content_revisions
+                    .make_mut()
+                    .push(content_revision);
                 at
             });
             self.indices.insert(handle, at);

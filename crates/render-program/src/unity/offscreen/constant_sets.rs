@@ -57,7 +57,7 @@ impl DerivedSets {
             None => false,
         };
         // The last two layers are the globals and the declared defaults below them.
-        let above_globals = &sets[1..1 + end.saturating_sub(4)];
+        let above_globals = &sets[1..=end.saturating_sub(4)];
         let dots_reads_globals = dots.is_some_and(|dots| {
             matches!(
                 dots.uniform_overrides(buffer),

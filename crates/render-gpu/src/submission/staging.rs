@@ -7,6 +7,7 @@
 //! read them has finished, so a chunk is never rewritten while the GPU may still copy from it.
 //! A cancelled transaction never submits, so its chunks are still mapped and are reused at once:
 //! the copies that would have read them were recorded only into the discarded encoder.
+use crate::PoisonedMutexGuard;
 use std::sync::{
     Arc,
     atomic::{AtomicU8, Ordering},
@@ -304,10 +305,7 @@ impl Staging {
     }
 
     pub(super) fn cancel(&self, transaction: u64) {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .cancel(transaction);
+        self.0.lock().into_inner_or_poison().cancel(transaction);
     }
 
     pub(super) fn statistics(&self) -> StagingStatistics {

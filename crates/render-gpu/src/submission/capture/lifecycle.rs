@@ -11,12 +11,16 @@ impl<F> PreparedPrefix<F> {
     pub fn submit(
         mut self,
     ) -> Result<CaptureContinuation<F>, CaptureError<std::convert::Infallible>> {
-        if let Err(error) = service::submit(&mut self.frame, &mut self.lease) {
-            self.lease.fail(&error);
-            return Err(error);
-        }
+        let prefix = match service::submit(&mut self.record, &mut self.lease) {
+            Ok(submission) => submission,
+            Err(error) => {
+                self.lease.fail(&error);
+                return Err(error);
+            }
+        };
         Ok(CaptureContinuation {
             lease: self.lease,
+            prefix,
             frozen: self.frozen,
             writes: self.writes,
         })
@@ -26,7 +30,7 @@ impl<F> CaptureContinuation<F> {
     /// The prefix that created this continuation. Resume consumes the continuation
     /// before the suffix can replace the lease's submission.
     pub fn prefix_submission(&self) -> &Submitted {
-        self.lease.last.as_ref().expect("submitted capture prefix")
+        &self.prefix
     }
 
     pub fn observer(&self) -> CaptureObserver {
@@ -59,7 +63,7 @@ impl<F> CaptureContinuation<F> {
     ) -> Result<PreparedSuffix<F>, (Lease, CaptureError<E>)> {
         let result = (|| {
             self.lease.wait(device)?;
-            let data = readback(device, self.lease.last.as_ref().unwrap().index()?);
+            let data = readback(device, self.prefix.index()?);
             self.lease.authority.check_device()?;
             let data = data.map_err(CaptureError::Readback)?;
             service::record(
@@ -71,8 +75,8 @@ impl<F> CaptureContinuation<F> {
             )
         })();
         match result {
-            Ok(frame) => Ok(PreparedSuffix {
-                frame,
+            Ok(record) => Ok(PreparedSuffix {
+                record,
                 lease: self.lease,
                 frozen: self.frozen,
             }),
@@ -85,12 +89,16 @@ impl<F> PreparedSuffix<F> {
         self.lease.observer.clone()
     }
     pub fn submit(mut self) -> Result<SubmittedCapture<F>, CaptureError<std::convert::Infallible>> {
-        if let Err(error) = service::submit(&mut self.frame, &mut self.lease) {
-            self.lease.fail(&error);
-            return Err(error);
-        }
+        let suffix = match service::submit(&mut self.record, &mut self.lease) {
+            Ok(submission) => submission,
+            Err(error) => {
+                self.lease.fail(&error);
+                return Err(error);
+            }
+        };
         Ok(SubmittedCapture {
             lease: self.lease,
+            suffix,
             _frozen: self.frozen,
         })
     }
@@ -109,7 +117,7 @@ impl<F> SubmittedCapture<F> {
     ) -> Result<R, CaptureError<E>> {
         let result = (|| {
             self.lease.wait(device)?;
-            let output = readback(device, self.lease.last.as_ref().unwrap().index()?);
+            let output = readback(device, self.suffix.index()?);
             self.lease.authority.check_device()?;
             output.map_err(CaptureError::Readback)
         })();

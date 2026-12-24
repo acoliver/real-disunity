@@ -38,6 +38,10 @@ fn renderer_revision_keeps_when_unchanged_across_takes() {
         second.renderer_revisions.as_slice(),
         first.renderer_revisions.as_slice()
     );
+    assert_eq!(
+        second.renderer_content_revisions.as_slice(),
+        first.renderer_content_revisions.as_slice()
+    );
 }
 
 #[test]
@@ -50,6 +54,8 @@ fn renderer_revision_changes_on_own_transform_move() {
         moved.renderer_revisions[0], first.renderer_revisions[0],
         "own transform move must give a new revision"
     );
+    assert_eq!(moved.renderer_content_revisions[0], first.renderer_content_revisions[0]);
+    assert_eq!(moved.renderer_content_revisions[1], first.renderer_content_revisions[1]);
     assert_eq!(
         moved.renderer_revisions[1], first.renderer_revisions[1],
         "the other renderer keeps its revision"
@@ -72,7 +78,9 @@ fn renderer_revision_changes_on_ancestor_transform_move() {
     move_to(&mut scene.world, parent, Vec3::Y * 2.0);
     let moved = scene.frame();
     assert_ne!(moved.renderer_revisions[0], first.renderer_revisions[0]);
+    assert_eq!(moved.renderer_content_revisions[0], first.renderer_content_revisions[0]);
     assert_eq!(moved.renderer_revisions[1], first.renderer_revisions[1]);
+    assert_eq!(moved.renderer_content_revisions[1], first.renderer_content_revisions[1]);
 }
 
 #[test]
@@ -87,7 +95,9 @@ fn renderer_revision_changes_on_material_slot_change() {
     });
     let edited = scene.frame();
     assert_ne!(edited.renderer_revisions[0], first.renderer_revisions[0]);
+    assert_ne!(edited.renderer_content_revisions[0], first.renderer_content_revisions[0]);
     assert_eq!(edited.renderer_revisions[1], first.renderer_revisions[1]);
+    assert_eq!(edited.renderer_content_revisions[1], first.renderer_content_revisions[1]);
 }
 
 #[test]
@@ -103,7 +113,9 @@ fn renderer_revision_changes_on_property_block_change() {
     });
     let edited = scene.frame();
     assert_ne!(edited.renderer_revisions[1], first.renderer_revisions[1]);
+    assert_ne!(edited.renderer_content_revisions[1], first.renderer_content_revisions[1]);
     assert_eq!(edited.renderer_revisions[0], first.renderer_revisions[0]);
+    assert_eq!(edited.renderer_content_revisions[0], first.renderer_content_revisions[0]);
 }
 
 #[test]
@@ -113,7 +125,9 @@ fn renderer_revision_changes_on_layer_change() {
     scene.world.set_layer(a, 2).unwrap();
     let layered = scene.frame();
     assert_ne!(layered.renderer_revisions[0], first.renderer_revisions[0]);
+    assert_ne!(layered.renderer_content_revisions[0], first.renderer_content_revisions[0]);
     assert_eq!(layered.renderer_revisions[1], first.renderer_revisions[1]);
+    assert_eq!(layered.renderer_content_revisions[1], first.renderer_content_revisions[1]);
 }
 
 #[test]
@@ -125,7 +139,9 @@ fn unrelated_renderer_change_leaves_revision_alone() {
     });
     let edited = scene.frame();
     assert_eq!(edited.renderer_revisions[0], first.renderer_revisions[0]);
+    assert_eq!(edited.renderer_content_revisions[0], first.renderer_content_revisions[0]);
     assert_ne!(edited.renderer_revisions[1], first.renderer_revisions[1]);
+    assert_ne!(edited.renderer_content_revisions[1], first.renderer_content_revisions[1]);
 }
 
 #[test]
@@ -140,11 +156,13 @@ fn merged_table_content_equals_full_read() {
     let merged = scene.frame();
     assert_eq!(merged.renderers.len(), 3);
     assert_eq!(merged.renderer_revisions.len(), merged.renderers.len());
+    assert_eq!(merged.renderer_content_revisions.len(), merged.renderers.len());
     // Two consecutive takes of the same content are equal, including revisions.
     let again = scene.frame();
     assert_eq!(again, merged);
     let mut identity_only = merged.clone();
     identity_only.renderer_revisions.make_mut()[0] += 1;
+    identity_only.renderer_content_revisions.make_mut()[0] += 1;
     assert_eq!(identity_only, merged);
     assert_eq!(
         again.renderer_revisions.as_slice(),

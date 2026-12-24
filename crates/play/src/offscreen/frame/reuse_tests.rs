@@ -64,3 +64,17 @@ fn unchanged_revision_reuses_mapping_without_remapping() {
     assert_eq!(second.report.renderer_remaps, 0);
     storage.recycle(second.frame, second.placements);
 }
+
+#[test]
+fn changed_content_revision_remaps_renderer() {
+    let mut current = scene_with_renderer();
+    let mut storage = FrameStorage::default();
+    let first = adapt(&current, &mut storage);
+    storage.recycle(first.frame, first.placements);
+
+    current.renderer_content_revisions.make_mut()[0] += 1;
+    let edited = adapt(&current, &mut storage);
+    assert_eq!(edited.report.remap_view, 1);
+    assert_eq!(edited.report.renderer_remaps, 1);
+    storage.recycle(edited.frame, edited.placements);
+}

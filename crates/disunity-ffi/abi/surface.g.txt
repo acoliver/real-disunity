@@ -181,6 +181,7 @@ fn disunity_offscreen_draw_mesh_indirect(world: u64, mesh: u64, matrix: *const f
 fn disunity_offscreen_draw_mesh_instanced(world: u64, mesh: u64, matrix: *const f32, material: u64, submesh: u32, pass: i32, instances: u32) -> DisunityResult
 fn disunity_offscreen_draw_procedural(world: u64, matrix: *const f32, material: u64, pass: i32, topology: u32, vertex_count: i32, instance_count: i32) -> DisunityResult
 fn disunity_offscreen_draw_renderer_list(world: u64, list: u64) -> DisunityResult
+fn disunity_offscreen_draw_ui_overlay(world: u64) -> DisunityResult
 fn disunity_offscreen_enable_scissor(world: u64, x: f32, y: f32, width: f32, height: f32) -> DisunityResult
 fn disunity_offscreen_generate_mips(world: u64, texture: u64) -> DisunityResult
 fn disunity_offscreen_record(world: u64, work: *const DisunityOffscreenWork) -> DisunityResult

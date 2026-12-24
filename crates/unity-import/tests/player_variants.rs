@@ -13,10 +13,11 @@ use worldrunner_unity_import::{
     player_shaders::shader_report,
     player_variants::{Event, walk_variants},
 };
-#[path = "support/player_file.rs"]
-#[allow(dead_code)] // Other player integration tests use the remaining fixture helpers.
-mod player_file;
-use player_file::{object, write_file};
+#[path = "support/player_object.rs"]
+mod player_object;
+#[path = "support/player_write.rs"]
+mod player_write;
+use self::{player_object::object, player_write::write_file};
 use worldrunner_unity_serialized::ClassId;
 
 /// `ShaderCompilerPlatform` of Vulkan.

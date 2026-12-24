@@ -228,21 +228,21 @@ impl SceneTables {
         objects: impl Iterator<Item = (ObjectId, SceneObject)>,
         content: &impl FrameContent,
     ) -> Result<Vec<SceneObjectEdit>, SceneValidationError> {
-        let meshes = u32::try_from(meshes.len())
+        let mesh_count = u32::try_from(meshes.len())
             .map_err(|_| SceneValidationError::ArithmeticOverflow { part: "mesh table" })?;
-        let textures = u32::try_from(resources.textures().len()).map_err(|_| {
+        let texture_count = u32::try_from(resources.textures().len()).map_err(|_| {
             SceneValidationError::ArithmeticOverflow {
                 part: "texture table",
             }
         })?;
-        let materials = u32::try_from(resources.materials().len()).map_err(|_| {
+        let material_count = u32::try_from(resources.materials().len()).map_err(|_| {
             SceneValidationError::ArithmeticOverflow {
                 part: "material table",
             }
         })?;
-        self.meshes = meshes;
-        self.textures = textures;
-        self.materials = materials;
+        self.meshes = mesh_count;
+        self.textures = texture_count;
+        self.materials = material_count;
         self.mesh_index.retain(|_, index| *index < self.meshes);
         self.texture_index.retain(|_, index| *index < self.textures);
         self.material_index

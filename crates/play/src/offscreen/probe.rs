@@ -219,28 +219,36 @@ impl Probe {
         device: &wgpu::Device,
         trace: &mut DispatchTrace,
     ) {
-        self.resolve_after_operations(device, trace);
-        self.resolve_test_renders(device, trace);
+        Self::resolve_after_operations(self.after_operations, device, trace);
+        Self::resolve_test_renders(self.test_renders, device, trace);
         Self::resolve_sources(before.sources, submission, trace);
         Self::resolve_textures(before.textures, submission, trace);
-        self.fill_unread(trace);
+        Self::fill_unread(&self.textures, trace);
     }
 
-    fn resolve_after_operations(&self, device: &wgpu::Device, trace: &mut DispatchTrace) {
-        for (index, image) in &self.after_operations {
+    fn resolve_after_operations(
+        images: Vec<(usize, PendingImage)>,
+        device: &wgpu::Device,
+        trace: &mut DispatchTrace,
+    ) {
+        for (index, image) in images {
             let format = image.format();
             let bytes = image.bytes(device);
-            if let Some(entry) = trace.textures.get_mut(*index) {
+            if let Some(entry) = trace.textures.get_mut(index) {
                 entry.after_operations = Some(texel_stats(&bytes, format).describe());
             }
         }
     }
 
-    fn resolve_test_renders(&self, device: &wgpu::Device, trace: &mut DispatchTrace) {
-        for (index, place, image) in &self.test_renders {
+    fn resolve_test_renders(
+        images: Vec<(usize, usize, PendingImage)>,
+        device: &wgpu::Device,
+        trace: &mut DispatchTrace,
+    ) {
+        for (index, place, image) in images {
             let (format, bytes) = (image.format(), image.bytes(device));
             if let (Some(entry), Some(differing)) = (
-                trace.textures.get_mut(*index),
+                trace.textures.get_mut(index),
                 texels_differing(&bytes, format, TEST_CLEAR),
             ) {
                 let texels = texel_stats(&bytes, format).texels;
@@ -292,8 +300,8 @@ impl Probe {
         }
     }
 
-    fn fill_unread(&self, trace: &mut DispatchTrace) {
-        for probed in &self.textures {
+    fn fill_unread(textures: &[Probed], trace: &mut DispatchTrace) {
+        for probed in textures {
             if let Some(entry) = trace.textures.get_mut(probed.texture) {
                 entry
                     .after_operations

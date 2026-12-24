@@ -165,6 +165,38 @@ fn assert_copy_mismatch_diagnostics(host: &mut OffscreenHost, frame: &OffscreenF
     );
 }
 
+/// A restored table has the same address even if the build used a temporary clone.
+fn run_next_camera(
+    host: &mut OffscreenHost,
+    frame: &mut OffscreenFrame,
+    records: &[Record],
+    camera: CameraId,
+    source: TextureId,
+    original: [*const (); 3],
+) {
+    let next_segment = records.to_vec();
+    let loan = records.to_vec();
+    with_segment(frame, loan, |part| {
+        assert_eq!(table_addresses(&part.frame, camera), original);
+    });
+    let mut next = Report::default();
+    let (operations, kept) = host
+        .build_segment(frame, next_segment, 0, &mut next)
+        .unwrap();
+    assert_eq!(kept, 1);
+    assert!(next.failures.is_empty(), "{:?}", next.failures);
+    assert_eq!(next.phases.refusals, 0);
+    let draws = operations.camera_draws();
+    assert_eq!(draws.len(), 1);
+    assert_eq!(
+        (draws[0].camera, draws[0].target, draws[0].drawn),
+        (camera, source, 1)
+    );
+    host.submit(Some(operations), None, None, None).unwrap();
+    assert_eq!(table_addresses(frame, camera), original);
+    assert_eq!(frame.records, records);
+}
+
 #[test]
 fn camera_after_isolated_copy_mismatch_uses_borrowed_tables() {
     let directory = tempfile::tempdir().unwrap();
@@ -194,28 +226,7 @@ fn camera_after_isolated_copy_mismatch_uses_borrowed_tables() {
     assert_eq!(table_addresses(&frame, camera), original);
     assert_eq!(frame.records, records);
 
-    // A restored table has the same address even if the build used a temporary clone.
-    let next_segment = records.clone();
-    let loan = records.clone();
-    with_segment(&mut frame, loan, |part| {
-        assert_eq!(table_addresses(&part.frame, camera), original);
-    });
-    let mut next = Report::default();
-    let (operations, kept) = host
-        .build_segment(&mut frame, next_segment, 0, &mut next)
-        .unwrap();
-    assert_eq!(kept, 1);
-    assert!(next.failures.is_empty(), "{:?}", next.failures);
-    assert_eq!(next.phases.refusals, 0);
-    let draws = operations.camera_draws();
-    assert_eq!(draws.len(), 1);
-    assert_eq!(
-        (draws[0].camera, draws[0].target, draws[0].drawn),
-        (camera, source, 1)
-    );
-    host.submit(Some(operations), None, None, None).unwrap();
-    assert_eq!(table_addresses(&frame, camera), original);
-    assert_eq!(frame.records, records);
+    run_next_camera(&mut host, &mut frame, &records, camera, source, original);
     assert_eq!(Renderer::take_clone_count(), 0);
     let (rows, dropped) = profile.finish();
     assert_eq!(dropped, 0);

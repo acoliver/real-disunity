@@ -173,14 +173,14 @@ fn indexed_pick_matches_per_placement_pick() {
         for (offset, (id, object)) in objects.clone().into_iter().take(6).enumerate() {
             objects.push((ObjectId(id.0 + 1000 + offset as u64), object));
         }
-        let index = PickIndex::new(&scene, objects.iter().copied());
+        let index = PickIndex::new(&scene.pick_tables(), objects.iter().copied());
         assert_eq!(index.len(), objects.len());
         for _ in 0..60 {
             let ray = random_ray(&mut rng, f32::from(u16::try_from(span).unwrap()) * 0.7);
             let keep = u64::from(rng.below(4));
             let include = |id: ObjectId| keep == 0 || id.0 % 4 != keep;
             let expected = scene.pick(ray, objects.iter().copied(), include);
-            let actual = scene.pick_indexed(ray, &index, include);
+            let actual = scene.pick_tables().pick_indexed(ray, &index, include);
             assert_eq!(actual, expected, "round {round} ray {ray:?}");
             if expected.is_some() {
                 hits += 1;
@@ -200,34 +200,54 @@ fn indexed_pick_resolves_coincident_ties_to_the_lowest_id() {
         (ObjectId(3), at(0, 0, 0)),
         (ObjectId(6), at(0, 0, 0)),
     ];
-    let index = PickIndex::new(&scene, objects);
+    let index = PickIndex::new(&scene.pick_tables(), objects);
     let down = ray([0.0, 0.0, 10.0], [0.0, 0.0, -1.0]);
     assert_eq!(
-        scene.pick_indexed(down, &index, |_| true).unwrap().object,
+        scene
+            .pick_tables()
+            .pick_indexed(down, &index, |_| true)
+            .unwrap()
+            .object,
         ObjectId(3)
     );
     let hit = scene
+        .pick_tables()
         .pick_indexed(down, &index, |id| id != ObjectId(3))
         .unwrap();
     assert_eq!(hit.object, ObjectId(6));
     assert_eq!(Some(hit), scene.pick(down, objects, |id| id != ObjectId(3)));
-    assert!(scene.pick_indexed(down, &index, |_| false).is_none());
+    assert!(
+        scene
+            .pick_tables()
+            .pick_indexed(down, &index, |_| false)
+            .is_none()
+    );
 }
 
 #[test]
 fn indexed_pick_keeps_degenerate_rays_and_empty_indexes_missing() {
     let scene = scene();
-    let empty = PickIndex::new(&scene, std::iter::empty());
+    let empty = PickIndex::new(&scene.pick_tables(), std::iter::empty());
     assert!(empty.is_empty());
     let down = ray([0.0, 0.0, 10.0], [0.0, 0.0, -1.0]);
-    assert!(scene.pick_indexed(down, &empty, |_| true).is_none());
-    let index = PickIndex::new(&scene, [(ObjectId(0), at(0, 0, 0))]);
+    assert!(
+        scene
+            .pick_tables()
+            .pick_indexed(down, &empty, |_| true)
+            .is_none()
+    );
+    let index = PickIndex::new(&scene.pick_tables(), [(ObjectId(0), at(0, 0, 0))]);
     for bad in [
         ray([0.0, 0.0, 10.0], [0.0; 3]),
         ray([f32::NAN, 0.0, 10.0], [0.0, 0.0, -1.0]),
         ray([0.0, 0.0, 10.0], [f32::INFINITY, 0.0, 0.0]),
     ] {
-        assert!(scene.pick_indexed(bad, &index, |_| true).is_none());
+        assert!(
+            scene
+                .pick_tables()
+                .pick_indexed(bad, &index, |_| true)
+                .is_none()
+        );
     }
 }
 
@@ -246,13 +266,17 @@ fn separated_groups(groups: i64, per_group: i64) -> Vec<(ObjectId, SceneObject)>
 fn a_full_miss_over_separated_groups_tests_far_fewer_bounds_than_placements() {
     let scene = scene();
     let objects = separated_groups(32, 64);
-    let index = PickIndex::new(&scene, objects.iter().copied());
+    let index = PickIndex::new(&scene.pick_tables(), objects.iter().copied());
     let above = ray([0.0, -50_000.0, 500.0], [0.0, 0.0, 1.0]);
-    let (hit, work) = scene.pick_indexed_measured(above, &index, |_| true);
+    let (hit, work) = scene
+        .pick_tables()
+        .pick_indexed_measured(above, &index, |_| true);
     assert!(hit.is_none());
     assert!(work.bounds_tests * 50 < objects.len(), "{work:?}");
     let between = ray([500.0, -5.0, 0.0], [0.0, 1.0, 0.0]);
-    let (hit, work) = scene.pick_indexed_measured(between, &index, |_| true);
+    let (hit, work) = scene
+        .pick_tables()
+        .pick_indexed_measured(between, &index, |_| true);
     assert!(hit.is_none());
     assert!(work.bounds_tests * 50 < objects.len(), "{work:?}");
 }
@@ -261,9 +285,11 @@ fn a_full_miss_over_separated_groups_tests_far_fewer_bounds_than_placements() {
 fn a_localized_hit_tests_about_one_group_not_the_scene() {
     let scene = scene();
     let objects = separated_groups(32, 64);
-    let index = PickIndex::new(&scene, objects.iter().copied());
+    let index = PickIndex::new(&scene.pick_tables(), objects.iter().copied());
     let down = ray([5000.0, 0.0, 10.0], [0.0, 0.0, -1.0]);
-    let (hit, work) = scene.pick_indexed_measured(down, &index, |_| true);
+    let (hit, work) = scene
+        .pick_tables()
+        .pick_indexed_measured(down, &index, |_| true);
     assert_eq!(hit, scene.pick(down, objects.iter().copied(), |_| true));
     assert!(hit.is_some());
     assert!(work.bounds_tests * 8 < objects.len(), "{work:?}");
@@ -275,9 +301,12 @@ fn overlapping_placements_still_return_the_nearest_of_many_candidates() {
     let objects: Vec<_> = (0..500)
         .map(|id| (ObjectId(id), at(0, 0, i64::try_from(id).unwrap() * 10)))
         .collect();
-    let index = PickIndex::new(&scene, objects.iter().copied());
+    let index = PickIndex::new(&scene.pick_tables(), objects.iter().copied());
     let down = ray([0.0, 0.0, 100.0], [0.0, 0.0, -1.0]);
-    let hit = scene.pick_indexed(down, &index, |_| true).unwrap();
+    let hit = scene
+        .pick_tables()
+        .pick_indexed(down, &index, |_| true)
+        .unwrap();
     assert_eq!(
         Some(hit),
         scene.pick(down, objects.iter().copied(), |_| true)

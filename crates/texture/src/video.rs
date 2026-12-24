@@ -505,7 +505,10 @@ impl VideoPlayer {
         };
         match message {
             DecodeMessage::Frame(g, f) if g == self.generation => self.queued.push_back(f),
-            DecodeMessage::Failed(g, e) if g == self.generation => self.error = Some(e),
+            DecodeMessage::Failed(g, e) if g == self.generation => {
+                self.finished = true;
+                self.error = Some(e);
+            }
             DecodeMessage::End(g, final_pts, interval) if g == self.generation => {
                 self.finished = true;
                 self.final_pts = final_pts;

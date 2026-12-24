@@ -82,12 +82,10 @@ fn decode_thread_panic_source_recovers_after_stop_and_play() {
         }
         std::thread::yield_now();
     }
-    let failure = (0..1000).find_map(|_| {
-        let failure = video.update(Duration::ZERO).err();
-        std::thread::yield_now();
-        failure
-    });
-    assert!(matches!(failure, Some(VideoError::WorkerStopped)));
+    assert!(matches!(
+        video.wait_for_next_frame(),
+        Err(VideoError::WorkerStopped)
+    ));
     panic_on_frame.store(false, Ordering::Release);
     video.stop();
     video.play().unwrap();

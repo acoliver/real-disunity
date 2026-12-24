@@ -70,6 +70,13 @@ pub(crate) struct DisplayJoin<'a> {
 }
 
 pub(crate) fn join_display(join: &DisplayJoin<'_>) -> Result<DisplayCaptureEvidence, PlayError> {
+    let (frame, extent, points, samples) = checked_display_identity(join)?;
+    Ok(display_receipt(join, frame, extent, points, samples))
+}
+
+fn checked_display_identity(
+    join: &DisplayJoin<'_>,
+) -> Result<(u64, [u32; 2], [[u32; 2]; 2], [[u8; 3]; 2]), PlayError> {
     use worldrunner_scene_viewer::RetainedCaptureOutcome::Completed;
 
     let invalid = || PlayError::Invalid("display capture did not join its selected offer".into());
@@ -104,13 +111,28 @@ pub(crate) fn join_display(join: &DisplayJoin<'_>) -> Result<DisplayCaptureEvide
     if !diagnostic.matches_ticket(&join.terminal.ticket) {
         return Err(invalid());
     }
+    Ok((
+        *frame,
+        signature.extent,
+        signature.points,
+        signature.samples,
+    ))
+}
+
+fn display_receipt(
+    join: &DisplayJoin<'_>,
+    frame: u64,
+    extent: [u32; 2],
+    points: [[u32; 2]; 2],
+    samples: [[u8; 3]; 2],
+) -> DisplayCaptureEvidence {
     let ticket = "selected-play-offer";
-    Ok(DisplayCaptureEvidence {
-        display_composite_srgb8: signature.samples,
+    DisplayCaptureEvidence {
+        display_composite_srgb8: samples,
         stages: DisplayStagesEvidence {
-            final_composite: signature.samples,
+            final_composite: samples,
         },
-        points: signature.points,
+        points,
         display_composite_receipt: DisplayCompositeReceipt {
             offer: DisplayOfferEvidence {
                 id: "play-selected-display",
@@ -121,17 +143,17 @@ pub(crate) fn join_display(join: &DisplayJoin<'_>) -> Result<DisplayCaptureEvide
             submitted: DisplaySubmittedEvidence {
                 request_id: join.id,
                 generation: join.event_generation,
-                viewer_frame: *frame,
+                viewer_frame: frame,
                 play_frame: join.play_frame,
                 ticket,
             },
             delivered: DisplayDeliveredEvidence {
                 request_id: join.id,
                 generation: join.event_generation,
-                viewer_frame: *frame,
+                viewer_frame: frame,
                 state: DisplayDeliveryState::Completed,
-                extent: signature.extent,
+                extent,
             },
         },
-    })
+    }
 }

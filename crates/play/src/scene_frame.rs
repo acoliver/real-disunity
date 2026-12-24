@@ -52,7 +52,7 @@ struct MeshUsers {
 
 #[derive(Default)]
 pub(crate) struct FrameTracker {
-    entries: Vec<Option<Entry>>,
+    entries: Vec<Entry>,
     free: Vec<usize>,
     by_identity: FxHashMap<u64, usize>,
     /// The last frame's objects in its order, each with the slab slot of its entry.
@@ -76,19 +76,12 @@ fn textures_of(view: &MeshObjectView) -> impl Iterator<Item = u64> + '_ {
     view.slots.iter().map(|slot| slot.texture)
 }
 
-fn entry_mut(entries: &mut [Option<Entry>], slot: usize) -> &mut Entry {
-    entries[slot]
-        .as_mut()
-        .expect("a listed slot holds an entry")
+fn entry_mut(entries: &mut [Entry], slot: usize) -> &mut Entry {
+    &mut entries[slot]
 }
 
 /// Marks the entry at `slot` for placing once in the frame `generation`.
-fn mark(
-    entries: &mut [Option<Entry>],
-    marked: &mut Vec<(usize, usize)>,
-    generation: u64,
-    slot: usize,
-) {
+fn mark(entries: &mut [Entry], marked: &mut Vec<(usize, usize)>, generation: u64, slot: usize) {
     let entry = entry_mut(entries, slot);
     if entry.marked != generation {
         entry.marked = generation;
@@ -224,10 +217,10 @@ impl FrameTracker {
             counted: Counted::Nothing,
         };
         let slot = if let Some(slot) = self.free.pop() {
-            self.entries[slot] = Some(entry);
+            self.entries[slot] = entry;
             slot
         } else {
-            self.entries.push(Some(entry));
+            self.entries.push(entry);
             self.entries.len() - 1
         };
         self.by_identity.insert(view.object, slot);
@@ -314,8 +307,7 @@ impl FrameTracker {
         let mut gone = Vec::new();
         let last = std::mem::take(&mut self.next_order);
         for &(_, slot) in &last {
-            let stale =
-                matches!(&self.entries[slot], Some(entry) if entry.stamp != self.generation);
+            let stale = self.entries[slot].stamp != self.generation;
             if stale {
                 gone.push(self.remove(slot));
             }
@@ -325,15 +317,16 @@ impl FrameTracker {
     }
 
     fn remove(&mut self, slot: usize) -> u64 {
-        let entry = self.entries[slot]
-            .take()
-            .expect("a stale slot holds an entry");
-        self.unindex_view(slot, &entry.view, true, true);
-        self.by_identity.remove(&entry.view.object);
+        let view = self.entries[slot].view.clone();
+        let identity = view.object;
+        self.unindex_view(slot, &view, true, true);
+        self.by_identity.remove(&identity);
         self.unplaced.remove(&slot);
-        self.census.uncount(entry.counted);
+        self.census.uncount(self.entries[slot].counted);
+        self.entries[slot].stamp = self.generation;
+        self.entries[slot].view.slots = std::sync::Arc::from([]);
         self.free.push(slot);
-        entry.view.object
+        identity
     }
 
     /// Marks the objects that must be placed again though their views are the same: the users
@@ -366,5 +359,72 @@ impl FrameTracker {
         for &slot in unplaced.iter() {
             mark(entries, marked, *generation, slot);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use worldrunner_disunity_runtime::{MeshObjectView, MeshSlot};
+    use worldrunner_render_plan::{SceneMesh, SceneTexture};
+
+    use super::FrameTracker;
+    use crate::{
+        scene_census::Counted,
+        scene_tables::{Changes, FrameContent},
+    };
+
+    struct Content;
+
+    impl FrameContent for Content {
+        fn mesh(&self, _identity: u64) -> Option<&SceneMesh> {
+            None
+        }
+
+        fn texture(&self, _identity: u64) -> Option<&SceneTexture> {
+            None
+        }
+    }
+
+    fn object(identity: u64) -> MeshObjectView {
+        MeshObjectView {
+            object: identity,
+            mesh: identity,
+            local_to_world: [1.0; 16],
+            slots: std::sync::Arc::from([MeshSlot {
+                color: [1.0; 4],
+                texture: 0,
+            }]),
+        }
+    }
+
+    fn record_marked(tracker: &mut FrameTracker) {
+        for (_, slot) in tracker.take_marked() {
+            tracker.record(slot, Counted::Nothing, false);
+        }
+    }
+
+    #[test]
+    fn duplicate_identity_is_removed_once_before_reusing_distinct_slots() {
+        let content = Content;
+        let changes = Changes::default();
+        let mut tracker = FrameTracker::default();
+        tracker.observe(&[object(1), object(1)], &content, &changes);
+        record_marked(&mut tracker);
+
+        let removed = tracker.observe(&[], &content, &changes);
+        assert_eq!(removed, [1]);
+        record_marked(&mut tracker);
+
+        let last = [object(2), object(3)];
+        tracker.observe(&last, &content, &changes);
+        let slots: Vec<_> = tracker.order.iter().map(|(_, slot)| *slot).collect();
+        assert_eq!(slots.len(), 2);
+        assert_ne!(slots[0], slots[1]);
+        record_marked(&mut tracker);
+
+        let mut fresh = FrameTracker::default();
+        fresh.observe(&last, &content, &changes);
+        record_marked(&mut fresh);
+        assert_eq!(tracker.census(), fresh.census());
     }
 }

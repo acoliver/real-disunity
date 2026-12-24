@@ -219,22 +219,33 @@ impl DrawFacts {
                 if !visibility.contains(wanted) {
                     continue;
                 }
-                let zero = bytes.iter().all(|byte| *byte == 0);
-                let origin = if packed.missing.contains(&name) {
-                    self.without_value[stage].insert(name.clone());
-                    Origin::Unset
-                } else {
-                    if zero {
-                        self.zero[stage].insert(name.clone());
-                    }
-                    layers
-                        .iter()
-                        .position(|layer| layer.get(&name).is_some())
-                        .map_or(Origin::Unset, Origin::Layer)
-                };
-                self.origins[stage].push((name.clone(), origin, zero));
+                self.note_origin(stage, &name, bytes, packed.missing.contains(&name), layers);
             }
         }
+    }
+
+    fn note_origin(
+        &mut self,
+        stage: usize,
+        name: &str,
+        bytes: &[u8],
+        missing: bool,
+        layers: &[&PropertySet],
+    ) {
+        let zero = bytes.iter().all(|byte| *byte == 0);
+        let origin = if missing {
+            self.without_value[stage].insert(name.to_owned());
+            Origin::Unset
+        } else {
+            if zero {
+                self.zero[stage].insert(name.to_owned());
+            }
+            layers
+                .iter()
+                .position(|layer| layer.get(name).is_some())
+                .map_or(Origin::Unset, Origin::Layer)
+        };
+        self.origins[stage].push((name.to_owned(), origin, zero));
     }
 }
 

@@ -36,6 +36,9 @@ pub struct RuntimeStats {
     /// Content keys computed for render pipeline requests. A program computes the key of each
     /// distinct request once; a request repeated in later frames reuses it.
     pub pipeline_keys_computed: u64,
+    /// Bind group layouts created for the sets of programs. Programs whose slots at a set are
+    /// equal share one.
+    pub set_layouts_built: u64,
     /// Bind groups created. A set that a lender binds (an external set) never adds to this.
     pub bind_groups_built: u64,
     /// Reusable bind group sets prepared ahead of any draw by `prepare_set`. Each also adds its
@@ -82,6 +85,7 @@ pub(crate) struct Counters {
     tracker_views_registered: AtomicU64,
     profile_pipeline_cache: AtomicBool,
     pipeline_keys: AtomicU64,
+    set_layouts: AtomicU64,
     bind_groups: AtomicU64,
     sets: AtomicU64,
     draws: AtomicU64,
@@ -166,6 +170,10 @@ impl Counters {
         self.pipeline_keys.fetch_add(1, Ordering::Relaxed);
     }
 
+    pub(crate) fn set_layout_built(&self) {
+        self.set_layouts.fetch_add(1, Ordering::Relaxed);
+    }
+
     pub(crate) fn bind_group_built(&self) {
         self.bind_groups.fetch_add(1, Ordering::Relaxed);
     }
@@ -231,6 +239,7 @@ impl Counters {
             reads_described: self.reads_described.load(Ordering::Relaxed),
             tracker_views_registered: self.tracker_views_registered.load(Ordering::Relaxed),
             pipeline_keys_computed: self.pipeline_keys.load(Ordering::Relaxed),
+            set_layouts_built: self.set_layouts.load(Ordering::Relaxed),
             bind_groups_built: self.bind_groups.load(Ordering::Relaxed),
             sets_prepared: self.sets.load(Ordering::Relaxed),
             draws_prepared: self.draws.load(Ordering::Relaxed),

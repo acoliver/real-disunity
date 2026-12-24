@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 
 use worldrunner_disunity_runtime::DisunityHost;
 use worldrunner_scene_viewer::{
-    RetainedCaptureOutcome, RetainedEvent, RetainedEventHost, RetainedHost, RetainedInput,
-    RetainedTick,
+    CaptureRequestError, RetainedCaptureOutcome, RetainedEvent, RetainedEventHost, RetainedHost,
+    RetainedInput, RetainedTick,
 };
 use worldrunner_world_simulation::{InputAction, PointerButton, PointerEvent, TextInput};
 
@@ -137,6 +137,21 @@ struct PendingCapture {
     display: Option<PendingDisplay>,
 }
 
+/// A capture that is due but not asked for, because the viewer refused the generation it would
+/// have shown. The game holds at its frame until the viewer takes the request.
+struct KeptCapture {
+    frame: u64,
+    check: Option<CaptureCheck>,
+    #[cfg(feature = "test-support")]
+    display: Option<DisplayRequest>,
+}
+
+/// Whether `error` names an accepted generation that settings refusal discarded.
+fn awaits_refusal(viewer: &RetainedHost, error: &CaptureRequestError) -> bool {
+    matches!(error, CaptureRequestError::UnknownGeneration { generation }
+        if *generation <= viewer.accepted_generation())
+}
+
 pub(crate) struct WindowScript {
     keys: Vec<ScheduledKey>,
     pointer_events: Vec<ScheduledPointer>,
@@ -151,6 +166,7 @@ pub(crate) struct WindowScript {
     advanced: u64,
     /// Requested captures not delivered yet, by request id, with the game frame they belong to.
     pending: BTreeMap<u64, PendingCapture>,
+    kept: Option<KeptCapture>,
     captures: Vec<Capture>,
     /// Game frames lost to refused settings, reported when the run finishes.
     cancelled: BTreeSet<u64>,
@@ -185,6 +201,7 @@ impl WindowScript {
             simulated: Duration::ZERO,
             advanced: 0,
             pending: BTreeMap::new(),
+            kept: None,
             captures: Vec::new(),
             cancelled: BTreeSet::new(),
             withdrawn: BTreeSet::new(),
@@ -241,8 +258,13 @@ impl WindowScript {
         self.scheduled_turn(step)
     }
 
+    /// Whether a capture is outstanding or still to be asked for.
+    fn capturing(&self) -> bool {
+        !self.pending.is_empty() || self.kept.is_some()
+    }
+
     pub(crate) fn holding(&self) -> bool {
-        !self.pending.is_empty() || self.finished()
+        self.capturing() || self.finished()
     }
 
     pub(crate) fn scheduled_turn(&mut self, step: Duration) -> Turn {
@@ -367,7 +389,11 @@ impl WindowScript {
         if self.asked?.elapsed() <= limit {
             return None;
         }
-        self.pending.values().map(|pending| pending.frame).min()
+        self.pending
+            .values()
+            .map(|pending| pending.frame)
+            .chain(self.kept.iter().map(|kept| kept.frame))
+            .min()
     }
 
     /// Asks for the frame the last update advanced to, when the window keeps it.
@@ -380,20 +406,24 @@ impl WindowScript {
         )
     }
 
+    /// Asks for `frame` to be written to `file`. Returns false, with nothing asked for, when the
+    /// viewer has refused the generation it would show; the caller asks again.
     pub(crate) fn request_session_capture(
         &mut self,
         viewer: &mut RetainedHost,
         frame: u64,
         file: PathBuf,
-    ) -> Result<(), PlayError> {
+    ) -> Result<bool, PlayError> {
         let generation = self.direct_capture_generation(
             viewer.accepted_generation(),
             viewer.statistics().map(|stats| stats.generation),
             viewer.preparations_in_flight(),
         );
-        let id = viewer
-            .request_capture(generation)
-            .map_err(|error| PlayError::Invalid(format!("capture {frame}: {error}")))?;
+        let id = match viewer.request_capture(generation) {
+            Ok(id) => id,
+            Err(error) if awaits_refusal(viewer, &error) => return Ok(false),
+            Err(error) => return Err(PlayError::Invalid(format!("capture {frame}: {error}"))),
+        };
         self.requested_with_check(
             id,
             frame,
@@ -402,7 +432,7 @@ impl WindowScript {
             #[cfg(feature = "test-support")]
             None,
         );
-        Ok(())
+        Ok(true)
     }
 
     pub(crate) fn request_capture_checked(
@@ -411,12 +441,40 @@ impl WindowScript {
         check: Option<CaptureCheck>,
         #[cfg(feature = "test-support")] display: Option<DisplayRequest>,
     ) -> Result<(), PlayError> {
+        if self.kept.is_some() {
+            return self.retry_capture(viewer);
+        }
         let Some(frame) = self.due_capture() else {
             return Ok(());
         };
-        let generation = viewer.accepted_generation();
+        self.ask(
+            viewer,
+            KeptCapture {
+                frame,
+                check,
+                #[cfg(feature = "test-support")]
+                display,
+            },
+        )
+    }
+
+    /// Asks again for the capture kept from a refused generation, if there is one.
+    pub(crate) fn retry_capture(&mut self, viewer: &mut RetainedHost) -> Result<(), PlayError> {
+        self.kept
+            .take()
+            .map_or(Ok(()), |wanted| self.ask(viewer, wanted))
+    }
+
+    /// Asks for `wanted`, or keeps it when the viewer has refused the generation it would show.
+    fn ask(&mut self, viewer: &mut RetainedHost, wanted: KeptCapture) -> Result<(), PlayError> {
+        let frame = wanted.frame;
+        let generation = self.direct_capture_generation(
+            viewer.accepted_generation(),
+            Some(viewer.published_generation()),
+            viewer.preparations_in_flight(),
+        );
         #[cfg(feature = "test-support")]
-        let requested = match &display {
+        let requested = match &wanted.display {
             Some(request) => {
                 viewer.request_capture_with_display_diagnostic(generation, request.points)
             }
@@ -424,15 +482,22 @@ impl WindowScript {
         };
         #[cfg(not(feature = "test-support"))]
         let requested = viewer.request_capture(generation);
-        let id =
-            requested.map_err(|error| PlayError::Invalid(format!("capture {frame}: {error}")))?;
+        let id = match requested {
+            Ok(id) => id,
+            Err(error) if awaits_refusal(viewer, &error) => {
+                self.asked.get_or_insert_with(Instant::now);
+                self.kept = Some(wanted);
+                return Ok(());
+            }
+            Err(error) => return Err(PlayError::Invalid(format!("capture {frame}: {error}"))),
+        };
         self.requested_with_check(
             id,
             frame,
             None,
-            check,
+            wanted.check,
             #[cfg(feature = "test-support")]
-            display.map(|request| PendingDisplay {
+            wanted.display.map(|request| PendingDisplay {
                 generation,
                 request,
             }),
@@ -525,11 +590,13 @@ impl WindowScript {
     /// now are ones the run lost.
     fn shut_down(&mut self) {
         self.lost_at_shutdown.append(&mut self.withdrawn);
+        self.cancelled
+            .extend(self.kept.take().map(|kept| kept.frame));
     }
 
     /// Ends the running game frame's time unless it waits for its capture.
     fn close_time(&mut self) {
-        if !self.pending.is_empty() {
+        if self.capturing() {
             return;
         }
         if let Some(started) = self.started.take() {
@@ -564,7 +631,7 @@ impl WindowScript {
         let Some(frame) = self.pending.remove(&id) else {
             return Ok(());
         };
-        if self.pending.is_empty() {
+        if !self.capturing() {
             self.asked = None;
         }
         let completed = matches!(outcome, RetainedCaptureOutcome::Completed { .. });
@@ -626,10 +693,13 @@ impl WindowScript {
         session_file: Option<PathBuf>,
         capture: &Capture,
     ) -> Result<(), PlayError> {
-        match session_file {
-            Some(file) => Self::write_file(capture, &file),
-            None => self.write_scheduled_files(capture),
+        if let Some(file) = session_file {
+            return Self::write_file(capture, &file);
         }
+        // An earlier request for this frame may have been cancelled.
+        self.cancelled.remove(&capture.frame);
+        self.withdrawn.remove(&capture.frame);
+        self.write_scheduled_files(capture)
     }
 
     fn write_scheduled_files(&mut self, capture: &Capture) -> Result<(), PlayError> {
@@ -659,7 +729,7 @@ impl WindowScript {
 
     /// Whether the last game frame is advanced and every capture arrived.
     pub(crate) fn finished(&self) -> bool {
-        self.max_frames.is_some_and(|max| self.advanced >= max) && self.pending.is_empty()
+        self.max_frames.is_some_and(|max| self.advanced >= max) && !self.capturing()
     }
 
     pub(crate) fn take_terminal_captures(&mut self) -> Vec<CheckedCapture> {

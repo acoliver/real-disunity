@@ -6,8 +6,14 @@ use crate::RenderHost;
 use crate::RetainedHost;
 use crate::retained::readiness::Preparation;
 use crate::retained::readiness::QueuedUpdate;
+use std::sync::Arc;
 use std::task::Poll;
-use worldrunner_render_gpu::configuration::{AllocationReservation, AllocationScope};
+use worldrunner_render_gpu::configuration::{
+    AllocationReservation, AllocationScope, ConfigurationError,
+};
+
+/// The longest a refused edit waits for the device to finish with retired storage.
+const RETIRE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 mod replacement;
 
@@ -192,7 +198,7 @@ impl Streaming {
         if let Some(pending) = self.preparing.take() {
             self.retired.push_back((serial, pending.resident));
             self.retired_reservations
-                .push_back((serial, vec![pending.transient]));
+                .push_back((serial, vec![Arc::new(pending.transient)]));
         }
     }
 
@@ -285,6 +291,32 @@ impl Streaming {
         Ok(())
     }
 
+    /// Admits an edit's storage. Storage that retired in an earlier frame still counts until the
+    /// device finishes that frame, so a refusal waits for it and checks the budget once more.
+    fn admit_edit(
+        &mut self,
+        context: &super::GpuContext,
+        presentation: &mut Presentation,
+        edit: &crate::retained::resource_edits::PreparedEdit,
+    ) -> Result<worldrunner_render_scene::draw::ResourceReservations, ViewerError> {
+        let refused = match super::resource_edit::admit(context, presentation, edit) {
+            Err(error @ ViewerError::Configuration(ConfigurationError::Budget { .. })) => error,
+            admitted => return admitted,
+        };
+        let resident = self.retired.back().map(|old| old.0);
+        let reserved = self.retired_reservations.back().map(|old| old.0);
+        let Some(last) = resident.max(reserved) else {
+            return Err(refused);
+        };
+        let deadline = std::time::Instant::now() + RETIRE_TIMEOUT;
+        context
+            .submission()
+            .await_completion_record(context.device(), last, deadline)
+            .map_err(|error| ViewerError::Gpu(error.to_string()))?;
+        self.collect(context.submission().completed_serial());
+        super::resource_edit::admit(context, presentation, edit)
+    }
+
     /// Applies an update that edits the resident scene in place rather than replacing it.
     /// A UI update whose stream planes are all still held is deferred and stays queued.
     fn apply_in_place(
@@ -304,14 +336,20 @@ impl Streaming {
             super::retained::apply_world(context, resident, frame)?;
         } else if let crate::RetainedUpdate::Decal(update) = update {
             super::retained::apply_decal(resident.scene_mut(), update)?;
-        } else if front.edit.is_some() {
-            super::resource_edit::publish(
+        } else if let Some(edit) = front.edit.as_ref() {
+            let reservation = self.admit_edit(context, presentation, edit)?;
+            let replaced = super::resource_edit::publish_admitted(
                 context,
                 resident,
-                presentation,
                 &mut front.edit,
                 update,
+                reservation,
             )?;
+            if let Some(replaced) = replaced {
+                presentation.scheduler.empty_scene_lends();
+                self.retired_reservations
+                    .push_back((context.submission().submitted_serial(), vec![replaced]));
+            }
         } else {
             let effects = self
                 .objects
@@ -404,8 +442,9 @@ impl Streaming {
         } else {
             let serial = context.submission().submitted_serial();
             if serial != before {
-                self.retired_reservations
-                    .push_back((serial, vec![reservation.resident, reservation.transient]));
+                let mut unused = reservation.resident.into_all();
+                unused.push(Arc::new(reservation.transient));
+                self.retired_reservations.push_back((serial, unused));
             }
             next?;
         }
@@ -481,7 +520,7 @@ pub(super) struct Streaming {
     pub tiers: TextureTiers,
     pub ui: super::ui_targets::UiStaging,
     preparing: Option<PreparedResident>,
-    retired_reservations: std::collections::VecDeque<(u64, Vec<AllocationReservation>)>,
+    retired_reservations: std::collections::VecDeque<(u64, Vec<Arc<AllocationReservation>>)>,
 }
 impl Streaming {
     pub fn new(

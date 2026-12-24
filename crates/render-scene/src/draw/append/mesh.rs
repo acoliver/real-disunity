@@ -1,9 +1,10 @@
 use wgpu::Device;
-use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_plan::{MeshHandle, RenderScene, SceneMesh, SkeletonHandle};
 
-use super::{mesh_allocations, mesh_payload_bytes, needs_rebuild, require_plain_effects};
-use crate::draw::{DrawError, SceneGpu, descriptors, prepared, visibility::MeshSelection};
+use super::{mesh_payload_bytes, mesh_storage, needs_rebuild, require_plain_effects};
+use crate::draw::{
+    DrawError, ResourceAllocations, SceneGpu, descriptors, prepared, visibility::MeshSelection,
+};
 use crate::instances::skin::{SkinNeed, skin_needs};
 
 /// A mesh swapped in place.
@@ -50,10 +51,11 @@ impl PreparedMeshReplacement {
 
     /// The device storage the replacement asks for.
     #[must_use]
-    pub fn allocations(&self) -> AllocationSet {
-        let mut set = AllocationSet::default();
-        mesh_allocations(&mut set, &self.mesh);
-        set
+    pub fn allocations(&self) -> ResourceAllocations {
+        ResourceAllocations {
+            meshes: mesh_storage(std::slice::from_ref(&self.mesh)),
+            ..ResourceAllocations::default()
+        }
     }
 }
 
@@ -145,7 +147,8 @@ impl SceneGpu {
             ));
         }
         self.admit_replacement(&replacement)?;
-        crate::draw::admission::admit(device, &self.instances.census, &replacement.allocations())?;
+        let storage = replacement.allocations().merged();
+        crate::draw::admission::admit(device, &self.instances.census, &storage)?;
         let bytes = mesh_payload_bytes(&replacement.mesh);
         let uploaded = self
             .arena

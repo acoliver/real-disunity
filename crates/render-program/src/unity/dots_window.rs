@@ -129,10 +129,16 @@ fn window(module: &Module, at: naga::ResourceBinding) -> Result<Option<Window>, 
         .and_then(|id| literal(&defs, id))
         .filter(|&count| count != 0)
         .ok_or_else(|| invalid("instance-data array length is not a nonzero literal"))?;
-    let stride = array_stride(module, array.result_id.unwrap())
+    let array_id = array
+        .result_id
+        .ok_or_else(|| invalid("missing instance-data array id"))?;
+    let stride = array_stride(module, array_id)
         .ok_or_else(|| invalid("missing instance-data array stride"))?;
+    let variable_id = variable
+        .result_id
+        .ok_or_else(|| invalid("missing instance-data variable id"))?;
     Ok(Some(Window {
-        variable: variable.result_id.unwrap(),
+        variable: variable_id,
         depth,
         count,
         bytes: u64::from(count) * u64::from(stride),

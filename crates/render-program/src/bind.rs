@@ -166,7 +166,15 @@ impl ProgramRuntime {
             .iter()
             .find(|b| (b.set, b.binding) == (slot.set, slot.binding))
             .ok_or(missing)?;
-        match (&slot.ty, item.resource) {
+        self.bound_resource(slot, item.resource)
+    }
+
+    fn bound_resource<'a>(
+        &'a self,
+        slot: &Slot,
+        resource: Resource,
+    ) -> Result<Resolved<'a>, ProgramError> {
+        match (&slot.ty, resource) {
             (wgpu::BindingType::Buffer { .. }, Resource::Buffer(handle)) => {
                 let entry = self.store.buffer(handle)?;
                 if entry.len < slot.min_size {

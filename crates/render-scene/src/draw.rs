@@ -46,6 +46,9 @@ pub use append::PreparedAppend;
 pub use append::PreparedMeshReplacement;
 pub use append::PreparedTextureReplacement;
 pub use append::ResourceBase;
+mod resource_storage;
+pub use resource_storage::ResourceAllocations;
+pub use resource_storage::ResourceReservations;
 mod blend_summary;
 mod caster_edits;
 mod celestial;
@@ -562,7 +565,8 @@ impl SceneGpu {
     ) -> Result<Self, DrawError> {
         let scene = &prepared.scene;
         prepared.validate_device(device, pipelines)?;
-        admission::admit(device, authority.census(), &prepared.resident_allocations())?;
+        let storage = prepared.resident_allocations().merged();
+        admission::admit(device, authority.census(), &storage)?;
         let contact_heights = contact::height_buffer(device, &prepared.contact)?;
         let (textures, views) = upload_textures(device, authority, &prepared.textures)?;
         let (placeholder, placeholder_view) = placeholder_with_view(device, authority);

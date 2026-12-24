@@ -573,7 +573,7 @@ fn candidate_material_sequences_cover_empty_single_and_multiple_slots() {
 fn material_moved_between_candidate_boundaries_refuses_the_retained_list() {
     let mut world = world();
     let [lit, ..] = shaders(&mut world);
-    placed(&mut world, (0, 0, Vec3::ZERO), &[lit], None);
+    placed(&mut world, (0, 0, Vec3::ZERO), &[lit, lit], None);
     placed(&mut world, (1, 0, Vec3::X), &[lit], None);
     scene(&mut world, Mat4::IDENTITY, u32::MAX);
     draw(&mut world, drawing(&[FORWARD]));
@@ -584,8 +584,11 @@ fn material_moved_between_candidate_boundaries_refuses_the_retained_list() {
     storage.recycle(first.frame, first.placements);
 
     let mut moved = current.clone();
-    moved.renderers.make_mut()[0].materials.clear();
-    moved.renderers.make_mut()[1].materials.insert(0, None);
+    let transferred = moved.renderers[0].materials[1].unwrap();
+    moved.renderers.make_mut()[0].materials.pop();
+    moved.renderers.make_mut()[1]
+        .materials
+        .insert(0, Some(transferred));
     moved.renderer_revisions.make_mut()[0] += 1;
     moved.renderer_revisions.make_mut()[1] += 1;
     let adapted = adapt_with(&moved, &mut storage);

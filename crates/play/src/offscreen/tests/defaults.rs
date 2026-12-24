@@ -31,10 +31,23 @@ fn shader_with(properties: Vec<ShaderProperty>) -> Shader {
 fn integer_defaults_require_a_finite_whole_number_inside_i32() {
     assert_eq!(whole_number(-2_147_483_648.0), Some(i32::MIN));
     assert_eq!(whole_number(2_147_483_520.0), Some(2_147_483_520));
-    for value in [2_147_483_648.0, f32::NEG_INFINITY, f32::INFINITY, f32::NAN, 1.5] {
+    for value in [
+        2_147_483_648.0,
+        f32::NEG_INFINITY,
+        f32::INFINITY,
+        f32::NAN,
+        1.5,
+        0.5,
+        -1.5,
+    ] {
         assert_eq!(whole_number(value), None, "{value}");
     }
-    for (value, expected) in [(0.0, 0), (-0.0, 0), (-7.0, -7)] {
+    for (value, expected) in [
+        (0.0, 0),
+        (-0.0, 0),
+        (-7.0, -7),
+        (16_777_216.0, 16_777_216),
+    ] {
         assert_eq!(whole_number(value), Some(expected), "{value}");
     }
 }

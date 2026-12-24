@@ -405,7 +405,7 @@ fn flush_prefixes(
     host: &mut crate::offscreen::OffscreenHost,
     snapshots: [&GraphicsSnapshot; 2],
     assets: &dyn Assets,
-) {
+) -> crate::offscreen::UiProgress {
     let mut progress = crate::offscreen::UiProgress::default();
     for snapshot in snapshots {
         let flushed = host
@@ -425,11 +425,12 @@ fn flush_prefixes(
         );
         assert!(!flushed.report.built_by_kind.contains_key("DrawMesh"));
     }
+    progress
 }
 
 #[test]
 fn camera_canvas_keeps_the_list_texture_through_overwrite_release_and_reuse() {
-    use crate::offscreen::{FrameWork, UiBatch, UiProgress};
+    use crate::offscreen::{FrameWork, UiBatch};
 
     let mut world = world();
     start_with_asset(&mut world);
@@ -453,7 +454,7 @@ fn camera_canvas_keeps_the_list_texture_through_overwrite_release_and_reuse() {
     let (frame, mut suffix, assets) = sampling_frame(&mut world, &[Some(camera), None], BLACK);
     let directory = tempfile::tempdir().unwrap();
     let mut host = host(PlayerKernels::new(directory.path()));
-    flush_prefixes(&mut host, [&prefix, &reuse], &assets);
+    let progress = flush_prefixes(&mut host, [&prefix, &reuse], &assets);
     let finished = host
         .flush_work(
             FrameWork {

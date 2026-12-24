@@ -451,6 +451,13 @@ fn shrinking_drawn_passes_trim_positions_after_the_previous_pass_grace() {
     }
     assert_eq!(storage.retained_lists.len(), 1);
     assert!(storage.retained_lists[0].is_some());
+    let restored = adapt_with(&crowded, &mut storage);
+    let cold = adapt_with(&crowded, &mut FrameStorage::uncached());
+    assert_eq!(
+        super::canonical(&restored.frame),
+        super::canonical(&cold.frame)
+    );
+    storage.recycle(restored.frame, restored.placements);
 }
 
 #[test]

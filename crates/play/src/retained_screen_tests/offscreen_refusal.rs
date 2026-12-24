@@ -440,18 +440,32 @@ fn refused_managed_take_stays_drained_through_idle_and_fresh_input() {
     let moved = driver.accepted_base.as_ref().unwrap().objects_for_test();
     assert_eq!(moved[0].local_to_world[12..15], [-3., -4., 0.]);
 
+    accept_fresh_input(&mut viewer, &mut driver, frames, work, || {
+        assert!(matches!(earlier.outcome(), OffscreenOutcome::Replaced));
+    });
+}
+
+fn accept_fresh_input<F>(
+    viewer: &mut RetainedHost,
+    driver: &mut PlayerRetainedDriver,
+    frames: u64,
+    work: u64,
+    verify_replacement: F,
+) where
+    F: FnOnce(),
+{
     let at = driver.host.input_time().unwrap() + std::time::Duration::from_nanos(1);
     driver
         .host
         .push_pointer(at, PointerEvent::Wheel(PointerWheel::Lines([2., 0.25])))
         .unwrap();
-    step_frame(&mut viewer, &mut driver, 3).unwrap();
-    assert_eq!(frame_counts(&driver), (frames + 3, work + 2));
-    assert!(matches!(earlier.outcome(), OffscreenOutcome::Replaced));
-    assert_fresh_pair(&viewer, &driver);
+    step_frame(viewer, driver, 3).unwrap();
+    assert_eq!(frame_counts(driver), (frames + 3, work + 2));
+    verify_replacement();
+    assert_fresh_pair(viewer, driver);
     let drained = driver.host.graphics_snapshot().unwrap();
     assert!(drained.work.is_empty() && drained.record_sets.is_empty());
-    assert_matches_fresh(&mut driver);
+    assert_matches_fresh(driver);
 }
 
 fn assert_fresh_pair(viewer: &RetainedHost, driver: &PlayerRetainedDriver) {

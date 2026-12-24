@@ -677,28 +677,7 @@ fn evicting_meshes_releases_their_metadata_and_later_draws_reload_them() {
     let material = material(&mut world, shader);
     let target = render_texture(&mut world, [4, 4]);
     for identity in (MESH..MESH + 16).chain(std::iter::once(MESH)) {
-        world
-            .record_offscreen(OffscreenWork::SetRenderTarget {
-                color: vec![worldrunner_world_simulation::graphics::TargetRef::Render(
-                    target,
-                )],
-                depth: None,
-                mip: 0,
-                face: -1,
-                slice: -1,
-            })
-            .unwrap();
-        world
-            .record_offscreen(OffscreenWork::DrawMesh {
-                mesh: identity,
-                matrix: glam::Mat4::IDENTITY.to_cols_array(),
-                material,
-                submesh: 0,
-                pass: 0,
-                block: None,
-                instances: 1,
-            })
-            .unwrap();
+        record_mesh_draw(&mut world, target, material, identity);
         let drawing = snapshot(&mut world);
         let adapted = room.adapter.adapt(
             &drawing,
@@ -733,6 +712,29 @@ fn evicting_meshes_releases_their_metadata_and_later_draws_reload_them() {
         assert!(reclaimed.bytes > 0);
         assert_eq!(room.adapter.mesh_metadata_counts(), (0, 0, 0));
     }
+}
+
+fn record_mesh_draw(world: &mut World, target: RenderTextureId, material: MaterialId, identity: u64) {
+    world
+        .record_offscreen(OffscreenWork::SetRenderTarget {
+            color: vec![worldrunner_world_simulation::graphics::TargetRef::Render(target)],
+            depth: None,
+            mip: 0,
+            face: -1,
+            slice: -1,
+        })
+        .unwrap();
+    world
+        .record_offscreen(OffscreenWork::DrawMesh {
+            mesh: identity,
+            matrix: glam::Mat4::IDENTITY.to_cols_array(),
+            material,
+            submesh: 0,
+            pass: 0,
+            block: None,
+            instances: 1,
+        })
+        .unwrap();
 }
 
 #[test]

@@ -106,6 +106,36 @@ impl RetainedHost {
     }
 }
 
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+fn verify_startup_before_collect(
+    session: &mut Session<'_>,
+    startup_proof: Option<crate::start::WindowlessStartupExpectation>,
+) -> Result<Option<crate::start::WindowlessStartupExpectation>, ViewerError> {
+    let Some(proof) = startup_proof else {
+        return Ok(None);
+    };
+    let frames_in_flight = session.host.options.frames_in_flight;
+    let remote = session
+        .host
+        .remote
+        .as_mut()
+        .ok_or_else(|| ViewerError::Driver("remote renderer is not available".into()))?;
+    let (_, (untouched, proof)) = remote.call(move |renderer| {
+        let untouched = renderer.drain().is_ok()
+            && renderer.windowless_startup_untouched(&proof)
+            && renderer.windowless_startup_capacity_untouched(frames_in_flight)
+            && renderer.windowless_startup_untouched(&proof);
+        (untouched, proof)
+    })?;
+    if !untouched || !session.windowless_startup_untouched() {
+        let _ = session.shutdown();
+        return Err(ViewerError::Driver(
+            "pre-collect startup owner proof refused".into(),
+        ));
+    }
+    Ok(Some(proof))
+}
+
 fn initialize(
     mut host: RetainedHost,
     driver: &mut dyn RetainedDriver,
@@ -141,27 +171,7 @@ fn initialize(
     session.host.remote_flight = Some(flight);
     session.host.remote = Some(remote);
     #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-    let startup_proof = match startup_proof {
-        Some(proof) => {
-            let frames_in_flight = session.host.options.frames_in_flight;
-            let remote = session.host.remote.as_mut().expect("remote");
-            let (_, (untouched, proof)) = remote.call(move |renderer| {
-                let untouched = renderer.drain().is_ok()
-                    && renderer.windowless_startup_untouched(&proof)
-                    && renderer.windowless_startup_capacity_untouched(frames_in_flight)
-                    && renderer.windowless_startup_untouched(&proof);
-                (untouched, proof)
-            })?;
-            if !untouched || !session.windowless_startup_untouched() {
-                let _ = session.shutdown();
-                return Err(ViewerError::Driver(
-                    "pre-collect startup owner proof refused".into(),
-                ));
-            }
-            Some(proof)
-        }
-        None => None,
-    };
+    let startup_proof = verify_startup_before_collect(&mut session, startup_proof)?;
     let pending = session.collect_remote()?;
     #[cfg(all(test, feature = "test-support", target_os = "linux"))]
     if let Some(proof) = startup_proof {

@@ -319,6 +319,33 @@ fn specular_admission_requires_metadata_and_rejects_accumulation() {
     );
 }
 
+fn assert_albedo_visibility(terms: &RetainedCaptureProducts, decal: bool) {
+    let expected = if decal { [1.0, 0.0, 0.0] } else { [1.0; 3] };
+    let mut covered = 0;
+    for (albedo, visibility) in terms
+        .albedo()
+        .unwrap()
+        .pixels
+        .iter()
+        .zip(terms.sun_visibility().unwrap().pixels.iter().copied())
+    {
+        if albedo[3] == 0.0 {
+            assert_eq!(visibility.map(f32::to_bits), [0; 4]);
+            continue;
+        }
+        // Linear Rgba8Unorm samples and interpolated tint feed Rgba16Float.
+        // A tiny shader error can round down to 1 - 2^-11 on lavapipe;
+        // allow one binary16 ULP at 1, far below a wrong colour's 1.0 error.
+        for (actual, expected) in albedo[..3].iter().zip(expected) {
+            assert!((actual - expected).abs() <= 1.0 / 1024.0);
+        }
+        // Unshadowed visibility returns constant 1, without texture sampling.
+        assert_eq!(visibility.map(f32::to_bits), [1.0_f32.to_bits(); 4]);
+        covered += 1;
+    }
+    assert!(covered > 20);
+}
+
 #[test]
 fn opaque_terms_use_authored_and_decal_albedo_without_changing_display() {
     for samples in [1, 4] {
@@ -339,36 +366,12 @@ fn opaque_terms_use_authored_and_decal_albedo_without_changing_display() {
                 ],
             );
             assert_eq!(baseline.srgb8, terms.srgb8);
-            let expected = if decal { [1.0, 0.0, 0.0] } else { [1.0; 3] };
-            let mut covered = 0;
-            for (albedo, visibility) in terms
-                .albedo()
-                .unwrap()
-                .pixels
-                .iter()
-                .zip(terms.sun_visibility().unwrap().pixels.iter().copied())
-            {
-                if albedo[3] == 0.0 {
-                    assert_eq!(visibility.map(f32::to_bits), [0; 4]);
-                    continue;
-                }
-                // Linear Rgba8Unorm samples and interpolated tint feed Rgba16Float.
-                // A tiny shader error can round down to 1 - 2^-11 on lavapipe;
-                // allow one binary16 ULP at 1, far below a wrong colour's 1.0 error.
-                for (actual, expected) in albedo[..3].iter().zip(expected) {
-                    assert!((actual - expected).abs() <= 1.0 / 1024.0);
-                }
-                // Unshadowed visibility returns constant 1, without texture sampling.
-                assert_eq!(visibility.map(f32::to_bits), [1.0_f32.to_bits(); 4]);
-                covered += 1;
-            }
-            assert!(covered > 20);
+            assert_albedo_visibility(&terms, decal);
         }
     }
 }
 
-#[test]
-fn retained_term_capture_replays_paged_terrain_in_the_fitted_transaction() {
+fn fitted_terrain_capture() -> (RetainedHost, Renderer, RetainedCaptureProducts) {
     let base = crate::retained::layered_scene();
     let fitting = crate::renderer::sdsm_tests::fitted_scene();
     let effects = base
@@ -402,6 +405,12 @@ fn retained_term_capture_replays_paged_terrain_in_the_fitted_transaction() {
             CaptureOutput::SunSpecular,
         ],
     );
+    (host, renderer, products)
+}
+
+#[test]
+fn retained_term_capture_replays_paged_terrain_in_the_fitted_transaction() {
+    let (mut host, mut renderer, products) = fitted_terrain_capture();
     for image in [
         products.albedo().unwrap(),
         products.sun_visibility().unwrap(),

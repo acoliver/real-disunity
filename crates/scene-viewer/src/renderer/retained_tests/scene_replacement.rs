@@ -197,19 +197,7 @@ fn capture_holds_scene_and_passes_until_its_last_sample() {
         renderer.render_retained(&mut host).unwrap();
         renderer.drain().unwrap();
         renderer.collect_retained(&mut host).unwrap();
-        let Some(RetainedEvent::Capture {
-            id: actual,
-            generation: captured,
-            outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
-        }) = host.take_capture_event()
-        else {
-            panic!("old capture must complete on the held generation");
-        };
-        assert_eq!((actual, captured), (id, old));
-        assert!(host.drawable_events.is_empty());
-        let old_sample = products.srgb8.unwrap();
-        assert_eq!(old_sample.viewport, before.viewport);
-        assert_eq!(pixel(&old_sample, [18, 18]), pixel(&before, [18, 18]));
+        assert_held_capture_completed(&mut host, id, old, &before);
         renderer.resize([0, 0]).unwrap();
         host.publish_with(&mut renderer).unwrap();
         assert!(host.take_replacement_event().is_none());
@@ -221,30 +209,68 @@ fn capture_holds_scene_and_passes_until_its_last_sample() {
                 outcome: crate::SceneReplacementOutcome::Published,
             }
         );
-        assert_eq!(*b.prefixes.lock().unwrap(), 1);
-        assert_ne!(b.targets.lock().unwrap()[0], old_target);
-        assert_eq!(
-            host.view().unwrap().unwrap().eye_millimeters()[1],
-            crate::tests::START_CAMERA.pose.eye_millimeters[1] - 1000
+        assert_replacement_factory(&b, &old_target);
+        assert_replacement_frame(
+            &mut host,
+            &mut renderer,
+            generation,
+            size,
+            old_pool,
+            &before,
         );
-        assert!(!renderer.presentation.scheduler.has_temporal_history());
-        assert!(host.capture_pool_bytes() > old_pool);
-        assert_eq!(host.capture_pool_bytes(), renderer.capture_pool_bytes());
-        let after = capture(&mut host, &mut renderer, generation);
-        assert_drawable_failed_offscreen(&mut host, generation);
-        assert_eq!(
-            renderer.temporal_history_reset(),
-            crate::TemporalHistoryReset::CameraCut
-        );
-        // UI positions use the lower-left origin, while capture rows start at the top.
-        let red = [18, size[1] as usize - (64 - 18)];
-        assert_eq!(pixel(&after, red), [255, 0, 0, 255], "extent {size:?}");
-        assert_eq!(renderer.resident.scene_mut().instance_handles().count(), 0);
-        if size == [64, 64] {
-            assert_ne!(before.pixels, after.pixels);
-        }
-        assert_eq!([after.viewport.width, after.viewport.height], size);
     }
+}
+
+fn assert_held_capture_completed(host: &mut RetainedHost, id: u64, old: u64, before: &RgbaImage) {
+    let Some(RetainedEvent::Capture {
+        id: actual,
+        generation: captured,
+        outcome: RetainedCaptureOutcome::RecipeCompleted { products, .. },
+    }) = host.take_capture_event()
+    else {
+        panic!("old capture must complete on the held generation");
+    };
+    assert_eq!((actual, captured), (id, old));
+    assert!(host.drawable_events.is_empty());
+    let old_sample = products.srgb8.unwrap();
+    assert_eq!(old_sample.viewport, before.viewport);
+    assert_eq!(pixel(&old_sample, [18, 18]), pixel(before, [18, 18]));
+}
+
+fn assert_replacement_factory(factory: &Arc<Factory>, old_target: &wgpu::Texture) {
+    assert_eq!(*factory.prefixes.lock().unwrap(), 1);
+    assert_ne!(factory.targets.lock().unwrap()[0], *old_target);
+}
+
+fn assert_replacement_frame(
+    host: &mut RetainedHost,
+    renderer: &mut Renderer,
+    generation: u64,
+    size: [u32; 2],
+    old_pool: u64,
+    before: &RgbaImage,
+) {
+    assert_eq!(
+        host.view().unwrap().unwrap().eye_millimeters()[1],
+        crate::tests::START_CAMERA.pose.eye_millimeters[1] - 1000
+    );
+    assert!(!renderer.presentation.scheduler.has_temporal_history());
+    assert!(host.capture_pool_bytes() > old_pool);
+    assert_eq!(host.capture_pool_bytes(), renderer.capture_pool_bytes());
+    let after = capture(host, renderer, generation);
+    assert_drawable_failed_offscreen(host, generation);
+    assert_eq!(
+        renderer.temporal_history_reset(),
+        crate::TemporalHistoryReset::CameraCut
+    );
+    // UI positions use the lower-left origin, while capture rows start at the top.
+    let red = [18, size[1] as usize - (64 - 18)];
+    assert_eq!(pixel(&after, red), [255, 0, 0, 255], "extent {size:?}");
+    assert_eq!(renderer.resident.scene_mut().instance_handles().count(), 0);
+    if size == [64, 64] {
+        assert_ne!(before.pixels, after.pixels);
+    }
+    assert_eq!([after.viewport.width, after.viewport.height], size);
 }
 
 fn assert_drawable_waits_for_capture(host: &RetainedHost, old: u64, generation: u64) {

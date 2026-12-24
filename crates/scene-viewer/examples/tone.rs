@@ -5,8 +5,9 @@ use worldrunner_scene_viewer::{AudioService, AudioStatus};
 fn main() -> Result<(), Box<dyn Error>> {
     let mut audio = AudioService::default();
     audio.start_device(AudioService::open_default_device)?;
-    let AudioStatus::Ready { sample_rate } = audio.status() else {
-        unreachable!("opened device");
+    let sample_rate = match audio.status() {
+        AudioStatus::Ready { sample_rate } => sample_rate,
+        status => return Err(format!("device output failed: {status:?}").into()),
     };
     let clip = audio.load_wav(&tone(sample_rate))?;
     audio.play(&clip, 0.15)?;
@@ -36,6 +37,7 @@ fn tone(rate: u32) -> Vec<u8> {
     bytes
 }
 fn small_float(value: u32) -> f32 {
-    f32::from(u16::try_from(value >> 16).expect("high half")) * 65536.0
-        + f32::from(u16::try_from(value & 65535).expect("low half"))
+    let [high, next, third, low] = value.to_be_bytes();
+    f32::from(u16::from_be_bytes([high, next])) * 65536.0
+        + f32::from(u16::from_be_bytes([third, low]))
 }

@@ -77,10 +77,11 @@ impl RetainedHost {
         if rebuild {
             return Ok(());
         }
-        self.staged_preparations
+        let preparation = self
+            .staged_preparations
             .back_mut()
-            .expect("accepted update")
-            .edit = Some(edit);
+            .ok_or_else(|| ViewerError::Driver("accepted edit was not staged".into()))?;
+        preparation.edit = Some(edit);
         Ok(())
     }
 
@@ -110,7 +111,10 @@ impl RetainedHost {
     /// the update to queue. The scene takes the appended meshes without a copy: the renderer
     /// needs only the textures and materials of the queued append, for decals.
     fn edit_resources(&mut self, update: RetainedUpdate) -> Result<RetainedUpdate, ViewerError> {
-        let scene = self.scene.as_mut().expect("scene resolved before edits");
+        let scene = self
+            .scene
+            .as_mut()
+            .ok_or_else(|| ViewerError::Driver("scene must be resolved before edits".into()))?;
         match update {
             RetainedUpdate::AppendResources(append) => {
                 let SceneAppend {

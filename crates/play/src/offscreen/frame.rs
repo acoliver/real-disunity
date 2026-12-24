@@ -251,7 +251,8 @@ pub struct Adapted {
     pub frame: OffscreenFrame,
     pub report: Report,
     /// The dispatches and pixel reads of the snapshot, in call order. The frame holds none: a
-    /// host that runs them splits `frame.records` at these places.
+    /// host that runs them splits `frame.records` at these places, as the synchronous flush does.
+    /// The frame path runs none, so a window flushes a pending dispatch before its snapshot.
     pub placements: Vec<Placed>,
     /// The selected authored output, or its exact refusal.
     pub authored_producer: Option<Result<AuthoredProducer, AdaptProducerError>>,

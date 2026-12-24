@@ -628,8 +628,9 @@ fn rgba_conversion_tracks_float_reference_over_dense_yuv_samples() {
                 .collect(),
         ),
         v: Arc::new(
-            (0..chroma_width * height.div_ceil(2))
-                .map(|sample| u8::try_from((sample / 256) % 256).unwrap())
+            (0_u8..=u8::MAX)
+                .flat_map(|sample| std::iter::repeat_n(sample, 256))
+                .take(chroma_width * height.div_ceil(2))
                 .collect(),
         ),
         width: u32::try_from(width).unwrap(),

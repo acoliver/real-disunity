@@ -472,3 +472,28 @@ fn a_page_needs_every_mip_recorded_and_written() {
     assert_eq!(offered.pages(), &[(5, 0, None)]);
     assert_eq!(inspect(&rig, &mut pages, &[]).published(), &[(5, 0)]);
 }
+
+#[test]
+fn abandoning_a_candidate_keeps_the_published_page_and_frees_the_new_slot() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let rig = Rig::new(&[super::test_rig::kept_target()]);
+    let mut pages = arrays(2);
+    submit_page(&rig, &mut pages, 1);
+    let published = inspect(&rig, &mut pages, &[]);
+    assert_eq!(published.published(), &[(1, 0)]);
+    let id = published.published_id();
+
+    let candidate = inspect(&rig, &mut pages, &[1, 2]);
+    assert_eq!(candidate.candidate(), &[(1, 0), (2, 1)]);
+    assert_eq!(candidate.pages(), &[(2, 1, None)]);
+
+    pages.abandon_candidate();
+    let abandoned = inspect(&rig, &mut pages, &[]);
+    assert!(abandoned.candidate().is_empty());
+    assert_eq!(abandoned.published(), &[(1, 0)]);
+    assert_eq!(abandoned.published_id(), id);
+    assert_eq!(pages.state(2), None);
+
+    let next = inspect(&rig, &mut pages, &[1, 3]);
+    assert_eq!(next.pages(), &[(3, 1, None)]);
+}

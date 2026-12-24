@@ -10,6 +10,7 @@ use crate::resources::{BufferHandle, TextureHandle};
 use crate::unity::shader::PassSelector;
 use crate::unity::state::RenderState;
 
+use super::error::OffscreenError;
 use super::frame::{Attachment, OffscreenFrame, Record};
 use super::keywords::KeywordSetId;
 use super::list_steps::AttachmentViews;
@@ -218,40 +219,40 @@ impl RetainedPlanning {
         }
     }
 
-    pub(super) fn attachment_views(&mut self) -> &mut Option<Arc<AttachmentViews>> {
-        &mut self
-            .records
+    fn current_record(&mut self) -> Result<&mut RetainedRecord, OffscreenError> {
+        self.records
             .get_mut(&self.record)
-            .expect("current record")
-            .views
+            .ok_or_else(|| OffscreenError::Refused("retained record is not active".into()))
     }
 
-    pub(super) fn draw_slot(&mut self, spec: &DrawSpec<'_>) -> &mut RetainedDraw {
-        let passes = &mut self
-            .records
-            .get_mut(&self.record)
-            .expect("current record")
-            .passes;
+    pub(super) fn attachment_views(
+        &mut self,
+    ) -> Result<&mut Option<Arc<AttachmentViews>>, OffscreenError> {
+        Ok(&mut self.current_record()?.views)
+    }
+
+    pub(super) fn draw_slot(
+        &mut self,
+        spec: &DrawSpec<'_>,
+    ) -> Result<&mut RetainedDraw, OffscreenError> {
+        let passes = &mut self.current_record()?.passes;
+        // Tag selectors own strings. Clone only when this record first uses the selector.
         if !passes.contains_key(spec.selector) {
             passes.insert(spec.selector.clone(), FxHashMap::default());
         }
-        passes
+        let sources = passes
             .get_mut(spec.selector)
-            .expect("current selector")
-            .entry(spec.source)
-            .or_default()
-            .next()
+            .ok_or_else(|| OffscreenError::Refused("retained selector is not active".into()))?;
+        Ok(sources.entry(spec.source).or_default().next())
     }
 
-    pub(super) fn finish_record(&mut self) {
-        self.records
-            .get_mut(&self.record)
-            .expect("current record")
-            .passes
-            .retain(|_, sources| {
-                sources.retain(|_, slots| slots.finish());
-                !sources.is_empty()
-            });
+    pub(super) fn finish_record(&mut self) -> Result<(), OffscreenError> {
+        let record = self.current_record()?;
+        record.passes.retain(|_, sources| {
+            sources.retain(|_, slots| slots.finish());
+            !sources.is_empty()
+        });
+        Ok(())
     }
 
     pub(super) fn finish_frame(&mut self, records: usize) {

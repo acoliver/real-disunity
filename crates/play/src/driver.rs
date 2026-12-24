@@ -164,6 +164,7 @@ pub fn play_game_window(
 impl PlayDriver {
     /// Advances the game and shows the frame it presents.
     fn step(&mut self, viewer: &mut RetainedHost, tick: &RetainedTick) -> Result<(), PlayError> {
+        self.script.retry_capture(viewer)?;
         let turn = self.script.next(tick);
         if turn == Turn::Held {
             return Ok(());

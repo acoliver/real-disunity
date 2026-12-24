@@ -106,7 +106,7 @@ pub(super) struct Presentation {
 
 pub(crate) struct SceneReservations {
     pub transient: worldrunner_render_gpu::configuration::AllocationReservation,
-    pub resident: worldrunner_render_gpu::configuration::AllocationReservation,
+    pub resident: worldrunner_render_scene::draw::ResourceReservations,
 }
 
 pub(super) struct Targets {
@@ -227,9 +227,9 @@ impl Presentation {
             source_environment::transient_allocations(prepared.scene())?,
             budget,
         )?;
-        let resident = self
-            .scheduler
-            .reserve(context, prepared.resident_allocations(), budget)?;
+        let resident =
+            self.scheduler
+                .reserve_resources(context, prepared.resident_allocations(), budget)?;
         Ok(SceneReservations {
             transient,
             resident,

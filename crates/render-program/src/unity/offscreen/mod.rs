@@ -296,10 +296,7 @@ impl OffscreenState {
     /// color of a render texture, or its depth when it has no color.
     #[must_use]
     pub fn texture_handle(&self, id: TextureId) -> Option<TextureHandle> {
-        self.textures
-            .get(id)
-            .ok()
-            .map(textures::TextureInfo::primary)
+        self.textures.get(id).ok().map(|info| info.primary)
     }
 
     /// Whether `id` is a render texture the state holds that no frame it built has written. Storage
@@ -407,13 +404,11 @@ impl OffscreenState {
         runtime: &mut ProgramRuntime,
         frame: &OffscreenFrame,
         defaults: DefaultBuffers,
-        position: (usize, bool, Option<&[usize]>, Option<usize>),
-        selected: Option<&(AuthoredProducer, producer::ProducerObservation)>,
+        window: steps::RecordWindow<'_>,
         storage: &mut AssemblyStorage<'_>,
     ) -> Result<PlannedRecords, Refusal> {
-        let (record_offset, finish_frame, record_slots, original_len) = position;
         self.selection_inputs
-            .begin(&self.textures, frame.undeclared_textures);
+            .begin(&self.textures, frame.undeclared_textures)?;
         self.prepared_keywords.begin_build();
         let mut services = Services {
             metrics: storage.metrics,
@@ -450,17 +445,12 @@ impl OffscreenState {
                 services.import(spec.id)?;
             }
         }
-        let planned = steps::plan_steps(
-            &mut services,
-            frame,
-            selected.map(|(producer, _)| producer.record_index),
-            (record_offset, record_slots, original_len),
-        );
-        if finish_frame {
-            let extent = record_slots.map_or(frame.records.len(), |slots| {
-                slots.last().map_or(0, |last| last + 1)
+        let planned = steps::plan_steps(&mut services, frame, window);
+        if window.finish_frame {
+            let extent = window.slots.map_or(frame.records.len(), |slots| {
+                slots.ordinals.last().map_or(0, |last| last + 1)
             });
-            services.planning().finish_frame(record_offset + extent);
+            services.planning()?.finish_frame(window.offset + extent);
         }
         let planned = planned?;
         Ok(PlannedRecords {

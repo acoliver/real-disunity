@@ -18,7 +18,7 @@ pub(super) const CATALOG: &str = "resources.json";
 const MANIFEST: &str = "complete.json";
 
 // Bump when importer changes alter planned resources, dependencies or diagnostics.
-pub(super) const IMPORTER_REVISION: u32 = 3;
+pub(super) const IMPORTER_REVISION: u32 = 4;
 
 #[derive(Deserialize, Serialize)]
 pub(super) struct Summary {

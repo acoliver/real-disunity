@@ -6,10 +6,10 @@
 //! which admits and uploads only those bytes when the edit becomes the front generation.
 use super::{RetainedHost, RetainedUpdate};
 use crate::ViewerError;
-use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_plan::{SceneAlphaMode, SceneAppend, SceneEffects};
 use worldrunner_render_scene::draw::{
-    PreparedAppend, PreparedMeshReplacement, PreparedTextureReplacement, ResourceBase,
+    PreparedAppend, PreparedMeshReplacement, PreparedTextureReplacement, ResourceAllocations,
+    ResourceBase,
 };
 
 /// The upload form of one accepted resource edit.
@@ -22,7 +22,7 @@ pub(crate) enum PreparedEdit {
 
 impl PreparedEdit {
     /// The device storage the edit asks for, admitted before it uploads.
-    pub(crate) fn allocations(&self) -> AllocationSet {
+    pub(crate) fn allocations(&self) -> ResourceAllocations {
         match self {
             Self::Append(edit) => edit.allocations(),
             Self::Texture(edit) => edit.allocations(),

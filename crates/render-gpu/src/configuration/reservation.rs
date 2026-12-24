@@ -25,6 +25,19 @@ impl<T> Configuration<T> {
         allocations: AllocationSet,
         pending_policy: Option<AllocationBudgetPolicy>,
     ) -> Result<AllocationReservation, ConfigurationError<E>> {
+        let mut admitted = self.reserve_each(limits, vec![allocations], pending_policy)?;
+        Ok(admitted.pop().expect("one reservation for one set"))
+    }
+
+    /// Admits several sets as one request, as [`Self::reserve`] does, and returns a reservation
+    /// for each in order, so that their owners can release them separately. A refusal reserves
+    /// none of them.
+    pub fn reserve_each<E>(
+        &mut self,
+        limits: &wgpu::Limits,
+        allocations: Vec<AllocationSet>,
+        pending_policy: Option<AllocationBudgetPolicy>,
+    ) -> Result<Vec<AllocationReservation>, ConfigurationError<E>> {
         self.collect();
         let retained: Vec<_> = self
             .reservations
@@ -32,7 +45,8 @@ impl<T> Configuration<T> {
             .filter_map(std::sync::Weak::upgrade)
             .collect();
         let required = total(
-            std::iter::once(&allocations)
+            allocations
+                .iter()
                 .chain(std::iter::once(&self.allocations))
                 .chain(self.retired.iter().map(|old| &old.allocations))
                 .chain(retained.iter().map(AsRef::as_ref)),
@@ -43,8 +57,12 @@ impl<T> Configuration<T> {
         if pending_policy.is_none() {
             self.budget = budget;
         }
-        let reservation = AllocationReservation(Arc::new(allocations));
-        self.reservations.push(Arc::downgrade(&reservation.0));
-        Ok(reservation)
+        let admitted: Vec<_> = allocations
+            .into_iter()
+            .map(|set| AllocationReservation(Arc::new(set)))
+            .collect();
+        self.reservations
+            .extend(admitted.iter().map(|held| Arc::downgrade(&held.0)));
+        Ok(admitted)
     }
 }

@@ -471,14 +471,14 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
             self.gpu.draw_celestial(pass);
             return worldrunner_render_post::DrawRecord::none();
         }
+        #[cfg(test)]
+        crate::scene_metadata::record_pass(context.slot);
         if context.slot == worldrunner_render_post::PassSlot::DeferredGbuffer {
             return self.gpu.draw_gbuffer(pass, self.pipelines).map(drop).into();
         }
         if context.slot == worldrunner_render_post::PassSlot::DeferredLighting {
             return self.gpu.draw_deferred_lighting(pass).into();
         }
-        #[cfg(test)]
-        crate::scene_metadata::record_pass(context.slot);
         let drawn = match context.slot {
             worldrunner_render_post::PassSlot::DepthNormalPrepass => {
                 match self.draw_prepass(pass) {

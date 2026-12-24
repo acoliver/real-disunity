@@ -103,6 +103,8 @@ impl PreparedFeature for SceneFeature<'_> {
             self.gpu.draw_celestial(pass);
             return worldrunner_render_post::DrawRecord::none();
         }
+        #[cfg(test)]
+        crate::scene_metadata::record_pass(context.slot);
         if context.slot == PassSlot::DeferredGbuffer {
             return self
                 .gpu
@@ -113,8 +115,6 @@ impl PreparedFeature for SceneFeature<'_> {
         if context.slot == PassSlot::DeferredLighting {
             return self.gpu.draw_deferred_lighting(pass).into();
         }
-        #[cfg(test)]
-        crate::scene_metadata::record_pass(context.slot);
         if let Some(drawn) = self.draw_metadata(context.slot, pass) {
             return match drawn {
                 Ok(drawn) => worldrunner_render_post::DrawRecord::new(drawn),

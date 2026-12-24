@@ -44,6 +44,10 @@ fn a_gbuffer_refusal_arrives_before_any_pass_draws() {
     let (first, drawn) = observed_frame(&mut renderer, &mut scheduler, &context);
     assert_eq!(first, Ok(()));
     assert!(!drawn.is_empty(), "a frame that succeeds draws its passes");
+    assert!(
+        drawn.contains(&PassSlot::DeferredGbuffer),
+        "the successful frame draws its G-buffer"
+    );
 
     // Without a route no pass reads the G-buffer program, so its refusal is not the frame's.
     renderer.scene_mut().set_deferred_route(None);
@@ -119,6 +123,11 @@ fn an_unshadowed_gbuffer_refusal_arrives_before_any_pass_draws() {
 
     register(&mut gpu, true);
     target.render(&context, &mut gpu, &pipelines).unwrap();
+    let drawn = executed_passes();
+    assert!(
+        drawn.contains(&PassSlot::DeferredGbuffer),
+        "the successful frame draws its G-buffer"
+    );
     let albedo = gpu.gbuffer_texture(0).unwrap();
     let covered = read_rgba8(&context, &albedo)
         .iter()

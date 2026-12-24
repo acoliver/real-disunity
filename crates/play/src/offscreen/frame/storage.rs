@@ -54,7 +54,7 @@ pub(in crate::offscreen) struct FrameStorage {
     pub(crate) retained_list_position: usize,
     previous_retained_list_count: usize,
     pub(crate) retained_culls: FxHashMap<u64, RetainedCull>,
-    pub(super) current_cull_ids: FxHashSet<u64>,
+    pub(crate) current_cull_ids: FxHashSet<u64>,
     previous_cull_ids: FxHashSet<u64>,
     pub(crate) next_revision: u64,
 }
@@ -127,11 +127,11 @@ pub(super) struct CacheTake {
 }
 
 /// The retained storage counts and time spent releasing stale entries in one pass.
-pub(super) struct RetentionCounts {
-    pub(super) lists: usize,
-    pub(super) candidates: usize,
-    pub(super) culls: usize,
-    pub(super) drop_ns: u128,
+pub(crate) struct RetentionCounts {
+    pub(crate) lists: usize,
+    pub(crate) candidates: usize,
+    pub(crate) culls: usize,
+    pub(crate) drop_ns: u128,
 }
 
 #[derive(Default)]

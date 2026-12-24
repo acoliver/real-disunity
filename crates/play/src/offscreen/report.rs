@@ -269,14 +269,14 @@ pub struct ListReport {
     pub left_out: BTreeMap<String, usize>,
 }
 
-pub(crate) fn record_retention(&mut self, counts: super::frame::storage::RetentionCounts) {
-    self.retained_lists = counts.lists;
-    self.retained_candidates = counts.candidates;
-    self.retained_culls = counts.culls;
-    self.retained_drop_ns = counts.drop_ns;
-}
-
 impl Report {
+    pub(crate) fn record_retention(&mut self, counts: super::frame::storage::RetentionCounts) {
+        self.retained_lists = counts.lists;
+        self.retained_candidates = counts.candidates;
+        self.retained_culls = counts.culls;
+        self.retained_drop_ns = counts.drop_ns;
+    }
+
     /// Takes what `operations` counted of the draws it holds.
     pub fn absorb_draws(&mut self, operations: &OffscreenOperations) {
         self.camera_draws.extend(operations.camera_draws());

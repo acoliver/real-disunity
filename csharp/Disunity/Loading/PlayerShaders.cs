@@ -4,8 +4,8 @@ using UnityEngine;
 namespace Disunity.Hosting;
 
 /// <summary>Building a shader of a plan, for resource plans and scene plans alike: <c>{"type": "Shader", "name", "render_queue",
-/// "pass_count", "pass_names", "subshader_count", "tags" [[key, value]], "fallback", "file", "path_id"}</c>, where
-/// <c>tags</c> are the first sub-shader's and <c>fallback</c> is the fallback shader's name, empty for none. The shader is the one registered under its name, so every reference to it, and
+/// "pass_count", "pass_names", "keyword_names", "subshader_count", "tags" [[key, value]], "fallback", "file", "path_id"}</c>, where
+/// <c>keyword_names</c> are the shader's keywords in declared order (unknown when left out), <c>tags</c> are the first sub-shader's and <c>fallback</c> is the fallback shader's name, empty for none. The shader is the one registered under its name, so every reference to it, and
 /// <see cref="Shader.Find"/>, meet the same object. Its programs are not planned; <c>file</c> and <c>path_id</c> name the serialized
 /// shader object a host reads them from.</summary>
 internal static class PlayerShaders

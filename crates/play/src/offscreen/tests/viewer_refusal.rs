@@ -396,6 +396,11 @@ impl TestFrameHost for Pair {
     fn graphics_snapshot(&mut self) -> Result<GraphicsSnapshot, PlayError> {
         Ok(support::snapshot(&mut self.world))
     }
+
+    /// The pair records no dispatch.
+    fn flush_pending_dispatches(&mut self) -> Result<(), PlayError> {
+        Ok(())
+    }
 }
 
 impl Assets for Pair {

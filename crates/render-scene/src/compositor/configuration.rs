@@ -9,7 +9,7 @@ use scene_install::{FrameContinuity, Replacement};
 mod encoding;
 use build::{Carried, allocate};
 mod retained;
-mod snapshots;
+pub(crate) mod snapshots;
 use super::FrameRenderer;
 use crate::device::GpuContext;
 pub use encoding::FrameEncoding;
@@ -578,6 +578,26 @@ impl ConfiguredFrameRenderer {
         }
         self.state
             .reserve(&context.device().limits(), allocations, pending_policy)
+    }
+    /// Admits a scene upload or resource edit as [`Self::reserve`] does, with a reservation for
+    /// each part that can be released on its own.
+    pub fn reserve_resources(
+        &mut self,
+        context: &GpuContext,
+        resources: crate::draw::ResourceAllocations,
+        pending_policy: Option<AllocationBudgetPolicy>,
+    ) -> Result<crate::draw::ResourceReservations, ConfigurationError<PostError>> {
+        if !self.state.uses_authority(context.submission()) {
+            return Err(ConfigurationError::ForeignDevice);
+        }
+        let limits = context.device().limits();
+        self.state
+            .reserve_each(&limits, resources.into_sets(), pending_policy)
+            .map(crate::draw::ResourceReservations::new)
+    }
+    /// Drops frame snapshots that may retain replaced scene resources.
+    pub fn empty_scene_lends(&self) {
+        self.state.current().empty_replaced_scene_lends();
     }
     /// Complete live target and independently reserved storage.
     pub fn resident_bytes(&self, limits: &wgpu::Limits) -> Result<u64, &'static str> {

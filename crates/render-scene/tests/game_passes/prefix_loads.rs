@@ -412,3 +412,18 @@ fn a_frame_drawn_whole_keeps_what_each_prefix_pass_wrote_to_one_target() {
         "frame drawn whole",
     );
 }
+
+#[test]
+fn one_set_survives_late_draw_and_capture() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let (mut rig, mut scene) = shadowed(stacker(true));
+    for frame in 0..2 {
+        let image = capture(&mut rig, &mut scene, frame);
+        assert_eq!(
+            Rig::pixel(&image, OUTSIDE.0, OUTSIDE.1),
+            [255, 255, 255, 255],
+            "frame {frame}: red from the first prefix pass, green from the second, blue from \
+             the frame's own pass, all on one backing"
+        );
+    }
+}

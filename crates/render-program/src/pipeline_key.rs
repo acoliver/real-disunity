@@ -29,6 +29,7 @@ impl Key {
 
     pub(crate) fn debug(&mut self, value: &impl std::fmt::Debug) {
         use std::fmt::Write;
+        // Never publish a cache key built from a partial descriptor.
         write!(Feed(&mut self.0), "{value:?}").expect("hashing text cannot fail");
     }
 
@@ -58,11 +59,9 @@ impl std::hash::Hasher for Feed<'_> {
 
     fn finish(&self) -> u64 {
         let hash = self.0.finalize();
-        u64::from_le_bytes(
-            hash.as_bytes()[..8]
-                .try_into()
-                .expect("a hash has 32 bytes"),
-        )
+        let mut bytes = [0; 8];
+        bytes.copy_from_slice(&hash.as_bytes()[..8]);
+        u64::from_le_bytes(bytes)
     }
 }
 
@@ -88,7 +87,11 @@ impl RequestKeys {
         request: &PipelineRequest<'_>,
         compute: impl FnOnce() -> blake3::Hash,
     ) -> blake3::Hash {
-        let mut keys = self.0.lock().expect("pipeline key lock");
+        // All fallible work precedes the single push of a complete shape and key.
+        let mut keys = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((_, key)) = keys.iter().find(|(shape, _)| shape.matches(request)) {
             return *key;
         }

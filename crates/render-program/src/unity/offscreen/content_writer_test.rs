@@ -3,7 +3,8 @@
 use worldrunner_render_post::contracts::{CheckedDraw, CheckedView, TypedWork};
 use worldrunner_render_post::{AttachmentLoad, ResourceRef};
 
-use super::{Rig, SCREEN, color_then_depth_clear_frame};
+use super::terminal_writer_tests::color_then_depth_clear_frame;
+use super::{Rig, SCREEN};
 use crate::unity::offscreen::OffscreenError;
 
 const SHADER: &str = "

@@ -28,6 +28,9 @@ impl TimeSpan {
         num: 333_333_333,
         den: 1_000_000_000,
     };
+    pub(crate) fn parts(self) -> (u64, u64) {
+        (self.num, self.den)
+    }
     pub fn new(num: u64, den: u64) -> Result<Self, TimeError> {
         if den == 0 || num > 9_007_199_254_740_991 || den > 1_000_000_000_000 {
             return Err(TimeError::Bounds);
@@ -83,6 +86,14 @@ impl TimeSpan {
         (u128::from(self.num) * u128::from(fixed.den))
             / (u128::from(self.den) * u128::from(fixed.num))
     }
+    /// Whole steps of `step` needed to cover this span, rounded up: the number of fixed
+    /// ticks a sound of this length occupies. A zero step never covers anything.
+    #[must_use]
+    pub fn ceil_steps(self, step: Self) -> u128 {
+        assert!(step.num != 0, "a zero step cannot cover a time span");
+        (u128::from(self.num) * u128::from(step.den))
+            .div_ceil(u128::from(self.den) * u128::from(step.num))
+    }
     /// Whole nanoseconds, rounded down and saturated at `u64::MAX`.
     #[must_use]
     pub fn nanos(self) -> u64 {
@@ -92,6 +103,12 @@ impl TimeSpan {
     #[allow(clippy::cast_precision_loss)]
     pub fn seconds(self) -> f64 {
         self.num as f64 / self.den as f64
+    }
+    /// The rate multiplier of physics and axis smoothing. It comes straight from the fraction:
+    /// a `Duration` would round a short span to whole nanoseconds.
+    #[allow(clippy::cast_possible_truncation)]
+    pub(crate) fn seconds_f32(self) -> f32 {
+        self.seconds() as f32
     }
 }
 impl PartialOrd for TimeSpan {

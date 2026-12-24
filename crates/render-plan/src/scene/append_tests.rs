@@ -131,6 +131,24 @@ fn append_keeps_existing_payloads_in_place() {
 }
 
 #[test]
+fn replacements_keep_the_other_payloads_in_place() {
+    let mut scene = build(
+        vec![texture(10), texture(20)],
+        vec![material_on(0)],
+        vec![mesh(), mesh()],
+    );
+    let vertices = |scene: &RenderScene| scene.geometry().meshes()[0].lods()[0].vertices().as_ptr();
+    let before = (payload_address(&scene, 0), vertices(&scene));
+    scene
+        .replace_texture(TextureHandle::from_raw(1), texture(99))
+        .unwrap();
+    scene
+        .replace_mesh(MeshHandle::from_raw(1), mesh_with_slot(0))
+        .unwrap();
+    assert_eq!((payload_address(&scene, 0), vertices(&scene)), before);
+}
+
+#[test]
 fn an_empty_append_changes_nothing() {
     let mut scene = base();
     scene.append_resources(SceneAppend::default()).unwrap();

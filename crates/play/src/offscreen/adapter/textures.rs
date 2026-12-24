@@ -34,11 +34,13 @@ enum TextureUpload {
     OverBudget,
 }
 
+#[derive(Clone, Copy)]
 struct StoredTexture<'a> {
     texture: &'a PlayerTexture,
     sampler: Option<&'a TextureSampler>,
 }
 
+#[derive(Clone, Copy)]
 struct TextureGenerations {
     texture: u64,
     sampler: u64,

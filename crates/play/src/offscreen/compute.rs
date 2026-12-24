@@ -115,7 +115,6 @@ impl DispatchTrace {
     }
 }
 
-/// A texture a kernel declares and what the dispatch bound to it.
 impl TextureTrace {
     fn lines(&self) -> Vec<String> {
         let mut lines = Vec::new();
@@ -161,6 +160,7 @@ impl TextureTrace {
     }
 }
 
+/// A texture a kernel declares and what the dispatch bound to it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextureTrace {
     pub name: String,
@@ -296,7 +296,6 @@ struct Held {
     kernel: Result<Arc<Kernel>, String>,
 }
 
-/// What the adapter keeps between frames: the kernels it has loaded.
 fn bind_constants(
     kernel: &Kernel,
     runtime: &mut ProgramRuntime,
@@ -328,6 +327,7 @@ fn bind_constants(
     Ok(())
 }
 
+/// What the adapter keeps between frames: the kernels it has loaded.
 pub struct ComputeAdapter {
     supply: Box<dyn ComputeSupply>,
     pub(super) shader_decode: std::time::Duration,

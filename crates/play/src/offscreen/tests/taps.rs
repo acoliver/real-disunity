@@ -107,13 +107,7 @@ fn assert_raster_rows_keep_slot_then_entry_order(lines: &[String]) {
     let detail_origins: Vec<_> = lines[first_detail..]
         .iter()
         .filter(|line| line.contains("kind=attachment"))
-        .map(|line| {
-            if line.contains("original-record=0") {
-                0
-            } else {
-                1
-            }
-        })
+        .map(|line| i32::from(!line.contains("original-record=0")))
         .collect();
     assert_eq!(detail_origins, [0, 1]);
 }

@@ -74,9 +74,10 @@ pub(crate) fn join_display(join: &DisplayJoin<'_>) -> Result<DisplayCaptureEvide
     Ok(display_receipt(join, frame, extent, points, samples))
 }
 
-fn checked_display_identity(
-    join: &DisplayJoin<'_>,
-) -> Result<(u64, [u32; 2], [[u32; 2]; 2], [[u8; 3]; 2]), PlayError> {
+/// The frame, extent, sample points and sampled colours of a joined capture.
+type DisplayIdentity = (u64, [u32; 2], [[u32; 2]; 2], [[u8; 3]; 2]);
+
+fn checked_display_identity(join: &DisplayJoin<'_>) -> Result<DisplayIdentity, PlayError> {
     use worldrunner_scene_viewer::RetainedCaptureOutcome::Completed;
 
     let invalid = || PlayError::Invalid("display capture did not join its selected offer".into());

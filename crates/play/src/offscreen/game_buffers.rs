@@ -124,6 +124,9 @@ impl GpuBuffers {
                 }
                 held.last_used = self.update;
                 if writable {
+                    // Even a partially submitted flush may have written this buffer. If the
+                    // readback fails or differs from the snapshot, the next update must start
+                    // from authoritative CPU bytes.
                     held.generation = None;
                 }
                 return Ok(held.handle);

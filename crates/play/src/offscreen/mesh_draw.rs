@@ -506,10 +506,7 @@ impl Mapper<'_> {
             self.place_mesh_draw(
                 renderer,
                 (ids::mesh(context.draw.mesh), context.layer),
-                (
-                    Arc::clone(&context.prepared.block),
-                    Arc::clone(&context.prepared.per_draw),
-                ),
+                (context.prepared.block, context.prepared.per_draw),
                 revision,
             );
             return Ok(RecordSet::One(Record::Draws(list)));

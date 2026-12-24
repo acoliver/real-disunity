@@ -22,9 +22,9 @@ pub(crate) use render_host::RenderHost;
 mod clipboard_tests;
 mod startup;
 pub use audio::{
-    AudioCommand, AudioError, AudioReply, AudioService, AudioServiceError, AudioStatus,
-    AudioUnavailable, BusConfig, ClipHandle, DuckingDetector, DuckingRule, EnvelopeMode,
-    ExistingVoices, PlaybackOptions, VoiceHandle,
+    AudioCapture, AudioCommand, AudioError, AudioReply, AudioService, AudioServiceError,
+    AudioStatus, AudioUnavailable, BusConfig, ClipHandle, DuckingDetector, DuckingRule,
+    EnvelopeMode, ExistingVoices, Listener, Pitch, PlaybackOptions, VoiceHandle,
 };
 mod timers;
 #[cfg(test)]

@@ -222,6 +222,36 @@ struct Step {
     frame: OffscreenFrame,
 }
 
+fn reorder_renderers(snapshot: &GraphicsSnapshot, order: &[usize]) -> GraphicsSnapshot {
+    let mut reordered = snapshot.clone();
+    let renderers = snapshot.renderers.clone();
+    *reordered.renderers.make_mut() = order
+        .iter()
+        .map(|&index| renderers[index].clone())
+        .collect();
+    let revisions = snapshot.renderer_revisions.clone();
+    *reordered.renderer_revisions.make_mut() =
+        order.iter().map(|&index| revisions[index]).collect();
+    let content_revisions = snapshot.renderer_content_revisions.clone();
+    *reordered.renderer_content_revisions.make_mut() = order
+        .iter()
+        .map(|&index| content_revisions[index])
+        .collect();
+    for set in reordered.renderer_sets.make_mut() {
+        let mut indices: Vec<_> = set
+            .iter()
+            .filter_map(|&old| {
+                let old = usize::try_from(old).ok()?;
+                let new = order.iter().position(|&index| index == old)?;
+                u32::try_from(new).ok()
+            })
+            .collect();
+        indices.sort_unstable();
+        *set = indices;
+    }
+    reordered
+}
+
 fn textured_block(value: f32, texture: RenderTextureId) -> ShaderProperties {
     let mut block = block(value);
     block
@@ -365,15 +395,46 @@ fn removed_renderer_shifts_the_ones_after_it() {
     let mut scene = Scene::new();
     let first = scene.take();
     scene.step(&first);
-    let mut removed = scene.take();
-    removed.renderers.make_mut().remove(3);
-    removed.renderer_revisions.make_mut().remove(3);
-    removed.renderer_content_revisions.make_mut().remove(3);
+    let removed = reorder_renderers(&scene.take(), &[0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11]);
     let after = scene.step(&removed);
     assert_eq!(after.frame.renderers.len(), 11);
-    assert_eq!(after.report.renderer_remaps, 11);
+    assert_eq!(after.report.renderer_remaps, 0);
     let next = scene.take();
     let _ = scene.step(&next);
+}
+
+#[test]
+fn renderer_joining_at_front_maps_only_the_new_renderer() {
+    let mut scene = Scene::new();
+    let first = scene.take();
+    scene.step(&first);
+    let without_front = reorder_renderers(&scene.take(), &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    let _ = scene.step(&without_front);
+    let returned_at_front = scene.take();
+    let after = scene.step(&returned_at_front);
+    assert_eq!(after.report.renderer_remaps, 1);
+}
+
+#[test]
+fn same_count_renderer_reorder_keeps_all_mappings() {
+    let mut scene = Scene::new();
+    let first = scene.take();
+    scene.step(&first);
+    let reordered = reorder_renderers(&first, &[3, 2, 1, 0, 4, 5, 6, 7, 8, 9, 10, 11]);
+    let after = scene.step(&reordered);
+    assert_eq!(after.report.renderer_remaps, 0);
+}
+
+#[test]
+fn renderer_that_left_and_returns_is_mapped_again() {
+    let mut scene = Scene::new();
+    let first = scene.take();
+    scene.step(&first);
+    let without = reorder_renderers(&first, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+    let left = scene.step(&without);
+    assert_eq!(left.report.renderer_remaps, 0);
+    let returned = scene.step(&first);
+    assert_eq!(returned.report.renderer_remaps, 1);
 }
 
 #[test]

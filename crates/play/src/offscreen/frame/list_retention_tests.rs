@@ -547,6 +547,10 @@ fn retained_list_counts_match_storage_after_mapping() {
         storage.retained_lists[0].as_ref().unwrap().candidates.len(),
         RENDERERS as usize
     );
+    assert_eq!(adapted.report.retained_lists, 1);
+    assert_eq!(adapted.report.retained_candidates, RENDERERS as usize);
+    assert_eq!(adapted.report.retained_culls, 1);
+    let _drop_time = adapted.report.retained_drop_ns;
     storage.recycle(adapted.frame, adapted.placements);
 }
 

@@ -460,7 +460,7 @@ pub struct ProceduralDraw {
 /// The global values and keywords the records after it read, in place of the frame's own.
 #[derive(Clone, Default)]
 pub struct GlobalState {
-    /// Nonzero content identity supplied by the host; zero never matches another state.
+    /// Nonzero content identity supplied by the host; zero compares the globals by value.
     pub revision: u64,
     pub values: PropertyLayer,
     pub keywords: Vec<String>,

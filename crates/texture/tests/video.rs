@@ -20,9 +20,8 @@ impl Read for PanicAfterHeader {
         }
         if position < 32 {
             let header_bytes = (32 - position) as usize;
-            return self
-                .bytes
-                .read(&mut buffer[..buffer.len().min(header_bytes)]);
+            let read_len = buffer.len().min(header_bytes);
+            return self.bytes.read(&mut buffer[..read_len]);
         }
         self.bytes.read(buffer)
     }

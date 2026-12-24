@@ -207,6 +207,28 @@ fn authored_target(size: u32) -> (&'static str, ColorTarget) {
     )
 }
 
+fn expected_authored_targets(index: usize, scratch: ColorTarget) -> Vec<(bool, ColorTarget)> {
+    let square = |size| ColorTarget {
+        extent: [size; 2],
+        levels: 1,
+    };
+    let mut expected = vec![
+        (false, square(8)),
+        (false, square(SIZE)),
+        (true, scratch),
+        (true, square(SIZE)),
+        (true, square(12)),
+        (true, square(SIZE)),
+        (true, scratch),
+        (true, square(SIZE)),
+        (true, scratch),
+    ];
+    if index == 1 {
+        expected.drain(..2);
+    }
+    expected
+}
+
 #[test]
 fn camera_canvas_survives_a_synchronous_flush_at_its_list_draw() {
     let _turn = fixture_turn();
@@ -265,25 +287,7 @@ fn camera_canvas_survives_a_synchronous_flush_at_its_list_draw() {
                 )
             })
             .collect();
-        let square = |size| ColorTarget {
-            extent: [size; 2],
-            levels: 1,
-        };
-        let mut expected = vec![
-            (false, square(8)),
-            (false, square(SIZE)),
-            (true, scratch),
-            (true, square(SIZE)),
-            (true, square(12)),
-            (true, square(SIZE)),
-            (true, scratch),
-            (true, square(SIZE)),
-            (true, scratch),
-        ];
-        if index == 1 {
-            expected.drain(..2);
-        }
-        assert_eq!(draws, expected, "frame {index}");
+        assert_eq!(draws, expected_authored_targets(index, scratch), "frame {index}");
     }
     assert!(transactions.next().is_none());
 }

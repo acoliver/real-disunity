@@ -77,7 +77,8 @@ impl Remap {
     }
 }
 
-/// Whether `a` and `b` are the same renderer apart from its placement in the world.
+/// Whether `a` and `b` are the same renderer, apart from where it stands. Every field is named so
+/// that one added to the view has to be sorted into one side or the other.
 fn same_but_placement(a: &RendererView, b: &RendererView) -> bool {
     let RendererView {
         local_to_world: _,

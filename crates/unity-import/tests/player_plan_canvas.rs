@@ -4,7 +4,6 @@ use player_file::{object, ptr, write_file};
 #[path = "support/plan_objects.rs"]
 mod plan_objects;
 use plan_objects::{TYPES, game_object, light_bytes, transform};
-use std::path::Path;
 
 use serde_json::json;
 use worldrunner_unity_import::{

@@ -182,12 +182,13 @@ fn sync_segments_select_fresh_for_different_global_records() {
     assert_eq!(floats(&world, second_buffer), expected());
 }
 
-#[test]
-fn unchanged_sync_segments_reuse_every_selection_after_variant_warmup() {
-    let directory = tempfile::tempdir().unwrap();
-    write_compute(directory.path(), "heights", vec![(1, copy_object())]);
-    let mut host = host(directory.path());
-    host.set_draw_budget(1);
+struct SelectionFixture {
+    world: World,
+    snapshot: GraphicsSnapshot,
+    request: u64,
+}
+
+fn six_draw_fixture() -> SelectionFixture {
     let mut world = world();
     let first = target(&mut world, HEIGHT);
     let second = target(&mut world, HEIGHT);
@@ -208,38 +209,53 @@ fn unchanged_sync_segments_reuse_every_selection_after_variant_warmup() {
         )
         .unwrap();
     let snapshot = snapshot(&mut world);
+    SelectionFixture {
+        world,
+        snapshot,
+        request,
+    }
+}
 
-    let warmed = host.flush(&snapshot, &Quad).unwrap();
+fn assert_six_draws(outcome: &FlushOutcome) {
+    assert_eq!(
+        outcome
+            .report
+            .camera_draws
+            .iter()
+            .map(|camera| camera.drawn)
+            .sum::<usize>(),
+        6,
+        "one renderer on the first camera and two on the second, rendered twice: {:?}",
+        outcome.report.camera_draws
+    );
+    assert!(outcome.report.phases.builds > 1);
+    assert!(
+        outcome.report.failures.is_empty(),
+        "{:?}",
+        outcome.report.failures
+    );
+}
+
+#[test]
+fn unchanged_sync_segments_reuse_every_selection_after_variant_warmup() {
+    let directory = tempfile::tempdir().unwrap();
+    write_compute(directory.path(), "heights", vec![(1, copy_object())]);
+    let mut host = host(directory.path());
+    host.set_draw_budget(1);
+    let mut fixture = six_draw_fixture();
+
+    let warmed = host.flush(&fixture.snapshot, &Quad).unwrap();
     assert!(
         warmed.report.failures.is_empty(),
         "{:?}",
         warmed.report.failures
     );
-    let assert_six_draws = |outcome: &FlushOutcome| {
-        assert_eq!(
-            outcome
-                .report
-                .camera_draws
-                .iter()
-                .map(|camera| camera.drawn)
-                .sum::<usize>(),
-            6,
-            "one renderer on the first camera and two on the second, rendered twice: {:?}",
-            outcome.report.camera_draws
-        );
-        assert!(outcome.report.phases.builds > 1);
-        assert!(
-            outcome.report.failures.is_empty(),
-            "{:?}",
-            outcome.report.failures
-        );
-    };
-    let first_after_warmup = host.flush(&snapshot, &Quad).unwrap();
+    let first_after_warmup = host.flush(&fixture.snapshot, &Quad).unwrap();
     assert_six_draws(&first_after_warmup);
-    first_after_warmup.apply(&mut world).unwrap();
+    first_after_warmup.apply(&mut fixture.world).unwrap();
 
     let before_second = host.test_runtime_stats();
-    let second_after_warmup = host.flush(&snapshot, &Quad).unwrap();
+    let second_after_warmup = host.flush(&fixture.snapshot, &Quad).unwrap();
     let after_second = host.test_runtime_stats();
     assert_six_draws(&second_after_warmup);
     assert_eq!(
@@ -252,7 +268,7 @@ fn unchanged_sync_segments_reuse_every_selection_after_variant_warmup() {
         0,
         "the second unchanged flush selects no draws: {before_second:?} -> {after_second:?}"
     );
-    second_after_warmup.apply(&mut world).unwrap();
+    second_after_warmup.apply(&mut fixture.world).unwrap();
     let pixels: Vec<_> = (0..SIDE * SIDE)
         .flat_map(|index| {
             [
@@ -263,7 +279,10 @@ fn unchanged_sync_segments_reuse_every_selection_after_variant_warmup() {
             ]
         })
         .collect();
-    assert_eq!(world.take_texture_pixels(request), Some(pixels));
+    assert_eq!(
+        fixture.world.take_texture_pixels(fixture.request),
+        Some(pixels)
+    );
 
     let mut shorter = super::support::world();
     let only = target(&mut shorter, HEIGHT);
@@ -273,7 +292,7 @@ fn unchanged_sync_segments_reuse_every_selection_after_variant_warmup() {
     assert!(shortened_outcome.report.failures.is_empty());
 
     let before_reexpanded = host.test_runtime_stats();
-    let reexpanded = host.flush(&snapshot, &Quad).unwrap();
+    let reexpanded = host.flush(&fixture.snapshot, &Quad).unwrap();
     let after_reexpanded = host.test_runtime_stats();
     assert!(reexpanded.report.failures.is_empty());
     assert_eq!(

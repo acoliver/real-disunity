@@ -1,0 +1,204 @@
+use super::{Draw, Instances, Named, Recorder, vertex_layout};
+use crate::draw::mesh_arena::DeclaredDraw;
+#[cfg(test)]
+use std::cell::Cell;
+use wgpu::Buffer;
+use worldrunner_render_program::runtime::{BorrowedGeometry, PassCommands};
+
+#[cfg(test)]
+thread_local! {
+    static DECLARED_INDIRECT_DRAW: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn take_declared_indirect_draw_for_test() -> bool {
+    DECLARED_INDIRECT_DRAW.with(|drawn| drawn.replace(false))
+}
+
+impl<P: PassCommands + ?Sized> Recorder<'_, P> {
+    /// Records one draw: binds its pipeline and material when they changed and draws it over
+    /// the buffers, which the pass sets when they differ from the ones it holds.
+    pub(super) fn record(
+        &mut self,
+        draw: Draw,
+        vertices: &Buffer,
+        indices: &Buffer,
+        instances: &Instances,
+    ) {
+        self.record_at(draw, vertices, indices, instances, None);
+    }
+
+    /// Records an indirect draw using the group's argument record.
+    pub(super) fn record_indirect(
+        &mut self,
+        draw: Draw,
+        vertices: &Buffer,
+        indices: &Buffer,
+        instances: &Instances,
+        args: &Buffer,
+        offset: u64,
+    ) {
+        self.record_at(draw, vertices, indices, instances, Some((args, offset)));
+    }
+
+    /// Records a direct or indirect draw with its selected vertex layout.
+    fn record_at(
+        &mut self,
+        draw: Draw,
+        vertices: &Buffer,
+        indices: &Buffer,
+        instances: &Instances,
+        indirect: Option<(&Buffer, u64)>,
+    ) {
+        if let Some(declared) = draw.declared {
+            if let Err(error) =
+                self.record_declared(draw, declared, vertices, indices, instances, indirect)
+                && self.failure.is_none()
+            {
+                self.failure = Some(error);
+            }
+            return;
+        }
+        let index = draw.pipeline;
+        #[cfg(test)]
+        let index = index ^ self.mask;
+        let (set_pipeline, set_material) = self.state.bind(index, draw.geometry, draw.material);
+        if set_pipeline || set_material {
+            let blend = self.transparent.then(|| {
+                let blend = self
+                    .objects
+                    .blend(draw.material)
+                    .expect("sorted blend material");
+                self.context.blend(blend.kind, blend.depth_write)
+            });
+            let pipeline = self
+                .objects
+                .pipeline(
+                    blend.as_ref().unwrap_or(self.context),
+                    index,
+                    draw.material,
+                    draw.geometry,
+                )
+                .expect("the object program prepares against the layouts of its context");
+            pipeline.bind(&mut self.pass);
+            self.current = Some(pipeline);
+        }
+        let pipeline = self.current.as_ref().expect("a draw binds its pipeline");
+        let skinned = draw.geometry.is_skinned();
+        let previous = self.context.previous_transforms() && !skinned;
+        let stream = if skinned {
+            // A compacted view names its instances once for groups of both layouts, and a
+            // static group before this one never set the skin slot.
+            self.pass.named.instances = true;
+            Some(
+                instances
+                    .skin
+                    .as_ref()
+                    .expect("a skinned level has a skin stream"),
+            )
+        } else if previous {
+            Some(
+                instances
+                    .previous
+                    .as_ref()
+                    .expect("a pass that writes velocity tracks previous transforms"),
+            )
+        } else {
+            None
+        };
+        let buffers: &[&Buffer] = match stream {
+            Some(stream) => &[vertices, &instances.current, stream],
+            None => &[vertices, &instances.current],
+        };
+        let indices = BorrowedGeometry::Indexed {
+            buffer: indices,
+            format: super::super::mesh_arena::INDEX_FORMAT,
+            first: draw.indices.start,
+            count: draw.indices.end - draw.indices.start,
+            base_vertex: draw.base_vertex,
+        };
+        let result = match indirect {
+            Some((args, offset)) => pipeline.draw_indirect(
+                &mut self.pass,
+                vertex_layout(previous, draw.geometry),
+                buffers,
+                indices,
+                args,
+                offset,
+            ),
+            None => pipeline.draw_borrowed(
+                &mut self.pass,
+                vertex_layout(previous, draw.geometry),
+                buffers,
+                indices,
+                draw.instances,
+            ),
+        };
+        result.expect("a selected range fits the buffers of the objects' vertex layout");
+        self.pass.named = Named::default();
+    }
+
+    /// Records a draw of a level in a game-declared format with the game's program, over the
+    /// level's vertices and the engine instance stream.
+    fn record_declared(
+        &mut self,
+        draw: Draw,
+        DeclaredDraw {
+            format,
+            unpack_offset,
+        }: DeclaredDraw,
+        vertices: &Buffer,
+        indices: &Buffer,
+        instances: &Instances,
+        indirect: Option<(&Buffer, u64)>,
+    ) -> Result<(), worldrunner_render_program::error::ProgramError> {
+        #[cfg(test)]
+        DECLARED_INDIRECT_DRAW.with(|drawn| drawn.set(drawn.get() || indirect.is_some()));
+
+        let (set_pipeline, set_material) =
+            self.state
+                .bind_declared(draw.pipeline, (draw.geometry, Some(format)), draw.material);
+        if set_pipeline || set_material {
+            let pipeline = self.objects.declared_pipeline(
+                self.context,
+                draw.pipeline,
+                draw.material,
+                format,
+            )?;
+            pipeline.bind(&mut self.pass);
+            self.current = Some(pipeline);
+        }
+        let pipeline = self.current.as_ref().ok_or(
+            worldrunner_render_program::error::ProgramError::UnsupportedState {
+                what: "a declared draw has no current pipeline",
+            },
+        )?;
+        let group = self.objects.declared_unpack_group(self.context, format);
+        self.pass.set_bind_group(3, &group, &[unpack_offset]);
+        let indices = BorrowedGeometry::Indexed {
+            buffer: indices,
+            format: super::super::mesh_arena::INDEX_FORMAT,
+            first: draw.indices.start,
+            count: draw.indices.end - draw.indices.start,
+            base_vertex: draw.base_vertex,
+        };
+        let layout = self.objects.declared_layout(format);
+        let buffers = [vertices, &instances.current];
+        let result = match indirect {
+            Some((args, indirect_offset)) => pipeline.draw_indirect(
+                &mut self.pass,
+                layout,
+                &buffers,
+                indices,
+                args,
+                indirect_offset,
+            ),
+            None => {
+                pipeline.draw_borrowed(&mut self.pass, layout, &buffers, indices, draw.instances)
+            }
+        };
+        result?;
+        self.pass.named = Named::default();
+        Ok(())
+    }
+}

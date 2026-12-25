@@ -264,6 +264,7 @@ fn emit_command(sink: &Sink, work: &OffscreenWork) -> Outcome {
         ),
         AllocateTemporary { name_id, desc } => allocate(sink, *name_id, desc),
         ReleaseTemporary { name_id } => sink.emit(9, name_id),
+        DrawUiOverlay => sink.emit(26, &()),
         _ => emit_view_or_draw(sink, work),
     }
 }

@@ -321,8 +321,8 @@ fn camera_canvas_uses_the_last_matching_transparent_draw_before_the_overlay_came
     );
     assert_eq!(
         image.rgb(24, 25),
-        BLACK,
-        "the overlay composites above A and samples tail black"
+        [0, 255, 0],
+        "the overlay samples B's grab at the last UI overlay-list draw"
     );
     assert_eq!(image.rgb(24, 62), [0, 255, 0], "B's scene draw ran");
     let draw_extents: Vec<_> = trace
@@ -338,7 +338,7 @@ fn camera_canvas_uses_the_last_matching_transparent_draw_before_the_overlay_came
     assert_eq!(
         draw_extents,
         [
-            [8; 2], screen, scratch, screen, [12; 2], screen, screen, scratch
+            [8; 2], screen, scratch, screen, [12; 2], screen, scratch, screen
         ]
     );
 }

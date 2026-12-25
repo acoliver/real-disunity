@@ -161,8 +161,13 @@ fn stats_count_pipelines_modules_groups_and_prepared_draws() {
         bindings: vec![BoundResource::buffer(1, 0, own)],
         state,
     };
-    // Building programs compiles nothing: layouts only.
-    assert_eq!(runtime.stats(), RuntimeStats::default());
+    // Building programs compiles nothing: layouts only. Both own equal slots at set 1, so they
+    // share its layout, and set 0 is lent.
+    let layouts_only = RuntimeStats {
+        set_layouts_built: 1,
+        ..RuntimeStats::default()
+    };
+    assert_eq!(runtime.stats(), layouts_only);
 
     // Each step adds `[modules, pipelines, bind groups, sets, draws]`. A draw builds one group,
     // for set 1: set 0 is lent.
@@ -390,6 +395,17 @@ fn an_unfilterable_lent_texture_is_read_by_a_shader_that_cannot_declare_it() {
     )
     .unwrap();
     let level = 0.25_f32;
+    let (_texture, group) = ambient_group(&gpu, &layout, level);
+    let draw = prepare(&mut runtime, &program, &Inputs::bound(Vec::new())).unwrap();
+    let image = render(&gpu, &[(0, &group)], &[&draw]);
+    assert_halves(&image, [level, level, level, 1.0], CLEAR);
+}
+
+fn ambient_group(
+    gpu: &Gpu,
+    layout: &wgpu::BindGroupLayout,
+    level: f32,
+) -> (wgpu::Texture, wgpu::BindGroup) {
     let texture = worldrunner_render_gpu::test_support::create_texture_with_data(
         &gpu.device,
         &gpu.authority,
@@ -413,15 +429,13 @@ fn an_unfilterable_lent_texture_is_read_by_a_shader_that_cannot_declare_it() {
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("ambient"),
-        layout: &layout,
+        layout,
         entries: &[wgpu::BindGroupEntry {
             binding: 1,
             resource: wgpu::BindingResource::TextureView(&view),
         }],
     });
-    let draw = prepare(&mut runtime, &program, &Inputs::bound(Vec::new())).unwrap();
-    let image = render(&gpu, &[(0, &group)], &[&draw]);
-    assert_halves(&image, [level, level, level, 1.0], CLEAR);
+    (texture, group)
 }
 
 /// A disagreement the runtime's own check cannot see, here a layout visible to the vertex stage

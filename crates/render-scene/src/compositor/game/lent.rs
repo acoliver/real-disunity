@@ -66,6 +66,11 @@ impl<T: Clone> Lent<T> {
         self.publish_with(|| value);
     }
 
+    /// Drops the stored frame snapshot so it cannot retain replaced scene storage.
+    pub(super) fn empty(&self) {
+        *self.0.write() = None;
+    }
+
     /// [`Self::publish`] for a value that is computed only when a frame is in scope.
     pub(super) fn publish_with(&self, value: impl FnOnce() -> T) {
         if let Some(frame) = Publications::current() {
@@ -80,7 +85,8 @@ mod tests {
         FrameEnvironmentHandle, FrameOcclusionHandle, FrameShadowHandle, FrameTerrainError,
         FrameTerrainHandle,
     };
-    use super::FrameInputError;
+    use super::{FrameInputError, Lent};
+    use std::sync::Arc;
 
     /// Outside a frame no input exists; a handle never answers with an earlier frame's value.
     #[test]
@@ -101,5 +107,30 @@ mod tests {
             FrameTerrainHandle::default().current().unwrap_err(),
             FrameTerrainError::OutsideFrame
         );
+    }
+
+    #[test]
+    fn empty_drops_the_stored_value() {
+        let _session = crate::test_support::SceneTestSession::acquire();
+        let slot = Lent::default();
+        let value = Arc::new(());
+        let weak = Arc::downgrade(&value);
+        let context = pollster::block_on(crate::device::GpuContext::request(
+            &crate::device::DeviceRequest::default(),
+        ))
+        .unwrap();
+        context
+            .submission()
+            .prepare(context.device(), |_, _| {
+                slot.publish(Arc::clone(&value));
+                Ok::<_, worldrunner_render_post::FrameError>(())
+            })
+            .unwrap()
+            .submit()
+            .unwrap();
+        drop(value);
+        assert!(weak.upgrade().is_some());
+        slot.empty();
+        assert!(weak.upgrade().is_none());
     }
 }

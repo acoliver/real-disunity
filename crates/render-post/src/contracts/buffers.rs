@@ -143,6 +143,7 @@ impl ResourceRegistry {
             .generation
             .checked_add(1)
             .ok_or(ContractError::Identity(key))?;
+        self.backing_revision = self.backing_revision.wrapping_add(1);
         self.retired_buffers.push((key, entry.buffer.clone()));
         super::registry::replace_handle(&mut self.buffer_handles, &entry.buffer, buffer, slot);
         entry.buffer = buffer.clone();

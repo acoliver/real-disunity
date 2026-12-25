@@ -1,7 +1,7 @@
 use super::*;
 use crate::offscreen::OffscreenTarget;
 
-fn source(relief: bool, alpha: [u8; 4], enlarged: bool) -> RenderScene {
+pub(super) fn source(relief: bool, alpha: [u8; 4], enlarged: bool) -> RenderScene {
     let base = fixture::caster_scene(
         vec![fixture::object(
             if enlarged {
@@ -63,7 +63,7 @@ fn source(relief: bool, alpha: [u8; 4], enlarged: bool) -> RenderScene {
     .unwrap()
 }
 
-fn camera() -> SceneView {
+pub(super) fn camera() -> SceneView {
     SceneView::new(
         crate::CameraPose {
             eye_millimeters: [-4000, 0, 6500],

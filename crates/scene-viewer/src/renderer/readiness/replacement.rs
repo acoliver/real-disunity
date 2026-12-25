@@ -60,7 +60,6 @@ impl Streaming {
             &policy,
             overlay.is_some_and(|overlay| overlay.needs_depth()),
         )?;
-        plan.settings.validate(context)?;
         let beside = replacement_beside(&plan.settings, &context.device().limits());
         if !self.advance_preparation(context, None, (presentation, beside), front)?
             || host.publication_blocked()
@@ -68,6 +67,9 @@ impl Streaming {
             return Ok(());
         }
         let pending = self.preparing.as_mut().expect("prepared scene replacement");
+        // The prepared scene holds the route whose depth the game may declare.
+        let route = pending.resident.scene_mut().route_handle();
+        plan.settings.validate(context, route.as_ref())?;
         let bindings = stage_scene(context, pending, host, &plan)?;
         let handles = front
             .ids
@@ -84,6 +86,7 @@ impl Streaming {
             SceneFrameConfiguration {
                 budget: policy.budget.allocation_policy(),
                 environment: bindings,
+                route,
             },
         )?;
         let pending = self.preparing.take().expect("staged scene");
@@ -92,7 +95,7 @@ impl Streaming {
         self.carried.add(&old.scene_mut().take_statistics());
         self.retired.push_back((serial, old));
         self.retired_reservations
-            .push_back((serial, vec![pending.transient]));
+            .push_back((serial, vec![std::sync::Arc::new(pending.transient)]));
         self.objects.handles = Some(handles);
         self.shadows = candidate.frame.shadows;
         self.profile = candidate.frame.frame_profile;

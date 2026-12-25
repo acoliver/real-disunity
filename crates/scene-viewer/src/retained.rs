@@ -22,9 +22,9 @@ pub(crate) use render_host::RenderHost;
 mod clipboard_tests;
 mod startup;
 pub use audio::{
-    AudioCommand, AudioError, AudioReply, AudioService, AudioServiceError, AudioStatus,
-    AudioUnavailable, BusConfig, ClipHandle, DuckingDetector, DuckingRule, EnvelopeMode,
-    ExistingVoices, PlaybackOptions, VoiceHandle,
+    AudioCapture, AudioCommand, AudioError, AudioReply, AudioService, AudioServiceError,
+    AudioStatus, AudioUnavailable, BusConfig, ClipHandle, DuckingDetector, DuckingRule,
+    EnvelopeMode, ExistingVoices, Listener, Pitch, PlaybackOptions, VoiceHandle,
 };
 mod timers;
 #[cfg(test)]
@@ -205,6 +205,11 @@ pub enum RetainedUpdate {
         handle: worldrunner_render_plan::MeshHandle,
         mesh: worldrunner_render_plan::SceneMesh,
     },
+    /// Gives several textures and meshes new contents as one edit, which takes one preparation
+    /// slot. All of them change or, when any is refused, none does. A handle may appear once.
+    /// The new contents are admitted against the presentation budget together, while the old
+    /// ones still count. An empty batch does nothing.
+    ReplaceResources(worldrunner_render_plan::SceneReplacements),
 }
 
 /// One object edit inside `RetainedUpdate::Objects`, with the semantics of the
@@ -409,10 +414,7 @@ pub struct RetainedHost {
     /// The render thread's frame admission, for tick profiling.
     pub(crate) remote_flight: Option<worldrunner_render_gpu::flight::FrameAdmission>,
     /// Frames the render thread finished whose returns main applied but has not finished yet.
-    pub(crate) finished_frames: std::collections::VecDeque<(
-        Result<Option<crate::renderer::FrameOutput>, ViewerError>,
-        session::FrameFacts,
-    )>,
+    pub(crate) finished_frames: std::collections::VecDeque<session::FinishedFrame>,
     /// Runs on the next preparation worker before it prepares, so tests can hold it.
     #[cfg(test)]
     pub(crate) preparation_hook: Option<Box<dyn FnOnce() + Send>>,
@@ -443,8 +445,12 @@ pub struct RetainedHost {
     pub(crate) changed_inputs: render_host::ChangedInputs,
     /// Main's mirror of the renderer's publication progress, updated through the effect outbox.
     pub(crate) published: readiness::Publication,
-    /// The generation whose settings the renderer refused, delivered through the effect outbox.
-    pub(crate) refused_settings: Option<u64>,
+    /// Refused settings and their rollback view, waiting for ordered delivery to the driver.
+    pub(crate) refused_settings: Option<session::RefusedSettings>,
+    /// The refusal the driver is being told of, set only during that event.
+    pub(crate) refusal_shown: Option<session::RefusedSettings>,
+    /// The last refused generation main applied, or 0.
+    pub(crate) refusal_applied: u64,
     /// Bounds accepted updates on main; a full queue returns `ViewerError::BackPressure`.
     pub(crate) preparation_limit: usize,
     pub(crate) scene: Option<RenderScene>,
@@ -504,6 +510,8 @@ impl RetainedHost {
         if self.exit {
             return Err(FirstPresentedDrawableRequestError::Exiting);
         }
+        // A refusal that already came back discards generations main still lists.
+        self.take_finished();
         if self.first_drawable_request.is_some() {
             return Err(FirstPresentedDrawableRequestError::AlreadyPending);
         }

@@ -7,8 +7,8 @@ using static GraphicsTestSupport;
 
 /// <summary>A color a game sets as a color is stored and sent to the world in the project's color space: converted to linear
 /// (RGB only) when <see cref="QualitySettings.activeColorSpace"/> is Linear, and read back as the color the game set. A vector
-/// is never converted, and gamma space changes nothing. The rule covers materials, property blocks, shader globals, command
-/// buffers and the colors a plan stores with a material.</summary>
+/// is never converted, and gamma space changes nothing. Materials, property blocks and plan colors retain this rule; shader globals
+/// preserve the value given to SetGlobalColor.</summary>
 internal static unsafe class ColorSpacePropertyTests
 {
     private const uint MaterialScope = 0, GlobalScope = 1, BlockScope = 2;
@@ -33,8 +33,8 @@ internal static unsafe class ColorSpacePropertyTests
             Console.WriteLine("PASS: in gamma space a color is stored and sent as it was set");
             InLinear(PropertyBlockColorsStoreLinear);
             Console.WriteLine("PASS: MaterialPropertyBlock.SetColor and AddColor in linear space store and send linear colors");
-            InLinear(GlobalColorsStoreLinear);
-            Console.WriteLine("PASS: Shader.SetGlobalColor and CommandBuffer.SetGlobalColor in linear space store and send linear colors");
+            InLinear(GlobalColorsPreserveSetColor);
+            Console.WriteLine("PASS: Shader.SetGlobalColor and CommandBuffer.SetGlobalColor preserve unconverted colors by name and ID");
             InLinear(PlanColorsFollowTheRule);
             Console.WriteLine("PASS: a plan's colors are converted in linear space and its vectors are not");
         }
@@ -188,23 +188,35 @@ internal static unsafe class ColorSpacePropertyTests
         SameVector(Linear(Authored), WorldGraphicsTests.Read(BlockScope, renderer.Handle, "_Added"), "the world block holds the linear added color");
     }
 
-    private static void GlobalColorsStoreLinear()
+    private static void GlobalColorsPreserveSetColor()
     {
         Shader.SetGlobalColor("_ColorSpaceGlobal", Authored);
         Shader.SetGlobalColor(Shader.PropertyToID("_ColorSpaceGlobalById"), Authored);
-        SameColor(Linear(Authored), Shader.GetGlobalVector("_ColorSpaceGlobal"), "a global color is stored linear");
-        SameColor(Authored, Shader.GetGlobalColor("_ColorSpaceGlobal"), "GetGlobalColor returns the color that was set");
-        SameColor(Authored, Shader.GetGlobalColor(Shader.PropertyToID("_ColorSpaceGlobalById")), "GetGlobalColor by ID returns the color that was set");
-        SameVector(Linear(Authored), WorldGraphicsTests.Read(GlobalScope, 0, "_ColorSpaceGlobal"), "the world global holds the linear color");
+        CheckGlobalColor("_ColorSpaceGlobal", Authored, "Shader by name");
+        CheckGlobalColor("_ColorSpaceGlobalById", Authored, "Shader by ID");
         var buffer = new CommandBuffer();
         buffer.SetGlobalColor("_ColorSpaceBuffer", Authored);
         buffer.SetGlobalColor(Shader.PropertyToID("_ColorSpaceBufferById"), Authored);
         Graphics.ExecuteCommandBuffer(buffer);
         GraphicsProbe.Take();
-        SameColor(Linear(Authored), Shader.GetGlobalVector("_ColorSpaceBuffer"), "a command buffer color is stored linear, once");
-        SameColor(Authored, Shader.GetGlobalColor("_ColorSpaceBuffer"), "GetGlobalColor returns the color a command buffer set");
-        SameColor(Authored, Shader.GetGlobalColor("_ColorSpaceBufferById"), "GetGlobalColor returns the color a command buffer set by ID");
-        SameVector(Linear(Authored), WorldGraphicsTests.Read(GlobalScope, 0, "_ColorSpaceBuffer"), "the world global holds the linear command buffer color");
+        CheckGlobalColor("_ColorSpaceBuffer", Authored, "CommandBuffer by name");
+        CheckGlobalColor("_ColorSpaceBufferById", Authored, "CommandBuffer by ID");
+        var fog = new Color(0.3495016f, 0.4873019f, 0.6226415f, 1f);
+        Shader.SetGlobalColor("_GlobalFogTint", fog);
+        CheckGlobalColor("_GlobalFogTint", fog, "fog tint");
+        var gameConverted = Linear(Authored);
+        Shader.SetGlobalColor("_TeamColorBase", gameConverted);
+        CheckGlobalColor("_TeamColorBase", gameConverted, "game-converted team color");
+    }
+
+    private static void CheckGlobalColor(string name, Color expected, string what)
+    {
+        var id = Shader.PropertyToID(name);
+        SameColor(expected, Shader.GetGlobalVector(name), $"{what}: GetGlobalVector by name");
+        SameColor(expected, Shader.GetGlobalVector(id), $"{what}: GetGlobalVector by ID");
+        SameColor(expected, Shader.GetGlobalColor(name), $"{what}: GetGlobalColor by name");
+        SameColor(expected, Shader.GetGlobalColor(id), $"{what}: GetGlobalColor by ID");
+        SameVector(expected, WorldGraphicsTests.Read(GlobalScope, 0, name), $"{what}: world global");
     }
 
     private static void PlanColorsFollowTheRule()

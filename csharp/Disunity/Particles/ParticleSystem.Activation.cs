@@ -8,7 +8,8 @@ public sealed partial class ParticleSystem
     // Whether the object was active in the hierarchy when last looked at. A clone does not copy it.
     private bool _seenActive;
 
-    // Nothing the search and the observation call runs game code, so one list per thread cannot be reentered.
+    // A spare list for the walk. A walk takes it while it runs, because starting a system can log and a log handler
+    // is game code that may activate objects.
     [ThreadStatic] private static List<ParticleSystem>? _activated;
 
     /// <summary>A system added to an already active object has seen it active, so it does not start.</summary>
@@ -19,10 +20,12 @@ public sealed partial class ParticleSystem
     {
         // Most worlds have no particle system, and then an activation does not walk the subtree.
         if (!DisunityHost.NativeComponentsOf<ParticleSystem>().Any()) return;
-        var systems = _activated ??= [];
+        var systems = _activated ?? [];
+        _activated = null;
         root.GetComponentsInChildren(true, systems);
         foreach (var system in systems) system.ObserveActivity();
         systems.Clear();
+        _activated = systems;
     }
 
     /// <summary>Call after a construction publishes its objects, before callbacks run. It looks at every system once,

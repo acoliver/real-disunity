@@ -1,4 +1,6 @@
-struct SceneSurfaceLight { color: vec3<f32>, diffuse: vec3<f32>, specular: vec3<f32>, }
+struct SceneSurfaceLight { color: vec3<f32>, diffuse: vec3<f32>, specular: vec3<f32>,
+    direct_diffuse: vec3<f32>, ambient_diffuse: vec3<f32>,
+    environment_specular: vec3<f32>, sun_specular: vec3<f32>, }
 struct SceneSurfaceVisibility { raw: f32, ambient: f32, diffuse: f32, disk_factor: f32, }
 fn scene_surface_lighting(world_position: vec3<f32>, normal: vec3<f32>, albedo: vec3<f32>, properties: vec3<f32>, dielectric_f0: vec3<f32>) -> SceneSurfaceLight {
     let raw = raw_sunlight_visibility(world_position, normal);
@@ -6,7 +8,7 @@ fn scene_surface_lighting(world_position: vec3<f32>, normal: vec3<f32>, albedo: 
         SceneSurfaceVisibility(raw, raw, direct_sunlight_visibility(raw), 1.0));
 }
 fn scene_surface_lighting_with_visibility(world_position: vec3<f32>, normal: vec3<f32>, albedo: vec3<f32>, properties: vec3<f32>, dielectric_f0: vec3<f32>, visibility: SceneSurfaceVisibility) -> SceneSurfaceLight {
-    if frame.grading.y != 0.0 { return SceneSurfaceLight(albedo, albedo, vec3<f32>(0.0)); }
+    if frame.grading.y != 0.0 { return SceneSurfaceLight(albedo, albedo, vec3<f32>(0.0), vec3<f32>(0.0), albedo, vec3<f32>(0.0), vec3<f32>(0.0)); }
     let roughness_in = properties.x;
     let metalness = properties.y;
     let ambient_occlusion = properties.z;
@@ -60,7 +62,9 @@ fn scene_surface_lighting_with_visibility(world_position: vec3<f32>, normal: vec
     if SCENE_DISK_PEAK > 0.0 {
         let disk = scene_disk_highlight(normal, view, light, f0, roughness_in, shadow) * visibility.disk_factor * specular_ao;
         let selected_diffuse = diffuse * diffuse_ao * frame.sun_irradiance.rgb * normal_dot_light * shadow + ambient;
-        return SceneSurfaceLight(selected_diffuse + disk + environment, selected_diffuse, disk + environment);
+        return SceneSurfaceLight(selected_diffuse + disk + environment, selected_diffuse, disk + environment,
+            vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
     }
-    return SceneSurfaceLight(color, diffuse_radiance, specular_radiance);
+    return SceneSurfaceLight(color, diffuse_radiance, specular_radiance,
+        vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0));
 }

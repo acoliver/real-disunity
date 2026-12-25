@@ -155,6 +155,7 @@ fn a_pass_that_writes_the_frame_depth_cannot_sample_it() {
 
     let tester = GamePassSpec {
         depth: Some(DepthAccess::ReadOnly),
+        depth_target: None,
         ..writer
     };
     let planned = targets

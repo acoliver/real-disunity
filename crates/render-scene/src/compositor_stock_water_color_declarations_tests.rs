@@ -112,6 +112,7 @@ fn plan_stock_water(
         velocity: None,
         ssao_requested: renderer.ssao_requested,
         ssr_requested: renderer.ssr_requested,
+        deferred: stock_plan::shape::DeferredShape::from_passes(opaque.passes),
         overlay_depth: renderer.overlay.needs_depth(),
         shadow: false,
     };

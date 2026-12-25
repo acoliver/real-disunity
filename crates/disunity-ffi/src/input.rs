@@ -17,13 +17,14 @@ pub extern "C" fn disunity_input_push(
     observe(world, |session| {
         let timestamp = TimeSpan::new(num, den).map_err(crate::errors::AbiError::from)?;
         let action = match kind {
-            0 if code <= u32::from(u16::MAX) && (value == 0.0 || value == 1.0) => InputAction::Key(
-                KeyCode(u16::try_from(code).expect("checked key")),
+            0 if value == 0.0 || value == 1.0 => InputAction::Key(
+                KeyCode(u16::try_from(code).map_err(|_| "invalid input event")?),
                 value == 1.0,
             ),
-            1 if code <= u32::from(u16::MAX) => {
-                InputAction::Axis(AxisId(u16::try_from(code).expect("checked axis")), value)
-            }
+            1 => InputAction::Axis(
+                AxisId(u16::try_from(code).map_err(|_| "invalid input event")?),
+                value,
+            ),
             2 if value == 0.0 || value == 1.0 => InputAction::Focus(value == 1.0),
             _ => return Err("invalid input event".into()),
         };
@@ -110,6 +111,8 @@ pub unsafe extern "C" fn disunity_input_pointer_read(
             | (u32::from(pointer.up.contains(&button)) << 2)
             | (u32::from(pointer.position.is_some()) << 3);
         let scroll = legacy_scroll_units(pointer.wheel_lines, pointer.wheel_pixels);
+        // SAFETY: The caller guarantees `position` and `wheel` are writable for two f64 values and `state` for one
+        // u32, and the check above rejects null.
         unsafe {
             *position = x;
             *position.add(1) = y;
@@ -131,22 +134,25 @@ pub unsafe extern "C" fn disunity_input_read(
     keys: *mut u32,
     axis: *mut f32,
 ) -> DisunityResult {
-    if keys.is_null() || axis.is_null() || phase > 1 || code > u32::from(u16::MAX) {
+    if keys.is_null() || axis.is_null() || phase > 1 {
         return DisunityResult::invalid_argument();
     }
+    let Ok(code) = u16::try_from(code) else {
+        return DisunityResult::invalid_argument();
+    };
     observe(world, |session| {
         let view = session.native.input(if phase == 1 {
             InputPhase::Fixed
         } else {
             InputPhase::Dynamic
         });
-        let code = u16::try_from(code).expect("checked input code");
         let key = KeyCode(code);
+        // SAFETY: `keys` and `axis` are non-null and writable for one value each by the caller contract and preceding checks.
         unsafe {
             *keys = u32::from(view.held.contains(&key))
                 | (u32::from(view.down.contains(&key)) << 1)
                 | (u32::from(view.up.contains(&key)) << 2);
-            *axis = *view.axes.get(&AxisId(code)).unwrap_or(&0.0);
+            *axis = view.axes.get(&AxisId(code)).copied().unwrap_or(0.0);
         }
         Ok(())
     })

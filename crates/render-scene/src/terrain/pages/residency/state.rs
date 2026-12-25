@@ -146,9 +146,7 @@ impl PageState {
         WriteKey::Resident(self.cache)
     }
     pub fn lookup_for_drawing(&self, key: PageKey) -> Option<ResidentPage> {
-        let slot = self.slots[*self.index.get(&key)?]
-            .as_ref()
-            .expect("indexed slot");
+        let slot = self.slots.get(*self.index.get(&key)?)?.as_ref()?;
         let same_transaction = self.transaction.as_ref().is_some_and(|owner| {
             Publications::current().is_some_and(|current| current.same_transaction(owner))
         });
@@ -161,12 +159,16 @@ impl PageState {
         self.index.contains_key(&key)
     }
     pub fn reserve(&mut self, key: PageKey) -> Option<ResidentPage> {
-        let slot = self.free.pop_first()?;
-        assert!(self.index.insert(key, slot).is_none());
-        self.token = self.token.checked_add(1).expect("page token overflow");
+        let slot = *self.free.first()?;
+        assert!(!self.index.contains_key(&key));
+        let token = self.token.checked_add(1)?;
+        let slot_number = u32::try_from(slot).ok()?;
+        self.free.remove(&slot);
+        self.index.insert(key, slot);
+        self.token = token;
         let page = ResidentPage {
             key,
-            slot: u32::try_from(slot).expect("slot count"),
+            slot: slot_number,
             token: self.token,
             cache: self.cache,
         };
@@ -181,7 +183,7 @@ impl PageState {
         let index = *self.index.get(&key)?;
         #[cfg(test)]
         self.inspect_slot();
-        let slot = self.slots[index].as_ref().expect("indexed slot");
+        let slot = self.slots.get(index)?.as_ref()?;
         slot.submitted.then_some(slot.page)
     }
     pub fn residents(&self) -> impl Iterator<Item = ResidentPage> + '_ {
@@ -275,11 +277,10 @@ impl PendingPage {
             let mut state = self.state.write();
             let serial = state.authority.submitted_serial();
             state.uploads.insert(self.page.token, Some(serial));
-            if state.matches(self.page) {
-                state.slots[self.page.slot as usize]
-                    .as_mut()
-                    .unwrap()
-                    .submitted = true;
+            if let Some(Some(slot)) = state.slots.get_mut(self.page.slot as usize)
+                && slot.page == self.page
+            {
+                slot.submitted = true;
             }
         })?;
         Ok(())
@@ -291,12 +292,12 @@ impl Drop for PendingPage {
         if !self.submitted {
             state.uploads.remove(&self.page.token);
         }
-        if state.matches(self.page)
-            && !state.slots[self.page.slot as usize]
-                .as_ref()
-                .unwrap()
-                .submitted
-        {
+        let unsubmitted = state
+            .slots
+            .get(self.page.slot as usize)
+            .and_then(Option::as_ref)
+            .is_some_and(|slot| slot.page == self.page && !slot.submitted);
+        if unsubmitted {
             state.remove(self.page.key);
         }
     }

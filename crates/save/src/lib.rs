@@ -91,7 +91,7 @@ pub fn decode_world(bytes: &[u8], max_payload_bytes: usize) -> Result<WorldDocum
     if bytes[..MAGIC.len()] != MAGIC {
         return Err(SaveError::InvalidMagic);
     }
-    let version = read_u32(bytes, 8);
+    let version = read_u32(bytes, 8)?;
     if version != FORMAT_VERSION {
         return Err(SaveError::UnsupportedVersion(version));
     }
@@ -184,17 +184,15 @@ fn parse_current_header(bytes: &[u8], max_payload_bytes: usize) -> Result<SaveHe
     if bytes.len() < HEADER_LENGTH {
         return Err(SaveError::Truncated);
     }
-    let expected_header_digest: [u8; DIGEST_LENGTH] = bytes[HEADER_PREFIX_LENGTH..HEADER_LENGTH]
-        .try_into()
-        .expect("fixed header digest range");
+    let expected_header_digest = read_digest(bytes, HEADER_PREFIX_LENGTH)?;
     if blake3_digest(&bytes[..HEADER_PREFIX_LENGTH]) != expected_header_digest {
         return Err(SaveError::HeaderDigestMismatch);
     }
-    let flags = read_u32(bytes, 20);
+    let flags = read_u32(bytes, 20)?;
     if flags != FLAGS_NONE {
         return Err(SaveError::UnsupportedFlags(flags));
     }
-    let payload_length = read_u64(bytes, 24);
+    let payload_length = read_u64(bytes, 24)?;
     let payload_length_usize = bounded_payload_length(payload_length, max_payload_bytes)?;
     let expected_total = HEADER_LENGTH
         .checked_add(payload_length_usize)
@@ -203,13 +201,11 @@ fn parse_current_header(bytes: &[u8], max_payload_bytes: usize) -> Result<SaveHe
         return Err(SaveError::InvalidLength);
     }
     Ok(SaveHeader {
-        schema_version: read_u32(bytes, 12),
-        generator_version: read_u32(bytes, 16),
+        schema_version: read_u32(bytes, 12)?,
+        generator_version: read_u32(bytes, 16)?,
         flags,
-        canonical_hash: WorldStateHash(bytes[32..64].try_into().expect("fixed hash range")),
-        payload_digest: bytes[64..96]
-            .try_into()
-            .expect("fixed payload digest range"),
+        canonical_hash: WorldStateHash(read_digest(bytes, 32)?),
+        payload_digest: read_digest(bytes, 64)?,
     })
 }
 
@@ -260,20 +256,30 @@ fn blake3_digest(bytes: &[u8]) -> [u8; DIGEST_LENGTH] {
     *blake3::hash(bytes).as_bytes()
 }
 
-fn read_u32(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(
-        bytes[offset..offset + size_of::<u32>()]
-            .try_into()
-            .expect("fixed u32 range"),
-    )
+fn read_u32(bytes: &[u8], offset: usize) -> Result<u32, SaveError> {
+    let end = offset
+        .checked_add(size_of::<u32>())
+        .ok_or(SaveError::Truncated)?;
+    let range = bytes.get(offset..end).ok_or(SaveError::Truncated)?;
+    let value = range.try_into().map_err(|_| SaveError::Truncated)?;
+    Ok(u32::from_le_bytes(value))
 }
 
-fn read_u64(bytes: &[u8], offset: usize) -> u64 {
-    u64::from_le_bytes(
-        bytes[offset..offset + size_of::<u64>()]
-            .try_into()
-            .expect("fixed u64 range"),
-    )
+fn read_u64(bytes: &[u8], offset: usize) -> Result<u64, SaveError> {
+    let end = offset
+        .checked_add(size_of::<u64>())
+        .ok_or(SaveError::Truncated)?;
+    let range = bytes.get(offset..end).ok_or(SaveError::Truncated)?;
+    let value = range.try_into().map_err(|_| SaveError::Truncated)?;
+    Ok(u64::from_le_bytes(value))
+}
+
+fn read_digest(bytes: &[u8], offset: usize) -> Result<[u8; DIGEST_LENGTH], SaveError> {
+    let end = offset
+        .checked_add(DIGEST_LENGTH)
+        .ok_or(SaveError::Truncated)?;
+    let range = bytes.get(offset..end).ok_or(SaveError::Truncated)?;
+    range.try_into().map_err(|_| SaveError::Truncated)
 }
 
 #[cfg(test)]
@@ -287,11 +293,29 @@ mod tests {
     use worldrunner_world_generation::{WorldGenerationRequest, generate_world_with_hash};
 
     #[test]
+    fn saved_world_bytes_and_hash_pin() {
+        let world = world(42);
+        let encoded = encode_world(&world).unwrap();
+        assert_eq!(
+            blake3::hash(&encoded).to_hex().as_str(),
+            "a39d6f383f6778ee08bea35b93e820cfb6bac464e2925a67a36714c4d39e1348"
+        );
+        assert_eq!(
+            canonical_world_hash(&world).unwrap().0,
+            *blake3::Hash::from_hex(
+                "dea43c1c90bf9095183ed85bf6669c677ccedb83d76a53d1285f0ecd612ea104"
+            )
+            .unwrap()
+            .as_bytes()
+        );
+    }
+
+    #[test]
     fn world_round_trips_through_save_envelope() {
         let world = world(42);
         let encoded = encode_world(&world).unwrap();
-        assert_eq!(read_u32(&encoded, 8), FORMAT_VERSION);
-        assert_eq!(read_u32(&encoded, 12), CURRENT_WORLD_SCHEMA.0);
+        assert_eq!(read_u32(&encoded, 8).unwrap(), FORMAT_VERSION);
+        assert_eq!(read_u32(&encoded, 12).unwrap(), CURRENT_WORLD_SCHEMA.0);
         let decoded = decode_world(&encoded, DEFAULT_MAX_PAYLOAD_BYTES).unwrap();
         assert_eq!(decoded, world);
     }

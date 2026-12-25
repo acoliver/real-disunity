@@ -9,7 +9,7 @@
 //! its own limits instead, see [`Budget::resume_scheduled`].
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use mlua::{ChunkMode, Function, HookTriggers, Lua, MultiValue, Table, Thread, Value, VmState};
 
@@ -41,7 +41,7 @@ impl Budget {
     }
 
     fn active(&self) -> MutexGuard<'_, Active> {
-        self.active.lock().unwrap_or_else(PoisonError::into_inner)
+        crate::error::recover_lock(self.active.lock())
     }
 
     fn triggers(&self) -> HookTriggers {
@@ -51,7 +51,7 @@ impl Budget {
     fn hook(&self) -> impl Fn(&Lua, mlua::Debug) -> mlua::Result<VmState> + Send + 'static {
         let (counter, active) = (Arc::clone(&self.counter), Arc::clone(&self.active));
         move |lua, debug| {
-            let mut active = active.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut active = crate::error::recover_lock(active.lock());
             let step = u64::from(active.step());
             let spent = counter.fetch_add(step, Ordering::Relaxed) + step;
             active.check(lua, &debug, spent)
@@ -89,11 +89,11 @@ impl Budget {
         thread: &Thread,
         args: MultiValue,
     ) -> mlua::Result<MultiValue> {
-        self.stack.lock().expect("hook stack").push(thread.clone());
+        crate::error::recover_lock(self.stack.lock()).push(thread.clone());
         thread.set_hook(self.triggers(), self.hook());
         let result = thread.resume::<MultiValue>(args);
         let outer = {
-            let mut stack = self.stack.lock().expect("hook stack");
+            let mut stack = crate::error::recover_lock(self.stack.lock());
             stack.pop();
             stack.last().cloned()
         };

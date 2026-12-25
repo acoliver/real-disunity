@@ -283,13 +283,19 @@ impl ResolvedView {
         })
     }
 
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "raster projection and offsets use f32 viewport dimensions"
-    )]
     fn viewport_size(&self) -> Vec2 {
-        Vec2::new(self.viewport.width as f32, self.viewport.height as f32)
+        Vec2::new(
+            nearest_f32(self.viewport.width),
+            nearest_f32(self.viewport.height),
+        )
     }
+}
+
+/// The `f32` nearest to `value`. Both halves are exact, so only their sum rounds.
+fn nearest_f32(value: u32) -> f32 {
+    let [low, mid_low, mid_high, high] = value.to_le_bytes();
+    f32::from(u16::from_le_bytes([mid_high, high])) * 65_536.0
+        + f32::from(u16::from_le_bytes([low, mid_low]))
 }
 
 fn query_world_point(point_h: DVec4) -> Result<Vec3, ViewError> {

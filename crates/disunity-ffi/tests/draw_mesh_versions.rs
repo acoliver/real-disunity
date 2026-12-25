@@ -37,10 +37,16 @@ fn store_mesh(world: u64, identity: u64) {
 }
 
 fn store_mesh_x(world: u64, identity: u64, x: f32) {
+    assert_eq!(try_store_mesh(world, identity, x, &[0, 1, 2]), 0);
+}
+
+/// Stores three vertices with one sub-mesh over `indices`, returning the result code.
+fn try_store_mesh(world: u64, identity: u64, x: f32, indices: &[u32]) -> i32 {
+    let index_count = u32::try_from(indices.len()).unwrap();
     let info = DisunityMeshInfo {
         identity,
         vertex_count: 3,
-        index_count: 3,
+        index_count,
         submesh_count: 1,
         ..Default::default()
     };
@@ -48,27 +54,23 @@ fn store_mesh_x(world: u64, identity: u64, x: f32) {
         x,
         ..Default::default()
     }; 3];
-    let indices = [0_u32, 1, 2];
     let submeshes = [DisunityMeshSubMesh {
         slot: 0,
         first_index: 0,
-        index_count: 3,
+        index_count,
     }];
     // SAFETY: all input pointers refer to live records or arrays with the declared counts.
     unsafe {
-        assert_eq!(
-            disunity_mesh_store(
-                world,
-                identity,
-                &info,
-                vertices.as_ptr(),
-                indices.as_ptr(),
-                submeshes.as_ptr()
-            )
-            .code,
-            0
-        );
+        disunity_mesh_store(
+            world,
+            identity,
+            &info,
+            vertices.as_ptr(),
+            indices.as_ptr(),
+            submeshes.as_ptr(),
+        )
     }
+    .code
 }
 
 fn store_channels(world: u64, identity: u64, x: f32) -> i32 {
@@ -209,6 +211,7 @@ fn read_mesh_x(world: u64, identity: u64) -> f32 {
         );
     }
     assert_eq!(info.identity, identity);
+    assert!(vertices.iter().all(|vertex| vertex.x == vertices[0].x));
     vertices[0].x
 }
 
@@ -217,97 +220,17 @@ fn a_mesh_edit_between_draws_preserves_the_first_draw_contents() {
     let world = new_world();
     let material = material(world);
     store_mesh(world, FIRST_PLAYER_MESH);
-    let matrix = [0.0_f32; 16];
-    // SAFETY: the matrix has the 16 elements required by both draw calls.
-    unsafe {
-        assert_eq!(
-            disunity_offscreen_draw_mesh(world, FIRST_PLAYER_MESH, matrix.as_ptr(), material, 0, 0)
-                .code,
-            0
-        );
-        store_mesh_x(world, FIRST_PLAYER_MESH, 9.0);
-        assert_eq!(
-            disunity_offscreen_draw_mesh(world, FIRST_PLAYER_MESH, matrix.as_ptr(), material, 0, 0)
-                .code,
-            0
-        );
-    }
-    let identities = mesh_identities(world);
-    assert_eq!(identities.len(), 2);
-    assert_ne!(identities[0], identities[1]);
-    let mut old_info = DisunityMeshInfo {
-        vertex_count: 3,
-        index_count: 3,
-        submesh_count: 1,
-        ..Default::default()
-    };
-    let mut old_vertices = [DisunityMeshVertex::default(); 3];
-    let mut old_indices = [0; 3];
-    let mut old_submeshes = [DisunityMeshSubMesh::default(); 1];
-    old_info.identity = identities[0];
-    // SAFETY: the output arrays have capacities matching the old mesh record.
-    unsafe {
-        assert_eq!(
-            disunity_mesh_read(
-                world,
-                identities[0],
-                &mut old_info,
-                old_vertices.as_mut_ptr(),
-                old_indices.as_mut_ptr(),
-                old_submeshes.as_mut_ptr(),
-            )
-            .code,
-            0
-        );
-    }
-    assert!(old_vertices.iter().all(|vertex| vertex.x == 0.0));
-    let mut latest = DisunityMeshInfo {
-        vertex_count: 3,
-        index_count: 3,
-        submesh_count: 1,
-        ..Default::default()
-    };
-    let mut latest_vertices = [DisunityMeshVertex::default(); 3];
-    let mut latest_indices = [0; 3];
-    let mut latest_submeshes = [DisunityMeshSubMesh::default(); 1];
-    // SAFETY: the output arrays have capacities matching the latest mesh record.
-    unsafe {
-        assert_eq!(
-            disunity_mesh_read(
-                world,
-                identities[1],
-                &mut latest,
-                latest_vertices.as_mut_ptr(),
-                latest_indices.as_mut_ptr(),
-                latest_submeshes.as_mut_ptr(),
-            )
-            .code,
-            0
-        );
-    }
-    assert!(latest_vertices.iter().all(|vertex| vertex.x == 9.0));
-    let version = identities[0];
-    let mut retained = DisunityMeshInfo {
-        identity: version,
-        ..Default::default()
-    };
-    // SAFETY: the record is writable and all zero-capacity buffers are null.
-    unsafe {
-        assert_eq!(
-            disunity_mesh_read(
-                world,
-                version,
-                &mut retained,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-            .code,
-            0
-        );
-    }
+    assert_eq!(draw(world, material, 0), 0);
+    store_mesh_x(world, FIRST_PLAYER_MESH, 9.0);
+    assert_eq!(draw(world, material, 0), 0);
+    let ids = mesh_identities(world);
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(read_mesh_x(world, ids[0]), 0.0);
+    assert_eq!(read_mesh_x(world, ids[1]), 9.0);
     assert_eq!(
-        retained.present, 1,
+        mesh_present(world, ids[0]),
+        1,
         "a new version survives the take naming it"
     );
     // SAFETY: `world` was created by this test and is destroyed once.
@@ -339,13 +262,12 @@ fn storing_without_a_new_draw_does_not_create_another_version() {
     store_mesh_x(world, FIRST_PLAYER_MESH, 1.0);
     assert_eq!(draw(world, material, 0), 0);
     store_mesh_x(world, FIRST_PLAYER_MESH, 2.0);
-    assert_eq!(draw(world, material, 0), 0);
     store_mesh_x(world, FIRST_PLAYER_MESH, 3.0);
     store_mesh_x(world, FIRST_PLAYER_MESH, 4.0);
-    let ids = mesh_identities(world);
-    assert_eq!(ids.len(), 2);
-    assert_ne!(ids[0], ids[1]);
-    assert_eq!(mesh_present(world, 2), 0);
+    assert_eq!((mesh_present(world, 1), mesh_present(world, 2)), (1, 0));
+    assert_eq!(mesh_identities(world), [1]);
+    assert_eq!(read_mesh_x(world, 1), 1.0);
+    assert_eq!(read_mesh_x(world, FIRST_PLAYER_MESH), 4.0);
     // SAFETY: `world` was created by this test and is destroyed once.
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }
@@ -381,32 +303,7 @@ fn fixed_and_channel_stores_share_one_old_mesh_version() {
     assert_ne!(ids[0], ids[1]);
     assert_eq!(read_channels(world, ids[0]).1, [2.0; 3]);
     assert_eq!(read_channels(world, ids[1]).1, [8.0; 3]);
-    let mut old_info = DisunityMeshInfo {
-        identity: ids[0],
-        vertex_count: 3,
-        index_count: 3,
-        submesh_count: 1,
-        ..Default::default()
-    };
-    let mut old_vertices = [DisunityMeshVertex::default(); 3];
-    let mut old_indices = [0; 3];
-    let mut old_submeshes = [DisunityMeshSubMesh::default(); 1];
-    // SAFETY: the output arrays have capacities matching the old mesh record.
-    unsafe {
-        assert_eq!(
-            disunity_mesh_read(
-                world,
-                ids[0],
-                &mut old_info,
-                old_vertices.as_mut_ptr(),
-                old_indices.as_mut_ptr(),
-                old_submeshes.as_mut_ptr()
-            )
-            .code,
-            0
-        );
-    }
-    assert!(old_vertices.iter().all(|vertex| vertex.x == 0.0));
+    assert_eq!(read_mesh_x(world, ids[0]), 0.0);
     // SAFETY: `world` was created by this test and is destroyed once.
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }
@@ -446,63 +343,15 @@ fn rejected_fixed_and_channel_stores_do_not_redirect_or_change_contents() {
     store_mesh(world, FIRST_PLAYER_MESH);
     assert_eq!(store_channels(world, FIRST_PLAYER_MESH, 3.0), 0);
     assert_eq!(draw(world, material, 0), 0);
-    let bad = DisunityMeshInfo {
-        identity: FIRST_PLAYER_MESH,
-        vertex_count: 3,
-        index_count: 2,
-        submesh_count: 1,
-        ..Default::default()
-    };
-    let vertices = [DisunityMeshVertex::default(); 3];
-    let indices = [0, 1];
-    let submeshes = [DisunityMeshSubMesh::default(); 1];
-    assert_ne!(
-        // SAFETY: input pointers refer to live records or arrays with the declared counts.
-        unsafe {
-            disunity_mesh_store(
-                world,
-                FIRST_PLAYER_MESH,
-                &bad,
-                vertices.as_ptr(),
-                indices.as_ptr(),
-                submeshes.as_ptr(),
-            )
-        }
-        .code,
-        0
-    );
-    let bad_channels = [DisunityMeshChannel {
-        number: 0,
-        dimension: 1,
-        offset: 0,
-    }];
-    let bad_info = DisunityMeshChannelsInfo {
-        identity: FIRST_PLAYER_MESH,
-        vertex_count: 3,
-        channel_count: 1,
-        float_count: 3,
-        ..Default::default()
-    };
-    let invalid_data = [f32::NAN; 3];
-    assert_ne!(
-        // SAFETY: input pointers refer to live arrays with the declared channel counts.
-        unsafe {
-            disunity_mesh_channels_store(
-                world,
-                &bad_info,
-                bad_channels.as_ptr(),
-                invalid_data.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-            )
-        }
-        .code,
-        0
-    );
+    assert_ne!(try_store_mesh(world, FIRST_PLAYER_MESH, 5.0, &[0, 1]), 0);
+    assert_ne!(store_channels(world, FIRST_PLAYER_MESH, f32::NAN), 0);
     assert_eq!(draw(world, material, 0), 0);
-    let ids = mesh_identities(world);
-    assert_eq!(ids, [FIRST_PLAYER_MESH, FIRST_PLAYER_MESH]);
+    assert_eq!(
+        mesh_identities(world),
+        [FIRST_PLAYER_MESH, FIRST_PLAYER_MESH]
+    );
     assert_eq!(read_channels(world, FIRST_PLAYER_MESH).1, [3.0; 3]);
+    assert_eq!(read_mesh_x(world, FIRST_PLAYER_MESH), 0.0);
     // SAFETY: `world` was created by this test and is destroyed once.
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }
@@ -510,65 +359,10 @@ fn rejected_fixed_and_channel_stores_do_not_redirect_or_change_contents() {
 #[test]
 fn both_stores_reject_reserved_version_identities_without_mutation() {
     let world = new_world();
-    let identity = 1;
-    let info = DisunityMeshInfo {
-        identity,
-        vertex_count: 3,
-        index_count: 3,
-        submesh_count: 1,
-        ..Default::default()
-    };
-    let vertices = [DisunityMeshVertex::default(); 3];
-    let indices = [0, 1, 2];
-    let submeshes = [DisunityMeshSubMesh {
-        slot: 0,
-        first_index: 0,
-        index_count: 3,
-    }];
-    assert_ne!(
-        // SAFETY: input pointers refer to live records or arrays with the declared counts.
-        unsafe {
-            disunity_mesh_store(
-                world,
-                identity,
-                &info,
-                vertices.as_ptr(),
-                indices.as_ptr(),
-                submeshes.as_ptr(),
-            )
-        }
-        .code,
-        0
-    );
-    let channel_info = DisunityMeshChannelsInfo {
-        identity,
-        vertex_count: 3,
-        channel_count: 1,
-        float_count: 3,
-        ..Default::default()
-    };
-    let channels = [DisunityMeshChannel {
-        number: 0,
-        dimension: 1,
-        offset: 0,
-    }];
-    let data = [4.0; 3];
-    assert_ne!(
-        // SAFETY: input pointers refer to live arrays with the declared channel counts.
-        unsafe {
-            disunity_mesh_channels_store(
-                world,
-                &channel_info,
-                channels.as_ptr(),
-                data.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-            )
-        }
-        .code,
-        0
-    );
-    assert_eq!(read_channels(world, identity).0.present, 0);
+    assert_ne!(try_store_mesh(world, 1, 0.0, &[0, 1, 2]), 0);
+    assert_ne!(store_channels(world, 1, 4.0), 0);
+    assert_eq!(mesh_present(world, 1), 0);
+    assert_eq!(read_channels(world, 1).0.present, 0);
     // SAFETY: `world` was created by this test and is destroyed once.
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }

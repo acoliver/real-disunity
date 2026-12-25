@@ -69,7 +69,7 @@ impl GameScripts {
         );
         budget.hook_main(&lua);
         crate::coroutines::install(&lua, &budget)?;
-        let loader = Loader::shared();
+        let loader = Loader::shared()?;
         crate::load::install(&lua, &loader)?;
         let mut standard = Permanents::standard(&lua)?;
         // `ipairs` loops hold this function between iterations, and Lua gives it no name.
@@ -159,7 +159,11 @@ impl GameScripts {
         }
         let env = root_environment(&self.lua, &levels[&Vec::new()])?;
         for path in levels.keys().filter(|path| !path.is_empty()) {
-            let (last, parent) = path.split_last().expect("not empty");
+            let Some((last, parent)) = path.split_last() else {
+                return Err(refused(format!(
+                    "source {name} has an empty namespace path"
+                )));
+            };
             if let Value::Table(view) = levels[parent].raw_get::<Value>(last.as_str())? {
                 self.environments
                     .push((format!("source {name} view {}", path.join(".")), view));
@@ -227,7 +231,7 @@ impl GameScripts {
     ) -> Result<serde_json::Value, ScriptError> {
         let env = self.environment(source)?;
         self.instructions.store(0, Ordering::Relaxed);
-        let hooked = self.loader.lock().expect("loader").hooked(code)?;
+        let hooked = crate::error::lock(&self.loader, "loader")?.hooked(code)?;
         let chunk = self
             .lua
             .load(hooked)
@@ -249,10 +253,7 @@ impl GameScripts {
 
     /// The text to load for a chunk, in the form that lets threads running it be saved.
     pub(crate) fn prepare(&self, text: &[u8], name: &str) -> Result<String, ScriptError> {
-        self.loader
-            .lock()
-            .expect("loader")
-            .prepare(&self.lua, text, name)
+        crate::error::lock(&self.loader, "loader")?.prepare(&self.lua, text, name)
     }
 
     pub(crate) fn loader(&self) -> &SharedLoader {
@@ -353,7 +354,9 @@ fn grant_native(
             levels.insert(prefix, natives);
         }
     }
-    let (last, parent) = path.split_last().expect("paths have a segment");
+    let Some((last, parent)) = path.split_last() else {
+        return Err(refused(format!("native path {path:?} is empty")));
+    };
     levels[parent].raw_set(last.as_str(), native.clone())?;
     Ok(())
 }

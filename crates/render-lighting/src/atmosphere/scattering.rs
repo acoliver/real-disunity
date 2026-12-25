@@ -66,10 +66,6 @@ impl ElevationColumnScattering {
     }
     /// Elevations are radians, measured above the local horizon. Below-horizon
     /// views clamp to the final lookup row. Observer altitude is metres.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "geometry evaluated in f64 before f32 optical arithmetic"
-    )]
     pub fn integrate(
         self,
         elevation: f32,
@@ -101,16 +97,18 @@ impl ElevationColumnScattering {
             let point = origin + direction * (traveled + 0.5 * step);
             traveled += step;
             let radius = point.length();
-            let height = (radius - f64::from(self.planet_radius)) as f32;
+            let height = nearest_f32(radius - f64::from(self.planet_radius));
             let density = self
                 .scale_heights
-                .map(|scale| (-height / scale).exp() * step as f32);
+                .map(|scale| (-height / scale).exp() * nearest_f32(step));
             depth = std::array::from_fn(|i| depth[i] + density[i]);
             let clearance = std::f32::consts::FRAC_PI_2
-                - (f64::from(self.planet_radius) / radius)
-                    .clamp(-1.0, 1.0)
-                    .asin() as f32
-                + (point.z / radius).clamp(-1.0, 1.0).acos() as f32
+                - nearest_f32(
+                    (f64::from(self.planet_radius) / radius)
+                        .clamp(-1.0, 1.0)
+                        .asin(),
+                )
+                + nearest_f32((point.z / radius).clamp(-1.0, 1.0).acos())
                 + solar_elevation;
             let visibility = (0.5 + clearance / self.solar_diameter).clamp(0.0, 1.0);
             let extra: [f32; 2] = std::array::from_fn(|i| {
@@ -136,6 +134,10 @@ impl ElevationColumnScattering {
         let luminance = color.dot(Vec3::new(0.2126, 0.7152, 0.0722));
         color * luminance.clamp(0.0, self.peak_radiance) / luminance.max(0.0001)
     }
+}
+/// Geometry is evaluated in `f64` before the `f32` optical arithmetic.
+fn nearest_f32(value: f64) -> f32 {
+    DVec3::splat(value).as_vec3().x
 }
 fn solar_depth(height: f32, elevation: f32) -> [f32; 2] {
     let degrees = elevation.to_degrees();

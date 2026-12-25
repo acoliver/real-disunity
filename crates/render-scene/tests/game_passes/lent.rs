@@ -5,7 +5,7 @@ use super::common::{self, texture_binding};
 use super::fixture::{Rig, SIZE, quad_scene};
 use std::sync::{Arc, Mutex};
 use worldrunner_render_plan::{
-    MeshHandle, RenderScene, SceneAppend, SceneSpecularConvention, TextureHandle,
+    MeshHandle, RenderScene, SceneAppend, SceneReplacements, SceneSpecularConvention, TextureHandle,
 };
 use worldrunner_render_post::{
     BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
@@ -28,7 +28,7 @@ use worldrunner_render_scene::{
         FrameWaterNormalError, GameBuild, GameFeatureFactory, GamePassSpec, GamePasses,
         GameResources, GameTargets, PassTarget, TargetDeclaration, TargetExtent,
     },
-    draw::{PreparedAppend, PreparedMeshReplacement},
+    draw::{PreparedAppend, PreparedReplacements},
     wgpu,
 };
 
@@ -593,14 +593,21 @@ fn the_lent_meshes_change_snapshot_on_append_and_replacement_and_refuse_by_type(
         )
         .unwrap();
     rig.render().unwrap();
-    let replacement = PreparedMeshReplacement::new(
-        &scene,
-        MeshHandle::from_raw(0),
-        &scene.geometry().meshes()[0],
-    )
-    .unwrap();
+    let replacements = SceneReplacements {
+        meshes: vec![(
+            MeshHandle::from_raw(0),
+            scene.geometry().meshes()[0].clone(),
+        )],
+        ..SceneReplacements::default()
+    };
+    let prepared = PreparedReplacements::new(&scene, &replacements).unwrap();
     rig.gpu
-        .replace_mesh_prepared(rig.context.device(), replacement)
+        .replace_resources_prepared(
+            rig.context.device(),
+            rig.context.submission(),
+            &rig.pipelines,
+            &prepared,
+        )
         .unwrap();
     rig.render().unwrap();
 

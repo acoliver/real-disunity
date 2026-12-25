@@ -315,6 +315,7 @@ Both reduce to the same internal lists, so layouts, constant buffers and targets
   This is why a texture that names its own slot as its sampler, a texture with no sampler slot and a combined image sampler that was split all lay out alike.
 
 This crate runs SPIR-V only.
+Players with shaders but no Vulkan shader stop at startup with `NoSpirvPrograms`.
 On macOS the engine uses the Linux build's data, because the macOS build of the same Steam build ships no shader with a Vulkan platform (the Linux and Windows builds ship 171), and loading the macOS build's shaders fails with `PlayerError::NoSpirvPrograms` ("no SPIR-V programs; Metal programs unsupported").
 
 ### Player bindings

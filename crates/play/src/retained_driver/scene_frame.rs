@@ -358,9 +358,9 @@ impl PlayerRetainedDriver {
             textures: &self.sprites,
             player_textures: &self.player_textures,
         };
-        Ok(self
-            .tables
-            .rebase(resources, meshes, viewer.objects(), &content))
+        self.tables
+            .rebase(resources, meshes, viewer.objects(), &content)
+            .map_err(|error| scene_error("the tables", &error))
     }
 
     /// Takes the stock scene out of the viewer, which draws the game's screen in place of it: its

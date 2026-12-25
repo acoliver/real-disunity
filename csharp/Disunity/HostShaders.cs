@@ -41,7 +41,7 @@ public static partial class DisunityHost
             if (file is not null && shader.SourceFile is null) shader.SetSource(file, pathId);
             if (shader.Agrees(declaration)) return shader.Declare(declaration);
             difference($"shader {name}: declared again as queue {declaration.RenderQueue}, {declaration.PassCount?.ToString() ?? "unknown"} passes "
-                + $"({string.Join(", ", declaration.PassNames ?? [])}), {declaration.SubshaderCount?.ToString() ?? "unknown"} sub-shaders, tags ({Shader.FormatTags(declaration.Tags)}) "
+                + $"({string.Join(", ", declaration.PassNames ?? [])}), keywords ({string.Join(", ", declaration.KeywordNames ?? [])}), {declaration.SubshaderCount?.ToString() ?? "unknown"} sub-shaders, tags ({Shader.FormatTags(declaration.Tags)}) "
                 + $"and fallback '{declaration.Fallback ?? "unknown"}', which differs from its first declaration (tags {shader.DescribeTags()}); the first stays");
             return shader;
         }

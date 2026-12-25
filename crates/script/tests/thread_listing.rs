@@ -116,7 +116,7 @@ const THREE: &str = "
 
 #[test]
 fn an_empty_scheduler_lists_no_threads() {
-    assert!(game().threads().is_empty());
+    assert!(game().threads().unwrap().is_empty());
 }
 
 #[test]
@@ -124,7 +124,7 @@ fn threads_not_yet_run_wait_for_the_next_advance() {
     let mut scripts = game();
     scripts.set_clock("game", 1000).unwrap();
     run(&mut scripts, THREE);
-    let infos = scripts.threads();
+    let infos = scripts.threads().unwrap();
     assert_eq!(
         waits(&infos),
         [
@@ -144,7 +144,7 @@ fn the_listing_reads_each_threads_clock_flags_source_wait_and_wake_time() {
     scripts.set_clock("game", 1000).unwrap();
     run(&mut scripts, THREE);
     scripts.advance(1).unwrap();
-    let infos = scripts.threads();
+    let infos = scripts.threads().unwrap();
 
     let clocks: Vec<&str> = infos.iter().map(|i| i.clock.as_str()).collect();
     assert_eq!(clocks, ["real", "game", "game"]);
@@ -177,7 +177,7 @@ fn the_listing_stays_in_registration_order_when_wake_times_differ() {
          Early = Spawn(function() Sleep(10) end)",
     );
     scripts.advance(1).unwrap();
-    let infos = scripts.threads();
+    let infos = scripts.threads().unwrap();
     assert_eq!(infos[0].thread, handle(&mut scripts, "Late"));
     assert_eq!(infos[1].thread, handle(&mut scripts, "Early"));
     assert_eq!(infos[0].due, Some(90));
@@ -190,11 +190,11 @@ fn a_woken_thread_is_ready_until_it_runs_and_a_killed_thread_is_gone() {
     run(&mut scripts, THREE);
     scripts.advance(1).unwrap();
     run(&mut scripts, "Wakeup(Sleeper) Kill(Messenger)");
-    let infos = scripts.threads();
+    let infos = scripts.threads().unwrap();
     assert_eq!(waits(&infos), [ThreadWait::Ready, kind("WaitWakeup")]);
     assert_eq!(infos[0].due, Some(1), "due now on its own clock");
     scripts.advance(0).unwrap();
-    assert_eq!(scripts.threads().len(), 1, "the sleeper finished");
+    assert_eq!(scripts.threads().unwrap().len(), 1, "the sleeper finished");
 }
 
 #[test]
@@ -202,7 +202,7 @@ fn a_sleeper_without_a_timeout_lists_as_asleep_with_no_wake_time() {
     let mut scripts = game();
     run(&mut scripts, "Spawn(function() Sleep(math.huge) end)");
     scripts.advance(5).unwrap();
-    let infos = scripts.threads();
+    let infos = scripts.threads().unwrap();
     assert_eq!(waits(&infos), [ThreadWait::Sleep]);
     assert_eq!(infos[0].due, None);
 }
@@ -230,7 +230,7 @@ fn each_wake_native_wakes_only_threads_in_its_kind_of_wait() {
             "wakeup wakes nil false",
         ]
     );
-    let infos = scripts.threads();
+    let infos = scripts.threads().unwrap();
     assert_eq!(
         waits(&infos),
         [ThreadWait::Sleep, kind("WaitWakeup"), kind("WaitMsg")],

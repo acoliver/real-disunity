@@ -96,6 +96,7 @@ pub enum BillboardPolicy {
 /// One owned mesh level-of-detail with its geometry payload.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneMeshLod {
+    declared: Option<super::DeclaredVertices>,
     material_slots: Option<Box<[super::SceneLodMaterialSlot]>>,
     vertex_occlusion_micro: Option<Box<[u32]>>,
     vertex_colors_rg: Option<Box<[[u8; 2]]>>,
@@ -110,7 +111,39 @@ pub struct SceneMeshLod {
 }
 
 impl SceneMeshLod {
-    pub(crate) const fn bounds_millimeters(&self) -> ([i64; 3], [i64; 3]) {
+    /// Adopts one level with vertices in a scene-declared format.
+    #[must_use]
+    pub fn declared(
+        level_index: u8,
+        vertices: super::DeclaredVertices,
+        indices: Box<[u32]>,
+        bounds_millimeters: ([i64; 3], [i64; 3]),
+    ) -> Self {
+        Self {
+            declared: Some(vertices),
+            material_slots: None,
+            vertex_occlusion_micro: None,
+            vertex_colors_rg: None,
+            skin_influences: None,
+            skeleton: None,
+            card: None,
+            level_index,
+            vertices: Box::default(),
+            indices,
+            billboard: None,
+            bounds_millimeters,
+        }
+    }
+
+    /// Returns scene-declared vertex bytes, when this level uses them.
+    #[must_use]
+    pub fn declared_vertices(&self) -> Option<&super::DeclaredVertices> {
+        self.declared.as_ref()
+    }
+
+    /// The level's local bounds, as the minimum and maximum corner in millimeters.
+    #[must_use]
+    pub const fn bounds_millimeters(&self) -> ([i64; 3], [i64; 3]) {
         self.bounds_millimeters
     }
 
@@ -224,6 +257,7 @@ impl SceneMeshLod {
         billboard: Option<BillboardPolicy>,
     ) -> Result<Self, SceneValidationError> {
         let level = Self {
+            declared: None,
             material_slots: None,
             vertex_occlusion_micro: None,
             vertex_colors_rg: None,
@@ -271,10 +305,14 @@ impl SceneMeshLod {
     /// Returns [`SceneValidationError`] on the first violated invariant.
     pub fn validate(&self) -> Result<(), SceneValidationError> {
         const PART: &str = "mesh lod";
-        if self.vertices.is_empty() {
+        if self.declared.is_none() && self.vertices.is_empty() {
             return Err(SceneValidationError::EmptyCollection { part: PART });
         }
-        let vertex_count = length_as_u64(&self.vertices, PART)?;
+        if self.declared.is_some() && !self.vertices.is_empty() {
+            return Err(SceneValidationError::UnsupportedInput {
+                part: "declared vertex level also carries engine vertices",
+            });
+        }
         let index_count = length_as_u64(&self.indices, PART)?;
         if self.indices.is_empty() || index_count % 3 != 0 {
             return Err(SceneValidationError::NonTriangleList {
@@ -282,13 +320,16 @@ impl SceneMeshLod {
                 observed: index_count,
             });
         }
-        for index in &self.indices {
-            if u64::from(*index) >= vertex_count {
-                return Err(SceneValidationError::IndexOutOfRange {
-                    part: PART,
-                    index: u64::from(*index),
-                    limit: vertex_count,
-                });
+        if self.declared.is_none() {
+            let vertex_count = length_as_u64(&self.vertices, PART)?;
+            for index in &self.indices {
+                if u64::from(*index) >= vertex_count {
+                    return Err(SceneValidationError::IndexOutOfRange {
+                        part: PART,
+                        index: u64::from(*index),
+                        limit: vertex_count,
+                    });
+                }
             }
         }
         match (&self.skin_influences, self.skeleton) {

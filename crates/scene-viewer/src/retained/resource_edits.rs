@@ -6,18 +6,17 @@
 //! which admits and uploads only those bytes when the edit becomes the front generation.
 use super::{RetainedHost, RetainedUpdate};
 use crate::ViewerError;
-use worldrunner_render_plan::{SceneAlphaMode, SceneAppend, SceneEffects};
+use std::collections::BTreeSet;
+use worldrunner_render_plan::{SceneAlphaMode, SceneAppend, SceneEffects, SceneReplacements};
 use worldrunner_render_scene::draw::{
-    PreparedAppend, PreparedMeshReplacement, PreparedTextureReplacement, ResourceAllocations,
-    ResourceBase,
+    PreparedAppend, PreparedReplacements, ResourceAllocations, ResourceBase,
 };
 
 /// The upload form of one accepted resource edit.
 #[derive(Debug)]
 pub(crate) enum PreparedEdit {
     Append(PreparedAppend),
-    Texture(PreparedTextureReplacement),
-    Mesh(PreparedMeshReplacement),
+    Replace(PreparedReplacements),
 }
 
 impl PreparedEdit {
@@ -25,8 +24,7 @@ impl PreparedEdit {
     pub(crate) fn allocations(&self) -> ResourceAllocations {
         match self {
             Self::Append(edit) => edit.allocations(),
-            Self::Texture(edit) => edit.allocations(),
-            Self::Mesh(edit) => edit.allocations(),
+            Self::Replace(edit) => edit.allocations(),
         }
     }
 
@@ -34,8 +32,7 @@ impl PreparedEdit {
     pub(crate) fn required_features(&self) -> wgpu::Features {
         match self {
             Self::Append(edit) => edit.required_features(),
-            Self::Texture(edit) => edit.required_features(),
-            Self::Mesh(_) => wgpu::Features::empty(),
+            Self::Replace(edit) => edit.required_features(),
         }
     }
 }
@@ -46,7 +43,33 @@ pub(super) fn is_resource_edit(update: &RetainedUpdate) -> bool {
         RetainedUpdate::AppendResources(_)
             | RetainedUpdate::ReplaceTexture { .. }
             | RetainedUpdate::ReplaceMesh { .. }
+            | RetainedUpdate::ReplaceResources(_)
     )
+}
+
+/// Turns a single replacement into a batch of one, so that both take the same path.
+fn batched(update: RetainedUpdate) -> RetainedUpdate {
+    let replacements = match update {
+        RetainedUpdate::ReplaceTexture { handle, texture } => SceneReplacements {
+            textures: vec![(handle, texture)],
+            ..SceneReplacements::default()
+        },
+        RetainedUpdate::ReplaceMesh { handle, mesh } => SceneReplacements {
+            meshes: vec![(handle, mesh)],
+            ..SceneReplacements::default()
+        },
+        other => return other,
+    };
+    RetainedUpdate::ReplaceResources(replacements)
+}
+
+/// Whether the edit names no resource at all, and whether it names a texture.
+fn extent(update: &RetainedUpdate) -> (bool, bool) {
+    match update {
+        RetainedUpdate::AppendResources(append) => (append.is_empty(), !append.textures.is_empty()),
+        RetainedUpdate::ReplaceResources(batch) => (batch.is_empty(), !batch.textures.is_empty()),
+        _ => unreachable!("only resource edits have an extent"),
+    }
 }
 
 fn invalid(error: &worldrunner_render_plan::SceneValidationError) -> ViewerError {
@@ -59,15 +82,12 @@ impl RetainedHost {
         &mut self,
         update: RetainedUpdate,
     ) -> Result<(), ViewerError> {
-        if matches!(&update, RetainedUpdate::AppendResources(append) if append.is_empty()) {
+        let update = batched(update);
+        let (empty, textures) = extent(&update);
+        if empty {
             return Ok(());
         }
-        let rebuild = self.options.texture_tiers.is_some()
-            && match &update {
-                RetainedUpdate::ReplaceTexture { .. } => true,
-                RetainedUpdate::AppendResources(append) => !append.textures.is_empty(),
-                _ => false,
-            };
+        let rebuild = self.options.texture_tiers.is_some() && textures;
         if rebuild {
             self.materialize_objects()?;
         }
@@ -96,19 +116,17 @@ impl RetainedHost {
                 };
                 PreparedEdit::Append(PreparedAppend::new(base, append)?)
             }
-            RetainedUpdate::ReplaceTexture { handle, texture } => {
-                PreparedEdit::Texture(PreparedTextureReplacement::new(scene, *handle, texture)?)
-            }
-            RetainedUpdate::ReplaceMesh { handle, mesh } => {
-                PreparedEdit::Mesh(PreparedMeshReplacement::new(scene, *handle, mesh)?)
+            RetainedUpdate::ReplaceResources(replacements) => {
+                PreparedEdit::Replace(PreparedReplacements::new(scene, replacements)?)
             }
             _ => unreachable!("only resource edits are prepared"),
         })
     }
 
     /// Changes the host's scene, which stays what a full replacement would build, and returns
-    /// the update to queue. The scene takes the appended meshes without a copy: the renderer
-    /// needs only the textures and materials of the queued append, for decals.
+    /// the update to queue. The scene takes the appended meshes and all replacements without a
+    /// copy: beside the prepared edit, the renderer needs only the textures and materials of a
+    /// queued append, for decals.
     fn edit_resources(&mut self, update: RetainedUpdate) -> Result<RetainedUpdate, ViewerError> {
         let scene = self.scene.as_mut().expect("scene resolved before edits");
         match update {
@@ -131,42 +149,51 @@ impl RetainedHost {
                     meshes: Vec::new(),
                 }))
             }
-            RetainedUpdate::ReplaceTexture { handle, texture } => {
-                scene
-                    .replace_texture(handle, texture.clone())
-                    .map_err(|error| invalid(&error))?;
-                Ok(RetainedUpdate::ReplaceTexture { handle, texture })
-            }
-            RetainedUpdate::ReplaceMesh { handle, mesh } => {
-                if scene.effects().is_some_and(SceneEffects::mesh_alpha)
-                    || !scene
-                        .resources()
-                        .materials()
-                        .iter()
-                        .any(|material| matches!(material.alpha_mode(), SceneAlphaMode::Blend(_)))
-                {
-                    scene
-                        .replace_mesh(handle, mesh.clone())
-                        .map_err(|error| invalid(&error))?;
-                    return Ok(RetainedUpdate::ReplaceMesh { handle, mesh });
-                }
-                let mut proposed = scene.clone();
-                proposed
-                    .replace_mesh(handle, mesh.clone())
-                    .map_err(|error| invalid(&error))?;
-                crate::scene_content::validate_mesh_alpha(
-                    &proposed,
-                    proposed.effects(),
-                    self.objects
-                        .values()
-                        .copied()
-                        .filter(|object| object.mesh() == handle),
-                )?;
-                *scene = proposed;
-                Ok(RetainedUpdate::ReplaceMesh { handle, mesh })
+            RetainedUpdate::ReplaceResources(replacements) => {
+                self.replace_resources(replacements)?;
+                Ok(RetainedUpdate::ReplaceResources(
+                    SceneReplacements::default(),
+                ))
             }
             _ => unreachable!("only resource edits change resources"),
         }
+    }
+
+    /// Changes the host's scene, or leaves it alone when a replaced mesh would give an object
+    /// blended draws that the scene's effects have no pass for.
+    fn replace_resources(&mut self, replacements: SceneReplacements) -> Result<(), ViewerError> {
+        let scene = self.scene.as_mut().expect("scene resolved before edits");
+        let may_need_mesh_alpha = !replacements.meshes.is_empty()
+            && !scene.effects().is_some_and(SceneEffects::mesh_alpha)
+            && scene
+                .resources()
+                .materials()
+                .iter()
+                .any(|material| matches!(material.alpha_mode(), SceneAlphaMode::Blend(_)));
+        if !may_need_mesh_alpha {
+            return scene
+                .replace_resources(replacements)
+                .map_err(|error| invalid(&error));
+        }
+        let replaced: BTreeSet<u32> = replacements
+            .meshes
+            .iter()
+            .map(|(handle, _)| handle.raw())
+            .collect();
+        let mut proposed = scene.clone();
+        proposed
+            .replace_resources(replacements)
+            .map_err(|error| invalid(&error))?;
+        crate::scene_content::validate_mesh_alpha(
+            &proposed,
+            proposed.effects(),
+            self.objects
+                .values()
+                .copied()
+                .filter(|object| replaced.contains(&object.mesh().raw())),
+        )?;
+        *scene = proposed;
+        Ok(())
     }
 }
 

@@ -61,8 +61,24 @@ impl WorldSceneContribution {
             indices.insert(id, textures.len());
             textures.push(texture);
         }
-        let mut quads = vec![];
-        for (index, q) in plan.quads.into_iter().enumerate() {
+        let quads = resolve_quads(plan.quads, &indices)?;
+        Ok(Self {
+            view: SceneView::from_resolved(camera, eye),
+            textures,
+            quads,
+            clear: plan.clear,
+        })
+    }
+}
+
+fn resolve_quads(
+    quads: Vec<worldrunner_world_simulation::presentation::extraction::SpriteQuad>,
+    indices: &BTreeMap<u64, usize>,
+) -> Result<Vec<DynamicQuad>, DynamicError> {
+    quads
+        .into_iter()
+        .enumerate()
+        .map(|(index, q)| {
             let texture = q
                 .texture
                 .map(|id| {
@@ -72,22 +88,17 @@ impl WorldSceneContribution {
                     })
                 })
                 .transpose()?;
-            quads.push(DynamicQuad {
+            Ok(DynamicQuad {
                 corners: Some(q.corners),
                 overlay: q.overlay,
                 texture,
                 tint: q.color,
                 uv_rect: q.uv_rect,
-                sorting_layer: q.sorting_layer,
-                sorting_order: q.sorting_order,
+                sorting_layer: 0,
+                sorting_order: 0,
+                hierarchy_order: index,
                 ..DynamicQuad::default()
-            });
-        }
-        Ok(Self {
-            view: SceneView::from_resolved(camera, eye),
-            textures,
-            quads,
-            clear: plan.clear,
+            })
         })
-    }
+        .collect()
 }

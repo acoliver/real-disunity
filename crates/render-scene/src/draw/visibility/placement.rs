@@ -228,7 +228,7 @@ fn view_independent(
     let transform = object.transform();
     mesh.wind_bounds(
         transform,
-        instances.wind_extents[material],
+        instances.wind_extent(material),
         instances.curved_wind[material].map(|bend| bend.with_shape(object.foliage_wind_shape())),
         [impostor[0], impostor[2]],
         reach,

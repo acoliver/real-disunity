@@ -221,6 +221,25 @@ fn parse_entry(
     cd_end: usize,
     limits: &ZipLimits,
 ) -> Result<(Option<ZipEntry>, usize), SourceError> {
+    let fields = read_entry_fields(bytes, position)?;
+    validate_entry_fields(&fields)?;
+    parse_entry_name(bytes, position, cd_end, limits, &fields)
+}
+
+struct EntryFields {
+    flags: u16,
+    method: u16,
+    crc32: u32,
+    compressed_size: u32,
+    uncompressed_size: u32,
+    name_length: usize,
+    extra_length: usize,
+    comment_length: usize,
+    disk_start: u16,
+    local_offset: u32,
+}
+
+fn read_entry_fields(bytes: &[u8], position: usize) -> Result<EntryFields, SourceError> {
     let header = bytes
         .get(position..position + CENTRAL_HEADER_LENGTH)
         .ok_or_else(|| SourceError::InvalidData("truncated central directory entry".to_owned()))?;
@@ -229,37 +248,55 @@ fn parse_entry(
             "bad central directory signature".to_owned(),
         ));
     }
-    let flags = read_u16(header, 8).ok_or_else(truncated)?;
-    let method = read_u16(header, 10).ok_or_else(truncated)?;
-    let crc32 = read_u32(header, 16).ok_or_else(truncated)?;
-    let compressed_size = read_u32(header, 20).ok_or_else(truncated)?;
-    let uncompressed_size = read_u32(header, 24).ok_or_else(truncated)?;
-    let name_length = usize::from(read_u16(header, 28).ok_or_else(truncated)?);
-    let extra_length = usize::from(read_u16(header, 30).ok_or_else(truncated)?);
-    let comment_length = usize::from(read_u16(header, 32).ok_or_else(truncated)?);
-    let disk_start = read_u16(header, 34).ok_or_else(truncated)?;
-    let local_offset = read_u32(header, 42).ok_or_else(truncated)?;
-    if disk_start != 0 {
+    Ok(EntryFields {
+        flags: read_u16(header, 8).ok_or_else(truncated)?,
+        method: read_u16(header, 10).ok_or_else(truncated)?,
+        crc32: read_u32(header, 16).ok_or_else(truncated)?,
+        compressed_size: read_u32(header, 20).ok_or_else(truncated)?,
+        uncompressed_size: read_u32(header, 24).ok_or_else(truncated)?,
+        name_length: usize::from(read_u16(header, 28).ok_or_else(truncated)?),
+        extra_length: usize::from(read_u16(header, 30).ok_or_else(truncated)?),
+        comment_length: usize::from(read_u16(header, 32).ok_or_else(truncated)?),
+        disk_start: read_u16(header, 34).ok_or_else(truncated)?,
+        local_offset: read_u32(header, 42).ok_or_else(truncated)?,
+    })
+}
+
+fn validate_entry_fields(fields: &EntryFields) -> Result<(), SourceError> {
+    if fields.disk_start != 0 {
         return Err(SourceError::Unsupported("multi-disk archive"));
     }
-    if flags & 0x1 != 0 {
+    if fields.flags & 0x1 != 0 {
         return Err(SourceError::Unsupported("encrypted entry"));
     }
-    if method != STORED && method != DEFLATED {
+    if fields.method != STORED && fields.method != DEFLATED {
         return Err(SourceError::Unsupported("compression method"));
     }
-    if compressed_size == u32::MAX || uncompressed_size == u32::MAX || local_offset == u32::MAX {
+    if fields.compressed_size == u32::MAX
+        || fields.uncompressed_size == u32::MAX
+        || fields.local_offset == u32::MAX
+    {
         return Err(SourceError::Unsupported("ZIP64 entry"));
     }
+    Ok(())
+}
+
+fn parse_entry_name(
+    bytes: &[u8],
+    position: usize,
+    cd_end: usize,
+    limits: &ZipLimits,
+    fields: &EntryFields,
+) -> Result<(Option<ZipEntry>, usize), SourceError> {
     let name_start = position
         .checked_add(CENTRAL_HEADER_LENGTH)
         .ok_or_else(|| SourceError::InvalidData("central directory entry overflows".to_owned()))?;
     let name_end = name_start
-        .checked_add(name_length)
+        .checked_add(fields.name_length)
         .ok_or_else(|| SourceError::InvalidData("central directory entry overflows".to_owned()))?;
     let record_end = name_end
-        .checked_add(extra_length)
-        .and_then(|end| end.checked_add(comment_length))
+        .checked_add(fields.extra_length)
+        .and_then(|end| end.checked_add(fields.comment_length))
         .ok_or_else(|| SourceError::InvalidData("central directory entry overflows".to_owned()))?;
     if record_end > cd_end {
         return Err(SourceError::InvalidData(
@@ -277,7 +314,7 @@ fn parse_entry(
     if path.is_root() {
         return Ok((None, record_end));
     }
-    match usize::try_from(uncompressed_size) {
+    match usize::try_from(fields.uncompressed_size) {
         Ok(size) if size <= limits.max_entry_bytes => {}
         _ => return Err(SourceError::LimitExceeded("entry bytes")),
     }
@@ -285,11 +322,11 @@ fn parse_entry(
         Some(ZipEntry {
             name: path,
             is_dir,
-            method,
-            crc32,
-            compressed_size,
-            uncompressed_size,
-            local_offset,
+            method: fields.method,
+            crc32: fields.crc32,
+            compressed_size: fields.compressed_size,
+            uncompressed_size: fields.uncompressed_size,
+            local_offset: fields.local_offset,
         }),
         record_end,
     ))
@@ -319,48 +356,77 @@ fn read_end_record<R: Read + Seek>(
     reader.read_exact(&mut tail)?;
     let offset = find_eocd(&tail)
         .ok_or_else(|| SourceError::InvalidData("end of central directory not found".to_owned()))?;
+    let fields = read_end_fields(&tail, offset, tail_start)?;
+    validate_end_fields(&fields, archive_length)
+}
+
+struct EndFields {
+    disk_number: u16,
+    central_disk: u16,
+    entries_on_disk: u16,
+    total_entries: u16,
+    central_size: u32,
+    central_offset: u32,
+    comment_length: usize,
+    absolute_offset: u64,
+}
+
+fn read_end_fields(tail: &[u8], offset: usize, tail_start: u64) -> Result<EndFields, SourceError> {
     let header = tail
         .get(offset..offset + EOCD_LENGTH)
         .ok_or_else(truncated)?;
-    let disk_number = read_u16(header, 4).ok_or_else(truncated)?;
-    let central_disk = read_u16(header, 6).ok_or_else(truncated)?;
-    let entries_on_disk = read_u16(header, 8).ok_or_else(truncated)?;
-    let total_entries = read_u16(header, 10).ok_or_else(truncated)?;
-    let central_size = read_u32(header, 12).ok_or_else(truncated)?;
-    let central_offset = read_u32(header, 16).ok_or_else(truncated)?;
-    let comment_length = usize::from(read_u16(header, 20).ok_or_else(truncated)?);
-    let absolute_offset = tail_start
-        .checked_add(
-            u64::try_from(offset)
-                .map_err(|_| SourceError::InvalidData("archive length is too large".to_owned()))?,
-        )
-        .ok_or_else(|| SourceError::InvalidData("archive length is too large".to_owned()))?;
-    let comment_end = absolute_offset
+    Ok(EndFields {
+        disk_number: read_u16(header, 4).ok_or_else(truncated)?,
+        central_disk: read_u16(header, 6).ok_or_else(truncated)?,
+        entries_on_disk: read_u16(header, 8).ok_or_else(truncated)?,
+        total_entries: read_u16(header, 10).ok_or_else(truncated)?,
+        central_size: read_u32(header, 12).ok_or_else(truncated)?,
+        central_offset: read_u32(header, 16).ok_or_else(truncated)?,
+        comment_length: usize::from(read_u16(header, 20).ok_or_else(truncated)?),
+        absolute_offset: tail_start
+            .checked_add(
+                u64::try_from(offset).map_err(|_| {
+                    SourceError::InvalidData("archive length is too large".to_owned())
+                })?,
+            )
+            .ok_or_else(|| SourceError::InvalidData("archive length is too large".to_owned()))?,
+    })
+}
+
+fn validate_end_fields(fields: &EndFields, archive_length: u64) -> Result<EndRecord, SourceError> {
+    let comment_end = fields
+        .absolute_offset
         .checked_add(
             u64::try_from(EOCD_LENGTH)
                 .map_err(|_| SourceError::InvalidData("archive length is too large".to_owned()))?,
         )
-        .and_then(|end| end.checked_add(u64::try_from(comment_length).ok()?));
+        .and_then(|end| end.checked_add(u64::try_from(fields.comment_length).ok()?));
     if comment_end != Some(archive_length) {
         return Err(SourceError::InvalidData(
             "end record comment does not end at the file end".to_owned(),
         ));
     }
-    if disk_number != 0 || central_disk != 0 || entries_on_disk != total_entries {
+    if fields.disk_number != 0
+        || fields.central_disk != 0
+        || fields.entries_on_disk != fields.total_entries
+    {
         return Err(SourceError::Unsupported("multi-disk archive"));
     }
-    if total_entries == u16::MAX || central_size == u32::MAX || central_offset == u32::MAX {
+    if fields.total_entries == u16::MAX
+        || fields.central_size == u32::MAX
+        || fields.central_offset == u32::MAX
+    {
         return Err(SourceError::Unsupported("ZIP64 archive"));
     }
     Ok(EndRecord {
-        total_entries,
-        central_size: usize::try_from(central_size).map_err(|_| {
+        total_entries: fields.total_entries,
+        central_size: usize::try_from(fields.central_size).map_err(|_| {
             SourceError::InvalidData("central directory size is too large".to_owned())
         })?,
-        central_offset: usize::try_from(central_offset).map_err(|_| {
+        central_offset: usize::try_from(fields.central_offset).map_err(|_| {
             SourceError::InvalidData("central directory offset is too large".to_owned())
         })?,
-        absolute_offset,
+        absolute_offset: fields.absolute_offset,
     })
 }
 
@@ -470,3 +536,7 @@ fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> {
         .ok()
         .map(u32::from_le_bytes)
 }
+
+#[cfg(test)]
+#[path = "zip_parser_tests.rs"]
+mod parser_tests;

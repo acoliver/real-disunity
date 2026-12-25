@@ -10,7 +10,7 @@ use shader_bytes::shader_with_platforms;
 use worldrunner_unity_import::{
     PlayerError,
     player_parameters::parameter_report,
-    player_shaders::shader_report,
+    player_shaders::{require_vulkan_shader, shader_report},
     player_variants::{Event, walk_variants},
 };
 #[path = "support/player_object.rs"]
@@ -95,6 +95,57 @@ fn walk_finds_no_error_in_a_player_without_shaders() {
     let dir = tempfile::tempdir().unwrap();
     let paths = write_player(dir.path(), &[]);
     assert_eq!(walked_shaders(&paths).unwrap(), 0);
+}
+
+#[test]
+fn the_vulkan_requirement_counts_non_vulkan_shaders_across_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let types = [ClassId::SHADER];
+    let first = dir.path().join("level0");
+    let second = dir.path().join("sharedassets0.assets");
+    write_file(
+        dir.path(),
+        "level0",
+        &types,
+        None,
+        vec![shader_object(&types, 1, &[OTHER])],
+        &[],
+    );
+    write_file(
+        dir.path(),
+        "sharedassets0.assets",
+        &types,
+        None,
+        vec![shader_object(&types, 2, &[])],
+        &[],
+    );
+
+    assert!(matches!(
+        require_vulkan_shader(&[first, second]),
+        Err(PlayerError::NoSpirvPrograms { shaders: 2 })
+    ));
+}
+
+#[test]
+fn the_vulkan_requirement_accepts_a_vulkan_shader_among_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = write_player(dir.path(), &[&[OTHER], &[VULKAN]]);
+    assert!(require_vulkan_shader(&paths).is_ok());
+}
+
+#[test]
+fn the_vulkan_requirement_accepts_a_player_without_shaders() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = write_player(dir.path(), &[]);
+    assert!(require_vulkan_shader(&paths).is_ok());
+}
+
+#[test]
+fn the_vulkan_requirement_stops_after_the_first_vulkan_shader() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = write_player(dir.path(), &[&[VULKAN]]);
+    let paths = [paths[0].clone(), dir.path().join("missing-after-vulkan")];
+    assert!(require_vulkan_shader(&paths).is_ok());
 }
 
 #[test]

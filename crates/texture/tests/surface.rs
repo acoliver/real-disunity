@@ -49,7 +49,7 @@ fn new_surfaces_are_zero_filled_and_indexed_palettes_start_white() {
 }
 
 #[test]
-fn word_surface_round_trips_asymmetric_rows_with_padding() {
+fn word_surface_preserves_padded_rows_and_mutations() {
     let row0 = [word(1, 2, 3, 4), word(5, 6, 7, 8), word(9, 10, 11, 12)];
     let row1 = [
         word(13, 14, 15, 16),
@@ -67,7 +67,6 @@ fn word_surface_round_trips_asymmetric_rows_with_padding() {
         ],
     )
     .unwrap();
-
     assert_eq!(surface.stride(), 5);
     assert_eq!(
         surface.words().unwrap(),
@@ -82,16 +81,40 @@ fn word_surface_round_trips_asymmetric_rows_with_padding() {
             assert_eq!(surface.get_word(x, y).unwrap(), expected);
         }
     }
-
     surface.word_row_mut(1).unwrap()[2] = word(30, 31, 32, 33);
     assert_eq!(surface.words().unwrap()[7], word(30, 31, 32, 33));
     surface.set_word(0, 0, word(40, 41, 42, 43)).unwrap();
     assert_eq!(surface.words().unwrap()[0], word(40, 41, 42, 43));
     assert_eq!(surface.words().unwrap()[3], pad);
     assert_eq!(surface.words().unwrap()[9], pad);
+}
 
+#[test]
+fn word_surface_exports_rows_in_both_orders() {
+    let row0 = [word(1, 2, 3, 4), word(5, 6, 7, 8), word(9, 10, 11, 12)];
+    let mut surface = Surface::from_words(
+        SurfaceFormat::Rgba8,
+        3,
+        2,
+        5,
+        vec![
+            row0[0],
+            row0[1],
+            row0[2],
+            0,
+            0,
+            word(13, 14, 15, 16),
+            word(17, 18, 19, 20),
+            word(21, 22, 23, 24),
+            0,
+            0,
+        ],
+    )
+    .unwrap();
+    surface.word_row_mut(1).unwrap()[2] = word(30, 31, 32, 33);
+    surface.set_word(0, 0, word(40, 41, 42, 43)).unwrap();
     let expected_top_first: Vec<u8> = [
-        row0[0],
+        word(40, 41, 42, 43),
         row0[1],
         row0[2],
         word(13, 14, 15, 16),
@@ -104,14 +127,10 @@ fn word_surface_round_trips_asymmetric_rows_with_padding() {
         [colour.r, colour.g, colour.b, colour.a]
     })
     .collect();
-    // First pixel was replaced above.
-    let mut expected_top_first = expected_top_first;
-    expected_top_first[..4].copy_from_slice(&[40, 41, 42, 43]);
     assert_eq!(
         surface.to_rgba8(RowOrder::TopFirst).unwrap(),
         expected_top_first
     );
-
     let bottom_first = surface.to_rgba8(RowOrder::BottomFirst).unwrap();
     assert_eq!(bottom_first.len(), 24);
     assert_eq!(
@@ -327,7 +346,10 @@ fn every_surface_error_variant_is_produced() {
             actual: 1
         })
     );
+}
 
+#[test]
+fn surface_access_and_palette_errors_are_reported() {
     let surface = Surface::new(SurfaceFormat::Rgba8, 2, 2).unwrap();
     assert_eq!(
         surface.get_word(2, 0),

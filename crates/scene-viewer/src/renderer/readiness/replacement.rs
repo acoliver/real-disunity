@@ -60,7 +60,6 @@ impl Streaming {
             &policy,
             overlay.is_some_and(|overlay| overlay.needs_depth()),
         )?;
-        plan.settings.validate(context)?;
         let beside = replacement_beside(&plan.settings, &context.device().limits());
         if !self.advance_preparation(context, None, (presentation, beside), front)?
             || host.publication_blocked()
@@ -68,6 +67,9 @@ impl Streaming {
             return Ok(());
         }
         let pending = self.preparing.as_mut().expect("prepared scene replacement");
+        // The prepared scene holds the route whose depth the game may declare.
+        let route = pending.resident.scene_mut().route_handle();
+        plan.settings.validate(context, route.as_ref())?;
         let bindings = stage_scene(context, pending, host, &plan)?;
         let handles = front
             .ids
@@ -78,7 +80,6 @@ impl Streaming {
         if host.publication_blocked() {
             return Ok(());
         }
-        let route = pending.resident.scene_mut().route_handle();
         presentation.replace_scene(
             context,
             plan,

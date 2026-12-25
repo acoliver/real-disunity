@@ -169,6 +169,7 @@ pub unsafe extern "C" fn disunity_camera_read(
     }
     mutate(world, |s| {
         let (_, value) = camera(s, handle)?;
+        // SAFETY: The caller guarantees `output` is writable for one camera record, and the null check above rejects null.
         unsafe { *output = DisunityCamera::from_native(value) };
         Ok(())
     })
@@ -186,6 +187,7 @@ pub unsafe extern "C" fn disunity_camera_write(
     if value.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `value` is readable for one camera record, and the null check above rejects null.
     let value = unsafe { *value };
     mutate(world, |s| {
         let (id, current) = camera(s, handle)?;
@@ -231,6 +233,7 @@ pub unsafe extern "C" fn disunity_camera_matrix_read(
     mutate(world, |s| {
         let (_, mut value) = camera(s, handle)?;
         let slot = *matrix_slot(&mut value, kind)?;
+        // SAFETY: The caller guarantees `is_set` is writable for one u32 and `matrix` for 16 floats; the null check above rejects both null pointers and the native matrix has 16 elements when present.
         unsafe {
             *is_set = u32::from(slot.is_some());
             if let Some(values) = slot {
@@ -256,6 +259,7 @@ pub unsafe extern "C" fn disunity_camera_matrix_write(
         None
     } else {
         let mut values = [0.; 16];
+        // SAFETY: The caller contract guarantees `matrix` is readable for 16 floats when non-null, and the null branch above excludes null.
         unsafe { std::ptr::copy_nonoverlapping(matrix, values.as_mut_ptr(), values.len()) };
         Some(values)
     };
@@ -287,12 +291,15 @@ pub unsafe extern "C" fn disunity_camera_target_buffers_read(
     mutate(world, |s| {
         let (id, _) = camera(s, handle)?;
         let Some(buffers) = s.native.camera_buffers(id) else {
+            // SAFETY: The caller guarantees `color_count` is writable for one u32, and the null check above rejects null.
             unsafe { *color_count = 0 };
             return Ok(());
         };
         for (index, id) in buffers.colors().iter().enumerate() {
+            // SAFETY: The caller guarantees `colors` has eight writable ids, the null check above rejects null, and CameraBuffers limits this list to eight entries.
             unsafe { *colors.add(index) = id.to_bits() };
         }
+        // SAFETY: The caller guarantees `color_count` and `depth` are writable for one u32 and u64, and the null check above rejects both null pointers.
         unsafe {
             *color_count = buffers.colors().len() as u32;
             *depth = buffers.depth().map_or(0, RenderTextureId::to_bits);
@@ -323,6 +330,7 @@ pub unsafe extern "C" fn disunity_camera_target_buffers_write(
     let ids: Vec<RenderTextureId> = if count == 0 {
         Vec::new()
     } else {
+        // SAFETY: `colors` is non-null for a nonzero count by the check above, and the caller guarantees `count` readable ids.
         unsafe { std::slice::from_raw_parts(colors, count) }
             .iter()
             .map(|bits| RenderTextureId::from_bits(*bits))

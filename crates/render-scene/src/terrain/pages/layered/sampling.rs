@@ -142,11 +142,11 @@ impl LayeredReference<'_> {
         }
         let dimensions = glam::UVec2::new(*width, *height).as_vec2();
         let footprint = derivatives.map(|d| (glam::Vec2::from_array(d) * dimensions).length());
-        let maximum = f32::from(u16::try_from(*mips - 1).expect("validated mip count"));
+        let maximum = f32::from(u16::try_from(*mips - 1).map_err(|_| LayeredError::Texture)?);
         let lod = footprint[0].max(footprint[1]).max(1.0).log2().min(maximum);
         let lower = (0..*mips)
             .rfind(|level| f64::from(*level) <= f64::from(lod))
-            .unwrap();
+            .ok_or(LayeredError::Texture)?;
         let a = self.texture_level(handle, uv, true, lower)?;
         let b = self.texture_level(handle, uv, true, (lower + 1).min(*mips - 1))?;
         Ok(std::array::from_fn(|axis| {
@@ -161,11 +161,11 @@ impl LayeredReference<'_> {
         footprint: &super::anisotropy::Footprint,
         mips: u32,
     ) -> Result<[f32; 4], LayeredError> {
-        let maximum = f32::from(u16::try_from(mips - 1).expect("validated mip count"));
+        let maximum = f32::from(u16::try_from(mips - 1).map_err(|_| LayeredError::Texture)?);
         let lod = footprint.lod.clamp(0.0, maximum);
         let lower = (0..mips)
             .rfind(|level| f64::from(*level) <= f64::from(lod))
-            .unwrap();
+            .ok_or(LayeredError::Texture)?;
         let mut sum = [0.0; 4];
         for tap in 0..footprint.count {
             let offset = (f32::from(tap) + 0.5) / f32::from(footprint.count) - 0.5;
@@ -202,7 +202,8 @@ impl LayeredReference<'_> {
         else {
             unreachable!()
         };
-        let channels = usize::try_from(format.bytes_per_texel()).expect("texture channels");
+        let channels =
+            usize::try_from(format.bytes_per_texel()).map_err(|_| LayeredError::Texture)?;
         let offset: usize = (0..level)
             .map(|mip| {
                 ((*width >> mip).max(1) as usize) * ((*height >> mip).max(1) as usize) * channels
@@ -224,10 +225,10 @@ impl LayeredReference<'_> {
         });
         let base = position.map(|x| x.floor() as i64);
         let fraction = position.map(|x| x - x.floor());
-        let a = image.read(base, repeat);
-        let b = image.read([base[0] + 1, base[1]], repeat);
-        let c = image.read([base[0], base[1] + 1], repeat);
-        let d = image.read([base[0] + 1, base[1] + 1], repeat);
+        let a = image.read(base, repeat)?;
+        let b = image.read([base[0] + 1, base[1]], repeat)?;
+        let c = image.read([base[0], base[1] + 1], repeat)?;
+        let d = image.read([base[0] + 1, base[1] + 1], repeat)?;
         Ok(std::array::from_fn(|axis| {
             let lower = a[axis] + (b[axis] - a[axis]) * fraction[0];
             let upper = c[axis] + (d[axis] - c[axis]) * fraction[0];
@@ -244,18 +245,13 @@ struct Image<'a> {
 }
 
 impl Image<'_> {
-    fn read(&self, at: [i64; 2], repeat: bool) -> [f32; 4] {
-        let at: [usize; 2] = std::array::from_fn(|axis| {
-            let size = i64::from(self.dimensions[axis]);
-            let index = if repeat {
-                at[axis].rem_euclid(size)
-            } else {
-                at[axis].clamp(0, size - 1)
-            };
-            usize::try_from(index).expect("validated image extent")
-        });
+    fn read(&self, at: [i64; 2], repeat: bool) -> Result<[f32; 4], LayeredError> {
+        let at = [
+            read_coordinate(at[0], self.dimensions[0], repeat)?,
+            read_coordinate(at[1], self.dimensions[1], repeat)?,
+        ];
         let channels =
-            usize::try_from(self.format.bytes_per_texel()).expect("at most four channels");
+            usize::try_from(self.format.bytes_per_texel()).map_err(|_| LayeredError::Texture)?;
         let index = (at[1] * self.dimensions[0] as usize + at[0]) * channels;
         let mut result = [0.0, 0.0, 0.0, 1.0];
         for (value, byte) in result.iter_mut().zip(&self.bytes[index..index + channels]) {
@@ -273,6 +269,16 @@ impl Image<'_> {
                 };
             }
         }
-        result
+        Ok(result)
     }
+}
+
+fn read_coordinate(at: i64, dimension: u32, repeat: bool) -> Result<usize, LayeredError> {
+    let size = i64::from(dimension);
+    let index = if repeat {
+        at.rem_euclid(size)
+    } else {
+        at.clamp(0, size - 1)
+    };
+    usize::try_from(index).map_err(|_| LayeredError::Texture)
 }

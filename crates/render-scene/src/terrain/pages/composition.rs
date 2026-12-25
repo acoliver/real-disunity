@@ -90,8 +90,11 @@ pub fn compose_texel(samples: &[LayerSample]) -> Result<MaterialTexel, Compositi
         return Err(CompositionError::EmptyCoverage);
     }
     let direction = normal.try_normalize().ok_or(CompositionError::Normal)?;
-    let values =
-        sum.map(|value| u8::try_from((value + weight / 2) / weight).expect("weighted UNORM8 mean"));
+    let mut values = [0; 5];
+    for (channel, total) in values.iter_mut().zip(sum) {
+        *channel = u8::try_from((total + weight / 2) / weight)
+            .map_err(|_| CompositionError::LayerCount)?;
+    }
     Ok(MaterialTexel {
         color: [values[0], values[1], values[2], values[3]],
         normal_roughness: [

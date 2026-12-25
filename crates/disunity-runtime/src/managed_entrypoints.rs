@@ -142,9 +142,10 @@ impl ManagedBridge {
     /// whose own exports its imports bind to. Its directory is also where native plugin
     /// substitutes are looked up.
     pub fn configure(&self) -> Result<(), HostError> {
-        let native_path = std::env::current_exe()
-            .and_then(|exe| exe.canonicalize())
-            .map_err(|error| HostError::EngineImage(error.to_string()))?;
+        let native_path = managed_engine_path(
+            std::env::current_exe().map_err(|error| HostError::EngineImage(error.to_string()))?,
+        )
+        .map_err(|error| HostError::EngineImage(error.to_string()))?;
         let native_path = CString::new(native_path.to_string_lossy().as_bytes())
             .map_err(|error| HostError::EngineImage(error.to_string()))?;
         // SAFETY: native_path owns a nul-terminated string kept alive until configure returns.
@@ -153,6 +154,17 @@ impl ManagedBridge {
             return Err(HostError::Abi(code));
         }
         Ok(())
+    }
+}
+
+fn managed_engine_path(executable: std::path::PathBuf) -> std::io::Result<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        Ok(executable)
+    }
+    #[cfg(not(windows))]
+    {
+        executable.canonicalize()
     }
 }
 
@@ -165,5 +177,20 @@ impl ManagedBridge {
         // SAFETY: bytes owns length writable bytes and length remains a writable output word.
         unsafe { (self.error)(bytes.as_mut_ptr(), length, &mut length) };
         String::from_utf8_lossy(&bytes).into_owned()
+    }
+}
+
+#[cfg(test)]
+mod managed_engine_path_tests {
+    #[test]
+    fn managed_engine_path_uses_the_platform_process_path_form() {
+        let executable = std::env::current_exe().unwrap();
+        let path = super::managed_engine_path(executable.clone()).unwrap();
+        #[cfg(windows)]
+        assert_eq!(path, executable);
+        #[cfg(windows)]
+        assert!(!path.to_string_lossy().starts_with(r"\\?\"));
+        #[cfg(not(windows))]
+        assert_eq!(path, executable.canonicalize().unwrap());
     }
 }

@@ -16,8 +16,8 @@ use worldrunner_render_scene::compositor::{
 };
 use worldrunner_render_scene::wgpu;
 
-// Reinhard maps linear white to 0.5; sRGB encoding rounds that to 188.
-const REINHARD_WHITE_SRGB: u8 = 188;
+// Reinhard maps linear 0.75 to sRGB byte 175.
+const REINHARD_075_SRGB: u8 = 175;
 const STORAGE_WGSL: &str = "
 @group(0) @binding(0) var output_image: texture_storage_2d<rgba8unorm, write>;
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -41,9 +41,9 @@ const DEPTH_WGSL: &str = "
 }
 @fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
     let depth = textureLoad(source_depth, vec2<i32>(p.xy), 0);
-    if abs(depth - 0.49495) < 0.001 { return vec4<f32>(0.0, 1.0, 0.0, 1.0); }
-    if depth == 1.0 { return vec4<f32>(0.0, 0.0, 1.0, 1.0); }
-    return vec4<f32>(1.0, 0.0, 0.0, 1.0);
+    if abs(depth - 0.49495) < 0.001 { return vec4<f32>(0.0, 0.75, 0.0, 1.0); }
+    if depth == 1.0 { return vec4<f32>(0.0, 0.0, 0.75, 1.0); }
+    return vec4<f32>(0.75, 0.0, 0.0, 1.0);
 }";
 #[derive(Clone, Copy)]
 enum Case {
@@ -73,7 +73,7 @@ impl GameFeatureFactory for ImportGame {
     }
     fn build(&self, build: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
         let resident =
-            shared::resident_texture(build, "import refusal resident", [255, 0, 0, 255])?;
+            shared::resident_texture(build, "import refusal resident", [191, 0, 0, 255])?;
         *self.resources.lock().unwrap() = Some(build.resources.clone());
         let (producer, right_import, wrong_import) = cached_setup(build, self.case, resident)?;
         let depth = matches!(
@@ -370,10 +370,10 @@ fn mapped_read_only_depth_import_is_admitted() {
         .render()
         .expect("mapped read-only depth import should render");
     // The stock quad depth is (5.0 - 0.1) / (10.0 - 0.1) = 0.49495.
-    assert_eq!(shared::center(&pixels), [0, REINHARD_WHITE_SRGB, 0, 255]);
+    assert_eq!(shared::center(&pixels), [0, REINHARD_075_SRGB, 0, 255]);
     assert_eq!(
         pixels[(24 * fixture::SIZE[0] + 4) as usize],
-        [0, 0, REINHARD_WHITE_SRGB, 255]
+        [0, 0, REINHARD_075_SRGB, 255]
     );
 }
 #[test]
@@ -396,7 +396,7 @@ fn cached_group_rejects_wrong_range_between_valid_draws() {
     let third = rig.render().unwrap();
     let third_count = bind_groups_built(&observed);
     assert!(first_count > 0);
-    assert_eq!(shared::center(&first), [REINHARD_WHITE_SRGB, 0, 0, 255]);
+    assert_eq!(shared::center(&first), [REINHARD_075_SRGB, 0, 0, 255]);
     assert_eq!(third, first);
     assert_eq!(second_count, first_count);
     assert_eq!(third_count, first_count);

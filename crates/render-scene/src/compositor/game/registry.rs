@@ -19,6 +19,7 @@ use super::targets::{TargetDeclaration, TargetLifetime};
 use super::terrain::FrameTerrainHandle;
 use crate::compositor::FrameRenderer;
 use crate::device::GpuContext;
+use std::any::Any;
 use std::sync::Arc;
 use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_post::BuildContext;
@@ -35,6 +36,8 @@ use worldrunner_render_post::PreparedFeature;
 
 /// What a factory is given to build the feature of one renderer generation.
 pub struct GameBuild<'a> {
+    /// The renderer-owned game state, shared by the prefix and ordinary features.
+    pub(crate) scene: Option<Arc<dyn Any + Send + Sync>>,
     /// The device, queue and submission authority the renderer was built on. A feature that
     /// keeps its resources with the renderer declares them to [`Self::resources`] instead.
     pub context: &'a GpuContext,
@@ -69,6 +72,28 @@ pub struct GameBuild<'a> {
     /// The opaque snapshots of the frame in flight, published once the frame is planned and only
     /// when a pass of it declared a read of them.
     pub snapshots: FrameSnapshotHandle,
+}
+
+/// Makes the game state of one renderer.
+type SceneFactory = dyn Fn() -> Arc<dyn Any + Send + Sync> + Send + Sync;
+
+/// Receives checked game edits on the render side when their retained generation publishes.
+pub trait GameScene: Send + Sync + 'static {
+    type Edit: Send + 'static;
+
+    /// Applies an edit that was checked before it was accepted.
+    fn publish(&self, generation: u64, edit: Self::Edit);
+}
+
+impl GameBuild<'_> {
+    /// Returns this generation's instance of the registered game scene.
+    pub fn scene<S: GameScene>(&self) -> Result<Arc<S>, FrameError> {
+        self.scene
+            .as_ref()
+            .cloned()
+            .and_then(|scene| Arc::downcast::<S>(scene).ok())
+            .ok_or(FrameError::UnsupportedEffect("missing game scene receiver"))
+    }
 }
 
 /// A game's contribution to the retained renderer: the targets it owns and the frame feature
@@ -168,6 +193,7 @@ pub trait GameFeatureFactory: Send + Sync {
 #[derive(Clone, Default)]
 pub struct GamePasses {
     factories: Vec<Arc<dyn GameFeatureFactory>>,
+    scene_factory: Option<Arc<SceneFactory>>,
 }
 
 impl std::fmt::Debug for GamePasses {
@@ -189,6 +215,16 @@ impl GamePasses {
     #[must_use]
     pub fn with(mut self, factory: Arc<dyn GameFeatureFactory>) -> Self {
         self.factories.push(factory);
+        self
+    }
+
+    /// Registers one renderer-owned receiver factory; clones share the factory only.
+    #[must_use]
+    pub fn with_scene<S: GameScene>(
+        mut self,
+        make: impl Fn() -> S + Send + Sync + 'static,
+    ) -> Self {
+        self.scene_factory = Some(Arc::new(move || Arc::new(make())));
         self
     }
 
@@ -347,11 +383,20 @@ impl GamePasses {
             &borrowed,
             source.as_ref(),
         ));
+        let scene = self.scene_factory.as_ref().map(|make| make());
         let engine = EngineConstants::new(context.device(), context.submission());
         renderer.game.engine = Some(engine.clone());
         let shared = SharedTextures::default();
         for factory in &self.factories {
-            install_factory(renderer, context, factory, &store, &engine, &shared)?;
+            install_factory(
+                renderer,
+                context,
+                factory,
+                &store,
+                &engine,
+                &shared,
+                scene.clone(),
+            )?;
         }
         renderer.game.store = Some(store);
         renderer.game.snapshot_reads = self.snapshot_reads();
@@ -411,6 +456,7 @@ fn install_factory(
     store: &Arc<TargetStore>,
     engine: &EngineConstants,
     shared: &SharedTextures,
+    scene: Option<Arc<dyn Any + Send + Sync>>,
 ) -> Result<(), PostError> {
     let frame = renderer.targets().config();
     let resources = GameResources::new(context.device(), context.submission(), shared.clone());
@@ -418,6 +464,7 @@ fn install_factory(
     renderer.game.resources.push(resources.clone());
     let reservation = factory.snapshot_reads();
     let build = |targets: GameTargets| GameBuild {
+        scene: scene.clone(),
         context,
         resources: resources.clone(),
         frame,

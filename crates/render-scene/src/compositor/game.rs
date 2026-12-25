@@ -142,6 +142,7 @@ pub use prepared_draw::VertexInputDeclaration;
 pub use registry::GameBuild;
 pub use registry::GameFeatureFactory;
 pub use registry::GamePasses;
+pub use registry::GameScene;
 pub(crate) use registry::Installed;
 pub use registry::RouteHandle;
 pub use replacement::StockReplacement;

@@ -82,20 +82,27 @@ impl Drop for Held {
     }
 }
 
-pub(super) fn budgeted_host(policy: PresentationBudgetPolicy) -> RetainedHost {
+fn budgeted_host_with_passes(
+    policy: PresentationBudgetPolicy,
+    passes: worldrunner_render_scene::compositor::GamePasses,
+) -> RetainedHost {
     let mut host = host(reflection_source_with_unused_blend());
     host.options.presentation_budget = policy;
+    host.options.game.passes = passes;
     host
 }
 
-/// The presentation bytes startup needs, measured with a budget that follows the requirement.
-fn startup_bytes() -> u64 {
+/// The presentation bytes startup needs, measured with the same game inventory as the run.
+fn startup_bytes_with_passes(passes: worldrunner_render_scene::compositor::GamePasses) -> u64 {
     let mut driver = Recorder::default();
-    let mut run = budgeted_host(PresentationBudgetPolicy::Derived {
-        headroom_bytes: 0,
-        granularity_bytes: 1,
-        cap_bytes: None,
-    })
+    let mut run = budgeted_host_with_passes(
+        PresentationBudgetPolicy::Derived {
+            headroom_bytes: 0,
+            granularity_bytes: 1,
+            cap_bytes: None,
+        },
+        passes,
+    )
     .windowless(&mut driver, None)
     .unwrap();
     assert!(run.frame_settled().unwrap());
@@ -106,8 +113,20 @@ fn startup_bytes() -> u64 {
 
 /// A run that has drawn its first frame under the fixed budget.
 pub(super) fn start(driver: &mut Recorder, gpu: Option<SharedGpu>) -> WindowlessRetained<'_> {
-    let budget = PresentationBudget(startup_bytes() + HEADROOM);
-    let mut run = budgeted_host(budget.into())
+    start_with_passes(
+        driver,
+        gpu,
+        worldrunner_render_scene::compositor::GamePasses::new(),
+    )
+}
+
+pub(super) fn start_with_passes(
+    driver: &mut Recorder,
+    gpu: Option<SharedGpu>,
+    passes: worldrunner_render_scene::compositor::GamePasses,
+) -> WindowlessRetained<'_> {
+    let budget = PresentationBudget(startup_bytes_with_passes(passes.clone()) + HEADROOM);
+    let mut run = budgeted_host_with_passes(budget.into(), passes)
         .windowless(driver, gpu)
         .unwrap();
     assert!(run.frame_settled().unwrap(), "startup fits the budget");

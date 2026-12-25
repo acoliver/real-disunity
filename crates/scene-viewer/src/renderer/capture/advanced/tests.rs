@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use worldrunner_render_post::FrameConfig;
 
+mod game_edits;
 mod native_rcas;
 mod pool;
 mod screen;

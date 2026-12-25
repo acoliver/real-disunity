@@ -125,6 +125,7 @@ pub use game::GameReadback;
 pub use game::GameResourceError;
 pub use game::GameResources;
 pub use game::GameSampler;
+pub use game::GameScene;
 pub use game::GameTargets;
 pub use game::GameTexture;
 pub use game::GameTextureDeclaration;

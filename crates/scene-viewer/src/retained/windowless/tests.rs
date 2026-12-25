@@ -20,6 +20,7 @@ pub(crate) mod pages;
 mod paired_payload;
 mod render_thread;
 pub(crate) use paired_payload::opaque_overlay;
+mod game_edits;
 mod picking;
 mod refusal;
 mod refusal_dropped;

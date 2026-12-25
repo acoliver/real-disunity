@@ -1,6 +1,7 @@
 mod capture_offscreen;
 pub(crate) mod contour_ids;
 pub(crate) mod frame_inputs;
+pub(crate) mod game_edits;
 mod generation_boundaries;
 pub(crate) mod offscreen;
 pub(crate) mod resource_budget;

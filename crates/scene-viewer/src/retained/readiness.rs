@@ -213,6 +213,18 @@ impl Readiness {
 }
 
 impl RetainedHost {
+    /// Accepts a checked game edit alongside a retained update.
+    pub fn apply_with_game<S: worldrunner_render_scene::compositor::GameScene>(
+        &mut self,
+        update: Option<RetainedUpdate>,
+        _edit: S::Edit,
+    ) -> Result<u64, ViewerError> {
+        if let Some(update) = update {
+            self.apply(update)?;
+        }
+        Ok(self.accepted_generation())
+    }
+
     /// Bounds accepted updates, including completed preparations awaiting publication.
     /// A full queue returns `ViewerError::BackPressure` without changing scene state.
     /// CPU texture, geometry and terrain preparation run off-thread. GPU allocation and upload still

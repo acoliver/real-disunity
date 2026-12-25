@@ -28,6 +28,12 @@ pub(super) fn pose(
     Ok(shape)
 }
 
+#[derive(Clone, Copy)]
+struct Body<'a> {
+    shape: &'a Shape,
+    motion: Option<&'a Motion>,
+}
+
 struct Rate {
     point: Vec2,
     speed: f64,
@@ -35,8 +41,8 @@ struct Rate {
     speed_bound: f64,
 }
 
-fn rates(shape: &Shape, motion: Option<&Motion>, normal: Vec2, time: f32) -> (Vec<Rate>, f64) {
-    let (points, radius): (&[Vec2], f64) = match shape {
+fn rates(body: Body<'_>, normal: Vec2, time: f32) -> (Vec<Rate>, f64) {
+    let (points, radius): (&[Vec2], f64) = match body.shape {
         Shape::Circle { center, radius } => (std::slice::from_ref(center), f64::from(*radius)),
         Shape::Polygon(points) => (points, 0.0),
     };
@@ -49,7 +55,7 @@ fn rates(shape: &Shape, motion: Option<&Motion>, normal: Vec2, time: f32) -> (Ve
                 acceleration: 0.0,
                 speed_bound: 0.0,
             };
-            if let Some(m) = motion {
+            if let Some(m) = body.motion {
                 let pivot = m.position + m.velocity * time;
                 let rx = f64::from(point.x) - f64::from(pivot.x);
                 let ry = f64::from(point.y) - f64::from(pivot.y);
@@ -113,31 +119,17 @@ fn plane_interval(
     safe
 }
 
-fn safe_interval(
-    a: &Shape,
-    b: &Shape,
-    ma: Option<&Motion>,
-    mb: Option<&Motion>,
-    normal: Vec2,
-    time: f32,
-    horizon: f32,
-) -> f64 {
-    let (a, ra) = rates(a, ma, normal, time);
-    let (b, rb) = rates(b, mb, normal, time);
-    [
-        0.0,
-        ma.map_or(0.0, |m| f64::from(m.angular)),
-        mb.map_or(0.0, |m| f64::from(m.angular)),
-    ]
-    .into_iter()
-    .map(|omega| plane_interval(&a, &b, ra + rb, normal, omega, f64::from(horizon)))
-    .fold(0.0, f64::max)
+fn safe_interval(a: Body<'_>, b: Body<'_>, normal: Vec2, time: f32, horizon: f32) -> f64 {
+    let omega_a = a.motion.map_or(0.0, |m| f64::from(m.angular));
+    let omega_b = b.motion.map_or(0.0, |m| f64::from(m.angular));
+    let (a, ra) = rates(a, normal, time);
+    let (b, rb) = rates(b, normal, time);
+    [0.0, omega_a, omega_b]
+        .into_iter()
+        .map(|omega| plane_interval(&a, &b, ra + rb, normal, omega, f64::from(horizon)))
+        .fold(0.0, f64::max)
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "the conservative interval is bounded by the finite f32 horizon and reduced before conversion"
-)]
 pub(super) fn sweep(
     a: &Collider,
     b: &Collider,
@@ -152,12 +144,37 @@ pub(super) fn sweep(
         return Err(PhysicsError::NumericOverflow);
     }
     if ma.is_none_or(|m| m.angular == 0.0) && mb.is_none_or(|m| m.angular == 0.0) {
-        let hit = geometry::sweep(&a.shape, &b.shape, velocity, horizon);
-        if hit.is_some_and(|(t, n)| !t.is_finite() || !n.is_finite() || n.length_squared() == 0.0) {
-            return Err(PhysicsError::NumericOverflow);
-        }
-        return Ok(hit);
+        return linear_sweep(a, b, velocity, horizon);
     }
+    turning_sweep(a, b, motions, horizon, budget)
+}
+
+fn linear_sweep(
+    a: &Collider,
+    b: &Collider,
+    velocity: Vec2,
+    horizon: f32,
+) -> Result<Option<(f32, Vec2)>, PhysicsError> {
+    let hit = geometry::sweep(&a.shape, &b.shape, velocity, horizon);
+    if hit.is_some_and(|(t, n)| !t.is_finite() || !n.is_finite() || n.length_squared() == 0.0) {
+        return Err(PhysicsError::NumericOverflow);
+    }
+    Ok(hit)
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the conservative interval is bounded by the finite f32 horizon and reduced before conversion"
+)]
+fn turning_sweep(
+    a: &Collider,
+    b: &Collider,
+    motions: &Motions,
+    horizon: f32,
+    budget: &mut u32,
+) -> Result<Option<(f32, Vec2)>, PhysicsError> {
+    let ma = motions.get(&a.owner);
+    let mb = motions.get(&b.owner);
     let mut time = 0.0;
     while *budget > 0 {
         *budget -= 1;
@@ -170,7 +187,19 @@ pub(super) fn sweep(
         if gap <= 1e-5 {
             return Ok(Some((time, normal)));
         }
-        let safe = safe_interval(&sa, &sb, ma, mb, normal, time, horizon - time);
+        let safe = safe_interval(
+            Body {
+                shape: &sa,
+                motion: ma,
+            },
+            Body {
+                shape: &sb,
+                motion: mb,
+            },
+            normal,
+            time,
+            horizon - time,
+        );
         if safe == 0.0 {
             return Ok(Some((time, normal)));
         }

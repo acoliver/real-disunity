@@ -13,38 +13,13 @@ impl UiDrawList<'_> {
         destination.validate()?;
         let source = image.into();
         let source_rect = source.source(options.source)?;
-        if !(0.0..=1.0).contains(&options.desaturation) {
-            return Err(UiError::InvalidDesaturation);
-        }
-        if !options.gamma.is_finite() || options.gamma <= 0.0 {
-            return Err(UiError::InvalidGamma);
-        }
-        for color in options.colors {
-            check_color(color)?;
-        }
-        check_transform(options.rotation_radians, options.pivot)?;
+        validate_image_options(options)?;
         if self.hidden(destination) {
             return Ok(());
         }
         self.check_count(1)?;
-        let extent = source.size().as_vec2();
-        let (low, high) = (
-            source_rect.origin / extent,
-            (source_rect.origin + source_rect.size) / extent,
-        );
-        let mut uv = [low.x, low.y, high.x, high.y];
-        if options.flip.x() {
-            uv.swap(0, 2);
-        }
-        if options.flip.y() {
-            uv.swap(1, 3);
-        }
-        let points = rotate(
-            destination.points(),
-            destination,
-            options.rotation_radians,
-            options.pivot,
-        );
+        let (uv, points) =
+            image_geometry(source.size().as_vec2(), source_rect, destination, options);
         let (kind, texture, stream) = match source {
             UiImageSource::Static(image) => (
                 UiDrawKind::Graphic,
@@ -76,4 +51,43 @@ impl UiDrawList<'_> {
         }
         Ok(())
     }
+}
+
+fn validate_image_options(options: UiImageOptions) -> Result<(), UiError> {
+    if !(0.0..=1.0).contains(&options.desaturation) {
+        return Err(UiError::InvalidDesaturation);
+    }
+    if !options.gamma.is_finite() || options.gamma <= 0.0 {
+        return Err(UiError::InvalidGamma);
+    }
+    for color in options.colors {
+        check_color(color)?;
+    }
+    check_transform(options.rotation_radians, options.pivot)
+}
+
+fn image_geometry(
+    extent: glam::Vec2,
+    source: UiRect,
+    destination: UiRect,
+    options: UiImageOptions,
+) -> ([f32; 4], [glam::Vec2; 4]) {
+    let (low, high) = (
+        source.origin / extent,
+        (source.origin + source.size) / extent,
+    );
+    let mut uv = [low.x, low.y, high.x, high.y];
+    if options.flip.x() {
+        uv.swap(0, 2);
+    }
+    if options.flip.y() {
+        uv.swap(1, 3);
+    }
+    let points = rotate(
+        destination.points(),
+        destination,
+        options.rotation_radians,
+        options.pivot,
+    );
+    (uv, points)
 }

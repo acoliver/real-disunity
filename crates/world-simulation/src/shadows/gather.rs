@@ -180,11 +180,15 @@ fn sprite_box(renderer: &SpriteRenderer, matrix: Mat4) -> (Vec3, Vec3) {
     let Some(sprite) = renderer.sprite else {
         return (origin, origin);
     };
-    let mut points = sprite_corners(sprite, matrix, renderer.flip_x, renderer.flip_y)
+    let [first, second, third, fourth] =
+        sprite_corners(sprite, matrix, renderer.flip_x, renderer.flip_y);
+    let first = Vec3::from_array(first);
+    [second, third, fourth]
         .into_iter()
-        .map(Vec3::from_array);
-    let first = points.next().expect("four corners");
-    points.fold((first, first), |(min, max), p| (min.min(p), max.max(p)))
+        .map(Vec3::from_array)
+        .fold((first, first), |(min, max), point| {
+            (min.min(point), max.max(point))
+        })
 }
 
 #[cfg(test)]

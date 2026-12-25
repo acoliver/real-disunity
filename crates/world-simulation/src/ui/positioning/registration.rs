@@ -206,7 +206,7 @@ fn extension_pair(data: &[u8], offset: usize) -> Result<Option<usize>, UiError> 
 
 fn word(data: &[u8], offset: usize) -> Result<u16, UiError> {
     let bytes = data.get(offset..offset + 2).ok_or(UiError::InvalidGpos)?;
-    Ok(u16::from_be_bytes(bytes.try_into().expect("two bytes")))
+    Ok(u16::from_be_bytes([bytes[0], bytes[1]]))
 }
 
 fn relative(data: &[u8], base: usize, delta: u16) -> Result<usize, UiError> {

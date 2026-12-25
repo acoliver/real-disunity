@@ -212,6 +212,8 @@ impl OffscreenAdapter {
             .expire_unnamed_meshes(meshes, |identity| self.generated_ids.retire(identity));
     }
 
+    pub(super) fn release_unnamed_mesh_versions(&mut self, _gpu: &mut super::Gpu<'_>) {}
+
     /// Notes that the UI read the render texture `id` since the last snapshot, as a frame naming it
     /// would: of the textures nothing names, the one read last is given back last.
     pub(crate) fn note_ui_read(&mut self, id: TextureId) {

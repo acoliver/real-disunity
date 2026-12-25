@@ -298,3 +298,41 @@ fn a_mesh_edit_between_draws_redirects_the_first_record_to_one_version() {
     assert_ne!(identities[0], identities[1]);
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }
+
+#[test]
+fn several_mesh_stores_between_draws_keep_one_version() {
+    let world = new_world();
+    let material = material(world);
+    store_mesh(world, FIRST_PLAYER_MESH);
+    assert_eq!(draw(world, material, 0), 0);
+    store_mesh(world, FIRST_PLAYER_MESH);
+    store_mesh(world, FIRST_PLAYER_MESH);
+    assert_eq!(draw(world, material, 0), 0);
+    let records = snapshot(world).work;
+    let ids: Vec<_> = records.iter().filter_map(|record| match record {
+        OffscreenWork::DrawMesh { mesh, .. } => Some(*mesh),
+        _ => None,
+    }).collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
+}
+
+#[test]
+fn storing_without_a_new_draw_does_not_create_another_version() {
+    let world = new_world();
+    let material = material(world);
+    store_mesh(world, FIRST_PLAYER_MESH);
+    assert_eq!(draw(world, material, 0), 0);
+    store_mesh(world, FIRST_PLAYER_MESH);
+    store_mesh(world, FIRST_PLAYER_MESH);
+    assert_eq!(draw(world, material, 0), 0);
+    let records = snapshot(world).work;
+    let ids: Vec<_> = records.iter().filter_map(|record| match record {
+        OffscreenWork::DrawMesh { mesh, .. } => Some(*mesh),
+        _ => None,
+    }).collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
+}

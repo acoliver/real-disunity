@@ -28,6 +28,17 @@ pub(super) fn finish_admitted_frame(
         }
         let statistics = renderer.scene_statistics();
         let frame = renderer.streaming.captures.next_frame();
+        let capture = retained_capture.as_ref().map(|(id, _)| *id);
+        let returns = renderer.presentation.scheduler.game_submitted(
+            worldrunner_render_scene::compositor::GameSubmission {
+                generation: host.readiness.published,
+                frame,
+                kind: worldrunner_render_scene::compositor::GameSubmissionKind::Ordinary {
+                    capture,
+                },
+            },
+        );
+        let record = host.accept_game_returns(returns);
         renderer.streaming.captures.submitted(
             host,
             retained_capture,
@@ -38,6 +49,7 @@ pub(super) fn finish_admitted_frame(
                 scene: statistics,
                 temporal_history_reset,
             },
+            record,
         )?;
     } else {
         renderer.streaming.captures.advance_frame();

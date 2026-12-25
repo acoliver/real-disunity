@@ -91,12 +91,22 @@ pub trait GameScene: Send + Sync + 'static {
 }
 
 pub(crate) type ScenePublisher = fn(&dyn Any, u64, Box<dyn Any + Send>) -> Result<(), FrameError>;
+pub(crate) type SceneSubmitter = fn(&dyn Any, GameSubmission) -> GameReturns;
 
 #[derive(Clone)]
 pub(crate) struct SceneInstance {
     pub(crate) receiver: Arc<dyn Any + Send + Sync>,
     pub(crate) edit_type: TypeId,
     pub(crate) publish: ScenePublisher,
+    pub(crate) submitted: SceneSubmitter,
+}
+
+fn submitted_to<S: GameScene>(receiver: &dyn Any, submission: GameSubmission) -> GameReturns {
+    receiver
+        .downcast_ref::<S>()
+        .map_or_else(GameReturns::empty, |receiver| {
+            receiver.submitted(submission)
+        })
 }
 
 fn publish_to<S: GameScene>(
@@ -230,6 +240,7 @@ pub struct GamePasses {
     scene_type: Option<TypeId>,
     scene_edit_type: Option<TypeId>,
     scene_publisher: Option<ScenePublisher>,
+    scene_submitter: Option<SceneSubmitter>,
 }
 
 impl std::fmt::Debug for GamePasses {
@@ -264,6 +275,7 @@ impl GamePasses {
         self.scene_type = Some(TypeId::of::<S>());
         self.scene_edit_type = Some(TypeId::of::<S::Edit>());
         self.scene_publisher = Some(publish_to::<S>);
+        self.scene_submitter = Some(submitted_to::<S>);
         self
     }
 
@@ -402,16 +414,18 @@ impl GamePasses {
         previous: Option<&TargetStore>,
     ) -> Result<(), PostError> {
         if renderer.game.scene.is_none()
-            && let (Some(make), Some(edit_type), Some(publish)) = (
+            && let (Some(make), Some(edit_type), Some(publish), Some(submitted)) = (
                 &self.scene_factory,
                 self.scene_edit_type,
                 self.scene_publisher,
+                self.scene_submitter,
             )
         {
             renderer.game.scene = Some(SceneInstance {
                 receiver: make(),
                 edit_type,
                 publish,
+                submitted,
             });
         }
         if self.factories.is_empty() {
@@ -669,6 +683,15 @@ impl PreparedFeature for RegisteredPrepared {
 }
 
 impl FrameRenderer {
+    pub(crate) fn game_submitted(&self, submission: GameSubmission) -> GameReturns {
+        self.game
+            .scene
+            .as_ref()
+            .map_or_else(GameReturns::empty, |scene| {
+                (scene.submitted)(scene.receiver.as_ref(), submission)
+            })
+    }
+
     /// Lends the stock shadow cascades of the frame being prepared to the game's features, when
     /// the renderer has any. `lend` runs only then, so a renderer without game features builds
     /// nothing.

@@ -218,6 +218,7 @@ pub(crate) struct CaptureEvent {
     pub(crate) id: u64,
     pub(crate) generation: u64,
     pub(crate) outcome: RetainedCaptureOutcome,
+    pub(crate) record: Option<Box<dyn std::any::Any + Send>>,
 }
 
 impl CaptureEvent {
@@ -369,7 +370,14 @@ impl Captures {
                     display_diagnostic,
                 }),
             },
+            record: None,
         });
+    }
+    pub(crate) fn set_last_record(&mut self, record: Option<Box<dyn std::any::Any + Send>>) {
+        self.events
+            .back_mut()
+            .expect("completed capture event")
+            .record = record;
     }
     pub(crate) fn resize_reservation(
         &mut self,
@@ -414,6 +422,7 @@ impl Captures {
                     display_diagnostic: None,
                 }),
             },
+            record: None,
         });
     }
     #[cfg(test)]
@@ -453,6 +462,7 @@ impl Captures {
                 id,
                 generation,
                 outcome: RetainedCaptureOutcome::Cancelled,
+                record: None,
             });
             false
         });
@@ -471,6 +481,7 @@ impl Captures {
                 id,
                 generation,
                 outcome: RetainedCaptureOutcome::Cancelled,
+                record: None,
             });
         }
     }
@@ -595,8 +606,17 @@ impl RetainedHost {
         &mut self,
         generation: u64,
         recipe: RetainedCaptureRecipe,
-        _accept: impl FnOnce(Option<&T>) -> bool,
+        accept: impl FnOnce(Option<&T>) -> bool,
     ) -> Result<Option<u64>, CaptureRequestError> {
+        self.lent();
+        let facts = self
+            .game_facts
+            .current
+            .then(|| self.game_facts.get::<T>())
+            .flatten();
+        if !accept(facts) {
+            return Ok(None);
+        }
         self.request_capture_recipe(generation, recipe).map(Some)
     }
 

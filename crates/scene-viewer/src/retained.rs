@@ -58,6 +58,7 @@ pub use statistics::{
 mod decals;
 pub use decals::DecalUpdate;
 mod event_host;
+mod game_facts;
 mod objects;
 pub(crate) mod resource_edits;
 pub use event_host::RetainedEventHost;
@@ -428,8 +429,11 @@ pub struct RetainedHost {
     pub(crate) remote_failure: Option<ViewerError>,
     /// Capture notifications the renderer handed over, not yet delivered to the driver.
     pub(crate) capture_events: std::collections::VecDeque<capture::CaptureEvent>,
+    pub(crate) capture_record: Option<(u64, Box<dyn std::any::Any + Send>)>,
     /// Main's counts of the captures it requested.
     pub(crate) capture_counts: capture::CaptureCounts,
+    /// Main's copy of the facts the game returned with its submitted frames.
+    pub(crate) game_facts: game_facts::GameFacts,
     /// The latest submitted frame's statistics, which main builds from the frame's result.
     pub(crate) statistics: Option<RetainedFrameStatistics>,
     /// The generation whose first presented drawable main asked for, until its outcome arrives.
@@ -487,12 +491,12 @@ impl RetainedHost {
 
     /// Returns the latest game facts copied from a render return on main.
     pub fn game_facts<T: Any + Send>(&self) -> Option<&T> {
-        None
+        self.game_facts.get()
     }
 
     /// Whether the latest copied game facts belong to the current submitted frame.
     pub fn game_facts_current(&self) -> bool {
-        false
+        self.game_facts.current
     }
 
     /// Effective startup options, including any selected-adapter frame decision.

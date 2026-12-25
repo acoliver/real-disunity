@@ -119,6 +119,7 @@ fn delivered_image_keeps_its_ticket_across_later_submission_or_cancellation() {
                     scene: SceneStatistics::default(),
                     temporal_history_reset: crate::TemporalHistoryReset::None,
                 },
+                None,
             )
             .unwrap();
         if cancel {
@@ -153,6 +154,7 @@ fn active_capture(host: &RetainedHost, id: u64, recipe: RetainedCaptureRecipe) -
         sample: 0,
         accumulation: Accumulation::new(size, &recipe),
         recipe,
+        record: None,
         pending: None,
     }
 }

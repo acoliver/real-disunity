@@ -19,8 +19,11 @@ impl<'a> RetainedEventHost<'a> {
 
 impl RetainedEventHost<'_> {
     /// Takes the capture record associated with `id` during its capture event.
-    pub fn take_capture_record(&mut self, _id: u64) -> Option<Box<dyn std::any::Any + Send>> {
-        None
+    pub fn take_capture_record(&mut self, id: u64) -> Option<Box<dyn std::any::Any + Send>> {
+        if self.host.capture_record.as_ref()?.0 != id {
+            return None;
+        }
+        self.host.capture_record.take().map(|(_, record)| record)
     }
 
     /// Returns the published retained camera and the CPU scene's effects. During

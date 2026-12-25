@@ -77,8 +77,10 @@ impl Session<'_> {
             .drawable_events
             .pop_front()
             .or_else(|| {
-                self.host.capture_events.pop_front().map(|capture| {
+                self.host.capture_events.pop_front().map(|mut capture| {
                     self.host.capture_counts.undelivered -= 1;
+                    self.host.capture_record =
+                        capture.record.take().map(|record| (capture.id, record));
                     capture.into_event()
                 })
             })
@@ -100,6 +102,9 @@ impl Session<'_> {
         }
         while let Some(event) = self.take_notification() {
             let result = self.notify(&event);
+            if matches!(event, RetainedEvent::Capture { .. }) {
+                self.host.capture_record = None;
+            }
             if let Err(error) = result {
                 if !self.closed {
                     return Err(ViewerError::Driver(error));

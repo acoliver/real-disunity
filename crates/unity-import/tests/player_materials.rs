@@ -16,7 +16,7 @@ use worldrunner_unity_serialized::{
     ClassId,
     object::PPtr,
     script_data::{FieldType, ScriptField, ScriptLayouts, ScriptType},
-    write::ObjectWriter,
+    write::{ObjectData, ObjectWriter},
 };
 
 #[path = "support/renderer_bytes.rs"]
@@ -162,6 +162,66 @@ fn resource_manager() -> Vec<u8> {
 /// A player whose container lists a material, a material that does not decode, a script asset
 /// that references both and a prefab whose renderers reference the first, one the container
 /// does not list (without a shader, with a texture the player does not hold) and the broken one.
+fn planned_resource_objects(
+    slots: &[(&str, PPtr)],
+    renderer_materials: &[PPtr],
+) -> Vec<ObjectData> {
+    vec![
+        object(&TYPES, 2, ClassId::SHADER, lit()),
+        object(&TYPES, 3, ClassId::TEXTURE_2D, texture()),
+        object(
+            &TYPES,
+            4,
+            ClassId::MONO_BEHAVIOUR,
+            behaviour(&[ptr(0, 10), ptr(0, 10), ptr(0, 11)]),
+        ),
+        object(&TYPES, 6, ClassId::MONO_SCRIPT, script()),
+        object(
+            &TYPES,
+            10,
+            ClassId::MATERIAL,
+            material("Lit", ptr(0, 2), slots),
+        ),
+        object(&TYPES, 11, ClassId::MATERIAL, broken()),
+        object(
+            &TYPES,
+            12,
+            ClassId::MATERIAL,
+            material("Bare", ptr(0, 0), &[("_Detail", ptr(0, 77))]),
+        ),
+        object(
+            &TYPES,
+            20,
+            ClassId::GAME_OBJECT,
+            game_object("Rock", &[ptr(0, 21), ptr(0, 23), ptr(0, 22), ptr(0, 24)]),
+        ),
+        object(
+            &TYPES,
+            21,
+            ClassId::TRANSFORM,
+            transform(20, ptr(0, 0), &[]),
+        ),
+        object(
+            &TYPES,
+            22,
+            ClassId::MESH_RENDERER,
+            mesh_renderer_bytes(20, &distinct(), renderer_materials),
+        ),
+        object(
+            &TYPES,
+            23,
+            ClassId::MESH_FILTER,
+            filter_bytes(20, ptr(0, 0)),
+        ),
+        object(
+            &TYPES,
+            24,
+            ClassId::SKINNED_MESH_RENDERER,
+            skinned_bytes(20, &distinct(), ptr(0, 0), &[ptr(0, 11)], &Rig::default()),
+        ),
+    ]
+}
+
 fn planned_resources() -> (tempfile::TempDir, ResourcesPlan) {
     let dir = tempfile::tempdir().unwrap();
     write_file(
@@ -184,60 +244,7 @@ fn planned_resources() -> (tempfile::TempDir, ResourcesPlan) {
         "resources.assets",
         &TYPES,
         Some([7; 16]),
-        vec![
-            object(&TYPES, 2, ClassId::SHADER, lit()),
-            object(&TYPES, 3, ClassId::TEXTURE_2D, texture()),
-            object(
-                &TYPES,
-                4,
-                ClassId::MONO_BEHAVIOUR,
-                behaviour(&[ptr(0, 10), ptr(0, 10), ptr(0, 11)]),
-            ),
-            object(&TYPES, 6, ClassId::MONO_SCRIPT, script()),
-            object(
-                &TYPES,
-                10,
-                ClassId::MATERIAL,
-                material("Lit", ptr(0, 2), &slots),
-            ),
-            object(&TYPES, 11, ClassId::MATERIAL, broken()),
-            object(
-                &TYPES,
-                12,
-                ClassId::MATERIAL,
-                material("Bare", ptr(0, 0), &[("_Detail", ptr(0, 77))]),
-            ),
-            object(
-                &TYPES,
-                20,
-                ClassId::GAME_OBJECT,
-                game_object("Rock", &[ptr(0, 21), ptr(0, 23), ptr(0, 22), ptr(0, 24)]),
-            ),
-            object(
-                &TYPES,
-                21,
-                ClassId::TRANSFORM,
-                transform(20, ptr(0, 0), &[]),
-            ),
-            object(
-                &TYPES,
-                22,
-                ClassId::MESH_RENDERER,
-                mesh_renderer_bytes(20, &distinct(), &renderer_materials),
-            ),
-            object(
-                &TYPES,
-                23,
-                ClassId::MESH_FILTER,
-                filter_bytes(20, ptr(0, 0)),
-            ),
-            object(
-                &TYPES,
-                24,
-                ClassId::SKINNED_MESH_RENDERER,
-                skinned_bytes(20, &distinct(), ptr(0, 0), &[ptr(0, 11)], &Rig::default()),
-            ),
-        ],
+        planned_resource_objects(&slots, &renderer_materials),
         &[],
     );
     let plan = plan_player_resources(dir.path(), &layouts(), &dir.path().join("out")).unwrap();

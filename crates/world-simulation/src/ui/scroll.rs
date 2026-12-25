@@ -106,7 +106,7 @@ impl UiLayoutRules {
         let delta = match wheel {
             PointerWheel::Lines(v) => DVec2::from(v).as_vec2() * f32::from(scroll.line_step),
             PointerWheel::Pixels(v) => {
-                let corners = view.screen_corners.expect("screen scroll viewport");
+                let corners = view.screen_corners.ok_or(UiError::InvalidRect)?;
                 DVec2::from(v).as_vec2() * view.size
                     / Vec2::new(
                         (corners[1] - corners[0]).length(),

@@ -206,7 +206,7 @@ impl GameFeatureFactory for SnapGame {
         self.plan.replaces
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         declarations().to_vec()
     }
 

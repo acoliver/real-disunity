@@ -15,7 +15,7 @@ use worldrunner_render_program::unity::offscreen::frame::{
     ChannelFormat, Mesh, MeshChannel, MeshIndices, OffscreenFrame, SubMesh,
 };
 use worldrunner_render_program::unity::offscreen::{
-    BuildMetrics, BuildOffer, OffscreenError, OffscreenOperations, OffscreenState, Refusal,
+    BuildMetrics, BuildOffer, OffscreenError, OffscreenOperations, OffscreenState,
 };
 use worldrunner_world_simulation::graphics::{
     ComputeBufferId, ShaderId as WorldShaderId, WorldShader,
@@ -216,20 +216,8 @@ impl OffscreenAdapter {
         let mut notes = Report::default();
         let (mut available, wanted) =
             self.register_frame_assets(&work, assets, gpu, &mut notes, inputs.settling);
-        available.default_textures = self.defaults.clone();
-        available.test_variants = inputs.probe && !self.variants_made;
-        available.buffers.clone_from(inputs.buffers);
-        available.float32_filterable = gpu
-            .runtime
-            .device()
-            .features()
-            .contains(wgpu::Features::FLOAT32_FILTERABLE);
-        available.indirect_draws = gpu.runtime.supports_indirect_draws();
-        if !self.blit_mesh {
-            let blit = gpu.state.set_mesh(gpu.runtime, BLIT_MESH, &blit_mesh());
-            self.blit_mesh = blit.is_ok();
-        }
-        let mut adapted = adapt_retained(
+        self.configure_available(&mut available, gpu, inputs);
+        let adapted = adapt_retained(
             work,
             FrameAssets::resident(&available, &self.residency, &wanted),
             &self.settings,
@@ -271,11 +259,36 @@ impl OffscreenAdapter {
                 adapted.report.agreements,
             )
         });
+        self.finish_frame(adapted, notes)
+    }
+
+    fn finish_frame(&mut self, mut adapted: Adapted, notes: Report) -> Adapted {
         for spec in &adapted.frame.render_textures {
             self.targets.insert(spec.id, self.epoch);
         }
         adapted.report.absorb_failures(notes);
         adapted
+    }
+
+    fn configure_available(
+        &mut self,
+        available: &mut Available,
+        gpu: &mut Gpu<'_>,
+        inputs: AdaptInputs<'_>,
+    ) {
+        available.default_textures.clone_from(&self.defaults);
+        available.test_variants = inputs.probe && !self.variants_made;
+        available.buffers.clone_from(inputs.buffers);
+        available.float32_filterable = gpu
+            .runtime
+            .device()
+            .features()
+            .contains(wgpu::Features::FLOAT32_FILTERABLE);
+        available.indirect_draws = gpu.runtime.supports_indirect_draws();
+        if !self.blit_mesh {
+            let blit = gpu.state.set_mesh(gpu.runtime, BLIT_MESH, &blit_mesh());
+            self.blit_mesh = blit.is_ok();
+        }
     }
 
     fn register_frame_assets(
@@ -564,9 +577,11 @@ pub(super) fn build_for(
         Err(first) => {
             let refused = Refused {
                 cause: cause.unwrap_or_else(|| first.error.to_string()),
-                first,
-                offer,
-                metrics: metrics.as_ref(),
+                build: isolation::RefusedBuild {
+                    first,
+                    offer,
+                    metrics: metrics.as_ref(),
+                },
             };
             let rebuilt = rebuild_keeping_snapshot_copies(state, runtime, arena, adapted, refused);
             adapted.report.phases.build += started.elapsed();
@@ -591,11 +606,10 @@ pub(super) fn build_for(
 
 /// A build of the whole frame that the state refused, with what builds the frame again.
 struct Refused<'a> {
-    first: Refusal,
-    /// The error that refused the frame first, which `first` is when the frame was built once.
+    build: isolation::RefusedBuild<'a>,
+    /// The error that refused the frame first, which `build.first` is when the frame was built
+    /// once.
     cause: String,
-    offer: BuildOffer<'a>,
-    metrics: Option<&'a BuildMetrics>,
 }
 
 /// Builds the frame again without the parts the state refuses. A frame that loses a texture
@@ -609,15 +623,8 @@ fn rebuild_keeping_snapshot_copies(
     refused: Refused<'_>,
 ) -> Result<OffscreenOperations, OffscreenError> {
     let copies = snapshot_copy_count(&adapted.frame);
-    let operations = isolation::rebuild_without_unusable_parts(
-        state,
-        runtime,
-        arena,
-        adapted,
-        refused.first,
-        refused.offer,
-        refused.metrics,
-    )?;
+    let operations =
+        isolation::rebuild_without_unusable_parts(state, runtime, arena, adapted, refused.build)?;
     if snapshot_copy_count(&adapted.frame) != copies {
         return Err(OffscreenError::Refused(format!(
             "a drained camera list's texture snapshot could not be recorded after {}",

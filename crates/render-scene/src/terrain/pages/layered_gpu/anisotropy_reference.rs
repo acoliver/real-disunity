@@ -71,7 +71,7 @@ impl Reference {
         let SceneTexture::Texels { bytes, .. } = &mut texture else {
             unreachable!();
         };
-        for pixel in bytes.chunks_exact_mut(4) {
+        for pixel in std::sync::Arc::make_mut(bytes).chunks_exact_mut(4) {
             pixel.copy_from_slice(&value);
         }
         texture

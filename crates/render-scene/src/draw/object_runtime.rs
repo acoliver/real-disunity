@@ -29,13 +29,16 @@ use worldrunner_render_program::runtime::{PassCommands, PreparedPipeline};
 
 use super::compaction::SelectionView;
 use super::lod_material::{BoundState, Draw, DrawSink};
+use super::mesh_arena::GpuMesh;
 use super::{DrawnObjects, ObjectDraws, SceneGpu, ShadowCascade};
 use crate::object::layout::{GeometryLayout, vertex_layout};
 use crate::object::prepared::PreparedObjects;
 use crate::object::prepared::declared::DeclaredPair;
+use crate::object::prepared::declared::DeclaredUnpackBinding;
 use crate::object::program::Context;
 use grouping::{BufferTable, GroupKey, Grouping, grouped};
 
+pub(super) mod declared_groups;
 mod grouping;
 mod record;
 mod transparent;
@@ -165,6 +168,7 @@ impl<P: PassCommands + ?Sized> PassCommands for Elided<'_, P> {
 pub(super) struct PreparedSink<'a, P: ?Sized> {
     recorder: Recorder<'a, P>,
     scratch: &'a mut SinkScratch,
+    groups: Option<(&'a [GpuMesh], glam::Mat4, &'a [usize])>,
 }
 
 /// What a sink fills while it holds a pass's draws, which the scene keeps between passes so that
@@ -278,6 +282,8 @@ struct Recorder<'a, P: ?Sized> {
     transparent: bool,
     state: BoundState,
     current: Option<Arc<PreparedPipeline>>,
+    /// The set 3 binding of the declared pipeline in `current`.
+    unpack: DeclaredUnpackBinding,
     failure: Option<worldrunner_render_program::error::ProgramError>,
     /// Sends pipeline index `i` to the pipeline of key `i ^ mask`, as the capture tests do for
     /// the keys no material reaches.
@@ -307,12 +313,24 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
                 state: BoundState::default(),
                 transparent: false,
                 current: None,
+                unpack: DeclaredUnpackBinding::NotRequired,
                 failure: None,
                 #[cfg(test)]
                 mask: 0,
             },
             scratch,
+            groups: None,
         }
+    }
+
+    pub(super) fn with_groups(
+        mut self,
+        meshes: &'a [GpuMesh],
+        view_projection: glam::Mat4,
+        pipeline_indices: &'a [usize],
+    ) -> Self {
+        self.groups = Some((meshes, view_projection, pipeline_indices));
+        self
     }
 
     /// Records the draws the sink holds, those that share a pipeline, then a material, then
@@ -391,7 +409,20 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
                 );
             }
         }
+        self.record_after_held()
+    }
+
+    /// Lets the held draws go and records the registered groups after them.
+    fn record_after_held(&mut self) -> Result<(), worldrunner_render_program::error::ProgramError> {
         self.scratch.clear();
+        if let Some((meshes, view_projection, pipeline_indices)) = self.groups {
+            declared_groups::record_registered_groups(
+                &mut self.recorder,
+                meshes,
+                view_projection,
+                pipeline_indices,
+            );
+        }
         self.recorder.failure.take().map_or(Ok(()), Err)
     }
 }
@@ -530,7 +561,16 @@ impl SceneGpu {
     ) -> Result<DrawnObjects, worldrunner_render_post::FrameError> {
         let view = self.begin_objects(pass, frame_group, None);
         let mut scratch = self.sink_scratch.take();
-        let mut sink = PreparedSink::new(pass, &self.objects, context, &mut scratch);
+        let sink = PreparedSink::new(pass, &self.objects, context, &mut scratch);
+        let mut sink = if context.is_gbuffer() {
+            sink.with_groups(
+                &self.meshes,
+                view.frame.view_projection,
+                &self.instances.pipelines,
+            )
+        } else {
+            sink
+        };
         let objects = self.record_stock_selection(
             &mut sink,
             SelectionView {

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use worldrunner_render_program::unity::offscreen::frame::GlobalState;
 use worldrunner_world_simulation::graphics::{
-    GlobalShaderState, GraphicsSnapshot, SharedSection, TextureRef, WorldLight,
+    GraphicsSnapshot, TextureRef, WorldLight,
     environment::{Environment, Reflection},
 };
 
@@ -22,7 +22,7 @@ pub(super) struct GlobalCache {
 }
 
 struct Initial {
-    global: SharedSection<Option<GlobalShaderState>>,
+    global_revision: Option<u64>,
     environment: Environment,
     lights: Vec<WorldLight>,
     supplied: Vec<SuppliedGlobal>,
@@ -38,16 +38,17 @@ impl GlobalCache {
         snapshot: &GraphicsSnapshot,
         settings: &Settings,
         textures: &mut Textures<'_>,
+        revision: u64,
     ) -> (ReflectionCube, bool) {
         let rebuild = self.entry.as_ref().is_none_or(|held| {
-            !held.same_globals(snapshot)
+            held.global_revision != snapshot.global.as_ref().map(|global| global.generation)
                 || held.environment != *snapshot.environment
                 || held.lights != *snapshot.lights
                 || held.supplied != settings.supplied
                 || !revisions(snapshot, textures.stored).eq(held.textures.iter().copied())
         });
         if rebuild {
-            self.entry = Some(Initial::map(snapshot, settings, textures));
+            self.entry = Some(Initial::map(snapshot, settings, textures, revision));
         }
         let held = self.entry.as_ref().expect("initial globals were resolved");
         textures.apply_notes(&held.notes);
@@ -64,20 +65,12 @@ impl GlobalCache {
 }
 
 impl Initial {
-    // Direct writes advance the generation even for identical values. A clear can also
-    // change the starting properties without changing the starting generation.
-    fn same_globals(&self, snapshot: &GraphicsSnapshot) -> bool {
-        self.global.ptr_eq(&snapshot.global)
-            || match (self.global.as_ref(), snapshot.global.as_ref()) {
-                (Some(a), Some(b)) => {
-                    a.keywords == b.keywords && a.properties.same_bits(&b.properties)
-                }
-                (None, None) => true,
-                _ => false,
-            }
-    }
-
-    fn map(snapshot: &GraphicsSnapshot, settings: &Settings, textures: &Textures<'_>) -> Self {
+    fn map(
+        snapshot: &GraphicsSnapshot,
+        settings: &Settings,
+        textures: &Textures<'_>,
+        revision: u64,
+    ) -> Self {
         let mut local = textures.without_notes();
         let mut values = snapshot
             .global
@@ -94,12 +87,16 @@ impl Initial {
             .as_ref()
             .map_or_else(Vec::new, |global| global.keywords.clone());
         Self {
-            global: snapshot.global.clone(),
+            global_revision: snapshot.global.as_ref().map(|global| global.generation),
             environment: (*snapshot.environment).clone(),
             lights: (*snapshot.lights).clone(),
             supplied: settings.supplied.clone(),
             textures: revisions(snapshot, textures.stored).collect(),
-            state: Arc::new(GlobalState { values, keywords }),
+            state: Arc::new(GlobalState {
+                revision,
+                values,
+                keywords,
+            }),
             reflection,
             notes: local.into_notes(),
         }

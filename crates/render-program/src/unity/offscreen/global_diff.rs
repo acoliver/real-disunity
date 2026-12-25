@@ -37,6 +37,30 @@ pub(super) struct GlobalDiff {
 }
 
 impl GlobalDiff {
+    /// Whether the two states hold the same globals. Names every set, so a new kind must be added.
+    pub(super) fn is_empty(&self) -> bool {
+        let Self {
+            keywords,
+            values,
+            presence,
+            textures,
+            texel_textures,
+            none_textures,
+            buffers,
+        } = self;
+        [
+            keywords,
+            values,
+            presence,
+            textures,
+            texel_textures,
+            none_textures,
+            buffers,
+        ]
+        .into_iter()
+        .all(BTreeSet::is_empty)
+    }
+
     /// Records `name` as differing in `kind`.
     fn record(&mut self, name: &str, kind: Kind) {
         match kind {

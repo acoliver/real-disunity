@@ -357,7 +357,7 @@ impl World {
         }
         // The record follows the ordered globals, so the set is keyed by the record's own index.
         let record = self.graphics.offscreen.len() + ordered.len();
-        self.capture_render_set(&work, record);
+        self.capture_render_set(&work, record)?;
         self.note_handle(&work);
         self.graphics.direct_writes.clear();
         self.graphics.offscreen.extend(ordered);
@@ -424,35 +424,14 @@ impl World {
                 target,
                 material,
                 pass,
-            } => {
-                self.check_work_texture(source)?;
-                self.check_work_target(target, 0)?;
-                if let Some(material) = material {
-                    self.material(*material)?;
-                }
-                if *pass < -1 {
-                    return Err(GraphicsError::InvalidOffscreen.into());
-                }
-                Ok(())
-            }
+            } => self.check_blit(source, target, *material, *pass),
             OffscreenWork::CopyTexture {
                 source,
                 source_mip,
                 target,
                 target_mip,
                 ..
-            } => {
-                self.check_work_texture(source)?;
-                self.check_work_target(target, *target_mip)?;
-                match source {
-                    TextureRef::Render(id) => self.check_mip(*id, *source_mip),
-                    TextureRef::Asset(_)
-                    | TextureRef::None
-                    | TextureRef::Unsent
-                    | TextureRef::Global(_)
-                    | TextureRef::Temporary(_) => Ok(()),
-                }
-            }
+            } => self.check_copy(source, *source_mip, target, *target_mip),
             OffscreenWork::Dispatch {
                 shader,
                 kernel,
@@ -484,6 +463,43 @@ impl World {
             _ => self
                 .check_command(work)
                 .and_then(|()| self.check_context(work)),
+        }
+    }
+
+    fn check_blit(
+        &self,
+        source: &TextureRef,
+        target: &TargetRef,
+        material: Option<MaterialId>,
+        pass: i32,
+    ) -> Result<(), WorldError> {
+        self.check_work_texture(source)?;
+        self.check_work_target(target, 0)?;
+        if let Some(material) = material {
+            self.material(material)?;
+        }
+        if pass < -1 {
+            return Err(GraphicsError::InvalidOffscreen.into());
+        }
+        Ok(())
+    }
+
+    fn check_copy(
+        &self,
+        source: &TextureRef,
+        source_mip: u32,
+        target: &TargetRef,
+        target_mip: u32,
+    ) -> Result<(), WorldError> {
+        self.check_work_texture(source)?;
+        self.check_work_target(target, target_mip)?;
+        match source {
+            TextureRef::Render(id) => self.check_mip(*id, source_mip),
+            TextureRef::Asset(_)
+            | TextureRef::None
+            | TextureRef::Unsent
+            | TextureRef::Global(_)
+            | TextureRef::Temporary(_) => Ok(()),
         }
     }
 

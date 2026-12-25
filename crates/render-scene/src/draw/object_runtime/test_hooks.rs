@@ -3,8 +3,17 @@
 use super::*;
 
 impl SceneGpu {
+    /// Identities of game programs installed for each declared format, for refusal tests.
+    pub(crate) fn installed_programs_for_test(&self) -> std::collections::BTreeMap<u16, usize> {
+        self.objects.installed_programs()
+    }
+
     pub(crate) fn take_declared_indirect_draw_for_test() -> bool {
         super::record::take_declared_indirect_draw_for_test()
+    }
+
+    pub(crate) fn take_declared_draw_count_for_test() -> usize {
+        super::record::take_declared_draw_count_for_test()
     }
 
     /// The group the object draws bind at set 0, for tests that record the objects into pass

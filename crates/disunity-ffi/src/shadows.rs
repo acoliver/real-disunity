@@ -111,19 +111,25 @@ pub unsafe extern "C" fn disunity_shadow_query(
     if request.is_null() || matrices.is_null() || result.is_null() || output.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `request` is readable for one value, and the check above rejects null.
     let request = unsafe { *request };
     let count = request.caster_count as usize;
     if count > 0 && casters.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `matrices` is readable for 32 floats, and the check above rejects null.
     let matrices = unsafe { std::slice::from_raw_parts(matrices, 32) };
     let casters: &[DisunityShadowCaster] = if count == 0 {
         &[]
     } else {
+        // SAFETY: The caller guarantees `casters` is readable for `caster_count` records, and the check above
+        // rejects null for a nonzero count.
         unsafe { std::slice::from_raw_parts(casters, count) }
     };
     match answer(&request, matrices, casters) {
         Ok(answer) => {
+            // SAFETY: The caller guarantees `result` is writable for one record and `output` for
+            // `SHADOW_OUTPUT_FLOATS` floats, and the check above rejects null.
             unsafe {
                 *result = answer.result;
                 std::ptr::copy_nonoverlapping(answer.output.as_ptr(), output, SHADOW_OUTPUT_FLOATS);

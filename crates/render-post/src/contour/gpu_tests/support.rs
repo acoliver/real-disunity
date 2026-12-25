@@ -92,12 +92,12 @@ impl Rig {
             .unwrap();
     }
 
-    pub fn write_ids(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, two: bool) {
+    fn id_pipeline(&self, device: &wgpu::Device, two: bool) -> wgpu::RenderPipeline {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("synthetic contour quad IDs"),
             source: wgpu::ShaderSource::Wgsl(include_str!("ids.wgsl").into()),
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("sample-frequency integer fixture"),
             layout: None,
             vertex: wgpu::VertexState {
@@ -135,7 +135,11 @@ impl Rig {
             },
             multiview_mask: None,
             cache: None,
-        });
+        })
+    }
+
+    pub fn write_ids(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, two: bool) {
+        let pipeline = self.id_pipeline(device, two);
         let authority = crate::test_authority(queue);
         let mut encoder = authority.begin(device).unwrap();
         let view = self

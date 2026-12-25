@@ -41,10 +41,15 @@ pub fn build(terrain: &SceneTerrain, chunk: TerrainChunk) -> Result<TerrainMesh,
     ];
     for edge in edges {
         for pair in edge.windows(2) {
-            append_skirt(&mut mesh, pair[0], pair[1], bottom);
+            append_skirt(&mut mesh, pair[0], pair[1], bottom, width, height)?;
         }
     }
-    mesh.index_count = u32::try_from(mesh.indices.len() / size_of::<u32>()).expect("bounded chunk");
+    mesh.index_count = u32::try_from(mesh.indices.len() / size_of::<u32>()).map_err(|_| {
+        TerrainError::GridTooLarge {
+            columns: width,
+            rows: height,
+        }
+    })?;
     Ok(mesh)
 }
 fn validate(terrain: &SceneTerrain, chunk: TerrainChunk) -> Result<(), TerrainError> {
@@ -57,9 +62,9 @@ fn validate(terrain: &SceneTerrain, chunk: TerrainChunk) -> Result<(), TerrainEr
     }
     let intervals = |axis: usize| {
         let span = chunk.maximum[axis] - chunk.minimum[axis];
-        usize::try_from(span.div_ceil(chunk.stride)).expect("valid terrain interval count")
+        usize::try_from(span.div_ceil(chunk.stride)).map_err(|_| TerrainError::InvalidChunk)
     };
-    let (width, height) = (intervals(0), intervals(1));
+    let (width, height) = (intervals(0)?, intervals(1)?);
     let (columns, rows) = (width + 1, height + 1);
     let too_large = TerrainError::GridTooLarge { columns, rows };
     let edges = width
@@ -101,18 +106,29 @@ fn samples(minimum: u32, maximum: u32, stride: u32) -> Vec<u32> {
         .map(|v| v + minimum)
         .collect()
 }
-fn append_skirt(mesh: &mut TerrainMesh, a: usize, b: usize, bottom: f32) {
-    let base = u32::try_from(mesh.vertices.len() / VERTEX_BYTES).expect("bounded chunk");
+fn append_skirt(
+    mesh: &mut TerrainMesh,
+    a: usize,
+    b: usize,
+    bottom: f32,
+    columns: usize,
+    rows: usize,
+) -> Result<(), TerrainError> {
+    let too_large = || TerrainError::GridTooLarge { columns, rows };
+    let base = u32::try_from(mesh.vertices.len() / VERTEX_BYTES).map_err(|_| too_large())?;
+    let a_index = u32::try_from(a).map_err(|_| too_large())?;
+    let b_index = u32::try_from(b).map_err(|_| too_large())?;
+    let next = base.checked_add(1).ok_or_else(too_large)?;
+    let indices: [u32; SKIRT_INDICES] = [
+        a_index, base, b_index, b_index, base, next, b_index, base, a_index, next, base, b_index,
+    ];
     for index in [a, b] {
         let mut vertex = mesh.vertices[index * VERTEX_BYTES..(index + 1) * VERTEX_BYTES].to_vec();
         vertex[8..12].copy_from_slice(&bottom.to_le_bytes());
         mesh.vertices.extend(vertex);
     }
-    let a = u32::try_from(a).expect("bounded chunk");
-    let b = u32::try_from(b).expect("bounded chunk");
-    let indices: [u32; SKIRT_INDICES] =
-        [a, base, b, b, base, base + 1, b, base, a, base + 1, base, b];
     for index in indices {
         mesh.indices.extend_from_slice(&index.to_le_bytes());
     }
+    Ok(())
 }

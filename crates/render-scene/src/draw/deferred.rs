@@ -21,6 +21,7 @@ const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeferredRoute {
     targets: Vec<(&'static str, wgpu::TextureFormat)>,
+    depth: Option<&'static str>,
     lighting: Option<LightingStage>,
     lighting_vertex: Option<LightingStage>,
     lighting_imports: ImportTable,
@@ -43,10 +44,25 @@ impl DeferredRoute {
         assert!(!targets.is_empty(), "a G-buffer has at least one target");
         Self {
             targets,
+            depth: None,
             lighting: None,
             lighting_vertex: None,
             lighting_imports: ImportTable::new(),
         }
+    }
+
+    /// Names the G-buffer depth so game passes can borrow it as their depth target.
+    ///
+    /// A game declares a `Depth32Float` target of this name. The G-buffer pass loads what a game
+    /// pass before it wrote there, and clears the depth otherwise.
+    #[must_use]
+    pub fn with_depth_target(mut self, name: &'static str) -> Self {
+        assert!(
+            self.targets.iter().all(|(color, _)| *color != name),
+            "deferred route depth name must differ from every colour target"
+        );
+        self.depth = Some(name);
+        self
     }
 
     /// Adds the game's fragment stage for lighting the G-buffer targets.
@@ -102,7 +118,11 @@ impl DeferredRoute {
     /// The declared G-buffer targets, in location order, for a game inventory that borrows
     /// them: the names and formats only, without the textures a frame plans.
     pub(crate) fn declarations(&self) -> Vec<(&'static str, wgpu::TextureFormat)> {
-        self.targets.clone()
+        let mut declarations = self.targets.clone();
+        if let Some(name) = self.depth {
+            declarations.push((name, DEPTH_FORMAT));
+        }
+        declarations
     }
 
     /// A fresh shared slot for this route and the handle a renderer generation borrows
@@ -148,6 +168,10 @@ impl Targets {
     pub(crate) fn colors(&self) -> Vec<AttachmentView> {
         self.colors.iter().map(|(view, _)| view.clone()).collect()
     }
+
+    pub(crate) fn depth(&self) -> AttachmentView {
+        self.depth.0.clone()
+    }
 }
 
 impl Targets {
@@ -190,7 +214,11 @@ impl Targets {
                 .iter()
                 .map(|&(name, format)| target(name, format, sampled))
                 .collect::<Result<_, _>>()?,
-            depth: target("deferred G-buffer depth", DEPTH_FORMAT, sampled)?,
+            depth: target(
+                route.depth.unwrap_or("deferred G-buffer depth"),
+                DEPTH_FORMAT,
+                sampled,
+            )?,
         })
     }
 
@@ -388,6 +416,7 @@ impl Deferred {
                 .iter()
                 .find(|(view, _)| view.resource().name == name)
                 .map(|(view, _)| view.clone())
+                .or_else(|| (self.route.depth == Some(name)).then(|| targets.depth()))
         })
     }
 
@@ -400,6 +429,7 @@ impl Deferred {
                 .iter()
                 .find(|(view, _)| view.resource().name == name)
                 .map(|(_, texture)| (**texture).clone())
+                .or_else(|| (self.route.depth == Some(name)).then(|| (*targets.depth.1).clone()))
         })
     }
 }
@@ -523,8 +553,26 @@ impl super::SceneGpu {
         Ok(())
     }
 
-    /// Prepares the game pipelines the G-buffer pass draws with, for the camera's `pipelines`,
-    /// when the scene has a deferred route.
+    /// Prepares every registered group's G-buffer pipeline before the pass opens.
+    ///
+    /// # Errors
+    /// Returns a feature-preparation error when a group's pipeline cannot be prepared.
+    pub(crate) fn prepare_gbuffer_groups(
+        &self,
+        pipelines: &crate::renderer::ScenePipelines,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        let Some(deferred) = &self.deferred else {
+            return Ok(());
+        };
+        let context = pipelines.object_context().gbuffer(&deferred.formats());
+        super::object_runtime::declared_groups::prepare_registered_group_pipelines(
+            &self.objects,
+            &context,
+            &self.instances.pipelines,
+        )
+    }
+
+    /// Prepares the game pipelines the G-buffer pass draws with before the pass opens.
     ///
     /// # Errors
     /// Fails when the runtime refuses a game's program, set or pipeline.

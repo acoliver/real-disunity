@@ -294,8 +294,7 @@ fn the_shader_defaults_fill_what_the_material_leaves_unset_and_never_what_it_set
     assert_eq!(filled, expected);
 }
 
-#[test]
-fn a_frame_gives_each_material_a_fallback_layer_of_its_texture_scales_and_shader_defaults() {
+fn frame_with_fallback_defaults() -> super::super::frame::Adapted {
     let mut world = world();
     let blit = shader(&mut world, "blit");
     let material_id = material(&mut world, blit);
@@ -335,7 +334,12 @@ fn a_frame_gives_each_material_a_fallback_layer_of_its_texture_scales_and_shader
         };
     }
     let settings = Settings::default();
-    let adapted = adapt(&snapshot, &available, &settings);
+    adapt(&snapshot, &available, &settings)
+}
+
+#[test]
+fn a_frame_gives_each_material_a_fallback_layer_of_its_texture_scales_and_shader_defaults() {
+    let adapted = frame_with_fallback_defaults();
     assert!(matches!(
         adapted.frame.records.as_slice(),
         [Record::Blit { .. }]

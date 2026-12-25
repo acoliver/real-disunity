@@ -632,7 +632,7 @@ impl GameFeatureFactory for WorkGame {
         "transfer and readback"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![
             TargetDeclaration::new(
                 FLOAT,

@@ -226,7 +226,6 @@ impl XbrUpscale {
 /// # Panics
 /// When `source` is not `width * height * 4` bytes, an extent is zero, or
 /// `factor` is outside [`XBR_FACTORS`].
-#[allow(clippy::many_single_char_names)]
 pub fn xbr_scale(source: &[u8], width: usize, height: usize, factor: u32) -> Vec<u8> {
     assert!(width > 0 && height > 0, "empty xBR source");
     assert_eq!(source.len(), width * height * 4, "xBR source size");
@@ -234,12 +233,10 @@ pub fn xbr_scale(source: &[u8], width: usize, height: usize, factor: u32) -> Vec
         XBR_FACTORS.contains(&factor),
         "unsupported xBR factor {factor}"
     );
-    let w = i32::try_from(width).expect("xBR width fits i32");
-    let h = i32::try_from(height).expect("xBR height fits i32");
-    let n = i32::try_from(factor).expect("xBR factor fits i32");
-    let fetch = |x: i32, y: i32| {
-        let x = x.clamp(0, w - 1).unsigned_abs() as usize;
-        let y = y.clamp(0, h - 1).unsigned_abs() as usize;
+    let n = factor.cast_signed();
+    let fetch = |[x, y]: [usize; 2], [dx, dy]: [isize; 2]| {
+        let x = x.saturating_add_signed(dx).min(width - 1);
+        let y = y.saturating_add_signed(dy).min(height - 1);
         let at = (y * width + x) * 4;
         [
             i32::from(source[at]),
@@ -248,10 +245,14 @@ pub fn xbr_scale(source: &[u8], width: usize, height: usize, factor: u32) -> Vec
         ]
     };
     let mut out = Vec::with_capacity(source.len() * (factor * factor) as usize);
-    for oy in 0..h * n {
-        for ox in 0..w * n {
-            let rgb = xbr_texel(&fetch, [ox / n, oy / n], [ox % n, oy % n], n);
-            out.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+    for source_y in 0..height {
+        for sub_y in 0..n {
+            for source_x in 0..width {
+                for sub_x in 0..n {
+                    let rgb = xbr_texel(&fetch, [source_x, source_y], [sub_x, sub_y], n);
+                    out.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
+                }
+            }
         }
     }
     out
@@ -270,14 +271,28 @@ const LV2_COEFFICIENT: i32 = 2;
 
 // Line coefficients doubled (A, B) and quadrupled (C) so they are integers.
 const A2: Lanes = [2, -2, -2, 2];
-const B2_45: Lanes = [2, 2, -2, -2];
-const C4_45: Lanes = [6, 2, -2, 2];
-const B2_30: Lanes = [1, 4, -1, -4];
-const C4_30: Lanes = [4, 4, -2, 0];
-const INV_30: Lanes = [2, 1, 2, 1];
-const B2_60: Lanes = [4, 1, -4, -1];
-const C4_60: Lanes = [8, 0, -4, 2];
-const INV_60: Lanes = [1, 2, 1, 2];
+
+struct Line {
+    b2: Lanes,
+    c4: Lanes,
+    inverse: Lanes,
+}
+
+const LINE_45: Line = Line {
+    b2: [2, 2, -2, -2],
+    c4: [6, 2, -2, 2],
+    inverse: [1; 4],
+};
+const LINE_30: Line = Line {
+    b2: [1, 4, -1, -4],
+    c4: [4, 4, -2, 0],
+    inverse: [2, 1, 2, 1],
+};
+const LINE_60: Line = Line {
+    b2: [4, 1, -4, -1],
+    c4: [8, 0, -4, 2],
+    inverse: [1, 2, 1, 2],
+};
 
 fn luma(c: [i32; 3]) -> i32 {
     c[0] * RGBW[0] + c[1] * RGBW[1] + c[2] * RGBW[2]
@@ -303,15 +318,24 @@ fn neq(a: Lanes, b: Lanes) -> Lanes {
     lanes(|j| 1 - eq(a, b)[j])
 }
 
-#[allow(clippy::too_many_arguments, clippy::many_single_char_names)]
-fn wd(a: Lanes, b: Lanes, c: Lanes, d: Lanes, e: Lanes, f: Lanes, g: Lanes, h: Lanes) -> Lanes {
-    lanes(|j| df(a, b)[j] + df(a, c)[j] + df(d, e)[j] + df(d, f)[j] + 4 * df(g, h)[j])
+fn wd(near: [Lanes; 3], far: [Lanes; 3], edge: [Lanes; 2]) -> Lanes {
+    lanes(|j| {
+        df(near[0], near[1])[j]
+            + df(near[0], near[2])[j]
+            + df(far[0], far[1])[j]
+            + df(far[0], far[2])[j]
+            + 4 * df(edge[0], edge[1])[j]
+    })
 }
 
-#[allow(clippy::many_single_char_names)]
 /// Blend weight in eighths for one line: `inv * (A2 a + B2 b) + 4 - inv * C4 n`.
-fn weight(b2: Lanes, c4: Lanes, inv: Lanes, extra: i32, a: i32, b: i32, n: i32) -> Lanes {
-    lanes(|j| (inv[j] * (A2[j] * a + b2[j] * b) + 4 - inv[j] * c4[j] * n - extra).clamp(0, 8))
+fn weight(line: &Line, extra: i32, [y, x]: [i32; 2], factor: i32) -> Lanes {
+    lanes(|j| {
+        (line.inverse[j] * (A2[j] * y + line.b2[j] * x) + 4
+            - line.inverse[j] * line.c4[j] * factor
+            - extra)
+            .clamp(0, 8)
+    })
 }
 
 /// `mix(mix(e, x, m1 / 8), y, m2 / 8)`, scaled by 64.
@@ -319,73 +343,101 @@ fn blend(e: [i32; 3], x: [i32; 3], m1: i32, y: [i32; 3], m2: i32) -> [i32; 3] {
     [0, 1, 2].map(|k| (e[k] * (8 - m1) + x[k] * m1) * (8 - m2) + y[k] * 8 * m2)
 }
 
-/// The output colour of sub-pixel `[kx, ky]` of source texel `[sx, sy]`.
+/// The texels around one source texel, and their lumas along the four edge directions.
 ///
-/// Bindings keep the shader's single-letter neighbourhood names (`A`..`I`
+/// Fields keep the shader's single-letter neighbourhood names (`A`..`I`
 /// around the centre `E`) so the two can be read side by side.
-#[allow(clippy::many_single_char_names, clippy::similar_names)]
-fn xbr_texel(
-    fetch: &impl Fn(i32, i32) -> [i32; 3],
-    [sx, sy]: [i32; 2],
-    [kx, ky]: [i32; 2],
-    n: i32,
-) -> [u8; 3] {
-    let p = |dx: i32, dy: i32| fetch(sx + dx, sy + dy);
-    let (a1, b1, c1) = (p(-1, -2), p(0, -2), p(1, -2));
-    let (pa, pb, pc) = (p(-1, -1), p(0, -1), p(1, -1));
-    let (pd, pe, pf) = (p(-1, 0), p(0, 0), p(1, 0));
-    let (pg, ph, pi) = (p(-1, 1), p(0, 1), p(1, 1));
-    let (g5, h5c, i5c) = (p(-1, 2), p(0, 2), p(1, 2));
-    let (a0, d0, g0) = (p(-2, -1), p(-2, 0), p(-2, 1));
-    let (c4, f4c, i4c) = (p(2, -1), p(2, 0), p(2, 1));
+struct Neighbourhood {
+    b: Lanes,
+    c: Lanes,
+    d: Lanes,
+    e: Lanes,
+    f: Lanes,
+    g: Lanes,
+    h: Lanes,
+    i: Lanes,
+    i4: Lanes,
+    i5: Lanes,
+    h5: Lanes,
+    f4: Lanes,
+    pb: [i32; 3],
+    pd: [i32; 3],
+    ph: [i32; 3],
+    pf: [i32; 3],
+    pe: [i32; 3],
+}
 
-    let b = [luma(pb), luma(pd), luma(ph), luma(pf)];
-    let c = [luma(pc), luma(pa), luma(pg), luma(pi)];
-    let d = [b[1], b[2], b[3], b[0]];
-    let e = [luma(pe); 4];
-    let f = [b[3], b[0], b[1], b[2]];
-    let g = [c[2], c[3], c[0], c[1]];
-    let h = [b[2], b[3], b[0], b[1]];
-    let i = [c[3], c[0], c[1], c[2]];
-    let i4 = [luma(i4c), luma(c1), luma(a0), luma(g5)];
-    let i5 = [luma(i5c), luma(c4), luma(a1), luma(g0)];
-    let h5 = [luma(h5c), luma(f4c), luma(b1), luma(d0)];
-    let f4 = [h5[1], h5[2], h5[3], h5[0]];
+impl Neighbourhood {
+    fn new(fetch: &impl Fn([usize; 2], [isize; 2]) -> [i32; 3], [sx, sy]: [usize; 2]) -> Self {
+        let p = |dx, dy| fetch([sx, sy], [dx, dy]);
+        let (a1, b1, c1) = (p(-1, -2), p(0, -2), p(1, -2));
+        let (pa, pb, pc) = (p(-1, -1), p(0, -1), p(1, -1));
+        let (pd, pe, pf) = (p(-1, 0), p(0, 0), p(1, 0));
+        let (pg, ph, pi) = (p(-1, 1), p(0, 1), p(1, 1));
+        let (g5, h5c, i5c) = (p(-1, 2), p(0, 2), p(1, 2));
+        let (a0, d0, g0) = (p(-2, -1), p(-2, 0), p(-2, 1));
+        let (c4, f4c, i4c) = (p(2, -1), p(2, 0), p(2, 1));
+        let b = [luma(pb), luma(pd), luma(ph), luma(pf)];
+        let c = [luma(pc), luma(pa), luma(pg), luma(pi)];
+        let h5 = [luma(h5c), luma(f4c), luma(b1), luma(d0)];
+        Self {
+            d: [b[1], b[2], b[3], b[0]],
+            e: [luma(pe); 4],
+            f: [b[3], b[0], b[1], b[2]],
+            g: [c[2], c[3], c[0], c[1]],
+            h: [b[2], b[3], b[0], b[1]],
+            i: [c[3], c[0], c[1], c[2]],
+            i4: [luma(i4c), luma(c1), luma(a0), luma(g5)],
+            i5: [luma(i5c), luma(c4), luma(a1), luma(g0)],
+            f4: [h5[1], h5[2], h5[3], h5[0]],
+            b,
+            c,
+            h5,
+            pb,
+            pd,
+            ph,
+            pf,
+            pe,
+        }
+    }
 
-    let irlv0 = lanes(|j| diff(e, f)[j] * diff(e, h)[j]);
+    fn colours(&self) -> [[i32; 3]; 5] {
+        [self.pb, self.pd, self.ph, self.pf, self.pe]
+    }
+}
+
+fn edge_rules(p: &Neighbourhood) -> [Lanes; 4] {
+    let irlv0 = lanes(|j| diff(p.e, p.f)[j] * diff(p.e, p.h)[j]);
     let irlv1 = lanes(|j| {
         irlv0[j]
-            * (neq(f, b)[j] * neq(f, c)[j]
-                + neq(h, d)[j] * neq(h, g)[j]
-                + eq(e, i)[j] * (neq(f, f4)[j] * neq(f, i4)[j] + neq(h, h5)[j] * neq(h, i5)[j])
-                + eq(e, g)[j]
-                + eq(e, c)[j])
+            * (neq(p.f, p.b)[j] * neq(p.f, p.c)[j]
+                + neq(p.h, p.d)[j] * neq(p.h, p.g)[j]
+                + eq(p.e, p.i)[j]
+                    * (neq(p.f, p.f4)[j] * neq(p.f, p.i4)[j]
+                        + neq(p.h, p.h5)[j] * neq(p.h, p.i5)[j])
+                + eq(p.e, p.g)[j]
+                + eq(p.e, p.c)[j])
     });
-    let irlv2l = lanes(|j| diff(e, g)[j] * diff(d, g)[j]);
-    let irlv2u = lanes(|j| diff(e, c)[j] * diff(b, c)[j]);
+    [
+        irlv0,
+        irlv1,
+        lanes(|j| diff(p.e, p.g)[j] * diff(p.d, p.g)[j]),
+        lanes(|j| diff(p.e, p.c)[j] * diff(p.b, p.c)[j]),
+    ]
+}
 
-    let (ya, xb) = (2 * ky + 1, 2 * kx + 1);
-    let fx45i = weight(B2_45, C4_45, [1; 4], n, ya, xb, n);
-    let fx45 = weight(B2_45, C4_45, [1; 4], 0, ya, xb, n);
-    let fx30 = weight(B2_30, C4_30, INV_30, 0, ya, xb, n);
-    let fx60 = weight(B2_60, C4_60, INV_60, 0, ya, xb, n);
+fn line_weights([y, x]: [i32; 2], n: i32) -> [Lanes; 4] {
+    [
+        weight(&LINE_45, n, [y, x], n),
+        weight(&LINE_45, 0, [y, x], n),
+        weight(&LINE_30, 0, [y, x], n),
+        weight(&LINE_60, 0, [y, x], n),
+    ]
+}
 
-    let wd1 = wd(e, c, g, i, h5, f4, h, f);
-    let wd2 = wd(h, d, i5, f, i4, b, e, i);
-    let edri = lanes(|j| i32::from(wd2[j] >= wd1[j]) * irlv0[j]);
-    let edr = lanes(|j| i32::from(wd2[j] >= wd1[j] + EDGE_MARGIN) * i32::from(irlv1[j] >= 1));
-    let edr_l =
-        lanes(|j| i32::from(df(h, c)[j] >= LV2_COEFFICIENT * df(f, g)[j]) * irlv2l[j] * edr[j]);
-    let edr_u =
-        lanes(|j| i32::from(df(f, g)[j] >= LV2_COEFFICIENT * df(h, c)[j]) * irlv2u[j] * edr[j]);
-    let px = lanes(|j| i32::from(df(e, h)[j] >= df(e, f)[j]));
-    let maximos = lanes(|j| {
-        (fx30[j] * edr_l[j])
-            .max(fx60[j] * edr_u[j])
-            .max((fx45[j] * edr[j]).max(fx45i[j] * edri[j]))
-    });
-
-    let pick = |px: i32, zero: [i32; 3], one: [i32; 3]| if px == 1 { one } else { zero };
+fn blend_candidates(p: &Neighbourhood, px: Lanes, maximos: Lanes) -> [u8; 3] {
+    let [pb, pd, ph, pf, pe] = p.colours();
+    let pick = |condition, zero, one| if condition == 1 { one } else { zero };
     let res1 = blend(
         pe,
         pick(px[0], ph, pf),
@@ -401,12 +453,66 @@ fn xbr_texel(
         maximos[3],
     );
     let distance = |r: [i32; 3]| (0..3).map(|k| (pe[k] * 64 - r[k]).abs()).sum::<i32>();
-    let res = if distance(res2) >= distance(res1) {
+    let result = if distance(res2) >= distance(res1) {
         res2
     } else {
         res1
     };
-    res.map(|v| u8::try_from((v + 32) >> 6).expect("blend of bytes stays a byte"))
+    result.map(|v| {
+        // v is in 0..=255*64, so (v + 32) >> 6 is in 0..=255.
+        ((v + 32) >> 6).to_le_bytes()[0]
+    })
+}
+
+/// The output colour of sub-pixel `[kx, ky]` of source texel `[sx, sy]`.
+fn xbr_texel(
+    fetch: &impl Fn([usize; 2], [isize; 2]) -> [i32; 3],
+    source: [usize; 2],
+    [kx, ky]: [i32; 2],
+    n: i32,
+) -> [u8; 3] {
+    let neighbourhood = Neighbourhood::new(fetch, source);
+    let edge_rule_lanes = edge_rules(&neighbourhood);
+    let line_weight_lanes = line_weights([2 * ky + 1, 2 * kx + 1], n);
+    let wd1 = wd(
+        [neighbourhood.e, neighbourhood.c, neighbourhood.g],
+        [neighbourhood.i, neighbourhood.h5, neighbourhood.f4],
+        [neighbourhood.h, neighbourhood.f],
+    );
+    let wd2 = wd(
+        [neighbourhood.h, neighbourhood.d, neighbourhood.i5],
+        [neighbourhood.f, neighbourhood.i4, neighbourhood.b],
+        [neighbourhood.e, neighbourhood.i],
+    );
+    let edri = lanes(|j| i32::from(wd2[j] >= wd1[j]) * edge_rule_lanes[0][j]);
+    let edr = lanes(|j| {
+        i32::from(wd2[j] >= wd1[j] + EDGE_MARGIN) * i32::from(edge_rule_lanes[1][j] >= 1)
+    });
+    let edr_l = lanes(|j| {
+        i32::from(
+            df(neighbourhood.h, neighbourhood.c)[j]
+                >= LV2_COEFFICIENT * df(neighbourhood.f, neighbourhood.g)[j],
+        ) * edge_rule_lanes[2][j]
+            * edr[j]
+    });
+    let edr_u = lanes(|j| {
+        i32::from(
+            df(neighbourhood.f, neighbourhood.g)[j]
+                >= LV2_COEFFICIENT * df(neighbourhood.h, neighbourhood.c)[j],
+        ) * edge_rule_lanes[3][j]
+            * edr[j]
+    });
+    let px = lanes(|j| {
+        i32::from(
+            df(neighbourhood.e, neighbourhood.h)[j] >= df(neighbourhood.e, neighbourhood.f)[j],
+        )
+    });
+    let maximos = lanes(|j| {
+        (line_weight_lanes[2][j] * edr_l[j])
+            .max(line_weight_lanes[3][j] * edr_u[j])
+            .max((line_weight_lanes[1][j] * edr[j]).max(line_weight_lanes[0][j] * edri[j]))
+    });
+    blend_candidates(&neighbourhood, px, maximos)
 }
 
 #[cfg(test)]
@@ -464,19 +570,19 @@ mod tests {
                     };
                     let (ya, xb, n) = (2 * ky + 1, 2 * kx + 1, ni);
                     assert_eq!(
-                        weight(B2_45, C4_45, [1; 4], 0, ya, xb, n),
+                        weight(&LINE_45, 0, [ya, xb], n),
                         float(ao, bo, co, delta, 0.0)
                     );
                     assert_eq!(
-                        weight(B2_45, C4_45, [1; 4], n, ya, xb, n),
+                        weight(&LINE_45, n, [ya, xb], n),
                         float(ao, bo, co, delta, 0.25)
                     );
                     assert_eq!(
-                        weight(B2_30, C4_30, INV_30, 0, ya, xb, n),
+                        weight(&LINE_30, 0, [ya, xb], n),
                         float(ao, bx, cx, delta_l, 0.0)
                     );
                     assert_eq!(
-                        weight(B2_60, C4_60, INV_60, 0, ya, xb, n),
+                        weight(&LINE_60, 0, [ya, xb], n),
                         float(ao, by, cy, delta_u, 0.0)
                     );
                 }

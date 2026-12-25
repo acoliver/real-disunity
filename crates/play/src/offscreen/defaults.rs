@@ -334,10 +334,34 @@ pub fn declared(shader: &Shader) -> Vec<(String, DefaultTexture)> {
 }
 
 /// `value` as an integer, when it is a whole number an `i32` holds.
-#[allow(clippy::cast_possible_truncation)] // a whole number inside the range, checked first
-fn whole_number(value: f32) -> Option<i32> {
-    let limit = 2_147_483_648.0_f32;
-    (value.fract() == 0.0 && (-limit..limit).contains(&value)).then_some(value as i32)
+pub(super) fn whole_number(value: f32) -> Option<i32> {
+    if value == 0.0 {
+        return Some(0);
+    }
+    let bits = value.to_bits();
+    let negative = bits >> 31 != 0;
+    let exponent = i32::try_from((bits >> 23) & 0xff).ok()? - 127;
+    let fraction = bits & 0x7f_ff_ff;
+    if !(0..=31).contains(&exponent) {
+        return None;
+    }
+    if (0..23).contains(&exponent)
+        && u64::from(fraction) & ((1_u64 << u32::try_from(23 - exponent).ok()?) - 1) != 0
+    {
+        return None;
+    }
+    let significand = (1_u64 << 23) | u64::from(fraction);
+    let magnitude = if exponent < 23 {
+        significand >> u32::try_from(23 - exponent).ok()?
+    } else {
+        significand.checked_shl(u32::try_from(exponent - 23).ok()?)?
+    };
+    let signed = if negative {
+        -i64::try_from(magnitude).ok()?
+    } else {
+        i64::try_from(magnitude).ok()?
+    };
+    i32::try_from(signed).ok()
 }
 
 /// What a shader declares that fills the properties a material does not set.

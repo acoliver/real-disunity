@@ -70,8 +70,7 @@ fn run(rig: &SceneRig) -> Last {
     let total = 2 * u64::from(rig.jitter.length());
     for index in 0..total {
         let pan = SPEED * f64::from(u32::try_from(index).unwrap());
-        #[expect(clippy::cast_possible_truncation, reason = "the GPU block is f32")]
-        let tail = [pan as f32, SPEED as f32, 1.0, 0.0];
+        let tail = [crate::taa::narrow(pan), crate::taa::narrow(SPEED), 1.0, 0.0];
         rig.frame(index, index > 0, (tail, None));
     }
     Last {

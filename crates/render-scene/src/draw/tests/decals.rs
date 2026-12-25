@@ -583,6 +583,8 @@ mod write;
 mod color;
 #[path = "decal_normal_frames.rs"]
 mod normal_frames;
+#[path = "decal_texture_replacement.rs"]
+mod texture_replacement;
 
 fn placed(x: i64, y: i64, size: u32) -> SceneDecal {
     let mut placed = decal();

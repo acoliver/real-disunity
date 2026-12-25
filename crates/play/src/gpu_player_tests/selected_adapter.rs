@@ -1,41 +1,21 @@
 use super::selected_adapter_line;
 
-fn info(
-    name: &str,
-    vendor: u32,
-    device: u32,
-    device_type: wgpu::DeviceType,
-    device_pci_bus_id: &str,
-    driver: &str,
-    driver_info: &str,
-) -> wgpu::AdapterInfo {
-    wgpu::AdapterInfo {
-        name: name.to_owned(),
-        vendor,
-        device,
-        device_type,
-        device_pci_bus_id: device_pci_bus_id.to_owned(),
-        driver: driver.to_owned(),
-        driver_info: driver_info.to_owned(),
+#[test]
+fn emits_complete_adapter_record_with_json_escaping() {
+    let info = wgpu::AdapterInfo {
+        name: "GPU \"λ\"\nname".to_owned(),
+        vendor: 0x1002,
+        device: 0x744c,
+        device_type: wgpu::DeviceType::DiscreteGpu,
+        device_pci_bus_id: "0000:03:00.0".to_owned(),
+        driver: "driver\\name".to_owned(),
+        driver_info: "info\tline".to_owned(),
         backend: wgpu::Backend::Vulkan,
         subgroup_min_size: 0,
         subgroup_max_size: 0,
         transient_saves_memory: None,
         limit_bucket: None,
-    }
-}
-
-#[test]
-fn emits_complete_adapter_record_with_json_escaping() {
-    let info = info(
-        "GPU \"λ\"\nname",
-        0x1002,
-        0x744c,
-        wgpu::DeviceType::DiscreteGpu,
-        "0000:03:00.0",
-        "driver\\name",
-        "info\tline",
-    );
+    };
 
     let line = selected_adapter_line(&info);
     let json = line.strip_prefix("[gpu] selected_adapter=").unwrap();

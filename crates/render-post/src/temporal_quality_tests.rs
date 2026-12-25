@@ -210,9 +210,8 @@ impl Rig {
     ) {
         let offset = self.jitter.offset_pixels(index);
         let per_canvas = |axis: usize| f64::from(self.render[axis]) / scene::CANVAS[axis];
-        #[expect(clippy::cast_possible_truncation, reason = "the GPU block is f32")]
-        let painted =
-            [0, 1].map(|axis| (f64::from(offset[axis]) - pan[axis] * per_canvas(axis)) as f32);
+        let painted = [0, 1]
+            .map(|axis| crate::taa::narrow(f64::from(offset[axis]) - pan[axis] * per_canvas(axis)));
         let block = TemporalBlock {
             render: self.render,
             output: OUTPUT,

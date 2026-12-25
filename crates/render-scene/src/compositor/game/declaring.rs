@@ -142,3 +142,147 @@ fn factory_resources_keep_their_generation_across_renderer_replacement() {
         Err(GameResourceError::Foreign("game buffer"))
     ));
 }
+
+struct TargetInventory(&'static str);
+
+impl GameFeatureFactory for TargetInventory {
+    fn name(&self) -> &'static str {
+        "route inventory target"
+    }
+
+    fn targets(
+        &self,
+        _frame: &worldrunner_render_post::FrameConfig,
+    ) -> Vec<super::TargetDeclaration> {
+        vec![super::TargetDeclaration::new(
+            self.0,
+            wgpu::TextureFormat::Rgba8Unorm,
+            super::TargetExtent::Frame,
+        )]
+    }
+
+    fn build(&self, _context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
+        Ok(Box::new(Silent))
+    }
+}
+
+fn inventory_settings(size: [u32; 2], target: &'static str) -> RendererConfiguration {
+    let mut settings =
+        RendererConfiguration::new(size, wgpu::TextureFormat::Rgba8UnormSrgb, ToneMap::Clamp);
+    settings.game_passes = GamePasses::new().with(Arc::new(TargetInventory(target)));
+    settings
+}
+
+fn inventory_route() -> crate::compositor::RouteHandle {
+    crate::compositor::RouteHandle::from_route(
+        vec![("route albedo", wgpu::TextureFormat::Rgba8Unorm)],
+        Arc::default(),
+    )
+}
+
+fn renderer_bytes(renderer: &ConfiguredFrameRenderer, context: &GpuContext) -> u64 {
+    renderer.resident_bytes(&context.device().limits()).unwrap()
+}
+
+#[test]
+fn route_target_is_excluded_from_construction_inventory() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let settings = inventory_settings([8, 8], "route albedo");
+    let budget = AllocationBudget(1_000_000);
+    let routed = ConfiguredFrameRenderer::new_with_route(
+        &context,
+        settings.clone(),
+        budget,
+        Some(inventory_route()),
+    )
+    .unwrap();
+    let control = ConfiguredFrameRenderer::new(&context, settings, budget).unwrap();
+    assert_eq!(
+        renderer_bytes(&control, &context) - renderer_bytes(&routed, &context),
+        8 * 8 * 4
+    );
+}
+
+#[test]
+fn route_target_stays_excluded_after_reconfigure() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let budget = AllocationBudget(1_000_000);
+    let initial = inventory_settings([8, 8], "route albedo");
+    let mut routed = ConfiguredFrameRenderer::new_with_route(
+        &context,
+        initial.clone(),
+        budget,
+        Some(inventory_route()),
+    )
+    .unwrap();
+    let mut control = ConfiguredFrameRenderer::new(&context, initial, budget).unwrap();
+    let replacement = inventory_settings([10, 6], "route albedo");
+    routed.reconfigure(&context, replacement.clone()).unwrap();
+    control.reconfigure(&context, replacement).unwrap();
+    routed.collect();
+    control.collect();
+    assert_eq!(
+        renderer_bytes(&control, &context) - renderer_bytes(&routed, &context),
+        10 * 6 * 4
+    );
+}
+
+#[test]
+fn route_target_is_excluded_when_replacing_scene() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let budget = AllocationBudget(1_000_000);
+    let settings = inventory_settings([8, 8], "route albedo");
+    let mut routed = ConfiguredFrameRenderer::new(&context, settings.clone(), budget).unwrap();
+    let mut control = ConfiguredFrameRenderer::new(&context, settings.clone(), budget).unwrap();
+    routed
+        .replace_scene(
+            &context,
+            settings.clone(),
+            crate::compositor::SceneFrameConfiguration {
+                budget: budget.into(),
+                environment: None,
+                route: Some(inventory_route()),
+            },
+        )
+        .unwrap();
+    control
+        .replace_scene(
+            &context,
+            settings,
+            crate::compositor::SceneFrameConfiguration {
+                budget: budget.into(),
+                environment: None,
+                route: None,
+            },
+        )
+        .unwrap();
+    routed.collect();
+    control.collect();
+    assert_eq!(
+        renderer_bytes(&control, &context) - renderer_bytes(&routed, &context),
+        8 * 8 * 4
+    );
+}
+
+#[test]
+fn unrelated_game_target_remains_counted_with_or_without_route() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let settings = inventory_settings([8, 8], "unrelated target");
+    let budget = AllocationBudget(1_000_000);
+    let control = ConfiguredFrameRenderer::new(&context, settings.clone(), budget).unwrap();
+    let routed = ConfiguredFrameRenderer::new_with_route(
+        &context,
+        settings,
+        budget,
+        Some(inventory_route()),
+    )
+    .unwrap();
+    assert_eq!(
+        renderer_bytes(&routed, &context),
+        renderer_bytes(&control, &context)
+    );
+}

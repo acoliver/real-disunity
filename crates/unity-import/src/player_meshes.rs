@@ -197,7 +197,7 @@ struct Source {
     attribute: usize,
     component: Component,
     /// Components in the serialized channel.
-    dimension: usize,
+    dimension: u8,
     /// Byte offset of the first vertex's value in the vertex data.
     start: usize,
     stride: usize,
@@ -273,7 +273,7 @@ fn sources(mesh: &Mesh) -> Result<Vec<Source>, String> {
         found.push(Source {
             attribute,
             component,
-            dimension: usize::from(channel.dimension & DIMENSION_MASK),
+            dimension: channel.dimension & DIMENSION_MASK,
             start: starts[stream] + usize::from(channel.offset),
             stride: strides[stream],
         });
@@ -282,13 +282,12 @@ fn sources(mesh: &Mesh) -> Result<Vec<Source>, String> {
 }
 
 /// The number of floats per vertex the plan stores for an attribute.
-fn planned_dimension(attribute: usize, serialized: usize) -> u8 {
-    let dimension = match attribute {
+fn planned_dimension(attribute: usize, serialized: u8) -> u8 {
+    match attribute {
         0 | 1 => 3,
         2 | 3 | BLEND_WEIGHTS | BLEND_INDICES => 4,
         _ => serialized.clamp(2, 4),
-    };
-    u8::try_from(dimension).expect("at most four components")
+    }
 }
 
 /// Appends the values of `source` for every vertex to `out`, padded or cut to the planned
@@ -305,7 +304,7 @@ fn append_attribute(
         let at = source.start + vertex * source.stride;
         for slot in 0..planned {
             let missing = if source.attribute == 3 { 1.0 } else { 0.0 };
-            let value = if slot < source.dimension {
+            let value = if slot < usize::from(source.dimension) {
                 let from = at + slot * size;
                 source.component.read(&data[from..from + size])?
             } else {
@@ -336,7 +335,14 @@ fn read_stream(file: &Path, stream: &StreamingInfo, what: &str) -> Result<Vec<u8
     };
     let mut open = std::fs::File::open(&located.file).map_err(io)?;
     open.seek(SeekFrom::Start(located.offset)).map_err(io)?;
-    let mut bytes = vec![0; usize::try_from(located.size).expect("stream sizes are 32-bit")];
+    let size = usize::try_from(located.size).map_err(|_| PlayerError::Io {
+        path: located.file.clone(),
+        source: std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{what}: stream size does not fit memory"),
+        ),
+    })?;
+    let mut bytes = vec![0; size];
     open.read_exact(&mut bytes).map_err(io)?;
     Ok(bytes)
 }
@@ -384,7 +390,8 @@ fn indices(mesh: &Mesh, object: &[u8]) -> Result<(Vec<u32>, Vec<PlanSubMesh>), S
             ));
         }
         subs.push(PlanSubMesh {
-            first_index: u32::try_from(first).expect("index counts are 32-bit"),
+            first_index: u32::try_from(first)
+                .map_err(|_| flaw(mesh, format!("sub-mesh {number} index offset is too large")))?,
             index_count: sub.index_count,
             topology: sub.topology,
             base_vertex: sub.base_vertex,
@@ -408,7 +415,7 @@ pub(crate) fn mesh_decodable(
     if mesh.compression != 0 {
         return Ok(Err(flaw(&mesh, "compressed meshes are not decoded yet")));
     }
-    let object = *open.file.object(*path_id).expect("decoded objects exist");
+    let object = open.object(*path_id)?;
     let mut object_bytes = Vec::new();
     open.bytes_into(&object, &mut object_bytes)?;
     let data = vertex_bytes(file, &mesh, &object_bytes)?;
@@ -435,7 +442,7 @@ fn decode_mesh_from<F: MeshFile>(
     let (file, path_id) = key;
     let open = files.open_path(file)?;
     let mesh: Mesh = open.decode_into(*path_id, scratch)?;
-    let object = *open.file.object(*path_id).expect("decoded objects exist");
+    let object = open.object(*path_id)?;
     open.bytes_into(&object, scratch)?;
     if mesh.compression != 0 {
         return Ok(Err(flaw(&mesh, "compressed meshes are not decoded yet")));
@@ -497,7 +504,8 @@ fn build(mesh: &Mesh, data: &[u8], object: &[u8]) -> Result<DecodedMesh, String>
     }
     let layout = sources(mesh)?;
     let short = |s: &Source| {
-        s.start + s.stride * (vertices - 1) + s.dimension * s.component.size() > data.len()
+        s.start + s.stride * (vertices - 1) + usize::from(s.dimension) * s.component.size()
+            > data.len()
     };
     if vertices > 0 && layout.iter().any(short) {
         return Err(flaw(
@@ -533,7 +541,8 @@ fn build(mesh: &Mesh, data: &[u8], object: &[u8]) -> Result<DecodedMesh, String>
             vertex_count: mesh.vertex_data.vertex_count,
             channels,
             sub_meshes,
-            index_count: u32::try_from(list.len()).expect("index counts are 32-bit"),
+            index_count: u32::try_from(list.len())
+                .map_err(|_| flaw(mesh, "its index count is too large"))?,
             index_format: mesh.index_format,
             bounds: PlanBounds {
                 center: aabb.center,
@@ -553,9 +562,13 @@ pub(crate) fn plan_mesh(
     output: &Path,
     index: usize,
 ) -> Result<ResourceAsset, PlayerError> {
-    let mut decoded = registry
-        .take_mesh(key)
-        .expect("a mesh is decoded when it is admitted");
+    let mut decoded = registry.take_mesh(key).ok_or_else(|| PlayerError::Io {
+        path: key.0.clone(),
+        source: std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("mesh path ID {} was not decoded", key.1),
+        ),
+    })?;
     let relative = format!("resources/{index}.bin");
     write_resource(output, &relative, &decoded.bytes)?;
     decoded.plan.resource = relative;

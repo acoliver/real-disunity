@@ -51,7 +51,7 @@ impl GameFeatureFactory for Counting {
     fn name(&self) -> &'static str {
         "counting game"
     }
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![
             TargetDeclaration::new(
                 "game lookup",
@@ -97,11 +97,11 @@ fn the_inventory_counts_the_games_targets_and_carries_its_passes() {
     let settings =
         RendererConfiguration::new([65, 49], COLOR, worldrunner_render_post::ToneMap::Clamp);
     let (plain, _) = policy(crate::GameRendering::default())
-        .inventory(settings.clone(), size, &limits)
+        .inventory(settings.clone(), size, &limits, None)
         .unwrap();
     let builds = Arc::new(Mutex::new(0));
     let (with_game, _) = policy(game(&builds))
-        .inventory(settings, size, &limits)
+        .inventory(settings, size, &limits, None)
         .unwrap();
     let bytes =
         |settings: &RendererConfiguration| settings.allocations().validate(&limits).unwrap();

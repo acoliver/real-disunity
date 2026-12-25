@@ -81,11 +81,10 @@ pub fn percentile_luminance(bins: &[u32; 256], range: [f32; 2], percentile: f32)
     let target = f64::from((count_float(total) * percentile).floor());
     let mut cumulative = 0u32;
     let mut position = 0.0;
-    for (i, &count) in bins.iter().enumerate() {
+    for (i, &count) in (0u16..).zip(bins) {
         cumulative += count;
         if f64::from(cumulative) > target {
-            position = f64::from(u16::try_from(i).unwrap())
-                + (f64::from(cumulative) - target) / f64::from(count);
+            position = f64::from(i) + (f64::from(cumulative) - target) / f64::from(count);
             break;
         }
     }
@@ -93,8 +92,10 @@ pub fn percentile_luminance(bins: &[u32; 256], range: [f32; 2], percentile: f32)
 }
 
 fn count_float(v: u32) -> f32 {
-    f32::from(u16::try_from(v >> 16).unwrap()) * 65536.0
-        + f32::from(u16::try_from(v & 65535).unwrap())
+    let [high, low, lower_high, lower_low] = v.to_be_bytes();
+    let high = u16::from_be_bytes([high, low]);
+    let low = u16::from_be_bytes([lower_high, lower_low]);
+    f32::from(high) * 65536.0 + f32::from(low)
 }
 /// Published automatic key fit: Krawczyk, Myszkowski and Seidel (2005),
 /// “Perceptual effects in real-time tone mapping”.

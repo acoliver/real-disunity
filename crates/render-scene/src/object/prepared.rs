@@ -185,6 +185,11 @@ impl PreparedObjects {
         objects
     }
 
+    #[cfg(test)]
+    pub(crate) fn declared_program_counts(&self, format_id: u16) -> Vec<usize> {
+        self.declared.program_counts(format_id)
+    }
+
     pub(crate) fn skin_palette(&self) -> Option<&Buffer> {
         self.palette.as_ref()
     }

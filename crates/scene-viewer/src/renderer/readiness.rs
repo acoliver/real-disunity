@@ -185,6 +185,18 @@ impl Streaming {
         host: &mut RenderHost,
         viewport: Option<Viewport>,
     ) -> Result<(), ViewerError> {
+        let candidate_generation = host.readiness.queue.front().and_then(|front| {
+            matches!(&front.update, QueuedUpdate::ReplaceScene(_)).then_some(front.generation)
+        });
+        if self
+            .replacement_registration
+            .as_ref()
+            .is_some_and(|(generation, _, _)| {
+                !registration_matches(*generation, candidate_generation)
+            })
+        {
+            self.replacement_registration = None;
+        }
         let result = self.try_publish(context, resident, presentation, host, viewport);
         if let Err(error) = &result
             && host.reject_settings(error)
@@ -200,6 +212,7 @@ impl Streaming {
             self.retired_reservations
                 .push_back((serial, vec![Arc::new(pending.transient)]));
         }
+        self.replacement_registration = None;
     }
 
     fn try_publish(
@@ -217,7 +230,7 @@ impl Streaming {
         let Some(front) = host.readiness.queue.front_mut() else {
             return Ok(());
         };
-        if matches!(front.update, QueuedUpdate::ReplaceScene(_)) {
+        if matches!(&front.update, QueuedUpdate::ReplaceScene(_)) {
             if let Some(viewport) = viewport {
                 self.publish_replacement(context, resident, presentation, host, viewport)?;
             }
@@ -430,7 +443,7 @@ impl Streaming {
             .finish()
             .map_err(worldrunner_render_post::PostError::from);
         if let Ok(mut next) = next {
-            Self::register_declared_route(context, &mut next, &front.update, previous)?;
+            self.register_declared_route(&mut next, front, previous)?;
             next.scene_mut()
                 .retain_resource_reservation(reservation.resident);
             self.preparing = Some(PreparedResident {
@@ -453,13 +466,18 @@ impl Streaming {
     }
 
     fn register_declared_route(
-        context: &super::GpuContext,
+        &mut self,
         next: &mut Resident,
-        update: &QueuedUpdate,
+        front: &Preparation,
         previous: Option<&mut Resident>,
     ) -> Result<(), ViewerError> {
-        if let QueuedUpdate::ReplaceScene(candidate) = update {
-            super::environment::register_declared(context, next, &candidate.game)?;
+        if matches!(&front.update, QueuedUpdate::ReplaceScene(_)) {
+            if let Some((generation, declared, _)) = self.replacement_registration.as_mut()
+                && *generation == front.generation
+                && let Some(declared) = declared.take()
+            {
+                declared.install(next)?;
+            }
         } else if let Some(previous) = previous {
             next.scene_mut()
                 .retain_declared_route_from(previous.scene_mut())
@@ -520,6 +538,11 @@ pub(super) struct Streaming {
     pub tiers: TextureTiers,
     pub ui: super::ui_targets::UiStaging,
     preparing: Option<PreparedResident>,
+    replacement_registration: Option<(
+        u64,
+        Option<super::environment::Declared>,
+        Option<worldrunner_render_scene::compositor::RouteHandle>,
+    )>,
     retired_reservations: std::collections::VecDeque<(u64, Vec<Arc<AllocationReservation>>)>,
 }
 impl Streaming {
@@ -547,6 +570,7 @@ impl Streaming {
             tiers: TextureTiers::default(),
             ui: super::ui_targets::UiStaging::default(),
             preparing: None,
+            replacement_registration: None,
             retired_reservations: std::collections::VecDeque::new(),
         }
     }
@@ -557,6 +581,9 @@ impl Streaming {
             None => crate::CameraShadowPolicy::Disabled,
         })
     }
+}
+fn registration_matches(registration_generation: u64, candidate_generation: Option<u64>) -> bool {
+    candidate_generation == Some(registration_generation)
 }
 
 /// Upload bytes of residents replaced in the same frame as their successor. Publishing several

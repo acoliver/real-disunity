@@ -7,7 +7,7 @@ fn texels(bytes: &[u8]) -> SceneTexture {
         width: 2,
         height: 2,
         mips: 1,
-        bytes: bytes.to_vec().into_boxed_slice(),
+        bytes: bytes.to_vec().into(),
     }
 }
 
@@ -40,7 +40,7 @@ fn mip_chain_includes_every_level() {
         width: 2,
         height: 2,
         mips: 2,
-        bytes: vec![0; 5].into_boxed_slice(),
+        bytes: vec![0; 5].into(),
     };
     assert!(texture.validate().is_ok());
     let too_many_mips = SceneTexture::Texels {
@@ -49,7 +49,7 @@ fn mip_chain_includes_every_level() {
         width: 2,
         height: 2,
         mips: 3,
-        bytes: vec![0; 5].into_boxed_slice(),
+        bytes: vec![0; 5].into(),
     };
     assert!(matches!(
         too_many_mips.validate(),
@@ -68,7 +68,7 @@ fn npot_rgba(width: u32, height: u32, mips: u32, bytes: usize) -> SceneTexture {
         width,
         height,
         mips,
-        bytes: vec![0; bytes].into_boxed_slice(),
+        bytes: vec![0; bytes].into(),
     }
 }
 
@@ -133,13 +133,13 @@ fn zero_byte_payload_survives_only_where_the_format_permits_it() {
     let opaque = SceneTexture::Encoded {
         encoding: TextureEncoding::OpaqueExact,
         color_space: TextureColorSpace::Linear,
-        bytes: Vec::new().into_boxed_slice(),
+        bytes: Vec::new().into(),
     };
     assert!(opaque.validate().is_ok());
     let container = SceneTexture::Encoded {
         encoding: TextureEncoding::DdsContainer,
         color_space: TextureColorSpace::Srgb,
-        bytes: Vec::new().into_boxed_slice(),
+        bytes: Vec::new().into(),
     };
     assert!(matches!(
         container.validate(),

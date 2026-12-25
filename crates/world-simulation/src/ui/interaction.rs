@@ -213,8 +213,11 @@ impl UiRouter {
             return;
         }
         if modal.is_none() || self.modal_focus.iter().any(|(o, _)| Some(*o) == modal) {
-            while self.modal_focus.last().map(|(object, _)| *object) != modal {
-                self.focus = self.modal_focus.pop().expect("tracked modal").1;
+            while let Some((_, focus)) = self
+                .modal_focus
+                .pop_if(|(object, _)| Some(*object) != modal)
+            {
+                self.focus = focus;
             }
         } else if let Some(object) = modal {
             self.modal_focus.push((object, self.focus));
@@ -242,11 +245,7 @@ impl UiRouter {
                 link,
             });
         }
-        let kind = &mut self
-            .controls
-            .get_mut(&object)
-            .expect("registered control")
-            .kind;
+        let kind = &mut self.controls.get_mut(&object)?.kind;
         let action = match *kind {
             UiControlKind::Text | UiControlKind::TextField | UiControlKind::Slider(_) => {
                 return None;

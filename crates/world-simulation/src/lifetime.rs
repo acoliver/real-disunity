@@ -84,50 +84,12 @@ impl World {
         let channel = crate::presentation_revisions::component_channel(&desc);
         #[cfg(feature = "ui")]
         let affects_canvas = desc.affects_canvas_membership();
-        match desc {
-            ComponentDesc::Transform(_) => {
-                return Err(WorldError::InvalidComponent(
-                    ComponentError::RequiredTransform,
-                ));
-            }
-            ComponentDesc::Renderer { .. } => {
-                self.objects
-                    .get_mut(owner.0)
-                    .expect("live component owner")
-                    .renderer = None;
-            }
-            ComponentDesc::MeshInstance(_) => {
-                self.objects
-                    .get_mut(owner.0)
-                    .expect("live component owner")
-                    .mesh_instance = None;
-            }
-            #[cfg(feature = "ui")]
-            ComponentDesc::RectTransform(_)
-            | ComponentDesc::Canvas(_)
-            | ComponentDesc::CanvasGroup(_)
-            | ComponentDesc::CanvasRenderer(_)
-            | ComponentDesc::Text(_) => {}
-            ComponentDesc::Script { .. }
-            | ComponentDesc::Body2d(_)
-            | ComponentDesc::Collider2d(_)
-            | ComponentDesc::Sprite(_)
-            | ComponentDesc::MeshRenderer(_)
-            | ComponentDesc::MeshFilter(_)
-            | ComponentDesc::Tilemap(_)
-            | ComponentDesc::Camera(_)
-            | ComponentDesc::Light(_)
-            | ComponentDesc::GlobalLight2d(_)
-            | ComponentDesc::ShadowCaster2d
-            | ComponentDesc::UniversalAdditionalCameraData(_)
-            | ComponentDesc::AudioListener { .. }
-            | ComponentDesc::GUILayer { .. }
-            | ComponentDesc::FlareLayer { .. }
-            | ComponentDesc::Animator { .. }
-            | ComponentDesc::Skybox { .. }
-            | ComponentDesc::ParticleSystem
-            | ComponentDesc::SortingGroup(_) => {}
+        if matches!(desc, ComponentDesc::Transform(_)) {
+            return Err(WorldError::InvalidComponent(
+                ComponentError::RequiredTransform,
+            ));
         }
+        self.clear_component_owner_cache(owner, &desc);
         #[cfg(feature = "ui")]
         if affects_canvas {
             self.note_drawables_changed();
@@ -136,6 +98,17 @@ impl World {
         self.lifetime.components.insert(handle);
         self.note_presentation_components(owner, presentation_changes, true, channel);
         Ok(())
+    }
+
+    fn clear_component_owner_cache(&mut self, owner: ObjectHandle, desc: &ComponentDesc) {
+        let Some(object) = self.objects.get_mut(owner.0) else {
+            return;
+        };
+        match desc {
+            ComponentDesc::Renderer { .. } => object.renderer = None,
+            ComponentDesc::MeshInstance(_) => object.mesh_instance = None,
+            _ => {}
+        }
     }
 
     /// Occupied native slots, including invalidated entries awaiting phase retirement.
@@ -171,24 +144,7 @@ impl World {
         }) {
             self.note_drawables_changed();
         }
-        let mut presentation_changes = 0;
-        for &handle in &components {
-            if self.lifetime.components.contains(&handle) {
-                // Pending owners expose their stored rects and canvases until retirement.
-                if let Ok(component) = self.component(handle)
-                    && !self.lifetime.objects.contains(&component.object)
-                {
-                    presentation_changes |=
-                        crate::presentation_revisions::layout_presence(&component.desc);
-                }
-            } else {
-                if let Ok(component) = self.component(handle) {
-                    presentation_changes |=
-                        crate::presentation_revisions::pending_subtree_presence(&component.desc);
-                }
-                self.queue_script_cleanup(handle);
-            }
-        }
+        let presentation_changes = self.prepare_subtree_components(&components);
         self.lifetime.objects.extend(nodes.iter().copied());
         self.lifetime.components.extend(components);
         for &node in &nodes {
@@ -205,6 +161,28 @@ impl World {
             self.note_presentation_components(root, presentation_changes, true, None);
         }
         Ok(())
+    }
+
+    fn prepare_subtree_components(&mut self, components: &[ComponentHandle]) -> u16 {
+        let mut presentation_changes = 0;
+        for &handle in components {
+            if self.lifetime.components.contains(&handle) {
+                // Pending owners expose their stored rects and canvases until retirement.
+                if let Ok(component) = self.component(handle)
+                    && !self.lifetime.objects.contains(&component.object)
+                {
+                    presentation_changes |=
+                        crate::presentation_revisions::layout_presence(&component.desc);
+                }
+            } else {
+                if let Ok(component) = self.component(handle) {
+                    presentation_changes |=
+                        crate::presentation_revisions::pending_subtree_presence(&component.desc);
+                }
+                self.queue_script_cleanup(handle);
+            }
+        }
+        presentation_changes
     }
 
     fn queue_script_cleanup(&mut self, script: ComponentHandle) {

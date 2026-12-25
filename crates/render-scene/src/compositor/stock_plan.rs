@@ -25,7 +25,7 @@ mod cache;
 mod frame;
 mod prefix;
 mod shadowed;
-mod shape;
+pub(crate) mod shape;
 
 pub(crate) use base::{Base, SceneInputs, unshadowed};
 pub(crate) use cache::PlanCache;

@@ -19,6 +19,7 @@ pub mod frame;
 pub mod geometry;
 mod instances;
 mod object;
+pub use object::{GameMaterialProgram, GameMaterialProgramError, GameMaterialPrograms};
 pub mod offscreen;
 pub mod pipeline;
 pub mod renderer;

@@ -11,24 +11,51 @@ use std::any::Any;
 /// What one draw returned: nothing, or one value of the feature's own type.
 #[derive(Default)]
 #[must_use = "return the draw's record so that its feature sees it"]
-pub struct DrawRecord(Option<Box<dyn Any + Send>>);
+pub struct DrawRecord {
+    value: Option<Box<dyn Any + Send>>,
+    failure: Option<super::FrameError>,
+}
 
 impl DrawRecord {
     /// A draw that counted `value`.
     pub fn new<T: Any + Send>(value: T) -> Self {
-        Self(Some(Box::new(value)))
+        Self {
+            value: Some(Box::new(value)),
+            failure: None,
+        }
+    }
+
+    /// A draw that could not record its commands.
+    pub fn failed(error: super::FrameError) -> Self {
+        Self {
+            value: None,
+            failure: Some(error),
+        }
     }
 
     /// A draw with nothing to report.
     pub const fn none() -> Self {
-        Self(None)
+        Self {
+            value: None,
+            failure: None,
+        }
+    }
+}
+
+impl From<Result<(), super::FrameError>> for DrawRecord {
+    fn from(result: Result<(), super::FrameError>) -> Self {
+        match result {
+            Ok(()) => Self::none(),
+            Err(error) => Self::failed(error),
+        }
     }
 }
 
 impl std::fmt::Debug for DrawRecord {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("DrawRecord")
-            .field(&self.0.as_ref().map(|_| "value"))
+        f.debug_struct("DrawRecord")
+            .field("value", &self.value.as_ref().map(|_| "value"))
+            .field("failure", &self.failure)
             .finish()
     }
 }
@@ -36,22 +63,33 @@ impl std::fmt::Debug for DrawRecord {
 /// The records one feature's draws returned in one frame, each with the entry it was drawn in,
 /// in plan order. Draws that returned [`DrawRecord::none`] leave nothing.
 #[derive(Default)]
-pub struct DrawRecords(Vec<(PassEntry, Box<dyn Any + Send>)>);
+pub struct DrawRecords {
+    values: Vec<(PassEntry, Box<dyn Any + Send>)>,
+    failure: Option<super::FrameError>,
+}
 
 impl DrawRecords {
     /// Keeps what the draw in `entry` returned.
     pub(crate) fn push(&mut self, entry: PassEntry, record: DrawRecord) {
-        if let Some(value) = record.0 {
-            self.0.push((entry, value));
+        if self.failure.is_none() {
+            self.failure = record.failure;
+        }
+        if let Some(value) = record.value {
+            self.values.push((entry, value));
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.values.is_empty()
     }
 
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.values.len()
+    }
+
+    /// The first recording failure returned by this feature, if any.
+    pub fn failure(&self) -> Option<&super::FrameError> {
+        self.failure.as_ref()
     }
 
     /// Every record as a `T`, with its entry, in plan order.
@@ -60,7 +98,7 @@ impl DrawRecords {
     ///
     /// When a record is not a `T`: a feature reads back only what its own draws returned.
     pub fn into_typed<T: Any>(self) -> impl Iterator<Item = (PassEntry, T)> {
-        self.0.into_iter().map(|(entry, value)| {
+        self.values.into_iter().map(|(entry, value)| {
             let value = value.downcast::<T>().unwrap_or_else(|_| {
                 panic!(
                     "a draw in {entry:?} returned another type than {}",
@@ -75,7 +113,7 @@ impl DrawRecords {
 impl std::fmt::Debug for DrawRecords {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_list()
-            .entries(self.0.iter().map(|(entry, _)| entry))
+            .entries(self.values.iter().map(|(entry, _)| entry))
             .finish()
     }
 }

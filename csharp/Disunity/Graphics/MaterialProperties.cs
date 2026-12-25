@@ -7,8 +7,8 @@ namespace UnityEngine;
 /// shader's declared properties are not known yet, so HasProperty and the Has methods do not report a default
 /// the shader would declare. An unset property reads as zero, a matrix as identity and a texture as null.
 /// Colors share the vector slot, so HasColor and HasVector agree, and SetInt stores a float as Unity does. In a linear color space
-/// SetColor keeps the color converted to linear, as the shader reads it, and GetColor returns the color that was set; GetVector
-/// returns the linear value, and SetVector is never converted (see <c>PropertyStore.SetColor</c>).
+/// SetColor converts to linear unless this shader declares the property with <see cref="ShaderPropertyFlags.HDR"/>. GetColor
+/// returns the color that was set, GetVector returns the stored value, and SetVector is never converted.
 /// </summary>
 public partial class Material
 {
@@ -47,9 +47,9 @@ public partial class Material
     public void SetInteger(string name, int value) => SetInteger(Shader.PropertyToID(name), value);
     public void SetInteger(int nameID, int value) => _properties.Ints[nameID] = value;
     public void SetVector(string name, Vector4 value) => SetVector(Shader.PropertyToID(name), value);
-    public void SetVector(int nameID, Vector4 value) => _properties.Vectors[nameID] = value;
+    public void SetVector(int nameID, Vector4 value) { _properties.MaterialColors.Remove(nameID); _properties.Vectors[nameID] = value; }
     public void SetColor(string name, Color value) => SetColor(Shader.PropertyToID(name), value);
-    public void SetColor(int nameID, Color value) => _properties.SetColor(nameID, value);
+    public void SetColor(int nameID, Color value) => _properties.SetMaterialColor(nameID, value, shader is { } own && own && own.HasHdrColor(nameID));
     public void SetMatrix(string name, Matrix4x4 value) => SetMatrix(Shader.PropertyToID(name), value);
     public void SetMatrix(int nameID, Matrix4x4 value) => _properties.Matrices[nameID] = value;
     public void SetTexture(string name, Texture value) => SetTexture(Shader.PropertyToID(name), value);
@@ -116,7 +116,7 @@ public partial class Material
     public Vector4 GetVector(string name) => GetVector(Shader.PropertyToID(name));
     public Vector4 GetVector(int nameID) => _properties.Vectors.GetValueOrDefault(nameID);
     public Color GetColor(string name) => GetColor(Shader.PropertyToID(name));
-    public Color GetColor(int nameID) => _properties.GetColor(nameID);
+    public Color GetColor(int nameID) => _properties.GetMaterialColor(nameID, shader is { } own && own && own.HasHdrColor(nameID));
     public Matrix4x4 GetMatrix(string name) => GetMatrix(Shader.PropertyToID(name));
     public Matrix4x4 GetMatrix(int nameID) => _properties.Matrices.TryGetValue(nameID, out var matrix) ? matrix : Matrix4x4.identity;
     public Texture? GetTexture(string name) => GetTexture(Shader.PropertyToID(name));

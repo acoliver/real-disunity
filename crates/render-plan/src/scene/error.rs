@@ -13,6 +13,14 @@ use thiserror::Error;
 pub enum SceneValidationError {
     #[error("declared vertex format id {id} is outside the scene format table")]
     UnknownDeclaredFormat { id: u16 },
+    #[error("packed skin declaration requires a skinned vertex format")]
+    PackedSkinOnRigidFormat,
+    #[error("skinned vertex format requires a packed skin declaration")]
+    MissingPackedSkinDeclaration,
+    #[error("packed skin declaration must use at least one joint")]
+    PackedSkinJointCountZero,
+    #[error("packed skin declaration uses {declared} joints but its skeleton has {skeleton}")]
+    PackedSkinJointCountOutOfRange { declared: usize, skeleton: usize },
     #[error("declared vertex format stride must be positive")]
     DeclaredVertexStride,
     #[error("declared vertex attribute {index} extends past its format stride")]

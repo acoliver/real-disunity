@@ -335,6 +335,9 @@ pub enum PlanAsset {
         fallback: String,
         file: String,
         path_id: i64,
+        /// Color properties declared with the HDR flag; omitted when the shader declares none.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        hdr_colors: Vec<String>,
     },
     /// A compute shader of a player, as [`crate::player_resources::ResourceAsset::ComputeShader`].
     ComputeShader {

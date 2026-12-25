@@ -202,7 +202,7 @@ fn shadowed_route_game_target_uses_one_texture() {
     assert_eq!(game, route);
 }
 
-fn frame(renderer: &mut ShadowedScene, context: &GpuContext) {
+pub(super) fn frame(renderer: &mut ShadowedScene, context: &GpuContext) {
     let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
     let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
     render_target(renderer, &mut scheduler, context, &view(), &target).unwrap();

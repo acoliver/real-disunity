@@ -477,9 +477,7 @@ impl Registry {
         matches!(self.meshes.get(key), Some(MeshHeld::Primitive))
     }
 
-    /// The properties the shader `pptr` of a material in `owner` declares as colors, which the
-    /// registry holds once the material's plan has admitted the shader; none for no shader or
-    /// one that did not decode.
+    /// The properties the shader `pptr` declares as colors, or none for no shader or one that did not decode.
     pub(crate) fn declared_colors(&mut self, owner: &Path, pptr: PPtr) -> BTreeSet<String> {
         let Ok(file) = self.files.referenced_file(owner, pptr) else {
             return BTreeSet::new();
@@ -666,6 +664,7 @@ impl ResourcePlanner {
                 fallback: decl.fallback,
                 file: decl.file,
                 path_id: decl.path_id,
+                hdr_colors: decl.hdr_colors.into_iter().collect(),
             },
             Err(error) => {
                 let (file, path_id) = key;

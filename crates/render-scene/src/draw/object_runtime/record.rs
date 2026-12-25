@@ -183,6 +183,7 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
             self.current = Some(prepared.pipeline.clone());
             self.unpack = prepared.unpack.clone();
         }
+        let skin = self.declared_skin_stream(draw.geometry.is_skinned(), instances)?;
         let pipeline = self.current.as_ref().ok_or(
             worldrunner_render_program::error::ProgramError::UnsupportedState {
                 what: "a declared draw has no current pipeline",
@@ -199,22 +200,48 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
             base_vertex: draw.base_vertex,
         };
         let layout = self.objects.declared_layout(format);
-        let buffers = [vertices, &instances.current];
+        let buffers: &[&Buffer] = match skin {
+            Some(skin) => &[vertices, &instances.current, skin],
+            None => &[vertices, &instances.current],
+        };
         let result = match indirect {
             Some((args, indirect_offset)) => pipeline.draw_indirect(
                 &mut self.pass,
                 layout,
-                &buffers,
+                buffers,
                 indices,
                 args,
                 indirect_offset,
             ),
             None => {
-                pipeline.draw_borrowed(&mut self.pass, layout, &buffers, indices, draw.instances)
+                pipeline.draw_borrowed(&mut self.pass, layout, buffers, indices, draw.instances)
             }
         };
         result?;
         self.pass.named = Named::default();
         Ok(())
+    }
+
+    fn declared_skin_stream<'b>(
+        &mut self,
+        skinned: bool,
+        instances: &'b Instances,
+    ) -> Result<Option<&'b Buffer>, worldrunner_render_program::error::ProgramError> {
+        if !skinned {
+            return Ok(None);
+        }
+        if self.context.previous_transforms() {
+            return Err(
+                worldrunner_render_program::error::ProgramError::UnsupportedState {
+                    what: "skinned geometry in a pass that writes object motion",
+                },
+            );
+        }
+        self.pass.named.instances = true;
+        instances.skin.as_ref().map(Some).ok_or(
+            worldrunner_render_program::error::ProgramError::UnsupportedState {
+                what: "a skinned declared draw has no skin stream",
+            },
+        )
     }
 }

@@ -72,6 +72,7 @@ fn blended_scene() -> RenderScene {
     .unwrap()
     .with_declared_formats(vec![DeclaredVertexFormat {
         name: "position".into(),
+        skinned: false,
         stride: 12,
         attributes: vec![DeclaredAttribute {
             location: 0,

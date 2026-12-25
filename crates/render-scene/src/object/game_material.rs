@@ -7,7 +7,7 @@ use std::sync::Arc;
 use glam::Vec3;
 
 use super::prepared::GameProgramError;
-use worldrunner_render_plan::{SkinPoseHandle, TextureHandle};
+use worldrunner_render_plan::TextureHandle;
 use worldrunner_render_program::binding::{EngineSemantic, ResourceLayout};
 use worldrunner_render_program::module::{
     ModuleError, StageDeclarations, StageKind, StageModule, StageProgram, StageSource,
@@ -56,8 +56,9 @@ pub struct RecordField {
 pub enum GameImportSource {
     /// A texture of the resident scene's texture table.
     ResidentTexture(TextureHandle),
-    /// The resident skin palette of one pose, by pose handle.
-    ResidentSkinPalette(SkinPoseHandle),
+    /// The resident scene's whole skin palette storage buffer. Each instance's skin
+    /// descriptor supplies its first joint entry, multiplied by three for vec4 rows.
+    ResidentSkinPalette,
     /// A frame-constant block declared by the same program.
     FrameConstants(u32),
 }
@@ -144,6 +145,22 @@ impl GameMaterialImports {
     }
 }
 
+/// Which faces a declared material program culls in the G-buffer pass.
+///
+/// Shadow casters always follow the scene material's `double_sided` setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GameCullMode {
+    /// Use the scene material's `double_sided` setting.
+    #[default]
+    Material,
+    /// Draw both front and back faces.
+    None,
+    /// Cull front faces.
+    Front,
+    /// Cull back faces.
+    Back,
+}
+
 /// A game's shader and material resources for one declared vertex format.
 ///
 /// Declared-level position unpack is lent at engine set 3, binding 0, under the semantic
@@ -160,6 +177,8 @@ pub struct GameMaterialProgram {
     pub format_id: u16,
     /// Independently declared stage modules used by this material program.
     pub stages: GameStageSources,
+    /// Cull mode in the G-buffer pass. Shadow casters do not use it.
+    pub gbuffer_cull: GameCullMode,
     /// Material-owned set-1 bindings.
     pub material_layout: ResourceLayout,
     /// Set-1 imports indexed by scene material handle.
@@ -242,6 +261,7 @@ impl GameMaterialProgram {
         Self {
             format_id,
             stages,
+            gbuffer_cull: GameCullMode::Material,
             material_layout: ResourceLayout::default(),
             materials: BTreeMap::new(),
             instance_stride: 0,
@@ -254,6 +274,14 @@ impl GameMaterialProgram {
             streams: InstanceStreams::Engine,
         }
     }
+
+    /// Sets the cull mode of the G-buffer pass. Shadow casters do not use it.
+    #[must_use]
+    pub fn with_gbuffer_cull(mut self, gbuffer_cull: GameCullMode) -> Self {
+        self.gbuffer_cull = gbuffer_cull;
+        self
+    }
+
     /// Registers a stage variant for one scene material slot.
     #[must_use]
     pub fn with_slot_variant(mut self, material: usize, stages: GameStageSources) -> Self {
@@ -404,6 +432,7 @@ mod tests {
                     kind: StageKind::Fragment,
                 }),
             ),
+            gbuffer_cull: GameCullMode::Material,
             material_layout: ResourceLayout::default(),
             materials: BTreeMap::new(),
             instance_stride: stride,

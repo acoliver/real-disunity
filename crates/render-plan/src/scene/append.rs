@@ -71,8 +71,9 @@ impl RenderScene {
     ///
     /// # Errors
     ///
-    /// Returns [`SceneValidationError`] for an invalid entry or a handle outside the combined
-    /// tables. The scene is unchanged.
+    /// Returns [`SceneValidationError`] for an invalid entry, a handle outside the combined
+    /// tables, or a declared vertex format that does not match the packed mesh. The scene is
+    /// unchanged.
     pub fn append_resources(&mut self, append: SceneAppend) -> Result<(), SceneValidationError> {
         let SceneAppend {
             textures,
@@ -86,6 +87,7 @@ impl RenderScene {
         };
         for (offset, mesh) in meshes.iter().enumerate() {
             mesh.validate()
+                .and_then(|()| self.geometry.validate_declared_mesh(mesh))
                 .and_then(|()| self.geometry.validate_mesh_skinning(mesh))
                 .map_err(|error| named(offset, error))?;
         }
@@ -130,8 +132,8 @@ impl RenderScene {
     /// # Errors
     ///
     /// Returns [`SceneValidationError`] when `handle` is outside the table, the mesh is
-    /// invalid, or a level material slot names a material outside the table. The scene is
-    /// unchanged.
+    /// invalid, a declared vertex format does not match the packed mesh, or a level material
+    /// slot names a material outside the table. The scene is unchanged.
     pub fn replace_mesh(
         &mut self,
         handle: MeshHandle,
@@ -165,6 +167,7 @@ impl RenderScene {
         let materials = table_limit(self.resources.materials().len(), "materials")?;
         for (_, mesh) in &meshes {
             mesh.validate()?;
+            self.geometry.validate_declared_mesh(mesh)?;
             mesh_materials(mesh, materials)?;
             self.geometry.validate_mesh_skinning(mesh)?;
         }
@@ -232,6 +235,12 @@ fn mesh_materials(mesh: &SceneMesh, limit: u64) -> Result<(), SceneValidationErr
     Ok(())
 }
 
+#[cfg(test)]
+#[path = "append_declared_tests.rs"]
+mod declared_tests;
+#[cfg(test)]
+#[path = "append_declared_valid_tests.rs"]
+mod declared_valid_tests;
 #[cfg(test)]
 #[path = "append_tests.rs"]
 mod tests;

@@ -76,7 +76,12 @@ fn build_materials(
         let reads_set_three = program_reads_set_three(id, program)?;
         let instance_data = instance_buffer(program, reads_set_three, device, census)?;
         let frame_constants = inputs::frame_constants_buffer(device, census, program)?;
-        let tables = resolved_tables(program, textures, frame_constants.as_ref())?;
+        let tables = resolved_tables(
+            program,
+            textures,
+            frame_constants.as_ref(),
+            prepared.skin_palette(),
+        )?;
         materials.insert(
             id,
             Arc::new(DeclaredMaterial {

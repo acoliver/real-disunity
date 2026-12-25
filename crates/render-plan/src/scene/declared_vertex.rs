@@ -49,6 +49,7 @@ pub enum AttributeFormat {
     Float32x3,
     Float32x4,
     Uint32,
+    Uint32x2,
 }
 
 impl AttributeFormat {
@@ -60,7 +61,7 @@ impl AttributeFormat {
             | Self::Uint8x4
             | Self::Float32
             | Self::Uint32 => 4,
-            Self::Sint16x4 | Self::Float32x2 => 8,
+            Self::Sint16x4 | Self::Float32x2 | Self::Uint32x2 => 8,
             Self::Float32x3 => 12,
             Self::Float32x4 => 16,
         }
@@ -74,10 +75,13 @@ pub struct DeclaredAttribute {
     pub format: AttributeFormat,
 }
 
+/// One declared vertex layout. Each format is exclusively rigid or skinned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeclaredVertexFormat {
     pub name: String,
     pub stride: u32,
+    /// Selects the skinned vertex stream and skinning shader contract.
+    pub skinned: bool,
     pub attributes: Vec<DeclaredAttribute>,
 }
 
@@ -149,6 +153,7 @@ mod tests {
     fn declared_formats_validate_attribute_extent_and_unique_locations() {
         let valid = DeclaredVertexFormat {
             name: "position".into(),
+            skinned: false,
             stride: 12,
             attributes: vec![attribute(0, 0)],
         };
@@ -177,6 +182,7 @@ mod tests {
     fn declared_level_bytes_and_indices_fit_the_declared_vertex_table() {
         let format = DeclaredVertexFormat {
             name: "position".into(),
+            skinned: false,
             stride: 12,
             attributes: vec![attribute(0, 0)],
         };

@@ -8,7 +8,10 @@ use crate::offscreen::frame::{Adapted, Available, Settings, adapt_snapshot};
 use crate::offscreen::{FrameWork, UiBatch, UiProgress, ids};
 
 use super::super::snapshot;
-use super::{clear, draw_list, filled, new_camera, world, write_last};
+use super::{
+    ARGB32, clear, draw_list, filled, new_camera, set_global_in_earlier_take, target, texture_slot,
+    world, write_last,
+};
 
 #[test]
 fn later_prefix_cannot_alias_a_frozen_ui_texture() {
@@ -86,6 +89,41 @@ fn later_prefix_cannot_alias_a_frozen_ui_texture() {
     }));
     assert_eq!(candidate.textures().collect::<Vec<_>>(), [s1]);
     assert_eq!(retry.textures().collect::<Vec<_>>(), [s1]);
+}
+
+#[test]
+fn frozen_ui_globals_do_not_keep_the_live_revision() {
+    let mut world = world();
+    let source = target(&mut world, ARGB32);
+    // An earlier take sets the texture, so the live state is the one the frame starts with.
+    set_global_in_earlier_take(
+        &mut world,
+        PropertyValue::Texture("_Last".into(), texture_slot(TextureRef::Render(source))),
+    );
+    clear(&mut world, TargetRef::Render(source), [1., 0., 0., 1.]);
+    let camera = new_camera(&mut world);
+    draw_list(&mut world, camera, 1);
+    let snapshot = snapshot(&mut world);
+    let mut progress = UiProgress::default();
+    let adapted = adapt_snapshot(
+        FrameWork {
+            snapshot: &snapshot,
+            ui: None,
+            batch: UiBatch::Prefix(&mut progress),
+        },
+        &Available::default(),
+        &Settings::default(),
+        false,
+        None,
+    );
+    let copy = frozen_copy(&adapted, ids::render_texture(source));
+    assert_eq!(progress.textures().collect::<Vec<_>>(), [copy]);
+    let live = adapted.frame.globals.revision;
+    let frozen: Vec<_> = progress.global_revisions().collect();
+    assert_ne!(live, 0);
+    assert_eq!(frozen.len(), 1);
+    assert_ne!(frozen[0], 0);
+    assert_ne!(frozen[0], live, "the copy names other textures");
 }
 
 fn frozen_copy(adapted: &Adapted, expected_source: TextureId) -> TextureId {

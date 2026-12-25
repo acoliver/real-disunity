@@ -94,13 +94,15 @@ pub enum SkinMeshError {
 
 /// What a skinned mesh asks of the skeleton table: the skeleton one of its levels names and how
 /// many joints that skeleton must have for the level's influences to name only its own joints.
+/// Packed levels use their declared joint count; stock levels count every influence lane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SkinNeed {
     skeleton: SkeletonHandle,
     joints: u32,
 }
 
-/// The skeleton and joint count each skinned level of `mesh` needs, in level order.
+/// The skeleton and joint count each skinned level of `mesh` needs, in level order. Packed
+/// levels use their declared joint count; stock levels count every influence lane.
 ///
 /// Every joint lane counts, the unweighted ones too, as the scene's own validation does.
 pub(crate) fn skin_needs(mesh: &SceneMesh) -> Vec<SkinNeed> {
@@ -108,14 +110,18 @@ pub(crate) fn skin_needs(mesh: &SceneMesh) -> Vec<SkinNeed> {
         .iter()
         .filter_map(|lod| {
             let skeleton = lod.skeleton()?;
-            let joints = lod
-                .skin_influences()
-                .into_iter()
-                .flatten()
-                .flat_map(|influence| influence.joints)
-                .map(|joint| u32::from(joint) + 1)
-                .max()
-                .unwrap_or(0);
+            let joints = lod.declared_joint_count().map_or_else(
+                || {
+                    lod.skin_influences()
+                        .into_iter()
+                        .flatten()
+                        .flat_map(|influence| influence.joints)
+                        .map(|joint| u32::from(joint) + 1)
+                        .max()
+                        .unwrap_or(0)
+                },
+                |count| u32::try_from(count).unwrap_or(u32::MAX),
+            );
             Some(SkinNeed { skeleton, joints })
         })
         .collect()
@@ -307,5 +313,52 @@ mod tests {
         tables.set_pose(SkinPoseHandle::from_raw(0), &walked);
         let reach = tables.reach(&object, 1.0);
         assert!((2.0..2.001).contains(&reach), "{reach}");
+    }
+
+    #[test]
+    fn skin_needs_uses_declared_joint_count_for_packed_skinned_levels() {
+        use worldrunner_render_plan::{DeclaredFormatId, DeclaredVertices, SceneMeshLod};
+
+        let lod = SceneMeshLod::declared(
+            0,
+            DeclaredVertices {
+                format: DeclaredFormatId::from_raw(0),
+                bytes: vec![0; 60].into(),
+                unpack: None,
+            },
+            vec![0, 1, 2].into(),
+            ([0; 3], [1; 3]),
+        )
+        .with_skin_declaration(SkeletonHandle::from_raw(0), 3)
+        .unwrap();
+        let mesh = SceneMesh::new(vec![lod]).unwrap();
+        let needs = skin_needs(&mesh);
+        assert_eq!(
+            needs,
+            vec![SkinNeed {
+                skeleton: SkeletonHandle::from_raw(0),
+                joints: 3,
+            }],
+            "packed declarations contribute their declared joint count"
+        );
+        let tables = |joints| SkinTables {
+            skeleton_joints: vec![joints],
+            ..SkinTables::default()
+        };
+        assert!(
+            matches!(
+                tables(2).admit(&needs),
+                Err(SkinMeshError::Joint {
+                    skeleton: 0,
+                    joint: 2,
+                    joints: 2,
+                })
+            ),
+            "the third joint is rejected when only two are resident"
+        );
+        assert!(
+            tables(3).admit(&needs).is_ok(),
+            "three resident joints satisfy the packed declaration"
+        );
     }
 }

@@ -7,6 +7,9 @@
 
 use std::sync::Arc;
 
+#[path = "geometry_packed.rs"]
+mod packed;
+
 use super::SceneTransform;
 use super::skinning::{SceneSkinInfluence, SkeletonHandle, SkinPoseHandle};
 use crate::scene::error::SceneValidationError;
@@ -102,6 +105,7 @@ pub struct SceneMeshLod {
     vertex_colors_rg: Option<Box<[[u8; 2]]>>,
     skin_influences: Option<Box<[SceneSkinInfluence]>>,
     skeleton: Option<SkeletonHandle>,
+    declared_joint_count: Option<usize>,
     card: Option<super::SceneCard>,
     level_index: u8,
     vertices: Box<[SceneVertex]>,
@@ -126,6 +130,7 @@ impl SceneMeshLod {
             vertex_colors_rg: None,
             skin_influences: None,
             skeleton: None,
+            declared_joint_count: None,
             card: None,
             level_index,
             vertices: Box::default(),
@@ -263,6 +268,7 @@ impl SceneMeshLod {
             vertex_colors_rg: None,
             skin_influences: None,
             skeleton: None,
+            declared_joint_count: None,
             card: None,
             bounds_millimeters: vertex_bounds(&vertices),
             level_index,
@@ -333,8 +339,11 @@ impl SceneMeshLod {
             }
         }
         match (&self.skin_influences, self.skeleton) {
-            (None, None) => Ok(()),
-            (Some(influences), Some(_)) => {
+            (None, None) if self.declared_joint_count.is_none() => Ok(()),
+            (None, Some(_)) if self.declared.is_some() && self.declared_joint_count.is_some() => {
+                super::skinning::refuse_facing_billboard(self.billboard)
+            }
+            (Some(influences), Some(_)) if self.declared_joint_count.is_none() => {
                 super::skinning::refuse_facing_billboard(self.billboard)?;
                 validate_influences(influences, self.vertices.len())
             }

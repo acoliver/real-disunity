@@ -53,6 +53,7 @@ sprites draw with. Sprite, tile, camera and UI extraction lives in
   and `SceneVertex::from_world_schema` share the checked basis change from schema
   Y-up XYZ to scene Z-up `(x, -z, y)`. Producers quantize units before crossing
   this boundary. Positions, normals, and quaternion axes must cross together.
+- `DeclaredVertexFormat::skinned` selects one exclusive rigid or skinned layout. A packed skinned LOD names its skeleton and the number of joints it uses with `SceneMeshLod::with_skin_declaration`; influence lanes remain in its declared vertex bytes. Validation checks the declaration against the format and skeleton, rejects camera-facing billboards, and checks object pose joint counts. A mesh may mix rigid and skinned formats across separate LODs. Declared format, packed byte length and index closure are checked when a scene is validated and whenever a mesh is appended or replaced.
 - `SceneMeshLod` optionally carries authored `[red, green]` UNORM8 byte pairs in vertex order.
   `with_vertex_colors_rg` requires exactly one pair per vertex and preserves both bytes.
   `vertex_colors_rg` returns `None` when no stream was supplied, independently of baked occlusion.

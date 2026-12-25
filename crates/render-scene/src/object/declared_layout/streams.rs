@@ -4,6 +4,7 @@ use crate::object::{InstanceStreams, RecordField, RecordStream};
 fn format(attributes: Vec<worldrunner_render_plan::DeclaredAttribute>) -> DeclaredVertexFormat {
     DeclaredVertexFormat {
         name: "stream-test".into(),
+        skinned: false,
         stride: 12,
         attributes,
     }
@@ -137,4 +138,76 @@ fn record_field_alignment_stride_and_extent_are_validated() {
             .is_err()
         );
     }
+}
+
+#[test]
+fn skinned_declared_layout_adds_skin_stream_after_engine_instances() {
+    let skinned = DeclaredVertexFormat {
+        skinned: true,
+        ..format(vec![attribute(0, 0, AttributeFormat::Float32x3)])
+    };
+    for streams in [
+        InstanceStreams::Engine,
+        InstanceStreams::EngineAndRecords(records(vec![field(
+            "game-record",
+            16,
+            0,
+            wgpu::VertexFormat::Float32,
+        )])),
+    ] {
+        let buffers = declared_layout(&skinned, &streams).unwrap();
+        assert_eq!(
+            buffers.buffers()[2].stride,
+            crate::skinning::SKIN_INSTANCE_BYTES as u64
+        );
+        assert!(
+            buffers.buffers()[2]
+                .attributes
+                .iter()
+                .any(|item| item.shader_location == 15)
+        );
+        if buffers.buffers().len() == 4 {
+            assert_eq!(buffers.buffers()[3].attributes[0].shader_location, 16);
+        }
+    }
+}
+
+#[test]
+fn skinned_declared_format_refuses_records_only_streams() {
+    let skinned = DeclaredVertexFormat {
+        skinned: true,
+        ..format(vec![attribute(0, 0, AttributeFormat::Float32x3)])
+    };
+    let error = declared_layout(
+        &skinned,
+        &InstanceStreams::Records(records(vec![field(
+            "game-record",
+            16,
+            0,
+            wgpu::VertexFormat::Float32,
+        )])),
+    )
+    .unwrap_err();
+    assert!(error.reason.contains("require engine instance streams"));
+}
+
+#[test]
+fn skinned_declared_format_refuses_location_15_collision() {
+    let skinned = |location| DeclaredVertexFormat {
+        skinned: true,
+        ..format(vec![attribute(location, 0, AttributeFormat::Float32x3)])
+    };
+    let vertex = declared_layout(&skinned(15), &InstanceStreams::Engine).unwrap_err();
+    assert!(vertex.field.contains("15"));
+    let record = declared_layout(
+        &skinned(0),
+        &InstanceStreams::EngineAndRecords(records(vec![field(
+            "game-record",
+            15,
+            0,
+            wgpu::VertexFormat::Float32,
+        )])),
+    )
+    .unwrap_err();
+    assert!(record.field.contains("15"));
 }

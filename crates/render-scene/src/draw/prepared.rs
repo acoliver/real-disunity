@@ -366,7 +366,7 @@ fn prepare_declared(
         .get(usize::from(id))
         .ok_or(DrawError::UnknownDeclaredFormat { mesh, level, id })?;
     Ok(PreparedLod {
-        layout: GeometryLayout::Static,
+        layout: GeometryLayout::of(format.skinned),
         declared: Some(DeclaredLevel {
             id,
             stride: format.stride,

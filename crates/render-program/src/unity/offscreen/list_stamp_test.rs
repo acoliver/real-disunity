@@ -3,6 +3,16 @@ use crate::unity::offscreen::frame::{Attachments, DrawList, DrawRaster, Instance
 use crate::unity::offscreen::list_values;
 use crate::unity::shader::PassSelector;
 
+fn initialized_frame() -> OffscreenFrame {
+    OffscreenFrame {
+        globals: Arc::new(GlobalState {
+            revision: 1,
+            ..GlobalState::default()
+        }),
+        ..Default::default()
+    }
+}
+
 fn capture_stamp(frame: &OffscreenFrame, record: &Record) -> ListStamp {
     let textures = TextureTable::default();
     let meshes = MeshTable::default();
@@ -25,7 +35,7 @@ fn capture_stamp(frame: &OffscreenFrame, record: &Record) -> ListStamp {
 }
 
 fn repeated_pass_frame() -> (OffscreenFrame, Record) {
-    let mut frame = OffscreenFrame::default();
+    let mut frame = initialized_frame();
     let id = RendererId(7);
     frame.renderers.insert(
         id,
@@ -112,7 +122,7 @@ fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
 }
 
 fn material_refresh_frame() -> (OffscreenFrame, Arc<DrawList>, Record) {
-    let mut frame = OffscreenFrame::default();
+    let mut frame = initialized_frame();
     let id = RendererId(7);
     frame.renderers.insert(
         id,
@@ -206,7 +216,7 @@ fn a_refreshed_stamp_keeps_the_copy_of_a_material_whose_values_did_not_change() 
 /// A frame with one renderer and materials 10 and 11, and a list whose two draws of the renderer
 /// override their material with `ids`.
 fn override_frame(eleven: Material, ids: [u64; 2]) -> (OffscreenFrame, Record) {
-    let mut frame = OffscreenFrame::default();
+    let mut frame = initialized_frame();
     frame.renderers.insert(
         RendererId(7),
         Renderer {
@@ -305,7 +315,7 @@ fn draws_that_shared_a_material_must_move_to_the_same_new_one() {
 
 #[test]
 fn same_arc_replays_via_identity_path_without_value_compare() {
-    let mut frame = OffscreenFrame::default();
+    let mut frame = initialized_frame();
     let id = RendererId(7);
     frame.renderers.insert(
         id,
@@ -361,7 +371,7 @@ fn same_arc_replays_via_identity_path_without_value_compare() {
 }
 
 fn nonzero_revision_frame() -> (OffscreenFrame, Record) {
-    let mut frame = OffscreenFrame::default();
+    let mut frame = initialized_frame();
     let id = RendererId(17);
     frame.renderers.insert(
         id,
@@ -444,7 +454,7 @@ fn nonzero_renderer_and_material_revisions_identify_unchanged_draw_inputs() {
 
 #[test]
 fn changed_nonzero_renderer_revision_still_checks_mesh_identity() {
-    let mut frame = OffscreenFrame::default();
+    let mut frame = initialized_frame();
     let id = RendererId(18);
     frame.renderers.insert(
         id,
@@ -500,7 +510,7 @@ fn changed_nonzero_renderer_revision_still_checks_mesh_identity() {
 
 /// A one-draw frame whose renderer and material carry `revision` when nonzero.
 fn revision_frame(revision: u64) -> (OffscreenFrame, Record) {
-    let mut frame = OffscreenFrame::default();
+    let mut frame = initialized_frame();
     frame.renderers.insert(
         RendererId(9),
         Renderer {

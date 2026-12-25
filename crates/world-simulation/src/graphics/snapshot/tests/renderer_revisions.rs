@@ -317,6 +317,69 @@ fn a_move_changes_the_revision_while_bodies_interpolate() {
 }
 
 #[test]
+fn group_origin_move_changes_full_revision_without_changing_content_revision() {
+    let mut scene = Scene::new();
+    let group = object(&mut scene.world);
+    scene
+        .world
+        .add_component(
+            group,
+            ComponentDesc::SortingGroup(crate::SortingGroup::default()),
+        )
+        .unwrap();
+    let child = object(&mut scene.world);
+    scene
+        .world
+        .set_parent(child, Some(group), ParentSpace::KeepLocal)
+        .unwrap();
+    renderer(&mut scene.world, child, scene.material);
+    let first = scene.frame();
+    move_to(&mut scene.world, group, Vec3::X);
+    let moved = scene.frame();
+    assert_ne!(moved.renderer_revisions[0], first.renderer_revisions[0]);
+    assert_eq!(
+        moved.renderer_content_revisions[0],
+        first.renderer_content_revisions[0]
+    );
+}
+
+#[test]
+fn sorting_group_order_change_changes_content_revision() {
+    let mut scene = Scene::new();
+    let group = object(&mut scene.world);
+    let group_handle = scene
+        .world
+        .add_component(
+            group,
+            ComponentDesc::SortingGroup(crate::SortingGroup::default()),
+        )
+        .unwrap();
+    let child = object(&mut scene.world);
+    scene
+        .world
+        .set_parent(child, Some(group), ParentSpace::KeepLocal)
+        .unwrap();
+    renderer(&mut scene.world, child, scene.material);
+    let first = scene.frame();
+    scene
+        .world
+        .set_component(
+            group_handle,
+            ComponentDesc::SortingGroup(crate::SortingGroup {
+                sorting_order: 1,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    let changed = scene.frame();
+    assert_ne!(changed.renderer_revisions[0], first.renderer_revisions[0]);
+    assert_ne!(
+        changed.renderer_content_revisions[0],
+        first.renderer_content_revisions[0]
+    );
+}
+
+#[test]
 fn unchanged_renderers_keep_their_revisions_when_every_renderer_is_read_again() {
     let (mut scene, a, _, _, _) = pair_with_handles();
     move_to(&mut scene.world, a, Vec3::X);

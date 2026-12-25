@@ -385,6 +385,7 @@ fn a_second_camera_setup_with_another_projection_returns_new_list_equal_to_cold(
             view, projection, ..
         } = work
         {
+
             Some((*view, *projection))
         } else {
             None
@@ -431,6 +432,36 @@ fn a_second_camera_setup_with_another_projection_returns_new_list_equal_to_cold(
     assert_eq!(adapted.frame, cold.frame);
 }
 
+#[test]
+fn moving_only_group_origin_reorders_list_without_remapping_renderer() {
+    let (mut current, _) = listed();
+    if let Some(OffscreenWork::CreateRendererList {
+        desc: RendererListDesc::Draw { sorting, .. },
+        ..
+    }) = current.work.make_mut().iter_mut().find(|work| {
+        matches!(work, OffscreenWork::CreateRendererList { .. })
+    }) {
+        *sorting = 1 | 4;
+    }
+    let views = current.renderers.make_mut();
+    for view in views.iter_mut().take(2) {
+        view.sort_key = worldrunner_world_simulation::DrawSortKey::ungrouped(0, 0);
+    }
+    views[0].group_origin = Some([0.0, 0.0, 1.0]);
+    views[1].group_origin = Some([0.0, 0.0, 2.0]);
+    let mut storage = FrameStorage::default();
+    let first = adapt_with(&current, &mut storage);
+    let first_list = draw_lists(&first).into_iter().next().unwrap();
+    let first_order = meshes(&first, &first_list);
+    storage.recycle(first.frame, first.placements);
+
+    current.renderers.make_mut()[0].group_origin = Some([0.0, 0.0, 5.0]);
+    current.renderer_revisions.make_mut()[0] += 1;
+    let moved = adapt_with(&current, &mut storage);
+    let moved_list = draw_lists(&moved).into_iter().next().unwrap();
+    assert_ne!(meshes(&moved, &moved_list), first_order);
+    assert_eq!(moved.report.renderer_remaps, 0);
+}
 #[test]
 fn shrinking_drawn_passes_trim_positions_after_the_previous_pass_grace() {
     let (mut crowded, _) = listed();

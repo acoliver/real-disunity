@@ -15,7 +15,7 @@ internal static class AnimatorBehaviourTests
             AnimatorCallbacksRunBeforeLateUpdate();
             EnterControllerReplacementStopsOldBehaviours();
             ExitControllerReplacementStopsNewStateEnter();
-            DestroyDuringEnterStopsRemainingBehaviours();
+            DestroyDuringEnterStopsLaterFrames();
             OverrideKeepsBehaviours();
             CallbackExceptionsAreReported();
             DisabledAndInactiveAreSilent();
@@ -61,16 +61,21 @@ internal static class AnimatorBehaviourTests
         Expect.Sequence(new[] { "exit:Idle" }, Events, "controller replacement during exit suppresses old state enter");
     }
 
-    private static void DestroyDuringEnterStopsRemainingBehaviours()
+    private static void DestroyDuringEnterStopsLaterFrames()
     {
         Events.Clear();
         var destroyer = ScriptableObject.CreateInstance<Destroyer>();
-        Attach(ControllerWithBehaviours(destroyer, ScriptableObject.CreateInstance<Recorder>()));
+        var animator = Attach(ControllerWithBehaviours(destroyer, ScriptableObject.CreateInstance<Recorder>()));
+        var copy = animator.GetBehaviour<Destroyer>()!;
         var before = DisunityHost.ScriptExceptionCount;
         DisunityHost.Step(0.1f);
-        Expect.Equal(1, destroyer.Calls, "destroy callback ran once");
+        Expect.Equal(1, copy.Calls, "destroy callback ran once");
         Expect.Equal(before, DisunityHost.ScriptExceptionCount, "destroying animator during enter does not throw");
-        Expect.That(Events.Count == 0, "destroyed animator skips remaining callbacks");
+        Expect.Sequence(new[] { "enter:Idle" }, Events, "a destroyed animator stays usable until the frame ends");
+        Events.Clear();
+        DisunityHost.Step(0.1f);
+        Expect.Equal(1, copy.Calls, "a destroyed animator gets no later enter");
+        Expect.Equal(0, Events.Count, "a destroyed animator gets no later callbacks");
     }
 
     private static void MessagesAndQueries()
@@ -158,7 +163,8 @@ internal static class AnimatorBehaviourTests
         return new PlannedAnimatorController([clip], [],
         [
             new(null, Animator.StringToHash("Idle"), Animator.StringToHash("Base Layer.Idle"), 1f, "Idle", [switcher]),
-            new(clip, Animator.StringToHash("Walk"), Animator.StringToHash("Base Layer.Walk"), 1f, "Walk", []),
+            new(clip, Animator.StringToHash("Walk"), Animator.StringToHash("Base Layer.Walk"), 1f, "Walk",
+                [ScriptableObject.CreateInstance<Recorder>()]),
         ], 0);
     }
 

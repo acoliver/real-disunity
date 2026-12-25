@@ -839,7 +839,8 @@ Each batch draw carries its split visibility mask and flags along with its layer
   A player's resource plan builds its animators with their planned settings and controller, and controllers with their clips (`animationClips`) and parameter definitions. A player scene plan holds the same controller assets, with each clip, base controller and parameter set planned before the asset that names it, and builds its animators from them the same way.
   `AnimatorOverrideController` inherits its base controller's parameter definitions and stores overrides for its clips. A planned override with no replacement keeps the original clip.
   Avatars are not planned as assets, so a planned animator's `avatar` is null; the importer reads the avatar of an animator to build the bones of the skinned renderers below it that name none (see `docs/unity-projects.md`).
-  `StateMachineBehaviour` messages are never sent.
+  Each animator owns copies of the `StateMachineBehaviour` scripts on its script-built controller's states. `OnStateEnter`, `OnStateUpdate` and `OnStateExit` are sent for layer 0 after animation and before `LateUpdate`, while the animator is enabled and active. Replacing the controller inside a message drops the old controller's remaining messages.
+  `OnStateMove`, `OnStateIK`, `OnStateMachineEnter` and `OnStateMachineExit` are never sent, and a player's planned controllers carry no behaviours.
   No avatar exists, so `Avatar.isValid` is false.
 - `AnimationClip`, `AnimationEvent`: A clip made by code stores `frameRate`, `wrapMode`, `localBounds`, `legacy`, events (kept in time order) and the curves set on it; `length` is the span of its curve keys.
   On registration, a script-built clip supplies local position, quaternion rotation and scale curves by relative transform path. Missing axes keep their current values before quaternion normalization.

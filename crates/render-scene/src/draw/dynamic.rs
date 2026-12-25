@@ -123,7 +123,15 @@ impl SceneGpu {
         self.dynamic
             .prepare_for(&mut self.unlit, pipelines)
             .map_err(|error| dynamic_refused(&error))?;
-        self.retain_dynamic(encoder, pipelines)
+        self.retain_dynamic(encoder, pipelines)?;
+        self.objects
+            .retain_declared_groups(encoder)
+            .map_err(
+                |error| worldrunner_render_post::FrameError::FeaturePreparation {
+                    feature: "declared instance groups",
+                    reason: error.to_string(),
+                },
+            )
     }
 
     /// Makes the frame `encoder` records hold the resident quads' draws for the pass `pipelines`

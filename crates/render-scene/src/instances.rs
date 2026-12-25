@@ -63,6 +63,9 @@ pub enum InstanceError {
         /// Rejected table index.
         index: u32,
     },
+    /// The records-only program for a mesh format cannot draw an ordinary placement.
+    #[error("mesh {mesh} uses records format {format}, which cannot draw ordinary placements")]
+    RecordsPlacement { mesh: usize, format: u16 },
     /// An in-place edit attempted to change the placement's batch resources.
     #[error("in-place instance replacement must keep its mesh and material")]
     ResourcesChanged,

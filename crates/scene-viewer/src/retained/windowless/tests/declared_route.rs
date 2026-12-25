@@ -1,6 +1,7 @@
 //! A game whose target shares its name with a target of its deferred route.
 use super::{Driver, host};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use worldrunner_render_post::{
     BuildContext, DrawContext, DrawRecord, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
     PassDeclaration, PlanningViews, PrepareContext, PreparedFeature, ResourceRef,
@@ -92,5 +93,40 @@ fn the_first_scene_lends_its_route_targets_to_the_game() {
     };
     let mut run = host.windowless(&mut driver, None).unwrap();
     assert!(run.frame_settled().unwrap());
+    run.shutdown().unwrap();
+}
+
+#[test]
+fn a_replacement_registers_its_declared_route_once() {
+    let mut driver = Driver::default();
+    let mut run = host(crate::renderer::retained_tests::source())
+        .windowless(&mut driver, None)
+        .unwrap();
+    let registrations = Arc::new(AtomicUsize::new(0));
+    let calls = registrations.clone();
+    let replacement = crate::SceneContent {
+        scene: crate::renderer::retained_tests::source(),
+        camera: crate::tests::START_CAMERA,
+        game: crate::GameRendering {
+            passes: GamePasses::new().with(Arc::new(RouteReader)),
+            declared: Some(crate::DeclaredRegistration::new(move |_, _| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(crate::DeclaredGameRegistration {
+                    programs: crate::GameMaterialPrograms::default(),
+                    route: Some(crate::DeferredRoute::new(vec![(ROUTE, FORMAT)])),
+                })
+            })),
+        },
+        settings: None,
+    };
+    run.host_mut()
+        .apply(crate::RetainedUpdate::ReplaceScene(Box::new(replacement)))
+        .unwrap();
+    while run.host().ready_generation() != 1 {
+        run.frame_settled().unwrap();
+        run.with_renderer(|renderer| renderer.drain()).unwrap();
+        run.poll_settled().unwrap();
+    }
+    assert_eq!(registrations.load(Ordering::SeqCst), 1);
     run.shutdown().unwrap();
 }

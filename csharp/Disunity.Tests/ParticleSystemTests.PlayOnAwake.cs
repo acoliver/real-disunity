@@ -26,7 +26,7 @@ internal static partial class ParticleSystemTests
         ActivationReachesDescendants();
         AMoveStartsASystemThatBecomesActive();
         ReactivationStartsAgainFromZero();
-        WithoutPlayOnAwakeTheStateIsKept();
+        WithoutPlayOnAwakeAnInactiveSystemStaysStopped();
         ALogHandlerMayActivateWhileSystemsStart();
     }
 
@@ -238,22 +238,25 @@ internal static partial class ParticleSystemTests
             "a log handler may activate objects while play on awake starts systems");
     }
 
-    private static void WithoutPlayOnAwakeTheStateIsKept()
+    private static void WithoutPlayOnAwakeAnInactiveSystemStaysStopped()
     {
         var system = NewSystem();
         SetPlayOnAwake(system, false);
         system.Play();
         Advance(system);
         system.gameObject.SetActive(false);
+        ExpectState(system, (false, false), 1.5f, "without play on awake a playing system going inactive");
         system.gameObject.SetActive(true);
-        ExpectState(system, (true, false), 1.5f, "without play on awake a playing system after reactivation");
+        ExpectState(system, (false, false), 1.5f, "without play on awake a playing system after reactivation");
+        system.Play();
+        Advance(system);
         system.Pause();
+        ExpectState(system, (false, true), 1.5f, "without play on awake a paused system before moving");
         var asleep = new GameObject("asleep parent");
         asleep.SetActive(false);
         system.transform.SetParent(asleep.transform, false);
         system.transform.SetParent(null, false);
-        ExpectState(system, (false, true), 1.5f, "without play on awake a paused system after moving");
-        system.Stop();
+        ExpectState(system, (false, false), 1.5f, "without play on awake a paused system after moving");
         system.gameObject.SetActive(false);
         system.gameObject.SetActive(true);
         ExpectState(system, (false, false), 1.5f, "without play on awake a stopped system after reactivation");

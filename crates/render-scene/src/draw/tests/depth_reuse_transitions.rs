@@ -136,8 +136,6 @@ struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) colou
         Some(stage("fs_caster_masked", StageKind::Fragment)),
     );
     let program = GameMaterialProgram {
-        format_id: 0,
-        stages,
         material_layout: ResourceLayout::default(),
         materials: BTreeMap::from([(
             1,
@@ -151,9 +149,7 @@ struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) colou
                 .flat_map(f32::to_le_bytes)
                 .collect::<Vec<_>>(),
         ),
-        caster_displacement: 0.0,
-        skinned: false,
-        imports: BTreeMap::new(),
+        ..GameMaterialProgram::new(0, stages)
     };
     let mut programs = GameMaterialPrograms::default();
     programs.register(program);

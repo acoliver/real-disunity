@@ -390,7 +390,12 @@ fn check_deferred(check_presentation: bool) {
     let next = source(4, true);
     let (mut resident, mut presentation, mut host, profile) = setup(&context, &old, &next);
     let (game, registrations) = declared_game();
-    super::super::environment::register_declared(&context, &mut resident, &game).unwrap();
+    if let Some(declared) = super::super::environment::Declared::register(&context, &game)
+        .unwrap()
+        .0
+    {
+        declared.install(&mut resident).unwrap();
+    }
     assert!(presentation.scheduler.has_temporal_history());
     let generation = presentation.scheduler.generation();
     let color = presentation.targets.color.texture().clone();

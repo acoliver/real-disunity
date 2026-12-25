@@ -87,7 +87,7 @@ pub use capture::{
 #[cfg(feature = "test-support")]
 pub use capture::{DisplayDiagnostic, DisplayDiagnosticError, DisplayDiagnosticSignature};
 pub(crate) mod readiness;
-mod replacement;
+pub(crate) mod replacement;
 pub use replacement::SceneReplacementOutcome;
 pub(crate) mod session;
 pub(crate) use session::Session;

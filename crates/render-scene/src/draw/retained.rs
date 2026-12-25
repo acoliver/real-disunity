@@ -85,6 +85,7 @@ impl SceneGpu {
         ];
         keys.extend(geometry_keys);
         keys.extend(self.local_lights.write_keys());
+        keys.extend(self.objects.group_write_keys());
         keys.extend(self.pass_counters.write_keys());
         keys.push(crate::compositor::publication::key(&self.effect_statistics));
         keys.push(crate::compositor::publication::key(
@@ -144,6 +145,25 @@ impl SceneGpu {
         Ok(())
     }
 
+    fn validate_records_placement(&self, object: SceneObject) -> Result<(), InstanceError> {
+        let mesh = object.mesh().raw() as usize;
+        let Some(programs) = &self.declared_programs else {
+            return Ok(());
+        };
+        for (&format, program) in programs.iter() {
+            if matches!(program.streams, crate::object::InstanceStreams::Records(_))
+                && self.meshes.get(mesh).is_some_and(|mesh| {
+                    mesh.lods
+                        .iter()
+                        .any(|lod| lod.declared.is_some_and(|draw| draw.format == format))
+                })
+            {
+                return Err(InstanceError::RecordsPlacement { mesh, format });
+            }
+        }
+        Ok(())
+    }
+
     /// Adds a placement referencing this scene's existing mesh/material tables.
     /// Queue writes are deferred until [`Self::flush_instances`].
     pub fn add_instance(
@@ -152,6 +172,7 @@ impl SceneGpu {
         visible: bool,
     ) -> Result<InstanceHandle, InstanceError> {
         self.validate_relief_placement(object)?;
+        self.validate_records_placement(object)?;
         let handle = self.instances.add(object, visible)?;
         self.adjust_blend_placement(object, true);
         let added = self.caster_bounds(handle);
@@ -351,6 +372,7 @@ impl SceneGpu {
         self.record_light_upload(slot);
         self.local_lights
             .stage(context, slot, self.decals.light_buffer());
+        self.objects.stage_group_records(context);
         context.upload_buffer(&self.frame_buffer, 0, &frame.to_bytes());
         context.upload_buffer(
             self.decals.previous_buffer(),

@@ -545,6 +545,12 @@ fn a_built_in_plane_is_ten_units_across_in_ten_cells() {
             .iter()
             .all(|t| (0.0..=1.0).contains(&t[0]) && (0.0..=1.0).contains(&t[1]))
     );
+    for (p, t) in positions.iter().zip(plane.channel("uv0")) {
+        assert!(
+            near(t[0], 0.5 - p[0] / 10.0) && near(t[1], 0.5 - p[2] / 10.0),
+            "{p:?} has texture coordinate {t:?}"
+        );
+    }
     assert_faces_outward(&plane);
 }
 

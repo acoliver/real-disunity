@@ -82,6 +82,7 @@ impl Remap {
 fn same_but_placement(a: &RendererView, b: &RendererView) -> bool {
     let RendererView {
         local_to_world: _,
+        group_origin: _,
         // The id a renderer is drawn under comes from its component, so a mapping is the same
         // whichever component's view it is applied to.
         component: _,
@@ -93,6 +94,7 @@ fn same_but_placement(a: &RendererView, b: &RendererView) -> bool {
         render_queue,
         sorting_layer,
         sorting_order,
+        sort_key,
         property_block,
         slot_blocks,
     } = a;
@@ -104,6 +106,7 @@ fn same_but_placement(a: &RendererView, b: &RendererView) -> bool {
         && *render_queue == b.render_queue
         && *sorting_layer == b.sorting_layer
         && *sorting_order == b.sorting_order
+        && *sort_key == b.sort_key
         && *property_block == b.property_block
         && *slot_blocks == b.slot_blocks
 }
@@ -202,9 +205,23 @@ impl<'a> Mapper<'a> {
         if readings(view.blocks(), &mut probe) != known.readings {
             return Err(Remap::Readings);
         }
+        self.place_kept(known, id, view, view_revision);
+        Ok(())
+    }
+
+    /// Puts the mapping `known` holds into the frame as renderer `id`, with the per-draw layer
+    /// that `view` needs now.
+    fn place_kept(
+        &mut self,
+        known: &mut Cached,
+        id: RendererId,
+        view: &RendererView,
+        view_revision: Option<u64>,
+    ) {
         self.textures.apply_notes(&known.parts.notes);
         known.view.component = view.component;
         known.view.local_to_world = view.local_to_world;
+        known.view.group_origin = view.group_origin;
         let inputs = self.draw_inputs(view);
         let revision = if known.drawn.inputs == inputs {
             known.produced_revision
@@ -217,12 +234,12 @@ impl<'a> Mapper<'a> {
         known.revision = view_revision;
         if self.frame_holds(id, known, view.layer) {
             self.storage.renderers_written.insert(id);
-            return Ok(());
+            return;
         }
         let renderer = Self::renderer_of(
             view,
             revision,
-            (mesh, Arc::clone(&known.parts.materials)),
+            (known.parts.mesh, Arc::clone(&known.parts.materials)),
             (
                 Arc::clone(&known.parts.block),
                 Arc::clone(&known.parts.slot_blocks),
@@ -230,7 +247,6 @@ impl<'a> Mapper<'a> {
             Arc::clone(&known.drawn.values),
         );
         self.insert_renderer(id, renderer);
-        Ok(())
     }
 
     fn snapshot_revision_of(&self, view: &RendererView) -> Option<u64> {

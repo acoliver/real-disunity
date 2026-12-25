@@ -25,6 +25,7 @@ public sealed partial class Shader : Object
     private int? _renderQueue, _passCount, _subshaderCount, _maximumLod;
     private string[]? _passNames;
     private HashSet<int>? _hdrColors;
+    private string[]? _keywordNames;
     private bool _engineDefined;
     private WorldGraphics.Link _world;
     private string? _sourceFile;
@@ -72,13 +73,14 @@ public sealed partial class Shader : Object
         _subshaderCount = declaration.SubshaderCount ?? _subshaderCount;
         _passNames = declaration.PassNames?.ToArray() ?? _passNames;
         _hdrColors = declaration.HdrColors?.Select(PropertyToID).ToHashSet() ?? _hdrColors;
+        _keywordNames = declaration.KeywordNames?.ToArray() ?? _keywordNames;
         DeclareTags(declaration);
         return this;
     }
 
     private void ForgetDeclaration()
     {
-        (_renderQueue, _passCount, _subshaderCount, _passNames, _hdrColors) = (null, null, null, null, null);
+        (_renderQueue, _passCount, _subshaderCount, _passNames, _keywordNames, _hdrColors) = (null, null, null, null, null, null);
         (_tags, _fallback) = (null, null);
     }
 
@@ -89,6 +91,7 @@ public sealed partial class Shader : Object
         _renderQueue is null || _engineDefined || declaration.Origin == DeclarationOrigin.Engine
         || (_renderQueue == declaration.RenderQueue && Same(_passCount, declaration.PassCount) && Same(_subshaderCount, declaration.SubshaderCount)
             && (_passNames is null || declaration.PassNames is null || _passNames.SequenceEqual(declaration.PassNames))
+            && (_keywordNames is null || declaration.KeywordNames is null || _keywordNames.SequenceEqual(declaration.KeywordNames))
             && (_hdrColors is null || declaration.HdrColors is null || _hdrColors.SetEquals(declaration.HdrColors.Select(PropertyToID)))
             && TagsAgree(declaration));
 
@@ -212,7 +215,7 @@ public sealed partial class Shader : Object
     public int GetPassCountInSubshader(int subshaderIndex) =>
         subshaderIndex == 0 ? passCount : throw new ArgumentOutOfRangeException(nameof(subshaderIndex), "a shader has one subshader");
 
-    public LocalKeywordSpace keywordSpace => throw Unsupported(nameof(keywordSpace));
+    public LocalKeywordSpace keywordSpace => new(this, _keywordNames ?? throw new NotSupportedException($"Shader.keywordSpace is not supported yet: the engine has no keyword names for shader '{name}'"));
 
     public Shader GetDependency(string name) => throw Unsupported(nameof(GetDependency));
 

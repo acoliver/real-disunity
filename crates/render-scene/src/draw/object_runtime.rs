@@ -25,17 +25,19 @@ mod test_hooks;
 use std::sync::Arc;
 
 use wgpu::{Buffer, RenderPipeline};
-use worldrunner_render_program::runtime::{BorrowedGeometry, PassCommands, PreparedPipeline};
+use worldrunner_render_program::runtime::{PassCommands, PreparedPipeline};
 
 use super::compaction::SelectionView;
 use super::lod_material::{BoundState, Draw, DrawSink};
 use super::{DrawnObjects, ObjectDraws, SceneGpu, ShadowCascade};
 use crate::object::layout::{GeometryLayout, vertex_layout};
 use crate::object::prepared::PreparedObjects;
+use crate::object::prepared::declared::DeclaredPair;
 use crate::object::program::Context;
 use grouping::{BufferTable, GroupKey, Grouping, grouped};
 
 mod grouping;
+mod record;
 mod transparent;
 
 /// The buffers the walk has named since the last draw, which the next draw must set.
@@ -276,6 +278,7 @@ struct Recorder<'a, P: ?Sized> {
     transparent: bool,
     state: BoundState,
     current: Option<Arc<PreparedPipeline>>,
+    failure: Option<worldrunner_render_program::error::ProgramError>,
     /// Sends pipeline index `i` to the pipeline of key `i ^ mask`, as the capture tests do for
     /// the keys no material reaches.
     #[cfg(test)]
@@ -304,6 +307,7 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
                 state: BoundState::default(),
                 transparent: false,
                 current: None,
+                failure: None,
                 #[cfg(test)]
                 mask: 0,
             },
@@ -314,7 +318,7 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
     /// Records the draws the sink holds, those that share a pipeline, then a material, then
     /// buffers together and those that tie in the order the walk named them. Call it after the
     /// walk.
-    pub(super) fn finish(mut self) {
+    pub(super) fn finish(mut self) -> Result<(), worldrunner_render_program::error::ProgramError> {
         let SinkScratch {
             names,
             held,
@@ -343,7 +347,9 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
         }));
         let mut order = grouped(keys, grouping).iter().copied();
         let mut next = order.next();
-        while let Some(first) = next {
+        while let Some(first) = next
+            && self.recorder.failure.is_none()
+        {
             let held_first = &held[first as usize];
             let mut draw = held_first.draw.clone();
             let instances = &names.instances[held_first.instances as usize].0;
@@ -386,6 +392,18 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
             }
         }
         self.scratch.clear();
+        self.recorder.failure.take().map_or(Ok(()), Err)
+    }
+}
+
+/// The frame's error for draws of `feature` that could not record.
+pub(super) fn recording_error(
+    feature: &'static str,
+) -> impl FnOnce(worldrunner_render_program::error::ProgramError) -> worldrunner_render_post::FrameError
+{
+    move |error| worldrunner_render_post::FrameError::FeaturePreparation {
+        feature,
+        reason: error.to_string(),
     }
 }
 
@@ -395,119 +413,6 @@ impl<P: ?Sized> Drop for PreparedSink<'_, P> {
             self.scratch.held.is_empty() || std::thread::panicking(),
             "a sink was dropped holding draws it never recorded"
         );
-    }
-}
-
-impl<P: PassCommands + ?Sized> Recorder<'_, P> {
-    /// Records one draw: binds its pipeline and material when they changed and draws it over
-    /// the buffers, which the pass sets when they differ from the ones it holds.
-    fn record(&mut self, draw: Draw, vertices: &Buffer, indices: &Buffer, instances: &Instances) {
-        self.record_at(draw, vertices, indices, instances, None);
-    }
-
-    /// Records one indirect draw of a compacted group: the same bind, buffers and pipeline as
-    /// the direct draw, with the argument record at `offset` of `args` replacing the direct
-    /// ranges. The record was written from the group's CPU counts, so the draw reads the same
-    /// indices and instances as the direct one.
-    fn record_indirect(
-        &mut self,
-        draw: Draw,
-        vertices: &Buffer,
-        indices: &Buffer,
-        instances: &Instances,
-        args: &Buffer,
-        offset: u64,
-    ) {
-        self.record_at(draw, vertices, indices, instances, Some((args, offset)));
-    }
-
-    /// Records one draw of `draw` over `vertices`, `indices` and `instances`, from the direct
-    /// ranges or from the argument record `indirect` names when given.
-    fn record_at(
-        &mut self,
-        draw: Draw,
-        vertices: &Buffer,
-        indices: &Buffer,
-        instances: &Instances,
-        indirect: Option<(&Buffer, u64)>,
-    ) {
-        let index = draw.pipeline;
-        #[cfg(test)]
-        let index = index ^ self.mask;
-        let (set_pipeline, set_material) = self.state.bind(index, draw.geometry, draw.material);
-        if set_pipeline || set_material {
-            let blend = self.transparent.then(|| {
-                let blend = self
-                    .objects
-                    .blend(draw.material)
-                    .expect("sorted blend material");
-                self.context.blend(blend.kind, blend.depth_write)
-            });
-            let pipeline = self
-                .objects
-                .pipeline(
-                    blend.as_ref().unwrap_or(self.context),
-                    index,
-                    draw.material,
-                    draw.geometry,
-                )
-                .expect("the object program prepares against the layouts of its context");
-            pipeline.bind(&mut self.pass);
-            self.current = Some(pipeline);
-        }
-        let pipeline = self.current.as_ref().expect("a draw binds its pipeline");
-        let skinned = draw.geometry.is_skinned();
-        let previous = self.context.previous_transforms() && !skinned;
-        let stream = if skinned {
-            // A compacted view names its instances once for groups of both layouts, and a
-            // static group before this one never set the skin slot.
-            self.pass.named.instances = true;
-            Some(
-                instances
-                    .skin
-                    .as_ref()
-                    .expect("a skinned level has a skin stream"),
-            )
-        } else if previous {
-            Some(
-                instances
-                    .previous
-                    .as_ref()
-                    .expect("a pass that writes velocity tracks previous transforms"),
-            )
-        } else {
-            None
-        };
-        let buffers: &[&Buffer] = match stream {
-            Some(stream) => &[vertices, &instances.current, stream],
-            None => &[vertices, &instances.current],
-        };
-        let indices = BorrowedGeometry::Indexed {
-            buffer: indices,
-            format: super::mesh_arena::INDEX_FORMAT,
-            first: draw.indices.start,
-            count: draw.indices.end - draw.indices.start,
-            base_vertex: draw.base_vertex,
-        };
-        let result = match indirect {
-            Some((args, offset)) => pipeline.draw_indirect(
-                &mut self.pass,
-                vertex_layout(previous, draw.geometry),
-                buffers,
-                indices,
-                args,
-                offset,
-            ),
-            None => pipeline.draw_borrowed(
-                &mut self.pass,
-                vertex_layout(previous, draw.geometry),
-                buffers,
-                indices,
-                draw.instances,
-            ),
-        };
-        result.expect("a selected range fits the buffers of the objects' vertex layout");
-        self.pass.named = Named::default();
     }
 }
 
@@ -550,14 +455,27 @@ impl<P: PassCommands + ?Sized> DrawSink for PreparedSink<'_, P> {
         }
     }
 
+    fn draws_engine(&self) -> bool {
+        !self.recorder.context.is_gbuffer()
+    }
+
+    fn draws_declared(&self, format: u16) -> bool {
+        self.recorder
+            .objects
+            .draws_declared(self.recorder.context, format)
+    }
+
     fn draw(&mut self, mut draw: Draw) {
-        let recorded = self.recorder.objects.recorded_as(
+        let (pipeline, material) = self.recorder.objects.recorded_as(
             self.recorder.context,
             draw.pipeline,
             draw.material,
-            draw.whole,
+            draw.uses_depth_only_pipeline(),
         );
-        (draw.pipeline, draw.material) = recorded;
+        draw.pipeline = pipeline;
+        if draw.declared.is_none() {
+            draw.material = material;
+        }
         let names = &self.scratch.names;
         let instances = names.current_instances.expect("a draw names its instances");
         let vertices = names.vertices.expect("a draw names its vertices");
@@ -609,7 +527,7 @@ impl SceneGpu {
         pass: &mut P,
         frame_group: &wgpu::BindGroup,
         context: &Context,
-    ) -> DrawnObjects {
+    ) -> Result<DrawnObjects, worldrunner_render_post::FrameError> {
         let view = self.begin_objects(pass, frame_group, None);
         let mut scratch = self.sink_scratch.take();
         let mut sink = PreparedSink::new(pass, &self.objects, context, &mut scratch);
@@ -621,9 +539,11 @@ impl SceneGpu {
             },
             &view.selection.ranges,
         );
-        sink.finish();
+        let result = sink.finish();
         self.sink_scratch.give(scratch);
-        view.drawn(objects)
+        result
+            .map(|()| view.drawn(objects))
+            .map_err(recording_error("scene objects"))
     }
 
     /// Records the objects that `cascade` selects into its shadow map, with the caster programs of
@@ -634,7 +554,7 @@ impl SceneGpu {
         frame_group: &wgpu::BindGroup,
         context: &Context,
         cascade: ShadowCascade,
-    ) -> DrawnObjects {
+    ) -> Result<DrawnObjects, worldrunner_render_post::FrameError> {
         let shadow = Some(cascade);
         let view = self.begin_objects(pass, frame_group, shadow);
         let mut scratch = self.sink_scratch.take();
@@ -647,9 +567,11 @@ impl SceneGpu {
             },
             &view.selection.ranges,
         );
-        sink.finish();
+        let result = sink.finish();
         self.sink_scratch.give(scratch);
-        view.drawn(objects)
+        result
+            .map(|()| view.drawn(objects))
+            .map_err(recording_error("shadow casters"))
     }
 
     fn record_stock_selection(
@@ -693,12 +615,29 @@ impl SceneGpu {
     ) -> Result<(), worldrunner_render_post::FrameError> {
         self.objects
             .prepare_pairs(context, &self.drawn_pairs(), self.uses_stock_mesh_alpha())
-            .map_err(
-                |error| worldrunner_render_post::FrameError::FeaturePreparation {
-                    feature: "objects",
-                    reason: error.to_string(),
-                },
+            .map_err(|error| objects_refused(&error))?;
+        self.prepare_declared_context(context)
+    }
+
+    /// Prepares the game pipelines of the declared levels the scene's batches draw in `context`,
+    /// before a pass that draws with them opens.
+    ///
+    /// # Errors
+    /// Fails when the runtime refuses a game's program, set or pipeline for the context.
+    pub(crate) fn prepare_declared_context(
+        &self,
+        context: &Context,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        if !context.is_caster() && !context.is_gbuffer() {
+            return Ok(());
+        }
+        self.objects
+            .prepare_declared_pairs(
+                context,
+                &self.memoized_pairs().1,
+                self.uses_stock_mesh_alpha(),
             )
+            .map_err(|error| objects_refused(&error))
     }
 
     /// Prepares the objects of a term replay drawn with `pipelines` in the frame being drawn,
@@ -718,6 +657,11 @@ impl SceneGpu {
     /// the pair of each slot, and one without draws the pair of the batch. They change only with
     /// the placements and the tables, so the last answer stands until those change.
     pub(super) fn drawn_pairs(&self) -> Arc<[DrawnPair]> {
+        self.memoized_pairs().0
+    }
+
+    /// The pairs of engine levels, then those of game-declared levels.
+    fn memoized_pairs(&self) -> PairLists {
         let stamp = self.instances.layout_stamp(self.mesh_selection.len());
         let mut held = self.drawn_pair_memo.write();
         if let Some((at, pairs)) = &held.0
@@ -725,7 +669,12 @@ impl SceneGpu {
         {
             return pairs.clone();
         }
-        let pairs: Arc<[_]> = self.collect_drawn_pairs().into_iter().collect();
+        let pairs = (
+            self.collect_drawn_pairs().into_iter().collect(),
+            self.collect_pairs(|lod| lod.declared.map(|declared| declared.format))
+                .into_iter()
+                .collect(),
+        );
         held.0 = Some((stamp, pairs.clone()));
         pairs
     }
@@ -738,13 +687,23 @@ impl SceneGpu {
     pub(super) fn collect_drawn_pairs(
         &self,
     ) -> std::collections::BTreeSet<(usize, usize, GeometryLayout)> {
+        self.collect_pairs(|lod| lod.declared.is_none().then_some(lod.layout))
+    }
+
+    /// The pipeline, material and `format` of every drawn level that `format` accepts.
+    fn collect_pairs<F: Copy + Ord>(
+        &self,
+        format: impl Fn(&super::mesh_arena::MeshLod) -> Option<F>,
+    ) -> std::collections::BTreeSet<(usize, usize, F)> {
         let mut pairs = std::collections::BTreeSet::new();
         for (&(pipeline, mesh, material), batch) in &self.instances.batches {
             if !batch.has_instances() {
                 continue;
             }
             for (level, slots) in self.mesh_selection[mesh].material_slots.iter().enumerate() {
-                let geometry = self.meshes[mesh].lods[level].layout;
+                let Some(format) = format(&self.meshes[mesh].lods[level]) else {
+                    continue;
+                };
                 match slots {
                     Some(slots) => pairs.extend(slots.iter().map(|slot| {
                         let material = slot.material().raw() as usize;
@@ -754,11 +713,11 @@ impl SceneGpu {
                                 crate::pipeline::mirrored(pipeline),
                             ),
                             material,
-                            geometry,
+                            format,
                         )
                     })),
                     None => {
-                        pairs.insert((pipeline, material, geometry));
+                        pairs.insert((pipeline, material, format));
                     }
                 }
             }
@@ -767,10 +726,22 @@ impl SceneGpu {
     }
 }
 
+fn objects_refused(
+    error: &worldrunner_render_program::error::ProgramError,
+) -> worldrunner_render_post::FrameError {
+    worldrunner_render_post::FrameError::FeaturePreparation {
+        feature: "objects",
+        reason: error.to_string(),
+    }
+}
+
 /// A pipeline index, a material and the vertex format of the level drawn with them.
 pub(super) type DrawnPair = (usize, usize, GeometryLayout);
+
+/// The pairs of engine levels, then those of game-declared levels.
+type PairLists = (Arc<[DrawnPair]>, Arc<[DeclaredPair]>);
 
 /// The pairs the batches last drew, and the state of the placements and tables they were found
 /// in.
 #[derive(Debug, Default)]
-pub(super) struct DrawnPairs(Option<(crate::instances::LayoutStamp, Arc<[DrawnPair]>)>);
+pub(super) struct DrawnPairs(Option<(crate::instances::LayoutStamp, PairLists)>);

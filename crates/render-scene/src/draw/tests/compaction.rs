@@ -76,7 +76,7 @@ pub(super) fn unlit(pose: CameraPose) -> FrameUniform {
 
 pub(super) struct Rig {
     pub(super) context: GpuContext,
-    pipelines: ScenePipelines,
+    pub(super) pipelines: ScenePipelines,
     pub(super) gpu: SceneGpu,
     target: OffscreenTarget,
     renderer: FrameRenderer,

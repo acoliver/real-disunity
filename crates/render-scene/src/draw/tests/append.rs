@@ -1,9 +1,22 @@
 use super::lod_material::scene;
 use super::*;
-use crate::draw::{PreparedMeshReplacement, ResourceBase};
+use crate::draw::{PreparedReplacements, ResourceBase};
 use crate::offscreen::OffscreenTarget;
 use crate::test_support::upload_scene;
-use worldrunner_render_plan::MeshHandle;
+use worldrunner_render_plan::{MeshHandle, SceneReplacements};
+
+/// `mesh` prepared as the new contents of the mesh at `index` of `scene`.
+pub(super) fn mesh_replacement(
+    scene: &RenderScene,
+    index: u32,
+    mesh: &SceneMesh,
+) -> PreparedReplacements {
+    let replacements = SceneReplacements {
+        meshes: vec![(MeshHandle::from_raw(index), mesh.clone())],
+        ..SceneReplacements::default()
+    };
+    PreparedReplacements::new(scene, &replacements).unwrap()
+}
 
 #[test]
 fn replacing_a_mesh_changes_the_casters_and_keeps_the_placements() {
@@ -16,11 +29,14 @@ fn replacing_a_mesh_changes_the_casters_and_keeps_the_placements() {
         upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
     let handles: Vec<_> = gpu.instance_handles().collect();
     let generation = gpu.caster_generation();
-    let handle = MeshHandle::from_raw(0);
-    let replacement =
-        PreparedMeshReplacement::new(&source, handle, &source.geometry().meshes()[0]).unwrap();
-    gpu.replace_mesh_prepared(context.device(), replacement)
-        .unwrap();
+    let replacement = mesh_replacement(&source, 0, &source.geometry().meshes()[0]);
+    gpu.replace_resources_prepared(
+        context.device(),
+        context.submission(),
+        &pipelines,
+        &replacement,
+    )
+    .unwrap();
     assert_ne!(gpu.caster_generation(), generation);
     assert_eq!(gpu.instance_handles().collect::<Vec<_>>(), handles);
 }
@@ -44,14 +60,16 @@ fn a_replacement_for_a_missing_mesh_is_refused_and_changes_nothing() {
                 ..Default::default()
             })
             .unwrap();
-        PreparedMeshReplacement::new(
+        mesh_replacement(
             &grown,
-            MeshHandle::from_raw(u32::try_from(base.meshes).unwrap()),
+            u32::try_from(base.meshes).unwrap(),
             &grown.geometry().meshes()[0],
         )
-        .unwrap()
     };
-    assert!(gpu.replace_mesh_prepared(context.device(), stale).is_err());
+    assert!(
+        gpu.replace_resources_prepared(context.device(), context.submission(), &pipelines, &stale)
+            .is_err()
+    );
     assert_eq!(gpu.resource_base(), base);
     assert_eq!(gpu.caster_generation(), generation);
 }
@@ -108,11 +126,14 @@ fn a_still_view_selects_again_after_its_mesh_is_replaced() {
     gpu.set_frame(context.submission(), frame);
     target.render(&context, &mut gpu, &pipelines).unwrap();
     assert_eq!(gpu.view_stats().drawn_per_lod, vec![0, 1]);
-    let replacement =
-        PreparedMeshReplacement::new(&source, MeshHandle::from_raw(0), &two_lod_quad(10_000))
-            .unwrap();
-    gpu.replace_mesh_prepared(context.device(), replacement)
-        .unwrap();
+    let replacement = mesh_replacement(&source, 0, &two_lod_quad(10_000));
+    gpu.replace_resources_prepared(
+        context.device(),
+        context.submission(),
+        &pipelines,
+        &replacement,
+    )
+    .unwrap();
     target.render(&context, &mut gpu, &pipelines).unwrap();
     assert_eq!(gpu.view_stats().drawn_per_lod, vec![1, 0]);
 }

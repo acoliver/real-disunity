@@ -14,7 +14,7 @@ fn the_grid_draws_every_card_and_depth_decides_where_they_overlap() {
     };
     let mut rig = Rig::new(&context, &built.pipelines, &scenes::grid(3, 5));
     let drawn = render(&context, target, &mut rig.gpu, |pass, gpu| {
-        gpu.draw_color(pass, &built.pipelines, None);
+        gpu.draw_color(pass, &built.pipelines, None).unwrap();
     });
     let untouched = render(&context, target, &mut rig.gpu, |_, _| {});
     let (colour, depth) = (&drawn[0], drawn.last().unwrap());

@@ -14,4 +14,4 @@ internal enum DeclarationOrigin
 /// out are unknown.</summary>
 internal sealed record ShaderDeclaration(int RenderQueue, int? PassCount, int? SubshaderCount, IReadOnlyList<string>? PassNames = null,
     IReadOnlyList<KeyValuePair<string, string>>? Tags = null, string? Fallback = null, DeclarationOrigin Origin = DeclarationOrigin.Plan,
-    IReadOnlyList<string>? HdrColors = null);
+    IReadOnlyList<string>? KeywordNames = null, IReadOnlyList<string>? HdrColors = null);

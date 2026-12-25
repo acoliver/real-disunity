@@ -345,10 +345,10 @@ impl Streaming {
                 update,
                 reservation,
             )?;
-            if let Some(replaced) = replaced {
+            if !replaced.is_empty() {
                 presentation.scheduler.empty_scene_lends();
                 self.retired_reservations
-                    .push_back((context.submission().submitted_serial(), vec![replaced]));
+                    .push_back((context.submission().submitted_serial(), replaced));
             }
         } else {
             let effects = self
@@ -398,7 +398,7 @@ impl Streaming {
     fn stage_resident(
         &mut self,
         context: &super::GpuContext,
-        previous: Option<&mut Resident>,
+        mut previous: Option<&mut Resident>,
         (presentation, beside): (&mut Presentation, u64),
         front: &Preparation,
         mut prepared: worldrunner_render_scene::draw::PreparedScene,
@@ -424,12 +424,13 @@ impl Streaming {
             prepared,
             shadows,
             profile,
-            previous.map(Resident::scene_mut).as_deref(),
+            previous.as_deref_mut().map(Resident::scene_mut).as_deref(),
         );
         let validation = scope
             .finish()
             .map_err(worldrunner_render_post::PostError::from);
         if let Ok(mut next) = next {
+            Self::register_declared_route(context, &mut next, &front.update, previous)?;
             next.scene_mut()
                 .retain_resource_reservation(reservation.resident);
             self.preparing = Some(PreparedResident {
@@ -448,6 +449,22 @@ impl Streaming {
             next?;
         }
         validation?;
+        Ok(())
+    }
+
+    fn register_declared_route(
+        context: &super::GpuContext,
+        next: &mut Resident,
+        update: &QueuedUpdate,
+        previous: Option<&mut Resident>,
+    ) -> Result<(), ViewerError> {
+        if let QueuedUpdate::ReplaceScene(candidate) = update {
+            super::environment::register_declared(context, next, &candidate.game)?;
+        } else if let Some(previous) = previous {
+            next.scene_mut()
+                .retain_declared_route_from(previous.scene_mut())
+                .map_err(|error| ViewerError::DeclaredRegistration(error.to_string()))?;
+        }
         Ok(())
     }
 

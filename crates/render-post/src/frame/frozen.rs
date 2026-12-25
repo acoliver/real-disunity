@@ -56,14 +56,27 @@ const fn must_follow(slot: PassSlot, earlier: PassSlot) -> bool {
         PassSlot::Game(GamePlace::AfterDepthPrepass) => {
             matches!(earlier, PassSlot::DepthNormalPrepass)
         }
+        PassSlot::DeferredGbuffer => matches!(
+            earlier,
+            PassSlot::DepthNormalPrepass | PassSlot::Game(GamePlace::AfterDepthPrepass)
+        ),
         PassSlot::DepthPyramid(_)
         | PassSlot::OcclusionMetadata(_)
         | PassSlot::Ssao
         | PassSlot::SsaoBlurHorizontal
-        | PassSlot::SsaoBlur
-        | PassSlot::Opaque => {
-            matches!(earlier, PassSlot::Game(GamePlace::AfterDepthPrepass))
-        }
+        | PassSlot::SsaoBlur => matches!(
+            earlier,
+            PassSlot::Game(GamePlace::AfterDepthPrepass) | PassSlot::DeferredGbuffer
+        ),
+        PassSlot::DeferredLighting => matches!(earlier, PassSlot::DeferredGbuffer),
+        // Opaque loads the colour the deferred lighting wrote; validation of reads alone would
+        // accept the lighting drawing over it afterwards.
+        PassSlot::Opaque => matches!(
+            earlier,
+            PassSlot::Game(GamePlace::AfterDepthPrepass)
+                | PassSlot::DeferredGbuffer
+                | PassSlot::DeferredLighting
+        ),
         PassSlot::ContourIds
         | PassSlot::ReflectionTrace
         | PassSlot::ScreenSpaceAfterTransparent => {
@@ -73,11 +86,14 @@ const fn must_follow(slot: PassSlot, earlier: PassSlot) -> bool {
     }
 }
 
-/// The roles of the depth prefix: the depth/normal prepass and the game's passes after it.
+/// The roles of the depth prefix: the depth/normal prepass, the game's passes after it and the
+/// deferred G-buffer pass.
 const fn completes_depth_prefix(slot: PassSlot) -> bool {
     matches!(
         slot,
-        PassSlot::DepthNormalPrepass | PassSlot::Game(GamePlace::AfterDepthPrepass)
+        PassSlot::DepthNormalPrepass
+            | PassSlot::Game(GamePlace::AfterDepthPrepass)
+            | PassSlot::DeferredGbuffer
     )
 }
 

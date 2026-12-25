@@ -84,6 +84,7 @@ impl Budgeted {
             crate::tests::CLAMP,
             &mut presentation,
             &mut crate::renderer::texture_tiers::TextureTiers::default(),
+            None,
         )
         .unwrap();
         Self {
@@ -585,6 +586,10 @@ fn unconfigured_blend_edits_leave_host_and_renderer_unchanged() {
             handle,
             mesh: mesh.clone(),
         },
+        RetainedUpdate::ReplaceResources(worldrunner_render_plan::SceneReplacements {
+            textures: Vec::new(),
+            meshes: vec![(handle, mesh.clone())],
+        }),
         RetainedUpdate::Resources {
             resources: scene.resources().clone(),
             meshes: vec![mesh],
@@ -763,3 +768,4 @@ fn refused_settings_preserve_published_hide_and_do_not_apply_queued_hide() {
 }
 
 mod alpha_edits;
+mod batches;

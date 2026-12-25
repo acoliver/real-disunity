@@ -250,6 +250,7 @@ pub(crate) fn component_channel(desc: &ComponentDesc) -> Option<ChangeKind> {
         ComponentDesc::Sprite(_)
         | ComponentDesc::MeshRenderer(_)
         | ComponentDesc::Renderer { .. }
+        | ComponentDesc::SortingGroup(_)
         | ComponentDesc::Tilemap(_) => Some(ChangeKind::Renderer),
         _ => None,
     }
@@ -447,6 +448,7 @@ const CANVAS_RENDERER_CHANGE: u16 = 1 << 9;
 pub(crate) const CAMERA_LAYOUT: u16 = 1 << 10;
 const RECT_SIZE: u16 = 1 << 11;
 const UI_ROWS: u16 = 1 << 12;
+const GROUP_CHANGE: u16 = 1 << 13;
 
 pub(crate) fn component_changes(
     before: Option<&ComponentDesc>,
@@ -462,6 +464,7 @@ pub(crate) fn component_changes(
     if let Some(desc) = before.or(after) {
         match desc {
             C::Transform(_) if before != after => changes |= 1 << TRANSFORM,
+            C::SortingGroup(_) if before != after => changes |= GROUP_CHANGE,
             #[cfg(feature = "ui")]
             C::RectTransform(_) if before != after => changes |= (1 << RECT) | RAW_RECT,
             #[cfg(feature = "ui")]
@@ -540,6 +543,7 @@ fn render_component(desc: &ComponentDesc) -> bool {
             | ComponentDesc::Renderer { .. }
             | ComponentDesc::MeshInstance(_)
             | ComponentDesc::Sprite(_)
+            | ComponentDesc::SortingGroup(_)
             | ComponentDesc::Tilemap(_)
     )
 }
@@ -562,6 +566,7 @@ pub(crate) fn pending_presence(desc: &ComponentDesc) -> u16 {
 }
 
 pub(crate) fn pending_subtree_presence(desc: &ComponentDesc) -> u16 {
+    let group_change = u16::from(matches!(desc, ComponentDesc::SortingGroup(_))) * GROUP_CHANGE;
     let read_changes = match desc {
         ComponentDesc::Camera(_) => CAMERA_CHANGE | CAMERA_LAYOUT,
         #[cfg(feature = "ui")]
@@ -570,7 +575,7 @@ pub(crate) fn pending_subtree_presence(desc: &ComponentDesc) -> u16 {
         ComponentDesc::CanvasRenderer(_) => CANVAS_RENDERER_CHANGE,
         _ => 0,
     };
-    read_changes | pending_render_presence(desc)
+    read_changes | pending_render_presence(desc) | group_change
 }
 
 fn pending_render_presence(desc: &ComponentDesc) -> u16 {
@@ -584,7 +589,7 @@ fn pending_render_presence(desc: &ComponentDesc) -> u16 {
     }
     u16::from(matches!(
         desc,
-        ComponentDesc::Sprite(_) | ComponentDesc::Tilemap(_)
+        ComponentDesc::Sprite(_) | ComponentDesc::SortingGroup(_) | ComponentDesc::Tilemap(_)
     )) << PresentationKind::Render as u8
 }
 
@@ -614,6 +619,39 @@ fn enabled(desc: &ComponentDesc) -> Option<bool> {
     })
 }
 
+fn note_managed_component_changes(world: &mut World, object: crate::ObjectHandle, changes: u16) {
+    for (mask, kind) in [
+        (1 << ENABLED, ReadKind::Enabled),
+        (
+            RAW_RECT,
+            if changes & RECT_SIZE == 0 {
+                ReadKind::Rect
+            } else {
+                ReadKind::RectSize
+            },
+        ),
+        (1 << TRANSFORM, ReadKind::Transform),
+        (CAMERA_CHANGE, ReadKind::Camera),
+        (CAMERA_LAYOUT, ReadKind::CameraLayout),
+        (
+            CANVAS_CHANGE,
+            if changes & RECT_SIZE == 0 {
+                ReadKind::Canvas
+            } else {
+                ReadKind::CanvasSize
+            },
+        ),
+        (CANVAS_RENDERER_CHANGE, ReadKind::CanvasRenderer),
+    ] {
+        if changes & mask != 0 {
+            world.note_managed_change(object, kind);
+        }
+    }
+    if changes & (1 << RECT) != 0 && changes & (RAW_RECT | CANVAS_CHANGE | CAMERA_CHANGE) == 0 {
+        world.note_managed_change(object, ReadKind::Extent);
+    }
+}
+
 impl World {
     pub(crate) fn note_presentation_components(
         &mut self,
@@ -622,35 +660,13 @@ impl World {
         deleted: bool,
         channel: Option<ChangeKind>,
     ) {
-        for (mask, kind) in [
-            (1 << ENABLED, ReadKind::Enabled),
-            (
-                RAW_RECT,
-                if changes & RECT_SIZE == 0 {
-                    ReadKind::Rect
-                } else {
-                    ReadKind::RectSize
-                },
-            ),
-            (1 << TRANSFORM, ReadKind::Transform),
-            (CAMERA_CHANGE, ReadKind::Camera),
-            (CAMERA_LAYOUT, ReadKind::CameraLayout),
-            (
-                CANVAS_CHANGE,
-                if changes & RECT_SIZE == 0 {
-                    ReadKind::Canvas
-                } else {
-                    ReadKind::CanvasSize
-                },
-            ),
-            (CANVAS_RENDERER_CHANGE, ReadKind::CanvasRenderer),
-        ] {
-            if changes & mask != 0 {
-                self.note_managed_change(object, kind);
-            }
-        }
-        if changes & (1 << RECT) != 0 && changes & (RAW_RECT | CANVAS_CHANGE | CAMERA_CHANGE) == 0 {
-            self.note_managed_change(object, ReadKind::Extent);
+        note_managed_component_changes(self, object, changes);
+        if changes & GROUP_CHANGE != 0 {
+            self.note_classified_presentation_event(
+                object,
+                PresentationEventKind::General(PresentationKind::Activity),
+                deleted,
+            );
         }
         for index in ENABLED..=5 {
             if changes & (1 << index) == 0 {

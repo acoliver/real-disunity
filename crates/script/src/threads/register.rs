@@ -29,7 +29,7 @@ impl GameScripts {
         }
         let shared: Shared = Arc::clone(self.scheduler());
         {
-            let mut scheduler = shared.lock().expect("scheduler");
+            let mut scheduler = crate::error::lock(&shared, "scheduler")?;
             if !scheduler.is_idle() {
                 return Err(refused("the scheduler already has threads"));
             }

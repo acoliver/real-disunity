@@ -82,7 +82,11 @@ fn a_negative_sleep_is_an_error_by_default_and_waits_forever_when_asked() {
     run(&mut scripts, code);
     assert!(scripts.advance(1000).unwrap().is_empty());
     assert!(log(&mut scripts).is_empty());
-    assert_eq!(scripts.thread_count(), 1, "still waiting without a timeout");
+    assert_eq!(
+        scripts.thread_count().unwrap(),
+        1,
+        "still waiting without a timeout"
+    );
     run(&mut scripts, "Wakeup(Waiter)");
     scripts.advance(0).unwrap();
     assert_eq!(log(&mut scripts), ["woken@1000"]);
@@ -251,9 +255,9 @@ fn clocks_keep_their_own_time_and_a_paused_clock_stops() {
         ["real@10", "game@1010"],
         "real ties first"
     );
-    assert_eq!(scripts.clock_now("real"), Some(10));
-    assert_eq!(scripts.clock_now("game"), Some(1010));
-    assert_eq!(scripts.now(), 10, "the first clock is the default");
+    assert_eq!(scripts.clock_now("real").unwrap(), Some(10));
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(1010));
+    assert_eq!(scripts.now().unwrap(), 10, "the first clock is the default");
 
     run(
         &mut scripts,
@@ -266,11 +270,11 @@ fn clocks_keep_their_own_time_and_a_paused_clock_stops() {
     assert!(scripts.advance(20).unwrap().is_empty());
     assert!(scripts.clock_paused("game").unwrap());
     assert!(!scripts.clock_paused("real").unwrap());
-    assert_eq!(scripts.clock_now("real"), Some(30));
-    assert_eq!(scripts.clock_now("game"), Some(1010));
+    assert_eq!(scripts.clock_now("real").unwrap(), Some(30));
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(1010));
     assert_eq!(log(&mut scripts), ["real@10", "game@1010", "real2@15"]);
     assert_eq!(
-        scripts.thread_count(),
+        scripts.thread_count().unwrap(),
         1,
         "paused game thread is still queued"
     );
@@ -278,9 +282,9 @@ fn clocks_keep_their_own_time_and_a_paused_clock_stops() {
     assert!(!scripts.clock_paused("game").unwrap());
     assert!(scripts.advance(5).unwrap().is_empty());
     assert!(!scripts.clock_paused("game").unwrap());
-    assert_eq!(scripts.clock_now("game"), Some(1015));
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(1015));
     assert_eq!(log(&mut scripts).last().unwrap(), "game2@1015");
-    assert_eq!(scripts.thread_count(), 0);
+    assert_eq!(scripts.thread_count().unwrap(), 0);
     assert!(scripts.set_clock("nonesuch", 1).is_err());
 }
 
@@ -368,13 +372,17 @@ fn the_host_wakes_a_waiting_thread_with_values() {
     );
     scripts.advance(1).unwrap();
     let waiter: mlua::Thread = scripts.call("GetWaiter", ()).unwrap();
-    assert!(scripts.wake_thread(
-        &waiter,
-        vec![mlua::Value::Integer(4), mlua::Value::Integer(2)]
-    ));
+    assert!(
+        scripts
+            .wake_thread(
+                &waiter,
+                vec![mlua::Value::Integer(4), mlua::Value::Integer(2)]
+            )
+            .unwrap()
+    );
     let sleeper: mlua::Thread = scripts.call("GetSleeper", ()).unwrap();
     assert!(
-        !scripts.wake_thread(&sleeper, vec![]),
+        !scripts.wake_thread(&sleeper, vec![]).unwrap(),
         "a sleeper is not in a wait"
     );
     scripts.advance(0).unwrap();
@@ -399,19 +407,19 @@ fn advancing_one_clock_leaves_other_clocks_and_deferred_threads_untouched() {
         "SpawnGame(function() Note('game') end)
          Spawn(function() Sleep(5) Note('real') end)",
     );
-    let before = scripts.threads();
+    let before = scripts.threads().unwrap();
     assert!(scripts.advance_clock("real", 10).unwrap().is_empty());
     assert_eq!(log(&mut scripts), ["real@5"]);
-    assert_eq!(scripts.clock_now("game"), Some(0));
-    assert_eq!(scripts.clock_now("real"), Some(10));
-    let after = scripts.threads();
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(0));
+    assert_eq!(scripts.clock_now("real").unwrap(), Some(10));
+    let after = scripts.threads().unwrap();
     assert_eq!(after.len(), 1);
     assert_eq!(after[0], before[0]);
     scripts.advance(3).unwrap();
     assert_eq!(log(&mut scripts), ["real@5", "game@0"]);
     scripts.advance_clock("real", 7).unwrap();
-    assert_eq!(scripts.clock_now("game"), Some(3));
-    assert_eq!(scripts.clock_now("real"), Some(20));
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(3));
+    assert_eq!(scripts.clock_now("real").unwrap(), Some(20));
 }
 
 #[test]
@@ -437,7 +445,7 @@ fn one_clock_keeps_wake_and_policy_tie_order() {
         run(&mut scripts, code);
         scripts.advance_clock("real", 20).unwrap();
         assert_eq!(log(&mut scripts), expected, "{order:?}");
-        assert_eq!(scripts.clock_now("game"), Some(0));
+        assert_eq!(scripts.clock_now("game").unwrap(), Some(0));
     }
 }
 
@@ -451,11 +459,11 @@ fn one_clock_does_not_resume_overdue_threads_on_another_clock() {
     );
     scripts.advance(0).unwrap();
     scripts.set_clock("game", 100).unwrap();
-    let before = scripts.threads()[0].clone();
+    let before = scripts.threads().unwrap()[0].clone();
     scripts.advance_clock("real", 10).unwrap();
     assert_eq!(log(&mut scripts), ["real@5"]);
-    assert_eq!(scripts.threads(), [before]);
-    assert_eq!(scripts.clock_now("game"), Some(100));
+    assert_eq!(scripts.threads().unwrap(), [before]);
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(100));
     scripts.advance(1).unwrap();
     assert_eq!(log(&mut scripts), ["real@5", "game@100"]);
 }
@@ -466,14 +474,14 @@ fn one_clock_preserves_pause_state_and_rejects_unknown_clocks() {
     scripts.set_clock_paused("game", true).unwrap();
     scripts.advance_clock("real", 10).unwrap();
     scripts.advance(5).unwrap();
-    assert_eq!(scripts.clock_now("game"), Some(0));
-    assert_eq!(scripts.clock_now("real"), Some(15));
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(0));
+    assert_eq!(scripts.clock_now("real").unwrap(), Some(15));
     scripts.set_clock_paused("real", true).unwrap();
     scripts.advance_clock("real", 10).unwrap();
-    assert_eq!(scripts.clock_now("real"), Some(15));
+    assert_eq!(scripts.clock_now("real").unwrap(), Some(15));
     assert!(scripts.advance_clock("missing", 1).is_err());
-    assert_eq!(scripts.clock_now("game"), Some(0));
-    assert_eq!(scripts.clock_now("real"), Some(15));
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(0));
+    assert_eq!(scripts.clock_now("real").unwrap(), Some(15));
 }
 
 #[test]
@@ -504,7 +512,7 @@ fn children_created_on_either_clock_obey_selection_and_policy() {
                 &[]
             };
             assert_eq!(log(&mut scripts), expected);
-            let threads = scripts.threads();
+            let threads = scripts.threads().unwrap();
             let child = threads.iter().find(|t| t.clock == "game").unwrap().clone();
             assert_eq!(child.due, Some(123));
             let expected_wait = if new_thread == NewThread::SameAdvance {
@@ -520,14 +528,14 @@ fn children_created_on_either_clock_obey_selection_and_policy() {
                 ["real-child@10"]
             };
             assert_eq!(log(&mut scripts), expected);
-            assert_eq!(scripts.clock_now("game"), Some(123));
-            assert_eq!(scripts.threads(), [child]);
+            assert_eq!(scripts.clock_now("game").unwrap(), Some(123));
+            assert_eq!(scripts.threads().unwrap(), [child]);
             scripts.advance_clock("game", 0).unwrap();
             assert_eq!(log(&mut scripts).last().unwrap(), "game-start@123");
-            assert_eq!(scripts.threads()[0].due, Some(130));
+            assert_eq!(scripts.threads().unwrap()[0].due, Some(130));
             scripts.advance_clock("game", 7).unwrap();
             assert_eq!(log(&mut scripts).last().unwrap(), "game-end@130");
-            assert_eq!(scripts.clock_now("real"), Some(20));
+            assert_eq!(scripts.clock_now("real").unwrap(), Some(20));
         }
     }
 }
@@ -544,9 +552,9 @@ fn woken_unselected_thread_keeps_its_own_clock_time() {
     scripts.advance(0).unwrap();
     scripts.advance_clock("real", 10).unwrap();
     assert_eq!(log(&mut scripts), ["wake@5"]);
-    assert_eq!(scripts.clock_now("game"), Some(100));
-    assert_eq!(scripts.threads()[0].due, Some(100));
-    assert_eq!(scripts.threads()[0].wait, ThreadWait::Ready);
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(100));
+    assert_eq!(scripts.threads().unwrap()[0].due, Some(100));
+    assert_eq!(scripts.threads().unwrap()[0].wait, ThreadWait::Ready);
     scripts.advance_clock("real", 20).unwrap();
     assert_eq!(log(&mut scripts), ["wake@5"]);
     scripts.advance_clock("game", 0).unwrap();
@@ -568,11 +576,11 @@ fn interrupt_stops_only_selected_clock_and_leaves_due_work() {
     );
     scripts.advance_clock("real", 50).unwrap();
     assert_eq!(log(&mut scripts), ["stop@5"]);
-    assert_eq!(scripts.clock_now("real"), Some(5));
-    assert_eq!(scripts.clock_now("game"), Some(0));
+    assert_eq!(scripts.clock_now("real").unwrap(), Some(5));
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(0));
     scripts.advance_clock("real", 0).unwrap();
     assert_eq!(log(&mut scripts), ["stop@5", "later@5"]);
-    assert_eq!(scripts.clock_now("game"), Some(0));
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(0));
 }
 
 #[test]
@@ -580,18 +588,18 @@ fn overflow_checks_only_unpaused_selected_clocks() {
     let scripts = game(&two_clocks(), &["SpawnGame", "GameTime", "RealTime"]);
     scripts.set_clock("game", u64::MAX).unwrap();
     scripts.advance_clock("real", 10).unwrap();
-    assert_eq!(scripts.clock_now("game"), Some(u64::MAX));
-    assert_eq!(scripts.clock_now("real"), Some(10));
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(u64::MAX));
+    assert_eq!(scripts.clock_now("real").unwrap(), Some(10));
     let error = scripts.advance_clock("game", 1).unwrap_err();
     assert!(error.to_string().contains("overflow"));
-    assert_eq!(scripts.clock_now("game"), Some(u64::MAX));
-    assert_eq!(scripts.clock_now("real"), Some(10));
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(u64::MAX));
+    assert_eq!(scripts.clock_now("real").unwrap(), Some(10));
     scripts.set_clock_paused("game", true).unwrap();
     scripts.advance_clock("game", u64::MAX).unwrap();
-    assert_eq!(scripts.clock_now("game"), Some(u64::MAX));
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(u64::MAX));
     scripts.set_clock("real", u64::MAX - 1).unwrap();
     scripts.advance_clock("real", 1).unwrap();
-    assert_eq!(scripts.clock_now("real"), Some(u64::MAX));
+    assert_eq!(scripts.clock_now("real").unwrap(), Some(u64::MAX));
     assert!(scripts.advance_clock("real", 1).is_err());
 }
 
@@ -604,22 +612,22 @@ fn paused_selected_clock_keeps_queued_threads_and_stays_paused() {
          SpawnGame(function() Sleep(5) Note('game') end)",
     );
     scripts.advance(0).unwrap();
-    let before = scripts.threads();
+    let before = scripts.threads().unwrap();
     assert_eq!(before.len(), 2);
     assert!(before.iter().all(|thread| thread.wait == ThreadWait::Sleep));
     scripts.set_clock_paused("real", true).unwrap();
     assert!(scripts.advance_clock("real", 10).unwrap().is_empty());
     assert!(log(&mut scripts).is_empty());
-    assert_eq!(scripts.threads(), before);
-    assert_eq!(scripts.clock_now("real"), Some(0));
-    assert_eq!(scripts.clock_now("game"), Some(0));
+    assert_eq!(scripts.threads().unwrap(), before);
+    assert_eq!(scripts.clock_now("real").unwrap(), Some(0));
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(0));
     scripts.advance(5).unwrap();
     assert_eq!(log(&mut scripts), ["game@5"]);
-    assert_eq!(scripts.clock_now("real"), Some(0));
+    assert_eq!(scripts.clock_now("real").unwrap(), Some(0));
     scripts.set_clock_paused("real", false).unwrap();
     scripts.advance_clock("real", 5).unwrap();
     assert_eq!(log(&mut scripts), ["game@5", "real@5"]);
-    assert_eq!(scripts.clock_now("game"), Some(5));
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(5));
 }
 
 #[test]
@@ -632,16 +640,16 @@ fn selecting_a_non_default_clock_leaves_default_threads_deferred() {
         "Spawn(function() Note('real') end)
          SpawnGame(function() Sleep(5) Note('game') end)",
     );
-    let default_thread = scripts.threads()[0].clone();
+    let default_thread = scripts.threads().unwrap()[0].clone();
     assert_eq!(default_thread.wait, ThreadWait::Deferred);
     assert!(scripts.advance_clock("game", 10).unwrap().is_empty());
     assert_eq!(log(&mut scripts), ["game@105"]);
-    assert_eq!(scripts.clock_now("game"), Some(110));
-    assert_eq!(scripts.clock_now("real"), Some(20));
-    assert_eq!(scripts.threads(), [default_thread]);
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(110));
+    assert_eq!(scripts.clock_now("real").unwrap(), Some(20));
+    assert_eq!(scripts.threads().unwrap(), [default_thread]);
     scripts.advance_clock("real", 0).unwrap();
     assert_eq!(log(&mut scripts), ["game@105", "real@20"]);
-    assert_eq!(scripts.clock_now("game"), Some(110));
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(110));
 }
 
 #[test]
@@ -651,10 +659,10 @@ fn unknown_name_keeps_pending_thread_metadata_unchanged() {
         &mut scripts,
         "Spawn(function() Note('real') end) SpawnGame(function() Note('game') end)",
     );
-    let before = scripts.threads();
+    let before = scripts.threads().unwrap();
     let error = scripts.advance_clock("absent", u64::MAX).unwrap_err();
     assert!(error.to_string().contains("no clock named absent"));
-    assert_eq!(scripts.threads(), before);
-    assert_eq!(scripts.clock_now("real"), Some(0));
-    assert_eq!(scripts.clock_now("game"), Some(0));
+    assert_eq!(scripts.threads().unwrap(), before);
+    assert_eq!(scripts.clock_now("real").unwrap(), Some(0));
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(0));
 }

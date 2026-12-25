@@ -643,12 +643,33 @@ fn replacing_one_texture_rejects_overflow_before_copying_the_table() {
     let table = resources.textures().as_ptr();
     assert!(
         resources
-            .replace_texture(6, largest_exact_texels())
+            .replace_textures(&mut [(TextureHandle::from_raw(6), largest_exact_texels())])
             .is_err()
     );
     assert_eq!(resources, before);
     assert_eq!(resources.textures().as_ptr(), table);
     assert_eq!(resources.logical_texture_bytes(), u64::MAX - 14);
+}
+
+#[test]
+fn a_batch_that_frees_as_much_as_it_adds_does_not_overflow_the_total() {
+    let small = || {
+        released(released_texels(
+            TexelFormat::R8Unorm,
+            TextureColorSpace::Linear,
+        ))
+    };
+    let mut textures = vec![largest_exact_texels(); 6];
+    textures.push(small());
+    let mut resources = SceneResources::new(textures, Vec::new()).unwrap();
+    let total = resources.logical_texture_bytes();
+    resources
+        .replace_textures(&mut [
+            (TextureHandle::from_raw(6), largest_exact_texels()),
+            (TextureHandle::from_raw(0), small()),
+        ])
+        .unwrap();
+    assert_eq!(resources.logical_texture_bytes(), total);
 }
 
 #[test]
@@ -666,7 +687,10 @@ fn successful_replacement_and_shared_materials_preserve_exact_totals() {
     assert_eq!(resources.logical_texture_bytes(), 5);
     assert_eq!(resources.textures().as_ptr(), original.textures().as_ptr());
     resources
-        .replace_texture(1, texture(TexelFormat::Rgba16Float))
+        .replace_textures(&mut [(
+            TextureHandle::from_raw(1),
+            texture(TexelFormat::Rgba16Float),
+        )])
         .unwrap();
     assert_eq!(resources.logical_texture_bytes(), 12);
     assert_eq!(resources.retained_texture_source_bytes(), 0);
@@ -694,7 +718,7 @@ fn failed_material_validation_restores_the_replacement_and_its_total() {
     let before = resources.clone();
     assert!(
         resources
-            .replace_texture(1, texture(TexelFormat::R8Unorm))
+            .replace_textures(&mut [(TextureHandle::from_raw(1), texture(TexelFormat::R8Unorm),)])
             .is_err()
     );
     assert_eq!(resources, before);

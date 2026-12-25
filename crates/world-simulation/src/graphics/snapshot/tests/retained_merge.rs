@@ -35,6 +35,38 @@ fn warm_table() -> Scene {
 }
 
 #[test]
+fn group_order_changes_refresh_only_its_renderer_view() {
+    let mut pair = pair();
+    let group = pair
+        .scene
+        .world
+        .add_component(
+            pair.a,
+            ComponentDesc::SortingGroup(crate::SortingGroup::default()),
+        )
+        .unwrap();
+    let first = pair.scene.frame();
+    pair.scene
+        .world
+        .set_component(
+            group,
+            ComponentDesc::SortingGroup(crate::SortingGroup {
+                sorting_order: 12,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    reset_renderer_view_reads();
+    let after = pair.scene.frame();
+    assert_ne!(after.renderers[0].sort_key, first.renderers[0].sort_key);
+    assert_eq!(after.renderers[1], first.renderers[1]);
+    assert_eq!(renderer_view_reads(), 1);
+    let mut actual: Vec<_> = after.renderers.iter().collect();
+    actual.sort_by(|left, right| left.sort_key.cmp(&right.sort_key));
+    assert_eq!(actual[0].component, after.renderers[1].component);
+}
+
+#[test]
 fn adding_a_renderer_to_a_warm_table_reads_only_the_new_one() {
     let mut scene = warm_table();
     let first = scene.frame();

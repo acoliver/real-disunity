@@ -108,6 +108,9 @@ pub use scene::TextureFilter;
 pub use scene::TextureHandle;
 pub use scene::TextureSampler;
 pub use scene::TextureWrap;
+pub use scene::{
+    AttributeFormat, DeclaredAttribute, DeclaredFormatId, DeclaredVertexFormat, DeclaredVertices,
+};
 pub use scene::{SceneAlphaMode, SceneBlend, SceneBlendKind, SceneBlendSortKey};
 
 pub use scene::SceneSmaaEdgeDetection;

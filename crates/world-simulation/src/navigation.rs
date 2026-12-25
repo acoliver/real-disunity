@@ -16,3 +16,6 @@ mod followup_tests;
 
 #[cfg(test)]
 mod region_tests;
+
+#[cfg(test)]
+mod sector_tests;

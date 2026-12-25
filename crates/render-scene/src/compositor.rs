@@ -143,6 +143,7 @@ pub use game::OpaqueBoxCopy;
 pub use game::PassTarget;
 pub use game::PostWaterDepth;
 pub use game::ReadyDraw;
+pub use game::RouteHandle;
 pub use game::SampledMatch;
 pub use game::SceneMeshSlot;
 pub use game::SceneViewCache;
@@ -239,7 +240,7 @@ pub struct FrameRenderer {
     /// The stock plans of this renderer and the ones it replaces on reconfiguration.
     plan_cache: parking_lot::RwLock<stock_plan::PlanCache>,
     /// What the game inventory installed on this generation.
-    game: game::Installed,
+    pub(crate) game: game::Installed,
     /// The camera of the frame being encoded, which the game's features read.
     game_camera: FrameCameraHandle,
     /// The streamed terrain of the frame being encoded, which the game's features read.
@@ -712,6 +713,7 @@ impl FrameRenderer {
         self.water_state.write().input = input;
         Ok(())
     }
+
     fn publish_snapshots(
         &self,
         encoder: &wgpu::CommandEncoder,

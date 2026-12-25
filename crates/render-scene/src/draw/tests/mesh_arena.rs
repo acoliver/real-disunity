@@ -90,7 +90,7 @@ fn upload(context: &GpuContext, scene: &RenderScene) -> SceneGpu {
 
 /// The bytes the upload of `mesh` packs: vertices, indices and complements.
 fn packed_bytes(mesh: &SceneMesh) -> u64 {
-    let prepared = super::super::prepared::prepare_mesh(0, mesh).unwrap();
+    let prepared = super::super::prepared::prepare_mesh(0, mesh, &[]).unwrap();
     prepared
         .lods
         .iter()
@@ -111,6 +111,7 @@ fn rechunk(rig: &mut Rig, scene: &RenderScene, chunk_bytes: u64) {
             rig.context.device(),
             rig.context.submission().census(),
             &prepared.meshes,
+            |_, _| None,
         )
         .unwrap();
     rig.gpu.retained.lent_meshes.get_mut().take();
@@ -264,6 +265,7 @@ fn the_census_counts_chunks_of_every_size_by_the_bytes_the_levels_pack_to() {
                 context.device(),
                 context.submission().census(),
                 &prepared.meshes,
+                |_, _| None,
             )
             .unwrap();
         assert_eq!(
@@ -301,7 +303,8 @@ fn a_chunk_the_device_refuses_is_a_typed_error_that_names_the_pool_and_size() {
     let census = worldrunner_render_gpu::census::MemoryCensus::new();
     let scene = mixed(rigid_ribbon());
     let prepared = super::super::PreparedScene::new(&scene).unwrap();
-    let refused = MeshArena::new(MAX_CHUNK_BYTES).upload(&device, &census, &prepared.meshes);
+    let refused =
+        MeshArena::new(MAX_CHUNK_BYTES).upload(&device, &census, &prepared.meshes, |_, _| None);
     let Err(DrawError::DeviceAllocation {
         label,
         bytes,

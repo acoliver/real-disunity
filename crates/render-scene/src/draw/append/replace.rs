@@ -29,6 +29,8 @@ struct MeshEdit {
     selection: MeshSelection,
     skeletons: Vec<SkeletonHandle>,
     needs: Vec<SkinNeed>,
+    /// The unpack value of each declared level.
+    unpacks: Vec<Option<[f32; 4]>>,
 }
 
 impl MeshEdit {
@@ -38,6 +40,12 @@ impl MeshEdit {
             selection: MeshSelection::new(mesh),
             skeletons: mesh_skeletons(mesh),
             needs: skin_needs(mesh),
+            unpacks: mesh
+                .lods()
+                .iter()
+                .map(|lod| lod.declared_vertices())
+                .map(|vertices| vertices.map(|vertices| vertices.unpack.unwrap_or([1.0; 4])))
+                .collect(),
         }
     }
 }
@@ -91,7 +99,11 @@ impl PreparedReplacements {
         for (handle, mesh) in &replacements.meshes {
             let index = usize::try_from(handle.raw()).expect("u32 table index fits usize");
             require_plain_effects(scene, "mesh", index)?;
-            meshes.push(prepared::prepare_mesh(index, mesh)?);
+            meshes.push(prepared::prepare_mesh(
+                index,
+                mesh,
+                scene.geometry().declared_formats(),
+            )?);
             mesh_edits.push(MeshEdit::new(index, mesh));
         }
         Ok(Self {
@@ -257,9 +269,16 @@ impl SceneGpu {
         admission::admit(device, authority.census(), &storage)?;
         let (textures, views) = upload_textures(device, authority, &replacements.textures)?;
         let tables = self.rebound_tables(device, replacements, views);
-        let meshes = self
-            .arena
-            .upload(device, authority.census(), &replacements.meshes)?;
+        let meshes = self.arena.upload(
+            device,
+            authority.census(),
+            &replacements.meshes,
+            |entry, level| {
+                self.objects
+                    .declared_unpack_slot(replacements.mesh_edits[entry].index, level)
+                    .map(|(offset, _)| offset)
+            },
+        )?;
         self.install_textures(replacements, textures);
         if !tables.is_empty() {
             self.objects.replace(tables);
@@ -308,7 +327,25 @@ impl SceneGpu {
         self.instances
             .skin
             .admit(&edit.needs)
-            .map_err(|source| DrawError::SkinReference { mesh, source })
+            .map_err(|source| DrawError::SkinReference { mesh, source })?;
+        self.admit_unpacks(edit)
+    }
+
+    /// Refuses a declared level whose unpack value is not the one resident for its slot, because
+    /// a replacement writes no slot.
+    fn admit_unpacks(&self, edit: &MeshEdit) -> Result<(), DrawError> {
+        for (level, unpack) in edit.unpacks.iter().enumerate() {
+            let Some(unpack) = unpack else { continue };
+            let reason = match self.objects.declared_unpack_slot(edit.index, level) {
+                None => "its declared levels need an unpack slot the upload did not make",
+                Some((_, resident)) if resident.map(f32::to_bits) != unpack.map(f32::to_bits) => {
+                    "its declared unpack value differs from the one written at upload"
+                }
+                Some(_) => continue,
+            };
+            return Err(needs_rebuild("mesh", edit.index, reason));
+        }
+        Ok(())
     }
 
     /// Checks that every live placement of a replaced mesh can draw the new one.

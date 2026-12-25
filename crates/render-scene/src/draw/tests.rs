@@ -52,6 +52,7 @@ mod contours;
 mod curved_wind;
 mod decal_mip_bias;
 pub(crate) mod decals;
+mod declared_arena;
 mod environment;
 mod fade_coverage;
 mod fade_handoff;

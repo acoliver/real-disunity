@@ -381,7 +381,8 @@ pub(super) fn read_program_depth(
     gpu.prepare_object_context(objects)
         .expect("the object programs prepare");
     read_depth_by(context, state, |pass| {
-        drop(gpu.draw_objects_prepared(pass, &gpu.frame_group, objects));
+        gpu.draw_objects_prepared(pass, &gpu.frame_group, objects)
+            .unwrap();
     })
 }
 
@@ -462,4 +463,46 @@ fn color_attachments(view: Option<&TextureView>) -> Vec<Option<RenderPassColorAt
     })
     .into_iter()
     .collect()
+}
+
+#[test]
+fn empty_game_program_installation_preserves_per_plant_wind_bytes() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = super::context();
+    let base = scene_with_wind();
+    let shape =
+        worldrunner_render_plan::SceneFoliageWindShape::new([1700, 650], 2_500_000).unwrap();
+    let object = SceneObject::new(
+        SceneTransform::IDENTITY,
+        MeshHandle::from_raw(0),
+        MaterialHandle::from_raw(0),
+    )
+    .with_foliage_wind_shape(shape);
+    let scene = RenderScene::new(SceneParts {
+        resources: base.resources().clone(),
+        geometry: SceneGeometry::new(base.geometry().meshes().to_vec(), vec![object]).unwrap(),
+        terrain: base.terrain().cloned(),
+        effects: base.effects().cloned(),
+    })
+    .unwrap();
+    let layouts =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let mut gpu = upload_scene(context.device(), context.submission(), &scene, &layouts).unwrap();
+    let before: Vec<_> = gpu
+        .instances
+        .batches
+        .iter()
+        .map(|(key, batch)| (*key, batch.bytes.clone()))
+        .collect();
+
+    gpu.set_game_material_programs(&crate::object::GameMaterialPrograms::default())
+        .unwrap();
+
+    let after: Vec<_> = gpu
+        .instances
+        .batches
+        .iter()
+        .map(|(key, batch)| (*key, batch.bytes.clone()))
+        .collect();
+    assert_eq!(after, before);
 }

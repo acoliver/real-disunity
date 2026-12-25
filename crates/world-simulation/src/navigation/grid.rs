@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use super::regions;
 
@@ -52,8 +52,8 @@ pub struct NavGrid {
     revision: u64,
     links: Arc<Vec<NavLink>>,
     links_by_start: Arc<BTreeMap<usize, Vec<NavLink>>>,
-    /// Region labels, filled by the first query that needs them and shared by clones with the same blocked tiles.
-    regions: Arc<OnceLock<Vec<u32>>>,
+    /// Sector region labels, shared by snapshots until this grid changes a tile's blocked state.
+    regions: Arc<regions::RegionCache>,
 }
 
 impl fmt::Debug for NavGrid {
@@ -84,11 +84,13 @@ impl NavGrid {
             return Err(NavError::InvalidGrid);
         }
         let len = width.checked_mul(height).ok_or(NavError::InvalidGrid)?;
-        let max_x =
-            i64::from(origin[0]) + i64::try_from(width - 1).map_err(|_| NavError::InvalidGrid)?;
-        let max_y =
-            i64::from(origin[1]) + i64::try_from(height - 1).map_err(|_| NavError::InvalidGrid)?;
-        if len != costs.len() || max_x > i64::from(i32::MAX) || max_y > i64::from(i32::MAX) {
+        let max_x = u32::try_from(width - 1)
+            .ok()
+            .and_then(|offset| origin[0].checked_add_unsigned(offset));
+        let max_y = u32::try_from(height - 1)
+            .ok()
+            .and_then(|offset| origin[1].checked_add_unsigned(offset));
+        if len != costs.len() || max_x.is_none() || max_y.is_none() {
             return Err(NavError::InvalidGrid);
         }
         let blocks = costs
@@ -104,7 +106,7 @@ impl NavGrid {
             revision: 0,
             links: Arc::new(Vec::new()),
             links_by_start: Arc::new(BTreeMap::new()),
-            regions: Arc::default(),
+            regions: Arc::new(regions::RegionCache::empty()),
         })
     }
 
@@ -175,18 +177,24 @@ impl NavGrid {
             return Err(NavError::InvalidUpdate);
         }
         let blocks = Arc::make_mut(&mut self.blocks);
-        let mut blocking_changed = false;
+        let mut changed_sectors = std::collections::BTreeSet::new();
         for (y, row) in costs.chunks(rect.width).enumerate() {
             let start = (rect.y + y) * self.width + rect.x;
             for (x, cost) in row.iter().enumerate() {
                 let index = start + x;
                 let tile = &mut Arc::make_mut(&mut blocks[index / 256])[index % 256];
-                blocking_changed |= (*tile == 0) != (*cost == 0);
+                if (*tile == 0) != (*cost == 0) {
+                    changed_sectors.insert(regions::sector_index(
+                        self.width,
+                        rect.x + x,
+                        rect.y + y,
+                    ));
+                }
                 *tile = *cost;
             }
         }
-        if blocking_changed {
-            self.regions = Arc::default();
+        if !changed_sectors.is_empty() {
+            self.regions = Arc::new(self.regions.after_update(changed_sectors));
         }
         self.revision = self.revision.saturating_add(1);
         Ok(())
@@ -245,14 +253,63 @@ impl NavGrid {
             .map_or(&[], Vec::as_slice)
     }
 
-    pub(super) fn region_labels(&self) -> &[u32] {
-        self.regions.get_or_init(|| regions::label(self))
+    /// The connected region of an in-grid tile, or 0 for a blocked one.
+    pub(super) fn region_label(&self, position: [i32; 2]) -> Option<u32> {
+        Some(self.regions.label(self, self.index(position)?))
+    }
+
+    #[cfg(test)]
+    pub(super) fn region_labels(&self) -> Vec<u32> {
+        (0..self.width * self.height)
+            .map(|index| self.regions.label(self, index))
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn region_sector_ptrs(&self) -> Vec<Arc<regions::Sector>> {
+        self.regions.sector_ptrs(self)
+    }
+
+    #[cfg(test)]
+    pub(super) fn region_storage_ptr(&self) -> Arc<regions::RegionCache> {
+        Arc::clone(&self.regions)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn an_oversized_width_is_refused_before_the_origin_can_overflow() {
+        assert!(matches!(
+            NavGrid::new(1.0, [1, 0], 1usize << 63, 1, &[]),
+            Err(NavError::InvalidGrid)
+        ));
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn an_oversized_height_is_refused_before_the_origin_can_overflow() {
+        assert!(matches!(
+            NavGrid::new(1.0, [0, i32::MAX], 1, 1usize << 63, &[]),
+            Err(NavError::InvalidGrid)
+        ));
+    }
+
+    #[test]
+    fn both_axes_can_end_at_the_last_coordinate_but_cannot_extend_past_it() {
+        let max = i32::MAX;
+        let grid = NavGrid::new(1.0, [max - 1, max - 1], 2, 2, &[1; 4]).unwrap();
+        assert_eq!(grid.position(3), [max, max]);
+        for origin in [[max - 1, max], [max, max - 1]] {
+            assert!(matches!(
+                NavGrid::new(1.0, origin, 2, 2, &[1; 4]),
+                Err(NavError::InvalidGrid)
+            ));
+        }
+    }
 
     #[test]
     fn a_narrow_update_shares_every_untouched_block_with_a_snapshot() {

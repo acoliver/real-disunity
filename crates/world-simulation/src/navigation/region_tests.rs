@@ -210,8 +210,9 @@ fn a_route_walks_off_a_blocked_link_end() {
 fn labels_are_kept_until_a_tile_changes_between_blocked_and_open() {
     let mut grid = grid(3, 1, &[1, 0, 1]);
     let snapshot = grid.clone();
-    let labels = grid.region_labels().as_ptr();
-    assert_eq!(snapshot.region_labels().as_ptr(), labels);
+    let labels = grid.region_sector_ptrs();
+    let kept = |grid: &NavGrid| std::sync::Arc::ptr_eq(&grid.region_sector_ptrs()[0], &labels[0]);
+    assert!(kept(&snapshot));
     let first = NavRect {
         x: 0,
         y: 0,
@@ -220,7 +221,7 @@ fn labels_are_kept_until_a_tile_changes_between_blocked_and_open() {
     };
     grid.update(first, &[5]).unwrap();
     grid.add_link(link([0, 0], [2, 0], 0, 1)).unwrap();
-    assert_eq!(grid.region_labels().as_ptr(), labels);
+    assert!(kept(&grid));
     let middle = NavRect { x: 1, ..first };
     grid.update(middle, &[1]).unwrap();
     assert_eq!(grid.region_labels(), [1, 1, 1]);

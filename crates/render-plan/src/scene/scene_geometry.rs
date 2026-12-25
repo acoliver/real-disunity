@@ -9,6 +9,7 @@ pub struct SceneGeometry {
     pub(super) objects: Box<[SceneObject]>,
     pub(super) skeletons: Box<[SceneSkeleton]>,
     pub(super) skin_poses: Box<[SceneSkinPose]>,
+    pub(super) declared_formats: Box<[super::DeclaredVertexFormat]>,
 }
 
 impl SceneGeometry {
@@ -37,9 +38,29 @@ impl SceneGeometry {
             objects: objects.into_boxed_slice(),
             skeletons: skeletons.into_boxed_slice(),
             skin_poses: skin_poses.into_boxed_slice(),
+            declared_formats: Box::default(),
         };
-        geometry.validate()?;
+        geometry.validate_internal(false)?;
         Ok(geometry)
+    }
+
+    /// Validates and adopts the scene-wide declared vertex format table.
+    pub fn with_declared_formats(
+        mut self,
+        formats: Vec<super::DeclaredVertexFormat>,
+    ) -> Result<Self, SceneValidationError> {
+        for format in &formats {
+            format.validate()?;
+        }
+        self.declared_formats = formats.into_boxed_slice();
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// Returns the declared vertex format table.
+    #[must_use]
+    pub fn declared_formats(&self) -> &[super::DeclaredVertexFormat] {
+        &self.declared_formats
     }
 
     /// Returns the owned mesh table.
@@ -105,8 +126,25 @@ impl SceneGeometry {
 
     /// Validates geometry, skin resource tables, and their cross-references.
     pub fn validate(&self) -> Result<(), SceneValidationError> {
+        self.validate_internal(true)
+    }
+
+    fn validate_internal(&self, check_declared_formats: bool) -> Result<(), SceneValidationError> {
         for mesh in self.meshes.iter() {
             mesh.validate()?;
+            if check_declared_formats {
+                for lod in mesh.lods() {
+                    let Some(declared) = lod.declared_vertices() else {
+                        continue;
+                    };
+                    let id = declared.format.raw();
+                    let format = self
+                        .declared_formats
+                        .get(usize::from(id))
+                        .ok_or(SceneValidationError::UnknownDeclaredFormat { id })?;
+                    format.validate_level(&declared.bytes, lod.indices())?;
+                }
+            }
         }
         for skeleton in &self.skeletons {
             skeleton.validate()?;
@@ -405,5 +443,81 @@ mod tests {
             geometry.meshes()[0].lods()[0].skin_influences(),
             Some(&[all_zero][..])
         );
+    }
+
+    fn declared_format() -> super::super::DeclaredVertexFormat {
+        use super::super::{AttributeFormat, DeclaredAttribute};
+        super::super::DeclaredVertexFormat {
+            name: "position".into(),
+            stride: 12,
+            attributes: vec![DeclaredAttribute {
+                location: 0,
+                offset: 0,
+                format: AttributeFormat::Float32x3,
+            }],
+        }
+    }
+
+    fn declared_geometry(format_id: u16, bytes: Vec<u8>) -> SceneGeometry {
+        use super::super::{DeclaredFormatId, DeclaredVertices};
+        let lod = SceneMeshLod::declared(
+            0,
+            DeclaredVertices {
+                format: DeclaredFormatId::from_raw(format_id),
+                bytes: bytes.into_boxed_slice(),
+                unpack: None,
+            },
+            vec![0, 1, 2].into_boxed_slice(),
+            ([0; 3], [0; 3]),
+        );
+        SceneGeometry::new(vec![SceneMesh::new(vec![lod]).expect("mesh")], vec![])
+            .expect("geometry")
+    }
+
+    #[test]
+    fn declared_geometry_rejects_unknown_format_ids() {
+        let geometry = declared_geometry(1, vec![0; 36]);
+        assert!(matches!(
+            geometry.validate(),
+            Err(SceneValidationError::UnknownDeclaredFormat { id: 1 })
+        ));
+    }
+
+    #[test]
+    fn declared_geometry_rejects_bytes_outside_stride() {
+        let result =
+            declared_geometry(0, vec![0; 35]).with_declared_formats(vec![declared_format()]);
+        assert!(matches!(
+            result,
+            Err(SceneValidationError::DeclaredVertexByteLength { stride: 12, .. })
+        ));
+    }
+
+    #[test]
+    fn declared_geometry_preserves_format_and_vertex_payload() {
+        use super::super::{DeclaredFormatId, DeclaredVertices};
+        let bytes = vec![0; 36].into_boxed_slice();
+        let geometry = declared_geometry(0, bytes.to_vec())
+            .with_declared_formats(vec![declared_format()])
+            .expect("format table");
+        geometry.validate().expect("declared geometry validates");
+        assert_eq!(geometry.declared_formats(), &[declared_format()]);
+        assert_eq!(
+            geometry.meshes()[0].lods()[0].declared_vertices(),
+            Some(&DeclaredVertices {
+                format: DeclaredFormatId::from_raw(0),
+                bytes,
+                unpack: None,
+            })
+        );
+    }
+
+    #[test]
+    fn engine_format_geometry_still_validates() {
+        let lod = SceneMeshLod::new(0, vec![vertex()], vec![0, 0, 0], None).expect("engine lod");
+        let geometry = SceneGeometry::new(vec![SceneMesh::new(vec![lod]).expect("mesh")], vec![])
+            .expect("engine geometry");
+        assert!(geometry.validate().is_ok());
+        assert!(geometry.declared_formats().is_empty());
     }
 }

@@ -35,40 +35,57 @@ impl Active {
         if !ticket.is_complete() {
             return Ok(None);
         }
+        let finished_request =
+            if self.sample + 1 == self.recipe.temporal_samples() {
+                let waiting = &host.captures.waiting;
+                let index = waiting.iter().position(|r| r.0 == self.id);
+                Some(index.ok_or_else(|| {
+                    ViewerError::Driver("accumulated capture request is gone".into())
+                })?)
+            } else {
+                None
+            };
         let Some(products) = image.try_read()? else {
             return Ok(None);
         };
-        let sample = image.sample(*frame, self.sample, ticket);
-        self.accumulation.add(&products);
+        let sample = image.sample(*frame, self.sample, ticket)?;
+        self.accumulation.add(&products)?;
         self.pending = None;
         self.sample += 1;
-        if self.sample != self.recipe.temporal_samples() {
+        let Some(index) = finished_request else {
             return Ok(None);
-        }
-        let index = host
-            .captures
-            .waiting
-            .iter()
-            .position(|r| r.0 == self.id)
-            .expect("active request");
+        };
         host.captures.waiting.remove(index);
         Ok(Some(sample))
     }
-    pub(super) fn finish(self, host: &mut RenderHost, sample: crate::RetainedCaptureSample) {
+    pub(super) fn finish(
+        self,
+        host: &mut RenderHost,
+        sample: crate::RetainedCaptureSample,
+    ) -> Result<(), ViewerError> {
+        let scene = self.scene.ok_or_else(|| {
+            ViewerError::Driver("accumulated capture has no submitted sample".into())
+        })?;
+        let products = self.accumulation.finish()?;
         host.present_captured_pick(self.view.resolved_view());
         host.captures.complete_recipe(
             self.id,
             &CaptureCompletion {
                 frame: self.frame,
                 time: self.time,
-                scene: self.scene.expect("submitted sample"),
+                scene,
                 temporal_history_reset: self.temporal_history_reset,
             },
             sample,
-            self.accumulation.finish(),
+            products,
         );
+        Ok(())
     }
 }
+fn no_active_recipe() -> ViewerError {
+    ViewerError::Driver("no accumulated capture is active".into())
+}
+
 impl Renderer {
     /// Returns None when ordinary frame execution should continue.
     pub(in crate::renderer) fn render_recipe(
@@ -153,7 +170,7 @@ impl Renderer {
             .captures
             .active
             .as_ref()
-            .expect("active recipe");
+            .ok_or_else(no_active_recipe)?;
         if active.pending.is_some() {
             return Ok(false);
         }
@@ -245,7 +262,7 @@ impl Renderer {
             .captures
             .active
             .as_mut()
-            .expect("active recipe");
+            .ok_or_else(no_active_recipe)?;
         if active.sample == 0 {
             active.frame = frame;
             active.scene = Some(scene);
@@ -257,12 +274,7 @@ impl Renderer {
             .map_err(|error| ViewerError::Gpu(error.to_string()))?;
         image.begin()?;
         host.captures.submitted_sample = Some(frame);
-        self.streaming
-            .captures
-            .active
-            .as_mut()
-            .expect("active recipe")
-            .pending = Some((image, ticket, frame));
+        active.pending = Some((image, ticket, frame));
         Ok(true)
     }
     fn warm_recipe_pages(

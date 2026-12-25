@@ -265,6 +265,17 @@ struct CpuBufferRow {
 
 #[cfg(test)]
 fn verify_cpu_roster(operations: &[CpuOperation]) -> Result<Occurrence, Error> {
+    let (designated_index, operation) = select_cpu_readback(operations)?;
+    verify_cpu_readback(operation)?;
+    verify_no_additional_staging_writes(operations, designated_index)?;
+    Ok(Occurrence {
+        invocation: operation.invocation,
+        operation: operation.ordinal,
+    })
+}
+
+#[cfg(test)]
+fn select_cpu_readback(operations: &[CpuOperation]) -> Result<(usize, &CpuOperation), Error> {
     let mut designated = None;
     for (index, operation) in operations.iter().enumerate() {
         if matches!(
@@ -278,9 +289,11 @@ fn verify_cpu_roster(operations: &[CpuOperation]) -> Result<Occurrence, Error> {
             designated = Some((index, operation));
         }
     }
-    let Some((designated_index, operation)) = designated else {
-        return Err(Error::MissingRole);
-    };
+    designated.ok_or(Error::MissingRole)
+}
+
+#[cfg(test)]
+fn verify_cpu_readback(operation: &CpuOperation) -> Result<(), Error> {
     if operation.kind != WorkKind::ReadbackTexture {
         return Err(Error::WrongWorkKind);
     }
@@ -327,6 +340,14 @@ fn verify_cpu_roster(operations: &[CpuOperation]) -> Result<Occurrence, Error> {
     {
         return Err(Error::WrongBufferRows);
     }
+    Ok(())
+}
+
+#[cfg(test)]
+fn verify_no_additional_staging_writes(
+    operations: &[CpuOperation],
+    designated_index: usize,
+) -> Result<(), Error> {
     let writes = operations.iter().enumerate().flat_map(|(row_index, row)| {
         row.buffer_rows
             .iter()
@@ -344,10 +365,7 @@ fn verify_cpu_roster(operations: &[CpuOperation]) -> Result<Occurrence, Error> {
             ordinal,
         ));
     }
-    Ok(Occurrence {
-        invocation: operation.invocation,
-        operation: operation.ordinal,
-    })
+    Ok(())
 }
 
 #[cfg(test)]

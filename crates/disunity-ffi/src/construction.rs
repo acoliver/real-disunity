@@ -44,6 +44,7 @@ pub unsafe extern "C" fn disunity_construction_begin(
         );
         Ok(handle)
     })();
+    // SAFETY: The caller guarantees `output` is writable for one u64, and this entry point's null check rejects null.
     unsafe { write(world, output, result) }
 }
 
@@ -76,6 +77,7 @@ pub unsafe extern "C" fn disunity_construction_object_create(
         session.objects.insert(handle, object);
         Ok(handle)
     })();
+    // SAFETY: The caller guarantees `output` is writable for one u64, and this entry point's null check rejects null.
     unsafe { write(world, output, result) }
 }
 
@@ -111,18 +113,13 @@ pub extern "C" fn disunity_construction_abort(world: u64, construction: u64) -> 
         let session = store.session_mut(world)?;
         let pending = session
             .constructions
-            .get(&construction)
+            .remove(&construction)
             .ok_or("unknown construction")?;
         let owned = Owned::collect(session, &pending.objects);
-        let native = pending.native;
-        session
-            .native
-            .discard_construction(native)
-            .map_err(AbiError::from)?;
-        let pending = session
-            .constructions
-            .remove(&construction)
-            .expect("validated construction");
+        if let Err(error) = session.native.discard_construction(pending.native) {
+            session.constructions.insert(construction, pending);
+            return Err(AbiError::from(error));
+        }
         owned.release(session, &pending.objects);
         Ok(())
     })();
@@ -187,6 +184,7 @@ impl Owned {
 unsafe fn write(world: u64, output: *mut u64, result: Result<u64, AbiError>) -> DisunityResult {
     match result {
         Ok(handle) => {
+            // SAFETY: The caller guarantees `output` is writable for one u64, and its entry point rejects null.
             unsafe { *output = handle };
             DisunityResult::ok()
         }

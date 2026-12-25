@@ -2,7 +2,7 @@
 //! render texture; the host executes the work before it, reads the rectangle and writes the
 //! texels into the world; the script takes them. The world validates and keeps the answer, and
 //! this file checks the pointers and forwards.
-use crate::{DisunityResult, callbacks::mutate};
+use crate::{DisunityResult, abi::result_code, callbacks::mutate};
 use worldrunner_world_simulation::graphics::RenderTextureId;
 
 /// Records a read of the `width` by `height` texels of mip 0 of a render texture whose bottom
@@ -33,6 +33,7 @@ pub unsafe extern "C" fn disunity_render_texture_read_pixels(
             width,
             height,
         )?;
+        // SAFETY: The caller guarantees `request` is writable for one u64, and the null check above rejects null.
         unsafe { *request = id };
         Ok(())
     })
@@ -56,6 +57,7 @@ pub unsafe extern "C" fn disunity_render_texture_pixels_write(
     let texels: &[f32] = if count == 0 {
         &[]
     } else {
+        // SAFETY: The caller guarantees `data` is readable for `count` floats, and the check above rejects null for a nonzero count.
         unsafe { std::slice::from_raw_parts(data, count as usize) }
     };
     mutate(world, |s| {
@@ -85,7 +87,13 @@ pub unsafe extern "C" fn disunity_render_texture_pixels_take(
         Ok(())
     });
     if let Some(floats) = answer {
-        let count = u32::try_from(floats.len()).expect("readback request bounds float count");
+        let Ok(count) = u32::try_from(floats.len()) else {
+            return DisunityResult {
+                code: result_code::BUDGET,
+                detail: 0,
+            };
+        };
+        // SAFETY: The callback contract guarantees `visit` is callable and uses `floats` only during this call; the owned vector remains alive until it returns.
         unsafe { visit(context, floats.as_ptr(), count) };
     }
     result

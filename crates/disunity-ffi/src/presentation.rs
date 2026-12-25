@@ -68,6 +68,7 @@ pub unsafe extern "C" fn disunity_world_export_sprites(
             renderer.color = lighting.color(&renderer);
             rows.push((encode(&renderer), matrix));
         }
+        // SAFETY: The caller guarantees `written` is writable for one value, and the check above rejects null.
         unsafe { *written = u32::try_from(rows.len()).map_err(|_| "sprite count overflow")? };
         if capacity == 0 {
             return Ok(());
@@ -77,6 +78,7 @@ pub unsafe extern "C" fn disunity_world_export_sprites(
         }
         for (index, (sprite, matrix)) in rows.into_iter().enumerate() {
             let row = DisunityMatrix::from(matrix);
+            // SAFETY: `sprites` and `matrices` are non-null and writable for `capacity` records by the caller contract; capacity covers all rows.
             unsafe {
                 sprites.add(index).write(sprite);
                 matrices.add(index).write(row);
@@ -199,6 +201,7 @@ pub unsafe extern "C" fn disunity_presentation_prepare(
     mutate(world, |s| {
         let header = extract_prepared(s, width, height, next_texture, None)?;
         s.prepared_stamp = None;
+        // SAFETY: `output` is writable for one record under the caller contract; its null check guards entry.
         unsafe { *output = header };
         Ok(())
     })
@@ -301,10 +304,12 @@ pub unsafe extern "C" fn disunity_presentation_prepare_from_base(
     if request.is_null() || output.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: `request` is non-null and readable for one record by the caller contract and preceding null check.
     let mut input = unsafe { *request };
     let mut header = DisunityPresentation::default();
     match prepare_with_mesh_reuse(world, &mut input, &mut header) {
         Ok(_) => {
+            // SAFETY: `output` and `request` are non-null and writable for one record by the caller contract and preceding checks.
             unsafe {
                 output.write(header);
                 request.write(input);
@@ -539,6 +544,7 @@ pub unsafe extern "C" fn disunity_presentation_quad(
             b: q.color[2],
             a: q.color[3],
         };
+        // SAFETY: `output` is writable for one record under the caller contract; its null check guards entry.
         unsafe {
             *output = value;
         }
@@ -565,10 +571,14 @@ pub unsafe extern "C" fn disunity_presentation_coverage(
             .as_ref()
             .and_then(|p| p.textures.iter().nth(index as usize))
             .ok_or("presentation texture index out of range")?;
+        // SAFETY: The caller guarantees `output` is writable for one record and `bytes` for `capacity` bytes.
         unsafe { copy_coverage(*identity, texture, output, bytes, capacity) }
     })
 }
 
+/// # Safety
+/// `output` is writable for one coverage record; `bytes` is writable for `capacity` bytes when
+/// capacity is nonzero. `bytes` may be null when capacity is zero.
 pub(crate) unsafe fn copy_coverage(
     identity: u64,
     texture: &worldrunner_world_simulation::presentation::CoverageTexture,
@@ -577,6 +587,7 @@ pub(crate) unsafe fn copy_coverage(
     capacity: u32,
 ) -> Result<(), crate::errors::AbiError> {
     let length = u32::try_from(texture.bytes.len()).map_err(|_| "coverage length overflow")?;
+    // SAFETY: The caller contract requires `output` valid for one record; the public wrapper validates it.
     unsafe {
         *output = DisunityCoverage {
             identity,
@@ -591,6 +602,8 @@ pub(crate) unsafe fn copy_coverage(
     if capacity < length {
         return Err("coverage copy capacity is too small".into());
     }
+    // SAFETY: The caller guarantees `bytes` is writable for `capacity` bytes, and the check above keeps
+    // `length` within that.
     unsafe {
         std::ptr::copy_nonoverlapping(texture.bytes.as_ptr(), bytes, texture.bytes.len());
     }
@@ -637,6 +650,7 @@ pub unsafe extern "C" fn disunity_presentation_mesh_object(
         if capacity != 0 && capacity < slot_count {
             return Err("mesh object slot capacity is too small".into());
         }
+        // SAFETY: `output` is writable for one record under the caller contract; its null check guards entry.
         unsafe {
             *output = DisunityMeshObject {
                 object: s.objects.id_of(found.object).unwrap_or(0),

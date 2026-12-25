@@ -36,7 +36,7 @@ internal static class PrimitiveMeshes
         switch (type)
         {
             case PrimitiveType.Quad: shape.Grid(Vector3.zero, new Vector3(0, 0, -1), Vector3.right, Vector3.up, 1, 1); break;
-            case PrimitiveType.Plane: shape.Grid(Vector3.zero, Vector3.up, Vector3.right, Vector3.forward, 10, 10); break;
+            case PrimitiveType.Plane: shape.Grid(Vector3.zero, Vector3.up, Vector3.left, Vector3.back, 10, 10); break;
             case PrimitiveType.Cube: AddCube(shape); break;
             case PrimitiveType.Sphere: shape.Revolve(SphereProfile()); break;
             case PrimitiveType.Capsule: shape.Revolve(CapsuleProfile()); break;

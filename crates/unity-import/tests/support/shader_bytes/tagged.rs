@@ -6,5 +6,5 @@ pub fn tagged_shader(
     fallback: &str,
     sub_shaders: &[&[&str]],
 ) -> Vec<u8> {
-    shader_with_tags(name, tags, fallback, sub_shaders, &[], &[])
+    shader_with_tags(name, tags, fallback, sub_shaders, &[], &[], &[])
 }

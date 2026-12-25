@@ -27,10 +27,15 @@ fn keys(primary: u32, alternate: u32) -> Result<Vec<KeyCode>, AbiError> {
         })
         .collect()
 }
+/// Reads a UTF-8 axis name.
+///
+/// # Safety
+/// A non-null `bytes` points to `length` readable bytes.
 unsafe fn name(bytes: *const u8, length: u32) -> Result<String, AbiError> {
     if bytes.is_null() || !(1..=1024).contains(&length) {
         return Err("invalid axis name".into());
     }
+    // SAFETY: The caller guarantees `bytes` spans `length` readable bytes, and the checks above reject null and lengths outside 1..=1024.
     std::str::from_utf8(unsafe { std::slice::from_raw_parts(bytes, length as usize) })
         .map(str::to_owned)
         .map_err(|_| "invalid UTF-8 axis name".into())
@@ -50,10 +55,12 @@ pub unsafe extern "C" fn disunity_input_axis_register(
         return DisunityResult::invalid_argument();
     }
     mutate(world, |session| {
+        // SAFETY: The caller guarantees `config` is readable for one record, and the initial check rejects null.
         let config = unsafe { *config };
         if config.flags > 3 {
             return Err("invalid axis flags".into());
         }
+        // SAFETY: The caller guarantees `bytes` spans the declared name length, and `name` checks null and bounds the length.
         let axis = InputAxis {
             name: unsafe { name(bytes, length)? },
             binding: AxisBinding {
@@ -66,9 +73,10 @@ pub unsafe extern "C" fn disunity_input_axis_register(
             dead: config.dead,
             snap: config.flags & 1 != 0,
         };
+        let id = u16::try_from(id).map_err(|_| "invalid axis id")?;
         session
             .native
-            .register_input_axis(AxisId(u16::try_from(id).expect("checked axis")), axis)
+            .register_input_axis(AxisId(id), axis)
             .map_err(AbiError::from)
     })
 }
@@ -88,6 +96,7 @@ pub unsafe extern "C" fn disunity_input_axis_read(
         return DisunityResult::invalid_argument();
     }
     mutate(world, |session| {
+        // SAFETY: The caller guarantees `bytes` spans the declared name length, and `name` checks null and bounds the length.
         let name = unsafe { name(bytes, length)? };
         let phase = if phase == 1 {
             InputPhase::Fixed
@@ -98,6 +107,7 @@ pub unsafe extern "C" fn disunity_input_axis_read(
             .native
             .input_axis(phase, &name, raw == 1)
             .map_err(AbiError::from)?;
+        // SAFETY: The caller guarantees `output` is writable for one f32, and the initial check rejects null.
         unsafe { *output = value };
         Ok(())
     })
@@ -116,10 +126,12 @@ pub unsafe extern "C" fn disunity_input_axis_id(
         return DisunityResult::invalid_argument();
     }
     mutate(world, |session| {
+        // SAFETY: The caller guarantees `bytes` spans the declared name length, and `name` checks null and bounds the length.
         let id = session
             .native
             .input_axis_id(&unsafe { name(bytes, length)? })
             .map_err(AbiError::from)?;
+        // SAFETY: The caller guarantees `output` is writable for one u32, and the initial check rejects null.
         unsafe { *output = u32::from(id.0) };
         Ok(())
     })

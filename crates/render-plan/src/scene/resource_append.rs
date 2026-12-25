@@ -1,4 +1,4 @@
-use super::{SceneMaterial, SceneResources, SceneTexture, SceneValidationError};
+use super::{SceneMaterial, SceneResources, SceneTexture, SceneValidationError, TextureHandle};
 use std::sync::Arc;
 
 impl SceneResources {
@@ -65,21 +65,34 @@ impl SceneResources {
         Ok(())
     }
 
-    /// Replaces one texture, revalidates the materials against it and returns the old texture.
-    /// On error the table is as it was.
-    pub(in crate::scene) fn replace_texture(
+    /// Exchanges each named texture with the one in the table and revalidates the materials once,
+    /// so that `textures` holds the old ones and a second call undoes the first. On error both
+    /// are as they were. The caller has checked that the handles are distinct and in range.
+    pub(in crate::scene) fn replace_textures(
         &mut self,
-        index: usize,
-        texture: SceneTexture,
-    ) -> Result<SceneTexture, SceneValidationError> {
-        texture.validate()?;
-        let total = self.total_replacing(index, &texture)?;
-        let old = std::mem::replace(&mut Arc::make_mut(&mut self.textures)[index], texture);
+        textures: &mut [(TextureHandle, SceneTexture)],
+    ) -> Result<(), SceneValidationError> {
+        if textures.is_empty() {
+            return Ok(());
+        }
+        for (_, texture) in textures.iter() {
+            texture.validate()?;
+        }
+        let total = self.total_replacing(textures)?;
+        self.swap_textures(textures);
         if let Err(error) = self.validate_from(self.textures.len(), 0) {
-            Arc::make_mut(&mut self.textures)[index] = old;
+            self.swap_textures(textures);
             return Err(error);
         }
         self.logical_bytes = total;
-        Ok(old)
+        Ok(())
+    }
+
+    fn swap_textures(&mut self, textures: &mut [(TextureHandle, SceneTexture)]) {
+        let table = Arc::make_mut(&mut self.textures);
+        for (handle, texture) in textures {
+            let index = usize::try_from(handle.raw()).expect("u32 table index fits usize");
+            std::mem::swap(&mut table[index], texture);
+        }
     }
 }

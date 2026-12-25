@@ -11,5 +11,5 @@ pub fn shader_with_platforms(
     let tags: Vec<(&str, &str)> = queue
         .map(|queue| vec![("RenderType", "Opaque"), queue])
         .unwrap_or_default();
-    shader_with_tags(name, &tags, "", &names, platforms, &[])
+    shader_with_tags(name, &tags, "", &names, platforms, &[], &[])
 }

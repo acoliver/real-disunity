@@ -83,6 +83,7 @@ pub unsafe extern "C" fn disunity_offscreen_set_render_target(
         let given: &[DisunityTargetRef] = if count == 0 {
             &[]
         } else {
+            // SAFETY: `colors` is non-null and readable for `count` records, as checked above.
             unsafe { std::slice::from_raw_parts(colors, count) }
         };
         Ok(OffscreenWork::SetRenderTarget {
@@ -93,6 +94,7 @@ pub unsafe extern "C" fn disunity_offscreen_set_render_target(
             depth: if depth.is_null() {
                 None
             } else {
+                // SAFETY: `depth` is non-null and readable for one target when this branch is taken.
                 Some(unsafe { *depth }.to_native()?)
             },
             mip,
@@ -119,6 +121,7 @@ pub unsafe extern "C" fn disunity_offscreen_clear_render_target(
         return DisunityResult::invalid_argument();
     }
     let mut color = [0.0; 4];
+    // SAFETY: `value` is non-null and readable for four floats, as checked above.
     unsafe { std::ptr::copy_nonoverlapping(value, color.as_mut_ptr(), color.len()) };
     record(world, || {
         Ok(OffscreenWork::ClearRenderTarget {
@@ -150,8 +153,10 @@ pub unsafe extern "C" fn disunity_offscreen_set_global_texture(
     if slot.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: `slot` is non-null and readable for one record, as checked above.
     let slot = unsafe { *slot };
     record(world, || {
+        // SAFETY: `text` validates the nullable pointer and length before reading bytes.
         let name = unsafe { text(name, length) }?;
         Ok(OffscreenWork::SetGlobal(PropertyValue::Texture(
             name,
@@ -174,6 +179,7 @@ pub unsafe extern "C" fn disunity_offscreen_allocate_temporary(
     if desc.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: `desc` is non-null and readable for one record, as checked above.
     let desc = unsafe { *desc };
     record(world, || {
         Ok(OffscreenWork::AllocateTemporary {

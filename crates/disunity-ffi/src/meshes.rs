@@ -150,6 +150,7 @@ pub(crate) unsafe fn records<'a, T>(pointer: *const T, count: u32) -> Option<&'a
     } else if pointer.is_null() {
         None
     } else {
+        // SAFETY: The caller guarantees `pointer` is readable for `count` records, and this branch excludes null.
         Some(unsafe { std::slice::from_raw_parts(pointer, count as usize) })
     }
 }
@@ -171,6 +172,7 @@ pub unsafe extern "C" fn disunity_mesh_store(
     if info.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `info` is readable for one value, and the check above rejects null.
     let info = unsafe { *info };
     if info.vertex_count > MAX_VERTICES
         || info.index_count > MAX_INDICES
@@ -179,8 +181,12 @@ pub unsafe extern "C" fn disunity_mesh_store(
         return DisunityResult::invalid_argument();
     }
     let (Some(vertices), Some(indices), Some(submeshes)) = (
+        // SAFETY: The caller guarantees `vertices` is readable for `vertex_count` records or null; `records` rejects
+        // null for a nonzero count.
         unsafe { records(vertices, info.vertex_count) },
+        // SAFETY: As above, for `indices` and `index_count`.
         unsafe { records(indices, info.index_count) },
+        // SAFETY: As above, for `submeshes` and `submesh_count`.
         unsafe { records(submeshes, info.submesh_count) },
     ) else {
         return DisunityResult::invalid_argument();
@@ -231,6 +237,7 @@ pub unsafe extern "C" fn disunity_mesh_read(
     if info.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `info` is readable for one value, and the check above rejects null.
     let request = unsafe { *info };
     let capacities = [
         request.vertex_count,
@@ -247,6 +254,7 @@ pub unsafe extern "C" fn disunity_mesh_read(
     }
     mutate(world, |s| {
         let Some(held) = s.meshes.get(&identity) else {
+            // SAFETY: The caller guarantees `info` is writable for one value, and the check above rejects null.
             unsafe {
                 *info = DisunityMeshInfo {
                     identity,
@@ -260,6 +268,7 @@ pub unsafe extern "C" fn disunity_mesh_read(
         if copy && !fits(held, capacities) {
             return Err("mesh copy capacity is too small".into());
         }
+        // SAFETY: The caller guarantees `info` is writable for one value, and the check above rejects null.
         unsafe {
             *info = DisunityMeshInfo {
                 changed: u32::from(changed),
@@ -287,6 +296,8 @@ unsafe fn copy_out(
     indices: *mut u32,
     submeshes: *mut DisunityMeshSubMesh,
 ) {
+    // SAFETY: The caller guarantees each pointer is writable for its stored list's length, or null when that
+    // list is empty.
     unsafe {
         copy_records(&held.vertices, vertices);
         copy_records(&held.indices, indices);
@@ -298,6 +309,7 @@ unsafe fn copy_out(
 /// `target` is writable for `source.len()` records, or null when that is zero.
 pub(crate) unsafe fn copy_records<T: Copy>(source: &[T], target: *mut T) {
     if !source.is_empty() {
+        // SAFETY: The caller guarantees a nonempty `source` comes with a `target` writable for as many records.
         unsafe { std::ptr::copy_nonoverlapping(source.as_ptr(), target, source.len()) };
     }
 }

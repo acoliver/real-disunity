@@ -117,22 +117,22 @@ fn advancing_skips_masked_clocks_and_their_due_threads() {
              Spawn(function() Sleep(5) Note('real') end)",
         );
         scripts.advance(0).unwrap();
-        let before = scripts.threads();
+        let before = scripts.threads().unwrap();
         scripts.pause_clock("game", mask).unwrap();
         assert!(scripts.advance_clock("game", 10).unwrap().is_empty());
-        assert_eq!(scripts.threads(), before);
+        assert_eq!(scripts.threads().unwrap(), before);
         assert!(log(&mut scripts).is_empty());
         assert!(scripts.advance(10).unwrap().is_empty());
-        assert_eq!(scripts.clock_now("game"), Some(0));
-        assert_eq!(scripts.clock_now("real"), Some(10));
+        assert_eq!(scripts.clock_now("game").unwrap(), Some(0));
+        assert_eq!(scripts.clock_now("real").unwrap(), Some(10));
         assert_eq!(scripts.clock_pause_mask("game").unwrap(), mask);
-        assert_eq!(scripts.thread_count(), 1);
+        assert_eq!(scripts.thread_count().unwrap(), 1);
         assert_eq!(log(&mut scripts), ["real@5"]);
         scripts.resume_clock("game", mask).unwrap();
         assert!(scripts.advance(5).unwrap().is_empty());
-        assert_eq!(scripts.clock_now("game"), Some(5));
+        assert_eq!(scripts.clock_now("game").unwrap(), Some(5));
         assert_eq!(log(&mut scripts), ["real@5", "game@5"]);
-        assert_eq!(scripts.thread_count(), 0);
+        assert_eq!(scripts.thread_count().unwrap(), 0);
     }
 }
 
@@ -143,8 +143,8 @@ fn masked_clocks_do_not_overflow_during_an_advance() {
     scripts.pause_clock("game", 0x8000_0000).unwrap();
     assert!(scripts.advance_clock("game", u64::MAX).unwrap().is_empty());
     assert!(scripts.advance(1).unwrap().is_empty());
-    assert_eq!(scripts.clock_now("game"), Some(u64::MAX));
-    assert_eq!(scripts.clock_now("real"), Some(1));
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(u64::MAX));
+    assert_eq!(scripts.clock_now("real").unwrap(), Some(1));
     scripts.resume_clock("game", 0x8000_0000).unwrap();
     assert!(scripts.advance_clock("game", 1).is_err());
 }

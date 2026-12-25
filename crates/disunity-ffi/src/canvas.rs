@@ -84,6 +84,7 @@ pub unsafe extern "C" fn disunity_canvas_scale_read(
     }
     mutate(world, |s| {
         let (_, value) = canvas(s, handle)?;
+        // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
         unsafe { *output = DisunityCanvasScale::from_native(value.scale) };
         Ok(())
     })
@@ -101,6 +102,7 @@ pub unsafe extern "C" fn disunity_canvas_scale_write(
     if value.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `value` is readable for one value, and the check above rejects null.
     let value = unsafe { *value };
     mutate(world, |s| {
         let (id, mut target) = canvas(s, handle)?;
@@ -124,6 +126,7 @@ pub unsafe extern "C" fn disunity_canvas_pixel_perfect_read(
     }
     mutate(world, |s| {
         let (_, value) = canvas(s, handle)?;
+        // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
         unsafe { *output = u32::from(value.pixel_perfect) };
         Ok(())
     })
@@ -165,6 +168,7 @@ pub unsafe extern "C" fn disunity_canvas_scale_factor(
     mutate(world, |s| {
         let (_, value) = canvas(s, handle)?;
         let factor = value.scale.factor(UVec2::new(width, height))?;
+        // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
         unsafe { *output = factor };
         Ok(())
     })

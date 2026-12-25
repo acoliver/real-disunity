@@ -26,6 +26,7 @@ pub(crate) unsafe fn text(bytes: *const u8, length: u32) -> Result<String, AbiEr
     if bytes.is_null() || length == 0 || length > MAX_TEXT_BYTES {
         return Err("a name is 1 to 4096 bytes of UTF-8".into());
     }
+    // SAFETY: The caller guarantees `length` readable bytes at `bytes`; the checks above reject null and bound the slice length.
     std::str::from_utf8(unsafe { std::slice::from_raw_parts(bytes, length as usize) })
         .map(str::to_owned)
         .map_err(|_| "a name must be UTF-8".into())
@@ -46,8 +47,10 @@ pub unsafe extern "C" fn disunity_shader_create(
         return DisunityResult::invalid_argument();
     }
     mutate(world, |s| {
+        // SAFETY: The caller guarantees `length` readable bytes at `name`; `text` checks null and bounds the length.
         let name = unsafe { text(name, length) }?;
         let id = s.native.create_shader(WorldShader { name, source: None })?;
+        // SAFETY: The null check and caller contract guarantee `output` is writable for one u64.
         unsafe { *output = id.to_bits() };
         Ok(())
     })
@@ -72,6 +75,7 @@ pub unsafe extern "C" fn disunity_shader_source_write(
         let source = if length == 0 {
             None
         } else {
+            // SAFETY: The caller guarantees `length` readable bytes at `file`; `text` checks null and bounds the length.
             let file = unsafe { text(file, length) }?;
             Some(ShaderSource { file, path_id })
         };
@@ -111,6 +115,7 @@ pub unsafe extern "C" fn disunity_shader_read(
     if info.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The null check and caller contract guarantee `info` is readable for one record.
     let capacity = unsafe { *info }.text_capacity;
     mutate(world, |s| {
         let held = s.native.shader(ShaderId::from_bits(shader))?;
@@ -131,11 +136,14 @@ pub unsafe extern "C" fn disunity_shader_read(
             if capacity < reported.text_capacity {
                 return Err("the text capacity is too small".into());
             }
+            // SAFETY: The caller provides `text` writable for `capacity` bytes. The capacity check above
+            // covers both copies and their destination offset; both source strings remain alive here.
             unsafe {
                 std::ptr::copy_nonoverlapping(held.name.as_ptr(), text, held.name.len());
                 std::ptr::copy_nonoverlapping(file.as_ptr(), text.add(held.name.len()), file.len());
             }
         }
+        // SAFETY: The null check and caller contract guarantee `info` is writable for one record.
         unsafe { *info = reported };
         Ok(())
     })
@@ -165,6 +173,7 @@ pub unsafe extern "C" fn disunity_material_create(
     }
     mutate(world, |s| {
         let id = s.native.create_material(ShaderId::from_bits(shader))?;
+        // SAFETY: The null check and caller contract guarantee `output` is writable for one u64.
         unsafe { *output = id.to_bits() };
         Ok(())
     })
@@ -227,6 +236,7 @@ pub unsafe extern "C" fn disunity_material_pass_write(
         if enabled > 1 {
             return Err("a pass is enabled with 0 or 1".into());
         }
+        // SAFETY: The caller guarantees `length` readable bytes at `name`; `text` checks null and bounds the length.
         let name = unsafe { text(name, length) }?;
         let change = MaterialEdit::Pass {
             name,
@@ -269,6 +279,7 @@ pub unsafe extern "C" fn disunity_material_set_buffer(
     buffer: u64,
 ) -> DisunityResult {
     mutate(world, |s| {
+        // SAFETY: The caller guarantees `length` readable bytes at `name`; `text` checks null and bounds the length.
         let name = unsafe { text(name, length) }?;
         let buffer = (buffer != 0).then(|| ComputeBufferId::from_bits(buffer));
         s.native
@@ -305,6 +316,7 @@ pub unsafe extern "C" fn disunity_active_pass_read(
                 pass: pass.pass,
                 active: 1,
             });
+        // SAFETY: The null check and caller contract guarantee `output` is writable for one record.
         unsafe { *output = held };
         Ok(())
     })
@@ -335,6 +347,7 @@ pub unsafe extern "C" fn disunity_material_read(
     mutate(world, |s| {
         let held = s.native.material(MaterialId::from_bits(material))?;
         let count = |len: usize| u32::try_from(len).map_err(|_| AbiError::from("count overflow"));
+        // SAFETY: The null check and caller contract guarantee `output` is writable for one record.
         unsafe {
             *output = DisunityMaterialInfo {
                 shader: held.shader.to_bits(),
@@ -423,9 +436,11 @@ pub unsafe extern "C" fn disunity_render_texture_create(
     if desc.is_null() || output.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The null check and caller contract guarantee `desc` is readable for one record.
     let desc = unsafe { *desc };
     mutate(world, |s| {
         let id = s.native.create_render_texture(desc.to_native()?)?;
+        // SAFETY: The null check and caller contract guarantee `output` is writable for one u64.
         unsafe { *output = id.to_bits() };
         Ok(())
     })
@@ -444,6 +459,7 @@ pub unsafe extern "C" fn disunity_render_texture_write(
     if desc.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The null check and caller contract guarantee `desc` is readable for one record.
     let desc = unsafe { *desc };
     mutate(world, |s| {
         s.native
@@ -467,6 +483,7 @@ pub unsafe extern "C" fn disunity_render_texture_read(
         let held = s
             .native
             .render_texture(RenderTextureId::from_bits(texture))?;
+        // SAFETY: The null check and caller contract guarantee `output` is writable for one record.
         unsafe {
             *output = DisunityRenderTexture {
                 width: held.width,
@@ -521,6 +538,7 @@ pub unsafe extern "C" fn disunity_mesh_renderer_materials_write(
     let given: &[u64] = if count == 0 {
         &[]
     } else {
+        // SAFETY: The caller provides `count` readable ids; checks above reject null for nonzero count and cap the length.
         unsafe { std::slice::from_raw_parts(materials, count as usize) }
     };
     mutate(world, |s| {
@@ -561,6 +579,7 @@ pub unsafe extern "C" fn disunity_mesh_renderer_materials_read(
         let (_, current) = renderer(s, handle)?;
         let held =
             u32::try_from(current.slot_materials.len()).map_err(|_| "slot count overflow")?;
+        // SAFETY: The null check and caller contract guarantee `count` is writable for one u32.
         unsafe { *count = held };
         if capacity == 0 {
             return Ok(());
@@ -570,6 +589,7 @@ pub unsafe extern "C" fn disunity_mesh_renderer_materials_read(
         }
         for (index, slot) in current.slot_materials.iter().enumerate() {
             let bits = slot.map_or(0, MaterialId::to_bits);
+            // SAFETY: The caller provides `capacity` writable ids and the capacity check covers every slot.
             unsafe { materials.add(index).write(bits) };
         }
         Ok(())

@@ -46,6 +46,7 @@ pub unsafe extern "C" fn disunity_camera_layer_create(
     }
     match create(world, object, desc) {
         Ok(id) => {
+            // SAFETY: The caller provides one writable `output` and the null check above rejects null.
             unsafe {
                 *output = id;
             }
@@ -77,6 +78,7 @@ pub unsafe extern "C" fn disunity_camera_layer_read(
             | ComponentDesc::Skybox { enabled } => enabled,
             _ => return Err("camera-side component required".into()),
         };
+        // SAFETY: The caller provides one writable `output` and the null check above rejects null.
         unsafe {
             *output = u32::from(enabled);
         }
@@ -139,6 +141,7 @@ pub unsafe extern "C" fn disunity_audio_listener_count(
     mutate(world, |s| {
         let count = u32::try_from(s.native.active_audio_listeners())
             .map_err(|_| "listener count overflow")?;
+        // SAFETY: The caller provides one writable `output` and the null check above rejects null.
         unsafe {
             *output = count;
         }
@@ -164,6 +167,7 @@ pub unsafe extern "C" fn disunity_light2d_read(
         else {
             return Err("Global Light2D required".into());
         };
+        // SAFETY: The caller provides one writable `output` and the null and property range checks above reject invalid inputs.
         unsafe {
             *output = if property == 4 {
                 light.intensity

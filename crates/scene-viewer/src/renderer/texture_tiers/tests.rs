@@ -224,6 +224,10 @@ fn texture_edits_with_a_policy_queue_a_complete_tier_recalculation() {
             handle: TextureHandle::from_raw(0),
             texture: texture.clone(),
         },
+        crate::RetainedUpdate::ReplaceResources(worldrunner_render_plan::SceneReplacements {
+            textures: vec![(TextureHandle::from_raw(0), texture.clone())],
+            meshes: vec![],
+        }),
         crate::RetainedUpdate::AppendResources(SceneAppend {
             textures: vec![texture],
             materials: vec![],

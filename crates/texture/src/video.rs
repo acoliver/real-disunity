@@ -14,10 +14,8 @@ use thiserror::Error;
 
 const IVF_HEADER_SIZE: usize = 32;
 const DECODE_QUEUE_SIZE: usize = 4;
-const IVF_FRAME_HEADER_SIZE: usize = 12;
 const MAX_FRAME_PAYLOAD_SIZE: usize = 16 * 1024 * 1024;
 const COLOR_FIXED_SCALE: i32 = 1 << 16;
-const COLOR_LUT_SIZE: usize = (COLOR_FIXED_SCALE as usize) + 1;
 
 #[derive(Debug, Error)]
 pub enum VideoError {
@@ -50,7 +48,7 @@ pub struct VideoFrame {
 
 /// Converts decoded YUV frames to display-ready RGBA8 pixels.
 pub struct VideoRgba8Converter {
-    table: Box<[u8; COLOR_LUT_SIZE]>,
+    table: Box<[u8]>,
     luma: [i32; 256],
     u_green: [i32; 256],
     u_blue: [i32; 256],
@@ -63,21 +61,22 @@ impl VideoRgba8Converter {
     #[must_use]
     pub fn new(exponent: f32) -> Self {
         let scale = f64::from(COLOR_FIXED_SCALE);
-        let table = Box::new(std::array::from_fn(|index| {
-            let linear = f64::from(u32::try_from(index).expect("lookup index fits u32")) / scale;
-            rounded_byte(linear.powf(f64::from(exponent)) * 255.0)
-        }));
-        let luma = std::array::from_fn(|sample| {
-            fixed_point(f64::from(u16::try_from(sample).expect("sample fits u16")) / 255.0 * scale)
-        });
-        let chroma = |sample: usize, coefficient: f64| {
-            let normalized = f64::from(u16::try_from(sample).expect("sample fits u16")) / 255.0;
+        let table = (0..=COLOR_FIXED_SCALE)
+            .map(|index| {
+                let linear = f64::from(index) / scale;
+                rounded_byte(linear.powf(f64::from(exponent)) * 255.0)
+            })
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
+        let luma = sample_table(|sample| fixed_point(f64::from(sample) / 255.0 * scale));
+        let chroma = |sample: u8, coefficient: f64| {
+            let normalized = f64::from(sample) / 255.0;
             fixed_point((normalized - 0.5) * coefficient * scale)
         };
-        let u_green = std::array::from_fn(|sample| chroma(sample, -0.344));
-        let u_blue = std::array::from_fn(|sample| chroma(sample, 1.772));
-        let v_red = std::array::from_fn(|sample| chroma(sample, 1.402));
-        let v_green = std::array::from_fn(|sample| chroma(sample, -0.714));
+        let u_green = sample_table(|sample| chroma(sample, -0.344));
+        let u_blue = sample_table(|sample| chroma(sample, 1.772));
+        let v_red = sample_table(|sample| chroma(sample, 1.402));
+        let v_green = sample_table(|sample| chroma(sample, -0.714));
         Self {
             table,
             luma,
@@ -108,26 +107,73 @@ impl VideoRgba8Converter {
     }
 }
 
+fn sample_table(mut value: impl FnMut(u8) -> i32) -> [i32; 256] {
+    let mut table = [0; 256];
+    for (entry, sample) in table.iter_mut().zip(0_u8..=u8::MAX) {
+        *entry = value(sample);
+    }
+    table
+}
+
 fn table_index(value: i32) -> usize {
-    usize::try_from(value.clamp(0, COLOR_FIXED_SCALE)).expect("clamped lookup index fits usize")
+    usize::try_from(value.clamp(0, COLOR_FIXED_SCALE)).unwrap_or(0)
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn rounded_byte(value: f64) -> u8 {
-    value.round() as u8
+    if value.is_nan() || value < 0.5 {
+        return 0;
+    }
+    if value >= 254.5 {
+        return u8::MAX;
+    }
+    let mut lower = 1_u8;
+    let mut upper = u8::MAX;
+    while lower < upper {
+        let middle = lower + (upper - lower).div_ceil(2);
+        if value >= f64::from(middle) - 0.5 {
+            lower = middle;
+        } else {
+            upper = middle - 1;
+        }
+    }
+    lower
 }
 
-#[allow(clippy::cast_possible_truncation)]
 fn fixed_point(value: f64) -> i32 {
-    value.round() as i32
+    if value.is_nan() {
+        return 0;
+    }
+    if value <= f64::from(i32::MIN) {
+        return i32::MIN;
+    }
+    if value >= f64::from(i32::MAX) {
+        return i32::MAX;
+    }
+    let mut lower = i64::from(i32::MIN);
+    let mut upper = i64::from(i32::MAX);
+    while lower < upper {
+        let middle = lower + (upper - lower + 1) / 2;
+        let boundary = f64::from(i32::try_from(middle).unwrap_or(i32::MAX)) - 0.5;
+        let rounds_at_least_middle = if middle <= 0 {
+            value > boundary
+        } else {
+            value >= boundary
+        };
+        if rounds_at_least_middle {
+            lower = middle;
+        } else {
+            upper = middle - 1;
+        }
+    }
+    i32::try_from(lower).unwrap_or(i32::MIN)
 }
 
 impl VideoFrame {
     /// Writes full-range BT.601 pixels as RGBA8 using the caller's converter.
     /// The caller picks the exponent; a value of 1 writes the decoded RGB as is.
     pub fn write_rgba8(&self, converter: &VideoRgba8Converter, out: &mut [u8]) {
-        let width = usize::try_from(self.width).expect("frame width fits usize");
-        let height = usize::try_from(self.height).expect("frame height fits usize");
+        let width = self.width as usize;
+        let height = self.height as usize;
         assert_eq!(
             out.len(),
             width * height * 4,
@@ -160,8 +206,8 @@ impl VideoFrame {
         first_pair: usize,
         pair_count: usize,
     ) {
-        let width = usize::try_from(self.width).expect("frame width fits usize");
-        let height = usize::try_from(self.height).expect("frame height fits usize");
+        let width = self.width as usize;
+        let height = self.height as usize;
         let chroma_width = width.div_ceil(2);
         for pair_offset in 0..pair_count {
             let pair = first_pair + pair_offset;
@@ -261,18 +307,18 @@ impl VideoPlayer {
         }
         let width = u32::from(u16::from_le_bytes([header[12], header[13]]));
         let height = u32::from(u16::from_le_bytes([header[14], header[15]]));
-        let den = u32::from_le_bytes(header[16..20].try_into().unwrap());
-        let num = u32::from_le_bytes(header[20..24].try_into().unwrap());
+        let den = u32::from_le_bytes([header[16], header[17], header[18], header[19]]);
+        let num = u32::from_le_bytes([header[20], header[21], header[22], header[23]]);
         if width == 0 || height == 0 || den == 0 || num == 0 {
             return Err(VideoError::InvalidHeader);
         }
-        let frame_count = u32::from_le_bytes(header[24..28].try_into().unwrap());
+        let frame_count = u32::from_le_bytes([header[24], header[25], header[26], header[27]]);
         let seconds = u128::from(frame_count) * u128::from(num) / u128::from(den);
         let nanos = (u128::from(frame_count) * u128::from(num) % u128::from(den)) * 1_000_000_000
             / u128::from(den);
         let duration = Duration::new(
             u64::try_from(seconds).map_err(|_| VideoError::TimestampOverflow)?,
-            u32::try_from(nanos).unwrap(),
+            u32::try_from(nanos).map_err(|_| VideoError::TimestampOverflow)?,
         );
         let source = Arc::new(Mutex::new(Box::new(reader) as Box<dyn ReadSeek>));
         Ok(Self {
@@ -364,7 +410,17 @@ impl VideoPlayer {
         if self.receiver.is_none() {
             self.start_generation()?;
         }
-        let receiver = self.receiver.as_ref().expect("worker receiver exists");
+        self.receive_messages()?;
+        self.report_error()?;
+        let paused = self.paused_at.take();
+        if let Some(elapsed) = paused {
+            self.play_started = Some(now.saturating_sub(elapsed));
+        }
+        Ok(self.update_position(now, paused))
+    }
+
+    fn receive_messages(&mut self) -> Result<(), VideoError> {
+        let receiver = self.receiver.as_ref().ok_or(VideoError::WorkerStopped)?;
         loop {
             match receiver.try_recv() {
                 Ok(DecodeMessage::Frame(generation, frame)) if generation == self.generation => {
@@ -378,31 +434,42 @@ impl VideoPlayer {
                     self.last_interval = interval;
                 }
                 Ok(DecodeMessage::Failed(generation, error)) if generation == self.generation => {
+                    self.finished = true;
                     self.error = Some(error);
                 }
                 Ok(_) => {}
-                Err(_) => break,
+                Err(mpsc::TryRecvError::Empty) => return Ok(()),
+                Err(mpsc::TryRecvError::Disconnected) if self.finished || self.error.is_some() => {
+                    return Ok(());
+                }
+                Err(mpsc::TryRecvError::Disconnected) => return Err(VideoError::WorkerStopped),
             }
         }
-        self.report_error()?;
-        let paused = self.paused_at.take();
-        if let Some(elapsed) = paused {
-            self.play_started = Some(now.saturating_sub(elapsed));
-        }
+    }
+
+    fn update_position(&mut self, now: Duration, paused: Option<Duration>) -> Option<VideoEvent> {
         let first_pts = self
             .queued
             .front()
             .map(|frame| frame.pts)
             .or_else(|| self.current.as_ref().map(|frame| frame.pts));
-        let Some(first_pts) = first_pts else {
-            return Ok(None);
-        };
+        let first_pts = first_pts?;
         let elapsed = paused.unwrap_or_else(|| {
             let start = *self
                 .play_started
                 .get_or_insert(now.saturating_sub(first_pts));
             now.saturating_sub(start)
         });
+        self.select_due_frame(elapsed);
+        if self.should_end(elapsed) {
+            self.ended_sent = true;
+            self.playing = false;
+            return Some(VideoEvent::Ended);
+        }
+        None
+    }
+
+    fn select_due_frame(&mut self, elapsed: Duration) {
         let mut newest = None;
         while self
             .queued
@@ -424,7 +491,10 @@ impl VideoPlayer {
             self.current = Some(frame);
             self.revision = self.revision.wrapping_add(1);
         }
-        if self.finished
+    }
+
+    fn should_end(&self, elapsed: Duration) -> bool {
+        self.finished
             && self
                 .final_pts
                 .is_some_and(|pts| self.current.as_ref().is_some_and(|frame| frame.pts == pts))
@@ -433,12 +503,6 @@ impl VideoPlayer {
                 .current
                 .as_ref()
                 .is_some_and(|frame| elapsed >= frame.pts.saturating_add(self.last_interval))
-        {
-            self.ended_sent = true;
-            self.playing = false;
-            return Ok(Some(VideoEvent::Ended));
-        }
-        Ok(None)
     }
     pub fn wait_for_next_frame(&mut self) -> Result<(), VideoError> {
         self.report_error()?;
@@ -454,7 +518,10 @@ impl VideoPlayer {
         };
         match message {
             DecodeMessage::Frame(g, f) if g == self.generation => self.queued.push_back(f),
-            DecodeMessage::Failed(g, e) if g == self.generation => self.error = Some(e),
+            DecodeMessage::Failed(g, e) if g == self.generation => {
+                self.finished = true;
+                self.error = Some(e);
+            }
             DecodeMessage::End(g, final_pts, interval) if g == self.generation => {
                 self.finished = true;
                 self.final_pts = final_pts;
@@ -533,39 +600,21 @@ fn decode_ivf(
     cancel: &AtomicBool,
     tx: &SyncSender<DecodeMessage>,
 ) -> Result<(Option<Duration>, Duration), VideoError> {
-    let mut source = source.lock().expect("video source mutex poisoned");
+    let mut source = source
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Every generation rewinds before reading, so a panicked read leaves no stale cursor state.
     source.seek(SeekFrom::Start(IVF_HEADER_SIZE as u64))?;
     let mut reader = BufReader::new(&mut **source);
     let mut decoder = vp8_decoder::Decoder::new();
-    let mut payload = Vec::new();
-    let mut header = [0; IVF_FRAME_HEADER_SIZE];
     let mut first_pts = None;
     let mut previous_visible_pts = None;
     let mut final_interval = None;
-    let mut visible = 0u32;
-    loop {
-        if cancel.load(Ordering::Acquire) {
-            return Ok((None, Duration::ZERO));
-        }
-        match reader.read(&mut header[..1]) {
-            Ok(0) => break,
-            Ok(_) => {}
-            Err(e) => return Err(e.into()),
-        }
-        reader
-            .read_exact(&mut header[1..])
-            .map_err(ivf_read_error("truncated frame header"))?;
-        let size = usize::try_from(u32::from_le_bytes(header[..4].try_into().unwrap())).unwrap();
-        if size > MAX_FRAME_PAYLOAD_SIZE {
-            return Err(VideoError::Ivf(format!(
-                "frame payload exceeds {MAX_FRAME_PAYLOAD_SIZE} bytes"
-            )));
-        }
-        payload.resize(size, 0);
-        reader
-            .read_exact(&mut payload)
-            .map_err(ivf_read_error("truncated frame payload"))?;
-        let timestamp = u64::from_le_bytes(header[4..].try_into().unwrap());
+    let mut visible = 0_u32;
+    while !cancel.load(Ordering::Acquire) {
+        let Some((timestamp, payload)) = read_frame_packet(&mut reader)? else {
+            break;
+        };
         if let Some(picture) = decoder.decode(&payload)? {
             let raw = pts_duration(timestamp, num, den)?;
             let first = *first_pts.get_or_insert(raw);
@@ -574,38 +623,13 @@ fn decode_ivf(
                 final_interval = Some(pts.saturating_sub(previous));
             }
             previous_visible_pts = Some(pts);
-            let width = picture.width;
-            let height = picture.height;
-            let mut planes = picture.to_i420();
-            let ys = usize::try_from(width)
-                .unwrap()
-                .checked_mul(usize::try_from(height).unwrap())
-                .ok_or(VideoError::InvalidHeader)?;
-            let cs = usize::try_from(width.div_ceil(2))
-                .unwrap()
-                .checked_mul(usize::try_from(height.div_ceil(2)).unwrap())
-                .ok_or(VideoError::InvalidHeader)?;
-            if planes.len() < ys + 2 * cs {
-                return Err(VideoError::InvalidHeader);
-            }
-            let v = planes.split_off(ys + cs);
-            let u = planes.split_off(ys);
-            let frame = VideoFrame {
-                index: visible,
-                pts,
-                y: Arc::new(planes),
-                u: Arc::new(u),
-                v: Arc::new(v),
-                width,
-                height,
-            };
+            let frame = build_video_frame(picture, visible, pts)?;
             visible = visible.checked_add(1).ok_or(VideoError::InvalidHeader)?;
             tx.send(DecodeMessage::Frame(generation, frame))
                 .map_err(|_| VideoError::WorkerStopped)?;
         }
     }
-    // A stream that never shows a picture has no final dwell to end on, so it would
-    // otherwise play forever without an `Ended` event.
+    // A stream without a picture has no final dwell interval to end on.
     if previous_visible_pts.is_none() {
         return Err(VideoError::Ivf("stream has no visible frames".to_owned()));
     }
@@ -614,6 +638,71 @@ fn decode_ivf(
         final_interval.unwrap_or(pts_duration(1, num, den)?),
     ))
 }
+
+fn read_frame_packet(reader: &mut impl Read) -> Result<Option<(u64, Vec<u8>)>, VideoError> {
+    let mut size_bytes = [0; 4];
+    match reader.read(&mut size_bytes[..1]) {
+        Ok(0) => return Ok(None),
+        Ok(_) => {}
+        Err(error) => return Err(error.into()),
+    }
+    reader
+        .read_exact(&mut size_bytes[1..])
+        .map_err(ivf_read_error("truncated frame header"))?;
+    let size =
+        usize::try_from(u32::from_le_bytes(size_bytes)).map_err(|_| VideoError::InvalidHeader)?;
+    let mut timestamp_bytes = [0; 8];
+    reader
+        .read_exact(&mut timestamp_bytes)
+        .map_err(ivf_read_error("truncated frame header"))?;
+    if size > MAX_FRAME_PAYLOAD_SIZE {
+        return Err(VideoError::Ivf(format!(
+            "frame payload exceeds {MAX_FRAME_PAYLOAD_SIZE} bytes"
+        )));
+    }
+    let mut payload = vec![0; size];
+    reader
+        .read_exact(&mut payload)
+        .map_err(ivf_read_error("truncated frame payload"))?;
+    Ok(Some((u64::from_le_bytes(timestamp_bytes), payload)))
+}
+
+fn build_video_frame(
+    picture: vp8_decoder::Picture,
+    index: u32,
+    pts: Duration,
+) -> Result<VideoFrame, VideoError> {
+    let width = picture.width;
+    let height = picture.height;
+    let mut planes = picture.to_i420();
+    let ys = usize::try_from(width)
+        .map_err(|_| VideoError::InvalidHeader)?
+        .checked_mul(usize::try_from(height).map_err(|_| VideoError::InvalidHeader)?)
+        .ok_or(VideoError::InvalidHeader)?;
+    let cs = usize::try_from(width.div_ceil(2))
+        .map_err(|_| VideoError::InvalidHeader)?
+        .checked_mul(usize::try_from(height.div_ceil(2)).map_err(|_| VideoError::InvalidHeader)?)
+        .ok_or(VideoError::InvalidHeader)?;
+    let chroma_end = ys.checked_add(cs).ok_or(VideoError::InvalidHeader)?;
+    let expected = chroma_end
+        .checked_add(cs)
+        .ok_or(VideoError::InvalidHeader)?;
+    if planes.len() < expected {
+        return Err(VideoError::InvalidHeader);
+    }
+    let v = planes.split_off(chroma_end);
+    let u = planes.split_off(ys);
+    Ok(VideoFrame {
+        index,
+        pts,
+        y: Arc::new(planes),
+        u: Arc::new(u),
+        v: Arc::new(v),
+        width,
+        height,
+    })
+}
+
 fn ivf_read_error(message: &'static str) -> impl FnOnce(std::io::Error) -> VideoError {
     move |error| {
         if error.kind() == std::io::ErrorKind::UnexpectedEof {
@@ -634,3 +723,7 @@ fn pts_duration(timestamp: u64, num: u32, den: u32) -> Result<Duration, VideoErr
     ))
 }
 // Video playback implementation follows the immutable frame conversion helpers.
+
+#[cfg(test)]
+#[path = "video_quality_tests.rs"]
+mod quality_tests;

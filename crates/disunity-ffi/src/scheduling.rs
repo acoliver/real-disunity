@@ -175,6 +175,7 @@ pub(crate) fn call(
     };
     match result {
         Ok(value) => {
+            // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
             unsafe { *output = value };
             DisunityResult::ok()
         }
@@ -263,6 +264,7 @@ pub unsafe extern "C" fn disunity_script_register(
     };
     match result {
         Ok(id) => {
+            // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
             unsafe { *output = id };
             DisunityResult::ok()
         }
@@ -347,22 +349,14 @@ pub unsafe extern "C" fn disunity_world_resume(
     let bytes = if length == 0 {
         &[]
     } else {
+        // SAFETY: The caller guarantees `message` is readable for `length` bytes, and the check above rejects null
+        // for a nonzero length.
         unsafe { std::slice::from_raw_parts(message, length as usize) }
     };
     let Ok(message) = std::str::from_utf8(bytes) else {
         return DisunityResult::invalid_argument();
     };
-    let outcome = if outcome == 0 {
-        CallbackOutcome::Returned
-    } else {
-        let mut end = message.len().min(MAX_DIAGNOSTIC_BYTES);
-        while !message.is_char_boundary(end) {
-            end -= 1;
-        }
-        CallbackOutcome::Failed(ScriptFailure {
-            message: message[..end].to_owned(),
-        })
-    };
+    let outcome = callback_outcome(outcome, message);
     call(world, output, |session| {
         let native_ticket = *session
             .dispatch
@@ -394,6 +388,19 @@ pub unsafe extern "C" fn disunity_world_resume(
     })
 }
 
+fn callback_outcome(outcome: u32, message: &str) -> CallbackOutcome {
+    if outcome == 0 {
+        return CallbackOutcome::Returned;
+    }
+    let mut end = message.len().min(MAX_DIAGNOSTIC_BYTES);
+    while !message.is_char_boundary(end) {
+        end -= 1;
+    }
+    CallbackOutcome::Failed(ScriptFailure {
+        message: message[..end].to_owned(),
+    })
+}
+
 /// # Safety
 /// `output` is writable for one clock record.
 #[unsafe(no_mangle)]
@@ -409,6 +416,7 @@ pub unsafe extern "C" fn disunity_world_clock(
         return DisunityResult::invalid_handle();
     };
     let clock = session.native.clock();
+    // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
     unsafe {
         *output = DisunityClock {
             delta: clock.delta.seconds(),
@@ -436,6 +444,7 @@ pub unsafe extern "C" fn disunity_world_time_read(
     let clock = session.native.clock();
     let smooth_delta =
         TimeSpan::from_nanos(clock.smooth_delta_nanos).map_or(0.0, TimeSpan::seconds);
+    // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
     unsafe {
         *output = DisunityTime {
             unscaled_delta: clock.unscaled_delta.seconds(),

@@ -91,12 +91,14 @@ pub unsafe extern "C" fn disunity_face_load(
     if bytes.is_null() || out_face.is_null() || length == 0 || length > MAX_FONT_BYTES {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: `bytes` is non-null and readable for `length`, as checked above.
     let data = unsafe { std::slice::from_raw_parts(bytes, length as usize) }.to_vec();
     mutate(world, |s| {
         let id = s
             .faces
             .load(data, face_index, point_size)
             .map_err(AbiError::from)?;
+        // SAFETY: `out_face` is non-null and writable for one id, as checked above.
         unsafe { *out_face = u64::from(id.0) };
         Ok(())
     })
@@ -131,6 +133,7 @@ pub unsafe extern "C" fn disunity_face_info(
     }
     mutate(world, |s| {
         let i = s.faces.face_info(face_of(face)?).map_err(AbiError::from)?;
+        // SAFETY: `out` is writable for one face record, as checked above.
         unsafe {
             *out = DisunityFaceInfo {
                 face_index: i.face_index,
@@ -180,6 +183,7 @@ pub unsafe extern "C" fn disunity_face_name(
         let info = s.faces.face_info(face_of(face)?).map_err(AbiError::from)?;
         let name = if which == 0 { info.family } else { info.style };
         let needed = u32::try_from(name.len()).map_err(|_| "face name is too long")?;
+        // SAFETY: `length` is writable for one value, as checked above.
         unsafe { *length = needed };
         if capacity == 0 {
             return Ok(());
@@ -187,6 +191,7 @@ pub unsafe extern "C" fn disunity_face_name(
         if capacity < needed {
             return Err("face name capacity is too small".into());
         }
+        // SAFETY: `bytes` is non-null for positive capacity, and the capacity check guarantees room for `name`.
         unsafe { std::ptr::copy_nonoverlapping(name.as_ptr(), bytes, name.len()) };
         Ok(())
     })
@@ -211,6 +216,7 @@ pub unsafe extern "C" fn disunity_face_glyph_index(
             .faces
             .glyph_index(face_of(face)?, unicode)
             .map_err(AbiError::from)?;
+        // SAFETY: `out` is writable for one glyph index, as checked above.
         unsafe { *out = glyph };
         Ok(())
     })
@@ -233,6 +239,7 @@ pub unsafe extern "C" fn disunity_face_glyph_metrics(
             .faces
             .glyph_metrics(face_of(face)?, glyph)
             .map_err(AbiError::from)?;
+        // SAFETY: `out` is writable for one metrics record, as checked above.
         unsafe {
             *out = DisunityGlyphMetrics {
                 width: m.width,
@@ -261,6 +268,7 @@ pub unsafe extern "C" fn disunity_face_glyph_render(
     if render.is_null() || atlas.is_null() || atlas_length > MAX_ATLAS_BYTES {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: `render` is non-null and readable for one record, as checked above.
     let r = unsafe { *render };
     let mode = match r.mode {
         0 => RenderMode::Coverage,
@@ -278,6 +286,7 @@ pub unsafe extern "C" fn disunity_face_glyph_render(
             height: r.height,
         },
     };
+    // SAFETY: `atlas` is non-null and writable for `atlas_length` bytes, as checked above and required by the caller contract.
     let pixels = unsafe { std::slice::from_raw_parts_mut(atlas, atlas_length as usize) };
     mutate(world, |s| {
         s.faces
@@ -306,6 +315,7 @@ pub unsafe extern "C" fn disunity_face_pairs(
     if count.is_null() || (glyph_count > 0 && glyphs.is_null()) {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: `count` is non-null and readable for one capacity value, as checked above.
     let capacity = unsafe { *count };
     if capacity > 0 && records.is_null() {
         return DisunityResult::invalid_argument();
@@ -313,6 +323,7 @@ pub unsafe extern "C" fn disunity_face_pairs(
     let glyphs = if glyph_count == 0 {
         &[]
     } else {
+        // SAFETY: `glyphs` is non-null for nonzero `glyph_count` by the check above, and the caller guarantees that many readable values.
         unsafe { std::slice::from_raw_parts(glyphs, glyph_count as usize) }
     };
     mutate(world, |s| {
@@ -321,6 +332,7 @@ pub unsafe extern "C" fn disunity_face_pairs(
             .pair_adjustments(face_of(face)?, glyphs)
             .map_err(AbiError::from)?;
         let needed = u32::try_from(pairs.len()).map_err(|_| "too many glyph pairs")?;
+        // SAFETY: `count` is non-null and writable for one value, as checked above.
         unsafe { *count = needed };
         if capacity == 0 {
             return Ok(());
@@ -329,6 +341,7 @@ pub unsafe extern "C" fn disunity_face_pairs(
             return Err("glyph pair capacity is too small".into());
         }
         for (i, p) in pairs.iter().enumerate() {
+            // SAFETY: `records` is non-null and writable for `capacity` records, as checked above.
             unsafe {
                 *records.add(i) = DisunityGlyphPair {
                     first: p.first,

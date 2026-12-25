@@ -79,6 +79,16 @@ fn division_by_an_integer_zero_raises_a_lua_error_naming_the_cause() {
 }
 
 #[test]
+fn load_returns_nil_and_a_message_for_source_with_syntax_errors() {
+    let mut scripts = scripts();
+    let value = eval(
+        &mut scripts,
+        "local chunk, message = load('local ='); return { chunk == nil, type(message) == 'string' }",
+    );
+    assert_eq!(value, serde_json::json!([true, true]));
+}
+
+#[test]
 fn text_compiled_with_load_divides_the_same_way() {
     let mut scripts = scripts();
     let value = eval(
@@ -178,7 +188,7 @@ fn a_refused_chunk_loads_plain_and_is_reported() {
     let mut scripts = scripts();
     scripts.run("game", "plain.lua", REFUSED).unwrap();
     assert_eq!(eval(&mut scripts, "return Split"), serde_json::json!(3));
-    let plain = scripts.plain_chunks();
+    let plain = scripts.plain_chunks().unwrap();
     assert_eq!(plain.keys().collect::<Vec<_>>(), ["plain.lua"]);
     assert!(!plain["plain.lua"].is_empty());
 
@@ -187,18 +197,18 @@ fn a_refused_chunk_loads_plain_and_is_reported() {
         "return load('local __lrs = 1 return 9 / 2', '=viaload')()",
     );
     assert_eq!(loaded, serde_json::json!(4));
-    assert!(scripts.plain_chunks().contains_key("=viaload"));
+    assert!(scripts.plain_chunks().unwrap().contains_key("=viaload"));
 }
 
 #[test]
 fn a_refused_chunk_keeps_its_name_so_another_text_under_it_is_a_collision() {
     let mut scripts = scripts();
     scripts.run("game", "plain.lua", REFUSED).unwrap();
-    let refusal = scripts.plain_chunks()["plain.lua"].clone();
+    let refusal = scripts.plain_chunks().unwrap()["plain.lua"].clone();
     assert!(!refusal.contains("another chunk"), "{refusal}");
     scripts.run("game", "plain.lua", REFUSED).unwrap();
     assert_eq!(
-        scripts.plain_chunks()["plain.lua"],
+        scripts.plain_chunks().unwrap()["plain.lua"],
         refusal,
         "the same text is refused again, not a collision"
     );
@@ -207,9 +217,9 @@ fn a_refused_chunk_keeps_its_name_so_another_text_under_it_is_a_collision() {
     // another text: it loads plain as a collision and no tree is kept under the name.
     scripts.run("game", "plain.lua", b"Split = 9 / 2").unwrap();
     assert_eq!(eval(&mut scripts, "return Split"), serde_json::json!(4));
-    let plain = scripts.plain_chunks();
+    let plain = scripts.plain_chunks().unwrap();
     assert!(plain["plain.lua"].contains("another chunk"), "{plain:?}");
-    let restore = scripts.import_sources().restore_sources();
+    let restore = scripts.import_sources().unwrap().restore_sources();
     assert!(restore.get("plain.lua").is_none(), "no tree under the name");
 }
 
@@ -217,7 +227,7 @@ fn a_refused_chunk_keeps_its_name_so_another_text_under_it_is_a_collision() {
 fn a_chunk_that_does_not_parse_is_never_loaded_plain() {
     let mut scripts = scripts();
     assert!(scripts.run("game", "syntax.lua", b"x = = 1").is_err());
-    assert!(scripts.plain_chunks().is_empty());
+    assert!(scripts.plain_chunks().unwrap().is_empty());
 }
 
 #[test]
@@ -226,14 +236,14 @@ fn a_collision_loads_plain_and_leaves_the_first_chunk_resumable() {
     scripts.run("game", "a.lua", b"X = 1").unwrap();
     scripts.run("game", "a.lua", b"X = 1").unwrap();
     assert!(
-        scripts.plain_chunks().is_empty(),
+        scripts.plain_chunks().unwrap().is_empty(),
         "the same text is no collision"
     );
     scripts.run("game", "a.lua", b"X = 2").unwrap();
     assert_eq!(eval(&mut scripts, "return X"), serde_json::json!(2));
-    let plain = scripts.plain_chunks();
+    let plain = scripts.plain_chunks().unwrap();
     assert!(plain["a.lua"].contains("another chunk"), "{plain:?}");
-    let restore = scripts.import_sources().restore_sources();
+    let restore = scripts.import_sources().unwrap().restore_sources();
     assert!(restore.get("a.lua").is_some(), "the first tree is kept");
 
     let loaded = eval(
@@ -242,7 +252,7 @@ fn a_collision_loads_plain_and_leaves_the_first_chunk_resumable() {
          return { one(), two() }",
     );
     assert_eq!(loaded, serde_json::json!([1, 2]));
-    assert!(scripts.plain_chunks().contains_key("=n"));
+    assert!(scripts.plain_chunks().unwrap().contains_key("=n"));
 }
 
 #[test]
@@ -250,7 +260,7 @@ fn the_loaded_chunks_are_available_to_the_host_by_their_saved_names() {
     let mut scripts = scripts();
     scripts.run("game", "=Lua/a.lua", b"X = 1").unwrap();
     scripts.run("game", "other", b"Y = 1").unwrap();
-    let sources = scripts.import_sources();
+    let sources = scripts.import_sources().unwrap();
     let restore = sources.restore_sources();
     assert!(restore.get("=Lua/a.lua").is_some());
     assert!(restore.get("other").is_some());

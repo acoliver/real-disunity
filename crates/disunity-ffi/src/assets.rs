@@ -51,6 +51,7 @@ pub unsafe extern "C" fn disunity_asset_alive(
         return DisunityResult::invalid_argument();
     }
     crate::callbacks::observe(world, |s| {
+        // SAFETY: The caller provides one writable `alive` and the null check above rejects null.
         unsafe { *alive = u32::from(s.native.script_asset_alive(identity)) };
         Ok(())
     })
@@ -105,6 +106,7 @@ pub unsafe extern "C" fn disunity_body_sleeping(
             .native
             .body_sleeping(body)
             .map_err(crate::errors::AbiError::from)?;
+        // SAFETY: The caller provides one writable `sleeping` and the null check above rejects null.
         unsafe { *sleeping = u32::from(value) };
         Ok(())
     })

@@ -55,6 +55,7 @@ pub use scene::SceneMeshLod;
 pub use scene::SceneObject;
 pub use scene::SceneParts;
 pub use scene::ScenePostStage;
+pub use scene::SceneReplacements;
 pub use scene::SceneResources;
 pub use scene::SceneRotation;
 pub use scene::SceneShadowCascades;

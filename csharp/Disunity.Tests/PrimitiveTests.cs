@@ -106,9 +106,9 @@ internal static class PrimitiveTests
     private static void ThePlaneAndCubeLayouts()
     {
         var plane = MeshOf(PrimitiveType.Plane);
-        Near(new Vector3(-5, 0, -5), plane.vertices[0], "the plane's first vertex");
-        Near(new Vector3(5, 0, -5), plane.vertices[10], "the plane's first row ends at +X");
-        Near(new Vector3(5, 0, 5), plane.vertices[120], "the plane's last vertex");
+        Ensure(plane.vertices.Zip(plane.uv).All(pair => MathF.Abs(pair.Second.x - (0.5f - pair.First.x / 10)) < 1e-5f
+            && MathF.Abs(pair.Second.y - (0.5f - pair.First.z / 10)) < 1e-5f), "the plane's texture runs from +X to -X and from +Z to -Z");
+        Ensure(plane.tangents.All(tangent => tangent == new Vector4(-1, 0, 0, -1)), "the plane's tangents follow its texture along -X");
         Ensure(plane.normals.All(normal => normal == Vector3.up), "the plane faces up");
         Near(new Vector3(0.1f, 0.2f, 0), plane.uv.Select(uv => (Vector3)uv).ElementAt(23), "the plane's uvs step by a tenth");
         var cube = MeshOf(PrimitiveType.Cube);

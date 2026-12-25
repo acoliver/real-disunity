@@ -163,7 +163,7 @@ fn original() -> (GameScripts, Handles) {
         .unwrap();
     assert!(scripts.advance(5).unwrap().is_empty());
     for thread in handles.lock().unwrap().iter() {
-        scripts.set_thread_flags(thread, PERSIST);
+        scripts.set_thread_flags(thread, PERSIST).unwrap();
     }
     (scripts, handles)
 }
@@ -244,13 +244,16 @@ fn adopt_all(scripts: &GameScripts, threads: &[Thread]) {
 #[test]
 fn a_restore_notes_the_park_kind_of_each_thread_from_its_top_frame() {
     let (scripts, _, threads) = restored(&NATIVES);
-    let kinds: Vec<_> = threads.iter().map(|t| scripts.parked_kind(t)).collect();
+    let kinds: Vec<_> = threads
+        .iter()
+        .map(|t| scripts.parked_kind(t).unwrap())
+        .collect();
     assert_eq!(
         kinds,
         ["msg", "wakeup", "wakeup", "sleep", "sleep"].map(|kind| Some(kind.to_owned()))
     );
     assert_eq!(
-        scripts.thread_count(),
+        scripts.thread_count().unwrap(),
         0,
         "a restore alone schedules nothing"
     );
@@ -269,7 +272,7 @@ fn a_native_without_a_park_kind_is_not_noted() {
         .adopt(&restored.threads[0], adoption("game", AdoptWait::Sleep(1)))
         .unwrap();
     assert_eq!(
-        scripts.parked_kind(&restored.threads[0]),
+        scripts.parked_kind(&restored.threads[0]).unwrap(),
         None,
         "adoption consumes the note"
     );
@@ -279,7 +282,7 @@ fn a_native_without_a_park_kind_is_not_noted() {
 fn adopted_threads_wake_at_their_remaining_times_and_resume_with_the_wait_values() {
     let (mut scripts, _, threads) = restored(&NATIVES);
     adopt_all(&scripts, &threads);
-    assert_eq!(scripts.thread_count(), 5);
+    assert_eq!(scripts.thread_count().unwrap(), 5);
 
     assert!(scripts.advance(100).unwrap().is_empty());
 
@@ -294,14 +297,18 @@ fn adopted_threads_wake_at_their_remaining_times_and_resume_with_the_wait_values
             "wait 2 false 40",
         ]
     );
-    assert_eq!(scripts.clock_now("real"), Some(105));
+    assert_eq!(scripts.clock_now("real").unwrap(), Some(105));
     assert_eq!(
-        scripts.thread_count(),
+        scripts.thread_count().unwrap(),
         1,
         "the wait without a timeout remains"
     );
 
-    assert!(scripts.wake_thread(&threads[2], vec![Value::Boolean(true), Value::Integer(7)]));
+    assert!(
+        scripts
+            .wake_thread(&threads[2], vec![Value::Boolean(true), Value::Integer(7)])
+            .unwrap()
+    );
     scripts.advance(1).unwrap();
     assert_eq!(
         log(&mut scripts).last().unwrap(),
@@ -330,7 +337,7 @@ fn a_forever_sleeper_waits_until_it_is_woken() {
         .unwrap();
     scripts.advance(1000).unwrap();
     assert!(log(&mut scripts).is_empty());
-    assert_eq!(scripts.thread_count(), 1);
+    assert_eq!(scripts.thread_count().unwrap(), 1);
     scripts
         .run("game", "wake.lua", b"WakeSleeper(Parked(4))")
         .unwrap();
@@ -353,8 +360,8 @@ fn the_game_adopts_its_threads_from_lua_with_flags_and_remaining_time() {
               })",
         )
         .unwrap();
-    assert_eq!(scripts.thread_flags(&threads[3]), Some(GAME_TIME));
-    assert_eq!(scripts.thread_count(), 3);
+    assert_eq!(scripts.thread_flags(&threads[3]).unwrap(), Some(GAME_TIME));
+    assert_eq!(scripts.thread_count().unwrap(), 3);
     scripts.advance(100).unwrap();
     assert_eq!(
         log(&mut scripts),
@@ -373,13 +380,15 @@ fn adopting_a_thread_that_was_not_noted_as_parked_fails_in_lua() {
 fn persisted_threads_are_the_flagged_ones_with_their_remaining_time() {
     let (scripts, handles) = original();
     let threads = handles.lock().unwrap().clone();
-    scripts.set_thread_flags(&threads[0], PERSIST | GAME_TIME);
-    scripts.set_thread_flags(&threads[1], PERSIST);
-    scripts.set_thread_flags(&threads[3], GAME_TIME);
+    scripts
+        .set_thread_flags(&threads[0], PERSIST | GAME_TIME)
+        .unwrap();
+    scripts.set_thread_flags(&threads[1], PERSIST).unwrap();
+    scripts.set_thread_flags(&threads[3], GAME_TIME).unwrap();
     for index in [2, 4] {
-        scripts.set_thread_flags(&threads[index], 0);
+        scripts.set_thread_flags(&threads[index], 0).unwrap();
     }
-    let persisted = scripts.persisted(PERSIST);
+    let persisted = scripts.persisted(PERSIST).unwrap();
     let summary: Vec<_> = persisted
         .iter()
         .map(|p| (p.clock.as_str(), p.remaining, p.park.as_deref()))
@@ -397,12 +406,12 @@ fn persisted_threads_are_the_flagged_ones_with_their_remaining_time() {
 fn a_save_keeps_only_the_persisted_threads_and_a_restore_notes_their_park_kinds() {
     let (old, handles) = original();
     let threads = handles.lock().unwrap().clone();
-    old.set_thread_flags(&threads[1], PERSIST);
-    old.set_thread_flags(&threads[3], PERSIST);
-    old.set_thread_flags(&threads[0], GAME_TIME);
+    old.set_thread_flags(&threads[1], PERSIST).unwrap();
+    old.set_thread_flags(&threads[3], PERSIST).unwrap();
+    old.set_thread_flags(&threads[0], GAME_TIME).unwrap();
 
     for index in [2, 4] {
-        old.set_thread_flags(&threads[index], 0);
+        old.set_thread_flags(&threads[index], 0).unwrap();
     }
 
     assert!(
@@ -417,11 +426,11 @@ fn a_save_keeps_only_the_persisted_threads_and_a_restore_notes_their_park_kinds(
 
     let mut fresh = game(&Handles::default());
     fresh.restore(&kept, &[]).unwrap();
-    assert_eq!(fresh.thread_count(), 2);
-    let again = fresh.persisted(PERSIST);
+    assert_eq!(fresh.thread_count().unwrap(), 2);
+    let again = fresh.persisted(PERSIST).unwrap();
     let kinds: Vec<_> = again
         .iter()
-        .map(|p| (fresh.parked_kind(&p.thread), p.flags))
+        .map(|p| (fresh.parked_kind(&p.thread).unwrap(), p.flags))
         .collect();
     assert_eq!(
         kinds,

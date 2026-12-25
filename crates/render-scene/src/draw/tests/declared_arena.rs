@@ -213,11 +213,13 @@ fn a_replacement_that_adds_a_declared_level_is_refused() {
         .clone()
         .replace_mesh(handle, declared_mesh())
         .unwrap();
-    let replacement =
-        crate::draw::PreparedMeshReplacement::new(&source, handle, &declared_mesh()).unwrap();
-    let refused = rig
-        .gpu
-        .replace_mesh_prepared(rig.context.device(), replacement);
+    let replacement = super::append::mesh_replacement(&source, 0, &declared_mesh());
+    let refused = rig.gpu.replace_resources_prepared(
+        rig.context.device(),
+        rig.context.submission(),
+        &rig.pipelines,
+        &replacement,
+    );
     assert!(
         matches!(
             refused,

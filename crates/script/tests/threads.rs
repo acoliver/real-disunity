@@ -68,8 +68,12 @@ fn threads_wake_in_time_order_within_an_advance() {
         log(&mut scripts),
         serde_json::json!(["first@0", "fast@30", "slow@50", "fast@60", "fast@90"])
     );
-    assert_eq!(scripts.now(), 100);
-    assert_eq!(scripts.thread_count(), 0, "finished threads are dropped");
+    assert_eq!(scripts.now().unwrap(), 100);
+    assert_eq!(
+        scripts.thread_count().unwrap(),
+        0,
+        "finished threads are dropped"
+    );
 }
 
 #[test]
@@ -89,7 +93,7 @@ fn wakeup_kill_and_waiting_until_woken() {
         )
         .unwrap();
     scripts.advance(5).unwrap();
-    assert_eq!(scripts.thread_count(), 2);
+    assert_eq!(scripts.thread_count().unwrap(), 2);
     let killed = scripts
         .eval_json(
             "game",
@@ -102,7 +106,7 @@ fn wakeup_kill_and_waiting_until_woken() {
         log(&mut scripts),
         serde_json::json!(["quitting@0", "woken@5"])
     );
-    assert_eq!(scripts.thread_count(), 0);
+    assert_eq!(scripts.thread_count().unwrap(), 0);
 }
 
 #[test]

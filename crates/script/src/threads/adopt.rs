@@ -55,7 +55,7 @@ impl GameScripts {
     /// the kind's timeout value, after its `on_resume` hook. Threads adopted earlier run first
     /// among those due together under the registration order.
     pub fn adopt(&self, thread: &Thread, adoption: Adoption) -> Result<(), ScriptError> {
-        let mut scheduler = self.scheduler().lock().expect("scheduler");
+        let mut scheduler = crate::error::lock(self.scheduler(), "scheduler")?;
         let clock = scheduler
             .clock_index(&adoption.clock)
             .ok_or_else(|| refused(format!("no clock named {}", adoption.clock)))?;
@@ -87,7 +87,7 @@ impl GameScripts {
         if !self.natives().contains_key(native_path) {
             return Err(refused(format!("native {native_path} is not registered")));
         }
-        let mut scheduler = self.scheduler().lock().expect("scheduler");
+        let mut scheduler = crate::error::lock(self.scheduler(), "scheduler")?;
         if scheduler
             .parks
             .get(native_path)
@@ -105,34 +105,32 @@ impl GameScripts {
 
     /// Notes that a restored thread is parked in `kind`, as a restore does for a thread whose
     /// top frame waits in a native that has a park kind.
-    pub fn note_parked(&self, thread: &Thread, kind: &str) {
-        let mut scheduler = self.scheduler().lock().expect("scheduler");
+    pub fn note_parked(&self, thread: &Thread, kind: &str) -> Result<(), ScriptError> {
+        let mut scheduler = crate::error::lock(self.scheduler(), "scheduler")?;
         scheduler.parked.insert(id(thread), kind.to_owned());
+        Ok(())
     }
 
     /// The kind a restored thread is parked in, until it is adopted.
-    pub fn parked_kind(&self, thread: &Thread) -> Option<String> {
-        let scheduler = self.scheduler().lock().expect("scheduler");
-        scheduler.parked.get(&id(thread)).cloned()
+    pub fn parked_kind(&self, thread: &Thread) -> Result<Option<String>, ScriptError> {
+        let scheduler = crate::error::lock(self.scheduler(), "scheduler")?;
+        Ok(scheduler.parked.get(&id(thread)).cloned())
     }
 
     /// The game's flags on a scheduler thread.
-    pub fn thread_flags(&self, thread: &Thread) -> Option<i64> {
-        self.scheduler().lock().expect("scheduler").flags_of(thread)
+    pub fn thread_flags(&self, thread: &Thread) -> Result<Option<i64>, ScriptError> {
+        Ok(crate::error::lock(self.scheduler(), "scheduler")?.flags_of(thread))
     }
 
     /// Sets the game's flags on a scheduler thread. Returns whether it is one.
-    pub fn set_thread_flags(&self, thread: &Thread, flags: i64) -> bool {
-        self.scheduler()
-            .lock()
-            .expect("scheduler")
-            .set_flags(thread, flags)
+    pub fn set_thread_flags(&self, thread: &Thread, flags: i64) -> Result<bool, ScriptError> {
+        Ok(crate::error::lock(self.scheduler(), "scheduler")?.set_flags(thread, flags))
     }
 
     /// The waiting threads whose flags share a bit with `mask`, in the order they were
     /// registered. A game saves these with their remaining times.
-    pub fn persisted(&self, mask: i64) -> Vec<PersistedThread> {
-        self.scheduler().lock().expect("scheduler").flagged(mask)
+    pub fn persisted(&self, mask: i64) -> Result<Vec<PersistedThread>, ScriptError> {
+        Ok(crate::error::lock(self.scheduler(), "scheduler")?.flagged(mask))
     }
 
     /// Registers a native `adopt(thread, clock, flags, source, remaining)` that a game's load

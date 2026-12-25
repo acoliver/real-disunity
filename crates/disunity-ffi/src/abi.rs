@@ -166,6 +166,7 @@ pub unsafe extern "C" fn disunity_abi_version(out_version: *mut u32) -> Disunity
     if out_version.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller provides one writable `out_version` and the null check above rejects null.
     unsafe { *out_version = DISUNITY_ABI_VERSION };
     DisunityResult::ok()
 }
@@ -182,6 +183,7 @@ pub unsafe extern "C" fn disunity_world_create(out_world: *mut u64) -> DisunityR
     let mut store = crate::lock_store();
     match crate::create_world(&mut store) {
         Ok(handle) => {
+            // SAFETY: The caller provides one writable `out_world` and the null check above rejects null.
             unsafe { *out_world = handle };
             DisunityResult::ok()
         }
@@ -218,6 +220,7 @@ pub unsafe extern "C" fn disunity_gameobject_create(
     let mut store = crate::lock_store();
     match crate::create_object(&mut store, world) {
         Ok(handle) => {
+            // SAFETY: The caller provides one writable `out_object` and the null check above rejects null.
             unsafe { *out_object = handle };
             DisunityResult::ok()
         }
@@ -328,6 +331,7 @@ pub unsafe extern "C" fn disunity_command_buffer_submit(
     let slice = if count == 0 {
         &[]
     } else {
+        // SAFETY: The caller guarantees `commands` is aligned, readable for `count` records, and alive; the null check above rejects null and the count limit bounds the slice.
         unsafe { std::slice::from_raw_parts(commands, count as usize) }
     };
     let mut store = crate::lock_store();
@@ -356,6 +360,7 @@ pub unsafe extern "C" fn disunity_error_message(
     match message {
         Err(_) => DisunityResult::invalid_handle(),
         Ok(None) => {
+            // SAFETY: The caller provides one writable `out_len` and the null check above rejects null.
             unsafe { *out_len = 0 };
             DisunityResult::ok()
         }
@@ -363,9 +368,11 @@ pub unsafe extern "C" fn disunity_error_message(
             let bytes = message.as_bytes();
             let capacity = capacity as usize;
             if bytes.len() > capacity {
+                // SAFETY: The caller provides one writable `out_len` and the null check above rejects null.
                 unsafe { *out_len = u32::try_from(bytes.len()).unwrap_or(u32::MAX) };
                 return DisunityResult::budget();
             }
+            // SAFETY: The caller guarantees `buffer` is writable for `capacity` bytes; the null check above rejects null when capacity is nonzero and the length check bounds the copy. `out_len` is writable for one value by the caller and was checked non-null.
             unsafe {
                 if !bytes.is_empty() {
                     std::ptr::copy_nonoverlapping(bytes.as_ptr(), buffer, bytes.len());
@@ -390,6 +397,7 @@ pub unsafe extern "C" fn disunity_store_statistics(
         return DisunityResult::invalid_argument();
     }
     let (live, allocated) = crate::store_statistics();
+    // SAFETY: The caller provides one writable value for each pointer and the null checks above reject null.
     unsafe {
         *out_live = live as u64;
         *out_allocated = allocated as u64;
@@ -417,8 +425,10 @@ pub unsafe extern "C" fn disunity_world_export_objects(
     let buffer = if states.is_null() || capacity == 0 {
         &mut []
     } else {
+        // SAFETY: The caller guarantees `states` is aligned, writable for `capacity` rows, and alive; the branch excludes null and capacity bounds the slice.
         unsafe { std::slice::from_raw_parts_mut(states, usize::try_from(capacity).unwrap_or(0)) }
     };
+    // SAFETY: The caller provides one writable `written` value and the null check above rejects null; `buffer` is bounded by capacity.
     unsafe {
         crate::export_object_states(world, buffer, &mut *written).map_or_else(
             |reason| translate_error(Some(world), &reason),
@@ -450,6 +460,7 @@ pub unsafe extern "C" fn disunity_gameobject_read(
         Ok(value) => value,
         Err(_) => return DisunityResult::invalid_handle(),
     };
+    // SAFETY: The caller provides one writable `output` record and the null check above rejects null.
     unsafe {
         *output = crate::DisunityObjectState {
             object,

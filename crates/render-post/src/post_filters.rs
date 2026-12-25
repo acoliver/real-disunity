@@ -1,9 +1,10 @@
 use crate::hdr_taa::Scene;
 use crate::scene_color::{self, Read};
-use crate::{FrameTargets, HdrPostSettings, StageOutput, StageSet, StageTarget, color_texture};
+use crate::{FrameTargets, HdrPostSettings, StageOutput, StageSet, StageTarget};
 
 pub(crate) struct Filters<'a> {
     pub device: &'a wgpu::Device,
+    pub census: &'a worldrunner_render_gpu::census::MemoryCensus,
     pub set: &'a mut StageSet,
     module: wgpu::ShaderModule,
 }
@@ -36,9 +37,14 @@ struct BloomFilter<'a> {
     target: &'a wgpu::TextureView,
 }
 impl<'a> Filters<'a> {
-    pub fn new(device: &'a wgpu::Device, set: &'a mut StageSet) -> Self {
+    pub fn new(
+        device: &'a wgpu::Device,
+        census: &'a worldrunner_render_gpu::census::MemoryCensus,
+        set: &'a mut StageSet,
+    ) -> Self {
         Self {
             device,
+            census,
             set,
             module: device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("HDR post filters"),
@@ -63,7 +69,8 @@ impl<'a> Filters<'a> {
         let (later, display_format, later_requested) =
             later_stages(settings, targets, scene.extent);
         let ldr = (later_requested || contour.is_some())
-            .then(|| self.display_texture(scene.extent, display_format));
+            .then(|| self.display_texture(scene.extent, display_format))
+            .transpose()?;
         self.pass(FilterPass {
             entry: "tone",
             level: 0,
@@ -81,7 +88,9 @@ impl<'a> Filters<'a> {
             return Ok(());
         };
         let composited = if let Some(contour) = contour {
-            let view = later_requested.then(|| self.display_texture(scene.extent, display_format));
+            let view = later_requested
+                .then(|| self.display_texture(scene.extent, display_format))
+                .transpose()?;
             let target = view
                 .as_ref()
                 .map_or(StageTarget::Output, |v| StageTarget::Texture(v.clone()));
@@ -97,7 +106,7 @@ impl<'a> Filters<'a> {
         };
         if later_requested {
             let source = composited.as_ref().unwrap_or(&ldr);
-            self.finish(targets, later, source, output_format);
+            self.finish(targets, later, source, output_format)?;
         }
         Ok(())
     }
@@ -109,7 +118,7 @@ impl<'a> Filters<'a> {
         later: LaterStages,
         ldr: &wgpu::TextureView,
         format: wgpu::TextureFormat,
-    ) {
+    ) -> Result<(), crate::PostError> {
         let size = later.extent;
         let resolving = later.resolve.schedules_pass();
         let sharpening = later.sharpen.is_some();
@@ -122,21 +131,24 @@ impl<'a> Filters<'a> {
             wgpu::TextureFormat::Rgba32Float
         };
         let resolved = (resolving && (sharpening || final_filter))
-            .then(|| self.display_texture(size, resolve_format));
+            .then(|| self.display_texture(size, resolve_format))
+            .transpose()?;
         let sharpen_format = if later.native_rcas.is_some() {
             wgpu::TextureFormat::Rgba32Float
         } else {
             wgpu::TextureFormat::Rgba16Float
         };
-        let sharpened = (sharpening && final_filter).then(|| {
-            // FXAA finished reading tone into a distinct target. CAS reads that
-            // target and writes the entire tone texture before the upscale reads it.
-            if later.reuse_tone {
-                ldr.clone()
-            } else {
-                self.display_texture(size, sharpen_format)
-            }
-        });
+        let sharpened = (sharpening && final_filter)
+            .then(|| {
+                // FXAA finished reading tone into a distinct target. CAS reads that
+                // target and writes the entire tone texture before the upscale reads it.
+                if later.reuse_tone {
+                    Ok(ldr.clone())
+                } else {
+                    self.display_texture(size, sharpen_format)
+                }
+            })
+            .transpose()?;
         if resolving {
             let output = resolved.as_ref().map_or_else(
                 || StageOutput {
@@ -148,7 +160,7 @@ impl<'a> Filters<'a> {
                     target: StageTarget::Texture(v.clone()),
                 },
             );
-            self.resolve_pass(later.resolve, ldr, size, output);
+            self.resolve_pass(later.resolve, ldr, size, output)?;
         }
         if let Some(cas) = later.sharpen {
             let output = sharpened.as_ref().map_or_else(
@@ -170,8 +182,9 @@ impl<'a> Filters<'a> {
                 later,
                 sharpened.as_ref().or(resolved.as_ref()).unwrap_or(ldr),
                 format,
-            );
+            )?;
         }
+        Ok(())
     }
     fn final_filter(
         &mut self,
@@ -179,13 +192,14 @@ impl<'a> Filters<'a> {
         later: LaterStages,
         source: &wgpu::TextureView,
         format: wgpu::TextureFormat,
-    ) {
+    ) -> Result<(), crate::PostError> {
         if let Some(settings) = later.native_rcas {
             crate::upscale::append_native(self.device, self.set, source, settings, format);
         }
         if let Some(settings) = later.upscale {
             crate::upscale::append(
                 self.device,
+                self.census,
                 self.set,
                 source,
                 targets.config().output_extent(),
@@ -193,8 +207,9 @@ impl<'a> Filters<'a> {
                     settings,
                     output_format: format,
                 },
-            );
+            )?;
         }
+        Ok(())
     }
     fn resolve_pass(
         &mut self,
@@ -202,7 +217,7 @@ impl<'a> Filters<'a> {
         source: &wgpu::TextureView,
         size: [u32; 2],
         output: StageOutput,
-    ) {
+    ) -> Result<(), crate::PostError> {
         if let Some(crate::FxaaSettings { strength, quality }) = resolve.active_fxaa() {
             self.pass(FilterPass {
                 entry: "fxaa",
@@ -215,25 +230,48 @@ impl<'a> Filters<'a> {
                 target: output.target,
             });
         } else if let Some(smaa) = resolve.active_smaa() {
-            crate::smaa_gpu::append(self.device, self.set, source, size, smaa, output);
+            crate::smaa_gpu::append(
+                self.device,
+                self.census,
+                self.set,
+                source,
+                size,
+                smaa,
+                output,
+            )?;
         } else if let Some(cmaa2) = resolve.active_cmaa2() {
-            crate::cmaa2_gpu::append(self.device, self.set, source, size, cmaa2, output);
+            crate::cmaa2_gpu::append(
+                self.device,
+                self.census,
+                self.set,
+                source,
+                size,
+                cmaa2,
+                output,
+            )?;
         }
+        Ok(())
     }
     fn display_texture(
         &mut self,
         size: [u32; 2],
         format: wgpu::TextureFormat,
-    ) -> wgpu::TextureView {
+    ) -> Result<wgpu::TextureView, crate::PostError> {
         let label = if format == wgpu::TextureFormat::Rgba32Float {
             "native RCAS input"
         } else {
             "display-linear post input"
         };
-        let texture = color_texture(self.device, label, size, format);
+        let texture = crate::targets::color_texture_with_census(
+            self.device,
+            self.census,
+            label,
+            size,
+            format,
+        )?;
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.set.resources.textures.push(texture);
-        view
+        Ok(view)
     }
     /// The bloom the tone pass adds, if any; without bloom the tone pass binds the scene colour.
     fn bloom_source(
@@ -243,44 +281,58 @@ impl<'a> Filters<'a> {
         exposure: &wgpu::Buffer,
         fixed: f64,
     ) -> Result<Option<wgpu::TextureView>, crate::PostError> {
-        let Some(b) = settings.bloom else {
-            return Ok(None);
-        };
-        let view = match settings.bloom_kernel {
-            crate::BloomKernel::Tent => self.bloom(scene, b),
-            crate::BloomKernel::SeparablePyramid(levels) => {
-                let fixed_buffer = (settings.adaptive.is_none()
-                    && matches!(b.policies.extraction, crate::BrightExtraction::ToneCurve(_)))
-                .then(|| {
-                    use wgpu::util::DeviceExt;
-                    self.device
-                        .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("stock fixed bloom exposure"),
-                            contents: &1.0_f32.to_le_bytes(),
-                            usage: wgpu::BufferUsages::STORAGE,
-                        })
-                });
-                let view = crate::gaussian_gpu::GaussianPyramid::new(self.device, self.set).build(
-                    scene.color,
-                    b,
-                    &levels,
-                    Some((
-                        fixed_buffer.as_ref().unwrap_or(exposure),
-                        if fixed_buffer.is_some() { fixed } else { 1.0 },
-                    )),
-                )?;
-                if let Some(buffer) = fixed_buffer {
-                    self.set.resources.buffers.push(buffer);
+        settings
+            .bloom
+            .map(|b| match settings.bloom_kernel {
+                crate::BloomKernel::Tent => self.bloom(scene, b),
+                crate::BloomKernel::SeparablePyramid(levels) => {
+                    let fixed_buffer = (settings.adaptive.is_none()
+                        && matches!(b.policies.extraction, crate::BrightExtraction::ToneCurve(_)))
+                    .then(|| {
+                        self.census
+                            .create_buffer_init(
+                                self.device,
+                                "stock fixed bloom exposure",
+                                worldrunner_render_gpu::census::ResourceClass::Uniform,
+                                &wgpu::util::BufferInitDescriptor {
+                                    label: Some("stock fixed bloom exposure"),
+                                    contents: &1.0_f32.to_le_bytes(),
+                                    usage: wgpu::BufferUsages::STORAGE,
+                                },
+                            )
+                            .map_err(crate::PostError::from)
+                    })
+                    .transpose()?;
+                    let view = crate::gaussian_gpu::GaussianPyramid::new(
+                        self.device,
+                        self.census,
+                        self.set,
+                    )
+                    .build(
+                        scene.color,
+                        b,
+                        &levels,
+                        Some((
+                            fixed_buffer.as_deref().unwrap_or(exposure),
+                            if fixed_buffer.is_some() { fixed } else { 1.0 },
+                        )),
+                    )?;
+                    if let Some(buffer) = fixed_buffer {
+                        self.set.resources.buffers.push(buffer);
+                    }
+                    Ok(view)
                 }
-                view
-            }
-        };
-        Ok(Some(view))
+            })
+            .transpose()
     }
-    fn bloom(&mut self, scene: &Scene<'_>, b: crate::Bloom) -> wgpu::TextureView {
+    fn bloom(
+        &mut self,
+        scene: &Scene<'_>,
+        b: crate::Bloom,
+    ) -> Result<wgpu::TextureView, crate::PostError> {
         let mut higher = Vec::new();
         let mut size = scene.extent;
-        let first = self.texture(size);
+        let first = self.texture(size)?;
         self.filter(&BloomFilter {
             entry: "prefilter",
             level: 0,
@@ -295,7 +347,7 @@ impl<'a> Filters<'a> {
                 break;
             }
             size = [size[0].div_ceil(2), size[1].div_ceil(2)];
-            let next = self.texture(size);
+            let next = self.texture(size)?;
             self.filter(&BloomFilter {
                 entry: "downsample",
                 level,
@@ -307,7 +359,7 @@ impl<'a> Filters<'a> {
             higher.push((level - 1, std::mem::replace(&mut bloom, next)));
         }
         for (level, high) in higher.iter().rev() {
-            let next = self.texture([high.texture().width(), high.texture().height()]);
+            let next = self.texture([high.texture().width(), high.texture().height()])?;
             self.filter(&BloomFilter {
                 entry: "upsample",
                 level: *level,
@@ -318,7 +370,7 @@ impl<'a> Filters<'a> {
             });
             bloom = next;
         }
-        bloom
+        Ok(bloom)
     }
     fn filter(&mut self, filter: &BloomFilter<'_>) {
         self.pass(FilterPass {
@@ -332,9 +384,10 @@ impl<'a> Filters<'a> {
             target: StageTarget::Texture(filter.target.clone()),
         });
     }
-    fn texture(&mut self, size: [u32; 2]) -> wgpu::TextureView {
+    fn texture(&mut self, size: [u32; 2]) -> Result<wgpu::TextureView, crate::PostError> {
         self.set.resources.texture_view(
             self.device,
+            self.census,
             "HDR post intermediate",
             size,
             wgpu::TextureFormat::Rgba16Float,

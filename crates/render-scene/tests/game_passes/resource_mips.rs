@@ -399,15 +399,21 @@ fn check_output(rig: &Rig, out: &'static str) {
     }
 }
 
-/// The bytes of each hold of the shared texture in the runtime ledger of `resources`.
-fn shared_holds(resources: &GameResources) -> Vec<u64> {
-    resources
-        .runtime()
-        .holdings()
-        .into_iter()
-        .filter(|holding| holding.label == SHARED)
-        .flat_map(|holding| std::iter::repeat_n(holding.largest, holding.count))
-        .collect()
+/// The bytes the census counts for the shared texture, whichever factories declared it.
+fn shared_census_bytes(resources: &GameResources) -> u64 {
+    let census = resources.authority().census().snapshot();
+    census
+        .owners()
+        .iter()
+        .filter(|(owner, _)| owner == SHARED)
+        .map(|(_, bytes)| bytes)
+        .sum()
+}
+
+/// Whether the runtime ledger of `resources` holds the shared texture.
+fn in_runtime_ledger(resources: &GameResources) -> bool {
+    let holdings = resources.runtime().holdings();
+    holdings.iter().any(|holding| holding.label == SHARED)
 }
 
 /// Both stores hold the shared texture as a handle of their own and count it; another label's
@@ -433,9 +439,13 @@ fn check_stores() {
     );
     for resources in [&first, &second] {
         assert_eq!(
-            shared_holds(resources),
-            vec![16],
-            "each factory's runtime ledger holds the shared texture once"
+            shared_census_bytes(resources),
+            16,
+            "the census counts the texture both factories declare once"
+        );
+        assert!(
+            !in_runtime_ledger(resources),
+            "no factory's runtime ledger counts it again"
         );
     }
     let texels = SHARED_TEXEL.repeat(4);
@@ -446,9 +456,9 @@ fn check_stores() {
     );
     assert_eq!(first.bytes(), DECLARED);
     assert_eq!(
-        shared_holds(&first),
-        vec![16],
-        "declaring it again holds nothing more"
+        shared_census_bytes(&first),
+        16,
+        "declaring it again counts nothing more"
     );
     let other = [0; 16];
     let refused = first.declare_shared_texture(&shared_declaration(&other));

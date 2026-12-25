@@ -40,6 +40,7 @@ mod error;
 pub use error::DrawError;
 mod append;
 mod game_inputs;
+mod retired;
 pub use append::PreparedAppend;
 pub use append::PreparedReplacements;
 pub use append::ResourceBase;
@@ -156,12 +157,9 @@ thread_local! {
 /// One terrain level held as the buffer pair a draw needs.
 #[derive(Clone, Debug)]
 pub(crate) struct GpuLod {
-    pub(crate) vertices: Buffer,
-    pub(crate) indices: Buffer,
+    pub(crate) vertices: worldrunner_render_gpu::census::Tracked<Buffer>,
+    pub(crate) indices: worldrunner_render_gpu::census::Tracked<Buffer>,
     pub(crate) index_count: u32,
-    /// The census count of a streamed level's buffers, released with its last clone; `None` for
-    /// a level counted elsewhere.
-    pub(crate) _counted: Option<worldrunner_render_gpu::census::CensusEntry>,
 }
 
 /// The terrain surface, as the one draw it has become.
@@ -174,7 +172,7 @@ pub(crate) struct GpuLod {
 struct GpuTerrain {
     lod: Option<GpuLod>,
     streaming: Option<streaming::Streaming>,
-    instances: Buffer,
+    instances: worldrunner_render_gpu::census::Tracked<Buffer>,
     bounds: visibility::Bounds,
     page_bounds: [f32; 4],
     page_elevation: [f32; 2],
@@ -201,7 +199,7 @@ struct GpuTerrain {
 /// implied by another crate's internals.
 #[derive(Debug)]
 struct Retained {
-    contact_heights: Buffer,
+    contact_heights: worldrunner_render_gpu::census::Tracked<Buffer>,
     /// Scene textures, counted under `ResourceClass::Texture` while resident.
     textures: Vec<worldrunner_render_gpu::census::Tracked<Texture>>,
     /// The table as the game's passes are lent it, made on first use and dropped whenever
@@ -209,9 +207,9 @@ struct Retained {
     lent_textures: parking_lot::RwLock<Option<std::sync::Arc<[Texture]>>>,
     /// The mesh table as the game's passes are lent it, kept the same way.
     lent_meshes: parking_lot::RwLock<Option<std::sync::Arc<[lent_meshes::LentMesh]>>>,
-    placeholder: Texture,
+    placeholder: worldrunner_render_gpu::census::Tracked<Texture>,
     sampler: Sampler,
-    material_uniforms: Vec<Buffer>,
+    material_uniforms: Vec<worldrunner_render_gpu::census::Tracked<Buffer>>,
 }
 
 /// One scene resident on the GPU, ready to draw. Every pass of a frame may read it from the
@@ -238,11 +236,11 @@ pub struct SceneGpu {
     pub(crate) ssr: Option<worldrunner_render_plan::SceneSsr>,
     pub(crate) water: Vec<worldrunner_render_plan::SceneWaterBody>,
     pub(crate) water_inputs: Vec<[Option<TextureView>; 3]>,
-    frame_buffer: Buffer,
+    frame_buffer: worldrunner_render_gpu::census::Tracked<Buffer>,
     frame_group: BindGroup,
     local_lights: local_lights::PackedLights,
     light_capture: std::sync::Weak<local_light_diagnostics::Capture>,
-    frame_slots: Vec<(Buffer, BindGroup)>,
+    frame_slots: Vec<resources::FrameSlot>,
     /// The committed frame group and the frame slot whose uniform it binds.
     committed_frame_group: std::sync::Arc<parking_lot::RwLock<decals::FrameBinding>>,
     /// What the program runtime draws objects with: the resources each material lends, and the
@@ -252,7 +250,7 @@ pub struct SceneGpu {
     arena: MeshArena,
     meshes: Vec<GpuMesh>,
     mesh_selection: Vec<MeshSelection>,
-    instances: Instances,
+    pub(crate) instances: Instances,
     instance_history:
         std::sync::Arc<parking_lot::RwLock<Vec<crate::instances::history::Candidate>>>,
     frame: std::sync::Arc<crossbeam_utils::atomic::AtomicCell<Option<FrameUniform>>>,
@@ -291,6 +289,7 @@ pub struct SceneGpu {
     player: programs::PlayerWork,
     unlit: crate::dynamic::UnlitRuntime,
     retained: Retained,
+    retired: retired::RetiredResources,
 }
 
 const _: () = worldrunner_render_post::assert_send_sync::<SceneGpu>();
@@ -325,6 +324,11 @@ impl SceneGpu {
     #[cfg(test)]
     pub(crate) fn wind_extent(&self, material: usize) -> glam::Vec3 {
         self.instances.wind_extent(material)
+    }
+
+    /// Drops replaced storage after its last submitted use has completed.
+    pub fn collect_completed_resources(&mut self, completed: u64) {
+        self.retired.collect(completed);
     }
 
     /// Writes the per-frame uniform the next draw will read.
@@ -529,7 +533,10 @@ mod statistics_tests;
 fn prepared_objects(
     unpack: DeclaredUnpack,
     authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
-    (materials, palette): (Vec<crate::object::prepared::LentMaterial>, Option<Buffer>),
+    (materials, palette): (
+        Vec<crate::object::prepared::LentMaterial>,
+        Option<worldrunner_render_gpu::census::Tracked<Buffer>>,
+    ),
     scene: &worldrunner_render_plan::RenderScene,
     pipelines: &ScenePipelines,
 ) -> crate::object::prepared::PreparedObjects {

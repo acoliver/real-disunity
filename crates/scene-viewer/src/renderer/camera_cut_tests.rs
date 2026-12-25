@@ -109,7 +109,17 @@ fn retained_cut_resets_warm_history_and_jitter_before_first_submission() {
         .texture
         .create_view(&wgpu::TextureViewDescriptor::default());
     let prepared = renderer
-        .encode_frame(&view, None, &output, None, ViewMisses::default())
+        .encode_frame(
+            &view,
+            None,
+            super::target::FrameTarget {
+                view: &output,
+                lease: None,
+                presents: false,
+            },
+            None,
+            ViewMisses::default(),
+        )
         .unwrap();
     renderer
         .execution
@@ -191,7 +201,17 @@ fn retained_cut_survives_abandoned_and_cancelled_frames() {
         .texture
         .create_view(&wgpu::TextureViewDescriptor::default());
     renderer
-        .encode_frame(&view, None, &output, None, ViewMisses::default())
+        .encode_frame(
+            &view,
+            None,
+            super::target::FrameTarget {
+                view: &output,
+                lease: None,
+                presents: false,
+            },
+            None,
+            ViewMisses::default(),
+        )
         .unwrap()
         .cancel();
     drop(ready);

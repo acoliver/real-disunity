@@ -16,7 +16,7 @@ pub enum ProgramError {
     #[error("authored program segment refused: {0}")]
     AuthoredFrame(#[from] worldrunner_render_post::FrameError),
     #[error(transparent)]
-    Memory(#[from] MemoryRefusal),
+    Memory(MemoryRefusal),
     #[error(transparent)]
     Module(#[from] ModuleError),
     #[error(transparent)]
@@ -229,7 +229,7 @@ pub enum ProgramError {
     #[error(transparent)]
     UnsupportedTarget(#[from] UnsupportedTarget),
     #[error(transparent)]
-    TextureUpload(#[from] UploadError),
+    TextureUpload(UploadError),
     #[error("block-image transfer refused: {0}")]
     BlockTransfer(#[from] BlockTransferError),
     #[error(
@@ -359,6 +359,28 @@ pub enum UnsupportedTarget {
     Stencil { format: wgpu::TextureFormat },
     #[error("{format:?} has no depth aspect")]
     NotDepth { format: wgpu::TextureFormat },
+}
+
+/// An upload the census refused is that refusal, so a failed device allocation is seen as one.
+impl From<UploadError> for ProgramError {
+    fn from(error: UploadError) -> Self {
+        match error {
+            UploadError::Memory(refusal) => refusal.into(),
+            error => Self::TextureUpload(error),
+        }
+    }
+}
+
+/// A refusal the device caused is a device error: out of memory, or the GPU rejecting the
+/// resource. A capacity refusal keeps its census details.
+impl From<MemoryRefusal> for ProgramError {
+    fn from(refusal: MemoryRefusal) -> Self {
+        match refusal.cause.as_ref() {
+            Some(cause) if cause.is_out_of_memory() => Self::OutOfDeviceMemory(cause.to_string()),
+            Some(cause) => Self::Gpu(cause.to_string()),
+            None => Self::Memory(refusal),
+        }
+    }
 }
 
 /// The authority's refusals keep their names here, so a caller sees device loss and a busy

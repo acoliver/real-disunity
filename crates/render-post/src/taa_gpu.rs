@@ -1,6 +1,7 @@
 //! Schedules the TAA resolve and history passes. The shader is `taa.wgsl` after the shared
 //! `taa_common.wgsl` helpers.
-use crate::{Stage, StageId, StageSet, StageTarget, TaaSettings};
+use crate::{PostError, Stage, StageId, StageSet, StageTarget, TaaSettings};
+use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 
 /// Stage names, in execution order. Identities are stable for timing.
 pub const STAGES: [&str; 3] = ["taa resolve", "taa history", "taa depth history"];
@@ -14,40 +15,69 @@ pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 /// The two textures a resolve needs besides its inputs.
 #[cfg(test)]
 pub struct Targets {
-    pub output: wgpu::Texture,
-    pub history: wgpu::Texture,
-    pub depth_output: wgpu::Texture,
-    pub depth_history: wgpu::Texture,
+    pub output: Tracked<wgpu::Texture>,
+    pub history: Tracked<wgpu::Texture>,
+    pub depth_output: Tracked<wgpu::Texture>,
+    pub depth_history: Tracked<wgpu::Texture>,
 }
 
 /// Allocates the resolve output "taa output" and the history "taa history", both
 /// `Rgba16Float` at `size`. The output is rendered to, sampled and copied from. The history is
 /// the destination of the copy-back (`COPY_DST`) and may also be written by the host.
 #[cfg(test)]
-pub fn allocate(device: &wgpu::Device, size: [u32; 2]) -> Targets {
-    Targets {
-        output: output(device, size),
-        history: history(device, size),
-        depth_output: depth_output(device, size),
-        depth_history: depth_history(device, size),
-    }
+pub fn allocate(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    size: [u32; 2],
+) -> Result<Targets, PostError> {
+    Ok(Targets {
+        output: output(device, census, size)?,
+        history: history(device, census, size)?,
+        depth_output: depth_output(device, census, size)?,
+        depth_history: depth_history(device, census, size)?,
+    })
 }
 
 /// The resolve output texture "taa output". Frame slots each own one.
-pub fn output(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
-    texture(device, "taa output", size, wgpu::TextureUsages::empty())
+pub fn output(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    size: [u32; 2],
+) -> Result<Tracked<wgpu::Texture>, PostError> {
+    texture(
+        device,
+        census,
+        "taa output",
+        size,
+        wgpu::TextureUsages::empty(),
+    )
 }
 
 /// The history texture "taa history". One is shared by every frame slot of a size.
-pub fn history(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
-    texture(device, "taa history", size, wgpu::TextureUsages::COPY_DST)
+pub fn history(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    size: [u32; 2],
+) -> Result<Tracked<wgpu::Texture>, PostError> {
+    texture(
+        device,
+        census,
+        "taa history",
+        size,
+        wgpu::TextureUsages::COPY_DST,
+    )
 }
 
 /// The linear-depth output "taa depth output", the second target of the resolve. Frame slots
 /// each own one.
-pub fn depth_output(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
+pub fn depth_output(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    size: [u32; 2],
+) -> Result<Tracked<wgpu::Texture>, PostError> {
     format_texture(
         device,
+        census,
         "taa depth output",
         DEPTH_FORMAT,
         size,
@@ -57,9 +87,14 @@ pub fn depth_output(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
 
 /// The depth history "taa depth history", the linear view depth of the previous frame's
 /// closest-depth texels. One is shared by every frame slot of a size, like [`history`].
-pub fn depth_history(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
+pub fn depth_history(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    size: [u32; 2],
+) -> Result<Tracked<wgpu::Texture>, PostError> {
     format_texture(
         device,
+        census,
         "taa depth history",
         DEPTH_FORMAT,
         size,
@@ -69,33 +104,42 @@ pub fn depth_history(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
 
 fn texture(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     label: &str,
     size: [u32; 2],
     extra: wgpu::TextureUsages,
-) -> wgpu::Texture {
-    format_texture(device, label, FORMAT, size, extra)
+) -> Result<Tracked<wgpu::Texture>, PostError> {
+    format_texture(device, census, label, FORMAT, size, extra)
 }
 
 fn format_texture(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     label: &str,
     format: wgpu::TextureFormat,
     size: [u32; 2],
     extra: wgpu::TextureUsages,
-) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
-        label: Some(label),
-        size: crate::targets::extent(size),
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-            | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_SRC
-            | extra,
-        view_formats: &[],
-    })
+) -> Result<Tracked<wgpu::Texture>, PostError> {
+    census
+        .create_texture(
+            device,
+            label,
+            ResourceClass::RenderTarget,
+            &wgpu::TextureDescriptor {
+                label: Some(label),
+                size: crate::targets::extent(size),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC
+                    | extra,
+                view_formats: &[],
+            },
+        )
+        .map_err(PostError::from)
 }
 
 /// Format of the object-motion residual texture a resolve reads.
@@ -137,11 +181,12 @@ pub struct Inputs<'a> {
 /// module, pipeline and layout.
 pub fn append(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     set: &mut StageSet,
     inputs: &Inputs<'_>,
     settings: TaaSettings,
-) {
-    append_resolve(device, set, inputs, settings, FORMAT);
+) -> Result<(), PostError> {
+    append_resolve(device, census, set, inputs, settings, FORMAT)?;
     set.stages.push(Stage::copy_texture(
         StageId::new(STAGES[1], 0),
         inputs.output,
@@ -152,17 +197,19 @@ pub fn append(
         inputs.depth_output,
         inputs.depth_history,
     ));
+    Ok(())
 }
 
 // The resolve stage alone also lets the HDR regression observe the fragment's output before
 // the attachment converts it to half float.
 pub(super) fn append_resolve(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     set: &mut StageSet,
     inputs: &Inputs<'_>,
     settings: TaaSettings,
     format: wgpu::TextureFormat,
-) {
+) -> Result<(), PostError> {
     let history = inputs
         .history
         .create_view(&wgpu::TextureViewDescriptor::default());
@@ -192,7 +239,7 @@ pub(super) fn append_resolve(
         &constants,
         &[Some(format.into()), Some(DEPTH_FORMAT.into())],
     );
-    let velocity = velocity_view(device, inputs);
+    let velocity = velocity_view(device, census, set, inputs)?;
     let sampler = history_sampler(device);
     let resolve_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some(STAGES[0]),
@@ -213,19 +260,28 @@ pub(super) fn append_resolve(
         &[&resolve_group],
         StageTarget::Pair(output, depth_output),
     ));
+    Ok(())
 }
 
 /// The residual view of `inputs`, or a zero texture when the host has none.
-fn velocity_view(device: &wgpu::Device, inputs: &Inputs<'_>) -> wgpu::TextureView {
-    let zero = zero_velocity(device, inputs.depth_samples.max(1));
-    inputs.velocity.map_or(zero, |view| {
+fn velocity_view(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    set: &mut StageSet,
+    inputs: &Inputs<'_>,
+) -> Result<wgpu::TextureView, PostError> {
+    let samples = inputs.depth_samples.max(1);
+    if let Some(view) = inputs.velocity {
         assert_eq!(
-            inputs.velocity_samples,
-            inputs.depth_samples.max(1),
+            inputs.velocity_samples, samples,
             "velocity and depth must have the same sample count"
         );
-        view.clone()
-    })
+        return Ok(view.clone());
+    }
+    let zero = zero_velocity(device, census, samples)?;
+    let view = zero.create_view(&wgpu::TextureViewDescriptor::default());
+    set.resources.fallbacks.push(zero);
+    Ok(view)
 }
 
 fn history_sampler(device: &wgpu::Device) -> wgpu::Sampler {
@@ -239,24 +295,33 @@ fn history_sampler(device: &wgpu::Device) -> wgpu::Sampler {
 
 /// The residual a resolve reads when the host has none: one `Rg16Float` texel, zero from
 /// creation, with `samples` samples so that it matches the module's `velocity` binding.
-fn zero_velocity(device: &wgpu::Device, samples: u32) -> wgpu::TextureView {
+fn zero_velocity(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    samples: u32,
+) -> Result<Tracked<wgpu::Texture>, PostError> {
     let extra = if samples > 1 {
         wgpu::TextureUsages::RENDER_ATTACHMENT
     } else {
         wgpu::TextureUsages::empty()
     };
-    device
-        .create_texture(&wgpu::TextureDescriptor {
-            label: Some("taa zero velocity"),
-            size: crate::targets::extent([1, 1]),
-            mip_level_count: 1,
-            sample_count: samples,
-            dimension: wgpu::TextureDimension::D2,
-            format: VELOCITY_FORMAT,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | extra,
-            view_formats: &[],
-        })
-        .create_view(&wgpu::TextureViewDescriptor::default())
+    census
+        .create_texture(
+            device,
+            "taa zero velocity",
+            ResourceClass::RenderTarget,
+            &wgpu::TextureDescriptor {
+                label: Some("taa zero velocity"),
+                size: crate::targets::extent([1, 1]),
+                mip_level_count: 1,
+                sample_count: samples,
+                dimension: wgpu::TextureDimension::D2,
+                format: VELOCITY_FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | extra,
+                view_formats: &[],
+            },
+        )
+        .map_err(PostError::from)
 }
 
 /// The shader source. The multisampled build differs only in the types of the `depth` and

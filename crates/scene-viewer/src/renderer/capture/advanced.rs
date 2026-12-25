@@ -228,12 +228,12 @@ impl Renderer {
         &mut self,
         host: &mut RenderHost,
         view: &SceneView,
-        ready: crate::renderer::execution::ReadyFrame,
+        mut ready: crate::renderer::execution::ReadyFrame,
         outputs: &[crate::CaptureOutput],
         misses: ViewMisses,
     ) -> Result<bool, ViewerError> {
         let mut image = Products::new(
-            self.context.device(),
+            &self.context,
             crate::renderer::execution::OutputShape::of(&ready.frame.texture),
             self.presentation.scheduler.targets().texture(),
             outputs,
@@ -247,8 +247,19 @@ impl Renderer {
         let (offscreen, settlement) = host.offscreen.take();
         let ticket = Settlement::finish(
             settlement,
-            self.encode_frame(view, offscreen, &output, Some(&mut image), misses)
-                .and_then(|prepared| self.execution.submit_capture(ready, prepared)),
+            self.encode_frame(
+                view,
+                offscreen,
+                crate::renderer::target::FrameTarget {
+                    view: &output,
+                    lease: Some(&ready.frame.lease),
+                    presents: false,
+                },
+                Some(&mut image),
+                misses,
+            )
+            .inspect(|_| ready.frame.detach_owner())
+            .and_then(|prepared| self.execution.submit_capture(ready, prepared)),
         )?;
         self.game_screen.submitted(ticket.submitted().serial());
         self.submitted_camera_history(host);
@@ -280,7 +291,7 @@ impl Renderer {
         &mut self,
         host: &mut RenderHost,
         view: &SceneView,
-        ready: crate::renderer::execution::ReadyFrame,
+        mut ready: crate::renderer::execution::ReadyFrame,
         misses: ViewMisses,
     ) -> Result<bool, ViewerError> {
         let output = ready
@@ -291,8 +302,19 @@ impl Renderer {
         let (offscreen, settlement) = host.offscreen.take();
         let ticket = Settlement::finish(
             settlement,
-            self.encode_frame(view, offscreen, &output, None, misses)
-                .and_then(|prepared| self.execution.submit_capture(ready, prepared)),
+            self.encode_frame(
+                view,
+                offscreen,
+                crate::renderer::target::FrameTarget {
+                    view: &output,
+                    lease: Some(&ready.frame.lease),
+                    presents: false,
+                },
+                None,
+                misses,
+            )
+            .inspect(|_| ready.frame.detach_owner())
+            .and_then(|prepared| self.execution.submit_capture(ready, prepared)),
         )?;
         self.game_screen.submitted(ticket.submitted().serial());
         self.streaming.captures.advance_frame();

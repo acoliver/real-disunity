@@ -137,6 +137,7 @@ impl FrameRecording<'_> {
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         provisional: &std::cell::Cell<Option<paired_preparation::Recorded>>,
     ) -> Result<(), ViewerError> {
+        retain_output_lease(encoder, self.target)?;
         let _ = &publications;
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         let native_trace = if self.fitted {
@@ -234,6 +235,17 @@ impl FrameRecording<'_> {
             },
         )
     }
+}
+
+fn retain_output_lease(
+    encoder: &mut wgpu::CommandEncoder,
+    target: target::FrameTarget<'_>,
+) -> Result<(), ViewerError> {
+    if let Some(lease) = target.lease {
+        Publications::retain_lease(encoder, lease)
+            .map_err(|error| ViewerError::Gpu(error.to_string()))?;
+    }
+    Ok(())
 }
 
 struct OutputRecording<'a> {

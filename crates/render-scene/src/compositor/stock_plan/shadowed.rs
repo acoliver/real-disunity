@@ -41,7 +41,7 @@ impl ShadowSchedule {
             &mut self.passes,
             &mut self.views,
             &mut self.declaration,
-        );
+        )?;
         gpu.plan_gbuffer(
             device,
             size,

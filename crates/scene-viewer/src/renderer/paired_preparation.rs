@@ -691,8 +691,8 @@ impl Claim<'_> {
             Recorded::join(
                 pre,
                 terminal,
-                |pre| &pre.pre.staging,
-                TerminalObservationResult::buffer,
+                |pre| pre.pre.staging.resource(),
+                |terminal| terminal.buffer().clone(),
             )
             .ok_or_else(|| ViewerError::Driver("paired copies share staging".into()))
         })

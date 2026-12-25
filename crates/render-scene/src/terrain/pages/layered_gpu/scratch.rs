@@ -1,14 +1,16 @@
 use super::{
     BufferView, LayeredGpuError, LayeredGpuSource, PageEncodeError, PageInput, PageWriter,
-    PendingPage, ResidentPages, ResourceRegistry, allocate,
+    PendingPage, ResidentPages, ResourceRegistry, hold_input,
 };
-use worldrunner_render_gpu::submission::capture::WriteKey;
+use worldrunner_render_gpu::{census::CensusEntry, submission::capture::WriteKey};
 
 pub(crate) struct LayeredScratch {
     registry: ResourceRegistry,
     views: Vec<BufferView>,
     writer: PageWriter,
     texture: worldrunner_render_post::contracts::AllocationKey,
+    /// The census counts of the position and product buffers.
+    counted: [CensusEntry; 2],
 }
 
 impl LayeredScratch {
@@ -30,13 +32,17 @@ impl LayeredScratch {
             None,
         )?;
         let mut views = source.import_source(device, cache.authority(), &mut registry)?;
-        for size in LayeredGpuSource::buffer_sizes(count) {
-            views.push(allocate(device, &mut registry, size)?);
-        }
+        let (inputs, counted) = LayeredGpuSource::allocate_inputs(
+            (device, cache.authority().census()),
+            &mut registry,
+            count,
+        )?;
+        views.extend(inputs);
         Ok(Self {
             registry,
             texture,
             views,
+            counted,
             writer: PageWriter::new_layered(device, settings),
         })
     }
@@ -68,6 +74,7 @@ impl LayeredScratch {
             },
             &self.views,
         )?;
+        hold_input(encoder, self.counted.clone())?;
         self.writer.encode_prepared(
             device,
             encoder,

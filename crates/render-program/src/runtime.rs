@@ -496,12 +496,13 @@ impl ProgramRuntime {
     /// allocate it, the device holds no more than the runtime already has: the budget drops to
     /// those bytes, so everything admitted from now on is within what the device gave, and the
     /// failure is reported as the budget refusing the allocation. The budget never rises again.
-    pub(crate) fn guarded_allocation<T>(
+    /// The census reports a device failure as the error of `work`, which counts the same.
+    pub(crate) fn guarded_allocation<T, E: Into<ProgramError>>(
         &self,
         reservation: &Reservation,
-        work: impl FnOnce() -> T,
+        work: impl FnOnce() -> Result<T, E>,
     ) -> Result<T, ProgramError> {
-        let result = self.guarded(work);
+        let result = self.guarded(work).and_then(|made| made.map_err(Into::into));
         #[cfg(feature = "test-support")]
         let result = if self.fail_next.swap(false, Ordering::Relaxed) {
             result.and(Err(ProgramError::OutOfDeviceMemory("injected".to_owned())))
@@ -617,5 +618,39 @@ mod tests {
             description: "internal".to_owned(),
         };
         assert!(matches!(program_error(&internal), ProgramError::Gpu(_)));
+    }
+
+    #[test]
+    fn an_out_of_memory_the_census_caught_lowers_the_budget() {
+        use worldrunner_render_gpu::census::{MemoryRefusal, ResourceClass};
+        use worldrunner_render_gpu::configuration::DriverAllocationError;
+        use worldrunner_render_gpu::texture::UploadError;
+        let refusal = || MemoryRefusal {
+            owner: "big".into(),
+            class: ResourceClass::Uniform,
+            bytes: 16,
+            free: 0,
+            cause: Some(DriverAllocationError::OutOfMemory("device full".into())),
+        };
+        for upload in [false, true] {
+            let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+            let runtime = ProgramRuntime::new(
+                device,
+                worldrunner_render_gpu::submission::SubmissionAuthority::new(queue),
+                AllocationBudget(1 << 20),
+            );
+            let mut allocations = AllocationSet::default();
+            allocations.buffer("big", 16, 1);
+            let reservation = runtime.admit(&allocations, Note::new("big", "")).unwrap();
+            let failed = if upload {
+                let work = || Err::<(), _>(UploadError::Memory(refusal()));
+                format!("{:?}", runtime.guarded_allocation(&reservation, work))
+            } else {
+                let work = || Err::<(), _>(refusal());
+                format!("{:?}", runtime.guarded_allocation(&reservation, work))
+            };
+            assert!(failed.contains("OverBudget"), "{failed}");
+            assert_eq!(runtime.budget(), AllocationBudget(0));
+        }
     }
 }

@@ -9,8 +9,8 @@ use super::refusal::{
 };
 use crate::renderer::retained_tests::offscreen::clearing_operations;
 use crate::{
-    FirstPresentedDrawableFailure, FirstPresentedDrawableOutcome, OffscreenOutcome,
-    PresentationBudget, RetainedEvent, RetainedUpdate, SceneContent, SceneReplacementOutcome,
+    FirstPresentedDrawableFailure, FirstPresentedDrawableOutcome, OffscreenOutcome, RetainedEvent,
+    RetainedUpdate, SceneContent, SceneReplacementOutcome,
 };
 use std::cell::RefCell;
 use worldrunner_render_plan::{TextureFilter, TextureSampler, TextureWrap};
@@ -107,7 +107,6 @@ fn accept_replacement(run: &mut WindowlessRetained<'_>) -> u64 {
         settings: Some(crate::FrameSettings {
             frame_profile: crate::tests::CLAMP,
             shadows: None,
-            presentation_budget: PresentationBudget(1 << 30).into(),
         }),
     };
     run.host_mut()

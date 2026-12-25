@@ -51,12 +51,15 @@ pub(super) fn upload(
         .collect::<Result<Vec<_>, super::DrawError>>()?;
     Ok(Some(crate::sky::meshes::Meshes::new(
         device,
+        authority.census(),
         pipelines,
         draws,
-        settings.scattering.is_some_and(|s| s.compose_celestial),
-        settings.celestial_composition
-            == worldrunner_render_plan::SceneCelestialComposition::SeparateSurface,
-        settings.celestial_exposure_micro.is_some(),
+        crate::sky::lighting::Composition {
+            physical: settings.scattering.is_some_and(|s| s.compose_celestial),
+            separate: settings.celestial_composition
+                == worldrunner_render_plan::SceneCelestialComposition::SeparateSurface,
+            object_exposure: settings.celestial_exposure_micro.is_some(),
+        },
     )))
 }
 
@@ -65,11 +68,11 @@ impl super::SceneGpu {
         &self,
         device: &wgpu::Device,
         size: [u32; 2],
-    ) -> Vec<wgpu::Texture> {
-        self.celestial
-            .as_ref()
-            .map(|meshes| meshes.capture_textures(device, size).to_vec())
-            .unwrap_or_default()
+    ) -> Result<Vec<wgpu::Texture>, worldrunner_render_gpu::census::MemoryRefusal> {
+        let Some(meshes) = &self.celestial else {
+            return Ok(Vec::new());
+        };
+        Ok(meshes.capture_textures(device, size)?.to_vec())
     }
 
     pub(crate) fn plan_celestial(
@@ -79,10 +82,28 @@ impl super::SceneGpu {
         passes: &mut Vec<worldrunner_render_post::PassDeclaration>,
         views: &mut Vec<worldrunner_render_post::AttachmentView>,
         declaration: &mut worldrunner_render_post::FeatureDeclaration,
-    ) {
-        if let Some(meshes) = &self.celestial {
-            meshes.plan(device, size, passes, views, declaration);
-        }
+    ) -> Result<(), worldrunner_render_gpu::census::MemoryRefusal> {
+        self.celestial.as_ref().map_or(Ok(()), |meshes| {
+            meshes.plan(device, size, passes, views, declaration)
+        })
+    }
+    /// Holds the planned celestial target's count for the frame of `encoder`.
+    ///
+    /// # Errors
+    /// Fails when `encoder` does not belong to the frame being prepared.
+    pub(crate) fn hold_celestial(
+        &self,
+        encoder: &wgpu::CommandEncoder,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        self.celestial
+            .as_ref()
+            .map_or(Ok(()), |meshes| meshes.hold_target(encoder))
+            .map_err(
+                |error| worldrunner_render_post::FrameError::FeaturePreparation {
+                    feature: "celestial meshes",
+                    reason: error.to_string(),
+                },
+            )
     }
     /// Prepares the celestial bodies' pipelines for the frame `frame`, before the pass that
     /// draws them opens.

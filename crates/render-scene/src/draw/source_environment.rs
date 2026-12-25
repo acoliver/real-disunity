@@ -95,9 +95,9 @@ fn cube_allocation(set: &mut AllocationSet, cube: &worldrunner_render_plan::Scen
 pub(super) fn filter(
     device: &wgpu::Device,
     authority: &SubmissionAuthority,
-    source: &wgpu::Texture,
+    source: &worldrunner_render_gpu::census::Tracked<wgpu::Texture>,
     request: worldrunner_render_plan::SceneSpecularPreparation,
-) -> Result<wgpu::Texture, DrawError> {
+) -> Result<worldrunner_render_gpu::census::Tracked<wgpu::Texture>, DrawError> {
     let settings = EnvironmentPreparation::from(request);
     let required = settings
         .allocations()?
@@ -110,23 +110,30 @@ pub(super) fn filter(
     let mut maps = None;
     let frame = authority
         .prepare(device, |encoder, _| {
-            maps = Some(preparation::encode(
-                device,
-                authority.census(),
-                encoder,
-                &view,
-                settings,
-                AllocationBudget(required),
-            )?);
+            maps = Some(
+                preparation::encode(
+                    device,
+                    authority.census(),
+                    encoder,
+                    &view,
+                    settings,
+                    AllocationBudget(required),
+                )
+                .map_err(refusal)?,
+            );
             Ok::<_, DrawError>(())
         })
         .map_err(worldrunner_render_gpu::submission::PrepareError::into_error)?;
     frame.submit()?;
     // Submission order makes the result usable without a CPU wait or readback.
-    Ok(maps
-        .expect("recorded preparation")
-        .views()?
-        .0
-        .texture()
-        .clone())
+    let maps = maps.ok_or(preparation::PreparationError::NotSubmitted)?;
+    Ok(maps.into_counted_cube()?)
+}
+
+/// A preparation failure as a scene error, keeping a refused allocation typed.
+pub(super) fn refusal(error: preparation::PreparationError) -> DrawError {
+    match error {
+        preparation::PreparationError::Memory(memory) => DrawError::Memory(memory),
+        error => DrawError::Atmosphere(error),
+    }
 }

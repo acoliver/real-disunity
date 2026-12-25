@@ -35,13 +35,16 @@ use crate::terrain::pages::layered_gpu::textures::ResidentSource;
 /// What the terrain lends to the runtime, held by every draw made from it.
 #[derive(Debug)]
 pub(crate) struct Resources {
-    pub uniform: Buffer,
-    pub planes: Buffer,
+    pub uniform: worldrunner_render_gpu::census::Tracked<Buffer>,
+    pub planes: worldrunner_render_gpu::census::Tracked<Buffer>,
     pub sampler: Sampler,
-    pub grid: Texture,
+    pub grid: worldrunner_render_gpu::census::Tracked<Texture>,
     pub grid_view: TextureView,
     /// Albedo, normal and roughness-metallic arrays with their array views.
-    pub palettes: Vec<(Texture, TextureView)>,
+    pub palettes: Vec<(
+        worldrunner_render_gpu::census::Tracked<Texture>,
+        TextureView,
+    )>,
     /// The layered source's GPU copies, present while the camera passes draw the terrain.
     pub layered: parking_lot::RwLock<Option<Arc<ResidentSource>>>,
     /// The scene's own shared terrain, whose surface table names the textures that the engine
@@ -98,7 +101,15 @@ impl PreparedTerrain {
 /// that chunk until its frames complete.
 #[derive(Debug, Default)]
 pub(crate) struct ChunkGeometry {
-    chunks: parking_lot::RwLock<BTreeMap<TerrainChunk, (Buffer, GeometryDraw)>>,
+    chunks: parking_lot::RwLock<
+        BTreeMap<
+            TerrainChunk,
+            (
+                worldrunner_render_gpu::census::Tracked<Buffer>,
+                GeometryDraw,
+            ),
+        >,
+    >,
 }
 
 /// How the pipelines read the chunk and instance buffers.
@@ -126,11 +137,11 @@ fn imports(surface: Surface, resources: &Resources, pages: Option<&Pages>) -> Im
     let table = ImportTable::new()
         .with(Import::buffer(
             named(semantic::BLOCK),
-            resources.uniform.clone(),
+            resources.uniform.resource(),
         ))
         .with(Import::buffer(
             named(semantic::PLANES),
-            resources.planes.clone(),
+            resources.planes.resource(),
         ));
     if let Some(pages) = pages {
         return table
@@ -146,7 +157,7 @@ fn imports(surface: Surface, resources: &Resources, pages: Option<&Pages>) -> Im
     }
     let mut table = table.with(Import::texture(
         named(semantic::TYPE_GRID),
-        resources.grid.clone(),
+        resources.grid.resource(),
         resources.grid_view.clone(),
     ));
     let layered = resources.layered.read().clone();
@@ -200,7 +211,7 @@ fn palette_imports(table: &mut ImportTable, resources: &Resources) {
     {
         table.insert(Import::texture_array(
             named(name),
-            texture.clone(),
+            texture.resource(),
             view.clone(),
         ));
     }
@@ -285,18 +296,18 @@ impl PreparedTerrain {
         &self,
         pass: &mut P,
         pipeline: &PreparedPipeline,
-        vertices: &Buffer,
-        indices: &Buffer,
+        vertices: &worldrunner_render_gpu::census::Tracked<Buffer>,
+        indices: &worldrunner_render_gpu::census::Tracked<Buffer>,
         index_count: u32,
-        instances: &Buffer,
+        instances: &worldrunner_render_gpu::census::Tracked<Buffer>,
     ) {
         let mut mesh = self.mesh.write();
         let geometry = mesh.get_or_insert_with(|| {
             GeometryDraw::new(
                 &vertex_layout(),
-                &[vertices.clone(), instances.clone()],
+                &[vertices.resource(), instances.resource()],
                 &ImportedGeometry::Indexed(ImportedIndices {
-                    buffer: indices.clone(),
+                    buffer: indices.resource(),
                     format: wgpu::IndexFormat::Uint32,
                     first: 0,
                     count: index_count,
@@ -329,7 +340,7 @@ impl ChunkGeometry {
         &self,
         chunk: ChunkRecord,
         lod: &crate::draw::GpuLod,
-        instances: &Buffer,
+        instances: &worldrunner_render_gpu::census::Tracked<Buffer>,
     ) {
         let ChunkRecord { chunk, record } = chunk;
         let crate::draw::GpuLod {
@@ -341,15 +352,15 @@ impl ChunkGeometry {
         let mut chunks = self.chunks.write();
         if chunks
             .get(&chunk)
-            .is_some_and(|(known, _)| known == vertices)
+            .is_some_and(|(known, _)| **known == **vertices)
         {
             return;
         }
         let geometry = GeometryDraw::new(
             &vertex_layout(),
-            &[vertices.clone(), instances.clone()],
+            &[vertices.resource(), instances.resource()],
             &ImportedGeometry::Indexed(ImportedIndices {
-                buffer: indices.clone(),
+                buffer: indices.resource(),
                 format: wgpu::IndexFormat::Uint32,
                 first: 0,
                 count: *index_count,
@@ -369,7 +380,7 @@ impl ChunkGeometry {
         pipeline: &PreparedPipeline,
         chunk: ChunkRecord,
         lod: &crate::draw::GpuLod,
-        instances: &Buffer,
+        instances: &worldrunner_render_gpu::census::Tracked<Buffer>,
     ) {
         self.prepare(chunk, lod, instances);
         let chunks = self.chunks.read();
@@ -379,7 +390,10 @@ impl ChunkGeometry {
     }
 
     /// Forgets the geometry of every chunk whose vertex buffer `keep` refuses.
-    pub(crate) fn retain(&self, keep: impl Fn(&TerrainChunk, &Buffer) -> bool) {
+    pub(crate) fn retain(
+        &self,
+        keep: impl Fn(&TerrainChunk, &worldrunner_render_gpu::census::Tracked<Buffer>) -> bool,
+    ) {
         self.chunks
             .write()
             .retain(|chunk, (vertices, _)| keep(chunk, vertices));

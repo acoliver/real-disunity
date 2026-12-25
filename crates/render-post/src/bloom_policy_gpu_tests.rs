@@ -15,6 +15,7 @@ impl StageFactory for Host {
     fn build(
         &self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         targets: &FrameTargets,
         _: &Resources,
     ) -> Result<StageSet, PostError> {
@@ -33,7 +34,13 @@ impl StageFactory for Host {
             bloom: self.bloom,
             levels: self.levels,
         }
-        .append(device, &mut set, targets.resolved(), Some(&self.exposure))?;
+        .append(
+            device,
+            census,
+            &mut set,
+            targets.resolved(),
+            Some(&self.exposure),
+        )?;
         composite(
             device,
             &mut set,
@@ -159,6 +166,7 @@ fn host_with_levels(
     };
     PostChain::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size.map(u32::from), wgpu::TextureFormat::Rgba16Float, 1),
         Resources::default(),
         Host {
@@ -336,7 +344,17 @@ fn gpu_bloom_builder_validates_before_mutating_caller_schedule() {
             weight: 1.0,
         }; 8],
     };
-    assert!(builder.append(&device, &mut set, &scene, None).is_err());
+    assert!(
+        builder
+            .append(
+                &device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                &mut set,
+                &scene,
+                None
+            )
+            .is_err()
+    );
     let wrong_usage = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("caller uniform"),
         contents: &1.0_f32.to_le_bytes(),
@@ -344,7 +362,13 @@ fn gpu_bloom_builder_validates_before_mutating_caller_schedule() {
     });
     assert!(
         builder
-            .append(&device, &mut set, &scene, Some(&wrong_usage))
+            .append(
+                &device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                &mut set,
+                &scene,
+                Some(&wrong_usage)
+            )
             .is_err()
     );
     assert!(set.stages.is_empty());
@@ -373,7 +397,13 @@ fn gpu_bloom_default_builder_preserves_public_stage_identities() {
             weight: 1.0,
         }; 8],
     }
-    .append(&device, &mut set, &scene, None)
+    .append(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        &mut set,
+        &scene,
+        None,
+    )
     .unwrap();
     let mut expected = vec![StageId::new("gaussian_bright", 0)];
     expected.extend((1..bloom.levels).map(|i| StageId::new("gaussian_downsample", i)));
@@ -417,10 +447,15 @@ fn gpu_bloom_stock_hdr_uses_fixed_and_adaptive_exposure_inputs() {
         let factory =
             ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 2.0, ToneMap::Reinhard)
                 .unwrap()
-                .with_effects(&device, settings)
+                .with_effects(
+                    &device,
+                    &worldrunner_render_gpu::census::MemoryCensus::new(),
+                    settings,
+                )
                 .unwrap();
         let chain = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new([17, 11], wgpu::TextureFormat::Rgba16Float, 1),
             Resources::default(),
             factory,
@@ -527,7 +562,13 @@ fn gpu_bloom_default_builder_rejects_repeated_terminal_levels() {
             bloom,
             levels: terminal_levels(),
         }
-        .append(&device, &mut set, &source, None);
+        .append(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            &mut set,
+            &source,
+            None,
+        );
         assert!(matches!(
             result,
             Err(PostError::UnsupportedProfile(

@@ -238,18 +238,16 @@ fn chunk(
     census: &crate::census::MemoryCensus,
     size: u64,
 ) -> crate::census::Tracked<wgpu::Buffer> {
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("frame upload staging"),
-        size,
-        usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
-        mapped_at_creation: true,
-    });
-    let entry = census.track_owned(
-        crate::census::ResourceClass::Staging,
+    census.create_staging_buffer(
+        device,
         "frame upload staging",
-        size,
-    );
-    crate::census::Tracked::new(buffer, entry)
+        &wgpu::BufferDescriptor {
+            label: Some("frame upload staging"),
+            size,
+            usage: wgpu::BufferUsages::MAP_WRITE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: true,
+        },
+    )
 }
 
 /// A chunk buffer, counted as staging in the authority's census while any clone lives.

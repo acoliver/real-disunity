@@ -59,7 +59,7 @@ pub(in crate::terrain) const BIAS: wgpu::DepthBiasState = wgpu::DepthBiasState {
 /// The scene's caster and the light frame of each cascade.
 pub(in crate::terrain) struct Casting {
     pub caster: TerrainCaster,
-    pub frames: [(Buffer, BindGroup); 4],
+    pub frames: [(worldrunner_render_gpu::census::Tracked<Buffer>, BindGroup); 4],
     pub matrices: [Mat4; 4],
 }
 
@@ -76,10 +76,12 @@ impl Casting {
         let frames = matrices.map(|matrix| {
             let buffer = worldrunner_render_gpu::resource::upload_buffer(
                 device,
+                context.submission().census(),
                 "capture shadow frame",
                 wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_SRC,
                 &crate::shadows::light_frame(frame, matrix).to_bytes(),
-            );
+            )
+            .unwrap();
             let group = crate::draw::decals::empty_group(device, pipelines.frame_layout(), &buffer);
             (buffer, group)
         });

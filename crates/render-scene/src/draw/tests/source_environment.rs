@@ -85,7 +85,10 @@ fn environment_source_scene_matches_direct_preparation_for_float_and_bc6h() {
         }
     }
 }
-fn direct(context: &crate::device::GpuContext, source: &wgpu::Texture) -> wgpu::Texture {
+fn direct(
+    context: &crate::device::GpuContext,
+    source: &worldrunner_render_gpu::census::Tracked<wgpu::Texture>,
+) -> wgpu::Texture {
     let view = source.create_view(&wgpu::TextureViewDescriptor {
         dimension: Some(wgpu::TextureViewDimension::Cube),
         ..Default::default()
@@ -227,4 +230,32 @@ fn map_read(context: &crate::device::GpuContext, buffer: &wgpu::Buffer, side: u3
     drop(mapped);
     buffer.unmap();
     result
+}
+
+#[test]
+fn environment_prefiltered_scene_cube_counts_once_until_the_scene_drops() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let census = context.submission().census().clone();
+    let held = || {
+        [
+            "filtered environment",
+            "scene specular cube",
+            "integrated BRDF",
+        ]
+        .map(|owner| crate::frame_hold::owned(&census, owner))
+    };
+    let scene = source(cube(false).with_preparation(request()).unwrap());
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
+    let gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
+    context.submission().wait_submitted().unwrap();
+    context
+        .device()
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    // The resident cube is 1008 bytes; the preparation's table is gone with its frame.
+    assert_eq!(held(), [1008, 0, 0]);
+    drop(gpu);
+    assert_eq!(held(), [0, 0, 0]);
 }

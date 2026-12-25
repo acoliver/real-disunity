@@ -7,9 +7,6 @@
 //! game's `Input`. Screen-space UI uses the
 //! engine overlay; ordinary 2D scene quads remain outside this retained path.
 
-#[cfg(test)]
-#[path = "retained_budget_tests.rs"]
-mod budget_tests;
 #[path = "retained_driver/capture_offer.rs"]
 mod capture_offer;
 #[cfg(feature = "test-support")]
@@ -64,9 +61,9 @@ use worldrunner_render_program::{offscreen::PendingOffscreen, unity::offscreen::
 use worldrunner_render_scene::CameraPose;
 use worldrunner_scene_viewer::cpu_profile::CpuProfile;
 use worldrunner_scene_viewer::{
-    CapturePoolPolicy, FrameProfile, OrbitNavigation, PresentMode, PresentationBudgetPolicy,
-    RenderClock, RetainedDriver, RetainedEvent, RetainedEventHost, RetainedHost, RetainedTick,
-    RetainedUpdate, SharedGpu, ViewerError, ViewerOptions, ViewerStart, WindowMode, WindowSizeUnit,
+    CapturePoolPolicy, FrameProfile, OrbitNavigation, PresentMode, RenderClock, RetainedDriver,
+    RetainedEvent, RetainedEventHost, RetainedHost, RetainedTick, RetainedUpdate, SharedGpu,
+    ViewerError, ViewerOptions, ViewerStart, WindowMode, WindowSizeUnit,
 };
 use worldrunner_world_simulation::ui::presentation::UiPresentation;
 
@@ -169,6 +166,9 @@ pub enum AuthoredProducerOutcome {
 /// How long a windowless run may go without a frame submitted, and how long a capture may take to
 /// arrive. A software adapter draws a large frame in seconds; a run past this is stuck.
 const STALL_LIMIT: Duration = Duration::from_mins(5);
+/// The most the viewer may hold for a player's scene: 2 GiB. `RomeTurn42` with its units drawn needs
+/// more than the viewer's 1 GiB default.
+const PRESENTATION_CAP_BYTES: u64 = 2 << 30;
 
 /// Boots the player, shows its scene in a window until the window closes or `max_frames` game
 /// frames are advanced, and returns the captured frames. The window does the player's offscreen
@@ -432,17 +432,14 @@ fn run_windowless(
     Ok(())
 }
 
-/// Formats a viewer configuration error, naming the actual limit and required bytes on a budget
-/// refusal.
-fn viewer_budget_error(what: &str, error: ViewerError) -> PlayError {
-    match error {
-        ViewerError::Configuration(
-            worldrunner_render_gpu::configuration::ConfigurationError::Budget { required, budget },
-        ) => PlayError::Invalid(format!(
-            "{what}: the viewer's budget is {budget} bytes and the scene requires {required}"
-        )),
-        other => PlayError::Invalid(other.to_string()),
+/// Formats a viewer capacity refusal with its required and available byte counts.
+fn viewer_budget_error(what: &str, error: &ViewerError) -> PlayError {
+    if let Some((required, available)) = error.capacity_refusal() {
+        return PlayError::Invalid(format!(
+            "{what}: the viewer has {available} bytes free and the scene requires {required}"
+        ));
     }
+    PlayError::Invalid(error.to_string())
 }
 
 /// Reports what the run did, then gives its captures or the reason it failed.
@@ -535,24 +532,13 @@ fn scene_error(what: &str, error: &SceneValidationError) -> PlayError {
     PlayError::Invalid(format!("{what} cannot be drawn: {error}"))
 }
 
-/// The presentation allocation budget a player's scene is held to: its live allocation peak plus
-/// 64 MiB, rounded up to 64 MiB, and never more than 2 GiB. A game's scene decides what it needs;
-/// Old World's `RomeTurn42` with its units and animals drawn needs 1,115,354,872 bytes, over the
-/// viewer's fixed 1 GiB default. Above the cap the viewer still refuses the configuration.
-pub(crate) const PRESENTATION_BUDGET: PresentationBudgetPolicy =
-    PresentationBudgetPolicy::Derived {
-        headroom_bytes: 64 << 20,
-        granularity_bytes: 64 << 20,
-        cap_bytes: Some(2 << 30),
-    };
-
 /// The viewer's settings before the first mesh object: a view over the origin the window shows
 /// until the game's own camera replaces it.
 pub(crate) fn viewer_options(window: &PlayerWindow) -> ViewerOptions {
     ViewerOptions {
         activity_reason: worldrunner_scene_viewer::ActivityReason::default(),
-        presentation_budget: PRESENTATION_BUDGET,
         capture_pool: CapturePoolPolicy::default(),
+        presentation_cap_bytes: Some(PRESENTATION_CAP_BYTES),
         window_size_unit: WindowSizeUnit::default(),
         window_mode: WindowMode::default(),
         camera_convention: LEFT_HANDED,
@@ -939,7 +925,7 @@ impl PlayerRetainedDriver {
                 let settings = matches!(&update, RetainedUpdate::Settings(_));
                 viewer.apply(update).map_err(|error| {
                     if settings {
-                        viewer_budget_error("the lighting update", error)
+                        viewer_budget_error("the lighting update", &error)
                     } else {
                         PlayError::Invalid(format!("the camera is not accepted: {error}"))
                     }

@@ -154,7 +154,8 @@ impl super::FrameRenderer {
             let stream = crate::renderer::overlay::build_stream(device, format, size, layout);
             pipelines.stream = Some((layout.clone(), stream));
         }
-        self.overlay.prepare_back_buffer(device);
+        self.overlay
+            .prepare_back_buffer(device, &scene.instances.census)?;
         Ok(())
     }
 
@@ -184,7 +185,7 @@ impl super::FrameRenderer {
             material_group: roles.material_group,
             distance_group: roles.distance_group,
             pipeline,
-            index_buffer: roles.index_buffer,
+            index_buffer: (*roles.index_buffer).clone(),
             output: output.clone(),
             output_backing: output.texture().clone(),
         })
@@ -209,13 +210,17 @@ impl OverlayStage {
             )
         });
     }
-    fn prepare_back_buffer(&mut self, device: &wgpu::Device) {
+    fn prepare_back_buffer(
+        &mut self,
+        device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
+    ) -> Result<(), worldrunner_render_gpu::census::MemoryRefusal> {
         let geometry = self.geometry.as_ref().expect("prepared overlay geometry");
         let pipeline = self.pipeline.as_ref().expect("prepared overlay pipeline");
         let mut filters = geometry.geometry.overlay_filters().peekable();
         if filters.peek().is_none() {
             self.back_buffer = None;
-            return;
+            return Ok(());
         }
         if self
             .back_buffer
@@ -224,15 +229,17 @@ impl OverlayStage {
         {
             self.back_buffer = Some(BackBuffer::new(
                 device,
+                census,
                 pipeline.size,
                 pipeline.format,
                 &geometry.layout,
-            ));
+            )?);
         }
         self.back_buffer
             .as_mut()
             .expect("prepared back buffer")
-            .prepare(filters);
+            .prepare(filters)?;
+        Ok(())
     }
 
     pub(super) fn back_buffer_view(&self) -> Option<&wgpu::TextureView> {

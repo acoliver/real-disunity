@@ -244,7 +244,7 @@ impl ShadowedScene {
         )?);
         let celestial = self
             .gpu
-            .capture_celestial_textures(input.context.device(), input.attachments.color.size());
+            .capture_celestial_textures(input.context.device(), input.attachments.color.size())?;
         suffix.extend(scheduler.capture_texture_keys(&celestial.iter().collect::<Vec<_>>())?);
         suffix.extend(scheduler.capture_texture_keys(&[
             input.attachments.color.texture(),

@@ -174,6 +174,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok_or("opaque snapshot was not created")?;
     let bytes = Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([8, 8], wgpu::TextureFormat::Rgba16Float, 1),
         4096,
     )?

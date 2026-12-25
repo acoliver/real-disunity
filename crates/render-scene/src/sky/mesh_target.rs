@@ -1,4 +1,5 @@
 use crate::shader::rewrite::ShaderRewrite;
+use worldrunner_render_gpu::census::{CensusEntry, MemoryCensus, MemoryRefusal, ResourceClass};
 use worldrunner_render_post::{
     AttachmentView, FeatureDeclaration, FeaturePass, PassDeclaration, PassSlot, ResourceRef,
 };
@@ -8,38 +9,47 @@ pub(super) struct Target {
     pub color: AttachmentView,
     pub depth: AttachmentView,
     pub group: wgpu::BindGroup,
+    /// The census counts of the colour and depth textures.
+    pub counted: [CensusEntry; 2],
 }
 impl Target {
     pub fn new(
         device: &wgpu::Device,
+        census: &MemoryCensus,
         size: [u32; 2],
         samples: u32,
         layout: &wgpu::BindGroupLayout,
-    ) -> Self {
+    ) -> Result<Self, MemoryRefusal> {
         let texture = |format, usage| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("celestial visibility"),
-                size: wgpu::Extent3d {
-                    width: size[0],
-                    height: size[1],
-                    depth_or_array_layers: 1,
+            census.create_texture(
+                device,
+                "celestial visibility",
+                ResourceClass::RenderTarget,
+                &wgpu::TextureDescriptor {
+                    label: Some("celestial visibility"),
+                    size: wgpu::Extent3d {
+                        width: size[0],
+                        height: size[1],
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: samples,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage,
+                    view_formats: &[],
                 },
-                mip_level_count: 1,
-                sample_count: samples,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage,
-                view_formats: &[],
-            })
+            )
         };
         let color = texture(
             wgpu::TextureFormat::Rgba16Float,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
+        )?;
         let depth = texture(
             wgpu::TextureFormat::Depth32Float,
             wgpu::TextureUsages::RENDER_ATTACHMENT,
-        );
+        )?;
+        let counted = [color.entry().clone(), depth.entry().clone()];
         let color = AttachmentView::new(ResourceRef::new("celestial radiance"), &color)
             .expect("celestial color attachment");
         let depth = AttachmentView::new(ResourceRef::new("celestial depth"), &depth)
@@ -52,11 +62,12 @@ impl Target {
                 resource: wgpu::BindingResource::TextureView(color.view()),
             }],
         });
-        Self {
+        Ok(Self {
             color,
             depth,
             group,
-        }
+            counted,
+        })
     }
     pub fn schedule(
         &self,

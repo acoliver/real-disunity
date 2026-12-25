@@ -37,7 +37,11 @@ impl Streaming {
     ) -> Result<(), ViewerError> {
         let (front, candidate, scene) = front_replacement(host)?;
         validate_scene_device(context, scene, candidate.frame.shadows)?;
-        let policy = replacement_policy(&candidate.frame, candidate.capture_pool, &candidate.game);
+        let policy = replacement_policy(
+            &candidate.frame,
+            (presentation.cap_bytes, candidate.capture_pool),
+            &candidate.game,
+        );
         let route = self.replacement_route(context, front.generation, &candidate.game)?;
         let look = (candidate.frame.frame_profile, &policy, route.as_ref());
         let plan = replacement_plan(context, presentation, host, look, scene, viewport)?;
@@ -62,7 +66,9 @@ impl Streaming {
             context,
             plan,
             SceneFrameConfiguration {
-                budget: policy.budget.allocation_policy(),
+                budget: worldrunner_render_gpu::configuration::AllocationBudgetPolicy::Fixed(
+                    crate::presentation::cap_budget(presentation.cap_bytes),
+                ),
                 environment: bindings,
                 route,
             },
@@ -145,12 +151,12 @@ fn replacement_handles(
 
 fn replacement_policy(
     frame: &crate::FrameSettings,
-    capture_pool: u64,
+    (presentation_cap_bytes, capture_pool): (Option<u64>, u64),
     game: &crate::GameRendering,
 ) -> PresentationPolicy {
     PresentationPolicy {
         receiver_gradients: receiver_reservation(frame.shadows),
-        budget: frame.presentation_budget,
+        presentation_cap_bytes,
         capture_pool: CapturePoolPolicy::Fixed(capture_pool),
         recipes: true,
         game: game.clone(),

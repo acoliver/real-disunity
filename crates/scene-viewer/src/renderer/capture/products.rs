@@ -7,6 +7,7 @@ use worldrunner_render_post::{FrameConfig, Readback, contracts::AsyncReadback};
 use worldrunner_render_scene::{
     Viewport,
     compositor::{ConfiguredFrameRenderer, FeatureCapture, FeatureTarget},
+    device::GpuContext,
     offscreen::{LinearRgbaImage, Rgba16FloatImage, ScalarImage},
 };
 
@@ -35,7 +36,7 @@ struct Native {
 }
 impl Native {
     fn new(
-        device: &wgpu::Device,
+        context: &GpuContext,
         target: FeatureCapture<'_>,
         output: CaptureOutput,
     ) -> Result<Self, ViewerError> {
@@ -48,7 +49,8 @@ impl Native {
             stride: target.stride,
             layer: target.layer,
             readback: Readback::new(
-                device,
+                context.device(),
+                context.submission().census(),
                 FrameConfig::new(target.size, target.texture.format(), 1),
                 256 * 1024 * 1024,
             )?,
@@ -212,7 +214,7 @@ impl Products {
         })
     }
     pub(in crate::renderer) fn new(
-        device: &wgpu::Device,
+        context: &GpuContext,
         output: crate::renderer::execution::OutputShape,
         scene: &wgpu::Texture,
         outputs: &[CaptureOutput],
@@ -221,7 +223,7 @@ impl Products {
         let display = if outputs.contains(&CaptureOutput::Srgb8) {
             Some(match spare {
                 Some(image) if image.matches(output) => image,
-                _ => Capture::for_output(device, output)?,
+                _ => Capture::for_output(context, output)?,
             })
         } else {
             None
@@ -232,12 +234,12 @@ impl Products {
                 return Err(ViewerError::UnsupportedScene("linear HDR source"));
             }
             native.push(Native::new(
-                device,
+                context,
                 FeatureCapture::whole(scene),
                 CaptureOutput::LinearHdr,
             )?);
         }
-        let terms = Self::term_products(device, scene, outputs, &mut native)?;
+        let terms = Self::term_products(context, scene, outputs, &mut native)?;
         Ok(Self {
             terms,
             display,
@@ -247,7 +249,7 @@ impl Products {
         })
     }
     fn term_products(
-        device: &wgpu::Device,
+        context: &GpuContext,
         scene: &wgpu::Texture,
         outputs: &[CaptureOutput],
         native: &mut Vec<Native>,
@@ -256,12 +258,14 @@ impl Products {
         for &output in outputs {
             if let Some(term) = output.term() {
                 let capture = worldrunner_render_scene::compositor::terms::TermCapture::new(
-                    device,
+                    context.device(),
+                    context.submission().census(),
                     [scene.width(), scene.height()],
                     term,
-                );
+                )
+                .map_err(worldrunner_render_post::PostError::Memory)?;
                 native.push(Native::new(
-                    device,
+                    context,
                     FeatureCapture::whole(&capture.texture),
                     output,
                 )?);
@@ -272,7 +276,7 @@ impl Products {
     }
     pub(in crate::renderer) fn features(
         &mut self,
-        device: &wgpu::Device,
+        context: &GpuContext,
         scheduler: &ConfiguredFrameRenderer,
         outputs: &[CaptureOutput],
     ) -> Result<(), ViewerError> {
@@ -284,7 +288,7 @@ impl Products {
                         .ok_or(ViewerError::UnsupportedScene(
                             "admitted capture feature missing",
                         ))?;
-                self.native.push(Native::new(device, texture, output)?);
+                self.native.push(Native::new(context, texture, output)?);
             }
         }
         Ok(())

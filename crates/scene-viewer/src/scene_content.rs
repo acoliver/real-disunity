@@ -22,7 +22,6 @@ pub(crate) fn validate_scene_content(
     options.game = content.game.clone();
     if let Some(settings) = content.settings {
         options.frame_profile = settings.frame_profile;
-        options.presentation_budget = settings.presentation_budget;
         options.shadows = settings.shadows;
     }
     let scene_override = match options.ssr {
@@ -104,8 +103,12 @@ pub(crate) fn validate(scene: &RenderScene, options: &ViewerOptions) -> Result<(
 }
 
 fn validate_presentation(options: &ViewerOptions) -> Result<(), ViewerError> {
-    options.presentation_budget.validate()?;
     options.capture_pool.validate()?;
+    if options.presentation_cap_bytes == Some(0) {
+        return Err(ViewerError::InvalidOptions(
+            "presentation cap must be positive when set",
+        ));
+    }
     if options.desired_maximum_frame_latency == 0 {
         return Err(ViewerError::InvalidOptions(
             "desired maximum frame latency must be positive",

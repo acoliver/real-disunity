@@ -91,6 +91,7 @@ fn stock_lowering_preserves_exact_clear_load_and_resolve_bytes() {
         let config = crate::FrameConfig::new([4, 4], wgpu::TextureFormat::Rgba8Unorm, samples);
         let direct = crate::FrameTargets::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             crate::TargetOptions::default(),
             crate::SceneDepth::Independent,
@@ -98,6 +99,7 @@ fn stock_lowering_preserves_exact_clear_load_and_resolve_bytes() {
         .unwrap();
         let lowered = crate::FrameTargets::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             crate::TargetOptions::default(),
             crate::SceneDepth::Independent,
@@ -124,6 +126,7 @@ fn stock_lowering_preserves_exact_clear_load_and_resolve_bytes() {
         queue.submit([encoder.finish()]);
         let mut readback = crate::Readback::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             crate::FrameConfig {
                 samples: 1,
                 ..config
@@ -401,6 +404,46 @@ fn assert_invalid_view_ranges(registry: &ResourceRegistry, key: AllocationKey) {
 }
 
 #[test]
+fn census_declared_textures_count_through_registry_and_checked_views() {
+    use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass};
+    let (device, _) = device();
+    let census = MemoryCensus::new();
+    let descriptor = wgpu::TextureDescriptor {
+        label: Some("post declared texture"),
+        size: wgpu::Extent3d {
+            width: 4,
+            height: 4,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[wgpu::TextureFormat::Rgba8UnormSrgb],
+    };
+    let mut registry = ResourceRegistry::default();
+    let key = registry
+        .create(
+            &device,
+            &census,
+            &descriptor,
+            ResourceLifetime::FrameLocal,
+            Semantic::LinearColor,
+            None,
+        )
+        .unwrap();
+    let checked = registry
+        .view(key, TextureRange::single(0, 0, wgpu::TextureAspect::All), 0)
+        .unwrap();
+    assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), 64);
+    drop(checked);
+    assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), 64);
+    drop(registry);
+    assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), 0);
+}
+
+#[test]
 fn allocation_identity_generation_and_range_are_checked() {
     let (device, _queue) = device();
     let texture = texture(&device, 1);
@@ -638,6 +681,7 @@ fn assert_mrt_outputs(device: &wgpu::Device, queue: &wgpu::Queue, outputs: Vec<w
     for (index, output) in outputs.into_iter().enumerate() {
         let mut bytes = crate::Readback::new(
             device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             crate::FrameConfig::new([4, 4], wgpu::TextureFormat::Rgba8Unorm, 1),
             4096,
         )

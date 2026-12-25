@@ -11,6 +11,104 @@ impl CompactionBytes {
 }
 
 impl SceneGpu {
+    /// Whether the scene draws compacted groups from indirect arguments, set by tests.
+    pub(crate) fn set_indirect_draws_for_test(&self, supported: bool) {
+        self.indirect_draws.store(supported);
+    }
+
+    pub(crate) fn set_cascade_culling_for_test(enabled: bool) {
+        cull::set_enabled(enabled);
+    }
+
+    pub(crate) fn cascade_cull_dispatches_for_test(&self, view: usize) -> usize {
+        self.views[view].compaction.observed.cull_dispatches.load()
+    }
+
+    pub(crate) fn cascade_cull_matrix_for_test(&self, view: usize) -> Option<glam::Mat4> {
+        self.views[view]
+            .compaction
+            .observed
+            .cull_matrix
+            .load()
+            .map(|bits| glam::Mat4::from_cols_array(&bits.map(f32::from_bits)))
+    }
+
+    pub(crate) fn indirect_cull_ranges_for_test(&self, view: usize) -> Vec<(u32, u32)> {
+        self.views[view]
+            .compaction
+            .committed
+            .read()
+            .indirect
+            .as_ref()
+            .map_or(&[][..], |indirect| indirect.records.as_ref())
+            .iter()
+            .map(|(group, _, _)| (group.slots.start, group.slots.end - group.slots.start))
+            .collect()
+    }
+
+    pub(crate) fn indirect_args_buffer_for_test(&self, view: usize) -> Option<(Buffer, usize)> {
+        self.views[view]
+            .compaction
+            .committed
+            .read()
+            .indirect
+            .as_ref()
+            .map(|indirect| (Buffer::clone(&indirect.buffer), indirect.records.len()))
+    }
+
+    /// The committed indirect argument records of `view`, paired with the group and indices.
+    pub(in crate::draw) fn indirect_records_for_test(
+        &self,
+        view: usize,
+    ) -> Vec<(
+        (crate::instances::BatchKey, usize),
+        std::ops::Range<u32>,
+        IndirectArgs,
+    )> {
+        let resident = self.views[view].compaction.committed.read().clone();
+        resident
+            .indirect
+            .as_ref()
+            .map_or(&[][..], |indirect| indirect.records.as_ref())
+            .iter()
+            .map(|(group, indices, args)| ((group.key, group.lod), indices.clone(), *args))
+            .collect()
+    }
+
+    /// The `(batch, LOD)` groups of the view's last published selection, in view order.
+    pub(crate) fn published_groups_for_test(
+        &self,
+        view: usize,
+    ) -> Option<Vec<(crate::instances::BatchKey, usize)>> {
+        let selection = self.views[view].published.read();
+        let plan = Plan::new(&selection.ranges)?;
+        Some(
+            plan.groups
+                .iter()
+                .map(|group| (group.key, group.lod))
+                .collect(),
+        )
+    }
+
+    /// The instance counts of the view's last published selection groups, in view order.
+    pub(crate) fn published_group_counts_for_test(&self, view: usize) -> Option<Vec<u32>> {
+        let selection = self.views[view].published.read();
+        let plan = Plan::new(&selection.ranges)?;
+        Some(
+            plan.groups
+                .iter()
+                .map(|group| group.slots.end - group.slots.start)
+                .collect(),
+        )
+    }
+
+    /// Makes every view's culling parameters fail to allocate.
+    pub(crate) fn refuse_cull_parameters_for_test(&self) {
+        for view in &self.views {
+            view.compaction.cull_parameters.refused.store(true);
+        }
+    }
+
     pub(crate) fn gathered_bounds_buffer_for_test(&self, view: usize) -> Option<Buffer> {
         self.views[view]
             .compaction
@@ -73,7 +171,10 @@ impl SceneGpu {
             }
             if let Some(indirect_resident) = resident.indirect.as_ref() {
                 indirect += indirect_resident.buffer.size() + indirect_resident.bounds.size();
-                indirect += size(&indirect_resident.cull_groups) + size(&indirect_resident.culled);
+                indirect += indirect_resident
+                    .culling
+                    .as_ref()
+                    .map_or(0, |culling| culling.groups.size() + culling.output.size());
             }
         }
         let runs = self

@@ -1,7 +1,8 @@
 //! Schedules the reconstruction of the temporal stage: "temporal depth clear", "temporal
 //! reconstruct dilate" and "temporal depth clip", compute passes at the internal extent `R`. The
 //! shader is `taa_reconstruct.wgsl`.
-use crate::{Operation, Stage, StageId, StageSet};
+use crate::{Operation, PostError, Stage, StageId, StageSet};
+use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 
 /// Stage names, in execution order.
 pub const STAGES: [&str; 3] = [
@@ -34,10 +35,10 @@ pub struct Inputs<'a> {
 /// `confidence` is the weight of the history of each texel.
 #[derive(Clone, Debug)]
 pub struct Outputs {
-    pub depth: wgpu::Texture,
-    pub motion: wgpu::Texture,
-    pub scatter: wgpu::Buffer,
-    pub confidence: wgpu::Texture,
+    pub depth: Tracked<wgpu::Texture>,
+    pub motion: Tracked<wgpu::Texture>,
+    pub scatter: Tracked<wgpu::Buffer>,
+    pub confidence: Tracked<wgpu::Texture>,
 }
 
 /// The shader's `dilate` and `clip` overrides: both 1 in production.
@@ -103,22 +104,30 @@ impl Drop for WithoutClip {
 
 fn target(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     label: &str,
     size: [u32; 2],
     format: wgpu::TextureFormat,
-) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
-        label: Some(label),
-        size: crate::targets::extent(size),
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::STORAGE_BINDING
-            | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    })
+) -> Result<Tracked<wgpu::Texture>, PostError> {
+    census
+        .create_texture(
+            device,
+            label,
+            ResourceClass::RenderTarget,
+            &wgpu::TextureDescriptor {
+                label: Some(label),
+                size: crate::targets::extent(size),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::STORAGE_BINDING
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            },
+        )
+        .map_err(PostError::from)
 }
 
 fn pass(
@@ -157,24 +166,52 @@ fn pass(
     }
 }
 
-fn outputs(device: &wgpu::Device, size: [u32; 2]) -> Outputs {
-    Outputs {
-        depth: target(device, "temporal dilated depth", size, DEPTH_FORMAT),
-        motion: target(device, "temporal dilated motion", size, MOTION_FORMAT),
-        scatter: device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("temporal reconstructed depth"),
-            size: 4 * u64::from(size[0]) * u64::from(size[1]),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        }),
-        confidence: target(device, "temporal depth confidence", size, CONFIDENCE_FORMAT),
-    }
+fn outputs(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    size: [u32; 2],
+) -> Result<Outputs, PostError> {
+    Ok(Outputs {
+        depth: target(device, census, "temporal dilated depth", size, DEPTH_FORMAT)?,
+        motion: target(
+            device,
+            census,
+            "temporal dilated motion",
+            size,
+            MOTION_FORMAT,
+        )?,
+        scatter: census
+            .create_buffer(
+                device,
+                "temporal reconstructed depth",
+                ResourceClass::Uniform,
+                &wgpu::BufferDescriptor {
+                    label: Some("temporal reconstructed depth"),
+                    size: 4 * u64::from(size[0]) * u64::from(size[1]),
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                },
+            )
+            .map_err(PostError::from)?,
+        confidence: target(
+            device,
+            census,
+            "temporal depth confidence",
+            size,
+            CONFIDENCE_FORMAT,
+        )?,
+    })
 }
 
 /// Appends the three stages and returns the resources they write; the caller decides which set
 /// owns them.
-pub fn append(device: &wgpu::Device, set: &mut StageSet, inputs: &Inputs<'_>) -> Outputs {
-    let out = outputs(device, inputs.size);
+pub fn append(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    set: &mut StageSet,
+    inputs: &Inputs<'_>,
+) -> Result<Outputs, PostError> {
+    let out = outputs(device, census, inputs.size)?;
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("temporal reconstruct"),
         source: wgpu::ShaderSource::Wgsl(include_str!("taa_reconstruct.wgsl").into()),
@@ -210,5 +247,5 @@ pub fn append(device: &wgpu::Device, set: &mut StageSet, inputs: &Inputs<'_>) ->
         let stage = pass(device, &module, entry_point, name, bindings, inputs.size);
         set.stages.push(stage);
     }
-    out
+    Ok(out)
 }

@@ -4,8 +4,9 @@
 //! `unsafe` code, which the workspace forbids. On Linux, DRM drivers that publish `mem_info_*`
 //! (amdgpu) give the totals in sysfs under the PCI device that `AdapterInfo::device_pci_bus_id`
 //! names. NVIDIA's proprietary driver publishes none of those files; there the total comes from
-//! `nvidia-smi`, run as a child process, where it is installed. Elsewhere the host may declare the
-//! sizes, or they stay unknown.
+//! `nvidia-smi`, run as a child process, where it is installed. On macOS, integrated Apple GPUs
+//! share system memory, so two thirds of `hw.memsize` is used as device-local memory. Elsewhere
+//! the host may declare the sizes, or they stay unknown.
 use std::path::Path;
 use std::process::Command;
 
@@ -31,6 +32,8 @@ pub enum AdapterMemorySource {
     LinuxDrm,
     /// `nvidia-smi`'s `memory.total` for the adapter's PCI device (Linux, NVIDIA driver).
     NvidiaSmi,
+    /// Two thirds of `hw.memsize` reported by `sysctl` for an integrated macOS GPU.
+    MacOS,
 }
 
 /// Where Linux publishes PCI devices.
@@ -55,6 +58,8 @@ impl AdapterMemory {
         if cfg!(target_os = "linux") {
             Self::from_pci_devices(Path::new(PCI_DEVICES), info)
                 .or_else(|| Self::from_nvidia_smi(info))
+        } else if cfg!(target_os = "macos") {
+            Self::from_macos_sysctl(info)
         } else {
             None
         }
@@ -111,6 +116,41 @@ impl AdapterMemory {
             source: AdapterMemorySource::NvidiaSmi,
         })
     }
+
+    /// Reads two thirds of `hw.memsize` for an integrated macOS GPU, or `None` on any failure.
+    pub fn from_macos_sysctl(info: &wgpu::AdapterInfo) -> Option<Self> {
+        if info.device_type != wgpu::DeviceType::IntegratedGpu {
+            return None;
+        }
+        let output = Command::new("/usr/sbin/sysctl")
+            .args(["-n", "hw.memsize"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let device_local = parse_macos_memory(std::str::from_utf8(&output.stdout).ok()?)?;
+        Some(Self {
+            device_local,
+            host_visible_device_local: None,
+            host_mappable: None,
+            source: AdapterMemorySource::MacOS,
+        })
+    }
+}
+
+fn parse_macos_memory(text: &str) -> Option<u64> {
+    let bytes = text.trim();
+    if bytes.is_empty() || !bytes.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let total: u64 = bytes.parse().ok()?;
+    if total == 0 {
+        return None;
+    }
+    Some(total / 3 * 2 + total % 3 * 2 / 3)
 }
 
 fn read_hex(path: &Path) -> Option<u32> {
@@ -295,6 +335,18 @@ mod tests {
             "65:00.0",
         ] {
             assert_eq!(pci_address(id), None, "{id:?}");
+        }
+    }
+
+    #[test]
+    fn macos_sysctl_memory_uses_two_thirds_of_valid_positive_bytes() {
+        assert_eq!(parse_macos_memory("  12\n"), Some(8));
+        assert_eq!(
+            parse_macos_memory("18446744073709551615"),
+            Some(12_297_829_382_473_034_410)
+        );
+        for invalid in ["", "\n", "garbage", "0", "18446744073709551616"] {
+            assert_eq!(parse_macos_memory(invalid), None, "{invalid:?}");
         }
     }
 }

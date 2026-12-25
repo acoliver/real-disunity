@@ -302,6 +302,7 @@ fn scene_textures_and_mesh_buffers_count_in_the_authority_census_until_the_scene
     let context = context();
     // A private authority, so other scenes on the shared device do not touch its tally.
     let authority = context.submission().clone();
+    let census_before = authority.census().snapshot();
     let source = super::super::decals::source(false, true);
     let pipelines =
         ScenePipelines::new(context.device(), ScenePipelineOptions::new(HDR, 1)).unwrap();
@@ -323,18 +324,40 @@ fn scene_textures_and_mesh_buffers_count_in_the_authority_census_until_the_scene
     }
     let meshes: u64 = chunks.iter().map(|buffer| buffer.size()).sum();
     assert!(textures > 0 && meshes > 0);
-    // No decal names a material here, so the scene also holds the 1x1 Rgba8 empty decal palette.
-    let empty_decal_palette = 4;
+    let empty_texture =
+        worldrunner_render_gpu::census::texture_backing_bytes(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+    let snapshot = authority.census().snapshot();
+    assert_eq!(
+        snapshot.get(ResourceClass::Texture) - census_before.get(ResourceClass::Texture),
+        textures + empty_texture * 6
+    );
+    assert_eq!(
+        snapshot.get(ResourceClass::Mesh) - census_before.get(ResourceClass::Mesh),
+        meshes
+    );
+    drop(gpu);
     let snapshot = authority.census().snapshot();
     assert_eq!(
         snapshot.get(ResourceClass::Texture),
-        textures + empty_decal_palette
+        census_before.get(ResourceClass::Texture)
     );
-    assert_eq!(snapshot.get(ResourceClass::Mesh), meshes);
-    drop(gpu);
-    let snapshot = authority.census().snapshot();
-    assert_eq!(snapshot.get(ResourceClass::Texture), 0);
-    assert_eq!(snapshot.get(ResourceClass::Mesh), 0);
+    assert_eq!(
+        snapshot.get(ResourceClass::Mesh),
+        census_before.get(ResourceClass::Mesh)
+    );
 }
 
 #[test]

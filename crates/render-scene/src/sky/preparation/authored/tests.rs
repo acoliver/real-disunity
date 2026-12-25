@@ -161,3 +161,44 @@ fn filtered_settings() -> EnvironmentPreparation {
         ..settings()
     }
 }
+
+#[test]
+fn authored_maps_and_staging_are_counted_until_their_frame_completes() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let census = context.submission().census().clone();
+    let held = || {
+        [
+            "authored reflections",
+            "integrated BRDF",
+            "authored reflection staging",
+        ]
+        .map(|owner| crate::frame_hold::owned(&census, owner))
+    };
+    // Six BC6H faces of four mips at least one 4 by 4 block wide, the table, and the
+    // row-aligned staging.
+    let expected = [6 * (64 + 3 * 16), 4 * 4 * 8, 6 * (2 * 256 + 3 * 256)];
+    let mut maps = None;
+    let prepared = context
+        .submission()
+        .prepare(context.device(), |encoder, _| {
+            maps = Some(encode(
+                context.device(),
+                context.submission().census(),
+                encoder,
+                &cube(),
+                settings(),
+                AllocationBudget(1_000_000),
+            )?);
+            Ok::<_, PreparationError>(())
+        })
+        .unwrap();
+    assert_eq!(held(), expected, "recorded");
+    prepared.submit().unwrap().index().unwrap();
+    let in_flight = crate::frame_hold::while_in_flight(&context, || {
+        drop(maps.take());
+        held()
+    });
+    assert_eq!(in_flight, expected, "dropped with their frame in flight");
+    assert_eq!(held(), [0, 0, 0]);
+}

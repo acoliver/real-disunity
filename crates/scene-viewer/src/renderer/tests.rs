@@ -143,7 +143,6 @@ fn resize_retained_settings(
 
 fn retained_settings_present(event_loop: &EventLoop<UserEvent>, window: &Arc<Window>) {
     retained_settings_profiles(event_loop, window);
-    budget::retained_budget(event_loop, window);
 }
 
 fn retained_settings_profiles(event_loop: &EventLoop<UserEvent>, window: &Arc<Window>) {
@@ -211,7 +210,6 @@ fn present_retained(renderer: &mut Renderer, host: &mut crate::RetainedHost) {
     }
 }
 
-mod budget;
 mod capture;
 mod drawable_shutdown;
 mod recovery;

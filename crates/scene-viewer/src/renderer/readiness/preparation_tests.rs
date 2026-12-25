@@ -85,7 +85,7 @@ fn declared_store_charge_lasts_until_the_retired_resident_is_collected() {
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-            budget: crate::PresentationBudget(2 * 1024 * 1024).into(),
+            presentation_cap_bytes: None,
             recipes: false,
             capture_pool: crate::CapturePoolPolicy::default(),
         },
@@ -127,7 +127,6 @@ fn declared_store_charge_lasts_until_the_retired_resident_is_collected() {
             settings: Some(crate::FrameSettings {
                 shadows: None,
                 frame_profile: profile,
-                presentation_budget: crate::PresentationBudget(512 * 1024 * 1024).into(),
             }),
         },
     )))
@@ -317,7 +316,7 @@ fn first_resident_registers_declared_programs_and_deferred_route() {
             game: game.clone(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::None,
-            budget: crate::PresentationBudget(2 * 1024 * 1024).into(),
+            presentation_cap_bytes: None,
             recipes: false,
             capture_pool: crate::CapturePoolPolicy::default(),
         },
@@ -449,6 +448,17 @@ fn check_deferred(check_presentation: bool) {
         16
     );
     assert_eq!(streaming.retired.len(), 1);
+    assert_retirement_bytes(&mut streaming, &mut resident, &context, &presentation, &old);
+}
+
+fn assert_retirement_bytes(
+    streaming: &mut Streaming,
+    resident: &mut Resident,
+    context: &super::super::GpuContext,
+    presentation: &Presentation,
+    old: &RenderScene,
+) {
+    let limits = context.device().limits();
     let before = presentation.scheduler.resident_bytes(&limits).unwrap();
     streaming.collect(u64::MAX);
     assert!(resident.scene_mut().has_deferred_route());
@@ -457,7 +467,7 @@ fn check_deferred(check_presentation: bool) {
         16
     );
     let after = presentation.scheduler.resident_bytes(&limits).unwrap();
-    let old_bytes = PreparedScene::new(&old)
+    let old_bytes = PreparedScene::new(old)
         .unwrap()
         .resident_allocations()
         .merged()
@@ -534,6 +544,10 @@ fn setup(
         samples: 1,
         tone_map: crate::ToneMap::Reinhard,
     };
+    let viewport = Viewport {
+        width: 8,
+        height: 8,
+    };
     let host = RetainedHost::new(
         next.clone(),
         crate::ViewerOptions {
@@ -546,17 +560,14 @@ fn setup(
     let mut presentation = Presentation::new(
         context,
         crate::presentation::COLOR,
-        [Viewport {
-            width: 8,
-            height: 8,
-        }; 2],
+        [viewport; 2],
         profile,
         old.effects(),
         &crate::presentation::PresentationPolicy {
+            presentation_cap_bytes: None,
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-            budget: crate::PresentationBudget(2 * 1024 * 1024).into(),
             recipes: false,
             capture_pool: crate::CapturePoolPolicy::default(),
         },
@@ -572,14 +583,9 @@ fn setup(
         None,
     )
     .unwrap();
-    let mut target = worldrunner_render_scene::offscreen::OffscreenTarget::new(
-        context.device(),
-        Viewport {
-            width: 8,
-            height: 8,
-        },
-    )
-    .unwrap();
+    let mut target =
+        worldrunner_render_scene::offscreen::OffscreenTarget::new(context.device(), viewport)
+            .unwrap();
     super::tests::draw(
         context,
         &mut resident,

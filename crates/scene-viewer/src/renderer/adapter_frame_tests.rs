@@ -1,8 +1,5 @@
 use super::Renderer;
-use crate::{
-    AdapterCallback, FrameProfile, FrameSettings, PresentationBudget, RetainedHost, ToneMap,
-    ViewerError,
-};
+use crate::{AdapterCallback, FrameProfile, FrameSettings, RetainedHost, ToneMap, ViewerError};
 use worldrunner_render_gpu::configuration::ConfigurationError;
 use worldrunner_render_plan::post::{RenderScale, UpscaleMode, UpscaleSettings};
 
@@ -18,7 +15,6 @@ pub(super) fn selected_frame() -> FrameSettings {
                 sharpness: None,
             },
         },
-        presentation_budget: PresentationBudget(300 * 1024 * 1024).into(),
     }
 }
 
@@ -58,25 +54,5 @@ fn adapter_frame_windowless_rejects_invalid_samples_before_allocation() {
         Err(ViewerError::Configuration(ConfigurationError::Allocation(
             worldrunner_render_post::PostError::SampleCount(16)
         )))
-    ));
-}
-
-#[test]
-fn adapter_frame_windowless_rejects_selected_budget_before_residency() {
-    let mut options = crate::tests::options();
-    options.size = [8, 8];
-    options.adapter_callback = Some(AdapterCallback::new(|_| {
-        Ok(Some(FrameSettings {
-            presentation_budget: PresentationBudget(1).into(),
-            ..selected_frame()
-        }))
-    }));
-    let mut host = RetainedHost::new(crate::tests::scene(false), options).unwrap();
-    assert!(matches!(
-        pollster::block_on(Renderer::windowless(&mut host, None)),
-        Err(ViewerError::Configuration(ConfigurationError::Budget {
-            budget: 1,
-            ..
-        }))
     ));
 }

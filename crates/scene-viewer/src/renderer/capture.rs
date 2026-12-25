@@ -16,6 +16,7 @@ pub(super) use products::Products;
 #[cfg(all(test, feature = "test-support", target_os = "linux"))]
 pub(super) use products::{DisplayRoute, OrdinaryBacking};
 use worldrunner_render_gpu::flight::CompletionTicket;
+use worldrunner_render_scene::device::GpuContext;
 
 struct Pending {
     id: u64,
@@ -110,7 +111,7 @@ impl Renderer {
         };
         let readiness = self.retained_pages_ready(host, view)?;
         let request = self.streaming.captures.prepare(
-            self.context.device(),
+            &self.context,
             host,
             output,
             &self.presentation.scheduler,
@@ -154,7 +155,7 @@ impl Captures {
 
     pub(super) fn prepare(
         &mut self,
-        device: &wgpu::Device,
+        context: &GpuContext,
         host: &mut RenderHost,
         output: super::execution::OutputShape,
         scheduler: &worldrunner_render_scene::compositor::ConfiguredFrameRenderer,
@@ -192,8 +193,8 @@ impl Captures {
             .map_or(&[crate::CaptureOutput::Srgb8][..], |recipe| {
                 recipe.outputs()
             });
-        let mut image = Products::new(device, output, scene, outputs, self.spare.pop())?;
-        image.features(device, scheduler, outputs)?;
+        let mut image = Products::new(context, output, scene, outputs, self.spare.pop())?;
+        image.features(context, scheduler, outputs)?;
         Ok(Some((id, image)))
     }
 
@@ -350,6 +351,9 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod census_tests;
 
 #[cfg(test)]
 mod feature_tests;

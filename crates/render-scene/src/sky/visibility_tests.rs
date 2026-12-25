@@ -76,7 +76,7 @@ fn capture_celestial_target(
                 frame,
             )
             .unwrap();
-        let reference = occupancy.then(|| gpu.capture_celestial_textures(device, [9, 3]));
+        let reference = occupancy.then(|| gpu.capture_celestial_textures(device, [9, 3]).unwrap());
         let reference_view = reference
             .as_ref()
             .map(|textures| textures[0].create_view(&wgpu::TextureViewDescriptor::default()));

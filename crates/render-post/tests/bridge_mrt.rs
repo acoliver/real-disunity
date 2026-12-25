@@ -146,6 +146,7 @@ fn prove_depth(device: &wgpu::Device, authority: &SubmissionAuthority, reverse: 
     {
         let bytes = Readback::new(
             device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new([1, 1], wgpu::TextureFormat::Rgba8Unorm, 1),
             256,
         )

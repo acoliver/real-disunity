@@ -491,6 +491,7 @@ fn finish_stock_scene<'a>(
     mut draw: SceneDraw<'a, '_>,
 ) -> Result<StockSceneFeature<'a>, FrameError> {
     let mut plan = declare_scene_passes(renderer, device, &draw)?;
+    draw.gpu.hold_celestial(encoder)?;
     let contour = renderer.plan_contours(
         super::ContourEncoding { device, encoder },
         super::ContourScene {

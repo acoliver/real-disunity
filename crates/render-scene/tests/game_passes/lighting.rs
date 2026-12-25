@@ -364,7 +364,13 @@ fn centre_depth(rig: &Rig, occlusion: &FrameOcclusion) -> f32 {
     let texture = &occlusion.texture;
     let [width, height] = [texture.width(), texture.height()];
     let config = FrameConfig::new([width, height], texture.format(), 1);
-    let mut readback = Readback::new(rig.context.device(), config, 1 << 22).unwrap();
+    let mut readback = Readback::new(
+        rig.context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config,
+        1 << 22,
+    )
+    .unwrap();
     let bytes = readback
         .read(rig.context.device(), rig.context.submission(), texture)
         .unwrap();

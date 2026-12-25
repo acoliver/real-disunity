@@ -119,6 +119,7 @@ fn run_layers(
     queue.submit([encoder.finish()]);
     let mut readback = crate::Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         crate::FrameConfig::new(extent, wgpu::TextureFormat::Rgba8Unorm, 1),
         1_000_000,
     )
@@ -395,6 +396,7 @@ fn sprite_and_layer_passes_share_one_encoder_submission() {
     queue.submit([encoder.finish()]);
     let mut readback = crate::Readback::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         crate::FrameConfig::new([1, 1], wgpu::TextureFormat::Rgba8Unorm, 1),
         1_000_000,
     )

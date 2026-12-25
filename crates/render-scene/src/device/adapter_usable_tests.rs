@@ -39,6 +39,20 @@ fn an_integrated_adapter_draws_from_its_carve_out_and_the_system_memory_it_maps(
 }
 
 #[test]
+fn macos_integrated_memory_reaches_usable_memory_as_device_local_bytes() {
+    let memory = AdapterMemory {
+        device_local: 12 * GIB / 3 * 2,
+        host_visible_device_local: None,
+        host_mappable: None,
+        source: AdapterMemorySource::MacOS,
+    };
+    assert_eq!(
+        identity(AdapterClass::Integrated, Some(memory)).gpu_usable_memory(),
+        Some(8 * GIB)
+    );
+}
+
+#[test]
 fn an_integrated_adapter_without_a_mappable_size_uses_its_declared_memory() {
     let declared = identity(
         AdapterClass::Integrated,

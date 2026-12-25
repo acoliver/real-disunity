@@ -105,6 +105,7 @@ pub(super) fn upload(context: &GpuContext, size: [u32; 2], data: &[f32]) -> wgpu
 pub(super) fn read(context: &GpuContext, texture: &wgpu::Texture) -> Vec<f32> {
     let mut readback = Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([texture.width(), texture.height()], texture.format(), 1),
         1_000_000,
     )
@@ -277,6 +278,7 @@ fn gpu_average_metadata_is_not_conservative_depth() {
     draw(&context, &pipeline, &group, &output);
     let bytes = Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([2, 1], output.format(), 1),
         1024,
     )

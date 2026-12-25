@@ -5,7 +5,7 @@ mod celestial;
 mod convention;
 mod declared_route;
 mod encode_counters;
-mod environment;
+pub(crate) mod environment;
 mod errors;
 mod frame_reports;
 mod game_screen;

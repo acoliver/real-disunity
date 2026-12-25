@@ -45,6 +45,7 @@ fn invalid_feature_contract_is_rejected_before_build_and_after_resize() {
     let config = FrameConfig::new([8, 8], wgpu::TextureFormat::Rgba8Unorm, 1);
     let mut chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         CopyOutput::new(&device, config.format),
@@ -105,6 +106,7 @@ fn checked_nonzero_subresources_are_valid_in_generic_executor() {
     let config = FrameConfig::new([8, 8], wgpu::TextureFormat::Rgba8Unorm, 1);
     let mut chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         CopyOutput::new(&device, config.format),

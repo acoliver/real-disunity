@@ -53,6 +53,7 @@ impl Rig {
     ) -> Self {
         let chain = PostChain::new(
             device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new(output, wgpu::TextureFormat::Rgba16Float, 1)
                 .with_render_extent(render),
             Resources::default(),
@@ -208,6 +209,7 @@ impl Rig {
         encoder.finish().submit().unwrap();
         Readback::new(
             device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new(
                 [self.output.width(), self.output.height()],
                 self.output.format(),

@@ -46,7 +46,7 @@ fn read(
     term: CaptureTerm,
 ) -> Vec<u8> {
     let device = context.device();
-    let capture = TermCapture::new(device, [SIZE; 2], term);
+    let capture = TermCapture::new(device, context.submission().census(), [SIZE; 2], term).unwrap();
     let mut encoder = context.submission().begin(device).unwrap();
     rig.prepare(&mut encoder);
     record(&mut encoder, &capture);

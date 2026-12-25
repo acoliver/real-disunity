@@ -4,7 +4,7 @@ mod gpu;
 mod gpu_tests;
 pub mod reference;
 
-use wgpu::util::DeviceExt;
+use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 use worldrunner_render_plan::{SceneContourBlend, SceneContourStyle, SceneContours};
 
 /// One admitted slot's immutable mask/style bindings and encoder-ordered frame parameters.
@@ -12,14 +12,15 @@ use worldrunner_render_plan::{SceneContourBlend, SceneContourStyle, SceneContour
 pub struct ContourComposite {
     ids: wgpu::Texture,
     table: SceneContours,
-    styles: wgpu::Buffer,
-    frame: wgpu::Buffer,
+    styles: Tracked<wgpu::Buffer>,
+    frame: Tracked<wgpu::Buffer>,
 }
 
 impl ContourComposite {
     /// Supply a sampleable, single-level `R8Uint` D2 image, with the scene depth's sample count.
     pub fn new(
         device: &wgpu::Device,
+        census: &MemoryCensus,
         ids: &wgpu::Texture,
         table: &SceneContours,
     ) -> Result<Self, crate::PostError> {
@@ -40,20 +41,32 @@ impl ContourComposite {
             .iter()
             .flat_map(|style| style_bytes(style.as_ref()))
             .collect();
-        Ok(Self {
-            ids: ids.clone(),
-            table: table.clone(),
-            styles: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let styles = census.create_buffer_init(
+            device,
+            "contour style table",
+            ResourceClass::Uniform,
+            &wgpu::util::BufferInitDescriptor {
                 label: Some("contour style table"),
                 contents: &bytes,
                 usage: wgpu::BufferUsages::STORAGE,
-            }),
-            frame: device.create_buffer(&wgpu::BufferDescriptor {
+            },
+        )?;
+        let frame = census.create_buffer(
+            device,
+            "contour frame clock and grid mapping",
+            ResourceClass::Uniform,
+            &wgpu::BufferDescriptor {
                 label: Some("contour frame clock and grid mapping"),
                 size: 32,
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
-            }),
+            },
+        )?;
+        Ok(Self {
+            ids: ids.clone(),
+            table: table.clone(),
+            styles,
+            frame,
         })
     }
 
@@ -88,12 +101,35 @@ impl ContourComposite {
         .into_iter()
         .flat_map(u32::to_le_bytes)
         .collect();
-        let staging = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("immutable contour frame"),
-            contents: &bytes,
-            usage: wgpu::BufferUsages::COPY_SRC,
-        });
+        let publications =
+            worldrunner_render_gpu::submission::Publications::for_encoder(encoder)
+                .map_err(|error| crate::PostError::Frame(crate::FrameError::Transaction(error)))?;
+        let staging = publications.authority().census().create_buffer_init(
+            device,
+            "immutable contour frame",
+            ResourceClass::Staging,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("immutable contour frame"),
+                contents: &bytes,
+                usage: wgpu::BufferUsages::COPY_SRC,
+            },
+        )?;
+        let owner = worldrunner_render_gpu::submission::FrameOwner::new(
+            staging.clone(),
+            publications.authority(),
+        );
+        worldrunner_render_gpu::submission::Publications::retain_lease(encoder, &owner.lease())
+            .map_err(|error| match error {
+                worldrunner_render_gpu::submission::SubmitError::Transaction(error) => {
+                    crate::PostError::Frame(crate::FrameError::Transaction(error))
+                }
+                _ => crate::PostError::Frame(crate::FrameError::FeaturePreparation {
+                    feature: "contour composite",
+                    reason: error.to_string(),
+                }),
+            })?;
         encoder.copy_buffer_to_buffer(&staging, 0, &self.frame, 0, 32);
+        owner.detach();
         Ok(())
     }
 

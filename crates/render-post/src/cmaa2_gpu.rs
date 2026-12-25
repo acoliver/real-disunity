@@ -5,7 +5,8 @@
 //! pass that resolves the queued blends while it writes the output.
 use worldrunner_render_gpu::configuration::AllocationSet;
 
-use crate::{Cmaa2Settings, Operation, Stage, StageId, StageOutput, StageSet};
+use crate::{Cmaa2Settings, Operation, PostError, Stage, StageId, StageOutput, StageSet};
+use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 
 /// Stage names, in execution order. Identities are stable for timing.
 pub(crate) const STAGES: [&str; 5] = [
@@ -61,54 +62,81 @@ pub(crate) fn allocations(set: &mut AllocationSet, size: [u32; 2]) {
 
 /// Work lists owned by one schedule.
 struct Inputs {
-    edges: wgpu::Buffer,
-    control: wgpu::Buffer,
-    arguments: wgpu::Buffer,
-    candidates: wgpu::Buffer,
-    heads: wgpu::Buffer,
-    items: wgpu::Buffer,
+    edges: Tracked<wgpu::Buffer>,
+    control: Tracked<wgpu::Buffer>,
+    arguments: Tracked<wgpu::Buffer>,
+    candidates: Tracked<wgpu::Buffer>,
+    heads: Tracked<wgpu::Buffer>,
+    items: Tracked<wgpu::Buffer>,
 }
 
 fn storage(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     label: &str,
     size: u64,
     extra: wgpu::BufferUsages,
-) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some(label),
-        size,
-        usage: wgpu::BufferUsages::STORAGE | extra,
-        mapped_at_creation: false,
-    })
+) -> Result<Tracked<wgpu::Buffer>, PostError> {
+    census
+        .create_buffer(
+            device,
+            label,
+            ResourceClass::Uniform,
+            &wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: wgpu::BufferUsages::STORAGE | extra,
+                mapped_at_creation: false,
+            },
+        )
+        .map_err(PostError::from)
 }
 
-fn allocate(device: &wgpu::Device, size: [u32; 2]) -> Inputs {
+fn allocate(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    size: [u32; 2],
+) -> Result<Inputs, PostError> {
     let capacity = Capacity::new(device.limits().max_storage_buffer_binding_size, size);
     let none = wgpu::BufferUsages::empty();
-    Inputs {
-        edges: storage(device, "CMAA2 edges", capacity.quads * 4, none),
+    Ok(Inputs {
+        edges: storage(device, census, "CMAA2 edges", capacity.quads * 4, none)?,
         control: storage(
             device,
+            census,
             "CMAA2 counters",
             CONTROL_BYTES,
             wgpu::BufferUsages::COPY_DST,
-        ),
+        )?,
         arguments: storage(
             device,
+            census,
             "CMAA2 dispatch arguments",
             ARGUMENT_BYTES,
             wgpu::BufferUsages::INDIRECT,
-        ),
+        )?,
         candidates: storage(
             device,
+            census,
             "CMAA2 shape candidates",
             capacity.candidates * 4,
             none,
-        ),
-        heads: storage(device, "CMAA2 blend list heads", capacity.quads * 4, none),
-        items: storage(device, "CMAA2 blend items", capacity.items * 8, none),
-    }
+        )?,
+        heads: storage(
+            device,
+            census,
+            "CMAA2 blend list heads",
+            capacity.quads * 4,
+            none,
+        )?,
+        items: storage(
+            device,
+            census,
+            "CMAA2 blend items",
+            capacity.items * 8,
+            none,
+        )?,
+    })
 }
 
 fn view_entry(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
@@ -233,7 +261,7 @@ impl Schedule<'_> {
             id: StageId::new(name, 0),
             label: name.into(),
             enabled: true,
-            operation: Operation::Clear(self.inputs.control.clone()),
+            operation: Operation::Clear(self.inputs.control.resource()),
         }
     }
 
@@ -308,12 +336,13 @@ impl Schedule<'_> {
 /// the rest of the schedule.
 pub(crate) fn append(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     set: &mut StageSet,
     source: &wgpu::TextureView,
     size: [u32; 2],
     cmaa2: Cmaa2Settings,
     output: StageOutput,
-) {
+) -> Result<(), PostError> {
     let schedule = Schedule {
         builder: Builder {
             device,
@@ -324,7 +353,7 @@ pub(crate) fn append(
             constants: cmaa2.constants(),
         },
         source,
-        inputs: allocate(device, size),
+        inputs: allocate(device, census, size)?,
         size,
     };
     set.stages.extend([
@@ -343,4 +372,5 @@ pub(crate) fn append(
         inputs.heads,
         inputs.items,
     ]);
+    Ok(())
 }

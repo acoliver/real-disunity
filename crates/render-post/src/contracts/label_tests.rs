@@ -31,6 +31,7 @@ fn capture_segments_retain_their_compute_labels_and_occurrences() {
     let capture = registry
         .compile_capture(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             operations[..1].to_vec(),
             operations[1..].to_vec(),
             &[],
@@ -63,7 +64,7 @@ fn capture_segments_retain_their_compute_labels_and_occurrences() {
 
 #[test]
 fn authored_program_encode_keeps_operation_labels_lazy_until_direct_encode() {
-    let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: None,
         source: wgpu::ShaderSource::Wgsl("@compute @workgroup_size(1) fn main() {}".into()),
@@ -95,10 +96,10 @@ fn authored_program_encode_keeps_operation_labels_lazy_until_direct_encode() {
     let segment =
         ProgramSegment::new(&entries, ProgramImports::from_packet(&registry, &packet)).unwrap();
 
-    let mut authored_encoder =
-        device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let authority = crate::test_authority(&queue);
+    let mut authored_encoder = authority.begin(&device).unwrap();
     crate::encode_program_segment(&device, &mut authored_encoder, segment).unwrap();
-    authored_encoder.finish();
+    authored_encoder.finish().cancel();
     assert!(
         packet.labels.get().is_none(),
         "authored encoding should leave operation labels lazy"
@@ -115,4 +116,26 @@ fn authored_program_encode_keeps_operation_labels_lazy_until_direct_encode() {
     assert_eq!(labels.as_slice(), [format!("{id:?}")]);
     assert_eq!(labels[0], id.to_string());
     assert_eq!(labels[0], id.encoder_label().as_ref());
+}
+
+#[test]
+fn authored_program_encode_requires_a_submission_transaction() {
+    use worldrunner_render_gpu::submission::TransactionError;
+
+    let (device, _) = crate::gpu_tests::gpu();
+    let registry = ResourceRegistry::default();
+    let segment = ProgramSegment::new(
+        &[],
+        ProgramImports {
+            registry: &registry,
+            final_reads: &[],
+            original_packet: None,
+        },
+    )
+    .unwrap();
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    assert!(matches!(
+        crate::encode_program_segment(&device, &mut encoder, segment),
+        Err(crate::FrameError::Transaction(TransactionError::Missing))
+    ));
 }

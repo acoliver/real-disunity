@@ -64,7 +64,7 @@ fn read(
 ) -> Vec<u8> {
     let context = rig.context;
     let device = context.device();
-    let capture = TermCapture::new(device, [SIZE; 2], term);
+    let capture = TermCapture::new(device, context.submission().census(), [SIZE; 2], term).unwrap();
     rig.prime();
     let mut encoder = context.submission().begin(device).unwrap();
     rig.gpu
@@ -247,7 +247,8 @@ fn gather_scene_replays_every_term_through_encode_with_frame() {
     gpu.set_frame(context.submission(), uniform);
 
     for (term, _) in TERMS {
-        let capture = TermCapture::new(device, [SIZE; 2], term);
+        let capture =
+            TermCapture::new(device, context.submission().census(), [SIZE; 2], term).unwrap();
         let mut encoder = context.submission().begin(device).unwrap();
         gpu.flush_instances_encoded(device, &mut encoder).unwrap();
         capture

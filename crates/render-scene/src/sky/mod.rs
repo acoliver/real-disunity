@@ -7,6 +7,8 @@ use worldrunner_render_plan::{SceneAtmosphere, SceneCelestialDisc};
 #[cfg(test)]
 mod body_lighting_tests;
 #[cfg(test)]
+mod census_tests;
+#[cfg(test)]
 mod controls_tests;
 pub(crate) mod lighting;
 mod mesh_target;
@@ -172,6 +174,8 @@ pub(crate) struct Sky {
         wgpu::BindGroup,
     )>,
     lookup: Option<scattering::Lookup>,
+    /// The columns bound while there is no lookup, counted while the sky lives.
+    _placeholder: Option<worldrunner_render_gpu::census::Tracked<wgpu::Texture>>,
     identity: std::sync::Arc<()>,
 }
 impl Sky {
@@ -244,7 +248,7 @@ impl Sky {
             .scattering
             .map(|s| scattering::Lookup::new(device, census, s))
             .transpose()?;
-        let columns = scattering::columns(device, lookup.as_ref());
+        let (columns, placeholder) = scattering::columns(device, census, lookup.as_ref())?;
         let groups = std::iter::once(None)
             .chain(settings.discs.iter().map(Some))
             .map(|disc| {
@@ -295,6 +299,7 @@ impl Sky {
             target,
             groups,
             lookup,
+            _placeholder: placeholder,
             identity: std::sync::Arc::new(()),
         })
     }

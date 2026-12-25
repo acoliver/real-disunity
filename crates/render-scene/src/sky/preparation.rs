@@ -4,8 +4,9 @@ pub mod authored;
 mod uploaded;
 use crate::shader::rewrite::ShaderRewrite;
 use worldrunner_render_gpu::{
+    census::{CensusEntry, MemoryCensus, MemoryRefusal, ResourceClass, Tracked},
     configuration::{AllocationBudget, AllocationSet},
-    submission::{Publications, TransactionStatus},
+    submission::{Publications, SubmitError, TransactionStatus},
 };
 
 const SOURCE: &str = concat!(
@@ -87,6 +88,8 @@ pub enum PreparationError {
     Transaction(#[from] worldrunner_render_gpu::submission::TransactionError),
     #[error(transparent)]
     Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
+    #[error(transparent)]
+    Submission(#[from] SubmitError),
     #[error("environment preparation has not submitted")]
     NotSubmitted,
 }
@@ -99,6 +102,8 @@ pub struct PreparedEnvironmentMaps {
     specular_intensity_micro: u32,
     transaction: Option<Publications>,
     convention: worldrunner_render_plan::SceneSpecularConvention,
+    /// The census counts of `cube` and `lut` when preparation created them.
+    counted: Option<[CensusEntry; 2]>,
     _integration_parameters: Vec<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
 }
 impl PreparedEnvironmentMaps {
@@ -131,6 +136,14 @@ impl PreparedEnvironmentMaps {
                 ),
         ))
     }
+    /// The submitted cube with its census count, for a caller that keeps only the cube.
+    pub(crate) fn into_counted_cube(self) -> Result<Tracked<wgpu::Texture>, PreparationError> {
+        if self.status() != TransactionStatus::Submitted {
+            return Err(PreparationError::NotSubmitted);
+        }
+        let [cube, _] = self.counted.ok_or(PreparationError::Source)?;
+        Ok(Tracked::new(self.cube, cube))
+    }
     pub fn status(&self) -> TransactionStatus {
         self.transaction
             .as_ref()
@@ -148,7 +161,7 @@ pub fn encode(
     settings: EnvironmentPreparation,
     budget: AllocationBudget,
 ) -> Result<PreparedEnvironmentMaps, PreparationError> {
-    let transaction = Publications::for_encoder(encoder)?;
+    Publications::for_encoder(encoder)?;
     let allocations = settings.allocations()?;
     let required = allocations
         .validate(&device.limits())
@@ -157,8 +170,16 @@ pub fn encode(
         return Err(PreparationError::Budget);
     }
     validate_source(device, source)?;
-    let cube = texture(device, settings.cube_size, 6, settings.mip_count);
-    let lut = texture(device, settings.lut_size, 1, 1);
+    let cube = counted_texture(
+        (device, census),
+        "filtered environment",
+        &descriptor(settings.cube_size, 6, settings.mip_count),
+    )?;
+    let lut = counted_texture(
+        (device, census),
+        "integrated BRDF",
+        &descriptor(settings.lut_size, 1, 1),
+    )?;
     let job = Integration::new(device, source, settings.specular_intensity_micro);
     let mut integration_parameters = Vec::with_capacity(settings.mip_count as usize + 1);
     for mip in 0..=settings.mip_count {
@@ -174,10 +195,31 @@ pub fn encode(
             mip,
         )?);
     }
+    recorded_maps(encoder, [cube, lut], settings, integration_parameters)
+}
+/// Creates a preparation output once its bytes are admitted.
+fn counted_texture(
+    (device, census): (&wgpu::Device, &MemoryCensus),
+    owner: &str,
+    descriptor: &wgpu::TextureDescriptor<'_>,
+) -> Result<Tracked<wgpu::Texture>, MemoryRefusal> {
+    census.create_texture(device, owner, ResourceClass::Texture, descriptor)
+}
+/// The maps whose jobs `encoder` recorded. They stay counted while the maps live and, if the
+/// maps drop first, until the frame completes.
+fn recorded_maps(
+    encoder: &wgpu::CommandEncoder,
+    [cube, lut]: [Tracked<wgpu::Texture>; 2],
+    settings: EnvironmentPreparation,
+    integration_parameters: Vec<Tracked<wgpu::Buffer>>,
+) -> Result<PreparedEnvironmentMaps, PreparationError> {
+    let counted = [cube.entry().clone(), lut.entry().clone()];
+    crate::frame_hold::hold_for_frame(encoder, counted.clone())?;
     Ok(PreparedEnvironmentMaps {
-        cube,
-        lut,
-        transaction: Some(transaction),
+        cube: cube.resource(),
+        lut: lut.resource(),
+        counted: Some(counted),
+        transaction: Some(Publications::for_encoder(encoder)?),
         convention: settings.convention,
         authored_brdf: None,
         baked_specular_intensity_micro: settings.specular_intensity_micro,
@@ -395,7 +437,7 @@ pub(crate) fn level_roughness(mip: u32, count: u32) -> f32 {
 }
 /// The texture a split-sum table of `size` texels square is integrated into.
 pub(crate) fn table_texture(device: &wgpu::Device, size: u32) -> wgpu::Texture {
-    texture(device, size, 1, 1)
+    device.create_texture(&descriptor(size, 1, 1))
 }
 /// Stages the integration of the split-sum table for `convention` into `table`, which
 /// [`table_texture`] made, in the frame `context` prepares: the job that environment
@@ -426,8 +468,8 @@ pub(crate) fn stage_table(
     context.dispatch("environment integration", &job.pipeline, &group, workgroups);
     parameters
 }
-fn texture(device: &wgpu::Device, size: u32, layers: u32, mips: u32) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
+fn descriptor(size: u32, layers: u32, mips: u32) -> wgpu::TextureDescriptor<'static> {
+    wgpu::TextureDescriptor {
         label: Some("prepared environment"),
         size: wgpu::Extent3d {
             width: size,
@@ -442,7 +484,7 @@ fn texture(device: &wgpu::Device, size: u32, layers: u32, mips: u32) -> wgpu::Te
             | wgpu::TextureUsages::TEXTURE_BINDING
             | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
-    })
+    }
 }
 
 pub fn atmosphere_allocations(

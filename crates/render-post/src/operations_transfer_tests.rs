@@ -78,7 +78,7 @@ fn buffer_texture_transfers_preserve_selected_mip_and_array_layers() {
         .encode(&registry, &mut encoder, None, |_, _| {})
         .unwrap();
     queue.submit([encoder.finish()]);
-    let mut pending = AsyncReadback::begin(&staging).unwrap();
+    let mut pending = AsyncReadback::begin(&staging, None).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let bytes = loop {
         device.poll(wgpu::PollType::Poll).unwrap();

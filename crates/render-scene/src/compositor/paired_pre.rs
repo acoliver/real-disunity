@@ -1,4 +1,5 @@
-use worldrunner_render_gpu::census::{CensusEntry, ResourceClass};
+use worldrunner_render_gpu::census::{ResourceClass, Tracked};
+
 use worldrunner_render_gpu::submission::{
     Publications, TransactionStatus,
     chronology::{EmissionToken, EventTag, begin_active_emission},
@@ -18,7 +19,7 @@ pub struct Expected<'a> {
 }
 
 pub struct RecordedPre {
-    pub staging: wgpu::Buffer,
+    pub staging: Tracked<wgpu::Buffer>,
     pub size: [u32; 2],
     pub format: wgpu::TextureFormat,
     pub pitch: u32,
@@ -26,7 +27,6 @@ pub struct RecordedPre {
     pub payload_end: u64,
     pub map_len: u64,
     pub emission: Option<EmissionToken>,
-    _counted: CensusEntry,
 }
 
 #[derive(Clone)]
@@ -162,17 +162,22 @@ impl Claim {
         texture: &wgpu::Texture,
         layout: &Layout,
     ) -> Result<RecordedPre, PostError> {
-        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("paired pre-overlay display readback"),
-            size: layout.map_len,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let counted = self.root.authority().census().track_owned(
-            ResourceClass::Staging,
-            "paired pre-overlay display readback",
-            staging.size(),
-        );
+        let staging = self
+            .root
+            .authority()
+            .census()
+            .create_buffer(
+                &self.device,
+                "paired pre-overlay display readback",
+                ResourceClass::Staging,
+                &wgpu::BufferDescriptor {
+                    label: Some("paired pre-overlay display readback"),
+                    size: layout.map_len,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                },
+            )
+            .map_err(PostError::Memory)?;
         let guard = match begin_active_emission(&self.root, encoder, EventTag::PreCopy) {
             None => None,
             Some(Ok(guard)) => Some(guard),
@@ -213,7 +218,6 @@ impl Claim {
             payload_end: layout.payload_end,
             map_len: layout.map_len,
             emission,
-            _counted: counted,
         })
     }
 }
@@ -231,4 +235,60 @@ fn error(reason: &str) -> PostError {
         feature: "paired pre-overlay display readback",
         reason: reason.to_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use worldrunner_render_gpu::census::ResourceClass;
+
+    #[test]
+    fn census_paired_pre_counts_map_len_until_recorded_pre_drops() {
+        let _session = crate::test_support::SceneTestSession::acquire();
+        let context = crate::device::GpuContext::shared_for_test().unwrap();
+        let device = context.device();
+        let authority = context.submission();
+        let census = authority.census().clone();
+        let baseline = census.snapshot().get(ResourceClass::Staging);
+        let backing = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("paired pre census backing"),
+            size: wgpu::Extent3d {
+                width: 4,
+                height: 2,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let output = backing.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut frame = authority.begin(device).unwrap();
+        let root = worldrunner_render_gpu::submission::Publications::for_encoder(&frame).unwrap();
+        let recorded = record(
+            &Expected {
+                device,
+                root: &root,
+                output: &output,
+                backing: &backing,
+                size: [4, 2],
+                byte_cap: 1 << 20,
+            },
+            || {
+                after_chain(&mut frame, &output).unwrap();
+                Ok::<(), PostError>(())
+            },
+        )
+        .unwrap();
+        assert_eq!(recorded.1.map_len, 256 * 2);
+        assert_eq!(
+            census.snapshot().get(ResourceClass::Staging),
+            baseline + 256 * 2
+        );
+        frame.finish().cancel();
+        drop(recorded);
+        assert_eq!(census.snapshot().get(ResourceClass::Staging), baseline);
+    }
 }

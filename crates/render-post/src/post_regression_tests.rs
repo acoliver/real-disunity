@@ -234,7 +234,11 @@ fn gpu_empty_policy_removes_all_stages_and_restores_fixed_bytes() {
     let empty = c
         .factory()
         .clone()
-        .with_effects(&device, HdrPostSettings::default())
+        .with_effects(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            HdrPostSettings::default(),
+        )
         .unwrap();
     c.reconfigure(&device, empty).unwrap();
     assert!(c.factory().exposure_buffer(0).is_none());

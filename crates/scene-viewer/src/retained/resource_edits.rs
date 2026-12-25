@@ -28,7 +28,8 @@ impl PreparedEdit {
         }
     }
 
-    /// The device features the prepared textures need.
+    /// The device features the edit needs for its upload.
+    #[must_use]
     pub(crate) fn required_features(&self) -> wgpu::Features {
         match self {
             Self::Append(edit) => edit.required_features(),

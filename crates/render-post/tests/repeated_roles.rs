@@ -102,6 +102,7 @@ fn targets(
 fn post_chain(device: &wgpu::Device) -> PostChain<CopyOutput> {
     PostChain::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(SIZE, FORMAT, 1),
         Resources::default(),
         CopyOutput::new(device, FORMAT),
@@ -216,13 +217,25 @@ fn passes_run_in_authored_order_and_a_role_can_run_twice() {
     let mut readbacks: Vec<_> = textures
         .iter()
         .map(|texture| {
-            let mut readback = Readback::new(&device, config, 4096).unwrap();
+            let mut readback = Readback::new(
+                &device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                config,
+                4096,
+            )
+            .unwrap();
             readback.encode(&mut encoder, texture).unwrap();
             readback
         })
         .collect();
     let submission = encoder.finish().submit().unwrap();
 
+    assert_draw_order(&draws);
+    assert_authored_pixels(&device, &mut readbacks, &submission);
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+fn assert_draw_order(draws: &Arc<parking_lot::RwLock<Vec<(&'static str, PassSlot)>>>) {
     assert_eq!(
         *draws.read(),
         [
@@ -232,8 +245,6 @@ fn passes_run_in_authored_order_and_a_role_can_run_twice() {
         ],
         "each feature drew once, in the authored position of the entry it names"
     );
-    assert_authored_pixels(&device, &mut readbacks, &submission);
-    assert!(pollster::block_on(scope.pop()).is_none());
 }
 
 #[test]

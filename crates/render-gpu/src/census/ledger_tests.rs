@@ -71,6 +71,7 @@ fn a_reservation_holds_planned_bytes_and_a_refusal_names_its_owner() {
             class: ResourceClass::TerrainPage,
             bytes: 2 * GIB,
             free: GIB,
+            cause: None,
         }
     );
     assert!(refused.to_string().contains("stranded original terrain"));
@@ -155,4 +156,27 @@ fn an_owner_total_past_u64_saturates_and_releases() {
     drop(mesh);
     drop(texture);
     assert_eq!(census.snapshot().total(), 0);
+}
+
+#[test]
+fn a_refusal_passes_on_its_device_cause() {
+    use crate::configuration::DriverAllocationError;
+    let refusal = |cause| MemoryRefusal {
+        owner: "pages".into(),
+        class: ResourceClass::TerrainPage,
+        bytes: 16,
+        free: 8,
+        cause,
+    };
+    let invalid = DriverAllocationError::Validation("bad usage".into());
+    let rejected = refusal(Some(invalid.clone()));
+    assert!(
+        rejected
+            .describe()
+            .ends_with("GPU validation failed: bad usage")
+    );
+    assert_eq!(rejected.into_driver_error(), invalid);
+    let full = refusal(None);
+    assert_eq!(full.describe(), full.to_string());
+    assert!(full.into_driver_error().is_out_of_memory());
 }

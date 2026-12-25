@@ -72,7 +72,7 @@ pub(crate) fn unshadowed(
         &mut passes,
         &mut views,
         &mut declaration,
-    );
+    )?;
     gpu.plan_gbuffer(
         device,
         color.size(),

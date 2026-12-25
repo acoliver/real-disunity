@@ -13,7 +13,7 @@ use std::sync::Arc;
 use worldrunner_render_gpu::census::{ResourceClass, Tracked};
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_plan::SceneSpecularConvention;
-use worldrunner_render_post::PrepareContext;
+use worldrunner_render_post::{FrameError, PrepareContext};
 use worldrunner_render_program::binding::EngineSemantic;
 use worldrunner_render_program::runtime::{Import, ImportedGeometry};
 
@@ -144,22 +144,26 @@ impl EngineConstants {
 
     /// The one-texel texture `which` names, for the binding sourced from `semantic`. It is made
     /// on first use and shared after that.
-    pub fn placeholder(&self, semantic: EngineSemantic, which: EnginePlaceholder) -> Import {
+    ///
+    /// # Errors
+    /// [`FrameError::Memory`] when the texture does not fit the device's free memory. Nothing is
+    /// kept, so a later call can make it.
+    pub fn placeholder(
+        &self,
+        semantic: EngineSemantic,
+        which: EnginePlaceholder,
+    ) -> Result<Import, FrameError> {
         let mut state = self.state.write();
         let slot = &mut state.placeholders[which.slot()];
-        let texture = slot.get_or_insert_with(|| {
-            let texture = which.create(&self.device, &self.authority);
-            self.authority.census().track_texture(
-                ResourceClass::Texture,
-                "engine placeholder",
-                texture,
-            )
-        });
-        Import::texture(
+        let texture = match slot {
+            Some(texture) => texture,
+            None => slot.insert(which.create(&self.device, &self.authority)?),
+        };
+        Ok(Import::texture(
             semantic,
             (**texture).clone(),
             texture.create_view(&wgpu::TextureViewDescriptor::default()),
-        )
+        ))
     }
 
     /// The integrated split-sum BRDF table the stock environment consumers sample, for the
@@ -224,3 +228,6 @@ impl EngineConstants {
         ImportedGeometry::Vertices { first: 0, count: 3 }
     }
 }
+
+#[cfg(test)]
+mod census_tests;

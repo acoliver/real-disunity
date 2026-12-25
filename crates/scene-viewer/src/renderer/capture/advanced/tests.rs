@@ -323,9 +323,56 @@ fn await_capture(
         std::thread::yield_now();
     }
 }
+#[test]
+fn recipe_sample_output_stays_counted_until_its_frame_completes() {
+    let (mut host, mut renderer) = setup();
+    host.request_capture_recipe(0, recipe(1, 2, CaptureJitter::None))
+        .unwrap();
+    assert_recipe_output_lifetime(&mut host, &mut renderer, "recipe sample");
+}
+
+#[test]
+fn recipe_page_warmup_output_stays_counted_until_its_frame_completes() {
+    let (mut host, mut renderer, _, _) = capture_with_invalidated_page();
+    assert_recipe_output_lifetime(&mut host, &mut renderer, "page warm-up");
+}
+
+fn assert_recipe_output_lifetime(host: &mut RetainedHost, renderer: &mut Renderer, path: &str) {
+    let census = renderer.context.submission().census().clone();
+    let before = super::super::super::budget_tests::retained_output_bytes(&census);
+    let size = host.view().unwrap().unwrap().viewport();
+    let (send, receive) = std::sync::mpsc::channel();
+    let submission = renderer.context.submission().clone();
+    renderer.test_hooks.before_recipe_submit(move |device| {
+        submission.wait_submitted().unwrap();
+        send.send(worldrunner_render_gpu::test_support::HeldPoller::start(
+            device,
+        ))
+        .unwrap();
+    });
+    let result = renderer.render_retained(host).unwrap();
+    let held = receive.recv().unwrap();
+    let in_flight = super::super::super::budget_tests::retained_output_bytes(&census);
+    let releaser = held.release_after(Duration::ZERO);
+    releaser.join().unwrap();
+    held.join();
+    assert!(result.is_none(), "{path} should submit a recipe-only frame");
+    assert_eq!(
+        in_flight,
+        before + u64::from(size.width) * u64::from(size.height) * 4,
+        "{path} keeps its submitted recipe target charged in flight"
+    );
+    renderer.drain().unwrap();
+    assert_eq!(
+        super::super::super::budget_tests::retained_output_bytes(&census),
+        before,
+        "{path} releases the recipe target after completion"
+    );
+}
+
 fn direct(renderer: &mut Renderer, view: &SceneView, time: Duration) -> RetainedCaptureProducts {
     let size = view.viewport();
-    let ready = renderer
+    let mut ready = renderer
         .execution
         .acquire_capture(
             &renderer.context,
@@ -349,7 +396,7 @@ fn direct(renderer: &mut Renderer, view: &SceneView, time: Duration) -> Retained
         .texture
         .create_view(&wgpu::TextureViewDescriptor::default());
     let mut image = Products::new(
-        renderer.context.device(),
+        &renderer.context,
         crate::renderer::execution::OutputShape::of(&ready.frame.texture),
         renderer.presentation.scheduler.targets().texture(),
         &[CaptureOutput::Srgb8],
@@ -357,8 +404,19 @@ fn direct(renderer: &mut Renderer, view: &SceneView, time: Duration) -> Retained
     )
     .unwrap();
     let prepared = renderer
-        .encode_frame(view, None, &output, Some(&mut image), ViewMisses::default())
+        .encode_frame(
+            view,
+            None,
+            crate::renderer::target::FrameTarget {
+                view: &output,
+                lease: Some(&ready.frame.lease),
+                presents: false,
+            },
+            Some(&mut image),
+            ViewMisses::default(),
+        )
         .unwrap();
+    ready.frame.detach_owner();
     renderer
         .execution
         .submit_capture(ready, prepared)

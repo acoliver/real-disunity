@@ -1,6 +1,7 @@
 //! Retained HDR effects. GPU state belongs to admitted frame slots, not queue writes.
 use crate::scene_color::{self, Read};
 use crate::{FrameTargets, PostError, Stage, StageSet};
+use worldrunner_render_gpu::census::{ResourceClass, Tracked};
 
 /// Pixels per side of one histogram workgroup: 16x16 invocations, 2x2 pixels each.
 const HISTOGRAM_TILE: u32 = 32;
@@ -183,51 +184,96 @@ impl HdrPostSettings {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct PostDisplay<'a> {
+    pub format: wgpu::TextureFormat,
+    pub exposure: f64,
+    pub tone_map: crate::ToneMap,
+    pub contour: Option<&'a crate::ContourComposite>,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct HdrPost {
     pub settings: HdrPostSettings,
     device: wgpu::Device,
-    pub exposure: [wgpu::Buffer; 3],
-    carry: wgpu::Buffer,
-    frame: [wgpu::Buffer; 3],
-    taa: [wgpu::Buffer; 3],
-    camera: [wgpu::Buffer; 3],
+    pub exposure: [Tracked<wgpu::Buffer>; 3],
+    carry: Tracked<wgpu::Buffer>,
+    frame: [Tracked<wgpu::Buffer>; 3],
+    taa: [Tracked<wgpu::Buffer>; 3],
+    camera: [Tracked<wgpu::Buffer>; 3],
     taa_history: crate::hdr_taa::SharedHistory,
 }
 impl HdrPost {
-    pub fn new(device: &wgpu::Device, settings: &HdrPostSettings) -> Result<Self, PostError> {
+    pub fn new(
+        device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
+        settings: &HdrPostSettings,
+    ) -> Result<Self, PostError> {
         settings.validate()?;
         Ok(Self {
             settings: *settings,
             device: device.clone(),
-            carry: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("queue-ordered exposure carry"),
-                size: 16,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-                mapped_at_creation: false,
-            }),
-            exposure: std::array::from_fn(|_| {
-                device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("slot exposure result"),
-                    size: 16,
-                    usage: wgpu::BufferUsages::STORAGE
-                        | wgpu::BufferUsages::COPY_SRC
-                        | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                })
-            }),
-            frame: std::array::from_fn(|_| {
-                device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("slot exposure step"),
-                    size: 16,
-                    usage: wgpu::BufferUsages::UNIFORM
-                        | wgpu::BufferUsages::COPY_DST
-                        | step_readback_usage(),
-                    mapped_at_creation: false,
-                })
-            }),
-            taa: std::array::from_fn(|_| crate::hdr_taa::uniform_buffer(device)),
-            camera: std::array::from_fn(|_| crate::hdr_taa::camera_buffer(device)),
+            carry: census
+                .create_buffer(
+                    device,
+                    "queue-ordered exposure carry",
+                    ResourceClass::Uniform,
+                    &wgpu::BufferDescriptor {
+                        label: Some("queue-ordered exposure carry"),
+                        size: 16,
+                        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+                        mapped_at_creation: false,
+                    },
+                )
+                .map_err(PostError::from)?,
+            exposure: {
+                let buffer = || {
+                    census
+                        .create_buffer(
+                            device,
+                            "slot exposure result",
+                            ResourceClass::Uniform,
+                            &wgpu::BufferDescriptor {
+                                label: Some("slot exposure result"),
+                                size: 16,
+                                usage: wgpu::BufferUsages::STORAGE
+                                    | wgpu::BufferUsages::COPY_SRC
+                                    | wgpu::BufferUsages::COPY_DST,
+                                mapped_at_creation: false,
+                            },
+                        )
+                        .map_err(PostError::from)
+                };
+                [buffer()?, buffer()?, buffer()?]
+            },
+            frame: {
+                let buffer = || {
+                    census
+                        .create_buffer(
+                            device,
+                            "slot exposure step",
+                            ResourceClass::Uniform,
+                            &wgpu::BufferDescriptor {
+                                label: Some("slot exposure step"),
+                                size: 16,
+                                usage: wgpu::BufferUsages::UNIFORM
+                                    | wgpu::BufferUsages::COPY_DST
+                                    | step_readback_usage(),
+                                mapped_at_creation: false,
+                            },
+                        )
+                        .map_err(PostError::from)
+                };
+                [buffer()?, buffer()?, buffer()?]
+            },
+            taa: {
+                let buffer = || crate::hdr_taa::uniform_buffer(device, census);
+                [buffer()?, buffer()?, buffer()?]
+            },
+            camera: {
+                let buffer = || crate::hdr_taa::camera_buffer(device, census);
+                [buffer()?, buffer()?, buffer()?]
+            },
             taa_history: crate::hdr_taa::SharedHistory::default(),
         })
     }
@@ -330,29 +376,30 @@ impl HdrPost {
     pub fn build(
         &self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         targets: &FrameTargets,
         slot: usize,
-        format: wgpu::TextureFormat,
-        display: (f64, crate::ToneMap),
-        contour: Option<&crate::ContourComposite>,
+        display: PostDisplay<'_>,
     ) -> Result<StageSet, PostError> {
         let mut set = StageSet::default();
         let exposure = &self.exposure[slot];
-        let color = if let Some(taa) = self.settings.resolve.active_taa() {
-            crate::hdr_taa::append(crate::hdr_taa::AppendInput {
+        let color = match self.settings.resolve.active_taa() {
+            None => crate::scene_color::SceneColor::single(targets.resolved().clone()),
+            Some(taa) => crate::hdr_taa::append(
                 device,
-                set: &mut set,
+                census,
+                &mut set,
                 targets,
-                settings: taa,
-                history: &self.taa_history,
-                uniform: &self.taa[slot],
-                temporal: self
-                    .settings
-                    .reconstructs_temporally(targets.config())
-                    .then_some(&self.camera[slot]),
-            })?
-        } else {
-            crate::scene_color::SceneColor::single(targets.resolved().clone())
+                crate::hdr_taa::TaaAppend {
+                    settings: taa,
+                    history: &self.taa_history,
+                    uniform: &self.taa[slot],
+                    temporal: self
+                        .settings
+                        .reconstructs_temporally(targets.config())
+                        .then_some(&self.camera[slot]),
+                },
+            )?,
         };
         let scene = crate::hdr_taa::Scene {
             targets,
@@ -360,45 +407,53 @@ impl HdrPost {
             extent: self.settings.post_extent(targets.config()),
         };
         if let Some(a) = self.settings.adaptive {
-            self.meter(&scene, slot, a, &mut set);
+            self.meter(census, &scene, slot, a, &mut set)?;
             set.stages.push(Stage {
                 id: crate::StageId::new("publish frame exposure", 0),
                 label: "publish frame exposure".into(),
                 enabled: true,
                 operation: crate::Operation::CopyBuffer {
-                    source: self.carry.clone(),
-                    destination: self.exposure[slot].clone(),
+                    source: self.carry.resource(),
+                    destination: self.exposure[slot].resource(),
                     bytes: 16,
                 },
             });
         }
-        crate::post_filters::Filters::new(device, &mut set).build(
+        crate::post_filters::Filters::new(device, census, &mut set).build(
             &scene,
             &self.settings,
             exposure,
-            (format, display.0, display.1),
-            contour,
+            (display.format, display.exposure, display.tone_map),
+            display.contour,
         )?;
         Ok(set)
     }
 
     fn meter(
         &self,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         scene: &crate::hdr_taa::Scene<'_>,
         slot: usize,
         a: AdaptiveExposure,
         set: &mut StageSet,
-    ) {
+    ) -> Result<(), PostError> {
         let device = &self.device;
         let size = scene.extent;
-        let bins = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("slot luminance histogram"),
-            size: 1024,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_DST
-                | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
+        let bins = census
+            .create_buffer(
+                device,
+                "slot luminance histogram",
+                ResourceClass::Uniform,
+                &wgpu::BufferDescriptor {
+                    label: Some("slot luminance histogram"),
+                    size: 1024,
+                    usage: wgpu::BufferUsages::STORAGE
+                        | wgpu::BufferUsages::COPY_DST
+                        | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                },
+            )
+            .map_err(PostError::from)?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("luminance histogram and adaptation"),
             source: wgpu::ShaderSource::Wgsl(
@@ -416,7 +471,7 @@ impl HdrPost {
             id: crate::StageId::new("clear luminance histogram", 0),
             label: "clear luminance histogram".into(),
             enabled: true,
-            operation: crate::Operation::Clear(bins.clone()),
+            operation: crate::Operation::Clear(bins.resource()),
         });
         for (entry, dispatch) in [
             (
@@ -443,6 +498,7 @@ impl HdrPost {
             set.stages.push(stage);
         }
         set.resources.buffers.push(bins);
+        Ok(())
     }
     /// The histogram pass reads the scene colour, so it alternates with the temporal parity.
     fn meter_stage(

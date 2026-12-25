@@ -21,6 +21,8 @@ mod capture;
 pub(crate) use capture::ExpectedPending;
 mod encoding;
 mod environment;
+#[cfg(test)]
+mod environment_admission_tests;
 mod execution;
 mod game_screen;
 #[cfg(all(test, feature = "test-support"))]
@@ -268,6 +270,20 @@ impl Renderer {
         self.execution.flight()
     }
 
+    #[cfg(test)]
+    pub(crate) fn census_for_test(&self) -> &worldrunner_render_gpu::census::MemoryCensus {
+        self.context.submission().census()
+    }
+
+    /// The bytes counted towards the presentation cap.
+    #[cfg(test)]
+    pub(crate) fn cap_bytes_for_test(&self) -> u64 {
+        self.presentation
+            .scheduler
+            .resident_bytes(&self.context.device().limits())
+            .unwrap()
+    }
+
     /// Draws the host's view when a frame is admitted. The view is resolved once, after admission
     /// and publication, so a frame that is not admitted resolves no camera.
     fn render_admitted(
@@ -375,6 +391,7 @@ impl Renderer {
             view,
             target::FrameTarget {
                 view: &output,
+                lease: Some(&frame.lease),
                 presents: frame.presents,
             },
             game_screen::ScreenWork {
@@ -446,7 +463,7 @@ impl Renderer {
             actual_format: self.presentation.output_format(),
             expected_format: crate::presentation::COLOR,
             exact_offscreen_backing: self.execution.owns_offscreen_texture(backing),
-            original_view_backing: output.texture() == backing,
+            original_view_backing: output.texture() == &**backing,
             no_surface_frame: !frame.presents,
         })
         .map_err(|reason| {
@@ -488,16 +505,13 @@ impl Renderer {
         &mut self,
         view: &SceneView,
         offscreen: Option<PendingOffscreen>,
-        output: &wgpu::TextureView,
+        target: target::FrameTarget<'_>,
         retained: Option<&mut capture::Products>,
         misses: game_screen::ViewMisses,
     ) -> Result<worldrunner_render_gpu::submission::PreparedFrame, ViewerError> {
         self.encode_frame_preparation(
             view,
-            target::FrameTarget {
-                view: output,
-                presents: false,
-            },
+            target,
             retained,
             game_screen::ScreenWork {
                 operations: offscreen,

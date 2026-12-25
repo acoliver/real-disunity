@@ -202,6 +202,7 @@ use worldrunner_render_post::Resources;
 
 /// What a constructor decides for a renderer; [`FrameRenderer::assemble`] fills in the rest.
 struct Assembly {
+    census: worldrunner_render_gpu::census::MemoryCensus,
     contour_format: wgpu::TextureFormatFeatures,
     output_format: wgpu::TextureFormat,
     config: FrameConfig,
@@ -311,6 +312,7 @@ impl FrameRenderer {
         Self::assemble(
             device,
             Assembly {
+                census: worldrunner_render_gpu::census::MemoryCensus::new(),
                 contour_format: crate::contours::FORMAT
                     .guaranteed_format_features(device.features()),
                 output_format: crate::offscreen::OffscreenTarget::COLOR_FORMAT,
@@ -369,6 +371,7 @@ impl FrameRenderer {
             temporal: std::sync::Arc::default(),
             chain: PostChain::new(
                 device,
+                &parts.census,
                 parts.config,
                 Resources::default(),
                 parts.factory,

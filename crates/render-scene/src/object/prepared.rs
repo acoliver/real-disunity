@@ -68,16 +68,19 @@ const MAP_SEMANTICS: [&str; 8] = [
 /// contact heights.
 pub(crate) fn imports(
     views: &MaterialViews<'_>,
-    uniform: &Buffer,
+    uniform: &worldrunner_render_gpu::census::Tracked<Buffer>,
     sampler: &Sampler,
-    heights: &Buffer,
+    heights: &worldrunner_render_gpu::census::Tracked<Buffer>,
 ) -> ImportTable {
     let mut table = ImportTable::new()
-        .with(Import::buffer(named(semantic::MATERIAL), uniform.clone()))
+        .with(Import::buffer(
+            named(semantic::MATERIAL),
+            uniform.resource(),
+        ))
         .with(Import::sampler(named(semantic::SAMPLER), sampler.clone()))
         .with(Import::buffer(
             named(semantic::CONTACT_HEIGHTS),
-            heights.clone(),
+            heights.resource(),
         ));
     for (name, view) in MAP_SEMANTICS
         .into_iter()
@@ -119,7 +122,7 @@ pub(crate) struct PreparedObjects {
     /// The material whose group an unmasked caster binds for each material.
     caster_classes: Vec<usize>,
     /// The scene palette every table lends to the programs of skinned geometry.
-    palette: Option<Buffer>,
+    palette: Option<worldrunner_render_gpu::census::Tracked<Buffer>>,
     /// Sets are built against the runtime of a family, whose program fixes their layout, so they
     /// are kept per family and dropped when it is.
     sets: parking_lot::RwLock<BTreeMap<SetKey, (WeakFamily, PreparedSet)>>,
@@ -161,7 +164,7 @@ impl PreparedObjects {
     pub(crate) fn new(
         authority: SubmissionAuthority,
         materials: Vec<LentMaterial>,
-        palette: Option<Buffer>,
+        palette: Option<worldrunner_render_gpu::census::Tracked<Buffer>>,
     ) -> Self {
         let mut objects = Self {
             authority,
@@ -190,8 +193,8 @@ impl PreparedObjects {
         self.declared.program_counts(format_id)
     }
 
-    pub(crate) fn skin_palette(&self) -> Option<&Buffer> {
-        self.palette.as_ref()
+    pub(crate) fn skin_palette(&self) -> Option<worldrunner_render_gpu::census::Tracked<Buffer>> {
+        self.palette.clone()
     }
 
     /// Writes `bytes` at `offset` of the scene palette, ahead of the next submitted frame.
@@ -213,7 +216,7 @@ impl PreparedObjects {
         if let Some(palette) = &self.palette {
             table.insert(Import::buffer(
                 named(semantic::SKIN_PALETTE),
-                palette.clone(),
+                palette.resource(),
             ));
         }
         Arc::new(table)

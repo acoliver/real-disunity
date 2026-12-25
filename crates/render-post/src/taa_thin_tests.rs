@@ -39,7 +39,8 @@ fn candidates(
     texture: &wgpu::Texture,
     size: [u32; 2],
 ) -> Vec<[f32; 2]> {
-    let (stage, out) = stage(device, &view(texture), size);
+    let census = worldrunner_render_gpu::census::MemoryCensus::new();
+    let (stage, out) = stage(device, &census, &view(texture), size).unwrap();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     let Operation::Compute {
         pipeline,
@@ -58,6 +59,7 @@ fn candidates(
     queue.submit([encoder.finish()]);
     let raw = crate::Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(size, CANDIDATE_FORMAT, 1),
         1_000_000,
     )

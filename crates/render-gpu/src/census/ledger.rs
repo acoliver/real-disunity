@@ -19,6 +19,31 @@ pub struct MemoryRefusal {
     pub bytes: u64,
     /// Bytes free when it asked.
     pub free: u64,
+    /// The device rejection that caused it, when the census created the resource and the
+    /// device refused it. A capacity refusal has no cause.
+    #[source]
+    pub cause: Option<crate::configuration::DriverAllocationError>,
+}
+
+impl MemoryRefusal {
+    /// The refusal with the device rejection that caused it, for errors that carry only text.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        match &self.cause {
+            Some(cause) => format!("{self}: {cause}"),
+            None => self.to_string(),
+        }
+    }
+
+    /// The device rejection that caused the refusal. A capacity refusal is out of memory.
+    #[must_use]
+    pub fn into_driver_error(self) -> crate::configuration::DriverAllocationError {
+        let message = self.to_string();
+        self.cause
+            .unwrap_or(crate::configuration::DriverAllocationError::OutOfMemory(
+                message,
+            ))
+    }
 }
 
 impl MemoryCensus {
@@ -74,6 +99,7 @@ impl MemoryCensus {
                 class,
                 bytes,
                 free,
+                cause: None,
             }),
             _ => Ok(()),
         }
@@ -118,6 +144,22 @@ impl Reservation {
     /// Bytes still reserved.
     pub fn bytes(&self) -> u64 {
         self.held.load(Ordering::Relaxed)
+    }
+
+    /// Creates a buffer from the reserved bytes, counting it once under the reservation's
+    /// owner. The census does not admit again: the reservation already did.
+    ///
+    /// # Errors
+    /// [`MemoryRefusal`] when the buffer needs more than is left of the reservation and the
+    /// rest does not fit, or when the device rejects the allocation.
+    pub fn create_buffer(
+        &self,
+        device: &wgpu::Device,
+        descriptor: &wgpu::BufferDescriptor<'_>,
+    ) -> Result<Tracked<wgpu::Buffer>, MemoryRefusal> {
+        self.release_for(descriptor.size)?;
+        self.census
+            .create_buffer_reserved(device, &self.owner, self.class, descriptor)
     }
 
     /// Creates a texture from the reserved bytes, counting it once under the reservation's

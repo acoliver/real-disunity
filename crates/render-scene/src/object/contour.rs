@@ -8,6 +8,12 @@ use worldrunner_render_program::binding::BindingAddress;
 pub(super) const SEMANTIC: &str = "object.contour_id";
 pub(super) const BINDING: u32 = 30;
 
+/// A cached contour ID group and the tracked uniform buffer it binds.
+pub(super) struct ContourGroup {
+    pub(super) group: wgpu::BindGroup,
+    pub(super) _buffer: worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+}
+
 pub(super) fn layout(device: &Device) -> BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("contour ID only"),
@@ -79,38 +85,37 @@ impl Context {
         &self,
         id: u8,
         census: &worldrunner_render_gpu::census::MemoryCensus,
-    ) -> wgpu::BindGroup {
-        use wgpu::util::DeviceExt;
-        self.0
-            .contour_groups
-            .write()
-            .entry(id)
-            .or_insert_with(|| {
-                let buffer = self
-                    .device()
-                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("immutable contour ID"),
-                        contents: &[u32::from(id).to_le_bytes(), [0; 4], [0; 4], [0; 4]].concat(),
-                        usage: wgpu::BufferUsages::UNIFORM,
-                    });
-                self.0.contour_counts.write().insert(
-                    id,
-                    census.track_owned(
-                        worldrunner_render_gpu::census::ResourceClass::Uniform,
-                        "immutable contour ID",
-                        buffer.size(),
-                    ),
-                );
-                self.device().create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("contour ID only"),
-                    layout: self.contour_layout(),
-                    entries: &[wgpu::BindGroupEntry {
-                        binding: BINDING,
-                        resource: buffer.as_entire_binding(),
-                    }],
-                })
-            })
-            .clone()
+    ) -> Result<wgpu::BindGroup, worldrunner_render_post::FrameError> {
+        let mut groups = self.0.contour_groups.write();
+        if let Some(cached) = groups.get(&id) {
+            return Ok(cached.group.clone());
+        }
+        let buffer = census.create_buffer_init(
+            self.device(),
+            "immutable contour ID",
+            worldrunner_render_gpu::census::ResourceClass::Uniform,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("immutable contour ID"),
+                contents: &[u32::from(id).to_le_bytes(), [0; 4], [0; 4], [0; 4]].concat(),
+                usage: wgpu::BufferUsages::UNIFORM,
+            },
+        )?;
+        let group = self.device().create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("contour ID only"),
+            layout: self.contour_layout(),
+            entries: &[wgpu::BindGroupEntry {
+                binding: BINDING,
+                resource: buffer.as_entire_binding(),
+            }],
+        });
+        groups.insert(
+            id,
+            ContourGroup {
+                group: group.clone(),
+                _buffer: buffer,
+            },
+        );
+        Ok(group)
     }
 
     pub(crate) fn contour_layout(&self) -> &BindGroupLayout {

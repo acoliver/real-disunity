@@ -267,6 +267,7 @@ impl DepthRig {
             .unwrap();
         let mut readback = worldrunner_render_post::Readback::new(
             &self.device,
+            self.context.submission().census(),
             worldrunner_render_post::FrameConfig::new([4, 1], wgpu::TextureFormat::Rgba8Unorm, 1),
             1 << 16,
         )

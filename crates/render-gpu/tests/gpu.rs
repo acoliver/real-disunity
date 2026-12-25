@@ -255,9 +255,9 @@ fn texture_store_reuses_content_only_within_its_device_context() {
         )
         .unwrap();
     assert_eq!(read_level(&device, &authority, &shared, 0, 0), bytes);
-    assert_eq!(first, shared);
+    assert_eq!(&*first, &*shared);
     let distinct = stored_pixel(&mut store, "caller:content-b");
-    assert_ne!(first, distinct);
+    assert_ne!(&*first, &*distinct);
     let (other_device, other_queue) =
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
     assert_ne!(device, other_device);
@@ -265,7 +265,7 @@ fn texture_store_reuses_content_only_within_its_device_context() {
     let other_authority = SubmissionAuthority::new(other_queue);
     let mut other = CanonicalTextureStore::new(&other_device, &other_authority);
     let independent = stored_pixel(&mut other, "caller:content-a");
-    assert_ne!(first, independent);
+    assert_ne!(&*first, &*independent);
     assert_eq!(
         read_level(&other_device, &other_authority, &independent, 0, 0),
         bytes
@@ -277,7 +277,7 @@ fn texture_store_reuses_content_only_within_its_device_context() {
 fn stored_pixel(
     store: &mut worldrunner_render_gpu::CanonicalTextureStore,
     id: &str,
-) -> wgpu::Texture {
+) -> worldrunner_render_gpu::census::Tracked<wgpu::Texture> {
     let bytes = [17, 83, 201, 255];
     let mips = packed_mips(wgpu::TextureFormat::Rgba8Unorm, 1, 1, 1, &bytes).unwrap();
     store

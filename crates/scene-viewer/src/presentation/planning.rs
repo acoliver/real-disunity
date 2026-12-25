@@ -29,7 +29,7 @@ pub struct PresentationPlanning<'a> {
 /// Pass effective scene effects and the selected device's features and limits.
 /// It has no route, so it also counts game targets that would borrow a deferred route target.
 /// The returned inventory excludes other live generations; replacement admission
-/// adds those and deduplicates shared storage before deriving the budget.
+/// adds those and deduplicates shared storage.
 pub fn plan_presentation(
     size: [u32; 2],
     options: &ViewerOptions,
@@ -51,8 +51,8 @@ pub fn plan_presentation(
     options.capture_pool.validate()?;
     let policy = super::PresentationPolicy {
         receiver_gradients: crate::presentation::receiver_reservation(options.shadows),
-        budget: options.presentation_budget,
         recipes: !matches!(capture, PresentationCapture::Ordinary),
+        presentation_cap_bytes: options.presentation_cap_bytes,
         capture_pool: options.capture_pool.clone(),
         game: options.game.clone(),
     };

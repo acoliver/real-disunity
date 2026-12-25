@@ -3,16 +3,6 @@ use worldrunner_render_gpu::census::{
     CensusEntry, MemoryCensus, MemoryRefusal, Reservation, ResourceClass, Tracked,
 };
 
-/// Caller-owned resource ceilings, independent of scene or quality policy.
-#[derive(Clone, Copy, Debug)]
-pub struct DepthMapBudget {
-    pub max_resolution: u32,
-    pub max_layers: u32,
-    pub max_texture_bytes: u64,
-    /// Ceiling for one padded layer copy, not an unbounded queue of copies.
-    pub max_readback_bytes: u64,
-}
-
 /// A square depth map. Receiver dimension is explicit even for a one-layer array.
 #[derive(Clone, Copy, Debug)]
 pub struct DepthMapDescriptor<'a> {
@@ -20,9 +10,8 @@ pub struct DepthMapDescriptor<'a> {
     pub resolution: u32,
     pub layers: u32,
     pub receiver_dimension: ReceiverDimension,
-    /// Enables copy usage; copy size and budget are checked only when requested.
+    /// Enables copy usage; copy size is checked only when requested.
     pub readback: bool,
-    pub budget: DepthMapBudget,
 }
 
 /// Invalid requests are rejected before creating GPU resources or encoding copies.
@@ -34,12 +23,10 @@ pub enum DepthMapError {
     Layers { requested: u32, limit: u32 },
     #[error("a D2 receiver requires exactly one layer")]
     ReceiverLayers,
-    #[error("depth texture requires {required} bytes, budget is {budget}")]
-    TextureBudget { required: u64, budget: u64 },
-    #[error("depth readback requires {required} bytes, limit is {limit}")]
-    ReadbackBudget { required: u64, limit: u64 },
     #[error("depth resource size arithmetic overflow")]
     SizeOverflow,
+    #[error("depth readback requires {required} bytes, device buffer limit is {limit}")]
+    BufferLimit { required: u64, limit: u64 },
     #[error("depth layer {requested} is outside 0..{layers}")]
     LayerIndex { requested: u32, layers: u32 },
     #[error("this depth map was created without readback usage")]
@@ -50,20 +37,16 @@ pub enum DepthMapError {
 }
 
 impl DepthMapDescriptor<'_> {
-    /// Checks texture dimensions and nominal texture bytes, not optional copy limits.
-    /// A valid texture may be too large to read back on the device.
+    /// Checks only dimensions supported by the device and the receiver's layer shape.
     pub fn validate(&self, limits: &wgpu::Limits) -> Result<(), DepthMapError> {
-        let limit = self
-            .budget
-            .max_resolution
-            .min(limits.max_texture_dimension_2d);
+        let limit = limits.max_texture_dimension_2d;
         if self.resolution == 0 || self.resolution > limit {
             return Err(DepthMapError::Resolution {
                 requested: self.resolution,
                 limit,
             });
         }
-        let limit = self.budget.max_layers.min(limits.max_texture_array_layers);
+        let limit = limits.max_texture_array_layers;
         if self.layers == 0 || self.layers > limit {
             return Err(DepthMapError::Layers {
                 requested: self.layers,
@@ -73,41 +56,30 @@ impl DepthMapDescriptor<'_> {
         if self.receiver_dimension == ReceiverDimension::D2 && self.layers != 1 {
             return Err(DepthMapError::ReceiverLayers);
         }
-        let required = u64::from(self.resolution)
+        u64::from(self.resolution)
             .checked_mul(u64::from(self.resolution))
             .and_then(|size| size.checked_mul(u64::from(self.layers)))
             .and_then(|size| size.checked_mul(4))
             .ok_or(DepthMapError::SizeOverflow)?;
-        if required > self.budget.max_texture_bytes {
-            return Err(DepthMapError::TextureBudget {
-                required,
-                budget: self.budget.max_texture_bytes,
-            });
-        }
         Ok(())
     }
 
-    /// Optional CPU preflight for one padded layer copy, including texture validation.
-    /// Allocation does not require this check; each actual copy enforces it independently.
+    /// Checks a requested padded layer copy against device buffer limits.
     pub fn validate_readback(&self, limits: &wgpu::Limits) -> Result<(), DepthMapError> {
         self.validate(limits)?;
         if !self.readback {
             return Err(DepthMapError::ReadbackDisabled);
         }
-        bounded_readback_layout(
-            self.resolution,
-            self.budget.max_readback_bytes.min(limits.max_buffer_size),
-        )?;
-        Ok(())
+        let (_, required) = readback_layout(self.resolution)?;
+        check_readback_limit(required, limits.max_buffer_size)
     }
 }
 
-fn bounded_readback_layout(resolution: u32, limit: u64) -> Result<(u32, u64), DepthMapError> {
-    let (bytes_per_row, required) = readback_layout(resolution)?;
+fn check_readback_limit(required: u64, limit: u64) -> Result<(), DepthMapError> {
     if required > limit {
-        return Err(DepthMapError::ReadbackBudget { required, limit });
+        return Err(DepthMapError::BufferLimit { required, limit });
     }
-    Ok((bytes_per_row, required))
+    Ok(())
 }
 
 fn readback_layout(resolution: u32) -> Result<(u32, u64), DepthMapError> {
@@ -135,7 +107,6 @@ pub struct DepthMap {
     resolution: u32,
     layers: u32,
     readback: bool,
-    max_readback_bytes: u64,
 }
 
 impl DepthMap {
@@ -229,7 +200,6 @@ impl DepthMap {
             resolution: descriptor.resolution,
             layers: descriptor.layers,
             readback: descriptor.readback,
-            max_readback_bytes: descriptor.budget.max_readback_bytes,
         })
     }
 
@@ -266,7 +236,7 @@ impl DepthMap {
 
     /// Encodes one bounded layer copy. Submit the encoder BEFORE mapping the buffer.
     /// The caller owns mapping, polling, unmapping and the number of outstanding copies.
-    /// Checks padded size against the retained budget and device limit before allocating.
+    /// Checks padded size against the device buffer limit before allocating.
     pub fn copy_layer_to_readback(
         &self,
         device: &wgpu::Device,
@@ -278,10 +248,8 @@ impl DepthMap {
         if !self.readback {
             return Err(DepthMapError::ReadbackDisabled);
         }
-        let (bytes_per_row, size) = bounded_readback_layout(
-            self.resolution,
-            self.max_readback_bytes.min(device.limits().max_buffer_size),
-        )?;
+        let (bytes_per_row, size) = readback_layout(self.resolution)?;
+        check_readback_limit(size, device.limits().max_buffer_size)?;
         let buffer = census.create_buffer(
             device,
             "shadow depth readback",

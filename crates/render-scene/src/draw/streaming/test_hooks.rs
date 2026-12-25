@@ -17,8 +17,18 @@ impl Streaming {
             .unwrap()
             .residents
             .iter()
-            .map(|(_, lod)| lod.vertices.clone())
+            .map(|(_, lod)| lod.vertices.resource())
             .collect()
+    }
+
+    pub(crate) fn prepared_buffer_bytes(&self) -> u64 {
+        self.drawing.read().as_ref().map_or(0, |prepared| {
+            prepared
+                .residents
+                .iter()
+                .map(|(_, lod)| lod.vertices.size() + lod.indices.size())
+                .sum()
+        })
     }
 
     /// The vertex buffers of the chunks that are committed or being drawn.
@@ -29,7 +39,7 @@ impl Streaming {
             .read()
             .iter()
             .chain(drawn)
-            .map(|(_, lod)| lod.vertices.clone())
+            .map(|(_, lod)| lod.vertices.resource())
             .collect()
     }
 
@@ -72,7 +82,7 @@ pub(crate) fn record_preparation(prepared: &Prepared, uploads: usize) {
                 buffers: prepared
                     .residents
                     .iter()
-                    .map(|(_, lod)| (lod.vertices.clone(), lod.indices.clone()))
+                    .map(|(_, lod)| (lod.vertices.resource(), lod.indices.resource()))
                     .collect(),
                 uploads,
             });

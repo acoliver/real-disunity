@@ -19,8 +19,6 @@ pub struct RetainedFrameStatistics {
     pub scene: SceneStatistics,
     /// Reset applied before this submitted frame, independent of GPU completion.
     pub temporal_history_reset: super::TemporalHistoryReset,
-    /// Effective descriptor-byte admission budget for the presentation configuration.
-    pub presentation_budget_bytes: u64,
     /// Effective retained capture recipe storage capacity.
     pub capture_pool_bytes: u64,
     /// Resident GPU bytes by resource class, read from the device's memory census when the

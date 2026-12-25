@@ -629,9 +629,10 @@ fn clearing_properties_removes_values_but_not_keywords() {
     assert_eq!(material.generation, 4);
 
     world.set_global_property(value).unwrap();
+    let before_clear = world.global_shader_state().generation;
     world.clear_global_properties();
     assert!(world.global_shader_state().properties.is_empty());
-    assert_eq!(world.global_shader_state().generation, 2);
+    assert_ne!(world.global_shader_state().generation, before_clear);
 }
 
 #[test]

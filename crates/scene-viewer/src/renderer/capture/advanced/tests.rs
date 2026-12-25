@@ -1,14 +1,19 @@
 use crate::renderer::game_screen::ViewMisses;
+use crate::renderer::retained_tests::frame_inputs::{ExtentProbe, camera_game};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use worldrunner_render_post::FrameConfig;
 
 mod native_rcas;
 mod pool;
 mod screen;
 
-fn primed_page_scene() -> (RetainedHost, Renderer) {
+fn primed_page_scene(game: crate::GameRendering) -> (RetainedHost, Renderer) {
     let mut host = RetainedHost::new(
         crate::retained::layered_scene(),
         crate::ViewerOptions {
             size: [64, 64],
+            game,
             ..crate::tests::options()
         },
     )
@@ -32,7 +37,13 @@ fn invalidate_only_page(host: &RetainedHost, renderer: &mut Renderer) -> SceneVi
 
 /// Start a ready page-dependent capture and invalidate its only page before the first sample.
 fn capture_with_invalidated_page() -> (RetainedHost, Renderer, u64, SceneView) {
-    let (mut host, mut renderer) = primed_page_scene();
+    capture_with_invalidated_page_game(crate::GameRendering::default())
+}
+
+fn capture_with_invalidated_page_game(
+    game: crate::GameRendering,
+) -> (RetainedHost, Renderer, u64, SceneView) {
+    let (mut host, mut renderer) = primed_page_scene(game);
 
     let id = host
         .request_capture_recipe(0, recipe(1, 2, CaptureJitter::None).with_page_dependency())
@@ -88,7 +99,65 @@ fn accumulated_capture_offscreen_packet_is_handed_off_during_capture_page_warmup
 }
 
 #[test]
+fn recipe_warmup_and_sample_use_the_pending_sample_time() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (mut host, mut renderer, _, _) = capture_with_invalidated_page_game(camera_game(&seen));
+    seen.lock().unwrap().clear();
+    let expected = {
+        let active = renderer.streaming.captures.active.as_mut().unwrap();
+        active.time = Duration::from_secs(2);
+        active.recipe.advance_clock = true;
+        active.recipe.subframe_time(active.time, active.sample)
+    };
+    renderer.frame_time = Duration::from_secs(99);
+    renderer
+        .presentation
+        .scheduler
+        .set_frame_time(renderer.frame_time);
+
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
+    assert_eq!(renderer.frame_time, expected, "warm-up frame time");
+    assert_eq!(
+        seen.lock().unwrap().as_slice(),
+        [expected],
+        "warm-up pass camera"
+    );
+    renderer.drain().unwrap();
+
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
+    assert_eq!(renderer.frame_time, expected, "drawn sample time");
+    assert_eq!(
+        seen.lock().unwrap().as_slice(),
+        [expected, expected],
+        "sample pass camera"
+    );
+}
+
+#[test]
+fn advancing_recipe_samples_lend_each_subframe_time_to_the_game_pass() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (mut host, mut renderer, _, _) = capture_with_invalidated_page_game(camera_game(&seen));
+    seen.lock().unwrap().clear();
+    let base = Duration::from_secs(3);
+    {
+        let active = renderer.streaming.captures.active.as_mut().unwrap();
+        active.time = base;
+        active.recipe.advance_clock = true;
+    }
+    let expected = [base, base, base + Duration::from_nanos(1_000_000_000 / 60)];
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
+    renderer.drain().unwrap();
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
+    renderer.drain().unwrap();
+    renderer.collect_retained(&mut host).unwrap();
+    assert!(renderer.render_retained(&mut host).unwrap().is_none());
+    assert_eq!(seen.lock().unwrap().as_slice(), expected);
+}
+#[test]
 fn depth_fitted_recipe_then_ordinary_frame_and_plain_capture_keep_frame_identity() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let mut host = RetainedHost::new(
         crate::renderer::sdsm_tests::fitted_scene(),
         crate::ViewerOptions {
@@ -407,6 +476,10 @@ fn subframe_clock_is_fixed_or_advances_at_declared_sixty_hertz() {
 
 #[test]
 fn hdr_upscaled_accumulation_uses_full_resolution_and_restores_plain_render_scale() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let probe = Arc::new(ExtentProbe::default());
+    let scaled = FrameConfig::new([64, 64], wgpu::TextureFormat::Rgba16Float, 4)
+        .with_render_extent([32, 32]);
     // A windowless renderer starts from its own host: renderer creation consumes the
     // generation-zero snapshot, so a second renderer cannot be built from the first's host.
     let mut host = RetainedHost::new(
@@ -414,7 +487,7 @@ fn hdr_upscaled_accumulation_uses_full_resolution_and_restores_plain_render_scal
         crate::ViewerOptions {
             size: [64, 64],
             render_clock: RenderClock::Fixed(Duration::ZERO),
-            game: crate::GameRendering::default(),
+            game: probe.game(),
             frame_profile: crate::FrameProfile::HdrUpscaled {
                 samples: 4,
                 tone_map: crate::ToneMap::Reinhard,
@@ -430,6 +503,7 @@ fn hdr_upscaled_accumulation_uses_full_resolution_and_restores_plain_render_scal
     .unwrap();
     let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
     renderer.set_clock(RenderClock::Fixed(Duration::ZERO));
+    probe.check_generations(&[scaled]);
     let recipe = RetainedCaptureRecipe::new(
         2,
         2,
@@ -447,9 +521,13 @@ fn hdr_upscaled_accumulation_uses_full_resolution_and_restores_plain_render_scal
             height: 64
         }
     );
+    // The render call that collects the last sample also draws an ordinary frame, so the plain
+    // size may be back before this call. Only the order of the two generations is fixed.
     host.request_capture(0).unwrap();
     let _ = renderer.render_retained(&mut host).unwrap();
     assert_eq!(renderer.presentation.targets.color.texture().width(), 32);
+    let supersampled = FrameConfig::new([128, 128], wgpu::TextureFormat::Rgba16Float, 4);
+    probe.check_generations(&[supersampled, scaled]);
 }
 
 fn windy_scene() -> worldrunner_render_plan::RenderScene {

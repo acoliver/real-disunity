@@ -22,7 +22,7 @@ impl GameFeatureFactory for RouteReader {
         "route reader"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         [ROUTE, LIT]
             .map(|name| TargetDeclaration::new(name, FORMAT, TargetExtent::Frame))
             .to_vec()

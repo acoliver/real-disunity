@@ -100,7 +100,7 @@ impl GameFeatureFactory for RouteDepthTarget {
         "replacement route depth target"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![TargetDeclaration::new(
             "replacement depth",
             wgpu::TextureFormat::Depth32Float,

@@ -135,7 +135,7 @@ impl RendererConfiguration {
         }
         set.extend(
             self.game_passes
-                .allocations(self.frame.size, previous, borrowed),
+                .allocations(&self.frame, previous, borrowed),
         );
         set.extend(self.additional.clone());
         set
@@ -166,7 +166,7 @@ impl RendererConfiguration {
     ) -> Result<AllocationSet, PostError> {
         let borrowed = self
             .game_passes
-            .route_targets(route.map_or(&[], |handle| handle.targets()))?;
+            .route_targets(&self.frame, route.map_or(&[], |handle| handle.targets()))?;
         if self.timing == TimingMode::Optional
             && !context
                 .device()
@@ -211,7 +211,7 @@ impl RendererConfiguration {
             return Err(PostError::UnsupportedProfile("frame slot count"));
         }
         self.game_passes.validate(
-            self.frame.size,
+            &self.frame,
             &context.device().limits(),
             context.device().features(),
             route.map_or(&[], |handle| handle.targets()),

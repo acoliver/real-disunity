@@ -139,7 +139,7 @@ pub(super) fn game_program(format_id: u16) -> GameMaterialProgram {
         materials: BTreeMap::from([(1, ImportTable::default())]),
         instance_stride: 48,
         instance_data: Arc::from(
-            [[0.0_f32; 4], [0.25, 0.5, 0.75, 1.0], [0.25, 0.5, 0.75, 1.0]]
+            [[0.0_f32; 4], [0.25, 0.6, 0.75, 1.0], [0.25, 0.6, 0.75, 1.0]]
                 .into_iter()
                 .flatten()
                 .flat_map(f32::to_le_bytes)

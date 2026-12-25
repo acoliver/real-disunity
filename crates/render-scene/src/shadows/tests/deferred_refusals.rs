@@ -16,11 +16,11 @@ use worldrunner_render_post::{
     PostError,
 };
 
-fn forget_executed_passes() {
+pub(super) fn forget_executed_passes() {
     EXECUTED_PASSES.with_borrow_mut(Vec::clear);
 }
 
-fn executed_passes() -> Vec<PassSlot> {
+pub(super) fn executed_passes() -> Vec<PassSlot> {
     EXECUTED_PASSES.with_borrow_mut(std::mem::take)
 }
 

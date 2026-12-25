@@ -9,6 +9,7 @@
 
 use std::collections::BTreeSet;
 
+use worldrunner_disunity_runtime::is_mesh_version_identity;
 use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::ids::TextureId;
 use worldrunner_render_program::runtime::ProgramRuntime;
@@ -212,7 +213,21 @@ impl OffscreenAdapter {
             .expire_unnamed_meshes(meshes, |identity| self.generated_ids.retire(identity));
     }
 
-    pub(super) fn release_unnamed_mesh_versions(&mut self, _gpu: &mut super::Gpu<'_>) {}
+    pub(super) fn release_unnamed_mesh_versions(&mut self, gpu: &mut super::Gpu<'_>) {
+        let versions: Vec<_> = self
+            .residency
+            .meshes
+            .iter()
+            .filter_map(|(identity, held)| {
+                (is_mesh_version_identity(*identity) && held.stored.last_named < self.epoch)
+                    .then_some(*identity)
+            })
+            .collect();
+        for identity in versions {
+            gpu.state.release_mesh(gpu.runtime, ids::mesh(identity));
+            self.forget_mesh(identity);
+        }
+    }
 
     /// Notes that the UI read the render texture `id` since the last snapshot, as a frame naming it
     /// would: of the textures nothing names, the one read last is given back last.
@@ -355,9 +370,11 @@ impl OffscreenAdapter {
                 }
                 Holding::Mesh(identity) => {
                     self.forget_mesh(identity);
-                    self.residency
-                        .evicted_meshes
-                        .note(identity, bytes, self.epoch);
+                    if !is_mesh_version_identity(identity) {
+                        self.residency
+                            .evicted_meshes
+                            .note(identity, bytes, self.epoch);
+                    }
                     reclaimed.meshes += 1;
                 }
                 Holding::Target(id) => {

@@ -314,6 +314,7 @@ impl OffscreenAdapter {
         // What the snapshot names is stamped before anything is uploaded, so that making room for
         // one upload never gives back another the snapshot is about to use.
         self.stamp(&meshes.ids, &wanted);
+        self.release_unnamed_mesh_versions(gpu);
         self.register_meshes(meshes, assets, gpu, notes, settling);
         self.register_defaults(gpu.state, gpu.runtime, notes);
         self.register_textures(&wanted, assets, gpu, notes, settling);

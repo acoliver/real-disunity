@@ -98,7 +98,9 @@ impl SharedGpu {
                     .request_adapter(&wgpu::RequestAdapterOptions::default()),
             )?);
         }
-        Ok(self.adapter.clone().expect("made above"))
+        self.adapter.clone().ok_or_else(|| {
+            ViewerError::Driver("adapter selection did not produce an adapter".into())
+        })
     }
 
     /// The device, made once for the viewer's needs under `options` combined with `caller`'s, with
@@ -117,7 +119,9 @@ impl SharedGpu {
                 crate::renderer::timing::shared_context(adapter, options.gpu_timing, caller),
             )?);
         }
-        let context = self.context.as_ref().expect("made above");
+        let context = self.context.as_ref().ok_or_else(|| {
+            ViewerError::Driver("device creation did not produce a context".into())
+        })?;
         Ok((context.device().clone(), context.submission().clone()))
     }
 

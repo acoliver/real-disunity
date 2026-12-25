@@ -183,6 +183,27 @@ fn a_changed_global_still_orders_before_the_draw_that_sees_it() {
 }
 
 #[test]
+fn each_global_state_changed_between_draws_has_its_own_revision() {
+    let mut rig = rig();
+    set_global_in_earlier_take(&mut rig.world, PropertyValue::Float(X.into(), 1.0));
+    rig.bind();
+    rig.draw_mesh();
+    set_x(&mut rig, 2.0);
+    rig.draw_mesh();
+    keyword(&mut rig, "LATE", true);
+    rig.draw_mesh();
+    let adapted = rig.run();
+    let seen = seen_by_draws(&adapted);
+    let values: Vec<_> = seen.iter().map(|state| x_of(state)).collect();
+    assert_eq!(values, [Some(1.0), Some(2.0), Some(2.0)]);
+    let revisions: Vec<_> = seen.iter().map(|state| state.revision).collect();
+    assert!(revisions.iter().all(|&revision| revision != 0));
+    assert_ne!(revisions[0], revisions[1], "a changed value");
+    assert_ne!(revisions[1], revisions[2], "a changed keyword");
+    assert_ne!(revisions[0], revisions[2]);
+}
+
+#[test]
 fn every_kind_of_global_set_to_its_current_value_is_a_no_op() {
     let identity = Mat4::IDENTITY.to_cols_array();
     let values = [

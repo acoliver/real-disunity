@@ -1,5 +1,6 @@
 use super::*;
 use crate::retained::ui_font;
+use worldrunner_world_simulation::ui::presentation::{UiDraw, UiDrawKind, UiPresentation};
 use worldrunner_world_simulation::ui::*;
 use worldrunner_world_simulation::{ComponentDesc, ParentSpace, TextInput};
 
@@ -56,11 +57,21 @@ fn field_plan() -> UiRenderPlan {
         .key(&world, &layout, UiKey::SelectAll, true, false)
         .unwrap();
     let mut plan = contribution::extract_ui_layout(&world, &fonts, layout).unwrap();
+    add_field_graphics(&world, &fonts, &mut router, &mut plan);
+    plan
+}
+
+fn add_field_graphics(
+    world: &World,
+    fonts: &FontBook,
+    router: &mut UiRouter,
+    plan: &mut UiRenderPlan,
+) {
     router
         .text_fields_plan(
-            &world,
-            &fonts,
-            &mut plan,
+            world,
+            fonts,
+            plan,
             TextFieldStyle {
                 caret: [1., 0., 0., 1.],
                 selection: [0., 1., 0., 1.],
@@ -68,8 +79,8 @@ fn field_plan() -> UiRenderPlan {
         )
         .unwrap();
     assert_eq!(plan.graphics[0].graphic.quads.len(), 2);
-    plan
 }
+
 #[test]
 fn windowless_text_field_draws_caret_selection_and_delivers_scale_changes() {
     let mut driver = Driver::default();
@@ -95,10 +106,6 @@ fn windowless_text_field_draws_caret_selection_and_delivers_scale_changes() {
 
 #[test]
 fn text_field_and_annotations_share_overlay_contributions_without_a_gpu() {
-    use worldrunner_camera::{CameraLens, CameraPose, CameraState, ViewConvention, Viewport};
-    use worldrunner_world_simulation::ui::annotations::*;
-    use worldrunner_world_simulation::ui::presentation::{UiDrawKind, UiPresentation};
-
     let plan = field_plan();
     assert!(plan.graphics[0].graphic.triangles.is_empty());
     let mut presentation = UiPresentation::from_plan(&plan);
@@ -108,6 +115,14 @@ fn text_field_and_annotations_share_overlay_contributions_without_a_gpu() {
     let mut fonts = FontBook::new(UiLimits::default()).unwrap();
     let mut run = TextRun::new(fonts.register(ui_font::font()).unwrap());
     run.text = "AB".into();
+    append_text_annotations(&mut presentation, &fonts, run);
+    assert_annotation_contributions(&presentation, &field_draws);
+}
+
+fn append_text_annotations(presentation: &mut UiPresentation, fonts: &FontBook, run: TextRun) {
+    use worldrunner_camera::{CameraLens, CameraPose, CameraState, ViewConvention, Viewport};
+    use worldrunner_world_simulation::ui::annotations::*;
+
     let view = worldrunner_camera::resolve(&CameraState {
         pose: CameraPose {
             eye_meters: glam::DVec3::Z * 5.,
@@ -148,9 +163,12 @@ fn text_field_and_annotations_share_overlay_contributions_without_a_gpu() {
         ..annotation.clone()
     };
     presentation
-        .append(extract_annotations(&[annotation, label], &fonts, &view).unwrap())
+        .append(extract_annotations(&[annotation, label], fonts, &view).unwrap())
         .unwrap();
-    assert_eq!(&presentation.draws[..field_draws.len()], &field_draws);
+}
+
+fn assert_annotation_contributions(presentation: &UiPresentation, field_draws: &[UiDraw]) {
+    assert_eq!(&presentation.draws[..field_draws.len()], field_draws);
     assert_eq!(presentation.coverage.len(), 2);
     assert_eq!(presentation.draws.len(), 9);
     assert_eq!(
@@ -173,7 +191,7 @@ fn text_field_and_annotations_share_overlay_contributions_without_a_gpu() {
     );
     assert!(
         UiOverlay::from_presentation(
-            &presentation,
+            presentation,
             &std::collections::BTreeMap::new(),
             &worldrunner_world_simulation::ui::presentation::UiLayers::default()
         )

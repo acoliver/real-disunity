@@ -30,6 +30,10 @@ fn list() -> Record {
 
 fn frame(records: Vec<Record>) -> OffscreenFrame {
     OffscreenFrame {
+        globals: Arc::new(crate::unity::offscreen::frame::GlobalState {
+            revision: 1,
+            ..Default::default()
+        }),
         records,
         render_textures: vec![target(SCREEN)],
         ..Default::default()
@@ -91,7 +95,7 @@ fn drawn_frame() -> OffscreenFrame {
     inputs.renderers.insert(
         RENDERER,
         Renderer {
-            revision: 0,
+            revision: 1,
             mesh: MeshId(9),
             materials: Arc::default(),
             layer: 0,

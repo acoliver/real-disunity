@@ -390,7 +390,7 @@ It is in `play` because it needs the world's types (`world-simulation`), the imp
   `DisunityHost::graphics_snapshot()` takes it directly from the engine image's world without serialization, and `GpuFlush::snapshot()` does the same inside a flush.
   Each call drains pending work.
   Both callers share the world's retained global section when replay starts from the same live global generation; an edit leaves held snapshots unchanged.
-  Play can reuse the mapped starting state across generations when keywords, property names and value bits match and the lights, environment, supplied globals and texture revisions are unchanged.
+  Play reuses the mapped starting state while the world's global generation, the lights, the environment, the supplied globals and the texture revisions are unchanged. A new generation maps it again, even when the values are the same.
   Direct writes keep their place in the work list. Play compares the resulting shader values by bits, so a change from positive to negative zero reaches the next draw and a repeat of negative zero needs no new globals record.
   If several writes restore the previous values and keywords before the next record, Play omits the redundant globals record. This keeps later draw lists at their original replay positions. A draw between the writes still sees the intermediate state, including during a synchronous flush.
   A frame with no work still lists every live render texture, because the host gives back the render textures a snapshot omits.

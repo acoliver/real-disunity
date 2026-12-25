@@ -1,12 +1,14 @@
 #[path = "support/player_file.rs"]
 mod player_file;
 use player_file::{object, ptr, write_file};
+#[path = "support/plan_objects.rs"]
+mod plan_objects;
+use plan_objects::{TYPES, game_object, light_bytes, transform};
 use std::path::Path;
 
 use serde_json::{Value as Json, json};
 use worldrunner_unity_import::{
-    Camera, CameraOutput, CanvasGroupInput, ClearFlags, Light3D, plan::PlanComponent,
-    player_plan::plan_player_scene,
+    Camera, CameraOutput, ClearFlags, Light3D, plan::PlanComponent, player_plan::plan_player_scene,
 };
 use worldrunner_unity_serialized::{
     ClassId,
@@ -14,40 +16,6 @@ use worldrunner_unity_serialized::{
     script_data::{FieldType, Primitive, ScriptField, ScriptLayouts, ScriptType},
     write::ObjectWriter,
 };
-
-const TYPES: [ClassId; 11] = [
-    ClassId::GAME_OBJECT,
-    ClassId::TRANSFORM,
-    ClassId::MONO_BEHAVIOUR,
-    ClassId::MONO_SCRIPT,
-    ClassId::LIGHT,
-    ClassId::TAG_MANAGER,
-    ClassId::CAMERA,
-    ClassId::AUDIO_LISTENER,
-    ClassId::CANVAS_GROUP,
-    ClassId::CANVAS_RENDERER,
-    ClassId::RENDER_TEXTURE,
-];
-
-fn game_object(name: &str, tag: u16, components: &[PPtr]) -> Vec<u8> {
-    let mut w = ObjectWriter::new(false);
-    w.pptrs(components)
-        .unwrap()
-        .u32(8)
-        .string(name)
-        .unwrap()
-        .u16(tag)
-        .u8(1);
-    w.finish()
-}
-
-fn transform(game_object: i64, father: PPtr, children: &[PPtr]) -> Vec<u8> {
-    let mut w = ObjectWriter::new(false);
-    w.pptr(ptr(0, game_object)).floats(&[0.0, 0.0, 0.0, 1.0]);
-    w.floats(&[1.0, 2.0, 3.0]).floats(&[1.0; 3]);
-    w.pptrs(children).unwrap().pptr(father);
-    w.finish()
-}
 
 fn script() -> Vec<u8> {
     let mut w = ObjectWriter::new(false);
@@ -255,8 +223,7 @@ fn value_layouts() -> ScriptLayouts {
     ])
 }
 
-#[test]
-fn maps_user_tags_and_writes_every_value_kind_as_the_loader_reads_it() {
+fn value_plan() -> worldrunner_unity_import::ScenePlan {
     let dir = tempfile::tempdir().unwrap();
     let mut tags = ObjectWriter::new(false);
     tags.i32(1).string("Enemy").unwrap();
@@ -301,9 +268,20 @@ fn maps_user_tags_and_writes_every_value_kind_as_the_loader_reads_it() {
         ],
         &[],
     );
-    let plan = plan_player_scene(dir.path(), "level0", &value_layouts()).unwrap();
+    plan_player_scene(dir.path(), "level0", &value_layouts()).unwrap()
+}
+
+#[test]
+fn maps_user_tags_and_reports_undefined_tags() {
+    let plan = value_plan();
     let tags: Vec<_> = plan.objects.iter().map(|o| o.tag.as_str()).collect();
     assert_eq!(tags, ["Enemy", "Untagged"]);
+    assert_eq!(plan.differences, ["Child: tag 20005 is not defined"]);
+}
+
+#[test]
+fn writes_every_script_value_kind_as_the_loader_reads_it() {
+    let plan = value_plan();
     let [PlanComponent::Script { fields, .. }] = &plan.objects[0].components[..] else {
         panic!("the root has one script: {:?}", plan.objects[0].components)
     };
@@ -318,7 +296,6 @@ fn maps_user_tags_and_writes_every_value_kind_as_the_loader_reads_it() {
             "shape": Json::Null,
         })
     );
-    assert_eq!(plan.differences, ["Child: tag 20005 is not defined"]);
 }
 
 /// A camera as the player serializes it: perspective, with the viewport, mask, display and
@@ -345,41 +322,6 @@ fn camera_bytes(clear_flags: u32, target_texture: PPtr, matrix_mode: i32) -> Vec
         .i32(1)
         .i32(2);
     w.bytes(&[1, 0, 1, 0, 1]).align().f32(0.022).f32(0.064);
-    w.finish()
-}
-
-/// A light with the given kind and shadow mode; a spot of 30 and 20 degrees, cookie size
-/// 4 by 4, color temperature 5000 K, baked.
-fn light_bytes(kind: i32, shadows: i32, cookie: PPtr, flare: PPtr) -> Vec<u8> {
-    let mut w = ObjectWriter::new(false);
-    w.pptr(ptr(0, 0))
-        .u8(1)
-        .align()
-        .i32(kind)
-        .floats(&[1.0, 0.5, 0.25, 1.0]);
-    w.floats(&[2.0, 12.0, 30.0, 20.0]).floats(&[4.0, 4.0]);
-    w.i32(shadows)
-        .i32(-1)
-        .i32(512)
-        .floats(&[0.75, 0.0625, 0.5, 0.25]);
-    w.floats(&[0.0; 16]).u8(0).align();
-    w.pptr(cookie).u8(0).align();
-    w.i32(-1).i32(0).i32(2).i32(0).u8(0).align();
-    w.pptr(flare)
-        .i32(0)
-        .u32(0xff)
-        .u32(3)
-        .i32(2)
-        .i32(0)
-        .floats(&[1.0, 1.0])
-        .f32(1.5);
-    w.f32(5_000.0)
-        .u8(1)
-        .align()
-        .floats(&[0.0; 4])
-        .bytes(&[0, 0, 0])
-        .align();
-    w.i32(0).f32(1.0).u8(0).align();
     w.finish()
 }
 
@@ -419,17 +361,19 @@ fn null() -> PPtr {
     ptr(0, 0)
 }
 
-#[test]
-fn plans_a_perspective_camera_and_a_light_with_their_decoded_values() {
-    let plan = plan_rig(
+fn perspective_rig_plan() -> worldrunner_unity_import::ScenePlan {
+    plan_rig(
         camera_bytes(2, null(), 1),
         light_bytes(0, 2, null(), null()),
     )
-    .unwrap();
-    let [
-        PlanComponent::Camera(camera),
-        PlanComponent::Light { enabled, light },
-    ] = &plan.objects[0].components[..]
+    .unwrap()
+}
+
+#[test]
+fn plans_perspective_camera_fields() {
+    let plan = perspective_rig_plan();
+    let [PlanComponent::Camera(camera), PlanComponent::Light { .. }] =
+        &plan.objects[0].components[..]
     else {
         panic!(
             "the rig has a camera and a light: {:?}",
@@ -458,6 +402,21 @@ fn plans_a_perspective_camera_and_a_light_with_their_decoded_values() {
         target_texture: None,
     };
     assert_eq!(*camera, expected);
+}
+
+#[test]
+fn plans_spot_light_fields_and_reports_no_differences() {
+    let plan = perspective_rig_plan();
+    let [
+        PlanComponent::Camera(_),
+        PlanComponent::Light { enabled, light },
+    ] = &plan.objects[0].components[..]
+    else {
+        panic!(
+            "the rig has a camera and a light: {:?}",
+            plan.objects[0].components
+        )
+    };
     let expected = Light3D {
         kind: "Spot".to_owned(),
         color: [1.0, 0.5, 0.25, 1.0],
@@ -482,7 +441,6 @@ fn plans_a_perspective_camera_and_a_light_with_their_decoded_values() {
     assert_eq!(*light, expected);
     assert_eq!(plan.differences, Vec::<String>::new());
 }
-
 #[test]
 fn camera_clear_flags_map_to_the_plan_and_skybox_does_not_fail() {
     let expected = [
@@ -717,116 +675,4 @@ fn leaves_the_layers_out_of_the_plan_without_a_tag_manager() {
     let plan = plan_player_scene(dir.path(), "level0", &layouts()).unwrap();
     assert!(plan.layers.is_empty());
     assert!(serde_json::to_value(&plan).unwrap().get("layers").is_none());
-}
-
-/// A canvas group with the given alpha and flags.
-fn group_bytes(enabled: bool, alpha: f32, flags: [bool; 3]) -> Vec<u8> {
-    let mut w = ObjectWriter::new(false);
-    w.pptr(ptr(0, 2)).u8(u8::from(enabled)).align().f32(alpha);
-    w.bytes(&flags.map(u8::from)).align();
-    w.finish()
-}
-
-fn plan_group(bytes: Vec<u8>, other: Vec<u8>) -> Vec<PlanComponent> {
-    plan_pair(ClassId::CANVAS_GROUP, bytes, other)
-}
-
-/// A panel holding a component of the given class and a light.
-fn plan_pair(class_id: ClassId, bytes: Vec<u8>, other: Vec<u8>) -> Vec<PlanComponent> {
-    let dir = tempfile::tempdir().unwrap();
-    let panel = game_object("Panel", 5, &[ptr(0, 3), ptr(0, 4), ptr(0, 5)]);
-    let objects = vec![
-        object(&TYPES, 2, ClassId::GAME_OBJECT, panel),
-        object(&TYPES, 3, ClassId::TRANSFORM, transform(2, ptr(0, 0), &[])),
-        object(&TYPES, 4, class_id, bytes),
-        object(&TYPES, 5, ClassId::LIGHT, other),
-    ];
-    write_file(dir.path(), "level0", &TYPES, Some([7; 16]), objects, &[]);
-    let layouts = ScriptLayouts::new(Vec::new());
-    let mut plan = plan_player_scene(dir.path(), "level0", &layouts).unwrap();
-    assert_eq!(plan.differences, Vec::<String>::new());
-    plan.objects.remove(0).components
-}
-
-#[test]
-fn plans_a_canvas_group_with_its_decoded_values() {
-    let light = light_bytes(0, 0, null(), null());
-    for (enabled, alpha, flags) in [
-        (false, 0.25, [false, true, true]),
-        (true, 0.75, [true, false, true]),
-        (true, 1.0, [true, true, false]),
-    ] {
-        let components = plan_group(group_bytes(enabled, alpha, flags), light.clone());
-        let [
-            PlanComponent::CanvasGroup {
-                enabled: planned,
-                alpha: planned_alpha,
-                input,
-            },
-            PlanComponent::Light { .. },
-        ] = &components[..]
-        else {
-            panic!("the panel has a group and a light: {components:?}")
-        };
-        assert_eq!((*planned, *planned_alpha), (enabled, f64::from(alpha)));
-        let [interactable, blocks_raycasts, ignore_parent_groups] = flags;
-        let expected = CanvasGroupInput {
-            interactable,
-            blocks_raycasts,
-            ignore_parent_groups,
-        };
-        assert_eq!(*input, expected, "flags {flags:?}");
-    }
-}
-
-#[test]
-fn a_planned_canvas_group_serializes_flat() {
-    let light = light_bytes(0, 0, null(), null());
-    let components = plan_group(group_bytes(false, 0.5, [true, false, true]), light);
-    assert_eq!(
-        serde_json::to_value(&components[0]).unwrap(),
-        json!({
-            "type": "CanvasGroup", "enabled": false, "alpha": 0.5,
-            "interactable": true, "blocks_raycasts": false, "ignore_parent_groups": true
-        })
-    );
-}
-
-/// A canvas renderer on object 2.
-fn renderer_bytes(cull_transparent_mesh: bool) -> Vec<u8> {
-    let mut w = ObjectWriter::new(false);
-    w.pptr(ptr(0, 2)).u8(u8::from(cull_transparent_mesh));
-    w.finish()
-}
-
-#[test]
-fn plans_a_canvas_renderer_with_its_cull_setting() {
-    let light = light_bytes(0, 0, null(), null());
-    for cull in [false, true] {
-        let components = plan_pair(
-            ClassId::CANVAS_RENDERER,
-            renderer_bytes(cull),
-            light.clone(),
-        );
-        let [
-            PlanComponent::CanvasRenderer {
-                cull_transparent_mesh,
-            },
-            PlanComponent::Light { .. },
-        ] = &components[..]
-        else {
-            panic!("the panel has a renderer and a light: {components:?}")
-        };
-        assert_eq!(*cull_transparent_mesh, cull);
-    }
-}
-
-#[test]
-fn a_planned_canvas_renderer_serializes_flat() {
-    let light = light_bytes(0, 0, null(), null());
-    let components = plan_pair(ClassId::CANVAS_RENDERER, renderer_bytes(true), light);
-    assert_eq!(
-        serde_json::to_value(&components[0]).unwrap(),
-        json!({"type": "CanvasRenderer", "cull_transparent_mesh": true})
-    );
 }

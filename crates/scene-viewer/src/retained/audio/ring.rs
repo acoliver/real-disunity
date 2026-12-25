@@ -6,6 +6,18 @@ use std::sync::{
 pub(super) const CAPACITY: usize = 2048;
 pub(super) const BLOCK: usize = 128;
 
+// Every count of queued frames is at most `CAPACITY`, so its low 16 bits hold it exactly.
+const _: () = assert!(CAPACITY <= u16::MAX as usize);
+
+fn frame_count(frames: u64) -> usize {
+    let [low, high, ..] = frames.to_le_bytes();
+    usize::from(u16::from_le_bytes([low, high]))
+}
+
+fn slot_index(cursor: u64) -> usize {
+    frame_count(cursor % CAPACITY as u64)
+}
+
 pub(super) struct Ring {
     samples: Box<[[AtomicU32; 2]]>,
     written: AtomicU64,
@@ -32,14 +44,13 @@ impl Ring {
         self.written.load(Ordering::Acquire)
     }
     pub fn free(&self) -> usize {
-        CAPACITY - usize::try_from(self.written() - self.consumed()).expect("bounded queue")
+        CAPACITY - frame_count(self.written() - self.consumed())
     }
     /// Called only by the mixer worker, with at most `free()` frames.
     pub fn push(&self, frames: &[[f32; 2]]) -> u64 {
         let written = self.written();
         for (offset, frame) in frames.iter().enumerate() {
-            let index =
-                usize::try_from((written + offset as u64) % CAPACITY as u64).expect("ring index");
+            let index = slot_index(written + offset as u64);
             for (target, sample) in self.samples[index].iter().zip(frame) {
                 target.store(sample.to_bits(), Ordering::Relaxed);
             }
@@ -56,7 +67,7 @@ impl Ring {
         let end = self.written.load(Ordering::Acquire);
         for frame in output.chunks_exact_mut(channels) {
             let stereo = if cursor < end && self.running.load(Ordering::Relaxed) {
-                let index = usize::try_from(cursor % CAPACITY as u64).expect("ring index");
+                let index = slot_index(cursor);
                 cursor += 1;
                 self.samples[index]
                     .each_ref()

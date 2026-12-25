@@ -13,7 +13,12 @@ pub(super) struct Wake {
 impl Wake {
     pub fn notify(&self) {
         self.pending.store(true, Ordering::Release);
-        if let Some(waker) = &*self.waker.lock().unwrap() {
+        let waker = self
+            .waker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(waker) = waker {
             waker();
         }
     }
@@ -30,11 +35,16 @@ impl WorkServices {
         self.services.push(Rc::downgrade(service));
     }
     pub(in crate::retained) fn set_waker(&self, waker: Waker) {
-        let mut slot = self.wake.waker.lock().unwrap();
+        let notify = waker.clone();
+        *self
+            .wake
+            .waker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(waker);
+        // Checked after the waker is stored, so a notification from before it is not lost.
         if self.wake.pending.load(Ordering::Acquire) {
-            waker();
+            notify();
         }
-        *slot = Some(waker);
     }
     pub(in crate::retained) fn take_ready(&self) -> bool {
         self.wake.pending.swap(false, Ordering::AcqRel)
@@ -53,7 +63,11 @@ impl WorkServices {
         {
             service.shutdown();
         }
-        *self.wake.waker.lock().unwrap() = None;
+        *self
+            .wake
+            .waker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         self.wake.pending.store(false, Ordering::Release);
     }
 }

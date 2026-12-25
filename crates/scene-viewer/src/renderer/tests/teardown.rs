@@ -1,26 +1,9 @@
 use super::*;
 
-pub(super) fn assert_pending_submission_cleanup(mut renderer: Renderer, window: Arc<Window>) {
-    let window_weak = Arc::downgrade(&window);
-    drop(window);
-    assert!(
-        window_weak.upgrade().is_some(),
-        "the surface keeps its window while it lives"
-    );
-    let admitted = renderer
-        .execution
-        .acquire(
-            &renderer.context,
-            super::super::execution::SurfaceOutput::Drawable,
-        )
-        .unwrap()
-        .expect("native surface must admit a frame");
-    let frame = admitted.output;
-    assert!(frame.presents, "a native surface frame presents");
-    let ready = super::super::execution::ReadyFrame {
-        admission: admitted.admission,
-        frame,
-    };
+fn clear_surface_frame(
+    renderer: &Renderer,
+    ready: &super::super::execution::ReadyFrame,
+) -> wgpu::CommandBuffer {
     let mut encoder = renderer
         .context
         .device()
@@ -43,7 +26,31 @@ pub(super) fn assert_pending_submission_cleanup(mut renderer: Renderer, window: 
             ..Default::default()
         });
     }
-    let commands = encoder.finish();
+    encoder.finish()
+}
+
+pub(super) fn assert_pending_submission_cleanup(mut renderer: Renderer, window: Arc<Window>) {
+    let window_weak = Arc::downgrade(&window);
+    drop(window);
+    assert!(
+        window_weak.upgrade().is_some(),
+        "the surface keeps its window while it lives"
+    );
+    let admitted = renderer
+        .execution
+        .acquire(
+            &renderer.context,
+            super::super::execution::SurfaceOutput::Drawable,
+        )
+        .unwrap()
+        .expect("native surface must admit a frame");
+    let frame = admitted.output;
+    assert!(frame.presents, "a native surface frame presents");
+    let ready = super::super::execution::ReadyFrame {
+        admission: admitted.admission,
+        frame,
+    };
+    let commands = clear_surface_frame(&renderer, &ready);
     let (acknowledged, complete) = std::sync::mpsc::channel();
     let ticket = renderer.execution.surface_mut().submit_with_completion(
         ready,

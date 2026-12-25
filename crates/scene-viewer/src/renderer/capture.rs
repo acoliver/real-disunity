@@ -12,9 +12,9 @@ use crate::retained::CaptureCompletion;
 #[cfg(feature = "test-support")]
 use crate::{DisplayDiagnostic, DisplayDiagnosticError, DisplayDiagnosticSignature};
 use crate::{RenderHost, RetainedCaptureProducts, ViewerError};
-#[cfg(all(test, feature = "test-support", target_os = "linux"))]
-pub(super) use products::DisplayRoute;
 pub(super) use products::Products;
+#[cfg(all(test, feature = "test-support", target_os = "linux"))]
+pub(super) use products::{DisplayRoute, OrdinaryBacking};
 use worldrunner_render_gpu::flight::CompletionTicket;
 
 struct Pending {
@@ -28,40 +28,33 @@ struct Pending {
 }
 
 impl Pending {
-    fn deliver(&self, host: &mut RenderHost, products: RetainedCaptureProducts) {
+    fn deliver(
+        &self,
+        host: &mut RenderHost,
+        products: RetainedCaptureProducts,
+    ) -> Result<(), ViewerError> {
         if !host.captures.accepts_result(self.id) {
             // Cancellation delivery must not publish a second result.
-            return;
+            return Ok(());
         }
-        let sample = self.image.sample(self.completion.frame, 0, &self.ticket);
+        let sample = self.image.sample(self.completion.frame, 0, &self.ticket)?;
         if host.captures.recipes.contains_key(&self.id) {
             host.captures
                 .complete_recipe(self.id, &self.completion, sample, products);
-            return;
+            return Ok(());
         }
-        let image = products.srgb8.expect("plain capture");
+        let image = products
+            .srgb8
+            .ok_or_else(|| ViewerError::Driver("plain capture has no display image".into()))?;
         #[cfg(feature = "test-support")]
         if let Some(display) = &self.image.display {
             display.observe_delivery(&self.ticket);
         }
         #[cfg(feature = "test-support")]
-        let display_diagnostic = self.display_points.map(|points| {
-            let result = self
-                .image
-                .display
-                .as_ref()
-                .expect("plain capture")
-                .srgb8_extent()
-                .ok_or(DisplayDiagnosticError::UnsupportedFormat)
-                .and_then(|extent| DisplayDiagnosticSignature::sample(extent, points, &image));
-            DisplayDiagnostic::new(
-                self.id,
-                self.generation,
-                self.completion.frame,
-                &self.ticket,
-                result,
-            )
-        });
+        let display_diagnostic = self
+            .display_points
+            .map(|points| self.diagnose_display(points, &image))
+            .transpose()?;
         host.captures.complete(
             self.id,
             self.generation,
@@ -71,6 +64,30 @@ impl Pending {
             #[cfg(feature = "test-support")]
             display_diagnostic,
         );
+        Ok(())
+    }
+
+    #[cfg(feature = "test-support")]
+    fn diagnose_display(
+        &self,
+        points: [[u32; 2]; 2],
+        image: &worldrunner_render_scene::offscreen::RgbaImage,
+    ) -> Result<DisplayDiagnostic, ViewerError> {
+        let display =
+            self.image.display.as_ref().ok_or_else(|| {
+                ViewerError::Driver("plain capture has no display readback".into())
+            })?;
+        let result = display
+            .srgb8_extent()
+            .ok_or(DisplayDiagnosticError::UnsupportedFormat)
+            .and_then(|extent| DisplayDiagnosticSignature::sample(extent, points, image));
+        Ok(DisplayDiagnostic::new(
+            self.id,
+            self.generation,
+            self.completion.frame,
+            &self.ticket,
+            result,
+        ))
     }
 }
 
@@ -124,10 +141,7 @@ impl Captures {
         self.frame
     }
     pub(super) fn advance_frame(&mut self) {
-        self.frame = self
-            .frame
-            .checked_add(1)
-            .expect("render frame identity overflow");
+        self.frame += 1;
     }
     pub(super) fn is_pending(&self) -> bool {
         !self.pending.is_empty() || self.active.is_some()
@@ -192,17 +206,16 @@ impl Captures {
     ) -> Result<(), ViewerError> {
         self.advance_frame();
         if let Some((id, mut image)) = image {
-            let index = host
-                .captures
-                .waiting
+            let waiting = &mut host.captures.waiting;
+            let request = waiting
                 .iter()
                 .position(|r| r.0 == id)
-                .expect("capture request");
-            let (_, generation, _) = host
-                .captures
-                .waiting
-                .remove(index)
-                .expect("capture request");
+                .and_then(|index| waiting.remove(index));
+            let Some((_, generation, _)) = request else {
+                return Err(ViewerError::Driver(
+                    "submitted capture request is gone".into(),
+                ));
+            };
             #[cfg(feature = "test-support")]
             let display_points = host.captures.take_display_diagnostic(id);
             // The capture's maps may only be asked for once its frame is on the queue.
@@ -223,19 +236,26 @@ impl Captures {
         Ok(())
     }
 
+    /// Delivers the active accumulated capture once its last sample has been read.
+    fn collect_accumulated(&mut self, host: &mut RenderHost) -> Result<(), ViewerError> {
+        let Some(mut active) = self.active.take() else {
+            return Ok(());
+        };
+        match active.collect(host) {
+            Ok(Some(sample)) => active.finish(host, sample),
+            unfinished => {
+                self.active = Some(active);
+                unfinished.map(|_| ())
+            }
+        }
+    }
+
     pub(super) fn collect(&mut self, host: &mut RenderHost) -> Result<(), ViewerError> {
         if host.captures.waiting.is_empty() && self.active.is_some() {
             self.active = None;
             return Ok(());
         }
-        if let Some(active) = &mut self.active
-            && let Some(sample) = active.collect(host)?
-        {
-            self.active
-                .take()
-                .expect("completed accumulation")
-                .finish(host, sample);
-        }
+        self.collect_accumulated(host)?;
         let mut index = 0;
         #[cfg(any(test, feature = "test-support"))]
         if self.readback_held {
@@ -247,7 +267,7 @@ impl Captures {
                 && let Some(image) = pending.image.try_read()?
             {
                 let pending = self.pending.remove(index);
-                pending.deliver(host, image);
+                pending.deliver(host, image)?;
                 // The map and GPU ticket have both finished before slot reuse.
                 if self.spare.len() < 3
                     && let Some(display) = pending.image.display

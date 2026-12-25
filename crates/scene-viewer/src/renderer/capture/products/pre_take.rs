@@ -20,6 +20,12 @@ pub(in crate::renderer) enum Refusal {
     MappingPending,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Destination {
+    Offscreen,
+    Surface,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct TextureFacts {
     pub viewport: Viewport,
@@ -33,7 +39,7 @@ pub(super) struct TextureFacts {
     pub usage: wgpu::TextureUsages,
     pub capture_matches: bool,
     pub execution_backing_matches: bool,
-    pub surface_present: bool,
+    pub destination: Destination,
     pub view_backing_matches: bool,
 }
 
@@ -71,7 +77,7 @@ pub(super) fn validate(facts: TextureFacts) -> Result<(), Refusal> {
     if !facts.capture_matches {
         return Err(Refusal::CaptureRouteMismatch);
     }
-    if facts.surface_present {
+    if facts.destination == Destination::Surface {
         return Err(Refusal::SurfaceFrame);
     }
     if !facts.execution_backing_matches || !facts.view_backing_matches {
@@ -110,7 +116,7 @@ pub(super) fn validate_state(state: ProductState) -> Result<(), Refusal> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ProductState, Refusal, TextureFacts, validate, validate_state};
+    use super::{Destination, ProductState, Refusal, TextureFacts, validate, validate_state};
     use crate::renderer::Viewport;
 
     const EXPECTED: Viewport = Viewport {
@@ -134,7 +140,7 @@ mod tests {
             usage: USAGE,
             capture_matches: true,
             execution_backing_matches: true,
-            surface_present: false,
+            destination: Destination::Offscreen,
             view_backing_matches: true,
         }
     }
@@ -207,8 +213,8 @@ mod tests {
         ]
     }
 
-    /// Sample count, usage, route and backing cases of the original display texture roster.
-    fn original_display_sampling_route_and_backing_cases()
+    /// Sample count, usage and route cases of the original display texture roster.
+    fn original_display_sampling_and_route_cases()
     -> Vec<(&'static str, TextureFacts, Option<Refusal>)> {
         vec![
             (
@@ -252,6 +258,12 @@ mod tests {
                 },
                 Some(Refusal::WrongRouteFormat),
             ),
+        ]
+    }
+
+    /// Backing and surface cases of the original display texture roster.
+    fn original_display_backing_cases() -> Vec<(&'static str, TextureFacts, Option<Refusal>)> {
+        vec![
             (
                 "API projection: alternate equal-descriptor backing rejected",
                 TextureFacts {
@@ -271,7 +283,7 @@ mod tests {
             (
                 "API projection: surface frame rejected",
                 TextureFacts {
-                    surface_present: true,
+                    destination: Destination::Surface,
                     ..valid_texture()
                 },
                 Some(Refusal::SurfaceFrame),
@@ -283,7 +295,8 @@ mod tests {
     fn original_display_texture_roster() {
         let cases = original_display_extent_and_shape_cases()
             .into_iter()
-            .chain(original_display_sampling_route_and_backing_cases());
+            .chain(original_display_sampling_and_route_cases())
+            .chain(original_display_backing_cases());
         for (name, facts, expected_refusal) in cases {
             assert_eq!(
                 validate(facts),

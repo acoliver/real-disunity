@@ -13,6 +13,8 @@
 //! A scheduler thread that has run is saved where it stopped: its frames, locals and closures,
 //! so it continues in the middle of its function after a restore. A thread that has not run yet
 //! is saved as the function it was spawned with, which may be a closure, and its arguments.
+//! A wait that was woken and has not run yet is saved with the values it resumes with, so it
+//! resumes once with them after a restore.
 //! Finished coroutines are saved as finished, and a suspended coroutine that a thread or the
 //! data holds is saved where it stopped.
 
@@ -41,6 +43,10 @@ pub struct SavedThread {
     /// arguments are roots of the graph. A thread that had run has `None`; its coroutines are
     /// the graph's captured threads, in the order of the threads that have run.
     pub start: Option<usize>,
+    /// For a wait that was woken and has not run, how many values it resumes with. The values
+    /// are roots of the graph, so they keep nil positions and the identity of shared tables.
+    #[serde(default)]
+    pub woken: Option<usize>,
 }
 
 /// How a saved thread is scheduled besides when it wakes: its clock, the wait it is in, the
@@ -94,11 +100,6 @@ impl GameScripts {
             let scheduler = crate::error::lock(self.scheduler(), "scheduler")?;
             if scheduler.is_running() {
                 return Err(refused("cannot save from inside a scheduler thread".into()));
-            }
-            if !scheduler.is_saveable() {
-                return Err(refused(
-                    "cannot save a wait that was woken and has not run".into(),
-                ));
             }
             if options.persisted.is_none() && !scheduler.is_plain() {
                 return Err(refused(
@@ -213,6 +214,12 @@ fn thread_starts(
         if start.is_none() {
             running.push(record.thread.clone());
         }
+        let woken = record.woken.as_ref().map(|resume| {
+            for (n, value) in resume.iter().enumerate() {
+                values.push((woken_root(index, n + 1), value.clone()));
+            }
+            resume.len()
+        });
         threads.push(SavedThread {
             wake: match record.wake {
                 Wake::NextAdvance => SavedWake::NextAdvance,
@@ -220,6 +227,7 @@ fn thread_starts(
                 Wake::UntilWoken => SavedWake::UntilWoken,
             },
             start,
+            woken,
         });
     }
     (threads, running)
@@ -255,6 +263,9 @@ fn scheduled_threads(
             start,
             wake: wake_of(saved.wake),
             schedule: schedule.clone(),
+            woken: saved
+                .woken
+                .map(|count| root_values(roots, |n| woken_root(index, n), count)),
         });
     }
     Ok(scheduled)
@@ -294,6 +305,12 @@ fn argument_root(index: usize, n: usize) -> String {
     format!("scheduler thread {index} argument {n}")
 }
 
+/// The name of the root that holds value `n` (from 1) a woken wait of thread `index` resumes
+/// with.
+fn woken_root(index: usize, n: usize) -> String {
+    format!("scheduler thread {index} woken {n}")
+}
+
 fn is_start_root(name: &str) -> bool {
     name.starts_with("scheduler thread ")
 }
@@ -310,10 +327,25 @@ fn start_of(
             "thread {index}'s function is not a function in this state"
         )));
     };
-    let args = (1..=count)
-        .map(|n| find(argument_root(index, n)).cloned().unwrap_or(Value::Nil))
-        .collect();
+    let args = root_values(roots, |n| argument_root(index, n), count);
     Ok((function.clone(), args))
+}
+
+/// Values 1 to `count` of the roots `name` names; a nil value has no root.
+fn root_values(
+    roots: &[(String, Value)],
+    name: impl Fn(usize) -> String,
+    count: usize,
+) -> MultiValue {
+    (1..=count)
+        .map(|n| {
+            let root = name(n);
+            roots
+                .iter()
+                .find(|(other, _)| *other == root)
+                .map_or(Value::Nil, |(_, value)| value.clone())
+        })
+        .collect()
 }
 
 fn set_root(lua: &Lua, root: &str, value: Value) -> Result<(), ScriptError> {

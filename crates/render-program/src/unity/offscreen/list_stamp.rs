@@ -3,8 +3,8 @@
 //!
 //! The stamp holds equal copies of the list, the globals in force, each draw's renderer and
 //! material, and the revisions of the textures and meshes they name, and the program each draw
-//! used. The globals and materials are copied once for a build. Exact value equality is shared
-//! across lists; each list checks its own global reads when exact equality fails.
+//! used. The globals and materials are copied once for a build. Equal nonzero revisions mean equal
+//! content; when they differ, each list checks the values it reads.
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeMap, BTreeSet};
@@ -59,13 +59,13 @@ impl Interned {
         Arc::clone(copy)
     }
 
-    /// The build's copy of the frame's material, which is `held` when that has the same values.
+    /// The build's copy of the frame's material, which is `held` when that has the same revision.
     fn material_like(&mut self, frame: &Material, held: Option<&Arc<Material>>) -> Arc<Material> {
         if let Some(copy) = self.materials.get(&address(frame)) {
             return Arc::clone(copy);
         }
         let copy = match held {
-            Some(held) if self.agrees(&**held, frame, same_material) => Arc::clone(held),
+            Some(held) if held.revision != 0 && held.revision == frame.revision => Arc::clone(held),
             _ => Arc::new(frame.clone()),
         };
         self.materials.insert(address(frame), Arc::clone(&copy));
@@ -94,22 +94,6 @@ impl Interned {
         self.diffs.insert(key, Arc::clone(&diff));
         diff
     }
-}
-
-/// Whether two global states are equal, comparing every property value by its bits.
-fn same_globals(a: &GlobalState, b: &GlobalState) -> bool {
-    a.keywords == b.keywords && a.values.same_bits(&b.values)
-}
-
-/// Whether two materials are equal, comparing every property value by its bits.
-fn same_material(a: &Material, b: &Material) -> bool {
-    (a.revision != 0 && a.revision == b.revision)
-        || (a.shader == b.shader
-            && a.keywords == b.keywords
-            && a.render_queue == b.render_queue
-            && a.properties.same_bits(&b.properties)
-            && a.fallback.same_bits(&b.fallback)
-            && a.below_globals.same_bits(&b.below_globals))
 }
 
 fn same_slot_blocks(
@@ -484,7 +468,7 @@ impl ListStamp {
                 return Err(StampMismatch::List(ListMismatch::Values));
             }
         }
-        let change = if memo.agrees(&*self.globals, globals, same_globals) {
+        let change = if self.globals.revision != 0 && self.globals.revision == globals.revision {
             ReadChange::Same
         } else {
             self.global_reads.compare(memo, &self.globals, globals)
@@ -492,7 +476,7 @@ impl ListStamp {
         if change == ReadChange::Differs {
             return Err(StampMismatch::Globals);
         }
-        self.validate_rest(env, memo, (record, list), &mut changed, &moves)
+        self.validate_rest(env, (record, list), &mut changed, &moves)
             .map_err(|why| {
                 if change == ReadChange::Constants {
                     StampMismatch::Globals
@@ -515,7 +499,6 @@ impl ListStamp {
     fn validate_rest(
         &self,
         env: &Env<'_>,
-        memo: &mut Interned,
         (record, list): (&Record, &super::frame::DrawList),
         changed: &mut Changed,
         moves: &MaterialMoves,
@@ -526,7 +509,7 @@ impl ListStamp {
         if self.record != RecordKey::read(env.textures, env.frame, record) {
             return Err(StampMismatch::Record);
         }
-        if !(self.draws_match(env, memo, list, changed, moves) && self.reads_changes(changed)) {
+        if !(self.draws_match(env, list, changed, moves) && self.reads_changes(changed)) {
             return Err(StampMismatch::Draws);
         }
         if !self.world_matches(env) {
@@ -575,7 +558,6 @@ impl ListStamp {
     fn draws_match(
         &self,
         env: &Env<'_>,
-        memo: &mut Interned,
         list: &super::frame::DrawList,
         changed: &mut Changed,
         moves: &MaterialMoves,
@@ -589,7 +571,7 @@ impl ListStamp {
                 (None, None) => true,
                 (Some((id, held)), Some((now, frame))) => {
                     (*id == now || moves.to(*id) == Some(now))
-                        && (memo.agrees(&**held, frame, same_material)
+                        && ((held.revision != 0 && held.revision == frame.revision)
                             || changed.material(held, frame))
                 }
                 _ => false,

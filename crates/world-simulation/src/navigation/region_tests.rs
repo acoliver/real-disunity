@@ -122,6 +122,58 @@ fn partial_ties_take_the_lower_cost_and_then_the_lower_index() {
 }
 
 #[test]
+fn usable_links_preserve_the_octile_estimate_and_open_grid_work_bound() {
+    let grid = grid(30, 30, &[1; 900]);
+    let start = [0, 0];
+    let goal = [29, 29];
+    let baseline = search(&grid, &query(start, goal)).unwrap();
+    let mut linked = grid.clone();
+    linked
+        .add_link(NavLink {
+            cost: 41_006,
+            ..link([0, 29], [29, 0], 0, 1)
+        })
+        .unwrap();
+    let result = search(&linked, &query(start, goal)).unwrap();
+    assert_eq!(result.path.unwrap().cost, baseline.path.unwrap().cost);
+    assert!(result.expanded_nodes <= 60, "{}", result.expanded_nodes);
+}
+
+#[test]
+fn cheaper_link_elsewhere_keeps_the_open_grid_estimate() {
+    let grid = grid(30, 30, &[1; 900]);
+    let mut linked = grid.clone();
+    linked
+        .add_link(NavLink {
+            cost: 4_010,
+            ..link([0, 29], [4, 27], 0, 1)
+        })
+        .unwrap();
+    let result = search(&linked, &query([0, 0], [29, 29])).unwrap();
+    assert_eq!(result.path.unwrap().cost, 29 * 1414);
+    assert!(result.expanded_nodes <= 400, "{}", result.expanded_nodes);
+}
+
+#[test]
+fn usable_link_keeps_a_wall_detour_inside_the_node_budget() {
+    let mut costs = vec![1; 220 * 220];
+    for y in 104..=116 {
+        costs[y * 220 + 110] = 0;
+    }
+    let mut grid = grid(220, 220, &costs);
+    grid.add_link(NavLink {
+        cost: 309_666,
+        ..link([0, 219], [219, 0], 0, 1)
+    })
+    .unwrap();
+    let mut request = query([10, 110], [210, 110]);
+    request.profile.node_budget = 40_000;
+    let result = search(&grid, &request).unwrap();
+    assert_eq!(result.status, SearchStatus::Found);
+    assert!(result.expanded_nodes <= 40_000);
+}
+
+#[test]
 fn an_open_grid_expands_little_more_than_the_diagonal() {
     let mut grid = grid(30, 30, &[1; 900]);
     let mut across = query([0, 0], [29, 29]);
@@ -169,6 +221,146 @@ fn mixed_area_costs_and_masked_links_match_the_independent_reference() {
     }
     assert!((10..60).contains(&found), "{found} of 60 reachable");
 }
+
+#[test]
+fn octile_link_factors_match_reference_for_area_costs_goals_and_blocked_ends() {
+    for factor in 1..=3u32 {
+        let mut costs = vec![2; 12 * 8];
+        costs[3 * 12 + 6] = 0;
+        costs[4 * 12 + 6] = 0;
+        let mut grid = grid(12, 8, &costs);
+        let mut profile = NavProfile::default();
+        profile.area_costs.fill(factor);
+        profile.link_mask = 1;
+        let main_cost = u64::from(factor) * 8_070;
+        grid.add_link(NavLink {
+            cost: main_cost,
+            blocked_ends: true,
+            ..link([1, 1], [7, 6], 0, 1)
+        })
+        .unwrap();
+        grid.add_link(link([0, 0], [11, 7], 1, 2)).unwrap();
+        grid.add_link(link([10, 0], [10, 0], 0, 3)).unwrap();
+        for goals in [vec![[7, 6]], vec![[11, 7], [7, 6]], vec![[0, 7], [7, 6]]] {
+            let request = NavQuery {
+                start: [1, 1],
+                goals,
+                profile: profile.clone(),
+                circle: None,
+                partial: false,
+            };
+            let result = search(&grid, &request).unwrap();
+            assert_eq!(
+                result.path.map(|path| path.cost),
+                reference_cost(&grid, &request),
+                "factor {factor}, goals {:?}",
+                request.goals
+            );
+        }
+    }
+}
+
+fn ground_cost(from: [i32; 2], to: [i32; 2]) -> u64 {
+    let [dx, dy] = [0, 1].map(|axis| u64::from(from[axis].abs_diff(to[axis])));
+    let diagonal = dx.min(dy);
+    diagonal * 1414 + dx.abs_diff(dy) * 1000
+}
+
+/// Every link costs one to three times the octile distance it covers, so the estimate stays above 0.
+#[test]
+fn generated_links_no_cheaper_than_the_ground_match_the_reference() {
+    let mut state = 11u64;
+    let mut next = |bound: u64| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        (state >> 33) % bound
+    };
+    let (mut found, mut linked) = (0, 0);
+    for case in 0..400 {
+        let mut costs: Vec<u8> = (0..81).map(|_| u8::try_from(next(4)).unwrap()).collect();
+        costs[0] = 1;
+        let mut grid = grid(9, 9, &costs);
+        let mut tile = || [0; 2].map(|_: i32| i32::try_from(next(9)).unwrap());
+        let ends: Vec<_> = (0..20).map(|_| (tile(), tile())).collect();
+        let goals = vec![tile(), tile()];
+        for (owner, (from, to)) in (0..).zip(ends) {
+            let distance = ground_cost(from, to);
+            grid.add_link(NavLink {
+                cost: distance.max(1) * (1 + next(3)),
+                blocked_ends: next(2) == 0,
+                ..link(from, to, u8::try_from(next(2)).unwrap(), owner)
+            })
+            .unwrap();
+        }
+        let mut request = query([0, 0], goals[0]);
+        request.goals = goals;
+        request.profile.link_mask = 1;
+        request.profile.area_costs[2] = 2;
+        request.profile.area_costs[3] = 3;
+        let path = search(&grid, &request).unwrap().path;
+        linked += usize::from(path.as_ref().is_some_and(|path| !path.links.is_empty()));
+        found += usize::from(path.is_some());
+        let expected = reference_cost(&grid, &request);
+        assert_eq!(path.map(|path| path.cost), expected, "case {case}");
+    }
+    assert!(
+        found > 100 && linked > 20,
+        "{found} found, {linked} by link"
+    );
+}
+
+/// Link costs from 1 to three times the octile distance still match the reference search.
+#[test]
+fn generated_links_with_cheap_costs_match_the_reference() {
+    let mut state = 11u64;
+    let mut next = |bound: u64| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        (state >> 33) % bound
+    };
+    let (mut found, mut linked, mut cheap_linked) = (0, 0, 0);
+    for case in 0..400 {
+        let mut costs: Vec<u8> = (0..81).map(|_| u8::try_from(next(4)).unwrap()).collect();
+        costs[0] = 1;
+        let mut grid = grid(9, 9, &costs);
+        let mut tile = || [0; 2].map(|_: i32| i32::try_from(next(9)).unwrap());
+        let ends: Vec<_> = (0..20).map(|_| (tile(), tile())).collect();
+        let goals = vec![tile(), tile()];
+        for (owner, (from, to)) in (0..).zip(ends) {
+            let distance = ground_cost(from, to);
+            grid.add_link(NavLink {
+                cost: (distance * next(13) / 4).max(1),
+                blocked_ends: next(2) == 0,
+                ..link(from, to, u8::try_from(next(2)).unwrap(), owner)
+            })
+            .unwrap();
+        }
+        let mut request = query([0, 0], goals[0]);
+        request.goals = goals;
+        request.profile.link_mask = 1;
+        request.profile.area_costs[2] = 2;
+        request.profile.area_costs[3] = 3;
+        let path = search(&grid, &request).unwrap().path;
+        let expected = reference_cost(&grid, &request);
+        assert_eq!(path.as_ref().map(|path| path.cost), expected, "case {case}");
+        if let Some(path) = &path {
+            found += 1;
+            let uses_link = !path.links.is_empty();
+            linked += usize::from(uses_link);
+            cheap_linked += usize::from(path.links.iter().any(|used| {
+                let distance = ground_cost(used.link.from, used.link.to);
+                distance > 0 && used.link.cost < distance
+            }));
+        }
+    }
+    assert!(
+        found > 300 && linked > 50 && cheap_linked > 30,
+        "{found} found, {linked} by link, {cheap_linked} by cheaper link"
+    );
+}
+
 #[test]
 fn a_blocked_start_that_is_the_goal_is_found() {
     let grid = row(&[0, 0, 1]);

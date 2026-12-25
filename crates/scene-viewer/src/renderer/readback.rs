@@ -133,10 +133,11 @@ impl Capture {
         }
     }
     pub(super) fn try_read(&mut self) -> Result<Option<RgbaImage>, ViewerError> {
-        let Some(mut pixels) = self
-            .readback
-            .try_read_async(self.mapping.as_mut().expect("submitted mapping"))?
-        else {
+        let mapping = self
+            .mapping
+            .as_mut()
+            .ok_or_else(|| ViewerError::Driver("submitted readback mapping is missing".into()))?;
+        let Some(mut pixels) = self.readback.try_read_async(mapping)? else {
             return Ok(None);
         };
         self.mapping = None;

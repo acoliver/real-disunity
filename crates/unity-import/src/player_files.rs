@@ -2,7 +2,7 @@
 //! references between them.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, btree_map::Entry},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -109,24 +109,19 @@ impl WorkerFiles {
     }
 
     pub(crate) fn open_path(&mut self, path: &Path) -> Result<&mut OpenFile, PlayerError> {
-        if !self.open.contains_key(path) {
-            let cached = self
-                .metadata
-                .lock()
-                .expect("shared metadata")
-                .get(path)
-                .cloned();
-            let (file, fresh) = OpenFile::open_with_metadata(path, cached, self.io.clone())?;
-            if let Some(fresh) = fresh {
-                self.metadata
-                    .lock()
-                    .expect("shared metadata")
-                    .entry(path.to_owned())
-                    .or_insert(fresh);
+        match self.open.entry(path.to_owned()) {
+            Entry::Occupied(entry) => Ok(entry.into_mut()),
+            Entry::Vacant(entry) => {
+                let cached = lock_metadata(&self.metadata).get(path).cloned();
+                let (file, fresh) = OpenFile::open_with_metadata(path, cached, self.io.clone())?;
+                if let Some(fresh) = fresh {
+                    lock_metadata(&self.metadata)
+                        .entry(path.to_owned())
+                        .or_insert(fresh);
+                }
+                Ok(entry.insert(file))
             }
-            self.open.insert(path.to_owned(), file);
         }
-        Ok(self.open.get_mut(path).expect("opened above"))
     }
 
     pub(crate) fn script_class(
@@ -199,11 +194,12 @@ impl PlayerFiles {
     }
 
     pub(crate) fn open_path(&mut self, path: &Path) -> Result<&mut OpenFile, PlayerError> {
-        if !self.open.contains_key(path) {
-            let file = OpenFile::open_with_io(path, self.io.clone())?;
-            self.open.insert(path.to_owned(), file);
+        match self.open.entry(path.to_owned()) {
+            Entry::Occupied(entry) => Ok(entry.into_mut()),
+            Entry::Vacant(entry) => {
+                Ok(entry.insert(OpenFile::open_with_io(path, self.io.clone())?))
+            }
         }
-        Ok(self.open.get_mut(path).expect("opened above"))
     }
 
     /// The open file a same-file reference points into.
@@ -279,4 +275,13 @@ impl PlayerFiles {
         file.object(path_id)
             .map_or(0, |object| u64::from(object.size))
     }
+}
+
+fn lock_metadata(
+    metadata: &std::sync::Mutex<BTreeMap<PathBuf, Arc<SerializedFile>>>,
+) -> std::sync::MutexGuard<'_, BTreeMap<PathBuf, Arc<SerializedFile>>> {
+    // Each cache update inserts one complete metadata entry, so poison cannot corrupt entries.
+    metadata
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }

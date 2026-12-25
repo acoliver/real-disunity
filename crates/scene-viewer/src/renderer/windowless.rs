@@ -76,46 +76,37 @@ impl Renderer {
         let options = &options;
         super::shared::validate_scene_device(&context, scene, options.shadows)?;
         let errors = device_errors(context.device(), context.submission());
-        let extents = Extents::new(
+        let Some(extents) = Extents::new(
             options.size,
             context.device().limits().max_texture_dimension_2d,
         )?
-        .expect("validated nonzero extent");
+        else {
+            return Err(ViewerError::InvalidOptions(
+                "windowless renderer requires a nonzero extent",
+            ));
+        };
         let (declared, route) = super::environment::Declared::register(&context, &options.game)?;
-        let mut presentation = super::assembly::configured_presentation(
+        let mut presentation = configured_windowless_presentation(
             &context,
             format,
-            [extents.render, extents.surface],
-            options.frame_profile,
-            scene.effects(),
-            (
-                &crate::presentation::PresentationPolicy {
-                    receiver_gradients: crate::presentation::receiver_reservation(options.shadows),
-                    budget: options.presentation_budget,
-                    capture_pool: crate::CapturePoolPolicy::Fixed(capture_pool),
-                    recipes: true,
-                    game: options.game.clone(),
-                },
-                route,
-            ),
+            extents,
+            scene,
+            options,
+            capture_pool,
+            route,
         )?;
-        let mut streaming = readiness::Streaming::with_shadow_policy(
-            options.shadows,
-            options.frame_profile,
+        let mut streaming = windowless_streaming(
+            options,
             shadow_policy,
+            #[cfg(test)]
+            memory_override,
         );
-        streaming.tiers.policy = options.texture_tiers;
-        #[cfg(test)]
-        {
-            streaming.tiers.memory_override = memory_override;
-        }
-        let resident = super::environment::new_resident(
+        let resident = build_windowless_resident(
             &context,
             scene,
-            options.shadows,
-            options.frame_profile,
+            options,
             &mut presentation,
-            &mut streaming.tiers,
+            &mut streaming,
             declared,
         )?;
         let execution = target::Execution::offscreen(
@@ -164,6 +155,71 @@ pub(super) async fn windowless_context(
     )
     .await?;
     Ok((instance, context))
+}
+
+fn windowless_streaming(
+    options: &crate::ViewerOptions,
+    shadow_policy: Option<crate::CameraShadowPolicy>,
+    #[cfg(test)] memory_override: Option<u64>,
+) -> readiness::Streaming {
+    let mut streaming = readiness::Streaming::with_shadow_policy(
+        options.shadows,
+        options.frame_profile,
+        shadow_policy,
+    );
+    streaming.tiers.policy = options.texture_tiers;
+    #[cfg(test)]
+    {
+        streaming.tiers.memory_override = memory_override;
+    }
+    streaming
+}
+
+fn build_windowless_resident(
+    context: &super::GpuContext,
+    scene: &worldrunner_render_plan::RenderScene,
+    options: &crate::ViewerOptions,
+    presentation: &mut super::Presentation,
+    streaming: &mut readiness::Streaming,
+    declared: Option<super::environment::Declared>,
+) -> Result<super::Resident, ViewerError> {
+    super::environment::new_resident(
+        context,
+        scene,
+        options.shadows,
+        options.frame_profile,
+        presentation,
+        &mut streaming.tiers,
+        declared,
+    )
+}
+
+fn configured_windowless_presentation(
+    context: &super::GpuContext,
+    format: wgpu::TextureFormat,
+    extents: Extents,
+    scene: &worldrunner_render_plan::RenderScene,
+    options: &crate::ViewerOptions,
+    capture_pool: u64,
+    route: Option<worldrunner_render_scene::compositor::RouteHandle>,
+) -> Result<super::Presentation, ViewerError> {
+    super::assembly::configured_presentation(
+        context,
+        format,
+        [extents.render, extents.surface],
+        options.frame_profile,
+        scene.effects(),
+        (
+            &crate::presentation::PresentationPolicy {
+                receiver_gradients: crate::presentation::receiver_reservation(options.shadows),
+                budget: options.presentation_budget,
+                capture_pool: crate::CapturePoolPolicy::Fixed(capture_pool),
+                recipes: true,
+                game: options.game.clone(),
+            },
+            route,
+        ),
+    )
 }
 
 #[cfg(not(test))]

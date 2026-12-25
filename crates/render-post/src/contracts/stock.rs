@@ -118,7 +118,14 @@ impl<'a> Frame<'a> {
             let held = self.held(resource)?;
             let version = held.next(timeline, resource)?;
             let view = held.checked_view(timeline.registry, resource, version)?;
-            let usage = ResourceUse::write(view, UseKind::Copy);
+            // The plan does not say how the commands write, so the texture has to allow one of
+            // the two ways they can.
+            let kind = if view.usage().contains(wgpu::TextureUsages::STORAGE_BINDING) {
+                UseKind::Storage
+            } else {
+                UseKind::Copy
+            };
+            let usage = ResourceUse::write(view, kind);
             validate_use(timeline.registry, (&usage).into(), &mut timeline.textures)?;
             prepared.push(usage);
         }

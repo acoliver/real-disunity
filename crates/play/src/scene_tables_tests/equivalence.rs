@@ -168,6 +168,12 @@ impl World {
     /// Edits the content and says which identities changed, sometimes saying nothing.
     fn edit_content(&mut self) -> Changes {
         let mut changes = Changes::default();
+        self.edit_mesh_content(&mut changes);
+        self.edit_texture_content(&mut changes);
+        changes
+    }
+
+    fn edit_mesh_content(&mut self, changes: &mut Changes) {
         let rng = &mut self.rng;
         for identity in 100..100 + MESHES {
             if rng.chance(8) {
@@ -180,6 +186,10 @@ impl World {
                 changes.meshes.insert(identity);
             }
         }
+    }
+
+    fn edit_texture_content(&mut self, changes: &mut Changes) {
+        let rng = &mut self.rng;
         for identity in 0..=TEXTURES {
             if rng.chance(10) {
                 if self.content.textures.remove(&identity).is_none() {
@@ -200,7 +210,6 @@ impl World {
                 self.content.failed.insert(identity);
             }
         }
-        changes
     }
 
     fn step(&mut self) -> Changes {

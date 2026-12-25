@@ -337,8 +337,11 @@ impl NativeSurface<'_> {
                 config.format,
             ));
         }
+        let texture = target.get_or_insert_with(|| {
+            super::target::texture(self.context.device(), size, config.format)
+        });
         OutputFrame {
-            texture: target.as_ref().expect("offscreen output allocated").clone(),
+            texture: texture.clone(),
             presents: false,
         }
     }
@@ -358,8 +361,10 @@ impl NativeSurface<'_> {
         }) {
             *texture = Some(super::target::texture(self.context.device(), size, format));
         }
+        let texture = texture
+            .get_or_insert_with(|| super::target::texture(self.context.device(), size, format));
         OutputFrame {
-            texture: texture.as_ref().expect("ring output allocated").clone(),
+            texture: texture.clone(),
             presents: true,
         }
     }

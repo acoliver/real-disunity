@@ -135,13 +135,7 @@ fn material_clip_rect_packs_viewport_values_with_or_without_a_span_image() {
     let synthetic = sampling_pass();
     let mut shader = ProgramShader::new(synthetic.shader, synthetic.chunks).unwrap();
     let pass = shader.resolve(&PassSelector::Index(0), &[]).unwrap();
-    let clip = pass
-        .variant
-        .parameters
-        .constant_buffers
-        .iter()
-        .find(|buffer| buffer.name == "Clip")
-        .unwrap();
+    let clip = clip_buffer(&pass.variant.parameters.constant_buffers);
     let available = BTreeSet::from([IMAGE]);
     let refused = BTreeMap::new();
     let mut textures = properties::Textures::new(&snapshot.render_textures, &available, &refused);
@@ -170,26 +164,39 @@ fn material_clip_rect_packs_viewport_values_with_or_without_a_span_image() {
     let packed: Vec<_> = draws
         .into_iter()
         .zip(expected)
-        .map(|(block, (_, has_image))| {
-            let layer = properties::layer(block, &mut textures);
-            let sources = [&layer];
-            let layers = Layers::new(&sources);
-            assert_eq!(
-                layers.texture(MAIN).map(|t| t.texture),
-                if has_image {
-                    ids::stored_texture(IMAGE)
-                } else {
-                    None
-                }
-            );
-            let packed = pack_variant_buffer(clip, &layers.values(), 16).unwrap();
-            let values = std::array::from_fn(|i| {
-                f32::from_le_bytes(packed.bytes[4 * i..4 * i + 4].try_into().unwrap())
-            });
-            (values, packed.missing)
-        })
+        .map(|(block, (_, has_image))| pack_clip_block(block, has_image, clip, &mut textures))
         .collect();
     assert_eq!(packed, expected.map(|(rect, _)| (rect, Vec::new())));
+}
+
+fn clip_buffer(
+    buffers: &[worldrunner_unity_serialized::shader_parameters::ConstantBuffer],
+) -> &worldrunner_unity_serialized::shader_parameters::ConstantBuffer {
+    buffers.iter().find(|buffer| buffer.name == "Clip").unwrap()
+}
+
+fn pack_clip_block(
+    block: &ShaderProperties,
+    has_image: bool,
+    clip: &worldrunner_unity_serialized::shader_parameters::ConstantBuffer,
+    textures: &mut properties::Textures<'_>,
+) -> ([f32; 4], Vec<String>) {
+    let layer = properties::layer(block, textures);
+    let sources = [&layer];
+    let layers = Layers::new(&sources);
+    assert_eq!(
+        layers.texture(MAIN).map(|t| t.texture),
+        if has_image {
+            ids::stored_texture(IMAGE)
+        } else {
+            None
+        }
+    );
+    let packed = pack_variant_buffer(clip, &layers.values(), 16).unwrap();
+    let values = std::array::from_fn(|i| {
+        f32::from_le_bytes(packed.bytes[4 * i..4 * i + 4].try_into().unwrap())
+    });
+    (values, packed.missing)
 }
 
 pub(super) struct SolidImage(pub(super) [u8; 4]);

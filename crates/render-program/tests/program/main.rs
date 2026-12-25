@@ -23,6 +23,7 @@ mod player_struct_block;
 mod player_structs;
 mod ranges;
 mod read_texture;
+mod reflected_layout;
 mod rig;
 mod runtime_census;
 mod state;

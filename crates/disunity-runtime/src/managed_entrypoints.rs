@@ -168,6 +168,16 @@ fn managed_engine_path(executable: std::path::PathBuf) -> std::io::Result<std::p
     }
 }
 
+impl ManagedBridge {
+    pub fn failure(&self) -> String {
+        let mut length = 0;
+        unsafe { (self.error)(std::ptr::null_mut(), 0, &mut length) };
+        let mut bytes = vec![0; length as usize];
+        unsafe { (self.error)(bytes.as_mut_ptr(), length, &mut length) };
+        String::from_utf8(bytes).expect("managed diagnostics are UTF-8")
+    }
+}
+
 #[cfg(test)]
 mod managed_engine_path_tests {
     #[test]
@@ -180,15 +190,5 @@ mod managed_engine_path_tests {
         assert!(!path.to_string_lossy().starts_with(r"\\?\"));
         #[cfg(not(windows))]
         assert_eq!(path, executable.canonicalize().unwrap());
-    }
-}
-
-impl ManagedBridge {
-    pub fn failure(&self) -> String {
-        let mut length = 0;
-        unsafe { (self.error)(std::ptr::null_mut(), 0, &mut length) };
-        let mut bytes = vec![0; length as usize];
-        unsafe { (self.error)(bytes.as_mut_ptr(), length, &mut length) };
-        String::from_utf8(bytes).expect("managed diagnostics are UTF-8")
     }
 }

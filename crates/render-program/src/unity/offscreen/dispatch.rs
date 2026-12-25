@@ -311,25 +311,38 @@ fn append_texture_uses(
     match access {
         AccessMode::Write => uses.push(ResourceUse::write(view.clone(), usage)),
         AccessMode::ReadWrite => uses.push(ResourceUse::read_write(view.clone(), before, usage)),
-        AccessMode::Read => {
-            for (range, version) in read_runs(tracker, view) {
-                let subresource = if &range == view.range() {
-                    view.clone()
-                } else {
-                    let dimension = if range.layers == view.range().layers {
-                        view.dimension()
-                    } else if range.layers.len() == 1 {
-                        wgpu::TextureViewDimension::D2
-                    } else {
-                        wgpu::TextureViewDimension::D2Array
-                    };
-                    tracker.shared_view(key, range, version, Some(dimension))?
-                };
-                uses.push(ResourceUse::read(subresource, usage));
-            }
-        }
+        AccessMode::Read => append_read_uses(tracker, view, usage, key, uses)?,
     }
     Ok(())
+}
+
+fn append_read_uses(
+    tracker: &Tracker,
+    view: &CheckedView,
+    usage: UseKind,
+    key: worldrunner_render_post::contracts::AllocationKey,
+    uses: &mut Vec<ResourceUse>,
+) -> Result<(), ContractError> {
+    for (range, version) in read_runs(tracker, view) {
+        let subresource = if &range == view.range() {
+            view.clone()
+        } else {
+            let dimension = read_dimension(&range, view);
+            tracker.shared_view(key, range, version, Some(dimension))?
+        };
+        uses.push(ResourceUse::read(subresource, usage));
+    }
+    Ok(())
+}
+
+fn read_dimension(range: &TextureRange, view: &CheckedView) -> wgpu::TextureViewDimension {
+    if range.layers == view.range().layers {
+        view.dimension()
+    } else if range.layers.len() == 1 {
+        wgpu::TextureViewDimension::D2
+    } else {
+        wgpu::TextureViewDimension::D2Array
+    }
 }
 
 /// Partition the binding into layer runs, coalescing consecutive whole levels of one version.

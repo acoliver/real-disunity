@@ -69,7 +69,8 @@ impl SplitPolicy {
             width *= multiplier;
             fade = (width - fade) * overlap;
         }
-        let scale = (far - near) / intervals.last().expect("nonzero count").end;
+        let final_interval = intervals.last().ok_or(InvalidFit)?;
+        let scale = (far - near) / final_interval.end;
         for interval in &mut intervals {
             interval.start = near + interval.start * scale;
             interval.end = near + interval.end * scale;
@@ -82,7 +83,7 @@ impl SplitPolicy {
                 return Err(InvalidFit);
             }
         }
-        intervals.last_mut().expect("nonzero count").end = far;
+        intervals.last_mut().ok_or(InvalidFit)?.end = far;
         Ok(intervals)
     }
 }
@@ -124,7 +125,7 @@ impl PerBoundHysteresis {
                     &mut self.near_since,
                     elapsed,
                     delay,
-                ),
+                )?,
                 far: bound(
                     far,
                     next_far,
@@ -132,7 +133,7 @@ impl PerBoundHysteresis {
                     &mut self.far_since,
                     elapsed,
                     delay,
-                ),
+                )?,
             }
         } else {
             self.near_since = None;
@@ -150,17 +151,17 @@ fn bound(
     since: &mut Option<Duration>,
     now: Duration,
     delay: Duration,
-) -> f32 {
+) -> Result<f32, InvalidFit> {
     if !contracts {
         *since = None;
-        return next;
+        return Ok(next);
     }
     let start = *since.get_or_insert(now);
-    if now.checked_sub(start).expect("monotonic elapsed time") >= delay {
+    if now.checked_sub(start).ok_or(InvalidFit)? >= delay {
         *since = None;
-        next
+        Ok(next)
     } else {
-        current
+        Ok(current)
     }
 }
 
@@ -210,6 +211,22 @@ mod tests {
             .is_err()
         );
     }
+    #[test]
+    fn hysteresis_rejects_time_that_moves_backwards() {
+        let mut hysteresis = PerBoundHysteresis::default();
+        let range = DepthRange::Receivers {
+            near: 1.0,
+            far: 20.0,
+        };
+        hysteresis
+            .update(range, Duration::from_secs(2), Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(
+            hysteresis.update(range, Duration::from_secs(1), Duration::from_secs(1)),
+            Err(InvalidFit),
+        );
+    }
+
     #[test]
     fn bounds_have_independent_elapsed_timers_and_expand_immediately() {
         let mut filter = PerBoundHysteresis::default();

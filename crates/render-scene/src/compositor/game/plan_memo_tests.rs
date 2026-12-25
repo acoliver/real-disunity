@@ -467,7 +467,10 @@ fn layer_plan(
         targets.plan_pass(spec, &mut list, &mut views)?
     } else {
         targets
-            .plan_pass_uncached(spec, targets.source_pass(spec, passes)?)?
+            .plan_pass_uncached(
+                spec,
+                &*super::plan_memo::source_for_plan(targets, spec, passes)?,
+            )?
             .place(&mut list, &mut views)?
     };
     Ok((feature, list, super::plan_memo_frame_tests::rows(&ordered)))

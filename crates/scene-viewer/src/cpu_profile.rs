@@ -290,6 +290,38 @@ impl CpuProfile {
         });
     }
 
+    /// Reports this thread's encode counts as one `encode_counters` detail row, taking them so
+    /// each count is reported exactly once. Call once per frame on every thread that admits and
+    /// encodes, so a windowed run carries the render thread's counts as well as the main thread's:
+    /// rows from the render thread land in the update that is current when main merges them,
+    /// because production never tags the render thread's frame. Only taken while the profile
+    /// records, so the counts keep accruing for the next report when it is off.
+    pub fn encode_counters() {
+        Self::detail("encode_counters", || {
+            let stats = worldrunner_render_post::contracts::take_encode_stats();
+            format!(
+                concat!(
+                    "operations_validated={} operations_reused={} draws_validated={} ",
+                    "draws_fresh_checked={} draws_packet_reused={} draws_recorded={} ",
+                    "bundles_built={} bundles_executed={} passes_begun={} ",
+                    "draw_ops_fresh={} draw_ops_unremembered={} draw_ops_changed={}"
+                ),
+                stats.operations_validated,
+                stats.operations_reused,
+                stats.draws_validated,
+                stats.draws_fresh_checked,
+                stats.draws_packet_reused,
+                stats.draws_recorded,
+                stats.bundles_built,
+                stats.bundles_executed,
+                stats.passes_begun,
+                stats.draw_ops_fresh,
+                stats.draw_ops_unremembered,
+                stats.draw_ops_changed,
+            )
+        });
+    }
+
     /// Stop collection and return retained rows and the count omitted at the bound.
     pub fn finish(self) -> (Vec<CpuSpan>, u64) {
         ACTIVE.with_borrow_mut(|active| {
@@ -713,6 +745,56 @@ mod tests {
             CpuProfile::complete_update();
         }
         drop(profile);
+    }
+
+    #[test]
+    fn the_encode_counters_report_carries_each_count_once_and_resets() {
+        use worldrunner_render_post::contracts::{
+            EncodeStats, encode_stats::seed as seed_encode_stats, take_encode_stats,
+        };
+        take_encode_stats();
+        let profile = CpuProfile::begin().unwrap();
+        seed_encode_stats(EncodeStats {
+            operations_validated: 1,
+            operations_reused: 2,
+            draws_validated: 3,
+            draws_fresh_checked: 4,
+            draws_packet_reused: 5,
+            draws_recorded: 6,
+            bundles_built: 7,
+            bundles_executed: 8,
+            passes_begun: 9,
+            draw_ops_fresh: 10,
+            draw_ops_unremembered: 11,
+            draw_ops_changed: 12,
+        });
+        CpuProfile::encode_counters();
+        CpuProfile::encode_counters();
+        let (rows, dropped) = profile.finish();
+        assert_eq!(dropped, 0);
+        let groups: Vec<_> = rows
+            .iter()
+            .filter(|row| row.stage == "encode_counters")
+            .collect();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(
+            groups[0].detail.as_deref(),
+            Some(concat!(
+                "operations_validated=1 operations_reused=2 draws_validated=3 ",
+                "draws_fresh_checked=4 draws_packet_reused=5 draws_recorded=6 ",
+                "bundles_built=7 bundles_executed=8 passes_begun=9 ",
+                "draw_ops_fresh=10 draw_ops_unremembered=11 draw_ops_changed=12"
+            ))
+        );
+        assert_eq!(
+            groups[1].detail.as_deref(),
+            Some(concat!(
+                "operations_validated=0 operations_reused=0 draws_validated=0 ",
+                "draws_fresh_checked=0 draws_packet_reused=0 draws_recorded=0 ",
+                "bundles_built=0 bundles_executed=0 passes_begun=0 ",
+                "draw_ops_fresh=0 draw_ops_unremembered=0 draw_ops_changed=0"
+            ))
+        );
     }
 
     #[test]

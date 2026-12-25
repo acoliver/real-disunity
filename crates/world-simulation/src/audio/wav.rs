@@ -1,4 +1,5 @@
-use super::{AudioError, MAX_WAV_BYTES, validate_rate};
+use super::{AudioError, MAX_WAV_BYTES, Pitch, validate_rate};
+use crate::TimeSpan;
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -39,6 +40,26 @@ impl Clip {
     }
     pub fn samples(&self) -> &[[f32; 2]] {
         &self.samples
+    }
+    /// Exact playing time of a voice of this clip from `start_frame` at `pitch`, whatever the
+    /// output rate. A voice consumes `step` source frames per second, so this is
+    /// `(len - start_frame) / step` seconds; a mixer rounds it up to whole output frames.
+    pub fn duration(&self, pitch: Pitch, start_frame: u64) -> Result<TimeSpan, AudioError> {
+        let step = self.step(pitch, start_frame)?;
+        let remaining = self.samples.len() as u64 - start_frame;
+        Ok(TimeSpan::new(remaining, step)?)
+    }
+    /// Phase units a voice advances per output frame, where one source frame is `output_rate`
+    /// units. Refuses a pitch that would never advance the clip and a start at or past its end.
+    pub(super) fn step(&self, pitch: Pitch, start_frame: u64) -> Result<u64, AudioError> {
+        let step = (u64::from(self.rate) * u64::from(pitch.units())) >> 16;
+        if step == 0 {
+            return Err(AudioError::InvalidPitch);
+        }
+        if start_frame >= self.samples.len() as u64 {
+            return Err(AudioError::StartBeyondEnd);
+        }
+        Ok(step)
     }
 }
 

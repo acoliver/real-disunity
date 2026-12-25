@@ -119,6 +119,8 @@ pub(super) struct Seen {
     pub(super) refusals: Vec<FrameSceneMeshError>,
     /// Per frame and body, whether the lent water normal map is the resident texture.
     pub(super) water: Vec<Result<bool, FrameWaterNormalError>>,
+    /// The default view the scene view cache lent for body 0 in each frame.
+    pub(super) water_normal_views: Vec<Result<wgpu::TextureView, FrameWaterNormalError>>,
     pub(super) lent: Vec<String>,
     /// What a depth-prefix feature was answered for a terrain material array.
     pub(super) terrain: Vec<String>,
@@ -263,6 +265,9 @@ impl GameFeatureFactory for LentGame {
             point,
             seen: self.seen.clone(),
             draw: parking_lot::RwLock::new(None),
+            normal_cache: std::sync::Mutex::new(
+                worldrunner_render_scene::compositor::SceneViewCache::default(),
+            ),
         }))))
     }
 }
@@ -278,6 +283,7 @@ struct Parts {
     point: worldrunner_render_scene::compositor::GameSampler,
     seen: Shared,
     draw: parking_lot::RwLock<Option<PreparedProgramDraw>>,
+    normal_cache: std::sync::Mutex<worldrunner_render_scene::compositor::SceneViewCache>,
 }
 
 #[derive(Clone)]
@@ -420,6 +426,14 @@ impl Game {
             })
             .collect::<Vec<_>>();
         parts.seen.lock().unwrap().water.extend(found);
+        let mut cache = parts.normal_cache.lock().unwrap();
+        let view = cache
+            .water_normal(&textures, 0, semantic("lent.water"))
+            .map(|lent| match lent.resource {
+                ImportedResource::Texture(texture) => texture.view,
+                _ => panic!("a texture import"),
+            });
+        parts.seen.lock().unwrap().water_normal_views.push(view);
         Ok(())
     }
 

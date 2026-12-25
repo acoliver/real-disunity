@@ -118,3 +118,71 @@ fn the_depth_prefix_readers_follow_the_games_passes_after_the_prepass() {
         Ok(())
     );
 }
+
+/// The engine G-buffer pass of a deferred route, which loads and writes the prefix's normals
+/// and depth like a game pass after the prepass.
+fn gbuffer() -> PassDeclaration {
+    let mut pass = PassDeclaration::new(PassSlot::DeferredGbuffer);
+    pass.color = Some(normals(AttachmentLoad::Load));
+    pass.depth = Some(depth(AttachmentLoad::Load, false));
+    pass
+}
+
+/// The engine lighting pass of a deferred route, which writes the scene colour Opaque loads.
+fn lighting() -> PassDeclaration {
+    let mut pass = PassDeclaration::new(PassSlot::DeferredLighting);
+    pass.color = Some(attachment(
+        AttachmentLoad::ClearColor(wgpu::Color::BLACK),
+        wgpu::StoreOp::Store,
+    ));
+    pass
+}
+
+#[test]
+fn the_deferred_gbuffer_is_part_of_the_depth_prefix() {
+    assert_eq!(
+        validate_stock_order(&[prepass(), gbuffer(), game_writer(0), opaque()], &[]),
+        Err(FrameError::StockOrder {
+            pass: PassEntry::new(PassSlot::DeferredGbuffer),
+            needs: PassEntry::nth(AFTER_PREPASS, 0),
+        })
+    );
+    assert_eq!(
+        validate_stock_order(&[prepass(), pyramid(), gbuffer(), opaque()], &[]),
+        Err(FrameError::StockOrder {
+            pass: PassEntry::new(PassSlot::DepthPyramid(0)),
+            needs: PassEntry::new(PassSlot::DeferredGbuffer),
+        })
+    );
+    assert_eq!(
+        validate_stock_order(
+            &[prepass(), game_writer(0), gbuffer(), pyramid(), opaque()],
+            &[]
+        ),
+        Ok(())
+    );
+}
+
+#[test]
+fn opaque_follows_the_deferred_lighting() {
+    let mut opaque = opaque();
+    opaque.color.as_mut().unwrap().load = AttachmentLoad::Load;
+    assert_eq!(
+        validate_stock_order(&[prepass(), gbuffer(), opaque.clone(), lighting()], &[]),
+        Err(FrameError::StockOrder {
+            pass: PassEntry::new(PassSlot::Opaque),
+            needs: PassEntry::new(PassSlot::DeferredLighting),
+        })
+    );
+    assert_eq!(
+        validate_stock_order(&[prepass(), lighting(), gbuffer(), opaque.clone()], &[]),
+        Err(FrameError::StockOrder {
+            pass: PassEntry::new(PassSlot::DeferredLighting),
+            needs: PassEntry::new(PassSlot::DeferredGbuffer),
+        })
+    );
+    assert_eq!(
+        validate_stock_order(&[prepass(), gbuffer(), lighting(), opaque], &[]),
+        Ok(())
+    );
+}

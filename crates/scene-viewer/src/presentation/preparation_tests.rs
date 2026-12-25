@@ -10,6 +10,7 @@ fn source_preparation_cancellation_releases_only_pending_storage() {
         .unwrap();
     let output = prepared(&source(128))
         .resident_allocations()
+        .merged()
         .validate(&limits)
         .unwrap();
     assert!(presentation.scheduler.resident_bytes(&limits).unwrap() > baseline + output);
@@ -100,6 +101,7 @@ pub(crate) fn fixed(
     let cubes = worldrunner_render_scene::draw::source_environment::resident_allocations(scene);
     let stored = prepared(scene)
         .resident_allocations()
+        .merged()
         .validate(&limits)
         .unwrap()
         - cubes.validate(&limits).unwrap();

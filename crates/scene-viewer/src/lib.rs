@@ -45,18 +45,18 @@ pub use start::{SharedGpu, ViewerStart};
 mod world_edits;
 pub(crate) use retained::RenderHost;
 pub use retained::{
-    AudioCommand, AudioError, AudioReply, AudioService, AudioServiceError, AudioStatus,
-    AudioUnavailable, BusConfig, CameraContinuity, CameraShadowPolicy, CancelToken, CaptureJitter,
-    CaptureOutput, CaptureRequestError, ClipHandle, CursorError, CursorGrabMode, DuckingDetector,
-    DuckingRule, EnvelopeMode, ExistingVoices, FirstPresentedDrawableFailure,
-    FirstPresentedDrawableOutcome, FirstPresentedDrawableRequestError, KeyCode, LogicalKey,
-    MAX_HOST_TIMERS, MouseButton, NativeKeyCode, ObjectId, OffscreenOutcome, OffscreenReceipt,
-    PhysicalKey, PickHit, PlaybackOptions, RetainedCaptureObservation, RetainedCaptureOutcome,
-    RetainedCaptureProducts, RetainedCaptureRecipe, RetainedCaptureSample, RetainedDriver,
-    RetainedEvent, RetainedEventHost, RetainedHost, RetainedInput, RetainedPickHit, RetainedTick,
-    RetainedUpdate, SceneObjectEdit, SceneReplacementOutcome, TemporalHistoryReset, TimerError,
-    TimerHandle, VoiceHandle, WheelDelta, WindowControlError, WindowlessRetained, WorkCompletion,
-    WorkFailure, WorkQueue, WorkQueueError, WorkSubmitError, WorkTicket,
+    AudioCapture, AudioCommand, AudioError, AudioReply, AudioService, AudioServiceError,
+    AudioStatus, AudioUnavailable, BusConfig, CameraContinuity, CameraShadowPolicy, CancelToken,
+    CaptureJitter, CaptureOutput, CaptureRequestError, ClipHandle, CursorError, CursorGrabMode,
+    DuckingDetector, DuckingRule, EnvelopeMode, ExistingVoices, FirstPresentedDrawableFailure,
+    FirstPresentedDrawableOutcome, FirstPresentedDrawableRequestError, KeyCode, Listener,
+    LogicalKey, MAX_HOST_TIMERS, MouseButton, NativeKeyCode, ObjectId, OffscreenOutcome,
+    OffscreenReceipt, PhysicalKey, PickHit, Pitch, PlaybackOptions, RetainedCaptureObservation,
+    RetainedCaptureOutcome, RetainedCaptureProducts, RetainedCaptureRecipe, RetainedCaptureSample,
+    RetainedDriver, RetainedEvent, RetainedEventHost, RetainedHost, RetainedInput, RetainedPickHit,
+    RetainedTick, RetainedUpdate, SceneObjectEdit, SceneReplacementOutcome, TemporalHistoryReset,
+    TimerError, TimerHandle, VoiceHandle, WheelDelta, WindowControlError, WindowlessRetained,
+    WorkCompletion, WorkFailure, WorkQueue, WorkQueueError, WorkSubmitError, WorkTicket,
 };
 #[cfg(feature = "test-support")]
 pub use retained::{DisplayDiagnostic, DisplayDiagnosticError, DisplayDiagnosticSignature};
@@ -74,7 +74,9 @@ pub mod entry_observation {
     };
 }
 pub use worldrunner_render_scene::compositor::FrameProfile;
+pub use worldrunner_render_scene::draw::DeferredRoute;
 use worldrunner_render_scene::{CameraPose, shadows::DirectionalShadowSettings};
+pub use worldrunner_render_scene::{GameMaterialProgram, GameMaterialPrograms};
 
 /// Explicit caller-owned desktop presentation settings.
 #[derive(Clone, Debug)]
@@ -131,21 +133,93 @@ pub struct ViewerOptions {
     pub game: GameRendering,
 }
 
+/// What a game registers for a scene's declared vertex formats.
+pub struct DeclaredGameRegistration {
+    /// The material programs that draw the declared formats.
+    pub programs: worldrunner_render_scene::GameMaterialPrograms,
+    /// The deferred route the programs fill, if the game declares one.
+    pub route: Option<worldrunner_render_scene::draw::DeferredRoute>,
+}
+
+/// The game callback that builds its [`DeclaredGameRegistration`] on a renderer's device.
+#[derive(Clone)]
+pub struct DeclaredRegistration(std::sync::Arc<dyn RegistrationCallback + Send + Sync>);
+
+trait RegistrationCallback {
+    fn register(
+        &self,
+        context: &worldrunner_render_scene::device::GpuContext,
+        resources: &worldrunner_render_scene::compositor::GameResources,
+    ) -> Result<DeclaredGameRegistration, String>;
+}
+
+impl<F> RegistrationCallback for F
+where
+    F: Fn(
+        &worldrunner_render_scene::device::GpuContext,
+        &worldrunner_render_scene::compositor::GameResources,
+    ) -> Result<DeclaredGameRegistration, String>,
+{
+    fn register(
+        &self,
+        context: &worldrunner_render_scene::device::GpuContext,
+        resources: &worldrunner_render_scene::compositor::GameResources,
+    ) -> Result<DeclaredGameRegistration, String> {
+        self(context, resources)
+    }
+}
+
+impl DeclaredRegistration {
+    pub fn new(
+        register: impl Fn(
+            &worldrunner_render_scene::device::GpuContext,
+            &worldrunner_render_scene::compositor::GameResources,
+        ) -> Result<DeclaredGameRegistration, String>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        Self(std::sync::Arc::new(register))
+    }
+
+    pub fn register(
+        &self,
+        context: &worldrunner_render_scene::device::GpuContext,
+        resources: &worldrunner_render_scene::compositor::GameResources,
+    ) -> Result<DeclaredGameRegistration, String> {
+        self.0.register(context, resources)
+    }
+}
+
 /// A game's additions to the stock render of a retained scene.
 ///
 /// The viewer registers the inventoried factories on every renderer it builds, at startup and
 /// after every reconfiguration, so the game's passes take part in each frame the viewer draws and
 /// its persistent targets survive replacement. The viewer itself knows nothing of what they draw.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct GameRendering {
     /// The game's feature factories and the targets they declare. A factory that draws the
     /// scene's terrain surface or water itself declares it, and the stock passes then skip it.
     pub passes: worldrunner_render_scene::compositor::GamePasses,
+    /// Registers game material programs and the deferred route for each resident scene.
+    pub declared: Option<DeclaredRegistration>,
+}
+
+impl std::fmt::Debug for GameRendering {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("GameRendering")
+            .field("passes", &self.passes)
+            .field("declared", &self.declared.is_some())
+            .finish()
+    }
 }
 
 /// Startup, presentation or scene rendering failed.
 #[derive(Debug, thiserror::Error)]
 pub enum ViewerError {
+    #[error("declared game registration failed: {0}")]
+    DeclaredRegistration(String),
     #[error("initial content supplier failed: {0}")]
     InitialContent(String),
     #[error("initial scene is unavailable before selected-adapter startup")]

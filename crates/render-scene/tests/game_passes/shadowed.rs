@@ -3,7 +3,7 @@
 //! persistent one, has to be part of the capture's write contract in every frame, including the
 //! ones that read persistent contents an earlier frame left.
 use super::common::{self, texture_binding};
-use super::fixture::{Rig, SCENE_FORMAT, SIZE, quad_scene, view};
+use super::fixture::{Rig, SCENE_FORMAT, SIZE, quad_scene};
 use super::prepared;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_gpu::configuration::AllocationBudget;
@@ -482,6 +482,7 @@ pub(super) fn capture(rig: &mut Rig, scene: &mut ShadowedScene, frame: u64) -> V
 
 /// Captures one frame with the rig's renderer and returns the fit it adopted.
 pub(super) fn capture_fit(rig: &mut Rig, scene: &mut ShadowedScene, frame: u64) -> AdoptedFit {
+    let camera = rig.view();
     let targets = rig.renderer.targets();
     let color =
         AttachmentView::new(ResourceRef::new("scene color"), targets.scene().texture()).unwrap();
@@ -492,7 +493,7 @@ pub(super) fn capture_fit(rig: &mut Rig, scene: &mut ShadowedScene, frame: u64) 
         .encoding()
         .render_depth_fitted(
             &rig.context,
-            &view(SIZE),
+            &camera,
             ColorDepth {
                 color: &color,
                 depth: &depth,

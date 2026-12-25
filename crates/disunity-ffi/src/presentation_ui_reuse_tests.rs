@@ -378,6 +378,59 @@ fn swap_sprite_texture(world: u64, texture: u64) {
 }
 
 #[test]
+fn a_group_change_after_first_frame_takes_full_extraction() {
+    let world = fixture();
+    native_session(world, |native| {
+        let owner = native
+            .published_components()
+            .find_map(|component| {
+                matches!(component.desc, ComponentDesc::Sprite(_)).then_some(component.object)
+            })
+            .unwrap();
+        native
+            .add_component(
+                owner,
+                ComponentDesc::SortingGroup(worldrunner_world_simulation::SortingGroup::default()),
+            )
+            .unwrap();
+    });
+    reset_full_extractions(world);
+    let mut request = base_request();
+    prepare_from_base(world, &mut request);
+    let first_token = request.token;
+    read_rows(world);
+
+    native_session(world, |native| {
+        let group = native
+            .published_components()
+            .find_map(|component| match component.desc {
+                ComponentDesc::SortingGroup(group) => Some((component.handle, group)),
+                _ => None,
+            })
+            .unwrap();
+        native
+            .set_component(
+                group.0,
+                ComponentDesc::SortingGroup(worldrunner_world_simulation::SortingGroup {
+                    sorting_order: 7,
+                    ..group.1
+                }),
+            )
+            .unwrap();
+    });
+    let prior_extractions = full_extractions(world);
+    prepare_from_base(world, &mut request);
+    read_rows(world);
+    assert_eq!(request.status, 2, "the group change reports a new frame");
+    assert_ne!(
+        request.token, first_token,
+        "the stored frame token is replaced"
+    );
+    assert_eq!(full_extractions(world), prior_extractions + 1);
+    crate::store::destroy_world(&mut crate::lock_store(), world).unwrap();
+}
+
+#[test]
 fn a_ui_only_edit_rebuilds_only_the_ui() {
     let world = fixture();
     reset_full_extractions(world);
@@ -413,6 +466,125 @@ fn a_ui_only_edit_rebuilds_only_the_ui() {
         read_rows(world),
         "every exported row equals a fresh full prepare"
     );
+    crate::store::destroy_world(&mut crate::lock_store(), world).unwrap();
+}
+
+fn group_sprite_members(
+    native: &mut worldrunner_world_simulation::World,
+    sprite_object: worldrunner_world_simulation::ObjectHandle,
+    sprite_handle: worldrunner_world_simulation::ComponentHandle,
+    sprite: SpriteRenderer,
+) -> worldrunner_world_simulation::ObjectHandle {
+    let group = native.create_object(ObjectDesc::default()).unwrap();
+    native
+        .add_component(
+            group,
+            ComponentDesc::SortingGroup(worldrunner_world_simulation::SortingGroup::default()),
+        )
+        .unwrap();
+    native
+        .set_parent(sprite_object, Some(group), ParentSpace::KeepLocal)
+        .unwrap();
+    native
+        .set_component(
+            sprite_handle,
+            ComponentDesc::Sprite(SpriteRenderer {
+                sorting_order: 0,
+                color: [1., 0., 0., 1.],
+                ..sprite.clone()
+            }),
+        )
+        .unwrap();
+    let second = native.create_object(ObjectDesc::default()).unwrap();
+    native
+        .set_parent(second, Some(group), ParentSpace::KeepLocal)
+        .unwrap();
+    native
+        .add_component(
+            second,
+            ComponentDesc::Sprite(SpriteRenderer {
+                sorting_order: 10,
+                color: [0., 1., 0., 1.],
+                ..sprite
+            }),
+        )
+        .unwrap();
+    group
+}
+
+fn group_world_sprites_and_canvas(world: u64) {
+    native_session(world, |native| {
+        let (sprite_object, sprite_handle, sprite) = native
+            .published_components()
+            .find_map(|component| match &component.desc {
+                ComponentDesc::Sprite(sprite) => {
+                    Some((component.object, component.handle, sprite.clone()))
+                }
+                _ => None,
+            })
+            .unwrap();
+        let (canvas_object, canvas_handle, canvas) = native
+            .published_components()
+            .find_map(|component| match &component.desc {
+                ComponentDesc::Canvas(canvas) => {
+                    Some((component.object, component.handle, *canvas))
+                }
+                _ => None,
+            })
+            .unwrap();
+        let group = group_sprite_members(native, sprite_object, sprite_handle, sprite);
+        native
+            .set_component(
+                canvas_handle,
+                ComponentDesc::Canvas(Canvas {
+                    mode: CanvasMode::WorldSpace,
+                    sorting_order: 5,
+                    ..canvas
+                }),
+            )
+            .unwrap();
+        native
+            .set_parent(canvas_object, Some(group), ParentSpace::KeepLocal)
+            .unwrap();
+    });
+}
+
+#[test]
+fn ui_only_rebuild_keeps_world_text_between_grouped_sprite_orders() {
+    let world = fixture();
+    group_world_sprites_and_canvas(world);
+    set_text(world, "A");
+    let mut request = base_request();
+    prepare_from_base(world, &mut request);
+    set_text(world, "AB");
+    let base_count = full_extractions(world);
+    prepare_from_base(world, &mut request);
+    let rebuilt = read_rows(world);
+    assert_eq!(
+        full_extractions(world),
+        base_count,
+        "text edit stays UI-only"
+    );
+    let red = rebuilt
+        .quads
+        .iter()
+        .position(|quad| quad.color == [1., 0., 0., 1.])
+        .unwrap();
+    let green = rebuilt
+        .quads
+        .iter()
+        .position(|quad| quad.color == [0., 1., 0., 1.])
+        .unwrap();
+    let text = rebuilt
+        .quads
+        .iter()
+        .position(|quad| quad.overlay == 0 && quad.sorting_order == 5)
+        .unwrap();
+    assert!(red < text && text < green);
+    let mut fresh = base_request();
+    fresh.token = 0;
+    prepare_from_base(world, &mut fresh);
+    assert_eq!(rebuilt, read_rows(world));
     crate::store::destroy_world(&mut crate::lock_store(), world).unwrap();
 }
 

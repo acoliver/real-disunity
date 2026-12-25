@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
@@ -6,14 +8,18 @@ using Disunity.Hosting;
 /// <summary>
 /// A player's native plugin resolution: the search order for a library the runtime's default
 /// probing does not find (the player's <c>Plugins</c> directories, then the engine's substitute,
-/// then nothing), with a recording stand-in for the operating system's loader, and one real
-/// <c>DllImport</c> into the silent Wwise library the engine library's directory holds.
+/// then nothing), including a Mac app bundle's <c>PlugIns</c> and its bundle directories, with a
+/// recording stand-in for the operating system's loader, and one real <c>DllImport</c> into the
+/// silent Wwise library the engine library's directory holds.
 /// </summary>
 internal static class PlayerNativePluginTests
 {
     private const string Wwise = "AkSoundEngine";
     private const string Plug = "Plug";
     private const string Arch = "x86_64";
+    private const string AppleDtd = "http://www.apple.com/DTDs/PropertyList-1.0.dtd";
+    private static readonly string MacData = Path.Combine("Game.app", "Contents", "Resources", "Data");
+    private static readonly string MacPlugIns = Path.Combine("Game.app", "Contents", "PlugIns");
 
     [ManagedTest("PlayerNativePluginTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 69)]
 
@@ -30,6 +36,14 @@ internal static class PlayerNativePluginTests
         ExtraDirectoriesKeepTheirListedOrder();
         ExtraDirectoriesLeaveUnknownNamesUnresolved();
         LoadedGameAssembliesGetTheResolver();
+        MacPlugInsBundlesLoadTheirNamedExecutable();
+        ATrailingSeparatorStillFindsPlugIns();
+        MacPlugInsPlainFilesLoad();
+        MacPlayerDirectoriesKeepTheirOrder();
+        ExtraBundleDirectoriesLoadTheirExecutable();
+        BrokenBundlesFailWithoutTheSubstitute();
+        DataOutsideAnAppBundleIgnoresPlugIns();
+        ThePlistDtdIsNotFetched();
         Console.WriteLine("PASS: player native plugin search order, substitutes and failures");
     }
 
@@ -211,6 +225,140 @@ internal static class PlayerNativePluginTests
         finally { context.Unload(); }
     }
 
+    private static void MacPlugInsBundlesLoadTheirNamedExecutable()
+    {
+        using var scratch = new Scratch(NativePlatform.MacOs, MacData);
+        var same = scratch.Bundle(Path.Combine(MacPlugIns, Wwise + ".bundle"), Wwise);
+        var other = scratch.Bundle(Path.Combine(MacPlugIns, "steam_api.bundle"), "libsteam_api.dylib");
+        var plugins = scratch.Plugins();
+        var assembly = typeof(PlayerNativePluginTests).Assembly;
+        Require(plugins.Resolve(Wwise, assembly, null) == scratch.Loader.Handle(same), "a PlugIns bundle loads its executable");
+        Require(plugins.Resolve("steam_api", assembly, null) == scratch.Loader.Handle(other), "CFBundleExecutable names the file to load");
+        Require(scratch.Lines.Count == 0, "a player-shipped library logs nothing: " + string.Join("|", scratch.Lines));
+    }
+
+    private static void ATrailingSeparatorStillFindsPlugIns()
+    {
+        using var scratch = new Scratch(NativePlatform.MacOs, MacData + Path.DirectorySeparatorChar);
+        var executable = scratch.Bundle(Path.Combine(MacPlugIns, Plug + ".bundle"), Plug);
+        var handle = scratch.Plugins().Resolve(Plug, typeof(PlayerNativePluginTests).Assembly, null);
+        Require(handle != 0 && handle == scratch.Loader.Handle(executable), "a data directory with a trailing separator is in its app bundle");
+    }
+
+    private static void MacPlugInsPlainFilesLoad()
+    {
+        using var scratch = new Scratch(NativePlatform.MacOs, MacData);
+        var bundle = scratch.Touch(Path.Combine(MacPlugIns, "lib_burst_generated.bundle"));
+        var dylib = scratch.Touch(Path.Combine(MacPlugIns, "libPlug.dylib"));
+        var plugins = scratch.Plugins();
+        var assembly = typeof(PlayerNativePluginTests).Assembly;
+        var first = plugins.Resolve("lib_burst_generated", assembly, null);
+        Require(first != 0 && first == scratch.Loader.Handle(bundle), "a bundle that is a file loads as it is");
+        var second = plugins.Resolve(Plug, assembly, null);
+        Require(second != 0 && second == scratch.Loader.Handle(dylib), "a lib*.dylib in PlugIns loads");
+    }
+
+    private static void MacPlayerDirectoriesKeepTheirOrder()
+    {
+        using var scratch = new Scratch(NativePlatform.MacOs, MacData);
+        var data = scratch.Plugin("Plugins", Wwise);
+        var archBundle = Path.Combine(MacPlugIns, Arch, Wwise + ".bundle");
+        var flatBundle = Path.Combine(MacPlugIns, Wwise + ".bundle");
+        var arch = scratch.Bundle(archBundle, Wwise);
+        var flat = scratch.Bundle(flatBundle, Wwise);
+        var substitute = scratch.Substitute();
+        scratch.ExtraPlugin("", Wwise);
+        var assembly = typeof(PlayerNativePluginTests).Assembly;
+        Require(scratch.Plugins().Resolve(Wwise, assembly, null) == scratch.Loader.Handle(data), "the data directory's Plugins comes before PlugIns");
+        File.Delete(data);
+        var second = scratch.Plugins().Resolve(Wwise, assembly, null);
+        Require(second != 0 && second == scratch.Loader.Handle(arch), $"PlugIns/{Arch} comes before PlugIns");
+        Directory.Delete(scratch.Under(archBundle), recursive: true);
+        var third = scratch.Plugins().Resolve(Wwise, assembly, null);
+        Require(third == scratch.Loader.Handle(flat), "PlugIns comes before the substitute and the extra directories");
+        Require(scratch.Lines.Count == 0, "a player-shipped library logs nothing: " + string.Join("|", scratch.Lines));
+        Directory.Delete(scratch.Under(flatBundle), recursive: true);
+        Require(scratch.Plugins().Resolve(Wwise, assembly, null) == scratch.Loader.Handle(substitute), "the substitute follows PlugIns");
+    }
+
+    private static void ExtraBundleDirectoriesLoadTheirExecutable()
+    {
+        using var scratch = new Scratch(NativePlatform.MacOs);
+        var bundle = Path.Combine("extra", Plug + ".bundle");
+        var executable = scratch.Bundle(bundle, "libPlug.dylib");
+        var assembly = typeof(PlayerNativePluginTests).Assembly;
+        var handle = scratch.Plugins().Resolve(Plug, assembly, null);
+        Require(handle != 0 && handle == scratch.Loader.Handle(executable), "an extra directory's bundle loads its executable");
+        Require(scratch.Lines.Count == 1 && scratch.Lines[0].Contains(executable),
+            "one line names the extra executable: " + string.Join("|", scratch.Lines));
+        File.Delete(executable);
+        var error = Expect.Catch<DllNotFoundException>(() => scratch.Plugins().Resolve(Plug, assembly, null), "a broken extra bundle");
+        Require(error.Message.Contains(scratch.Under(bundle)) && error.Message.Contains("does not exist"),
+            "the failure names the bundle and the cause: " + error.Message);
+    }
+
+    private static void BrokenBundlesFailWithoutTheSubstitute()
+    {
+        static string Executable(string name) => $"<key>CFBundleExecutable</key><string>{name}</string>";
+        // Info.plist's entries (null for no Info.plist), the file under Contents/MacOS and the cause the failure names.
+        var cases = new (string? Entries, string Binary, string Cause)[]
+        {
+            (null, Wwise, "no Contents/Info.plist"),
+            ("<key>CFBundleExecutable</key><string>", Wwise, "cannot be read"),
+            ($"<key>CFBundleName</key><string>{Wwise}</string>", Wwise, "no CFBundleExecutable"),
+            ("<key>CFBundleExecutable</key><true/>", Wwise, "no CFBundleExecutable"),
+            (Executable("sub/Exe"), "sub/Exe", "is not a file name"),
+            (Executable("sub\\Exe"), "sub\\Exe", "is not a file name"),
+            (Executable("Exe..old"), "Exe..old", "is not a file name"),
+            (Executable("Absent"), Wwise, "does not exist"),
+        };
+        foreach (var (entries, binary, cause) in cases)
+        {
+            using var scratch = new Scratch(NativePlatform.MacOs, MacData);
+            var bundle = Path.Combine(MacPlugIns, Wwise + ".bundle");
+            scratch.Touch(Path.Combine(bundle, "Contents", "MacOS", binary));
+            if (entries is not null) scratch.Plist(bundle, entries);
+            scratch.Substitute();
+            var error = Expect.Catch<DllNotFoundException>(
+                () => scratch.Plugins().Resolve(Wwise, typeof(PlayerNativePluginTests).Assembly, null), cause);
+            Require(error.Message.Contains(scratch.Under(bundle)) && error.Message.Contains(cause),
+                $"the failure names the bundle and '{cause}': {error.Message}");
+            Require(scratch.Loader.Loaded.Count == 0 && scratch.Lines.Count == 0, $"{cause}: the substitute is not loaded");
+        }
+    }
+
+    private static void DataOutsideAnAppBundleIgnoresPlugIns()
+    {
+        var layouts = new[]
+        {
+            ("Game_Data", "PlugIns"),
+            (Path.Combine("Game", "Contents", "Resources", "Data"), Path.Combine("Game", "Contents", "PlugIns")),
+        };
+        foreach (var (data, plugIns) in layouts)
+        {
+            using var scratch = new Scratch(NativePlatform.MacOs, data);
+            scratch.Touch(Path.Combine(plugIns, Plug + ".bundle"));
+            Require(scratch.Plugins().Resolve(Plug, typeof(PlayerNativePluginTests).Assembly, null) == 0 && scratch.Loader.Loaded.Count == 0,
+                $"{data} is in no app bundle, so {plugIns} is not searched");
+        }
+    }
+
+    private static void ThePlistDtdIsNotFetched()
+    {
+        using var scratch = new Scratch(NativePlatform.MacOs, MacData);
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            var dtd = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/PropertyList-1.0.dtd";
+            var executable = scratch.Bundle(Path.Combine(MacPlugIns, Plug + ".bundle"), Plug, dtd);
+            var handle = scratch.Plugins().Resolve(Plug, typeof(PlayerNativePluginTests).Assembly, null);
+            Require(handle != 0 && handle == scratch.Loader.Handle(executable), "a plist with a DOCTYPE is read");
+            Require(!listener.Pending(), "the plist's DTD is never fetched");
+        }
+        finally { listener.Stop(); }
+    }
+
     /// <summary>The binding's declarations, as a game assembly would declare them.</summary>
     private static class Imports
     {
@@ -243,19 +391,50 @@ internal static class PlayerNativePluginTests
     private sealed class Scratch : IDisposable
     {
         private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("player-native");
+        private readonly string _data;
         public NativePlatform Platform { get; }
         public RecordingLoader Loader { get; } = new();
         public List<string> Lines { get; } = new();
-        public string Data => Path.Combine(_root.FullName, "Game_Data");
-        private string Engine => Path.Combine(_root.FullName, "engine");
+        /// <summary>Normalized as the resolver normalizes it, which on Windows expands a short temporary path.</summary>
+        private string Root => Path.GetFullPath(_root.FullName);
+        public string Data => Under(_data);
+        private string Engine => Under("engine");
 
-        public Scratch(NativePlatform platform) => Platform = platform;
+        public Scratch(NativePlatform platform, string data = "Game_Data")
+        {
+            Platform = platform;
+            _data = data;
+        }
+
+        public string Under(string relative) => Path.Combine(Root, relative);
+
+        /// <summary>Creates the file <paramref name="relative"/> and returns its path.</summary>
+        public string Touch(string relative)
+        {
+            var path = Under(relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, new byte[] { 0 });
+            return path;
+        }
+
+        /// <summary>Creates the bundle directory <paramref name="bundle"/> and returns the executable its Info.plist names.</summary>
+        public string Bundle(string bundle, string executable, string dtd = AppleDtd)
+        {
+            Plist(bundle, $"<key>CFBundleExecutable</key><string>{executable}</string>", dtd);
+            return Touch(Path.Combine(bundle, "Contents", "MacOS", executable));
+        }
+
+        public void Plist(string bundle, string entries, string dtd = AppleDtd) => File.WriteAllText(
+            Touch(Path.Combine(bundle, "Contents", "Info.plist")),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+            $"<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"{dtd}\">\n" +
+            $"<plist version=\"1.0\"><dict>{entries}</dict></plist>\n");
 
         /// <summary>The resolver, with extra directories <c>extra</c> (the one default directory when none are named).</summary>
         public PlayerNativePlugins Plugins(params string[] extra) =>
             new(Data, Engine, Lines.Add, Loader, Platform, Arch, (extra.Length == 0 ? new[] { "extra" } : extra).Select(ExtraDirectory).ToArray());
 
-        private string ExtraDirectory(string name) => Path.Combine(_root.FullName, name);
+        private string ExtraDirectory(string name) => Under(name);
 
         /// <summary>Creates the platform's first file name for <paramref name="name"/> under the extra directory
         /// <paramref name="directory"/> (default <c>extra</c>) and <paramref name="relative"/>.</summary>

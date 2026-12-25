@@ -13,6 +13,7 @@ use worldrunner_render_gpu::surface::{Presenter, SurfaceError, SurfacePolicy};
 mod assembly;
 mod startup;
 use startup::Resolved;
+pub(crate) use startup::Startup;
 mod capture;
 #[cfg(all(test, feature = "test-support"))]
 pub(crate) use capture::ExpectedPending;
@@ -198,11 +199,13 @@ impl Renderer {
         let extents = Extents::for_device(policy.size, context.device())?;
         let initial = extents.unwrap_or_else(Extents::placeholder);
         let viewport = extents.map(|extents| extents.surface);
+        let (declared, route) = environment::Declared::register(&context, &resolved.startup.game)?;
         let mut presentation = assembly::surface_presentation(
             &context,
             policy,
             [initial.render, initial.surface],
             &resolved,
+            route,
         )?;
         let Resolved {
             scene,
@@ -222,6 +225,7 @@ impl Renderer {
             profile,
             &mut presentation,
             &mut streaming.tiers,
+            declared,
         )?;
         let execution = execution::SurfaceExecution::new(
             presenter,
@@ -845,49 +849,6 @@ const _: () = {
     const fn send<T: Send>() {}
     send::<WindowedStart>();
 };
-
-#[derive(Clone, Debug)]
-pub(crate) struct Startup {
-    pub(crate) presentation_budget: crate::PresentationBudgetPolicy,
-    pub(crate) capture_pool: u64,
-    pub(crate) recipes: bool,
-    pub(crate) texture_tiers: Option<worldrunner_render_scene::texture::TextureTierPolicy>,
-    pub(crate) game: crate::GameRendering,
-    frames_in_flight: usize,
-    gpu_timing: bool,
-    present_mode: wgpu::PresentMode,
-    desired_maximum_frame_latency: u32,
-}
-impl From<&crate::ViewerOptions> for Startup {
-    fn from(options: &crate::ViewerOptions) -> Self {
-        Self {
-            presentation_budget: options.presentation_budget,
-            capture_pool: 256 * 1024 * 1024,
-            recipes: false,
-            texture_tiers: options.texture_tiers,
-            game: options.game.clone(),
-            frames_in_flight: options.frames_in_flight,
-            gpu_timing: options.gpu_timing,
-            present_mode: options.present_mode,
-            desired_maximum_frame_latency: options.desired_maximum_frame_latency,
-        }
-    }
-}
-impl From<usize> for Startup {
-    fn from(frames_in_flight: usize) -> Self {
-        Self {
-            presentation_budget: crate::PresentationBudget::default().into(),
-            capture_pool: 256 * 1024 * 1024,
-            recipes: false,
-            texture_tiers: None,
-            game: crate::GameRendering::default(),
-            frames_in_flight,
-            gpu_timing: false,
-            present_mode: wgpu::PresentMode::Fifo,
-            desired_maximum_frame_latency: 2,
-        }
-    }
-}
 
 #[cfg(test)]
 mod adapter_tests;

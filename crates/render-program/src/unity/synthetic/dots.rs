@@ -2,7 +2,8 @@
 //! `unity_DOTSInstanceData` at set 0, binding 5, a metadata block whose words are byte offsets
 //! into it, and a block of visible-instance entries indexed by the instance index. The vertex
 //! stage reads one matrix of four packed float3 columns, 48 bytes, at the metadata offset plus 48
-//! times the visible entry. The plain variant draws the whole target in [`MARKER`].
+//! times the visible entry; the lit fragment reads the main-light bit from that entry. The plain
+//! variant draws the whole target in [`MARKER`].
 
 use super::shaders::{no_cull, variant};
 use super::{
@@ -19,8 +20,9 @@ pub const KEYWORD: &str = "DOTS_INSTANCING_ON";
 pub const MARKER: [u8; 4] = [0, 255, 255, 255];
 /// The per-instance property the synthetic shader reads its matrix by.
 pub const METADATA: &str = "unity_ObjectToWorld";
+const HEADER_BYTES: u16 = 16;
 /// The bytes in front of the first matrix, which the metadata word skips.
-pub const HEADER: usize = 16;
+pub const HEADER: usize = HEADER_BYTES as usize;
 
 /// What a variant's fragment stage draws.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -139,13 +141,8 @@ fn dots_wgsl(entries: usize, reads_indirect: bool, fragment: Fragment) -> String
     dots_wgsl_with_instance_words(entries, reads_indirect, fragment, None)
 }
 
-fn dots_wgsl_with_instance_words(
-    entries: usize,
-    reads_indirect: bool,
-    fragment: Fragment,
-    fixed_instance_words: Option<usize>,
-) -> String {
-    let data = match fixed_instance_words {
+fn instance_storage(fixed_instance_words: Option<usize>) -> String {
+    match fixed_instance_words {
         Some(words) => format!(
             "struct Raw {{ values: array<vec4<f32>, {}> }}
 @group(0) @binding(5) var<storage, read> instances: Raw;
@@ -155,7 +152,16 @@ fn raw(i: u32) -> f32 {{ return instances.values[i / 4u][i % 4u]; }}",
         None => "@group(0) @binding(5) var<storage, read> instances: array<f32>;
 fn raw(i: u32) -> f32 { return instances[i]; }"
             .to_owned(),
-    };
+    }
+}
+
+fn dots_wgsl_with_instance_words(
+    entries: usize,
+    reads_indirect: bool,
+    fragment: Fragment,
+    fixed_instance_words: Option<usize>,
+) -> String {
+    let data = instance_storage(fixed_instance_words);
     let (indirect, skipped) = if reads_indirect {
         (
             "@group(0) @binding(6) var<storage, read> indirect: array<u32>;",
@@ -167,9 +173,8 @@ fn raw(i: u32) -> f32 { return instances[i]; }"
     let (light, fragment) = match fragment {
         Fragment::Colour => ("", "in.color"),
         Fragment::Light => (
-            "struct Light { data: vec4<f32> }
-@group(0) @binding(7) var<uniform> light: Light;",
-            "vec4<f32>(light.data.z, 0.0, 0.0, 1.0)",
+            "",
+            "vec4<f32>(select(0.0, 1.0, (visible.entries[0].data.w & 16u) != 0u), 0.0, 0.0, 1.0)",
         ),
         Fragment::Ambient => (
             "struct Defaults { sh: vec4<f32> }
@@ -224,9 +229,8 @@ fn member(name: &str, kind: i32, columns: i32, offset: i32) -> BufferMember {
     }
 }
 
-/// The parameters of a DOTS variant: the metadata block, and the visible block of `entries`
-/// entries of 16 bytes, which a player stores as a struct array.
-fn dots_parameters(entries: i32, reads_indirect: bool, fragment: Fragment) -> VariantParameters {
+/// The metadata block and the visible block of `entries` entries.
+fn instance_buffers(entries: i32) -> Vec<ConstantBuffer> {
     let metadata = constant_buffer(
         "UnityDOTSInstancing_BuiltinPropertyMetadata",
         8,
@@ -257,12 +261,26 @@ fn dots_parameters(entries: i32, reads_indirect: bool, fragment: Fragment) -> Va
         size: 16,
         members: vec![member("VisibleData", 1, 4, 0)],
     });
+    vec![metadata, visible]
+}
+
+/// The parameters of a DOTS variant: the metadata block, and the visible block of `entries`
+/// entries of 16 bytes, which a player stores as a struct array.
+fn dots_parameters(entries: i32, reads_indirect: bool, fragment: Fragment) -> VariantParameters {
     let mut parameters = VariantParameters {
-        constant_buffers: vec![metadata, visible],
+        constant_buffers: instance_buffers(entries),
         bindings: vec![
             binding(
                 "UnityInstancingDOTS_InstanceVisibility",
-                slot(1, 2, VERTEX),
+                slot(
+                    1,
+                    2,
+                    if fragment == Fragment::Light {
+                        VERTEX | FRAGMENT
+                    } else {
+                        VERTEX
+                    },
+                ),
                 ResourceKind::ConstantBuffer,
             ),
             binding(
@@ -285,12 +303,7 @@ fn dots_parameters(entries: i32, reads_indirect: bool, fragment: Fragment) -> Va
         ));
     }
     match fragment {
-        Fragment::Colour => {}
-        Fragment::Light => {
-            let (light, light_binding) = light_parameters();
-            parameters.constant_buffers.push(light);
-            parameters.bindings.push(light_binding);
-        }
+        Fragment::Colour | Fragment::Light => {}
         Fragment::Ambient => {
             parameters.constant_buffers.push(constant_buffer(
                 GLOBAL_VALUES,
@@ -407,5 +420,5 @@ pub fn matrix(cell: usize, cells: usize) -> [f32; 12] {
 
 /// The metadata word of the matrices: bit 31 set, then the byte offset of the first.
 pub fn word() -> u32 {
-    0x8000_0000 | u32::try_from(HEADER).unwrap()
+    0x8000_0000 | u32::from(HEADER_BYTES)
 }

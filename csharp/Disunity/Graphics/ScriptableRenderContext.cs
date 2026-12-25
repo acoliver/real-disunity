@@ -77,7 +77,10 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
         var planes = new Plane[parameters.cullingPlaneCount];
         for (var index = 0; index < planes.Length; index++) planes[index] = parameters.GetCullingPlane(index);
         var batches = BatchCull.Run(BatchCullingViewType.Camera, planes, parameters.cullingMask);
-        return new CullingResults { Handle = id, Lights = lights, Casters = new ShadowCasterSet(parameters), Batches = batches };
+        return new CullingResults
+        {
+            Handle = id, Lights = lights, Casters = new ShadowCasterSet(parameters), Batches = batches, ShadowSplits = new ShadowSplitPositions(),
+        };
     }
     /// <summary>Queues a record that draws after it use the camera's view and projection matrices and target (its target texture, or the
     /// color and depth buffers <see cref="Camera.SetTargetBuffers(RenderBuffer, RenderBuffer)"/> set), read now. The
@@ -170,23 +173,29 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
         };
     }
 
-    /// <summary>Accepts the shadow caster culling a pipeline asks for after it has fitted its shadow maps, and computes nothing: the
-    /// engine culls the casters of each light when <see cref="CreateShadowRendererList"/> makes its list, from the split's planes and
-    /// sphere, so the infos a pipeline passes are not read. A default culling result throws <see cref="ArgumentException"/>.</summary>
-    public void CullShadowCasters(CullingResults cullingResults, ShadowCastersCullingInfos infos) =>
+    /// <summary>Takes the shadow splits a pipeline passes after it has fitted its shadow maps, and culls nothing yet: the casters of a
+    /// light are culled when <see cref="CreateShadowRendererList"/> makes its list. The splits and each light's range are copied, so the
+    /// caller may dispose its arrays, and the next list of each light takes that light's first split again. A default culling result or a
+    /// split range outside the split buffer throws <see cref="ArgumentException"/>, and the earlier splits stay.</summary>
+    public void CullShadowCasters(CullingResults cullingResults, ShadowCastersCullingInfos infos)
+    {
         RequireCulling(cullingResults, "cullingResults");
+        cullingResults.ShadowSplits!.Replace(infos);
+    }
 
     /// <summary>Makes a list of the shadow casters a culling result kept for one light, inside the split's culling planes and
-    /// sphere, and returns it. The light index is a position among the visible lights and must not be negative. A default
-    /// culling result or a negative light index throws <see cref="ArgumentException"/>. As in <see cref="CreateRendererList"/>, the
-    /// context sends the pending commands first.</summary>
+    /// sphere, and returns it. The split is <see cref="ShadowDrawingSettings.splitData"/>. When that is the default value, the n-th list
+    /// made for a light since <see cref="CullShadowCasters"/> takes the n-th split of that light's range, and a list past the range keeps
+    /// the default split, which has no planes and no sphere. The light index is a position among the visible lights and must not be
+    /// negative. A default culling result or a negative light index throws <see cref="ArgumentException"/>. As in
+    /// <see cref="CreateRendererList"/>, the context sends the pending commands first.</summary>
     public RendererList CreateShadowRendererList(ref ShadowDrawingSettings settings)
     {
         using var span = RenderTiming.Phase("shadow_list");
         var cull = RequireCulling(settings.cullingResults, "ShadowDrawingSettings.cullingResults");
         if (settings.lightIndex < 0)
             throw new ArgumentOutOfRangeException(nameof(settings), settings.lightIndex, "ScriptableRenderContext.CreateShadowRendererList: the light index is negative");
-        var split = settings.splitData;
+        var split = settings.cullingResults.ShadowSplits!.Next(settings.lightIndex, settings.splitData);
         var planes = new float[split.cullingPlaneCount * 4];
         var cullingPlanes = new Plane[split.cullingPlaneCount];
         for (var index = 0; index < cullingPlanes.Length; index++)
@@ -204,25 +213,25 @@ public struct ScriptableRenderContext : IEquatable<ScriptableRenderContext>
         };
     }
 
-    /// <summary>The camera's screen-space overlay UI as a list. The engine's UI presentation draws that UI after the cameras,
-    /// so the list is valid, reports empty and records nothing when drawn (the engine's choice). Every subset gives the same
-    /// list. A null camera throws <see cref="ArgumentNullException"/>.</summary>
+    /// <summary>The camera's screen-space overlay UI as a list. Drawing a list whose subset includes
+    /// <see cref="UISubset.UIToolkit_UGUI"/> records the overlay UI position in offscreen work. Lists with different cameras or
+    /// subsets are distinct. A null camera throws <see cref="ArgumentNullException"/>.</summary>
     public RendererList CreateUIOverlayRendererList(Camera camera) => CreateUIOverlayRendererList(camera, UISubset.All);
 
     /// <inheritdoc cref="CreateUIOverlayRendererList(Camera)"/>
     public RendererList CreateUIOverlayRendererList(Camera camera, UISubset uiSubset)
     {
         ArgumentNullException.ThrowIfNull(camera);
-        return new RendererList { UiOverlay = true };
+        return new RendererList { UiOverlay = true, UiSubset = uiSubset, UiCameraId = camera.GetInstanceID() };
     }
 
-    /// <summary>An invalid list reports <see cref="RendererListStatus.kRendererListInvalid"/> and the overlay UI list
-    /// <see cref="RendererListStatus.kRendererListEmpty"/>. Every other list reports
+    /// <summary>An invalid list reports <see cref="RendererListStatus.kRendererListInvalid"/>. An overlay UI list without
+    /// <see cref="UISubset.UIToolkit_UGUI"/> reports <see cref="RendererListStatus.kRendererListEmpty"/>. Every other list reports
     /// <see cref="RendererListStatus.kRendererListPopulated"/>, because the engine cannot know how many renderers a list holds until
     /// the host draws it (the engine's choice).</summary>
     public readonly RendererListStatus QueryRendererListStatus(RendererList rendererList) =>
         !rendererList.isValid ? RendererListStatus.kRendererListInvalid
-        : rendererList.UiOverlay ? RendererListStatus.kRendererListEmpty
+        : rendererList.UiOverlay && (rendererList.UiSubset & UISubset.UIToolkit_UGUI) == 0 ? RendererListStatus.kRendererListEmpty
         : RendererListStatus.kRendererListPopulated;
 
     /// <summary>The world builds a renderer list when <c>CreateRendererList</c> makes it, so every list is ready before this call and

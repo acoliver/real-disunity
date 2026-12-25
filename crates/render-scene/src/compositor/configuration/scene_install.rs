@@ -9,6 +9,9 @@ use worldrunner_render_post::PostError;
 pub struct SceneFrameConfiguration {
     pub budget: AllocationBudgetPolicy,
     pub environment: Option<EnvironmentBindings>,
+    /// The deferred route handle of the scene this generation serves, registered before
+    /// the game inventory installs. `None` when the scene has no deferred route.
+    pub route: Option<super::super::RouteHandle>,
 }
 
 pub(super) enum Replacement {

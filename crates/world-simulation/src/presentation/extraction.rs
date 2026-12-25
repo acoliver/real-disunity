@@ -12,7 +12,7 @@ use worldrunner_camera::{
     resolve,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SpriteQuad {
     pub lighting: super::SpriteLighting,
     pub overlay: bool,
@@ -22,6 +22,7 @@ pub struct SpriteQuad {
     pub texture: Option<u64>,
     pub sorting_layer: i32,
     pub sorting_order: i32,
+    pub sort_key: crate::DrawSortKey,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldRenderPlan {
@@ -89,7 +90,7 @@ pub(super) fn extract_world_in(
     }
     result
         .quads
-        .sort_by_key(|q| (q.overlay, q.sorting_layer, q.sorting_order));
+        .sort_by(|a, b| (a.overlay, &a.sort_key).cmp(&(b.overlay, &b.sort_key)));
     Ok(result)
 }
 /// The basis change from the native world's axes to the view's.
@@ -327,6 +328,7 @@ pub(super) fn quad(
         texture: Some(sprite.texture),
         sorting_layer: sorting[0],
         sorting_order: sorting[1],
+        sort_key: crate::DrawSortKey::ungrouped(sorting[0], sorting[1]),
     }
 }
 
@@ -394,11 +396,12 @@ pub fn append_ui_from(
                 texture: Some(id),
                 sorting_layer: text.sorting_layer,
                 sorting_order: text.sorting_order,
+                sort_key: text.sort_key.clone(),
             });
         }
     }
     plan.quads
-        .sort_by_key(|q| (q.overlay, q.sorting_layer, q.sorting_order));
+        .sort_by(|a, b| (a.overlay, &a.sort_key).cmp(&(b.overlay, &b.sort_key)));
     Ok(())
 }
 

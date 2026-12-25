@@ -417,3 +417,16 @@ pub(super) fn validate_resolve(
     }
     Ok(())
 }
+
+pub(super) fn validate_resolves(
+    registry: &ResourceRegistry,
+    device: &wgpu::Device,
+    pass: &RasterPass,
+) -> Result<(), ContractError> {
+    for color in pass.colors.iter().flatten() {
+        if let Some(target) = &color.resolve {
+            validate_resolve(registry, device, &color.view, target, pass)?;
+        }
+    }
+    Ok(())
+}

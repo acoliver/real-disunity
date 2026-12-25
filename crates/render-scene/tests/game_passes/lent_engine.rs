@@ -1,6 +1,6 @@
 //! A game's passes sample the engine's constants and the installed water normal map, which the
 //! renderer lends as imports.
-use super::fixture::{Rig, SIZE, quad_scene};
+use super::fixture::{Rig, SIZE, quad_scene, quad_scene_with};
 use super::lent::{ClearKept, KEPT, Scenario, WATER_NORMAL, inventory, near, output};
 use super::lighting::ssao;
 use super::shadowed::effects_with;
@@ -269,5 +269,194 @@ fn the_installed_water_normal_map_is_lent_when_water_is_installed_and_refused_ot
         frame_of_water(&[]),
         [Err(FrameWaterNormalError::NoWater); 3],
         "a renderer without water lends no map"
+    );
+}
+
+/// A `1x1` linear `Rgba8Unorm` texel scene with `normal` as texture 1 and, optionally, a second
+/// texel as texture 0's replacement slot. The quad's own albedo (handle 0) is linear RG data,
+/// so the stock water accepts a body mapping either handle.
+fn texel_scene(bytes: Vec<u8>, extra: Option<Vec<u8>>) -> RenderScene {
+    let mut scene = quad_scene_with(SceneTexture::Texels {
+        format: TexelFormat::Rgba8Unorm,
+        color_space: TextureColorSpace::Linear,
+        width: 1,
+        height: 1,
+        mips: 1,
+        bytes: vec![128, 128, 255, 255].into(),
+    });
+    let mut textures = vec![SceneTexture::Texels {
+        format: TexelFormat::Rgba8Unorm,
+        color_space: TextureColorSpace::Linear,
+        width: 1,
+        height: 1,
+        mips: 1,
+        bytes: bytes.into(),
+    }];
+    if let Some(extra) = extra {
+        textures.push(SceneTexture::Texels {
+            format: TexelFormat::Rgba8Unorm,
+            color_space: TextureColorSpace::Linear,
+            width: 1,
+            height: 1,
+            mips: 1,
+            bytes: extra.into(),
+        });
+    }
+    scene
+        .append_resources(SceneAppend {
+            textures,
+            ..SceneAppend::default()
+        })
+        .unwrap();
+    scene
+}
+
+/// The scene with stock effects carrying `bodies`, for a rig whose game pass reads the lent table.
+fn effects_scene(
+    scene: &RenderScene,
+    bodies: Vec<worldrunner_render_plan::SceneWaterBody>,
+) -> RenderScene {
+    let effects = effects_with(Some(ssao()))
+        .with_water_bodies(bodies)
+        .unwrap();
+    scene
+        .with_objects_and_effects(scene.geometry().objects().to_vec(), Some(effects))
+        .unwrap()
+}
+
+fn run_frame(rig: &mut Rig) {
+    let device = rig.context.device().clone();
+    let mut encoder = rig.context.submission().begin(&device).unwrap();
+    rig.encode(&mut encoder).unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
+}
+
+fn water_rig(
+    scene: &RenderScene,
+    bodies: Vec<worldrunner_render_plan::SceneWaterBody>,
+) -> (Rig, super::lent::Shared) {
+    let (game_passes, seen) = inventory(Scenario::Water);
+    let rig = Rig::with_ssao(scene, SIZE, ssao(), |settings| {
+        settings.game_passes = game_passes;
+        settings.water = bodies;
+    });
+    (rig, seen)
+}
+
+fn take_water(seen: &super::lent::Shared) -> Vec<Result<bool, FrameWaterNormalError>> {
+    std::mem::take(&mut seen.lock().unwrap().water)
+}
+
+fn take_view(seen: &super::lent::Shared) -> Result<wgpu::TextureView, FrameWaterNormalError> {
+    std::mem::take(&mut seen.lock().unwrap().water_normal_views)
+        .into_iter()
+        .next()
+        .unwrap()
+}
+
+fn lent_body(normal: Option<u32>) -> worldrunner_render_plan::SceneWaterBody {
+    let mut body = water_body();
+    body.material.normal = normal.map(TextureHandle::from_raw);
+    body
+}
+
+/// What the game pass sees for bodies 0, 1 and 2 of a scene with one body.
+fn one_body(
+    first: Result<bool, FrameWaterNormalError>,
+) -> Vec<Result<bool, FrameWaterNormalError>> {
+    vec![
+        first,
+        Err(FrameWaterNormalError::UnknownBody { body: 1, bodies: 1 }),
+        Err(FrameWaterNormalError::UnknownBody { body: 2, bodies: 1 }),
+    ]
+}
+
+/// Replaces the resident water normal map of `rig` at the same handle.
+fn replace_normal(rig: &mut Rig) {
+    // Replacement is refused while the scene's own water effects hold views of the texture
+    // table, so the swap runs against a plain-effects scene with the same resident texture;
+    // the cache checks run on the live rig's views instead.
+    let plain = effects_scene(&texel_scene(vec![128, 128, 255, 255], None), Vec::new());
+    let replacement = worldrunner_render_scene::draw::PreparedTextureReplacement::new(
+        &plain,
+        TextureHandle::from_raw(WATER_NORMAL),
+        &SceneTexture::Texels {
+            format: TexelFormat::Rgba8Unorm,
+            color_space: TextureColorSpace::Linear,
+            width: 1,
+            height: 1,
+            mips: 1,
+            bytes: vec![200, 200, 100, 255].into(),
+        },
+    )
+    .unwrap();
+    rig.gpu
+        .replace_texture_prepared(
+            &rig.context.device().clone(),
+            rig.context.submission(),
+            &rig.pipelines,
+            &replacement,
+        )
+        .unwrap();
+}
+
+#[test]
+fn normal_rebinds_on_replacement() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let _clear = ClearKept;
+    let (scene, installed) = water_scene(&[true]);
+    let (mut rig, seen) = water_rig(&scene, installed.clone());
+    run_frame(&mut rig);
+    assert_eq!(
+        take_water(&seen),
+        one_body(Ok(true)),
+        "the first body samples the resident texture"
+    );
+    let first_view = take_view(&seen).unwrap();
+    replace_normal(&mut rig);
+    run_frame(&mut rig);
+    assert_eq!(
+        take_water(&seen),
+        one_body(Ok(true)),
+        "the replacement at the same handle is lent after the swap"
+    );
+    let second_view = take_view(&seen).unwrap();
+    assert_ne!(
+        first_view, second_view,
+        "the replacement invalidates the cached view"
+    );
+
+    // Body 0's installed handle moves to texture 0 (the quad albedo) while the scene's own
+    // water effects still map handle 1, so the stock water validates and the game pass sees
+    // the changed handle on the same texture table.
+    let moved_scene = effects_scene(
+        &texel_scene(vec![128, 128, 255, 255], Some(vec![200, 200, 100, 255])),
+        vec![lent_body(Some(0))],
+    );
+    let (mut moved_rig, moved_seen) = water_rig(&moved_scene, vec![lent_body(Some(0))]);
+    run_frame(&mut moved_rig);
+    assert_eq!(
+        take_water(&moved_seen),
+        one_body(Ok(false)),
+        "a changed handle on the same table binds the other texture"
+    );
+    let third_view = take_view(&moved_seen).unwrap();
+    assert_ne!(
+        first_view, third_view,
+        "a changed handle rebinds the cached view"
+    );
+
+    let unmapped = effects_scene(&scene, vec![lent_body(None)]);
+    let (mut unmapped_rig, unmapped_seen) = water_rig(&unmapped, vec![lent_body(None)]);
+    run_frame(&mut unmapped_rig);
+    assert_eq!(
+        take_water(&unmapped_seen),
+        one_body(Err(FrameWaterNormalError::NoNormalMap { body: 0 })),
+        "a missing map returns the typed error"
+    );
+    assert_eq!(
+        std::mem::take(&mut unmapped_seen.lock().unwrap().water_normal_views),
+        [Err(FrameWaterNormalError::NoNormalMap { body: 0 })],
+        "the cache returns the typed error for a missing map"
     );
 }

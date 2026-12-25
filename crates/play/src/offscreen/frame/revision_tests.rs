@@ -13,7 +13,8 @@ use worldrunner_world_simulation::{
 };
 
 use super::super::tests::support::{
-    available, camera, material, object, render_texture, shader, snapshot, texture_slot, world,
+    available, camera, material, object, render_texture, renderer_with, shader, snapshot,
+    texture_slot, world,
 };
 use super::{Adapted, FrameStorage, Settings, adapt_retained};
 
@@ -368,4 +369,56 @@ fn a_new_storage_starts_revisions_from_one() {
             .count(),
         1
     );
+}
+
+fn strength_block(strength: f32) -> worldrunner_world_simulation::graphics::ShaderProperties {
+    let mut block = worldrunner_world_simulation::graphics::ShaderProperties::default();
+    block
+        .set(PropertyValue::Float("_Strength".into(), strength))
+        .unwrap();
+    block
+}
+
+#[test]
+fn an_edited_block_reaches_the_frame_when_a_new_material_rereads_every_renderer() {
+    use worldrunner_world_simulation::graphics::OffscreenWork;
+
+    let mut world = world();
+    let shader = shader(&mut world, "Edited");
+    let mat = material(&mut world, shader);
+    let settings = MeshRenderer {
+        material_count: 1,
+        slot_materials: vec![Some(mat)],
+        property_block: Some(strength_block(1.0)),
+        ..MeshRenderer::default()
+    };
+    renderer_with(&mut world, (0, true), MESH, settings.clone());
+    let camera = camera(&mut world, Camera::default(), Vec3::ZERO, Quat::IDENTITY);
+    let target = render_texture(&mut world, [8, 8]);
+    let work = OffscreenWork::CameraRender { camera, target };
+    world.record_offscreen(work.clone()).unwrap();
+    let first_snapshot = snapshot(&mut world);
+    let mut storage = FrameStorage::default();
+    let first = adapt(&first_snapshot, &mut storage);
+    let first_block = first.frame.renderers[&RendererId(0)].block.clone();
+    storage.recycle(first.frame, first.placements);
+
+    let edited = MeshRenderer {
+        property_block: Some(strength_block(2.0)),
+        ..settings
+    };
+    world
+        .set_component(
+            first_snapshot.renderers[0].component,
+            ComponentDesc::MeshRenderer(edited),
+        )
+        .unwrap();
+    material(&mut world, shader);
+    world.record_offscreen(work).unwrap();
+    let second_snapshot = snapshot(&mut world);
+    let warm = adapt(&second_snapshot, &mut storage);
+    let cold = adapt(&second_snapshot, &mut FrameStorage::uncached());
+    let cold_block = &cold.frame.renderers[&RendererId(0)].block;
+    assert_ne!(cold_block, &first_block, "the edit changes the block");
+    assert_eq!(&warm.frame.renderers[&RendererId(0)].block, cold_block);
 }

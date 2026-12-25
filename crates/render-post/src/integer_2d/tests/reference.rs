@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::time::{Duration, Instant};
 
 fn reference() -> Value {
-    serde_json::from_str(include_str!("../../tests/data/engine-2d-reference.json")).unwrap()
+    serde_json::from_str(include_str!("../../../tests/data/engine-2d-reference.json")).unwrap()
 }
 
 fn word(value: &Value) -> u32 {

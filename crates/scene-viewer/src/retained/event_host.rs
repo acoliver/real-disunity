@@ -22,6 +22,9 @@ impl RetainedEventHost<'_> {
     /// `SettingsRefused`, these are the view and effects left in place after rollback.
     /// Outside that event the CPU scene can include queued edits.
     pub fn retained_camera_and_effects(&self) -> (CameraPose, SceneCamera, Option<&SceneEffects>) {
+        if let Some(refused) = &self.host.refusal_shown {
+            return (refused.pose, refused.lens, refused.effects.as_ref());
+        }
         let (pose, lens, _) = self.host.published.camera;
         let effects = self.host.scene.as_ref().and_then(RenderScene::effects);
         (pose, lens, effects)

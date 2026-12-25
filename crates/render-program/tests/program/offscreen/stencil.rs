@@ -326,25 +326,7 @@ fn material_stencil_frame(consume_mark: bool) -> OffscreenFrame {
     let writer = mark(LEFT, RED_TINT, 7.0);
     let reader = consume(BLUE_TINT, 5.0);
     let mut frame = frame(&[(writer, 0), (reader, 0)], &[], 0);
-    for (id, settings) in [(1, [0, 8, 2, 7, 255, 5]), (2, [15, 3, 0, 5, 7, 0])] {
-        let material = frame.materials.get_mut(&MaterialId(id)).unwrap();
-        for (name, value) in [
-            "_ColorMask",
-            "_StencilComp",
-            "_StencilOp",
-            "_Stencil",
-            "_StencilReadMask",
-            "_StencilWriteMask",
-        ]
-        .into_iter()
-        .zip(settings)
-        {
-            material
-                .properties
-                .values
-                .set(name, PropertyValue::Int(value));
-        }
-    }
+    set_material_stencil_settings(&mut frame);
     let mut depth = texture(11, [SIZE, SIZE]);
     depth.graphics_format = 92; // D24_UNorm_S8_UInt, the primary format of the separate attachment.
     depth.depth_bits = 24;
@@ -385,6 +367,27 @@ fn material_stencil_frame(consume_mark: bool) -> OffscreenFrame {
         })));
     }
     frame
+}
+fn set_material_stencil_settings(frame: &mut OffscreenFrame) {
+    for (id, settings) in [(1, [0, 8, 2, 7, 255, 5]), (2, [15, 3, 0, 5, 7, 0])] {
+        let material = frame.materials.get_mut(&MaterialId(id)).unwrap();
+        for (name, value) in [
+            "_ColorMask",
+            "_StencilComp",
+            "_StencilOp",
+            "_Stencil",
+            "_StencilReadMask",
+            "_StencilWriteMask",
+        ]
+        .into_iter()
+        .zip(settings)
+        {
+            material
+                .properties
+                .values
+                .set(name, PropertyValue::Int(value));
+        }
+    }
 }
 
 #[test]

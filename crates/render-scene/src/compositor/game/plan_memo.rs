@@ -41,6 +41,7 @@ use super::plan::PlannedPass;
 use super::snapshots::SnapshotReads;
 use super::targets::{Backing, GameTargets};
 use super::{GamePassSpec, TargetLifetime};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
@@ -98,7 +99,7 @@ enum LoadShape {
 
 /// One declared target's backing as the key holds it.
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct TargetShape {
+pub(crate) struct TargetShape {
     name: &'static str,
     format: wgpu::TextureFormat,
     extent: [u32; 2],
@@ -261,6 +262,43 @@ impl TargetShape {
             usage: declaration.usage.bits(),
         }
     }
+
+    /// A route target the store borrows: one layer and one mip, no lifetime or usage of its
+    /// own, at the extent the route last planned. A resize changes the extent and replans.
+    pub(super) fn route(name: &'static str, format: wgpu::TextureFormat, extent: [u32; 2]) -> Self {
+        Self {
+            name,
+            format,
+            extent,
+            layers: 1,
+            mips: 1,
+            lifetime: TargetLifetime::PerFrame,
+            usage: 0,
+        }
+    }
+}
+
+/// Returns the declaration used to plan a game pass, including the lit frame colour for a
+/// `BeforeOpaque` frame writer when deferred lighting is present.
+pub(super) fn source_for_plan<'a>(
+    targets: &GameTargets,
+    spec: &GamePassSpec,
+    passes: &'a [PassDeclaration],
+) -> Result<Cow<'a, PassDeclaration>, FrameError> {
+    let source = targets.source_pass(spec, passes)?;
+    if spec.place != worldrunner_render_post::GamePlace::BeforeOpaque {
+        return Ok(Cow::Borrowed(source));
+    }
+    let Some(lighting_color) = passes
+        .iter()
+        .find(|pass| pass.slot == PassSlot::DeferredLighting)
+        .and_then(|pass| pass.color.as_ref())
+    else {
+        return Ok(Cow::Borrowed(source));
+    };
+    let mut adjusted = source.clone();
+    adjusted.color = Some(lighting_color.clone());
+    Ok(Cow::Owned(adjusted))
 }
 
 /// Plans one pass through the memo: the memoized plan when the key matches, and the planning
@@ -274,8 +312,8 @@ pub(super) fn plan_pass(
     passes: &mut Vec<PassDeclaration>,
     views: &mut PlanningViews<'_>,
 ) -> Result<FeaturePass, FrameError> {
-    let source = targets.source_pass(spec, passes)?;
-    let key = Key::of(targets, source, spec);
+    let frame_source = source_for_plan(targets, spec, passes)?;
+    let key = Key::of(targets, &frame_source, spec);
     let memo = targets.plan_memo();
     let hit = memo
         .entries
@@ -285,7 +323,7 @@ pub(super) fn plan_pass(
     if let Some(planned) = hit {
         return planned.place(passes, views);
     }
-    let planned = targets.plan_pass_uncached(spec, source)?;
+    let planned = targets.plan_pass_uncached(spec, &frame_source)?;
     memo.insert(key, planned.clone());
     planned.place(passes, views)
 }

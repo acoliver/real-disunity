@@ -8,12 +8,19 @@ use crate::retained_driver::ui_tests::{booted_fixture_host, fixture_turn};
 use crate::shader_fixture::{SHADER_FILE, executable_shader, write_objects};
 use worldrunner_render_gpu::submission::TransactionStatus;
 use worldrunner_render_program::unity::synthetic::{
-    PassSpec, shader,
+    PassSpec, SyntheticShader, shader,
     shaders::{TINT, no_cull, tint_parameters, variant},
 };
 use worldrunner_scene_viewer::entry_observation::{PassSlot, Record, Recording, WorkKind, observe};
 
 fn fixture(directory: &Path) -> std::path::PathBuf {
+    write_copy_kernel(directory);
+    marker_resources(directory, "flush")
+}
+
+/// Writes `flush.assets`, whose kernel `Copy` compares its input texture with the marker and
+/// writes the result into a buffer and a storage image.
+pub(crate) fn write_copy_kernel(directory: &Path) {
     let mut variant_code = Variant::new(
         &code(
             r"
@@ -47,7 +54,6 @@ fn fixture(directory: &Path) -> std::path::PathBuf {
             shader_bytes("Transform", vec![Kernel::single("Copy", variant_code)]),
         )],
     );
-    marker_resources(directory, "flush")
 }
 
 pub(crate) fn marker_resources(directory: &Path, fixture: &str) -> std::path::PathBuf {
@@ -58,12 +64,23 @@ pub(crate) fn marker_resources(directory: &Path, fixture: &str) -> std::path::Pa
             variants: vec![variant(&[], TINT, "fs_main", tint_parameters())],
         }],
     ));
-    write_objects(directory, SHADER_FILE, vec![executable_shader(1, &marker)]);
+    material_resources(directory, fixture, &marker)
+}
+
+/// Writes the material `fixture/camera-marker` with `marker` as its shader, and the request that
+/// runs `portable-authored-{fixture}-v1`.
+pub(crate) fn material_resources(
+    directory: &Path,
+    fixture: &str,
+    marker: &SyntheticShader,
+) -> std::path::PathBuf {
+    write_objects(directory, SHADER_FILE, vec![executable_shader(1, marker)]);
+    let passes = marker.shader.parsed.sub_shaders[0].passes.len();
     let resources = serde_json::json!({
         "entries": [{"path": "fixture/camera-marker", "class": "Material", "asset": 1}],
         "assets": [
             {"type": "Shader", "name": "fixture/marker-shader", "render_queue": 2000,
-             "pass_count": 1, "pass_names": [""], "subshader_count": 1,
+             "pass_count": passes, "pass_names": vec![""; passes], "subshader_count": 1,
              "tags": [], "fallback": "", "file": SHADER_FILE, "path_id": 1},
             {"type": "Material", "name": "fixture/marker", "shader": 0,
              "render_queue": 2000, "keywords": [], "tags": [], "disabled_passes": [],

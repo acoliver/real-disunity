@@ -100,8 +100,8 @@ pub enum OffscreenWork {
     /// Releases the temporary render texture of a name id.
     ReleaseTemporary { name_id: i32 },
     /// Draws after this record use the camera's view and projection (column-major, as the world
-    /// holds them). The setup-time destination selects the projection convention. Only a setup
-    /// with `bind_targets` also installs the camera target, viewport and attachments.
+    /// holds them). Only a setup with `bind_targets` also installs the camera target, viewport and
+    /// attachments.
     ///
     /// `buffers` are the camera's target buffers as the script set them when it made the call,
     /// which the target is [`TargetRef::CameraTarget`] for: the camera's own target then is these
@@ -144,6 +144,8 @@ pub enum OffscreenWork {
     CreateRendererList { id: u64, desc: RendererListDesc },
     /// Draws a renderer list created earlier in the frame into the bound targets.
     DrawRendererList { list: u64 },
+    /// Marks where screen-space overlay UI runs sample global state.
+    DrawUiOverlay,
     /// The view and projection the draws that follow use, until the next camera setup or view
     /// change: two column-major matrices, as a camera setup carries them. It names no camera and
     /// leaves the bound targets as they are.

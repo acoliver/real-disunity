@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Disunity.Hosting;
 using UnityEngine;
@@ -37,6 +38,7 @@ internal static class PlayerMaterialTests
             APrefabRendererHoldsThePlannedMaterials();
         });
         ScenePlansBuildTheirMaterials();
+        AMaterialKeepsNumbersThatAreNotFinite();
     }
 
     private static JsonArray Floats(params float[] values) => new(values.Select(v => (JsonNode)JsonValue.Create(v)!).ToArray());
@@ -142,6 +144,23 @@ internal static class PlayerMaterialTests
         Expect.That(WorldGraphics.TextureOf(material.GetTexture("_Bump")) == (0u, 0UL), "a slot that is null in the game's data is sent as no texture");
         Expect.That(material.GetTextureScale("_MainTex") == new Vector2(2, 3) && material.GetTextureOffset("_MainTex") == new Vector2(0.5f, 0.25f), "the slot has its scale and offset");
         Console.WriteLine("PASS: a planned material carries its name, shader, queue, keywords, tags, passes and properties");
+    }
+
+    private static void AMaterialKeepsNumbersThatAreNotFinite()
+    {
+        using var plan = JsonDocument.Parse("""
+            {"type":"Material","name":"Unbounded","shader":null,"render_queue":-1,"keywords":[],"tags":[],"disabled_passes":[],
+             "floats":[["_Cutoff",0.5],["_Far","-Infinity"]],"ints":[],"colors":[["_Tint",[0,0,0,"Infinity"]]],"vectors":[["_Fade",[0,"NaN",0,2]]],
+             "textures":[{"name":"_MainTex","texture":null,"unsent":false,"scale":["NaN",2],"offset":[0.5,"Infinity"]}]}
+            """);
+        var material = PlayerMaterials.Build(plan.RootElement, _ => throw new InvalidOperationException("no references"));
+        Expect.That(material.GetFloat("_Cutoff") == 0.5f && float.IsNegativeInfinity(material.GetFloat("_Far")), "floats keep their values");
+        Expect.That(float.IsPositiveInfinity(material.GetColor("_Tint").a), "a color keeps an infinite alpha");
+        var fade = material.GetVector("_Fade");
+        Expect.That(fade.x == 0f && float.IsNaN(fade.y) && fade.z == 0f && fade.w == 2f, "a vector keeps its NaN and its other components");
+        var (scale, offset) = (material.GetTextureScale("_MainTex"), material.GetTextureOffset("_MainTex"));
+        Expect.That(float.IsNaN(scale.x) && scale.y == 2f && offset.x == 0.5f && float.IsPositiveInfinity(offset.y), "a slot keeps its scale and offset");
+        Console.WriteLine("PASS: a planned material keeps numbers that are not finite");
     }
 
     private static void AMaterialWithoutAShaderGetsTheFallback()

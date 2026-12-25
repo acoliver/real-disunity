@@ -15,14 +15,22 @@ pub(crate) struct OperationStorage(Arc<Mutex<Vec<TypedOperation>>>);
 impl OperationStorage {
     pub(crate) fn take(&self) -> OperationList {
         OperationList {
-            operations: std::mem::take(&mut *self.0.lock().expect("operation storage")),
+            operations: std::mem::take(
+                &mut *self
+                    .0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            ),
             storage: Arc::downgrade(&self.0),
         }
     }
 
     pub(crate) fn recycle(&self, mut operations: Vec<TypedOperation>) {
         operations.clear();
-        let mut spare = self.0.lock().expect("operation storage");
+        let mut spare = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if spare.capacity() < operations.capacity() {
             std::mem::swap(&mut *spare, &mut operations);
         }
@@ -63,7 +71,9 @@ impl Drop for OperationList {
             // Release the payload at the existing admission or discard point, before taking
             // the lock. Only empty backing storage can cross back to the producer.
             self.operations.clear();
-            let mut spare = storage.lock().expect("operation storage");
+            let mut spare = storage
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if spare.capacity() < self.operations.capacity() {
                 std::mem::swap(&mut *spare, &mut self.operations);
             }

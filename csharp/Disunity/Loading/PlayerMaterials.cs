@@ -35,18 +35,18 @@ internal static class PlayerMaterials
 
     private static void SetProperties(Material material, JsonElement plan)
     {
-        foreach (var pair in plan.GetProperty("floats").EnumerateArray()) material.SetFloat(pair[0].GetString()!, pair[1].GetSingle());
+        foreach (var pair in plan.GetProperty("floats").EnumerateArray()) material.SetFloat(pair[0].GetString()!, pair[1].Number());
         foreach (var pair in plan.GetProperty("ints").EnumerateArray()) material.SetInt(pair[0].GetString()!, pair[1].GetInt32());
         foreach (var pair in plan.GetProperty("colors").EnumerateArray())
         {
             var c = pair[1];
-            material.SetColor(pair[0].GetString()!, new Color(c[0].GetSingle(), c[1].GetSingle(), c[2].GetSingle(), c[3].GetSingle()));
+            material.SetColor(pair[0].GetString()!, new Color(c[0].Number(), c[1].Number(), c[2].Number(), c[3].Number()));
         }
         if (!plan.TryGetProperty("vectors", out var vectors)) return;
         foreach (var pair in vectors.EnumerateArray())
         {
             var v = pair[1];
-            material.SetVector(pair[0].GetString()!, new Vector4(v[0].GetSingle(), v[1].GetSingle(), v[2].GetSingle(), v[3].GetSingle()));
+            material.SetVector(pair[0].GetString()!, new Vector4(v[0].Number(), v[1].Number(), v[2].Number(), v[3].Number()));
         }
     }
 

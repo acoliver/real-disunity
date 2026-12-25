@@ -348,6 +348,10 @@ impl SceneResources {
     pub fn materials(&self) -> &[SceneMaterial] {
         &self.materials
     }
+
+    pub(crate) fn shared_materials(&self) -> std::sync::Arc<Vec<SceneMaterial>> {
+        self.materials.clone()
+    }
 }
 
 #[path = "resource_validation.rs"]

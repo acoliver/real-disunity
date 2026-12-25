@@ -223,6 +223,10 @@ impl FrameSceneMeshesHandle {
     pub(crate) fn publish(&self, meshes: impl FnOnce() -> FrameSceneMeshes) {
         self.0.publish_with(meshes);
     }
+
+    pub(crate) fn empty(&self) {
+        self.0.empty();
+    }
 }
 
 impl From<FrameSceneMeshError> for worldrunner_render_post::FrameError {

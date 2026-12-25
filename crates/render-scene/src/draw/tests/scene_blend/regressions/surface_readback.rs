@@ -112,12 +112,8 @@ fn zero_alpha_blend_casts_the_same_shadow_depth_as_opaque_only_when_opted_in() {
         );
         let group = crate::draw::decals::empty_group(device, pipelines.frame_layout(), &buffer);
         crate::draw::tests::curved_wind::read_depth_by(&context, (None, None), |pass| {
-            drop(gpu.draw_casters_prepared(
-                pass,
-                &group,
-                &caster,
-                ShadowCascade { index: 0, matrix },
-            ));
+            gpu.draw_casters_prepared(pass, &group, &caster, ShadowCascade { index: 0, matrix })
+                .unwrap();
         })
     };
     let transparent = |cast_shadows| Surface {

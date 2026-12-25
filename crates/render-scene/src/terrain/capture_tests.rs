@@ -414,7 +414,10 @@ pub(super) fn capture(rig: &Rig<'_>, case: &Case<'_>) -> Captured {
     let scene = frame.render(|pass| {
         frame.bind(pass);
         recorded = terrain_paths::recorded();
-        let drawn = rig.gpu.draw_color(pass, case.pipelines, case.shadow);
+        let drawn = rig
+            .gpu
+            .draw_color(pass, case.pipelines, case.shadow)
+            .unwrap();
         assert_eq!(drawn.sky, DrawCount::default(), "the fixture draws no sky");
         scene_count = drawn.terrain;
     });
@@ -456,7 +459,10 @@ impl<'a> Frame<'a> {
         self.bind(pass);
         pass.set_stencil_reference(1);
         let prepass = self.case.pipelines.for_depth(DepthMode::Prepass);
-        self.rig.gpu.draw_color(pass, &prepass, self.case.shadow);
+        self.rig
+            .gpu
+            .draw_color(pass, &prepass, self.case.shadow)
+            .unwrap();
     }
 
     /// Renders one pass over fresh attachments, preceded by the seed in the reuse mode.

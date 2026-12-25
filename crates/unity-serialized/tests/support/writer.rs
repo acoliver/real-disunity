@@ -151,7 +151,7 @@ pub fn minmax_gradient(
     max_gradient: &GradientSpec,
     min_gradient: &GradientSpec,
 ) {
-    w.i32(mode).floats(&max_color).floats(&min_color);
+    w.i32(mode).floats(&min_color).floats(&max_color);
     gradient(w, max_gradient);
     gradient(w, min_gradient);
 }

@@ -29,11 +29,8 @@ pub(crate) fn encode(values: &Settings, limits: StoreLimits) -> Result<Vec<u8>, 
             .and_then(|v| v.checked_add(length))
             .ok_or(SaveError::InvalidLength)?;
         check_size(total, limits.settings_bytes)?;
-        bytes.extend_from_slice(
-            &u32::try_from(key.len())
-                .expect("validated key length")
-                .to_le_bytes(),
-        );
+        let key_length = u32::try_from(key.len()).map_err(|_| SaveError::InvalidLength)?;
+        bytes.extend_from_slice(&key_length.to_le_bytes());
         bytes.extend_from_slice(key.as_bytes());
         append_value(&mut bytes, value)?;
     }
@@ -69,11 +66,8 @@ fn append_value(bytes: &mut Vec<u8>, value: &SettingValue) -> Result<(), SaveErr
         }
         SettingValue::String(value) => {
             bytes.push(3);
-            bytes.extend_from_slice(
-                &u32::try_from(value.len())
-                    .expect("validated string length")
-                    .to_le_bytes(),
-            );
+            let length = u32::try_from(value.len()).map_err(|_| SaveError::InvalidLength)?;
+            bytes.extend_from_slice(&length.to_le_bytes());
             bytes.extend_from_slice(value.as_bytes());
         }
     }
@@ -101,11 +95,12 @@ pub(crate) fn decode(bytes: &[u8], limits: StoreLimits) -> Result<Settings, Save
 fn decode_value(tag: u8, bytes: &[u8]) -> Result<SettingValue, SaveError> {
     match (tag, bytes.len()) {
         (0, 1) if bytes[0] <= 1 => Ok(SettingValue::Bool(bytes[0] == 1)),
-        (1, 8) => Ok(SettingValue::Integer(i64::from_le_bytes(
-            bytes.try_into().expect("eight bytes"),
-        ))),
+        (1, 8) => {
+            let value = read_eight_bytes(bytes)?;
+            Ok(SettingValue::Integer(i64::from_le_bytes(value)))
+        }
         (2, 8) => {
-            let value = f64::from_le_bytes(bytes.try_into().expect("eight bytes"));
+            let value = f64::from_le_bytes(read_eight_bytes(bytes)?);
             if !value.is_finite() {
                 return Err(SaveError::InvalidSettings("non-finite float"));
             }
@@ -114,6 +109,12 @@ fn decode_value(tag: u8, bytes: &[u8]) -> Result<SettingValue, SaveError> {
         (3, _) => Ok(SettingValue::String(text(bytes)?.to_owned())),
         _ => Err(SaveError::InvalidSettings("invalid value tag or length")),
     }
+}
+
+fn read_eight_bytes(bytes: &[u8]) -> Result<[u8; 8], SaveError> {
+    bytes
+        .try_into()
+        .map_err(|_| SaveError::InvalidSettings("invalid value tag or length"))
 }
 
 fn text(bytes: &[u8]) -> Result<&str, SaveError> {
@@ -133,7 +134,9 @@ impl<'a> Input<'a> {
     }
 
     fn length(&mut self, limit: usize) -> Result<usize, SaveError> {
-        let length = u32::from_le_bytes(self.take(4)?.try_into().expect("four bytes")) as usize;
+        let bytes: [u8; 4] = self.take(4)?.try_into().map_err(|_| SaveError::Truncated)?;
+        let length =
+            usize::try_from(u32::from_le_bytes(bytes)).map_err(|_| SaveError::InvalidLength)?;
         check_size(length, limit)?;
         Ok(length)
     }

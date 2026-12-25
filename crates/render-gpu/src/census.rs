@@ -238,6 +238,32 @@ impl MemoryCensus {
         Tracked::new(texture, entry)
     }
 
+    /// Creates a texture for `owner` from `descriptor` without admission, and counts it
+    /// under `class`, for a caller that already admitted the bytes through
+    /// [`Self::admits`] and holds the charge. The returned [`Tracked`] carries the count.
+    ///
+    /// # Errors
+    /// [`MemoryRefusal`](crate::census::MemoryRefusal) when the device reports a failed
+    /// allocation inside the scope.
+    pub fn create_texture_unadmitted(
+        &self,
+        device: &wgpu::Device,
+        owner: &str,
+        class: ResourceClass,
+        descriptor: &wgpu::TextureDescriptor<'_>,
+    ) -> Result<Tracked<wgpu::Texture>, crate::census::MemoryRefusal> {
+        let scope = crate::configuration::AllocationScope::new(device);
+        let texture = device.create_texture(descriptor);
+        let entry = self.count_named(class, owner, texture_backing_bytes(descriptor));
+        scope.finish().map_err(|_| crate::census::MemoryRefusal {
+            owner: owner.to_owned(),
+            class,
+            bytes: texture_backing_bytes(descriptor),
+            free: self.free().unwrap_or(0),
+        })?;
+        Ok(Tracked::new(texture, entry))
+    }
+
     /// Creates a texture for `owner` once its backing bytes are admitted, and counts it under
     /// `class`.
     ///

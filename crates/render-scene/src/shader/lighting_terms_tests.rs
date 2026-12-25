@@ -17,7 +17,12 @@ fn baseline_source(source: &str) -> String {
     let (before, surface) = source.split_once("struct SceneSurfaceLight {").unwrap();
     let (_, after) = surface.split_once("fn apply_exposure(").unwrap();
     let frozen = include_str!("lighting_terms_base.wgsl");
-    format!("{before}{frozen}\nfn apply_exposure({after}")
+    // Material shading reaches the sun model through the diffuse-model entry; the
+    // frozen model predates diffuse models, so the stock choice is the frozen body.
+    let entry = "fn scene_surface_lighting_with_model(world_position: vec3<f32>, normal: vec3<f32>, albedo: vec3<f32>, properties: vec3<f32>, dielectric_f0: vec3<f32>, visibility: SceneSurfaceVisibility, diffuse_model: u32) -> SceneSurfaceLight {
+    return scene_surface_lighting_with_visibility(world_position, normal, albedo, properties, dielectric_f0, visibility);
+}";
+    format!("{before}{frozen}\n{entry}\nfn apply_exposure({after}")
 }
 
 #[test]

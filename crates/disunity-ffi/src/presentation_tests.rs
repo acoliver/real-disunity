@@ -203,6 +203,7 @@ fn quad_with(
         texture,
         sorting_layer: 0,
         sorting_order: 0,
+        sort_key: worldrunner_world_simulation::DrawSortKey::ungrouped(0, 0),
     }
 }
 

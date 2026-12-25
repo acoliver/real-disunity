@@ -7,7 +7,9 @@ use std::{
 
 pub(super) fn checkout(workspace: &Path, game: Game) -> Result<PathBuf, Error> {
     let path = checkout_path(workspace, game);
-    let parent = path.parent().expect("cache directory");
+    let parent = path
+        .parent()
+        .ok_or_else(|| Error::Workspace(path.clone()))?;
     fs::create_dir_all(parent)?;
     let lock = OpenOptions::new()
         .create(true)

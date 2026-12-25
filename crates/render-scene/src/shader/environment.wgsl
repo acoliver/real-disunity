@@ -113,6 +113,34 @@ fn scene_material_transmits() -> bool {
     return (bitcast<f32>(material.geometry_flags.y) != 0.0) & (frame.grading.y == 0.0);
 }
 
+// Whether this fragment's material shades as Lambert with the specular term removed.
+// An argument-free accessor of the material uniform, which the uniformity checks read
+// as uniform like the accessors above.
+fn scene_material_specular_disabled() -> bool {
+    return (material.texture_flags & FLAG_SPECULAR_DISABLED) != 0u;
+}
+
+// This fragment's dielectric reflectance at normal incidence: Godot's 0.16 * SPECULAR^2
+// for a material that sets its level, and the stock constant otherwise.
+fn scene_material_dielectric_f0() -> vec3<f32> {
+    if (material.texture_flags & FLAG_DIELECTRIC_SPECULAR) == 0u { return DIELECTRIC_F0; }
+    let specular = f32(material.texture_flags >> SPECULAR_SHIFT) / 1000000.0;
+    return vec3<f32>(0.16 * specular * specular);
+}
+
+// Whether this fragment's material uses Burley's diffuse, Godot's default. Callers take a
+// separate branch with the model as a constant, so stock materials compile as before.
+fn scene_material_burley() -> bool {
+    return (material.texture_flags & FLAG_BURLEY_DIFFUSE) != 0u;
+}
+
+// Whether this fragment's material uses Lambert's diffuse, Godot's default for a shader
+// that names no diffuse mode. Callers take a separate branch with the model as a constant,
+// so stock materials compile as before.
+fn scene_material_lambert() -> bool {
+    return (material.texture_flags & FLAG_LAMBERT_DIFFUSE) != 0u;
+}
+
 // Sun light transmitted through the surface from behind. `visibility` is the sun
 // visibility of the far side.
 fn scene_record_transmission(normal: vec3<f32>, albedo: vec3<f32>, record: SceneLightingRecord,
@@ -189,15 +217,40 @@ fn scene_finish_shading(input: VertexOutput, material_surface: SceneObjectMateri
     let ambient_occlusion = material_surface.surface.properties.z;
     let masked_amount = material_surface.masked_amount;
     let emission = material_surface.emission;
-    let lighting = scene_surface_lighting(
-        input.world_position,
-        normal,
-        albedo_sample.rgb,
-        vec3<f32>(roughness, metalness, ambient_occlusion), DIELECTRIC_F0,
-    );
+    var lighting: SceneSurfaceLight;
+    if scene_material_specular_disabled() {
+        let raw = raw_sunlight_visibility(input.world_position, normal);
+        lighting = scene_lambert_lighting(input.world_position, normal, albedo_sample.rgb,
+            vec3<f32>(roughness, metalness, ambient_occlusion), SceneSurfaceVisibility(raw, raw, direct_sunlight_visibility(raw), 1.0));
+    } else if scene_material_burley() {
+        let raw = raw_sunlight_visibility(input.world_position, normal);
+        lighting = scene_surface_lighting_with_model(input.world_position, normal, albedo_sample.rgb,
+            vec3<f32>(roughness, metalness, ambient_occlusion), scene_material_dielectric_f0(),
+            SceneSurfaceVisibility(raw, raw, direct_sunlight_visibility(raw), 1.0), SCENE_DIFFUSE_BURLEY);
+    } else if scene_material_lambert() {
+        let raw = raw_sunlight_visibility(input.world_position, normal);
+        lighting = scene_surface_lighting_with_model(input.world_position, normal, albedo_sample.rgb,
+            vec3<f32>(roughness, metalness, ambient_occlusion), scene_material_dielectric_f0(),
+            SceneSurfaceVisibility(raw, raw, direct_sunlight_visibility(raw), 1.0), SCENE_DIFFUSE_LAMBERT);
+    } else {
+        lighting = scene_surface_lighting(
+            input.world_position,
+            normal,
+            albedo_sample.rgb,
+            vec3<f32>(roughness, metalness, ambient_occlusion), scene_material_dielectric_f0(),
+        );
+    }
 
     var colour = lighting.color;
-    colour += scene_local_radiance(input.world_position, normal, albedo_sample.rgb, vec2<f32>(roughness, metalness), input.coverage_and_mask.y);
+    if scene_material_specular_disabled() {
+        colour += scene_local_lambert_radiance(input.world_position, normal, albedo_sample.rgb, metalness, input.coverage_and_mask.y);
+    } else if scene_material_burley() {
+        colour += scene_local_radiance_for_material(input.world_position, normal, albedo_sample.rgb, vec2<f32>(roughness, metalness), scene_material_dielectric_f0(), SCENE_DIFFUSE_BURLEY, input.coverage_and_mask.y);
+    } else if scene_material_lambert() {
+        colour += scene_local_radiance_for_material(input.world_position, normal, albedo_sample.rgb, vec2<f32>(roughness, metalness), scene_material_dielectric_f0(), SCENE_DIFFUSE_LAMBERT, input.coverage_and_mask.y);
+    } else {
+        colour += scene_local_radiance_for_material(input.world_position, normal, albedo_sample.rgb, vec2<f32>(roughness, metalness), scene_material_dielectric_f0(), SCENE_DIFFUSE_STANDARD, input.coverage_and_mask.y);
+    }
     let record = scene_material_lighting_record();
     if scene_material_scatters() {
         colour += scene_record_scattering(input.world_position, normal, albedo_sample.rgb, record,

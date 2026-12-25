@@ -66,6 +66,26 @@ fn an_asymmetric_scene_with_depth_shows_that_wgsl_positions_are_used_as_written(
     }
 }
 
+/// The tint program draws with [`RenderState::opaque_depth`]. The tinted rectangle lands on an
+/// opaque one at the same depth, so a blend that keeps any of the destination shows.
+#[test]
+fn the_opaque_state_culls_back_faces_and_replaces_every_channel() {
+    let gpu = Gpu::new();
+    let mut rig = Rig::new(&gpu);
+    let under = rig.draw([-1.0, -1.0, 1.0, 1.0], 0.5);
+    let color = [0.25, 0.5, 0.75, 0.5];
+    rig.material = rig
+        .runtime
+        .create_material(rig.program, colored(color))
+        .unwrap();
+    // Swapping the x bounds mirrors the rectangle, which makes its triangles clockwise.
+    let back = rig.draw([1.0, -1.0, -1.0, 1.0], 0.5);
+    assert_all(&rig.render(&back).unwrap(), [0.0; 4]);
+    assert_all(&rig.render(&under).unwrap(), COLOR);
+    let front = rig.draw([-1.0, -1.0, 1.0, 1.0], 0.5);
+    assert_all(&rig.render(&front).unwrap(), color);
+}
+
 fn instanced_rig(gpu: &Gpu) -> (Rig, MaterialDraw) {
     let mut rig = Rig::new(gpu);
     let program = rig
@@ -129,10 +149,8 @@ fn an_instance_range_past_its_buffer_or_backwards_is_refused_by_name() {
             have: 32
         }
     ));
-    #[allow(clippy::reversed_empty_ranges)]
-    {
-        draw.instances = 3..1;
-    }
+    let (start, end) = (3, 1);
+    draw.instances = start..end;
     assert_eq!(
         rig.render(&draw).unwrap_err(),
         ProgramError::InstanceRange { start: 3, end: 1 }

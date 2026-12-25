@@ -32,6 +32,7 @@ pub struct UiGraphic {
     pub overlay: bool,
     pub sorting_layer: i32,
     pub sorting_order: i32,
+    pub sort_key: crate::DrawSortKey,
     /// The texture the quads sample, or none for plain colour. A `Target` is kept when the world
     /// no longer holds it; the player decides what a missing render texture draws.
     pub texture: Option<UiTexture>,
@@ -116,7 +117,30 @@ pub(super) fn extract_graphic<'a>(
         .clip_rect
         .and_then(|clip| CanvasClip::new(clip, root_rect(rect.canvas)?.local_to_world));
     let material = UiMaterial::of(world, renderer.world_material);
-    Ok(graphic(renderer, rect, (overlay, alpha, clip), material))
+    let sort_key = graphic_sort_key(world, component.object, rect)?;
+    Ok(graphic(
+        renderer,
+        rect,
+        (overlay, alpha, clip),
+        material,
+        sort_key,
+    ))
+}
+
+/// The key a graphic sorts by. A mask's pop draw uses the same key as the mask.
+fn graphic_sort_key(
+    world: &World,
+    object: ObjectHandle,
+    rect: &RectLayout,
+) -> Result<crate::DrawSortKey, WorldError> {
+    if rect.on_screen() {
+        Ok(crate::DrawSortKey::ungrouped(
+            rect.sorting_layer,
+            rect.sorting_order,
+        ))
+    } else {
+        world.draw_sort_key(object, rect.sorting_layer, rect.sorting_order)
+    }
 }
 
 /// The pop draw for `renderer` when its pop slot 0 holds a game material: the mask's own
@@ -147,7 +171,14 @@ pub(super) fn extract_pop<'a>(
     let clip = renderer
         .clip_rect
         .and_then(|clip| CanvasClip::new(clip, root_rect(rect.canvas)?.local_to_world));
-    Ok(graphic(renderer, rect, (overlay, alpha, clip), Some(pop)))
+    let sort_key = graphic_sort_key(world, component.object, rect)?;
+    Ok(graphic(
+        renderer,
+        rect,
+        (overlay, alpha, clip),
+        Some(pop),
+        sort_key,
+    ))
 }
 
 fn graphic(
@@ -155,6 +186,7 @@ fn graphic(
     rect: &RectLayout,
     (overlay, alpha, clip): (bool, f32, Option<CanvasClip>),
     material: Option<UiMaterial>,
+    sort_key: crate::DrawSortKey,
 ) -> Option<UiGraphic> {
     let found = renderer.geometry.as_ref()?.quads();
     let tint = [
@@ -193,6 +225,7 @@ fn graphic(
         overlay,
         sorting_layer: rect.sorting_layer,
         sorting_order: rect.sorting_order,
+        sort_key,
         texture: renderer.graphic_texture,
         material,
         quads,
@@ -292,10 +325,11 @@ pub fn append_graphics<'a>(
                 texture,
                 sorting_layer: graphic.sorting_layer,
                 sorting_order: graphic.sorting_order,
+                sort_key: graphic.sort_key.clone(),
             });
         }
     }
     plan.quads
-        .sort_by_key(|q| (q.overlay, q.sorting_layer, q.sorting_order));
+        .sort_by(|a, b| (a.overlay, &a.sort_key).cmp(&(b.overlay, &b.sort_key)));
     Ok(())
 }

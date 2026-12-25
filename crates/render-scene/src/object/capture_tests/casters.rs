@@ -65,7 +65,8 @@ pub(super) fn capture(
     let depth = TextureFormat::Depth32Float;
     rig.prime();
     let drawn = render_with_depth(context, target, depth, &mut rig.gpu, |pass, gpu| {
-        drop(gpu.draw_casters_prepared(pass, group, live, cascade));
+        gpu.draw_casters_prepared(pass, group, live, cascade)
+            .unwrap();
     });
     rig.prime();
     let untouched = render_with_depth(context, target, depth, &mut rig.gpu, |_, _| {});

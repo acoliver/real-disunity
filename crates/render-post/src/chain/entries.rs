@@ -320,7 +320,7 @@ impl<F: StageFactory> PostChain<F> {
                 }
             }
         })?;
-        Ok(())
+        drawn.failure()
     }
 
     fn finish_feature_draws(
@@ -367,6 +367,16 @@ impl FeatureDraws {
                 .take(retained)
                 .collect(),
         }
+    }
+
+    /// Returns the first failed feature in borrowed-then-retained feature order.
+    fn failure(&self) -> Result<(), crate::FrameError> {
+        self.borrowed
+            .iter()
+            .chain(&self.retained)
+            .find_map(crate::DrawRecords::failure)
+            .cloned()
+            .map_or(Ok(()), Err)
     }
 }
 

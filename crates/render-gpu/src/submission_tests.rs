@@ -615,3 +615,99 @@ fn a_job_system_thread_has_no_transaction_to_look_up() {
     assert_eq!(refused, [true; 4]);
     assert!(Publications::current().is_none());
 }
+
+struct ScopeRestoreProbe {
+    expected: Option<Publications>,
+    observed: Arc<Mutex<Option<bool>>>,
+}
+
+impl Drop for ScopeRestoreProbe {
+    fn drop(&mut self) {
+        let current = Publications::current();
+        let restored = match &self.expected {
+            Some(expected) => current.is_some_and(|current| current.same_frame(expected)),
+            None => current.is_none(),
+        };
+        *self.observed.lock().unwrap() = Some(restored);
+    }
+}
+
+fn stage_scope_probe(
+    recording: &RecordingFrame,
+    expected: Option<Publications>,
+) -> Arc<Mutex<Option<bool>>> {
+    let observed = Arc::new(Mutex::new(None));
+    let probe = ScopeRestoreProbe {
+        expected,
+        observed: observed.clone(),
+    };
+    Publications::for_encoder(recording)
+        .unwrap()
+        .stage(move || drop(probe));
+    observed
+}
+
+#[test]
+fn abandoned_nested_recording_restores_scope_before_clearing_staged_edits() {
+    let (device, queue) = context();
+    let outer = SubmissionAuthority::new(queue.clone());
+    let inner = SubmissionAuthority::new(queue);
+    let outer_recording = outer.begin(&device).unwrap();
+    let outer_publications = Publications::current().unwrap();
+    let inner_recording = inner.begin(&device).unwrap();
+    let observed = stage_scope_probe(&inner_recording, Some(outer_publications.clone()));
+
+    drop(inner_recording);
+
+    assert_eq!(*observed.lock().unwrap(), Some(true));
+    assert!(Publications::current().is_some_and(|current| current.same_frame(&outer_publications)));
+    drop(outer_recording);
+    assert!(Publications::current().is_none());
+}
+
+#[test]
+fn recording_unwind_restores_scope_before_cancellation_discards_edits() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let (device, queue) = context();
+    let authority = SubmissionAuthority::new(queue);
+    let observed = Arc::new(Mutex::new(None));
+
+    assert!(
+        catch_unwind(AssertUnwindSafe(|| {
+            let recording = authority.begin(&device).unwrap();
+            let probe = ScopeRestoreProbe {
+                expected: None,
+                observed: observed.clone(),
+            };
+            Publications::for_encoder(&recording)
+                .unwrap()
+                .stage(move || drop(probe));
+            panic!("cancel the unpublished recording");
+        }))
+        .is_err()
+    );
+
+    assert_eq!(*observed.lock().unwrap(), Some(true));
+    assert!(Publications::current().is_none());
+    authority.begin(&device).unwrap().finish().cancel();
+}
+
+#[test]
+fn finish_restores_the_outer_scope_before_the_finished_frame_is_cancelled() {
+    let (device, queue) = context();
+    let outer = SubmissionAuthority::new(queue.clone());
+    let inner = SubmissionAuthority::new(queue);
+    let outer_recording = outer.begin(&device).unwrap();
+    let outer_publications = Publications::current().unwrap();
+    let inner_recording = inner.begin(&device).unwrap();
+    let observed = stage_scope_probe(&inner_recording, Some(outer_publications.clone()));
+
+    let finished = inner_recording.finish();
+    assert!(Publications::current().is_some_and(|current| current.same_frame(&outer_publications)));
+    finished.cancel();
+
+    assert_eq!(*observed.lock().unwrap(), Some(true));
+    assert!(Publications::current().is_some_and(|current| current.same_frame(&outer_publications)));
+    drop(outer_recording);
+    assert!(Publications::current().is_none());
+}

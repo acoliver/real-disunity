@@ -151,3 +151,94 @@ fn merged_table_content_equals_full_read() {
         merged.renderer_revisions.as_slice()
     );
 }
+
+/// Creates a material no renderer uses, which makes the next take read every renderer again.
+fn create_unused_material(scene: &mut Scene) {
+    let shader = scene
+        .world
+        .create_shader(WorldShader {
+            name: "Unused".into(),
+            source: None,
+        })
+        .unwrap();
+    scene.world.create_material(shader).unwrap();
+}
+
+fn assert_full_read(scene: &Scene) {
+    let rebuilds = &scene.world.graphics.snapshot_rebuilds;
+    assert!(rebuilds.contains(&"renderers"), "rebuilt {rebuilds:?}");
+}
+
+#[test]
+fn a_move_changes_the_revision_when_every_renderer_is_read_again() {
+    let (mut scene, a, _, _, _) = pair_with_handles();
+    let first = scene.frame();
+    move_to(&mut scene.world, a, Vec3::X);
+    create_unused_material(&mut scene);
+    let moved = scene.frame();
+    assert_full_read(&scene);
+    assert_ne!(moved.renderer_revisions[0], first.renderer_revisions[0]);
+}
+
+#[test]
+fn an_edit_changes_the_revision_when_every_renderer_is_read_again() {
+    let (mut scene, _, _, _, b_handle) = pair_with_handles();
+    let first = scene.frame();
+    edit_renderer(&mut scene.world, b_handle, |settings| {
+        settings.sorting_order = 9;
+    });
+    create_unused_material(&mut scene);
+    let edited = scene.frame();
+    assert_full_read(&scene);
+    assert_ne!(edited.renderer_revisions[1], first.renderer_revisions[1]);
+}
+
+#[test]
+fn a_move_changes_the_revision_across_a_resync() {
+    let (mut scene, a, _, _, _) = pair_with_handles();
+    let first = scene.frame();
+    move_to(&mut scene.world, a, Vec3::X);
+    force_resync(&mut scene);
+    let moved = scene.frame();
+    assert_ne!(moved.renderer_revisions[0], first.renderer_revisions[0]);
+}
+
+#[test]
+fn a_move_changes_the_revision_while_bodies_interpolate() {
+    let (mut scene, a, _, _, _) = pair_with_handles();
+    let falling = object(&mut scene.world);
+    scene
+        .world
+        .add_component(
+            falling,
+            ComponentDesc::Body2d(crate::physics2d::Body2d {
+                interpolation: crate::physics2d::Interpolation::Interpolate,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    scene
+        .world
+        .advance(crate::TimeSpan::new(2, 100).unwrap())
+        .unwrap();
+    assert!(scene.world.has_step_poses());
+    let first = scene.frame();
+    move_to(&mut scene.world, a, Vec3::X);
+    let moved = scene.frame();
+    assert_full_read(&scene);
+    assert_ne!(moved.renderer_revisions[0], first.renderer_revisions[0]);
+}
+
+#[test]
+fn unchanged_renderers_keep_their_revisions_when_every_renderer_is_read_again() {
+    let (mut scene, a, _, _, _) = pair_with_handles();
+    move_to(&mut scene.world, a, Vec3::X);
+    let first = scene.frame();
+    create_unused_material(&mut scene);
+    let reread = scene.frame();
+    assert_full_read(&scene);
+    assert_eq!(
+        reread.renderer_revisions.as_slice(),
+        first.renderer_revisions.as_slice()
+    );
+}

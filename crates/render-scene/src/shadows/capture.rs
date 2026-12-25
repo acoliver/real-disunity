@@ -31,7 +31,7 @@ impl ShadowedScene {
                 layout: &self.shadow_layout,
                 group: &self.map.group,
             }),
-        );
+        )?;
         Ok(())
     }
 
@@ -55,7 +55,7 @@ impl ShadowedScene {
                     }),
                     frame: Some(scheduler),
                 },
-            );
+            )?;
         }
         Ok(())
     }

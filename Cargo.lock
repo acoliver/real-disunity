@@ -4954,6 +4954,7 @@ dependencies = [
 name = "worldrunner-unity-import"
 version = "0.1.0"
 dependencies = [
+ "allocation-counter",
  "jpeg-decoder",
  "naga",
  "png",
@@ -5015,6 +5016,7 @@ name = "worldrunner-world-simulation"
 version = "0.1.0"
 dependencies = [
  "ab_glyph",
+ "blake3",
  "glam",
  "rapier3d-f64",
  "rustc-hash 2.1.3",

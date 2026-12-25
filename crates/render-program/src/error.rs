@@ -1,5 +1,6 @@
 //! Errors of the GPU-facing operations.
 
+use worldrunner_render_gpu::census::MemoryRefusal;
 use worldrunner_render_gpu::submission::{LeaseError, SubmitError, TransactionError};
 use worldrunner_render_gpu::texture::UploadError;
 
@@ -14,6 +15,8 @@ pub enum ProgramError {
     DynamicOffsetsUnsupported { offsets: usize },
     #[error("authored program segment refused: {0}")]
     AuthoredFrame(#[from] worldrunner_render_post::FrameError),
+    #[error(transparent)]
+    Memory(#[from] MemoryRefusal),
     #[error(transparent)]
     Module(#[from] ModuleError),
     #[error(transparent)]

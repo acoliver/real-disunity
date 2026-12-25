@@ -83,11 +83,21 @@ pub(super) fn procedural_step(
         color: None,
         depth: None,
     };
+    procedural_pass(svc, index, &cells, draws, &loads)
+}
+
+fn procedural_pass(
+    svc: &mut Services<'_>,
+    index: usize,
+    cells: &list_steps::Written,
+    draws: std::ops::Range<usize>,
+    loads: &Loads,
+) -> Result<Step, OffscreenError> {
     let pass = list_steps::attachments_pass(
         svc,
         raster_id("offscreen procedural", index),
-        &cells,
-        &loads,
+        cells,
+        loads,
         draws.clone(),
     )?;
     Ok(Step::Camera {

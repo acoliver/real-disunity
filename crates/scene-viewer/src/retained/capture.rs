@@ -548,6 +548,8 @@ impl RetainedHost {
         generation: u64,
         mut recipe: RetainedCaptureRecipe,
     ) -> Result<u64, CaptureRequestError> {
+        // As in `request_capture_with_dependency`, a refusal may have discarded the generation.
+        self.lent();
         let metadata = self.capture_metadata(generation)?;
         if self.scene.is_none() {
             return self.queue_initial_recipe(generation, recipe);
@@ -671,6 +673,8 @@ impl RetainedHost {
         generation: u64,
         require_pages: bool,
     ) -> Result<u64, CaptureRequestError> {
+        // A refusal the render thread already made discards generations main still lists.
+        self.lent();
         let metadata = self.capture_metadata(generation)?;
         self.admit_capture(generation, require_pages, metadata.pages_enabled)
     }

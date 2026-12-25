@@ -224,6 +224,9 @@ pub(crate) struct GraphicsState {
     snapshot_rebuilds: Vec<&'static str>,
     graphics_measurements: Option<GraphicsMeasurements>,
     retained_snapshot: snapshot::RetainedSnapshot,
+    /// The last renderer revision given out. It outlives every retained renderer table, so a
+    /// table read from nothing never repeats a revision an earlier snapshot carried.
+    renderer_revision: u64,
     shader_revision: u64,
     material_membership: u64,
     light_settings_revision: u64,
@@ -305,6 +308,7 @@ impl GraphicsState {
             snapshot_rebuilds: Vec::new(),
             graphics_measurements: None,
             retained_snapshot: snapshot::RetainedSnapshot::new(),
+            renderer_revision: 0,
             shader_revision: 0,
             material_membership: 0,
             light_settings_revision: 0,

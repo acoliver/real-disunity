@@ -197,7 +197,7 @@ impl ApplicationStore {
     ) -> Result<(), SaveError> {
         check_size(payload.len(), limit)?;
         check_size(metadata.label.len(), self.limits.label_bytes)?;
-        let bytes = envelope::encode(payload, metadata);
+        let bytes = envelope::encode(payload, metadata)?;
         self.file(limit).write(path, &bytes, |staged| {
             envelope::decode(staged, limit, self.limits.label_bytes).map(|_| ())
         })

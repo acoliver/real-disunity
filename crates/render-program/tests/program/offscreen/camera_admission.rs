@@ -8,6 +8,7 @@ use worldrunner_render_program::unity::offscreen::frame::OffscreenFrame;
 use worldrunner_render_program::unity::offscreen::{BuildKind, BuildOffer, OffscreenOperations};
 
 use super::camera::{CAMERA, LEFT, TARGET, halves};
+use super::packet_counts;
 use super::rig::{Rig, layer};
 use crate::common::Gpu;
 
@@ -83,11 +84,15 @@ fn an_unchanged_camera_pass_hits_the_admit_memo_from_the_third_build() {
     // The rig checks each frame's operations twice (admit, then prepare), so the first build
     // sees the camera pass fresh and then unremembered; the second admission remembers it.
     assert_eq!(only_draw_op(&stats[0]), (0, 1, 1, 0), "{:?}", stats[0]);
+    // On the second build, admission checks both packets and prepare reuses them.
+    assert_eq!(packet_counts(&stats[0]), (0, 0));
+    assert_eq!(packet_counts(&stats[1]), (2, 2), "{:?}", stats[1]);
     for steady in &stats[2..] {
         let (reused, fresh, unremembered, changed) = only_draw_op(steady);
         assert_eq!((fresh, unremembered, changed), (0, 0, 0), "{steady:?}");
         assert!(reused >= 1, "{steady:?}");
         assert_eq!(steady.draws_validated, 0, "{steady:?}");
+        assert_eq!(packet_counts(steady), (0, 4), "{steady:?}");
     }
 }
 
@@ -107,13 +112,18 @@ fn a_camera_pass_with_a_different_draw_list_is_checked_in_full_and_not_replayed_
     let changed = run_frame(&mut rig, &frame);
     let (_, fresh, _, misses) = only_draw_op(&changed);
     assert_eq!((fresh, misses), (0, 1), "{changed:?}");
-    assert!(changed.draws_validated >= 1, "{changed:?}");
+    // The changed pass is checked in full on admission; the prepare then reuses the
+    // operation and checks its one distinct draw fresh.
+    assert_eq!(changed.draws_validated, 1, "{changed:?}");
+    assert_eq!(packet_counts(&changed), (1, 0), "{changed:?}");
     assert_eq!(changed.bundles_executed, 0, "{changed:?}");
     assert_eq!(changed.draws_recorded, 1, "{changed:?}");
 
     let settled = run_frame(&mut rig, &frame);
     assert_eq!(only_draw_op(&settled).3, 0, "{settled:?}");
     assert_eq!(settled.draws_validated, 0, "{settled:?}");
+    // Admission and prepare each hit the packet memo of the changed pass's one draw.
+    assert_eq!(packet_counts(&settled), (0, 2), "{settled:?}");
 }
 
 fn image(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<u8> {
@@ -168,4 +178,5 @@ fn a_synchronous_build_between_ordinary_ones_keeps_their_camera_memo() {
     assert_eq!((fresh, unremembered, changed), (0, 0, 0), "{after:?}");
     assert!(reused >= 1, "{after:?}");
     assert_eq!(after.draws_validated, 0, "{after:?}");
+    assert_eq!(packet_counts(&after), (0, 4), "{after:?}");
 }

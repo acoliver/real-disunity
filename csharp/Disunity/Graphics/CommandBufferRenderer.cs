@@ -23,13 +23,19 @@ public sealed partial class CommandBuffer
         ThrowIfReleased();
         ArgumentNullException.ThrowIfNull(renderer);
         ArgumentNullException.ThrowIfNull(material);
-        if (renderer is not MeshRenderer)
-            throw new NotSupportedException($"{DrawRendererMember}: a {renderer.GetType().Name} is not supported yet");
         if (!renderer) throw new ArgumentException($"{DrawRendererMember}: the renderer was destroyed", nameof(renderer));
         if (!material) throw new ArgumentException($"{DrawRendererMember}: the material was destroyed", nameof(material));
+        if (renderer is not MeshRenderer) throw new NotSupportedException(UnsupportedRenderer(renderer, material));
         if (submeshIndex < 0) throw new ArgumentException($"{DrawRendererMember}: sub-mesh {submeshIndex} is below 0", nameof(submeshIndex));
         if (shaderPass < -1) throw new ArgumentException($"{DrawRendererMember}: shader pass {shaderPass} is below -1", nameof(shaderPass));
         Record(() => DrawRendererNow(renderer, material, submeshIndex, shaderPass));
+    }
+
+    /// <summary>Names the object, material and shader, because the stack of a render graph pass does not show which effect asked.</summary>
+    private static string UnsupportedRenderer(Renderer renderer, Material material)
+    {
+        var shader = material.shader is { } own ? $"shader '{own.name}'" : "no shader";
+        return $"{DrawRendererMember}: a {renderer.GetType().Name} is not supported yet (object '{renderer.name}', material '{material.name}', {shader})";
     }
 
     /// <summary>The draw as the buffer runs it: the renderer's mesh, matrix and property block as they are now, drawn the way

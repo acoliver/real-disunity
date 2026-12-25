@@ -29,8 +29,7 @@ fn terrain_albedo_capture_matches_two_layer_cpu_blend() {
     let prepared = context
         .submission()
         .prepare(context.device(), |encoder, _| {
-            capture.encode(context.device(), encoder, &gpu);
-            Ok::<_, worldrunner_render_post::FrameError>(())
+            capture.encode(context.device(), encoder, &gpu)
         })
         .unwrap();
     prepared.submit().unwrap().index().unwrap();

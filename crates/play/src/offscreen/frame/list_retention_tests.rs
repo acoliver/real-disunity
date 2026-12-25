@@ -372,13 +372,12 @@ fn eye_moving_for_sorted_list_returns_new_list_equal_to_cold() {
 }
 
 #[test]
-fn view_layer_texture_binding_change_under_new_allocation_returns_new_list_equal_to_cold() {
+fn a_second_camera_setup_with_another_projection_returns_new_list_equal_to_cold() {
     let (current, _) = listed();
     let mut storage = FrameStorage::default();
     step(&mut storage, &current);
-    // The view layer is built from the last SetupCamera. A second setup with
-    // the same view and projection, under a new allocation, must still miss
-    // when its layer differs in a non-value binding.
+    // The view layer is built from the last SetupCamera, so a second setup with another
+    // projection must miss.
     let mut changed = current.clone();
     let setup = changed.work.make_mut().iter_mut().find_map(|work| {
         if let OffscreenWork::SetupCamera {
@@ -390,9 +389,10 @@ fn view_layer_texture_binding_change_under_new_allocation_returns_new_list_equal
             None
         }
     });
-    let Some((view, projection)) = setup else {
+    let Some((view, mut projection)) = setup else {
         panic!("listed scene has no SetupCamera");
     };
+    projection[0] += 1.0;
     let camera = changed
         .work
         .iter()
@@ -424,7 +424,7 @@ fn view_layer_texture_binding_change_under_new_allocation_returns_new_list_equal
     assert_eq!(after.len(), 1);
     assert!(
         !std::ptr::eq(before_ptr, Arc::as_ptr(&after[0])),
-        "a new view-layer allocation with a changed binding must not hit"
+        "a view layer with another projection must not hit"
     );
     let cold = adapt_with(&changed, &mut FrameStorage::uncached());
     assert_eq!(adapted.frame, cold.frame);

@@ -107,6 +107,20 @@ impl MeshSelection {
             max = max.max(point);
             radius_squared = radius_squared.max(point.length_squared());
         }
+        // A level the game packed has no engine vertices; its declared bounds stand for them.
+        for lod in mesh
+            .lods()
+            .iter()
+            .filter(|lod| lod.declared_vertices().is_some())
+        {
+            let (low, high) = lod.bounds_millimeters();
+            for corner in [low, high] {
+                let point = millimeters_to_meters(corner);
+                min = min.min(point);
+                max = max.max(point);
+                radius_squared = radius_squared.max(point.length_squared());
+            }
+        }
         let billboard = mesh.lods().iter().any(|lod| {
             matches!(
                 lod.billboard(),

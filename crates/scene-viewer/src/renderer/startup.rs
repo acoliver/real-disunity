@@ -1,6 +1,49 @@
-use super::{RenderScene, Startup, ViewerError};
+use super::{RenderScene, ViewerError};
 use std::borrow::Cow;
 use worldrunner_render_scene::shadows::DirectionalShadowSettings;
+
+#[derive(Clone, Debug)]
+pub(crate) struct Startup {
+    pub(crate) presentation_budget: crate::PresentationBudgetPolicy,
+    pub(crate) capture_pool: u64,
+    pub(crate) recipes: bool,
+    pub(crate) texture_tiers: Option<worldrunner_render_scene::texture::TextureTierPolicy>,
+    pub(crate) game: crate::GameRendering,
+    pub(super) frames_in_flight: usize,
+    pub(super) gpu_timing: bool,
+    pub(super) present_mode: wgpu::PresentMode,
+    pub(super) desired_maximum_frame_latency: u32,
+}
+impl From<&crate::ViewerOptions> for Startup {
+    fn from(options: &crate::ViewerOptions) -> Self {
+        Self {
+            presentation_budget: options.presentation_budget,
+            capture_pool: 256 * 1024 * 1024,
+            recipes: false,
+            texture_tiers: options.texture_tiers,
+            game: options.game.clone(),
+            frames_in_flight: options.frames_in_flight,
+            gpu_timing: options.gpu_timing,
+            present_mode: options.present_mode,
+            desired_maximum_frame_latency: options.desired_maximum_frame_latency,
+        }
+    }
+}
+impl From<usize> for Startup {
+    fn from(frames_in_flight: usize) -> Self {
+        Self {
+            presentation_budget: crate::PresentationBudget::default().into(),
+            capture_pool: 256 * 1024 * 1024,
+            recipes: false,
+            texture_tiers: None,
+            game: crate::GameRendering::default(),
+            frames_in_flight,
+            gpu_timing: false,
+            present_mode: wgpu::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+        }
+    }
+}
 
 pub(super) fn reduce_backend_census(
     enabled: wgpu::Backends,

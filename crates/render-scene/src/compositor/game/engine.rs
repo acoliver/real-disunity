@@ -138,6 +138,10 @@ impl EngineConstants {
         self.scene.publish(sources);
     }
 
+    pub(crate) fn empty_scene(&self) {
+        self.scene.empty();
+    }
+
     /// The one-texel texture `which` names, for the binding sourced from `semantic`. It is made
     /// on first use and shared after that.
     pub fn placeholder(&self, semantic: EngineSemantic, which: EnginePlaceholder) -> Import {

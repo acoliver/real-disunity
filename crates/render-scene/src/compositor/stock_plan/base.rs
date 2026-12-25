@@ -73,6 +73,13 @@ pub(crate) fn unshadowed(
         &mut views,
         &mut declaration,
     );
+    gpu.plan_gbuffer(
+        device,
+        color.size(),
+        &mut passes,
+        &mut views,
+        &mut declaration,
+    )?;
     Ok(Base {
         mesh_alpha: blend_depth_write.is_some(),
         declaration,

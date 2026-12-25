@@ -7,8 +7,8 @@ pub(super) fn contributions(
     text: &TextLayout,
     shift: Vec2,
     font_size: f32,
-    color: [f32; 4],
-    clip_rect: [u32; 4],
+    (color, clip_rect): ([f32; 4], [u32; 4]),
+    sort_key: &crate::DrawSortKey,
 ) -> Vec<UiGraphicContribution> {
     let thickness = (font_size / 16.).max(1.);
     let mut result: Vec<UiGraphicContribution> = Vec::new();
@@ -45,6 +45,7 @@ pub(super) fn contributions(
                     overlay: rect.on_screen(),
                     sorting_layer: rect.sorting_layer,
                     sorting_order: rect.sorting_order,
+                    sort_key: sort_key.clone(),
                     texture: None,
                     material: None,
                     quads: vec![quad],

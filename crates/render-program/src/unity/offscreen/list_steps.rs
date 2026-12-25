@@ -197,7 +197,7 @@ pub(super) fn written(
     svc: &mut Services<'_>,
     target: &Attachments,
 ) -> Result<Written, OffscreenError> {
-    let descriptions = if let Some(views) = svc.planning().attachment_views().clone() {
+    let descriptions = if let Some(views) = svc.planning()?.attachment_views()?.clone() {
         if let Some(metrics) = svc.metrics {
             metrics
                 .descriptions_reused
@@ -212,7 +212,7 @@ pub(super) fn written(
                 .descriptions_rebuilt
                 .set(metrics.descriptions_rebuilt.get() + 1);
         }
-        *svc.planning().attachment_views() = Some(views.clone());
+        *svc.planning()?.attachment_views()? = Some(views.clone());
         views
     };
     let allocations = descriptions

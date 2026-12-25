@@ -68,6 +68,11 @@ impl Watch {
         let (built, observation) = self.observed(job);
         #[cfg(not(any(test, feature = "test-support")))]
         let built = job();
+        if self.profile.is_some() {
+            CpuProfile::encode_counters();
+        } else {
+            worldrunner_render_post::contracts::take_encode_stats();
+        }
         drop(recorder);
         let evidence = Evidence {
             spans: spans.map(|spans| spans.take()),
@@ -197,4 +202,58 @@ fn stopped() -> Refusal {
     Refusal::from(OffscreenError::Refused(
         "the offscreen build thread has stopped".to_owned(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use worldrunner_render_post::contracts::encode_stats::{self, EncodeStats};
+
+    fn job(seed: usize) -> impl FnOnce() -> Built {
+        move || {
+            encode_stats::seed(EncodeStats {
+                operations_validated: seed,
+                ..EncodeStats::default()
+            });
+            Built::Frame(Box::new(Err(Refusal::from(OffscreenError::Refused(
+                "test".to_owned(),
+            )))))
+        }
+    }
+
+    fn record(profile: Option<u64>, seed: usize) -> Evidence {
+        let watch = Watch {
+            profile,
+            #[cfg(any(test, feature = "test-support"))]
+            observe: false,
+        };
+        watch.record(job(seed)).1
+    }
+
+    #[test]
+    fn profiled_jobs_report_encode_counts_once_and_unprofiled_jobs_clear_them() {
+        let evidence = std::thread::spawn(|| {
+            [
+                record(Some(5), 3),
+                record(Some(5), 0),
+                record(None, 7),
+                record(Some(5), 0),
+            ]
+        })
+        .join()
+        .unwrap();
+        let counts = evidence.map(|evidence| {
+            evidence.spans.map(|batch| {
+                batch
+                    .rows
+                    .iter()
+                    .filter(|row| row.stage == "encode_counters")
+                    .filter_map(|row| row.detail.clone())
+                    .map(|detail| detail.split(' ').next().unwrap_or_default().to_owned())
+                    .collect::<Vec<_>>()
+            })
+        });
+        let row = |count: u64| Some(vec![format!("operations_validated={count}")]);
+        assert_eq!(counts, [row(3), row(0), None, row(0)]);
+    }
 }

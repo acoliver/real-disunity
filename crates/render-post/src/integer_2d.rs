@@ -660,3 +660,6 @@ fn storage_words(
         usage: wgpu::BufferUsages::STORAGE,
     })
 }
+
+#[cfg(test)]
+mod tests;

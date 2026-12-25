@@ -110,29 +110,38 @@ pub(crate) fn standard_sample_position(samples: u32, sample: u32) -> [f32; 2] {
     table[usize::try_from(sample).unwrap()]
 }
 
+/// Draws the white edge over `clear` into the compositor's scene attachments.
+fn encode_edge(
+    device: &wgpu::Device,
+    encoder: &mut wgpu::CommandEncoder,
+    frame: &FrameRenderer,
+    clear: wgpu::Color,
+) {
+    let targets = frame.targets();
+    let pipeline = edge_pipeline(device, targets.config().samples);
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("msaa edge"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: targets.scene(),
+            resolve_target: targets.resolve(),
+            depth_slice: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(clear),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        ..Default::default()
+    });
+    pass.set_pipeline(&pipeline);
+    pass.draw(0..6, 0..1);
+}
+
 /// Renders the edge through the compositor's scene attachments; returns resolved red values.
 fn render_edge(context: &GpuContext, frame: &FrameRenderer) -> Vec<f32> {
     let device = context.device();
     let targets = frame.targets();
-    let pipeline = edge_pipeline(device, targets.config().samples);
     let mut encoder = context.submission().begin(device).unwrap();
-    {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("msaa edge"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: targets.scene(),
-                resolve_target: targets.resolve(),
-                depth_slice: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-        pass.set_pipeline(&pipeline);
-        pass.draw(0..6, 0..1);
-    }
+    encode_edge(device, &mut encoder, frame, wgpu::Color::BLACK);
     encoder.finish().submit().unwrap().index().unwrap();
     let bytes = Readback::new(device, FrameConfig::new([SIZE, SIZE], HDR, 1), 1_000_000)
         .unwrap()
@@ -423,6 +432,52 @@ fn sharpening_follows_any_resolve_and_an_invalid_sharpness_is_rejected() {
         build(aa, None).err(),
         Some(PostError::UnsupportedProfile("CAS settings"))
     );
+}
+
+/// Draws the edge over linear 0.25 gray, runs the output passes and returns the red codes.
+fn output_codes(context: &GpuContext, frame: &FrameRenderer) -> Vec<u8> {
+    let device = context.device();
+    let output = worldrunner_render_post::color_texture(device, "edge", [SIZE, SIZE], OUTPUT);
+    let view = output.create_view(&wgpu::TextureViewDescriptor::default());
+    let gray = wgpu::Color {
+        r: 0.25,
+        g: 0.25,
+        b: 0.25,
+        a: 1.0,
+    };
+    let mut encoder = context.submission().begin(device).unwrap();
+    encode_edge(device, &mut encoder, frame, gray);
+    frame.encode_output(&mut encoder, &view).unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
+    Readback::new(device, FrameConfig::new([SIZE, SIZE], OUTPUT, 1), 1 << 20)
+        .unwrap()
+        .read(device, context.submission(), &output)
+        .unwrap()
+        .chunks_exact(4)
+        .map(|texel| texel[0])
+        .collect()
+}
+
+#[test]
+fn a_frame_without_a_sharpening_request_is_the_tone_mapped_scene() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let frame = renderer(&context, MsaaSamples::X1).unwrap();
+    let codes = output_codes(&context, &frame);
+    // Reinhard maps 0.25 to 0.2 and 1.0 to 0.5; sRGB encodes those as codes 123.56 and 187.52.
+    // Sharpening would push the pixels along the edge past both.
+    let near = |code: u8, want: f64| {
+        (f64::from(code) - want).abs()
+            <= worldrunner_render_gpu::tolerance_test_support::OUTPUT_STEPS
+    };
+    for (index, &code) in codes.iter().enumerate() {
+        assert!(
+            near(code, 123.56) || near(code, 187.52),
+            "pixel {index} is {code}"
+        );
+    }
+    assert!(codes.iter().any(|&code| near(code, 123.56)), "{codes:?}");
+    assert!(codes.iter().any(|&code| near(code, 187.52)), "{codes:?}");
 }
 
 /// Formats the scene tests attach at every sample count.

@@ -44,7 +44,7 @@ pub(super) fn dirty_owners<'a>(
 
 /// The published components of a live owner. A deletion event can describe a component, so only
 /// a stale object drops the whole owner.
-pub(super) fn owner_components(
+pub(crate) fn owner_components(
     world: &World,
     owner: ObjectHandle,
 ) -> impl Iterator<Item = &ComponentSnapshot> {

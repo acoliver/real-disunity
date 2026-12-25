@@ -31,13 +31,9 @@ const fn ptr(path_id: i64) -> PPtr {
 }
 
 fn key(
-    time: f32,
-    value: f32,
-    in_slope: f32,
-    out_slope: f32,
+    [time, value, in_slope, out_slope]: [f32; 4],
     weighted_mode: i32,
-    in_weight: f32,
-    out_weight: f32,
+    [in_weight, out_weight]: [f32; 2],
 ) -> Key {
     Key {
         time,
@@ -293,8 +289,8 @@ fn decodes_a_minmax_curve_of_each_mode() {
             mode,
             9.0,
             -9.0,
-            vec![key(0.0, 1.0, 0.1, 0.2, 0, 0.3, 0.4)],
-            vec![key(0.5, 2.0, 0.5, 0.6, 1, 0.7, 0.8)],
+            vec![key([0.0, 1.0, 0.1, 0.2], 0, [0.3, 0.4])],
+            vec![key([0.5, 2.0, 0.5, 0.6], 1, [0.7, 0.8])],
         );
         let mut w = ObjectWriter::new(false);
         minmax_curve(&mut w, &spec);
@@ -360,11 +356,11 @@ fn curves_of_different_lengths_do_not_shift_later_fields() {
         3.0,
         4.0,
         vec![
-            key(0.0, 0.0, 0.0, 1.0, 0, 1.0, 1.0),
-            key(0.5, 0.5, 1.0, 1.0, 0, 1.0, 1.0),
-            key(1.0, 1.0, 1.0, 0.0, 0, 1.0, 1.0),
+            key([0.0, 0.0, 0.0, 1.0], 0, [1.0, 1.0]),
+            key([0.5, 0.5, 1.0, 1.0], 0, [1.0, 1.0]),
+            key([1.0, 1.0, 1.0, 0.0], 0, [1.0, 1.0]),
         ],
-        vec![key(0.0, 0.25, 0.0, 0.0, 0, 0.0, 0.0)],
+        vec![key([0.0, 0.25, 0.0, 0.0], 0, [0.0, 0.0])],
     );
     let mut w = ObjectWriter::new(false);
     minmax_curve(&mut w, &long);

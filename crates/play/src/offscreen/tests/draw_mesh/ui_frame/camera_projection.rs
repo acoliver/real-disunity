@@ -127,6 +127,33 @@ fn a_camera_canvas_run_gets_its_cameras_pixels_per_world_unit_and_the_planes_wor
 }
 
 #[test]
+fn a_camera_canvas_projection_has_the_same_y_sign_as_its_view_projection() {
+    let (mut world, red, camera) = camera_world();
+    let owner = CanvasCamera {
+        camera,
+        layer: 0,
+        world_per_pixel: 0.05,
+    };
+    let draw = owned_quad(&world, Some(owner), red, [2., 3., 3., 3.]);
+    let drawn = scratch_draws(&mut world, vec![draw]);
+    let [(to_world, projection, view_projection)] = drawn.as_slice() else {
+        panic!("one camera run is drawn, got {}", drawn.len());
+    };
+    let expected = 1. - 2. * 3. / screen();
+    let [_, from_view_projection] = clip_of(*to_world, view_projection, [2., 3.]);
+    assert!(
+        (from_view_projection - expected).abs() < 1e-4,
+        "view projection clip y {from_view_projection}, expected {expected}"
+    );
+    let [_, from_projection] = clip_of(*to_world, projection, [2., 3.]);
+    assert!(
+        (from_projection - expected).abs() < 1e-4,
+        "projection clip y {from_projection}, expected {expected}"
+    );
+    assert!(projection[5] < 0., "projection y scale {}", projection[5]);
+}
+
+#[test]
 fn camera_canvas_runs_of_different_scales_in_one_pass_each_keep_their_own_inputs() {
     let (mut world, red, camera) = camera_world();
     let at = |world_per_pixel| {

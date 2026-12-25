@@ -4,7 +4,6 @@ mod tests;
 use super::{RenderScene, RetainedHost, ViewerError, ViewerOptions, readiness};
 use crate::scene_content::validate_scene_content;
 use crate::{FrameSettings, InitialContext, SceneContent, SceneStartCamera};
-use std::sync::Arc;
 
 pub(super) type Supplier =
     Box<dyn FnOnce(InitialContext<'_>) -> Result<SceneContent, String> + Send>;
@@ -71,6 +70,8 @@ impl RetainedHost {
             replacement_events: std::collections::VecDeque::new(),
             published: readiness::Publication::of(&initial_readiness(scene.as_ref(), &options)),
             refused_settings: None,
+            refusal_shown: None,
+            refusal_applied: 0,
             clipboard: super::clipboard::HostClipboard::default(),
             accessibility: super::accessibility::Accessibility::default(),
             picking: super::picking::Picking::default(),
@@ -96,13 +97,13 @@ impl RetainedHost {
             #[cfg(test)]
             texture_tier_memory_override: None,
         };
-        if let Some(scene) = &host.scene {
-            host.derive_maps(Arc::new(scene.clone()));
+        if let Some(scene) = host.scene.clone() {
+            host.derive_maps(&scene);
         }
         host
     }
 
-    pub(super) fn derive_maps(&mut self, scene: Arc<RenderScene>) {
+    pub(super) fn derive_maps(&mut self, scene: &RenderScene) {
         self.visible.clear();
         self.objects = scene
             .geometry()
@@ -119,7 +120,7 @@ impl RetainedHost {
             .enumerate()
             .map(|(index, decal)| (index as u64, decal))
             .collect();
-        self.picking.initialize(scene, &self.objects);
+        self.picking.initialize(scene.pick_tables(), &self.objects);
     }
 
     pub(crate) fn resolve_initial_content(
@@ -166,7 +167,7 @@ impl RetainedHost {
         self.input_state.surface_extent = Some(context.surface_extent);
         self.initial_scene = Some(scene.clone());
         self.scene = Some(scene.clone());
-        self.derive_maps(Arc::new(scene));
+        self.derive_maps(&scene);
         Ok(())
     }
 

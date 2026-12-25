@@ -131,8 +131,8 @@ impl Gradient {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MinMaxGradient {
     pub mode: i32,
-    pub max_color: [f32; 4],
     pub min_color: [f32; 4],
+    pub max_color: [f32; 4],
     pub max_gradient: Gradient,
     pub min_gradient: Gradient,
 }
@@ -145,8 +145,8 @@ impl MinMaxGradient {
         }
         Ok(Self {
             mode,
-            max_color: r.floats()?,
             min_color: r.floats()?,
+            max_color: r.floats()?,
             max_gradient: Gradient::read(r)?,
             min_gradient: Gradient::read(r)?,
         })

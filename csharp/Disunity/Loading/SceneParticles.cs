@@ -136,7 +136,7 @@ internal sealed partial class SceneLoader
         sheet.numTilesY = value.Int("texture_tiles_y");
         sheet.animation = (ParticleSystemAnimationType)value.Int("texture_animation_type");
         sheet.rowIndex = value.Int("texture_row_index");
-        sheet.cycleCount = value.Float("texture_cycles");
+        sheet.cycleCount = (int)value.Float("texture_cycles");
     }
 
     private static void ParticleVelocity(ParticleSystem system, JsonElement value)

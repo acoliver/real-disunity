@@ -52,6 +52,7 @@ pub struct ShadowCascade {
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct FrameShadows {
+    pub(crate) texture: wgpu::Texture,
     /// The cascades as a depth-only 2D array view, one layer per cascade, in the layout the stock
     /// receivers bind. A pass samples it with `texture_depth_2d_array` and
     /// [`Self::sampler`]. The casters of every cascade finish before any game pass begins.

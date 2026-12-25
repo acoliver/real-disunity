@@ -30,6 +30,8 @@ mod offscreen_refusal;
 mod settings;
 #[path = "retained_screen_tests/stock_scene.rs"]
 mod stock_scene;
+#[path = "retained_screen_tests/windowed_compute.rs"]
+mod windowed_compute;
 #[path = "retained_screen_tests/world_canvas.rs"]
 mod world_canvas;
 #[path = "retained_screen_tests/world_sprite.rs"]

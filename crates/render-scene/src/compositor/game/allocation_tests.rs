@@ -60,3 +60,85 @@ fn a_declaration_the_device_memory_cannot_hold_is_refused_by_name_before_creatio
     vertices(&resources, 512).unwrap();
     assert_eq!(census.free(), Some(1000 - 512));
 }
+
+#[test]
+fn uniform_declarations_validate_and_count_each_buffer() {
+    let resources = resources();
+    let initial = [1_u8, 2, 3, 4];
+    let second = [5_u8; 8];
+    let buffers = resources
+        .declare_uniforms("uniforms", &[4, 8], Some(&[&initial, &second]))
+        .unwrap();
+    assert_eq!(buffers.len(), 2);
+    assert_eq!(resources.bytes(), 12);
+    assert!(matches!(
+        resources.declare_uniforms("uniforms", &[4, 8], Some(&[&initial])),
+        Err(GameResourceError::Declaration { .. })
+    ));
+    assert!(matches!(
+        resources.declare_uniforms("uniforms", &[4], Some(&[&[1, 2]])),
+        Err(GameResourceError::Declaration { .. })
+    ));
+    assert!(matches!(
+        resources.declare_uniforms("uniforms", &[0], None),
+        Err(GameResourceError::Declaration { .. })
+    ));
+    assert_eq!(resources.bytes(), 12);
+}
+
+#[test]
+fn a_late_bad_uniform_size_leaves_no_partial_batch() {
+    let resources = resources();
+    let census = resources.authority.census().clone();
+    let refused = resources
+        .declare_uniforms("uniforms", &[16, 0], None)
+        .unwrap_err();
+    assert!(matches!(refused, GameResourceError::Declaration { .. }));
+    assert_eq!(resources.bytes(), 0);
+    assert_eq!(resources.runtime().live_bytes(), 0);
+    assert_eq!(census.snapshot().total(), 0);
+    let buffers = resources.declare_uniforms("uniforms", &[16], None).unwrap();
+    assert_eq!(buffers.len(), 1);
+    assert_eq!(resources.bytes(), 16);
+    assert!(matches!(
+        resources.declare_uniforms("uniforms", &[u64::MAX], None),
+        Err(GameResourceError::Declaration { .. })
+    ));
+    assert_eq!(resources.bytes(), 16);
+}
+
+#[test]
+fn a_late_census_refusal_leaves_no_partial_batch() {
+    let resources = resources();
+    let census = resources.authority.census().clone();
+    census.set_capacity(32);
+    let refused = resources
+        .declare_uniforms("uniforms", &[16, 16, 16], None)
+        .unwrap_err();
+    assert!(matches!(refused, GameResourceError::Memory(_)));
+    assert_eq!(resources.bytes(), 0);
+    assert_eq!(resources.runtime().live_bytes(), 0);
+    assert_eq!(census.snapshot().total(), 0);
+    let buffers = resources
+        .declare_uniforms("uniforms", &[16, 16], None)
+        .unwrap();
+    assert_eq!(buffers.len(), 2);
+    assert_eq!(resources.bytes(), 32);
+}
+
+#[test]
+fn a_late_bad_initial_length_leaves_no_partial_batch() {
+    let resources = resources();
+    let initial = [1_u8; 16];
+    let refused = resources
+        .declare_uniforms("uniforms", &[16, 8], Some(&[&initial, &[1, 2]]))
+        .unwrap_err();
+    assert!(matches!(refused, GameResourceError::Declaration { .. }));
+    assert_eq!(resources.bytes(), 0);
+    assert_eq!(resources.runtime().live_bytes(), 0);
+    let buffers = resources
+        .declare_uniforms("uniforms", &[16, 8], Some(&[&initial, &[1_u8; 8]]))
+        .unwrap();
+    assert_eq!(buffers.len(), 2);
+    assert_eq!(resources.bytes(), 24);
+}

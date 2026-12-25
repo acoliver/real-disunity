@@ -76,6 +76,11 @@ impl SessionScript {
         self.pending_capture.clone()
     }
 
+    /// Gives back a claimed request the viewer could not take yet, so a later update claims it.
+    pub(crate) fn release_capture_request(&mut self) {
+        self.capture_requested = false;
+    }
+
     pub(crate) fn pending_wait(&self) -> Option<&Condition> {
         self.session.active_wait().map(SessionWait::condition)
     }

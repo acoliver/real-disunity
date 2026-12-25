@@ -29,7 +29,11 @@ internal sealed class SystemNativeLoader : INativeLoader
 /// name the runtime's default probing does not find, it searches the player's
 /// <c>&lt;Game&gt;_Data/Plugins/&lt;arch&gt;</c> and <c>&lt;Game&gt;_Data/Plugins</c> directories for the
 /// platform's file names, so a Windows host loads the game's own <c>AkSoundEngine.dll</c> and a
-/// macOS build its own plugin. Failing that, it uses the engine's substitute for the name, if it
+/// macOS build its own plugin. A data directory that is an app bundle's
+/// <c>&lt;Game&gt;.app/Contents/Resources/Data</c> also has that bundle's <c>Contents/PlugIns</c>,
+/// searched after <c>Plugins</c> in the same way. A <c>name.bundle</c> that is a directory loads the
+/// file its <c>Info.plist</c> names (<see cref="PluginBundle"/>), here and in the extra
+/// directories below. Failing that, it uses the engine's substitute for the name, if it
 /// has one (<see cref="Substitutes"/>), from the substitute directory the host passes in: the
 /// directory of the engine library. The substitute comes before the extra directories because
 /// it is known to fit the managed binding that imports the name, which a file from another
@@ -49,7 +53,7 @@ public sealed class PlayerNativePlugins
         ["AkSoundEngine"] = "worldrunner_silent_wwise",
     };
 
-    private readonly string _data;
+    private readonly string[] _own;
     private readonly string? _substitutes;
     private readonly IReadOnlyList<string> _extra;
     private readonly Action<string> _log;
@@ -60,7 +64,7 @@ public sealed class PlayerNativePlugins
     private readonly Dictionary<string, nint> _found = new(StringComparer.Ordinal);
     [ThreadStatic] private static bool _probing;
 
-    /// <param name="dataDirectory">The player's <c>&lt;Game&gt;_Data</c> directory.</param>
+    /// <param name="dataDirectory">The player's <c>&lt;Game&gt;_Data</c> directory, or a Mac app bundle's <c>Contents/Resources/Data</c>.</param>
     /// <param name="substituteDirectory">Where the engine's substitute libraries are, or null for none.</param>
     /// <param name="log">Receives one line each time a substitute or an extra directory's library is used.</param>
     /// <param name="extraDirectories">Plugin directories searched after the player's own and the substitutes, or null for none.</param>
@@ -72,7 +76,7 @@ public sealed class PlayerNativePlugins
         INativeLoader loader, NativePlatform platform, string architecture, IReadOnlyList<string>? extraDirectories = null)
     {
         _extra = extraDirectories ?? Array.Empty<string>();
-        _data = dataDirectory;
+        _own = PlayerPluginDirectories(dataDirectory);
         _substitutes = substituteDirectory;
         _log = log;
         _loader = loader;
@@ -103,12 +107,24 @@ public sealed class PlayerNativePlugins
         _ => new[] { "lib" + name + ".so", name + ".so" },
     };
 
+    /// <summary>The player's own plugin directories, in search order.</summary>
+    private static string[] PlayerPluginDirectories(string dataDirectory)
+    {
+        var plugins = Path.Combine(dataDirectory, "Plugins");
+        var data = new DirectoryInfo(Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataDirectory)));
+        return data is { Name: "Data", Parent: { Name: "Resources", Parent: { Name: "Contents", Parent: { } app } contents } }
+            && app.Name.EndsWith(".app", StringComparison.Ordinal)
+            ? new[] { plugins, Path.Combine(contents.FullName, "PlugIns") }
+            : new[] { plugins };
+    }
+
     /// <summary>Makes <paramref name="assembly"/>'s native imports resolve through this player.</summary>
     public void Register(Assembly assembly) =>
         System.Runtime.InteropServices.NativeLibrary.SetDllImportResolver(assembly, Resolve);
 
     /// <summary>The handle for <paramref name="name"/> as <paramref name="assembly"/> imports it, or zero.</summary>
-    /// <exception cref="DllNotFoundException">A library file exists but does not load.</exception>
+    /// <exception cref="DllNotFoundException">A library file exists but does not load, or a bundle directory
+    /// does not name a library file it holds.</exception>
     internal nint Resolve(string name, Assembly assembly, DllImportSearchPath? searchPath)
     {
         // Default probing may consult this resolver again; the inner call answers "not found".
@@ -129,7 +145,15 @@ public sealed class PlayerNativePlugins
         }
     }
 
-    private nint FromPlugins(string name) => FromPluginDirectory(name, Path.Combine(_data, "Plugins"), out _);
+    private nint FromPlugins(string name)
+    {
+        foreach (var plugins in _own)
+        {
+            var handle = FromPluginDirectory(name, plugins, out _);
+            if (handle != 0) return handle;
+        }
+        return 0;
+    }
 
     private nint FromExtra(string name)
     {
@@ -151,7 +175,9 @@ public sealed class PlayerNativePlugins
             foreach (var file in FileNames(name, _platform))
             {
                 var path = Path.Combine(directory, file);
-                if (!File.Exists(path)) continue;
+                if (file.EndsWith(".bundle", StringComparison.Ordinal) && Directory.Exists(path))
+                    path = PluginBundle.Executable(name, path);
+                else if (!File.Exists(path)) continue;
                 found = path;
                 return Load(name, path);
             }

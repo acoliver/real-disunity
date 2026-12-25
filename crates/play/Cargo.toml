@@ -40,6 +40,7 @@ allocation-counter = "0.8.1"
 wgpu = { workspace = true, features = ["noop"] }
 worldrunner-disunity-ffi = { path = "../disunity-ffi" }
 worldrunner-render-gpu = { path = "../render-gpu", features = ["test-support"] }
+worldrunner-render-post = { path = "../render-post", features = ["test-support"] }
 worldrunner-render-program = { path = "../render-program", features = ["unity", "test-support"] }
 worldrunner-scene-viewer = { path = "../scene-viewer", features = ["test-support"] }
 # The one engine image runs the world in test builds, so the mesh-extraction cross-check the

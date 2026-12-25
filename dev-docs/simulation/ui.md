@@ -827,3 +827,5 @@ As with other world-anchored annotations, re-extract against the presented view
 after camera or viewport changes. Extraction and composition must describe the
 same view; the host does not reproject stale pixel geometry. A real-window
 annotation check remains pending.
+
+Screen Space - Overlay runs are scheduled at the last `DrawUiOverlay` work item emitted by a UI overlay renderer list that includes `UIToolkit_UGUI`. The item freezes the current global textures and keywords for the run. If no item is recorded, runs stay at the frame tail. Prefix batches retain the frozen item independently of camera-list captures, and final-batch items take precedence.

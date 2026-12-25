@@ -120,7 +120,9 @@ fn terms(source: Source) -> usize {
                 &context,
                 &rig,
                 |encoder, capture| {
-                    capture.replay(encoder, &rig.gpu, &pipelines, groups);
+                    capture
+                        .replay(encoder, &rig.gpu, &pipelines, groups)
+                        .unwrap();
                 },
                 term,
             );
@@ -133,7 +135,7 @@ fn terms(source: Source) -> usize {
                 &context,
                 &rig,
                 |encoder, capture| {
-                    capture.record(encoder, groups, |_| {});
+                    capture.record(encoder, groups, |_| Ok(())).unwrap();
                 },
                 term,
             );

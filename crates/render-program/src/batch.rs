@@ -354,7 +354,9 @@ impl PreparedPipeline {
         check_draw(layout, vertex, geometry, &(0..1))?;
         self.check_layout(layout.id)?;
         for (slot, buffer) in vertex.iter().enumerate() {
-            pass.set_vertex_buffer(u32::try_from(slot).expect("a few buffers"), buffer);
+            let slot = u32::try_from(slot)
+                .map_err(|_| ProgramError::InvalidAllocation("vertex buffer slot"))?;
+            pass.set_vertex_buffer(slot, buffer);
         }
         pass.set_index_buffer(buffer, format);
         pass.draw_indexed_indirect(args, offset);

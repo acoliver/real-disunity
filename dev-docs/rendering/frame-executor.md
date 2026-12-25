@@ -206,6 +206,11 @@ buffers return to the host. A failed segment gives no CPU results from the flush
 submissions remain effective. Headless delivery submits one packet with its in-order taps and waits
 on that submission. Idle delivery has no packet to submit.
 
+Only the synchronous flush runs compute dispatches. A window's frame whose pending work holds one
+starts that flush before it takes its snapshot, so such a frame waits for the render thread and the
+GPU, as a script flush does. A headless frame counts a pending dispatch and does not run it. A
+terminal capture with a pending dispatch is refused, since its packet cannot run one.
+
 Screen readiness is published after enqueue for the submitted screen backing.
 The retained composite can sample that backing in later frames, including idle frames, without replaying the flush writer.
 Resizing requires a write to the replacement backing before the composite can sample it.

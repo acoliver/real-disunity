@@ -73,6 +73,7 @@ mod tests {
         let mut slots = Vec::new();
         slots.extend((0..4).map(PassSlot::ShadowCasters));
         slots.push(PassSlot::DepthNormalPrepass);
+        slots.push(PassSlot::DeferredGbuffer);
         slots.extend((0..3).map(PassSlot::DepthPyramid));
         slots.extend((0..3).map(PassSlot::OcclusionMetadata));
         slots.extend([
@@ -80,6 +81,7 @@ mod tests {
             PassSlot::SsaoBlurHorizontal,
             PassSlot::SsaoBlur,
             PassSlot::Celestial,
+            PassSlot::DeferredLighting,
             PassSlot::Opaque,
             PassSlot::ContourIds,
             PassSlot::AfterOpaqueSnapshot,
@@ -112,6 +114,7 @@ mod tests {
             ShadowCasters(0),
             ShadowCasters(1),
             DepthNormalPrepass,
+            DeferredGbuffer,
             DepthPyramid(0),
             DepthPyramid(1),
             OcclusionMetadata(0),
@@ -120,6 +123,7 @@ mod tests {
             SsaoBlurHorizontal,
             SsaoBlur,
             Celestial,
+            DeferredLighting,
             Opaque,
             ContourIds,
             AfterOpaqueSnapshot,

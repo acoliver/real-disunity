@@ -60,12 +60,14 @@ pub(crate) enum Task {
     Asset(u64, ScriptMessage, bool),
     Teardown(LifecycleWork),
     Phase(ScriptMessage),
-    Fixed(crate::clock::FixedPhase),
+    /// A fixed step and the input time its projection covers.
+    Fixed(crate::clock::FixedPhase, TimeSpan),
     Physics,
     /// After `Update`'s delayed tasks and before `LateUpdate`: animators write their poses.
     Animate,
     Contacts,
-    Dynamic,
+    /// The input time the dynamic projection covers.
+    Dynamic(TimeSpan),
     Coroutines(CoroutinePhase),
     /// Unity's delayed tasks after `Update` coroutines: work posted to the main thread's
     /// synchronization context runs here.
@@ -197,8 +199,10 @@ impl World {
     }
     pub fn advance(&mut self, elapsed: TimeSpan) -> Result<Advance, WorldError> {
         self.require_idle()?;
-        self.graphics.begin_frame();
         let (clock, phases) = self.clock.plan(elapsed)?;
+        let (fixed, dynamic) = self.input.intervals(&phases, clock.unscaled_time)?;
+        // The frame is admitted: a refusal above has changed nothing.
+        self.graphics.begin_frame();
         self.scheduler.fixed_steps = u32::try_from(phases.len()).expect("bounded steps");
         self.scheduler.frame_delta = clock.delta;
         self.scheduler.frame_unscaled_delta = clock.unscaled_delta;
@@ -206,11 +210,11 @@ impl World {
         self.clock = clock;
         self.expire_destruction()?;
         let mut tasks = VecDeque::from([Task::Phase(ScriptMessage::Start)]);
-        for phase in phases {
-            tasks.push_back(Task::Fixed(phase));
+        for (phase, elapsed) in phases.into_iter().zip(fixed) {
+            tasks.push_back(Task::Fixed(phase, elapsed));
         }
         tasks.extend([
-            Task::Dynamic,
+            Task::Dynamic(dynamic),
             Task::Phase(ScriptMessage::Update),
             Task::Coroutines(CoroutinePhase::Update),
             Task::DelayedTasks,
@@ -686,12 +690,12 @@ impl World {
                 let tasks = self.phase_tasks(message);
                 self.enqueue_front(tasks);
             }
-            Task::Fixed(phase) => {
+            Task::Fixed(phase, elapsed) => {
                 self.clock.fixed_frame = phase.frame;
                 self.clock.fixed_time = phase.time;
                 self.clock.delta = self.clock.fixed_step;
                 self.clock.unscaled_delta = phase.unscaled_delta;
-                self.input.project(InputPhase::Fixed, phase.cutoff);
+                self.input.project(InputPhase::Fixed, phase.cutoff, elapsed);
                 self.enqueue_front([
                     Task::Phase(ScriptMessage::FixedUpdate),
                     Task::Physics,
@@ -700,8 +704,7 @@ impl World {
                 ]);
             }
             Task::Physics => {
-                #[allow(clippy::cast_possible_truncation)]
-                let delta = self.clock.fixed_step.seconds() as f32;
+                let delta = self.clock.fixed_step.seconds_f32();
                 let stepped = self.step_physics_inner(delta);
                 stepped.map_err(|error| self.fault(error))?;
             }
@@ -709,11 +712,11 @@ impl World {
                 let animated = self.evaluate_animators();
                 animated.map_err(|error| self.fault(error))?;
             }
-            Task::Dynamic => {
+            Task::Dynamic(elapsed) => {
                 self.clock.delta = self.scheduler.frame_delta;
                 self.clock.unscaled_delta = self.scheduler.frame_unscaled_delta;
                 self.input
-                    .project(InputPhase::Dynamic, self.clock.unscaled_time);
+                    .project(InputPhase::Dynamic, self.clock.unscaled_time, elapsed);
             }
             Task::Contacts => {
                 let tasks = self.contact_tasks();

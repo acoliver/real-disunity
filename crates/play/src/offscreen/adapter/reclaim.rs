@@ -20,6 +20,7 @@ use worldrunner_world_simulation::graphics::{
 
 use super::super::frame::{Reclaimed, Report};
 use super::super::ids;
+use super::super::settle::wait_and_collect;
 use super::texture_refs::{SectionNames, SectionReferences};
 use super::{OffscreenAdapter, Stored};
 
@@ -48,27 +49,22 @@ pub(crate) enum Settling {
 }
 
 impl Settling {
-    pub(in crate::offscreen) fn poll_type(self) -> wgpu::PollType {
-        match self {
-            Self::Wait => wgpu::PollType::wait_indefinitely(),
-            Self::Poll => wgpu::PollType::Poll,
-        }
-    }
-
     /// Frees the released storage the GPU has finished with, after waiting for it under
     /// [`Wait`](Self::Wait).
     fn collect(self, runtime: &ProgramRuntime) {
-        // A poll that fails leaves the completed count where it was, which frees less.
-        {
-            let _phase = crate::update_timing::Profile::span("reclaim_poll");
-            let _span = worldrunner_scene_viewer::cpu_profile::CpuProfile::span("offscreen_poll");
-            if self == Self::Wait {
-                // Waiting covers only work the lane has handed to the queue.
-                let _ = runtime.authority().wait_submitted();
+        let phase = crate::update_timing::Profile::span("reclaim_poll");
+        let span = worldrunner_scene_viewer::cpu_profile::CpuProfile::span("offscreen_poll");
+        // Tuple fields drop in order, so the inner span closes first.
+        let spans = (span, phase);
+        match self {
+            Self::Wait => wait_and_collect(runtime, spans),
+            Self::Poll => {
+                // A poll that fails leaves the completed count where it was, which frees less.
+                let _ = runtime.device().poll(wgpu::PollType::Poll);
+                drop(spans);
+                runtime.collect();
             }
-            let _ = runtime.device().poll(self.poll_type());
         }
-        runtime.collect();
     }
 }
 

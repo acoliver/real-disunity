@@ -1,17 +1,20 @@
 //! The synchronous GPU flush. A host registers a closure that executes the offscreen work scripts
 //! recorded, dispatches included; the managed engine calls it when a script reads a result back,
-//! so the results exist when the read returns.
+//! so the results exist when the read returns. The host calls it too, with
+//! [`DisunityHost::flush_pending_dispatches`], before it takes a frame whose work holds a
+//! dispatch.
 //!
-//! The closure runs inside the call that reads the result back, with no lock of the engine held,
-//! so [`GpuFlush`] can call the same engine image that the managed code is running in.
+//! The closure runs inside the call that started the flush, with no lock of the engine held,
+//! so [`GpuFlush`] can call the engine image that holds the world.
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::{DisunityHost, HostError, native};
 
 type R = native::DisunityResult;
 
-/// What a flush does: runs the pending work and writes results. An error is logged by the managed
-/// engine and the managed call that asked for the flush goes on without the results.
+/// What a flush does: runs the pending work and writes results. The managed engine logs an error
+/// and the managed call that asked for the flush goes on without the results. A flush the host
+/// started returns the error to the host.
 pub type GpuFlushHandler = Box<dyn FnMut(&mut GpuFlush<'_>) -> Result<(), String>>;
 
 /// The function the engine image calls to flush; see `disunity_gpu_flush_register`.
@@ -76,7 +79,9 @@ unsafe extern "C" fn trampoline(
     length: *mut u32,
 ) -> R {
     // SAFETY: `user` is the context pointer registered for this world, alive until the host
-    // unregisters it, and the engine image calls this on the thread of the flush.
+    // unregisters it, and the engine image calls this on the thread of the flush. The reference is
+    // exclusive: the engine image refuses a flush of a world started inside that world's flush, a
+    // host runs one world at a time, and it reaches the context only through its raw pointer.
     let context = unsafe { &mut *(user as *mut FlushContext) };
     let mut flush = GpuFlush {
         world,
@@ -99,8 +104,9 @@ unsafe extern "C" fn trampoline(
 
 impl DisunityHost {
     /// Sets the handler a flush calls, replacing the one set before. The managed engine flushes
-    /// when a script reads back a compute buffer or a kernel's thread group size; the handler
-    /// takes the pending work ([`GpuFlush::snapshot`]) and executes it. A handler that
+    /// when a script reads back a compute buffer or a kernel's thread group size, and the host
+    /// with [`Self::flush_pending_dispatches`]; the handler takes the pending work
+    /// ([`GpuFlush::snapshot`]) and executes it. A handler that
     /// returns an error does not fail the managed call: the engine logs the text once per
     /// distinct text and the call goes on with the contents the CPU holds. Without a handler a flush does nothing and a compute buffer keeps the
     /// contents the CPU wrote.
@@ -117,10 +123,37 @@ impl DisunityHost {
         let old = std::mem::replace(&mut self.gpu_flush, context);
         if !old.is_null() {
             // SAFETY: the pointer came from `Box::into_raw` and the engine image now holds the
-            // new one; no flush runs while the host is borrowed.
+            // new one. No flush is running: `&mut self` rules out a call on this host that
+            // could have started one.
             drop(unsafe { Box::from_raw(old) });
         }
         Ok(())
+    }
+
+    /// Runs the handler now when the pending offscreen work holds a compute dispatch, so that
+    /// all the pending work has executed when this returns. A host calls it before it takes a
+    /// frame's work, because only a flush runs a dispatch. Without a handler it does nothing.
+    ///
+    /// # Errors
+    /// Fails without a world, and with the handler's text when the handler fails.
+    pub fn flush_pending_dispatches(&mut self) -> Result<(), HostError> {
+        let world = self.world.ok_or(HostError::NoWorld)?;
+        let result = crate::ffi::gpu_flush::flush_gpu_dispatches(world);
+        if result.code == 0 {
+            Ok(())
+        } else {
+            Err(self.native_error(result))
+        }
+    }
+
+    /// Whether the pending offscreen work holds a compute dispatch.
+    ///
+    /// # Errors
+    /// Fails without a world.
+    pub fn has_pending_dispatch(&self) -> Result<bool, HostError> {
+        let world = self.world.ok_or(HostError::NoWorld)?;
+        crate::ffi::gpu_flush::gpu_dispatch_pending(world)
+            .map_err(|error| crate::graphics_snapshot::refused(&error))
     }
 
     /// Registers the context for worlds made later and for the running world.

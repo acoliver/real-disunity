@@ -105,6 +105,18 @@ impl ProgramEntry {
         self.inputs.count()
     }
 
+    fn check_vertex_inputs(&self, spec: &DrawSpec<'_>) -> Result<(), OffscreenError> {
+        let inputs = self.vertex_input_count();
+        if matches!(spec.source, DrawSource::Generated(..)) && inputs > 0 {
+            return Err(OffscreenError::ProceduralVertexInputs {
+                shader: spec.shader,
+                pass: self.pass,
+                inputs,
+            });
+        }
+        Ok(())
+    }
+
     /// The property that names the sampled texture `slot` binds, if a parameter does.
     pub(super) fn texture_name(&self, slot: &Slot) -> Result<Option<&str>, OffscreenError> {
         let found = self
@@ -222,6 +234,10 @@ pub(super) struct Services<'a> {
 pub(super) type GeometryCache =
     FxHashMap<u64, Vec<(Arc<GeometryDescription>, Arc<PlannedGeometry>)>>;
 
+fn detached_planning() -> OffscreenError {
+    OffscreenError::Refused("retained planning is detached".into())
+}
+
 impl Services<'_> {
     pub(super) fn keywords(
         &mut self,
@@ -243,8 +259,10 @@ impl Services<'_> {
         spec: &DrawSpec<'_>,
     ) -> Result<(DrawIndex, Arc<PlannedGeometry>), OffscreenError> {
         // Detach the borrow so the planner can use its other services with the slot in place.
-        let retained = self.planning.take().expect("retained planning is attached");
-        let planned = self.plan_draw(spec, retained.draw_slot(spec));
+        let retained = self.planning.take().ok_or_else(detached_planning)?;
+        let planned = retained
+            .draw_slot(spec)
+            .and_then(|slot| self.plan_draw(spec, slot));
         self.planning = Some(retained);
         planned
     }
@@ -258,10 +276,8 @@ impl Services<'_> {
         self.draws.rollback(output);
     }
 
-    pub(super) fn planning(&mut self) -> &mut RetainedPlanning {
-        self.planning
-            .as_deref_mut()
-            .expect("retained planning is attached")
+    pub(super) fn planning(&mut self) -> Result<&mut RetainedPlanning, OffscreenError> {
+        self.planning.as_deref_mut().ok_or_else(detached_planning)
     }
 
     fn plan_draw(
@@ -274,7 +290,7 @@ impl Services<'_> {
             matches!(spec.source, DrawSource::Blit(..)),
             spec.dots.map(DotsDraw::size_class),
             self.textures,
-        );
+        )?;
         let selected = match &mut retained.selection {
             Some(held) if held.matches(self, spec, inputs) => {
                 self.runtime.counters.plans_reused();
@@ -402,14 +418,7 @@ impl Services<'_> {
         })?;
         state.state.depth_compare = depth_range::depth_test(state.state.depth_compare);
         // Refuse procedural vertex inputs before either resource preflight.
-        let inputs = entry.vertex_input_count();
-        if matches!(spec.source, DrawSource::Generated(..)) && inputs > 0 {
-            return Err(OffscreenError::ProceduralVertexInputs {
-                shader: spec.shader,
-                pass: entry.pass,
-                inputs,
-            });
-        }
+        entry.check_vertex_inputs(spec)?;
         let textures = self.select_textures(spec, &entry)?;
         let storage = require_buffers(spec, &entry, entry.program.layout().slots(), self.defaults)?;
         Ok(Selection {

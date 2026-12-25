@@ -34,90 +34,47 @@ pub(crate) fn decode_texture_owned(
     class: ClassId,
     scratch: &mut Vec<u8>,
 ) -> Result<DecodedTexture, PlayerError> {
-    let (file, path_id) = key;
-    let open = files.open_path(file)?;
-    match class {
+    let open = files.open_path(&key.0)?;
+    let (asset, pixels) = match class {
         ClassId::TEXTURE_2D => {
-            let texture: Texture2D = open.decode_into(*path_id, scratch)?;
-            let (asset, pixels) = decode_2d(open, file, *path_id, texture, scratch)?;
-            Ok(DecodedTexture {
-                class,
-                asset: DecodedTextureAsset::Texture2D(asset),
-                pixels,
-            })
-        }
-        ClassId::TEXTURE_2D_ARRAY => {
-            let array: Texture2DArray = open.decode_into(*path_id, scratch)?;
-            let settings = array.settings;
-            let (asset, pixels) = decode_layered(
-                open,
-                file,
-                *path_id,
-                &array.image_data,
-                &array.stream,
-                &format!("texture array {}", array.name),
-                settings,
-                LayeredTextureFields {
-                    name: array.name,
-                    width: array.width,
-                    height: array.height,
-                    depth: array.depth,
-                    graphics_format: array.format,
-                    mip_count: array.mip_count,
-                    readable: array.is_readable,
-                    color_space: array.color_space,
-                },
-                scratch,
-            )?;
-            Ok(DecodedTexture {
-                class,
-                asset: DecodedTextureAsset::Layered(asset),
-                pixels,
-            })
+            let texture: Texture2D = open.decode_into(key.1, scratch)?;
+            let (asset, pixels) = decode_2d(open, key, texture, scratch)?;
+            (DecodedTextureAsset::Texture2D(asset), pixels)
         }
         ClassId::CUBEMAP => {
-            let cube: Cubemap = open.decode_into(*path_id, scratch)?;
-            let (asset, pixels) = decode_2d(open, file, *path_id, cube.texture, scratch)?;
-            Ok(DecodedTexture {
-                class,
-                asset: DecodedTextureAsset::Texture2D(asset),
-                pixels,
-            })
+            let cube: Cubemap = open.decode_into(key.1, scratch)?;
+            let (asset, pixels) = decode_2d(open, key, cube.texture, scratch)?;
+            (DecodedTextureAsset::Texture2D(asset), pixels)
         }
-        ClassId::TEXTURE_3D => {
-            let volume: Texture3D = open.decode_into(*path_id, scratch)?;
-            let settings = volume.settings;
+        ClassId::TEXTURE_2D_ARRAY => {
+            let array: Texture2DArray = open.decode_into(key.1, scratch)?;
             let (asset, pixels) = decode_layered(
                 open,
-                file,
-                *path_id,
-                &volume.image_data,
-                &volume.stream,
-                &format!("texture {}", volume.name),
-                settings,
-                LayeredTextureFields {
-                    name: volume.name,
-                    width: volume.width,
-                    height: volume.height,
-                    depth: volume.depth,
-                    graphics_format: volume.format,
-                    mip_count: volume.mip_count,
-                    readable: volume.is_readable,
-                    color_space: volume.color_space,
-                },
+                key,
+                LayeredTextureFields::from_array(array),
+                "texture array",
                 scratch,
             )?;
-            Ok(DecodedTexture {
-                class,
-                asset: DecodedTextureAsset::Layered(asset),
-                pixels,
-            })
+            (DecodedTextureAsset::Layered(asset), pixels)
         }
-        _ => Err(PlayerError::Io {
-            path: file.clone(),
-            source: std::io::Error::other("texture class not decoded ahead"),
-        }),
-    }
+        ClassId::TEXTURE_3D => {
+            let volume: Texture3D = open.decode_into(key.1, scratch)?;
+            let (asset, pixels) = decode_layered(
+                open,
+                key,
+                LayeredTextureFields::from_volume(volume),
+                "texture",
+                scratch,
+            )?;
+            (DecodedTextureAsset::Layered(asset), pixels)
+        }
+        _ => return Err(unsupported_texture_class(&key.0)),
+    };
+    Ok(DecodedTexture {
+        class,
+        asset,
+        pixels,
+    })
 }
 
 struct LayeredTextureFields {
@@ -129,15 +86,48 @@ struct LayeredTextureFields {
     mip_count: i32,
     readable: bool,
     color_space: i32,
+    settings: TextureSettings,
+    image_data: Range<usize>,
+    stream: StreamingInfo,
+}
+
+impl LayeredTextureFields {
+    fn from_array(array: Texture2DArray) -> Self {
+        Self {
+            name: array.name,
+            width: array.width,
+            height: array.height,
+            depth: array.depth,
+            graphics_format: array.format,
+            mip_count: array.mip_count,
+            readable: array.is_readable,
+            color_space: array.color_space,
+            settings: array.settings,
+            image_data: array.image_data,
+            stream: array.stream,
+        }
+    }
+
+    fn from_volume(volume: Texture3D) -> Self {
+        Self {
+            name: volume.name,
+            width: volume.width,
+            height: volume.height,
+            depth: volume.depth,
+            graphics_format: volume.format,
+            mip_count: volume.mip_count,
+            readable: volume.is_readable,
+            color_space: volume.color_space,
+            settings: volume.settings,
+            image_data: volume.image_data,
+            stream: volume.stream,
+        }
+    }
 }
 
 /// The planned asset over `data`, with `data` left open for inline
 /// pixels: the admitter fills it in once the asset number is known.
-fn layered_asset(
-    fields: LayeredTextureFields,
-    settings: TextureSettings,
-    data: TextureData,
-) -> LayeredTextureAsset {
+fn layered_asset(fields: LayeredTextureFields, data: TextureData) -> LayeredTextureAsset {
     LayeredTextureAsset {
         name: fields.name,
         width: fields.width,
@@ -147,12 +137,12 @@ fn layered_asset(
         mip_count: fields.mip_count,
         readable: fields.readable,
         color_space: fields.color_space,
-        filter_mode: settings.filter_mode,
-        wrap_u: settings.wrap[0],
-        wrap_v: settings.wrap[1],
-        wrap_w: settings.wrap[2],
-        aniso_level: settings.aniso,
-        mip_bias: settings.mip_bias,
+        filter_mode: fields.settings.filter_mode,
+        wrap_u: fields.settings.wrap[0],
+        wrap_v: fields.settings.wrap[1],
+        wrap_w: fields.settings.wrap[2],
+        aniso_level: fields.settings.aniso,
+        mip_bias: fields.settings.mip_bias,
         data,
     }
 }
@@ -169,56 +159,84 @@ fn open_data() -> TextureData {
 /// bytes when the object holds them, or the streamed location.
 fn decode_2d(
     open: &mut OpenFile,
-    file: &std::path::Path,
-    path_id: i64,
+    key: &ObjectKey,
     texture: Texture2D,
     scratch: &mut Vec<u8>,
 ) -> Result<(Texture2DAsset, Option<Vec<u8>>), PlayerError> {
-    if texture.stream.path.is_empty() {
-        let object = *open.file.object(path_id).expect("decoded objects exist");
-        open.bytes_into(&object, scratch)?;
-        let pixels = scratch
-            .get(texture.image_data.clone())
-            .ok_or_else(|| PlayerError::InvalidHierarchy {
-                path: file.to_owned(),
-                reason: format!("texture {}: image data lies outside it", texture.name),
-            })?
-            .to_vec();
-        Ok((texture_asset(texture, open_data()), Some(pixels)))
-    } else {
-        let data = locate_stream(file, &texture.stream, &format!("texture {}", texture.name))?;
-        Ok((texture_asset(texture, data), None))
-    }
+    let (data, pixels) = pixels_of(
+        open,
+        key,
+        (&texture.image_data, &texture.stream),
+        "texture",
+        &texture.name,
+        scratch,
+    )?;
+    Ok((texture_asset(texture, data), pixels))
 }
 
 /// A texture array or volume: the planned asset and the inline pixel
 /// bytes when the object holds them, or the streamed location.
-#[allow(clippy::too_many_arguments)]
 fn decode_layered(
     open: &mut OpenFile,
-    file: &std::path::Path,
-    path_id: i64,
-    image_data: &Range<usize>,
-    stream: &StreamingInfo,
-    what: &str,
-    settings: TextureSettings,
+    key: &ObjectKey,
     fields: LayeredTextureFields,
+    kind: &str,
     scratch: &mut Vec<u8>,
 ) -> Result<(LayeredTextureAsset, Option<Vec<u8>>), PlayerError> {
+    let (data, pixels) = pixels_of(
+        open,
+        key,
+        (&fields.image_data, &fields.stream),
+        kind,
+        &fields.name,
+        scratch,
+    )?;
+    Ok((layered_asset(fields, data), pixels))
+}
+
+/// Where the pixels of the object `key` are: the inline bytes, copied
+/// from the object's bytes at `image_data`, when the object holds them,
+/// or the streamed location. `kind` and `name` name the object in
+/// errors. Inline textures need a label only when their range is invalid.
+fn pixels_of(
+    open: &mut OpenFile,
+    key: &ObjectKey,
+    (image_data, stream): (&Range<usize>, &StreamingInfo),
+    kind: &str,
+    name: &str,
+    scratch: &mut Vec<u8>,
+) -> Result<(TextureData, Option<Vec<u8>>), PlayerError> {
     if !stream.path.is_empty() {
         return Ok((
-            layered_asset(fields, settings, locate_stream(file, stream, what)?),
+            locate_stream(&key.0, stream, &format!("{kind} {name}"))?,
             None,
         ));
     }
-    let object = *open.file.object(path_id).expect("decoded objects exist");
+    let object = *open
+        .file
+        .object(key.1)
+        .ok_or_else(|| missing_object(&key.0, key.1))?;
     open.bytes_into(&object, scratch)?;
     let pixels = scratch
         .get(image_data.clone())
         .ok_or_else(|| PlayerError::InvalidHierarchy {
-            path: file.to_owned(),
-            reason: format!("{what}: image data lies outside it"),
+            path: key.0.clone(),
+            reason: format!("{kind} {name}: image data lies outside it"),
         })?
         .to_vec();
-    Ok((layered_asset(fields, settings, open_data()), Some(pixels)))
+    Ok((open_data(), Some(pixels)))
+}
+
+fn missing_object(file: &std::path::Path, path_id: i64) -> PlayerError {
+    PlayerError::MissingObject {
+        path: file.to_owned(),
+        path_id,
+    }
+}
+
+fn unsupported_texture_class(file: &std::path::Path) -> PlayerError {
+    PlayerError::Io {
+        path: file.to_owned(),
+        source: std::io::Error::other("texture class not decoded ahead"),
+    }
 }

@@ -4,8 +4,12 @@ use glam::Mat4;
 use rustc_hash::FxHashMap;
 
 #[cfg(feature = "ui")]
-use crate::ui::world_graphics::WorldGraphics;
-use crate::{MeshRenderer, ObjectHandle, RendererKind, World, WorldError};
+use crate::ComponentSnapshot;
+#[cfg(feature = "ui")]
+use crate::graphics::RendererView;
+#[cfg(feature = "ui")]
+use crate::ui::{CanvasRenderer, world_graphics::WorldGraphics};
+use crate::{DrawSortKey, MeshRenderer, ObjectHandle, RendererKind, World, WorldError};
 
 /// Placement cache scoped to one extraction, so layout edits are visible on the next take.
 pub(crate) struct DrawPlacement {
@@ -41,6 +45,47 @@ impl DrawPlacement {
             return Ok(matrix);
         }
         self.presented(world, object)
+    }
+
+    /// The sort key of a renderer on `object` with its own `(layer, order)`, and the place of the
+    /// object whose group it sorts with.
+    pub(super) fn sorting(
+        &mut self,
+        world: &World,
+        object: ObjectHandle,
+        (layer, order): (i32, i32),
+    ) -> Result<(DrawSortKey, Option<[f32; 3]>), WorldError> {
+        let (key, holder) = world.grouped_sort_key(object, layer, order)?;
+        Ok((key, self.group_origin(world, holder)?))
+    }
+
+    fn group_origin(
+        &mut self,
+        world: &World,
+        holder: Option<ObjectHandle>,
+    ) -> Result<Option<[f32; 3]>, WorldError> {
+        let matrix = holder.map(|holder| self.object(world, holder));
+        Ok(matrix
+            .transpose()?
+            .map(|matrix| matrix.w_axis.truncate().to_array()))
+    }
+
+    /// The view of a canvas leaf. Its group object may be above the canvas, so it is placed here
+    /// like any other object.
+    #[cfg(feature = "ui")]
+    pub(super) fn canvas_view(
+        &mut self,
+        world: &World,
+        component: &ComponentSnapshot,
+        renderer: &CanvasRenderer,
+    ) -> Result<Option<RendererView>, WorldError> {
+        let Some((view, holder)) = self.canvas.view(world, component, renderer)? else {
+            return Ok(None);
+        };
+        Ok(Some(RendererView {
+            group_origin: self.group_origin(world, holder)?,
+            ..view
+        }))
     }
 
     fn presented(&mut self, world: &World, object: ObjectHandle) -> Result<Mat4, WorldError> {

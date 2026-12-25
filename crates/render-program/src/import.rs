@@ -379,27 +379,8 @@ impl ProgramRuntime {
         let colors = draw
             .state
             .check_targets(signature.color_count(), signature.samples())?;
-        if draw.instances.start > draw.instances.end {
-            return Err(ProgramError::InstanceRange {
-                start: draw.instances.start,
-                end: draw.instances.end,
-            });
-        }
-        let fetches: Vec<_> = draw
-            .vertex_inputs
-            .iter()
-            .map(|input| Fetch {
-                stride: input.stride,
-                step: input.step,
-                attributes: &input.attributes,
-                len: input.buffer.size(),
-            })
-            .collect();
-        check_extent(
-            fetches.iter().copied(),
-            BorrowedGeometry::from(draw.geometry).extent(),
-            instance_end(&draw.instances),
-        )?;
+        check_instance_range(&draw.instances)?;
+        check_vertex_fetches(draw)?;
         let layouts: Vec<_> = draw
             .vertex_inputs
             .iter()
@@ -447,6 +428,34 @@ impl ProgramRuntime {
             textures: lent_textures(draw.imports),
         })
     }
+}
+
+fn check_instance_range(instances: &Range<u32>) -> Result<(), ProgramError> {
+    if instances.start > instances.end {
+        return Err(ProgramError::InstanceRange {
+            start: instances.start,
+            end: instances.end,
+        });
+    }
+    Ok(())
+}
+
+fn check_vertex_fetches(draw: &ImportedDraw<'_>) -> Result<(), ProgramError> {
+    let fetches: Vec<_> = draw
+        .vertex_inputs
+        .iter()
+        .map(|input| Fetch {
+            stride: input.stride,
+            step: input.step,
+            attributes: &input.attributes,
+            len: input.buffer.size(),
+        })
+        .collect();
+    check_extent(
+        fetches.iter().copied(),
+        BorrowedGeometry::from(draw.geometry).extent(),
+        instance_end(&draw.instances),
+    )
 }
 
 fn index_format(geometry: &ImportedGeometry) -> Option<wgpu::IndexFormat> {

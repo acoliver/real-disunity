@@ -56,6 +56,7 @@ impl GameFeatureFactory for Factory {
 fn rendering(factory: &Arc<Factory>) -> GameRendering {
     GameRendering {
         passes: GamePasses::new().with(factory.clone()),
+        declared: None,
     }
 }
 

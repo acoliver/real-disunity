@@ -35,24 +35,6 @@ impl FrameRenderer {
             )
             .map(|_| ())
     }
-
-    /// Whether a frame of this renderer reads the opaque snapshot banks: the stock water draws,
-    /// reflections, depth-tested overlay geometry, or a feature of the game's inventory. Water
-    /// that the stock passes do not draw reads nothing.
-    pub(super) fn snapshot_readers(&self) -> bool {
-        self.stock_water().is_some()
-            || self.ssr.is_some()
-            || self.overlay.needs_depth()
-            || self.game.snapshot_reads.any()
-    }
-
-    /// Whether the allocated snapshot banks are written: a reader above, or a caller feature that
-    /// asked for a snapshot in a frame this renderer has already planned.
-    pub(super) fn snapshots_written(&self) -> bool {
-        self.snapshot_readers() || self.snapshot_ready.read().iter().any(|ready| ready.any())
-    }
-
-    /// Submitted per-sample water receivers: view normal and water flag (alpha),
     /// dielectric F0 and environment roughness, and replaceable environment specular.
     /// Sample-frequency normal/coverage, material (pixel offsets RG, scalar F0 B,
     /// environment-coordinate roughness A), and specular (camera transmittance A).
@@ -60,7 +42,11 @@ impl FrameRenderer {
         &self,
     ) -> Option<(wgpu::TextureView, wgpu::TextureView, wgpu::TextureView)> {
         self.stock_water()
-            .filter(|_| self.snapshot_ready.read()[self.frame_slot].final_depth)
+            .filter(|_| {
+                self.snapshot_ready.read()[self.frame_slot]
+                    .depths
+                    .post_water
+            })
             .map(|water| {
                 let [normal, material, specular] = &water.receivers()[self.frame_slot];
                 (

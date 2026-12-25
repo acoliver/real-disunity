@@ -74,7 +74,11 @@ fn assert_camera_passes_skip() {
             target,
             |encoder| rig.prepare(encoder),
             |pass| {
-                count = rig.gpu.draw_color(pass, &built.pipelines, None).terrain;
+                count = rig
+                    .gpu
+                    .draw_color(pass, &built.pipelines, None)
+                    .unwrap()
+                    .terrain;
             },
         );
         Outcome {
@@ -98,7 +102,8 @@ fn assert_camera_passes_skip() {
             |encoder| rig.prepare(encoder),
             |pass| {
                 rig.gpu
-                    .draw_prepass(pass, &prepass.for_depth(DepthMode::Independent), &group);
+                    .draw_prepass(pass, &prepass.for_depth(DepthMode::Independent), &group)
+                    .unwrap();
             },
         ),
         calls: None,

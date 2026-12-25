@@ -131,8 +131,8 @@ fn run_layers(
 #[test]
 fn sprite_stamp_shader_validates() {
     for shader in [
-        include_str!("sprite_stamp.wgsl"),
-        include_str!("layer_composite.wgsl"),
+        include_str!("../sprite_stamp.wgsl"),
+        include_str!("../layer_composite.wgsl"),
     ] {
         let module = naga::front::wgsl::parse_str(shader).unwrap();
         naga::valid::Validator::new(

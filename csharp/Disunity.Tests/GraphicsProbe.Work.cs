@@ -121,6 +121,7 @@ internal static unsafe partial class GraphicsProbe
         22 => $"DepthBias bias={Number(((float*)row)[0])} slope={Number(((float*)row)[1])}",
         23 => DescribeBatch(*(Batch*)row),
         24 => DescribeShadowList(*(ShadowList*)row),
+        26 => "DrawUiOverlay",
         _ => throw new InvalidOperationException($"unknown typed work observation {kind}"),
     };
 

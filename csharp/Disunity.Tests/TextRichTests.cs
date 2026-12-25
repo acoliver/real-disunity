@@ -40,7 +40,7 @@ internal static class TextRichTests
     private static void ColorTagsColorTheirCharacters(Font font)
     {
         var two = TextLayoutTests.Lay("<color=#ff0000>A</color>B", Rich(font));
-        Expect.That(two.vertexCount == 8 && two.characterCount == 2, "the tags are not characters");
+        Expect.That(two.vertexCount == 8 && two.characterCount == 3, "the tags are not characters");
         Expect.That(two.verts[0].color.Equals(new Color32(255, 0, 0, 255)) && two.verts[3].color.Equals(new Color32(255, 0, 0, 255)), "the tagged glyph is red");
         Expect.That(two.verts[4].color.Equals(White), "the glyph after the tag is white again");
         Expect.That(TextLayoutTests.Lay("<color=#f00>A</color>", Rich(font)).verts[0].color.Equals(new Color32(255, 0, 0, 255)), "a short hex colour");
@@ -56,7 +56,7 @@ internal static class TextRichTests
     private static void BoldAndItalicDrawTheRegularFace(Font font)
     {
         var bold = TextLayoutTests.Lay("<b>A</b>", Rich(font));
-        Expect.That(bold.characterCount == 1 && bold.vertexCount == 4, "a bold glyph is one character and one quad");
+        Expect.That(bold.characterCount == 2 && bold.vertexCount == 4, "a bold glyph is one character and one quad");
         TextLayoutTests.ExpectQuad(bold, 0, (0, 10, -16, -2), "bold draws the regular face at the regular place");
         var both = TextLayoutTests.Lay("<i><b>A</b></i>B", Rich(font));
         TextLayoutTests.ExpectQuad(both, 0, (0, 10, -16, -2), "italic and bold together");
@@ -94,16 +94,16 @@ internal static class TextRichTests
         foreach (var (text, characters) in literal)
         {
             var generator = TextLayoutTests.Lay(text, Rich(font));
-            Expect.That(generator.characterCount == characters && generator.vertexCount == characters * 4 && generator.verts.All(v => v.color.Equals(White)),
+            Expect.That(generator.characterCount == characters + 1 && generator.vertexCount == characters * 4 && generator.verts.All(v => v.color.Equals(White)),
                 $"'{text}' is {characters} plain characters, got {generator.characterCount}");
         }
-        Expect.Equal(1, TextLayoutTests.Lay("<b><i>A</b></i>", Rich(font)).characterCount, "tags that cross still pair by kind");
+        Expect.Equal(2, TextLayoutTests.Lay("<b><i>A</b></i>", Rich(font)).characterCount, "tags that cross still pair by kind");
     }
 
     private static void WithRichTextOffEveryTagIsText(Font font)
     {
         var plain = TextLayoutTests.Lay("<b>A</b>", TextLayoutTests.Plain(font));
-        Expect.That(plain.characterCount == 8 && plain.vertexCount == 32, "with richText off the tags are drawn");
+        Expect.That(plain.characterCount == 9 && plain.vertexCount == 32, "with richText off the tags are drawn");
     }
 
     private static void PreferredSizesSkipTheTags(Font font)

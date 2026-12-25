@@ -85,11 +85,15 @@ impl RenderScene {
         let limit = table_limit(self.resources.textures().len(), "textures")?;
         require_handle("texture replacement", handle.raw(), "texture", limit)?;
         let index = usize::try_from(handle.raw()).expect("u32 table index fits usize");
-        let mut proposed = self.clone();
-        proposed.resources.replace_texture(index, texture)?;
-        proposed.validate_mesh_scalar_channels()?;
-        self.resources = proposed.resources;
-        Ok(())
+        // Edited in place: a proposed copy of the scene would copy every texture's bytes.
+        let old = self.resources.replace_texture(index, texture)?;
+        let result = self.validate_mesh_scalar_channels();
+        if result.is_err() {
+            self.resources
+                .replace_texture(index, old)
+                .expect("the replaced texture was valid");
+        }
+        result
     }
 
     /// Replaces one mesh. Every handle keeps its meaning.

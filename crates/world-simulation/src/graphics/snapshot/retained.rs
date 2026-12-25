@@ -196,7 +196,9 @@ impl SceneSections {
             PresentationChanges::FullResync { cursor } => {
                 self.cameras = None;
                 self.lights = None;
-                self.renderers = None;
+                if let Some(renderers) = &mut self.renderers {
+                    renderers.expire();
+                }
                 (cursor, Vec::new())
             }
         }

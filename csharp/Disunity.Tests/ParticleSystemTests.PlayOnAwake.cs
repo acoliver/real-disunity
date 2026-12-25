@@ -22,11 +22,12 @@ internal static partial class ParticleSystemTests
         SetActiveStartsASystemOnce();
         AnAttachedSystemOnAnActiveObjectDoesNotStart();
         AnInstantiatedSystemStarts();
-        AClonePlaysOnFromTheCopiedState();
+        ACloneStartsFresh();
         ActivationReachesDescendants();
         AMoveStartsASystemThatBecomesActive();
         ReactivationStartsAgainFromZero();
         WithoutPlayOnAwakeTheStateIsKept();
+        ALogHandlerMayActivateWhileSystemsStart();
     }
 
     private static void SetPlayOnAwake(ParticleSystem system, bool value)
@@ -127,24 +128,34 @@ internal static partial class ParticleSystemTests
         Expect.Near(time, system.time, $"{what}: time");
     }
 
-    private static void AClonePlaysOnFromTheCopiedState()
+    private static void ExpectFreshClone(ParticleSystem source, bool playing, string what)
+    {
+        var before = (source.isPlaying, source.isPaused, source.time, source.particleCount);
+        var copy = CloneOf(source);
+        ExpectState(copy, (playing, false), 0f, what);
+        Expect.Equal(0, copy.particleCount, $"{what}: particles");
+        Expect.Equal(before, (source.isPlaying, source.isPaused, source.time, source.particleCount), $"{what}: the source");
+    }
+
+    private static void ACloneStartsFresh()
     {
         var source = NewSystem();
         source.Play();
         Advance(source);
-        ExpectState(CloneOf(source), (true, false), 1.5f, "a clone of a playing system");
+        Expect.That(source.particleCount > 0, "the source of the clones holds particles");
+        ExpectFreshClone(source, true, "a clone of a playing system");
         source.Pause();
-        ExpectState(CloneOf(source), (true, false), 1.5f, "a clone of a paused system");
+        ExpectFreshClone(source, true, "a clone of a paused system");
         source.Stop();
-        ExpectState(CloneOf(source), (true, false), 0f, "a clone of a stopped system");
+        ExpectFreshClone(source, true, "a clone of a stopped system");
 
         SetPlayOnAwake(source, false);
-        ExpectState(CloneOf(source), (false, false), 1.5f, "without play on awake a clone of a stopped system");
+        ExpectFreshClone(source, false, "without play on awake a clone of a stopped system");
         source.Play();
         Advance(source);
-        ExpectState(CloneOf(source), (true, false), 1.5f, "without play on awake a clone of a playing system");
+        ExpectFreshClone(source, false, "without play on awake a clone of a playing system");
         source.Pause();
-        ExpectState(CloneOf(source), (false, true), 1.5f, "without play on awake a clone of a paused system");
+        ExpectFreshClone(source, false, "without play on awake a clone of a paused system");
     }
 
     private static void ActivationReachesDescendants()
@@ -203,6 +214,28 @@ internal static partial class ParticleSystemTests
         system.gameObject.SetActive(false);
         system.gameObject.SetActive(true);
         ExpectState(system, (true, false), 0f, "a paused system after inactive and active again");
+    }
+
+    /// <summary>A prewarm can log, and a handler of that log may activate objects during the activation walk.</summary>
+    private static void ALogHandlerMayActivateWhileSystemsStart()
+    {
+        var root = new GameObject("logging parent");
+        root.SetActive(false);
+        var (first, second, other) = (InactiveSystem(), InactiveSystem(), InactiveSystem());
+        var (main, emission) = (first.main, first.emission);
+        main.prewarm = true;
+        emission.rateOverDistance = 1f;
+        foreach (var system in new[] { first, second })
+        {
+            system.transform.SetParent(root.transform, false);
+            system.gameObject.SetActive(true);
+        }
+        Application.LogCallback activate = (_, _, _) => other.gameObject.SetActive(true);
+        Application.logMessageReceived += activate;
+        try { root.SetActive(true); }
+        finally { Application.logMessageReceived -= activate; }
+        Expect.That(first.isPlaying && second.isPlaying && other.isPlaying,
+            "a log handler may activate objects while play on awake starts systems");
     }
 
     private static void WithoutPlayOnAwakeTheStateIsKept()

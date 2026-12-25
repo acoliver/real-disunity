@@ -14,9 +14,11 @@
 //! Nothing is built in a steady-state frame: pairs are made the first time a frame prepares for
 //! a context, or the first time a draw needs one, and kept as long as the context lives.
 
+pub(crate) mod declared;
 #[cfg(test)]
 mod test_hooks;
 use crate::terrain::program::RuntimeTarget;
+pub use declared::GameProgramError;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -127,6 +129,8 @@ pub(crate) struct PreparedObjects {
     /// list is the one it prepared last looks up none of them.
     prepared: parking_lot::RwLock<Vec<PreparedList>>,
     /// How many times `pipeline` was asked for a pair.
+    /// The game programs declared-format levels draw with.
+    declared: declared::Declared,
     #[cfg(test)]
     lookups: crossbeam_utils::atomic::AtomicCell<usize>,
 }
@@ -162,6 +166,7 @@ impl PreparedObjects {
             sets: parking_lot::RwLock::default(),
             pipelines: parking_lot::RwLock::default(),
             prepared: parking_lot::RwLock::default(),
+            declared: declared::Declared::default(),
             #[cfg(test)]
             lookups: crossbeam_utils::atomic::AtomicCell::default(),
         };
@@ -419,13 +424,7 @@ impl PreparedObjects {
         let sets = self.sets.read();
         let layout = vertex_layout(context.previous_transforms(), geometry);
         let mut state = context.state(key);
-        if crate::pipeline::mirrored(index) {
-            use wgpu::FrontFace;
-            state.raster.front_face = match state.raster.front_face {
-                FrontFace::Ccw => FrontFace::Cw,
-                FrontFace::Cw => FrontFace::Ccw,
-            };
-        }
+        mirror(&mut state, index);
         let owners: [Keepalive; 1] = [self.tables[material].clone()];
         runtime.prepare_pipeline(
             &PipelineDraw {
@@ -465,5 +464,16 @@ impl PreparedObjects {
             ));
         }
         Ok(key)
+    }
+}
+
+/// Turns the front face of `state` for a mirrored pipeline `index`.
+fn mirror(state: &mut worldrunner_render_program::state::RenderState, index: usize) {
+    if crate::pipeline::mirrored(index) {
+        use wgpu::FrontFace;
+        state.raster.front_face = match state.raster.front_face {
+            FrontFace::Ccw => FrontFace::Cw,
+            FrontFace::Cw => FrontFace::Ccw,
+        };
     }
 }

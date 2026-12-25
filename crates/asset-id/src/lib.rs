@@ -75,10 +75,11 @@ impl ContentHash {
     }
 
     pub fn to_hex(self) -> String {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut result = String::with_capacity(64);
         for byte in self.0 {
-            use fmt::Write as _;
-            write!(&mut result, "{byte:02x}").expect("writing to a String cannot fail");
+            result.push(char::from(HEX[usize::from(byte >> 4)]));
+            result.push(char::from(HEX[usize::from(byte & 0x0f)]));
         }
         result
     }

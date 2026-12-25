@@ -29,7 +29,7 @@ use crate::upload::MATERIAL_GROUP;
 /// different pipeline for a rigid level and for a skinned one.
 #[derive(Debug, Default)]
 pub(super) struct BoundState {
-    pipeline: Option<(usize, GeometryLayout)>,
+    pipeline: Option<(usize, GeometryLayout, Option<u16>)>,
     material: Option<usize>,
 }
 
@@ -42,9 +42,21 @@ impl BoundState {
         geometry: GeometryLayout,
         material: usize,
     ) -> (bool, bool) {
-        let set_pipeline = self.pipeline != Some((pipeline, geometry));
+        self.bind_declared(pipeline, (geometry, None), material)
+    }
+
+    /// [`Self::bind`] for a draw that may read a game-declared format, whose pipeline is the
+    /// game program's and not the engine's of the same index.
+    pub(super) fn bind_declared(
+        &mut self,
+        pipeline: usize,
+        geometry: (GeometryLayout, Option<u16>),
+        material: usize,
+    ) -> (bool, bool) {
+        let bound = Some((pipeline, geometry.0, geometry.1));
+        let set_pipeline = self.pipeline != bound;
         if set_pipeline {
-            self.pipeline = Some((pipeline, geometry));
+            self.pipeline = bound;
             self.material = None;
         }
         let set_material = self.material != Some(material);
@@ -61,6 +73,9 @@ pub(super) struct Draw {
     pub material: usize,
     /// The vertex format of the level the draw reads, which selects the program and layout.
     pub geometry: GeometryLayout,
+    /// The game-declared format of the level, whose program the game supplies, with its unpack
+    /// slot, or `None` for an engine format.
+    pub declared: Option<super::mesh_arena::DeclaredDraw>,
     /// The indices of the draw in the index buffer the walk named, which may hold other levels.
     pub indices: Range<u32>,
     /// The vertex a level's indices count from in the vertex buffer the walk named.
@@ -69,6 +84,12 @@ pub(super) struct Draw {
     /// Whether no instance of the draw has a fragment that a coverage or fade test drops, so a
     /// caster of it needs no fragment stage.
     pub whole: bool,
+}
+
+impl Draw {
+    pub(super) fn uses_depth_only_pipeline(&self) -> bool {
+        self.whole && self.declared.is_none()
+    }
 }
 
 /// Where the draws of a selection go. The walk over a selection says which buffers a draw reads
@@ -93,6 +114,14 @@ pub(super) trait DrawSink {
     ) {
     }
     fn accepts(&self, _material: usize) -> bool {
+        true
+    }
+    /// Whether the sink draws levels of game-declared format `format`, with the game's program.
+    fn draws_declared(&self, _format: u16) -> bool {
+        false
+    }
+    /// Whether the sink draws levels in the engine's own formats; an engine G-buffer does not.
+    fn draws_engine(&self) -> bool {
         true
     }
 }
@@ -173,6 +202,15 @@ impl SceneGpu {
     ) {
         let (_, mesh, _) = range.key;
         let lod = &self.meshes[mesh].lods[range.lod];
+        // A level in a game-declared format draws only with the game's program, in the passes
+        // that have one; no engine program reads its vertices.
+        let sink_draws = match lod.declared {
+            Some(declared) => sink.draws_declared(declared.format),
+            None => sink.draws_engine(),
+        };
+        if !sink_draws {
+            return;
+        }
         sink.vertices(lod.vertices.buffer());
         self.record_lod_slots::<FILTER_ALPHA>(
             sink,
@@ -239,6 +277,7 @@ impl SceneGpu {
                     ),
                     material,
                     geometry: lod.layout,
+                    declared: lod.declared,
                     indices: slot_indices(first, slot),
                     base_vertex,
                     instances: range.slots.clone(),
@@ -251,6 +290,7 @@ impl SceneGpu {
                 pipeline,
                 material,
                 geometry: lod.layout,
+                declared: lod.declared,
                 indices: first..first + lod.index_count,
                 base_vertex,
                 instances: range.slots.clone(),

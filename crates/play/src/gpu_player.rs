@@ -16,6 +16,9 @@
 //!   waits for the submission, and writes the changed buffers back before the read returns. It
 //!   reads meshes, textures and samplers through [`GpuFlush`], so one the flush names for the
 //!   first time is there for that flush.
+//! * A window's frame whose pending work holds a dispatch starts the same flush itself, since
+//!   only a flush runs dispatches. That frame waits for the render thread and the GPU, as a
+//!   script flush does. A headless frame counts a pending dispatch and does not run it.
 //!
 
 use std::cell::Cell;
@@ -132,7 +135,7 @@ pub struct GpuWorkReport {
     pub global_listings: Vec<GlobalListing>,
     /// Frames whose snapshot held work.
     pub frames_with_work: u64,
-    /// Flushes the managed engine asked for.
+    /// Flushes asked for by the managed engine, or by a window's frame with a pending dispatch.
     pub flushes: u64,
     /// Records the world listed, the frame records built from them and the dispatches among them.
     pub records: usize,

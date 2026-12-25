@@ -43,6 +43,9 @@ fn timeline_overflow_rejects_before_clock_or_input_mutation() {
     assert_eq!(world.input(InputPhase::Dynamic), &input);
 }
 
+use worldrunner_world_simulation::graphics::{
+    OffscreenWork, TargetRef, TextureRef, WorldRenderTexture, WorldSampler,
+};
 use worldrunner_world_simulation::*;
 fn span(n: u64, d: u64) -> TimeSpan {
     TimeSpan::new(n, d).unwrap()
@@ -72,6 +75,92 @@ fn finish(world: &mut World, mut work: Advance) {
             Advance::LifecycleComplete => panic!(),
         }
     }
+}
+fn step(world: &mut World, elapsed: TimeSpan) {
+    let work = world.advance(elapsed).unwrap();
+    finish(world, work);
+}
+fn record_blit(world: &mut World) -> OffscreenWork {
+    let target = world
+        .create_render_texture(WorldRenderTexture {
+            width: 16,
+            height: 16,
+            format: 8,
+            depth_bits: 0,
+            depth_stencil_format: 0,
+            mip_count: 1,
+            srgb: false,
+            dimension: 2,
+            volume_depth: 1,
+            auto_generate_mips: false,
+            sampler: WorldSampler::default(),
+            generation: 0,
+        })
+        .unwrap();
+    let work = OffscreenWork::Blit {
+        source: TextureRef::None,
+        target: TargetRef::Render(target),
+        material: None,
+        pass: -1,
+    };
+    world.record_offscreen(work.clone()).unwrap();
+    work
+}
+#[test]
+fn an_unrepresentable_fixed_interval_across_a_pause_refuses_the_whole_frame() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    // The first fixed cutoff is 20000/1000003 seconds.
+    let uneven = span(1_000_003, 1_000_000);
+    world.set_time_scale(uneven).unwrap();
+    step(&mut world, TimeSpan::FIXED);
+    world.set_time_scale(TimeSpan::ZERO).unwrap();
+    step(&mut world, span(1, 10));
+    // At scale one the next cutoff is 6999997/50000000: both fit, their difference does not.
+    world.set_time_scale(TimeSpan::ONE).unwrap();
+    world
+        .push_input(&[InputEvent {
+            timestamp: span(1, 8),
+            action: InputAction::Key(KeyCode(2), true),
+        }])
+        .unwrap();
+    let work = record_blit(&mut world);
+    let clock = world.clock().clone();
+    let fixed = world.input(InputPhase::Fixed).clone();
+    let dynamic = world.input(InputPhase::Dynamic).clone();
+    assert_eq!(
+        world.advance(TimeSpan::FIXED),
+        Err(WorldError::InvalidTime(TimeError::Overflow))
+    );
+    assert_eq!(world.clock(), &clock);
+    assert_eq!(world.input(InputPhase::Fixed), &fixed);
+    assert_eq!(world.input(InputPhase::Dynamic), &dynamic);
+    assert_eq!(world.take_offscreen().0, [work]);
+
+    world.set_time_scale(uneven).unwrap();
+    step(&mut world, TimeSpan::FIXED);
+    for phase in [InputPhase::Fixed, InputPhase::Dynamic] {
+        assert!(world.input(phase).down.contains(&KeyCode(2)), "{phase:?}");
+        assert!(world.input(phase).held.contains(&KeyCode(2)), "{phase:?}");
+    }
+    step(&mut world, TimeSpan::FIXED);
+    for phase in [InputPhase::Fixed, InputPhase::Dynamic] {
+        assert!(world.input(phase).down.is_empty(), "{phase:?}");
+        assert!(world.input(phase).held.contains(&KeyCode(2)), "{phase:?}");
+    }
+}
+#[test]
+fn a_frame_the_clock_refuses_keeps_the_pending_offscreen_work() {
+    let mut world = World::new(WorldSettings::default()).unwrap();
+    world.configure_fixed_step(TimeSpan::FIXED, 1).unwrap();
+    let work = record_blit(&mut world);
+    assert_eq!(
+        world.advance(span(1, 10)),
+        Err(WorldError::InvalidTime(TimeError::StepBudget))
+    );
+    assert_eq!(world.take_offscreen().0, std::slice::from_ref(&work));
+    world.record_offscreen(work).unwrap();
+    step(&mut world, TimeSpan::FIXED);
+    assert!(world.take_offscreen().0.is_empty());
 }
 #[test]
 fn fixed_phase_has_fixed_delta_and_dynamic_restores_frame_delta() {

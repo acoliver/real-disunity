@@ -1,5 +1,8 @@
 use super::*;
-use worldrunner_render_plan::{MaterialHandle, MeshHandle, SceneTransform};
+use crate::retained::resource_edits::tests::{append, mesh, texture};
+use worldrunner_render_plan::{
+    MaterialHandle, MeshHandle, SceneTexture, SceneTransform, TextureHandle,
+};
 
 fn host() -> RetainedHost {
     RetainedHost::with_preparation_limit(
@@ -209,6 +212,65 @@ fn an_edit_is_indexed_only_for_the_presentation_that_carries_it() {
     assert_eq!(hit(&host, 1500), Some((ObjectId(0), 1)));
     assert_eq!(hit(&host, 0), None);
     assert_eq!(host.picking.index_builds(), 2);
+}
+
+#[test]
+fn an_object_on_an_appended_mesh_is_hit_once_presented() {
+    let mut host = host();
+    present(&mut host);
+    host.apply(RetainedUpdate::AppendResources(append()))
+        .unwrap();
+    host.apply(RetainedUpdate::Add {
+        id: ObjectId(7),
+        object: SceneObject::new(
+            SceneTransform::from_uniform_scale([1500, 0, 0], 1_000_000),
+            MeshHandle::from_raw(1),
+            MaterialHandle::from_raw(1),
+        ),
+    })
+    .unwrap();
+    publish_all(&mut host);
+    assert_eq!(hit(&host, 1500), None);
+    present(&mut host);
+    assert_eq!(hit(&host, 1500), Some((ObjectId(7), 2)));
+    assert_eq!(hit(&host, 0), Some((ObjectId(0), 2)));
+}
+
+#[test]
+fn a_replaced_mesh_is_hit_in_its_new_shape_once_presented() {
+    let mut host = host();
+    present(&mut host);
+    assert_eq!(hit(&host, 1500), None);
+    host.apply(RetainedUpdate::ReplaceMesh {
+        handle: MeshHandle::from_raw(0),
+        mesh: mesh(2000),
+    })
+    .unwrap();
+    publish_all(&mut host);
+    assert_eq!(hit(&host, 1500), None);
+    present(&mut host);
+    assert_eq!(hit(&host, 1500), Some((ObjectId(0), 1)));
+}
+
+#[test]
+fn texture_edits_leave_the_other_textures_in_place_while_a_frame_is_presented() {
+    let first_texture = |host: &RetainedHost| match &host.scene().resources().textures()[0] {
+        SceneTexture::Texels { bytes, .. } => bytes.as_ptr(),
+        other => panic!("expected texels, got {other:?}"),
+    };
+    let mut host = host();
+    // The renderer drops the startup copy when it starts.
+    host.initial_scene = None;
+    present(&mut host);
+    let before = first_texture(&host);
+    host.apply(RetainedUpdate::AppendResources(append()))
+        .unwrap();
+    host.apply(RetainedUpdate::ReplaceTexture {
+        handle: TextureHandle::from_raw(1),
+        texture: texture(9),
+    })
+    .unwrap();
+    assert_eq!(first_texture(&host), before);
 }
 
 #[test]

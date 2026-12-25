@@ -414,6 +414,24 @@ fn a_batch_draw_gets_the_light_factor_a_mesh_draw_gets() {
 }
 
 #[test]
+fn a_batch_without_a_directional_light_has_no_light_factor() {
+    let (mut world, drawn) = scene();
+    identity_view(&mut world);
+    let lit = shader(&mut world, "lit_dots");
+    let material = world.create_material(lit).unwrap();
+    draw_mesh(&mut world, MESH, placed_in(1), material, 0, -1);
+    let data = instances(&mut world, &[2], 0);
+    draw_batch(&mut world, material, batch(data, vec![0]));
+
+    let run = flush(&mut world, drawn, &stored([(MESH, whole())]));
+
+    assert_eq!(
+        run.columns(),
+        [GREEN, [0, 0, 0, 255], [0, 0, 0, 255], GREEN]
+    );
+}
+
+#[test]
 fn a_batch_draw_reads_the_ambient_a_mesh_draw_reads() {
     let (mut world, drawn) = scene();
     identity_view(&mut world);

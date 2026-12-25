@@ -692,31 +692,38 @@ fn a_vertex_only_program_reads_a_lent_set_that_the_pass_switches_between_draws_a
     assert_eq!(added(before, runtime.stats()), [1, 1, 0, 0, 1]);
     assert_eq!(draw.external_sets(), [0]);
 
-    // Cascade 0 covers the left half of the target at depth 0.25, cascade 1 the right half at 0.75.
+    // Cascade 0 covers the left half at depth 0.25; cascade 1 covers the right at 0.75.
     let cascades = [
         cascade_frame(&gpu, &layout, [-1.0, 0.0, 0.25, 0.0]),
         cascade_frame(&gpu, &layout, [0.0, 1.0, 0.75, 0.0]),
     ];
+    assert_cascade_switching(&gpu, &draw, &cascades);
+    assert_eq!(added(before, runtime.stats()), [1, 1, 0, 0, 1]);
+}
+
+fn assert_cascade_switching(
+    gpu: &Gpu,
+    draw: &PreparedProgramDraw,
+    cascades: &[wgpu::BindGroup; 2],
+) {
     let in_left_half = |x: u32| x < SIZE / 2;
     let one_pass = |groups: &[&wgpu::BindGroup]| {
         let target = gpu.texture(SIZE, D32, 1);
         render(
-            &gpu,
+            gpu,
             &target,
             |frame| draw.retain(frame).unwrap(),
             |pass| {
                 for group in groups {
                     pass.set_bind_group(0, *group, &[]);
-                    worldrunner_render_program::record::ProgramPass::new(pass).record(
-                        &draw,
-                        &worldrunner_render_program::record::DrawOffsets::NONE,
-                    );
+                    worldrunner_render_program::record::ProgramPass::new(pass)
+                        .record(draw, &worldrunner_render_program::record::DrawOffsets::NONE);
                 }
             },
         );
-        read_depth(&gpu, &target)
+        read_depth(gpu, &target)
     };
-    // The same draw, in a pass of its own for each cascade, writes what that cascade's frame says.
+    // The same draw, in a pass of its own for each cascade, writes what that frame says.
     assert_depths(
         &one_pass(&[&cascades[0]]),
         |x, _| if in_left_half(x) { 0.25 } else { CLEARED },
@@ -729,7 +736,7 @@ fn a_vertex_only_program_reads_a_lent_set_that_the_pass_switches_between_draws_a
         EXACT,
         "cascade 1 alone",
     );
-    // And the group is switched between two draws of one pass: the draw leaves set 0 as it was.
+    // Switching the group between draws leaves set 0 as the pass owner last bound it.
     for order in [[0, 1], [1, 0]] {
         assert_depths(
             &one_pass(&[&cascades[order[0]], &cascades[order[1]]]),
@@ -738,7 +745,6 @@ fn a_vertex_only_program_reads_a_lent_set_that_the_pass_switches_between_draws_a
             &format!("cascades {order:?} in one pass"),
         );
     }
-    assert_eq!(added(before, runtime.stats()), [1, 1, 0, 0, 1]);
 }
 
 /// The terrain caster prepares its pipeline once and records many geometries into it; with the

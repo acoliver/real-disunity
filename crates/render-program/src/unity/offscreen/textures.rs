@@ -21,6 +21,8 @@ use super::frame::{RenderDimension, RenderTextureSpec, SourceDimension, SourceTe
 
 /// A texture of the state and what its color and depth storage is.
 pub(super) struct TextureInfo {
+    /// The storage copies, readbacks and samples use: the color, or the depth when there is none.
+    pub(super) primary: TextureHandle,
     pub(super) color: Option<TextureHandle>,
     pub(super) depth: Option<TextureHandle>,
     pub(super) size: [u32; 2],
@@ -57,13 +59,6 @@ impl TextureInfo {
             .as_ref()
             .is_some_and(|made| made.same_storage(spec))
     }
-
-    /// The storage copies, readbacks and samples use: the color, or the depth when there is none.
-    pub(super) fn primary(&self) -> TextureHandle {
-        self.color
-            .or(self.depth)
-            .expect("a texture has color or depth storage")
-    }
 }
 
 /// The textures by id. A render texture is created when the frame first names it and again when
@@ -94,6 +89,7 @@ impl TextureTable {
         let format = source_format(source.graphics_format)?;
         let (color, dimension) = upload_source(runtime, source, format)?;
         let info = TextureInfo {
+            primary: color,
             color: Some(color),
             depth: None,
             size: source.size,
@@ -376,7 +372,14 @@ fn create_render_texture(
         view,
     };
     let (color, depth) = allocate_render_surfaces(runtime, shape, color_format, depth_format)?;
+    // `format` came from one of the two formats, so at least one surface was allocated.
+    let Some(primary) = color.or(depth) else {
+        return Err(OffscreenError::UnsupportedFormat {
+            code: spec.graphics_format,
+        });
+    };
     Ok(TextureInfo {
+        primary,
         color,
         depth,
         size: spec.size,

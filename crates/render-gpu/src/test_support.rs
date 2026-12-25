@@ -289,7 +289,8 @@ pub fn create_texture_with_data(
                 wgpu::util::TextureDataOrder::LayerMajor => (first, second),
                 wgpu::util::TextureDataOrder::MipMajor => (second, first),
             };
-            let mut size = desc.mip_level_size(mip).unwrap();
+            // Both orderings draw mip from 0..desc.mip_level_count.
+            let mut size = desc.size.mip_level_size(mip, desc.dimension);
             if desc.dimension != wgpu::TextureDimension::D3 {
                 size.depth_or_array_layers = 1;
             }

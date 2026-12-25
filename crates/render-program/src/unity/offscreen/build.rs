@@ -417,16 +417,12 @@ impl OffscreenState {
             runtime,
             frame,
             defaults,
-            (
-                attempt.offer.record_offset,
-                attempt.finish_frame,
-                attempt.offer.record_slots.map(|mapping| mapping.ordinals),
-                attempt
-                    .offer
-                    .record_slots
-                    .map(|mapping| mapping.original_len),
-            ),
-            selected,
+            steps::RecordWindow {
+                offset: attempt.offer.record_offset,
+                slots: attempt.offer.record_slots,
+                selected: selected.map(|(producer, _)| producer.record_index),
+                finish_frame: attempt.finish_frame,
+            },
             &mut storage,
         )?;
         let draws = records.steps.iter().map(steps::Step::planned_draws).sum();

@@ -169,3 +169,12 @@ pub extern "C" fn disunity_offscreen_draw_renderer_list(world: u64, list: u64) -
         Ok(())
     })
 }
+
+/// Records the position of a UI overlay list draw in the offscreen command stream.
+#[unsafe(no_mangle)]
+pub extern "C" fn disunity_offscreen_draw_ui_overlay(world: u64) -> DisunityResult {
+    mutate(world, |s| {
+        s.native.record_offscreen(OffscreenWork::DrawUiOverlay)?;
+        Ok(())
+    })
+}

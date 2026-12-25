@@ -17,5 +17,6 @@ fn fs_ui_blur(input: UiOverlayVertex) -> @location(0) vec4<f32> {
     if ui_distance.gamma != 1.0 {
         colour = pow(max(colour, vec3<f32>(0.0)), vec3<f32>(ui_distance.gamma));
     }
-    return vec4<f32>(colour, coverage * input.tint.a);
+    let alpha = coverage * input.tint.a;
+    return vec4<f32>(colour * alpha, alpha);
 }

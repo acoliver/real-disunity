@@ -62,7 +62,11 @@ pub(super) fn guard(module: &mut Module, window: &Window) -> Result<(), ModuleEr
     }
     let bound = guard.decls.bound();
     let declarations = guard.decls.take();
-    module.header.as_mut().unwrap().bound = bound;
+    let header = module
+        .header
+        .as_mut()
+        .ok_or_else(|| invalid("missing SPIR-V module header"))?;
+    header.bound = bound;
     module.types_global_values.extend(declarations);
     module.functions = functions;
     Ok(())

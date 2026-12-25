@@ -99,7 +99,7 @@ fn capture(output: MetadataOutput, mode: DepthMode) -> usize {
     rig.prime();
     let before = built.object_runtime_stats().pipelines_built;
     let scene = render_with_depth(&context, target, depth, &mut rig.gpu, |pass, gpu| {
-        drop(gpu.draw_prepass(pass, &built, &group));
+        gpu.draw_prepass(pass, &built, &group).unwrap();
     });
     // The first prepass frame builds the objects' pipelines on the program runtime.
     assert!(

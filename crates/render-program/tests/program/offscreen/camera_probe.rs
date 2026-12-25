@@ -42,6 +42,24 @@ fn names() -> CameraProbe {
         variants: BTreeMap::new(),
     }
 }
+fn probe_renderer(draw: u64) -> (RendererId, Renderer) {
+    let mut per_draw = PropertyLayer::default();
+    per_draw
+        .values
+        .set("_ObjectToWorld", PropertyValue::Matrix(TRANSLATE_X));
+    (
+        RendererId(draw),
+        Renderer {
+            revision: 0,
+            mesh: QUAD,
+            materials: vec![MaterialId(1)].into(),
+            layer: 1,
+            block: std::sync::Arc::default(),
+            slot_blocks: std::sync::Arc::default(),
+            per_draw: std::sync::Arc::new(per_draw),
+        },
+    )
+}
 
 /// Two renderers of the quad (four vertices at depth 0.5, corners at x and y of plus and minus
 /// one), each translated by 1.5 along x, drawn by a camera whose view-projection is the identity.
@@ -72,24 +90,8 @@ fn frame_of(rig: &mut Rig, depth_bits: u8, synthetic: SyntheticShader) -> Offscr
             sampler: None,
         },
     );
-    let renderer = |draw: u64| {
-        let mut per_draw = PropertyLayer::default();
-        per_draw
-            .values
-            .set("_ObjectToWorld", PropertyValue::Matrix(TRANSLATE_X));
-        (
-            RendererId(draw),
-            Renderer {
-                revision: 0,
-                mesh: QUAD,
-                materials: vec![MaterialId(1)].into(),
-                layer: 1,
-                block: std::sync::Arc::default(),
-                slot_blocks: std::sync::Arc::default(),
-                per_draw: std::sync::Arc::new(per_draw),
-            },
-        )
-    };
+    let renderer = |draw| probe_renderer(draw);
+
     let mut values = PropertyLayer::default();
     values
         .values

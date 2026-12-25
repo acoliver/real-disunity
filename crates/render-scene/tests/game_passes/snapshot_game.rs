@@ -140,6 +140,8 @@ pub struct Seen {
     pub lent: Vec<Result<(), FrameSnapshotError>>,
     /// Which snapshots each frame's lent set held, none when the handle refused.
     pub lent_shape: Vec<SnapshotReads>,
+    /// The colour, linear and device depth views each frame was lent, in order.
+    pub lent_views: Vec<[Option<wgpu::TextureView>; 3]>,
     /// When set, the plan every later frame uses in place of the factory's, so a test can change
     /// what the game plans between frames.
     pub replan: Option<Plan>,
@@ -476,6 +478,14 @@ impl PreparedFeature for SnapFrame {
             let mut seen = self.game.seen.lock().unwrap();
             seen.lent
                 .push(lent.as_ref().map(|_| ()).map_err(|error| *error));
+            seen.lent_views
+                .push(lent.as_ref().map_or([None, None, None], |lent| {
+                    [
+                        lent.color.as_ref().map(|image| image.view.clone()),
+                        lent.linear_depth.as_ref().map(|image| image.view.clone()),
+                        lent.device_depth.as_ref().map(|image| image.view.clone()),
+                    ]
+                }));
             seen.lent_shape.push(
                 lent.as_ref()
                     .map_or(SnapshotReads::NONE, |lent| SnapshotReads {

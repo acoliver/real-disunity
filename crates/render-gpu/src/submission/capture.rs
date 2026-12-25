@@ -9,6 +9,7 @@ pub use contracts::{CaptureWrites, WriteError, WriteKey};
 pub(super) use service::Cleanup;
 
 use super::{PreparedFrame, SubmissionAuthority, SubmitError};
+use crate::PoisonedMutexGuard;
 use std::{
     any::Any,
     sync::{Arc, Mutex},
@@ -45,10 +46,10 @@ pub enum CaptureOutcome {
 pub struct CaptureObserver(Arc<Mutex<Option<CaptureOutcome>>>);
 impl CaptureObserver {
     pub fn outcome(&self) -> Option<CaptureOutcome> {
-        *self.0.lock().unwrap()
+        *self.0.lock().into_inner_or_poison()
     }
     fn set(&self, outcome: CaptureOutcome) {
-        self.0.lock().unwrap().get_or_insert(outcome);
+        self.0.lock().into_inner_or_poison().get_or_insert(outcome);
     }
 }
 
@@ -104,17 +105,15 @@ impl Lease {
 impl Drop for Lease {
     fn drop(&mut self) {
         let lost = self.authority.check_device().is_err();
-        self.observer.set(if lost {
-            CaptureOutcome::DeviceLost
-        } else if self.last.is_some() {
-            CaptureOutcome::Dropped
-        } else {
-            CaptureOutcome::Cancelled
+        self.observer.set(match (lost, &self.last) {
+            (true, _) => CaptureOutcome::DeviceLost,
+            (false, Some(_)) => CaptureOutcome::Dropped,
+            (false, None) => CaptureOutcome::Cancelled,
         });
         let mut state = self.authority.0.state.lock().unwrap();
-        if self.last.is_some() && !lost {
+        if !lost && let Some(submission) = self.last.take() {
             state.capture_cleanup = Some(Cleanup {
-                submission: self.last.take().unwrap(),
+                submission,
                 serial: self.serial,
                 _frozen: self.frozen.clone(),
                 active: self.active.clone(),
@@ -131,7 +130,7 @@ impl Drop for Lease {
 #[derive(Debug)]
 #[must_use = "submit or drop the prefix"]
 pub struct PreparedPrefix<F> {
-    frame: PreparedFrame,
+    record: service::RecordedFrame,
     lease: Lease,
     frozen: Arc<F>,
     writes: CaptureWrites,
@@ -148,13 +147,14 @@ pub struct PreparedPrefix<F> {
 #[must_use = "resume or drop the continuation"]
 pub struct CaptureContinuation<F> {
     lease: Lease,
+    prefix: super::Submitted,
     frozen: Arc<F>,
     writes: CaptureWrites,
 }
 #[derive(Debug)]
 #[must_use = "submit or drop the suffix"]
 pub struct PreparedSuffix<F> {
-    frame: PreparedFrame,
+    record: service::RecordedFrame,
     lease: Lease,
     frozen: Arc<F>,
 }
@@ -162,5 +162,6 @@ pub struct PreparedSuffix<F> {
 #[must_use = "finish the capture readback or drop it"]
 pub struct SubmittedCapture<F> {
     lease: Lease,
+    suffix: super::Submitted,
     _frozen: Arc<F>,
 }

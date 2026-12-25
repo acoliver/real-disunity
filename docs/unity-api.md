@@ -540,8 +540,9 @@ A shader a host registers without declaring its tags throws `NotSupportedExcepti
   Its enabled state, `sortingLayerID`, `sortingOrder` and `sortAtRoot` are stored natively and a clone has its own.
   `sortingOrder` is stored as given, without clamping to 16 bits, as `Renderer.sortingOrder` is (the engine's choice).
   `sortingLayerName` follows the renderers: it reads the registered name of `sortingLayerID`, and sets the id of the named layer or, for an unregistered name, keeps the layer and logs a warning once per name.
-  The settings are stored and read back, and no draw reads them: a draw orders by its renderer's sorting layer and order alone, so the values affect no ordering.
-  `UpdateAllSortingGroups()` does nothing, because the engine keeps no sort result built from groups to refresh.
+  The renderers of the object and its descendants sort as one unit at the group's layer and order, and among themselves by their own. A nested group sorts inside its parent group, or against the root when `sortAtRoot` is set.
+  The engine's own choices: a disabled group, or one on an inactive object, does not group. In lists that sort by layer and distance, groups of equal layer and order sort by the distance of the outermost group's object, then by component handle; members keep their own keys and do not use their own distance. An ungrouped renderer of that layer and order comes before a group when distance does not separate them. World sprite quads have no distance sort.
+  `UpdateAllSortingGroups()` does nothing, because each frame reads the current group settings.
   A script's `[RequireComponent(typeof(SortingGroup))]` makes `AddComponent` add it first, and `GetComponentInParent<SortingGroup>` finds it
 - `AudioListener`, `GUILayer`, `FlareLayer`: Exist as enable-able components.
   There is no audio output.

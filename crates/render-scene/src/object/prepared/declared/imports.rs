@@ -30,6 +30,7 @@ pub(super) fn resolved_tables(
     program: &GameMaterialProgram,
     textures: &[wgpu::Texture],
     frame_constants: Option<&FrameConstants>,
+    palette: Option<&wgpu::Buffer>,
 ) -> Result<BTreeMap<usize, Arc<ImportTable>>, GameProgramError> {
     let mut tables: BTreeMap<usize, Arc<ImportTable>> = program
         .materials
@@ -48,6 +49,7 @@ pub(super) fn resolved_tables(
                 *source,
                 textures,
                 frame_constants,
+                palette,
             )?;
             table.insert(Import {
                 semantic: semantic.clone(),
@@ -62,7 +64,7 @@ pub(super) fn resolved_tables(
 pub(super) fn resource_identity(source: GameImportSource) -> (u8, u32) {
     match source {
         GameImportSource::ResidentTexture(handle) => (0, handle.raw()),
-        GameImportSource::ResidentSkinPalette(handle) => (1, handle.raw()),
+        GameImportSource::ResidentSkinPalette => (1, 0),
         GameImportSource::FrameConstants(block) => (2, block),
     }
 }
@@ -75,6 +77,7 @@ pub(super) fn resolve_import(
     source: GameImportSource,
     textures: &[wgpu::Texture],
     frame_constants: Option<&FrameConstants>,
+    palette: Option<&wgpu::Buffer>,
 ) -> Result<ImportedResource, GameProgramError> {
     match source {
         GameImportSource::ResidentTexture(handle) => {
@@ -89,10 +92,11 @@ pub(super) fn resolve_import(
                 texture.create_view(&wgpu::TextureViewDescriptor::default()),
             )))
         }
-        GameImportSource::ResidentSkinPalette(handle) => Err(GameProgramError::UnsupportedSkin {
-            semantic: semantic.name().to_owned(),
-            skin: handle.raw(),
-        }),
+        GameImportSource::ResidentSkinPalette => palette
+            .map(|buffer| ImportedResource::Buffer(buffer.clone()))
+            .ok_or_else(|| GameProgramError::MissingResidentSkinPalette {
+                semantic: semantic.name().to_owned(),
+            }),
         GameImportSource::FrameConstants(block) => {
             let range = frame_constants
                 .and_then(|constants| constants.blocks.get(&block))

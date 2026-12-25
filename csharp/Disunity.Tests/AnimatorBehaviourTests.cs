@@ -127,7 +127,7 @@ internal static class AnimatorBehaviourTests
         ], 0);
     }
 
-    private static Animator Attach(PlannedAnimatorController controller)
+    private static Animator Attach(RuntimeAnimatorController controller)
     {
         var animator = new GameObject("AnimatorBehaviourTest").AddComponent<Animator>();
         animator.runtimeAnimatorController = controller;

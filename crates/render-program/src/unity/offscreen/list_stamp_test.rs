@@ -3,6 +3,9 @@ use crate::unity::offscreen::frame::{Attachments, DrawList, DrawRaster, Instance
 use crate::unity::offscreen::list_values;
 use crate::unity::shader::PassSelector;
 
+#[path = "list_stamp_globals_test.rs"]
+mod globals;
+
 fn initialized_frame() -> OffscreenFrame {
     OffscreenFrame {
         globals: Arc::new(GlobalState {

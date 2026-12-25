@@ -47,7 +47,7 @@ fn texture(index: usize, mips: u32) -> SceneTexture {
         width,
         height,
         mips,
-        bytes: bytes.into_boxed_slice(),
+        bytes: bytes.into(),
     }
 }
 
@@ -450,9 +450,7 @@ fn crossover_resources(base: &SceneResources) -> (SceneResources, SceneResources
                 width: *width,
                 height: *height,
                 mips: 2,
-                bytes: [bytes.as_ref(), pixel.as_slice()]
-                    .concat()
-                    .into_boxed_slice(),
+                bytes: [bytes.as_ref(), pixel.as_slice()].concat().into(),
             };
             let last = SceneTexture::Texels {
                 format: *format,
@@ -460,7 +458,7 @@ fn crossover_resources(base: &SceneResources) -> (SceneResources, SceneResources
                 width: 1,
                 height: 1,
                 mips: 1,
-                bytes: pixel.into_boxed_slice(),
+                bytes: pixel.into(),
             };
             (authored, last)
         })

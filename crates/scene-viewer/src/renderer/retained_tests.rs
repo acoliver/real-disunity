@@ -224,7 +224,7 @@ pub(crate) fn source() -> RenderScene {
         width: 1,
         height: 1,
         mips: 1,
-        bytes: vec![255; 4].into_boxed_slice(),
+        bytes: vec![255; 4].into(),
     };
     let material = SceneMaterial::new(SceneMaterialParts {
         albedo: TextureHandle::from_raw(0),

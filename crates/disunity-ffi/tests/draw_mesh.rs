@@ -75,23 +75,53 @@ fn store_mesh_x(world: u64, identity: u64, x: f32) {
     }
 }
 
-
 fn store_channels(world: u64, identity: u64, x: f32) -> i32 {
-    let channels = [DisunityMeshChannel { number: 0, dimension: 1, offset: 0 }];
+    let channels = [DisunityMeshChannel {
+        number: 0,
+        dimension: 1,
+        offset: 0,
+    }];
     let data = [x; 3];
     let info = DisunityMeshChannelsInfo {
-        identity, vertex_count: 3, channel_count: 1, float_count: 3, ..Default::default()
+        identity,
+        vertex_count: 3,
+        channel_count: 1,
+        float_count: 3,
+        ..Default::default()
     };
-    unsafe { disunity_mesh_channels_store(world, &info, channels.as_ptr(), data.as_ptr(), std::ptr::null(), std::ptr::null()) }.code
+    unsafe {
+        disunity_mesh_channels_store(
+            world,
+            &info,
+            channels.as_ptr(),
+            data.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    }
+    .code
 }
 
 fn read_channels(world: u64, identity: u64) -> (DisunityMeshChannelsInfo, [f32; 3]) {
     let mut info = DisunityMeshChannelsInfo {
-        identity, channel_count: 1, float_count: 3, ..Default::default()
+        identity,
+        channel_count: 1,
+        float_count: 3,
+        ..Default::default()
     };
     let mut channels = [DisunityMeshChannel::default(); 1];
     let mut data = [0.0; 3];
-    let code = unsafe { disunity_mesh_channels_read(world, &mut info, channels.as_mut_ptr(), data.as_mut_ptr(), std::ptr::null_mut(), std::ptr::null_mut()) }.code;
+    let code = unsafe {
+        disunity_mesh_channels_read(
+            world,
+            &mut info,
+            channels.as_mut_ptr(),
+            data.as_mut_ptr(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    }
+    .code;
     assert_eq!(code, 0);
     (info, data)
 }
@@ -297,7 +327,7 @@ fn an_instanced_draw_the_world_refuses_records_nothing_and_takes_the_staged_bloc
 }
 
 #[test]
-fn a_mesh_edit_between_draws_redirects_the_first_record_to_one_version() {
+fn a_mesh_edit_between_draws_preserves_the_first_draw_contents() {
     let world = new_world();
     let material = material(world);
     store_mesh(world, FIRST_PLAYER_MESH);
@@ -375,14 +405,18 @@ fn a_mesh_edit_between_draws_redirects_the_first_record_to_one_version() {
     }
     assert!(latest_vertices.iter().all(|vertex| vertex.x == 9.0));
     let version = identities[0];
-    assert!(snapshot(world).work.is_empty());
-    let mut expired = DisunityMeshInfo::default();
+    let _ = snapshot(world);
+    let mut retained = DisunityMeshInfo {
+        identity: version,
+        ..Default::default()
+    };
     unsafe {
+        // SAFETY: the record is writable and all zero-capacity buffers are null.
         assert_eq!(
             disunity_mesh_read(
                 world,
                 version,
-                &mut expired,
+                &mut retained,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
@@ -392,8 +426,8 @@ fn a_mesh_edit_between_draws_redirects_the_first_record_to_one_version() {
         );
     }
     assert_eq!(
-        expired.present, 0,
-        "a version ends after the following snapshot take"
+        retained.present, 1,
+        "a new version survives the take naming it"
     );
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }
@@ -451,7 +485,14 @@ fn channels_only_edit_keeps_old_channels_for_the_first_draw() {
     assert_eq!(draw(world, material, 0), 0);
     assert_eq!(store_channels(world, FIRST_PLAYER_MESH, 9.0), 0);
     assert_eq!(draw(world, material, 0), 0);
-    let ids: Vec<_> = snapshot(world).work.iter().filter_map(|w| match w { OffscreenWork::DrawMesh { mesh, .. } => Some(*mesh), _ => None }).collect();
+    let ids: Vec<_> = snapshot(world)
+        .work
+        .iter()
+        .filter_map(|w| match w {
+            OffscreenWork::DrawMesh { mesh, .. } => Some(*mesh),
+            _ => None,
+        })
+        .collect();
     assert_ne!(ids[0], ids[1]);
     assert_eq!(read_channels(world, ids[0]).1, [1.0; 3]);
     assert_eq!(read_channels(world, ids[1]).1, [9.0; 3]);
@@ -468,21 +509,83 @@ fn fixed_and_channel_stores_share_one_old_mesh_version() {
     store_mesh_x(world, FIRST_PLAYER_MESH, 8.0);
     assert_eq!(store_channels(world, FIRST_PLAYER_MESH, 8.0), 0);
     assert_eq!(draw(world, material, 0), 0);
-    let ids: Vec<_> = snapshot(world).work.iter().filter_map(|w| match w { OffscreenWork::DrawMesh { mesh, .. } => Some(*mesh), _ => None }).collect();
-    assert_eq!(ids[0], ids[1]);
+    let ids: Vec<_> = snapshot(world)
+        .work
+        .iter()
+        .filter_map(|w| match w {
+            OffscreenWork::DrawMesh { mesh, .. } => Some(*mesh),
+            _ => None,
+        })
+        .collect();
+    assert_ne!(ids[0], ids[1]);
     assert_eq!(read_channels(world, ids[0]).1, [2.0; 3]);
+    assert_eq!(read_channels(world, ids[1]).1, [8.0; 3]);
+    let mut old_info = DisunityMeshInfo {
+        identity: ids[0],
+        vertex_count: 3,
+        index_count: 3,
+        submesh_count: 1,
+        ..Default::default()
+    };
+    let mut old_vertices = [DisunityMeshVertex::default(); 3];
+    let mut old_indices = [0; 3];
+    let mut old_submeshes = [DisunityMeshSubMesh::default(); 1];
+    unsafe {
+        // SAFETY: output buffers have the stored mesh's three vertices, indices and one submesh.
+        assert_eq!(
+            disunity_mesh_read(
+                world,
+                ids[0],
+                &mut old_info,
+                old_vertices.as_mut_ptr(),
+                old_indices.as_mut_ptr(),
+                old_submeshes.as_mut_ptr()
+            )
+            .code,
+            0
+        );
+    }
+    assert!(old_vertices.iter().all(|vertex| vertex.x == 0.0));
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }
 
 #[test]
-fn an_unstored_mesh_draw_is_not_redirected_by_its_first_store() {
+fn an_unstored_mesh_draw_is_refused_until_its_first_store() {
     let world = new_world();
     let material = material(world);
-    assert_eq!(draw(world, material, 0), 0);
+    assert_ne!(draw(world, material, 0), 0);
     store_mesh_x(world, FIRST_PLAYER_MESH, 6.0);
     assert_eq!(draw(world, material, 0), 0);
-    let ids: Vec<_> = snapshot(world).work.iter().filter_map(|w| match w { OffscreenWork::DrawMesh { mesh, .. } => Some(*mesh), _ => None }).collect();
-    assert_eq!(ids, [FIRST_PLAYER_MESH, FIRST_PLAYER_MESH]);
+    let ids: Vec<_> = snapshot(world)
+        .work
+        .iter()
+        .filter_map(|w| match w {
+            OffscreenWork::DrawMesh { mesh, .. } => Some(*mesh),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids, [FIRST_PLAYER_MESH]);
+    unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
+}
+
+#[test]
+fn stores_without_a_draw_use_no_version_identity() {
+    let world = new_world();
+    store_mesh_x(world, FIRST_PLAYER_MESH, 1.0);
+    store_mesh_x(world, FIRST_PLAYER_MESH, 2.0);
+    let material = material(world);
+    assert_eq!(draw(world, material, 0), 0);
+    store_mesh_x(world, FIRST_PLAYER_MESH, 3.0);
+    assert_eq!(draw(world, material, 0), 0);
+    let ids: Vec<_> = snapshot(world)
+        .work
+        .iter()
+        .filter_map(|work| match work {
+            OffscreenWork::DrawMesh { mesh, .. } => Some(*mesh),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids, [FIRST_PLAYER_MESH, 1]);
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }
 
@@ -493,17 +596,66 @@ fn rejected_fixed_and_channel_stores_do_not_redirect_or_change_contents() {
     store_mesh(world, FIRST_PLAYER_MESH);
     assert_eq!(store_channels(world, FIRST_PLAYER_MESH, 3.0), 0);
     assert_eq!(draw(world, material, 0), 0);
-    let bad = DisunityMeshInfo { identity: FIRST_PLAYER_MESH, vertex_count: 3, index_count: 2, submesh_count: 1, ..Default::default() };
+    let bad = DisunityMeshInfo {
+        identity: FIRST_PLAYER_MESH,
+        vertex_count: 3,
+        index_count: 2,
+        submesh_count: 1,
+        ..Default::default()
+    };
     let vertices = [DisunityMeshVertex::default(); 3];
     let indices = [0, 1];
     let submeshes = [DisunityMeshSubMesh::default(); 1];
-    assert_ne!(unsafe { disunity_mesh_store(world, FIRST_PLAYER_MESH, &bad, vertices.as_ptr(), indices.as_ptr(), submeshes.as_ptr()) }.code, 0);
-    let bad_channels = [DisunityMeshChannel { number: 0, dimension: 1, offset: 0 }];
-    let bad_info = DisunityMeshChannelsInfo { identity: FIRST_PLAYER_MESH, vertex_count: 3, channel_count: 1, float_count: 3, ..Default::default() };
+    assert_ne!(
+        unsafe {
+            disunity_mesh_store(
+                world,
+                FIRST_PLAYER_MESH,
+                &bad,
+                vertices.as_ptr(),
+                indices.as_ptr(),
+                submeshes.as_ptr(),
+            )
+        }
+        .code,
+        0
+    );
+    let bad_channels = [DisunityMeshChannel {
+        number: 0,
+        dimension: 1,
+        offset: 0,
+    }];
+    let bad_info = DisunityMeshChannelsInfo {
+        identity: FIRST_PLAYER_MESH,
+        vertex_count: 3,
+        channel_count: 1,
+        float_count: 3,
+        ..Default::default()
+    };
     let invalid_data = [f32::NAN; 3];
-    assert_ne!(unsafe { disunity_mesh_channels_store(world, &bad_info, bad_channels.as_ptr(), invalid_data.as_ptr(), std::ptr::null(), std::ptr::null()) }.code, 0);
+    assert_ne!(
+        unsafe {
+            disunity_mesh_channels_store(
+                world,
+                &bad_info,
+                bad_channels.as_ptr(),
+                invalid_data.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        }
+        .code,
+        0
+    );
     assert_eq!(draw(world, material, 0), 0);
-    let ids: Vec<_> = snapshot(world).work.iter().filter_map(|w| match w { OffscreenWork::DrawMesh { mesh, .. } => Some(*mesh), _ => None }).collect();
+    let ids: Vec<_> = snapshot(world)
+        .work
+        .iter()
+        .filter_map(|w| match w {
+            OffscreenWork::DrawMesh { mesh, .. } => Some(*mesh),
+            _ => None,
+        })
+        .collect();
     assert_eq!(ids, [FIRST_PLAYER_MESH, FIRST_PLAYER_MESH]);
     assert_eq!(read_channels(world, FIRST_PLAYER_MESH).1, [3.0; 3]);
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
@@ -513,15 +665,61 @@ fn rejected_fixed_and_channel_stores_do_not_redirect_or_change_contents() {
 fn both_stores_reject_reserved_version_identities_without_mutation() {
     let world = new_world();
     let identity = 1;
-    let info = DisunityMeshInfo { identity, vertex_count: 3, index_count: 3, submesh_count: 1, ..Default::default() };
+    let info = DisunityMeshInfo {
+        identity,
+        vertex_count: 3,
+        index_count: 3,
+        submesh_count: 1,
+        ..Default::default()
+    };
     let vertices = [DisunityMeshVertex::default(); 3];
     let indices = [0, 1, 2];
-    let submeshes = [DisunityMeshSubMesh { slot: 0, first_index: 0, index_count: 3 }];
-    assert_ne!(unsafe { disunity_mesh_store(world, identity, &info, vertices.as_ptr(), indices.as_ptr(), submeshes.as_ptr()) }.code, 0);
-    let channel_info = DisunityMeshChannelsInfo { identity, vertex_count: 3, channel_count: 1, float_count: 3, ..Default::default() };
-    let channels = [DisunityMeshChannel { number: 0, dimension: 1, offset: 0 }];
+    let submeshes = [DisunityMeshSubMesh {
+        slot: 0,
+        first_index: 0,
+        index_count: 3,
+    }];
+    assert_ne!(
+        unsafe {
+            disunity_mesh_store(
+                world,
+                identity,
+                &info,
+                vertices.as_ptr(),
+                indices.as_ptr(),
+                submeshes.as_ptr(),
+            )
+        }
+        .code,
+        0
+    );
+    let channel_info = DisunityMeshChannelsInfo {
+        identity,
+        vertex_count: 3,
+        channel_count: 1,
+        float_count: 3,
+        ..Default::default()
+    };
+    let channels = [DisunityMeshChannel {
+        number: 0,
+        dimension: 1,
+        offset: 0,
+    }];
     let data = [4.0; 3];
-    assert_ne!(unsafe { disunity_mesh_channels_store(world, &channel_info, channels.as_ptr(), data.as_ptr(), std::ptr::null(), std::ptr::null()) }.code, 0);
+    assert_ne!(
+        unsafe {
+            disunity_mesh_channels_store(
+                world,
+                &channel_info,
+                channels.as_ptr(),
+                data.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+            )
+        }
+        .code,
+        0
+    );
     assert_eq!(read_channels(world, identity).0.present, 0);
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }

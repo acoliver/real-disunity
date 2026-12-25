@@ -232,9 +232,14 @@ fn indirect_draws_redirect_to_the_contents_seen_before_store() {
     assert_eq!(draw_indirect(world, material, args, 0), 0);
     store_mesh(world, FIRST_PLAYER_MESH);
     assert_eq!(draw_indirect(world, material, args, 0), 0);
-    let ids: Vec<_> = snapshot(world).work.iter().filter_map(|work| match work {
-        OffscreenWork::DrawMeshIndirect { mesh, .. } => Some(*mesh), _ => None
-    }).collect();
+    let ids: Vec<_> = snapshot(world)
+        .work
+        .iter()
+        .filter_map(|work| match work {
+            OffscreenWork::DrawMeshIndirect { mesh, .. } => Some(*mesh),
+            _ => None,
+        })
+        .collect();
     assert_eq!(ids.len(), 2);
     assert_ne!(ids[0], ids[1]);
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };

@@ -35,6 +35,10 @@ fn material(world: u64) -> u64 {
 }
 
 fn store_mesh(world: u64, identity: u64) {
+    store_mesh_x(world, identity, 0.0);
+}
+
+fn store_mesh_x(world: u64, identity: u64, x: f32) {
     let info = DisunityMeshInfo {
         identity,
         vertex_count: 3,
@@ -42,7 +46,10 @@ fn store_mesh(world: u64, identity: u64) {
         submesh_count: 1,
         ..Default::default()
     };
-    let vertices = [DisunityMeshVertex::default(); 3];
+    let vertices = [DisunityMeshVertex {
+        x,
+        ..Default::default()
+    }; 3];
     let indices = [0_u32, 1, 2];
     let submeshes = [DisunityMeshSubMesh {
         slot: 0,
@@ -63,6 +70,34 @@ fn store_mesh(world: u64, identity: u64) {
 }
 
 /// A buffer of 64 bytes.
+fn read_mesh_x(world: u64, identity: u64) -> f32 {
+    let mut info = DisunityMeshInfo {
+        vertex_count: 3,
+        index_count: 3,
+        submesh_count: 1,
+        ..Default::default()
+    };
+    let mut vertices = [DisunityMeshVertex::default(); 3];
+    let mut indices = [0; 3];
+    let mut submeshes = [DisunityMeshSubMesh::default(); 1];
+    unsafe {
+        // SAFETY: output buffers match the one-triangle mesh stored by this test.
+        assert_eq!(
+            disunity_mesh_read(
+                world,
+                identity,
+                &mut info,
+                vertices.as_mut_ptr(),
+                indices.as_mut_ptr(),
+                submeshes.as_mut_ptr()
+            )
+            .code,
+            0
+        );
+    }
+    vertices[0].x
+}
+
 fn buffer(world: u64) -> u64 {
     let desc = DisunityComputeBufferDesc {
         count: 16,
@@ -230,7 +265,7 @@ fn indirect_draws_redirect_to_the_contents_seen_before_store() {
     store_mesh(world, FIRST_PLAYER_MESH);
     let args = buffer(world);
     assert_eq!(draw_indirect(world, material, args, 0), 0);
-    store_mesh(world, FIRST_PLAYER_MESH);
+    store_mesh_x(world, FIRST_PLAYER_MESH, 8.0);
     assert_eq!(draw_indirect(world, material, args, 0), 0);
     let ids: Vec<_> = snapshot(world)
         .work
@@ -242,5 +277,7 @@ fn indirect_draws_redirect_to_the_contents_seen_before_store() {
         .collect();
     assert_eq!(ids.len(), 2);
     assert_ne!(ids[0], ids[1]);
+    assert_eq!(read_mesh_x(world, ids[0]), 0.0);
+    assert_eq!(read_mesh_x(world, ids[1]), 8.0);
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }

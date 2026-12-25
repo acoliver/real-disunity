@@ -102,6 +102,15 @@ fn store_channels(world: u64, identity: u64, x: f32) -> i32 {
     .code
 }
 
+fn mesh_present(world: u64, identity: u64) -> u32 {
+    let mut info = DisunityMeshInfo { identity, ..Default::default() };
+    unsafe {
+        // SAFETY: the record is writable and all zero-capacity buffers are null.
+        assert_eq!(disunity_mesh_read(world, identity, &mut info, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()).code, 0);
+    }
+    info.present
+}
+
 fn read_channels(world: u64, identity: u64) -> (DisunityMeshChannelsInfo, [f32; 3]) {
     let mut info = DisunityMeshChannelsInfo {
         identity,
@@ -451,6 +460,7 @@ fn several_mesh_stores_between_draws_keep_one_version() {
         .collect();
     assert_eq!(ids.len(), 2);
     assert_ne!(ids[0], ids[1]);
+    assert_eq!((mesh_present(world, 1), mesh_present(world, 2)), (1, 0));
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }
 
@@ -473,6 +483,7 @@ fn storing_without_a_new_draw_does_not_create_another_version() {
         .collect();
     assert_eq!(ids.len(), 2);
     assert_ne!(ids[0], ids[1]);
+    assert_eq!((mesh_present(world, 1), mesh_present(world, 2)), (1, 0));
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }
 
@@ -585,7 +596,7 @@ fn stores_without_a_draw_use_no_version_identity() {
             _ => None,
         })
         .collect();
-    assert_eq!(ids, [FIRST_PLAYER_MESH, 1]);
+    assert_eq!(ids, [1, FIRST_PLAYER_MESH]);
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }
 

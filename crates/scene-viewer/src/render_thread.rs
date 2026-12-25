@@ -346,26 +346,14 @@ fn run<S, P, R>(
             Message::Frame(packet) => {
                 if closing.load(Ordering::SeqCst) {
                     // Dropping the packet settles its receipt as cancelled.
-                    worked += 1;
-                    if let Ok(mut state) = progress.0.lock() {
-                        state.done = worked;
-                    }
-                    progress.1.notify_all();
+                    record_work(progress, &mut worked);
                     continue;
                 }
                 let result = work(&mut state, packet);
-                let finished = Finished {
-                    result,
-                    spans: spans.take(),
-                };
-                if outbox.send(finished).is_err() {
+                if !send_finished(result, spans, &outbox) {
                     return;
                 }
-                worked += 1;
-                if let Ok(mut state) = progress.0.lock() {
-                    state.done = worked;
-                }
-                progress.1.notify_all();
+                record_work(progress, &mut worked);
             }
             Message::Drain(ack) => {
                 let _ = ack.send(());
@@ -373,6 +361,23 @@ fn run<S, P, R>(
             Message::Shutdown => return,
         }
     }
+}
+
+fn record_work(progress: &Arc<(Mutex<Progress>, Condvar)>, worked: &mut u64) {
+    *worked += 1;
+    if let Ok(mut state) = progress.0.lock() {
+        state.done = *worked;
+    }
+    progress.1.notify_all();
+}
+
+fn send_finished<R>(result: R, spans: &WorkerSpans, outbox: &mpsc::Sender<Finished<R>>) -> bool {
+    outbox
+        .send(Finished {
+            result,
+            spans: spans.take(),
+        })
+        .is_ok()
 }
 
 const _: () = {

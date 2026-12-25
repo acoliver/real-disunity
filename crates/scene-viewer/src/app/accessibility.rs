@@ -7,11 +7,12 @@ impl App<'_> {
     ) -> Result<(), ViewerError> {
         let window = Arc::new(event_loop.create_window(window_attributes(&*self.content))?);
         if let Some(accessibility) = self.content.accessibility() {
-            accessibility.attach(
-                event_loop,
-                &window,
-                self.proxy.as_ref().expect("running event loop").clone(),
-            );
+            let Some(proxy) = self.proxy.as_ref() else {
+                return Err(ViewerError::Driver(
+                    "accessibility adapter requires an active event-loop proxy".into(),
+                ));
+            };
+            accessibility.attach(event_loop, &window, proxy.clone());
         }
         #[cfg(target_os = "android")]
         if let Some(surface) = self.content.surface() {

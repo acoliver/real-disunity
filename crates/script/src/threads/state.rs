@@ -78,6 +78,8 @@ pub(crate) struct Restored {
     pub start: Option<(Function, MultiValue)>,
     pub wake: Wake,
     pub schedule: ThreadSchedule,
+    /// For a wait that was woken and has not run, the values it resumes with.
+    pub woken: Option<MultiValue>,
 }
 
 /// When a saved thread runs next.
@@ -95,6 +97,8 @@ pub(crate) struct ThreadRecord {
     pub start: Option<(Function, MultiValue)>,
     pub wake: Wake,
     pub schedule: ThreadSchedule,
+    /// For a wait that was woken and has not run, the values it resumes with.
+    pub woken: Option<MultiValue>,
 }
 
 pub(crate) struct ClockState {
@@ -249,17 +253,6 @@ impl Scheduler {
                 .all(|clock| clock.queue.values().all(plain))
     }
 
-    /// Whether a save can describe every waiting thread. A wait that was woken but has not
-    /// run yet holds the values it will resume with, which a save cannot keep.
-    pub(crate) fn is_saveable(&self) -> bool {
-        let plain = |waiting: &Waiting| waiting.wait.is_none() || !waiting.woken;
-        self.deferred.iter().all(plain)
-            && self
-                .clocks
-                .iter()
-                .all(|clock| clock.queue.values().all(plain))
-    }
-
     /// Every waiting thread, in the order it would run: by clock, then wake time, then those
     /// waiting for the next advance.
     pub(crate) fn records(&self) -> Vec<ThreadRecord> {
@@ -280,6 +273,7 @@ impl Scheduler {
                     source: origin.source.clone(),
                     park: self.parks.get(native).cloned(),
                 },
+                woken: (waiting.wait.is_some() && waiting.woken).then(|| waiting.args.clone()),
             }
         };
         let timed = self.clocks.iter().flat_map(|clock| {
@@ -318,6 +312,7 @@ impl Scheduler {
                 start,
                 wake,
                 schedule,
+                woken,
             } = restored;
             let args = start
                 .as_ref()
@@ -331,6 +326,10 @@ impl Scheduler {
             }
             let mut waiting = self.waiting(thread, args, clock);
             waiting.wait = wait;
+            if let Some(values) = woken {
+                waiting.woken = true;
+                waiting.args = values;
+            }
             match wake {
                 Wake::NextAdvance => self.deferred.push(waiting),
                 Wake::At(at) => self.schedule(waiting, at),

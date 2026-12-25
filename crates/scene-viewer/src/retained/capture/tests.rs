@@ -352,23 +352,13 @@ fn ao_capture_budget_uses_requested_generations_native_format() {
     assert_eq!(host.render.captures.reservations[&id], 2840);
 }
 
-#[test]
-fn capture_completion_keeps_submitted_readiness_and_generation() {
-    let mut host = host();
-    let id = host.request_capture(0).unwrap();
+fn submitted_scene() -> super::super::statistics::SceneStatistics {
     let pages = super::super::statistics::TerrainPageStatistics {
         requested: 4,
         resident: 1,
         pending: 3,
     };
-    let image = RgbaImage {
-        viewport: worldrunner_render_scene::Viewport {
-            width: 1,
-            height: 1,
-        },
-        pixels: vec![0; 4],
-    };
-    let scene = super::super::statistics::SceneStatistics {
+    super::super::statistics::SceneStatistics {
         terrain_pages: pages,
         passes: worldrunner_render_scene::draw::PassDrawStatistics {
             opaque_objects: super::super::statistics::ObjectDraws {
@@ -383,7 +373,21 @@ fn capture_completion_keeps_submitted_readiness_and_generation() {
         decals_visible: 1,
         decals_total: 4,
         ..Default::default()
+    }
+}
+
+#[test]
+fn capture_completion_keeps_submitted_readiness_and_generation() {
+    let mut host = host();
+    let id = host.request_capture(0).unwrap();
+    let image = RgbaImage {
+        viewport: worldrunner_render_scene::Viewport {
+            width: 1,
+            height: 1,
+        },
+        pixels: vec![0; 4],
     };
+    let scene = submitted_scene();
     let generation = host.render.captures.waiting.front().unwrap().1;
     host.render.captures.complete(
         id,

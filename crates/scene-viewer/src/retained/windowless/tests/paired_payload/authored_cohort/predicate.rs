@@ -264,9 +264,13 @@ mod tests {
             captures_waiting: vec![exact],
             capture_events: 0,
         };
-        assert!(published_before_take(&state, exact, 2));
+        assert_published_pre_take_rejections(&state, exact);
+    }
+
+    fn assert_published_pre_take_rejections(state: &AdmissionState, exact: CaptureWaiter) {
+        assert!(published_before_take(state, exact, 2));
         assert!(!published_before_take(
-            &state,
+            state,
             CaptureWaiter {
                 generation: 1,
                 ..exact
@@ -274,7 +278,7 @@ mod tests {
             2,
         ));
         assert!(!published_before_take(
-            &state,
+            state,
             CaptureWaiter {
                 requires_pages: true,
                 ..exact

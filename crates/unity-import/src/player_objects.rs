@@ -95,6 +95,16 @@ impl OpenFile {
         Ok((Self::from_metadata(path, file, io)?, fresh))
     }
 
+    pub(crate) fn object(&self, path_id: i64) -> Result<ObjectInfo, PlayerError> {
+        self.file
+            .object(path_id)
+            .copied()
+            .ok_or_else(|| PlayerError::MissingObject {
+                path: self.path.clone(),
+                path_id,
+            })
+    }
+
     fn from_metadata(
         path: &Path,
         file: Arc<SerializedFile>,

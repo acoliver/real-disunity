@@ -367,9 +367,10 @@ fn temporal_is_deterministic_and_uses_declared_projection_sequence() {
         let after = shifted.resolved_view().world_to_screen(point).unwrap();
         assert!((after.x - before.x - jitter[0]).abs() < 0.000_01);
         assert!((after.y - before.y - jitter[1]).abs() < 0.000_01);
-        sum.add(&direct(&mut renderer, &shifted, Duration::ZERO));
+        sum.add(&direct(&mut renderer, &shifted, Duration::ZERO))
+            .unwrap();
     }
-    assert_eq!(first, sum.finish());
+    assert_eq!(first, sum.finish().unwrap());
 }
 #[test]
 fn cancellation_during_accumulation_preserves_request_and_drops_no_completion() {
@@ -497,13 +498,15 @@ fn advancing_clock_matches_rendered_subframe_times_and_changes_wind() {
     let view = host.view().unwrap().unwrap();
     let mut expected = Accumulation::new(view.viewport(), &moving);
     for sample in 0..4 {
-        expected.add(&direct(
-            &mut renderer,
-            &view,
-            moving.subframe_time(Duration::ZERO, sample),
-        ));
+        expected
+            .add(&direct(
+                &mut renderer,
+                &view,
+                moving.subframe_time(Duration::ZERO, sample),
+            ))
+            .unwrap();
     }
-    assert_eq!(result, expected.finish());
+    assert_eq!(result, expected.finish().unwrap());
     assert_ne!(result, baseline);
     assert_eq!(result, completed(&mut host, &mut renderer, moving));
 }

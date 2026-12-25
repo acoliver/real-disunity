@@ -99,8 +99,12 @@ impl PassPlans {
 struct Prepared<'a> {
     block: Arc<PropertyLayer>,
     per_draw: Arc<PropertyLayer>,
-    instances: Option<Instances>,
-    batch: Option<BatchInput<'a>>,
+    instances: PreparedInstances<'a>,
+}
+
+enum PreparedInstances<'a> {
+    Draw(Instances),
+    Batch(BatchInput<'a>),
 }
 
 struct BatchInput<'a> {
@@ -112,16 +116,28 @@ struct BatchInput<'a> {
 
 impl Prepared<'_> {
     fn owned_instances(&self) -> Instances {
-        self.instances.clone().unwrap_or_else(|| {
-            let batch = self.batch.as_ref().expect("batch draw has batch inputs");
-            Instances::Dots(DotsBatch {
+        match &self.instances {
+            PreparedInstances::Draw(instances) => instances.clone(),
+            PreparedInstances::Batch(batch) => Instances::Dots(DotsBatch {
                 buffer: batch.identity.runtime_buffer,
                 window: batch.window.clone(),
                 metadata: Arc::clone(batch.metadata),
                 visible: batch.visible.to_vec(),
-            })
-        })
+            }),
+        }
     }
+}
+
+struct MeshDrawContext<'a> {
+    draw: MeshDraw,
+    tags: &'a [String],
+    plan: MeshPlan,
+    prepared: Prepared<'a>,
+    raster: DrawRaster,
+    values: Arc<PropertyLayer>,
+    number: u64,
+    matrix: [u32; 16],
+    layer: u32,
 }
 
 struct MeshDrawListInputs {
@@ -442,41 +458,81 @@ impl Mapper<'_> {
         let Some(prepared) = self.prepare(number, instanced)? else {
             return Ok(RecordSet::None);
         };
-        let renderer = ids::mesh_draw_renderer(number);
         self.script.mesh_draws += 1;
         let (matrix, layer) = mesh_draw_details(instanced);
-        let input_ref = MeshDrawListInputRef {
+        self.finish_mesh_draw(MeshDrawContext {
             draw,
             tags,
-            passes: &plan.passes,
+            plan,
+            prepared,
+            raster,
+            values,
+            number,
             matrix,
-            block: &prepared.block,
-            per_draw: &prepared.per_draw,
-            batch: prepared.batch.as_ref(),
-            instances: prepared.instances.as_ref(),
             layer,
+        })
+    }
+
+    fn finish_mesh_draw(&mut self, context: MeshDrawContext<'_>) -> Result<RecordSet, Skip> {
+        let renderer = ids::mesh_draw_renderer(context.number);
+        let input_ref = MeshDrawListInputRef {
+            draw: context.draw,
+            tags: context.tags,
+            passes: &context.plan.passes,
+            matrix: context.matrix,
+            block: &context.prepared.block,
+            per_draw: &context.prepared.per_draw,
+            batch: match &context.prepared.instances {
+                PreparedInstances::Batch(batch) => Some(batch),
+                PreparedInstances::Draw(_) => None,
+            },
+            instances: match &context.prepared.instances {
+                PreparedInstances::Draw(instances) => Some(instances),
+                PreparedInstances::Batch(_) => None,
+            },
+            layer: context.layer,
         };
-        let index = usize::try_from(number).unwrap_or(usize::MAX);
+        let index = usize::try_from(context.number).unwrap_or(usize::MAX);
         let target = self.script.target.as_ref().ok_or(Skip::UnboundTarget)?;
         let retained = retained_mesh_draw(
             &self.storage.mesh_draws.lists,
             index,
             &input_ref,
             target,
-            raster,
-            &values,
+            context.raster,
+            &context.values,
         );
         if let Some((list, revision)) = retained {
             self.place_mesh_draw(
                 renderer,
-                (ids::mesh(draw.mesh), layer),
-                (prepared.block, prepared.per_draw),
+                (ids::mesh(context.draw.mesh), context.layer),
+                (context.prepared.block, context.prepared.per_draw),
                 revision,
             );
             return Ok(RecordSet::One(Record::Draws(list)));
         }
+        let inputs = input_ref.to_owned(&context.prepared, Arc::clone(&context.plan.passes));
         let target = target.clone();
-        let inputs = input_ref.to_owned(&prepared, Arc::clone(&plan.passes));
+        Ok(self.build_mesh_draw(context, inputs, renderer, index, target))
+    }
+
+    fn build_mesh_draw(
+        &mut self,
+        context: MeshDrawContext<'_>,
+        inputs: MeshDrawListInputs,
+        renderer: worldrunner_render_program::ids::RendererId,
+        index: usize,
+        target: Attachments,
+    ) -> RecordSet {
+        let MeshDrawContext {
+            draw,
+            plan,
+            prepared,
+            raster,
+            values,
+            layer,
+            ..
+        } = context;
         let revision = self.storage.next_revision();
         self.place_mesh_draw(
             renderer,
@@ -512,7 +568,7 @@ impl Mapper<'_> {
             list: Arc::clone(&list),
             revision,
         });
-        Ok(RecordSet::One(Record::Draws(list)))
+        RecordSet::One(Record::Draws(list))
     }
 
     fn mesh_plan(&mut self, draw: MeshDraw, tags: &[String]) -> Result<MeshPlan, Skip> {
@@ -573,8 +629,7 @@ impl Mapper<'_> {
                 Ok(Some(Prepared {
                     block,
                     per_draw,
-                    instances: Some(Instances::Count(*instances)),
-                    batch: None,
+                    instances: PreparedInstances::Draw(Instances::Count(*instances)),
                 }))
             }
             Instanced::Indirect {
@@ -596,40 +651,40 @@ impl Mapper<'_> {
                 Ok(Some(Prepared {
                     block,
                     per_draw,
-                    instances: Some(Instances::Indirect(IndirectArgs {
+                    instances: PreparedInstances::Draw(Instances::Indirect(IndirectArgs {
                         buffer,
                         offset: *offset,
                     })),
-                    batch: None,
                 }))
             }
-            Instanced::Batch(batch) => {
-                let buffer = *self
-                    .available
-                    .buffers
-                    .get(&batch.buffer)
-                    .ok_or(Skip::BufferUnavailable)?;
-                let end = batch
-                    .offset
-                    .checked_add(batch.size)
-                    .ok_or(Skip::BufferUnavailable)?;
-                if batch.visible.is_empty() {
-                    return Ok(None);
-                }
-                let (block, per_draw) = self.batch_layers();
-                Ok(Some(Prepared {
-                    block,
-                    per_draw,
-                    instances: None,
-                    batch: Some(BatchInput {
-                        identity: BatchIdentity::of(batch, buffer),
-                        metadata: &batch.metadata,
-                        visible: &batch.visible,
-                        window: batch.offset..end,
-                    }),
-                }))
-            }
+            Instanced::Batch(batch) => self.prepare_batch(batch),
         }
+    }
+
+    fn prepare_batch<'a>(&mut self, batch: &'a DrawBatch) -> Result<Option<Prepared<'a>>, Skip> {
+        let buffer = *self
+            .available
+            .buffers
+            .get(&batch.buffer)
+            .ok_or(Skip::BufferUnavailable)?;
+        let end = batch
+            .offset
+            .checked_add(batch.size)
+            .ok_or(Skip::BufferUnavailable)?;
+        if batch.visible.is_empty() {
+            return Ok(None);
+        }
+        let (block, per_draw) = self.batch_layers();
+        Ok(Some(Prepared {
+            block,
+            per_draw,
+            instances: PreparedInstances::Batch(BatchInput {
+                identity: BatchIdentity::of(batch, buffer),
+                metadata: &batch.metadata,
+                visible: &batch.visible,
+                window: batch.offset..end,
+            }),
+        }))
     }
 
     /// Whether sub-mesh `submesh` of mesh `mesh` has triangles to draw: the host holds the mesh,

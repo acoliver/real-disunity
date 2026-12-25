@@ -160,6 +160,13 @@ fn objects(prefab: &Prefab) -> Vec<ObjectData> {
         ));
         objects.push(object(&TYPES, 9, ClassId::AVATAR, avatar_bytes(avatar)));
     }
+    objects.extend(renderer_objects(prefab, &enabled));
+
+    objects
+}
+
+fn renderer_objects(prefab: &Prefab, enabled: &Settings) -> Vec<ObjectData> {
+    let mut objects = Vec::new();
     let bones: Vec<PPtr> = prefab.bones.iter().flatten().map(|&b| ptr(0, b)).collect();
     for n in 0..prefab.renderers {
         let base = 20 + 10 * i64::try_from(n).unwrap();
@@ -188,7 +195,7 @@ fn objects(prefab: &Prefab) -> Vec<ObjectData> {
             &TYPES,
             base + 2,
             ClassId::SKINNED_MESH_RENDERER,
-            skinned_bytes(base, &enabled, ptr(0, 10), &[], &rig),
+            skinned_bytes(base, enabled, ptr(0, 10), &[], &rig),
         ));
     }
     objects

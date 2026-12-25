@@ -33,15 +33,11 @@ pub fn prepare(game: Game, font: Option<&Path>, seed: Option<i32>) -> Result<Pre
     let project = Project::open(&source, Limits::default())?;
     let plan = plan_scene(&project, Path::new(scene(game)))?;
     let plan_path = output.join("plan.json");
-    write(
-        &plan_path,
-        &serde_json::to_vec(&plan).expect("plans serialize"),
-    )?;
+    let plan_bytes = serde_json::to_vec(&plan)?;
+    write(&plan_path, &plan_bytes)?;
     let textures = scene_textures(&project, &plan.textures, FIRST_TEXTURE)?;
-    let fonts = fonts(
-        &serde_json::to_value(&plan.fonts).expect("fonts serialize"),
-        font,
-    )?;
+    let font_names = serde_json::to_value(&plan.fonts)?;
+    let fonts = fonts(&font_names, font)?;
     let (scripts, bridge) = build(&root, game, &source, &output)?;
     let request = output.join("request.json");
     let mut body = serde_json::json!({

@@ -23,26 +23,49 @@ pub fn check_mask(baseline: &[u8], measured: &[u8]) -> Result<usize, MaskError> 
         .enumerate()
     {
         let (x, y) = (i % SIZE, i / SIZE);
-        let cover = (26..34).contains(&x) && (30..38).contains(&y);
-        let red_quad = (16..48).contains(&x) && (16..48).contains(&y);
-        let atlas = (20..28).contains(&x) && (36..44).contains(&y);
-        let underlay = if cover {
-            &YELLOW[..]
-        } else if red_quad {
-            &RED[..]
-        } else {
-            before
-        };
-        if before != underlay {
-            return Err(MaskError::WrongUnderlay(x, y));
-        }
-        let expected = if atlas && !cover { &YELLOW[..] } else { before };
-        if after != expected {
-            return Err(MaskError::WrongOutput(x, y));
-        }
+        check_underlay(x, y, before)?;
+        check_output(x, y, before, after)?;
         changed += usize::from(before != after);
     }
     Ok(changed)
+}
+
+fn check_underlay(x: usize, y: usize, before: &[u8]) -> Result<(), MaskError> {
+    let underlay = if is_cover(x, y) {
+        &YELLOW[..]
+    } else if is_red_quad(x, y) {
+        &RED[..]
+    } else {
+        before
+    };
+    if before != underlay {
+        return Err(MaskError::WrongUnderlay(x, y));
+    }
+    Ok(())
+}
+
+fn check_output(x: usize, y: usize, before: &[u8], after: &[u8]) -> Result<(), MaskError> {
+    let expected = if is_atlas(x, y) && !is_cover(x, y) {
+        &YELLOW[..]
+    } else {
+        before
+    };
+    if after != expected {
+        return Err(MaskError::WrongOutput(x, y));
+    }
+    Ok(())
+}
+
+fn is_cover(x: usize, y: usize) -> bool {
+    (26..34).contains(&x) && (30..38).contains(&y)
+}
+
+fn is_red_quad(x: usize, y: usize) -> bool {
+    (16..48).contains(&x) && (16..48).contains(&y)
+}
+
+fn is_atlas(x: usize, y: usize) -> bool {
+    (20..28).contains(&x) && (36..44).contains(&y)
 }
 
 #[cfg(test)]

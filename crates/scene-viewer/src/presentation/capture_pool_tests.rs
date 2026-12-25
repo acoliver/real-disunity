@@ -357,15 +357,7 @@ fn derived_capture_pool_keeps_initial_effect_format_on_configuration() {
     use super::{COLOR, Presentation, PresentationPolicy};
     use worldrunner_render_scene::{Viewport, device::GpuContext};
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
-    let recipe = RetainedCaptureRecipe::new(
-        1,
-        1,
-        CaptureJitter::None,
-        false,
-        vec![CaptureOutput::AmbientOcclusion],
-        u64::MAX,
-    )
-    .unwrap();
+    let recipe = ao_capture_recipe();
     let storage = |ssao| {
         let mut recipe = recipe.clone();
         recipe.frame_samples = 1;
@@ -417,6 +409,18 @@ fn derived_capture_pool_keeps_initial_effect_format_on_configuration() {
         .reconfigure(&context, settings)
         .unwrap();
     assert_eq!(presentation.capture_pool_bytes(), initial);
+}
+
+fn ao_capture_recipe() -> RetainedCaptureRecipe {
+    RetainedCaptureRecipe::new(
+        1,
+        1,
+        CaptureJitter::None,
+        false,
+        vec![CaptureOutput::AmbientOcclusion],
+        u64::MAX,
+    )
+    .unwrap()
 }
 
 fn gather() -> worldrunner_render_plan::SceneSsao {

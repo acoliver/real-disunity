@@ -98,46 +98,7 @@ impl DispatchTrace {
         if !self.reason.is_empty() {
             lines.push(format!("  left out: {}", self.reason));
         }
-        for texture in &self.textures {
-            lines.push(format!(
-                "  texture {} from {}, on the GPU {}, camera renders before {} drew {} left out {} \
-                 for want of a pass, {} for want of a texture and {} for want of a mesh channel",
-                texture.name,
-                texture.source,
-                texture.resolved,
-                texture.camera_renders,
-                texture.camera_draws,
-                texture.camera_unmatched,
-                texture.camera_missing_texture,
-                texture.camera_missing_channel
-            ));
-            if let Some(after) = &texture.after_operations {
-                lines.push(format!(
-                    "    after the operations before the dispatch: {after}"
-                ));
-            }
-            if let Some(before) = &texture.before_dispatch {
-                lines.push(format!("    right before the dispatch: {before}"));
-            }
-            for note in &texture.camera_notes {
-                lines.push(format!("    {note}"));
-            }
-            if let Some(test) = &texture.test_render {
-                lines.push(format!("    test render: {test}"));
-            }
-            for variant in &texture.variant_renders {
-                lines.push(format!("    test render with {variant}"));
-            }
-            for source in &texture.sampled {
-                lines.push(format!(
-                    "    sampled {} (texture {}): uploaded {}, read back from the GPU {}",
-                    source.name,
-                    source.texture.0,
-                    source.uploaded,
-                    source.on_the_gpu.as_deref().unwrap_or("not read")
-                ));
-            }
-        }
+        lines.extend(self.textures.iter().flat_map(TextureTrace::lines));
         for image in &self.images {
             lines.push(format!(
                 "  storage image {} from {}, on the GPU {}",
@@ -148,6 +109,51 @@ impl DispatchTrace {
             lines.push(format!(
                 "  buffer {} {} bytes, non-zero words {} before, {:?} after",
                 buffer.name, buffer.bytes, buffer.nonzero_before, buffer.nonzero_after
+            ));
+        }
+        lines
+    }
+}
+
+impl TextureTrace {
+    fn lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        lines.push(format!(
+            "  texture {} from {}, on the GPU {}, camera renders before {} drew {} left out {} \
+             for want of a pass, {} for want of a texture and {} for want of a mesh channel",
+            self.name,
+            self.source,
+            self.resolved,
+            self.camera_renders,
+            self.camera_draws,
+            self.camera_unmatched,
+            self.camera_missing_texture,
+            self.camera_missing_channel
+        ));
+        if let Some(after) = &self.after_operations {
+            lines.push(format!(
+                "    after the operations before the dispatch: {after}"
+            ));
+        }
+        if let Some(before) = &self.before_dispatch {
+            lines.push(format!("    right before the dispatch: {before}"));
+        }
+        for note in &self.camera_notes {
+            lines.push(format!("    {note}"));
+        }
+        if let Some(test) = &self.test_render {
+            lines.push(format!("    test render: {test}"));
+        }
+        for variant in &self.variant_renders {
+            lines.push(format!("    test render with {variant}"));
+        }
+        for source in &self.sampled {
+            lines.push(format!(
+                "    sampled {} (texture {}): uploaded {}, read back from the GPU {}",
+                source.name,
+                source.texture.0,
+                source.uploaded,
+                source.on_the_gpu.as_deref().unwrap_or("not read")
             ));
         }
         lines
@@ -290,6 +296,37 @@ struct Held {
     kernel: Result<Arc<Kernel>, String>,
 }
 
+fn bind_constants(
+    kernel: &Kernel,
+    runtime: &mut ProgramRuntime,
+    buffers: &mut GpuBuffers,
+    bindings: &ComputeBindings,
+    trace: &mut DispatchTrace,
+    bound: &mut Vec<BoundResource>,
+) -> Result<(), String> {
+    let set = values(&bindings.properties);
+    for target in &kernel.constants {
+        let slot = kernel
+            .program
+            .layout()
+            .slot(target.set, target.binding)
+            .map_or(0, |slot| {
+                usize::try_from(slot.min_size).unwrap_or(usize::MAX)
+            });
+        let packed =
+            pack_layout(&target.buffer, &[], &[&set], slot).map_err(|_| "Constants".to_owned())?;
+        trace
+            .constants_missing
+            .extend(packed.missing.iter().cloned());
+        let handle = runtime
+            .create_buffer("compute constants", &packed.bytes)
+            .map_err(|_| "BufferUpload".to_owned())?;
+        buffers.constants.push(handle);
+        bound.push(BoundResource::buffer(target.set, target.binding, handle));
+    }
+    Ok(())
+}
+
 /// What the adapter keeps between frames: the kernels it has loaded.
 pub struct ComputeAdapter {
     supply: Box<dyn ComputeSupply>,
@@ -305,6 +342,15 @@ pub struct ComputeDispatch<'a> {
     pub groups: [u32; 3],
     pub bindings: &'a ComputeBindings,
     pub(super) render_textures: super::render_textures::RenderTextures<'a>,
+}
+
+pub(super) struct ComputePrepareInputs<'a> {
+    pub runtime: &'a mut ProgramRuntime,
+    pub state: &'a OffscreenState,
+    pub snapshot: &'a GraphicsSnapshot,
+    pub buffers: &'a mut GpuBuffers,
+    pub dispatch: ComputeDispatch<'a>,
+    pub trace: &'a mut DispatchTrace,
 }
 
 /// A dispatch ready to record.
@@ -357,7 +403,7 @@ fn bind_buffers(
             .name
             .resolve(&[])
             .map_err(|_| "BufferName".to_owned())?;
-        trace.buffers.push(BufferTrace {
+        let entry = trace.buffers.push_mut(BufferTrace {
             name: name.to_owned(),
             ..BufferTrace::default()
         });
@@ -370,7 +416,6 @@ fn bind_buffers(
             .bind_dispatch(runtime, snapshot, *buffer, writable(kernel, target))
             .map_err(str::to_owned)?;
         let original = &snapshot.compute_buffers[buffer].contents;
-        let entry = trace.buffers.last_mut().unwrap();
         entry.id = Some(*buffer);
         entry.bytes = original.len();
         entry.nonzero_before = nonzero_words(original);
@@ -672,15 +717,15 @@ impl ComputeAdapter {
     /// Fails by name when the shader or a buffer no longer exists, the kernel cannot be
     /// loaded, a name the kernel declares has nothing bound to it or a texture it names is not
     /// on the GPU.
-    pub(super) fn prepare(
-        &mut self,
-        runtime: &mut ProgramRuntime,
-        state: &OffscreenState,
-        snapshot: &GraphicsSnapshot,
-        buffers: &mut GpuBuffers,
-        dispatch: ComputeDispatch<'_>,
-        trace: &mut DispatchTrace,
-    ) -> Result<Prepared, String> {
+    pub(super) fn prepare(&mut self, inputs: ComputePrepareInputs<'_>) -> Result<Prepared, String> {
+        let ComputePrepareInputs {
+            runtime,
+            state,
+            snapshot,
+            buffers,
+            dispatch,
+            trace,
+        } = inputs;
         let ComputeDispatch {
             shader: id,
             kernel: index,
@@ -711,26 +756,7 @@ impl ComputeAdapter {
         let kernel = self.kernel(runtime, id, shader, index)?;
         trace.pairings = pairings(&kernel, render_textures, bindings);
         let mut bound = Vec::new();
-        let set = values(&bindings.properties);
-        for target in &kernel.constants {
-            let slot = kernel
-                .program
-                .layout()
-                .slot(target.set, target.binding)
-                .map_or(0, |slot| {
-                    usize::try_from(slot.min_size).unwrap_or(usize::MAX)
-                });
-            let packed = pack_layout(&target.buffer, &[], &[&set], slot)
-                .map_err(|_| "Constants".to_owned())?;
-            trace
-                .constants_missing
-                .extend(packed.missing.iter().cloned());
-            let handle = runtime
-                .create_buffer("compute constants", &packed.bytes)
-                .map_err(|_| "BufferUpload".to_owned())?;
-            buffers.constants.push(handle);
-            bound.push(BoundResource::buffer(target.set, target.binding, handle));
-        }
+        bind_constants(&kernel, runtime, buffers, bindings, trace, &mut bound)?;
         bound.extend(textures(&kernel, state, bindings, trace)?);
         bound.extend(images(&kernel, state, bindings, trace)?);
         bound.extend(bind_buffers(

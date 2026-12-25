@@ -42,7 +42,7 @@ pub(crate) fn pixel_data(
     if !stream.path.is_empty() {
         return locate_stream(file, stream, what);
     }
-    let object = *open.file.object(*path_id).expect("decoded objects exist");
+    let object = open.object(*path_id)?;
     let bytes = open.bytes(&object)?;
     let pixels = bytes
         .get(image_data.clone())

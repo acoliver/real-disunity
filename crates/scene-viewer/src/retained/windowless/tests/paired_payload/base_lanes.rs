@@ -35,63 +35,100 @@ pub fn check_pair(pair: [Attempt<'_>; 2], sentinels: [[u8; 4]; 2]) -> Result<(),
         return Err(Error::AmbiguousSentinels);
     }
     for (route, attempt) in pair.into_iter().enumerate() {
-        let Attempt {
-            baseline_pre,
-            measured_pre,
-            baseline_final,
-            measured_final,
-        } = attempt;
-        for (lane, image) in [baseline_pre, measured_pre, baseline_final, measured_final]
-            .into_iter()
-            .enumerate()
-        {
-            if image.len() != BYTES {
-                return Err(Error::Size(route));
-            }
-            if image[..4] != sentinels[route] {
-                return Err(Error::WrongBase { route, lane });
-            }
+        check_attempt(route, &attempt, sentinels[route])?;
+    }
+    Ok(())
+}
+
+fn check_attempt(route: usize, attempt: &Attempt<'_>, sentinel: [u8; 4]) -> Result<(), Error> {
+    let Attempt {
+        baseline_pre,
+        measured_pre,
+        baseline_final,
+        measured_final,
+    } = *attempt;
+    for (lane, image) in [baseline_pre, measured_pre, baseline_final, measured_final]
+        .into_iter()
+        .enumerate()
+    {
+        if image.len() != BYTES {
+            return Err(Error::Size(route));
         }
-        if let Some(i) = baseline_pre
-            .chunks_exact(4)
-            .zip(measured_pre.chunks_exact(4))
-            .position(|(a, b)| a != b)
-        {
-            return Err(Error::PreChanged {
-                route,
-                x: i % SIZE,
-                y: i / SIZE,
-            });
+        if image[..4] != sentinel {
+            return Err(Error::WrongBase { route, lane });
         }
-        if route == 1
-            && let Some(i) = baseline_pre
-                .chunks_exact(4)
-                .position(|pixel| pixel != YELLOW)
-        {
-            return Err(Error::WrongRetainedPre {
-                x: i % SIZE,
-                y: i / SIZE,
-            });
-        }
-        // Stable red control outside the atlas footprint and the yellow cover.
-        let tap = (36 * SIZE + 19) * 4;
-        if baseline_pre[tap..tap + 4] == baseline_final[tap..tap + 4]
-            || measured_pre[tap..tap + 4] == measured_final[tap..tap + 4]
-        {
-            return Err(Error::PreLooksComposited { route });
-        }
-        mask::check_mask(baseline_final, measured_final).map_err(|err| Error::Mask(route, err))?;
-        // The mask checks the change between terminal captures. Shared stray paint can cancel
-        // in that comparison, so also compare the exterior to the pre-overlay base.
-        for (i, (pre, final_pixel)) in baseline_pre
-            .chunks_exact(4)
-            .zip(baseline_final.chunks_exact(4))
-            .enumerate()
-        {
-            let (x, y) = (i % SIZE, i / SIZE);
-            if (!(16..48).contains(&x) || !(16..48).contains(&y)) && pre != final_pixel {
-                return Err(Error::ExteriorChanged { route, x, y });
-            }
+    }
+    check_pre_lanes(route, baseline_pre, measured_pre)?;
+    if route == 1 {
+        check_retained_pre(baseline_pre)?;
+    }
+    check_control_tap(
+        route,
+        baseline_pre,
+        measured_pre,
+        baseline_final,
+        measured_final,
+    )?;
+    mask::check_mask(baseline_final, measured_final).map_err(|err| Error::Mask(route, err))?;
+    check_exterior(route, baseline_pre, baseline_final)
+}
+
+fn check_pre_lanes(route: usize, baseline_pre: &[u8], measured_pre: &[u8]) -> Result<(), Error> {
+    if let Some(i) = baseline_pre
+        .chunks_exact(4)
+        .zip(measured_pre.chunks_exact(4))
+        .position(|(a, b)| a != b)
+    {
+        return Err(Error::PreChanged {
+            route,
+            x: i % SIZE,
+            y: i / SIZE,
+        });
+    }
+    Ok(())
+}
+
+fn check_retained_pre(baseline_pre: &[u8]) -> Result<(), Error> {
+    if let Some(i) = baseline_pre
+        .chunks_exact(4)
+        .position(|pixel| pixel != YELLOW)
+    {
+        return Err(Error::WrongRetainedPre {
+            x: i % SIZE,
+            y: i / SIZE,
+        });
+    }
+    Ok(())
+}
+
+fn check_control_tap(
+    route: usize,
+    baseline_pre: &[u8],
+    measured_pre: &[u8],
+    baseline_final: &[u8],
+    measured_final: &[u8],
+) -> Result<(), Error> {
+    // Stable red control outside the atlas footprint and the yellow cover.
+    let tap = (36 * SIZE + 19) * 4;
+    if baseline_pre[tap..tap + 4] == baseline_final[tap..tap + 4]
+        || measured_pre[tap..tap + 4] == measured_final[tap..tap + 4]
+    {
+        return Err(Error::PreLooksComposited { route });
+    }
+    Ok(())
+}
+
+fn check_exterior(route: usize, baseline_pre: &[u8], baseline_final: &[u8]) -> Result<(), Error> {
+    // The mask checks the change between terminal captures. Shared stray paint can cancel
+    // in that comparison, so also compare the exterior to the pre-overlay base.
+    for (i, (pre, final_pixel)) in baseline_pre
+        .chunks_exact(4)
+        .zip(baseline_final.chunks_exact(4))
+        .enumerate()
+    {
+        let (x, y) = (i % SIZE, i / SIZE);
+        if (!(16..48).contains(&x) || !(16..48).contains(&y)) && pre != final_pixel {
+            return Err(Error::ExteriorChanged { route, x, y });
         }
     }
     Ok(())

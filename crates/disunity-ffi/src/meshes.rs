@@ -14,8 +14,12 @@ pub(crate) const END_MESH_VERSIONS: u64 = 1 << 40;
 
 /// The most vertices one stored mesh holds.
 const MAX_VERTICES: u32 = 1 << 24;
+
 /// The most indices one stored mesh holds.
 pub(crate) const MAX_INDICES: u32 = 1 << 26;
+
+/// The most sub-meshes one stored mesh holds.
+pub(crate) const MAX_SUBMESHES: u32 = 1 << 12;
 
 /// Whether an identity belongs to the reserved per-draw mesh version range.
 pub const fn is_mesh_version_identity(identity: u64) -> bool {
@@ -37,7 +41,7 @@ pub(crate) fn preserve_mesh_draws(
     } else {
         session.meshes.get(&identity).cloned()
     };
-    let Some(previous) = previous else {
+    let Some(mut previous) = previous else {
         return Ok(false);
     };
     if !session.native.freeze_mesh_draws(identity, version) {
@@ -47,13 +51,15 @@ pub(crate) fn preserve_mesh_draws(
         return Ok(false);
     }
     session.advance_mesh_version(version);
+    // Readers ask again with the identity a first read reports, so the records must name the version.
+    previous.info.identity = version;
+    if let Some(channels) = &mut previous.channels {
+        channels.set_identity(version);
+    }
     session.meshes.insert(version, previous);
     session.mesh_versions.insert(version);
     Ok(true)
 }
-/// The most sub-meshes one stored mesh holds.
-pub(crate) const MAX_SUBMESHES: u32 = 1 << 12;
-
 /// Which attribute channels a stored mesh holds besides positions.
 pub const CHANNEL_NORMALS: u32 = 1;
 pub const CHANNEL_UV0: u32 = 2;

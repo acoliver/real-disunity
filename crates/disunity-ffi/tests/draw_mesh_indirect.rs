@@ -56,6 +56,7 @@ fn store_mesh_x(world: u64, identity: u64, x: f32) {
         first_index: 0,
         index_count: 3,
     }];
+    // SAFETY: input pointers refer to live records and arrays with the declared counts.
     unsafe {
         let stored = disunity_mesh_store(
             world,
@@ -69,7 +70,6 @@ fn store_mesh_x(world: u64, identity: u64, x: f32) {
     }
 }
 
-/// A buffer of 64 bytes.
 fn read_mesh_x(world: u64, identity: u64) -> f32 {
     let mut info = DisunityMeshInfo {
         vertex_count: 3,
@@ -80,8 +80,8 @@ fn read_mesh_x(world: u64, identity: u64) -> f32 {
     let mut vertices = [DisunityMeshVertex::default(); 3];
     let mut indices = [0; 3];
     let mut submeshes = [DisunityMeshSubMesh::default(); 1];
+    // SAFETY: output buffers match the one-triangle mesh stored by this test.
     unsafe {
-        // SAFETY: output buffers match the one-triangle mesh stored by this test.
         assert_eq!(
             disunity_mesh_read(
                 world,
@@ -98,6 +98,7 @@ fn read_mesh_x(world: u64, identity: u64) -> f32 {
     vertices[0].x
 }
 
+/// A buffer of 64 bytes.
 fn buffer(world: u64) -> u64 {
     let desc = DisunityComputeBufferDesc {
         count: 16,
@@ -279,5 +280,6 @@ fn indirect_draws_redirect_to_the_contents_seen_before_store() {
     assert_ne!(ids[0], ids[1]);
     assert_eq!(read_mesh_x(world, ids[0]), 0.0);
     assert_eq!(read_mesh_x(world, ids[1]), 8.0);
+    // SAFETY: `world` was created by this test and is destroyed once.
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }

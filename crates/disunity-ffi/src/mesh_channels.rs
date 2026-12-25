@@ -81,6 +81,11 @@ pub(crate) struct StoredChannels {
 }
 
 impl StoredChannels {
+    /// Names the mesh these channels are stored under.
+    pub(crate) fn set_identity(&mut self, identity: u64) {
+        self.info.identity = identity;
+    }
+
     pub(crate) fn generation(&self) -> u64 {
         self.info.generation
     }

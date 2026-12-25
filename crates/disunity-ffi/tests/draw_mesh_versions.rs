@@ -193,7 +193,6 @@ fn read_mesh_x(world: u64, identity: u64) -> f32 {
     let mut vertices = [DisunityMeshVertex::default(); 3];
     let mut indices = [0; 3];
     let mut submeshes = [DisunityMeshSubMesh::default(); 1];
-    // SAFETY: each output buffer has the capacity declared in `info`.
     // SAFETY: the record is writable and the output arrays have the declared capacities.
     unsafe {
         assert_eq!(
@@ -394,7 +393,6 @@ fn fixed_and_channel_stores_share_one_old_mesh_version() {
     let mut old_submeshes = [DisunityMeshSubMesh::default(); 1];
     // SAFETY: the output arrays have capacities matching the old mesh record.
     unsafe {
-        // SAFETY: output buffers have the stored mesh's three vertices, indices and one submesh.
         assert_eq!(
             disunity_mesh_read(
                 world,

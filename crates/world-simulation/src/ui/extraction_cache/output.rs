@@ -27,10 +27,7 @@ pub(super) fn assemble(
     check_graphic_errors(&ordered)?;
     sort_plan(&mut plan);
     sort_legacy(&mut legacy);
-    let graphics = legacy
-        .into_iter()
-        .map(|(_, _, graphic)| graphic.clone())
-        .collect();
+    let graphics = legacy.into_iter().map(|row| row.graphic.clone()).collect();
     let presentation = Arc::new(UiPresentation::from_plan(&plan));
     Ok(PreparedUi {
         presentation,
@@ -40,11 +37,13 @@ pub(super) fn assemble(
 }
 
 type BudgetRow<'a> = (ComponentHandle, usize, &'a Result<TextRow, WorldError>);
-type LegacyRow<'a> = (
-    Option<(&'a [ObjectHandle], i32)>,
-    ComponentHandle,
-    &'a crate::ui::UiGraphic,
-);
+
+struct LegacyRow<'a> {
+    /// Hierarchy path and preorder, absent when the raw hierarchy has no entry.
+    order: Option<(&'a [ObjectHandle], i32)>,
+    handle: ComponentHandle,
+    graphic: &'a crate::ui::UiGraphic,
+}
 
 fn merge_partitions<'a>(
     ordered: &[&'a Partition],
@@ -83,7 +82,11 @@ fn merge_partitions<'a>(
                     partition.preorder[&row.graphic.object],
                 )
             });
-            legacy.push((order, *handle, &row.graphic));
+            legacy.push(LegacyRow {
+                order,
+                handle: *handle,
+                graphic: &row.graphic,
+            });
         }
     }
     Ok(())
@@ -112,11 +115,11 @@ fn sort_plan(plan: &mut UiRenderPlan) {
 
 fn sort_legacy(legacy: &mut [LegacyRow<'_>]) {
     // Missing raw hierarchy entries sort last and tie by component slot, not by rectangle.
-    legacy.sort_unstable_by(|(a, ah, _), (b, bh, _)| match (a, b) {
-        (Some(a), Some(b)) => a.cmp(b).then(ah.cmp(bh)),
+    legacy.sort_unstable_by(|a, b| match (&a.order, &b.order) {
+        (Some(left), Some(right)) => left.cmp(right).then(a.handle.cmp(&b.handle)),
         (Some(_), None) => std::cmp::Ordering::Less,
         (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => ah.cmp(bh),
+        (None, None) => a.handle.cmp(&b.handle),
     });
 }
 

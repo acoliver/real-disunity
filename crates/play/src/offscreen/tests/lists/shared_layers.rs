@@ -70,8 +70,19 @@ fn unchanged_renderers_share_their_layers_with_the_update_before() {
 #[test]
 fn a_moved_renderer_keeps_its_block_layers_and_gets_a_new_per_draw_layer() {
     let mut storage = FrameStorage::default();
-    let first = adapt_with(&scene_of(6, 0.0), &mut storage);
-    let second = adapt_with(&scene_of(6, 5.5), &mut storage);
+    let mut current = scene_of(6, 0.0);
+    let first = adapt_with(&current, &mut storage);
+    // `scene_of` places renderer 0, and only that one, at x = 0. A move changes the renderer's
+    // revision and leaves its content revision alone.
+    let index = current
+        .renderers
+        .iter()
+        .position(|view| view.local_to_world[12] == 0.0)
+        .unwrap();
+    current.renderers.make_mut()[index].local_to_world[12] = 5.5;
+    let next = current.renderer_revisions.iter().max().unwrap() + 1;
+    current.renderer_revisions.make_mut()[index] = next;
+    let second = adapt_with(&current, &mut storage);
     // Renderer ids follow each renderer's component, so pick the renderers out by their meshes,
     // which `scene_of` numbers in placement order.
     let moved = 0;

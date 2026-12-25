@@ -662,6 +662,9 @@ fn material_moved_between_candidate_boundaries_refuses_the_retained_list() {
     for revision in moved.renderer_revisions.make_mut() {
         *revision += 2;
     }
+    for revision in moved.renderer_content_revisions.make_mut() {
+        *revision += 2;
+    }
     let adapted = adapt_with(&moved, &mut storage);
     let cold = adapt_with(&moved, &mut FrameStorage::uncached());
     assert_eq!(

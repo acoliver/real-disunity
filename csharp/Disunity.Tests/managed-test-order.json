@@ -93,6 +93,7 @@
     {"entry":"PlayerSceneSpriteTests.Run","arguments":""},
     {"entry":"PlayerMeshTests.Run","arguments":""},
     {"entry":"PlayerAnimatorTests.Run","arguments":""},
+    {"entry":"AnimatorBehaviourTests.Run","arguments":""},
     {"entry":"PlayerRenderTextureTests.Run","arguments":""},
     {"entry":"Texture2DArrayTests.Run","arguments":""},
     {"entry":"PlayerTextureArrayTests.Run","arguments":""},

@@ -12,13 +12,14 @@ use worldrunner_render_program::runtime::ImportTable;
 
 use super::{
     admit_material, mesh_payload_bytes, mesh_storage, needs_rebuild, prepare_plain_texture,
-    require_plain_effects, texture_features, texture_storage,
+    require_plain_effects, resident_texture_resources, texture_features, texture_storage,
 };
 use crate::draw::mesh_arena::GpuMesh;
 use crate::draw::resources::{GroupInputs, material_imports, table_index, upload_textures};
 use crate::draw::visibility::MeshSelection;
 use crate::draw::{DrawError, ResourceAllocations, SceneGpu, admission, descriptors, prepared};
 use crate::instances::skin::{SkinNeed, mesh_skeletons, skin_needs};
+use crate::object::prepared::PreparedImportRefresh;
 use crate::renderer::ScenePipelines;
 use crate::texture::OwnedPreparedTexture;
 
@@ -279,7 +280,11 @@ impl SceneGpu {
                     .map(|(offset, _)| offset)
             },
         )?;
+        let imports = self.refreshed_imports(replacements, &textures)?;
         self.install_textures(replacements, textures);
+        if let Some(imports) = imports {
+            self.objects.install_declared_import_refresh(imports);
+        }
         if !tables.is_empty() {
             self.objects.replace(tables);
             self.objects.warm(pipelines.object_context());
@@ -412,6 +417,25 @@ impl SceneGpu {
                 )
             })
             .collect()
+    }
+
+    /// The imports of the game material programs, resolved against the resident textures as they
+    /// will be once `uploaded` is installed. `None` when no program can import a replaced texture.
+    fn refreshed_imports(
+        &self,
+        replacements: &PreparedReplacements,
+        uploaded: &[Tracked<Texture>],
+    ) -> Result<Option<PreparedImportRefresh>, DrawError> {
+        if uploaded.is_empty() || !self.objects.has_declared_materials() {
+            return Ok(None);
+        }
+        let mut resident = resident_texture_resources(&self.retained.textures);
+        for (index, texture) in replacements.texture_indices().zip(uploaded) {
+            resident[index] = texture.resource();
+        }
+        Ok(Some(
+            self.objects.prepare_declared_import_refresh(&resident)?,
+        ))
     }
 
     fn install_textures(

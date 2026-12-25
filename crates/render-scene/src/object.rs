@@ -22,5 +22,8 @@ pub(crate) mod cost_tests;
 #[cfg(test)]
 mod program_tests;
 
-pub use game_material::{GameMaterialProgram, GameMaterialPrograms};
+pub use game_material::{
+    GameImportSource, GameMaterialImports, GameMaterialProgram, GameMaterialPrograms,
+    GameStageSources,
+};
 pub use prepared::GameProgramError as GameMaterialProgramError;

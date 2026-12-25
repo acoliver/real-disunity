@@ -26,6 +26,24 @@ use worldrunner_render_gpu::resource::upload_buffer;
 mod replace;
 pub use replace::PreparedReplacements;
 
+pub(super) fn declared_material_indices(
+    programs: &crate::object::GameMaterialPrograms,
+) -> std::collections::BTreeSet<usize> {
+    programs
+        .iter()
+        .flat_map(|(_, program)| program.bound_material_indices())
+        .collect()
+}
+
+pub(super) fn resident_texture_resources(
+    textures: &[worldrunner_render_gpu::census::Tracked<wgpu::Texture>],
+) -> Vec<wgpu::Texture> {
+    textures
+        .iter()
+        .map(worldrunner_render_gpu::census::Tracked::resource)
+        .collect()
+}
+
 /// The table sizes of the resident scene an append was prepared against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResourceBase {

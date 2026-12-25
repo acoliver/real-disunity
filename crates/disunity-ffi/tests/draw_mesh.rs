@@ -103,10 +103,24 @@ fn store_channels(world: u64, identity: u64, x: f32) -> i32 {
 }
 
 fn mesh_present(world: u64, identity: u64) -> u32 {
-    let mut info = DisunityMeshInfo { identity, ..Default::default() };
+    let mut info = DisunityMeshInfo {
+        identity,
+        ..Default::default()
+    };
     unsafe {
         // SAFETY: the record is writable and all zero-capacity buffers are null.
-        assert_eq!(disunity_mesh_read(world, identity, &mut info, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()).code, 0);
+        assert_eq!(
+            disunity_mesh_read(
+                world,
+                identity,
+                &mut info,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut()
+            )
+            .code,
+            0
+        );
     }
     info.present
 }
@@ -414,7 +428,6 @@ fn a_mesh_edit_between_draws_preserves_the_first_draw_contents() {
     }
     assert!(latest_vertices.iter().all(|vertex| vertex.x == 9.0));
     let version = identities[0];
-    let _ = snapshot(world);
     let mut retained = DisunityMeshInfo {
         identity: version,
         ..Default::default()

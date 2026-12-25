@@ -329,6 +329,7 @@ pub enum PlanAsset {
         render_queue: i32,
         pass_count: usize,
         pass_names: Vec<String>,
+        keyword_names: Vec<String>,
         subshader_count: usize,
         tags: Vec<(String, String)>,
         fallback: String,

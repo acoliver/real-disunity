@@ -75,6 +75,8 @@ struct Entry {
 pub(crate) struct Store {
     worlds: Vec<Option<Entry>>,
     next_handle: u64,
+    /// The worlds that ended because a panic unwound through the store lock.
+    ended_by_panic: Vec<u64>,
     /// The GPU flush callback a world made from now on starts with.
     pub(crate) default_gpu_flush: Option<crate::gpu_flush::GpuFlushHook>,
 }
@@ -85,6 +87,7 @@ pub(crate) static PRESENTATION_REVISIONS: PresentationRevisions = PresentationRe
 static STORE: Mutex<Store> = Mutex::new(Store {
     worlds: Vec::new(),
     next_handle: 1,
+    ended_by_panic: Vec::new(),
     default_gpu_flush: None,
 });
 
@@ -96,10 +99,32 @@ thread_local! {
 pub(crate) fn lock_store() -> std::sync::MutexGuard<'static, Store> {
     #[cfg(test)]
     STORE_LOCKS.set(STORE_LOCKS.get() + 1);
-    STORE.lock().expect("ABI session mutation panicked")
+    STORE.lock().unwrap_or_else(|poisoned| {
+        let mut store = poisoned.into_inner();
+        store.end_worlds_after_panic();
+        STORE.clear_poison();
+        store
+    })
+}
+
+fn missing_world(ended_by_panic: &[u64], handle: u64) -> crate::errors::AbiError {
+    if ended_by_panic.contains(&handle) {
+        "the world ended because a panic interrupted a call that held it".into()
+    } else {
+        "world handle is stale".into()
+    }
 }
 
 impl Store {
+    /// The lock does not say which world the panicking call was changing, so none can be trusted.
+    fn end_worlds_after_panic(&mut self) {
+        self.ended_by_panic
+            .extend(self.worlds.iter().flatten().map(|entry| entry.handle));
+        self.worlds.clear();
+        PRESENTATION_REVISIONS.retirements().invalidate_all();
+        PRESENTATION_REVISIONS.invalidate_all();
+    }
+
     pub(crate) fn allocate_handle(&mut self) -> Result<u64, AllocationError> {
         let handle = self.next_handle;
         self.next_handle = handle
@@ -114,7 +139,7 @@ impl Store {
             .flatten()
             .find(|entry| entry.handle == handle)
             .map(|entry| &entry.session)
-            .ok_or_else(|| "world handle is stale".into())
+            .ok_or_else(|| missing_world(&self.ended_by_panic, handle))
     }
 
     pub fn session_mut(&mut self, handle: u64) -> Result<&mut Session, crate::errors::AbiError> {
@@ -123,7 +148,7 @@ impl Store {
             .flatten()
             .find(|entry| entry.handle == handle)
             .map(|entry| &mut entry.session)
-            .ok_or_else(|| "world handle is stale".into())
+            .ok_or_else(|| missing_world(&self.ended_by_panic, handle))
     }
 }
 
@@ -222,7 +247,7 @@ pub(crate) fn destroy_world(store: &mut Store, handle: u64) -> Result<(), crate:
         .worlds
         .iter_mut()
         .find(|slot| slot.as_ref().is_some_and(|e| e.handle == handle))
-        .ok_or("world handle is stale")?;
+        .ok_or_else(|| missing_world(&store.ended_by_panic, handle))?;
     *entry = None;
     PRESENTATION_REVISIONS.retirements().invalidate_all();
     PRESENTATION_REVISIONS.invalidate_all();
@@ -234,7 +259,9 @@ pub(crate) fn create_object(store: &mut Store, world: u64) -> Result<u64, Alloca
         .session(world)
         .map_err(|_| AllocationError::InvalidWorld)?;
     let handle = store.allocate_handle()?;
-    let session = store.session_mut(world).expect("validated world handle");
+    let session = store
+        .session_mut(world)
+        .map_err(|_| AllocationError::InvalidWorld)?;
     let object = session
         .native
         .create_object(ObjectDesc::default())
@@ -297,6 +324,7 @@ mod tests {
         let mut store = Store {
             worlds: Vec::new(),
             next_handle: u64::MAX,
+            ended_by_panic: Vec::new(),
             default_gpu_flush: None,
         };
         assert!(create_world(&mut store).is_err());

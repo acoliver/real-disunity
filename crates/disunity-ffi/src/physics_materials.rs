@@ -37,14 +37,15 @@ pub unsafe extern "C" fn disunity_physics_material_create(
         let mut store = crate::lock_store();
         let id = store.allocate_handle().map_err(AbiError::from)?;
         let s = store.session_mut(world)?;
-        let native = s.native.create_physics_material(
-            PhysicsMaterial2d::new(0.4, 0.0).expect("valid asset defaults"),
-        )?;
+        let defaults = PhysicsMaterial2d::new(0.4, 0.0)
+            .map_err(worldrunner_world_simulation::WorldError::from)?;
+        let native = s.native.create_physics_material(defaults)?;
         s.physics_materials.insert(id, native);
         Ok::<_, AbiError>(id)
     })();
     match result {
         Ok(id) => {
+            // SAFETY: The caller guarantees `output` is writable for one u64, and the null check above rejects null.
             unsafe { *output = id };
             DisunityResult::ok()
         }
@@ -64,6 +65,7 @@ pub unsafe extern "C" fn disunity_physics_material_read(
     }
     mutate(world, |s| {
         let value = s.native.physics_material(material(s, handle)?)?;
+        // SAFETY: The caller guarantees `output` is writable for one record, and the null check above rejects null.
         unsafe {
             *output = DisunityPhysicsMaterial2d {
                 friction: value.friction(),
@@ -84,6 +86,7 @@ pub unsafe extern "C" fn disunity_physics_material_write(
     if value.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `value` is readable for one material record, and the null check above rejects null.
     let value = unsafe { *value };
     mutate(world, |s| {
         s.native
@@ -117,6 +120,7 @@ pub unsafe extern "C" fn disunity_shared_material_read(
                 .find_map(|(&id, &value)| (value == h).then_some(id))
                 .ok_or("physics material has no managed identity")?,
         };
+        // SAFETY: `output` is non-null and writable for one identity, as checked above.
         unsafe { *output = id };
         Ok(())
     })

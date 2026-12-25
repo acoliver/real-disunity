@@ -150,6 +150,7 @@ pub unsafe extern "C" fn disunity_text_style_read(
             .iter()
             .find_map(|(&handle, &id)| (id == run.font).then_some(handle))
             .ok_or("text font binding missing")?;
+        // SAFETY: `output` is writable for one text style record, as checked above.
         unsafe { *output = describe(&run, font) };
         Ok(())
     })
@@ -168,6 +169,7 @@ pub unsafe extern "C" fn disunity_text_style_write(
     if value.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: `value` is non-null and readable for one text style record, as checked above.
     let style = unsafe { *value };
     mutate(world, |s| {
         let (id, run) = text(s, handle)?;

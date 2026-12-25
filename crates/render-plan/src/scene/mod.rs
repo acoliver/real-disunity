@@ -111,7 +111,7 @@ mod scene_geometry;
 mod transform;
 pub use scene_geometry::SceneGeometry;
 mod append;
-pub use append::SceneAppend;
+pub use append::{SceneAppend, SceneReplacements};
 mod lod_material;
 pub use lod_material::SceneLodMaterialSlot;
 mod lod_policy;

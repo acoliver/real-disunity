@@ -14,9 +14,15 @@ use crate::{
 const BUILTIN_SHADER_SETTINGS: usize = 7;
 const BUILTIN_SHADER_SETTING_LEN: usize = 4 + 12;
 
-/// Bytes between the sort axis and the global settings reference: stripping, tier and
-/// lighting settings the decoder does not read.
-const SETTINGS_BETWEEN_LEN: usize = 132;
+/// Bytes between the default rendering paths and the per-API settings.
+const SETTINGS_BEFORE_APIS_LEN: usize = 40;
+
+/// Lists of four-byte values in the settings of one graphics API, after the API's number.
+const API_LISTS: usize = 3;
+const API_MIN_LEN: usize = 4 + API_LISTS * 4;
+
+/// Bytes between the per-API settings and the global settings reference.
+const SETTINGS_AFTER_APIS_LEN: usize = 8;
 
 /// Bytes after the global settings reference, all zero in the Old World player.
 const TRAILER_LEN: usize = 12;
@@ -51,7 +57,9 @@ impl Layout for GraphicsSettings {
         r.floats::<3>()?;
         r.i32()?;
         r.i32()?;
-        r.bytes::<SETTINGS_BETWEEN_LEN>()?;
+        r.bytes::<SETTINGS_BEFORE_APIS_LEN>()?;
+        r.array("graphics API settings", API_MIN_LEN, skip_api_settings)?;
+        r.bytes::<SETTINGS_AFTER_APIS_LEN>()?;
         let global_settings = r.pptr()?;
         r.bytes::<TRAILER_LEN>()?;
         Ok(Self {
@@ -60,4 +68,14 @@ impl Layout for GraphicsSettings {
             global_settings,
         })
     }
+}
+
+/// Skips the settings of one graphics API. A player has one entry for each API it was built
+/// for, so the length of the whole list differs between platforms.
+fn skip_api_settings(r: &mut ObjectReader<'_>) -> Result<(), SerializedError> {
+    r.i32()?;
+    for _ in 0..API_LISTS {
+        r.array("graphics API setting", 4, ObjectReader::i32)?;
+    }
+    Ok(())
 }

@@ -123,6 +123,7 @@ pub unsafe extern "C" fn disunity_tilemap_create(
     }
     match create(world, object, ComponentDesc::Tilemap(Tilemap::default())) {
         Ok(id) => {
+            // SAFETY: `output` is writable for one identity, as checked above.
             unsafe { *output = id };
             DisunityResult::ok()
         }
@@ -141,6 +142,7 @@ pub unsafe extern "C" fn disunity_tilemap_write(
     if value.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: `value` is non-null and points to one readable tilemap record, as checked above.
     let v = unsafe { *value };
     edit(world, handle, |map| {
         if v.enabled > 1 {
@@ -174,6 +176,7 @@ pub unsafe extern "C" fn disunity_tilemap_read(
         let (_, map) = tilemap(s, handle)?;
         let [r, g, b, a] = map.color;
         let layout = map.layout;
+        // SAFETY: `output` is writable for one tilemap record, as checked above.
         unsafe {
             *output = DisunityTilemap {
                 enabled: u32::from(map.enabled),
@@ -210,6 +213,7 @@ pub unsafe extern "C" fn disunity_tilemap_lighting_read(
     }
     mutate(world, |s| {
         let (_, map) = tilemap(s, handle)?;
+        // SAFETY: `output` is writable for one value, as checked above.
         unsafe { *output = map.lighting as u32 };
         Ok(())
     })
@@ -244,6 +248,7 @@ pub unsafe extern "C" fn disunity_tilemap_set_tile(
     if tile.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: `tile` is non-null and points to one readable tile record, as checked above.
     let tile = unsafe { *tile };
     let sprite = unsafe { sprite.as_ref() }.copied();
     edit(world, handle, |map| {
@@ -273,6 +278,7 @@ pub unsafe extern "C" fn disunity_tilemap_set_tile_shape(
     lengths: *const u32,
     path_count: u32,
 ) -> DisunityResult {
+    // SAFETY: `read_paths` validates both pointers against `path_count` before reading.
     let Some(paths) = (unsafe { read_paths(points, lengths, path_count) }) else {
         return DisunityResult::invalid_argument();
     };
@@ -291,6 +297,9 @@ pub unsafe extern "C" fn disunity_tilemap_set_tile_shape(
 
 /// Copies borrowed path arrays, or `None` if a pointer the counts need is null. Each path is
 /// bounded before its points are read; validation then checks the shapes themselves.
+/// Copies the path arrays supplied by the tilemap caller.
+/// # Safety
+/// `lengths` is readable for `count` values; `points` is readable for twice their summed lengths.
 unsafe fn read_paths(
     points: *const f32,
     lengths: *const u32,
@@ -304,11 +313,13 @@ unsafe fn read_paths(
     if count > MAX_PATHS || points.is_null() || lengths.is_null() {
         return None;
     }
+    // SAFETY: `lengths` is non-null and readable for `count`, checked by the caller.
     let lengths = unsafe { std::slice::from_raw_parts(lengths, count as usize) };
     if lengths.iter().any(|&n| n > MAX_POINTS) {
         return None;
     }
     let total: usize = lengths.iter().map(|&n| n as usize).sum();
+    // SAFETY: `points` is non-null and readable for twice the summed path lengths, as required by `read_paths`'s caller contract.
     let flat = unsafe { std::slice::from_raw_parts(points, total * 2) };
     let mut pairs = flat.chunks_exact(2).map(|p| Vec2::new(p[0], p[1]));
     Some(
@@ -335,6 +346,7 @@ pub unsafe extern "C" fn disunity_tilemap_set_cells(
     let cells: Vec<TileCell> = if count == 0 {
         Vec::new()
     } else {
+        // SAFETY: `cells` is non-null and readable for `count`, as checked above.
         unsafe { std::slice::from_raw_parts(cells, count as usize) }
             .iter()
             .map(|c| TileCell {

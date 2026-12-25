@@ -3,10 +3,14 @@
 use glam::Mat4;
 use worldrunner_disunity_ffi::{
     abi::{disunity_world_create, disunity_world_destroy},
+    compute::{
+        DisunityComputeBufferDesc, disunity_compute_buffer_create, disunity_compute_buffer_write,
+    },
     graphics::{
         DisunityRenderTexture, disunity_material_create, disunity_render_texture_create,
         disunity_shader_create, disunity_shader_source_write,
     },
+    graphics_batch::{DisunityDrawBatch, disunity_offscreen_draw_mesh_batch},
     graphics_commands::{
         DisunityTargetRef, disunity_offscreen_clear_render_target,
         disunity_offscreen_set_render_target,
@@ -23,6 +27,7 @@ use worldrunner_disunity_ffi::{
 use worldrunner_disunity_runtime::{
     MeshChannel, MeshChannels, MeshRange, PlayerTexture, TextureSampler,
 };
+use worldrunner_render_program::unity::synthetic::dots::{HEADER, METADATA, matrix, word};
 use worldrunner_world_simulation::graphics::OffscreenWork;
 
 use super::{PlayerKernels, SIDE, host};
@@ -51,11 +56,10 @@ fn check(code: i32) {
     assert_eq!(code, 0);
 }
 
-fn shader_and_material(world: u64) -> u64 {
+fn shader_and_material(world: u64, source: &[u8]) -> u64 {
     let (mut shader, mut material) = (0, 0);
     let name = b"Versions";
-    let source = b"texcoords_first";
-    // SAFETY: The name and output records remain live for each ABI call.
+    // SAFETY: The name, source and output records remain live for each ABI call.
     unsafe {
         check(disunity_shader_create(world, name.as_ptr(), name.len() as u32, &mut shader).code);
         check(
@@ -331,6 +335,7 @@ impl Assets for EngineAssets {
         if info.present == 0 || info.changed == 0 {
             return Ok(None);
         }
+        info.generation = known;
         Ok(Some(read_channels(self.0, info)))
     }
 
@@ -364,7 +369,7 @@ fn request_pixels(world: u64, target: u64) -> u64 {
 
 fn assert_mesh_versions_draw_to_their_own_halves() {
     let world = world();
-    let material = shader_and_material(world.0);
+    let material = shader_and_material(world.0, b"texcoords_first");
     let target = target(world.0);
     identity_view(world.0);
     store(world.0, &rectangle(-1.0, 0.0, [1.0, 0.0, 0.0]));
@@ -413,4 +418,117 @@ fn assert_mesh_versions_draw_to_their_own_halves() {
 #[test]
 fn draw_mesh_records_keep_the_positions_and_uvs_seen_by_each_draw() {
     assert_mesh_versions_draw_to_their_own_halves();
+}
+
+fn batch_buffer(world: u64) -> (u64, u32) {
+    let mut bytes = vec![0; HEADER];
+    bytes.extend(matrix(0, 1).iter().flat_map(|value| value.to_le_bytes()));
+    let desc = DisunityComputeBufferDesc {
+        count: u32::try_from(bytes.len() / 4).unwrap(),
+        stride: 4,
+        kind: 0,
+    };
+    let mut buffer = 0;
+    // SAFETY: `desc` is readable and `buffer` writable for this call.
+    unsafe { check(disunity_compute_buffer_create(world, &desc, &mut buffer).code) };
+    // SAFETY: `bytes` remains readable for the number of bytes declared by its length.
+    unsafe {
+        check(
+            disunity_compute_buffer_write(
+                world,
+                buffer,
+                0,
+                bytes.as_ptr(),
+                u32::try_from(bytes.len()).unwrap(),
+            )
+            .code,
+        );
+    }
+    (buffer, u32::try_from(bytes.len()).unwrap())
+}
+
+fn draw_batch(world: u64, material: u64, buffer: u64, size: u32) {
+    let names = METADATA.as_bytes();
+    let words = [word()];
+    let visible = [0];
+    let record = DisunityDrawBatch {
+        mesh: MESH,
+        material,
+        buffer,
+        size: u64::from(size),
+        pass: -1,
+        metadata_count: 1,
+        names_len: u32::try_from(names.len()).unwrap(),
+        visible_count: 1,
+        split_visibility_mask: 1,
+        ..Default::default()
+    };
+    // SAFETY: All pointers reference live inputs with lengths matching the batch record.
+    unsafe {
+        check(
+            disunity_offscreen_draw_mesh_batch(
+                world,
+                &record,
+                names.as_ptr(),
+                words.as_ptr(),
+                visible.as_ptr(),
+                std::ptr::null(),
+            )
+            .code,
+        );
+    }
+}
+
+fn assert_batch_versions_draw_to_their_own_halves() {
+    let world = world();
+    let material = shader_and_material(world.0, b"dots");
+    let target = target(world.0);
+    identity_view(world.0);
+    let (buffer, size) = batch_buffer(world.0);
+    store(world.0, &rectangle(-1.0, 0.0, [1.0, 0.0, 0.0]));
+    draw_batch(world.0, material, buffer, size);
+    store(world.0, &rectangle(0.0, 1.0, [0.0, 0.0, 1.0]));
+    draw_batch(world.0, material, buffer, size);
+    let request = request_pixels(world.0, target);
+    let snapshot =
+        worldrunner_disunity_ffi::graphics_snapshot::take_graphics_snapshot(world.0).unwrap();
+    let identities: Vec<_> = snapshot
+        .work
+        .iter()
+        .filter_map(|work| match work {
+            OffscreenWork::DrawMeshBatch { mesh, .. } => Some(*mesh),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(identities.len(), 2);
+    assert_ne!(identities[0], identities[1]);
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = host(PlayerKernels::new(directory.path()));
+    let outcome = host.flush(&snapshot, &EngineAssets(world.0)).unwrap();
+    assert!(
+        outcome.report.failures.is_empty(),
+        "{:?}",
+        outcome.report.failures
+    );
+    let answer = outcome
+        .pixels
+        .iter()
+        .find(|answer| answer.request == request)
+        .unwrap();
+    let bytes: Vec<_> = answer
+        .rgba
+        .chunks_exact(4)
+        .map(|rgba| std::array::from_fn(|channel| (rgba[channel] * 255.0).round() as u8))
+        .collect();
+    assert_eq!(bytes.len(), (SIDE * SIDE) as usize);
+    for row in 0..SIDE as usize {
+        let row_pixels = &bytes[row * SIDE as usize..(row + 1) * SIDE as usize];
+        assert_eq!(&row_pixels[..2], &[[0, 102, 153, 255]; 2]);
+        assert_eq!(&row_pixels[2..], &[[0, 102, 153, 255]; 2]);
+    }
+}
+
+#[test]
+fn batch_draw_records_keep_the_positions_seen_by_each_draw() {
+    assert_batch_versions_draw_to_their_own_halves();
 }

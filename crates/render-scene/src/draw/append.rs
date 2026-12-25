@@ -25,6 +25,24 @@ use crate::texture::{OwnedPreparedTexture, prepare_texture};
 use crate::upload::upload_texture;
 use worldrunner_render_gpu::resource::upload_buffer;
 
+pub(super) fn declared_material_indices(
+    programs: &crate::object::GameMaterialPrograms,
+) -> std::collections::BTreeSet<usize> {
+    programs
+        .iter()
+        .flat_map(|(_, program)| program.bound_material_indices())
+        .collect()
+}
+
+pub(super) fn resident_texture_resources(
+    textures: &[worldrunner_render_gpu::census::Tracked<wgpu::Texture>],
+) -> Vec<wgpu::Texture> {
+    textures
+        .iter()
+        .map(worldrunner_render_gpu::census::Tracked::resource)
+        .collect()
+}
+
 mod mesh;
 pub use mesh::PreparedMeshReplacement;
 
@@ -563,39 +581,21 @@ impl SceneGpu {
             texture,
         );
         let fresh = texture.create_view(&TextureViewDescriptor::default());
-        let tables = {
-            let resident = &self.retained.textures;
-            let lookup = |handle: TextureHandle| -> TextureView {
-                let at = table_index(handle);
-                if at == index {
-                    fresh.clone()
-                } else {
-                    resident[at].create_view(&TextureViewDescriptor::default())
-                }
-            };
-            let placeholder = self
-                .retained
-                .placeholder
-                .create_view(&TextureViewDescriptor::default());
-            let inputs = GroupInputs {
-                placeholder: &placeholder,
-                heights: &self.retained.contact_heights,
-                view: &lookup,
-            };
-            let mut samplers = crate::sampling::MaterialSamplers::default();
-            replacement
-                .materials
-                .iter()
-                .map(|(at, material)| {
-                    let sampler = samplers.get(device, material);
-                    let uniform = &self.retained.material_uniforms[*at];
-                    (*at, material_imports(&inputs, material, uniform, sampler))
-                })
-                .collect::<Vec<_>>()
+        let tables = replacement_material_tables(self, device, replacement, index, &fresh);
+        let prepared_imports = if self.objects.has_declared_materials() {
+            let mut resident = resident_texture_resources(&self.retained.textures);
+            resident[index] = texture.resource();
+            Some(self.objects.prepare_declared_import_refresh(&resident)?)
+        } else {
+            None
         };
         self.resource_counters.replace_texture(index, bytes);
         self.retained.textures[index] = texture;
         self.retained.lent_textures.get_mut().take();
+        if let Some(prepared_imports) = prepared_imports {
+            self.objects
+                .install_declared_import_refresh(prepared_imports);
+        }
         for (at, table) in tables {
             self.objects.replace(at, table);
         }
@@ -604,6 +604,43 @@ impl SceneGpu {
         self.casters.global();
         Ok(())
     }
+}
+
+fn replacement_material_tables(
+    scene: &SceneGpu,
+    device: &Device,
+    replacement: &PreparedTextureReplacement,
+    index: usize,
+    fresh: &TextureView,
+) -> Vec<(usize, worldrunner_render_program::runtime::ImportTable)> {
+    let resident = &scene.retained.textures;
+    let lookup = |handle: TextureHandle| -> TextureView {
+        let at = table_index(handle);
+        if at == index {
+            fresh.clone()
+        } else {
+            resident[at].create_view(&TextureViewDescriptor::default())
+        }
+    };
+    let placeholder = scene
+        .retained
+        .placeholder
+        .create_view(&TextureViewDescriptor::default());
+    let inputs = GroupInputs {
+        placeholder: &placeholder,
+        heights: &scene.retained.contact_heights,
+        view: &lookup,
+    };
+    let mut samplers = crate::sampling::MaterialSamplers::default();
+    replacement
+        .materials
+        .iter()
+        .map(|(at, material)| {
+            let sampler = samplers.get(device, material);
+            let uniform = &scene.retained.material_uniforms[*at];
+            (*at, material_imports(&inputs, material, uniform, sampler))
+        })
+        .collect()
 }
 
 /// One uniform buffer and one table of imports for each new material.

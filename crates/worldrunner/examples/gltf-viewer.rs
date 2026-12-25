@@ -8,7 +8,9 @@ use std::{
 };
 
 use worldrunner::glam::{DMat4, DVec3, Mat4};
-use worldrunner::gltf::{GltfAssetParts, GltfOptions, GltfSpace, load_glb_path};
+use worldrunner::gltf::{
+    GltfAssetParts, GltfOptions, GltfPrimitive, GltfSpace, StockLoss, load_glb_path,
+};
 use worldrunner::scene::{
     camera::{CameraLens, CameraPose, CameraState, ViewConvention, Viewport, resolve},
     gpu::{
@@ -88,71 +90,79 @@ impl Placement {
             let mut primitives = Vec::new();
             if used {
                 for primitive in mesh.primitives {
-                    let index = primitive.material;
-                    let material = match index {
-                        Some(i) => &asset.materials[i],
-                        None => asset
-                            .default_material
-                            .as_ref()
-                            .expect("primitive has a material"),
-                    };
-                    let (mesh, stock, dropped) =
-                        primitive.into_stock_with_losses(material, asset.white_texture)?;
-                    for loss in dropped {
-                        let description = match loss {
-                            worldrunner_render_plan::gltf::StockLoss::UnrecognizedExtension {
-                                index,
-                            } => material.extensions.unrecognized[index].clone(),
-                            _ => loss.to_string(),
-                        };
-                        if reported.insert((index, description.clone())) {
-                            eprintln!(
-                                "material {:?} (index {index:?}): stock conversion: {description}",
-                                material.name
-                            );
-                        }
-                    }
-                    let mesh_handle = MeshHandle::from_raw(u32::try_from(self.meshes.len())?);
-                    self.meshes.push(mesh);
-                    let material_handle = match self.material_indices.entry(index) {
-                        Entry::Occupied(entry) => *entry.get(),
-                        Entry::Vacant(entry) => {
-                            let handle =
-                                MaterialHandle::from_raw(u32::try_from(self.materials.len())?);
-                            self.materials.push(stock);
-                            *entry.insert(handle)
-                        }
-                    };
-                    primitives.push((mesh_handle, material_handle));
+                    primitives.push(self.convert_primitive(asset, primitive, &mut reported)?);
                 }
             }
             handles.push(primitives);
         }
         Ok(handles)
     }
+
+    fn convert_primitive(
+        &mut self,
+        asset: &GltfAssetParts,
+        primitive: GltfPrimitive,
+        reported: &mut HashSet<(Option<usize>, String)>,
+    ) -> Result<PrimitiveHandles, Error> {
+        let index = primitive.material;
+        let material = match index {
+            Some(i) => &asset.materials[i],
+            None => asset
+                .default_material
+                .as_ref()
+                .ok_or("a primitive has no material and the GLB has no default material")?,
+        };
+        let (mesh, stock, dropped) =
+            primitive.into_stock_with_losses(material, asset.white_texture)?;
+        for loss in dropped {
+            let description = match loss {
+                StockLoss::UnrecognizedExtension { index } => {
+                    material.extensions.unrecognized[index].clone()
+                }
+                _ => loss.to_string(),
+            };
+            if reported.insert((index, description.clone())) {
+                eprintln!(
+                    "material {:?} (index {index:?}): stock conversion: {description}",
+                    material.name
+                );
+            }
+        }
+        let mesh_handle = MeshHandle::from_raw(u32::try_from(self.meshes.len())?);
+        self.meshes.push(mesh);
+        let material_handle = match self.material_indices.entry(index) {
+            Entry::Occupied(entry) => *entry.get(),
+            Entry::Vacant(entry) => {
+                let handle = MaterialHandle::from_raw(u32::try_from(self.materials.len())?);
+                self.materials.push(stock);
+                *entry.insert(handle)
+            }
+        };
+        Ok((mesh_handle, material_handle))
+    }
 }
 
-fn scene_placements(parts: &GltfAssetParts) -> Vec<(usize, Mat4)> {
+fn scene_placements(parts: &GltfAssetParts) -> Result<Vec<(usize, Mat4)>, Error> {
     let mesh_at = |index: usize| {
         parts.nodes()[index]
             .mesh
             .map(|mesh| (mesh, parts.worlds()[index]))
     };
-    match parts
+    let scene = parts
         .default_scene()
-        .or_else(|| (!parts.scenes().is_empty()).then_some(0))
-    {
+        .or_else(|| (!parts.scenes().is_empty()).then_some(0));
+    Ok(match scene {
         Some(scene) => parts
             .scene_nodes(scene)
-            .expect("validated scene")
+            .ok_or("the GLB's default scene does not exist")?
             .filter_map(mesh_at)
             .collect(),
         None => (0..parts.nodes().len()).filter_map(mesh_at).collect(),
-    }
+    })
 }
 
 fn prepare(mut parts: GltfAssetParts) -> Result<(RenderScene, SceneView), Error> {
-    let instances = scene_placements(&parts);
+    let instances = scene_placements(&parts)?;
     let count = placement_count(
         instances
             .iter()
@@ -318,7 +328,7 @@ mod tests {
         let parts = asset.into_parts();
         assert_eq!(parts.default_scene(), Some(1));
         assert_eq!(parts.scenes().len(), 2);
-        let selected = scene_placements(&parts);
+        let selected = scene_placements(&parts).unwrap();
         assert_eq!(selected.len(), 1);
         // Authored translation [2, 0, 0] becomes 2000 engine-scene millimetres
         // along +X; the node world matrix already carries that translation.
@@ -382,6 +392,7 @@ mod tests {
 
     fn translations(parts: &GltfAssetParts) -> Vec<f32> {
         scene_placements(parts)
+            .unwrap()
             .into_iter()
             .map(|(_, world)| world.w_axis.x)
             .collect()

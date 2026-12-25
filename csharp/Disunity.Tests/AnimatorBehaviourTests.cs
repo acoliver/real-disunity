@@ -6,20 +6,23 @@ internal static class AnimatorBehaviourTests
     [ManagedTest("AnimatorBehaviourTests.Run", Library = LibraryUse.Before, InFullRun = true, Order = 84)]
     public static void Run()
     {
+        InOwnWorld(MessagesAndQueries);
+        InOwnWorld(CopiesArePerAnimatorAndClone);
+        InOwnWorld(ControllerChangesDropCopies);
+        InOwnWorld(AnimatorCallbacksRunBeforeLateUpdate);
+        InOwnWorld(EnterControllerReplacementStopsOldBehaviours);
+        InOwnWorld(ExitControllerReplacementStopsNewStateEnter);
+        InOwnWorld(DestroyDuringEnterStopsLaterFrames);
+        InOwnWorld(OverrideKeepsBehaviours);
+        InOwnWorld(CallbackExceptionsAreReported);
+        InOwnWorld(DisabledAndInactiveAreSilent);
+    }
+
+    // Animators left by one case would add their messages to the next case's events.
+    private static void InOwnWorld(Action test)
+    {
         DisunityHost.LoadWorld();
-        try
-        {
-            MessagesAndQueries();
-            CopiesArePerAnimatorAndClone();
-            ControllerChangesDropCopies();
-            AnimatorCallbacksRunBeforeLateUpdate();
-            EnterControllerReplacementStopsOldBehaviours();
-            ExitControllerReplacementStopsNewStateEnter();
-            DestroyDuringEnterStopsLaterFrames();
-            OverrideKeepsBehaviours();
-            CallbackExceptionsAreReported();
-            DisabledAndInactiveAreSilent();
-        }
+        try { test(); }
         finally { DisunityHost.UnloadWorld(); }
     }
 

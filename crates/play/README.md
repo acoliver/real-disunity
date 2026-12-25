@@ -700,7 +700,7 @@ It persists from frame to frame like a render texture of the world, so a draw wi
 A target that names the camera target with no screen set is left out as `UnboundTarget`, as it was before.
 A `CameraRender` record always names a render texture, so it never draws into the screen; a camera with no texture draws through its command buffers.
 
-`OffscreenHost::screen_written` says whether work (a frame or a flush) has drawn into the screen's colour since the last `OffscreenHost::take_screen_written`, which also starts the count again.
+`OffscreenHost::screen_written` says whether work (a frame or a flush) has written the screen's colour (a draw with an empty colour write mask, or one that planning left out, writes nothing) since the last `OffscreenHost::take_screen_written`, which also starts the count again.
 `PlayerGpu::set_screen` sets the size, and `PlayerGpu::frame_for_viewer` and `PlayerGpu::frame` number the screen with the frame whose work or flush drew into it (`PlayerGpu::drawn_screen`).
 Tests read the screen back with `OffscreenHost::read_screen`, the copy and read a `ReadPixels` uses, in a submission of its own that it waits for.
 The result is a `ScreenImage { width, height, rgba, frame }`: 8-bit RGBA as the sRGB texture stores it, rows top first (the GPU copy is bottom first, so its rows are turned over).
@@ -716,7 +716,8 @@ Ordinary window frames require no screen readback or sprite upload.
 A requested window capture reads the composed output, including the UI, and holds the game until it arrives.
 
 For each synchronous segment, Play checks the admitted operations for a write to mip 0, layer 0 of the current screen colour texture.
-A depth-only clear that loads and stores the colour leaves its previous writer in place, even when both operations share a segment.
+A depth-only clear that loads and stores the colour leaves its previous writer in place, even when both operations share a segment, and so does a pass whose draws all have an empty colour write mask.
+A viewer frame's `export_screen` asks the built operations by the same rule, so it names the screen only when the admitted packet has a writer for it.
 Only a successful submission publishes that writer with the texture. If a later segment fails, the earlier write still counts.
 The handoff carries the allocation, subresource version, operation and its index in the admitted packet, together with the submission serial on the shared authority.
 A new allocation inherits no writer, and withdrawing the screen forgets the old one.

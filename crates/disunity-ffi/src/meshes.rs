@@ -23,7 +23,7 @@ pub(crate) const MAX_SUBMESHES: u32 = 1 << 12;
 
 /// Whether an identity belongs to the reserved per-draw mesh version range.
 pub const fn is_mesh_version_identity(identity: u64) -> bool {
-    (FIRST_MESH_VERSION..END_MESH_VERSIONS).contains(&identity)
+    FIRST_MESH_VERSION <= identity && identity < END_MESH_VERSIONS
 }
 
 /// Preserves stored contents only when a recorded draw still names the live identity.

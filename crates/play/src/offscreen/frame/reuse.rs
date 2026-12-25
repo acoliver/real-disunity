@@ -76,7 +76,7 @@ impl Remap {
     }
 }
 
-impl<'a> Mapper<'a> {
+impl Mapper<'_> {
     /// The renderer at `index`, reusing its mapping only when its component and content revision
     /// match the cached values, and mapping it afresh otherwise.
     pub(in crate::offscreen) fn reused_renderer(

@@ -105,33 +105,12 @@ pub fn compose_height_layers(
     let mut total = 0.0;
     for sample in samples {
         validate_sample(sample)?;
-        let spiral = filter == TerrainSplatFilter::Spiral14;
-        let mut strength = sample.coverage * if spiral { 1.0 } else { 0.75 };
-        if strength <= 0.0001 {
-            continue;
-        }
-        if !spiral {
-            strength *= sample.height.max(0.01);
-        }
-        let share = (1.0 / (strength + total)) * strength;
-        let previous = 1.0 - share + if spiral { result.height } else { 0.0 };
-        let current = share + if spiral { sample.height } else { 0.0 };
-        let threshold = previous.max(current) - 0.5;
-        let current = (current - threshold).max(0.0);
-        let previous = (previous - threshold).max(0.0);
-        let fraction = current / (current + previous);
-        let retain = previous / (current + previous);
-        for axis in 0..3 {
-            result.albedo[axis] = result.albedo[axis] * retain + sample.albedo[axis] * fraction;
-            result.normal[axis] = result.normal[axis] * if spiral { 1.0 } else { retain }
-                + sample.normal[axis] * fraction;
-        }
-        result.roughness = result.roughness * retain + sample.roughness * fraction;
-        result.metallic = result.metallic * retain + sample.metallic * fraction;
-        total += strength + if spiral { sample.height * share } else { 0.0 };
-        if spiral {
-            result.height = result.height.max(sample.height * strength);
-        }
+        blend_height_sample(
+            &mut result,
+            &mut total,
+            sample,
+            filter == TerrainSplatFilter::Spiral14,
+        );
     }
     if total == 0.0 {
         return Err(LayeredError::Coverage);
@@ -145,6 +124,40 @@ pub fn compose_height_layers(
     }
     result.roughness += roughness_offset;
     Ok(result)
+}
+
+fn blend_height_sample(
+    result: &mut LayeredTexel,
+    total: &mut f32,
+    sample: &HeightLayerSample,
+    spiral: bool,
+) {
+    let mut strength = sample.coverage * if spiral { 1.0 } else { 0.75 };
+    if strength <= 0.0001 {
+        return;
+    }
+    if !spiral {
+        strength *= sample.height.max(0.01);
+    }
+    let share = (1.0 / (strength + *total)) * strength;
+    let previous = 1.0 - share + if spiral { result.height } else { 0.0 };
+    let current = share + if spiral { sample.height } else { 0.0 };
+    let threshold = previous.max(current) - 0.5;
+    let current = (current - threshold).max(0.0);
+    let previous = (previous - threshold).max(0.0);
+    let fraction = current / (current + previous);
+    let retain = previous / (current + previous);
+    for axis in 0..3 {
+        result.albedo[axis] = result.albedo[axis] * retain + sample.albedo[axis] * fraction;
+        result.normal[axis] = result.normal[axis] * if spiral { 1.0 } else { retain }
+            + sample.normal[axis] * fraction;
+    }
+    result.roughness = result.roughness * retain + sample.roughness * fraction;
+    result.metallic = result.metallic * retain + sample.metallic * fraction;
+    *total += strength + if spiral { sample.height * share } else { 0.0 };
+    if spiral {
+        result.height = result.height.max(sample.height * strength);
+    }
 }
 
 /// Validated, callback-free CPU source. Uses the source's global type grid,
@@ -197,8 +210,9 @@ impl<'a> LayeredReference<'a> {
         for (index, surface) in self.terrain.surfaces().iter().enumerate() {
             let appearance = surface.appearance();
             let layer = appearance.layered.ok_or(LayeredError::Source)?;
+            let palette_index = u8::try_from(index).map_err(|_| LayeredError::Source)?;
             let coverage = self.coverage(
-                u8::try_from(index).expect("validated palette"),
+                palette_index,
                 world_meters,
                 appearance.blur_radius_millimeters,
             );

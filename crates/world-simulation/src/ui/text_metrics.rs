@@ -33,7 +33,9 @@ pub(super) fn fit_prefix(
                 if id == GlyphId(0) {
                     return Err(UiError::MissingGlyph(character));
                 }
-                current += previous.map_or(0., |p| pairs.x_advance(p.0, id.0));
+                if let Some(previous) = previous {
+                    current += pairs.x_advance(previous.0, id.0)?;
+                }
                 current += scaled.h_advance(id);
                 previous = Some(id);
             }

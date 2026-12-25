@@ -84,26 +84,20 @@ impl LayeredReference<'_> {
         reason = "bounded floored f32 grid coordinates become integer texel positions"
     )]
     pub(super) fn membership(&self, layer: u8, grid: [f32; 2]) -> f32 {
-        let dimensions = [
-            self.source.type_grid.dimensions()[0],
-            self.source.type_grid.dimensions()[1],
-        ];
+        let dimensions = self.source.type_grid.dimensions();
         let position: [f32; 2] =
             std::array::from_fn(|axis| (grid[axis] - 0.5).clamp(-1.0, dimensions[axis] as f32));
         let base = position.map(|x| x.floor() as i64);
         let fraction = position.map(|x| x - x.floor());
+        let clamp = |index: i64, extent: u32| match u32::try_from(index) {
+            Ok(i) => i.min(extent - 1),
+            Err(_) if index < 0 => 0,
+            Err(_) => extent - 1,
+        };
         let read = |x: i64, y: i64| {
-            let x =
-                usize::try_from(x.clamp(0, i64::from(self.source.type_grid.dimensions()[0]) - 1))
-                    .expect("validated grid");
-            let y =
-                usize::try_from(y.clamp(0, i64::from(self.source.type_grid.dimensions()[1]) - 1))
-                    .expect("validated grid");
-            f32::from(u8::from(
-                self.source.type_grid.indices()
-                    [y * self.source.type_grid.dimensions()[0] as usize + x]
-                    == layer,
-            ))
+            let index = clamp(y, dimensions[1]) as usize * dimensions[0] as usize
+                + clamp(x, dimensions[0]) as usize;
+            f32::from(u8::from(self.source.type_grid.indices()[index] == layer))
         };
         let a = read(base[0], base[1]);
         let b = read(base[0] + 1, base[1]);

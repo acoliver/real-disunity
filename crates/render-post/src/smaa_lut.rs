@@ -101,15 +101,25 @@ fn same(a: V2, b: V2) -> bool {
 }
 
 /// Truncating conversion of a 0..=1 area to the script's byte range.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn to_byte(area: f64) -> u8 {
-    (255.0 * area) as u8
+    let scaled = 255.0 * area;
+    // The greatest byte not above `scaled`, found one bit at a time from the highest.
+    [128, 64, 32, 16, 8, 4, 2, 1]
+        .into_iter()
+        .fold(0, |byte: u8, bit| {
+            if scaled >= f64::from(byte | bit) {
+                byte | bit
+            } else {
+                byte
+            }
+        })
 }
 fn index(x: usize, y: usize) -> usize {
     (y * AREA_WIDTH + x) * 2
 }
 fn exact(value: usize) -> f64 {
-    f64::from(u32::try_from(value).expect("table index fits u32"))
+    let bytes = value.to_le_bytes();
+    f64::from(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
 }
 
 /// The pattern rule of an orthogonal L, Z or U shape; levels are line heights.
@@ -166,6 +176,10 @@ fn segment_area(p1: V2, p2: V2, x: f64) -> V2 {
             [0.0, a.abs()]
         };
     }
+    crossing_areas(p1, p2, d, y1, y2)
+}
+
+fn crossing_areas(p1: V2, p2: V2, d: V2, y1: f64, y2: f64) -> V2 {
     let crossing = -p1[1] * d[0] / d[1] + p1[0];
     let fraction = crossing.fract();
     let a1 = if crossing > p1[0] {
@@ -245,11 +259,23 @@ fn diag_coverage(p1: V2, p2: V2, pixel: V2) -> f64 {
         let sample_x = pixel[0] + step_x;
         for step_y in &steps {
             let sample_y = pixel[1] + step_y;
-            inside +=
-                u32::from(normal_y * (sample_x - mid_x) + normal_x * (sample_y - mid_y) > 0.0);
+            inside += u32::from(sample_is_inside(
+                normal_y, normal_x, sample_x, sample_y, mid_x, mid_y,
+            ));
         }
     }
     f64::from(inside) / exact(SAMPLES_DIAG * SAMPLES_DIAG)
+}
+
+fn sample_is_inside(
+    normal_y: f64,
+    normal_x: f64,
+    sample_x: f64,
+    sample_y: f64,
+    mid_x: f64,
+    mid_y: f64,
+) -> bool {
+    normal_y * (sample_x - mid_x) + normal_x * (sample_y - mid_y) > 0.0
 }
 
 #[derive(Clone, Copy)]
@@ -351,7 +377,11 @@ fn area_diag(pattern: usize, left: usize, right: usize, offset: V2) -> V2 {
             )
         })
         .collect();
-    match lines.as_slice() {
+    average_hypotheses(&lines)
+}
+
+fn average_hypotheses(lines: &[V2]) -> V2 {
+    match lines {
         [only] => *only,
         [first, second] => average(*first, *second),
         _ => unreachable!("every diagonal pattern has one or two hypotheses"),
@@ -450,7 +480,7 @@ fn search_delta(right_side: bool, left: [u8; 4], top: [u8; 4]) -> u8 {
 
 /// The cropped, flipped 64x16 R8 search texture.
 pub(crate) fn search_texture() -> Vec<u8> {
-    let [width, height] = SEARCH_EXTENT.map(|v| usize::try_from(v).expect("extent fits usize"));
+    let [width, height] = SEARCH_EXTENT.map(|side| side as usize);
     let mut texture = vec![0; width * height];
     for y in 0..height {
         for x in 0..width {

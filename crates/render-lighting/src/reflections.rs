@@ -69,16 +69,13 @@ pub(crate) fn composition_delta(
 }
 
 /// Adjacent mip levels and interpolation weight for perceptual roughness.
-#[expect(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "finite normalized roughness and bounded texture mip count"
-)]
 #[cfg(test)]
 pub(crate) fn radiance_lod(roughness: f32, levels: u32) -> (u32, u32, f32) {
     assert!((0.0..=1.0).contains(&roughness) && (1..=32).contains(&levels));
-    let lod = roughness * (levels - 1) as f32;
-    let lower = lod.floor() as u32;
+    let lod = roughness * crate::ibl::nearest_f32(levels - 1);
+    let lower = (1..levels)
+        .take_while(|&level| crate::ibl::nearest_f32(level) <= lod)
+        .last()
+        .unwrap_or(0);
     (lower, (lower + 1).min(levels - 1), lod.fract())
 }

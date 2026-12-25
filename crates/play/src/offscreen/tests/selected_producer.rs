@@ -79,16 +79,16 @@ fn draw_mesh(material: MaterialId, pass: i32, instances: u32) -> OffscreenWork {
     }
 }
 
-fn fixture(instances: u32) -> Fixture {
-    let mut world = world();
-    let auxiliary = texture(&mut world, 4, true);
-    let other_color = texture(&mut world, 2, false);
-    let selected_color = texture(&mut world, 2, false);
-    let camera = camera(&mut world, Camera::default(), Vec3::ZERO, Quat::IDENTITY);
-    let shader = shader(&mut world, "SelectedColor");
-    let material = material(&mut world, shader);
+fn recorded_work(
+    camera: worldrunner_world_simulation::ComponentHandle,
+    auxiliary: RenderTextureId,
+    other_color: RenderTextureId,
+    selected_color: RenderTextureId,
+    material: MaterialId,
+    instances: u32,
+) -> [OffscreenWork; 8] {
     let identity = Mat4::IDENTITY.to_cols_array();
-    for work in [
+    [
         OffscreenWork::CameraRender {
             camera,
             target: auxiliary,
@@ -122,7 +122,25 @@ fn fixture(instances: u32) -> Fixture {
             depth_value: 1.0,
             stencil_value: 0,
         },
-    ] {
+    ]
+}
+
+fn fixture(instances: u32) -> Fixture {
+    let mut world = world();
+    let auxiliary = texture(&mut world, 4, true);
+    let other_color = texture(&mut world, 2, false);
+    let selected_color = texture(&mut world, 2, false);
+    let camera = camera(&mut world, Camera::default(), Vec3::ZERO, Quat::IDENTITY);
+    let shader = shader(&mut world, "SelectedColor");
+    let material = material(&mut world, shader);
+    for work in recorded_work(
+        camera,
+        auxiliary,
+        other_color,
+        selected_color,
+        material,
+        instances,
+    ) {
         world.record_offscreen(work).unwrap();
     }
     let snapshot = snapshot(&mut world);
@@ -210,6 +228,10 @@ fn adapt_selects_the_authored_indexed_draw_before_the_overwrite() {
             expected
         );
     }
+    assert_selected_record(&adapted, &fixture);
+}
+
+fn assert_selected_record(adapted: &Adapted, fixture: &Fixture) {
     let [
         _,
         Record::Globals(before),

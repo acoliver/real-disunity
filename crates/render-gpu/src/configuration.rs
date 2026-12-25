@@ -73,16 +73,16 @@ struct Allocation {
 #[derive(Clone, Debug, Default)]
 pub struct AllocationSet(Vec<Allocation>);
 impl AllocationSet {
-    pub fn texture(
-        &mut self,
+    fn texture_allocation(
         name: &'static str,
         extent: [u32; 3],
         format: wgpu::TextureFormat,
         mip_samples: [u32; 2],
         count: u32,
-    ) {
+        backing: u64,
+    ) -> Allocation {
         let [mips, samples] = mip_samples;
-        self.0.push(Allocation {
+        Allocation {
             name,
             storage: Storage::Texture {
                 extent,
@@ -91,9 +91,21 @@ impl AllocationSet {
                 samples,
             },
             count,
-            shared: false,
-            backing: 0,
-        });
+            shared: true,
+            backing,
+        }
+    }
+    pub fn texture(
+        &mut self,
+        name: &'static str,
+        extent: [u32; 3],
+        format: wgpu::TextureFormat,
+        mip_samples: [u32; 2],
+        count: u32,
+    ) {
+        let mut allocation = Self::texture_allocation(name, extent, format, mip_samples, count, 0);
+        allocation.shared = false;
+        self.0.push(allocation);
     }
     /// Declares a 3D texture of `extent` (width, height, depth) with `mips` levels.
     pub fn volume(
@@ -124,8 +136,14 @@ impl AllocationSet {
         mip_samples: [u32; 2],
         count: u32,
     ) {
-        self.texture(name, extent, format, mip_samples, count);
-        self.0.last_mut().unwrap().shared = true;
+        self.0.push(Self::texture_allocation(
+            name,
+            extent,
+            format,
+            mip_samples,
+            count,
+            0,
+        ));
     }
     pub fn buffer(&mut self, name: &'static str, bytes: u64, count: u32) {
         self.0.push(Allocation {
@@ -149,8 +167,14 @@ impl AllocationSet {
         format: wgpu::TextureFormat,
         mip_samples: [u32; 2],
     ) {
-        self.shared_texture(name, extent, format, mip_samples, 1);
-        self.0.last_mut().unwrap().backing = backing;
+        self.0.push(Self::texture_allocation(
+            name,
+            extent,
+            format,
+            mip_samples,
+            1,
+            backing,
+        ));
     }
     pub fn shared_buffer(&mut self, name: &'static str, bytes: u64, count: u32) {
         self.0.push(Allocation {
@@ -182,8 +206,13 @@ impl AllocationSet {
     /// Declares one host-owned CPU reservation retained across generations, charged at the
     /// largest capacity until any larger retired generation has completed.
     pub fn shared_cpu(&mut self, name: &'static str, bytes: u64) {
-        self.cpu(name, bytes);
-        self.0.last_mut().unwrap().shared = true;
+        self.0.push(Allocation {
+            name,
+            storage: Storage::Cpu(bytes),
+            count: 1,
+            shared: true,
+            backing: 0,
+        });
     }
     /// Declares `bytes` of GPU storage that its owner creates outside the set's rules (a
     /// texture of any extent or format, for example) and has already checked against the

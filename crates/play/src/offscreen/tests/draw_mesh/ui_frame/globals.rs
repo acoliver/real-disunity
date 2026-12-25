@@ -21,7 +21,7 @@ use super::{
 
 mod snapshot_collision;
 
-const BLACK: [u8; 4] = [0, 0, 0, 255];
+pub(super) const BLACK: [u8; 4] = [0, 0, 0, 255];
 
 pub(in super::super) fn sampling_passes() -> SyntheticShader {
     let source = format!(
@@ -54,13 +54,13 @@ pub(in super::super) fn sampling_passes() -> SyntheticShader {
     ))
 }
 
-fn filled(world: &mut World, value: [f32; 4]) -> RenderTextureId {
+pub(super) fn filled(world: &mut World, value: [f32; 4]) -> RenderTextureId {
     let id = target(world, ARGB32);
     clear(world, TargetRef::Render(id), value);
     id
 }
 
-fn clear(world: &mut World, target: TargetRef, value: [f32; 4]) {
+pub(super) fn clear(world: &mut World, target: TargetRef, value: [f32; 4]) {
     record(
         world,
         OffscreenWork::SetRenderTarget {
@@ -84,7 +84,7 @@ fn clear(world: &mut World, target: TargetRef, value: [f32; 4]) {
     );
 }
 
-fn new_camera(world: &mut World) -> ComponentHandle {
+pub(super) fn new_camera(world: &mut World) -> ComponentHandle {
     camera(
         world,
         Camera::default(),
@@ -93,16 +93,16 @@ fn new_camera(world: &mut World) -> ComponentHandle {
     )
 }
 
-const RESET: TextureRef = TextureRef::Asset(FIRST_PLAYER_TEXTURE);
+pub(super) const RESET: TextureRef = TextureRef::Asset(FIRST_PLAYER_TEXTURE);
 
-fn start_with_asset(world: &mut World) {
+pub(super) fn start_with_asset(world: &mut World) {
     set_global_in_earlier_take(
         world,
         PropertyValue::Texture("_Last".into(), texture_slot(RESET)),
     );
 }
 
-fn write_last(world: &mut World, texture: TextureRef) {
+pub(super) fn write_last(world: &mut World, texture: TextureRef) {
     // Preserve every command, even when no draw separates the writes.
     record(
         world,
@@ -151,7 +151,7 @@ fn draw_list_in_queue(
     record(world, OffscreenWork::DrawRendererList { list });
 }
 
-fn sampling_frame(
+pub(super) fn sampling_frame(
     world: &mut World,
     cameras: &[Option<ComponentHandle>],
     asset_color: [u8; 4],
@@ -178,7 +178,7 @@ fn sampling_frame(
     (frame, snapshot, assets)
 }
 
-fn sample_atlas(
+pub(super) fn sample_atlas(
     world: &mut World,
     cameras: &[Option<ComponentHandle>],
     asset_color: [u8; 4],
@@ -306,13 +306,13 @@ fn camera_canvas_uses_the_last_of_two_synchronous_prefixes_once() {
     assert_final_canvas(&mut host, &frame, final_snapshot, &assets, &final_batch);
 }
 
-fn canvas_snapshot(world: &mut World, frame: &UiFrame) -> GraphicsSnapshot {
+pub(super) fn canvas_snapshot(world: &mut World, frame: &UiFrame) -> GraphicsSnapshot {
     let mut snapshot = super::snapshot(world);
     snapshot.include_materials(world, frame.runs.iter().map(|run| run.material));
     snapshot
 }
 
-fn flush_canvas_batch(
+pub(super) fn flush_canvas_batch(
     host: &mut crate::offscreen::OffscreenHost,
     snapshot: &GraphicsSnapshot,
     frame: &UiFrame,
@@ -376,7 +376,7 @@ fn assert_final_canvas(
     );
 }
 
-fn allocate_grab(world: &mut World, name_id: i32) {
+pub(super) fn allocate_grab(world: &mut World, name_id: i32) {
     use worldrunner_world_simulation::graphics::{WorldRenderTexture, WorldSampler};
 
     record(
@@ -401,9 +401,36 @@ fn allocate_grab(world: &mut World, name_id: i32) {
     );
 }
 
+fn flush_prefixes(
+    host: &mut crate::offscreen::OffscreenHost,
+    snapshots: [&GraphicsSnapshot; 2],
+    assets: &dyn Assets,
+) -> crate::offscreen::UiProgress {
+    let mut progress = crate::offscreen::UiProgress::default();
+    for snapshot in snapshots {
+        let flushed = host
+            .flush_work(
+                crate::offscreen::FrameWork {
+                    snapshot,
+                    ui: None,
+                    batch: crate::offscreen::UiBatch::Prefix(&mut progress),
+                },
+                assets,
+            )
+            .unwrap();
+        assert!(
+            flushed.report.failures.is_empty(),
+            "{:?}",
+            flushed.report.examples
+        );
+        assert!(!flushed.report.built_by_kind.contains_key("DrawMesh"));
+    }
+    progress
+}
+
 #[test]
 fn camera_canvas_keeps_the_list_texture_through_overwrite_release_and_reuse() {
-    use crate::offscreen::{FrameWork, UiBatch, UiProgress};
+    use crate::offscreen::{FrameWork, UiBatch};
 
     let mut world = world();
     start_with_asset(&mut world);
@@ -427,25 +454,7 @@ fn camera_canvas_keeps_the_list_texture_through_overwrite_release_and_reuse() {
     let (frame, mut suffix, assets) = sampling_frame(&mut world, &[Some(camera), None], BLACK);
     let directory = tempfile::tempdir().unwrap();
     let mut host = host(PlayerKernels::new(directory.path()));
-    let mut progress = UiProgress::default();
-    for snapshot in [&prefix, &reuse] {
-        let flushed = host
-            .flush_work(
-                FrameWork {
-                    snapshot,
-                    ui: None,
-                    batch: UiBatch::Prefix(&mut progress),
-                },
-                &assets,
-            )
-            .unwrap();
-        assert!(
-            flushed.report.failures.is_empty(),
-            "{:?}",
-            flushed.report.examples
-        );
-        assert!(!flushed.report.built_by_kind.contains_key("DrawMesh"));
-    }
+    let progress = flush_prefixes(&mut host, [&prefix, &reuse], &assets);
     let finished = host
         .flush_work(
             FrameWork {
@@ -462,6 +471,15 @@ fn camera_canvas_keeps_the_list_texture_through_overwrite_release_and_reuse() {
         finished.report.examples
     );
     assert_eq!(finished.report.built_by_kind["DrawMesh"], 2);
+    assert_readback_keeps_list_allocation(&mut host, &frame, &mut suffix, &assets);
+}
+
+fn assert_readback_keeps_list_allocation(
+    host: &mut crate::offscreen::OffscreenHost,
+    frame: &UiFrame,
+    suffix: &mut GraphicsSnapshot,
+    assets: &Meshes,
+) {
     let [width, height] = frame.atlas_size();
     suffix.work.make_mut().push(OffscreenWork::ReadPixels {
         request: 1,
@@ -472,11 +490,11 @@ fn camera_canvas_keeps_the_list_texture_through_overwrite_release_and_reuse() {
         height,
     });
     let read = flush_canvas_batch(
-        &mut host,
-        &suffix,
-        &frame,
-        UiBatch::Prefix(&mut crate::offscreen::UiProgress::default()),
-        &frame.assets(&assets),
+        host,
+        suffix,
+        frame,
+        crate::offscreen::UiBatch::Prefix(&mut crate::offscreen::UiProgress::default()),
+        &frame.assets(assets),
     )
     .unwrap();
     assert_eq!(read.pixels.len(), 1);

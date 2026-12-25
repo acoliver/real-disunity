@@ -4,6 +4,8 @@ mod audio_tests;
 pub(crate) mod drop_tests;
 #[cfg(test)]
 mod lifecycle_tests;
+mod notifications;
+pub(crate) use notifications::RefusedSettings;
 #[cfg(all(test, feature = "test-support"))]
 #[path = "session/paired_delivery/event.rs"]
 mod paired_delivery_event;
@@ -29,6 +31,7 @@ mod work_tests;
 
 #[cfg(all(test, feature = "test-support", target_os = "linux"))]
 use crate::renderer::{ExpectedPending, HostDispatch, OriginalGuard};
+
 use crate::{
     RetainedDriver, RetainedEvent, RetainedHost, RetainedInput, RetainedTick, ViewerError,
     app::{Content, surface::Surface},
@@ -251,66 +254,6 @@ impl<'a> Session<'a> {
         self.paired_delivery.finish()
     }
 
-    fn frame_output(
-        &mut self,
-        result: Result<Option<FrameOutput>, ViewerError>,
-    ) -> Result<Option<FrameOutput>, ViewerError> {
-        use worldrunner_render_gpu::configuration::ConfigurationError;
-
-        match (self.host.refused_settings.take(), result) {
-            (
-                Some(generation),
-                Err(ViewerError::Configuration(ConfigurationError::Budget { required, budget })),
-            ) => {
-                // No frame was submitted. Let the next tick offer a replacement rather than
-                // retrying the discarded update or counting the previous image as new.
-                self.pending = false;
-                crate::cpu_profile::CpuProfile::abandon_update();
-                self.notify(&RetainedEvent::SettingsRefused {
-                    generation,
-                    required,
-                    budget,
-                })
-                .map_err(ViewerError::Driver)?;
-                Ok(None)
-            }
-            (_, result) => result,
-        }
-    }
-
-    fn take_notification(&mut self) -> Option<RetainedEvent> {
-        let event = self
-            .host
-            .drawable_events
-            .pop_front()
-            .or_else(|| {
-                self.host.capture_events.pop_front().map(|capture| {
-                    self.host.capture_counts.undelivered -= 1;
-                    capture.into_event()
-                })
-            })
-            .or_else(|| self.host.take_replacement_event());
-        if let Some(RetainedEvent::FirstPresentedDrawable { generation, .. }) = &event
-            && self.host.first_drawable_request == Some(*generation)
-        {
-            self.host.first_drawable_request = None;
-        }
-        event
-    }
-
-    pub(super) fn notifications(&mut self) -> Result<(), ViewerError> {
-        while let Some(event) = self.take_notification() {
-            let result = self.notify(&event);
-            if let Err(error) = result {
-                if !self.closed {
-                    return Err(ViewerError::Driver(error));
-                }
-                self.failure.get_or_insert(error);
-            }
-        }
-        Ok(())
-    }
-
     fn tick(&mut self) -> Result<(), ViewerError> {
         self.notifications()?;
         if self.host.exit {
@@ -416,6 +359,7 @@ impl Content for Session<'_> {
             );
         }
         self.host.cancel_preparations();
+        self.overtaken_refusals();
         self.notifications()?;
         let result = self.notify(&RetainedEvent::Shutdown);
         if let Some(error) = self.failure.take() {
@@ -550,7 +494,6 @@ impl Session<'_> {
             .driver
             .render_clock()
             .unwrap_or(self.host.options.render_clock);
-        self.host.refused_settings = None;
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         if !matches!(
             self.paired_delivery.dispatch_state(),
@@ -623,8 +566,16 @@ impl Session<'_> {
         if matches!(drawn, Ok(None)) {
             self.paired_original = original;
         }
-        self.finish_remote()?;
-        self.finish_frame(drawn, facts)
+        // Queued behind the earlier frames, so an error from one of them leaves this frame's
+        // refusal for shutdown to report.
+        let refused = self.host.refused_settings.take();
+        self.host.finished_frames.push_back(FinishedFrame {
+            drawn,
+            facts,
+            refused,
+            retry: false,
+        });
+        self.finish_remote()
     }
 
     /// Finishes every frame the render thread drew, in order.
@@ -636,9 +587,10 @@ impl Session<'_> {
         if let Some(error) = self.host.remote_failure.take() {
             return Err(error);
         }
-        while let Some((drawn, facts)) = self.host.finished_frames.pop_front() {
-            let undrawn = matches!(drawn, Ok(None));
-            self.finish_frame(drawn, facts)?;
+        while let Some(frame) = self.host.finished_frames.pop_front() {
+            self.host.refused_settings = frame.refused;
+            let undrawn = frame.retry && matches!(frame.drawn, Ok(None));
+            self.finish_frame(frame.drawn, frame.facts)?;
             if undrawn {
                 self.pending = true;
             }
@@ -952,6 +904,17 @@ pub(crate) struct FrameFacts {
     pub(crate) drawn: Option<DrawnFrame>,
     /// The surface was lost and waits for main to hand over a replacement.
     pub(crate) surface_needed: bool,
+}
+
+/// A frame the render thread finished, until main finishes it.
+pub(crate) struct FinishedFrame {
+    pub(crate) drawn: Result<Option<FrameOutput>, ViewerError>,
+    pub(crate) facts: FrameFacts,
+    /// The settings the renderer refused in this frame.
+    pub(crate) refused: Option<RefusedSettings>,
+    /// Whether main asks for the update again when this comes back undrawn. A paired frame leaves
+    /// that to its caller.
+    pub(crate) retry: bool,
 }
 
 pub(crate) struct DrawnFrame {

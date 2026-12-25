@@ -3,14 +3,19 @@
 use super::frame_start;
 use super::plan_memo::PlanMemo;
 use super::snapshots::SnapshotReads;
+mod route_target;
+mod store;
+pub(crate) use route_target::{RouteTarget, RouteViews};
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::sync::PoisonError;
+use std::sync::Weak;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
+pub(crate) use store::TargetStore;
 use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_gpu::submission::Publications;
 use worldrunner_render_gpu::submission::capture::WriteKey;
@@ -430,232 +435,6 @@ enum Source {
     Fresh(u64),
 }
 
-/// The textures behind every declared target of one renderer generation. A generation's store
-/// is made privately, from the store of the generation it replaces, and becomes the renderer's
-/// only once the whole generation is built, so a replacement that fails leaves the live
-/// renderer's store untouched. A backing whose declaration is unchanged is shared with the
-/// previous generation, together with what a submitted frame wrote to it.
-#[derive(Default)]
-pub(crate) struct TargetStore {
-    backings: Vec<Arc<Backing>>,
-    /// Textures created so far in the lineage this store continues.
-    created: u64,
-    /// Native views made so far for the textures of the lineage this store continues.
-    views: Arc<AtomicU64>,
-    /// The plans `plan_pass` computed for the generation this store belongs to, shared by every
-    /// [`GameTargets`] of it, so a renderer replacement that keeps the store keeps its plans.
-    plan_memo: Arc<PlanMemo>,
-}
-
-impl TargetStore {
-    /// Decides which backing each declaration gets: the previous generation's when its
-    /// declaration (every field, with the extent it resolves to) is identical, a new texture
-    /// otherwise. The allocation inventory and the store are both made from this one decision.
-    fn place(
-        previous: Option<&Self>,
-        declarations: &[TargetDeclaration],
-        frame: [u32; 2],
-    ) -> Vec<(Source, [u32; 2])> {
-        let mut next = previous.map_or(0, |store| store.created);
-        declarations
-            .iter()
-            .map(|declaration| {
-                let extent = declaration.extent_in(frame);
-                let kept = previous.and_then(|store| {
-                    store.backings.iter().find(|backing| {
-                        backing.declaration == *declaration && backing.extent == extent
-                    })
-                });
-                let source = kept.map_or_else(
-                    || {
-                        next += 1;
-                        Source::Fresh(next - 1)
-                    },
-                    |backing| Source::Kept(backing.clone()),
-                );
-                (source, extent)
-            })
-            .collect()
-    }
-
-    /// Adds the storage the declarations need to `set`: each kept backing as the one it
-    /// already is, so it counts once across generations, and each new texture as storage of its
-    /// own, which counts beside the old one until that retires.
-    pub(crate) fn allocate(
-        set: &mut AllocationSet,
-        previous: Option<&Self>,
-        declarations: &[TargetDeclaration],
-        frame: [u32; 2],
-    ) {
-        let placed = Self::place(previous, declarations, frame);
-        for (declaration, (source, extent)) in declarations.iter().zip(placed) {
-            let serial = match source {
-                Source::Kept(backing) => backing.serial,
-                Source::Fresh(serial) => serial,
-            };
-            set.backing_texture(
-                declaration.name,
-                serial,
-                [extent[0], extent[1], declaration.layers],
-                declaration.format,
-                [declaration.mips, 1],
-            );
-        }
-    }
-
-    /// Makes the store of a generation of `frame` texels from `previous`, creating the textures
-    /// no previous backing serves. Nothing about `previous` changes.
-    pub(crate) fn build(
-        device: &wgpu::Device,
-        previous: Option<&Self>,
-        declarations: &[TargetDeclaration],
-        frame: [u32; 2],
-    ) -> Self {
-        let placed = Self::place(previous, declarations, frame);
-        let mut created = previous.map_or(0, |store| store.created);
-        let views = previous.map_or_else(Arc::default, |store| store.views.clone());
-        let backings = declarations
-            .iter()
-            .zip(placed)
-            .map(|(declaration, (source, extent))| match source {
-                Source::Kept(backing) => backing,
-                Source::Fresh(serial) => {
-                    created += 1;
-                    Arc::new(Backing::create(
-                        device,
-                        declaration,
-                        extent,
-                        serial,
-                        views.clone(),
-                    ))
-                }
-            })
-            .collect();
-        Self {
-            backings,
-            created,
-            views,
-            plan_memo: Arc::default(),
-        }
-    }
-
-    pub(crate) fn created(&self) -> u64 {
-        self.created
-    }
-
-    /// Every texture of the store, which the frame's passes may write, with the initial version
-    /// the frame imports it at: the one [`Self::view`] declares to the stock compile, which is
-    /// `Some(0)` for a persistent backing a submitted frame had written when the frame started
-    /// and `None` otherwise.
-    pub(crate) fn imports(&self) -> Vec<(&wgpu::Texture, Option<u32>)> {
-        self.backings
-            .iter()
-            .map(|backing| (&backing.texture, backing.initialized().then_some(0)))
-            .collect()
-    }
-
-    /// The keys of the retained-state bookkeeping a frame publishes for the persistent backings.
-    pub(crate) fn write_keys(&self) -> Vec<WriteKey> {
-        self.backings
-            .iter()
-            .filter(|backing| backing.persistent())
-            .map(Backing::write_key)
-            .collect()
-    }
-
-    pub(super) fn backing(&self, name: &str) -> Option<&Arc<Backing>> {
-        self.backings
-            .iter()
-            .find(|backing| backing.declaration.name == name)
-    }
-
-    fn texture(&self, name: &str) -> Option<wgpu::Texture> {
-        self.backing(name).map(|backing| backing.texture.clone())
-    }
-
-    fn view(&self, resource: ResourceRef) -> Result<AttachmentView, FrameError> {
-        let backing = self
-            .backing(resource.name)
-            .ok_or(FrameError::AttachmentView(resource))?;
-        let view = backing.attachment(resource)?;
-        Ok(if backing.is_written(resource.layer, resource.mip) {
-            view.with_retained_contents()
-        } else if backing.initialized() {
-            view.with_initialized_allocation()
-        } else {
-            view
-        })
-    }
-
-    fn written(&self, name: &str, layer: u32) -> bool {
-        self.backing(name)
-            .is_some_and(|backing| backing.is_layer_written(layer))
-    }
-
-    fn mip_written(&self, name: &str, layer: u32, mip: u32) -> bool {
-        self.backing(name)
-            .is_some_and(|backing| backing.is_written(layer, mip))
-    }
-
-    /// The number of mips of the target `name`, or `None` for a name no declaration made.
-    fn mips(&self, name: &str) -> Option<u32> {
-        self.backing(name).map(|backing| backing.declaration.mips)
-    }
-
-    /// The declared targets of the store, in order, as the plan memo keys on them.
-    pub(super) fn backing_shapes(&self) -> Vec<super::plan_memo::TargetShape> {
-        self.backings
-            .iter()
-            .map(|backing| super::plan_memo::TargetShape::of(backing))
-            .collect()
-    }
-
-    /// The persistent backing of `texture`, by its position in the store.
-    fn persistent_index(&self, texture: &wgpu::Texture) -> Option<usize> {
-        self.backings
-            .iter()
-            .position(|backing| backing.persistent() && backing.texture == *texture)
-    }
-
-    /// What the frame being prepared leaves in the persistent targets of this store, by exact
-    /// backing: for each mip of each layer, whether the last write stored its contents. The
-    /// frame's prepared writes come first and always store; an attachment or a compute pass's
-    /// storage write of the subresource later decides.
-    /// A stock attachment that shares a target's name is another texture and counts for nothing.
-    pub(super) fn frame_effects(&self, context: &PrepareContext<'_>) -> Vec<FrameEffect> {
-        let mut last = BTreeMap::new();
-        for view in context.prepared_views() {
-            if let Some(index) = self.persistent_index(view.texture()) {
-                let resource = view.resource();
-                last.insert((index, resource.layer, resource.mip), true);
-            }
-        }
-        for (resource, stored) in context.passes().iter().flat_map(PassDeclaration::written) {
-            let Ok(view) = context.resource(resource) else {
-                continue;
-            };
-            let Some(index) = self.persistent_index(view.texture()) else {
-                continue;
-            };
-            last.insert((index, resource.layer, resource.mip), stored);
-        }
-        let mut effects: Vec<FrameEffect> = Vec::new();
-        for ((index, layer, mip), stored) in last {
-            let backing = &self.backings[index];
-            match effects.last_mut() {
-                Some(effect) if Arc::ptr_eq(&effect.backing, backing) => {
-                    effect.written.push(SubresourceWrite { layer, mip, stored });
-                }
-                _ => effects.push(FrameEffect {
-                    backing: backing.clone(),
-                    written: vec![SubresourceWrite { layer, mip, stored }],
-                }),
-            }
-        }
-        effects
-    }
-}
-
 /// Whether the last write to one mip of one layer of a persistent backing stored its contents.
 pub(super) struct SubresourceWrite {
     pub(super) layer: u32,
@@ -665,7 +444,7 @@ pub(super) struct SubresourceWrite {
 
 /// What one frame leaves in one persistent backing: for each (layer, mip) it wrote, whether the
 /// last write stored its contents.
-pub(super) struct FrameEffect {
+pub(crate) struct FrameEffect {
     pub(super) backing: Arc<Backing>,
     pub(super) written: Vec<SubresourceWrite>,
 }
@@ -691,6 +470,17 @@ pub struct GameTargets {
     snapshots: SnapshotReads,
     /// The plans `plan_pass` computed for this generation's store, shared by every clone of it.
     plan_memo: Arc<PlanMemo>,
+}
+
+/// Opaque identity for a declared target's physical allocation.
+#[derive(Clone)]
+pub struct TargetBackingId(Weak<Backing>);
+
+impl TargetBackingId {
+    /// Whether two identities name the same backing allocation.
+    pub fn same_backing(&self, other: &Self) -> bool {
+        Weak::ptr_eq(&self.0, &other.0)
+    }
 }
 
 impl GameTargets {
@@ -765,13 +555,66 @@ impl GameTargets {
     /// The texture of a declared target, for a sampled view or a copy. The texture is the same
     /// object in every frame of a generation, and in later generations of the same renderer
     /// while the declaration is unchanged. Its default view covers every layer and every mip.
+    /// A target naming a route attachment resolves to the route's texture, which changes with
+    /// the frame size the route last planned.
     ///
     /// # Errors
-    /// [`FrameError::AttachmentView`] for a name no declaration made.
+    /// [`FrameError::AttachmentView`] for a name no declaration made, and for a route target
+    /// no frame has planned yet.
     pub fn texture(&self, name: &'static str) -> Result<wgpu::Texture, FrameError> {
         self.store
             .texture(name)
             .ok_or(FrameError::AttachmentView(ResourceRef::new(name)))
+    }
+
+    /// The attachment view of a route target `name`, borrowed from the deferred route's
+    /// current targets. The view is generation-bound: a resize replaces the route's targets,
+    /// and the next call returns the new one.
+    ///
+    /// # Errors
+    /// [`FrameError::AttachmentView`] when the route does not declare `name`, or no frame has
+    /// planned the route yet.
+    pub fn route_view(&self, name: &'static str) -> Result<AttachmentView, FrameError> {
+        self.store
+            .route_target(name)
+            .and_then(RouteTarget::current)
+            .ok_or(FrameError::AttachmentView(ResourceRef::new(name)))
+    }
+
+    /// The texture of a route target `name`, borrowed from the deferred route's current
+    /// targets.
+    ///
+    /// # Errors
+    /// [`FrameError::AttachmentView`] when the route does not declare `name`, or no frame has
+    /// planned the route yet.
+    pub fn route_texture(&self, name: &'static str) -> Result<wgpu::Texture, FrameError> {
+        self.store
+            .route_target(name)
+            .and_then(RouteTarget::texture)
+            .ok_or(FrameError::AttachmentView(ResourceRef::new(name)))
+    }
+
+    /// Whether `name` is a route target this store borrows.
+    pub fn is_route_target(&self, name: &str) -> bool {
+        self.store.is_route_target(name)
+    }
+
+    /// Shape and persistence of an owned target, excluding borrowed route targets.
+    pub fn page_target_shape(&self, name: &str) -> Option<(u32, u32, bool)> {
+        let backing = self.store.backing(name)?;
+        Some((
+            backing.declaration.layers,
+            backing.declaration.mips,
+            backing.persistent(),
+        ))
+    }
+
+    /// Identity of a target allocation, stable when a renderer generation keeps its backing.
+    pub fn target_backing_id(&self, name: &str) -> Option<TargetBackingId> {
+        self.store
+            .backing(name)
+            .map(Arc::downgrade)
+            .map(TargetBackingId)
     }
 
     /// The texture of a declared target through [`Self::sampled_view`], for the binding sourced
@@ -794,11 +637,19 @@ impl GameTargets {
     /// The view a pass that reads the target binds: every layer and every mip, which is what a
     /// pass's read of a layer declares it samples. It is a 2D view of a one-layer target and a
     /// 2D array of several, as wgpu's default view is and as a program binding of the texture
-    /// is checked.
+    /// is checked. A route target binds the route's current view, which is a single mip and
+    /// layer of a one-layer, one-mip target.
     ///
     /// # Errors
-    /// [`FrameError::AttachmentView`] for a name no declaration made.
+    /// [`FrameError::AttachmentView`] for a name no declaration made, and for a route target
+    /// no frame has planned yet.
     pub fn sampled_view(&self, name: &'static str) -> Result<wgpu::TextureView, FrameError> {
+        if let Some(target) = self.store.route_target(name) {
+            return Ok(target
+                .current()
+                .ok_or(FrameError::AttachmentView(ResourceRef::new(name)))?
+                .sampled_view());
+        }
         let backing = self.backing(name)?;
         Ok(backing.sampled(0..backing.declaration.mips))
     }

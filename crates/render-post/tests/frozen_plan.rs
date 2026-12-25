@@ -409,6 +409,59 @@ struct DepthOrder {
     depth: ResourceRef,
 }
 
+fn depth_reader_step(
+    rig: &mut Rig,
+    depth: &AttachmentDeclaration,
+    name: &'static str,
+    step: Step,
+) -> (PassEntry, PassDeclaration, AttachmentView) {
+    let this = match step {
+        Step::Contour(occurrence) => PassEntry::nth(PassSlot::ContourIds, occurrence),
+        _ => entry(PassSlot::AfterOpaqueDepth),
+    };
+    let view = rig.view(name, wgpu::TextureFormat::R8Uint);
+    let color = clear(view.resource(), wgpu::TextureFormat::R8Uint);
+    let mut declared = pass(this, &color);
+    declared.depth = Some(AttachmentDeclaration {
+        load: AttachmentLoad::Load,
+        read_only: true,
+        ..depth.clone()
+    });
+    (this, declared, view)
+}
+fn record_depth_reads(
+    reads: &mut Vec<(PassEntry, Vec<ResourceRef>)>,
+    step: Step,
+    reader_lists_depth: bool,
+    depth: ResourceRef,
+    this: PassEntry,
+) {
+    let lists = matches!(step, Step::Reader) && reader_lists_depth;
+    reads.push((this, if lists { vec![depth] } else { Vec::new() }));
+}
+
+fn finish_depth_order(
+    passes: Vec<PassDeclaration>,
+    views: Vec<AttachmentView>,
+    reads: &[(PassEntry, Vec<ResourceRef>)],
+    entries: Vec<PassEntry>,
+    reader: Option<PassEntry>,
+    depth: ResourceRef,
+) -> DepthOrder {
+    let listed: Vec<_> = reads
+        .iter()
+        .map(|(entry, reads)| (*entry, reads.as_slice()))
+        .collect();
+    DepthOrder {
+        declaration: drawing(&listed),
+        passes,
+        views,
+        entries,
+        reader: reader.expect("a plan with a reader"),
+        depth,
+    }
+}
+
 /// Every writer after the first loads the scene depth and every pass has its own colour target,
 /// so frame validation has nothing to say about the order. The reader's target is `R8Uint`.
 fn depth_order(rig: &mut Rig, steps: &[Step], reader_lists_depth: bool) -> DepthOrder {
@@ -456,47 +509,17 @@ fn depth_order(rig: &mut Rig, steps: &[Step], reader_lists_depth: bool) -> Depth
                 (this, declared)
             }
             Step::Reader | Step::Contour(_) => {
-                let this = match step {
-                    Step::Contour(occurrence) => PassEntry::nth(PassSlot::ContourIds, *occurrence),
-                    _ => entry(PassSlot::AfterOpaqueDepth),
-                };
-                let view = rig.view(name, wgpu::TextureFormat::R8Uint);
-                let color = clear(view.resource(), wgpu::TextureFormat::R8Uint);
+                let (this, declared, view) = depth_reader_step(rig, &depth, name, *step);
                 views.push(view);
-                let mut declared = pass(this, &color);
-                declared.depth = Some(AttachmentDeclaration {
-                    load: AttachmentLoad::Load,
-                    read_only: true,
-                    ..depth.clone()
-                });
                 reader = reader.or(Some(this));
                 (this, declared)
             }
         };
-        let lists = matches!(step, Step::Reader) && reader_lists_depth;
-        reads.push((
-            this,
-            if lists {
-                vec![depth.resource]
-            } else {
-                Vec::new()
-            },
-        ));
+        record_depth_reads(&mut reads, *step, reader_lists_depth, depth.resource, this);
         entries.push(this);
         passes.push(declared);
     }
-    let listed: Vec<_> = reads
-        .iter()
-        .map(|(entry, reads)| (*entry, reads.as_slice()))
-        .collect();
-    DepthOrder {
-        declaration: drawing(&listed),
-        passes,
-        views,
-        entries,
-        reader: reader.expect("a plan with a reader"),
-        depth: depth.resource,
-    }
+    finish_depth_order(passes, views, &reads, entries, reader, depth.resource)
 }
 
 fn encode_order(steps: &[Step], reader_lists_depth: bool) -> (DepthOrder, Outcome) {

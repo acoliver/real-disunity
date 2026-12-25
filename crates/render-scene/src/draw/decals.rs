@@ -6,8 +6,7 @@ use glam::{Mat4, Vec3};
 use std::sync::Arc;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_plan::{
-    RenderScene, SceneAlphaMode, SceneDecal, SceneDecalAxis, SceneDecalWriteMask, SceneTexture,
-    TextureHandle,
+    RenderScene, SceneAlphaMode, SceneDecal, SceneDecalAxis, SceneDecalWriteMask, SceneReplacements,
 };
 
 mod channels;
@@ -137,6 +136,7 @@ fn validate_material(material: &worldrunner_render_plan::SceneMaterial) -> Resul
         || material.ambient_occlusion().is_some()
         || material.terrain_contact().is_some()
         || material.translucency_micro() != 0
+        || material.surface_shading() != worldrunner_render_plan::SceneSurfaceShading::Standard
         || matches!(material.alpha_mode(), SceneAlphaMode::Blend(_))
     {
         return Err(crate::frame::FrameError::UnsupportedEffect(
@@ -262,14 +262,13 @@ impl Decals {
         Ok(())
     }
 
-    /// Makes later placements show the new contents of a texture no placed decal uses.
-    pub fn replace_texture(
-        &mut self,
-        handle: TextureHandle,
-        texture: SceneTexture,
-    ) -> Result<(), DrawError> {
+    /// Makes later placements show the new contents of textures no placed decal uses.
+    pub fn replace_textures(&mut self, replaced: &SceneReplacements) -> Result<(), DrawError> {
+        if replaced.is_empty() {
+            return Ok(());
+        }
         self.scene
-            .replace_texture(handle, texture)
+            .replace_resources(replaced.clone())
             .map_err(|_| crate::frame::FrameError::UnsupportedEffect("invalid replaced texture"))?;
         // A removed decal's palette stays until a frame needs another one, and placing the same
         // material again would reuse it.
@@ -278,7 +277,8 @@ impl Decals {
             palette.materials.iter().any(|&id| {
                 CHANNELS
                     .iter()
-                    .any(|channel| channel.handle(&materials[id as usize]) == Some(handle))
+                    .filter_map(|channel| channel.handle(&materials[id as usize]))
+                    .any(|used| replaced.textures.iter().any(|(handle, _)| *handle == used))
             })
         });
         Ok(())

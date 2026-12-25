@@ -551,22 +551,14 @@ impl<F: StageFactory> PostChain<F> {
             feature.prepared.prepare(&mut context)?;
         }
         for feature in self.active_features(completed) {
-            feature
-                .prepared
-                .as_mut()
-                .expect("validated feature build")
-                .prepare(&mut context)?;
+            feature.built_mut()?.prepare(&mut context)?;
         }
         context.close_preparation(raster)?;
         for feature in borrowed.iter_mut() {
             feature.prepared.commit(&mut context);
         }
         for feature in self.active_features(completed) {
-            feature
-                .prepared
-                .as_mut()
-                .expect("validated feature build")
-                .commit(&mut context);
+            feature.built_mut()?.commit(&mut context);
         }
         let compute = context.take_compute_passes();
         self.upload_slots[self.frame_slot] = context.finish_preparation()?;

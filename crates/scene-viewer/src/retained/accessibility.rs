@@ -24,7 +24,10 @@ pub(crate) struct Accessibility {
 struct Initial(Arc<Mutex<Option<TreeUpdate>>>);
 impl accesskit::ActivationHandler for Initial {
     fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
-        self.0.lock().expect("accessibility snapshot").clone()
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 }
 impl Accessibility {
@@ -90,7 +93,10 @@ impl Accessibility {
         tree.focus = update.focus;
         let tree = tree.clone();
         let full = self.translate(tree.nodes.values(), tree.focus);
-        *self.initial.lock().expect("accessibility snapshot") = Some(full);
+        *self
+            .initial
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(full);
         if let Some(adapter) = &mut self.adapter {
             adapter.update_if_active(|| partial);
         }

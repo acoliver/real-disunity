@@ -191,7 +191,7 @@ impl crate::ComponentDesc {
 
 pub mod camera;
 pub mod camera_data;
-mod dirty_owners;
+pub(crate) mod dirty_owners;
 pub mod mesh_objects;
 pub(crate) mod sprite_quads;
 pub use camera::{Camera, CameraClear, CameraFlags, Projection};

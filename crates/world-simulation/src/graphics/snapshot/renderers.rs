@@ -163,12 +163,12 @@ pub(super) struct RetainedRenderers {
 }
 
 impl RetainedRenderers {
-    pub(super) fn update(
-        cache: &mut Option<Self>,
+    pub(super) fn update<'a>(
+        cache: &'a mut Option<Self>,
         world: &mut World,
         handles: &[Vec<ComponentHandle>],
         changes: &[PresentationChange],
-    ) -> Result<(), WorldError> {
+    ) -> Result<&'a Self, WorldError> {
         let started = world.graphics.phase_start();
         let interpolating = world.has_step_poses() && handles.iter().any(|set| !set.is_empty());
         let mut refusal = match cache.as_ref() {
@@ -178,35 +178,38 @@ impl RetainedRenderers {
         };
         world.graphics.phase_end(TakePhase::RendererScan, started);
         if refusal.is_none()
-            && let Some(held) = cache
+            && let Some(held) = cache.as_mut()
         {
             let started = world.graphics.phase_start();
             let refreshed = held.refresh(world, changes);
             world
                 .graphics
                 .phase_end(TakePhase::RendererRefresh, started);
-            if refreshed? {
-                return Ok(());
+            if !refreshed? {
+                refusal = Some("view");
             }
-            refusal = Some("view");
+        }
+        if refusal.is_none()
+            && let Some(held) = cache
+        {
+            return Ok(held);
         }
         world
             .graphics
             .note_renderer_rebuild(refusal.unwrap_or("view"));
         let started = world.graphics.phase_start();
-        let held = cache
-            .take()
-            .filter(|held| !interpolating && held.can_merge(world));
-        let (read, section) = match held {
-            Some(held) => (held.merge(world, handles, changes), "renderer merge"),
-            None => (Self::read(world, handles, interpolating), "renderers"),
+        let (read, section) = match cache.take() {
+            Some(held) if !interpolating && held.can_merge(world) => {
+                (held.merge(world, handles, changes), "renderer merge")
+            }
+            held => (Self::read(world, handles, held, interpolating), "renderers"),
         };
         world
             .graphics
             .phase_end(TakePhase::RendererRebuild, started);
-        *cache = Some(read?);
+        let installed = cache.insert(read?);
         rebuilt(world, section);
-        Ok(())
+        Ok(installed)
     }
 
     /// Whether a new table can be merged from this one: every view this table holds was read
@@ -228,16 +231,30 @@ impl RetainedRenderers {
         changes: &[PresentationChange],
     ) -> Result<Self, WorldError> {
         let stale = self.merge_stale(world, changes);
-        let next_revision = self.views.next_revision;
+        let builder = self.read_over(world, handles, Some(&stale))?;
+        Ok(Self::from_builder(world, handles, builder, false))
+    }
+
+    /// Lists `handles`, reading the `stale` ones again, or all of them for `None`. A view equal to
+    /// the held one keeps its revision.
+    fn read_over(
+        self,
+        world: &mut World,
+        handles: &[Vec<ComponentHandle>],
+        stale: Option<&FxHashSet<ComponentHandle>>,
+    ) -> Result<RendererBuilder, WorldError> {
         let held = HeldViews {
             indices: &self.indices,
             views: self.views.views.into_iter().map(Some).collect(),
             revisions: self.views.revisions.into_iter().map(Some).collect(),
-            next_revision,
-            stale: &stale,
+            stale,
         };
-        let builder = RendererBuilder::merge(world, handles, Some(held))?;
-        Ok(Self::from_builder(world, handles, builder, false))
+        RendererBuilder::merge(world, handles, Some(held))
+    }
+
+    /// Makes the next update read every renderer again. The views stay, for their revisions.
+    pub(super) fn expire(&mut self) {
+        self.handles = None;
     }
 
     /// The held renderers whose view a merge must read again: those a placement, rect or render
@@ -269,9 +286,13 @@ impl RetainedRenderers {
     fn read(
         world: &mut World,
         handles: &[Vec<ComponentHandle>],
+        held: Option<Self>,
         interpolating: bool,
     ) -> Result<Self, WorldError> {
-        let builder = RendererBuilder::read(world, handles)?;
+        let builder = match held {
+            Some(held) => held.read_over(world, handles, None)?,
+            None => RendererBuilder::read(world, handles)?,
+        };
         Ok(Self::from_builder(world, handles, builder, interpolating))
     }
 
@@ -361,7 +382,7 @@ impl RetainedRenderers {
             let view_changed = self.views.views[index as usize] != view;
             materials_changed |= self.views.views[index as usize].materials != view.materials;
             if view_changed {
-                let next = self.views.next_revision();
+                let next = world.graphics.next_renderer_revision();
                 self.views.revisions.make_mut()[index as usize] = next;
             }
             self.views.views.make_mut()[index as usize] = view;

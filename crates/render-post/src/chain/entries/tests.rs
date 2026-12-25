@@ -1,11 +1,13 @@
 use super::{STAMP_RESERVATION, record_schedule};
 use crate::contracts::{CompiledOperations, RasterId, ResourceRegistry, TypedOperation, TypedWork};
 use crate::{
-    AttachmentDeclaration, AttachmentLoad, AttachmentView, AuthoredEntry, CopyOutput, FrameConfig,
-    FrameEntries, FrameError, FramePlan, PassDeclaration, PassEntry, PassId, PassSlot, PassTimer,
-    PostChain, ProgramImports, ProgramSegment, ResourceRef, Resources, SceneDepth, StageId,
+    AttachmentDeclaration, AttachmentLoad, AttachmentView, AuthoredEntry, BorrowedFeature,
+    CopyOutput, DrawContext, DrawRecord, DrawRecords, FrameConfig, FrameEntries, FrameError,
+    FramePlan, PassDeclaration, PassEntry, PassId, PassSlot, PassTimer, PostChain, PrepareContext,
+    PreparedFeature, ProgramImports, ProgramSegment, ResourceRef, Resources, SceneDepth, StageId,
     TimingMode,
 };
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -118,35 +120,20 @@ fn mixed_schedule_reserves_stamps_only_for_an_active_frame_and_skips_the_prefix(
         .configure_timing(&device, &authority, TimingMode::Required)
         .unwrap();
 
-    let mut encoder = authority.begin(&device).unwrap();
-    chain
-        .encode_geometry_prefix(
-            &device,
-            &mut encoder,
-            &FramePlan {
-                entries: FrameEntries::Declared(std::slice::from_ref(&prefix)),
-                views: &views[..1],
-                requested: &[],
-            },
-            &mut [],
-        )
-        .unwrap();
-    chain.begin_timing(1).unwrap();
-    chain
-        .encode_geometry(&device, &mut encoder, &plan, &mut [])
-        .unwrap();
-    chain.finish_timing(&mut encoder).unwrap();
-    encoder.finish().submit().unwrap().index().unwrap();
-    let frames = crate::timing_test_support::take_frames(&device, 1, || chain.take_timings());
-    let ids: Vec<_> = frames[0].passes.iter().map(|pass| pass.pass_id).collect();
-    assert_eq!(
-        ids,
-        [
-            PassId::Geometry(entries[1].entry()),
-            PassId::Geometry(suffix.entry())
-        ]
+    record_active_mixed_schedule(
+        &device,
+        &authority,
+        &mut chain,
+        ActiveMixedSchedule {
+            prefix: &prefix,
+            views: &views,
+            plan: &plan,
+            expected_ids: [
+                PassId::Geometry(entries[1].entry()),
+                PassId::Geometry(suffix.entry()),
+            ],
+        },
     );
-    assert_eq!(chain.dropped_timing_frames(), 0);
 
     let mut encoder = authority.begin(&device).unwrap();
     STAMP_RESERVATION.set((0, 0));
@@ -159,6 +146,51 @@ fn mixed_schedule_reserves_stamps_only_for_an_active_frame_and_skips_the_prefix(
         (0, 0),
         "inactive frame: stamp visits and capacity"
     );
+}
+
+#[derive(Clone, Copy)]
+struct ActiveMixedSchedule<'a> {
+    prefix: &'a PassDeclaration,
+    views: &'a [AttachmentView],
+    plan: &'a FramePlan<'a>,
+    expected_ids: [PassId; 2],
+}
+
+fn record_active_mixed_schedule(
+    device: &wgpu::Device,
+    authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
+    chain: &mut PostChain<CopyOutput>,
+    schedule: ActiveMixedSchedule<'_>,
+) {
+    let ActiveMixedSchedule {
+        prefix,
+        views,
+        plan,
+        expected_ids,
+    } = schedule;
+    let mut encoder = authority.begin(device).unwrap();
+    chain
+        .encode_geometry_prefix(
+            device,
+            &mut encoder,
+            &FramePlan {
+                entries: FrameEntries::Declared(std::slice::from_ref(prefix)),
+                views: &views[..1],
+                requested: &[],
+            },
+            &mut [],
+        )
+        .unwrap();
+    chain.begin_timing(1).unwrap();
+    chain
+        .encode_geometry(device, &mut encoder, plan, &mut [])
+        .unwrap();
+    chain.finish_timing(&mut encoder).unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
+    let frames = crate::timing_test_support::take_frames(device, 1, || chain.take_timings());
+    let ids: Vec<_> = frames[0].passes.iter().map(|pass| pass.pass_id).collect();
+    assert_eq!(ids, expected_ids);
+    assert_eq!(chain.dropped_timing_frames(), 0);
 }
 
 #[test]
@@ -462,4 +494,82 @@ mod replayed_lists {
             );
         }
     }
+}
+
+/// A feature whose draws return `failure`, or nothing to report, and that counts its calls.
+#[derive(Default)]
+struct CountedDraw {
+    failure: Option<FrameError>,
+    draws: AtomicUsize,
+    finishes: AtomicUsize,
+}
+
+impl PreparedFeature for CountedDraw {
+    fn prepare(&mut self, _: &mut PrepareContext<'_>) -> Result<(), FrameError> {
+        Ok(())
+    }
+    fn draw(&self, _: &DrawContext, _: &mut wgpu::RenderPass<'_>) -> DrawRecord {
+        self.draws.fetch_add(1, Ordering::SeqCst);
+        self.failure
+            .clone()
+            .map_or_else(DrawRecord::none, DrawRecord::failed)
+    }
+    fn finish_draws(&mut self, _: &mut PrepareContext<'_>, _: DrawRecords) {
+        self.finishes.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// `prepared` drawing in opaque entry `occurrence`.
+fn drawing_in_opaque(occurrence: u32, prepared: &mut CountedDraw) -> BorrowedFeature<'_> {
+    BorrowedFeature {
+        declaration: crate::FeatureDeclaration {
+            passes: vec![crate::FeaturePass::nth(PassSlot::Opaque, occurrence)],
+            effects: Vec::new(),
+        },
+        prepared,
+    }
+}
+
+#[test]
+fn failed_second_feature_draw_returns_its_error_before_finish_draws() {
+    let (device, queue) = noop();
+    let (first, first_view) = feature(&device, "failure-first", 0);
+    let (second, second_view) = feature(&device, "failure-second", 1);
+    let passes = [first, second];
+    let views = [first_view, second_view];
+    let expected = FrameError::UnsupportedEffect("second raster draw failed");
+    let mut successful = CountedDraw::default();
+    let mut failing = CountedDraw {
+        failure: Some(expected.clone()),
+        ..CountedDraw::default()
+    };
+    let mut borrowed = [
+        drawing_in_opaque(0, &mut successful),
+        drawing_in_opaque(1, &mut failing),
+    ];
+    let mut chain = PostChain::new(
+        &device,
+        FrameConfig::new([4, 4], FORMAT, 1),
+        Resources::default(),
+        CopyOutput::new(&device, FORMAT),
+        SceneDepth::Independent,
+    )
+    .unwrap();
+    let authority = crate::test_authority(&queue);
+    let mut encoder = authority.begin(&device).unwrap();
+    let result = chain.encode_geometry(
+        &device,
+        &mut encoder,
+        &FramePlan {
+            entries: FrameEntries::Declared(&passes),
+            views: &views,
+            requested: &[],
+        },
+        &mut borrowed,
+    );
+    assert_eq!(result, Err(expected));
+    assert_eq!(failing.draws.load(Ordering::SeqCst), 1);
+    assert_eq!(failing.finishes.load(Ordering::SeqCst), 0);
+    assert_eq!(successful.draws.load(Ordering::SeqCst), 1);
+    assert_eq!(successful.finishes.load(Ordering::SeqCst), 0);
 }

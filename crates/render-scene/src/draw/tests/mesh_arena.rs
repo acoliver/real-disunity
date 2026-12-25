@@ -1,11 +1,12 @@
 //! Mesh levels share buffers: where they sit when an arena has chunks of a given size, what they
 //! cost in the memory census, and that a scene whose levels roll over into several chunks draws
 //! the pixels of the scene whose levels share one.
+use super::append::mesh_replacement;
 use super::compaction::{Rig, cards, pose_at, unlit};
 use super::skinning::{ribbon, shifted, skeleton};
 use super::*;
 use crate::draw::mesh_arena::{MAX_CHUNK_BYTES, MeshArena};
-use crate::draw::{DrawError, PreparedAppend, PreparedMeshReplacement};
+use crate::draw::{DrawError, PreparedAppend};
 use crate::test_support::upload_scene;
 use worldrunner_render_gpu::census::ResourceClass;
 use worldrunner_render_plan::{
@@ -89,7 +90,7 @@ fn upload(context: &GpuContext, scene: &RenderScene) -> SceneGpu {
 
 /// The bytes the upload of `mesh` packs: vertices, indices and complements.
 fn packed_bytes(mesh: &SceneMesh) -> u64 {
-    let prepared = super::super::prepared::prepare_mesh(0, mesh).unwrap();
+    let prepared = super::super::prepared::prepare_mesh(0, mesh, &[]).unwrap();
     prepared
         .lods
         .iter()
@@ -110,6 +111,7 @@ fn rechunk(rig: &mut Rig, scene: &RenderScene, chunk_bytes: u64) {
             rig.context.device(),
             rig.context.submission().census(),
             &prepared.meshes,
+            |_, _| None,
         )
         .unwrap();
     rig.gpu.retained.lent_meshes.get_mut().take();
@@ -136,11 +138,17 @@ fn the_census_counts_the_chunks_and_a_replacement_leaves_only_the_bytes_it_repla
         resident,
         "the chunks hold exactly the bytes the levels packed to"
     );
+    let pipelines =
+        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
     let replace = |gpu: &mut SceneGpu, mesh: &SceneMesh| {
-        let replacement =
-            PreparedMeshReplacement::new(&scene, MeshHandle::from_raw(0), mesh).unwrap();
-        gpu.replace_mesh_prepared(context.device(), replacement)
-            .unwrap();
+        let replacement = mesh_replacement(&scene, 0, mesh);
+        gpu.replace_resources_prepared(
+            context.device(),
+            context.submission(),
+            &pipelines,
+            &replacement,
+        )
+        .unwrap();
     };
     // The replaced level stays in the chunk its neighbours share, and the new one has a chunk.
     replace(&mut gpu, &quad());
@@ -173,10 +181,14 @@ fn a_replaced_mesh_draws_as_a_scene_made_with_it_and_leaves_the_others_alone() {
         rig.gpu.arena = MeshArena::new(chunk_bytes);
         let original = rig.render(&frame).pixels;
         let scene = mixed(rigid_ribbon());
-        let replacement =
-            PreparedMeshReplacement::new(&scene, MeshHandle::from_raw(0), &quad()).unwrap();
+        let replacement = mesh_replacement(&scene, 0, &quad());
         rig.gpu
-            .replace_mesh_prepared(rig.context.device(), replacement)
+            .replace_resources_prepared(
+                rig.context.device(),
+                rig.context.submission(),
+                &rig.pipelines,
+                &replacement,
+            )
             .unwrap();
         let replaced = rig.render(&frame).pixels;
         let made = Rig::over(&mixed(quad()), ranged_only).render(&frame).pixels;
@@ -253,6 +265,7 @@ fn the_census_counts_chunks_of_every_size_by_the_bytes_the_levels_pack_to() {
                 context.device(),
                 context.submission().census(),
                 &prepared.meshes,
+                |_, _| None,
             )
             .unwrap();
         assert_eq!(
@@ -290,7 +303,8 @@ fn a_chunk_the_device_refuses_is_a_typed_error_that_names_the_pool_and_size() {
     let census = worldrunner_render_gpu::census::MemoryCensus::new();
     let scene = mixed(rigid_ribbon());
     let prepared = super::super::PreparedScene::new(&scene).unwrap();
-    let refused = MeshArena::new(MAX_CHUNK_BYTES).upload(&device, &census, &prepared.meshes);
+    let refused =
+        MeshArena::new(MAX_CHUNK_BYTES).upload(&device, &census, &prepared.meshes, |_, _| None);
     let Err(DrawError::DeviceAllocation {
         label,
         bytes,

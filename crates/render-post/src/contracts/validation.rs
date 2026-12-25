@@ -104,7 +104,7 @@ impl ResourceRegistry {
         self.validate_raster_after(device, &[], passes)
     }
     /// As [`Self::validate_raster`], after `leading`: writes made before the first pass, such
-    /// as a frame's prepared copies, whose versions the passes then read.
+    /// as a frame's prepared writes, whose versions the passes then read.
     pub(super) fn validate_raster_after(
         &self,
         device: &wgpu::Device,
@@ -414,6 +414,19 @@ pub(super) fn validate_resolve(
             .contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
     {
         return Err(ContractError::Raster(pass.id));
+    }
+    Ok(())
+}
+
+pub(super) fn validate_resolves(
+    registry: &ResourceRegistry,
+    device: &wgpu::Device,
+    pass: &RasterPass,
+) -> Result<(), ContractError> {
+    for color in pass.colors.iter().flatten() {
+        if let Some(target) = &color.resolve {
+            validate_resolve(registry, device, &color.view, target, pass)?;
+        }
     }
     Ok(())
 }

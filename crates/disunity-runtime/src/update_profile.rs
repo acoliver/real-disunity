@@ -95,6 +95,7 @@ impl DisunityHost {
             })
         });
         if let Some((begin, _)) = self.bridge.update_timings {
+            // SAFETY: begin takes a scalar frame id and retains no Rust memory.
             unsafe { begin(frame) };
         }
     }
@@ -102,6 +103,7 @@ impl DisunityHost {
     /// Emits all buffered update timings after the update has returned.
     pub fn report_update_timings(&self) -> Result<(), HostError> {
         if let Some((_, end)) = self.bridge.update_timings {
+            // SAFETY: end is a bound no-argument managed bridge function.
             unsafe { end() };
         }
         if let Some(UpdateProfile {
@@ -146,11 +148,13 @@ impl DisunityHost {
         let world = self.world.ok_or(HostError::NoWorld)?;
         let mut profile = AdvanceTimings::current();
         let mut work = DisunityAdvance::default();
+        // SAFETY: work is one writable scheduler result retained only for this call.
         let mut result = profile.run(Phase::Scheduler, || unsafe {
             crate::ffi::scheduling::disunity_world_advance(world, numerator, denominator, &mut work)
         });
         let mut failure = None;
         while result.code == 0 && work.kind == 1 {
+            // SAFETY: script/message are scalar identifiers in this synchronous callback.
             let code = profile.run(Phase::Dispatch, || unsafe {
                 (self.bridge.dispatch)(work.script, work.message)
             });
@@ -169,6 +173,7 @@ impl DisunityHost {
                 break;
             }
             let length = u32::try_from(message.len()).map_err(|_| HostError::Abi(2))?;
+            // SAFETY: message owns its bytes through the call; empty text may use its non-null dangling pointer at length zero.
             result = profile.run(Phase::Resume, || unsafe {
                 crate::ffi::scheduling::disunity_world_resume(
                     world,

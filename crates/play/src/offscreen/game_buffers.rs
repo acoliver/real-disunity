@@ -85,7 +85,7 @@ impl GpuBuffers {
             if found.handles.contains_key(&id) {
                 continue;
             }
-            match self.upload(runtime, snapshot, id) {
+            match self.upload(runtime, snapshot, id, false) {
                 Ok(handle) => {
                     found.handles.insert(id, handle);
                 }
@@ -101,6 +101,7 @@ impl GpuBuffers {
         runtime: &mut ProgramRuntime,
         snapshot: &GraphicsSnapshot,
         id: ComputeBufferId,
+        writable: bool,
     ) -> Result<BufferHandle, &'static str> {
         let Some(buffer) = snapshot.compute_buffers.get(&id) else {
             self.retire_destroyed(runtime, id);
@@ -122,6 +123,12 @@ impl GpuBuffers {
                     held.generation = Some(buffer.generation);
                 }
                 held.last_used = self.update;
+                if writable {
+                    // Even a partially submitted flush may have written this buffer. If the
+                    // readback fails or differs from the snapshot, the next update must start
+                    // from authoritative CPU bytes.
+                    held.generation = None;
+                }
                 return Ok(held.handle);
             }
             // Runtime retirement keeps the allocation until the completion watermark covers
@@ -143,7 +150,7 @@ impl GpuBuffers {
             Held {
                 handle,
                 capacity: buffer.contents.len(),
-                generation: Some(buffer.generation),
+                generation: (!writable).then_some(buffer.generation),
                 last_used: self.update,
             },
         );
@@ -159,13 +166,9 @@ impl GpuBuffers {
         id: ComputeBufferId,
         writable: bool,
     ) -> Result<BufferHandle, &'static str> {
-        let handle = self.upload(runtime, snapshot, id)?;
+        let handle = self.upload(runtime, snapshot, id, writable)?;
         if writable {
             self.dispatched.insert(id);
-            // Even a partially submitted flush may have written this buffer. If the readback
-            // fails or differs from the snapshot, the next update must start from authoritative
-            // CPU bytes.
-            self.held.get_mut(&id).unwrap().generation = None;
         }
         Ok(handle)
     }
@@ -175,8 +178,18 @@ impl GpuBuffers {
         self.dispatched.iter().map(|id| (*id, self.held[id].handle))
     }
 
-    pub(super) fn confirm_unchanged(&mut self, id: ComputeBufferId, generation: u64) {
-        self.held.get_mut(&id).unwrap().generation = Some(generation);
+    pub(super) fn confirm_unchanged(
+        &mut self,
+        id: ComputeBufferId,
+        generation: u64,
+    ) -> Result<(), worldrunner_render_program::error::ProgramError> {
+        let held = self.held.get_mut(&id).ok_or(
+            worldrunner_render_program::error::ProgramError::InvalidAllocation(
+                "compute buffer missing after readback",
+            ),
+        )?;
+        held.generation = Some(generation);
+        Ok(())
     }
 
     pub(super) fn release_constants(&mut self, runtime: &mut ProgramRuntime) {
@@ -187,5 +200,21 @@ impl GpuBuffers {
     #[cfg(test)]
     pub(super) fn handle(&self, id: ComputeBufferId) -> Option<BufferHandle> {
         Some(self.held.get(&id)?.handle)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GpuBuffers;
+    use worldrunner_world_simulation::graphics::ComputeBufferId;
+
+    #[test]
+    fn confirming_an_unheld_buffer_returns_an_error() {
+        let mut buffers = GpuBuffers::default();
+        assert!(
+            buffers
+                .confirm_unchanged(ComputeBufferId::from_bits(1), 0)
+                .is_err()
+        );
     }
 }

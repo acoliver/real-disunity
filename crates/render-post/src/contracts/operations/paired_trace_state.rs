@@ -129,7 +129,10 @@ impl TraceState {
             self.fail();
             return Err(());
         }
-        let active = self.active.last_mut().expect("validated active invocation");
+        let Some(active) = self.active.last_mut() else {
+            self.fail();
+            return Err(());
+        };
         let Some(next_ordinal) = active.next_ordinal.checked_add(1) else {
             self.fail();
             return Err(());

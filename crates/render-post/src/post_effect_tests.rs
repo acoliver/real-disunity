@@ -245,6 +245,26 @@ fn gpu_fixed_capture_exposure_ignores_metered_scene() {
         assert_eq!(&raw[..4], &0.5_f32.to_le_bytes());
     }
 }
+
+fn assert_bloom_energy(values: &[f64]) {
+    assert!(values.iter().filter(|&&v| v > 0.0).count() > 40);
+    let energy: f64 = values.iter().sum();
+    assert!((energy - 16.0).abs() < 16.0 * 5.0 / 1024.0, "{energy}");
+}
+
+fn assert_overflow_energy(raw: &[u8]) {
+    for channel in 0..3 {
+        let overflow_energy: f64 = raw
+            .chunks_exact(8)
+            .map(|p| crate::tone_map_gpu_tests::half(&p[2 * channel..2 * channel + 2]))
+            .sum();
+        assert!(
+            (overflow_energy - 65_504.0).abs() < 65_504.0 * 5.0 / 1024.0,
+            "channel {channel}: {overflow_energy}"
+        );
+    }
+}
+
 #[test]
 fn gpu_bloom_spreads_energy_and_saturates_positive_overflow() {
     let (device, queue) = crate::gpu_tests::gpu();
@@ -282,9 +302,7 @@ fn gpu_bloom_spreads_energy_and_saturates_positive_overflow() {
         .chunks_exact(8)
         .map(|p| crate::tone_map_gpu_tests::half(&p[..2]))
         .collect();
-    assert!(values.iter().filter(|&&v| v > 0.0).count() > 40);
-    let energy: f64 = values.iter().sum();
-    assert!((energy - 16.0).abs() < 16.0 * 5.0 / 1024.0, "{energy}");
+    assert_bloom_energy(&values);
     step(
         &device,
         &queue,
@@ -301,16 +319,7 @@ fn gpu_bloom_spreads_energy_and_saturates_positive_overflow() {
     .unwrap()
     .read(&device, &crate::test_authority(&queue), bloom)
     .unwrap();
-    for channel in 0..3 {
-        let overflow_energy: f64 = raw
-            .chunks_exact(8)
-            .map(|p| crate::tone_map_gpu_tests::half(&p[2 * channel..2 * channel + 2]))
-            .sum();
-        assert!(
-            (overflow_energy - 65_504.0).abs() < 65_504.0 * 5.0 / 1024.0,
-            "channel {channel}: {overflow_energy}"
-        );
-    }
+    assert_overflow_energy(&raw);
 }
 /// The tone stage stores the FXAA input as `Rgba16Float`, so a flat region differs from the
 /// unfiltered 8-bit output only by that store. Vulkan lets the float conversion round either

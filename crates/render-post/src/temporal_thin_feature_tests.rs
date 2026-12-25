@@ -83,8 +83,12 @@ fn hdr(v: f64) -> f64 {
 /// Frame `index` of a pan at `speed` canvas pixels per frame with the lines at `gain`.
 fn frame(rig: &SceneRig, index: u64, valid: bool, speed: f64, gain: f32) {
     let pan = speed * f64::from(u32::try_from(index).unwrap());
-    #[expect(clippy::cast_possible_truncation, reason = "the GPU block is f32")]
-    let tail = [pan as f32, speed as f32, gain, 0.0];
+    let tail = [
+        crate::taa::narrow(pan),
+        crate::taa::narrow(speed),
+        gain,
+        0.0,
+    ];
     rig.frame(index, valid, (tail, None));
 }
 
@@ -319,8 +323,12 @@ fn scaled_error(rig: &SceneRig, fixture: &Fixture, speed: f64, ev: f64) -> (f64,
     let (mut sum, mut sane) = (0.0, true);
     for index in 0..total {
         let pan = pan_of(speed, index);
-        #[expect(clippy::cast_possible_truncation, reason = "the GPU block is f32")]
-        let tail = [pan as f32, speed as f32, 1.0, ev as f32];
+        let tail = [
+            crate::taa::narrow(pan),
+            crate::taa::narrow(speed),
+            1.0,
+            crate::taa::narrow(ev),
+        ];
         rig.frame(index, index > 0, (tail, None));
         if index >= first {
             let image = rig.image();
@@ -443,8 +451,7 @@ fn after_shading_change(rig: &SceneRig, fixture: &Fixture, ev: f64) -> [f64; 2] 
     let scale = ev.exp2();
     truth.truth.iter_mut().for_each(|t| *t *= scale);
     [0, 1].map(|k| {
-        #[expect(clippy::cast_possible_truncation, reason = "the GPU block is f32")]
-        let tail = [0.0, 0.0, 1.0, ev as f32];
+        let tail = [0.0, 0.0, 1.0, crate::taa::narrow(ev)];
         rig.frame(warm + k, true, (tail, None));
         truth.error(&rig.image(), display)
     })

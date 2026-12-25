@@ -51,6 +51,7 @@ pub unsafe extern "C" fn disunity_presentation_screen(
         s.ui_presentation = Some(ui.presentation.clone());
         s.lights = lights;
         s.render_shadows = render_shadows;
+        // SAFETY: `output` is writable for one presentation header, as checked above.
         unsafe { *output = header };
         Ok(())
     })

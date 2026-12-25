@@ -163,6 +163,24 @@ impl ResourceKind {
         }
     }
 
+    /// Returns this texture kind with float sampling made unfilterable. Other resource kinds
+    /// are unchanged.
+    #[must_use]
+    pub fn unfilterable(self) -> Self {
+        match self {
+            Self::Texture {
+                dimension,
+                sample: wgpu::TextureSampleType::Float { .. },
+                multisampled,
+            } => Self::Texture {
+                dimension,
+                sample: wgpu::TextureSampleType::Float { filterable: false },
+                multisampled,
+            },
+            other => other,
+        }
+    }
+
     /// Whether `ty`, read from a shader, is the same kind of resource, or one this declaration
     /// narrows (see [`narrows`](Self::narrows)). Buffer sizes are bounds rather than part of the
     /// kind.

@@ -8,7 +8,7 @@ use glam::DVec3;
 use rapier3d_f64::na::{Point3, Vector3};
 use rapier3d_f64::parry::bounding_volume::Aabb;
 use rapier3d_f64::prelude::{
-    Collider, ColliderBuilder, ColliderSet, QueryFilter, QueryPipeline, Ray, RigidBodySet,
+    ColliderBuilder, ColliderHandle, ColliderSet, QueryFilter, QueryPipeline, Ray, RigidBodySet,
 };
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
@@ -64,7 +64,7 @@ impl QueryService for RapierQueries {
             true,
             QueryFilter::default(),
             |handle, hit| {
-                fold_hit(&mut nearest, &set.colliders[handle], hit.time_of_impact);
+                fold_hit(&mut nearest, handle, hit.time_of_impact);
                 true
             },
         );
@@ -92,13 +92,13 @@ impl RapierQueries {
         let set = &self.groups[&group];
         let ray = Ray::new(point(segment.start), vector(segment.delta));
         let mut nearest = None;
-        for (_, collider) in set.colliders.iter() {
+        for (handle, collider) in set.colliders.iter() {
             if let Some(hit) =
                 collider
                     .shape()
                     .cast_ray_and_get_normal(collider.position(), &ray, 1.0, true)
             {
-                fold_hit(&mut nearest, collider, hit.time_of_impact);
+                fold_hit(&mut nearest, handle, hit.time_of_impact);
             }
         }
         set.hit(nearest)
@@ -107,12 +107,12 @@ impl RapierQueries {
 
 /// Folds one reported hit into the running nearest `(fraction, index)`. Rapier also reports a
 /// hit at exactly `max_toi`; the segment's end is excluded.
-fn fold_hit(nearest: &mut Option<(f64, usize)>, collider: &Collider, time: f64) {
+fn fold_hit(nearest: &mut Option<(f64, usize)>, handle: ColliderHandle, time: f64) {
     if time >= 1.0 {
         return;
     }
-    let index = usize::try_from(collider.user_data).expect("user_data holds the collider's index");
-    let candidate = (canonical_zero(time), index);
+    let (index, _) = handle.into_raw_parts();
+    let candidate = (canonical_zero(time), index as usize);
     if nearest.is_none_or(|best| precedes(candidate, best)) {
         *nearest = Some(candidate);
     }
@@ -167,18 +167,18 @@ fn node_aabb(shape: &Box3) -> Aabb {
 }
 
 /// A fresh collider set filled in argument order, so every handle and the BVH depend only on
-/// the group's contents and order. Each collider's `user_data` is its index in the group, and
-/// the BVH is built from the conservative node boxes rather than Rapier's own.
+/// the group's contents and order. A set that never removes a collider numbers its handles
+/// from zero in insertion order, so a handle's index is the collider's index in the group. The BVH
+/// is built from the conservative node boxes rather than Rapier's own.
 fn build_group(colliders: Vec<ColliderDesc>) -> GroupSet {
     let mut set = ColliderSet::new();
     let mut ids = Vec::with_capacity(colliders.len());
     let mut leaves = Vec::with_capacity(colliders.len());
-    for (index, desc) in colliders.into_iter().enumerate() {
+    for desc in colliders {
         let half = desc.shape.half_extents;
         let handle = set.insert(
             ColliderBuilder::cuboid(half.x, half.y, half.z)
                 .translation(vector(desc.shape.center))
-                .user_data(u128::try_from(index).expect("a group's index fits in u128"))
                 .build(),
         );
         leaves.push((handle, node_aabb(&desc.shape)));

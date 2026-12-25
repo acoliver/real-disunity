@@ -26,7 +26,7 @@ fn ready_script(world: &mut World, type_name: &str) -> (ObjectHandle, ComponentH
 fn start_all(world: &mut World) {
     for task in world.phase_tasks(ScriptMessage::Start) {
         if let crate::timeline::Task::Work(LifecycleWork { script, .. }) = task {
-            world.lifecycle.mark_started(script);
+            world.lifecycle.mark_started(script).unwrap();
         }
     }
 }
@@ -56,7 +56,7 @@ fn a_script_waiting_for_start_with_no_per_frame_messages_starts_in_the_next_phas
         queued_scripts(&mut world, ScriptMessage::FixedUpdate),
         vec![(script, ScriptMessage::Start)]
     );
-    world.lifecycle.mark_started(script);
+    world.lifecycle.mark_started(script).unwrap();
     for message in &MESSAGES[..4] {
         assert!(
             queued_scripts(&mut world, *message).is_empty(),

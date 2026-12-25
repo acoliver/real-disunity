@@ -1,5 +1,6 @@
 //! A synthetic outdoor scene: hilly terrain, a few thousand instanced props over a few dozen
 //! materials, and a sun with three camera-split shadow cascades. No game assets are involved.
+use crate::Failure;
 use worldrunner_render_plan::{
     MaterialHandle, MeshHandle, RenderScene, SceneAlphaMode, SceneAmbient, SceneAntiAlias,
     SceneBloom, SceneCamera, SceneColor, SceneColorGrading, SceneDirection, SceneEffects,
@@ -11,8 +12,8 @@ use worldrunner_render_plan::{
 };
 
 const MICRO: i64 = 1_000_000;
-const MESH_COUNT: usize = 24;
-const PROP_MATERIALS: usize = 40;
+const MESH_COUNT: u32 = 24;
+const PROP_MATERIALS: u32 = 40;
 const TERRAIN_SAMPLES: u32 = 129;
 const TERRAIN_SPACING_MM: i64 = 2_000;
 
@@ -41,20 +42,20 @@ impl Stream {
     pub fn new(seed: u64) -> Self {
         Self(seed)
     }
-    fn next(&mut self) -> u64 {
+    /// The top 31 bits of the next state.
+    fn next(&mut self) -> u32 {
         self.0 = self
             .0
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
-        self.0 >> 33
+        let [a, b, c, d, ..] = (self.0 >> 33).to_le_bytes();
+        u32::from_le_bytes([a, b, c, d])
     }
-    pub fn below(&mut self, count: usize) -> u32 {
-        let count = u64::try_from(count).expect("small count");
-        u32::try_from(self.next() % count).expect("below a small count")
+    pub fn below(&mut self, count: u32) -> u32 {
+        self.next() % count
     }
     pub fn range(&mut self, low: i64, high: i64) -> i64 {
-        let span = u64::try_from(high - low).expect("ordered bounds");
-        low + i64::try_from(self.next() % span).expect("below the span")
+        low + i64::from(self.next()) % (high - low)
     }
 }
 
@@ -81,7 +82,7 @@ pub const CIRCLE: [(i64, i64); 16] = [
 /// A tapering prism with counter-clockwise outward faces: `rings` bands of `segments` quads.
 fn prism(
     rings: u32,
-    segments: usize,
+    segments: u32,
     radius_mm: i64,
     height_mm: i64,
 ) -> (Vec<SceneVertex>, Vec<u32>) {
@@ -91,7 +92,7 @@ fn prism(
         let remaining = i64::from(rings + 1 - ring);
         let radius = radius_mm * remaining / i64::from(rings + 1);
         for segment in 0..=segments {
-            let (cosine, sine) = CIRCLE[segment % segments * (16 / segments)];
+            let (cosine, sine) = CIRCLE[(segment % segments * (16 / segments)) as usize];
             vertices.push(SceneVertex {
                 tangent_micro: None,
                 position_millimeters: [
@@ -101,14 +102,12 @@ fn prism(
                 ],
                 normal_micro: [cosine, sine, 0],
                 texcoord_micro: [
-                    MICRO * i64::try_from(segment).expect("small")
-                        / i64::try_from(segments).expect("small"),
+                    MICRO * i64::from(segment) / i64::from(segments),
                     MICRO * i64::from(ring) / i64::from(rings),
                 ],
             });
         }
     }
-    let stride = u32::try_from(stride).expect("small");
     let mut indices = Vec::new();
     for ring in 0..rings {
         for segment in 0..stride - 1 {
@@ -120,11 +119,11 @@ fn prism(
     (vertices, indices)
 }
 
-fn mesh(index: usize) -> Result<SceneMesh, SceneValidationError> {
-    let step = i64::try_from(index).expect("small");
+fn mesh(index: u32) -> Result<SceneMesh, SceneValidationError> {
+    let step = i64::from(index);
     let (radius, height) = (500 + 120 * (step % 5), 1_500 + 400 * (step % 4));
-    let segments = [8, 16, 16, 8][index % 4];
-    let rings = 2 + u32::try_from(index % 7).expect("small");
+    let segments = [8, 16, 16, 8][(index % 4) as usize];
+    let rings = 2 + index % 7;
     let level = |level, rings, segments| {
         let (vertices, indices) = prism(rings, segments, radius, height);
         SceneMeshLod::new(level, vertices, indices, None)
@@ -135,9 +134,10 @@ fn mesh(index: usize) -> Result<SceneMesh, SceneValidationError> {
     )
 }
 
-fn texture(index: usize) -> SceneTexture {
-    let tint = |channel: usize| {
-        u8::try_from((index * (37 + channel * 29) + 40) % 200 + 40).expect("bounded")
+fn texture(index: u32) -> SceneTexture {
+    let tint = |channel: u32| {
+        let [level, ..] = ((index * (37 + channel * 29) + 40) % 200 + 40).to_le_bytes();
+        level
     };
     let texels = (0..64_u8)
         .flat_map(|texel| {
@@ -170,15 +170,15 @@ fn map(bytes: [u8; 4]) -> SceneTexture {
     }
 }
 
-fn material(index: usize) -> Result<SceneMaterial, SceneValidationError> {
+fn material(index: u32) -> Result<SceneMaterial, SceneValidationError> {
     let masked = index % 10 == 9;
     SceneMaterial::new(SceneMaterialParts {
-        albedo: TextureHandle::from_raw(u32::try_from(index).expect("small")),
+        albedo: TextureHandle::from_raw(index),
         normal: None,
         roughness_metallic: None,
         ambient_occlusion: None,
         self_illumination: None,
-        roughness_micro: 300_000 + u32::try_from(index % 7).expect("small") * 100_000,
+        roughness_micro: 300_000 + index % 7 * 100_000,
         metalness_micro: 0,
         alpha_mode: if masked {
             SceneAlphaMode::Mask {
@@ -211,34 +211,32 @@ fn resources() -> Result<SceneResources, SceneValidationError> {
     SceneResources::new(textures, materials)
 }
 
-fn terrain() -> Result<SceneTerrain, SceneValidationError> {
+fn terrain() -> Result<SceneTerrain, Failure> {
     let half = i64::from(TERRAIN_SAMPLES / 2) * TERRAIN_SPACING_MM;
-    let heights = (0..TERRAIN_SAMPLES)
+    let heights: Vec<i32> = (0..TERRAIN_SAMPLES)
         .flat_map(|row| {
             (0..TERRAIN_SAMPLES).map(move |column| {
                 let east = i64::from(column) * TERRAIN_SPACING_MM - half;
                 let north = i64::from(row) * TERRAIN_SPACING_MM - half;
-                i32::try_from(ground_height(east, north)).expect("bounded")
+                i32::try_from(ground_height(east, north))
             })
         })
-        .collect();
-    SceneTerrain::new(SceneTerrainParts {
+        .collect::<Result<_, _>>()?;
+    let terrain = SceneTerrain::new(SceneTerrainParts {
         columns: TERRAIN_SAMPLES,
         rows: TERRAIN_SAMPLES,
         origin_east_millimeters: -half,
         origin_north_millimeters: -half,
-        sample_spacing_millimeters: u32::try_from(TERRAIN_SPACING_MM).expect("positive"),
+        sample_spacing_millimeters: u32::try_from(TERRAIN_SPACING_MM)?,
+        surface_indices: vec![0; heights.len()],
         heights_millimeters: heights,
-        surface_indices: vec![
-            0;
-            usize::try_from(TERRAIN_SAMPLES * TERRAIN_SAMPLES).expect("small")
-        ],
         surfaces: vec![SceneTerrainSurface::new(
-            MaterialHandle::from_raw(u32::try_from(PROP_MATERIALS).expect("small")),
+            MaterialHandle::from_raw(PROP_MATERIALS),
             SceneTerrainAppearance::NEUTRAL,
         )],
         lod_policy: TerrainLodPolicy::FullResolution,
-    })
+    })?;
+    Ok(terrain)
 }
 
 /// A prop standing on the ground at `east`, `north` with a random heading and size, whose mesh
@@ -247,20 +245,19 @@ fn prop(
     stream: &mut Stream,
     (east, north): (i64, i64),
     choose: impl FnOnce(&mut Stream) -> (u32, u32),
-) -> SceneObject {
-    let (w, z) = CIRCLE[usize::try_from(stream.range(0, 8)).expect("small")];
+) -> Result<SceneObject, SceneValidationError> {
+    let (w, z) = CIRCLE[stream.below(8) as usize];
     let transform = SceneTransform::from_rotation_scale(
         [east, north, ground_height(east, north)],
         SceneRotation { x: 0, y: 0, z, w },
         stream.range(700_000, 1_400_000),
-    )
-    .unwrap();
+    )?;
     let (mesh, material) = choose(stream);
-    SceneObject::new(
+    Ok(SceneObject::new(
         transform,
         MeshHandle::from_raw(mesh),
         MaterialHandle::from_raw(material),
-    )
+    ))
 }
 
 /// Half the side of the square of terrain the props stand on, in millimetres.
@@ -268,7 +265,7 @@ fn half_extent() -> i64 {
     i64::from(TERRAIN_SAMPLES / 2 - 4) * TERRAIN_SPACING_MM
 }
 
-fn objects(count: usize, clutter: usize) -> Vec<SceneObject> {
+fn objects(count: usize, clutter: usize) -> Result<Vec<SceneObject>, SceneValidationError> {
     let mut stream = Stream::new(0x5eed);
     let half = half_extent();
     let props = (0..count).map(|_| {
@@ -290,10 +287,10 @@ fn objects(count: usize, clutter: usize) -> Vec<SceneObject> {
 
 /// How many kinds of clutter there are. Each kind is one mesh with one material, so clutter
 /// fills a few large instance batches, as streamed grass and debris do.
-const CLUTTER_KINDS: usize = 8;
+const CLUTTER_KINDS: u32 = 8;
 
 /// A piece of clutter of a random kind at `at`.
-pub fn clutter(stream: &mut Stream, at: (i64, i64)) -> SceneObject {
+pub fn clutter(stream: &mut Stream, at: (i64, i64)) -> Result<SceneObject, SceneValidationError> {
     prop(stream, at, |stream| {
         let kind = stream.below(CLUTTER_KINDS);
         (kind, kind * 5)
@@ -301,7 +298,11 @@ pub fn clutter(stream: &mut Stream, at: (i64, i64)) -> SceneObject {
 }
 
 /// Clutter `radius` millimetres around `center` at most, clamped to the terrain.
-pub fn clutter_near(stream: &mut Stream, center: (i64, i64), radius: i64) -> SceneObject {
+pub fn clutter_near(
+    stream: &mut Stream,
+    center: (i64, i64),
+    radius: i64,
+) -> Result<SceneObject, SceneValidationError> {
     let half = half_extent();
     let at = (
         (center.0 + stream.range(-radius, radius)).clamp(-half, half),
@@ -358,12 +359,13 @@ pub fn effects() -> Result<SceneEffects, SceneValidationError> {
     })
 }
 
-pub fn scene(object_count: usize, clutter: usize) -> Result<RenderScene, SceneValidationError> {
+pub fn scene(object_count: usize, clutter: usize) -> Result<RenderScene, Failure> {
     let meshes = (0..MESH_COUNT).map(mesh).collect::<Result<Vec<_>, _>>()?;
-    RenderScene::new(SceneParts {
+    let scene = RenderScene::new(SceneParts {
         resources: resources()?,
-        geometry: SceneGeometry::new(meshes, objects(object_count, clutter))?,
+        geometry: SceneGeometry::new(meshes, objects(object_count, clutter)?)?,
         terrain: Some(terrain()?),
         effects: Some(effects()?),
-    })
+    })?;
+    Ok(scene)
 }

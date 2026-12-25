@@ -2,7 +2,9 @@
 use super::{GpuContext, Presentation, Resident};
 use crate::retained::resource_edits::PreparedEdit;
 use crate::{RetainedUpdate, ViewerError};
-use worldrunner_render_scene::draw::SceneGpu;
+use std::sync::Arc;
+use worldrunner_render_gpu::configuration::AllocationReservation;
+use worldrunner_render_scene::draw::{ResourceReservations, SceneGpu};
 use worldrunner_render_scene::renderer::ScenePipelines;
 
 impl Resident {
@@ -15,11 +17,11 @@ impl Resident {
     }
 }
 
-fn admit(
+pub(super) fn admit(
     context: &GpuContext,
     presentation: &mut Presentation,
     edit: &PreparedEdit,
-) -> Result<worldrunner_render_gpu::configuration::AllocationReservation, ViewerError> {
+) -> Result<ResourceReservations, ViewerError> {
     if !context
         .device()
         .features()
@@ -31,38 +33,34 @@ fn admit(
     }
     Ok(presentation
         .scheduler
-        .reserve(context, edit.allocations(), None)?)
+        .reserve_resources(context, edit.allocations(), None)?)
 }
 
-/// Reserves the edit's storage against the presentation budget before uploading it.
-pub(super) fn publish(
+/// Uploads an edit after its storage has been admitted. Admission may be retried before this call,
+/// but an upload is never repeated. Returns the reservations of the replaced storage, which the
+/// caller holds until the device has finished with it.
+pub(super) fn publish_admitted(
     context: &GpuContext,
     resident: &mut Resident,
-    presentation: &mut Presentation,
     pending: &mut Option<PreparedEdit>,
     update: &RetainedUpdate,
-) -> Result<(), ViewerError> {
-    let edit = pending.as_ref().expect("prepared resource edit");
-    let reservation = admit(context, presentation, edit)?;
+    reservation: ResourceReservations,
+) -> Result<Vec<Arc<AllocationReservation>>, ViewerError> {
     let edit = pending.take().expect("admitted resource edit");
     let (gpu, pipelines) = resident.scene_and_pipelines_mut();
     let (device, authority) = (context.device(), context.submission());
     match (edit, update) {
         (PreparedEdit::Append(prepared), RetainedUpdate::AppendResources(source)) => {
             gpu.append_prepared(device, authority, pipelines, prepared, source)?;
+            gpu.retain_append_reservation(reservation);
+            Ok(Vec::new())
         }
-        (PreparedEdit::Texture(replacement), _) => {
-            gpu.replace_texture_prepared(device, authority, pipelines, &replacement)?;
+        (PreparedEdit::Replace(replacements), RetainedUpdate::ReplaceResources(_)) => {
+            gpu.replace_resources_prepared(device, authority, pipelines, &replacements)?;
+            Ok(gpu.exchange_replaced_reservations(&replacements, reservation))
         }
-        (PreparedEdit::Mesh(replacement), _) => {
-            gpu.replace_mesh_prepared(device, replacement)?;
-        }
-        (PreparedEdit::Append(_), _) => {
-            return Err(ViewerError::Driver(
-                "an appended resource edit lost its update".into(),
-            ));
-        }
+        _ => Err(ViewerError::Driver(
+            "a prepared resource edit lost its update".into(),
+        )),
     }
-    gpu.retain_append_reservation(reservation);
-    Ok(())
 }

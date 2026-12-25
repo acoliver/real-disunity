@@ -391,7 +391,7 @@ impl ProgramRuntime {
                 .collect::<Vec<_>>(),
         );
         let key = key.finish();
-        if let Some(known) = self.lock_set_layouts().get(&key).filter(|_| false) {
+        if let Some(known) = self.lock_set_layouts().get(&key) {
             return Ok(Some((known.clone(), key)));
         }
         let group = self.guarded(|| {
@@ -401,6 +401,7 @@ impl ProgramRuntime {
                     entries: &entries,
                 })
         })?;
+        self.counters.set_layout_built();
         let shared = self.lock_set_layouts().entry(key).or_insert(group).clone();
         Ok(Some((shared, key)))
     }

@@ -12,6 +12,18 @@ pub(super) enum OptionalModule {
     Force,
 }
 
+fn unweighted_key(time: f32, value: f32, in_slope: f32, out_slope: f32) -> Key {
+    Key {
+        time,
+        value,
+        in_slope,
+        out_slope,
+        weighted_mode: 0,
+        in_weight: 0.0,
+        out_weight: 0.0,
+    }
+}
+
 pub(super) struct SystemSpec {
     pub(super) bursts: Vec<BurstSpec>,
     pub(super) first_refs: Vec<PPtr>,
@@ -119,12 +131,12 @@ pub(super) fn write_size(w: &mut ObjectWriter) {
             1.0,
             1.0,
             vec![
-                key(0.0, 1.0, 0.0, 0.0, 0, 0.0, 0.0),
-                key(1.0, 0.0, -2.0, -2.0, 0, 0.0, 0.0),
+                unweighted_key(0.0, 1.0, 0.0, 0.0),
+                unweighted_key(1.0, 0.0, -2.0, -2.0),
             ],
             vec![
-                key(0.0, 0.0, 0.0, 1.0, 0, 0.0, 0.0),
-                key(1.0, 1.0, 1.0, 0.0, 0, 0.0, 0.0),
+                unweighted_key(0.0, 0.0, 0.0, 1.0),
+                unweighted_key(1.0, 1.0, 1.0, 0.0),
             ],
         ),
     );
@@ -135,8 +147,8 @@ pub(super) fn write_size(w: &mut ObjectWriter) {
             1.0,
             1.0,
             vec![
-                key(0.0, 0.0, 0.0, 1.0, 0, 0.0, 0.0),
-                key(1.0, 1.0, 1.0, 0.0, 0, 0.0, 0.0),
+                unweighted_key(0.0, 0.0, 0.0, 1.0),
+                unweighted_key(1.0, 1.0, 1.0, 0.0),
             ],
             Vec::new(),
         ),
@@ -148,8 +160,8 @@ pub(super) fn write_size(w: &mut ObjectWriter) {
             1.0,
             1.0,
             vec![
-                key(0.0, 0.0, 0.0, 1.0, 0, 0.0, 0.0),
-                key(1.0, 1.0, 1.0, 0.0, 0, 0.0, 0.0),
+                unweighted_key(0.0, 0.0, 0.0, 1.0),
+                unweighted_key(1.0, 1.0, 1.0, 0.0),
             ],
             Vec::new(),
         ),
@@ -188,8 +200,8 @@ pub(super) fn write_texture_sheet(w: &mut ObjectWriter) {
             0.9999,
             0.9999,
             vec![
-                key(0.0, 0.0, 0.0, 1.0, 0, 0.0, 0.0),
-                key(1.0, 1.0, 1.0, 0.0, 0, 0.0, 0.0),
+                unweighted_key(0.0, 0.0, 0.0, 1.0),
+                unweighted_key(1.0, 1.0, 1.0, 0.0),
             ],
             Vec::new(),
         ),
@@ -264,8 +276,8 @@ pub(super) fn write_noise(w: &mut ObjectWriter) {
                 1.0,
                 1.0,
                 vec![
-                    key(0.0, -1.0, 0.0, 2.0, 0, 0.0, 0.0),
-                    key(1.0, 1.0, 2.0, 0.0, 0, 0.0, 0.0),
+                    unweighted_key(0.0, -1.0, 0.0, 2.0),
+                    unweighted_key(1.0, 1.0, 2.0, 0.0),
                 ],
                 Vec::new(),
             ),

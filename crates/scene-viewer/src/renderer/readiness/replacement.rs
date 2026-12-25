@@ -32,49 +32,42 @@ impl Streaming {
         host: &mut RenderHost,
         viewport: Viewport,
     ) -> Result<(), ViewerError> {
-        let front = host.readiness.queue.front().expect("front replacement");
-        let QueuedUpdate::ReplaceScene(candidate) = &front.update else {
-            unreachable!("front scene replacement")
+        let (front, candidate, scene) = match host.readiness.queue.front() {
+            Some(front) => match (&front.update, front.pick_scene.as_ref()) {
+                (QueuedUpdate::ReplaceScene(candidate), Some(scene)) => (front, candidate, scene),
+                (QueuedUpdate::ReplaceScene(_), None) => {
+                    return Err(ViewerError::Driver(
+                        "replacement scene snapshot missing".into(),
+                    ));
+                }
+                _ => {
+                    return Err(ViewerError::Driver(
+                        "front update is not a scene replacement".into(),
+                    ));
+                }
+            },
+            None => return Err(ViewerError::Driver("front replacement missing".into())),
         };
-        let scene = front
-            .pick_scene
-            .as_ref()
-            .expect("replacement scene snapshot");
         validate_scene_device(context, scene, candidate.frame.shadows)?;
-        let extents = Extents::for_device([viewport.width, viewport.height], context.device())?
-            .expect("active viewport is nonzero");
-        let overlay = host.readiness.overlay.as_ref();
-        let policy = PresentationPolicy {
-            receiver_gradients: receiver_reservation(candidate.frame.shadows),
-            budget: candidate.frame.presentation_budget,
-            capture_pool: CapturePoolPolicy::Fixed(candidate.capture_pool),
-            recipes: true,
-            game: candidate.game.clone(),
-        };
-        let plan = PresentationPlan::new(
-            context,
-            presentation.output_format(),
-            [extents.render, extents.surface],
-            candidate.frame.frame_profile,
-            scene.effects(),
-            &policy,
-            overlay.is_some_and(|overlay| overlay.needs_depth()),
-        )?;
-        plan.settings.validate(context)?;
+        let policy = replacement_policy(&candidate.frame, candidate.capture_pool, &candidate.game);
+        let look = (candidate.frame.frame_profile, &policy);
+        let plan = replacement_plan(context, presentation, host, look, scene, viewport)?;
         let beside = replacement_beside(&plan.settings, &context.device().limits());
         if !self.advance_preparation(context, None, (presentation, beside), front)?
             || host.publication_blocked()
         {
             return Ok(());
         }
-        let pending = self.preparing.as_mut().expect("prepared scene replacement");
+        let Some(pending) = self.preparing.as_mut() else {
+            return Err(ViewerError::Driver(
+                "prepared scene replacement missing".into(),
+            ));
+        };
+        // The prepared scene holds the route whose depth the game may declare.
+        let route = pending.resident.scene_mut().route_handle();
+        plan.settings.validate(context, route.as_ref())?;
         let bindings = stage_scene(context, pending, host, &plan)?;
-        let handles = front
-            .ids
-            .iter()
-            .copied()
-            .zip(pending.resident.scene_mut().instance_handles())
-            .collect();
+        let handles = replacement_handles(front, pending);
         if host.publication_blocked() {
             return Ok(());
         }
@@ -84,15 +77,18 @@ impl Streaming {
             SceneFrameConfiguration {
                 budget: policy.budget.allocation_policy(),
                 environment: bindings,
+                route,
             },
         )?;
-        let pending = self.preparing.take().expect("staged scene");
+        let Some(pending) = self.preparing.take() else {
+            return Err(ViewerError::Driver("staged scene missing".into()));
+        };
         let serial = context.submission().submitted_serial();
         let mut old = std::mem::replace(resident, pending.resident);
         self.carried.add(&old.scene_mut().take_statistics());
         self.retired.push_back((serial, old));
         self.retired_reservations
-            .push_back((serial, vec![pending.transient]));
+            .push_back((serial, vec![std::sync::Arc::new(pending.transient)]));
         self.objects.handles = Some(handles);
         self.shadows = candidate.frame.shadows;
         self.profile = candidate.frame.frame_profile;
@@ -101,6 +97,58 @@ impl Streaming {
         host.publish_front();
         Ok(())
     }
+}
+
+fn replacement_handles(
+    front: &crate::retained::readiness::Preparation,
+    pending: &mut PreparedResident,
+) -> std::collections::BTreeMap<crate::ObjectId, worldrunner_render_scene::draw::InstanceHandle> {
+    front
+        .ids
+        .iter()
+        .copied()
+        .zip(pending.resident.scene_mut().instance_handles())
+        .collect()
+}
+
+fn replacement_policy(
+    frame: &crate::FrameSettings,
+    capture_pool: u64,
+    game: &crate::GameRendering,
+) -> PresentationPolicy {
+    PresentationPolicy {
+        receiver_gradients: receiver_reservation(frame.shadows),
+        budget: frame.presentation_budget,
+        capture_pool: CapturePoolPolicy::Fixed(capture_pool),
+        recipes: true,
+        game: game.clone(),
+    }
+}
+
+fn replacement_plan(
+    context: &GpuContext,
+    presentation: &Presentation,
+    host: &RenderHost,
+    (profile, policy): (crate::FrameProfile, &PresentationPolicy),
+    scene: &worldrunner_render_plan::RenderScene,
+    viewport: Viewport,
+) -> Result<PresentationPlan, ViewerError> {
+    let Some(extents) = Extents::for_device([viewport.width, viewport.height], context.device())?
+    else {
+        return Err(ViewerError::InvalidOptions(
+            "replacement viewport must be nonzero",
+        ));
+    };
+    let overlay = host.readiness.overlay.as_ref();
+    PresentationPlan::new(
+        context,
+        presentation.output_format(),
+        [extents.render, extents.surface],
+        profile,
+        scene.effects(),
+        policy,
+        overlay.is_some_and(|overlay| overlay.needs_depth()),
+    )
 }
 
 fn stage_scene(

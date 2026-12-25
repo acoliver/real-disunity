@@ -8,9 +8,14 @@ pub(in crate::ui) enum PointerEdit {
     Drag,
 }
 impl UiTextField {
-    pub(in crate::ui) fn pointer(&mut self, x: f32, width: f32, edit: PointerEdit) {
+    pub(in crate::ui) fn pointer(
+        &mut self,
+        x: f32,
+        width: f32,
+        edit: PointerEdit,
+    ) -> Result<(), super::UiError> {
         self.cancel_preedit();
-        let positions = self.metrics.positions(self.value());
+        let positions = self.metrics.positions(self.value())?;
         let mut offset = self.metrics.reveal(&positions, self.cursor, width);
         if matches!(edit, PointerEdit::Drag) {
             let outside = x - x.clamp(0., width);
@@ -19,18 +24,24 @@ impl UiTextField {
             self.metrics.offset.set(offset);
         }
         let target = x + offset;
-        self.cursor = positions
-            .iter()
-            .enumerate()
-            .min_by(|a, b| (*a.1 - target).abs().total_cmp(&(*b.1 - target).abs()))
-            .expect("line contains the initial boundary")
-            .0;
+        self.cursor = (1..positions.len()).fold(0, |nearest, candidate| {
+            if (positions[candidate] - target)
+                .abs()
+                .total_cmp(&(positions[nearest] - target).abs())
+                .is_lt()
+            {
+                candidate
+            } else {
+                nearest
+            }
+        });
         match edit {
             PointerEdit::Place => self.anchor = self.cursor,
             PointerEdit::Word => self.select_word(),
             PointerEdit::Extend | PointerEdit::Drag => {}
         }
         self.metrics.reveal(&positions, self.cursor, width);
+        Ok(())
     }
     fn select_word(&mut self) {
         if self.value().is_empty() {

@@ -140,9 +140,18 @@ pub use game::LevelAccess;
 pub use game::MAX_WINDOW_SLOTS;
 pub use game::OcclusionDepth;
 pub use game::OpaqueBoxCopy;
+pub use game::PageArrays;
+pub use game::PageArraysDescription;
+pub use game::PageArraysError;
+pub use game::PagePlan;
+pub use game::PageRequest;
+pub use game::PageState;
+pub use game::PageWork;
+pub use game::PageWrite;
 pub use game::PassTarget;
 pub use game::PostWaterDepth;
 pub use game::ReadyDraw;
+pub use game::RouteHandle;
 pub use game::SampledMatch;
 pub use game::SceneMeshSlot;
 pub use game::SceneViewCache;
@@ -151,6 +160,7 @@ pub use game::SnapshotImage;
 pub use game::SnapshotReads;
 pub use game::SnapshotStatistics;
 pub use game::StockReplacement;
+pub use game::TargetBackingId;
 pub use game::TargetDeclaration;
 pub use game::TargetExtent;
 pub use game::TargetLifetime;
@@ -168,6 +178,7 @@ pub use game::prepass_writes_frame_depth;
 pub use game::replicated_grid;
 #[cfg(test)]
 pub(crate) use game::terrain_probe;
+pub use game::{LevelReducer, LevelReducerError, ReduceKernel, ReduceRequest, ReducedLevel};
 pub use output::FrameProfile;
 pub(crate) use stock_plan::SceneInputs;
 pub use stock_plan::StockPlanStatistics;
@@ -239,7 +250,7 @@ pub struct FrameRenderer {
     /// The stock plans of this renderer and the ones it replaces on reconfiguration.
     plan_cache: parking_lot::RwLock<stock_plan::PlanCache>,
     /// What the game inventory installed on this generation.
-    game: game::Installed,
+    pub(crate) game: game::Installed,
     /// The camera of the frame being encoded, which the game's features read.
     game_camera: FrameCameraHandle,
     /// The streamed terrain of the frame being encoded, which the game's features read.
@@ -712,6 +723,7 @@ impl FrameRenderer {
         self.water_state.write().input = input;
         Ok(())
     }
+
     fn publish_snapshots(
         &self,
         encoder: &wgpu::CommandEncoder,

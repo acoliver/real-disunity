@@ -127,14 +127,17 @@ fn hdr_depth_fitting_alone_times_no_occlusion_stages() {
         scene.effects(),
     )
     .unwrap();
+    run_hdr_depth_fitting_timing_frames(&context, &mut resident, &mut presentation);
+}
+
+fn run_hdr_depth_fitting_timing_frames(
+    context: &GpuContext,
+    resident: &mut Resident,
+    presentation: &mut Presentation,
+) {
     for (frame_id, capture) in [(0, false), (1, true)] {
-        render_frame(
-            &context,
-            &mut resident,
-            &mut presentation,
-            (Some(frame_id), capture),
-        );
-        finish_timed_output(&context, &presentation);
+        render_frame(context, resident, presentation, (Some(frame_id), capture));
+        finish_timed_output(context, presentation);
         let samples =
             worldrunner_render_scene::test_support::take_timings(context.device(), 1, || {
                 presentation.scheduler.take_timings()

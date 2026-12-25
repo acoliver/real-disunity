@@ -98,6 +98,7 @@ impl Objects {
                 | RetainedUpdate::AppendResources(_)
                 | RetainedUpdate::ReplaceTexture { .. }
                 | RetainedUpdate::ReplaceMesh { .. }
+                | RetainedUpdate::ReplaceResources(_)
                 | RetainedUpdate::Terrain(_)
                 | RetainedUpdate::Decal(_) => {
                     return Err(ViewerError::UnsupportedScene(

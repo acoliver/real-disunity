@@ -383,8 +383,7 @@ fn a_texture_field_plans_the_texture_once_with_the_sprites_that_draw_it() {
     );
 }
 
-#[test]
-fn a_scene_sprite_renderer_resolves_sprite_and_material_into_scene_assets() {
+fn planned_sprite_renderer() -> (ScenePlan, Value, Vec<Value>) {
     let dir = tempfile::tempdir().unwrap();
     write_file(
         dir.path(),
@@ -438,11 +437,22 @@ fn a_scene_sprite_renderer_resolves_sprite_and_material_into_scene_assets() {
     let plan = plan_player_scene(dir.path(), "level0", &ScriptLayouts::default()).unwrap();
     let renderer = serde_json::to_value(&plan.objects[0].components[0]).unwrap();
     let assets = assets(&plan);
+    (plan, renderer, assets)
+}
+
+#[test]
+fn plans_a_sprite_renderer_component_without_legacy_sprite_entries() {
+    let (plan, renderer, assets) = planned_sprite_renderer();
     assert_eq!(
         renderer["type"], "SpriteRenderer",
         "class 212 planned as {renderer}; scene assets: {assets:?}"
     );
     assert!(plan.sprites.is_empty());
+}
+
+#[test]
+fn sprite_renderer_assets_resolve_the_sprite_texture_and_material() {
+    let (_, renderer, assets) = planned_sprite_renderer();
     let asset = |i: &Value| &assets[usize::try_from(i.as_u64().unwrap()).unwrap()];
     let sprite = asset(&renderer["sprite_asset"]);
     assert_eq!(sprite["name"], "crest");

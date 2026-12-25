@@ -33,7 +33,8 @@ RENDERER_CACHE_COUNTERS = (
     "light_agreements")
 COUNTERS += RENDERER_CACHE_COUNTERS
 ENCODE_COUNTERS = ("operations_validated", "operations_reused", "draws_validated",
-                   "draws_recorded", "bundles_built", "bundles_executed", "passes_begun",
+                   "draws_fresh_checked", "draws_packet_reused", "draws_recorded",
+                   "bundles_built", "bundles_executed", "passes_begun",
                    "draw_ops_fresh", "draw_ops_unremembered", "draw_ops_changed")
 BUILD_COUNTS = ("lists_replayed", "lists_built")
 REPLAY_FIELDS = tuple(f"replay_{name}" for name in (

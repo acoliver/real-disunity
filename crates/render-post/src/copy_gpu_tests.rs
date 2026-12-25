@@ -420,14 +420,29 @@ fn a_screen_through_the_clamp_output_keeps_every_srgb_code() {
         &output.create_view(&wgpu::TextureViewDescriptor::default()),
     );
     queue.submit([encoder.finish()]);
+    assert_screen_output_codes(&device, &queue, &output, &screen, size, screen_format);
+}
+
+fn assert_screen_output_codes(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    output: &wgpu::Texture,
+    screen: &wgpu::Texture,
+    size: [u32; 2],
+    screen_format: wgpu::TextureFormat,
+) {
     let readable = FrameConfig::new(size, screen_format, 1);
-    let mut readback = Readback::new(&device, readable, 1024 * 1024).unwrap();
+    let mut readback = Readback::new(device, readable, 1024 * 1024).unwrap();
     let shown = readback
-        .read(&device, &crate::test_authority(&queue), &output)
+        .read(device, &crate::test_authority(queue), output)
         .unwrap();
     let drawn = readback
-        .read(&device, &crate::test_authority(&queue), &screen)
+        .read(device, &crate::test_authority(queue), screen)
         .unwrap();
+    assert_screen_pattern_rows(&drawn, &shown);
+}
+
+fn assert_screen_pattern_rows(drawn: &[u8], shown: &[u8]) {
     let row = 257 * 4;
     for y in 0..3 {
         // The screen's first stored row is its bottom row.
@@ -439,15 +454,9 @@ fn a_screen_through_the_clamp_output_keeps_every_srgb_code() {
     assert_eq!(red.len(), 256, "the pattern exercises every code");
 }
 
-/// Eight-bit bytes uploaded to a screen reach the standard copy's output unchanged, for the
-/// linear and the sRGB attachment alike. Each of the first two channels holds all 256 codes,
-/// so no code can be remapped, rounded to a neighbour or clamped without the test seeing it.
-#[test]
-fn standard_copy_round_trips_every_eight_bit_code_exactly() {
-    let (device, queue) = crate::gpu_tests::gpu();
-    let size = [256, 4];
-    let row = 256 * 4;
-    let uploaded: Vec<u8> = (0..size[1])
+/// Four bytes for each pixel of `size`; the first two channels hold all 256 codes.
+fn every_eight_bit_code(size: [u32; 2]) -> Vec<u8> {
+    (0..size[1])
         .flat_map(|y| (0..size[0]).map(move |x| (x, y)))
         .flat_map(|(x, y)| {
             let code = |value: u32| u8::try_from(value % 256).unwrap();
@@ -458,7 +467,47 @@ fn standard_copy_round_trips_every_eight_bit_code_exactly() {
                 code(x * 31 + y),
             ]
         })
-        .collect();
+        .collect()
+}
+
+fn assert_uploaded_rows(uploaded: &[u8], scene: &[u8], copied: &[u8], format: wgpu::TextureFormat) {
+    let row = 256 * 4;
+    let rows = uploaded.len() / row;
+    for y in 0..rows {
+        // The seed's first stored row is the displayed bottom row.
+        let expected = &uploaded[(rows - 1 - y) * row..(rows - y) * row];
+        assert_eq!(
+            &scene[y * row..(y + 1) * row],
+            expected,
+            "{format:?} scene row {y}"
+        );
+        assert_eq!(
+            &copied[y * row..(y + 1) * row],
+            expected,
+            "{format:?} copy row {y}"
+        );
+    }
+}
+
+fn copy_chain(device: &wgpu::Device, config: FrameConfig) -> PostChain<CopyOutput> {
+    PostChain::new(
+        device,
+        config,
+        Resources::default(),
+        CopyOutput::new(device, config.format),
+        crate::SceneDepth::Independent,
+    )
+    .unwrap()
+}
+
+/// Eight-bit bytes uploaded to a screen reach the standard copy's output unchanged, for the
+/// linear and the sRGB attachment alike. Each of the first two channels holds all 256 codes,
+/// so no code can be remapped, rounded to a neighbour or clamped without the test seeing it.
+#[test]
+fn standard_copy_round_trips_every_eight_bit_code_exactly() {
+    let (device, queue) = crate::gpu_tests::gpu();
+    let size = [256, 4];
+    let uploaded = every_eight_bit_code(size);
     for format in [
         wgpu::TextureFormat::Rgba8Unorm,
         wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -466,14 +515,7 @@ fn standard_copy_round_trips_every_eight_bit_code_exactly() {
         let screen = crate::taa_gpu_test_support::sampled(&device, "uploaded bytes", size, format);
         crate::taa_gpu_test_support::write_texture(&queue, &screen, &uploaded, 4);
         let config = FrameConfig::new(size, format, 1);
-        let chain = PostChain::new(
-            &device,
-            config,
-            Resources::default(),
-            CopyOutput::new(&device, format),
-            crate::SceneDepth::Independent,
-        )
-        .unwrap();
+        let chain = copy_chain(&device, config);
         let seed = CopyOutput::bottom_first(&device, format)
             .source(
                 &device,
@@ -515,20 +557,6 @@ fn standard_copy_round_trips_every_eight_bit_code_exactly() {
         let copied = readback
             .read(&device, &crate::test_authority(&queue), &output)
             .unwrap();
-        let rows = uploaded.len() / row;
-        for y in 0..rows {
-            // The seed's first stored row is the displayed bottom row.
-            let expected = &uploaded[(rows - 1 - y) * row..(rows - y) * row];
-            assert_eq!(
-                &scene[y * row..(y + 1) * row],
-                expected,
-                "{format:?} scene row {y}"
-            );
-            assert_eq!(
-                &copied[y * row..(y + 1) * row],
-                expected,
-                "{format:?} copy row {y}"
-            );
-        }
+        assert_uploaded_rows(&uploaded, &scene, &copied, format);
     }
 }

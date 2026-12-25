@@ -60,7 +60,13 @@ mod external;
 mod frame_start;
 mod lent;
 mod level_import;
+mod level_reducer;
 mod occlusion;
+mod page_arrays;
+#[cfg(test)]
+mod page_arrays_tests;
+#[cfg(test)]
+mod page_arrays_transaction_tests;
 mod pass_target;
 mod plan;
 mod plan_memo;
@@ -75,6 +81,8 @@ mod shadows;
 mod snapshots;
 mod targets;
 mod terrain;
+#[cfg(test)]
+mod test_rig;
 
 pub use box_copy::OpaqueBoxCopy;
 pub use box_copy::box_mean;
@@ -102,9 +110,20 @@ pub use environment::FrameEnvironment;
 pub use environment::FrameEnvironmentHandle;
 pub use lent::FrameInputError;
 pub use level_import::LevelAccess;
+pub use level_reducer::{
+    LevelReducer, LevelReducerError, ReduceKernel, ReduceRequest, ReducedLevel,
+};
 pub use occlusion::FrameOcclusion;
 pub use occlusion::FrameOcclusionHandle;
 pub use occlusion::OcclusionDepth;
+pub use page_arrays::PageArrays;
+pub use page_arrays::PageArraysDescription;
+pub use page_arrays::PageArraysError;
+pub use page_arrays::PagePlan;
+pub use page_arrays::PageRequest;
+pub use page_arrays::PageState;
+pub use page_arrays::PageWork;
+pub use page_arrays::PageWrite;
 pub use pass_target::PassTarget;
 pub use plan::ColorOutput;
 pub use plan::DepthAccess;
@@ -122,6 +141,7 @@ pub use registry::GameBuild;
 pub use registry::GameFeatureFactory;
 pub use registry::GamePasses;
 pub(crate) use registry::Installed;
+pub use registry::RouteHandle;
 pub use replacement::StockReplacement;
 pub use resources::GameBlockDestination;
 pub use resources::GameBuffer;
@@ -162,6 +182,7 @@ pub use snapshots::SnapshotImage;
 pub use snapshots::SnapshotReads;
 pub use snapshots::SnapshotStatistics;
 pub use targets::GameTargets;
+pub use targets::TargetBackingId;
 pub use targets::TargetDeclaration;
 pub use targets::TargetExtent;
 pub use targets::TargetLifetime;
@@ -172,18 +193,30 @@ pub use terrain::FrameTerrainHandle;
 pub(crate) use terrain::probe as terrain_probe;
 
 impl super::FrameRenderer {
+    /// The frame's ambient occlusion and specular environment, when the renderer has them.
+    pub(crate) fn lighting_inputs(
+        &self,
+    ) -> (
+        Option<super::FrameOcclusion>,
+        Option<super::FrameEnvironment>,
+    ) {
+        (
+            self.ssao
+                .as_ref()
+                .map(|metadata| metadata.passes.lend_occlusion()),
+            self.lend_environment(),
+        )
+    }
+
     /// Lends the frame's ambient occlusion and specular environment to the game's features,
     /// when the renderer has any. Every route calls it as it begins encoding the frame.
     pub(crate) fn publish_game_inputs(&self) {
         if self.game.features == 0 {
             return;
         }
-        self.game.occlusion.publish(
-            self.ssao
-                .as_ref()
-                .map(|metadata| metadata.passes.lend_occlusion()),
-        );
-        self.game.environment.publish(self.lend_environment());
+        let (occlusion, environment) = self.lighting_inputs();
+        self.game.occlusion.publish(occlusion);
+        self.game.environment.publish(environment);
     }
 
     /// Records the block transfers and readbacks the game's features asked of their resources
@@ -211,8 +244,14 @@ mod frame_start_tests;
 #[cfg(test)]
 mod inputs_tests;
 #[cfg(test)]
+mod page_arrays_pixel_tests;
+#[cfg(test)]
+mod page_arrays_rig;
+#[cfg(test)]
 mod plan_memo_frame_tests;
 #[cfg(test)]
 mod plan_memo_tests;
+#[cfg(test)]
+mod route_targets_tests;
 #[cfg(test)]
 mod tests;

@@ -55,6 +55,7 @@ pub use scene::SceneMeshLod;
 pub use scene::SceneObject;
 pub use scene::SceneParts;
 pub use scene::ScenePostStage;
+pub use scene::SceneReplacements;
 pub use scene::SceneResources;
 pub use scene::SceneRotation;
 pub use scene::SceneShadowCascades;
@@ -78,6 +79,7 @@ pub use scene::SceneSsrPassBehind;
 pub use scene::SceneSsrPyramid;
 pub use scene::SceneSsrTraversal;
 pub use scene::SceneSun;
+pub use scene::SceneSurfaceShading;
 pub use scene::SceneTerrain;
 pub use scene::SceneTerrainAppearance;
 pub use scene::SceneTerrainParts;
@@ -107,6 +109,9 @@ pub use scene::TextureFilter;
 pub use scene::TextureHandle;
 pub use scene::TextureSampler;
 pub use scene::TextureWrap;
+pub use scene::{
+    AttributeFormat, DeclaredAttribute, DeclaredFormatId, DeclaredVertexFormat, DeclaredVertices,
+};
 pub use scene::{SceneAlphaMode, SceneBlend, SceneBlendKind, SceneBlendSortKey};
 
 pub use scene::SceneSmaaEdgeDetection;

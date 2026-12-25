@@ -112,6 +112,11 @@ pub struct RendererView {
     /// renderers of one queue for a list that sorts by sorting layer.
     pub sorting_layer: i32,
     pub sorting_order: i32,
+    /// Group path plus this renderer's own order, independent of its lighting layer.
+    pub sort_key: crate::DrawSortKey,
+    /// The world position of the object holding the outermost sorting group, which a list that
+    /// sorts by layer measures instead of the renderer. `None` outside any group.
+    pub group_origin: Option<[f32; 3]>,
     /// The values that override every slot's material.
     pub property_block: Option<ShaderProperties>,
     /// The values that override one slot's material, by slot index. A slot's draws read its own
@@ -514,7 +519,6 @@ struct RendererViews {
     /// One revision per view in `views`, in the same order. Revisions are identity, not
     /// content, so content equality of snapshots ignores them.
     revisions: SharedSection<Vec<u64>>,
-    next_revision: u64,
     skinned_not_drawn: u32,
     unsupported_clips: u32,
 }
@@ -527,33 +531,43 @@ impl RendererViews {
         snapshot.skinned_not_drawn = self.skinned_not_drawn;
         snapshot.canvas_unsupported_clips = self.unsupported_clips;
     }
+}
 
-    /// The revision a new view takes, unique within this retained renderer table.
-    fn next_revision(&mut self) -> u64 {
-        self.next_revision = self.next_revision.saturating_add(1);
-        self.next_revision
+impl super::GraphicsState {
+    /// The revision a new or changed renderer view takes, unique within this world.
+    fn next_renderer_revision(&mut self) -> u64 {
+        self.renderer_revision = self.renderer_revision.saturating_add(1);
+        self.renderer_revision
     }
 }
 
-/// The views of a held renderer table that a merge may reuse: an entry is reused once, for its
-/// handle, unless the handle is stale. A reused view carries its held revision.
+/// The views of a held renderer table: an entry is reused once, for its handle, unless the handle
+/// is stale. A reused view carries its held revision, and so does a view read again that is equal
+/// to the held one.
 struct HeldViews<'a> {
     indices: &'a FxHashMap<ComponentHandle, Option<u32>>,
     views: Vec<Option<RendererView>>,
     revisions: Vec<Option<u64>>,
-    next_revision: u64,
-    stale: &'a FxHashSet<ComponentHandle>,
+    /// The handles to read again, or `None` to read every one again.
+    stale: Option<&'a FxHashSet<ComponentHandle>>,
 }
 
 impl HeldViews<'_> {
     fn reuse(&mut self, handle: ComponentHandle) -> Option<(RendererView, u64)> {
-        if self.stale.contains(&handle) {
+        if self.stale.is_none_or(|stale| stale.contains(&handle)) {
             return None;
         }
         let index = (*self.indices.get(&handle)?)?;
         let view = self.views.get_mut(index as usize)?.take()?;
         let revision = self.revisions.get_mut(index as usize)?.take()?;
         Some((view, revision))
+    }
+
+    /// The held revision of `handle` when its held view equals `view`.
+    fn unchanged(&self, handle: ComponentHandle, view: &RendererView) -> Option<u64> {
+        let index = (*self.indices.get(&handle)?)? as usize;
+        let held = self.views.get(index)?.as_ref()?;
+        (held == view).then(|| self.revisions[index]).flatten()
     }
 }
 
@@ -598,9 +612,6 @@ impl RendererBuilder {
         mut held: Option<HeldViews<'_>>,
     ) -> Result<Self, WorldError> {
         let mut builder = Self::new(captured.len());
-        if let Some(held) = &held {
-            builder.listing.next_revision = held.next_revision;
-        }
         for set in captured {
             let indices = builder.set_indices(world, set, held.as_mut())?;
             builder.listing.sets.make_mut().push(indices);
@@ -622,17 +633,26 @@ impl RendererBuilder {
                 continue;
             }
             let reused = held.as_deref_mut().and_then(|held| held.reuse(handle));
-            let (view, reused_revision) = match reused {
-                Some((view, revision)) => (Some(view), Some(revision)),
-                None => (self.read_view(world, handle)?, None),
+            let (view, reused_revision) = if let Some((view, revision)) = reused {
+                (Some(view), Some(revision))
+            } else {
+                let view = self.read_view(world, handle)?;
+                let revision = held
+                    .as_deref()
+                    .zip(view.as_ref())
+                    .and_then(|(held, view)| held.unchanged(handle, view));
+                (view, revision)
             };
-            let at = view.map(|view| {
-                let at = index_of(self.listing.views.len());
-                let revision = reused_revision.unwrap_or_else(|| self.listing.next_revision());
+            let at = if let Some(view) = view {
+                let at = index_of(self.listing.views.len())?;
+                let revision =
+                    reused_revision.unwrap_or_else(|| world.graphics.next_renderer_revision());
                 self.listing.views.make_mut().push(view);
                 self.listing.revisions.make_mut().push(revision);
-                at
-            });
+                Some(at)
+            } else {
+                None
+            };
             self.indices.insert(handle, at);
             indices.extend(at);
         }
@@ -660,12 +680,14 @@ impl RendererBuilder {
                     return Ok(None);
                 };
                 let layer = u32::from(world.object_layer(component.object)?);
-                Ok(Some(renderer_view(
+                renderer_view(
                     (handle, renderer),
-                    placement,
+                    (&mut self.placement, placement),
                     (mesh, layer),
+                    component.object,
                     world,
-                )))
+                )
+                .map(Some)
             }
             ComponentDesc::Sprite(renderer) => {
                 if world.lifetime.components.contains(&handle)
@@ -676,11 +698,15 @@ impl RendererBuilder {
                 let placement = self.placement.object(world, component.object)?;
                 let layer = world.object_layer(component.object)?;
                 let renderer = renderer.clone();
-                super::sprite_view::view(world, handle, layer, &renderer, placement).map(Some)
+                let Some(sprite) = renderer.authored_sprite() else {
+                    return Ok(None);
+                };
+                let at = (&mut self.placement, placement);
+                super::sprite_view::view(world, handle, layer, &renderer, sprite, at).map(Some)
             }
             #[cfg(feature = "ui")]
             ComponentDesc::CanvasRenderer(renderer) => {
-                match self.placement.canvas.view(world, component, renderer) {
+                match self.placement.canvas_view(world, component, renderer) {
                     Err(WorldError::Ui(crate::UiError::UnsupportedWorldClip)) => {
                         self.listing.unsupported_clips += 1;
                         Ok(None)
@@ -696,12 +722,15 @@ impl RendererBuilder {
 /// What a camera needs of `renderer`, which draws `mesh` on `layer` at `placement`.
 fn renderer_view(
     (component, renderer): (ComponentHandle, &MeshRenderer),
-    placement: Mat4,
+    (placements, placement): (&mut DrawPlacement, Mat4),
     (mesh, layer): (u64, u32),
+    object: crate::ObjectHandle,
     world: &World,
-) -> RendererView {
+) -> Result<RendererView, WorldError> {
     let slots = renderer.material_count as usize;
-    RendererView {
+    let own = (renderer.sorting_layer, renderer.sorting_order);
+    let (sort_key, group_origin) = placements.sorting(world, object, own)?;
+    Ok(RendererView {
         component,
         local_to_world: placement.to_cols_array(),
         mesh: RendererMesh::Asset(mesh),
@@ -717,9 +746,11 @@ fn renderer_view(
         render_queue: renderer.render_queue,
         sorting_layer: renderer.sorting_layer,
         sorting_order: renderer.sorting_order,
+        sort_key,
+        group_origin,
         property_block: renderer.property_block.clone(),
         slot_blocks: renderer.slot_blocks.clone(),
-    }
+    })
 }
 
 struct Frame {

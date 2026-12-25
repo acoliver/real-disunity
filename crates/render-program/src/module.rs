@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use naga::valid::{Capabilities, ModuleInfo, ValidationFlags, Validator};
 
-use crate::binding::ResourceLayout;
+use crate::binding::{BindingSource, ResourceKind, ResourceLayout};
 use crate::constants::BoundConstantLayout;
+use crate::layout::LayoutError;
 pub use crate::reflect::{Reflected, StorageImageUse};
 use crate::reflect::{SamplingPair, narrow_store_only_images, reflect, sampling_pairs};
 
@@ -75,6 +76,25 @@ pub struct StageModule {
     pub source: StageSource,
     pub entry_point: String,
     pub kind: StageKind,
+}
+
+/// Scalar kind of one located vertex input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VertexInputKind {
+    Float,
+    Sint,
+    Uint,
+}
+
+/// One user-provided vertex entry-point input after Naga validation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VertexInput {
+    /// Source argument or structure-member name, when available.
+    pub name: Option<String>,
+    /// Shader input location.
+    pub location: u32,
+    /// Scalar kind before vertex fetch conversion.
+    pub kind: VertexInputKind,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -183,6 +203,35 @@ impl StageProgram {
         Self::with_storage_binding(module, declarations, None)
     }
 
+    /// Loads a stage from the bytes of a compiled SPIR-V file, which are little-endian words. It
+    /// has no declarations; give it some with
+    /// [`with_reflected_resources`](Self::with_reflected_resources) or
+    /// [`with_declarations`](Self::with_declarations).
+    ///
+    /// # Errors
+    /// Fails with `Parse` when the length is not a whole number of words, and as
+    /// [`new`](Self::new) does.
+    pub fn from_spirv_bytes(
+        bytes: &[u8],
+        entry_point: &str,
+        kind: StageKind,
+    ) -> Result<Self, ModuleError> {
+        let (words, rest) = bytes.as_chunks::<4>();
+        if !rest.is_empty() {
+            return Err(ModuleError::Parse(format!(
+                "{} bytes are not a whole number of 4-byte SPIR-V words",
+                bytes.len()
+            )));
+        }
+        let words: Arc<[u32]> = words.iter().map(|word| u32::from_le_bytes(*word)).collect();
+        let module = StageModule {
+            source: StageSource::SpirV(words),
+            entry_point: entry_point.to_owned(),
+            kind,
+        };
+        Self::new(module, StageDeclarations::default())
+    }
+
     /// Some imported uniform blocks are backed directly by a caller's read-only storage buffer.
     pub(crate) fn with_storage_binding(
         module: StageModule,
@@ -281,6 +330,46 @@ impl StageProgram {
         }
     }
 
+    /// Returns located user inputs for a validated vertex entry point.
+    #[must_use]
+    pub fn vertex_inputs(&self) -> Vec<VertexInput> {
+        if self.module.kind != StageKind::Vertex {
+            return Vec::new();
+        }
+        let Some(entry) = self.parsed.module.entry_points.iter().find(|entry| {
+            entry.name == self.module.entry_point && entry.stage == naga::ShaderStage::Vertex
+        }) else {
+            return Vec::new();
+        };
+        let mut inputs = Vec::new();
+        for argument in &entry.function.arguments {
+            Self::append_vertex_input(
+                &self.parsed.module,
+                argument.ty,
+                argument.binding.as_ref(),
+                argument.name.clone(),
+                &mut inputs,
+            );
+        }
+        inputs
+    }
+
+    /// The same parsed stage, declaring every resource it reflects as `declare` names it. The
+    /// constants it declared are kept. Stages that share a set need one layout made from all of
+    /// them with [`ResourceLayout::from_stages`].
+    ///
+    /// # Errors
+    /// Fails as [`ResourceLayout::from_stages`] does.
+    pub fn with_reflected_resources(
+        &self,
+        declare: impl FnMut(&str, ResourceKind) -> Result<(BindingSource, ResourceKind), String>,
+    ) -> Result<Self, LayoutError> {
+        Ok(self.with_declarations(StageDeclarations {
+            resources: ResourceLayout::from_stages(&[self], declare)?,
+            constants: self.declarations.constants.clone(),
+        }))
+    }
+
     #[must_use]
     pub fn module(&self) -> &StageModule {
         &self.module
@@ -289,6 +378,60 @@ impl StageProgram {
     #[must_use]
     pub fn declarations(&self) -> &StageDeclarations {
         &self.declarations
+    }
+
+    fn append_vertex_input(
+        module: &naga::Module,
+        ty: naga::Handle<naga::Type>,
+        binding: Option<&naga::Binding>,
+        name: Option<String>,
+        output: &mut Vec<VertexInput>,
+    ) {
+        if let Some(naga::Binding::Location { location, .. }) = binding {
+            if let Some(kind) = Self::vertex_shape(module, ty) {
+                output.push(VertexInput {
+                    name,
+                    location: *location,
+                    kind,
+                });
+            }
+            return;
+        }
+        if binding.is_some() {
+            return;
+        }
+        if let naga::TypeInner::Struct { members, .. } = &module.types[ty].inner {
+            for member in members {
+                Self::append_vertex_input(
+                    module,
+                    member.ty,
+                    member.binding.as_ref(),
+                    member.name.clone(),
+                    output,
+                );
+            }
+        }
+    }
+
+    fn vertex_shape(
+        module: &naga::Module,
+        ty: naga::Handle<naga::Type>,
+    ) -> Option<VertexInputKind> {
+        match module.types[ty].inner {
+            naga::TypeInner::Scalar(scalar) | naga::TypeInner::Vector { scalar, .. } => {
+                Self::vertex_input_kind(scalar.kind)
+            }
+            _ => None,
+        }
+    }
+
+    fn vertex_input_kind(kind: naga::ScalarKind) -> Option<VertexInputKind> {
+        match kind {
+            naga::ScalarKind::Float => Some(VertexInputKind::Float),
+            naga::ScalarKind::Sint => Some(VertexInputKind::Sint),
+            naga::ScalarKind::Uint => Some(VertexInputKind::Uint),
+            _ => None,
+        }
     }
 
     /// A hash of the source, entry point, stage and overrides, which identifies the stage of a
@@ -587,3 +730,6 @@ fn parse_spirv(words: &[u32]) -> Result<naga::Module, ModuleError> {
     naga::front::spv::parse_u8_slice(&bytes, &options)
         .map_err(|error| ModuleError::Parse(error.to_string()))
 }
+
+#[cfg(test)]
+mod vertex_input_tests;

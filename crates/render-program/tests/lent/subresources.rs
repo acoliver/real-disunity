@@ -63,6 +63,66 @@ struct Rig {
     layered: wgpu::Texture,
 }
 
+fn kernel_program(runtime: &mut ProgramRuntime, written_first: bool) -> ComputeProgram {
+    let binding = |binding: u32, kind| ResourceBinding {
+        at: BindingAddress { set: 0, binding },
+        source: BindingSource::Engine(EngineSemantic::named(NAMES[binding as usize])),
+        visibility: wgpu::ShaderStages::COMPUTE,
+        kind,
+    };
+    let image = ResourceKind::StorageImage {
+        access: wgpu::StorageTextureAccess::WriteOnly,
+        format: FORMAT,
+        dimension: wgpu::TextureViewDimension::D2,
+    };
+    let sampled = ResourceKind::Texture {
+        dimension: wgpu::TextureViewDimension::D2,
+        sample: wgpu::TextureSampleType::Float { filterable: false },
+        multisampled: false,
+    };
+    let (wgsl, kinds) = if written_first {
+        (WRITTEN_FIRST_WGSL, [image, sampled, image])
+    } else {
+        (WGSL, [sampled, image, image])
+    };
+    let stage = StageProgram::new(
+        StageModule {
+            source: StageSource::Wgsl(Arc::from(wgsl)),
+            entry_point: "main".to_owned(),
+            kind: StageKind::Compute,
+        },
+        StageDeclarations {
+            resources: ResourceLayout::new(
+                kinds
+                    .into_iter()
+                    .enumerate()
+                    .map(|(at, kind)| binding(u32::try_from(at).unwrap(), kind))
+                    .collect(),
+            ),
+            constants: Vec::new(),
+        },
+    )
+    .unwrap();
+    runtime.compute_program(&stage).unwrap()
+}
+
+fn subresource_texture(device: &wgpu::Device, label: &str, layers: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width: 16,
+            height: 16,
+            depth_or_array_layers: layers,
+        },
+        mip_level_count: 4,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
+        view_formats: &[],
+    })
+}
+
 impl Rig {
     fn new() -> Self {
         Self::with_order(false)
@@ -72,68 +132,16 @@ impl Rig {
     /// `written_first`, writes bindings 0 and 2 and samples binding 1.
     fn with_order(written_first: bool) -> Self {
         let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
-        let runtime = ProgramRuntime::new(
+        let mut runtime = ProgramRuntime::new(
             device.clone(),
             SubmissionAuthority::new(queue),
             AllocationBudget(1 << 20),
         );
-        let binding = |binding: u32, kind| ResourceBinding {
-            at: BindingAddress { set: 0, binding },
-            source: BindingSource::Engine(EngineSemantic::named(NAMES[binding as usize])),
-            visibility: wgpu::ShaderStages::COMPUTE,
-            kind,
-        };
-        let image = ResourceKind::StorageImage {
-            access: wgpu::StorageTextureAccess::WriteOnly,
-            format: FORMAT,
-            dimension: wgpu::TextureViewDimension::D2,
-        };
-        let sampled = ResourceKind::Texture {
-            dimension: wgpu::TextureViewDimension::D2,
-            sample: wgpu::TextureSampleType::Float { filterable: false },
-            multisampled: false,
-        };
-        let (wgsl, kinds) = if written_first {
-            (WRITTEN_FIRST_WGSL, [image, sampled, image])
-        } else {
-            (WGSL, [sampled, image, image])
-        };
-        let stage = StageProgram::new(
-            StageModule {
-                source: StageSource::Wgsl(Arc::from(wgsl)),
-                entry_point: "main".to_owned(),
-                kind: StageKind::Compute,
-            },
-            StageDeclarations {
-                resources: ResourceLayout::new(
-                    kinds
-                        .into_iter()
-                        .enumerate()
-                        .map(|(at, kind)| binding(u32::try_from(at).unwrap(), kind))
-                        .collect(),
-                ),
-                constants: Vec::new(),
-            },
-        )
-        .unwrap();
-        let program = runtime.compute_program(&stage).unwrap();
-        let texture = |label, layers| {
-            device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: 16,
-                    height: 16,
-                    depth_or_array_layers: layers,
-                },
-                mip_level_count: 4,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: FORMAT,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING,
-                view_formats: &[],
-            })
-        };
-        let (texture, layered) = (texture("four mips", 1), texture("four mips, two layers", 2));
+        let program = kernel_program(&mut runtime, written_first);
+        let (texture, layered) = (
+            subresource_texture(&device, "four mips", 1),
+            subresource_texture(&device, "four mips, two layers", 2),
+        );
         Self {
             device,
             runtime,

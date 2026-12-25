@@ -291,20 +291,7 @@ fn a_release_of_a_temporary_nobody_allocated_is_skipped_by_reason_and_the_draws_
 /// One of every script command, recorded in a world that has a camera and two render textures.
 fn every_script_command(world: &mut World, camera: ComponentHandle, target: RenderTextureId) {
     let other = render_texture(world, [4, 4]);
-    let desc = WorldRenderTexture {
-        width: 4,
-        height: 4,
-        format: 8,
-        depth_bits: 0,
-        depth_stencil_format: 0,
-        mip_count: 1,
-        srgb: false,
-        dimension: 2,
-        volume_depth: 1,
-        auto_generate_mips: false,
-        sampler: WorldSampler::default(),
-        generation: 0,
-    };
+    let desc = temporary_description();
     let commands = [
         OffscreenWork::SetRenderTarget {
             color: vec![TargetRef::Render(target)],
@@ -371,6 +358,27 @@ fn every_script_command(world: &mut World, camera: ComponentHandle, target: Rend
     for command in commands {
         world.record_offscreen(command).unwrap();
     }
+    draw_renderer_list(world);
+}
+
+fn temporary_description() -> WorldRenderTexture {
+    WorldRenderTexture {
+        width: 4,
+        height: 4,
+        format: 8,
+        depth_bits: 0,
+        depth_stencil_format: 0,
+        mip_count: 1,
+        srgb: false,
+        dimension: 2,
+        volume_depth: 1,
+        auto_generate_mips: false,
+        sampler: WorldSampler::default(),
+        generation: 0,
+    }
+}
+
+fn draw_renderer_list(world: &mut World) {
     let made = world
         .create_renderer_list(
             worldrunner_world_simulation::graphics::RendererListDesc::Draw {

@@ -57,6 +57,19 @@ fn retained_configuration_replacement_preserves_captured_generations() {
     run.shutdown().unwrap();
 }
 
+#[test]
+fn submit_capture_draws_after_every_frame_slot_was_taken() {
+    // This run has its own device, so only the helper can poll it and free a slot.
+    let mut driver = Driver::default();
+    let mut run = prepass_host().windowless(&mut driver, None).unwrap();
+    let drawn = run.drawn_frames();
+    run.fill_frame_slots().unwrap();
+    let capture = submit_capture(&mut run, GENERATIONS[0].3);
+    assert_eq!(capture.statistics.generation, 0);
+    assert_eq!(run.drawn_frames() - drawn, 1);
+    run.shutdown().unwrap();
+}
+
 /// Each captured generation: its index, the reflection ray length in millimetres, the exposure
 /// and the centre pixel. The ray length is part of what decides the stock plan, and a reflection
 /// parameter change keeps the scene's resources, where switching reflections on or off, or any
@@ -160,6 +173,8 @@ fn submit_capture(run: &mut WindowlessRetained<'_>, center: u8) -> QueuedCapture
                 center,
             };
         }
+        // With every frame slot taken, a slot comes free only when the device is polled.
+        run.poll().unwrap();
     }
 }
 

@@ -175,12 +175,16 @@ Each timer includes the replay check and excludes nested constant packing.
 Replay hits, empty lists, camera UI and lists with mixed producers contribute to neither pair.
 Recovery uses separate measurements. The attempt counts can therefore differ from `lists_built`.
 
-Each update also reports one `encode_counters` group after the viewer has admitted and encoded its frame: `operations_validated`, `operations_reused`, `draws_validated`, `draws_recorded`, `bundles_built`, `bundles_executed`, `passes_begun`, `draw_ops_fresh`, `draw_ops_unremembered` and `draw_ops_changed`.
+Each update also reports `encode_counters` groups after the viewer has admitted and encoded its frame: `operations_validated`, `operations_reused`, `draws_validated`, `draws_fresh_checked`, `draws_packet_reused`, `draws_recorded`, `bundles_built`, `bundles_executed`, `passes_begun`, `draw_ops_fresh`, `draw_ops_unremembered` and `draw_ops_changed`.
 `operations_reused` counts operations admitted without their own checks because the same operation was admitted unchanged before, and `operations_validated` counts those checked in full.
 A draw operation checked in full is also counted by why its remembered admission did not apply: `draw_ops_fresh` when its recording was never admitted before (the operation was authored this update), `draw_ops_unremembered` when it was admitted once and nothing is remembered yet, and `draw_ops_changed` when it differs from what its recording remembers.
 `draws_recorded` counts draws recorded one at a time. `bundles_built` and `bundles_executed` count draw lists recorded as render bundles and replayed in a pass, so a hit on the replay shows as `bundles_executed` with few `draws_recorded`.
-The counts are those of the update thread since the previous update, and a group appears only when update timers are on.
+Each thread that admits and encodes reports its own counts: the render thread reports at the end of every frame it draws, the offscreen build thread reports after each profiled job, and main reports when the update completes. The waiting thread merges the offscreen build thread's group into its current update, so an update can carry several groups per thread. The render thread's groups land in the update that is current when main collects its finished frames, so an update can carry the groups of several frames, or none. Groups collected into an update that is then refused for its memory budget are discarded with it. A group appears only when update timers are on.
 The window report gives each key's per-update samples, sum, median and p90 under `encode_counters`; a key absent from the log has no entry.
+
+For a reused draw operation, `draws_fresh_checked` counts distinct packets checked for fresh geometry and bindings. `draws_packet_reused` counts distinct packets whose earlier check still applies.
+For example, one operation can draw A, B, A, B. Its first reused admission checks two packets and reports `(2, 0)`. With both checks cached and the backing unchanged, the next admission reports `(0, 2)`.
+The registry still checks declared accesses and versions. Replacing a backing invalidates cached freshness checks. These counts measure work, not elapsed time.
 
 The list planning timers are part of `offscreen_offer_plan`, which also covers other records in the initial offer.
 Read `offscreen_offer_pack_constants` separately for packing. Both fields use seconds on `[upd]`.
@@ -298,7 +302,7 @@ cargo run -p worldrunner-play -- --player OW_Data --frames 43 --size 1920x1080 -
 Every player run draws with reversed depth: near is 1 and far is 0, depth clears to 0, a pass's `ZTest LEqual` is `GreaterEqual` (and `Less` is `Greater`), a shadow lookup's comparison is `GreaterEqual`, and a camera's `unity_MatrixVP` maps near to w and far to 0.
 There is no setting for it, so the GPU side and the managed side cannot disagree:
 
-- `prepare_player`: Writes `"reversed_z_buffer": true` into the bridge's request, and the managed `PlayerDevice` declares a reversed depth buffer (`SystemInfo.usesReversedZBuffer`).
+- `prepare_player`: Stops at startup with `NoSpirvPrograms` when a player has shaders but none with Vulkan, and writes `"reversed_z_buffer": true` into the bridge's request, so the managed `PlayerDevice` declares a reversed depth buffer (`SystemInfo.usesReversedZBuffer`).
 - `OffscreenState`: Clears depth to `1 - d`, reverses depth tests and the shadow comparison, and negates the constant and slope terms of a depth bias.
 - `clip_from_gl`: The adapter builds the clip space of every camera render and renderer list view with it.
   It also negates clip Y, ahead of the negation every compiled player stage applies, so the scene's up lands in the last rows and a render texture's rows are bottom first like a stored texture's (a shader's texture coordinate, a pixel read and a blit then agree on which row is which).
@@ -308,7 +312,7 @@ The evidence is an Old World RomeTurn42 run, frame 16 (board 133, posts 3214, 32
 With forward depth (clear 1, `ZTest LEqual` as `LessEqual`), every camera texture held one value across the screen: the normals were exactly (0, 0, -1, 0) and the depth 0.0076.
 With reversed depth and the request field declaring it to the managed side, the normals varied across the screen (mean z -0.99) and real geometry won the depth test.
 
-`_ZBufferParams` is the projection's near and far planes as `(f/n - 1, 1, (f/n - 1)/f, 1/f)`, the reversed-depth pair, and `unity_MatrixInvV` is the inverse of `unity_MatrixV` (see `builtins` for the captured run's evidence and for what is still left missing). `glstate_matrix_projection` shares `unity_MatrixVP`'s reversed depth. It also shares its clip Y for a camera whose destination is a render texture or explicit target buffers, and keeps OpenGL's clip Y for a presenting camera. Intermediate attachments do not change the camera's convention. Both context and command-buffer camera setup capture the destination when called. Command-buffer setup preserves the existing attachments and `CameraTarget` binding. Both destinations store color and depth bottom first and use `_ProjectionParams.x = -1` for screen-space sampling.
+`_ZBufferParams` is the projection's near and far planes as `(f/n - 1, 1, (f/n - 1)/f, 1/f)`, the reversed-depth pair, and `unity_MatrixInvV` is the inverse of `unity_MatrixV` (see `builtins` for the captured run's evidence and for what is still left missing). `glstate_matrix_projection` shares `unity_MatrixVP`'s reversed depth. It also shares its clip Y, for every camera: one that renders to a texture and one that presents to the screen get the same matrix. Command-buffer setup preserves the existing attachments and `CameraTarget` binding. Render textures and the screen both store color and depth bottom first and use `_ProjectionParams.x = -1` for screen-space sampling.
 A depth clear record maps its value d to 1 - d, so a record that clears to 1 stores 0.
 A windowed player run (`--size`, `--capture` or `--key`) draws the same way.
 
@@ -696,7 +700,7 @@ It persists from frame to frame like a render texture of the world, so a draw wi
 A target that names the camera target with no screen set is left out as `UnboundTarget`, as it was before.
 A `CameraRender` record always names a render texture, so it never draws into the screen; a camera with no texture draws through its command buffers.
 
-`OffscreenHost::screen_written` says whether work (a frame or a flush) has drawn into the screen's colour since the last `OffscreenHost::take_screen_written`, which also starts the count again.
+`OffscreenHost::screen_written` says whether work (a frame or a flush) has written the screen's colour (a draw with an empty colour write mask, or one that planning left out, writes nothing) since the last `OffscreenHost::take_screen_written`, which also starts the count again.
 `PlayerGpu::set_screen` sets the size, and `PlayerGpu::frame_for_viewer` and `PlayerGpu::frame` number the screen with the frame whose work or flush drew into it (`PlayerGpu::drawn_screen`).
 Tests read the screen back with `OffscreenHost::read_screen`, the copy and read a `ReadPixels` uses, in a submission of its own that it waits for.
 The result is a `ScreenImage { width, height, rgba, frame }`: 8-bit RGBA as the sRGB texture stores it, rows top first (the GPU copy is bottom first, so its rows are turned over).
@@ -712,7 +716,8 @@ Ordinary window frames require no screen readback or sprite upload.
 A requested window capture reads the composed output, including the UI, and holds the game until it arrives.
 
 For each synchronous segment, Play checks the admitted operations for a write to mip 0, layer 0 of the current screen colour texture.
-A depth-only clear that loads and stores the colour leaves its previous writer in place, even when both operations share a segment.
+A depth-only clear that loads and stores the colour leaves its previous writer in place, even when both operations share a segment, and so does a pass whose draws all have an empty colour write mask.
+A viewer frame's `export_screen` asks the built operations by the same rule, so it names the screen only when the admitted packet has a writer for it.
 Only a successful submission publishes that writer with the texture. If a later segment fails, the earlier write still counts.
 The handoff carries the allocation, subresource version, operation and its index in the admitted packet, together with the submission serial on the shared authority.
 A new allocation inherits no writer, and withdrawing the screen forgets the old one.
@@ -793,8 +798,7 @@ come from a cull of the exact camera component, the culling mask must admit the 
 GameObject layer, and the queue range must include the span's effective material queue. The
 last matching draw in the frame wins, including draws drained by a synchronous flush. Each
 span uses the globals and keywords from the selected draw. A visible camera span without a
-matching list refuses the frame and names the camera. Screen Space - Overlay spans use
-frame-end globals at the frame tail, even when the canvas names an event camera.
+matching list refuses the frame and names the camera. Screen Space - Overlay spans use the globals at the last drawn UI overlay renderer list whose subset includes `UIToolkit_UGUI`. With no such list they use frame-end globals. Synchronous prefixes retain the globals from their last overlay list until the final batch; a final-batch list supersedes the prefix capture.
 
 The atlas is cleared once. Consecutive, non-overlapping runs at the same draw position share a
 scratch pass. Each pass copies its run rectangles from the atlas into scratch before drawing

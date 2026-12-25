@@ -93,6 +93,7 @@ fn capture(
 ) -> Vec<u8> {
     capture_with_stages(context, gpu, pipelines, size, samples, contribution).image
 }
+
 fn capture_with_stages(
     context: &GpuContext,
     gpu: &mut SceneGpu,
@@ -173,6 +174,107 @@ fn capture_with_stages(
         .collect();
     Capture { image, passes }
 }
+fn sorting_plan(base: &WorldSceneContribution, orders: &[i32]) -> WorldSceneContribution {
+    use worldrunner_world_simulation::presentation::{SpriteLighting, extraction::SpriteQuad};
+    let source = &base.quads[0];
+    let quads = orders
+        .iter()
+        .map(|&sorting_order| SpriteQuad {
+            lighting: SpriteLighting::Unlit,
+            overlay: true,
+            corners: source.corners.unwrap(),
+            uv_rect: source.uv_rect,
+            color: match sorting_order {
+                0 => [1., 0., 0., 1.],
+                20 => [0., 1., 0., 1.],
+                _ => [0., 0., 1., 1.],
+            },
+            texture: Some(42),
+            sorting_layer: 0,
+            sorting_order,
+            sort_key: worldrunner_world_simulation::DrawSortKey::ungrouped(0, sorting_order),
+        })
+        .collect();
+    let plan = WorldRenderPlan {
+        camera: Some(*base.view.resolved_view()),
+        camera_state: None,
+        clear: base.clear,
+        quads,
+        textures: std::collections::BTreeMap::new(),
+    };
+    let texture = std::sync::Arc::new(SceneTexture::Texels {
+        format: TexelFormat::Rgba8Unorm,
+        color_space: TextureColorSpace::Srgb,
+        width: 1,
+        height: 1,
+        mips: 1,
+        bytes: vec![255; 4].into(),
+    });
+    WorldSceneContribution::new(plan, &std::collections::BTreeMap::from([(42, texture)])).unwrap()
+}
+
+fn capture_contribution(
+    context: &GpuContext,
+    pipelines: &ScenePipelines,
+    contribution: &WorldSceneContribution,
+) -> Vec<u8> {
+    let mut gpu = SceneGpu::empty(context.device(), context.submission(), pipelines).unwrap();
+    gpu.set_dynamic_contribution(
+        context.device(),
+        context.submission(),
+        pipelines,
+        &contribution.textures,
+        &contribution.quads,
+    )
+    .unwrap();
+    capture(context, &mut gpu, pipelines, [32, 32], 1, contribution)
+}
+
+#[test]
+fn world_plan_order_survives_the_second_sort_in_drawn_pixels() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test_with_features(wgpu::Features::empty()).unwrap();
+    let base = contribution([32, 32]);
+    let grouped = sorting_plan(&base, &[0, 20, 10]);
+    let outside_only = sorting_plan(&base, &[10]);
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
+    let grouped_image = capture_contribution(&context, &pipelines, &grouped);
+    let outside_image = capture_contribution(&context, &pipelines, &outside_only);
+    for quad in grouped.quads.iter().chain(&outside_only.quads) {
+        assert!(!quad.depth_test, "depth cannot hide an outside quad");
+        let corners = quad.corners.unwrap();
+        let min_x = corners
+            .iter()
+            .map(|corner| corner[0])
+            .fold(f32::MAX, f32::min);
+        let max_x = corners
+            .iter()
+            .map(|corner| corner[0])
+            .fold(f32::MIN, f32::max);
+        let min_y = corners
+            .iter()
+            .map(|corner| corner[1])
+            .fold(f32::MAX, f32::min);
+        let max_y = corners
+            .iter()
+            .map(|corner| corner[1])
+            .fold(f32::MIN, f32::max);
+        assert!(
+            min_x <= 0. && max_x >= 0. && min_y <= 0. && max_y >= 0.,
+            "the center pixel lies inside every compared quad"
+        );
+    }
+    let center = (16 * 32 + 16) * 4;
+    assert_eq!(
+        &grouped_image[center..center + 4],
+        &outside_image[center..center + 4]
+    );
+}
+
 #[test]
 fn native_sprites_share_srgb_alpha_msaa_resize_and_unload() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
@@ -237,6 +339,7 @@ fn glyph_frame(size: [u32; 2]) -> WorldSceneContribution {
             overlay: true,
             sorting_layer: 0,
             sorting_order: 0,
+            sort_key: worldrunner_world_simulation::DrawSortKey::ungrouped(0, 0),
             color: [1., 1., 1., 0.5],
             texture: Some(CoverageTexture {
                 width: 1,

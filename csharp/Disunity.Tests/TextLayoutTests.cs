@@ -16,6 +16,7 @@ internal static class TextLayoutTests
         try
         {
             var font = DisunityHost.RegisterFont(SyntheticFont.Bytes());
+            TheEndOfTheTextHasAPosition(font);
             EachInkedGlyphIsAQuad(font);
             LeftAlignedGlyphsSitOnTheBaseline(font);
             AnchorsPlaceTheBlock(font);
@@ -54,6 +55,29 @@ internal static class TextLayoutTests
         return (quad.Min(p => p.x), quad.Max(p => p.x), quad.Min(p => p.y), quad.Max(p => p.y));
     }
 
+    private static void TheEndOfTheTextHasAPosition(Font font)
+    {
+        CheckEnd(Lay("AB", Plain(font)), 2, new Vector2(24f, 0f), "AB");
+        CheckEnd(Lay("AB\nC", Plain(font)), 4, new Vector2(12f, -20f), "AB then C");
+        CheckEnd(Lay("A\n", Plain(font)), 2, new Vector2(0f, -20f), "A then a newline");
+        var spaced = DisunityHost.RegisterFont(SyntheticFont.Bytes(emptySpace: true));
+        CheckEnd(Lay("A ", Plain(spaced)), 2, new Vector2(18f, 0f), "A then a space");
+        var centered = Plain(font);
+        centered.textAnchor = TextAnchor.UpperCenter;
+        var anchored = Lay("AB", centered);
+        CheckEnd(anchored, 2, new Vector2(anchored.characters[1].cursorPos.x + 12f, anchored.characters[1].cursorPos.y), "centered AB");
+    }
+
+    internal static void CheckEnd(TextGenerator generator, int index, Vector2 position, string what)
+    {
+        Expect.That(generator.characterCount == index + 1 && generator.characters.Count == index + 1 && generator.GetCharactersArray().Length == index + 1,
+            $"{what}: the end position is the last character entry");
+        Expect.That(Math.Abs(generator.characters[index].cursorPos.x - position.x) < 1e-3f && Math.Abs(generator.characters[index].cursorPos.y - position.y) < 1e-3f,
+            $"{what}: expected end at {position}, got {generator.characters[index].cursorPos}");
+        Expect.Near(0f, generator.characters[index].charWidth, $"{what}: end position has no width");
+        Expect.Equal(index, generator.characterCountVisible, $"{what}: visible count excludes the end position");
+    }
+
     internal static void ExpectQuad(TextGenerator generator, int index, (float L, float R, float B, float T) expected, string what)
     {
         var quad = Quad(generator, index);
@@ -65,10 +89,10 @@ internal static class TextLayoutTests
     {
         var hello = Lay("Hello", Plain(font));
         Expect.That(hello.vertexCount == 20 && hello.verts.Count == 20 && hello.GetVerticesArray().Length == 20, "five glyphs make 20 vertices");
-        Expect.That(hello.characterCount == 5 && hello.lineCount == 1 && hello.characterCountVisible == 5, "counts of one line");
+        Expect.That(hello.characterCount == 6 && hello.lineCount == 1 && hello.characterCountVisible == 5, "counts of one line");
         var spaced = DisunityHost.RegisterFont(SyntheticFont.Bytes(emptySpace: true));
         var gap = Lay("a b", Plain(spaced));
-        Expect.That(gap.vertexCount == 8 && gap.characterCount == 3, "a space with no outline has a character and no quad");
+        Expect.That(gap.vertexCount == 8 && gap.characterCount == 4, "a space with no outline has a character and no quad");
         Expect.Near(6f, gap.characters[1].charWidth, "and advances by its own width");
         Expect.Near(18f, gap.characters[2].cursorPos.x, "so the next glyph starts after it");
     }
@@ -104,7 +128,7 @@ internal static class TextLayoutTests
         narrow.generationExtents = new Vector2(60f, 100f);
         var words = Lay("AAA AAA", narrow);
         Expect.That(words.lineCount == 2 && words.lines[1].startCharIdx == 4, "the second line starts after the consumed space");
-        Expect.That(words.vertexCount == 24 && words.characterCount == 7, "six quads, and the space has a character");
+        Expect.That(words.vertexCount == 24 && words.characterCount == 8, "six quads, and the space has a character");
         ExpectQuad(words, 3, (0, 10, -36, -22), "the second line's first glyph");
         narrow.horizontalOverflow = HorizontalWrapMode.Overflow;
         var overflow = Lay("AAA AAA", narrow);
@@ -114,7 +138,7 @@ internal static class TextLayoutTests
         Expect.That(word.lineCount == 2 && word.lines[1].startCharIdx == 5, "an overlong word breaks before the character that does not fit");
         Expect.Equal(2, Lay("A\nB", Plain(font)).lineCount, "a newline ends a line");
         var crlf = Lay("A\r\nB", Plain(font));
-        Expect.That(crlf.lineCount == 2 && crlf.characterCount == 3, "a carriage return is skipped");
+        Expect.That(crlf.lineCount == 2 && crlf.characterCount == 4, "a carriage return is skipped");
         Expect.Equal(2, Lay("A\n", Plain(font)).lineCount, "a trailing newline starts an empty line");
     }
 
@@ -123,7 +147,7 @@ internal static class TextLayoutTests
         var settings = Plain(font);
         settings.generationExtents = new Vector2(60f, 30f);
         var truncated = Lay("AAA AAA", settings);
-        Expect.That(truncated.lineCount == 1 && truncated.characterCountVisible == 4 && truncated.characterCount == 7, "the second line is dropped");
+        Expect.That(truncated.lineCount == 1 && truncated.characterCountVisible == 4 && truncated.characterCount == 8, "the second line is dropped");
         Expect.Equal(12, truncated.vertexCount, "only the first line has quads");
         settings.generateOutOfBounds = true;
         Expect.Equal(2, Lay("AAA AAA", settings).lineCount, "generateOutOfBounds keeps both lines");
@@ -180,7 +204,7 @@ internal static class TextLayoutTests
         var settings = Plain(font);
         settings.lineSpacing = 1.5f;
         var generator = Lay("AB\nC", settings);
-        Expect.That(generator.characterCount == 4 && generator.characters.Count == 4 && generator.GetCharactersArray().Length == 4, "a character per laid out character");
+        Expect.That(generator.characterCount == 5 && generator.characters.Count == 5 && generator.GetCharactersArray().Length == 5, "a character per laid out character and one end position");
         Expect.That(generator.characters[1].cursorPos == new Vector2(12f, 0f) && Math.Abs(generator.characters[1].charWidth - 12f) < 1e-3f, "cursor at the pen and the line's top");
         Expect.That(generator.characters[3].cursorPos == new Vector2(0f, -30f), "the third line starts a step lower");
         var lines = generator.GetLinesArray();
@@ -199,7 +223,7 @@ internal static class TextLayoutTests
         Expect.Near(84f, generator.GetPreferredWidth("AAA AAA", narrow), "preferred width ignores wrapping");
         Expect.Near(40f, generator.GetPreferredHeight("AAA AAA", narrow), "preferred height wraps at the extents");
         Expect.Near(0f, generator.GetPreferredWidth("", Plain(font)), "preferred width of nothing");
-        Expect.That(generator.vertexCount == 8 && generator.characterCount == 2, "the generator's result is untouched");
+        Expect.That(generator.vertexCount == 8 && generator.characterCount == 3, "the generator's result is untouched");
     }
 
     private static void AFontThatCannotLayOutFails(Font font)
@@ -237,6 +261,6 @@ internal static class TextLayoutTests
         Expect.That(generator.verts[0].position != first[0].position, "a changed setting lays out again");
         generator.Invalidate();
         Expect.That(generator.vertexCount == 0 && generator.characterCount == 0 && generator.lineCount == 0, "Invalidate clears the result");
-        Expect.That(generator.Populate("AB", settings) && generator.vertexCount == 8, "and the next populate fills it again");
+        Expect.That(generator.Populate("AB", settings) && generator.vertexCount == 8 && generator.characterCount == 3, "and the next populate fills it again");
     }
 }

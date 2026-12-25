@@ -201,6 +201,26 @@ pub const TEMPORAL_MASK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg8Un
 /// Format of the object-motion residual attachment, in uv units of the previous frame.
 pub const VELOCITY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 
+/// A one-level attachment of the scene's extent and sample count.
+fn scene_attachment(
+    device: &wgpu::Device,
+    config: FrameConfig,
+    label: &str,
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: extent(config.size),
+        mip_level_count: 1,
+        sample_count: config.samples,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
+    })
+}
+
 impl FrameTargets {
     /// Allocates the resolved colour and depth, the optional attachments `options` selects and
     /// the depth ownership allocation `scene_depth` selects.
@@ -219,33 +239,22 @@ impl FrameTargets {
         let texture = color_texture(device, "post resolved scene", config.size, config.format);
         let resolved = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let multisampled = (config.samples > 1).then(|| {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("post multisampled scene"),
-                size: extent(config.size),
-                mip_level_count: 1,
-                sample_count: config.samples,
-                dimension: wgpu::TextureDimension::D2,
-                format: config.format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            });
+            let usage =
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+            let texture = scene_attachment(
+                device,
+                config,
+                "post multisampled scene",
+                config.format,
+                usage,
+            );
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             (texture, view)
         });
-        let depth = device
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some("frame depth"),
-                size: extent(config.size),
-                mip_level_count: 1,
-                sample_count: config.samples,
-                dimension: wgpu::TextureDimension::D2,
-                format: scene_depth.format(),
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            })
+        let copied = wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC;
+        let depth = scene_attachment(device, config, "frame depth", scene_depth.format(), copied)
             .create_view(&wgpu::TextureViewDescriptor {
                 aspect: if scene_depth == SceneDepth::Ownership {
                     wgpu::TextureAspect::DepthOnly
@@ -255,18 +264,8 @@ impl FrameTargets {
                 ..Default::default()
             });
         let velocity = options.velocity.then(|| {
-            let texture = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("frame velocity"),
-                size: extent(config.size),
-                mip_level_count: 1,
-                sample_count: config.samples,
-                dimension: wgpu::TextureDimension::D2,
-                format: VELOCITY_FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            });
+            let texture =
+                scene_attachment(device, config, "frame velocity", VELOCITY_FORMAT, copied);
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             (texture, view)
         });

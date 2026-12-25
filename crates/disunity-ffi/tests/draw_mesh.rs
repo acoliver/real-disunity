@@ -266,3 +266,35 @@ fn an_instanced_draw_the_world_refuses_records_nothing_and_takes_the_staged_bloc
     assert_eq!(block_of(&taken[0]), None, "the refused draw took the block");
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }
+
+#[test]
+fn a_mesh_edit_between_draws_redirects_the_first_record_to_one_version() {
+    let world = new_world();
+    let material = material(world);
+    store_mesh(world, FIRST_PLAYER_MESH);
+    let matrix = [0.0_f32; 16];
+    unsafe {
+        assert_eq!(
+            disunity_offscreen_draw_mesh(world, FIRST_PLAYER_MESH, matrix.as_ptr(), material, 0, 0)
+                .code,
+            0
+        );
+        store_mesh(world, FIRST_PLAYER_MESH);
+        assert_eq!(
+            disunity_offscreen_draw_mesh(world, FIRST_PLAYER_MESH, matrix.as_ptr(), material, 0, 0)
+                .code,
+            0
+        );
+    }
+    let records = snapshot(world).work;
+    let identities: Vec<_> = records
+        .iter()
+        .filter_map(|record| match record {
+            OffscreenWork::DrawMesh { mesh, .. } => Some(*mesh),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(identities.len(), 2);
+    assert_ne!(identities[0], identities[1]);
+    unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
+}

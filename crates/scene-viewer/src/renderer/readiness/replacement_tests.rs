@@ -23,7 +23,7 @@ impl GameFeatureFactory for FrameTarget {
         "replacement route target"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![TargetDeclaration::new(
             "borrowed replacement target",
             wgpu::TextureFormat::Rgba8Unorm,

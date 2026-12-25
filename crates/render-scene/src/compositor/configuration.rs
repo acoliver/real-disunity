@@ -100,7 +100,7 @@ impl RendererConfiguration {
     ) -> Result<AllocationSet, PostError> {
         let borrowed = self
             .game_passes
-            .route_targets(route.map_or(&[], |handle| handle.targets()))?;
+            .route_targets(&self.frame, route.map_or(&[], |handle| handle.targets()))?;
         Ok(self.allocations_after(None, &borrowed))
     }
     /// The inventory of one generation when it replaces the one whose game targets are `previous`.

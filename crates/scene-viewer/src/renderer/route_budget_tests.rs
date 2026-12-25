@@ -25,7 +25,7 @@ impl GameFeatureFactory for FrameTarget {
         "route budget target factory"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![TargetDeclaration::new(
             self.0,
             wgpu::TextureFormat::Rgba8Unorm,

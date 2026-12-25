@@ -150,7 +150,10 @@ impl GameFeatureFactory for TargetInventory {
         "route inventory target"
     }
 
-    fn targets(&self) -> Vec<super::TargetDeclaration> {
+    fn targets(
+        &self,
+        _frame: &worldrunner_render_post::FrameConfig,
+    ) -> Vec<super::TargetDeclaration> {
         vec![super::TargetDeclaration::new(
             self.0,
             wgpu::TextureFormat::Rgba8Unorm,

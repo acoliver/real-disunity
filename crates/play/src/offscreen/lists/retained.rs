@@ -22,6 +22,39 @@ pub(super) struct RetainedInputs<'a> {
 }
 
 impl Mapper<'_> {
+    /// Takes the culling result `id` held from an earlier update when its inputs are unchanged.
+    pub(super) fn reuse_cull(
+        &mut self,
+        (record, id, mask): (usize, u64, u32),
+        planes: &[[f32; 4]],
+        candidate_inputs: &[(usize, Option<u64>)],
+    ) -> bool {
+        let Some(held) = self.storage.retained_culls.get(&id) else {
+            return false;
+        };
+        let same_planes = held.planes.len() == planes.len()
+            && held.planes.iter().zip(planes).all(|(held, plane)| {
+                held.iter()
+                    .zip(plane)
+                    .all(|(held, current)| held.to_bits() == current.to_bits())
+            });
+        if held.record != record
+            || held.mask != mask
+            || !same_planes
+            || held.candidates != candidate_inputs
+        {
+            return false;
+        }
+        self.storage.current_cull_ids.insert(id);
+        let report = &mut self.report.lists;
+        report.culls += 1;
+        report.kept += held.kept;
+        report.out_by_planes += held.out_by_planes;
+        self.script.culls.insert(id, Arc::clone(&held.culled));
+        self.script.cull_masks.insert(id, mask);
+        true
+    }
+
     pub(super) fn retained_hit(&mut self, inputs: &RetainedInputs<'_>) -> Option<RecordSet> {
         let held = self
             .storage

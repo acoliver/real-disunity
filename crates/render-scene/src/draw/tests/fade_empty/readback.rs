@@ -224,7 +224,7 @@ pub(super) fn capture(
             let total = gpu
                 .record_selection::<false>(&mut sink, view(None), &selected.ranges)
                 .total();
-            sink.finish();
+            sink.finish().unwrap();
             gpu.sink_scratch.give(scratch);
             total
         }

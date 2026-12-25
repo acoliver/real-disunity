@@ -18,6 +18,49 @@ use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
+use worldrunner_render_plan::{SceneDirection, SceneSun};
+use worldrunner_scene_viewer::{
+    RetainedDriver, RetainedEvent, RetainedEventHost, RetainedHost, RetainedTick, RetainedUpdate,
+};
+
+/// Keeps the refusal the viewer reports, so a test can deliver it later.
+#[derive(Default)]
+struct HeldRefusal(Option<RetainedEvent>);
+
+impl RetainedDriver for HeldRefusal {
+    fn update(&mut self, _: &mut RetainedHost, _: &RetainedTick) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn event(
+        &mut self,
+        _: &mut RetainedEventHost<'_>,
+        event: &RetainedEvent,
+    ) -> Result<(), String> {
+        self.0 = Some(event.clone());
+        Ok(())
+    }
+}
+
+/// Queues lit settings in `viewer`.
+pub(crate) fn queue_settings(viewer: &mut RetainedHost) {
+    let sun = SceneSun {
+        direction: SceneDirection::new([0, 0, 1_000_000]).unwrap(),
+        irradiance_micro: 1_000_000,
+    };
+    let effects = crate::scene_light::lit_effects(sun, viewer.options().camera).unwrap();
+    viewer
+        .apply(RetainedUpdate::Settings(Box::new(effects)))
+        .unwrap();
+}
+
+/// Queues settings and has `viewer` refuse them. Returns the refusal, which no driver has seen.
+pub(crate) fn refuse_unseen(viewer: &mut RetainedHost) -> RetainedEvent {
+    queue_settings(viewer);
+    let mut held = HeldRefusal::default();
+    viewer.refuse_settings_for_test(&mut held);
+    held.0.expect("the viewer reports the refusal")
+}
 
 pub(crate) fn prepared(request: &str) -> (PreparedPlayer, tempfile::TempDir) {
     let data = tempfile::tempdir().unwrap();

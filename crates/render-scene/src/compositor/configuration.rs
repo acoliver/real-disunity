@@ -502,6 +502,27 @@ impl ConfiguredFrameRenderer {
             allocate(context, settings, Carried::default())
         })
     }
+
+    /// Builds the first generation with the deferred route's handle registered before the
+    /// game inventory installs. `handle` is the handle over the route slot the resident
+    /// scene will plan into, so the generation borrows the route's targets from the start.
+    pub fn new_with_route(
+        context: &GpuContext,
+        settings: RendererConfiguration,
+        budget: impl Into<AllocationBudgetPolicy>,
+        handle: Option<crate::compositor::RouteHandle>,
+    ) -> Result<Self, ConfigurationError<PostError>> {
+        Self::new_with(context, settings, budget, move |settings| {
+            allocate(
+                context,
+                settings,
+                Carried {
+                    route: handle,
+                    ..Carried::default()
+                },
+            )
+        })
+    }
     fn new_with(
         context: &GpuContext,
         settings: RendererConfiguration,
@@ -578,6 +599,26 @@ impl ConfiguredFrameRenderer {
         }
         self.state
             .reserve(&context.device().limits(), allocations, pending_policy)
+    }
+    /// Admits a scene upload or resource edit as [`Self::reserve`] does, with a reservation for
+    /// each part that can be released on its own.
+    pub fn reserve_resources(
+        &mut self,
+        context: &GpuContext,
+        resources: crate::draw::ResourceAllocations,
+        pending_policy: Option<AllocationBudgetPolicy>,
+    ) -> Result<crate::draw::ResourceReservations, ConfigurationError<PostError>> {
+        if !self.state.uses_authority(context.submission()) {
+            return Err(ConfigurationError::ForeignDevice);
+        }
+        let limits = context.device().limits();
+        self.state
+            .reserve_each(&limits, resources.into_sets(), pending_policy)
+            .map(crate::draw::ResourceReservations::new)
+    }
+    /// Drops frame snapshots that may retain replaced scene resources.
+    pub fn empty_scene_lends(&self) {
+        self.state.current().empty_replaced_scene_lends();
     }
     /// Complete live target and independently reserved storage.
     pub fn resident_bytes(&self, limits: &wgpu::Limits) -> Result<u64, &'static str> {
@@ -670,6 +711,13 @@ impl ConfiguredFrameRenderer {
             .keeps_scene()
             .then(|| previous.game.store.clone())
             .flatten();
+        // A retained scene keeps the previous generation's route handle, whose slot the
+        // scene still plans into. A new scene carries its own handle, prepared before
+        // this generation builds.
+        let route = match &replacement {
+            Replacement::NewScene(scene) => scene.route.clone(),
+            _ => previous.game.route.clone(),
+        };
         let allocations = settings.allocation_plan(
             context,
             replacement.keeps_scene() && self.has_effect_history(),
@@ -689,6 +737,7 @@ impl ConfiguredFrameRenderer {
                     history,
                     timing: Some(timing),
                     game: game.as_deref(),
+                    route: route.clone(),
                 },
             )?;
             let scope =

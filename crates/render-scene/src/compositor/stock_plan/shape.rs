@@ -149,6 +149,38 @@ impl ScreenShape {
     }
 }
 
+/// The deferred route's schedule-relevant shape, carried independently of other pass details.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DeferredShape {
+    pub has_route: bool,
+    pub formats: Vec<wgpu::TextureFormat>,
+    pub has_lighting: bool,
+}
+
+impl DeferredShape {
+    pub(crate) fn from_passes(passes: &[worldrunner_render_post::PassDeclaration]) -> Self {
+        let gbuffer = passes
+            .iter()
+            .find(|pass| pass.slot == PassSlot::DeferredGbuffer);
+        let mut formats = Vec::new();
+        if let Some(pass) = gbuffer {
+            formats.extend(pass.color.as_ref().map(|attachment| attachment.format));
+            formats.extend(
+                pass.additional_colors
+                    .iter()
+                    .map(|attachment| attachment.format),
+            );
+        }
+        Self {
+            has_route: gbuffer.is_some(),
+            formats,
+            has_lighting: passes
+                .iter()
+                .any(|pass| pass.slot == PassSlot::DeferredLighting),
+        }
+    }
+}
+
 /// What the stock schedule is a function of, short of what the caller authored.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Shape {
@@ -157,6 +189,7 @@ pub(super) struct Shape {
     ssr_requested: Option<SceneSsr>,
     water: Option<std::sync::Arc<[SceneWaterBody]>>,
     screen: Option<ScreenShape>,
+    deferred: DeferredShape,
     overlay_depth: bool,
     allocations: Vec<Descriptor>,
 }
@@ -169,6 +202,7 @@ impl Shape {
             ssr_requested: environment.ssr_requested,
             water: environment.water.map(|water| water.settings.clone()),
             screen: environment.ssao.map(ScreenShape::new),
+            deferred: environment.deferred.clone(),
             overlay_depth: environment.overlay_depth,
             allocations: owned
                 .iter()

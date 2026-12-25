@@ -1,3 +1,4 @@
+use crate::PoisonedMutexGuard;
 use std::{collections::BTreeSet, sync::Mutex};
 
 /// CPU resident keys occupy a separate namespace from registered GPU allocations.
@@ -78,7 +79,7 @@ impl WriteScope {
         !self.active.load(std::sync::atomic::Ordering::Acquire)
     }
     pub(in crate::submission) fn reject(&self, error: WriteError) -> WriteError {
-        *self.error.lock().unwrap() = Some(error);
+        *self.error.lock().into_inner_or_poison() = Some(error);
         error
     }
     pub(in crate::submission) fn check(&self, key: WriteKey) -> Result<(), WriteError> {
@@ -88,6 +89,6 @@ impl WriteScope {
         Ok(())
     }
     pub(super) fn result(&self) -> Result<(), WriteError> {
-        self.error.lock().unwrap().map_or(Ok(()), Err)
+        self.error.lock().into_inner_or_poison().map_or(Ok(()), Err)
     }
 }

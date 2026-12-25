@@ -24,6 +24,7 @@ use crate::frame::FrameUniform;
 use crate::geometry::GeometryError;
 use crate::geometry::pack_indices;
 use crate::geometry::pack_vertices;
+use crate::object::prepared::declared::DeclaredUnpack;
 use crate::renderer::ScenePipelines;
 use crate::terrain::TerrainError;
 use crate::terrain::build_terrain_mesh;
@@ -45,6 +46,9 @@ pub use append::PreparedAppend;
 pub use append::PreparedMeshReplacement;
 pub use append::PreparedTextureReplacement;
 pub use append::ResourceBase;
+mod resource_storage;
+pub use resource_storage::ResourceAllocations;
+pub use resource_storage::ResourceReservations;
 mod blend_summary;
 mod caster_edits;
 mod celestial;
@@ -54,6 +58,8 @@ pub(crate) use compaction::cull::outside_clip;
 mod contact;
 mod contours;
 pub(crate) mod decals;
+pub(crate) mod deferred;
+pub use deferred::{DeferredRoute, DeferredSlot};
 pub(crate) mod local_light_diagnostics;
 pub(crate) mod local_lights;
 mod skin_poses;
@@ -70,6 +76,7 @@ pub use local_lights::LocalLightFrameStatistics;
 mod descriptors;
 pub use descriptors::validate_object_placement;
 mod dynamic;
+mod game_inputs;
 mod lent_meshes;
 mod lod_material;
 mod mesh_arena;
@@ -243,6 +250,25 @@ pub enum DrawError {
         #[source]
         source: TextureError,
     },
+    /// A mesh level names a declared vertex format the scene's table does not have. Appended
+    /// meshes carry no table, so their levels must be in the engine formats.
+    #[error(
+        "mesh {mesh} level {level} names declared vertex format {id}, which the scene does not declare"
+    )]
+    UnknownDeclaredFormat { mesh: usize, level: usize, id: u16 },
+    /// A level has more indices than a draw can name.
+    #[error("mesh {mesh} level {level} has {count} indices, beyond the 32-bit index count")]
+    IndexCount {
+        mesh: usize,
+        level: usize,
+        count: usize,
+    },
+    /// The declared levels need more unpack slots than 32-bit uniform offsets reach.
+    #[error("declared level unpack slot {slot} lies beyond the 32-bit uniform offsets")]
+    DeclaredUnpackSlot { slot: usize },
+    /// A game material program the scene cannot draw with.
+    #[error(transparent)]
+    GameProgram(#[from] crate::object::GameMaterialProgramError),
     /// One mesh level could not be packed into vertex bytes.
     #[error("mesh {mesh} level {level} could not be packed: {source}")]
     Geometry {
@@ -359,6 +385,8 @@ struct Retained {
 /// thread that records the pass.
 #[derive(Debug)]
 pub struct SceneGpu {
+    device: Device,
+    census: worldrunner_render_gpu::census::MemoryCensus,
     pub(crate) pass_counters: pass_statistics::PassCounters,
     effect_statistics: std::sync::Arc<crossbeam_utils::atomic::AtomicCell<EffectStatistics>>,
     resource_counters: statistics::ResourceCounters,
@@ -366,6 +394,11 @@ pub struct SceneGpu {
     decals: decals::Decals,
     sky: Option<crate::sky::Sky>,
     celestial: Option<crate::sky::meshes::Meshes>,
+    /// The scene's deferred route, which plans the engine G-buffer pass.
+    deferred: Option<deferred::Deferred>,
+    declared_resources: Option<crate::compositor::GameResources>,
+    declared_programs: Option<crate::object::GameMaterialPrograms>,
+    declared_route: Option<deferred::DeferredRoute>,
     casters: caster_edits::CasterEdits,
     pub(crate) ssao: Option<worldrunner_render_plan::SceneSsao>,
     pub(crate) post: worldrunner_render_post::HdrPostSettings,
@@ -533,7 +566,8 @@ impl SceneGpu {
     ) -> Result<Self, DrawError> {
         let scene = &prepared.scene;
         prepared.validate_device(device, pipelines)?;
-        admission::admit(device, authority.census(), &prepared.resident_allocations())?;
+        let storage = prepared.resident_allocations().merged();
+        admission::admit(device, authority.census(), &storage)?;
         let contact_heights = contact::height_buffer(device, &prepared.contact)?;
         let (textures, views) = upload_textures(device, authority, &prepared.textures)?;
         let (placeholder, placeholder_view) = placeholder_with_view(device, authority);
@@ -542,18 +576,27 @@ impl SceneGpu {
             upload_scene_materials(device, scene, &views, &placeholder_view, &contact_heights);
         let arena =
             MeshArena::new(mesh_arena::MAX_CHUNK_BYTES.min(device.limits().max_buffer_size));
-        let meshes = arena.upload(device, authority.census(), &prepared.meshes)?;
+        let unpack = DeclaredUnpack::new(device, authority.census(), scene)?;
+        let meshes = arena.upload(
+            device,
+            authority.census(),
+            &prepared.meshes,
+            |mesh, level| unpack.slot(mesh, level).map(|(offset, _)| offset),
+        )?;
         let palette = upload_skin_palette(device, &prepared.palette);
-        let objects = crate::object::prepared::PreparedObjects::new(
-            authority.clone(),
-            material_imports,
-            palette,
+        let objects = prepared_objects(
+            unpack,
+            authority,
+            (material_imports, palette),
+            scene,
+            pipelines,
         );
-        objects.warm(pipelines.object_context());
         let terrain = resources::upload_terrain(device, authority, &prepared, &sampler, previous)?;
         let (decals, frame_slots) =
             decals::Decals::allocate(device, authority, &prepared, pipelines.frame_layout())?;
         let gpu = Self {
+            device: device.clone(),
+            census: authority.census().clone(),
             pass_counters: pass_statistics::PassCounters::default(),
             effect_statistics: std::sync::Arc::default(),
             resource_counters: statistics::ResourceCounters::new(&prepared),
@@ -561,6 +604,10 @@ impl SceneGpu {
             committed_frame_group: std::sync::Arc::new(parking_lot::RwLock::new(decals.binding())),
             decals,
             celestial: celestial::upload(device, authority, scene, pipelines, &meshes)?,
+            deferred: None,
+            declared_resources: None,
+            declared_programs: None,
+            declared_route: None,
             sky: upload_sky(
                 device,
                 authority,
@@ -620,6 +667,29 @@ impl SceneGpu {
     }
 
     /// Writes the per-frame uniform the next draw will read.
+    /// Takes `programs` as the game material programs the scene's declared-format levels draw
+    /// with, one per declared format, replacing any registered before. Shadow casters draw those
+    /// levels with them from the next frame; a format without a program draws nothing.
+    ///
+    /// # Errors
+    /// [`DrawError::GameProgram`] for a program of a format the scene does not declare, or whose
+    /// vertex locations collide with the engine instance stream; nothing changes then.
+    /// Replaces the route's resident resource store, independent of renderer-generation stores.
+    pub fn set_declared_resources(&mut self, resources: crate::compositor::GameResources) {
+        self.declared_resources = Some(resources);
+    }
+
+    /// Returns the route's resident resource store, if one has been registered.
+    pub fn declared_resources(&self) -> Option<&crate::compositor::GameResources> {
+        self.declared_resources.as_ref()
+    }
+
+    /// How far the vertices of `material` may move from rest, which widens its caster bounds.
+    #[cfg(test)]
+    pub(crate) fn wind_extent(&self, material: usize) -> glam::Vec3 {
+        self.instances.wind_extent(material)
+    }
+
     pub fn set_frame(&self, writer: &SubmissionAuthority, frame: FrameUniform) {
         let bytes = self.decals.prepare(&frame, &self.frame_buffer);
         self.decal_counts
@@ -643,12 +713,13 @@ impl SceneGpu {
         pass: &mut RenderPass<'_>,
         pipelines: &ScenePipelines,
         group: &BindGroup,
-    ) -> DrawnObjects {
+    ) -> Result<DrawnObjects, worldrunner_render_post::FrameError> {
         // Both passes consume the same camera selection, compacted instances and terrain stream.
         // The forward-only draws are appended after that paired prefix.
         pass.set_bind_group(3, group, &[]);
-        self.draw_color_pass(pass, pipelines, None, Route::Prepass)
-            .drawn
+        Ok(self
+            .draw_color_pass(pass, pipelines, None, Route::Prepass)?
+            .drawn)
     }
 
     /// The forward pass's draws after terrain and objects.
@@ -679,7 +750,7 @@ impl SceneGpu {
         pass: &mut RenderPass<'_>,
         pipelines: &ScenePipelines,
         shadow: &BindGroup,
-    ) -> ColorDraw {
+    ) -> Result<ColorDraw, worldrunner_render_post::FrameError> {
         self.draw_color(pass, pipelines, Some(shadow))
     }
 
@@ -688,8 +759,9 @@ impl SceneGpu {
         pass: &mut RenderPass<'_>,
         pipelines: &ScenePipelines,
         shadow: Option<&BindGroup>,
-    ) {
-        self.draw_color_pass(pass, pipelines, shadow, Route::Capture);
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        self.draw_color_pass(pass, pipelines, shadow, Route::Capture)?;
+        Ok(())
     }
 
     pub(crate) fn draw_color(
@@ -697,7 +769,7 @@ impl SceneGpu {
         pass: &mut RenderPass<'_>,
         pipelines: &ScenePipelines,
         shadow: Option<&BindGroup>,
-    ) -> ColorDraw {
+    ) -> Result<ColorDraw, worldrunner_render_post::FrameError> {
         self.draw_color_pass(pass, pipelines, shadow, Route::Forward)
     }
 
@@ -739,7 +811,7 @@ impl SceneGpu {
         pipelines: &ScenePipelines,
         shadow: Option<&BindGroup>,
         route: Route,
-    ) -> ColorDraw {
+    ) -> Result<ColorDraw, worldrunner_render_post::FrameError> {
         if pipelines.depth != crate::renderer::depth::DepthMode::Independent {
             pass.set_stencil_reference(crate::renderer::depth::STENCIL_REFERENCE);
         }
@@ -758,14 +830,14 @@ impl SceneGpu {
             pass,
             diagnostic_group.as_ref().unwrap_or(&frame_group),
             lit.object_context(),
-        );
+        )?;
         let (terrain, terrain_bound) = self.draw_terrain_runtime(pass, lit, shadow);
         let sky_count = if route == Route::Forward {
             self.draw_forward_tail(pass, &frame_group, &selected)
         } else {
             DrawCount::default()
         };
-        ColorDraw {
+        Ok(ColorDraw {
             drawn,
             terrain,
             sky: sky_count,
@@ -775,7 +847,7 @@ impl SceneGpu {
                 terrain_bound && lit.has_ao_receiver(),
             ),
             light_statistics,
-        }
+        })
     }
 
     /// Owned statistics from the most recently submitted main-camera pass.
@@ -826,6 +898,7 @@ impl SceneGpu {
 }
 
 use resources::upload_textures;
+
 mod environment;
 mod prepared;
 mod resources;
@@ -857,3 +930,19 @@ mod fade;
 
 #[cfg(test)]
 mod statistics_tests;
+
+/// The objects of an uploaded scene: what each material lends, the skin palette and the vertex
+/// formats the scene declares, with the object pipelines of `pipelines` built ahead of drawing.
+fn prepared_objects(
+    unpack: DeclaredUnpack,
+    authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
+    (materials, palette): (Vec<crate::object::prepared::LentMaterial>, Option<Buffer>),
+    scene: &worldrunner_render_plan::RenderScene,
+    pipelines: &ScenePipelines,
+) -> crate::object::prepared::PreparedObjects {
+    let objects =
+        crate::object::prepared::PreparedObjects::new(authority.clone(), materials, palette)
+            .declaring(scene.geometry().declared_formats(), unpack);
+    objects.warm(pipelines.object_context());
+    objects
+}

@@ -36,6 +36,15 @@ pub struct StaticMeshArtifact {
 
 impl StaticMeshArtifact {
     pub fn validate(&self) -> Result<(), MeshError> {
+        self.validate_geometry()?;
+        self.validate_vertex_data()?;
+        self.validate_indices()?;
+        self.validate_colors_rg()?;
+        self.validate_primitives()?;
+        self.validate_bounds()
+    }
+
+    fn validate_geometry(&self) -> Result<(), MeshError> {
         if self.vertices.is_empty() || self.indices.is_empty() || self.primitives.is_empty() {
             return Err(MeshError::EmptyGeometry);
         }
@@ -45,6 +54,10 @@ impl StaticMeshArtifact {
         if self.material_slots.is_empty() {
             return Err(MeshError::MissingMaterials);
         }
+        Ok(())
+    }
+
+    fn validate_vertex_data(&self) -> Result<(), MeshError> {
         if self.vertices.iter().any(|vertex| {
             vertex
                 .position
@@ -61,6 +74,10 @@ impl StaticMeshArtifact {
         {
             return Err(MeshError::NonFiniteData);
         }
+        Ok(())
+    }
+
+    fn validate_indices(&self) -> Result<(), MeshError> {
         if self
             .indices
             .iter()
@@ -68,7 +85,10 @@ impl StaticMeshArtifact {
         {
             return Err(MeshError::IndexOutOfBounds);
         }
-        self.validate_colors_rg()?;
+        Ok(())
+    }
+
+    fn validate_primitives(&self) -> Result<(), MeshError> {
         let mut expected_first = 0_u32;
         for primitive in &self.primitives {
             if primitive.first_index != expected_first || primitive.index_count % 3 != 0 {
@@ -88,6 +108,10 @@ impl StaticMeshArtifact {
         {
             return Err(MeshError::InvalidPrimitiveRange);
         }
+        Ok(())
+    }
+
+    fn validate_bounds(&self) -> Result<(), MeshError> {
         for axis in 0..3 {
             if self.bounds_min[axis] > self.bounds_max[axis] {
                 return Err(MeshError::InvalidBounds);

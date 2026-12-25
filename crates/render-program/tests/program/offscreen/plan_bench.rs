@@ -430,8 +430,14 @@ fn warm_draws_reuse_sampler_resolutions_and_changing_inputs_resolve_fresh_ones()
     assert_eq!(after.merged, 0);
     assert_eq!(after.applied, 0);
 
-    // Removing a position channel skips only the affected camera draws. Restoring the mesh
-    // must restore those draws and their pixels.
+    assert_channel_restore(&mut rig, &frame, &read);
+}
+
+fn assert_channel_restore(
+    rig: &mut Rig,
+    frame: &OffscreenFrame,
+    read: &[(worldrunner_render_program::ids::TextureId, u32, u32)],
+) {
     let mut bare = quad(0.5);
     bare.channels.retain(|channel| {
         channel.source != worldrunner_render_program::unity::synthetic::shaders::POSITION
@@ -439,7 +445,7 @@ fn warm_draws_reuse_sampler_resolutions_and_changing_inputs_resolve_fresh_ones()
     rig.state
         .set_mesh(&mut rig.runtime, MeshId(1), &bare)
         .unwrap();
-    let omitted = rig.build(&frame).unwrap();
+    let omitted = rig.build(frame).unwrap();
     assert_eq!(
         omitted.planned_draws(),
         usize::from(DRAW_COUNT) - usize::from(DRAW_COUNT) / usize::from(MESH_COUNT),
@@ -466,9 +472,9 @@ fn warm_draws_reuse_sampler_resolutions_and_changing_inputs_resolve_fresh_ones()
     rig.state
         .set_mesh(&mut rig.runtime, MeshId(1), &quad(0.5))
         .unwrap();
-    let rebuilt = sampler_work(&mut rig, &frame, usize::from(DRAW_COUNT));
+    let rebuilt = sampler_work(rig, frame, usize::from(DRAW_COUNT));
     assert!(rebuilt.merged > 0, "restored draws resolve sampler state");
-    let recovered = rig.run(&frame, &read).unwrap();
+    let recovered = rig.run(frame, read).unwrap();
     assert_eq!(
         recovered[0],
         fresh_sampler_reference(6, 7),

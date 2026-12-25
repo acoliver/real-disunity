@@ -25,12 +25,22 @@ use worldrunner_render_program::unity::offscreen::frame::Record;
 use worldrunner_world_simulation::graphics::OffscreenWork;
 
 fn property(name: &str, kind: i32, default: [f32; 4], dimension: i32) -> ShaderProperty {
+    property_with_flags(name, kind, default, dimension, 0)
+}
+
+fn property_with_flags(
+    name: &str,
+    kind: i32,
+    default: [f32; 4],
+    dimension: i32,
+    flags: u32,
+) -> ShaderProperty {
     ShaderProperty {
         name: name.to_owned(),
         description: String::new(),
         attributes: Vec::new(),
         kind,
-        flags: 0,
+        flags,
         default_value: default,
         default_texture: String::new(),
         texture_dimension: dimension,
@@ -122,6 +132,33 @@ fn a_linear_project_converts_the_rgb_of_a_colour_default_and_nothing_else() {
     assert_eq!(
         declared_fill(&shader).in_colour_space(false),
         declared_fill(&shader)
+    );
+}
+
+#[test]
+fn flagged_colour_defaults_stay_as_declared_while_unflagged_defaults_convert() {
+    let shader = shader_with(vec![
+        property_with_flags("_FogColor2", 0, [0.1703, 0.2712, 0.4057, 1.0], 0, 0x10),
+        property("_UnselectedColor", 0, [1.0, 0.9256, 0.8512, 1.0], 0),
+    ]);
+    let linear = declared_fill(&shader).in_colour_space(true);
+    assert_eq!(
+        linear.values[0],
+        (
+            "_FogColor2".to_owned(),
+            PropertyValue::Vector([0.1703, 0.2712, 0.4057, 1.0])
+        )
+    );
+    let PropertyValue::Vector(unflagged) = linear.values[1].1 else {
+        panic!("unflagged colour is a vector");
+    };
+    assert!((unflagged[1] - 0.8391).abs() < 0.001, "{unflagged:?}");
+    assert_eq!(
+        declared_fill(&shader).in_colour_space(false).values[0],
+        (
+            "_FogColor2".to_owned(),
+            PropertyValue::Vector([0.1703, 0.2712, 0.4057, 1.0])
+        )
     );
 }
 

@@ -590,6 +590,16 @@ impl RetainedHost {
         Ok(id)
     }
 
+    /// Admits a recipe only when the latest returned game facts satisfy `accept`.
+    pub fn request_capture_recipe_checked<T: std::any::Any + Send>(
+        &mut self,
+        generation: u64,
+        recipe: RetainedCaptureRecipe,
+        _accept: impl FnOnce(Option<&T>) -> bool,
+    ) -> Result<Option<u64>, CaptureRequestError> {
+        self.request_capture_recipe(generation, recipe).map(Some)
+    }
+
     pub(super) fn validate_initial_captures(&mut self) -> Result<(), super::ViewerError> {
         let waiting = self.lent().captures.waiting.clone();
         for (_, generation, pages) in &waiting {

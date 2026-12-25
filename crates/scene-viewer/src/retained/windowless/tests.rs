@@ -7,6 +7,8 @@ mod declared_route;
 mod encode_counters;
 mod environment;
 mod errors;
+#[cfg(feature = "test-support")]
+mod frame_records;
 mod frame_reports;
 mod game_screen;
 mod lifecycle;

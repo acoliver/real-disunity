@@ -7,7 +7,7 @@ mod camera_tests;
 use crate::{ViewerError, ViewerOptions};
 pub use camera::{CameraContinuity, TemporalHistoryReset};
 pub(crate) use offscreen_slot::OffscreenSlot;
-use std::{collections::BTreeMap, time::Duration};
+use std::{any::Any, collections::BTreeMap, time::Duration};
 use worldrunner_render_plan::world_procedural::WorldProceduralFrame;
 use worldrunner_render_plan::{RenderScene, SceneCamera, SceneEffects, SceneObject};
 use worldrunner_render_program::offscreen::PendingOffscreen;
@@ -483,6 +483,16 @@ impl RetainedHost {
         self.changed_inputs.world_procedural = Some(render_host::Replace(
             (!frame.draws().is_empty()).then(|| std::sync::Arc::new(frame)),
         ));
+    }
+
+    /// Returns the latest game facts copied from a render return on main.
+    pub fn game_facts<T: Any + Send>(&self) -> Option<&T> {
+        None
+    }
+
+    /// Whether the latest copied game facts belong to the current submitted frame.
+    pub fn game_facts_current(&self) -> bool {
+        false
     }
 
     /// Effective startup options, including any selected-adapter frame decision.

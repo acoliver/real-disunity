@@ -83,6 +83,11 @@ pub trait GameScene: Send + Sync + 'static {
 
     /// Applies an edit that was checked before it was accepted.
     fn publish(&self, generation: u64, edit: Self::Edit);
+
+    /// Reports a successfully submitted frame; the default returns no facts or record.
+    fn submitted(&self, _submission: GameSubmission) -> GameReturns {
+        GameReturns::empty()
+    }
 }
 
 pub(crate) type ScenePublisher = fn(&dyn Any, u64, Box<dyn Any + Send>) -> Result<(), FrameError>;
@@ -728,5 +733,45 @@ impl FrameRenderer {
         self.chain
             .capture_write_keys_initial(&imports)
             .map_err(FrameError::from)
+    }
+}
+
+/// The kind of frame submission reported to a game's retained-scene receiver.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GameSubmissionKind {
+    /// A complete ordinary frame, optionally associated with a capture.
+    Ordinary { capture: Option<u64> },
+    /// A warm-up frame that contributes no capture record.
+    Warmup,
+    /// One sample of a capture recipe.
+    Sample { capture: u64, ordinal: u32 },
+}
+
+/// Identifies one successfully submitted frame for a game's receiver.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GameSubmission {
+    /// Retained scene generation that submitted the frame.
+    pub generation: u64,
+    /// Monotonic frame number assigned before submission.
+    pub frame: u64,
+    /// The submission's purpose and capture association.
+    pub kind: GameSubmissionKind,
+}
+
+/// Facts and capture record returned for one submitted frame.
+pub struct GameReturns {
+    /// Latest scene facts, retained until replacement or another fact update.
+    pub facts: Option<Box<dyn Any + Send>>,
+    /// Capture-specific records are retained only when this submission belongs to a capture.
+    pub record: Option<Box<dyn Any + Send>>,
+}
+
+impl GameReturns {
+    /// No facts or capture record.
+    pub fn empty() -> Self {
+        Self {
+            facts: None,
+            record: None,
+        }
     }
 }

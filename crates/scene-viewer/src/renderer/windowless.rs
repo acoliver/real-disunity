@@ -85,6 +85,7 @@ impl Renderer {
                 "windowless renderer requires a nonzero extent",
             ));
         };
+        let (declared, route) = super::environment::Declared::register(&context, &options.game)?;
         let mut presentation = configured_windowless_presentation(
             &context,
             format,
@@ -92,6 +93,7 @@ impl Renderer {
             scene,
             options,
             capture_pool,
+            route,
         )?;
         let mut streaming = windowless_streaming(
             options,
@@ -99,8 +101,14 @@ impl Renderer {
             #[cfg(test)]
             memory_override,
         );
-        let resident =
-            build_windowless_resident(&context, scene, options, &mut presentation, &mut streaming)?;
+        let resident = build_windowless_resident(
+            &context,
+            scene,
+            options,
+            &mut presentation,
+            &mut streaming,
+            declared,
+        )?;
         let execution = target::Execution::offscreen(
             &context,
             options.size,
@@ -173,6 +181,7 @@ fn build_windowless_resident(
     options: &crate::ViewerOptions,
     presentation: &mut super::Presentation,
     streaming: &mut readiness::Streaming,
+    declared: Option<super::environment::Declared>,
 ) -> Result<super::Resident, ViewerError> {
     super::environment::new_resident(
         context,
@@ -181,6 +190,7 @@ fn build_windowless_resident(
         options.frame_profile,
         presentation,
         &mut streaming.tiers,
+        declared,
     )
 }
 
@@ -191,6 +201,7 @@ fn configured_windowless_presentation(
     scene: &worldrunner_render_plan::RenderScene,
     options: &crate::ViewerOptions,
     capture_pool: u64,
+    route: Option<worldrunner_render_scene::compositor::RouteHandle>,
 ) -> Result<super::Presentation, ViewerError> {
     super::assembly::configured_presentation(
         context,
@@ -198,13 +209,16 @@ fn configured_windowless_presentation(
         [extents.render, extents.surface],
         options.frame_profile,
         scene.effects(),
-        &crate::presentation::PresentationPolicy {
-            receiver_gradients: crate::presentation::receiver_reservation(options.shadows),
-            budget: options.presentation_budget,
-            capture_pool: crate::CapturePoolPolicy::Fixed(capture_pool),
-            recipes: true,
-            game: options.game.clone(),
-        },
+        (
+            &crate::presentation::PresentationPolicy {
+                receiver_gradients: crate::presentation::receiver_reservation(options.shadows),
+                budget: options.presentation_budget,
+                capture_pool: crate::CapturePoolPolicy::Fixed(capture_pool),
+                recipes: true,
+                game: options.game.clone(),
+            },
+            route,
+        ),
     )
 }
 

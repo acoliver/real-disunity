@@ -55,6 +55,7 @@ scene = [
     "dep:worldrunner-render-scene",
 ]
 script = ["dep:worldrunner-script"]
+test-support = ["worldrunner-scene-viewer?/test-support", "worldrunner-render-scene?/test-support"]
 simulation = ["dep:worldrunner-world-simulation", "worldrunner-render-plan?/simulation"]
 ui = ["simulation", "worldrunner-world-simulation/ui"]
 physics3d = ["simulation", "worldrunner-world-simulation/physics3d"]

@@ -3,6 +3,7 @@ mod budget;
 mod capture_waiting;
 mod celestial;
 mod convention;
+mod declared_route;
 mod encode_counters;
 mod environment;
 mod errors;

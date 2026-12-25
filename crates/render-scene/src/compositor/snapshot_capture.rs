@@ -95,6 +95,7 @@ impl FrameRenderer {
             velocity: self.chain.targets().velocity_texture().cloned(),
             ssao_requested: self.ssao_requested,
             ssr_requested: self.ssr_requested,
+            deferred: stock_plan::shape::DeferredShape::from_passes(authored.opaque.passes),
             overlay_depth: self.overlay.needs_depth(),
             shadow,
         };

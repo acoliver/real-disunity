@@ -148,6 +148,7 @@ impl PresentationPlan {
 }
 
 impl Presentation {
+    #[cfg(test)]
     pub fn new(
         context: &worldrunner_render_scene::device::GpuContext,
         format: wgpu::TextureFormat,
@@ -165,11 +166,24 @@ impl Presentation {
             policy,
             false,
         )?;
+        Self::from_plan(context, plan, size, policy, None)
+    }
+
+    /// Builds the first renderer generation. `route` lends it the deferred route's targets of the
+    /// scene it will draw, so a game target of the same name is the route's texture.
+    pub fn from_plan(
+        context: &worldrunner_render_scene::device::GpuContext,
+        plan: PresentationPlan,
+        size: Viewport,
+        policy: &PresentationPolicy,
+        route: Option<worldrunner_render_scene::compositor::RouteHandle>,
+    ) -> Result<Self, ViewerError> {
         let native_rcas = plan.settings.post.native_rcas;
-        let scheduler = ConfiguredFrameRenderer::new(
+        let scheduler = ConfiguredFrameRenderer::new_with_route(
             context,
             plan.settings,
             policy.budget.allocation_policy(),
+            route,
         )?;
         let targets = Targets::new(context.device(), &scheduler, size);
         Ok(Self {

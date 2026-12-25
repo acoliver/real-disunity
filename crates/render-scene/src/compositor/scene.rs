@@ -94,26 +94,32 @@ impl PreparedFeature for SceneFeature<'_> {
         pass: &mut wgpu::RenderPass<'_>,
     ) -> worldrunner_render_post::DrawRecord {
         if context.slot == PassSlot::ContourIds {
-            self.gpu
-                .draw_contours(pass, self.contour.as_ref().expect("declared contour pass"));
-            return worldrunner_render_post::DrawRecord::none();
+            return self
+                .gpu
+                .draw_contours(pass, self.contour.as_ref().expect("declared contour pass"))
+                .into();
         }
         if context.slot == PassSlot::Celestial {
             self.gpu.draw_celestial(pass);
             return worldrunner_render_post::DrawRecord::none();
         }
-        if context.slot == PassSlot::DeferredGbuffer {
-            self.gpu.draw_gbuffer(pass, &self.pipelines);
-            return worldrunner_render_post::DrawRecord::none();
-        }
-        if context.slot == PassSlot::DeferredLighting {
-            self.gpu.draw_deferred_lighting(pass);
-            return worldrunner_render_post::DrawRecord::none();
-        }
         #[cfg(test)]
         crate::scene_metadata::record_pass(context.slot);
+        if context.slot == PassSlot::DeferredGbuffer {
+            return self
+                .gpu
+                .draw_gbuffer(pass, &self.pipelines)
+                .map(drop)
+                .into();
+        }
+        if context.slot == PassSlot::DeferredLighting {
+            return self.gpu.draw_deferred_lighting(pass).into();
+        }
         if let Some(drawn) = self.draw_metadata(context.slot, pass) {
-            return worldrunner_render_post::DrawRecord::new(drawn);
+            return match drawn {
+                Ok(drawn) => worldrunner_render_post::DrawRecord::new(drawn),
+                Err(error) => worldrunner_render_post::DrawRecord::failed(error),
+            };
         }
         if context.slot == PassSlot::TransparentAlpha {
             let pipelines = self
@@ -134,12 +140,19 @@ impl PreparedFeature for SceneFeature<'_> {
         if let Some(screen) = &self.screen {
             if let Some((pipelines, group)) = &screen.forward {
                 pass.set_bind_group(3, group, &[]);
-                let drawn = self.gpu.draw_color(pass, pipelines, None);
-                return worldrunner_render_post::DrawRecord::new(self.gpu.colour_drawn(drawn));
+                return match self.gpu.draw_color(pass, pipelines, None) {
+                    Ok(drawn) => {
+                        worldrunner_render_post::DrawRecord::new(self.gpu.colour_drawn(drawn))
+                    }
+                    Err(error) => worldrunner_render_post::DrawRecord::failed(error),
+                };
             }
             pass.set_bind_group(3, &screen.ambient, &[]);
         }
-        let drawn = self.gpu.draw_color(pass, &self.pipelines, None);
+        let drawn = match self.gpu.draw_color(pass, &self.pipelines, None) {
+            Ok(drawn) => drawn,
+            Err(error) => return worldrunner_render_post::DrawRecord::failed(error),
+        };
         if let Some(programs) = self
             .programs
             .as_ref()
@@ -156,14 +169,12 @@ impl SceneFeature<'_> {
         &self,
         slot: PassSlot,
         pass: &mut wgpu::RenderPass<'_>,
-    ) -> Option<crate::draw::SceneDrawn> {
+    ) -> Option<Result<crate::draw::SceneDrawn, worldrunner_render_post::FrameError>> {
         let screen = self.screen.as_ref()?;
         (slot == PassSlot::DepthNormalPrepass).then(|| {
-            crate::draw::SceneDrawn::Prepass(self.gpu.draw_prepass(
-                pass,
-                screen.prepass_pipelines(),
-                &screen.group,
-            ))
+            self.gpu
+                .draw_prepass(pass, screen.prepass_pipelines(), &screen.group)
+                .map(crate::draw::SceneDrawn::Prepass)
         })
     }
 }
@@ -444,6 +455,7 @@ fn prepare_scene_draw<'a, 'b>(
         offscreen,
     } = encode_player_work(gpu, encoder, renderer, pipelines, velocity.is_some())?;
     gpu.prepare_dynamic(encoder, pipelines)?;
+    gpu.prepare_gbuffer(pipelines)?;
     let frame = renderer.prepare_uniform(*frame)?;
     gpu.prepare_terrain_geometry(device, encoder, &frame, color.size())?;
     renderer.publish_game_terrain(gpu, &frame, color.size());

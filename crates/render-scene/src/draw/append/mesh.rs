@@ -15,6 +15,8 @@ pub struct PreparedMeshReplacement {
     selection: MeshSelection,
     skeletons: Vec<SkeletonHandle>,
     needs: Vec<SkinNeed>,
+    /// The unpack value of each declared level.
+    unpacks: Vec<Option<[f32; 4]>>,
 }
 
 impl PreparedMeshReplacement {
@@ -38,6 +40,12 @@ impl PreparedMeshReplacement {
             selection: MeshSelection::new(mesh),
             skeletons: crate::instances::skin::mesh_skeletons(mesh),
             needs: skin_needs(mesh),
+            unpacks: mesh
+                .lods()
+                .iter()
+                .map(|lod| lod.declared_vertices())
+                .map(|vertices| vertices.map(|vertices| vertices.unpack.unwrap_or([1.0; 4])))
+                .collect(),
         })
     }
 
@@ -92,6 +100,24 @@ impl SceneGpu {
                     .map_err(|error| refuse(error.into()))?;
             }
         }
+        self.admit_unpacks(replacement)
+    }
+
+    /// Refuses a declared level whose unpack value is not the one resident for its slot, because
+    /// a replacement writes no slot.
+    fn admit_unpacks(&self, replacement: &PreparedMeshReplacement) -> Result<(), DrawError> {
+        let index = replacement.index;
+        for (level, unpack) in replacement.unpacks.iter().enumerate() {
+            let Some(unpack) = unpack else { continue };
+            let reason = match self.objects.declared_unpack_slot(index, level) {
+                None => "its declared levels need an unpack slot the upload did not make",
+                Some((_, resident)) if resident.map(f32::to_bits) != unpack.map(f32::to_bits) => {
+                    "its declared unpack value differs from the one written at upload"
+                }
+                Some(_) => continue,
+            };
+            return Err(needs_rebuild("mesh", index, reason));
+        }
         Ok(())
     }
 
@@ -130,6 +156,11 @@ impl SceneGpu {
                 device,
                 &self.instances.census,
                 std::slice::from_ref(&replacement.mesh),
+                |_, level| {
+                    self.objects
+                        .declared_unpack_slot(index, level)
+                        .map(|(offset, _)| offset)
+                },
             )?
             .pop()
             .expect("one mesh uploaded");

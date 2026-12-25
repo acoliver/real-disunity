@@ -1,4 +1,5 @@
 use super::{Draw, Instances, Named, Recorder, vertex_layout};
+use crate::draw::mesh_arena::DeclaredDraw;
 #[cfg(test)]
 use std::cell::Cell;
 use wgpu::Buffer;
@@ -49,8 +50,13 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
         instances: &Instances,
         indirect: Option<(&Buffer, u64)>,
     ) {
-        if let Some(format) = draw.declared {
-            self.record_declared(draw, format, vertices, indices, instances, indirect);
+        if let Some(declared) = draw.declared {
+            if let Err(error) =
+                self.record_declared(draw, declared, vertices, indices, instances, indirect)
+                && self.failure.is_none()
+            {
+                self.failure = Some(error);
+            }
             return;
         }
         let index = draw.pipeline;
@@ -132,20 +138,20 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
         self.pass.named = Named::default();
     }
 
-    /// Records a draw of a level in game-declared `format` with the game's program, over the
+    /// Records a draw of a level in a game-declared format with the game's program, over the
     /// level's vertices and the engine instance stream.
     fn record_declared(
         &mut self,
         draw: Draw,
-        format: u16,
+        DeclaredDraw {
+            format,
+            unpack_offset,
+        }: DeclaredDraw,
         vertices: &Buffer,
         indices: &Buffer,
         instances: &Instances,
         indirect: Option<(&Buffer, u64)>,
-    ) {
-        let offset = draw
-            .declared_unpack_offset
-            .expect("declared draw has an unpack offset");
+    ) -> Result<(), worldrunner_render_program::error::ProgramError> {
         #[cfg(test)]
         DECLARED_INDIRECT_DRAW.with(|drawn| drawn.set(drawn.get() || indirect.is_some()));
 
@@ -153,16 +159,22 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
             self.state
                 .bind_declared(draw.pipeline, (draw.geometry, Some(format)), draw.material);
         if set_pipeline || set_material {
-            let pipeline = self
-                .objects
-                .declared_pipeline(self.context, draw.pipeline, draw.material, format)
-                .expect("the game material program prepares against its declared layout");
+            let pipeline = self.objects.declared_pipeline(
+                self.context,
+                draw.pipeline,
+                draw.material,
+                format,
+            )?;
             pipeline.bind(&mut self.pass);
             self.current = Some(pipeline);
         }
-        let pipeline = self.current.as_ref().expect("a draw binds its pipeline");
+        let pipeline = self.current.as_ref().ok_or(
+            worldrunner_render_program::error::ProgramError::UnsupportedState {
+                what: "a declared draw has no current pipeline",
+            },
+        )?;
         let group = self.objects.declared_unpack_group(self.context, format);
-        self.pass.set_bind_group(3, &group, &[offset]);
+        self.pass.set_bind_group(3, &group, &[unpack_offset]);
         let indices = BorrowedGeometry::Indexed {
             buffer: indices,
             format: super::super::mesh_arena::INDEX_FORMAT,
@@ -185,7 +197,8 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
                 pipeline.draw_borrowed(&mut self.pass, layout, &buffers, indices, draw.instances)
             }
         };
-        result.expect("a selected range fits the buffers of the declared vertex layout");
+        result?;
         self.pass.named = Named::default();
+        Ok(())
     }
 }

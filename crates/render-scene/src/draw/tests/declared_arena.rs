@@ -77,7 +77,9 @@ fn declared_levels_share_one_chunk_of_their_own_pool() {
         .map(|lod| (lod.vertices.len() + lod.indices.len()) as u64)
         .sum();
     let gpu = MeshArena::new(1 << 20)
-        .upload(context.device(), census, &meshes)
+        .upload(context.device(), census, &meshes, |mesh, _| {
+            u32::try_from(mesh).ok()
+        })
         .unwrap();
     let (first, engine, second) = (&gpu[0].lods[0], &gpu[1].lods[0], &gpu[2].lods[0]);
     assert!(
@@ -89,7 +91,10 @@ fn declared_levels_share_one_chunk_of_their_own_pool() {
         "engine vertices are another pool, so another buffer"
     );
     assert_eq!((first.vertices.first(), second.vertices.first()), (0, 3));
-    assert_eq!((first.declared, engine.declared), (Some(0), None));
+    assert_eq!(
+        (first.declared.map(|draw| draw.format), engine.declared),
+        (Some(0), None)
+    );
     assert_eq!(
         census.snapshot().get(ResourceClass::Mesh) - before,
         expected
@@ -190,4 +195,39 @@ fn a_declared_level_is_never_drawn_by_an_engine_program() {
         "the declared mesh is resident"
     );
     assert_eq!(rig.render(&frame).pixels, plain);
+}
+
+#[test]
+fn a_replacement_that_adds_a_declared_level_is_refused() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let frame = super::compaction::unlit(super::compaction::pose_at(0));
+    let source = scene_with(false);
+    let mut rig = super::compaction::Rig::over(&source, false);
+    let before = rig.render(&frame).pixels;
+    assert!(
+        before.chunks_exact(4).any(|texel| texel != &before[..4]),
+        "the card is visible"
+    );
+    let handle = MeshHandle::from_raw(0);
+    source
+        .clone()
+        .replace_mesh(handle, declared_mesh())
+        .unwrap();
+    let replacement =
+        crate::draw::PreparedMeshReplacement::new(&source, handle, &declared_mesh()).unwrap();
+    let refused = rig
+        .gpu
+        .replace_mesh_prepared(rig.context.device(), replacement);
+    assert!(
+        matches!(
+            refused,
+            Err(DrawError::NeedsRebuild {
+                item: "mesh",
+                index: 0,
+                reason: "its declared levels need an unpack slot the upload did not make",
+            })
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(rig.render(&frame).pixels, before);
 }

@@ -194,6 +194,7 @@ pub(crate) fn plan_frame<'s>(
         }
         other => other,
     };
+
     plan_decision(
         device,
         &mut parts,

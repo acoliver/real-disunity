@@ -24,6 +24,7 @@ use crate::frame::FrameUniform;
 use crate::geometry::GeometryError;
 use crate::geometry::pack_indices;
 use crate::geometry::pack_vertices;
+use crate::object::prepared::declared::DeclaredUnpack;
 use crate::renderer::ScenePipelines;
 use crate::terrain::TerrainError;
 use crate::terrain::build_terrain_mesh;
@@ -254,6 +255,16 @@ pub enum DrawError {
         "mesh {mesh} level {level} names declared vertex format {id}, which the scene does not declare"
     )]
     UnknownDeclaredFormat { mesh: usize, level: usize, id: u16 },
+    /// A level has more indices than a draw can name.
+    #[error("mesh {mesh} level {level} has {count} indices, beyond the 32-bit index count")]
+    IndexCount {
+        mesh: usize,
+        level: usize,
+        count: usize,
+    },
+    /// The declared levels need more unpack slots than 32-bit uniform offsets reach.
+    #[error("declared level unpack slot {slot} lies beyond the 32-bit uniform offsets")]
+    DeclaredUnpackSlot { slot: usize },
     /// A game material program the scene cannot draw with.
     #[error(transparent)]
     GameProgram(#[from] crate::object::GameMaterialProgramError),
@@ -564,15 +575,21 @@ impl SceneGpu {
             upload_scene_materials(device, scene, &views, &placeholder_view, &contact_heights);
         let arena =
             MeshArena::new(mesh_arena::MAX_CHUNK_BYTES.min(device.limits().max_buffer_size));
-        let meshes = arena.upload(device, authority.census(), &prepared.meshes)?;
+        let unpack = DeclaredUnpack::new(device, authority.census(), scene)?;
+        let meshes = arena.upload(
+            device,
+            authority.census(),
+            &prepared.meshes,
+            |mesh, level| unpack.slot(mesh, level).map(|(offset, _)| offset),
+        )?;
         let palette = upload_skin_palette(device, &prepared.palette);
         let objects = prepared_objects(
-            device,
+            unpack,
             authority,
             (material_imports, palette),
             scene,
             pipelines,
-        )?;
+        );
         let terrain = resources::upload_terrain(device, authority, &prepared, &sampler, previous)?;
         let (decals, frame_slots) =
             decals::Decals::allocate(device, authority, &prepared, pipelines.frame_layout())?;
@@ -735,12 +752,13 @@ impl SceneGpu {
         pass: &mut RenderPass<'_>,
         pipelines: &ScenePipelines,
         group: &BindGroup,
-    ) -> DrawnObjects {
+    ) -> Result<DrawnObjects, worldrunner_render_post::FrameError> {
         // Both passes consume the same camera selection, compacted instances and terrain stream.
         // The forward-only draws are appended after that paired prefix.
         pass.set_bind_group(3, group, &[]);
-        self.draw_color_pass(pass, pipelines, None, Route::Prepass)
-            .drawn
+        Ok(self
+            .draw_color_pass(pass, pipelines, None, Route::Prepass)?
+            .drawn)
     }
 
     /// The forward pass's draws after terrain and objects.
@@ -771,7 +789,7 @@ impl SceneGpu {
         pass: &mut RenderPass<'_>,
         pipelines: &ScenePipelines,
         shadow: &BindGroup,
-    ) -> ColorDraw {
+    ) -> Result<ColorDraw, worldrunner_render_post::FrameError> {
         self.draw_color(pass, pipelines, Some(shadow))
     }
 
@@ -780,8 +798,9 @@ impl SceneGpu {
         pass: &mut RenderPass<'_>,
         pipelines: &ScenePipelines,
         shadow: Option<&BindGroup>,
-    ) {
-        self.draw_color_pass(pass, pipelines, shadow, Route::Capture);
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        self.draw_color_pass(pass, pipelines, shadow, Route::Capture)?;
+        Ok(())
     }
 
     pub(crate) fn draw_color(
@@ -789,7 +808,7 @@ impl SceneGpu {
         pass: &mut RenderPass<'_>,
         pipelines: &ScenePipelines,
         shadow: Option<&BindGroup>,
-    ) -> ColorDraw {
+    ) -> Result<ColorDraw, worldrunner_render_post::FrameError> {
         self.draw_color_pass(pass, pipelines, shadow, Route::Forward)
     }
 
@@ -831,7 +850,7 @@ impl SceneGpu {
         pipelines: &ScenePipelines,
         shadow: Option<&BindGroup>,
         route: Route,
-    ) -> ColorDraw {
+    ) -> Result<ColorDraw, worldrunner_render_post::FrameError> {
         if pipelines.depth != crate::renderer::depth::DepthMode::Independent {
             pass.set_stencil_reference(crate::renderer::depth::STENCIL_REFERENCE);
         }
@@ -850,14 +869,14 @@ impl SceneGpu {
             pass,
             diagnostic_group.as_ref().unwrap_or(&frame_group),
             lit.object_context(),
-        );
+        )?;
         let (terrain, terrain_bound) = self.draw_terrain_runtime(pass, lit, shadow);
         let sky_count = if route == Route::Forward {
             self.draw_forward_tail(pass, &frame_group, &selected)
         } else {
             DrawCount::default()
         };
-        ColorDraw {
+        Ok(ColorDraw {
             drawn,
             terrain,
             sky: sky_count,
@@ -867,7 +886,7 @@ impl SceneGpu {
                 terrain_bound && lit.has_ao_receiver(),
             ),
             light_statistics,
-        }
+        })
     }
 
     /// Owned statistics from the most recently submitted main-camera pass.
@@ -954,17 +973,15 @@ mod statistics_tests;
 /// The objects of an uploaded scene: what each material lends, the skin palette and the vertex
 /// formats the scene declares, with the object pipelines of `pipelines` built ahead of drawing.
 fn prepared_objects(
-    device: &Device,
+    unpack: DeclaredUnpack,
     authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
     (materials, palette): (Vec<crate::object::prepared::LentMaterial>, Option<Buffer>),
     scene: &worldrunner_render_plan::RenderScene,
     pipelines: &ScenePipelines,
-) -> Result<crate::object::prepared::PreparedObjects, DrawError> {
-    let unpack =
-        crate::object::prepared::declared::DeclaredUnpack::new(device, authority.census(), scene)?;
+) -> crate::object::prepared::PreparedObjects {
     let objects =
         crate::object::prepared::PreparedObjects::new(authority.clone(), materials, palette)
             .declaring(scene.geometry().declared_formats(), unpack);
     objects.warm(pipelines.object_context());
-    Ok(objects)
+    objects
 }

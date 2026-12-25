@@ -19,6 +19,7 @@ mod deferred_lighting_vertex;
 mod deferred_msaa;
 mod deferred_plain;
 mod deferred_prefix_writer;
+mod deferred_refusals;
 mod depth_reuse;
 mod fade;
 mod fixture;

@@ -723,6 +723,7 @@ impl FrameRenderer {
         self.water_state.write().input = input;
         Ok(())
     }
+
     fn publish_snapshots(
         &self,
         encoder: &wgpu::CommandEncoder,

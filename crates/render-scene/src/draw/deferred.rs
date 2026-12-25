@@ -3,12 +3,13 @@
 mod lighting;
 pub(crate) mod lighting_inputs;
 use lighting::Lighting;
-use worldrunner_render_gpu::census::{MemoryCensus, MemoryRefusal, ResourceClass, Tracked};
+use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 use worldrunner_render_post::{
-    AttachmentLoad, AttachmentView, FeatureDeclaration, FeaturePass, PassDeclaration, PassSlot,
-    ResourceRef,
+    AttachmentDeclaration, AttachmentLoad, AttachmentView, FeatureDeclaration, FeaturePass,
+    FrameError, PassDeclaration, PassEntry, PassSlot, ResourceRef,
 };
 use worldrunner_render_program::binding::ResourceLayout;
+use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::module::StageSource;
 use worldrunner_render_program::runtime::ImportTable;
 
@@ -155,8 +156,8 @@ impl Targets {
         census: &MemoryCensus,
         route: &DeferredRoute,
         size: [u32; 2],
-    ) -> Result<Self, MemoryRefusal> {
-        let target = |name: &'static str, format, usage| -> Result<_, MemoryRefusal> {
+    ) -> Result<Self, ProgramError> {
+        let target = |name: &'static str, format, usage| -> Result<_, ProgramError> {
             let texture = census.create_texture(
                 device,
                 name,
@@ -176,8 +177,7 @@ impl Targets {
                     view_formats: &[],
                 },
             )?;
-            let view = AttachmentView::new(ResourceRef::new(name), &texture)
-                .expect("a G-buffer target is an attachment");
+            let view = AttachmentView::new(ResourceRef::new(name), &texture)?;
             Ok((view, texture))
         };
         let sampled = wgpu::TextureUsages::RENDER_ATTACHMENT
@@ -227,6 +227,20 @@ impl Targets {
     }
 }
 
+/// The colour and depth the opaque pass of `passes` declares.
+fn lighting_attachments(
+    passes: &[PassDeclaration],
+) -> Result<(AttachmentDeclaration, AttachmentDeclaration), FrameError> {
+    let entry = PassEntry::new(PassSlot::Opaque);
+    let Some(opaque) = passes.iter().find(|pass| pass.slot == PassSlot::Opaque) else {
+        return Err(FrameError::MissingPass(entry));
+    };
+    match (&opaque.color, &opaque.depth) {
+        (Some(color), Some(depth)) => Ok((color.clone(), depth.clone())),
+        _ => Err(FrameError::AttachmentContract(entry)),
+    }
+}
+
 impl Deferred {
     pub(super) fn with_slot(route: DeferredRoute, slot: &DeferredSlot) -> Self {
         Self {
@@ -246,15 +260,38 @@ impl Deferred {
         device: &wgpu::Device,
         census: &MemoryCensus,
         size: [u32; 2],
-    ) -> Result<(), MemoryRefusal> {
-        let mut targets = self.targets.write();
-        if targets.as_ref().is_none_or(|targets| targets.size != size) {
-            *targets = Some(Targets::new(device, census, &self.route, size)?);
-        }
-        Ok(())
+    ) -> Result<(), ProgramError> {
+        self.with_targets(device, census, size, |_| ())
+    }
+
+    /// Hands `read` the route's targets for a frame of `size`, making them when the size changed.
+    /// The old targets stay when making new ones fails.
+    fn with_targets<R>(
+        &self,
+        device: &wgpu::Device,
+        census: &MemoryCensus,
+        size: [u32; 2],
+        read: impl FnOnce(&Targets) -> R,
+    ) -> Result<R, ProgramError> {
+        let mut held = self.targets.write();
+        let targets = match held.take() {
+            Some(targets) if targets.size == size => targets,
+            old => match Targets::new(device, census, &self.route, size) {
+                Ok(targets) => targets,
+                Err(error) => {
+                    *held = old;
+                    return Err(error);
+                }
+            },
+        };
+        Ok(read(held.insert(targets)))
     }
 
     /// Adds the G-buffer pass to a frame of `size`, making its targets when the size changed.
+    ///
+    /// # Errors
+    /// Refuses a lit route in a frame whose opaque pass is absent or lacks its colour or depth,
+    /// and targets the census has no room for. The frame is unchanged then.
     pub(super) fn plan(
         &self,
         (device, census): (&wgpu::Device, &MemoryCensus),
@@ -262,58 +299,50 @@ impl Deferred {
         passes: &mut Vec<PassDeclaration>,
         views: &mut Vec<AttachmentView>,
         declaration: &mut FeatureDeclaration,
-    ) -> Result<(), MemoryRefusal> {
-        self.prepare_targets(device, census, size)?;
-        let targets = self.targets.read();
-        let targets = targets.as_ref().expect("targets for the planned size");
-        targets.schedule(passes, views, declaration);
-        if self.route.lighting.is_some() {
-            Self::schedule_lighting(targets, passes, views, declaration);
-        }
-        Ok(())
+    ) -> Result<(), FrameError> {
+        let lit = self
+            .route
+            .lighting
+            .is_some()
+            .then(|| lighting_attachments(passes))
+            .transpose()?;
+        self.with_targets(device, census, size, |targets| {
+            targets.schedule(passes, views, declaration);
+            if let Some(attachments) = lit {
+                Self::schedule_lighting(targets, attachments, passes, declaration);
+            }
+        })
+        .map_err(|error| FrameError::FeaturePreparation {
+            feature: "deferred G-buffer",
+            reason: error.to_string(),
+        })
     }
 
+    /// Adds the lighting pass, which takes over the load of the opaque pass's `color` and `depth`.
+    ///
     /// SSAO and SSR read the depth prefix before lighting, so deferred surfaces are not visible
     /// to those screen-space effects yet.
     fn schedule_lighting(
         targets: &Targets,
+        (color, mut depth): (AttachmentDeclaration, AttachmentDeclaration),
         passes: &mut Vec<PassDeclaration>,
-        _views: &mut Vec<AttachmentView>,
         declaration: &mut FeatureDeclaration,
     ) {
-        let (color_attachment, color_format, depth_format, samples) = {
-            let opaque = passes
-                .iter_mut()
-                .find(|pass| pass.slot == PassSlot::Opaque)
-                .expect("lighting is scheduled after opaque");
-            let color = opaque.color.as_mut().expect("opaque color");
-            let depth = opaque.depth.as_mut().expect("opaque depth");
-            let lighting_color = color.clone();
-            color.load = AttachmentLoad::Load;
-            depth.load = AttachmentLoad::Load;
-            (lighting_color, color.format, depth.format, color.samples)
-        };
+        if let Some(opaque) = passes.iter_mut().find(|pass| pass.slot == PassSlot::Opaque) {
+            for attachment in [&mut opaque.color, &mut opaque.depth].into_iter().flatten() {
+                attachment.load = AttachmentLoad::Load;
+            }
+        }
+        depth.read_only = false;
+        let mut feature = FeaturePass::new(PassSlot::DeferredLighting);
+        feature.color_format = Some(color.format);
+        feature.depth_format = Some(depth.format);
+        feature.samples = color.samples;
         let mut lighting = PassDeclaration::new(PassSlot::DeferredLighting);
-        lighting.color = Some(color_attachment);
-        lighting.depth = passes
-            .iter()
-            .find(|pass| pass.slot == PassSlot::Opaque)
-            .and_then(|pass| pass.depth.clone())
-            .map(|mut depth| {
-                depth.read_only = false;
-                if depth.format.has_stencil_aspect() {
-                    depth.load = AttachmentLoad::Load;
-                } else {
-                    depth.load = AttachmentLoad::ClearDepth(1.0);
-                }
-                depth
-            });
+        lighting.color = Some(color);
+        lighting.depth = Some(depth);
         // The G-buffer views are already in `views` from the G-buffer pass.
         passes.push(lighting);
-        let mut feature = FeaturePass::new(PassSlot::DeferredLighting);
-        feature.color_format = Some(color_format);
-        feature.depth_format = Some(depth_format);
-        feature.samples = samples;
         feature.reads.extend(
             targets
                 .colors
@@ -481,7 +510,7 @@ impl super::SceneGpu {
         passes: &mut Vec<PassDeclaration>,
         views: &mut Vec<AttachmentView>,
         declaration: &mut FeatureDeclaration,
-    ) -> Result<(), MemoryRefusal> {
+    ) -> Result<(), FrameError> {
         if let Some(deferred) = &self.deferred {
             deferred.plan(
                 (device, &self.instances.census),
@@ -494,17 +523,34 @@ impl super::SceneGpu {
         Ok(())
     }
 
+    /// Prepares the game pipelines the G-buffer pass draws with, for the camera's `pipelines`,
+    /// when the scene has a deferred route.
+    ///
+    /// # Errors
+    /// Fails when the runtime refuses a game's program, set or pipeline.
+    pub(crate) fn prepare_gbuffer(
+        &self,
+        pipelines: &crate::renderer::ScenePipelines,
+    ) -> Result<(), FrameError> {
+        let Some(deferred) = &self.deferred else {
+            return Ok(());
+        };
+        self.prepare_declared_context(&pipelines.object_context().gbuffer(&deferred.formats()))
+    }
+
     /// Draws the game-declared meshes into the G-buffer pass, with the G-buffer context of the
     /// camera's object pipelines.
     pub(crate) fn draw_gbuffer(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         pipelines: &crate::renderer::ScenePipelines,
-    ) -> super::DrawnObjects {
-        let deferred = self
-            .deferred
-            .as_ref()
-            .expect("a G-buffer pass is planned only with a route");
+    ) -> Result<super::DrawnObjects, worldrunner_render_post::FrameError> {
+        let deferred = self.deferred.as_ref().ok_or_else(|| {
+            worldrunner_render_post::FrameError::FeaturePreparation {
+                feature: "deferred G-buffer",
+                reason: "G-buffer route is absent".to_owned(),
+            }
+        })?;
         let context = pipelines.object_context().gbuffer(&deferred.formats());
         self.draw_objects_prepared(pass, &self.drawing_frame_group(), &context)
     }

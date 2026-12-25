@@ -73,11 +73,9 @@ pub(super) struct Draw {
     pub material: usize,
     /// The vertex format of the level the draw reads, which selects the program and layout.
     pub geometry: GeometryLayout,
-    /// The game-declared format of the level, whose program the game supplies, or `None` for an
-    /// engine format.
-    pub declared: Option<u16>,
-    /// The aligned engine unpack slot, for a declared level.
-    pub declared_unpack_offset: Option<u32>,
+    /// The game-declared format of the level, whose program the game supplies, with its unpack
+    /// slot, or `None` for an engine format.
+    pub declared: Option<super::mesh_arena::DeclaredDraw>,
     /// The indices of the draw in the index buffer the walk named, which may hold other levels.
     pub indices: Range<u32>,
     /// The vertex a level's indices count from in the vertex buffer the walk named.
@@ -207,7 +205,7 @@ impl SceneGpu {
         // A level in a game-declared format draws only with the game's program, in the passes
         // that have one; no engine program reads its vertices.
         let sink_draws = match lod.declared {
-            Some(format) => sink.draws_declared(format),
+            Some(declared) => sink.draws_declared(declared.format),
             None => sink.draws_engine(),
         };
         if !sink_draws {
@@ -280,11 +278,6 @@ impl SceneGpu {
                     material,
                     geometry: lod.layout,
                     declared: lod.declared,
-                    declared_unpack_offset: lod.declared.map(|_| {
-                        self.objects
-                            .declared_unpack_offset(mesh, level)
-                            .expect("declared level has an unpack slot")
-                    }),
                     indices: slot_indices(first, slot),
                     base_vertex,
                     instances: range.slots.clone(),
@@ -298,11 +291,6 @@ impl SceneGpu {
                 material,
                 geometry: lod.layout,
                 declared: lod.declared,
-                declared_unpack_offset: lod.declared.map(|_| {
-                    self.objects
-                        .declared_unpack_offset(mesh, level)
-                        .expect("declared level has an unpack slot")
-                }),
                 indices: first..first + lod.index_count,
                 base_vertex,
                 instances: range.slots.clone(),

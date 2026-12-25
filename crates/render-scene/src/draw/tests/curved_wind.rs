@@ -381,7 +381,8 @@ pub(super) fn read_program_depth(
     gpu.prepare_object_context(objects)
         .expect("the object programs prepare");
     read_depth_by(context, state, |pass| {
-        drop(gpu.draw_objects_prepared(pass, &gpu.frame_group, objects));
+        gpu.draw_objects_prepared(pass, &gpu.frame_group, objects)
+            .unwrap();
     })
 }
 

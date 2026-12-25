@@ -242,7 +242,7 @@ fn neutral_texture(
         &bytes,
         wgpu::TexelCopyBufferLayout {
             offset: 0,
-            bytes_per_row: Some(u32::try_from(texel.len()).expect("one texel")),
+            bytes_per_row: format.block_copy_size(None),
             rows_per_image: Some(1),
         },
         size,

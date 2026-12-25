@@ -341,11 +341,15 @@ fn prepare_lod(
         vertices,
         indices: pack_indices(lod),
         transition,
-        index_count: u32::try_from(lod.indices().len()).expect("validated index count"),
+        index_count: index_count(mesh, level, lod.indices().len())?,
         card_whole: lod
             .card()
             .is_none_or(|card| card.coverage_micro() == crate::geometry::FULL_COVERAGE_MICRO),
     })
+}
+
+fn index_count(mesh: usize, level: usize, count: usize) -> Result<u32, DrawError> {
+    u32::try_from(count).map_err(|_| DrawError::IndexCount { mesh, level, count })
 }
 
 /// Takes a level the game packed in a declared format as it is: the engine uploads its bytes
@@ -370,7 +374,7 @@ fn prepare_declared(
         vertices: vertices.bytes.to_vec(),
         indices: pack_indices(lod),
         transition: None,
-        index_count: u32::try_from(lod.indices().len()).expect("validated index count"),
+        index_count: index_count(mesh, level, lod.indices().len())?,
         card_whole: lod
             .card()
             .is_none_or(|card| card.coverage_micro() == crate::geometry::FULL_COVERAGE_MICRO),
@@ -386,4 +390,22 @@ fn terrain_bounds(
         bounds.max.z = resources::page_elevation(terrain)[1];
     }
     bounds
+}
+
+#[cfg(all(test, target_pointer_width = "64"))]
+mod index_count_tests {
+    use super::{DrawError, index_count};
+
+    #[test]
+    fn a_level_beyond_the_32_bit_index_count_is_refused_by_mesh_and_level() {
+        assert!(matches!(index_count(3, 1, 0xffff_ffff), Ok(0xffff_ffff)));
+        assert!(matches!(
+            index_count(3, 1, 0x1_0000_0000),
+            Err(DrawError::IndexCount {
+                mesh: 3,
+                level: 1,
+                count: 0x1_0000_0000,
+            })
+        ));
+    }
 }

@@ -115,6 +115,7 @@ pub unsafe extern "C" fn disunity_physics_create(
     };
     match create(world, object, desc) {
         Ok(id) => {
+            // SAFETY: `output` is writable for one identity, as checked above.
             unsafe { *output = id };
             DisunityResult::ok()
         }
@@ -140,6 +141,11 @@ fn body(value: DisunityBody2d) -> Result<Body2d, crate::errors::AbiError> {
             .into());
         }
     };
+    let freeze_position = u8::try_from(value.freeze_position).map_err(|_| {
+        worldrunner_world_simulation::WorldError::Physics(
+            worldrunner_world_simulation::physics2d::PhysicsError::InvalidBody,
+        )
+    })?;
     Ok(Body2d {
         body_type,
         enabled: value.enabled == 1,
@@ -148,7 +154,7 @@ fn body(value: DisunityBody2d) -> Result<Body2d, crate::errors::AbiError> {
         angular_velocity: value.angular_velocity,
         gravity_scale: value.gravity_scale,
         freeze_rotation: value.freeze_rotation == 1,
-        freeze_position: u8::try_from(value.freeze_position).expect("validated mask"),
+        freeze_position,
         restitution: value.restitution,
         sleeping: false,
         shared_material: None,
@@ -167,6 +173,7 @@ pub unsafe extern "C" fn disunity_body_write(
     if value.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: `value` is non-null and points to one readable body record, as checked above.
     let value = unsafe { *value };
     mutate(world, |s| {
         let id = component(s, handle)?;
@@ -249,6 +256,7 @@ pub unsafe extern "C" fn disunity_body_interpolation_read(
     }
     mutate(world, |s| {
         let (_, body) = body_component(s, handle)?;
+        // SAFETY: `interpolate` is writable for one tag, as checked above.
         unsafe {
             *interpolate = match body.interpolation {
                 Interpolation::None => 0,
@@ -280,6 +288,7 @@ pub unsafe extern "C" fn disunity_body_read(
         else {
             return Err("component is not a body".into());
         };
+        // SAFETY: `output` is writable for one body record, as checked above.
         unsafe {
             *output = DisunityBody2d {
                 kind: match b.body_type {
@@ -337,6 +346,7 @@ pub unsafe extern "C" fn disunity_collider_write(
     if value.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: `value` is non-null and points to one readable collider record, as checked above.
     let v = unsafe { *value };
     mutate(world, |s| {
         if v.enabled > 1 || v.trigger > 1 {
@@ -392,6 +402,7 @@ pub unsafe extern "C" fn disunity_collider_read(
             },
             ColliderGeometry::Tilemap => v.kind = 2,
         }
+        // SAFETY: `output` is writable for one collider record, as checked above.
         unsafe { *output = v };
         Ok(())
     })
@@ -438,6 +449,7 @@ pub unsafe extern "C" fn disunity_physics_raycast(
         } else {
             DisunityRayHit::default()
         };
+        // SAFETY: `output` is writable for one hit record, as checked above.
         unsafe { *output = value };
         Ok(())
     })
@@ -474,6 +486,7 @@ pub unsafe extern "C" fn disunity_physics_overlap_circle(
             .map(|&h| identity(s, h))
             .transpose()?
             .unwrap_or(0);
+        // SAFETY: `output` is writable for one identity, as checked above.
         unsafe { *output = id };
         Ok(())
     })
@@ -500,6 +513,7 @@ mod extrapolation_tests {
                 object: 0,
                 body: 0,
             };
+            // SAFETY: The fixture passes valid writable output records to these ABI calls.
             unsafe {
                 assert_eq!(
                     crate::abi::disunity_world_create(&mut fixture.world).code,
@@ -536,6 +550,7 @@ mod extrapolation_tests {
 
         fn read_mode(&self) -> u32 {
             let mut mode = u32::MAX;
+            // SAFETY: `mode` is a writable local output value.
             assert_eq!(
                 unsafe { disunity_body_interpolation_read(self.world, self.body, &mut mode) }.code,
                 0
@@ -545,6 +560,7 @@ mod extrapolation_tests {
 
         fn read(&self) -> DisunityBody2d {
             let mut value = DisunityBody2d::default();
+            // SAFETY: `value` is a writable local output record.
             assert_eq!(
                 unsafe { disunity_body_read(self.world, self.body, &mut value) }.code,
                 0
@@ -553,6 +569,7 @@ mod extrapolation_tests {
         }
 
         fn write(&self, value: DisunityBody2d) {
+            // SAFETY: `value` is a live local input record for the duration of the call.
             assert_eq!(
                 unsafe { disunity_body_write(self.world, self.body, &value) }.code,
                 0
@@ -561,6 +578,7 @@ mod extrapolation_tests {
 
         fn step(&self, numerator: u64, denominator: u64) {
             let mut work = crate::scheduling::DisunityAdvance::default();
+            // SAFETY: `work` is a writable local output record.
             assert_eq!(
                 unsafe {
                     crate::scheduling::disunity_world_advance(
@@ -602,6 +620,7 @@ mod extrapolation_tests {
 
     impl Drop for Fixture {
         fn drop(&mut self) {
+            // SAFETY: `world` is a live fixture handle and the destroy call takes no pointers.
             assert_eq!(
                 unsafe { crate::abi::disunity_world_destroy(self.world) }.code,
                 0

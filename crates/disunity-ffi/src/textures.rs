@@ -195,6 +195,7 @@ pub unsafe extern "C" fn disunity_texture_store(
     if info.is_null() || (length > 0 && bytes.is_null()) {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: `info` is non-null and readable for one record, as checked above.
     let info = unsafe { *info };
     mutate(world, |s| {
         check_info(identity, &info, length)?;
@@ -202,6 +203,7 @@ pub unsafe extern "C" fn disunity_texture_store(
         let payload = if length == 0 {
             &[]
         } else {
+            // SAFETY: `bytes` is non-null for nonzero `length` by the check above, and the caller guarantees `length` readable bytes.
             unsafe { std::slice::from_raw_parts(bytes, length as usize) }
         };
         let held = s.textures.get(&identity);
@@ -242,6 +244,7 @@ pub unsafe extern "C" fn disunity_texture_read(
     }
     mutate(world, |s| {
         let Some(held) = s.textures.get(&identity) else {
+            // SAFETY: `out` is non-null and writable for one record; the null check above requires `bytes` to be non-null whenever capacity is nonzero.
             unsafe {
                 *out = DisunityTextureInfo {
                     identity,
@@ -250,6 +253,7 @@ pub unsafe extern "C" fn disunity_texture_read(
             }
             return Ok(());
         };
+        // SAFETY: `out` is non-null and writable for one record, as checked above.
         unsafe { *out = held.info };
         if capacity == 0 {
             return Ok(());
@@ -257,6 +261,7 @@ pub unsafe extern "C" fn disunity_texture_read(
         if capacity < held.info.length {
             return Err("texture copy capacity is too small".into());
         }
+        // SAFETY: `bytes` is non-null for nonzero capacity, and the capacity check guarantees room for `held.bytes`.
         unsafe { std::ptr::copy_nonoverlapping(held.bytes.as_ptr(), bytes, held.bytes.len()) };
         Ok(())
     })
@@ -292,6 +297,7 @@ pub unsafe extern "C" fn disunity_texture_sampler_write(
     if sampler.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: `sampler` is non-null and readable for one record, as checked above.
     let sampler = unsafe { *sampler };
     mutate(world, |s| {
         check_sampler(&sampler)?;
@@ -329,12 +335,14 @@ pub unsafe extern "C" fn disunity_texture_sampler_read(
     if out.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: `out` is non-null and readable for one record, as checked above.
     let known = unsafe { (*out).generation };
     mutate(world, |s| {
         let sampler = s.textures.get(&identity).map(|held| DisunitySampler {
             changed: u32::from(held.sampler.generation > known),
             ..held.sampler
         });
+        // SAFETY: `out` is non-null and writable for one record, as checked above.
         unsafe { *out = sampler.unwrap_or_default() };
         Ok(())
     })

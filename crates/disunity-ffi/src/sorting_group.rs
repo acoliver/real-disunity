@@ -60,6 +60,7 @@ pub unsafe extern "C" fn disunity_sorting_group_read(
     }
     mutate(world, |s| {
         let (_, value) = group(s, handle)?;
+        // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
         unsafe { *output = DisunitySortingGroup::from_native(value) };
         Ok(())
     })
@@ -77,6 +78,7 @@ pub unsafe extern "C" fn disunity_sorting_group_write(
     if value.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `value` is readable for one value, and the check above rejects null.
     let value = unsafe { *value };
     mutate(world, |s| {
         let (id, _) = group(s, handle)?;

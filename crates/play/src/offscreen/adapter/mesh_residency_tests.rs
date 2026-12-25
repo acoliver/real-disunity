@@ -149,7 +149,7 @@ fn reclaim_tracks_ordinary_meshes_but_not_mesh_versions() {
     assert!(cache.adapter.residency.meshes.contains_key(&version));
     assert!(cache.adapter.residency.meshes.contains_key(&ordinary));
 
-    let needed = cache.runtime.budget().0 - cache.runtime.live_bytes() + 1;
+    let needed = cache.runtime.budget().0;
     cache
         .adapter
         .make_room_for(&mut cache.state, &mut cache.runtime, needed, Settling::Wait);

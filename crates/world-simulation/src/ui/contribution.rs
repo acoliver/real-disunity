@@ -34,6 +34,7 @@ pub struct UiTextContribution {
     pub overlay: bool,
     pub sorting_layer: i32,
     pub sorting_order: i32,
+    pub sort_key: crate::DrawSortKey,
     /// The rectangle hierarchy key from `RectLayout::draw_order()`.
     pub hierarchy_order: usize,
     /// Lower-left pixel clip bounds: x, y, width, height.
@@ -240,15 +241,22 @@ impl<'a> RowContext<'a> {
         let mut color = run.color;
         color[3] *= alpha;
         let clip = clip::text_clip(self.clip(rect), rect);
+        let mut draw = contribution(rect, &text, overlay, color, canvas);
+        if !overlay {
+            draw.sort_key = self.world.draw_sort_key(
+                component.object,
+                draw.sorting_layer,
+                draw.sorting_order,
+            )?;
+        }
         let underlines = underline::contributions(
             rect,
             &text,
             snap_offset(&text, rect, canvas),
             run.font_size,
-            color,
-            clip,
+            (color, clip),
+            &draw.sort_key,
         );
-        let mut draw = contribution(rect, &text, overlay, color, canvas);
         draw.clip_rect = clip;
         Ok(Some(TextRow {
             glyphs: run.text.chars().filter(|c| *c != '\r').count(),
@@ -342,6 +350,7 @@ pub(super) fn contribution(
         overlay,
         sorting_layer,
         sorting_order,
+        sort_key: crate::DrawSortKey::ungrouped(sorting_layer, sorting_order),
         hierarchy_order,
         clip_rect: [0; 4],
         color,

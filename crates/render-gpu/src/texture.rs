@@ -156,6 +156,37 @@ fn validate_count(width: u32, height: u32, count: usize) -> Result<(), UploadErr
     Ok(())
 }
 
+fn validate_layer(
+    image: TextureLayer<'_>,
+    first: TextureLayer<'_>,
+    layer: usize,
+) -> Result<(), UploadError> {
+    if image.format != first.format
+        || image.width != first.width
+        || image.height != first.height
+        || image.mips.len() != first.mips.len()
+    {
+        return Err(UploadError::LayerMismatch { layer });
+    }
+    for (level, mip) in image.mips.iter().enumerate() {
+        let width = (image.width >> level).max(1);
+        let height = (image.height >> level).max(1);
+        let (pitch, rows, expected) = layout(image.format, width, height)?;
+        if (mip.width, mip.height, mip.bytes_per_row, mip.rows) != (width, height, pitch, rows) {
+            return Err(UploadError::MipLayout { layer, level });
+        }
+        if mip.bytes.len() != expected {
+            return Err(UploadError::Payload {
+                layer,
+                level,
+                expected,
+                actual: mip.bytes.len(),
+            });
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 pub struct TextureUpload<'a> {
     layers: Vec<TextureLayer<'a>>,
@@ -184,31 +215,7 @@ impl<'a> TextureUpload<'a> {
             return Err(UploadError::CubeLayers);
         }
         for (layer, image) in layers.iter().enumerate() {
-            if image.format != first.format
-                || image.width != first.width
-                || image.height != first.height
-                || image.mips.len() != first.mips.len()
-            {
-                return Err(UploadError::LayerMismatch { layer });
-            }
-            for (level, mip) in image.mips.iter().enumerate() {
-                let width = (image.width >> level).max(1);
-                let height = (image.height >> level).max(1);
-                let (pitch, rows, expected) = layout(image.format, width, height)?;
-                if (mip.width, mip.height, mip.bytes_per_row, mip.rows)
-                    != (width, height, pitch, rows)
-                {
-                    return Err(UploadError::MipLayout { layer, level });
-                }
-                if mip.bytes.len() != expected {
-                    return Err(UploadError::Payload {
-                        layer,
-                        level,
-                        expected,
-                        actual: mip.bytes.len(),
-                    });
-                }
-            }
+            validate_layer(*image, first, layer)?;
         }
         let width = (first.width >> base_mip).max(1);
         let height = (first.height >> base_mip).max(1);
@@ -251,7 +258,26 @@ impl<'a> TextureUpload<'a> {
         if !missing.is_empty() {
             return Err(UploadError::MissingFeatures(missing));
         }
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
+        let texture = device.create_texture(&self.descriptor(label, extra_usage)?);
+        self.write_mips(authority, &texture)?;
+        Ok(texture)
+    }
+
+    /// The descriptor `upload` creates, so a caller that admits the texture through the
+    /// census first can create it counted and write into it with [`Self::write`].
+    ///
+    /// # Errors
+    /// [`UploadError`] when the mip count overflows.
+    pub fn descriptor<'b>(
+        &self,
+        label: &'b str,
+        extra_usage: wgpu::TextureUsages,
+    ) -> Result<wgpu::TextureDescriptor<'b>, UploadError> {
+        let first = self.layers[0];
+        let width = (first.width >> self.base_mip).max(1);
+        let height = (first.height >> self.base_mip).max(1);
+        let layer_count = u32::try_from(self.layers.len()).map_err(|_| UploadError::Overflow)?;
+        Ok(wgpu::TextureDescriptor {
             label: Some(label),
             size: Extent3d {
                 width,
@@ -267,9 +293,16 @@ impl<'a> TextureUpload<'a> {
                 | wgpu::TextureUsages::COPY_DST
                 | extra_usage,
             view_formats: &[],
-        });
-        self.write_mips(authority, &texture)?;
-        Ok(texture)
+        })
+    }
+
+    /// Writes every mip into an already created texture, as `upload` does.
+    pub fn write(
+        &self,
+        authority: &crate::submission::SubmissionAuthority,
+        texture: &wgpu::Texture,
+    ) -> Result<(), UploadError> {
+        self.write_mips(authority, texture)
     }
 
     fn write_mips(

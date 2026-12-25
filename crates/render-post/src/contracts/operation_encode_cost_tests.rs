@@ -297,6 +297,9 @@ fn taking_the_encode_stats_returns_what_admissions_and_an_encode_counted_and_the
             operations_validated: 2,
             operations_reused: 1,
             draws_validated: 4,
+            // The reused admission checks the two distinct packet data once, and reuses
+            // neither packet from an earlier admission.
+            draws_fresh_checked: 2,
             draws_recorded: 2,
             passes_begun: 1,
             // Each full check says why: the first admission is fresh, the second unremembered.

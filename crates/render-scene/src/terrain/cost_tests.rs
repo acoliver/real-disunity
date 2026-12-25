@@ -100,7 +100,7 @@ fn steady_state_terrain_frames_build_no_pipelines_bind_groups_or_buffers() {
             target,
             |_| {},
             |pass| {
-                rig.gpu.draw_color(pass, &built.pipelines, None);
+                rig.gpu.draw_color(pass, &built.pipelines, None).unwrap();
             },
         );
     };
@@ -184,7 +184,7 @@ fn a_second_scene_shares_the_compiled_pipeline() {
             target,
             |_| {},
             |pass| {
-                rig.gpu.draw_color(pass, &built.pipelines, None);
+                rig.gpu.draw_color(pass, &built.pipelines, None).unwrap();
             },
         );
     };
@@ -249,7 +249,7 @@ fn the_prepass_prepares_before_its_pass_and_steady_state_frames_build_nothing() 
                     (mode, None),
                     |_| {},
                     |pass| {
-                        rig.gpu.draw_prepass(pass, &prepass, &group);
+                        rig.gpu.draw_prepass(pass, &prepass, &group).unwrap();
                     },
                 );
             };
@@ -293,7 +293,9 @@ fn term_replays_prepare_before_the_pass_build_nothing_in_steady_state_and_leave_
             shadow: None,
             screen: None,
         };
-        capture.replay(&mut encoder, &rig.gpu, pipelines, groups);
+        capture
+            .replay(&mut encoder, &rig.gpu, pipelines, groups)
+            .unwrap();
         encoder.finish().submit().unwrap().index().unwrap();
     };
     let capture = TermCapture::new(
@@ -352,7 +354,7 @@ fn one_terrain_prepares_material_sets_in_each_pipeline_context() {
             },
             |_| {},
             |pass| {
-                rig.gpu.draw_color(pass, pipelines, None);
+                rig.gpu.draw_color(pass, pipelines, None).unwrap();
             },
         )
     };

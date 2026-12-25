@@ -63,6 +63,8 @@ pub(crate) struct Environment<'s> {
     /// The screen-space settings the renderer was configured with.
     pub ssao_requested: Option<SceneSsao>,
     pub ssr_requested: Option<SceneSsr>,
+    /// The deferred route described by the scene's authored pass list.
+    pub deferred: shape::DeferredShape,
     /// Whether depth-tested overlay geometry reads the post-water depth.
     pub overlay_depth: bool,
     /// Whether a shadow binding accompanies the frame.
@@ -184,6 +186,15 @@ pub(crate) fn plan_frame<'s>(
     } else {
         Lookup::Absent
     };
+    let lookup = match lookup {
+        Lookup::Bound { schedule, .. }
+            if !schedule_matches_deferred(&schedule, &environment.deferred) =>
+        {
+            Lookup::Absent
+        }
+        other => other,
+    };
+
     plan_decision(
         device,
         &mut parts,
@@ -658,6 +669,10 @@ fn executors<'s>(
             schedule.request,
         )?,
     })
+}
+
+fn schedule_matches_deferred(schedule: &LogicalSchedule, deferred: &shape::DeferredShape) -> bool {
+    shape::DeferredShape::from_passes(&schedule.passes) == *deferred
 }
 
 /// A cached plan must be the plan a fresh build gives. The key and the identity are meant to

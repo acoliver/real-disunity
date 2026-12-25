@@ -57,3 +57,59 @@ fn brdf_mirror_limit_and_constant_cube_preserve_energy() {
         assert!((cube_direction(face, [0.0, 0.0]).length() - 1.0).abs() < 1e-6);
     }
 }
+
+#[test]
+fn transmittance_branches_keep_the_original_float32_results() {
+    let make_fog = |density, falloff, start_distance, full_ray_density| {
+        let mut fog = HeightFog::new(density, falloff, 0.0, start_distance, Vec3::ONE).unwrap();
+        fog.full_ray_density = full_ray_density;
+        fog
+    };
+    let cases = [
+        (
+            make_fog(0.01, 0.2, 20.0, false),
+            Vec3::ZERO,
+            Vec3::Z * 5.0,
+            0x3f80_0000,
+        ),
+        (
+            make_fog(0.0, 0.2, 0.0, false),
+            Vec3::ZERO,
+            Vec3::Z * 10.0,
+            0x3f80_0000,
+        ),
+        (
+            make_fog(0.01, 0.2, 0.0, true),
+            Vec3::ZERO,
+            Vec3::X * 100.0,
+            0x3ebc_5849,
+        ),
+        (
+            make_fog(0.01, 0.2, 0.0, true),
+            Vec3::ZERO,
+            Vec3::new(100.0, 0.0, 0.00001),
+            0x3ebc_5d1b,
+        ),
+        (
+            make_fog(0.01, 0.2, 0.0, false),
+            Vec3::ZERO,
+            Vec3::new(300.0, 0.0, -300.0),
+            0x0000_0000,
+        ),
+        (
+            make_fog(0.01, 0.2, 0.0, false),
+            Vec3::ZERO,
+            Vec3::new(100.0, 0.0, 10.0),
+            0x3f25_c8d5,
+        ),
+        (
+            make_fog(100.0, 0.0, 0.0, false),
+            Vec3::ZERO,
+            Vec3::X * 1000.0,
+            0x0000_0000,
+        ),
+    ];
+    for (fog, eye, offset, bits) in cases {
+        assert_eq!(fog.transmittance(eye, offset, Vec3::Z).to_bits(), bits);
+    }
+}

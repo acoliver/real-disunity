@@ -25,6 +25,7 @@ pub(super) fn lend(
         })
         .collect();
     Some(FrameShadows {
+        texture: map.depth.texture().clone(),
         depth: map.depth.receiver_view().clone(),
         sampler: map.sampler.clone(),
         resolution: map.depth.resolution(),

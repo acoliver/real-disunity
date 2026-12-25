@@ -68,7 +68,9 @@ impl Declarations {
             .chain(&self.declared)
             .find(|i| i.class.opcode == op && i.operands == operands);
         match existing {
-            Some(i) => Ok(i.result_id.unwrap()),
+            Some(i) => i
+                .result_id
+                .ok_or_else(|| malformed("declaration without a result ID")),
             None => self.declare(op, None, operands),
         }
     }

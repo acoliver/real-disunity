@@ -9,7 +9,7 @@ pub mod gltf;
 pub mod picking;
 pub use picking::ObjectId;
 pub use picking::PickHit;
-pub use picking::{PickIndex, PickWork};
+pub use picking::{PickIndex, PickTables, PickWork};
 pub mod post;
 mod scene;
 pub mod world_procedural;
@@ -107,6 +107,9 @@ pub use scene::TextureFilter;
 pub use scene::TextureHandle;
 pub use scene::TextureSampler;
 pub use scene::TextureWrap;
+pub use scene::{
+    AttributeFormat, DeclaredAttribute, DeclaredFormatId, DeclaredVertexFormat, DeclaredVertices,
+};
 pub use scene::{SceneAlphaMode, SceneBlend, SceneBlendKind, SceneBlendSortKey};
 
 pub use scene::SceneSmaaEdgeDetection;

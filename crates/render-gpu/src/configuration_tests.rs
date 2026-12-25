@@ -339,6 +339,26 @@ fn a_reservation_reports_the_descriptor_bytes_it_holds() {
 }
 
 #[test]
+fn sets_reserved_together_release_separately_and_are_refused_as_one() {
+    let (device, authority) = context();
+    let limits = device.limits();
+    let mut config =
+        Configuration::new(&authority, 1, bytes(16), &limits, AllocationBudget(1024)).unwrap();
+    let mut held = config
+        .reserve_each::<()>(&limits, vec![bytes(512), bytes(256)], None)
+        .unwrap();
+    assert_eq!(config.resident_bytes(&limits).unwrap(), 16 + 512 + 256);
+    drop(held.remove(0));
+    assert_eq!(config.resident_bytes(&limits).unwrap(), 16 + 256);
+    // Either set fits alone, but the two together do not.
+    assert!(matches!(
+        config.reserve_each::<()>(&limits, vec![bytes(512), bytes(512)], None),
+        Err(ConfigurationError::Budget { .. })
+    ));
+    assert_eq!(config.resident_bytes(&limits).unwrap(), 16 + 256);
+}
+
+#[test]
 fn a_counted_configuration_counts_gpu_generations_until_they_retire() {
     use crate::census::ResourceClass;
     let (device, authority) = fresh_context();

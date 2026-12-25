@@ -38,6 +38,7 @@ mod resample;
 mod resolve;
 mod retained_planning;
 mod rig;
+mod sample_levels;
 mod sampler;
 mod shapes;
 mod shared_view;

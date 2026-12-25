@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use naga::valid::{Capabilities, ModuleInfo, ValidationFlags, Validator};
 
-use crate::binding::ResourceLayout;
+use crate::binding::{BindingSource, ResourceKind, ResourceLayout};
 use crate::constants::BoundConstantLayout;
+use crate::layout::LayoutError;
 pub use crate::reflect::{Reflected, StorageImageUse};
 use crate::reflect::{SamplingPair, narrow_store_only_images, reflect, sampling_pairs};
 
@@ -202,6 +203,35 @@ impl StageProgram {
         Self::with_storage_binding(module, declarations, None)
     }
 
+    /// Loads a stage from the bytes of a compiled SPIR-V file, which are little-endian words. It
+    /// has no declarations; give it some with
+    /// [`with_reflected_resources`](Self::with_reflected_resources) or
+    /// [`with_declarations`](Self::with_declarations).
+    ///
+    /// # Errors
+    /// Fails with `Parse` when the length is not a whole number of words, and as
+    /// [`new`](Self::new) does.
+    pub fn from_spirv_bytes(
+        bytes: &[u8],
+        entry_point: &str,
+        kind: StageKind,
+    ) -> Result<Self, ModuleError> {
+        let (words, rest) = bytes.as_chunks::<4>();
+        if !rest.is_empty() {
+            return Err(ModuleError::Parse(format!(
+                "{} bytes are not a whole number of 4-byte SPIR-V words",
+                bytes.len()
+            )));
+        }
+        let words: Arc<[u32]> = words.iter().map(|word| u32::from_le_bytes(*word)).collect();
+        let module = StageModule {
+            source: StageSource::SpirV(words),
+            entry_point: entry_point.to_owned(),
+            kind,
+        };
+        Self::new(module, StageDeclarations::default())
+    }
+
     /// Some imported uniform blocks are backed directly by a caller's read-only storage buffer.
     pub(crate) fn with_storage_binding(
         module: StageModule,
@@ -322,6 +352,22 @@ impl StageProgram {
             );
         }
         inputs
+    }
+
+    /// The same parsed stage, declaring every resource it reflects as `declare` names it. The
+    /// constants it declared are kept. Stages that share a set need one layout made from all of
+    /// them with [`ResourceLayout::from_stages`].
+    ///
+    /// # Errors
+    /// Fails as [`ResourceLayout::from_stages`] does.
+    pub fn with_reflected_resources(
+        &self,
+        declare: impl FnMut(&str, ResourceKind) -> Result<(BindingSource, ResourceKind), String>,
+    ) -> Result<Self, LayoutError> {
+        Ok(self.with_declarations(StageDeclarations {
+            resources: ResourceLayout::from_stages(&[self], declare)?,
+            constants: self.declarations.constants.clone(),
+        }))
     }
 
     #[must_use]

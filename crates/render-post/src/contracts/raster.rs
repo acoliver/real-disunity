@@ -383,7 +383,7 @@ pub(crate) struct StockRaster {
     pub(super) programs: Vec<super::operations::ProgramEntry>,
     pub(super) program_accesses: Option<std::sync::Arc<Vec<super::operation_validation::Accesses>>>,
     pub(super) passes: Vec<StockPass>,
-    /// The copy writes the frame's preparation makes before the first pass.
+    /// The copy and storage writes the frame's preparation makes before the first pass.
     pub(super) prepared: Vec<ResourceUse>,
     /// What each pass samples, at the pass's index, with the subresource each read declares.
     pub(super) reads: Vec<Vec<crate::SampledRead>>,

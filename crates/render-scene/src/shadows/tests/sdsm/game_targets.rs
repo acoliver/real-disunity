@@ -21,6 +21,18 @@ use worldrunner_render_post::{
 const SCRATCH: &str = "game scratch";
 const KEPT: &str = "game kept";
 
+pub(crate) fn route_writer() -> Arc<dyn GameFeatureFactory> {
+    Arc::new(Clears {
+        targets: vec![TargetDeclaration::new(
+            "albedo",
+            wgpu::TextureFormat::Rgba8Unorm,
+            TargetExtent::Frame,
+        )],
+        poison: Arc::new(AtomicBool::new(false)),
+        layer: Arc::new(AtomicU32::new(0)),
+    })
+}
+
 /// A game that clears one layer of each target it declares and draws nothing. `poison` makes its
 /// commit stage a write the capture did not declare, which fails the suffix after the game
 /// staged its own bookkeeping. `layer` is the layer of each target the next frame clears.

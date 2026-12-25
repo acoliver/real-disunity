@@ -568,7 +568,11 @@ fn raw_colour_requires_its_history_key_in_the_capture_write_contract() {
                 let pass = raw_pass(encoder, &fixture.targets)?;
                 assert_eq!(
                     fixture.gpu.draw(pass, &fixture.pipelines),
-                    Err(WriteError::Undeclared(key))
+                    Err(worldrunner_render_post::FrameError::ResourceContract(
+                        worldrunner_render_post::contracts::ContractError::CaptureWrite(
+                            WriteError::Undeclared(key)
+                        ),
+                    ))
                 );
                 Ok::<_, TransactionError>(())
             });

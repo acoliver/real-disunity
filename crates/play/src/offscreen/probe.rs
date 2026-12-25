@@ -219,14 +219,33 @@ impl Probe {
         device: &wgpu::Device,
         trace: &mut DispatchTrace,
     ) {
-        for (index, image) in self.after_operations {
+        Self::resolve_after_operations(self.after_operations, device, trace);
+        Self::resolve_test_renders(self.test_renders, device, trace);
+        Self::resolve_sources(before.sources, submission, trace);
+        Self::resolve_textures(before.textures, submission, trace);
+        Self::fill_unread(&self.textures, trace);
+    }
+
+    fn resolve_after_operations(
+        images: Vec<(usize, PendingImage)>,
+        device: &wgpu::Device,
+        trace: &mut DispatchTrace,
+    ) {
+        for (index, image) in images {
             let format = image.format();
             let bytes = image.bytes(device);
             if let Some(entry) = trace.textures.get_mut(index) {
                 entry.after_operations = Some(texel_stats(&bytes, format).describe());
             }
         }
-        for (index, place, image) in self.test_renders {
+    }
+
+    fn resolve_test_renders(
+        images: Vec<(usize, usize, PendingImage)>,
+        device: &wgpu::Device,
+        trace: &mut DispatchTrace,
+    ) {
+        for (index, place, image) in images {
             let (format, bytes) = (image.format(), image.bytes(device));
             if let (Some(entry), Some(differing)) = (
                 trace.textures.get_mut(index),
@@ -244,7 +263,14 @@ impl Probe {
                 }
             }
         }
-        for (index, source, read) in before.sources {
+    }
+
+    fn resolve_sources(
+        reads: Vec<(usize, usize, PendingTargetRead)>,
+        submission: &wgpu::SubmissionIndex,
+        trace: &mut DispatchTrace,
+    ) {
+        for (index, source, read) in reads {
             let Ok(image) = read.resolve(submission.clone()) else {
                 continue;
             };
@@ -257,7 +283,14 @@ impl Probe {
                 entry.on_the_gpu = Some(format!("{} non-zero", stats.nonzero));
             }
         }
-        for (index, read) in before.textures {
+    }
+
+    fn resolve_textures(
+        reads: Vec<(usize, PendingTargetRead)>,
+        submission: &wgpu::SubmissionIndex,
+        trace: &mut DispatchTrace,
+    ) {
+        for (index, read) in reads {
             let Ok(image) = read.resolve(submission.clone()) else {
                 continue;
             };
@@ -265,7 +298,10 @@ impl Probe {
                 entry.before_dispatch = Some(texel_stats(&image.bytes, image.format).describe());
             }
         }
-        for probed in &self.textures {
+    }
+
+    fn fill_unread(textures: &[Probed], trace: &mut DispatchTrace) {
+        for probed in textures {
             if let Some(entry) = trace.textures.get_mut(probed.texture) {
                 entry
                     .after_operations

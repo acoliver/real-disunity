@@ -10,23 +10,37 @@
 //! other upload, and binds resources by handle ([`GameResources::import_buffer`] and its
 //! siblings, [`GameResources::vertex_input`], [`GameResources::indices`]). It never holds the
 //! device, the queue or a resource of its own. Everything is released with the generation.
+#[path = "resources_import.rs"]
+mod import;
 use super::declared_textures::{
-    GameTextureDeclaration, TextureIdentity, beyond_limits, refuse, unsampleable, upload,
+    GameTextureDeclaration, TextureIdentity, beyond_limits, refuse, unsampleable, upload_plan,
 };
-use super::level_import::{LevelAccess, import_level};
 use std::collections::HashMap;
-use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use worldrunner_render_gpu::census::{ResourceClass, Tracked};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_post::{FrameError, PrepareContext};
-use worldrunner_render_program::binding::EngineSemantic;
-use worldrunner_render_program::runtime::{
-    ExternalHold, Import, ImportedIndices, ImportedVertexInput, ProgramRuntime,
-};
+use worldrunner_render_program::runtime::{ExternalHold, ProgramRuntime};
 
+#[cfg(feature = "test-support")]
+#[path = "resources_readback.rs"]
+mod readback;
+
+fn buffer_size(label: &str, contents: &[u8], maximum: u64) -> Result<u64, GameResourceError> {
+    if contents.is_empty() {
+        return Err(refuse(label, "a buffer needs at least one byte"));
+    }
+    let bytes = (contents.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
+    if bytes > maximum {
+        return Err(GameResourceError::Allocation {
+            label: label.to_owned(),
+            reason: format!("buffer size {bytes} exceeds the device limit {maximum}"),
+        });
+    }
+    Ok(bytes)
+}
 /// What a declared buffer is bound as. Every declared buffer can also be written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GameBufferUsage {
@@ -197,6 +211,16 @@ pub struct GameResources {
 }
 
 impl GameResources {
+    /// Creates an independent game resource store on the device and submission authority of
+    /// `context`. Use this for resources whose lifetime belongs to a resident scene.
+    pub fn for_context(context: &crate::device::GpuContext) -> Self {
+        Self::new(
+            context.device(),
+            context.submission(),
+            SharedTextures::default(),
+        )
+    }
+
     /// The resources of a factory on the renderer's device and authority, sharing `shared`
     /// with the generation's other factories. The program runtime shares the device's budget
     /// with the census, so every factory's runtime is admitted against what the device has
@@ -304,17 +328,17 @@ impl GameResources {
         declaration: &GameBufferDeclaration<'_>,
     ) -> Result<GameBuffer, GameResourceError> {
         let label = declaration.label;
-        if declaration.contents.is_empty() {
-            return Err(refuse(label, "a buffer needs at least one byte"));
-        }
+        let bytes = buffer_size(
+            label,
+            declaration.contents,
+            self.device.limits().max_buffer_size,
+        )?;
         let (usage, class) = match declaration.usage {
             GameBufferUsage::Uniform => (wgpu::BufferUsages::UNIFORM, ResourceClass::Uniform),
             GameBufferUsage::Storage => (wgpu::BufferUsages::STORAGE, ResourceClass::Uniform),
             GameBufferUsage::Vertex => (wgpu::BufferUsages::VERTEX, ResourceClass::Mesh),
             GameBufferUsage::Index => (wgpu::BufferUsages::INDEX, ResourceClass::Mesh),
         };
-        let bytes =
-            (declaration.contents.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
         let hold = self.admit(label, bytes)?;
         let census = self.authority.census().clone();
         let device = self.device.clone();
@@ -327,7 +351,7 @@ impl GameResources {
                     &wgpu::BufferDescriptor {
                         label: Some(label),
                         size: bytes,
-                        usage: usage | wgpu::BufferUsages::COPY_DST,
+                        usage: usage | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
                         mapped_at_creation: true,
                     },
                 )
@@ -439,11 +463,20 @@ impl GameResources {
         let hold = self.admit(declaration.label, bytes)?;
         let census = self.authority.census();
         let texture = match declaration.texels {
-            Some(texels) => census.track_texture(
-                ResourceClass::Texture,
-                declaration.label,
-                upload(&self.device, &self.authority, declaration, texels)?,
-            ),
+            Some(texels) => {
+                let plan = upload_plan(declaration, texels)?;
+                let tracked = census
+                    .create_texture_unadmitted(
+                        &self.device,
+                        declaration.label,
+                        ResourceClass::Texture,
+                        plan.descriptor(),
+                    )
+                    .map_err(GameResourceError::from)?;
+                plan.write(&self.authority, &tracked)
+                    .map_err(|error| refuse(declaration.label, &error.to_string()))?;
+                tracked
+            }
             None => census
                 .create_texture(
                     &self.device,
@@ -488,130 +521,6 @@ impl GameResources {
             store: self.id,
             index: index(store.samplers.len()),
         }
-    }
-
-    /// The whole buffer for the binding sourced from `semantic`.
-    ///
-    /// # Errors
-    /// [`GameResourceError::Foreign`] for another store's handle.
-    pub fn import_buffer(
-        &self,
-        semantic: EngineSemantic,
-        buffer: GameBuffer,
-    ) -> Result<Import, GameResourceError> {
-        let store = self.store.read();
-        let declared = self.buffer(&store, buffer)?;
-        Ok(Import::buffer(semantic, (*declared.buffer).clone()))
-    }
-
-    /// The texture, through its declared view, for the binding sourced from `semantic`.
-    ///
-    /// # Errors
-    /// [`GameResourceError::Foreign`] for another store's handle.
-    pub fn import_texture(
-        &self,
-        semantic: EngineSemantic,
-        texture: GameTexture,
-    ) -> Result<Import, GameResourceError> {
-        let store = self.store.read();
-        let declared = self.texture(&store, texture)?;
-        Ok(Import::texture_view(
-            semantic,
-            wgpu::Texture::clone(&declared.texture),
-            declared.view.clone(),
-            declared.dimension,
-        ))
-    }
-
-    /// Level `level.mip` of layer `level.layer` of a declared texture as a 2D view of exactly
-    /// that level, for the binding sourced from `semantic`: a `texture_2d` the shader samples
-    /// or loads at its level 0. [`GameTargets::import_level`](super::GameTargets::import_level)
-    /// does the same for a target.
-    ///
-    /// # Errors
-    /// [`GameResourceError::Foreign`] for another store's handle, and
-    /// [`GameResourceError::Import`], naming the texture, for a 3D texture, a mip or layer
-    /// outside the texture, or a texture without the usage `access` needs: a declared texture
-    /// is sampled, never a storage image.
-    pub fn import_texture_level(
-        &self,
-        semantic: EngineSemantic,
-        texture: GameTexture,
-        level: GameLevel,
-        access: LevelAccess,
-    ) -> Result<Import, GameResourceError> {
-        let store = self.store.read();
-        let declared = self.texture(&store, texture)?;
-        import_level(
-            &declared.label,
-            &declared.texture,
-            semantic,
-            level,
-            access,
-            wgpu::TextureViewDimension::D2,
-        )
-    }
-
-    /// The sampler for the binding sourced from `semantic`.
-    ///
-    /// # Errors
-    /// [`GameResourceError::Foreign`] for another store's handle.
-    pub fn import_sampler(
-        &self,
-        semantic: EngineSemantic,
-        sampler: GameSampler,
-    ) -> Result<Import, GameResourceError> {
-        let store = self.store.read();
-        let declared = store
-            .samplers
-            .get(self.slot(sampler.store, sampler.index, GameSampler::KIND)?)
-            .ok_or(GameResourceError::Foreign(GameSampler::KIND))?;
-        Ok(Import::sampler(semantic, declared.clone()))
-    }
-
-    /// A vertex buffer as a draw reads it: `stride` bytes a step, feeding `attributes`.
-    ///
-    /// # Errors
-    /// [`GameResourceError::Foreign`] for another store's handle and
-    /// [`GameResourceError::Usage`] for a buffer not declared as vertex data.
-    pub fn vertex_input(
-        &self,
-        buffer: GameBuffer,
-        stride: u64,
-        step: wgpu::VertexStepMode,
-        attributes: Vec<wgpu::VertexAttribute>,
-    ) -> Result<ImportedVertexInput, GameResourceError> {
-        let store = self.store.read();
-        let declared = self.buffer_as(&store, buffer, GameBufferUsage::Vertex)?;
-        Ok(ImportedVertexInput {
-            buffer: (*declared.buffer).clone(),
-            stride,
-            step,
-            attributes,
-        })
-    }
-
-    /// The indices `range` of an index buffer, of `format`.
-    ///
-    /// # Errors
-    /// [`GameResourceError::Foreign`] for another store's handle and
-    /// [`GameResourceError::Usage`] for a buffer not declared as indices. A range past the
-    /// buffer is the draw's to refuse.
-    pub fn indices(
-        &self,
-        buffer: GameBuffer,
-        format: wgpu::IndexFormat,
-        range: Range<u32>,
-    ) -> Result<ImportedIndices, GameResourceError> {
-        let store = self.store.read();
-        let declared = self.buffer_as(&store, buffer, GameBufferUsage::Index)?;
-        Ok(ImportedIndices {
-            buffer: (*declared.buffer).clone(),
-            format,
-            first: range.start,
-            count: range.end.saturating_sub(range.start),
-            base_vertex: 0,
-        })
     }
 
     /// Stages `bytes` into `buffer` at `offset` in the frame `context` prepares, in staging
@@ -733,4 +642,13 @@ fn filled(
 /// The index of the entry just pushed into a list of `len`.
 fn index(len: usize) -> u32 {
     u32::try_from(len - 1).expect("fewer than 2^32 declared resources")
+}
+
+impl std::fmt::Debug for GameResources {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("GameResources")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
 }

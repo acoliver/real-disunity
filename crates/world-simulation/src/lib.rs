@@ -42,6 +42,7 @@ mod journal;
 mod managed_revisions;
 mod mesh_instance;
 mod mesh_renderer;
+pub mod navigation;
 pub mod physics2d;
 #[cfg(feature = "physics3d")]
 pub mod physics3d;

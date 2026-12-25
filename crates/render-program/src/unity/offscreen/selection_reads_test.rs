@@ -11,13 +11,16 @@ fn inputs() -> SelectionInputs {
     for name in NAMES {
         inputs.observe_state_name(name);
     }
-    inputs.begin(&TextureTable::default(), UndeclaredTextures::default());
+    inputs
+        .begin(&TextureTable::default(), UndeclaredTextures::default())
+        .unwrap();
     inputs
 }
 
 fn stamp(inputs: &mut SelectionInputs, layers: &[&PropertyLayer]) -> [u64; STAMPED_LAYERS] {
     *inputs
         .stamp(layers, false, None, &TextureTable::default())
+        .unwrap()
         .layer_ids()
 }
 

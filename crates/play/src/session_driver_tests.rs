@@ -1,6 +1,6 @@
 use super::*;
 use crate::retained_driver::ui_tests::fixture_turn;
-use crate::session_e2e_tests::{prepared, window};
+use crate::session_e2e_tests::{prepared, queue_settings, refuse_unseen, window};
 use crate::session_protocol::{SessionCommand, SessionResult};
 use std::sync::mpsc;
 
@@ -433,4 +433,101 @@ fn a_refusal_releases_the_waited_generation() {
     let reply = results.try_recv().unwrap();
     assert_eq!(reply.tick, 2);
     assert!(reply.error.is_none(), "{reply:?}");
+}
+
+#[test]
+fn a_session_capture_of_a_refused_generation_is_asked_for_after_the_refusal() {
+    let _turn = fixture_turn();
+    let (prepared, _data) = prepared("session-ui.fixture");
+    let (mut viewer, inner, _gpu) =
+        crate::retained_driver::start_driver_for_session(&prepared, &window([64, 64])).unwrap();
+    let (commands, inbox) = mpsc::channel();
+    let (replies, results) = mpsc::channel();
+    let dt = Duration::from_millis(16);
+    let tick = RetainedTick {
+        frame: 0,
+        elapsed: Duration::ZERO,
+        dt,
+    };
+    let mut driver = SessionDriver::new(inner, SessionScript::new(inbox, replies, dt));
+    commands.send(SessionCommand::Step { ticks: 1 }).unwrap();
+    assert!(matches!(driver.session.next(&tick), Turn::Advance { .. }));
+    driver.session.after_presented(false);
+    assert!(results.try_recv().unwrap().error.is_none());
+    let refusal = refuse_unseen(&mut viewer);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("kept.png");
+    commands.send(SessionCommand::Capture { path }).unwrap();
+
+    driver
+        .update(&mut viewer, &tick)
+        .expect("the capture waits for the refusal");
+    assert!(results.try_recv().is_err(), "no reply before the capture");
+    assert!(!driver.driver.holding_for_capture().unwrap());
+
+    driver
+        .event(&mut RetainedEventHost::new(&mut viewer), &refusal)
+        .unwrap();
+    // Stands for the presentation of the restored scene.
+    driver.awaiting_submission = false;
+    queue_settings(&mut viewer);
+    driver.update(&mut viewer, &tick).unwrap();
+    assert!(driver.driver.holding_for_capture().unwrap(), "asked again");
+    assert!(results.try_recv().is_err(), "no reply before the capture");
+}
+
+#[test]
+fn a_session_capture_completes_on_the_restored_generation_without_another_edit() {
+    let _turn = fixture_turn();
+    let (prepared, _data) = prepared("session-ui.fixture");
+    let (mut viewer, inner, gpu) =
+        crate::retained_driver::start_driver_for_session(&prepared, &window([64, 64])).unwrap();
+    let (commands, inbox) = mpsc::channel();
+    let (replies, results) = mpsc::channel();
+    let dt = Duration::from_millis(16);
+    let tick = RetainedTick {
+        frame: 0,
+        elapsed: Duration::ZERO,
+        dt,
+    };
+    let mut driver = SessionDriver::new(inner, SessionScript::new(inbox, replies, dt));
+    commands.send(SessionCommand::Step { ticks: 1 }).unwrap();
+    assert!(matches!(driver.session.next(&tick), Turn::Advance { .. }));
+    driver.session.after_presented(false);
+    assert!(results.try_recv().unwrap().error.is_none());
+    let refusal = refuse_unseen(&mut viewer);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("restored.png");
+    commands
+        .send(SessionCommand::Capture { path: path.clone() })
+        .unwrap();
+    driver
+        .update(&mut viewer, &tick)
+        .expect("the capture waits for the first submitted frame");
+    assert!(results.try_recv().is_err(), "no reply before the capture");
+    driver
+        .event(&mut RetainedEventHost::new(&mut viewer), &refusal)
+        .unwrap();
+
+    let mut run = viewer.windowless(&mut driver, Some(gpu)).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let reply = loop {
+        run.frame_settled().unwrap();
+        run.poll_settled().unwrap();
+        if let Ok(reply) = results.try_recv() {
+            break reply;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the capture never completed"
+        );
+    };
+    assert!(reply.error.is_none(), "{reply:?}");
+    assert!(path.is_file(), "the capture was not written");
+    for _ in 0..3 {
+        run.frame_settled().unwrap();
+        run.poll_settled().unwrap();
+    }
+    run.shutdown().unwrap();
+    assert!(results.try_recv().is_err(), "the capture replied twice");
 }

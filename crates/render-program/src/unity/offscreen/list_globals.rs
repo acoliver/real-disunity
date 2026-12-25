@@ -277,7 +277,12 @@ impl ReadNames {
         for name in member_names(layout) {
             let name = name?;
             match overrides.and_then(|overrides| overrides.member(layout, name)) {
-                Some(UniformOverride::Visibility | UniformOverride::Metadata(_)) => continue,
+                Some(UniformOverride::Visibility) => {
+                    remember(&mut self.constants, "unity_LightData");
+                    self.add_value(layers, "unity_LightData");
+                    continue;
+                }
+                Some(UniformOverride::Metadata(_)) => continue,
                 Some(UniformOverride::Builtin(suffix)) => {
                     let alias = dots::builtin_name(builtin, suffix);
                     remember(&mut self.constants, alias);

@@ -17,7 +17,7 @@ use worldrunner_render_plan::{
 
 use super::resources::{GroupInputs, material_imports, table_index, upload_textures};
 use super::visibility::MeshSelection;
-use super::{DrawError, PreparedScene, SceneGpu, descriptors, prepared};
+use super::{DrawError, PreparedScene, ResourceAllocations, SceneGpu, descriptors, prepared};
 use crate::instances::skin::{SkinNeed, skin_needs};
 use crate::object::prepared::LentMaterial;
 use crate::renderer::ScenePipelines;
@@ -78,7 +78,7 @@ impl PreparedAppend {
         let mut meshes = Vec::with_capacity(append.meshes.len());
         let mut selection = Vec::with_capacity(append.meshes.len());
         for (offset, mesh) in append.meshes.iter().enumerate() {
-            meshes.push(prepared::prepare_mesh(base.meshes + offset, mesh)?);
+            meshes.push(prepared::prepare_mesh(base.meshes + offset, mesh, &[])?);
             selection.push(MeshSelection::new(mesh));
         }
         Ok(Self {
@@ -99,15 +99,12 @@ impl PreparedAppend {
     /// The device storage this append asks for, for admission against a byte budget before
     /// anything is uploaded.
     #[must_use]
-    pub fn allocations(&self) -> AllocationSet {
-        let mut set = AllocationSet::default();
-        for texture in &self.textures {
-            texture_allocation(&mut set, &texture.as_prepared());
+    pub fn allocations(&self) -> ResourceAllocations {
+        ResourceAllocations {
+            textures: self.textures.iter().map(texture_storage).collect(),
+            meshes: mesh_storage(&self.meshes),
+            scene: AllocationSet::default(),
         }
-        for mesh in &self.meshes {
-            mesh_allocations(&mut set, mesh);
-        }
-        set
     }
 
     /// The device features the prepared textures need.
@@ -139,15 +136,23 @@ impl PreparedScene {
     /// as an append counts them, and the specular cubes. The presentation budget reserves this
     /// when the scene is built and again for a full rebuild, so appended resources stay counted.
     #[must_use]
-    pub fn resident_allocations(&self) -> AllocationSet {
-        let mut set = self.non_texture_allocations();
+    pub fn resident_allocations(&self) -> ResourceAllocations {
         let sources = self.scene.resources().textures();
-        for (source, texture) in sources.iter().zip(&self.textures) {
-            if !matches!(source.payload(), SceneTexture::SpecularCube(_)) {
-                texture_allocation(&mut set, &texture.as_prepared());
-            }
+        let textures = sources.iter().zip(&self.textures);
+        ResourceAllocations {
+            textures: textures
+                .map(|(source, texture)| {
+                    if matches!(source.payload(), SceneTexture::SpecularCube(_)) {
+                        // The scene set counts cubes with the environment.
+                        AllocationSet::default()
+                    } else {
+                        texture_storage(texture)
+                    }
+                })
+                .collect(),
+            meshes: mesh_storage(&self.meshes),
+            scene: self.scene_allocations(),
         }
-        set
     }
 
     /// Device bytes the scene keeps, or holds during its upload, besides its material
@@ -163,7 +168,8 @@ impl PreparedScene {
     ) -> Result<u64, &'static str> {
         let mut set = super::source_environment::transient_allocations(&self.scene)
             .map_err(|_| "environment preparation allocations")?;
-        set.extend(self.non_texture_allocations());
+        set.extend(self.scene_allocations());
+        set.extend(mesh_storage(&self.meshes));
         if let Some(source) = self.terrain.as_ref().and_then(|t| t.layered.as_ref()) {
             set.extend(source.allocations());
         }
@@ -175,11 +181,9 @@ impl PreparedScene {
         Ok(set.validate(limits)?.saturating_add(pages))
     }
 
-    fn non_texture_allocations(&self) -> AllocationSet {
+    /// Storage no resource edit replaces: the environment and the skin palette.
+    fn scene_allocations(&self) -> AllocationSet {
         let mut set = super::source_environment::resident_allocations(&self.scene);
-        for mesh in &self.meshes {
-            mesh_allocations(&mut set, mesh);
-        }
         if !self.palette.is_empty() {
             set.buffer("scene skin palette", self.palette.bytes().len() as u64, 1);
         }
@@ -195,8 +199,10 @@ fn texture_features(textures: &[OwnedPreparedTexture]) -> wgpu::Features {
         })
 }
 
-fn texture_allocation(set: &mut AllocationSet, texture: &crate::texture::PreparedTexture<'_>) {
+fn texture_storage(texture: &OwnedPreparedTexture) -> AllocationSet {
+    let texture = texture.as_prepared();
     let mips = u32::try_from(texture.mips().len()).unwrap_or(u32::MAX);
+    let mut set = AllocationSet::default();
     set.texture(
         "scene material texture",
         [texture.width(), texture.height(), 1],
@@ -204,10 +210,12 @@ fn texture_allocation(set: &mut AllocationSet, texture: &crate::texture::Prepare
         [mips, 1],
         1,
     );
+    set
 }
 
-fn mesh_allocations(set: &mut AllocationSet, mesh: &prepared::PreparedMesh) {
-    for lod in &mesh.lods {
+fn mesh_storage(meshes: &[prepared::PreparedMesh]) -> AllocationSet {
+    let mut set = AllocationSet::default();
+    for lod in meshes.iter().flat_map(|mesh| &mesh.lods) {
         let buffers = [
             ("scene mesh vertices", Some(&lod.vertices)),
             ("scene mesh indices", Some(&lod.indices)),
@@ -219,6 +227,7 @@ fn mesh_allocations(set: &mut AllocationSet, mesh: &prepared::PreparedMesh) {
             }
         }
     }
+    set
 }
 
 fn mesh_payload_bytes(mesh: &prepared::PreparedMesh) -> u64 {
@@ -357,10 +366,11 @@ impl PreparedTextureReplacement {
 
     /// The device storage the replacement asks for.
     #[must_use]
-    pub fn allocations(&self) -> AllocationSet {
-        let mut set = AllocationSet::default();
-        texture_allocation(&mut set, &self.texture.as_prepared());
-        set
+    pub fn allocations(&self) -> ResourceAllocations {
+        ResourceAllocations {
+            textures: vec![texture_storage(&self.texture)],
+            ..ResourceAllocations::default()
+        }
     }
 }
 
@@ -439,15 +449,6 @@ impl SceneGpu {
         }
     }
 
-    /// Keeps the storage of appended or replaced resources admitted until this resident is
-    /// retired.
-    pub fn retain_append_reservation(
-        &mut self,
-        reservation: worldrunner_render_gpu::configuration::AllocationReservation,
-    ) {
-        self.resource_counters.appended.push(reservation);
-    }
-
     /// Refuses an append whose meshes name a skeleton or joint the resident tables lack, which
     /// would leave placements of the mesh that cannot be admitted.
     fn admit_skins(&self, prepared: &PreparedAppend) -> Result<(), DrawError> {
@@ -488,7 +489,8 @@ impl SceneGpu {
             ));
         }
         self.admit_skins(&prepared)?;
-        super::admission::admit(device, authority.census(), &prepared.allocations())?;
+        let storage = prepared.allocations().merged();
+        super::admission::admit(device, authority.census(), &storage)?;
         let (textures, new_views) = upload_textures(device, authority, &prepared.textures)?;
         let old_count = self.retained.textures.len();
         let (uniforms, tables) = {
@@ -513,7 +515,7 @@ impl SceneGpu {
         };
         let meshes = self
             .arena
-            .upload(device, authority.census(), &prepared.meshes)?;
+            .upload(device, authority.census(), &prepared.meshes, |_, _| None)?;
         self.decals.append(source)?;
         self.resource_counters
             .append(&prepared.texture_bytes(), &prepared.mesh_bytes());

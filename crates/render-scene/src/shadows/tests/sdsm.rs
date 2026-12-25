@@ -1,5 +1,6 @@
 mod depth_reuse;
 mod game_targets;
+pub(super) use game_targets::route_writer;
 mod gaps;
 mod history;
 mod ssr;

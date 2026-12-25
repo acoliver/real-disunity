@@ -32,7 +32,7 @@ impl Globals {
         }
     }
 
-    fn edit(&mut self, report: &mut crate::offscreen::Report) -> &mut GlobalState {
+    fn edit(&mut self, report: &mut crate::offscreen::Report, revision: u64) -> &mut GlobalState {
         self.edits = match self.edits {
             Edits::None => Edits::One,
             Edits::One | Edits::Multiple => Edits::Multiple,
@@ -44,7 +44,9 @@ impl Globals {
                 report.global_work[1] += 1;
             }
         }
-        Arc::make_mut(&mut self.state)
+        let state = Arc::make_mut(&mut self.state);
+        state.revision = revision;
+        state
     }
 }
 
@@ -76,14 +78,14 @@ impl Mapper<'_> {
             Ok(index) if !enabled => {
                 self.script
                     .globals
-                    .edit(&mut self.report)
+                    .edit(&mut self.report, self.storage.next_revision())
                     .keywords
                     .remove(index);
             }
             Err(index) if enabled => self
                 .script
                 .globals
-                .edit(&mut self.report)
+                .edit(&mut self.report, self.storage.next_revision())
                 .keywords
                 .insert(index, name.to_owned()),
             _ => (),
@@ -98,7 +100,8 @@ impl Mapper<'_> {
         if self.global_holds(value, temporary.as_ref()) {
             return Ok(());
         }
-        let globals = self.script.globals.edit(&mut self.report);
+        let revision = self.storage.next_revision();
+        let globals = self.script.globals.edit(&mut self.report, revision);
         if let Some((name, input)) = temporary {
             globals.values.none_textures.remove(&name);
             globals.values.textures.insert(name, input);

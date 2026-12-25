@@ -64,6 +64,12 @@ fn adapted() -> Adapted {
     }));
     Adapted {
         frame: OffscreenFrame {
+            globals: Arc::new(
+                worldrunner_render_program::unity::offscreen::frame::GlobalState {
+                    revision: 1,
+                    ..Default::default()
+                },
+            ),
             records: vec![
                 list,
                 Record::GenerateMips {
@@ -657,7 +663,7 @@ fn producer_lists() -> Adapted {
         adapted.frame.renderers.insert(
             id,
             Renderer {
-                revision: 0,
+                revision: 1,
                 mesh: MeshId(0),
                 layer: 0,
                 materials: Arc::default(),

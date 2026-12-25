@@ -149,10 +149,8 @@ fn an_instance_range_past_its_buffer_or_backwards_is_refused_by_name() {
             have: 32
         }
     ));
-    #[allow(clippy::reversed_empty_ranges)]
-    {
-        draw.instances = 3..1;
-    }
+    let (start, end) = (3, 1);
+    draw.instances = start..end;
     assert_eq!(
         rig.render(&draw).unwrap_err(),
         ProgramError::InstanceRange { start: 3, end: 1 }

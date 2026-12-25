@@ -472,7 +472,7 @@ fn requested_generation_waits_for_publication_and_returns_its_completed_pixels()
 fn production_collection_retains_replaced_resident_and_submitted_capture() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let mut h = Harness::dedicated();
-    h.host.request_capture(0).unwrap();
+    let id = h.host.request_capture(0).unwrap();
     h.replacement([255, 0, 0, 255]);
     // Finish CPU preparation without publishing or polling GPU completion.
     h.host.stage_render();
@@ -510,7 +510,9 @@ fn production_collection_retains_replaced_resident_and_submitted_capture() {
     assert!(h.streaming.captures.spare.is_empty());
     // Upload may dispatch completion callbacks; collection above ran before upload.
     ticket.wait(h.context.device()).unwrap();
-    h.poll();
+    let (completed, generation, frame, image) = h.result();
+    assert_eq!((completed, generation, frame), (id, 0, 0));
+    assert_eq!(center(&image), [255, 255, 255, 255]);
     h.publish();
     assert!(h.streaming.retired.is_empty());
     assert!(h.streaming.captures.pending.is_empty());

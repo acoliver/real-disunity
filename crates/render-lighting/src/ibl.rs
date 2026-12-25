@@ -2,14 +2,17 @@
 use glam::{Vec2, Vec3};
 use std::f32::consts::TAU;
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "bounded sample counts and cube coordinates"
-)]
+/// The `f32` nearest to `value`. Both halves are exact, so only their sum rounds.
+pub(crate) fn nearest_f32(value: u32) -> f32 {
+    let [low, mid_low, mid_high, high] = value.to_le_bytes();
+    f32::from(u16::from_le_bytes([mid_high, high])) * 65_536.0
+        + f32::from(u16::from_le_bytes([low, mid_low]))
+}
+
 fn hammersley(index: u32, count: u32) -> Vec2 {
     Vec2::new(
-        index as f32 / count as f32,
-        index.reverse_bits() as f32 * 2.328_306_4e-10,
+        nearest_f32(index) / nearest_f32(count),
+        nearest_f32(index.reverse_bits()) * 2.328_306_4e-10,
     )
 }
 fn half_vector(xi: Vec2, roughness: f32) -> Vec3 {
@@ -28,7 +31,6 @@ pub fn brdf_integral(no_v: f32, roughness: f32, samples: u32) -> [f32; 2] {
     )
 }
 /// IBL visibility must not use the analytic-light hotness remap (Karis, 2013).
-#[expect(clippy::cast_precision_loss, reason = "bounded sample count")]
 pub fn brdf_integral_with_visibility(
     no_v: f32,
     roughness: f32,
@@ -50,7 +52,7 @@ pub fn brdf_integral_with_visibility(
             sum += Vec2::new(1.0 - fc, fc) * weight;
         }
     }
-    (sum / samples as f32).to_array()
+    (sum / nearest_f32(samples)).to_array()
 }
 /// Radiance convolution with normalized `NoL` weighting. The sampler receives unit directions.
 pub fn prefilter(

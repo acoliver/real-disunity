@@ -531,53 +531,79 @@ fn validate_entries(
     let mut previous = None;
     let mut total_chunks = 0_usize;
     for entry in entries {
-        if let Some(previous) = previous
-            && previous >= &entry.key
-        {
-            return Err(PackageError::UnsortedOrDuplicateEntries);
+        validate_entry_order_and_dependencies(entry, &mut previous)?;
+        validate_entry_limits(entry, &mut total_chunks, limits)?;
+        validate_entry_chunks(entry, index_offset, package_length)?;
+    }
+    Ok(())
+}
+
+fn validate_entry_order_and_dependencies<'a>(
+    entry: &'a PackageEntry,
+    previous: &mut Option<&'a AssetKey>,
+) -> Result<(), PackageError> {
+    if let Some(previous) = previous
+        && *previous >= &entry.key
+    {
+        return Err(PackageError::UnsortedOrDuplicateEntries);
+    }
+    *previous = Some(&entry.key);
+    if entry.dependencies.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(PackageError::UnsortedOrDuplicateDependencies);
+    }
+    if entry.dependencies.contains(&entry.key.logical_id) {
+        return Err(PackageError::SelfDependency(entry.key.logical_id.clone()));
+    }
+    Ok(())
+}
+
+fn validate_entry_limits(
+    entry: &PackageEntry,
+    total_chunks: &mut usize,
+    limits: PackageLimits,
+) -> Result<(), PackageError> {
+    if entry.chunks.len() > limits.max_chunks_per_asset {
+        return Err(PackageError::LimitExceeded("chunks per asset"));
+    }
+    *total_chunks = total_chunks
+        .checked_add(entry.chunks.len())
+        .ok_or(PackageError::SizeOverflow)?;
+    if *total_chunks > limits.max_total_chunks {
+        return Err(PackageError::LimitExceeded("total chunks"));
+    }
+    let uncompressed_length =
+        usize::try_from(entry.uncompressed_length).map_err(|_| PackageError::SizeOverflow)?;
+    if uncompressed_length > limits.max_asset_bytes {
+        return Err(PackageError::LimitExceeded("asset bytes"));
+    }
+    Ok(())
+}
+
+fn validate_entry_chunks(
+    entry: &PackageEntry,
+    index_offset: usize,
+    package_length: usize,
+) -> Result<(), PackageError> {
+    let mut decoded_total = 0_u64;
+    for chunk in &entry.chunks {
+        if chunk.codec == ChunkCodec::Raw && chunk.stored_length != chunk.uncompressed_length {
+            return Err(PackageError::ChunkLengthMismatch);
         }
-        previous = Some(&entry.key);
-        if entry.dependencies.windows(2).any(|pair| pair[0] >= pair[1]) {
-            return Err(PackageError::UnsortedOrDuplicateDependencies);
-        }
-        if entry.dependencies.contains(&entry.key.logical_id) {
-            return Err(PackageError::SelfDependency(entry.key.logical_id.clone()));
-        }
-        if entry.chunks.len() > limits.max_chunks_per_asset {
-            return Err(PackageError::LimitExceeded("chunks per asset"));
-        }
-        total_chunks = total_chunks
-            .checked_add(entry.chunks.len())
+        decoded_total = decoded_total
+            .checked_add(chunk.uncompressed_length)
             .ok_or(PackageError::SizeOverflow)?;
-        if total_chunks > limits.max_total_chunks {
-            return Err(PackageError::LimitExceeded("total chunks"));
+        let start = usize::try_from(chunk.offset).map_err(|_| PackageError::SizeOverflow)?;
+        let length =
+            usize::try_from(chunk.stored_length).map_err(|_| PackageError::SizeOverflow)?;
+        let end = start
+            .checked_add(length)
+            .ok_or(PackageError::SizeOverflow)?;
+        if start < HEADER_LENGTH || end > index_offset || end > package_length {
+            return Err(PackageError::InvalidBlobExtent);
         }
-        let uncompressed_length =
-            usize::try_from(entry.uncompressed_length).map_err(|_| PackageError::SizeOverflow)?;
-        if uncompressed_length > limits.max_asset_bytes {
-            return Err(PackageError::LimitExceeded("asset bytes"));
-        }
-        let mut decoded_total = 0_u64;
-        for chunk in &entry.chunks {
-            if chunk.codec == ChunkCodec::Raw && chunk.stored_length != chunk.uncompressed_length {
-                return Err(PackageError::ChunkLengthMismatch);
-            }
-            decoded_total = decoded_total
-                .checked_add(chunk.uncompressed_length)
-                .ok_or(PackageError::SizeOverflow)?;
-            let start = usize::try_from(chunk.offset).map_err(|_| PackageError::SizeOverflow)?;
-            let length =
-                usize::try_from(chunk.stored_length).map_err(|_| PackageError::SizeOverflow)?;
-            let end = start
-                .checked_add(length)
-                .ok_or(PackageError::SizeOverflow)?;
-            if start < HEADER_LENGTH || end > index_offset || end > package_length {
-                return Err(PackageError::InvalidBlobExtent);
-            }
-        }
-        if decoded_total != entry.uncompressed_length {
-            return Err(PackageError::AssetLengthMismatch(entry.key.clone()));
-        }
+    }
+    if decoded_total != entry.uncompressed_length {
+        return Err(PackageError::AssetLengthMismatch(entry.key.clone()));
     }
     Ok(())
 }

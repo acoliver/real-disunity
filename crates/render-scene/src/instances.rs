@@ -52,6 +52,9 @@ pub enum InstanceError {
     /// The placement was removed or its slot has since been reused.
     #[error("instance handle is stale")]
     StaleHandle,
+    /// The placement slot cannot be represented in engine instance bytes.
+    #[error("instance slot {slot} does not fit the engine object id")]
+    SlotOutOfRange { slot: usize },
     /// The object refers to a resource outside the resident tables.
     #[error("instance {resource} index {index} is not resident")]
     Resource {
@@ -139,6 +142,11 @@ pub(crate) struct Instances {
     pub(crate) skin: skin::SkinTables,
     // Per-material tables; only `extend_resources` grows them. Cached placement bounds depend on them.
     pub wind_extents: Vec<glam::Vec3>,
+    /// Materials with a registered game program and declared object ids.
+    declared_materials: BTreeSet<usize>,
+    /// How far a game material program displaces the vertices of each material it draws, which
+    /// widens the material's reach beside its wind; empty until a game registers one.
+    game_displacements: Vec<f32>,
     pub curved_wind: Vec<Option<FoliageBend>>,
     pub impostor_extents: Vec<[f32; 3]>,
     pub fades: Vec<fade::Fade>,
@@ -197,6 +205,8 @@ impl Instances {
                 .map(|material| material.translucency_micro() != 0)
                 .collect(),
             wind_extents,
+            declared_materials: BTreeSet::new(),
+            game_displacements: Vec::new(),
             curved_wind,
             impostor_extents: scene
                 .resources()
@@ -348,6 +358,50 @@ impl Instances {
         self.tables += 1;
     }
 
+    /// Writes placement ids into engine instance bytes used by declared programs.
+    pub(crate) fn set_declared_object_ids(
+        &mut self,
+        materials: &std::collections::BTreeSet<usize>,
+    ) {
+        self.declared_materials.clone_from(materials);
+        for ((_, _, material), batch) in &mut self.batches {
+            batch.set_declared_object_ids(materials.contains(material));
+        }
+    }
+
+    pub(crate) fn declared_materials_have_foliage(
+        &self,
+        materials: &std::collections::BTreeSet<usize>,
+    ) -> bool {
+        self.batches
+            .iter()
+            .any(|((_, _, material), batch)| materials.contains(material) && batch.has_foliage())
+    }
+
+    pub(crate) fn wind_extent(&self, material: usize) -> glam::Vec3 {
+        let game = self
+            .game_displacements
+            .get(material)
+            .copied()
+            .unwrap_or(0.0);
+        self.wind_extents[material].max(glam::Vec3::splat(game))
+    }
+
+    /// Takes the displacement of each `(material, distance)` as the only game displacements,
+    /// replacing any set before, and discards the placement bounds made with the old ones.
+    pub(crate) fn set_game_displacements(
+        &mut self,
+        displacements: impl IntoIterator<Item = (usize, f32)>,
+    ) {
+        self.game_displacements = vec![0.0; self.wind_extents.len()];
+        for (material, distance) in displacements {
+            if let Some(slot) = self.game_displacements.get_mut(material) {
+                *slot = slot.max(distance);
+            }
+        }
+        self.tables += 1;
+    }
+
     /// Discards the cached placement bounds of every batch that draws `mesh`.
     pub fn forget_mesh_bounds(&mut self, mesh: usize) {
         self.tables += 1;
@@ -417,6 +471,8 @@ impl Instances {
                 resource: "material",
                 index: object.material().raw(),
             })?;
+        let slot = self.free.first().copied().unwrap_or(self.slots.len());
+        let object_id = u32::try_from(slot).map_err(|_| InstanceError::SlotOutOfRange { slot })?;
         let key = (
             crate::pipeline::with_winding(pipeline, object.transform().mirrored()),
             mesh,
@@ -438,7 +494,7 @@ impl Instances {
         self.batches
             .get_mut(&key)
             .expect("live batch")
-            .set_object_id(position, slot);
+            .set_object_id(position, object_id);
         if object.contour_id() != 0 {
             self.contour_members
                 .insert((key, position), object.contour_id());
@@ -457,6 +513,7 @@ impl Instances {
                 } else {
                     InstanceBatch::default()
                 };
+                batch.set_declared_object_ids(self.declared_materials.contains(&key.2));
                 batch.count_in(&self.totals);
                 self.skinned += usize::from(skinned);
                 vacant.insert(batch)
@@ -558,6 +615,7 @@ impl Instances {
         object.transform().validate()?;
         self.contours.validate_id(object.contour_id())?;
         let batch = self.batches.get_mut(&key).expect("live batch");
+        let object_id = batch.object_id_raw(position);
         let (old, visible) = batch.get(position);
         if old.mesh() != object.mesh() || old.material() != object.material() {
             return Err(InstanceError::ResourcesChanged);
@@ -575,7 +633,7 @@ impl Instances {
             let batch = self.batch_for(new_key);
             let position = batch.add(object, visible);
             batch.history.inherit_visible(position, previous);
-            batch.set_object_id(position, handle.slot);
+            batch.set_object_id(position, object_id);
             self.slots[handle.slot].location = Some((new_key, position));
             (new_key, position)
         };

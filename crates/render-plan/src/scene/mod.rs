@@ -98,10 +98,14 @@ pub use ssr::{
     SceneSsr, SceneSsrComposition, SceneSsrGridDomain, SceneSsrHitFacing, SceneSsrLodMapping,
     SceneSsrPassBehind, SceneSsrPyramid, SceneSsrTraversal,
 };
+mod declared_vertex;
 mod error;
 mod foliage_wind;
 #[cfg(test)]
 mod foliage_wind_tests;
+pub use declared_vertex::{
+    AttributeFormat, DeclaredAttribute, DeclaredFormatId, DeclaredVertexFormat, DeclaredVertices,
+};
 mod geometry;
 mod scene_geometry;
 mod transform;
@@ -136,7 +140,8 @@ pub use translucency::{SceneTranslucency, SceneTranslucencyParts};
 mod resource;
 pub use material_features::{
     SceneAmbientOcclusion, SceneCard, SceneLayerBlend, SceneLayerMode, SceneMaterialFeatures,
-    SceneNormalEncoding, SceneNormalY, SceneTerrainContact, SceneTint, SceneWind,
+    SceneNormalEncoding, SceneNormalY, SceneSurfaceShading, SceneTerrainContact, SceneTint,
+    SceneWind,
 };
 mod terrain;
 mod terrain_channels;
@@ -248,6 +253,7 @@ impl RenderScene {
                 objects: objects.into_boxed_slice(),
                 skeletons: self.geometry.skeletons.clone(),
                 skin_poses: self.geometry.skin_poses.clone(),
+                declared_formats: self.geometry.declared_formats.clone(),
             },
             terrain: self.terrain.clone(),
             effects,

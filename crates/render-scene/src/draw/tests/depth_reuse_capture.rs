@@ -114,7 +114,8 @@ impl Pair {
                 ..Default::default()
             });
             pass.set_stencil_reference(1);
-            gpu.draw_prepass(&mut pass, &self.metadata, &self.metadata_group);
+            gpu.draw_prepass(&mut pass, &self.metadata, &self.metadata_group)
+                .unwrap();
         }
         let (checkpoint, row, stride) = copy_bytes(
             context.device(),
@@ -135,7 +136,7 @@ impl Pair {
             });
             pass.set_stencil_reference(1);
             pass.set_bind_group(3, &self.forward_group, &[]);
-            gpu.draw_color(&mut pass, &self.forward, None);
+            gpu.draw_color(&mut pass, &self.forward, None).unwrap();
         }
         encoder.finish().submit().unwrap().index().unwrap();
         unpack(context.device(), &checkpoint, row, stride)

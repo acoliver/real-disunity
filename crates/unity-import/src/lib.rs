@@ -26,6 +26,7 @@ mod player_input;
 pub mod player_layered_textures;
 pub mod player_layouts;
 mod player_materials;
+pub use player_materials::HDR_COLOR_FLAG;
 mod player_meshes;
 pub mod player_module_resources;
 pub mod player_module_types;

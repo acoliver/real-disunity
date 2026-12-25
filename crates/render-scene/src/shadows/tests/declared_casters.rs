@@ -49,6 +49,7 @@ struct VertexOutput {
 pub(super) fn position_format() -> DeclaredVertexFormat {
     DeclaredVertexFormat {
         name: "position".into(),
+        skinned: false,
         stride: 12,
         attributes: vec![DeclaredAttribute {
             location: 0,
@@ -199,6 +200,7 @@ pub(super) fn game_program(format_id: u16) -> GameMaterialProgram {
                 kind: worldrunner_render_program::module::StageKind::Fragment,
             }),
         ),
+        gbuffer_cull: crate::object::GameCullMode::Material,
         material_layout: ResourceLayout::default(),
         materials: BTreeMap::from([(1, ImportTable::default())]),
         instance_stride: 48,
@@ -271,7 +273,7 @@ fn cast_indirect(context: &GpuContext, source: &RenderScene) -> (Vec<Vec<f32>>, 
     let declared_draw_was_indirect = crate::draw::SceneGpu::take_declared_indirect_draw_for_test();
     (depth_layers(context, &renderer), declared_draw_was_indirect)
 }
-fn largest_difference(a: &[Vec<f32>], b: &[Vec<f32>]) -> f32 {
+pub(super) fn largest_difference(a: &[Vec<f32>], b: &[Vec<f32>]) -> f32 {
     assert_eq!(a.len(), b.len());
     a.iter()
         .flatten()

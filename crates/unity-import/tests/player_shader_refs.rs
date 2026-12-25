@@ -423,12 +423,14 @@ fn a_scene_script_field_plans_its_shader_as_a_scene_asset_shared_by_both_referen
             fallback,
             file,
             path_id,
+            hdr_colors,
         },
     ] = &plan.assets[..]
     else {
         panic!("the scene holds the one shader: {:?}", plan.assets)
     };
     assert_eq!((file.as_str(), *path_id), ("sharedassets0.assets", 10));
+    assert!(hdr_colors.is_empty());
     assert_eq!(
         (name.as_str(), *render_queue, *pass_count, *subshader_count),
         ("Test/Lit", 3000, 2, 1)

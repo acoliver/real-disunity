@@ -3,13 +3,13 @@
 use super::fixture::{effects, scene, settings, view};
 use super::refresh::depth_layers;
 use super::*;
-use crate::object::{GameMaterialProgram, GameMaterialPrograms};
+use crate::object::{GameMaterialProgram, GameMaterialPrograms, GameStageSources};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
 };
-use worldrunner_render_program::module::StageSource;
+use worldrunner_render_program::module::{StageKind, StageModule, StageSource};
 use worldrunner_render_program::runtime::{Import, ImportTable};
 
 /// Places the declared position with the engine instance stream and projects it with the frame
@@ -111,7 +111,7 @@ pub(super) fn declared_scene_with_scale(scale: f32) -> RenderScene {
     .unwrap()
 }
 
-fn masked_declared_scene() -> RenderScene {
+pub(super) fn masked_declared_scene() -> RenderScene {
     let source = scene(&[[0, 0, 1_000]], 600_000, Some([255, 0, 255, 0]));
     let geometry = SceneGeometry::new(
         vec![super::fixture::quad(3_000), declared_quad(1.0)],
@@ -128,13 +128,24 @@ fn masked_declared_scene() -> RenderScene {
     .unwrap()
 }
 
+/// The three entries of `source` as separate stage modules.
+pub(super) fn game_stages(source: &str) -> GameStageSources {
+    let stage = |entry: &str, kind| StageModule {
+        source: StageSource::Wgsl(Arc::from(source)),
+        entry_point: entry.into(),
+        kind,
+    };
+    GameStageSources::new(
+        stage("vs_game", StageKind::Vertex),
+        stage("fs_gbuffer", StageKind::Fragment),
+        Some(stage("fs_caster_masked", StageKind::Fragment)),
+    )
+}
+
 pub(super) fn game_program(format_id: u16) -> GameMaterialProgram {
     GameMaterialProgram {
         format_id,
-        source: StageSource::Wgsl(Arc::from(GAME_WGSL)),
-        vertex_entry: "vs_game".into(),
-        fragment_entry: "fs_gbuffer".into(),
-        masked_caster_entry: "fs_caster_masked".into(),
+        stages: game_stages(GAME_WGSL),
         material_layout: ResourceLayout::default(),
         materials: BTreeMap::from([(1, ImportTable::default())]),
         instance_stride: 48,
@@ -147,6 +158,7 @@ pub(super) fn game_program(format_id: u16) -> GameMaterialProgram {
         ),
         caster_displacement: 0.0,
         skinned: false,
+        imports: BTreeMap::new(),
     }
 }
 
@@ -171,7 +183,7 @@ pub(super) fn colored_programs(format_id: u16) -> GameMaterialPrograms {
 }
 
 /// The depth layers of one shadowed frame of `source`, with `programs` registered first.
-fn cast(
+pub(super) fn cast(
     context: &GpuContext,
     source: &RenderScene,
     programs: Option<GameMaterialPrograms>,
@@ -387,7 +399,7 @@ pub(super) fn set1_program(
     use wgpu::util::DeviceExt;
     let mut program = game_program(0);
     let (source, visibility) = set1_source(reads);
-    program.source = StageSource::Wgsl(Arc::from(source));
+    program.stages = game_stages(&source);
     let semantic = EngineSemantic::named("declared-test.tint");
     program.material_layout = ResourceLayout::new(vec![ResourceBinding {
         at: BindingAddress { set: 1, binding: 0 },

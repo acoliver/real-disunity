@@ -71,15 +71,28 @@ fn the_receiver_gets_animation_evaluation_after_update_tasks_before_late_update(
     frame(&mut world);
     world.set_delayed_tasks(Some(77)).unwrap();
 
-    let calls = frame(&mut world);
-    let update_tasks = calls.iter().position(|&call| call == (77, ScriptMessage::Update)).unwrap();
-    let animation = calls.iter().enumerate()
-        .filter(|(_, call)| **call == (77, ScriptMessage::FixedUpdate)).collect::<Vec<_>>();
-    let late_update = calls.iter().position(|&call| call == (0, ScriptMessage::LateUpdate)).unwrap();
+    for _ in 0..2 {
+        let calls = frame(&mut world);
+        let update_tasks = calls
+            .iter()
+            .position(|&call| call == (77, ScriptMessage::Update))
+            .unwrap();
+        let animation = calls
+            .iter()
+            .enumerate()
+            .filter(|(_, call)| **call == (77, ScriptMessage::FixedUpdate))
+            .collect::<Vec<_>>();
+        let late_update = calls
+            .iter()
+            .position(|&call| call == (0, ScriptMessage::LateUpdate))
+            .unwrap();
 
-    assert_eq!(animation.len(), 1, "{calls:?}");
-    assert!(update_tasks < animation[0].0 && animation[0].0 < late_update, "{calls:?}");
-    assert_eq!(calls.iter().filter(|&&call| call == (77, ScriptMessage::FixedUpdate)).count(), 1);
+        assert_eq!(animation.len(), 1, "{calls:?}");
+        assert!(
+            update_tasks < animation[0].0 && animation[0].0 < late_update,
+            "{calls:?}"
+        );
+    }
 }
 
 #[test]
@@ -109,7 +122,11 @@ fn the_receiver_runs_in_a_world_without_scripts_and_only_while_idle() {
     world.set_delayed_tasks(Some(5)).unwrap();
     assert_eq!(
         frame(&mut world),
-        [(5, ScriptMessage::Update), (5, ScriptMessage::LateUpdate)]
+        [
+            (5, ScriptMessage::Update),
+            (5, ScriptMessage::FixedUpdate),
+            (5, ScriptMessage::LateUpdate),
+        ]
     );
     let mut scripted = world_with_script();
     let mut work = scripted.advance(TimeSpan::new(1, 100).unwrap()).unwrap();

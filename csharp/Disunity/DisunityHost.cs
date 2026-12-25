@@ -126,7 +126,6 @@ public static partial class DisunityHost
         // The player loop's phases before the scripts run here, and its last phase after them, before the frame is drawn.
         foreach (var phase in LoopBeforeScripts) global::UnityEngine.LowLevel.PlayerLoop.Run(phase);
         Advance(deltaTime);
-        AnimatorBehaviours.Evaluate();
         global::UnityEngine.LowLevel.PlayerLoop.Run(typeof(global::UnityEngine.PlayerLoop.PostLateUpdate));
         RenderFrame();
         ReportAudioListenerDiagnostic();

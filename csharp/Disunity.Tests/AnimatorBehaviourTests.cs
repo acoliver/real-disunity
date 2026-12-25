@@ -53,7 +53,7 @@ internal static class AnimatorBehaviourTests
         var switcher = ScriptableObject.CreateInstance<ControllerSwitcher>();
         switcher.ReplaceOnExit = true;
         switcher.Replacement = replacement;
-        var animator = Attach(ControllerWithBehaviours(switcher, null));
+        var animator = Attach(ControllerWithExitSwitcher(switcher));
         DisunityHost.Step(0.1f);
         Events.Clear();
         animator.Play("Walk");
@@ -150,6 +150,16 @@ internal static class AnimatorBehaviourTests
         var behaviours = second is null ? new[] { first } : new[] { first, second };
         return new PlannedAnimatorController([], [],
         [new(null, Animator.StringToHash("Idle"), Animator.StringToHash("Base Layer.Idle"), 1f, "Idle", behaviours)], 0);
+    }
+
+    private static PlannedAnimatorController ControllerWithExitSwitcher(ControllerSwitcher switcher)
+    {
+        var clip = new AnimationClip { name = "Walk" };
+        return new PlannedAnimatorController([clip], [],
+        [
+            new(null, Animator.StringToHash("Idle"), Animator.StringToHash("Base Layer.Idle"), 1f, "Idle", [switcher]),
+            new(clip, Animator.StringToHash("Walk"), Animator.StringToHash("Base Layer.Walk"), 1f, "Walk", []),
+        ], 0);
     }
 
     private sealed class LateRecorder : MonoBehaviour

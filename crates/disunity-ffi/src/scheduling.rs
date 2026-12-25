@@ -111,6 +111,8 @@ fn encode(
             result.message = match work.message {
                 ScriptMessage::Awake => 10,
                 ScriptMessage::OnEnable => 11,
+                // Only the delayed-tasks identity receives FixedUpdate after animator evaluation.
+                ScriptMessage::FixedUpdate => 13,
                 // Only the delayed-tasks identity receives Update.
                 ScriptMessage::Update => 14,
                 // Only the delayed-tasks identity receives LateUpdate: the canvas events.

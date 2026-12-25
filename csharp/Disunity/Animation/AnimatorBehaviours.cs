@@ -50,24 +50,33 @@ internal static class AnimatorBehaviours
     {
         var info = animator.GetCurrentAnimatorStateInfo(0);
         if (info.fullPathHash == 0) return;
+        var states = animator.BehaviourStates;
         var prior = animator.PreviousBehaviourState;
-        if (prior == 0) Invoke(animator, info, State(animator, info.fullPathHash), 0);
-        else if (prior == info.fullPathHash) Invoke(animator, info, State(animator, info.fullPathHash), 1);
-        else
-        {
-            Invoke(animator, animator.PreviousBehaviourInfo, State(animator, prior), 2);
-            Invoke(animator, info, State(animator, info.fullPathHash), 0);
-        }
+        var priorInfo = animator.PreviousBehaviourInfo;
         animator.SetBehaviourState(info);
+        if (prior == 0)
+        {
+            Invoke(animator, info, State(animator, info.fullPathHash), 0, states);
+        }
+        else if (prior == info.fullPathHash)
+        {
+            Invoke(animator, info, State(animator, info.fullPathHash), 1, states);
+        }
+        else if (Invoke(animator, priorInfo, State(animator, prior), 2, states))
+        {
+            Invoke(animator, info, State(animator, info.fullPathHash), 0, states);
+        }
     }
 
     private static StateMachineBehaviour[] State(Animator animator, int hash) =>
         animator.GetBehaviours(hash, 0);
 
-    private static void Invoke(Animator animator, AnimatorStateInfo info, StateMachineBehaviour[] behaviours, int message)
+    private static bool Invoke(Animator animator, AnimatorStateInfo info,
+        StateMachineBehaviour[] behaviours, int message, StateCopies[] states)
     {
         foreach (var behaviour in behaviours)
         {
+            if (!IsCurrent(animator, states)) return false;
             try
             {
                 if (message == 0) behaviour.OnStateEnter(animator, info, 0);
@@ -79,5 +88,9 @@ internal static class AnimatorBehaviours
                 DisunityHost.ReportScriptException(error, behaviour);
             }
         }
+        return IsCurrent(animator, states);
     }
+
+    private static bool IsCurrent(Animator animator, StateCopies[] states) =>
+        !animator.Destroyed && ReferenceEquals(animator.BehaviourStates, states);
 }

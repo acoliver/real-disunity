@@ -5,6 +5,7 @@ use crate::{
 };
 use std::collections::VecDeque;
 
+mod coroutines;
 mod teardown;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,12 +66,15 @@ pub(crate) enum Task {
     Physics,
     /// After `Update`'s delayed tasks and before `LateUpdate`: animators write their poses.
     Animate,
+    /// The delayed-tasks identity receives FixedUpdate after animator evaluation, before
+    /// scripts' LateUpdate.
+    AnimatorBehaviours,
     Contacts,
     /// The input time the dynamic projection covers.
     Dynamic(TimeSpan),
     Coroutines(CoroutinePhase),
     /// Unity's delayed tasks after `Update` coroutines: work posted to the main thread's
-    /// synchronization context runs here.
+    /// synchronization context runs here; the same identity receives FixedUpdate after Animate.
     DelayedTasks,
     /// After `LateUpdate` and before the frame is drawn, the same host identity gets
     /// `LateUpdate`, where Unity raises the canvas events that build UI for the frame.
@@ -184,10 +188,10 @@ impl World {
         self.clock.max_steps = max_steps;
         Ok(())
     }
-    /// Names the host identity that receives an `Update` asset callback once a frame, after
-    /// `Update` coroutines and before `LateUpdate`, where Unity runs the main thread's
-    /// delayed tasks, and a `LateUpdate` asset callback once a frame after the scripts'
-    /// `LateUpdate`, where the canvas events are raised; `None` stops both.
+    /// Names the host identity that receives `Update` once a frame after `Update` coroutines
+    /// and before `LateUpdate`, where Unity runs the main thread's delayed tasks, `FixedUpdate`
+    /// after animator evaluation and before scripts' `LateUpdate`, and `LateUpdate` once a frame
+    /// after scripts' `LateUpdate`, where canvas events are raised; `None` stops all three.
     pub fn set_delayed_tasks(&mut self, identity: Option<u64>) -> Result<(), WorldError> {
         self.require_idle()?;
         // Callbacks are routed by identity, so the phase cannot share one with a script asset.
@@ -219,6 +223,7 @@ impl World {
             Task::Coroutines(CoroutinePhase::Update),
             Task::DelayedTasks,
             Task::Animate,
+            Task::AnimatorBehaviours,
             Task::Phase(ScriptMessage::LateUpdate),
             Task::WillRender,
             Task::Coroutines(CoroutinePhase::End),
@@ -402,42 +407,6 @@ impl World {
             }
             if wanted {
                 tasks.push(Task::Work(LifecycleWork { script, message }));
-            }
-        }
-        tasks
-    }
-    fn due_coroutines(&mut self, phase: CoroutinePhase) -> Vec<Task> {
-        let ids: Vec<_> = self.coroutines.entries.keys().copied().collect();
-        let mut tasks = Vec::new();
-        for id in ids {
-            let entry = &self.coroutines.entries[&id];
-            if !self.coroutine_eligible(entry.script) {
-                self.coroutines.cancel(id);
-                continue;
-            }
-            let fixed = phase == CoroutinePhase::Fixed;
-            let update = phase == CoroutinePhase::Update;
-            let due = match entry.wait {
-                WaitCondition::FixedUpdate => fixed,
-                WaitCondition::EndOfFrame => phase == CoroutinePhase::End,
-                WaitCondition::NextFrame => update && entry.frame < self.clock.frame,
-                WaitCondition::Scaled(_) => {
-                    update
-                        && self.clock.delta != TimeSpan::ZERO
-                        && entry.deadline <= self.clock.time
-                        && entry.frame < self.clock.frame
-                }
-                WaitCondition::Unscaled(_) => {
-                    update
-                        && entry.deadline <= self.clock.unscaled_time
-                        && entry.frame < self.clock.frame
-                }
-            };
-            if due {
-                tasks.push(Task::Work(LifecycleWork {
-                    script: entry.script,
-                    message: ScriptMessage::Coroutine(id),
-                }));
             }
         }
         tasks
@@ -737,6 +706,11 @@ impl World {
             Task::WillRender => {
                 if let Some(identity) = self.scheduler.delayed_tasks {
                     return self.issue_identity_callback(identity, ScriptMessage::LateUpdate);
+                }
+            }
+            Task::AnimatorBehaviours => {
+                if let Some(identity) = self.scheduler.delayed_tasks {
+                    return self.issue_identity_callback(identity, ScriptMessage::FixedUpdate);
                 }
             }
             Task::Cleanup => self.enqueue_cleanup(),

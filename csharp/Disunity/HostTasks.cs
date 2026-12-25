@@ -5,6 +5,9 @@ namespace Disunity.Hosting;
 
 public static partial class DisunityHost
 {
+    /// <summary>The message the native scheduler sends after animator evaluation.</summary>
+    private const uint AnimatorBehavioursMessage = 13;
+
     /// <summary>The message the native scheduler sends the delayed-tasks identity each frame.</summary>
     private const uint DelayedTasksMessage = 14;
 
@@ -72,6 +75,9 @@ public static partial class DisunityHost
         if (identity != _delayedTasks) return false;
         switch (message)
         {
+            case AnimatorBehavioursMessage:
+                AnimatorBehaviours.Evaluate();
+                return true;
             case DelayedTasksMessage:
                 _mainThreadContext?.Execute();
                 global::UnityEngine.LowLevel.PlayerLoop.Run(typeof(global::UnityEngine.PlayerLoop.Update));

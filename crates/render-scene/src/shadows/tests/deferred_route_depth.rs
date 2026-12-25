@@ -42,7 +42,7 @@ impl GameFeatureFactory for DepthGame {
     fn name(&self) -> &'static str {
         "deferred route depth test"
     }
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         let mut targets = vec![TargetDeclaration::new(
             "albedo",
             wgpu::TextureFormat::Rgba8Unorm,

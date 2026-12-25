@@ -1,11 +1,16 @@
 //! The frame camera a game's passes draw with: the minimum the stock passes share.
 use glam::{Mat4, Vec3};
 use std::sync::Arc;
+use std::time::Duration;
 use worldrunner_render_post::FrameError;
 
 /// The camera of the frame being encoded, as every stock pass sees it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameCamera {
+    /// Exact animation time selected for this frame.
+    pub animation_time: Duration,
+    /// Milliseconds used by the prepared stock uniform.
+    pub animation_time_milliseconds: u32,
     /// Clip-from-scene transform the stock passes rasterise with. It carries the sub-pixel jitter
     /// while projection jitter is on.
     pub view_projection: Mat4,
@@ -28,8 +33,16 @@ pub struct FrameCamera {
 }
 
 impl FrameCamera {
-    pub(crate) fn of(frame: &crate::frame::FrameUniform, frame_slot: usize) -> Self {
+    pub(crate) fn of(
+        frame: &crate::frame::FrameUniform,
+        frame_slot: usize,
+        selected_time: Option<Duration>,
+    ) -> Self {
         Self {
+            animation_time: selected_time.unwrap_or_else(|| {
+                Duration::from_millis(u64::from(frame.animation_time_milliseconds))
+            }),
+            animation_time_milliseconds: frame.animation_time_milliseconds,
             view_projection: frame.view_projection,
             unjittered_view_projection: frame.selection_view_projection(),
             view: frame.view,

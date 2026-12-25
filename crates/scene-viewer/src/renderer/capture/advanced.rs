@@ -208,21 +208,20 @@ impl Renderer {
         let waits_pages =
             !readiness.pages_ready && host.captures.waiting.iter().any(|r| r.0 == id && r.2);
         let waits_geometry = host.captures.geometry.contains(&id) && !host.captures.geometry_ready;
-        if waits_pages || waits_geometry {
-            self.prepare_camera_history(host);
-            let submitted = self.warm_recipe_pages(host, &view, ready, readiness.misses)?;
-            if submitted {
-                self.submitted_camera_history(host);
-            }
-            return Ok(submitted);
-        }
+        self.prepare_camera_history(host);
         self.resident.select_frame_slot(ready.admission.slot());
         self.presentation
             .scheduler
             .select_frame_slot(ready.admission.slot());
         self.frame_time = time;
         self.presentation.scheduler.set_frame_time(time);
-        self.prepare_camera_history(host);
+        if waits_pages || waits_geometry {
+            let submitted = self.warm_recipe_pages(host, &view, ready, readiness.misses)?;
+            if submitted {
+                self.submitted_camera_history(host);
+            }
+            return Ok(submitted);
+        }
         self.encode_recipe_sample(host, &view, ready, outputs.as_slice(), readiness.misses)
     }
     fn encode_recipe_sample(
@@ -284,10 +283,6 @@ impl Renderer {
         ready: crate::renderer::execution::ReadyFrame,
         misses: ViewMisses,
     ) -> Result<bool, ViewerError> {
-        self.resident.select_frame_slot(ready.admission.slot());
-        self.presentation
-            .scheduler
-            .select_frame_slot(ready.admission.slot());
         let output = ready
             .frame
             .texture

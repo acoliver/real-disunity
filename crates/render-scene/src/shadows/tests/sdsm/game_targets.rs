@@ -46,7 +46,7 @@ impl GameFeatureFactory for Clears {
     fn name(&self) -> &'static str {
         "clears"
     }
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         self.targets.clone()
     }
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
@@ -296,7 +296,7 @@ impl GameFeatureFactory for Samples {
     fn name(&self) -> &'static str {
         "samples"
     }
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![scratch(), kept()]
     }
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {

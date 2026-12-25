@@ -402,6 +402,15 @@ impl Rig {
         Ok(())
     }
 
+    /// Uses stock-uniform milliseconds without selecting an external animation time.
+    pub fn render_with_animation_milliseconds(
+        &mut self,
+        milliseconds: u32,
+    ) -> Result<Vec<[u8; 4]>, FrameError> {
+        self.frame.animation_time_milliseconds = milliseconds;
+        self.render()
+    }
+
     /// Draws one frame, submits it and returns the frame's output, in [`FORMAT`].
     pub fn render(&mut self) -> Result<Vec<[u8; 4]>, FrameError> {
         let mut encoder = self

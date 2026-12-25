@@ -47,7 +47,12 @@ fn external_owner_rejects_expired_exports_and_tracks_prepared_and_submitted_use(
     prepared.submit().unwrap().index().unwrap();
     assert_eq!(lease.last_submission(), serial);
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-    owner.retire().unwrap();
+    owner
+        .retire_settled(
+            &device,
+            std::time::Instant::now() + std::time::Duration::from_secs(30),
+        )
+        .unwrap();
     assert_eq!(
         registry.check_view(&exported),
         Err(ContractError::Lease(LeaseError::Expired))

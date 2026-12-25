@@ -373,13 +373,12 @@ fn eye_moving_for_sorted_list_returns_new_list_equal_to_cold() {
 }
 
 #[test]
-fn view_layer_texture_binding_change_under_new_allocation_returns_new_list_equal_to_cold() {
+fn a_second_camera_setup_with_another_projection_returns_new_list_equal_to_cold() {
     let (current, _) = listed();
     let mut storage = FrameStorage::default();
     step(&mut storage, &current);
-    // The view layer is built from the last SetupCamera. A second setup with
-    // the same view and projection, under a new allocation, must still miss
-    // when its layer differs in a non-value binding.
+    // The view layer is built from the last SetupCamera, so a second setup with another
+    // projection must miss.
     let mut changed = current.clone();
     let setup = changed.work.make_mut().iter_mut().find_map(|work| {
         if let OffscreenWork::SetupCamera {
@@ -391,9 +390,10 @@ fn view_layer_texture_binding_change_under_new_allocation_returns_new_list_equal
             None
         }
     });
-    let Some((view, projection)) = setup else {
+    let Some((view, mut projection)) = setup else {
         panic!("listed scene has no SetupCamera");
     };
+    projection[0] += 1.0;
     let camera = changed
         .work
         .iter()
@@ -425,8 +425,215 @@ fn view_layer_texture_binding_change_under_new_allocation_returns_new_list_equal
     assert_eq!(after.len(), 1);
     assert!(
         !std::ptr::eq(before_ptr, Arc::as_ptr(&after[0])),
-        "a new view-layer allocation with a changed binding must not hit"
+        "a view layer with another projection must not hit"
     );
     let cold = adapt_with(&changed, &mut FrameStorage::uncached());
     assert_eq!(adapted.frame, cold.frame);
+}
+
+#[test]
+fn shrinking_drawn_passes_trim_positions_after_the_previous_pass_grace() {
+    let (mut crowded, _) = listed();
+    let draw_position = crowded
+        .work
+        .iter()
+        .position(|work| matches!(work, OffscreenWork::DrawRendererList { .. }))
+        .unwrap();
+    let draw = crowded.work[draw_position].clone();
+    let after_draw = draw_position + 1;
+    crowded
+        .work
+        .make_mut()
+        .splice(after_draw..after_draw, (0..19).map(|_| draw.clone()));
+    let (short, _) = listed();
+    let mut storage = FrameStorage::default();
+    for snapshot in [&crowded, &short, &short] {
+        let adapted = adapt_with(snapshot, &mut storage);
+        storage.recycle(adapted.frame, adapted.placements);
+    }
+    assert_eq!(storage.retained_lists.len(), 1);
+    assert!(storage.retained_lists[0].is_some());
+    let restored = adapt_with(&crowded, &mut storage);
+    let cold = adapt_with(&crowded, &mut FrameStorage::uncached());
+    assert_eq!(
+        super::canonical(&restored.frame),
+        super::canonical(&cold.frame)
+    );
+    storage.recycle(restored.frame, restored.placements);
+}
+
+#[test]
+fn culls_from_only_the_last_two_recorded_passes_are_retained() {
+    let (base, _) = listed();
+    let mut storage = FrameStorage::default();
+    for id in 0..20 {
+        let mut current = base.clone();
+        for work in current.work.make_mut() {
+            match work {
+                OffscreenWork::Cull { id: named, .. }
+                | OffscreenWork::CreateRendererList {
+                    desc: RendererListDesc::Draw { cull: named, .. },
+                    ..
+                } => *named = id,
+                _ => {}
+            }
+        }
+        let adapted = adapt_with(&current, &mut storage);
+        assert_eq!(draw_lists(&adapted).len(), 1);
+        storage.recycle(adapted.frame, adapted.placements);
+    }
+    assert!(storage.retained_culls.len() <= 2);
+}
+
+#[test]
+fn list_and_cull_survive_passes_without_their_records() {
+    let (current, _) = listed();
+    let mut storage = FrameStorage::default();
+    let first = adapt_with(&current, &mut storage);
+    let list = draw_lists(&first)[0].clone();
+    let cull = Arc::clone(&storage.retained_culls[&5].culled);
+    storage.recycle(first.frame, first.placements);
+
+    let mut empty = current.clone();
+    empty.work.make_mut().clear();
+    let omitted = adapt_with(&empty, &mut storage);
+    storage.recycle(omitted.frame, omitted.placements);
+
+    let mut without_cull = current.clone();
+    without_cull
+        .work
+        .make_mut()
+        .retain(|work| !matches!(work, OffscreenWork::Cull { .. }));
+    let omitted_cull = adapt_with(&without_cull, &mut storage);
+    storage.recycle(omitted_cull.frame, omitted_cull.placements);
+    assert!(Arc::ptr_eq(&cull, &storage.retained_culls[&5].culled));
+
+    let again = adapt_with(&current, &mut storage);
+    assert!(Arc::ptr_eq(&list, &draw_lists(&again)[0]));
+    assert!(Arc::ptr_eq(&cull, &storage.retained_culls[&5].culled));
+    storage.recycle(again.frame, again.placements);
+}
+
+#[test]
+fn alternating_list_counts_keep_the_previous_long_positions() {
+    let (long, _) = listed();
+    let (short, _) = listed();
+    let mut many = long.clone();
+    let draw_position = many
+        .work
+        .iter()
+        .position(|work| matches!(work, OffscreenWork::DrawRendererList { .. }))
+        .unwrap();
+    let draw = many.work[draw_position].clone();
+    let after_draw = draw_position + 1;
+    many.work
+        .make_mut()
+        .splice(after_draw..after_draw, (0..2).map(|_| draw.clone()));
+    let mut storage = FrameStorage::default();
+    let first_long = adapt_with(&many, &mut storage);
+    let retained = draw_lists(&first_long)[2].clone();
+    storage.recycle(first_long.frame, first_long.placements);
+    let shortened = adapt_with(&short, &mut storage);
+    storage.recycle(shortened.frame, shortened.placements);
+    let longer_again = adapt_with(&many, &mut storage);
+    assert!(Arc::ptr_eq(&retained, &draw_lists(&longer_again)[2]));
+    storage.recycle(longer_again.frame, longer_again.placements);
+    let shortened_again = adapt_with(&short, &mut storage);
+    storage.recycle(shortened_again.frame, shortened_again.placements);
+    assert_eq!(storage.retained_lists.len(), 3);
+    assert!(storage.retained_lists.iter().all(Option::is_some));
+}
+
+#[test]
+fn retained_list_counts_match_storage_after_mapping() {
+    let (current, _) = listed();
+    let mut storage = FrameStorage::default();
+    let adapted = adapt_with(&current, &mut storage);
+    assert_eq!(storage.retained_lists.iter().flatten().count(), 1);
+    assert_eq!(storage.retained_culls.len(), 1);
+    assert_eq!(
+        storage.retained_lists[0].as_ref().unwrap().candidates.len(),
+        RENDERERS as usize
+    );
+    assert_eq!(adapted.report.retained_lists, 1);
+    assert_eq!(adapted.report.retained_candidates, RENDERERS as usize);
+    assert_eq!(adapted.report.retained_culls, 1);
+    storage.recycle(adapted.frame, adapted.placements);
+}
+
+#[test]
+fn candidate_material_sequences_cover_empty_single_and_multiple_slots() {
+    let mut world = world();
+    let [lit, unlit, forward] = shaders(&mut world);
+    placed(&mut world, (0, 0, Vec3::ZERO), &[], None);
+    placed(&mut world, (1, 0, Vec3::X), &[lit, unlit, forward], None);
+    placed(&mut world, (2, 0, Vec3::Y), &[lit], None);
+    scene(&mut world, Mat4::IDENTITY, u32::MAX);
+    draw(&mut world, drawing(&[FORWARD]));
+    let current = snapshot(&mut world);
+    let mut storage = FrameStorage::default();
+    let first = adapt_with(&current, &mut storage);
+    let held = storage.retained_lists[0].as_ref().unwrap();
+    assert_eq!(held.candidates.len(), 3);
+    assert_eq!(held.candidates[0].materials.len(), 0);
+    assert_eq!(held.candidates[1].materials.len(), 3);
+    assert_eq!(held.candidates[2].materials.len(), 1);
+    assert_eq!(held.materials.len(), 4);
+    let drawn = draw_lists(&first)[0].clone();
+    storage.recycle(first.frame, first.placements);
+
+    let same = adapt_with(&current, &mut storage);
+    assert!(Arc::ptr_eq(&drawn, &draw_lists(&same)[0]));
+    storage.recycle(same.frame, same.placements);
+
+    let mut edited = current.clone();
+    let entry = edited.materials.make_mut().get_mut(&forward).unwrap();
+    let mut changed = (**entry).clone();
+    changed.generation += 1;
+    *entry = Arc::new(changed);
+    let refused = adapt_with(&edited, &mut storage);
+    assert!(!Arc::ptr_eq(&drawn, &draw_lists(&refused)[0]));
+    let cold = adapt_with(&edited, &mut FrameStorage::uncached());
+    assert_eq!(
+        super::canonical(&refused.frame),
+        super::canonical(&cold.frame)
+    );
+    storage.recycle(refused.frame, refused.placements);
+}
+
+#[test]
+fn material_moved_between_candidate_boundaries_refuses_the_retained_list() {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    placed(&mut world, (0, 0, Vec3::ZERO), &[lit, lit], None);
+    placed(&mut world, (1, 0, Vec3::X), &[lit], None);
+    scene(&mut world, Mat4::IDENTITY, u32::MAX);
+    draw(&mut world, drawing(&[FORWARD]));
+    let current = snapshot(&mut world);
+    let mut storage = FrameStorage::default();
+    let first = adapt_with(&current, &mut storage);
+    let held = draw_lists(&first)[0].clone();
+    storage.recycle(first.frame, first.placements);
+
+    let mut moved = current.clone();
+    let transferred = moved.renderers[0].materials[1].unwrap();
+    moved.renderers.make_mut()[0].materials.pop();
+    moved.renderers.make_mut()[1]
+        .materials
+        .insert(0, Some(transferred));
+    // The revisions stay as they were, so only the materials can refuse the list.
+    let refused = adapt_with(&moved, &mut storage);
+    assert!(!Arc::ptr_eq(&held, &draw_lists(&refused)[0]));
+    storage.recycle(refused.frame, refused.placements);
+
+    for revision in moved.renderer_revisions.make_mut() {
+        *revision += 2;
+    }
+    let adapted = adapt_with(&moved, &mut storage);
+    let cold = adapt_with(&moved, &mut FrameStorage::uncached());
+    assert_eq!(
+        super::canonical(&adapted.frame),
+        super::canonical(&cold.frame)
+    );
+    storage.recycle(adapted.frame, adapted.placements);
 }

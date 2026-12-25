@@ -203,12 +203,14 @@ impl RendererBuilder {
                     return Ok(None);
                 };
                 let layer = u32::from(world.object_layer(component.object)?);
-                Ok(Some(renderer_view(
+                renderer_view(
                     (handle, renderer),
-                    placement,
+                    (&mut self.placement, placement),
                     (mesh, layer),
+                    component.object,
                     world,
-                )))
+                )
+                .map(Some)
             }
             ComponentDesc::Sprite(renderer) => {
                 if world.lifetime.components.contains(&handle)
@@ -219,11 +221,15 @@ impl RendererBuilder {
                 let placement = self.placement.object(world, component.object)?;
                 let layer = world.object_layer(component.object)?;
                 let renderer = renderer.clone();
-                sprite_view::view(world, handle, layer, &renderer, placement).map(Some)
+                let Some(sprite) = renderer.authored_sprite() else {
+                    return Ok(None);
+                };
+                let at = (&mut self.placement, placement);
+                sprite_view::view(world, handle, layer, &renderer, sprite, at).map(Some)
             }
             #[cfg(feature = "ui")]
             ComponentDesc::CanvasRenderer(renderer) => {
-                match self.placement.canvas.view(world, component, renderer) {
+                match self.placement.canvas_view(world, component, renderer) {
                     Err(WorldError::Ui(crate::UiError::UnsupportedWorldClip)) => {
                         self.listing.unsupported_clips += 1;
                         Ok(None)

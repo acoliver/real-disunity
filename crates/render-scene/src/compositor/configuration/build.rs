@@ -12,6 +12,9 @@ pub(super) struct Carried<'a> {
     pub history: Option<&'a ToneMapOutput>,
     pub timing: Option<worldrunner_render_post::TimingState>,
     pub game: Option<&'a TargetStore>,
+    /// The route handle for the scene this generation serves, registered before the game
+    /// inventory installs. `None` when the scene has no deferred route.
+    pub route: Option<crate::compositor::RouteHandle>,
 }
 
 pub(super) fn allocate(
@@ -127,6 +130,9 @@ fn finish_renderer(
     }
     renderer.share_metadata_depth(device);
     install_jitter(renderer, settings)?;
+    // The route registers first: the inventory borrows the route's targets only when the
+    // handle is on the renderer before it installs.
+    renderer.game.route.clone_from(&carried.route);
     // The inventory installs first: what its factories draw decides whether the stock water
     // registers.
     settings

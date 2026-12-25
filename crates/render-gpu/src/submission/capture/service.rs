@@ -140,12 +140,18 @@ impl SubmissionAuthority {
             }
         };
         Ok(PreparedPrefix {
-            frame,
+            record: frame,
             lease,
             frozen,
             writes,
         })
     }
+}
+
+#[derive(Debug)]
+pub(super) struct RecordedFrame {
+    frame: PreparedFrame,
+    scope: Arc<WriteScope>,
 }
 pub(super) fn record<E>(
     authority: &SubmissionAuthority,
@@ -153,7 +159,7 @@ pub(super) fn record<E>(
     allowed: BTreeSet<WriteKey>,
     active: Arc<std::sync::atomic::AtomicBool>,
     prepare: impl FnOnce(&mut wgpu::CommandEncoder, &mut Publications) -> Result<(), E>,
-) -> Result<PreparedFrame, CaptureError<E>> {
+) -> Result<RecordedFrame, CaptureError<E>> {
     authority.check_device()?;
     let scope = Arc::new(WriteScope::new(allowed, active));
     let mut recording = authority.record(device, Some(scope.clone()), false);
@@ -162,15 +168,18 @@ pub(super) fn record<E>(
     prepare(&mut recording, &mut publications).map_err(CaptureError::Preparation)?;
     scope.result()?;
     authority.check_device()?;
-    Ok(recording.finish())
+    Ok(RecordedFrame {
+        frame: recording.finish(),
+        scope,
+    })
 }
 pub(super) fn submit<E>(
-    frame: &mut PreparedFrame,
+    record: &mut RecordedFrame,
     lease: &mut Lease,
-) -> Result<(), CaptureError<E>> {
-    frame.publications.scope.as_ref().unwrap().result()?;
-    let submission = frame.push(None, None)?;
-    lease.submitted(submission);
-    frame.commit();
-    Ok(())
+) -> Result<crate::submission::Submitted, CaptureError<E>> {
+    record.scope.result()?;
+    let submission = record.frame.push(None, None)?;
+    lease.submitted(submission.clone());
+    record.frame.commit();
+    Ok(submission)
 }

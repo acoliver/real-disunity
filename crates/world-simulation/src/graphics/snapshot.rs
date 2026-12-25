@@ -111,6 +111,11 @@ pub struct RendererView {
     /// renderers of one queue for a list that sorts by sorting layer.
     pub sorting_layer: i32,
     pub sorting_order: i32,
+    /// Group path plus this renderer's own order, independent of its lighting layer.
+    pub sort_key: crate::DrawSortKey,
+    /// The world position of the object holding the outermost sorting group, which a list that
+    /// sorts by layer measures instead of the renderer. `None` outside any group.
+    pub group_origin: Option<[f32; 3]>,
     /// The values that override every slot's material.
     pub property_block: Option<ShaderProperties>,
     /// The values that override one slot's material, by slot index. A slot's draws read its own
@@ -515,12 +520,15 @@ pub(super) use renderer_views::{HeldViews, RendererBuilder, RendererViews};
 /// What a camera needs of `renderer`, which draws `mesh` on `layer` at `placement`.
 fn renderer_view(
     (component, renderer): (ComponentHandle, &MeshRenderer),
-    placement: Mat4,
+    (placements, placement): (&mut DrawPlacement, Mat4),
     (mesh, layer): (u64, u32),
+    object: ObjectHandle,
     world: &World,
-) -> RendererView {
+) -> Result<RendererView, WorldError> {
     let slots = renderer.material_count as usize;
-    RendererView {
+    let own = (renderer.sorting_layer, renderer.sorting_order);
+    let (sort_key, group_origin) = placements.sorting(world, object, own)?;
+    Ok(RendererView {
         component,
         local_to_world: placement.to_cols_array(),
         mesh: RendererMesh::Asset(mesh),
@@ -536,9 +544,11 @@ fn renderer_view(
         render_queue: renderer.render_queue,
         sorting_layer: renderer.sorting_layer,
         sorting_order: renderer.sorting_order,
+        sort_key,
+        group_origin,
         property_block: renderer.property_block.clone(),
         slot_blocks: renderer.slot_blocks.clone(),
-    }
+    })
 }
 
 struct Frame {

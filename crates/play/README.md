@@ -167,7 +167,7 @@ The same group reports whether the renderer cache that Play keeps from one updat
 `remap_new` is a renderer with no cache entry, `remap_view` one whose view changed apart from its placement, `remap_mesh` one whose mesh resolves differently, `remap_slots` one whose material slots map to other materials and `remap_readings` one whose texture readings changed.
 `renderer_cache_dropped` is 1 when at least one held mapping was discarded because its renderer left the snapshot. The other mappings stay. `renderer_cache_prev` and `renderer_cache_now` are the previous and current renderer counts.
 The first update has nothing to drop and reports 0.
-`per_draw_builds` counts per-draw layers built, `main_light_picks` and `light_agreements` count the main-light picks and camera light agreements worked out rather than taken from the memo, and `renderer_mappings` counts renderer slot lists mapped rather than taken from the drain's cache.
+`per_draw_builds` counts per-draw layers built, `main_light_picks` and `light_agreements` count the main-light picks and camera light agreements worked out rather than taken from the memo, and `renderer_mappings` counts renderer slot lists mapped rather than taken from the drain's cache. `retained_lists`, `retained_candidates` and `retained_culls` report the retained list, candidate and cull counts after the pass. `retained_drop_ns` measures nanoseconds spent dropping stale retained entries during that pass.
 
 During the subsequent offscreen build, `renderer_list_plan_ns` and `mesh_list_plan_ns` measure attempts to plan lists that missed replay.
 Each timer includes the replay check and excludes nested constant packing.
@@ -175,12 +175,16 @@ Each timer includes the replay check and excludes nested constant packing.
 Replay hits, empty lists, camera UI and lists with mixed producers contribute to neither pair.
 Recovery uses separate measurements. The attempt counts can therefore differ from `lists_built`.
 
-Each update also reports one `encode_counters` group after the viewer has admitted and encoded its frame: `operations_validated`, `operations_reused`, `draws_validated`, `draws_recorded`, `bundles_built`, `bundles_executed`, `passes_begun`, `draw_ops_fresh`, `draw_ops_unremembered` and `draw_ops_changed`.
+Each update also reports `encode_counters` groups after the viewer has admitted and encoded its frame: `operations_validated`, `operations_reused`, `draws_validated`, `draws_fresh_checked`, `draws_packet_reused`, `draws_recorded`, `bundles_built`, `bundles_executed`, `passes_begun`, `draw_ops_fresh`, `draw_ops_unremembered` and `draw_ops_changed`.
 `operations_reused` counts operations admitted without their own checks because the same operation was admitted unchanged before, and `operations_validated` counts those checked in full.
 A draw operation checked in full is also counted by why its remembered admission did not apply: `draw_ops_fresh` when its recording was never admitted before (the operation was authored this update), `draw_ops_unremembered` when it was admitted once and nothing is remembered yet, and `draw_ops_changed` when it differs from what its recording remembers.
 `draws_recorded` counts draws recorded one at a time. `bundles_built` and `bundles_executed` count draw lists recorded as render bundles and replayed in a pass, so a hit on the replay shows as `bundles_executed` with few `draws_recorded`.
-The counts are those of the update thread since the previous update, and a group appears only when update timers are on.
+Each thread that admits and encodes reports its own counts: the render thread reports at the end of every frame it draws, the offscreen build thread reports after each profiled job, and main reports when the update completes. The waiting thread merges the offscreen build thread's group into its current update, so an update can carry several groups per thread. The render thread's groups land in the update that is current when main collects its finished frames, so an update can carry the groups of several frames, or none. Groups collected into an update that is then refused for its memory budget are discarded with it. A group appears only when update timers are on.
 The window report gives each key's per-update samples, sum, median and p90 under `encode_counters`; a key absent from the log has no entry.
+
+For a reused draw operation, `draws_fresh_checked` counts distinct packets checked for fresh geometry and bindings. `draws_packet_reused` counts distinct packets whose earlier check still applies.
+For example, one operation can draw A, B, A, B. Its first reused admission checks two packets and reports `(2, 0)`. With both checks cached and the backing unchanged, the next admission reports `(0, 2)`.
+The registry still checks declared accesses and versions. Replacing a backing invalidates cached freshness checks. These counts measure work, not elapsed time.
 
 The list planning timers are part of `offscreen_offer_plan`, which also covers other records in the initial offer.
 Read `offscreen_offer_pack_constants` separately for packing. Both fields use seconds on `[upd]`.
@@ -308,7 +312,7 @@ The evidence is an Old World RomeTurn42 run, frame 16 (board 133, posts 3214, 32
 With forward depth (clear 1, `ZTest LEqual` as `LessEqual`), every camera texture held one value across the screen: the normals were exactly (0, 0, -1, 0) and the depth 0.0076.
 With reversed depth and the request field declaring it to the managed side, the normals varied across the screen (mean z -0.99) and real geometry won the depth test.
 
-`_ZBufferParams` is the projection's near and far planes as `(f/n - 1, 1, (f/n - 1)/f, 1/f)`, the reversed-depth pair, and `unity_MatrixInvV` is the inverse of `unity_MatrixV` (see `builtins` for the captured run's evidence and for what is still left missing). `glstate_matrix_projection` shares `unity_MatrixVP`'s reversed depth. It also shares its clip Y for a camera whose destination is a render texture or explicit target buffers, and keeps OpenGL's clip Y for a presenting camera. Intermediate attachments do not change the camera's convention. Both context and command-buffer camera setup capture the destination when called. Command-buffer setup preserves the existing attachments and `CameraTarget` binding. Both destinations store color and depth bottom first and use `_ProjectionParams.x = -1` for screen-space sampling.
+`_ZBufferParams` is the projection's near and far planes as `(f/n - 1, 1, (f/n - 1)/f, 1/f)`, the reversed-depth pair, and `unity_MatrixInvV` is the inverse of `unity_MatrixV` (see `builtins` for the captured run's evidence and for what is still left missing). `glstate_matrix_projection` shares `unity_MatrixVP`'s reversed depth. It also shares its clip Y, for every camera: one that renders to a texture and one that presents to the screen get the same matrix. Command-buffer setup preserves the existing attachments and `CameraTarget` binding. Render textures and the screen both store color and depth bottom first and use `_ProjectionParams.x = -1` for screen-space sampling.
 A depth clear record maps its value d to 1 - d, so a record that clears to 1 stores 0.
 A windowed player run (`--size`, `--capture` or `--key`) draws the same way.
 

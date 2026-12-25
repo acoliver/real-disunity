@@ -1,6 +1,8 @@
 //! Storage lent to one mapping pass and returned after the build consumes its input.
 
+use std::ops::Range;
 use std::sync::{Arc, Weak};
+use std::time::Instant;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -50,7 +52,10 @@ pub(in crate::offscreen) struct FrameStorage {
     pub(in crate::offscreen) item_layers: [Option<Arc<PropertyLayer>>; 3],
     pub(crate) retained_lists: Vec<Option<RetainedList>>,
     pub(crate) retained_list_position: usize,
+    previous_retained_list_count: usize,
     pub(crate) retained_culls: FxHashMap<u64, RetainedCull>,
+    pub(crate) current_cull_ids: FxHashSet<u64>,
+    previous_cull_ids: FxHashSet<u64>,
     pub(crate) next_revision: u64,
 }
 
@@ -71,9 +76,13 @@ pub(crate) struct RetainedList {
     pub(crate) culled: Arc<super::super::script::Culled>,
     pub(crate) cull_mask: u32,
     pub(crate) candidates: Vec<RetainedCandidate>,
+    pub(crate) materials: Vec<RetainedMaterial>,
     pub(crate) list: Arc<DrawList>,
     pub(crate) counts: RetainedCounts,
 }
+
+/// The material generation and shader revision a retained list read.
+pub(crate) type RetainedMaterial = (worldrunner_world_simulation::graphics::MaterialId, u64, u64);
 
 /// One candidate renderer's inputs as the resolution read them.
 #[derive(Clone)]
@@ -81,9 +90,8 @@ pub(crate) struct RetainedCandidate {
     pub(crate) index: usize,
     pub(crate) revision: Option<u64>,
     pub(crate) usable: bool,
-    /// `(material id, generation, shader revision)` for each slot material
-    /// the candidate reads, in slot order.
-    pub(crate) materials: Vec<(worldrunner_world_simulation::graphics::MaterialId, u64, u64)>,
+    /// The candidate's range in `RetainedList::materials`.
+    pub(crate) materials: Range<usize>,
 }
 
 /// The report counts one resolution produced.
@@ -126,6 +134,14 @@ fn held_positions(ids: &[Option<RendererId>]) -> FxHashMap<RendererId, usize> {
         .collect()
 }
 
+/// The retained storage counts and time spent releasing stale entries in one pass.
+pub(crate) struct RetentionCounts {
+    pub(crate) lists: usize,
+    pub(crate) candidates: usize,
+    pub(crate) culls: usize,
+    pub(crate) drop_ns: u128,
+}
+
 #[derive(Default)]
 enum DrainCache {
     #[default]
@@ -158,9 +174,12 @@ impl FrameStorage {
         self.materials_written.clear();
         self.renderers_written.clear();
         self.retained_list_position = 0;
+        self.current_cull_ids.clear();
         if !self.cache_drain() {
             self.retained_lists.clear();
             self.retained_culls.clear();
+            self.previous_retained_list_count = 0;
+            self.previous_cull_ids.clear();
         }
         let mut frame = self.frame.take().unwrap_or_default();
         frame.blit_mesh = None;
@@ -176,6 +195,56 @@ impl FrameStorage {
 
     pub(in crate::offscreen) const fn cache_drain(&self) -> bool {
         matches!(self.cache, DrainCache::Enabled)
+    }
+
+    /// Drops retention entries beyond the pass-specific reuse windows.
+    pub(super) fn finish_retention(&mut self) -> RetentionCounts {
+        let started = crate::update_timing::Profile::enabled().then(Instant::now);
+        if self.cache_drain() {
+            self.trim_lists();
+            self.trim_culls();
+        } else {
+            self.previous_retained_list_count = 0;
+            self.current_cull_ids.clear();
+            self.previous_cull_ids.clear();
+        }
+        let drop_ns = started.map_or(0, |started| started.elapsed().as_nanos());
+        RetentionCounts {
+            lists: self.retained_lists.iter().flatten().count(),
+            candidates: self
+                .retained_lists
+                .iter()
+                .flatten()
+                .map(|list| list.candidates.len())
+                .sum(),
+            culls: self.retained_culls.len(),
+            drop_ns,
+        }
+    }
+
+    fn trim_lists(&mut self) {
+        if self.retained_list_position == 0 {
+            return;
+        }
+        let keep = self
+            .retained_list_position
+            .max(self.previous_retained_list_count);
+        self.retained_lists.truncate(keep);
+        if self.retained_lists.capacity() >= self.retained_lists.len().saturating_mul(4) {
+            self.retained_lists.shrink_to_fit();
+        }
+        self.previous_retained_list_count = self.retained_list_position;
+    }
+
+    fn trim_culls(&mut self) {
+        if self.current_cull_ids.is_empty() {
+            return;
+        }
+        self.retained_culls.retain(|id, _| {
+            self.current_cull_ids.contains(id) || self.previous_cull_ids.contains(id)
+        });
+        self.previous_cull_ids.clear();
+        self.previous_cull_ids.extend(self.current_cull_ids.drain());
     }
 
     /// The renderers the last update mapped, now reordered by their stable frame ids.

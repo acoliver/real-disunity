@@ -40,7 +40,7 @@ impl ConfiguredFrameRenderer {
         capture: &crate::compositor::terms::TermCapture,
         scene: &crate::draw::SceneGpu,
         shadow: Option<super::super::terms::ShadowBinding<'_>>,
-    ) {
+    ) -> Result<(), FrameError> {
         capture.encode_with_frame(
             device,
             encoder,
@@ -49,7 +49,7 @@ impl ConfiguredFrameRenderer {
                 shadow,
                 frame: Some(self.state.current()),
             },
-        );
+        )
     }
     /// Borrows an existing configured frame product without allocating a target.
     pub fn feature_target(&self, feature: super::super::FeatureTarget) -> Option<&wgpu::Texture> {
@@ -129,6 +129,12 @@ impl ConfiguredFrameRenderer {
     pub fn game_targets(&self) -> crate::compositor::GameTargets {
         self.state.current().game_targets()
     }
+
+    /// The deferred route handle of the live generation, when one is registered.
+    pub fn route_handle(&self) -> Option<crate::compositor::RouteHandle> {
+        self.state.current().game.route.clone()
+    }
+
     /// The projection jitter the configuration selected, `None` when the scene passes render
     /// unjittered. Derived from the settings on construction and on every reconfiguration.
     pub fn projection_jitter(&self) -> Option<worldrunner_render_post::ProjectionJitter> {

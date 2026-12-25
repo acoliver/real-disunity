@@ -246,7 +246,8 @@ impl OffscreenAdapter {
                     "renderers_reused={} renderers_remapped={} remap_view={} remap_mesh={} ",
                     "remap_slots={} remap_readings={} remap_new={} renderer_cache_dropped={} ",
                     "renderer_cache_prev={} renderer_cache_now={} per_draw_builds={} ",
-                    "main_light_picks={} renderer_mappings={} light_agreements={}"
+                    "main_light_picks={} renderer_mappings={} light_agreements={} ",
+                    "retained_lists={} retained_candidates={} retained_culls={} retained_drop_ns={}"
                 ),
                 adapted.report.globals_records,
                 adapted.report.globals_clones,
@@ -269,6 +270,10 @@ impl OffscreenAdapter {
                 adapted.report.main_light_picks,
                 adapted.report.renderer_mappings,
                 adapted.report.agreements,
+                adapted.report.retained_lists,
+                adapted.report.retained_candidates,
+                adapted.report.retained_culls,
+                adapted.report.retained_drop_ns,
             )
         });
         for spec in &adapted.frame.render_textures {

@@ -21,6 +21,7 @@ use worldrunner_render_plan::{
     SceneDirection, SceneTerrain, SceneTerrainAppearance, SceneTerrainParts, SceneTerrainSurface,
     TerrainLodPolicy,
 };
+type Error = Box<dyn std::error::Error>;
 const MICRO: i64 = 1_000_000;
 
 fn camera() -> SceneCamera {
@@ -31,8 +32,8 @@ fn camera() -> SceneCamera {
     }
 }
 
-fn effects(terrain: bool) -> SceneEffects {
-    SceneEffects::new(SceneEffectsParts {
+fn effects(terrain: bool) -> Result<SceneEffects, Error> {
+    Ok(SceneEffects::new(SceneEffectsParts {
         water: std::env::args().any(|arg| arg == "--water").then_some(
             worldrunner_render_plan::SceneWaterBody {
                 material: worldrunner_render_plan::SceneWaterSettings::STOCK,
@@ -65,16 +66,14 @@ fn effects(terrain: bool) -> SceneEffects {
                 [600_000, 0, 800_000]
             } else {
                 [0, 0, 1_000_000]
-            })
-            .unwrap(),
+            })?,
             irradiance_micro: if terrain { 1_000_000 } else { 0 },
         },
         ambient: SceneAmbient {
             sky_irradiance_micro: if terrain { 100_000 } else { 1_000_000 },
             ground_irradiance_micro: if terrain { 100_000 } else { 1_000_000 },
         },
-        shadows: SceneShadowCascades::new(vec![2_000, 4_000, 8_000, 16_000], 100_000)
-            .expect("four coverage cascades are valid"),
+        shadows: SceneShadowCascades::new(vec![2_000, 4_000, 8_000, 16_000], 100_000)?,
         ssao: None,
         camera: camera(),
         grading: SceneColorGrading {
@@ -84,8 +83,7 @@ fn effects(terrain: bool) -> SceneEffects {
         },
         post: Vec::new(),
         anti_alias: SceneAntiAlias::Disabled,
-    })
-    .expect("the example effects are valid")
+    })?)
 }
 
 fn identity() -> SceneTransform {
@@ -108,27 +106,24 @@ fn vertex([x, up, z]: [i64; 3], texcoord: [i64; 2]) -> SceneVertex {
 /// The winding is counter-clockwise seen from above, which is what the
 /// pipelines declare as front-facing. A quad wound the other way would vanish
 /// entirely under back-face culling.
-fn quad() -> SceneMesh {
+fn quad() -> Result<SceneMesh, Error> {
     let half = 1_000;
-    SceneMesh::new(vec![
-        SceneMeshLod::new(
-            0,
-            vec![
-                vertex([-half, 0, half], [0, 0]),
-                vertex([half, 0, half], [MICRO, 0]),
-                vertex([half, 0, -half], [MICRO, MICRO]),
-                vertex([-half, 0, -half], [0, MICRO]),
-            ],
-            vec![0, 1, 2, 0, 2, 3],
-            None,
-        )
-        .expect("the example quad is a valid level"),
-    ])
-    .expect("a one-level chain is valid")
+    let level = SceneMeshLod::new(
+        0,
+        vec![
+            vertex([-half, 0, half], [0, 0]),
+            vertex([half, 0, half], [MICRO, 0]),
+            vertex([half, 0, -half], [MICRO, MICRO]),
+            vertex([-half, 0, -half], [0, MICRO]),
+        ],
+        vec![0, 1, 2, 0, 2, 3],
+        None,
+    )?;
+    Ok(SceneMesh::new(vec![level])?)
 }
 
-fn material(alpha_mode: SceneAlphaMode, double_sided: bool) -> SceneMaterial {
-    SceneMaterial::new(SceneMaterialParts {
+fn material(alpha_mode: SceneAlphaMode, double_sided: bool) -> Result<SceneMaterial, Error> {
+    Ok(SceneMaterial::new(SceneMaterialParts {
         albedo: TextureHandle::from_raw(0),
         normal: None,
         roughness_metallic: None,
@@ -138,12 +133,11 @@ fn material(alpha_mode: SceneAlphaMode, double_sided: bool) -> SceneMaterial {
         metalness_micro: 0,
         alpha_mode,
         double_sided,
-    })
-    .expect("the example material carries in-range scalars")
+    })?)
 }
 
-fn terrain() -> SceneTerrain {
-    SceneTerrain::new(SceneTerrainParts {
+fn terrain() -> Result<SceneTerrain, Error> {
+    Ok(SceneTerrain::new(SceneTerrainParts {
         columns: 7,
         rows: 7,
         origin_east_millimeters: -3_000,
@@ -158,11 +152,10 @@ fn terrain() -> SceneTerrain {
             SceneTerrainAppearance::NEUTRAL,
         )],
         lod_policy: TerrainLodPolicy::FullResolution,
-    })
-    .unwrap()
+    })?)
 }
 
-fn scene(with_terrain: bool) -> RenderScene {
+fn scene(with_terrain: bool) -> Result<RenderScene, Error> {
     let texture = SceneTexture::Texels {
         format: TexelFormat::Rgba8Unorm,
         color_space: TextureColorSpace::Srgb,
@@ -189,32 +182,28 @@ fn scene(with_terrain: bool) -> RenderScene {
         metalness_micro: 0,
         alpha_mode: SceneAlphaMode::Opaque,
         double_sided: false,
-    })
-    .unwrap();
-    let terrain = with_terrain.then(terrain);
+    })?;
+    let terrain = with_terrain.then(terrain).transpose()?;
     let mut placement = identity();
     if with_terrain {
         placement.position_millimeters[2] = 1_500;
     }
-    RenderScene::new(SceneParts {
+    Ok(RenderScene::new(SceneParts {
         resources: SceneResources::new(
             vec![texture, map([128, 128, 255, 255]), map([0, 255, 0, 255])],
-            vec![material(SceneAlphaMode::Opaque, false), terrain_material],
-        )
-        .unwrap(),
+            vec![material(SceneAlphaMode::Opaque, false)?, terrain_material],
+        )?,
         geometry: SceneGeometry::new(
-            vec![quad()],
+            vec![quad()?],
             vec![SceneObject::new(
                 placement,
                 MeshHandle::from_raw(0),
                 MaterialHandle::from_raw(0),
             )],
-        )
-        .unwrap(),
+        )?,
         terrain,
-        effects: Some(effects(with_terrain)),
-    })
-    .unwrap()
+        effects: Some(effects(with_terrain)?),
+    })?)
 }
 
 fn refresh_policy() -> CascadeRefreshPolicy {
@@ -273,21 +262,22 @@ impl RetainedDriver for Orbit {
     }
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let terrain = std::env::args().any(|arg| arg == "--terrain");
-    let shadows =
-        std::env::args()
-            .any(|arg| arg == "--shadows")
-            .then_some(DirectionalShadowSettings {
-                focus_meters: worldrunner::glam::Vec3::ZERO,
-                half_extent_meters: 4.0,
-                depth_half_extent_meters: 4.0,
-                resolution: 512,
-                depth_bias: 0.001,
-                normal_bias_meters: 0.01,
-                refresh_policy: refresh_policy(),
-            });
-    let options = ViewerOptions {
+fn shadows() -> Option<DirectionalShadowSettings> {
+    std::env::args()
+        .any(|arg| arg == "--shadows")
+        .then_some(DirectionalShadowSettings {
+            focus_meters: worldrunner::glam::Vec3::ZERO,
+            half_extent_meters: 4.0,
+            depth_half_extent_meters: 4.0,
+            resolution: 512,
+            depth_bias: 0.001,
+            normal_bias_meters: 0.01,
+            refresh_policy: refresh_policy(),
+        })
+}
+
+fn viewer_options(terrain: bool) -> Result<ViewerOptions, Error> {
+    Ok(ViewerOptions {
         activity_reason: worldrunner_scene_viewer::ActivityReason::default(),
         presentation_budget: worldrunner_scene_viewer::PresentationBudget::default().into(),
         capture_pool: worldrunner_scene_viewer::CapturePoolPolicy::default(),
@@ -304,7 +294,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ssr: None,
         render_clock: worldrunner_scene_viewer::RenderClock::default(),
         game: worldrunner_scene_viewer::GameRendering::default(),
-        frame_profile: frame_profile(),
+        frame_profile: frame_profile()?,
         camera: SceneCamera {
             vertical_fov_millidegrees: 60_000,
             near_plane_millimeters: 100,
@@ -326,8 +316,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             min_elevation_radians: -1.4,
             max_elevation_radians: 1.4,
         },
-        shadows,
-    };
+        shadows: shadows(),
+    })
+}
+
+fn main() -> Result<(), Error> {
+    let terrain = std::env::args().any(|arg| arg == "--terrain");
+    let options = viewer_options(terrain)?;
     let mut driver = Orbit {
         navigation: OrbitNavigation::default(),
         size: options.size,
@@ -335,11 +330,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         convention: options.camera_convention,
     };
     driver.navigation.start(options.pose, options.orbit)?;
-    RetainedHost::new(scene(terrain), options)?.run(ViewerStart::new()?, &mut driver)?;
+    RetainedHost::new(scene(terrain)?, options)?.run(ViewerStart::new()?, &mut driver)?;
     Ok(())
 }
 
-fn frame_profile() -> worldrunner::scene::viewer::FrameProfile {
+fn frame_profile() -> Result<worldrunner::scene::viewer::FrameProfile, Error> {
     use worldrunner::scene::viewer::{FrameProfile, ToneMap};
     let samples = if std::env::args().any(|arg| arg == "--msaa") {
         4
@@ -351,11 +346,12 @@ fn frame_profile() -> worldrunner::scene::viewer::FrameProfile {
     {
         let millionths = value
             .parse()
-            .expect("render scale is an integer in millionths");
-        return FrameProfile::HdrUpscaled {
+            .map_err(|error| format!("render scale must be an integer in millionths: {error}"))?;
+        return Ok(FrameProfile::HdrUpscaled {
             samples,
             tone_map: ToneMap::Reinhard,
-            scale: RenderScale::new(millionths).expect("render scale must be 500000..=1000000"),
+            scale: RenderScale::new(millionths)
+                .map_err(|error| format!("render scale must be 500000..=1000000: {error}"))?,
             upscale: UpscaleSettings {
                 mode: if std::env::args().any(|arg| arg == "--bilinear") {
                     UpscaleMode::Bilinear
@@ -364,10 +360,10 @@ fn frame_profile() -> worldrunner::scene::viewer::FrameProfile {
                 },
                 sharpness: std::env::args().any(|arg| arg == "--rcas").then_some(0.0),
             },
-        };
+        });
     }
-    FrameProfile::Hdr {
+    Ok(FrameProfile::Hdr {
         samples,
         tone_map: ToneMap::Reinhard,
-    }
+    })
 }

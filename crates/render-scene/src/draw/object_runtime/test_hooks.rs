@@ -3,6 +3,10 @@
 use super::*;
 
 impl SceneGpu {
+    pub(crate) fn take_declared_indirect_draw_for_test() -> bool {
+        super::record::take_declared_indirect_draw_for_test()
+    }
+
     /// The group the object draws bind at set 0, for tests that record the objects into pass
     /// commands of their own.
     pub(crate) fn drawing_frame_group_for_test(&self) -> wgpu::BindGroup {
@@ -80,7 +84,7 @@ impl SceneGpu {
         frame_group: &wgpu::BindGroup,
         context: &Context,
         mask: usize,
-    ) -> DrawnObjects {
+    ) -> Result<DrawnObjects, worldrunner_render_post::FrameError> {
         let view = self.begin_objects(pass, frame_group, None);
         let mut scratch = self.sink_scratch.take();
         let mut sink =
@@ -93,9 +97,11 @@ impl SceneGpu {
             },
             &view.selection.ranges,
         );
-        sink.finish();
+        let result = sink.finish();
         self.sink_scratch.give(scratch);
-        view.drawn(objects)
+        result
+            .map(|()| view.drawn(objects))
+            .map_err(super::recording_error("scene objects"))
     }
 }
 
@@ -144,9 +150,12 @@ impl DrawSink for CasterSink<'_> {
     }
 
     fn draw(&mut self, draw: Draw) {
-        let (index, _) =
-            self.objects
-                .recorded_as(self.context, draw.pipeline, draw.material, draw.whole);
+        let (index, _) = self.objects.recorded_as(
+            self.context,
+            draw.pipeline,
+            draw.material,
+            draw.uses_depth_only_pipeline(),
+        );
         self.drawn.insert((index, draw.geometry));
     }
 }

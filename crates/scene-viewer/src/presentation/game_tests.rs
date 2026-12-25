@@ -72,6 +72,7 @@ fn game(builds: &Arc<Mutex<u32>>) -> crate::GameRendering {
         passes: GamePasses::new().with(Arc::new(Counting {
             builds: builds.clone(),
         })),
+        declared: None,
     }
 }
 

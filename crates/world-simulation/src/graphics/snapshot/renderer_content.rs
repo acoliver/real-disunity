@@ -13,6 +13,8 @@ pub(super) fn same_content(a: &RendererView, b: &RendererView) -> bool {
         render_queue: a_render_queue,
         sorting_layer: a_sorting_layer,
         sorting_order: a_sorting_order,
+        sort_key: a_sort_key,
+        group_origin: _,
         property_block: a_property_block,
         slot_blocks: a_slot_blocks,
     } = a;
@@ -27,6 +29,8 @@ pub(super) fn same_content(a: &RendererView, b: &RendererView) -> bool {
         render_queue: b_render_queue,
         sorting_layer: b_sorting_layer,
         sorting_order: b_sorting_order,
+        sort_key: b_sort_key,
+        group_origin: _,
         property_block: b_property_block,
         slot_blocks: b_slot_blocks,
     } = b;
@@ -39,6 +43,7 @@ pub(super) fn same_content(a: &RendererView, b: &RendererView) -> bool {
         && a_render_queue == b_render_queue
         && a_sorting_layer == b_sorting_layer
         && a_sorting_order == b_sorting_order
+        && a_sort_key == b_sort_key
         && a_property_block == b_property_block
         && a_slot_blocks == b_slot_blocks
 }

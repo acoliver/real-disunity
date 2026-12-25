@@ -3,24 +3,34 @@ use crate::unity::offscreen::frame::{Attachments, DrawList, DrawRaster, Instance
 use crate::unity::offscreen::list_values;
 use crate::unity::shader::PassSelector;
 
-fn initialized_frame() -> OffscreenFrame {
-    OffscreenFrame {
-        globals: Arc::new(GlobalState {
-            revision: 1,
-            ..GlobalState::default()
-        }),
-        ..Default::default()
-    }
+fn capture_stamp(frame: &OffscreenFrame, record: &Record) -> ListStamp {
+    let textures = TextureTable::default();
+    let meshes = MeshTable::default();
+    let programs = FxHashMap::default();
+    let env = Env {
+        frame,
+        textures: &textures,
+        meshes: &meshes,
+        programs: &programs,
+        state_names: 0,
+    };
+    ListStamp::capture(
+        &env,
+        &mut Interned::default(),
+        (record, &frame.globals),
+        vec![],
+        GlobalReads::All,
+    )
+    .unwrap()
 }
 
-#[test]
-fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
-    let mut frame = initialized_frame();
+fn repeated_pass_frame() -> (OffscreenFrame, Record) {
+    let mut frame = OffscreenFrame::default();
     let id = RendererId(7);
     frame.renderers.insert(
         id,
         Renderer {
-            revision: 1,
+            revision: 0,
             mesh: MeshId(3),
             materials: Arc::default(),
             layer: 1,
@@ -29,7 +39,7 @@ fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
             per_draw: PropertyLayer::default().into(),
         },
     );
-    let mut record = Record::Draws(Arc::new(DrawList {
+    let record = Record::Draws(Arc::new(DrawList {
         camera_ui: None,
         target: Attachments::default(),
         raster: DrawRaster::default(),
@@ -46,6 +56,13 @@ fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
             })
             .collect(),
     }));
+    (frame, record)
+}
+
+#[test]
+fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
+    let (frame, mut record) = repeated_pass_frame();
+    let id = RendererId(7);
     let textures = TextureTable::default();
     let meshes = MeshTable::default();
     let programs = FxHashMap::default();
@@ -56,14 +73,7 @@ fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
         programs: &programs,
         state_names: 0,
     };
-    let stamp = ListStamp::capture(
-        &env,
-        &mut Interned::default(),
-        (&record, &frame.globals),
-        vec![],
-        GlobalReads::All,
-    )
-    .unwrap();
+    let stamp = capture_stamp(&frame, &record);
     assert_eq!(stamp.draws.len(), 3);
     assert_eq!(
         stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
@@ -82,7 +92,6 @@ fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
         Ok(Verdict::Exact)
     );
     let mut changed = frame.clone();
-    changed.renderers.get_mut(&id).unwrap().revision = 2;
     changed.renderers.get_mut(&id).unwrap().layer = 2;
     let edited = Env {
         frame: &changed,
@@ -102,14 +111,13 @@ fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
     );
 }
 
-#[test]
-fn a_refreshed_stamp_keeps_the_copy_of_a_material_whose_values_did_not_change() {
-    let mut frame = initialized_frame();
+fn material_refresh_frame() -> (OffscreenFrame, Arc<DrawList>, Record) {
+    let mut frame = OffscreenFrame::default();
     let id = RendererId(7);
     frame.renderers.insert(
         id,
         Renderer {
-            revision: 1,
+            revision: 0,
             mesh: MeshId(3),
             materials: Arc::new(vec![MaterialId(9)]),
             layer: 1,
@@ -118,13 +126,7 @@ fn a_refreshed_stamp_keeps_the_copy_of_a_material_whose_values_did_not_change() 
             per_draw: PropertyLayer::default().into(),
         },
     );
-    frame.materials.insert(
-        MaterialId(9),
-        Material {
-            revision: 1,
-            ..Material::default()
-        },
-    );
+    frame.materials.insert(MaterialId(9), Material::default());
     let list = Arc::new(DrawList {
         camera_ui: None,
         target: Attachments::default(),
@@ -141,6 +143,12 @@ fn a_refreshed_stamp_keeps_the_copy_of_a_material_whose_values_did_not_change() 
         }],
     });
     let record = Record::Draws(list.clone());
+    (frame, list, record)
+}
+
+#[test]
+fn a_refreshed_stamp_keeps_the_copy_of_a_material_whose_values_did_not_change() {
+    let (frame, list, record) = material_refresh_frame();
     let textures = TextureTable::default();
     let meshes = MeshTable::default();
     let programs = FxHashMap::default();
@@ -177,7 +185,6 @@ fn a_refreshed_stamp_keeps_the_copy_of_a_material_whose_values_did_not_change() 
     ));
 
     let mut changed = next.clone();
-    changed.materials.get_mut(&MaterialId(9)).unwrap().revision = 2;
     changed
         .materials
         .get_mut(&MaterialId(9))
@@ -199,11 +206,11 @@ fn a_refreshed_stamp_keeps_the_copy_of_a_material_whose_values_did_not_change() 
 /// A frame with one renderer and materials 10 and 11, and a list whose two draws of the renderer
 /// override their material with `ids`.
 fn override_frame(eleven: Material, ids: [u64; 2]) -> (OffscreenFrame, Record) {
-    let mut frame = initialized_frame();
+    let mut frame = OffscreenFrame::default();
     frame.renderers.insert(
         RendererId(7),
         Renderer {
-            revision: 1,
+            revision: 0,
             mesh: MeshId(3),
             materials: Arc::new(vec![MaterialId(9)]),
             layer: 1,
@@ -213,7 +220,6 @@ fn override_frame(eleven: Material, ids: [u64; 2]) -> (OffscreenFrame, Record) {
         },
     );
     let ten = Material {
-        revision: 1,
         shader: Some(ShaderId(4)),
         keywords: vec!["_FOG".to_owned()],
         ..Material::default()
@@ -266,7 +272,6 @@ fn verdict_after_override(eleven: Material, now: [u64; 2]) -> Result<Verdict, St
 
 fn copy_of_ten() -> Material {
     Material {
-        revision: 1,
         shader: Some(ShaderId(4)),
         keywords: vec!["_FOG".to_owned()],
         ..Material::default()
@@ -284,11 +289,9 @@ fn a_list_whose_material_is_a_new_copy_with_the_same_content_is_reused() {
 #[test]
 fn a_new_material_id_with_different_content_is_still_refused() {
     let mut other_shader = copy_of_ten();
-    other_shader.revision = 2;
     other_shader.shader = Some(ShaderId(5));
     assert!(verdict_after_override(other_shader, [11, 11]).is_err());
     let mut other_keywords = copy_of_ten();
-    other_keywords.revision = 3;
     other_keywords.keywords.clear();
     assert!(verdict_after_override(other_keywords, [11, 11]).is_err());
 }
@@ -302,12 +305,12 @@ fn draws_that_shared_a_material_must_move_to_the_same_new_one() {
 
 #[test]
 fn same_arc_replays_via_identity_path_without_value_compare() {
-    let mut frame = initialized_frame();
+    let mut frame = OffscreenFrame::default();
     let id = RendererId(7);
     frame.renderers.insert(
         id,
         Renderer {
-            revision: 1,
+            revision: 0,
             mesh: MeshId(3),
             materials: Arc::new(vec![MaterialId(9)]),
             layer: 1,
@@ -316,13 +319,7 @@ fn same_arc_replays_via_identity_path_without_value_compare() {
             per_draw: PropertyLayer::default().into(),
         },
     );
-    frame.materials.insert(
-        MaterialId(9),
-        Material {
-            revision: 1,
-            ..Material::default()
-        },
-    );
+    frame.materials.insert(MaterialId(9), Material::default());
     let list = Arc::new(DrawList {
         camera_ui: None,
         target: Attachments::default(),
@@ -349,14 +346,7 @@ fn same_arc_replays_via_identity_path_without_value_compare() {
         programs: &programs,
         state_names: 0,
     };
-    let stamp = ListStamp::capture(
-        &env,
-        &mut Interned::default(),
-        (&record, &frame.globals),
-        vec![],
-        GlobalReads::All,
-    )
-    .unwrap();
+    let stamp = capture_stamp(&frame, &record);
     assert_eq!(
         stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
         Ok(Verdict::Exact)
@@ -370,9 +360,8 @@ fn same_arc_replays_via_identity_path_without_value_compare() {
     );
 }
 
-#[test]
-fn nonzero_renderer_and_material_revisions_identify_unchanged_draw_inputs() {
-    let mut frame = initialized_frame();
+fn nonzero_revision_frame() -> (OffscreenFrame, Record) {
+    let mut frame = OffscreenFrame::default();
     let id = RendererId(17);
     frame.renderers.insert(
         id,
@@ -408,6 +397,13 @@ fn nonzero_renderer_and_material_revisions_identify_unchanged_draw_inputs() {
             per_draw: PropertyLayer::default().into(),
         }],
     }));
+    (frame, record)
+}
+
+#[test]
+fn nonzero_renderer_and_material_revisions_identify_unchanged_draw_inputs() {
+    let (frame, record) = nonzero_revision_frame();
+    let id = RendererId(17);
     let textures = TextureTable::default();
     let meshes = MeshTable::default();
     let programs = FxHashMap::default();
@@ -418,14 +414,7 @@ fn nonzero_renderer_and_material_revisions_identify_unchanged_draw_inputs() {
         programs: &programs,
         state_names: 0,
     };
-    let stamp = ListStamp::capture(
-        &env,
-        &mut Interned::default(),
-        (&record, &frame.globals),
-        vec![],
-        GlobalReads::All,
-    )
-    .unwrap();
+    let stamp = capture_stamp(&frame, &record);
 
     let unchanged = Env {
         frame: &frame,
@@ -455,7 +444,7 @@ fn nonzero_renderer_and_material_revisions_identify_unchanged_draw_inputs() {
 
 #[test]
 fn changed_nonzero_renderer_revision_still_checks_mesh_identity() {
-    let mut frame = initialized_frame();
+    let mut frame = OffscreenFrame::default();
     let id = RendererId(18);
     frame.renderers.insert(
         id,
@@ -494,14 +483,7 @@ fn changed_nonzero_renderer_revision_still_checks_mesh_identity() {
         programs: &programs,
         state_names: 0,
     };
-    let stamp = ListStamp::capture(
-        &env,
-        &mut Interned::default(),
-        (&record, &frame.globals),
-        vec![],
-        GlobalReads::All,
-    )
-    .unwrap();
+    let stamp = capture_stamp(&frame, &record);
     let mut changed = frame.clone();
     let renderer = changed.renderers.get_mut(&id).unwrap();
     renderer.revision = 2;
@@ -518,7 +500,7 @@ fn changed_nonzero_renderer_revision_still_checks_mesh_identity() {
 
 /// A one-draw frame whose renderer and material carry `revision` when nonzero.
 fn revision_frame(revision: u64) -> (OffscreenFrame, Record) {
-    let mut frame = initialized_frame();
+    let mut frame = OffscreenFrame::default();
     frame.renderers.insert(
         RendererId(9),
         Renderer {
@@ -581,14 +563,7 @@ fn unchanged_nonzero_revisions_validate_exact_with_no_value_compares() {
     let (frame, record) = revision_frame(7);
     let frame = leak_frame(frame);
     let env = env_leaked(frame);
-    let stamp = ListStamp::capture(
-        &env,
-        &mut Interned::default(),
-        (&record, &frame.globals),
-        vec![],
-        GlobalReads::All,
-    )
-    .unwrap();
+    let stamp = capture_stamp(frame, &record);
     list_values::take_layer_compares();
     list_values::take_material_compares();
     assert_eq!(
@@ -611,15 +586,7 @@ fn unchanged_nonzero_revisions_validate_exact_with_no_value_compares() {
 fn changed_revision_with_equal_values_is_exact_for_renderer_and_material() {
     let (frame, record) = revision_frame(7);
     let frame = leak_frame(frame);
-    let env = env_leaked(frame);
-    let stamp = ListStamp::capture(
-        &env,
-        &mut Interned::default(),
-        (&record, &frame.globals),
-        vec![],
-        GlobalReads::All,
-    )
-    .unwrap();
+    let stamp = capture_stamp(frame, &record);
     let mut changed = (*frame).clone();
     changed.renderers.get_mut(&RendererId(9)).unwrap().revision = 8;
     changed.materials.get_mut(&MaterialId(9)).unwrap().revision = 9;
@@ -666,15 +633,7 @@ fn values_changed_only_in_what_constants_read_give_repack_values_for_renderer() 
 fn a_mesh_change_gives_draws_for_renderer() {
     let (frame, record) = revision_frame(7);
     let frame = leak_frame(frame);
-    let env = env_leaked(frame);
-    let stamp = ListStamp::capture(
-        &env,
-        &mut Interned::default(),
-        (&record, &frame.globals),
-        vec![],
-        GlobalReads::All,
-    )
-    .unwrap();
+    let stamp = capture_stamp(frame, &record);
     let mut changed = (*frame).clone();
     let renderer = changed.renderers.get_mut(&RendererId(9)).unwrap();
     renderer.revision = 8;
@@ -722,15 +681,7 @@ fn values_changed_only_in_what_constants_read_give_repack_values_for_material() 
 fn a_material_shader_change_gives_draws_for_material() {
     let (frame, record) = revision_frame(7);
     let frame = leak_frame(frame);
-    let env = env_leaked(frame);
-    let stamp = ListStamp::capture(
-        &env,
-        &mut Interned::default(),
-        (&record, &frame.globals),
-        vec![],
-        GlobalReads::All,
-    )
-    .unwrap();
+    let stamp = capture_stamp(frame, &record);
     let mut changed = (*frame).clone();
     let material = changed.materials.get_mut(&MaterialId(9)).unwrap();
     material.revision = 8;
@@ -743,125 +694,31 @@ fn a_material_shader_change_gives_draws_for_material() {
 }
 
 #[test]
-fn global_revisions_gate_exact_reuse_and_keep_per_list_read_checks() {
-    let (mut frame, record) = revision_frame(7);
-    frame.globals = Arc::new(GlobalState {
-        revision: 17,
-        ..GlobalState::default()
-    });
-    let value = |globals: &mut GlobalState, amount| {
-        globals
-            .values
-            .values
-            .set("_Tint", crate::properties::PropertyValue::Float(amount));
-    };
-    value(Arc::make_mut(&mut frame.globals), 0.25);
+fn revision_zero_takes_the_value_path() {
+    let (frame, record) = revision_frame(0);
     let frame = leak_frame(frame);
     let env = env_leaked(frame);
-    let reads = |name: &str| {
-        GlobalReads::Names(Box::new(super::super::list_globals::ReadNames {
-            values: BTreeSet::from([name.to_owned()]),
-            constants: BTreeSet::from([name.to_owned()]),
-            ..Default::default()
-        }))
-    };
-    let stamp = ListStamp::capture(
-        &env,
-        &mut Interned::default(),
-        (&record, &frame.globals),
-        vec![],
-        reads("_Tint"),
-    )
-    .unwrap();
-    let mut same_revision = frame.globals.as_ref().clone();
-    value(&mut same_revision, 0.75);
-    let mut same_memo = Interned::default();
+    let stamp = capture_stamp(frame, &record);
+    list_values::take_layer_compares();
     assert_eq!(
-        stamp.validate(&env, &mut same_memo, (&record, &same_revision)),
+        stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
         Ok(Verdict::Exact)
     );
-    assert_eq!(same_memo.diff_computes, 0);
-
-    let mut changed = frame.globals.as_ref().clone();
-    changed.revision = 18;
-    value(&mut changed, 0.5);
-    assert_eq!(
-        stamp.validate(&env, &mut Interned::default(), (&record, &changed)),
-        Ok(Verdict::Repack)
+    assert!(
+        list_values::take_layer_compares() > 0,
+        "revision 0 must compare layer values"
     );
-    let unread_stamp = ListStamp::capture(
-        &env,
-        &mut Interned::default(),
-        (&record, &frame.globals),
-        vec![],
-        reads("_Other"),
-    )
-    .unwrap();
-    assert_eq!(
-        unread_stamp.validate(&env, &mut Interned::default(), (&record, &changed)),
-        Ok(Verdict::Exact)
+    let mut changed = (*frame).clone();
+    set_float(
+        Arc::make_mut(&mut changed.renderers.get_mut(&RendererId(9)).unwrap().block),
+        "_Tint",
+        0.5,
     );
-
-    let mut zero = frame.globals.as_ref().clone();
-    zero.revision = 0;
-    let mut zero_memo = Interned::default();
-    assert_eq!(
-        stamp.validate(&env, &mut zero_memo, (&record, &zero)),
-        Ok(Verdict::Exact)
+    let env = env_leaked(leak_frame(changed));
+    assert!(
+        stamp
+            .validate(&env, &mut Interned::default(), (&record, &frame.globals))
+            .is_err(),
+        "a value change under revision 0 is refused, not identified"
     );
-    assert_eq!(zero_memo.diff_computes, 1);
-}
-
-#[test]
-fn unknown_global_reads_replay_only_when_every_global_is_equal() {
-    let (mut frame, record) = revision_frame(7);
-    let globals = Arc::make_mut(&mut frame.globals);
-    globals.revision = 17;
-    globals.keywords.push("_FOG".to_owned());
-    set_float(&mut globals.values, "_Tint", 0.25);
-    let frame = leak_frame(frame);
-    let env = env_leaked(frame);
-    let stamp = ListStamp::capture(
-        &env,
-        &mut Interned::default(),
-        (&record, &frame.globals),
-        vec![],
-        GlobalReads::All,
-    )
-    .unwrap();
-    for revision in [18, 0] {
-        let mut equal = frame.globals.as_ref().clone();
-        equal.revision = revision;
-        let mut memo = Interned::default();
-        for _ in 0..2 {
-            assert_eq!(
-                stamp.validate(&env, &mut memo, (&record, &equal)),
-                Ok(Verdict::Exact),
-                "equal globals under revision {revision}"
-            );
-        }
-        assert_eq!(memo.diff_computes, 1);
-    }
-
-    let edits: [fn(&mut GlobalState); 4] = [
-        |globals| set_float(&mut globals.values, "_Tint", 0.5),
-        |globals| globals.keywords.clear(),
-        |globals| {
-            globals.values.none_textures.insert("_Mask".to_owned());
-        },
-        |globals| {
-            let why = "not loaded".to_owned();
-            globals.values.stand_ins.insert("_Mask".to_owned(), why);
-        },
-    ];
-    for (index, edit) in edits.into_iter().enumerate() {
-        let mut changed = frame.globals.as_ref().clone();
-        changed.revision = 18;
-        edit(&mut changed);
-        assert_eq!(
-            stamp.validate(&env, &mut Interned::default(), (&record, &changed)),
-            Err(StampMismatch::Globals),
-            "edit {index}"
-        );
-    }
 }

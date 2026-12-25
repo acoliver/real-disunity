@@ -135,6 +135,8 @@ impl ShadowedScene {
             scheduler,
         } = work;
         self.prepare_sdsm_producers(context, attachments.depth, source_frame, state, scheduler)?;
+        self.gpu
+            .prepare_route_targets(context.device(), attachments.color.size())?;
         let metadata = state.bind(context, scheduler, attachments.color.size())?;
         let frame = scheduler.prepare_uniform(FrameUniform::new(view, Some(&self.effects))?)?;
         let clip = view.clip_distances_meters();
@@ -249,6 +251,10 @@ impl ShadowedScene {
             input.attachments.depth.texture(),
             self.map.depth.texture(),
         ])?);
+        let gbuffer = self.gpu.gbuffer_textures();
+        if !gbuffer.is_empty() {
+            suffix.extend(scheduler.capture_texture_keys(&gbuffer.iter().collect::<Vec<_>>())?);
+        }
         for term in input.terms {
             suffix.extend(scheduler.capture_texture_keys(&term.textures())?);
         }

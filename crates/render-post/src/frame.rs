@@ -44,12 +44,18 @@ pub(crate) use registered::RegisteredFeature;
 pub enum PassSlot {
     ShadowCasters(u32),
     DepthNormalPrepass,
+    /// The engine G-buffer pass of a registered deferred route: after the prepass and the game's
+    /// depth-prefix passes, before the pyramid and SSAO, so both read what it drew.
+    DeferredGbuffer,
     DepthPyramid(u32),
     OcclusionMetadata(u32),
     Ssao,
     SsaoBlurHorizontal,
     SsaoBlur,
     Celestial,
+    /// The engine lighting pass of a registered deferred route: after the game's passes before
+    /// opaque, before Opaque, so forward materials still draw over the lit result.
+    DeferredLighting,
     Opaque,
     /// Visible object IDs, tested against completed opaque depth without writing it.
     ContourIds,
@@ -83,6 +89,7 @@ impl PassSlot {
             Self::ShadowCasters(layer) => (0, layer),
             Self::DepthNormalPrepass => (1, 0),
             Self::Game(GamePlace::AfterDepthPrepass) => (1, 1),
+            Self::DeferredGbuffer => (1, 2),
             Self::DepthPyramid(level) => (2, level),
             Self::OcclusionMetadata(level) => (3, level),
             Self::Ssao => (4, 0),
@@ -90,6 +97,7 @@ impl PassSlot {
             Self::SsaoBlur => (6, 0),
             Self::Celestial => (7, 0),
             Self::Game(GamePlace::BeforeOpaque) | Self::GameProgram => (8, 0),
+            Self::DeferredLighting => (8, 1),
             Self::Opaque => (9, 0),
             Self::Game(GamePlace::AfterOpaque) => (10, 0),
             Self::ContourIds => (11, 0),

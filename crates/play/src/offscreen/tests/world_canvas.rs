@@ -14,7 +14,8 @@ use worldrunner_world_simulation::ui::{
     Canvas, CanvasRenderer, RectTransform, UiExtraUv, UiGeometry, UiVertex,
 };
 use worldrunner_world_simulation::{
-    ComponentDesc, ComponentHandle, LocalTransform, MeshRenderer, ObjectDesc, ParentSpace, World,
+    ComponentDesc, ComponentHandle, DrawSortKey, LocalTransform, MeshRenderer, ObjectDesc,
+    ParentSpace, World,
 };
 
 use super::super::{adapter::Settling, assets::texture_of, frame::Adapted};
@@ -290,7 +291,9 @@ fn check_sort_ties_and_reuse(room: &mut Room, mut tied: GraphicsSnapshot, canvas
         mesh_sequence(&same_layer)[2],
         [(MeshId(MESH), 0), (canvas_mesh, 0)]
     );
-    tied.renderers.make_mut()[ordinary].sorting_layer = 6;
+    let view = &mut tied.renderers.make_mut()[ordinary];
+    view.sorting_layer = 6;
+    view.sort_key = DrawSortKey::ungrouped(6, view.sorting_order);
     bump_renderer_revision(&mut tied, ordinary);
     let higher_layer = adapt(room, &tied);
     assert_eq!(

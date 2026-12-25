@@ -78,12 +78,14 @@ impl Streaming {
         if host.publication_blocked() {
             return Ok(());
         }
+        let route = pending.resident.scene_mut().route_handle();
         presentation.replace_scene(
             context,
             plan,
             SceneFrameConfiguration {
                 budget: policy.budget.allocation_policy(),
                 environment: bindings,
+                route,
             },
         )?;
         let pending = self.preparing.take().expect("staged scene");
@@ -92,7 +94,7 @@ impl Streaming {
         self.carried.add(&old.scene_mut().take_statistics());
         self.retired.push_back((serial, old));
         self.retired_reservations
-            .push_back((serial, vec![pending.transient]));
+            .push_back((serial, vec![std::sync::Arc::new(pending.transient)]));
         self.objects.handles = Some(handles);
         self.shadows = candidate.frame.shadows;
         self.profile = candidate.frame.frame_profile;

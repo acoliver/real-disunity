@@ -11,7 +11,7 @@ fn fixture(rotation: u32) -> (SceneTerrain, SceneResources) {
         width: 2,
         height: 1,
         mips: 1,
-        bytes: vec![255, 128, 128, 100, 128, 255, 128, 180].into_boxed_slice(),
+        bytes: vec![255, 128, 128, 100, 128, 255, 128, 180].into(),
     };
     (terrain, SceneResources::new(textures, vec![]).unwrap())
 }

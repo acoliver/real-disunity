@@ -87,7 +87,7 @@ fn material_layer_uses_existing_material_identity() {
         width: 1,
         height: 1,
         mips: 1,
-        bytes: vec![255; 4].into_boxed_slice(),
+        bytes: vec![255; 4].into(),
     };
     let extended = material().with_features(features).unwrap();
     assert!(SceneResources::new(vec![texture.clone()], vec![extended]).is_err());

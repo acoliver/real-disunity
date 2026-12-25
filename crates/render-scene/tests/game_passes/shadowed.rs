@@ -110,7 +110,7 @@ impl GameFeatureFactory for Painter {
         "painter"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         declarations().to_vec()
     }
 

@@ -7,7 +7,7 @@ fn flat_boundary_source(offsets: &[i64]) -> RenderScene {
     let SceneTexture::Texels { bytes, .. } = &mut textures[first] else {
         unreachable!()
     };
-    bytes.fill(255);
+    std::sync::Arc::make_mut(bytes).fill(255);
     let mesh = u32::try_from(source.geometry().meshes().len() - 1).unwrap();
     let material = source.geometry().objects()[0].material().raw() + 1;
     let objects = offsets

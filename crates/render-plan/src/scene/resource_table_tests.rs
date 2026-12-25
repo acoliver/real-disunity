@@ -32,7 +32,7 @@ fn textures() -> Vec<SceneTexture> {
     textures.push(SceneTexture::Encoded {
         encoding: TextureEncoding::DdsContainer,
         color_space: TextureColorSpace::Srgb,
-        bytes: vec![1, 2, 3].into_boxed_slice(),
+        bytes: vec![1, 2, 3].into(),
     });
     textures.push(SceneTexture::Texels {
         format: TexelFormat::Rgba8Unorm,
@@ -40,12 +40,12 @@ fn textures() -> Vec<SceneTexture> {
         width: 2,
         height: 2,
         mips: 2,
-        bytes: vec![7; 20].into_boxed_slice(),
+        bytes: vec![7; 20].into(),
     });
     textures.push(SceneTexture::Encoded {
         encoding: TextureEncoding::KtxContainer,
         color_space: TextureColorSpace::Linear,
-        bytes: vec![4, 5].into_boxed_slice(),
+        bytes: vec![4, 5].into(),
     });
     textures
 }
@@ -115,7 +115,7 @@ fn owned_tables_preserve_storage_payloads_and_values_through_append() {
     textures.push(SceneTexture::Encoded {
         encoding: TextureEncoding::OpaqueExact,
         color_space: TextureColorSpace::Linear,
-        bytes: Box::default(),
+        bytes: Vec::new().into(),
     });
     materials.push(material);
     let resources = SceneResources::new(textures, materials).unwrap();
@@ -297,7 +297,7 @@ fn replacement_revalidates_texture_payloads_before_material_handles() {
     let textures = vec![SceneTexture::Encoded {
         encoding: TextureEncoding::DdsContainer,
         color_space: TextureColorSpace::Srgb,
-        bytes: Box::default(),
+        bytes: Vec::new().into(),
     }];
     let expected = SceneResources::new(textures.clone(), vec![]).unwrap_err();
     let invalid = SceneResources {

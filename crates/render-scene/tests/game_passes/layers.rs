@@ -118,7 +118,7 @@ impl GameFeatureFactory for LayersGame {
         "layers game"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![
             TargetDeclaration::new(ARRAY, FORMAT, TargetExtent::Fixed([4, 4]))
                 .layers(LAYERS)

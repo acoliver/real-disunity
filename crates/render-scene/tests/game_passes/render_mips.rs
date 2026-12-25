@@ -176,7 +176,7 @@ impl GameFeatureFactory for PyramidGame {
         "pyramid"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![
             declaration(self.knobs.lock().unwrap().persistent),
             digest_declaration(),

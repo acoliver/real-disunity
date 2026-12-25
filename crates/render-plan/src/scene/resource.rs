@@ -136,7 +136,7 @@ pub enum SceneTexture {
         /// Whole mip levels including the base level; at least one.
         mips: u32,
         /// Concatenated level payloads from the base level upward.
-        bytes: Box<[u8]>,
+        bytes: std::sync::Arc<[u8]>,
     },
     /// One exact encoded container payload.
     Encoded {
@@ -145,7 +145,7 @@ pub enum SceneTexture {
         /// Colour space the decoded values are authored in.
         color_space: TextureColorSpace,
         /// The exact encoded bytes.
-        bytes: Box<[u8]>,
+        bytes: std::sync::Arc<[u8]>,
     },
     /// Validated metadata that replaced a source payload. The source bytes are not
     /// held here, so any operation that needs them reports the texture as released.

@@ -274,7 +274,7 @@ impl GameFeatureFactory for Factory {
         self.name
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         if !self.owns_target {
             return Vec::new();
         }

@@ -156,7 +156,7 @@ fn source(response: Option<SceneWaterShadowResponse>, scene_path: bool) -> Rende
         width: 4,
         height: 1,
         mips: 1,
-        bytes: vec![32, 128, 64, 128, 192, 128, 224, 128].into_boxed_slice(),
+        bytes: vec![32, 128, 64, 128, 192, 128, 224, 128].into(),
     });
     RenderScene::new(SceneParts {
         resources: SceneResources::new(textures, base.resources().materials().to_vec()).unwrap(),

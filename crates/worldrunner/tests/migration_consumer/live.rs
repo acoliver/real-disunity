@@ -160,7 +160,7 @@ fn canonical_generation_output_drives_visible_consumer_state() {
                 width: 1,
                 height: 1,
                 mips: 1,
-                bytes: vec![channel, 0, 255, 255].into_boxed_slice(),
+                bytes: vec![channel, 0, 255, 255].into(),
             }],
         )
         .unwrap();

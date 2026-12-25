@@ -291,7 +291,7 @@ impl Rgba {
             mips,
             color_space,
             format: TexelFormat::Rgba8Unorm,
-            bytes: bytes.into_boxed_slice(),
+            bytes: bytes.into(),
         }
     }
 }

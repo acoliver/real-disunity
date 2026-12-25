@@ -59,7 +59,7 @@ impl GameFeatureFactory for PrefixWriter {
         "prefix writer"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         [TARGET, LIT]
             .map(|name| TargetDeclaration::new(name, FORMAT, TargetExtent::Frame))
             .to_vec()
@@ -215,7 +215,7 @@ impl GameFeatureFactory for FrameColorFactory {
         "frame colour writer"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![TargetDeclaration::new(LIT, FORMAT, TargetExtent::Frame)]
     }
 

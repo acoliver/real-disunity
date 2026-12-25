@@ -58,6 +58,8 @@ pub struct PreparedReplacements {
     textures: Vec<OwnedPreparedTexture>,
     /// The table index of each entry of `textures`.
     texture_indices: Vec<usize>,
+    /// The contents decals placed later are built from. Shares its bytes with the scene's copy.
+    texture_sources: SceneReplacements,
     meshes: Vec<prepared::PreparedMesh>,
     /// What each entry of `meshes` changes, and its table index.
     mesh_edits: Vec<MeshEdit>,
@@ -110,6 +112,10 @@ impl PreparedReplacements {
         Ok(Self {
             textures,
             texture_indices,
+            texture_sources: SceneReplacements {
+                textures: replacements.textures.clone(),
+                meshes: Vec::new(),
+            },
             meshes,
             mesh_edits,
             materials,
@@ -281,6 +287,8 @@ impl SceneGpu {
             },
         )?;
         let imports = self.refreshed_imports(replacements, &textures)?;
+        self.decals
+            .replace_textures(&replacements.texture_sources)?;
         self.install_textures(replacements, textures);
         if let Some(imports) = imports {
             self.objects.install_declared_import_refresh(imports);

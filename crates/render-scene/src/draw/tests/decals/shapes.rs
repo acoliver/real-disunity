@@ -11,7 +11,7 @@ fn image(format: TexelFormat, size: [u32; 2], pixel: &[u8]) -> SceneTexture {
         width: size[0],
         height: size[1],
         mips,
-        bytes: pixel.repeat(texels as usize).into_boxed_slice(),
+        bytes: pixel.repeat(texels as usize).into(),
     }
 }
 

@@ -193,7 +193,7 @@ impl GameFeatureFactory for CopyGame {
         }
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![copy_declaration_of(self.kind), source_declaration()]
     }
 

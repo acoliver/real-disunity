@@ -45,6 +45,11 @@ const FLAG_ROUGH_METAL: u32 = 2u;
 const FLAG_AMBIENT_OCCLUSION: u32 = 4u;
 const FLAG_SELF_ILLUMINATION: u32 = 8u;
 const FLAG_EMISSION_COLOR: u32 = 16u;
+const FLAG_SPECULAR_DISABLED: u32 = 32u;
+const FLAG_DIELECTRIC_SPECULAR: u32 = 64u;
+const SPECULAR_SHIFT: u32 = 12u;
+const FLAG_BURLEY_DIFFUSE: u32 = 128u;
+const FLAG_LAMBERT_DIFFUSE: u32 = 256u;
 
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var albedo_texture: texture_2d<f32>;

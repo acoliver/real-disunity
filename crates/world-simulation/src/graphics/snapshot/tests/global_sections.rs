@@ -121,7 +121,10 @@ fn a_cleared_replay_start_cannot_reuse_or_replace_same_generation_live_globals()
     set_gain(&mut scene.world, 2.0);
     let cleared = take(&mut scene.world);
     let replay = cleared.global.as_ref().unwrap();
-    assert_eq!(replay.generation, old_live.generation);
+    assert_ne!(
+        replay.generation, old_live.generation,
+        "clearing the replay start must publish a new global revision"
+    );
     assert_eq!(replay.keywords, ["KEEP"]);
     assert!(replay.properties.is_empty());
     assert_eq!(old_live.properties.float(GAIN), Some(1.0));
@@ -137,4 +140,26 @@ fn a_cleared_replay_start_cannot_reuse_or_replace_same_generation_live_globals()
         live.global.ptr_eq(&scene.frame().global),
         "the UI-only take must retain the new live globals independently of the cleared start"
     );
+}
+
+#[test]
+fn a_cleared_replay_start_never_shares_a_revision_with_earlier_live_globals() {
+    let mut scene = Scene::new();
+    set_gain(&mut scene.world, 1.0);
+    assert!(take(&mut scene.world).work.is_empty());
+
+    let mut live = take(&mut scene.world);
+    scene.world.set_global_keyword("LATE", true).unwrap();
+    live.include_materials(&scene.world, [scene.material]);
+    let live = live.global.as_ref().unwrap();
+    assert_eq!(live.keywords, ["LATE"]);
+
+    scene.queue();
+    scene.world.clear_global_properties();
+    let after_clear = scene.world.global_shader_state().generation;
+    let cleared = take(&mut scene.world);
+    let replay = cleared.global.as_ref().unwrap();
+    assert!(replay.keywords.is_empty());
+    assert_ne!(replay.generation, live.generation);
+    assert_ne!(replay.generation, after_clear);
 }

@@ -345,7 +345,7 @@ fn layer_stand_in() -> SceneTexture {
         width: 1,
         height: 1,
         mips: 1,
-        bytes: vec![0; 4].into_boxed_slice(),
+        bytes: vec![0; 4].into(),
     }
     .with_sampler(worldrunner_render_plan::TextureSampler {
         filter: worldrunner_render_plan::TextureFilter::Point,

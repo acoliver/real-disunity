@@ -9,7 +9,7 @@ fn unspecified_sampling_and_explicit_sampling_keep_payload() {
         width: 1,
         height: 1,
         mips: 1,
-        bytes: vec![255; 4].into_boxed_slice(),
+        bytes: vec![255; 4].into(),
     };
     assert_eq!(texture.sampler().filter, TextureFilter::Trilinear);
     let sampler = TextureSampler {

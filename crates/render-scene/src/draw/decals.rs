@@ -6,7 +6,7 @@ use glam::{Mat4, Vec3};
 use std::sync::Arc;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_plan::{
-    RenderScene, SceneAlphaMode, SceneDecal, SceneDecalAxis, SceneDecalWriteMask,
+    RenderScene, SceneAlphaMode, SceneDecal, SceneDecalAxis, SceneDecalWriteMask, SceneReplacements,
 };
 
 mod channels;
@@ -71,8 +71,9 @@ pub(super) struct Decals {
     /// Every distinct material any placement names, ascending. The palette holds all of them, so
     /// a camera move that changes which decals are visible never changes the palette.
     materials: Vec<u32>,
-    /// The channel arrays built for `materials`, shared by every frame slot's bind group.
-    palette: parking_lot::RwLock<Arc<Palette>>,
+    /// The channel arrays built for `materials`, shared by every frame slot's bind group. `None`
+    /// once a texture in them is replaced, until the next frame builds them again.
+    palette: parking_lot::RwLock<Option<Arc<Palette>>>,
     channels: [ChannelPlan; 3],
     pub buffers: Vec<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
     /// The previous-frame block of each frame slot, bound beside the frame uniform.
@@ -200,7 +201,7 @@ impl Decals {
             layout: layout.clone(),
             bindings: parking_lot::RwLock::new(bindings),
             materials: Vec::new(),
-            palette: parking_lot::RwLock::new(palette),
+            palette: parking_lot::RwLock::new(Some(palette)),
             channels: Default::default(),
             buffers,
             previous,
@@ -261,6 +262,28 @@ impl Decals {
         Ok(())
     }
 
+    /// Makes later placements show the new contents of textures no placed decal uses.
+    pub fn replace_textures(&mut self, replaced: &SceneReplacements) -> Result<(), DrawError> {
+        if replaced.is_empty() {
+            return Ok(());
+        }
+        self.scene
+            .replace_resources(replaced.clone())
+            .map_err(|_| crate::frame::FrameError::UnsupportedEffect("invalid replaced texture"))?;
+        // A removed decal's palette stays until a frame needs another one, and placing the same
+        // material again would reuse it.
+        let materials = self.scene.resources().materials();
+        self.palette.get_mut().take_if(|palette| {
+            palette.materials.iter().any(|&id| {
+                CHANNELS
+                    .iter()
+                    .filter_map(|channel| channel.handle(&materials[id as usize]))
+                    .any(|used| replaced.textures.iter().any(|(handle, _)| *handle == used))
+            })
+        });
+        Ok(())
+    }
+
     /// The previous-frame block buffer of the selected frame slot.
     pub fn previous_buffer(&self) -> &wgpu::Buffer {
         &self.previous[self.slot]
@@ -287,17 +310,25 @@ impl Decals {
         );
         let mut bindings = self.bindings.write();
         let binding = &mut bindings[self.slot];
-        if binding.palette.materials != self.materials {
-            let mut palette = self.palette.write();
-            if palette.materials != self.materials {
-                *palette = Arc::new(Palette {
+        let mut shared = self.palette.write();
+        let current = shared
+            .as_ref()
+            .filter(|palette| palette.materials == self.materials)
+            .cloned();
+        let palette = current.unwrap_or_else(|| {
+            shared
+                .insert(Arc::new(Palette {
                     _empty_texture: None,
                     materials: self.materials.clone(),
                     views: self.palette_views(),
                     sampler: decal_sampler(&self.device),
-                });
-            }
-            binding.palette = palette.clone();
+                }))
+                .clone()
+        });
+        // Equal materials do not mean equal contents: this slot may hold a palette from before
+        // one of their textures was replaced.
+        if !Arc::ptr_eq(&binding.palette, &palette) {
+            binding.palette = palette;
             binding.group = self.frame_group(&self.layout, binding, buffer, None);
         }
         self.bytes(&selected)

@@ -107,7 +107,7 @@ fn texel(rgba: [u8; 4]) -> SceneTexture {
         width: 1,
         height: 1,
         mips: 1,
-        bytes: Box::new(rgba),
+        bytes: rgba.into(),
     }
 }
 

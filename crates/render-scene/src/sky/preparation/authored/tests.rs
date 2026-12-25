@@ -19,7 +19,7 @@ fn cube() -> SceneSpecularCube {
             bytes.extend(vec![face * 16 + mip; count]);
         }
     }
-    SceneSpecularCube::new(8, bytes.into_boxed_slice()).unwrap()
+    SceneSpecularCube::new(8, bytes.into()).unwrap()
 }
 #[test]
 fn authored_cube_budget_and_publication_fail_before_binding() {

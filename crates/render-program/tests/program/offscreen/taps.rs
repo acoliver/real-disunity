@@ -118,7 +118,7 @@ fn a_tap_after_a_record_that_draws_nothing_is_a_named_refusal() {
         1,
         Record::Globals(Arc::new(GlobalState {
             values: layer(&[]),
-            keywords: Vec::new(),
+            ..GlobalState::default()
         })),
     );
     let run = run_tapped(&mut rig, &frame, &[1]);

@@ -246,7 +246,7 @@ impl GameFeatureFactory for MipGame {
         self.out
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![
             TargetDeclaration::new(
                 self.out,

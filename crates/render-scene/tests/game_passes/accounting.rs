@@ -90,7 +90,7 @@ impl GameFeatureFactory for Ledger {
         "ledger"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         let mut targets = vec![
             declaration(
                 "ledger",

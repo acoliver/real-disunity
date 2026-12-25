@@ -51,7 +51,7 @@ impl GameFeatureFactory for Counting {
     fn name(&self) -> &'static str {
         "counting game"
     }
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![
             TargetDeclaration::new(
                 "game lookup",

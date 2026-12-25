@@ -239,7 +239,7 @@ impl GameFeatureFactory for LentGame {
         OUT
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![
             TargetDeclaration::new(OUT, wgpu::TextureFormat::Rgba8Unorm, TargetExtent::Frame)
                 .with_usage(wgpu::TextureUsages::COPY_SRC),

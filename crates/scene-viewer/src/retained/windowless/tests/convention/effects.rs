@@ -103,7 +103,7 @@ fn effect_scene() -> RenderScene {
         width: 1,
         height: 1,
         mips: 1,
-        bytes: vec![0, 26, 0, 255].into_boxed_slice(),
+        bytes: vec![0, 26, 0, 255].into(),
     };
     let object = SceneObject::new(
         *base.geometry().objects()[0].transform(),

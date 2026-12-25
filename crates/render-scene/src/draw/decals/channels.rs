@@ -120,7 +120,7 @@ impl ChannelPlan {
 }
 
 impl Channel {
-    fn handle(self, material: &SceneMaterial) -> Option<TextureHandle> {
+    pub fn handle(self, material: &SceneMaterial) -> Option<TextureHandle> {
         match self {
             Self::Albedo => Some(material.albedo()),
             Self::Normal => material.normal(),

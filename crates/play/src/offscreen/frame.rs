@@ -380,7 +380,11 @@ impl<'a> Mapper<'a> {
         let mut textures = Textures::with_render(render_textures, textures);
         let (mut frame, placements) = storage.begin(snapshot, available);
         storage.renderer_ids.begin(&snapshot.renderers);
-        let (reflection, rebuilt) = storage.globals.resolve(snapshot, settings, &mut textures);
+        let global_revision = storage.next_revision();
+        let (reflection, rebuilt) =
+            storage
+                .globals
+                .resolve(snapshot, settings, &mut textures, global_revision);
         #[cfg(not(test))]
         let _ = rebuilt;
         frame.globals = Arc::clone(storage.globals.state());

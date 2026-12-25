@@ -36,7 +36,7 @@ pub fn scene_textures(
             width: image.width,
             height: image.height,
             mips: 1,
-            bytes: image.rgba8.into_boxed_slice(),
+            bytes: image.rgba8.into(),
         };
         let sampler = TextureSampler {
             filter: match planned.filter {
@@ -351,7 +351,7 @@ fn rgba_levels(texture: &PlayerTexture) -> Result<SceneTexture, PlayerTextureErr
         width: texture.width,
         height: texture.height,
         mips: u32::try_from(chain.len()).unwrap_or(u32::MAX),
-        bytes: bytes.into_boxed_slice(),
+        bytes: bytes.into(),
     })
 }
 
@@ -410,6 +410,6 @@ fn block(
             base,
             &payload,
         )
-        .into_boxed_slice(),
+        .into(),
     })
 }

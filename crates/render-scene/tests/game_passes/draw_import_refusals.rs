@@ -68,7 +68,7 @@ impl GameFeatureFactory for ImportGame {
     fn name(&self) -> &'static str {
         shared::FEATURE
     }
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         vec![shared::target_declaration()]
     }
     fn build(&self, build: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {

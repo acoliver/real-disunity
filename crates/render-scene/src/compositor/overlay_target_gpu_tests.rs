@@ -251,7 +251,7 @@ fn ui_image_gamma_applies_before_srgb_target_encoding() {
         width: 1,
         height: 1,
         mips: 1,
-        bytes: vec![value, value, value, 255].into_boxed_slice(),
+        bytes: vec![value, value, value, 255].into(),
     }
     .with_sampler(sampler());
     let textures = BTreeMap::from([(44, std::sync::Arc::new(texture))]);

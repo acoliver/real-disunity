@@ -25,7 +25,7 @@ fn mapped_scene() -> RenderScene {
         width: 1,
         height: 1,
         mips: 1,
-        bytes: vec![191, 159, 255, 255].into_boxed_slice(),
+        bytes: vec![191, 159, 255, 255].into(),
     });
     let material = SceneMaterial::new(SceneMaterialParts {
         albedo: TextureHandle::from_raw(0),

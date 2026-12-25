@@ -205,7 +205,7 @@ impl GameFeatureFactory for StripGame {
         self.knobs.lock().unwrap().replaces
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         NAMES
             .into_iter()
             .zip(FORMATS)

@@ -660,8 +660,8 @@ Nothing in this section is drawn: the renderer receives no texture, shader or ma
   It also keeps the serialized `file` and `path_id` of its object, and the world's shader carries them so a host can read its programs; a shader made by name alone has no source.
   Every reference to one name is one object; a second declaration of a name that disagrees with the first keeps the first and is noted in the resource database's or the scene's differences.
   A shader whose object did not decode binds null in a field and throws `InvalidOperationException` naming the cause when loaded.
-  There are no shader programs, so a shader nothing declared and an unset `maximumLOD` throw `NotSupportedException` for `passCount`, `subshaderCount` and `renderQueue` (the two built-in sprite shaders declare queue 3000), and so do `keywordSpace`, `GetDependency`, `FindPassTagValue`, `FindSubshaderTagValue` and the `GetProperty...` members.
-  `GlobalKeyword` works; `LocalKeyword` holds a name and `LocalKeywordSpace` members throw `NotSupportedException`.
+  There are no shader programs, so a shader nothing declared and an unset `maximumLOD` throw `NotSupportedException` for `passCount`, `subshaderCount` and `renderQueue` (the two built-in sprite shaders declare queue 3000), and so do `GetDependency`, `FindPassTagValue`, `FindSubshaderTagValue` and the `GetProperty...` members.
+  `GlobalKeyword` works; `LocalKeyword` holds a name. `Shader.keywordSpace` lists the keywords the shader's plan declares, in order, and throws `NotSupportedException` for a shader whose keywords are unknown.
 - `MaterialPropertyBlock`: Stores typed properties (the same `Set`, `Get`, `Has` and `Add` forms as `Material`) and `Clear`; a block given to `Renderer.SetPropertyBlock` for all materials is copied into the world as that renderer's property block, and one given for a material index below 64 as the block of that slot.
   `CopySHCoefficientArraysFrom` and `CopyProbeOcclusionArrayFrom` throw `NotSupportedException`.
   `SphericalHarmonicsL2` stores coefficients, and `AddAmbientLight`, `AddDirectionalLight` and `Evaluate` throw `NotSupportedException`.

@@ -92,7 +92,7 @@ internal static class PlayerMaterialTests
         File.WriteAllText(Path.Combine(directory, "rock.json"), ScenePlan([], new JsonArray(PlannedObject(Renderer(2, null, 4)))).ToJsonString());
         var assets = new JsonArray
         {
-            new JsonObject { ["type"] = "Shader", ["name"] = LitShader, ["render_queue"] = 3000, ["pass_count"] = 2, ["pass_names"] = new JsonArray("", ""), ["subshader_count"] = 1, ["tags"] = new JsonArray(), ["fallback"] = "" },
+            new JsonObject { ["type"] = "Shader", ["name"] = LitShader, ["render_queue"] = 3000, ["pass_count"] = 2, ["keyword_names"] = new JsonArray(), ["pass_names"] = new JsonArray("", ""), ["subshader_count"] = 1, ["tags"] = new JsonArray(), ["fallback"] = "" },
             new JsonObject
             {
                 ["type"] = "Texture2D", ["name"] = "Albedo", ["width"] = 8, ["height"] = 8, ["format"] = 4, ["mip_count"] = 1, ["readable"] = true,
@@ -201,7 +201,7 @@ internal static class PlayerMaterialTests
 
     private static void ScenePlansBuildTheirMaterials()
     {
-        var shader = new JsonObject { ["type"] = "Shader", ["name"] = "Test/PlayerMaterials/SceneLit", ["render_queue"] = 2000, ["pass_count"] = 1, ["pass_names"] = new JsonArray(""), ["subshader_count"] = 1, ["tags"] = new JsonArray(), ["fallback"] = "" };
+        var shader = new JsonObject { ["type"] = "Shader", ["name"] = "Test/PlayerMaterials/SceneLit", ["render_queue"] = 2000, ["pass_count"] = 1, ["keyword_names"] = new JsonArray(), ["pass_names"] = new JsonArray(""), ["subshader_count"] = 1, ["tags"] = new JsonArray(), ["fallback"] = "" };
         var material = Lit(0, null);
         material["textures"] = new JsonArray(Slot("_MainTex", null));
         var scripted = new JsonObject

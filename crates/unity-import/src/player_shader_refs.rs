@@ -48,6 +48,7 @@ pub(crate) struct ShaderDecl {
     /// The names of the first sub-shader's passes in order, the empty string for a pass with
     /// none; as many as `pass_count`.
     pub(crate) pass_names: Vec<String>,
+    pub(crate) keyword_names: Vec<String>,
     pub(crate) subshader_count: usize,
     /// The first sub-shader's tags in declared order, empty for a shader with no sub-shader.
     pub(crate) tags: Vec<(String, String)>,
@@ -70,6 +71,7 @@ impl ShaderDecl {
             render_queue: self.render_queue,
             pass_count: self.pass_count,
             pass_names: self.pass_names,
+            keyword_names: self.keyword_names,
             subshader_count: self.subshader_count,
             tags: self.tags,
             fallback: self.fallback,
@@ -167,6 +169,7 @@ pub(crate) fn decode_shader(
         render_queue: queue,
         pass_count: pass_names.len(),
         pass_names,
+        keyword_names: shader.parsed.keyword_names,
         subshader_count: shader.parsed.sub_shaders.len(),
         tags,
         fallback: shader.parsed.fallback,

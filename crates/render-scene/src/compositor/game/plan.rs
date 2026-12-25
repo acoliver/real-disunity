@@ -68,6 +68,8 @@ pub struct GamePassSpec {
     /// How the pass attaches the frame's depth, and whether it also samples it
     /// ([`DepthAccess::ReadOnlySampled`]). `None` attaches no depth.
     pub depth: Option<DepthAccess>,
+    /// A declared depth target that replaces the source pass's depth.
+    pub depth_target: Option<(ResourceRef, DepthAccess)>,
     /// Layers of declared targets the pass samples. A read of a layer is a read of every mip of
     /// it, which the target's sampled view covers. Each mip must be written by an earlier pass or
     /// the preparation of the frame, or hold kept contents; a read of a mip nothing writes is
@@ -98,6 +100,7 @@ impl GamePassSpec {
             occurrence,
             colors: Vec::new(),
             depth: None,
+            depth_target: None,
             reads: Vec::new(),
             mip_reads: Vec::new(),
             frame_reads: Vec::new(),
@@ -118,6 +121,19 @@ impl GamePassSpec {
     #[must_use]
     pub fn with_depth(mut self, depth: DepthAccess) -> Self {
         self.depth = Some(depth);
+        self.depth_target = None;
+        self
+    }
+
+    /// Attaches a declared depth target instead of the source pass's depth.
+    ///
+    /// The first pass of a frame that attaches it with [`DepthAccess::ReadWrite`] clears it to
+    /// 1.0; a later one loads what earlier passes wrote. The read-only accesses always load. Its
+    /// size and sample count must match the pass's colour outputs, prepass products excepted.
+    #[must_use]
+    pub fn with_depth_target(mut self, resource: ResourceRef, access: DepthAccess) -> Self {
+        self.depth = None;
+        self.depth_target = Some((resource, access));
         self
     }
 
@@ -201,10 +217,12 @@ impl GameTargets {
     /// # Errors
     /// [`FrameError::MissingPass`] when the scene Opaque entry is absent or ambiguous
     /// (no depth prepass at [`GamePlace::AfterDepthPrepass`]),
-    /// [`FrameError::AttachmentContract`] for a pass with no attachment or when stock mesh
-    /// alpha and `Opaque#0` name different colour or depth resources,
+    /// [`FrameError::AttachmentContract`] for a pass with no attachment, when stock mesh alpha
+    /// and `Opaque#0` name different colour or depth resources, or when a named depth differs
+    /// in size or sample count from a non-prepass colour output,
     /// [`FrameError::AttachmentView`] for a target or layer that is not declared, a copy target
-    /// written as a colour output or a prepass product the frame lacks,
+    /// written as a colour output, a prepass product the frame lacks, or a named depth that is
+    /// not declared or does not use a depth format,
     /// [`FrameError::AttachmentHazard`] for a target that shares its name with another
     /// attachment of the frame or a pass that writes the frame's depth and samples it, and
     /// [`FrameError::UnsupportedEffect`] for a pass planned by the wrong feature, a prepass
@@ -242,10 +260,10 @@ impl GameTargets {
         // products themselves: they carry the prepass's own extents, and the prepass itself
         // opens with them (see `prefix_tests`). A non-prepass output of a different size
         // beside them is still refused.
-        let mut non_prepass: Vec<&AttachmentDeclaration> = Vec::new();
-        for (output, color) in spec.colors.iter().zip(colors.iter()) {
+        let mut non_prepass = Vec::new();
+        for (output, color) in spec.colors.iter().zip(&colors) {
             if !matches!(output, ColorOutput::Prepass(_)) {
-                non_prepass.push(color);
+                non_prepass.push(color.clone());
             }
         }
         if non_prepass.len() > 1
@@ -258,10 +276,31 @@ impl GameTargets {
         let mut colors = colors.into_iter();
         pass.color = colors.next();
         pass.additional_colors = colors.collect();
-        let depth = spec
-            .depth
-            .map(|access| depth_attachment(spec, access, source))
-            .transpose()?;
+        let depth = if let Some((resource, access)) = spec.depth_target {
+            let view = self.view(resource)?;
+            if !view.format().is_depth_stencil_format()
+                || !view
+                    .texture()
+                    .usage()
+                    .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+            {
+                return Err(FrameError::AttachmentView(resource));
+            }
+            added.push(view.clone());
+            Some(target_depth_attachment(resource, access, &view))
+        } else {
+            spec.depth
+                .map(|access| depth_attachment(spec, access, source))
+                .transpose()?
+        };
+        if spec.depth_target.is_some()
+            && let Some(depth) = depth.as_ref()
+            && non_prepass
+                .iter()
+                .any(|color| depth.size != color.size || depth.samples != color.samples)
+        {
+            return Err(FrameError::AttachmentContract(spec.entry()));
+        }
         let sampled_depth = sampled_depth(spec, depth.as_ref())?;
         pass.depth = depth;
         let mut reads = self.subresource_reads(&spec.reads, &spec.mip_reads);
@@ -439,6 +478,26 @@ fn depth_attachment(
     })
 }
 
+fn target_depth_attachment(
+    resource: ResourceRef,
+    access: DepthAccess,
+    view: &AttachmentView,
+) -> AttachmentDeclaration {
+    let load = match access {
+        DepthAccess::ReadWrite => AttachmentLoad::ClearDepth(1.0),
+        DepthAccess::ReadOnly | DepthAccess::ReadOnlySampled => AttachmentLoad::Load,
+    };
+    AttachmentDeclaration {
+        resource,
+        format: view.format(),
+        size: view.size(),
+        samples: 1,
+        load,
+        store: wgpu::StoreOp::Store,
+        read_only: access != DepthAccess::ReadWrite,
+    }
+}
+
 /// The depth `spec`'s pass samples in the same pass it attaches `depth`: the depth itself for
 /// [`DepthAccess::ReadOnlySampled`], nothing otherwise.
 ///
@@ -455,7 +514,8 @@ fn sampled_depth(
     if !depth.read_only && spec.frame_reads.contains(&depth.resource) {
         return Err(FrameError::AttachmentHazard(depth.resource));
     }
-    Ok((spec.depth == Some(DepthAccess::ReadOnlySampled)).then_some(depth.resource))
+    let access = spec.depth_target.map(|(_, access)| access).or(spec.depth);
+    Ok((access == Some(DepthAccess::ReadOnlySampled)).then_some(depth.resource))
 }
 
 /// Whether the frame's depth prepass writes the depth Opaque draws with, whether Opaque then

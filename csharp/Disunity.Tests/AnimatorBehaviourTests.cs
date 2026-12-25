@@ -95,7 +95,7 @@ internal static class AnimatorBehaviourTests
         animator.Play("Walk");
         DisunityHost.Step(0.1f);
         Expect.Sequence(new[] { "enter:Idle", "update:Idle", "exit:Idle", "enter:Walk" }, Events, "state change exits then enters");
-        Expect.Equal("Walk", enterWalk.LastClip, "enter sees current state's clip");
+        Expect.Equal("Walk", animator.GetBehaviours<Recorder>()[1].LastClip, "enter sees current state's clip");
     }
 
     private static void CopiesArePerAnimatorAndClone()

@@ -66,15 +66,15 @@ pub(crate) enum Task {
     Physics,
     /// After `Update`'s delayed tasks and before `LateUpdate`: animators write their poses.
     Animate,
-    /// The delayed-tasks identity receives FixedUpdate after animator evaluation, before
-    /// scripts' LateUpdate.
+    /// The delayed-tasks identity receives `FixedUpdate` after animator evaluation, before
+    /// scripts' `LateUpdate`.
     AnimatorBehaviours,
     Contacts,
     /// The input time the dynamic projection covers.
     Dynamic(TimeSpan),
     Coroutines(CoroutinePhase),
     /// Unity's delayed tasks after `Update` coroutines: work posted to the main thread's
-    /// synchronization context runs here; the same identity receives FixedUpdate after Animate.
+    /// synchronization context runs here; the same identity receives `FixedUpdate` after Animate.
     DelayedTasks,
     /// After `LateUpdate` and before the frame is drawn, the same host identity gets
     /// `LateUpdate`, where Unity raises the canvas events that build UI for the frame.

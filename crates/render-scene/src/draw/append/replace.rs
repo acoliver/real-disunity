@@ -304,8 +304,9 @@ impl SceneGpu {
         {
             return Err(needs_rebuild("texture", index, "it is not resident"));
         }
-        for edit in &replacements.mesh_edits {
+        for (edit, mesh) in replacements.mesh_edits.iter().zip(&replacements.meshes) {
             self.admit_mesh(edit)?;
+            self.validate_mesh_replacement_groups(edit.index, mesh)?;
         }
         self.admit_placements(&replacements.mesh_edits)
     }

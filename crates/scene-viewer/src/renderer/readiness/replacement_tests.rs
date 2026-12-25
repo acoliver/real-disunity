@@ -10,6 +10,67 @@ use worldrunner_render_scene::compositor::{
 use worldrunner_render_scene::draw::DeferredRoute;
 
 #[test]
+fn a_superseded_candidate_registration_does_not_match_the_next_front() {
+    assert!(!super::super::registration_matches(7, Some(8)));
+    assert!(!super::super::registration_matches(7, None));
+    assert!(super::super::registration_matches(8, Some(8)));
+}
+
+struct FrameTarget;
+
+impl GameFeatureFactory for FrameTarget {
+    fn name(&self) -> &'static str {
+        "replacement route target"
+    }
+
+    fn targets(&self) -> Vec<TargetDeclaration> {
+        vec![TargetDeclaration::new(
+            "borrowed replacement target",
+            wgpu::TextureFormat::Rgba8Unorm,
+            TargetExtent::Frame,
+        )]
+    }
+
+    fn build(&self, _: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
+        Ok(Box::new(crate::presentation::game_tests::Nothing))
+    }
+}
+
+#[test]
+fn a_replacement_counts_the_generation_it_builds() {
+    let limits = wgpu::Limits::default();
+    let settings = RendererConfiguration::new(
+        [1920, 1080],
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        worldrunner_render_post::ToneMap::Clamp,
+    );
+    let generation = settings.allocations().validate(&limits).unwrap();
+    assert!(
+        generation >= 1920 * 1080 * 4,
+        "the frame targets are counted"
+    );
+    assert_eq!(replacement_beside(&settings, None, &limits), generation);
+}
+
+#[test]
+fn a_replacement_excludes_a_game_target_borrowed_from_its_route() {
+    let limits = wgpu::Limits::default();
+    let mut settings = RendererConfiguration::new(
+        [1920, 1080],
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        worldrunner_render_post::ToneMap::Clamp,
+    );
+    let name = "borrowed replacement target";
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    settings.game_passes = GamePasses::new().with(Arc::new(FrameTarget));
+    let (slot, route) = DeferredRoute::new(vec![(name, format)]).shared_slot();
+    let _slot = slot;
+    let with_route = replacement_beside(&settings, Some(&route), &limits);
+    let without_route = replacement_beside(&settings, None, &limits);
+    assert_eq!(without_route - with_route, 1920 * 1080 * 4);
+}
+
+#[test]
 fn renderer_configuration_validation_uses_route_depth_declarations() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let context =
@@ -50,20 +111,4 @@ impl GameFeatureFactory for RouteDepthTarget {
     fn build(&self, _: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
         Ok(Box::new(crate::presentation::game_tests::Nothing))
     }
-}
-
-#[test]
-fn a_replacement_counts_the_generation_it_builds() {
-    let limits = wgpu::Limits::default();
-    let settings = RendererConfiguration::new(
-        [1920, 1080],
-        wgpu::TextureFormat::Rgba8UnormSrgb,
-        worldrunner_render_post::ToneMap::Clamp,
-    );
-    let generation = settings.allocations().validate(&limits).unwrap();
-    assert!(
-        generation >= 1920 * 1080 * 4,
-        "the frame targets are counted"
-    );
-    assert_eq!(replacement_beside(&settings, &limits), generation);
 }

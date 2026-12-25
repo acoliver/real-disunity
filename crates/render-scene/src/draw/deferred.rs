@@ -553,8 +553,26 @@ impl super::SceneGpu {
         Ok(())
     }
 
-    /// Prepares the game pipelines the G-buffer pass draws with, for the camera's `pipelines`,
-    /// when the scene has a deferred route.
+    /// Prepares every registered group's G-buffer pipeline before the pass opens.
+    ///
+    /// # Errors
+    /// Returns a feature-preparation error when a group's pipeline cannot be prepared.
+    pub(crate) fn prepare_gbuffer_groups(
+        &self,
+        pipelines: &crate::renderer::ScenePipelines,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        let Some(deferred) = &self.deferred else {
+            return Ok(());
+        };
+        let context = pipelines.object_context().gbuffer(&deferred.formats());
+        super::object_runtime::declared_groups::prepare_registered_group_pipelines(
+            &self.objects,
+            &context,
+            &self.instances.pipelines,
+        )
+    }
+
+    /// Prepares the game pipelines the G-buffer pass draws with before the pass opens.
     ///
     /// # Errors
     /// Fails when the runtime refuses a game's program, set or pipeline.

@@ -51,25 +51,38 @@ impl Streaming {
             recipes: true,
             game: candidate.game.clone(),
         };
+        if self
+            .replacement_registration
+            .as_ref()
+            .is_none_or(|(generation, _, _)| {
+                !super::registration_matches(*generation, Some(front.generation))
+            })
+        {
+            let (declared, route) = environment::Declared::register(context, &candidate.game)?;
+            self.replacement_registration = Some((front.generation, declared, route));
+        }
+        let route = self
+            .replacement_registration
+            .as_ref()
+            .and_then(|(_, _, route)| route.clone());
         let plan = PresentationPlan::new(
             context,
             presentation.output_format(),
             [extents.render, extents.surface],
             candidate.frame.frame_profile,
             scene.effects(),
-            &policy,
+            (&policy, route.as_ref()),
             overlay.is_some_and(|overlay| overlay.needs_depth()),
         )?;
-        let beside = replacement_beside(&plan.settings, &context.device().limits());
+        plan.settings.validate(context, route.as_ref())?;
+        let beside = replacement_beside(&plan.settings, route.as_ref(), &context.device().limits());
         if !self.advance_preparation(context, None, (presentation, beside), front)?
             || host.publication_blocked()
         {
             return Ok(());
         }
         let pending = self.preparing.as_mut().expect("prepared scene replacement");
-        // The prepared scene holds the route whose depth the game may declare.
         let route = pending.resident.scene_mut().route_handle();
-        plan.settings.validate(context, route.as_ref())?;
         let bindings = stage_scene(context, pending, host, &plan)?;
         let handles = front
             .ids
@@ -101,6 +114,7 @@ impl Streaming {
         self.profile = candidate.frame.frame_profile;
         self.shadow_policy = None;
         self.tiers.chosen = pending.chosen;
+        self.replacement_registration = None;
         host.publish_front();
         Ok(())
     }
@@ -146,9 +160,13 @@ fn stage_scene(
 /// store). A plan past the device limits fills it.
 fn replacement_beside(
     settings: &worldrunner_render_scene::compositor::RendererConfiguration,
+    route: Option<&worldrunner_render_scene::compositor::RouteHandle>,
     limits: &wgpu::Limits,
 ) -> u64 {
-    settings.allocations().validate(limits).unwrap_or(u64::MAX)
+    match settings.allocations_with_route(route) {
+        Ok(allocations) => allocations.validate(limits).unwrap_or(u64::MAX),
+        Err(_) => u64::MAX,
+    }
 }
 
 #[cfg(test)]

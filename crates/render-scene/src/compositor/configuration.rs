@@ -93,6 +93,16 @@ impl RendererConfiguration {
     pub fn allocations(&self) -> AllocationSet {
         self.allocations_after(None, &[])
     }
+    /// Inventory allocations after excluding game targets borrowed from a deferred route.
+    pub fn allocations_with_route(
+        &self,
+        route: Option<&crate::compositor::RouteHandle>,
+    ) -> Result<AllocationSet, PostError> {
+        let borrowed = self
+            .game_passes
+            .route_targets(route.map_or(&[], |handle| handle.targets()))?;
+        Ok(self.allocations_after(None, &borrowed))
+    }
     /// The inventory of one generation when it replaces the one whose game targets are `previous`.
     fn allocations_after(
         &self,

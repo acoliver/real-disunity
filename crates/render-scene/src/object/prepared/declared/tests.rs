@@ -13,6 +13,7 @@ use worldrunner_render_program::module::{StageKind, StageModule, StageSource};
 fn position_format() -> DeclaredVertexFormat {
     DeclaredVertexFormat {
         name: "position".into(),
+        skinned: false,
         stride: 12,
         attributes: vec![DeclaredAttribute {
             location: 0,
@@ -153,13 +154,13 @@ fn declared_imports_invalidate_on_replacement() {
 }
 
 #[test]
-fn declared_missing_skin_is_refused_by_name() {
+fn declared_skin_palette_import_without_poses_is_refused_by_name() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let (mut objects, device, census) = fixture();
     let mut imports = GameMaterialImports::default();
     imports.insert(
         EngineSemantic::named("game.skin"),
-        GameImportSource::ResidentSkinPalette(worldrunner_render_plan::SkinPoseHandle::from_raw(3)),
+        GameImportSource::ResidentSkinPalette,
     );
     let program = GameMaterialProgram::new(0, stages()).with_imports(1, imports);
     let mut programs = GameMaterialPrograms::default();
@@ -169,7 +170,10 @@ fn declared_missing_skin_is_refused_by_name() {
         .unwrap_err();
     let message = error.to_string();
     assert!(message.contains("game.skin"), "{message}");
-    assert!(message.contains('3'), "{message}");
+    assert!(
+        message.contains("requires a scene with skin poses"),
+        "{message}"
+    );
 }
 
 fn input_program() -> GameMaterialProgram {
@@ -556,20 +560,25 @@ fn declared_duplicate_frame_constant_index_is_refused_before_allocation() {
 }
 
 #[test]
-fn declared_skin_import_refusal_says_unsupported() {
+fn declared_skin_palette_import_resolves_when_scene_has_poses() {
     let _session = crate::test_support::SceneTestSession::acquire();
-    let (mut objects, device, census) = fixture();
-    let mut imports = GameMaterialImports::default();
-    imports.insert(
-        EngineSemantic::named("game.skin"),
-        GameImportSource::ResidentSkinPalette(worldrunner_render_plan::SkinPoseHandle::from_raw(0)),
-    );
-    let mut programs = GameMaterialPrograms::default();
-    programs.register(GameMaterialProgram::new(0, stages()).with_imports(1, imports));
-    let error = objects
-        .set_game_programs(&programs, &device, &census, &[])
-        .unwrap_err();
-    assert!(error.to_string().contains("unsupported"), "{error}");
+    let (_objects, device, _census) = fixture();
+    let palette = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("test skin palette"),
+        size: 48,
+        usage: wgpu::BufferUsages::STORAGE,
+        mapped_at_creation: false,
+    });
+    let resource = imports::resolve_import(
+        0,
+        &EngineSemantic::named("game.skin"),
+        GameImportSource::ResidentSkinPalette,
+        &[],
+        None,
+        Some(&palette),
+    )
+    .unwrap();
+    assert!(matches!(resource, ImportedResource::Buffer(buffer) if buffer == palette));
 }
 
 #[test]
@@ -634,3 +643,99 @@ fn declared_imports_with_equal_raw_indices_keep_distinct_resources() {
 mod range_update;
 mod records;
 mod refresh;
+#[test]
+fn prepare_declared_import_refresh_preserves_skin_palette_import() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().expect("test device");
+    let census = context.submission().census().clone();
+    let palette = census
+        .create_buffer(
+            context.device(),
+            "refresh skin palette",
+            worldrunner_render_gpu::census::ResourceClass::Instance,
+            &wgpu::BufferDescriptor {
+                label: Some("refresh skin palette"),
+                size: 48,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            },
+        )
+        .unwrap();
+    let empty = worldrunner_render_plan::RenderScene::new(worldrunner_render_plan::SceneParts {
+        resources: worldrunner_render_plan::SceneResources::new(Vec::new(), Vec::new()).unwrap(),
+        geometry: worldrunner_render_plan::SceneGeometry::new(Vec::new(), Vec::new()).unwrap(),
+        terrain: None,
+        effects: None,
+    })
+    .unwrap();
+    let unpack = DeclaredUnpack::new(context.device(), &census, &empty).unwrap();
+    let mut objects = PreparedObjects::new(context.submission().clone(), Vec::new(), Some(palette))
+        .declaring(&[position_format()], unpack);
+    let semantic = EngineSemantic::named("game.skin_palette");
+    let mut imports = GameMaterialImports::default();
+    imports.insert(semantic.clone(), GameImportSource::ResidentSkinPalette);
+    let mut programs = GameMaterialPrograms::default();
+    programs.register(GameMaterialProgram::new(0, stages()).with_imports(1, imports));
+    objects
+        .set_game_programs(&programs, context.device(), &census, &[])
+        .unwrap();
+    let refresh = objects.prepare_declared_import_refresh(&[]).unwrap();
+    assert_eq!(refresh.resolutions.len(), 1);
+    assert_eq!(refresh.resolutions[0].semantic, "game.skin_palette");
+}
+
+#[test]
+fn skinned_declared_pipeline_refuses_velocity_context() {
+    use crate::renderer::{ScenePipelineOptions, ScenePipelines};
+    use worldrunner_render_plan::{AttributeFormat, DeclaredAttribute};
+
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let gpu = GpuContext::shared_for_test().expect("test device");
+    let census = gpu.submission().census().clone();
+    let pipelines = ScenePipelines::new(
+        gpu.device(),
+        ScenePipelineOptions {
+            taa_velocity: true,
+            ..ScenePipelineOptions::new(wgpu::TextureFormat::Rgba16Float, 1)
+        },
+    )
+    .expect("velocity pipelines are supported");
+    let format = DeclaredVertexFormat {
+        name: "skinned-position".into(),
+        skinned: true,
+        stride: 12,
+        attributes: vec![DeclaredAttribute {
+            location: 0,
+            offset: 0,
+            format: AttributeFormat::Float32x3,
+        }],
+    };
+    let empty = worldrunner_render_plan::RenderScene::new(worldrunner_render_plan::SceneParts {
+        resources: worldrunner_render_plan::SceneResources::new(Vec::new(), Vec::new())
+            .expect("empty resources"),
+        geometry: worldrunner_render_plan::SceneGeometry::new(Vec::new(), Vec::new())
+            .expect("empty geometry"),
+        terrain: None,
+        effects: None,
+    })
+    .expect("empty scene");
+    let unpack = DeclaredUnpack::new(gpu.device(), &census, &empty).expect("unpack");
+    let mut objects = PreparedObjects::new(gpu.submission().clone(), Vec::new(), None)
+        .declaring(&[format], unpack);
+    let mut programs = GameMaterialPrograms::default();
+    programs.register(GameMaterialProgram::new(0, stages()));
+    objects
+        .set_game_programs(&programs, gpu.device(), &census, &[])
+        .expect("the declared program registers");
+
+    let refused = objects.declared_pipeline(pipelines.object_context(), 0, 1, 0);
+    assert!(
+        matches!(
+            &refused,
+            Err(worldrunner_render_program::error::ProgramError::UnsupportedState { what })
+                if what.contains("skinned geometry")
+        ),
+        "a velocity context refuses a skinned declared pipeline: {:?}",
+        refused.as_ref().err()
+    );
+}

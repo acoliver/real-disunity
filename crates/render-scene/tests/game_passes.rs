@@ -43,6 +43,8 @@ mod lent_chunk;
 mod lent_engine;
 #[path = "game_passes/lent_prefix.rs"]
 mod lent_prefix;
+#[path = "game_passes/lent_skinned.rs"]
+mod lent_skinned;
 #[path = "game_passes/lent_terrain.rs"]
 mod lent_terrain;
 #[path = "game_passes/lent_terrain_budget.rs"]

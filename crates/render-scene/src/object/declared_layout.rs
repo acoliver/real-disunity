@@ -16,6 +16,13 @@ pub(super) fn declared_layout(
     format: &DeclaredVertexFormat,
     streams: &InstanceStreams,
 ) -> Result<VertexLayoutSpec, StreamLayoutFault> {
+    if format.skinned && matches!(streams, InstanceStreams::Records(_)) {
+        return Err(StreamLayoutFault {
+            field: "instance streams".into(),
+            reason: "skinned declared formats require engine instance streams for skin descriptors"
+                .into(),
+        });
+    }
     let mut locations = BTreeSet::new();
     let mut buffers = vec![VertexBufferSpec {
         stride: u64::from(format.stride),
@@ -30,27 +37,7 @@ pub(super) fn declared_layout(
             })
             .collect(),
     }];
-    if !format.stride.is_multiple_of(4) {
-        return Err(StreamLayoutFault {
-            field: "vertex stride".into(),
-            reason: format!("stride {} is not a multiple of four", format.stride),
-        });
-    }
-    for attribute in &format.attributes {
-        add_location(&mut locations, attribute.location, &format.name)?;
-        let size = vertex_format(attribute.format).size();
-        let alignment = 4_u64.min(size);
-        if !u64::from(attribute.offset).is_multiple_of(alignment)
-            || u64::from(attribute.offset)
-                .checked_add(size)
-                .is_none_or(|end| end > u64::from(format.stride))
-        {
-            return Err(StreamLayoutFault {
-                field: format!("{} at location {}", format.name, attribute.location),
-                reason: "offset is misaligned or extends past stride".into(),
-            });
-        }
-    }
+    validate_vertex_attributes(format, &mut locations)?;
     if matches!(
         streams,
         InstanceStreams::Engine | InstanceStreams::EngineAndRecords(_)
@@ -65,11 +52,50 @@ pub(super) fn declared_layout(
             attributes: engine.to_vec(),
         });
     }
+    if format.skinned {
+        let skin = crate::skinning::skin_instance_attributes();
+        for item in &skin {
+            add_location(&mut locations, item.shader_location, "skin instance")?;
+        }
+        buffers.push(VertexBufferSpec {
+            stride: crate::skinning::SKIN_INSTANCE_BYTES as u64,
+            step: wgpu::VertexStepMode::Instance,
+            attributes: skin.to_vec(),
+        });
+    }
     if let InstanceStreams::Records(records) | InstanceStreams::EngineAndRecords(records) = streams
     {
         record_buffer(records, &mut locations, &mut buffers)?;
     }
     Ok(VertexLayoutSpec::new(buffers))
+}
+
+fn validate_vertex_attributes(
+    format: &DeclaredVertexFormat,
+    locations: &mut BTreeSet<u32>,
+) -> Result<(), StreamLayoutFault> {
+    if !format.stride.is_multiple_of(4) {
+        return Err(StreamLayoutFault {
+            field: "vertex stride".into(),
+            reason: format!("stride {} is not a multiple of four", format.stride),
+        });
+    }
+    for attribute in &format.attributes {
+        add_location(locations, attribute.location, &format.name)?;
+        let size = vertex_format(attribute.format).size();
+        let alignment = 4_u64.min(size);
+        if !u64::from(attribute.offset).is_multiple_of(alignment)
+            || u64::from(attribute.offset)
+                .checked_add(size)
+                .is_none_or(|end| end > u64::from(format.stride))
+        {
+            return Err(StreamLayoutFault {
+                field: format!("{} at location {}", format.name, attribute.location),
+                reason: "offset is misaligned or extends past stride".into(),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn add_location(
@@ -135,7 +161,7 @@ fn record_buffer(
     Ok(())
 }
 
-fn vertex_format(format: AttributeFormat) -> wgpu::VertexFormat {
+pub(crate) fn vertex_format(format: AttributeFormat) -> wgpu::VertexFormat {
     match format {
         AttributeFormat::Sint16x2 => wgpu::VertexFormat::Sint16x2,
         AttributeFormat::Sint16x4 => wgpu::VertexFormat::Sint16x4,
@@ -147,6 +173,7 @@ fn vertex_format(format: AttributeFormat) -> wgpu::VertexFormat {
         AttributeFormat::Float32x3 => wgpu::VertexFormat::Float32x3,
         AttributeFormat::Float32x4 => wgpu::VertexFormat::Float32x4,
         AttributeFormat::Uint32 => wgpu::VertexFormat::Uint32,
+        AttributeFormat::Uint32x2 => wgpu::VertexFormat::Uint32x2,
     }
 }
 
@@ -158,6 +185,7 @@ mod tests {
     fn format(location: u32) -> DeclaredVertexFormat {
         DeclaredVertexFormat {
             name: "game-position".into(),
+            skinned: false,
             stride: 12,
             attributes: vec![DeclaredAttribute {
                 location,

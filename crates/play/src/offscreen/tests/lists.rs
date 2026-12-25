@@ -335,6 +335,7 @@ fn list_mapping_records_opt_in_attribution_without_changing_draws() {
     let plain = map();
     assert_eq!(plain.report.renderer_list_calls, 0);
     assert_eq!(plain.report.renderer_list_ns, 0);
+    assert_eq!(plain.report.retained_drop_ns, 0);
 
     let profile = crate::update_timing::Profile::begin().unwrap();
     let adapted = map();

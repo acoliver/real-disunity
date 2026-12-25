@@ -67,6 +67,7 @@ fn quad() -> Geometry {
     geometry
 }
 
+/// The texture runs from +x to -x and from +z to -z.
 fn plane() -> Geometry {
     let mut geometry = Geometry::default();
     let side = PLANE_CELLS + 1;
@@ -77,7 +78,7 @@ fn plane() -> Geometry {
                 to_f32(z) / to_f32(PLANE_CELLS),
             );
             geometry.push_vertex(
-                [(u - 0.5) * 10.0, 0.0, (v - 0.5) * 10.0],
+                [(0.5 - u) * 10.0, 0.0, (0.5 - v) * 10.0],
                 [0.0, 1.0, 0.0],
                 [u, v],
             );
@@ -271,7 +272,7 @@ mod tests {
             hashes,
             [
                 8_935_613_717_360_584_390,
-                3_037_018_705_703_281_144,
+                14_469_404_882_587_347_704,
                 12_448_174_240_456_202_085,
                 2_683_722_045_078_068_778,
             ]

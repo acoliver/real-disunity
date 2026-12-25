@@ -48,21 +48,26 @@ impl GameScripts {
 
     /// The normalized chunks every script loaded into this state, which a restore generates
     /// code from. Host-only.
-    pub fn restore_sources(&self) -> Sources {
-        self.loader().lock().expect("loader").sources()
+    pub fn restore_sources(&self) -> Result<Sources, ScriptError> {
+        Ok(crate::error::lock(self.loader(), "loader")?.sources())
     }
 
     /// Lists every reason `restore_imported` would refuse `snapshot`, without restoring
     /// anything. The list is empty when nothing is refused up front.
-    pub fn check_imported(&self, snapshot: &Snapshot, permanents: &Permanents) -> Vec<Refusal> {
+    pub fn check_imported(
+        &self,
+        snapshot: &Snapshot,
+        permanents: &Permanents,
+    ) -> Result<Vec<Refusal>, ScriptError> {
         self.instructions().store(0, Ordering::Relaxed);
-        check_restore(
+        let sources = self.restore_sources()?;
+        Ok(check_restore(
             self.lua(),
             self.debug(),
             snapshot,
-            &self.restore_sources(),
+            &sources,
             permanents,
-        )
+        ))
     }
 
     /// Restores a snapshot made by `lua_resume::import` against the chunks loaded in this
@@ -80,24 +85,33 @@ impl GameScripts {
     ) -> Result<Restored, ScriptError> {
         let restored = self.restore_graph(snapshot, permanents)?;
         for (index, thread) in snapshot.captured.iter().zip(&restored.threads) {
-            if let Some(kind) = self.park_kind_of(snapshot, *index) {
-                self.note_parked(thread, &kind);
+            if let Some(kind) = self.park_kind_of(snapshot, *index)? {
+                self.note_parked(thread, &kind)?;
             }
         }
         Ok(restored)
     }
 
     /// The park kind of the native the top frame of thread `index` waits in.
-    fn park_kind_of(&self, snapshot: &Snapshot, index: usize) -> Option<String> {
+    fn park_kind_of(
+        &self,
+        snapshot: &Snapshot,
+        index: usize,
+    ) -> Result<Option<String>, ScriptError> {
         let Some(ThreadData::Suspended { frames }) = snapshot.threads.get(index) else {
-            return None;
+            return Ok(None);
         };
-        let Callee::Native(name) = &frames.last()?.pending else {
-            return None;
+        let Some(frame) = frames.last() else {
+            return Ok(None);
         };
-        let path = name.strip_prefix("native ")?;
-        let scheduler = self.scheduler().lock().expect("scheduler");
-        scheduler.parks.get(path).cloned()
+        let Callee::Native(name) = &frame.pending else {
+            return Ok(None);
+        };
+        let Some(path) = name.strip_prefix("native ") else {
+            return Ok(None);
+        };
+        let scheduler = crate::error::lock(self.scheduler(), "scheduler")?;
+        Ok(scheduler.parks.get(path).cloned())
     }
 }
 

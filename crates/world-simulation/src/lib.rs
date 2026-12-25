@@ -75,7 +75,7 @@ pub use mesh_renderer::{
     DrawnMaterial, MAX_RENDERER_MATERIALS, MeshFilter, MeshRenderer, RendererKind,
     RendererSwitches, SkinBinding, SkinRoot,
 };
-pub use sorting_group::SortingGroup;
+pub use sorting_group::{DrawSortKey, SortingGroup};
 mod clone;
 mod construction;
 mod fields;

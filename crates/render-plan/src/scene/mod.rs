@@ -111,7 +111,7 @@ mod scene_geometry;
 mod transform;
 pub use scene_geometry::SceneGeometry;
 mod append;
-pub use append::SceneAppend;
+pub use append::{SceneAppend, SceneReplacements};
 mod lod_material;
 pub use lod_material::SceneLodMaterialSlot;
 mod lod_policy;
@@ -140,7 +140,8 @@ pub use translucency::{SceneTranslucency, SceneTranslucencyParts};
 mod resource;
 pub use material_features::{
     SceneAmbientOcclusion, SceneCard, SceneLayerBlend, SceneLayerMode, SceneMaterialFeatures,
-    SceneNormalEncoding, SceneNormalY, SceneTerrainContact, SceneTint, SceneWind,
+    SceneNormalEncoding, SceneNormalY, SceneSurfaceShading, SceneTerrainContact, SceneTint,
+    SceneWind,
 };
 mod terrain;
 mod terrain_channels;

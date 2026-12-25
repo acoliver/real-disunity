@@ -65,7 +65,8 @@ fn graphics_settings_with(pipeline: PPtr, global_settings: PPtr, shaders: &[PPtr
     w.i32(2).pptrs(shaders).unwrap().pptrs(&[]).unwrap();
     w.i32(-1).pptr(NONE).pptr(pipeline);
     w.i32(0).floats(&[0.0, 0.0, 1.0]).i32(1).i32(1);
-    w.bytes(&[0; 132]);
+    // Skipped settings around an empty list of graphics APIs.
+    w.bytes(&[0; 40]).i32(0).bytes(&[0; 8]);
     w.pptr(global_settings);
     w.bytes(&[0; 12]);
     w.finish()

@@ -682,25 +682,21 @@ impl Context {
             resources: game.material_layout.clone(),
             constants: Vec::new(),
         };
-        let vertex = StageProgram::new(
-            StageModule {
-                source: game.source.clone(),
-                entry_point: game.vertex_entry.clone(),
-                kind: StageKind::Vertex,
-            },
-            declarations(),
-        )?;
+        let vertex = StageProgram::new(game.stages.vertex.clone(), declarations())?;
         if caster && !key.masked {
             return runtime.vertex_only_program_in(&vertex, &self.declared_external());
         }
-        let entry = if caster {
-            &game.masked_caster_entry
+        let stage = if caster {
+            game.stages
+                .masked_caster
+                .as_ref()
+                .ok_or(ProgramError::UnsupportedState {
+                    what: "a masked declared caster has no fragment stage",
+                })?
         } else {
-            &game.fragment_entry
+            &game.stages.fragment
         };
-        let fragment = vertex
-            .sibling(entry, StageKind::Fragment)?
-            .with_declarations(declarations());
+        let fragment = StageProgram::new(stage.clone(), declarations())?;
         runtime.graphics_program_in(&vertex, &fragment, &self.declared_external())
     }
 }

@@ -12,11 +12,65 @@ internal static class AnimatorBehaviourTests
             MessagesAndQueries();
             CopiesArePerAnimatorAndClone();
             ControllerChangesDropCopies();
+            AnimatorCallbacksRunBeforeLateUpdate();
+            EnterControllerReplacementStopsOldBehaviours();
+            ExitControllerReplacementStopsNewStateEnter();
+            DestroyDuringEnterStopsRemainingBehaviours();
             OverrideKeepsBehaviours();
             CallbackExceptionsAreReported();
             DisabledAndInactiveAreSilent();
         }
         finally { DisunityHost.UnloadWorld(); }
+    }
+
+    private static void AnimatorCallbacksRunBeforeLateUpdate()
+    {
+        Events.Clear();
+        var animator = MakeAnimator(ScriptableObject.CreateInstance<Recorder>(), null);
+        animator.gameObject.AddComponent<LateRecorder>();
+        DisunityHost.Step(0.1f);
+        Expect.Sequence(new[] { "enter:Idle", "late" }, Events, "state enter precedes script LateUpdate");
+    }
+
+    private static void EnterControllerReplacementStopsOldBehaviours()
+    {
+        Events.Clear();
+        var replacement = Controller(ScriptableObject.CreateInstance<Recorder>(), null);
+        var switcher = ScriptableObject.CreateInstance<ControllerSwitcher>();
+        switcher.Replacement = replacement;
+        Attach(ControllerWithBehaviours(switcher, ScriptableObject.CreateInstance<Recorder>()));
+        DisunityHost.Step(0.1f);
+        Expect.Sequence(Array.Empty<string>(), Events, "replacing controller stops old state callbacks");
+        Events.Clear();
+        DisunityHost.Step(0.1f);
+        Expect.Sequence(new[] { "enter:Idle" }, Events, "replacement controller enters on next evaluation");
+    }
+
+    private static void ExitControllerReplacementStopsNewStateEnter()
+    {
+        Events.Clear();
+        var replacement = Controller(ScriptableObject.CreateInstance<Recorder>(), null);
+        var switcher = ScriptableObject.CreateInstance<ControllerSwitcher>();
+        switcher.ReplaceOnExit = true;
+        switcher.Replacement = replacement;
+        var animator = Attach(ControllerWithBehaviours(switcher, null));
+        DisunityHost.Step(0.1f);
+        Events.Clear();
+        animator.Play("Walk");
+        DisunityHost.Step(0.1f);
+        Expect.Sequence(new[] { "exit:Idle" }, Events, "controller replacement during exit suppresses old state enter");
+    }
+
+    private static void DestroyDuringEnterStopsRemainingBehaviours()
+    {
+        Events.Clear();
+        var destroyer = ScriptableObject.CreateInstance<Destroyer>();
+        Attach(ControllerWithBehaviours(destroyer, ScriptableObject.CreateInstance<Recorder>()));
+        var before = DisunityHost.ScriptExceptionCount;
+        DisunityHost.Step(0.1f);
+        Expect.Equal(1, destroyer.Calls, "destroy callback ran once");
+        Expect.Equal(before, DisunityHost.ScriptExceptionCount, "destroying animator during enter does not throw");
+        Expect.That(Events.Count == 0, "destroyed animator skips remaining callbacks");
     }
 
     private static void MessagesAndQueries()
@@ -91,11 +145,45 @@ internal static class AnimatorBehaviourTests
         Expect.Sequence(new[] { "enter:Idle" }, Events, "callbacks after an exception still run");
     }
 
-    private static PlannedAnimatorController ControllerWithBehaviours(StateMachineBehaviour first, StateMachineBehaviour second)
+    private static PlannedAnimatorController ControllerWithBehaviours(StateMachineBehaviour first, StateMachineBehaviour? second)
     {
+        var behaviours = second is null ? new[] { first } : new[] { first, second };
         return new PlannedAnimatorController([], [],
-        [new(null, Animator.StringToHash("Idle"), Animator.StringToHash("Base Layer.Idle"), 1f, "Idle", [first, second])], 0);
+        [new(null, Animator.StringToHash("Idle"), Animator.StringToHash("Base Layer.Idle"), 1f, "Idle", behaviours)], 0);
     }
+
+    private sealed class LateRecorder : MonoBehaviour
+    {
+        private void LateUpdate() => Events.Add("late");
+    }
+
+    private sealed class ControllerSwitcher : StateMachineBehaviour
+    {
+        public RuntimeAnimatorController? Replacement;
+        public bool ReplaceOnExit;
+
+        public override void OnStateEnter(Animator animator, AnimatorStateInfo stateInfo, int layerIndex)
+        {
+            if (!ReplaceOnExit) animator.runtimeAnimatorController = Replacement;
+        }
+
+        public override void OnStateExit(Animator animator, AnimatorStateInfo stateInfo, int layerIndex)
+        {
+            Events.Add("exit:Idle");
+            if (ReplaceOnExit) animator.runtimeAnimatorController = Replacement;
+        }
+    }
+
+    private sealed class Destroyer : StateMachineBehaviour
+    {
+        public int Calls;
+        public override void OnStateEnter(Animator animator, AnimatorStateInfo stateInfo, int layerIndex)
+        {
+            Calls++;
+            UnityEngine.Object.Destroy(animator.gameObject);
+        }
+    }
+
 
     private sealed class Thrower : StateMachineBehaviour
     {

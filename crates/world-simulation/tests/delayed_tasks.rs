@@ -66,6 +66,23 @@ fn the_receiver_gets_update_each_frame_between_update_and_late_update() {
 }
 
 #[test]
+fn the_receiver_gets_animation_evaluation_after_update_tasks_before_late_update() {
+    let mut world = world_with_script();
+    frame(&mut world);
+    world.set_delayed_tasks(Some(77)).unwrap();
+
+    let calls = frame(&mut world);
+    let update_tasks = calls.iter().position(|&call| call == (77, ScriptMessage::Update)).unwrap();
+    let animation = calls.iter().enumerate()
+        .filter(|(_, call)| **call == (77, ScriptMessage::FixedUpdate)).collect::<Vec<_>>();
+    let late_update = calls.iter().position(|&call| call == (0, ScriptMessage::LateUpdate)).unwrap();
+
+    assert_eq!(animation.len(), 1, "{calls:?}");
+    assert!(update_tasks < animation[0].0 && animation[0].0 < late_update, "{calls:?}");
+    assert_eq!(calls.iter().filter(|&&call| call == (77, ScriptMessage::FixedUpdate)).count(), 1);
+}
+
+#[test]
 fn the_receiver_gets_one_late_update_after_the_scripts_late_update_each_frame() {
     let mut world = world_with_script();
     frame(&mut world);

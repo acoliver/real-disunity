@@ -100,8 +100,8 @@ fn threads_continue_where_they_stopped_at_their_wake_time() {
 
     let mut restored = game();
     restored.restore(&snapshot, &["Patrol", "Guard"]).unwrap();
-    assert_eq!(restored.now(), 70);
-    assert_eq!(restored.thread_count(), 3);
+    assert_eq!(restored.now().unwrap(), 70);
+    assert_eq!(restored.thread_count().unwrap(), 3);
     json(
         &mut restored,
         "Wakeup(Sentry.thread) DeleteThread(Units[2].thread)",
@@ -183,7 +183,7 @@ fn a_snapshot_without_its_graph_or_with_unmatched_schedules_is_refused_by_name()
             .unwrap_err()
             .to_string();
         assert!(error.contains(expected), "{error}");
-        assert_eq!(restored.thread_count(), 0, "nothing was scheduled");
+        assert_eq!(restored.thread_count().unwrap(), 0, "nothing was scheduled");
         assert_eq!(json(&mut restored, "return #Units"), serde_json::json!(0));
     }
 }
@@ -201,10 +201,10 @@ fn data_only_restores_leave_running_threads_alone() {
     running.advance(25).unwrap();
     running.restore(&snapshot, &["Patrol"]).unwrap();
     assert_eq!(
-        running.now(),
+        running.now().unwrap(),
         25,
         "the clock is untouched without saved threads"
     );
-    assert_eq!(running.thread_count(), 1);
+    assert_eq!(running.thread_count().unwrap(), 1);
     assert_eq!(json(&mut running, "return Score[1]"), serde_json::json!(3));
 }

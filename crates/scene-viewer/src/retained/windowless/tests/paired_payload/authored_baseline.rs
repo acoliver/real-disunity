@@ -57,6 +57,22 @@ fn authored_stock_baseline_uses_the_original_guarded_first_redraw_and_refuses_su
     let cohort = authored_cohort::admit_authored_cohort(&mut run, setup, 2)
         .unwrap_or_else(|error| panic!("authored cohort refused: {}", error.diagnostic()));
 
+    assert_admitted_cohort(&mut run, &cohort);
+    arm_expected_stock_redraw(&mut run, &cohort, &expected_view);
+    assert_refused_stock_redraw(&mut run);
+    drop(run);
+    assert!(
+        !driver
+            .events
+            .iter()
+            .any(|event| matches!(event, RetainedEvent::Presented { .. }))
+    );
+}
+
+fn assert_admitted_cohort(
+    run: &mut crate::WindowlessRetained<'_>,
+    cohort: &authored_cohort::AuthoredCohort,
+) {
     assert_eq!(cohort.expected_generation, 2);
     assert!(
         run.host()
@@ -72,7 +88,13 @@ fn authored_stock_baseline_uses_the_original_guarded_first_redraw_and_refuses_su
     assert!(!accumulated);
     assert!(!paired_recipe_waiting(false, accumulated));
     assert!(run.host_mut().lent().game_screen.is_none());
+}
 
+fn arm_expected_stock_redraw(
+    run: &mut crate::WindowlessRetained<'_>,
+    cohort: &authored_cohort::AuthoredCohort,
+    expected_view: &worldrunner_render_scene::SceneView,
+) {
     let frame = run.paired_next_frame().unwrap();
     let expected = ExpectedPending {
         id: cohort.capture_id,
@@ -89,7 +111,7 @@ fn authored_stock_baseline_uses_the_original_guarded_first_redraw_and_refuses_su
     let original = crate::renderer::OriginalGuard::new(
         Instant::now() + Duration::from_secs(30),
         None,
-        &expected_view,
+        expected_view,
         0,
         crate::renderer::ExpectedRoute::NoOffer,
         crate::renderer::ScreenRoute::Stock,
@@ -98,7 +120,9 @@ fn authored_stock_baseline_uses_the_original_guarded_first_redraw_and_refuses_su
     run.session
         .paired_delivery_arm((expected, original))
         .expect("the first guarded redraw should arm once");
+}
 
+fn assert_refused_stock_redraw(run: &mut crate::WindowlessRetained<'_>) {
     let refused = run.frame_settled();
     assert!(
         matches!(
@@ -114,12 +138,5 @@ fn authored_stock_baseline_uses_the_original_guarded_first_redraw_and_refuses_su
     assert_eq!(
         run.with_renderer(|renderer| renderer.paired_next_frame()),
         0
-    );
-    drop(run);
-    assert!(
-        !driver
-            .events
-            .iter()
-            .any(|event| matches!(event, RetainedEvent::Presented { .. }))
     );
 }

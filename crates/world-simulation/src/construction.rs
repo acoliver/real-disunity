@@ -53,7 +53,7 @@ impl World {
             .lifecycle
             .unpublished
             .remove(construction.0.sequence)
-            .expect("validated construction");
+            .ok_or(WorldError::WrongMutation)?;
         let live: Vec<_> = nodes
             .into_iter()
             .filter(|&object| self.live_object(object).is_ok())

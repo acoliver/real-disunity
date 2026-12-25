@@ -377,51 +377,6 @@ impl CompiledOperations {
         )
     }
 
-    /// Returns the index, ID and checked view of the final write to this texture cell.
-    /// A final discard leaves no contents, even if an earlier operation stored a value.
-    /// A pass with no draws that loads and stores the cell keeps the earlier writer,
-    /// so a depth-only clear does not take over the colour it carries.
-    #[must_use]
-    pub fn last_texture_writer(
-        &self,
-        texture: &wgpu::Texture,
-        mip: u32,
-        layer: u32,
-    ) -> Option<(usize, RasterId, &super::CheckedView)> {
-        for (index, (operation, accesses)) in self
-            .operations
-            .iter()
-            .zip(self.accesses.iter())
-            .enumerate()
-            .rev()
-        {
-            let drawless =
-                matches!(&operation.work, TypedWork::Draws { draws, .. } if draws.is_empty());
-            let mut last = None;
-            let mut preserved = drawless;
-            for usage in accesses.textures(operation) {
-                let range = usage.view.range();
-                if usage.access != super::AccessMode::Read
-                    && usage.view.view().texture() == texture
-                    && range.mips.contains(&mip)
-                    && range.layers.contains(&layer)
-                {
-                    preserved &= usage.kind == super::UseKind::Attachment
-                        && usage.access == super::AccessMode::ReadWrite
-                        && usage.store;
-                    last = Some(usage);
-                }
-            }
-            if let Some(usage) = last {
-                if preserved {
-                    continue;
-                }
-                return usage.store.then_some((index, operation.id, usage.view));
-            }
-        }
-        None
-    }
-
     /// Whether only the named operation writes this buffer, including writes via an alias.
     pub fn has_exclusive_buffer_writer(&self, writer: RasterId, buffer: &BufferView) -> bool {
         let mut found = false;

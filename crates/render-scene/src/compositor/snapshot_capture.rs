@@ -39,7 +39,7 @@ impl FrameRenderer {
         let frame = &input.frame.uniform;
         let shadow = input.frame.shadow;
         self.game_camera
-            .set(&FrameCamera::of(frame, self.frame_slot));
+            .set(&FrameCamera::of(frame, self.frame_slot, self.selected_time));
         self.validate_environment_conventions(frame.specular_convention)?;
         let listed = self.with_prefix_prepass(encoder, plan)?;
         let PassPlan { passes, views } = listed

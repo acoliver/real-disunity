@@ -118,8 +118,9 @@ impl ComponentDesc {
 /// fewer than [`MAX_OFFSCREEN_WORK`](super::MAX_OFFSCREEN_WORK) records, which `push_offscreen`
 /// enforces before it numbers one, and no more sets than records. A snapshot lists a renderer at
 /// most once, and the world holds at most `max_components` components, a `u32`.
-pub(super) fn index_of(count: usize) -> u32 {
-    u32::try_from(count).expect("a frame's records, sets and renderers are fewer than 2^32")
+pub(super) fn index_of(count: usize) -> Result<u32, crate::WorldError> {
+    u32::try_from(count)
+        .map_err(|_| crate::WorldError::CapacityExceeded(crate::LimitKind::Graphics))
 }
 
 /// The mesh a mesh filter draws, or `None` when it has none. Which mesh it is does not matter to
@@ -132,6 +133,7 @@ fn filter_draws(filter: &MeshFilter) -> Option<u64> {
 struct Candidate {
     owner: ObjectHandle,
     handle: ComponentHandle,
+    layer: u8,
     kind: CandidateKind,
 }
 
@@ -161,7 +163,7 @@ impl LayerCandidates {
             .published_components()
             .filter_map(|held| world.candidate(held))
         {
-            index.insert(world, candidate);
+            index.insert(candidate);
         }
         index
     }
@@ -185,16 +187,14 @@ impl LayerCandidates {
                     .filter_map(|&handle| world.component(handle).ok())
                     .filter_map(|held| world.candidate(held))
                 {
-                    self.insert(world, candidate);
+                    self.insert(candidate);
                 }
             }
         }
     }
 
-    fn insert(&mut self, world: &World, candidate: Candidate) {
-        let layer = world
-            .object_layer(candidate.owner)
-            .expect("live candidate owner");
+    fn insert(&mut self, candidate: Candidate) {
+        let layer = candidate.layer;
         let slot = candidate.handle.0.slot;
         self.layers[usize::from(layer)].insert(slot, candidate);
         self.owners
@@ -270,10 +270,10 @@ impl RenderSets {
         }
     }
 
-    fn push_set(&mut self, drawn: Vec<ComponentHandle>) -> u32 {
-        let set = index_of(self.sets.len());
+    fn push_set(&mut self, drawn: Vec<ComponentHandle>) -> Result<u32, crate::WorldError> {
+        let set = index_of(self.sets.len())?;
         self.sets.push(drawn);
-        set
+        Ok(set)
     }
 
     /// Ends the frame's sets. The kept renderers stay for the next frame.
@@ -338,27 +338,32 @@ impl World {
     /// the frame's work draws. A camera render uses its camera's culling mask and a culling its
     /// own. A camera render whose camera is not readable keeps no set, and the snapshot gives it no
     /// camera to draw with.
-    pub(super) fn capture_render_set(&mut self, work: &OffscreenWork, record: usize) {
+    pub(super) fn capture_render_set(
+        &mut self,
+        work: &OffscreenWork,
+        record: usize,
+    ) -> Result<(), crate::WorldError> {
         let mask = match work {
             OffscreenWork::CameraRender { camera, .. } => {
                 match self.component(*camera).map(|held| &held.desc) {
                     Ok(ComponentDesc::Camera(settings)) => settings.culling_mask,
-                    _ => return,
+                    _ => return Ok(()),
                 }
             }
             OffscreenWork::Cull { culling_mask, .. } => *culling_mask,
-            _ => return,
+            _ => return Ok(()),
         };
-        let set = self.set_for(mask);
+        let set = self.set_for(mask)?;
         self.graphics
             .render_sets
             .records
-            .insert(index_of(record), set);
+            .insert(index_of(record)?, set);
+        Ok(())
     }
 
     /// The index of the set for `mask`: the one this frame already holds, or a new one made from
     /// the renderers kept since the drawable renderers last changed, or built from the candidates.
-    fn set_for(&mut self, mask: u32) -> u32 {
+    fn set_for(&mut self, mask: u32) -> Result<u32, crate::WorldError> {
         // A staged capture may see uncommitted data. Keep its set, but never reuse it or
         // advance the committed index: rollback drops the pending ledger events.
         if self.staging.is_some() {
@@ -380,15 +385,15 @@ impl World {
         if let Some(set) = self.graphics.render_sets.by_mask.get(&mask) {
             let set = *set;
             self.count_set(|metrics| &mut metrics.render_set_reuses);
-            return set;
+            return Ok(set);
         }
         if let Some(drawn) = self.graphics.render_sets.kept.get(&mask) {
             let drawn = drawn.clone();
             let state = &mut self.graphics.render_sets;
-            let set = state.push_set(drawn);
+            let set = state.push_set(drawn)?;
             state.by_mask.insert(mask, set);
             self.count_set(|metrics| &mut metrics.render_set_reuses);
-            return set;
+            return Ok(set);
         }
         self.count_set(|metrics| &mut metrics.render_set_builds);
         let mut ancestry = self
@@ -397,19 +402,20 @@ impl World {
             .ancestry
             .take()
             .unwrap_or_default();
-        let candidates = self
-            .graphics
-            .render_sets
-            .candidates
-            .as_ref()
-            .expect("synced index");
+        let candidates = match self.graphics.render_sets.candidates.take() {
+            Some(candidates) => candidates,
+            None => {
+                LayerCandidates::rebuild(self, PresentationCursor(self.next_presentation_change))
+            }
+        };
         let drawn = self.capture_candidates(candidates.selected(mask), &mut ancestry);
         let state = &mut self.graphics.render_sets;
+        state.candidates = Some(candidates);
         state.ancestry = Some(ancestry);
         state.keep(mask, &drawn);
-        let set = state.push_set(drawn);
+        let set = state.push_set(drawn)?;
         state.by_mask.insert(mask, set);
-        set
+        Ok(set)
     }
 
     fn sync_layer_candidates(&mut self) {
@@ -483,6 +489,7 @@ impl World {
         Some(Candidate {
             owner,
             handle: component.handle,
+            layer: self.object_layer(owner).ok()?,
             kind,
         })
     }
@@ -501,6 +508,7 @@ impl World {
             owner,
             handle,
             kind,
+            ..
         } in selected
         {
             match kind {

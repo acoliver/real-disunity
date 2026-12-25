@@ -364,7 +364,7 @@ fn validate_buffers(
     }
     Ok(())
 }
-fn implicit_accesses(operation: &TypedOperation) -> Result<Accesses, ContractError> {
+pub(super) fn implicit_accesses(operation: &TypedOperation) -> Result<Accesses, ContractError> {
     let mut textures = transfer_textures(operation)?;
     let mut buffers = buffer_accesses(operation)?;
     match &operation.work {

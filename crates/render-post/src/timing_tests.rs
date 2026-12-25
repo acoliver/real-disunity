@@ -184,20 +184,8 @@ fn gpu_timestamps_resolve_in_a_later_submission_after_the_sampled_one_completes(
     }));
     timer.finish_frame(&mut encoder);
     encoder.finish().submit().unwrap().index().unwrap();
-    assert_eq!(
-        authority.submitted_serial(),
-        1,
-        "the sampled frame is one submission"
-    );
-    // The authority learns of completion only while the host polls the device, so before any
-    // poll the sampled frame has not completed as far as the timer can tell.
-    assert_eq!(authority.completed_serial(), 0);
-    assert!(timer.take_ready().unwrap().is_empty());
-    assert_eq!(
-        authority.submitted_serial(),
-        1,
-        "nothing is resolved before the sampled submission completes"
-    );
+    assert_sampled_submission_is_pending(&authority, &mut timer);
+
     // `take_ready` only pushes the resolve to the authority's lane; an unindexed poll waits only
     // for work the lane has already put on the queue.
     let wait = || {
@@ -231,6 +219,43 @@ fn gpu_timestamps_resolve_in_a_later_submission_after_the_sampled_one_completes(
     assert_eq!(frames[0].passes[0].pass_id, PassId::Resolve);
 }
 
+fn assert_sampled_submission_is_pending(
+    authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
+    timer: &mut PassTimer,
+) {
+    assert_eq!(
+        authority.submitted_serial(),
+        1,
+        "the sampled frame is one submission"
+    );
+    // The authority learns of completion only while the host polls the device, so before any
+    // poll the sampled frame has not completed as far as the timer can tell.
+    assert_eq!(authority.completed_serial(), 0);
+    assert!(timer.take_ready().unwrap().is_empty());
+    assert_eq!(
+        authority.submitted_serial(),
+        1,
+        "nothing is resolved before the sampled submission completes"
+    );
+}
+
+fn sampled_target(device: &wgpu::Device) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("sampled target"),
+        size: wgpu::Extent3d {
+            width: 64,
+            height: 64,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    })
+}
+
 /// A frame recorded outside a transaction has no authority to wait on, so its resolve waits for
 /// that frame's own submission. A take between `finish_frame` and the frame's submission must not
 /// resolve on the strength of earlier work: the timestamps would be read before they are written.
@@ -257,20 +282,7 @@ fn gpu_an_untransacted_frame_resolves_after_its_own_submission_not_earlier_work(
     };
     // The sampled pass clears a target: an empty stamped compute pass yields no usable
     // timestamps on Metal whenever it is resolved (board 67 post 1840).
-    let target = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("sampled target"),
-        size: wgpu::Extent3d {
-            width: 64,
-            height: 64,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-    });
+    let target = sampled_target(&device);
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     timer.begin_frame(6);
@@ -523,6 +535,25 @@ fn gpu_timing_covers_executor_order_and_unread_ring_never_blocks_rendering() {
     .unwrap();
     assert!(bytes.chunks_exact(4).all(|pixel| pixel == [0, 0, 0, 255]));
 }
+
+fn opaque_pass(
+    occurrence: u32,
+    resource: ResourceRef,
+    format: wgpu::TextureFormat,
+) -> PassDeclaration {
+    let mut pass = PassDeclaration::nth(PassSlot::Opaque, occurrence);
+    pass.color = Some(AttachmentDeclaration {
+        resource,
+        format,
+        size: [8, 8],
+        samples: 1,
+        load: AttachmentLoad::ClearColor(wgpu::Color::BLACK),
+        store: wgpu::StoreOp::Store,
+        read_only: false,
+    });
+    pass
+}
+
 #[test]
 fn gpu_timing_names_a_repeated_role_by_occurrence_and_keeps_the_first_name() {
     let (device, queue) = device(wgpu::Features::TIMESTAMP_QUERY);
@@ -552,17 +583,7 @@ fn gpu_timing_names_a_repeated_role_by_occurrence_and_keeps_the_first_name() {
         let texture = color_texture(&device, resource.name, [8, 8], format);
         views.push(AttachmentView::new(resource, &texture).unwrap());
         textures.push(texture);
-        let mut pass = PassDeclaration::nth(PassSlot::Opaque, occurrence);
-        pass.color = Some(AttachmentDeclaration {
-            resource,
-            format,
-            size: [8, 8],
-            samples: 1,
-            load: AttachmentLoad::ClearColor(wgpu::Color::BLACK),
-            store: wgpu::StoreOp::Store,
-            read_only: false,
-        });
-        passes.push(pass);
+        passes.push(opaque_pass(occurrence, resource, format));
     }
     let output = color_texture(&device, "repeated output", [8, 8], format);
     let output_view = output.create_view(&wgpu::TextureViewDescriptor::default());
@@ -589,6 +610,24 @@ fn gpu_timing_names_a_repeated_role_by_occurrence_and_keeps_the_first_name() {
         assert_eq!(names, ["Geometry(Opaque)", "Geometry(Opaque#1)"]);
     }
 }
+
+fn shadow_texture(device: &wgpu::Device) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: 8,
+            height: 8,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth32Float,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    })
+}
+
 fn fixture(
     device: &wgpu::Device,
     chain: &PostChain<Factory>,
@@ -606,20 +645,7 @@ fn fixture(
             version: cascade,
             ..ResourceRef::new("shadow")
         };
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d {
-                width: 8,
-                height: 8,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Depth32Float,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
+        let texture = shadow_texture(device);
         views.push(AttachmentView::new(resource, &texture).unwrap());
         let mut pass = PassDeclaration::new(PassSlot::ShadowCasters(cascade));
         pass.depth = Some(AttachmentDeclaration {

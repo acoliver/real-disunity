@@ -50,6 +50,8 @@
 //! [`GamePlace::BeforePost`]: worldrunner_render_post::GamePlace::BeforePost
 mod box_copy;
 mod camera;
+#[cfg(test)]
+mod camera_tests;
 mod compute;
 mod declared_textures;
 #[cfg(test)]
@@ -60,7 +62,13 @@ mod external;
 mod frame_start;
 mod lent;
 mod level_import;
+mod level_reducer;
 mod occlusion;
+mod page_arrays;
+#[cfg(test)]
+mod page_arrays_tests;
+#[cfg(test)]
+mod page_arrays_transaction_tests;
 mod pass_target;
 mod plan;
 mod plan_memo;
@@ -75,6 +83,8 @@ mod shadows;
 mod snapshots;
 mod targets;
 mod terrain;
+#[cfg(test)]
+mod test_rig;
 
 pub use box_copy::OpaqueBoxCopy;
 pub use box_copy::box_mean;
@@ -102,9 +112,20 @@ pub use environment::FrameEnvironment;
 pub use environment::FrameEnvironmentHandle;
 pub use lent::FrameInputError;
 pub use level_import::LevelAccess;
+pub use level_reducer::{
+    LevelReducer, LevelReducerError, ReduceKernel, ReduceRequest, ReducedLevel,
+};
 pub use occlusion::FrameOcclusion;
 pub use occlusion::FrameOcclusionHandle;
 pub use occlusion::OcclusionDepth;
+pub use page_arrays::PageArrays;
+pub use page_arrays::PageArraysDescription;
+pub use page_arrays::PageArraysError;
+pub use page_arrays::PagePlan;
+pub use page_arrays::PageRequest;
+pub use page_arrays::PageState;
+pub use page_arrays::PageWork;
+pub use page_arrays::PageWrite;
 pub use pass_target::PassTarget;
 pub use plan::ColorOutput;
 pub use plan::DepthAccess;
@@ -163,6 +184,7 @@ pub use snapshots::SnapshotImage;
 pub use snapshots::SnapshotReads;
 pub use snapshots::SnapshotStatistics;
 pub use targets::GameTargets;
+pub use targets::TargetBackingId;
 pub use targets::TargetDeclaration;
 pub use targets::TargetExtent;
 pub use targets::TargetLifetime;
@@ -223,6 +245,10 @@ impl super::FrameRenderer {
 mod frame_start_tests;
 #[cfg(test)]
 mod inputs_tests;
+#[cfg(test)]
+mod page_arrays_pixel_tests;
+#[cfg(test)]
+mod page_arrays_rig;
 #[cfg(test)]
 mod plan_memo_frame_tests;
 #[cfg(test)]

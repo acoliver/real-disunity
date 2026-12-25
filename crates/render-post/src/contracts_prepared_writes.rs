@@ -118,7 +118,20 @@ fn a_prepared_write_over_an_initialized_allocation_takes_the_next_version() {
 }
 
 #[test]
-fn a_prepared_write_needs_a_copy_destination() {
+fn a_prepared_write_may_go_through_a_storage_binding() {
+    let (device, _queue) = device();
+    let storage = wgpu::TextureUsages::STORAGE_BINDING;
+    for usage in [storage, storage | wgpu::TextureUsages::COPY_DST] {
+        let level = texture(&device, 2, usage);
+        let view = AttachmentView::new(PREPARED, &level)
+            .unwrap()
+            .with_prepared_contents();
+        assert_eq!(compile(&device, view, None), Ok(vec![0]), "{usage:?}");
+    }
+}
+
+#[test]
+fn a_prepared_write_needs_a_copy_or_storage_destination() {
     let (device, _queue) = device();
     let blocks = texture(&device, 2, wgpu::TextureUsages::empty());
     let view = AttachmentView::new(PREPARED, &blocks)

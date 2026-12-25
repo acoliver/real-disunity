@@ -30,48 +30,62 @@ fn odd_pages_and_gutters_match_direct_gpu_samples_with_height_mips() {
     let mut bases = Vec::new();
     for coordinate in [[0, 0], [1, 0]] {
         let key = PageKey::new(1, coordinate).unwrap();
-        let positions = source.page_positions(settings, key);
-        let direct = execute(&context, &source, &positions.0);
-        let mut frame = authority.begin(device).unwrap();
-        let pending = cache.reserve(&frame, key).unwrap();
-        let slot = pending.slot();
-        source
-            .encode_page(
-                device,
-                &mut frame,
-                &PageWriter::new_layered(device, cache.settings()),
-                &cache,
-                pending,
-            )
-            .unwrap();
-        let reads: Vec<_> = settings
-            .mip_extents()
-            .iter()
-            .enumerate()
-            .map(|(mip, extent)| {
-                copy(
-                    device,
-                    &mut frame,
-                    &cache,
-                    [u32::try_from(mip).unwrap(), slot],
-                    *extent,
-                )
-            })
-            .collect();
-        frame.finish().submit().unwrap().index().unwrap();
-        let levels: Vec<_> = reads
-            .iter()
-            .zip(settings.mip_extents())
-            .map(|(buffer, extent)| unpack(device, buffer, extent))
-            .collect();
-        for (actual, expected) in levels[0].iter().zip(direct.chunks_exact(16)) {
-            assert_eq!(&actual[..9], &expected[..9]);
-        }
-        assert_height_mips(&levels, &settings.mip_extents());
+        let levels = page_levels(&cache, &source, settings, key, &context);
         bases.push(levels[0].clone());
     }
     assert_gutters(&bases);
 }
+
+fn page_levels(
+    cache: &ResidentPages,
+    source: &LayeredGpuSource,
+    settings: TerrainPageSettings,
+    key: PageKey,
+    context: &crate::device::GpuContext,
+) -> Vec<Vec<[u8; 9]>> {
+    let device = context.device();
+    let authority = context.submission();
+    let positions = source.page_positions(settings, key);
+    let direct = execute(context, source, &positions.0);
+    let mut frame = authority.begin(device).unwrap();
+    let pending = cache.reserve(&frame, key).unwrap();
+    let slot = pending.slot();
+    source
+        .encode_page(
+            device,
+            &mut frame,
+            &PageWriter::new_layered(device, cache.settings()),
+            cache,
+            pending,
+        )
+        .unwrap();
+    let reads: Vec<_> = settings
+        .mip_extents()
+        .iter()
+        .enumerate()
+        .map(|(mip, extent)| {
+            copy(
+                device,
+                &mut frame,
+                cache,
+                [u32::try_from(mip).unwrap(), slot],
+                *extent,
+            )
+        })
+        .collect();
+    frame.finish().submit().unwrap().index().unwrap();
+    let levels: Vec<_> = reads
+        .iter()
+        .zip(settings.mip_extents())
+        .map(|(buffer, extent)| unpack(device, buffer, extent))
+        .collect();
+    for (actual, expected) in levels[0].iter().zip(direct.chunks_exact(16)) {
+        assert_eq!(&actual[..9], &expected[..9]);
+    }
+    assert_height_mips(&levels, &settings.mip_extents());
+    levels
+}
+
 fn assert_gutters(bases: &[Vec<[u8; 9]>]) {
     for y in 0..7 {
         assert_eq!(bases[0][y * 5 + 4], bases[1][y * 5 + 1]);

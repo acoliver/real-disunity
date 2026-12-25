@@ -15,17 +15,25 @@ use std::{
         Arc, Mutex,
         mpsc::{self, Receiver, SyncSender},
     },
+    thread::JoinHandle,
 };
 
-use super::{ObjectKey, PlayerError, sidecar};
+use super::PlayerError;
 use crate::{
-    player_files::WorkerFiles,
-    player_meshes::{DecodedMesh, decode_mesh_owned},
-    player_scripts::{OwnedScriptData, ScriptFailure, decode_script_asset_owned},
-    player_values::{stream, stream_references::Branches},
+    player_meshes::DecodedMesh,
+    player_scripts::{OwnedScriptData, ScriptFailure},
 };
+use worldrunner_unity_serialized::ClassId;
 use worldrunner_unity_serialized::script_data::ScriptLayouts;
-use worldrunner_unity_serialized::{ClassId, SerializedFile};
+
+mod stats;
+mod workers;
+
+use stats::{DecodeStats, arrival_class, script_decoded_bytes};
+pub(super) use workers::EncodeJob;
+use workers::{
+    DecodeMsg, EncodeDone, EncodeMsg, SharedMetadata, decoder_body, run_encoder, write_job,
+};
 
 /// How many decoded assets may sit ahead of the admitter.
 const LOOKAHEAD: usize = 12;
@@ -61,68 +69,6 @@ const ENCODERS: usize = 4;
 /// second large payload does not queue behind the first.
 const ENCODE_BACKLOG_BUDGET: u64 = 4 * 1024 * 1024;
 
-enum DecodeMsg {
-    Work(usize, ObjectKey),
-    Mesh(usize, ObjectKey),
-    Texture(usize, ObjectKey, ClassId),
-    Sprite(usize, ObjectKey),
-    Done,
-}
-
-fn not_script(key: &ObjectKey) -> Result<Result<OwnedScriptData, ScriptFailure>, PlayerError> {
-    Err(PlayerError::Io {
-        path: key.0.clone(),
-        source: std::io::Error::other("not a script decode"),
-    })
-}
-
-fn not_mesh(key: &ObjectKey) -> Result<Result<DecodedMesh, String>, PlayerError> {
-    Err(PlayerError::Io {
-        path: key.0.clone(),
-        source: std::io::Error::other("not a mesh decode"),
-    })
-}
-
-fn not_texture(key: &ObjectKey) -> Result<DecodedTexture, PlayerError> {
-    Err(PlayerError::Io {
-        path: key.0.clone(),
-        source: std::io::Error::other("not a texture decode"),
-    })
-}
-
-fn not_sprite(key: &ObjectKey) -> Result<crate::player_sprites::SpriteParts, PlayerError> {
-    Err(PlayerError::Io {
-        path: key.0.clone(),
-        source: std::io::Error::other("not a sprite decode"),
-    })
-}
-
-enum EncodeMsg {
-    Write {
-        seq: usize,
-        path: PathBuf,
-        io: Option<crate::plan_io::PlanIo>,
-        job: EncodeJob,
-    },
-    Done,
-}
-
-/// An encoder's report for one sidecar: its queue position and the write's outcome.
-struct EncodeDone {
-    seq: usize,
-    result: Result<(), PlayerError>,
-    /// The job's payload bytes, for the encode-backlog accounting.
-    bytes: u64,
-}
-
-pub(super) enum EncodeJob {
-    Fields {
-        fields: worldrunner_unity_serialized::script_data::ScriptFields<std::sync::Arc<str>>,
-        resolutions: Branches,
-    },
-    Bytes(Vec<u8>),
-}
-
 pub(super) struct Decoded {
     seq: usize,
     pub(super) result: Result<Result<OwnedScriptData, ScriptFailure>, PlayerError>,
@@ -157,103 +103,6 @@ impl Decoded {
             return Pipeline::sprite_decoded_bytes();
         }
         0
-    }
-}
-
-/// The owned bytes a decoded script holds: its name and the string
-/// payloads of its fields, recursively. Scalar field values are fixed
-/// size; only the strings grow with the data.
-fn script_decoded_bytes(data: &OwnedScriptData) -> u64 {
-    use worldrunner_unity_serialized::script_data::Value;
-    fn value_bytes(value: &Value<std::sync::Arc<str>>) -> u64 {
-        match value {
-            Value::String(text) => text.len() as u64,
-            Value::Array(items) => items.iter().map(value_bytes).sum(),
-            Value::Struct(fields) => fields
-                .iter()
-                .map(|(name, value)| name.len() as u64 + value_bytes(value))
-                .sum(),
-            _ => 0,
-        }
-    }
-    data.name.len() as u64
-        + data
-            .fields
-            .iter()
-            .map(|(name, value)| name.len() as u64 + value_bytes(value))
-            .sum::<u64>()
-}
-
-/// The class of a result, for the peak-by-class measurement: a texture
-/// carries its own class; the other classes are fixed by which payload
-/// decoded.
-fn arrival_class(decoded: &Decoded) -> ArrivalClass {
-    if decoded.mesh.is_ok() {
-        return ArrivalClass::Mesh;
-    }
-    if let Ok(texture) = &decoded.texture {
-        return match texture.class {
-            ClassId::TEXTURE_2D => ArrivalClass::Texture2D,
-            ClassId::TEXTURE_2D_ARRAY => ArrivalClass::Texture2DArray,
-            ClassId::CUBEMAP => ArrivalClass::Cubemap,
-            ClassId::TEXTURE_3D => ArrivalClass::Texture3D,
-            _ => ArrivalClass::MonoBehaviour,
-        };
-    }
-    if decoded.sprite.is_ok() {
-        return ArrivalClass::Sprite;
-    }
-    ArrivalClass::MonoBehaviour
-}
-
-/// The classes the decode-ahead peak is measured by. Each texture class
-/// gets its own peak; the other classes are singletons.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-enum ArrivalClass {
-    Mesh,
-    Texture2D,
-    Texture2DArray,
-    Cubemap,
-    Texture3D,
-    Sprite,
-    MonoBehaviour,
-}
-
-impl ArrivalClass {
-    fn name(self) -> &'static str {
-        match self {
-            ArrivalClass::Mesh => "Mesh",
-            ArrivalClass::Texture2D => "Texture2D",
-            ArrivalClass::Texture2DArray => "Texture2DArray",
-            ArrivalClass::Cubemap => "Cubemap",
-            ArrivalClass::Texture3D => "Texture3D",
-            ArrivalClass::Sprite => "Sprite",
-            ArrivalClass::MonoBehaviour => "MonoBehaviour",
-        }
-    }
-
-    fn index(self) -> usize {
-        match self {
-            ArrivalClass::Mesh => 0,
-            ArrivalClass::Texture2D => 1,
-            ArrivalClass::Texture2DArray => 2,
-            ArrivalClass::Cubemap => 3,
-            ArrivalClass::Texture3D => 4,
-            ArrivalClass::Sprite => 5,
-            ArrivalClass::MonoBehaviour => 6,
-        }
-    }
-
-    fn from_index(index: usize) -> ArrivalClass {
-        match index {
-            0 => ArrivalClass::Mesh,
-            1 => ArrivalClass::Texture2D,
-            2 => ArrivalClass::Texture2DArray,
-            3 => ArrivalClass::Cubemap,
-            4 => ArrivalClass::Texture3D,
-            5 => ArrivalClass::Sprite,
-            _ => ArrivalClass::MonoBehaviour,
-        }
     }
 }
 
@@ -299,8 +148,8 @@ pub(crate) struct Pipeline {
     encode_tx: SyncSender<EncodeMsg>,
     decode_rx: Receiver<Decoded>,
     encode_done: Receiver<EncodeDone>,
-    workers: Vec<std::thread::JoinHandle<()>>,
-    encoders: Vec<std::thread::JoinHandle<()>>,
+    workers: Vec<JoinHandle<()>>,
+    encoders: Vec<JoinHandle<()>>,
     io: Option<crate::plan_io::PlanIo>,
     next_submit: usize,
     prefetched: Vec<bool>,
@@ -384,159 +233,60 @@ fn transient_allows(transient_total: u64, charge: u64, budget: u64) -> bool {
     charge == 0 || transient_total == 0 || transient_total.saturating_add(charge) <= budget
 }
 
-/// The peak live decoded bytes ahead of the admitter, by class, and the
-/// peak number of decodes in flight. Recorded on the admitter: a decode
-/// counts from arrival in `pending` or direct receipt until `take`
-/// consumes it.
-#[derive(Default)]
-struct DecodeStats {
-    live: u64,
-    peak_live: u64,
-    /// Peak live decoded bytes for each class, as the sum of that
-    /// class's arrivals still live at its peak, indexed by `ArrivalClass`.
-    peak_by_class: [u64; 7],
-    live_by_class: [u64; 7],
-    peak_in_flight: usize,
+type ThreadBody = Box<dyn FnOnce() + Send>;
+
+/// Start one thread per body, named `role-index`, adding each to `started`.
+fn start_threads(
+    role: &str,
+    bodies: Vec<ThreadBody>,
+    spawn: &mut impl FnMut(std::thread::Builder, ThreadBody) -> std::io::Result<JoinHandle<()>>,
+    started: &mut Vec<JoinHandle<()>>,
+) -> std::io::Result<()> {
+    for (index, body) in bodies.into_iter().enumerate() {
+        let name = format!("{role}-{index}");
+        let builder = std::thread::Builder::new().name(name.clone());
+        let handle = spawn(builder, body).map_err(|error| {
+            std::io::Error::new(error.kind(), format!("cannot start thread {name}: {error}"))
+        })?;
+        started.push(handle);
+    }
+    Ok(())
 }
 
-impl DecodeStats {
-    fn note_arrival(&mut self, class: ArrivalClass, decoded_bytes: u64, in_flight: usize) {
-        self.live = self.live.saturating_add(decoded_bytes);
-        if self.live > self.peak_live {
-            self.peak_live = self.live;
-        }
-        let index = class.index();
-        self.live_by_class[index] = self.live_by_class[index].saturating_add(decoded_bytes);
-        if self.live_by_class[index] > self.peak_by_class[index] {
-            self.peak_by_class[index] = self.live_by_class[index];
-        }
-        if in_flight > self.peak_in_flight {
-            self.peak_in_flight = in_flight;
-        }
-    }
-
-    fn note_consumed(&mut self, class: ArrivalClass, decoded_bytes: u64) {
-        self.live = self.live.saturating_sub(decoded_bytes);
-        let index = class.index();
-        self.live_by_class[index] = self.live_by_class[index].saturating_sub(decoded_bytes);
-    }
-
-    /// The per-class peaks as the harness report builds them once, at the
-    /// end: class names with a non-zero peak, sorted by class name so the
-    /// report stays stable.
-    fn report_by_class(&self) -> std::collections::BTreeMap<&'static str, u64> {
-        let mut report = std::collections::BTreeMap::new();
-        for index in 0..self.peak_by_class.len() {
-            let peak = self.peak_by_class[index];
-            if peak > 0 {
-                report.insert(ArrivalClass::from_index(index).name(), peak);
-            }
-        }
-        report
-    }
-}
-
-/// Release a scratch buffer's surplus capacity after a decode that grew
-/// it past [`SCRATCH_KEEP_CAPACITY`]: clear the length first, then shrink
-/// to the cap, so a large source does not leave the buffer holding a
-/// 33.5 MiB free block for the rest of the run.
-fn shrink_scratch(scratch: &mut Vec<u8>) {
-    if scratch.capacity() > SCRATCH_KEEP_CAPACITY {
-        scratch.clear();
-        scratch.shrink_to(SCRATCH_KEEP_CAPACITY);
-    }
-}
-/// The capacity a worker's scratch buffer keeps after a decode. A
-/// decode that grows the buffer past this releases the surplus, so the
-/// 33.5 MiB texture array does not leave every worker holding a
-/// 33.5 MiB free block for the rest of the run. A buffer at or below
-/// this cap keeps its capacity, so ordinary decodes never reallocate.
-const SCRATCH_KEEP_CAPACITY: usize = 2 * 1024 * 1024;
-
-/// Runs one decode message and reports it. Returns `false` on Done. The
-/// worker's scratch buffer is reused across decodes on this thread: a
-/// decode reads its source object bytes into it once, and the buffer's
-/// capacity survives the decode up to [`SCRATCH_KEEP_CAPACITY`], so a
-/// large source does not reallocate on every decode. The buffer is
-/// dropped before the result is sent, so it never travels with the
-/// result.
-fn decode_one(
-    files: &mut WorkerFiles,
+fn decoder_bodies(
+    data_dir: &Path,
     layouts: &ScriptLayouts,
+    io: Option<&crate::plan_io::PlanIo>,
+    rx: Receiver<DecodeMsg>,
     tx: &mpsc::Sender<Decoded>,
-    msg: DecodeMsg,
-    scratch: &mut Vec<u8>,
-) -> bool {
-    match msg {
-        DecodeMsg::Work(seq, key) => {
-            scratch.clear();
-            let result = decode_script_asset_owned(files, &key.0, key.1, layouts, scratch);
-            shrink_scratch(scratch);
-            let _ = tx.send(Decoded {
-                seq,
-                result,
-                mesh: not_mesh(&key),
-                texture: not_texture(&key),
-                sprite: not_sprite(&key),
-            });
-        }
-        DecodeMsg::Mesh(seq, key) => {
-            scratch.clear();
-            let mesh = decode_mesh_owned(files, &key, scratch);
-            shrink_scratch(scratch);
-            let _ = tx.send(Decoded {
-                seq,
-                result: not_script(&key),
-                mesh,
-                texture: not_texture(&key),
-                sprite: not_sprite(&key),
-            });
-        }
-        DecodeMsg::Texture(seq, key, class) => {
-            scratch.clear();
-            let texture = crate::player_textures::decode_texture_owned(files, &key, class, scratch);
-            shrink_scratch(scratch);
-            let _ = tx.send(Decoded {
-                seq,
-                result: not_script(&key),
-                mesh: not_mesh(&key),
-                texture,
-                sprite: not_sprite(&key),
-            });
-        }
-        DecodeMsg::Sprite(seq, key) => {
-            let sprite = crate::player_sprites::read_sprite_owned(files, &key);
-            let _ = tx.send(Decoded {
-                seq,
-                result: not_script(&key),
-                mesh: not_mesh(&key),
-                texture: not_texture(&key),
-                sprite,
-            });
-        }
-        DecodeMsg::Done => return false,
-    }
-    true
+) -> Vec<ThreadBody> {
+    // One shared metadata cache for every decoder: each worker opens its
+    // own handle per path, but a file's header and object table are read
+    // once and shared, instead of once per worker.
+    let metadata = SharedMetadata::default();
+    let rx = Arc::new(Mutex::new(rx));
+    (0..DECODERS)
+        .map(|_| {
+            Box::new(decoder_body(
+                data_dir.to_owned(),
+                layouts.clone(),
+                io.cloned(),
+                metadata.clone(),
+                rx.clone(),
+                tx.clone(),
+            )) as ThreadBody
+        })
+        .collect()
 }
 
-/// Run decodes from a shared receiver until a `Done` message or a closed
-/// channel. The receiver guard must drop before decoding: taking the message
-/// in a `let` statement releases it, so the other decoders can take work
-/// while this one decodes. A `while let` on the lock expression would hold
-/// the guard for the whole body and serialize the pool.
-fn decode_worker<F>(rx: &Arc<Mutex<Receiver<DecodeMsg>>>, mut handle: F)
-where
-    F: FnMut(DecodeMsg) -> bool,
-{
-    loop {
-        // Bind the recv result first so the receiver guard drops at the end
-        // of this statement, before `handle` decodes.
-        let msg = rx.lock().expect("decode receiver").recv();
-        let Ok(msg) = msg else { break };
-        if !handle(msg) {
-            break;
-        }
-    }
+fn encoder_bodies(rx: Receiver<EncodeMsg>, done: &mpsc::Sender<EncodeDone>) -> Vec<ThreadBody> {
+    let rx = Arc::new(Mutex::new(rx));
+    (0..ENCODERS)
+        .map(|_| {
+            let (rx, done) = (rx.clone(), done.clone());
+            Box::new(move || run_encoder(&rx, &done, write_job)) as ThreadBody
+        })
+        .collect()
 }
 
 impl Pipeline {
@@ -544,83 +294,42 @@ impl Pipeline {
         data_dir: &Path,
         layouts: &ScriptLayouts,
         io: Option<&crate::plan_io::PlanIo>,
-    ) -> Self {
+    ) -> Result<Self, PlayerError> {
+        Self::with_spawner(data_dir, layouts, io, std::thread::Builder::spawn)
+    }
+
+    /// Start every worker through `spawn`. If one cannot start, the ones
+    /// already running are stopped and joined before the error is returned.
+    fn with_spawner(
+        data_dir: &Path,
+        layouts: &ScriptLayouts,
+        io: Option<&crate::plan_io::PlanIo>,
+        mut spawn: impl FnMut(std::thread::Builder, ThreadBody) -> std::io::Result<JoinHandle<()>>,
+    ) -> Result<Self, PlayerError> {
         let (decode_tx, decode_rx) = mpsc::sync_channel::<DecodeMsg>(LOOKAHEAD * 2);
         let (decoded_tx, decoded_rx) = mpsc::channel::<Decoded>();
         let (encode_tx, encode_rx) = mpsc::sync_channel::<EncodeMsg>(LOOKAHEAD);
         let (done_tx, done_rx) = mpsc::channel::<EncodeDone>();
-        // One shared metadata cache for every decoder: each worker opens its
-        // own handle per path, but a file's header and object table are read
-        // once and shared, instead of once per worker.
-        let metadata = Arc::new(Mutex::new(std::collections::BTreeMap::<
-            PathBuf,
-            Arc<SerializedFile>,
-        >::new()));
-        let decode_rx = Arc::new(Mutex::new(decode_rx));
-        let mut workers = Vec::new();
-        for index in 0..DECODERS {
-            let rx = decode_rx.clone();
-            let tx = decoded_tx.clone();
-            let dir = data_dir.to_owned();
-            let layouts = layouts.clone();
-            let io = io.cloned();
-            let metadata = metadata.clone();
-            let builder = std::thread::Builder::new().name(format!("decode-{index}"));
-            workers.push(
-                builder
-                    .spawn(move || {
-                        let mut files = WorkerFiles::with_metadata(&dir, io.as_ref(), metadata);
-                        let mut scratch = Vec::new();
-                        decode_worker(&rx, |msg| {
-                            decode_one(&mut files, &layouts, &tx, msg, &mut scratch)
-                        });
-                    })
-                    .expect("decode worker"),
-            );
-        }
+        let decoder_bodies = decoder_bodies(data_dir, layouts, io, decode_rx, &decoded_tx);
         drop(decoded_tx);
-        let encode_rx = Arc::new(Mutex::new(encode_rx));
-        let mut encoders = Vec::new();
-        for index in 0..ENCODERS {
-            let rx = encode_rx.clone();
-            let done = done_tx.clone();
-            let builder = std::thread::Builder::new().name(format!("encode-{index}"));
-            encoders.push(
-                builder
-                    .spawn(move || {
-                        loop {
-                            let msg = rx.lock().expect("encode receiver").recv();
-                            match msg {
-                                Ok(EncodeMsg::Write { seq, path, io, job }) => {
-                                    let (result, bytes) = match job {
-                                        EncodeJob::Fields {
-                                            fields,
-                                            resolutions,
-                                        } => (
-                                            sidecar::publish(&path, io.as_ref(), |out| {
-                                                stream::encode_fields(out, &fields, &resolutions)
-                                            }),
-                                            0,
-                                        ),
-                                        EncodeJob::Bytes(bytes) => {
-                                            let len = bytes.len() as u64;
-                                            (
-                                                sidecar::publish_bytes(&path, io.as_ref(), &bytes),
-                                                len,
-                                            )
-                                        }
-                                    };
-                                    let _ = done.send(EncodeDone { seq, result, bytes });
-                                }
-                                Ok(EncodeMsg::Done) | Err(_) => break,
-                            }
-                        }
-                    })
-                    .expect("encode worker"),
-            );
-        }
+        let encoder_bodies = encoder_bodies(encode_rx, &done_tx);
         drop(done_tx);
-        Self {
+        let mut workers = Vec::new();
+        let mut encoders = Vec::new();
+        let started = start_threads("decode", decoder_bodies, &mut spawn, &mut workers)
+            .and_then(|()| start_threads("encode", encoder_bodies, &mut spawn, &mut encoders));
+        if let Err(source) = started {
+            // Closing the channels ends the threads that did start.
+            drop((decode_tx, encode_tx));
+            for handle in workers.into_iter().chain(encoders) {
+                let _ = handle.join();
+            }
+            return Err(PlayerError::Io {
+                path: data_dir.to_owned(),
+                source,
+            });
+        }
+        Ok(Self {
             decode_tx,
             encode_tx,
             decode_rx: decoded_rx,
@@ -640,7 +349,7 @@ impl Pipeline {
             transient: Vec::new(),
             transient_total: 0,
             stats: DecodeStats::default(),
-        }
+        })
     }
 
     /// Decode every script asset and mesh in `registry`'s queue starting at
@@ -731,7 +440,7 @@ impl Pipeline {
     /// above is not wait.
     pub(super) fn take(&mut self, seq: usize, class: ClassId) -> Option<Decoded> {
         if let Some(pos) = self.pending.iter().position(|d| d.seq == seq) {
-            let decoded = self.pending.remove(pos).expect("position checked");
+            let decoded = self.pending.remove(pos)?;
             self.release_in_flight(&decoded);
             return Some(decoded);
         }
@@ -991,3 +700,5 @@ impl Drop for Pipeline {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod worker_tests;

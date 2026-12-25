@@ -149,6 +149,7 @@ fn filter(
 fn created(world: u64, object: u64, desc: ComponentDesc, output: *mut u64) -> DisunityResult {
     match crate::physics::create(world, object, desc) {
         Ok(id) => {
+            // SAFETY: The caller guarantees `output` is writable for one component id, and each caller rejects null.
             unsafe { *output = id };
             DisunityResult::ok()
         }
@@ -197,6 +198,7 @@ pub unsafe extern "C" fn disunity_mesh_renderer_read(
     }
     mutate(world, |s| {
         let (_, value) = renderer(s, handle)?;
+        // SAFETY: The caller guarantees `output` is writable for one renderer record, and the null check above rejects null.
         unsafe { *output = DisunityMeshRenderer::from_native(value) };
         Ok(())
     })
@@ -214,6 +216,7 @@ pub unsafe extern "C" fn disunity_mesh_renderer_write(
     if value.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `value` is readable for one renderer record, and the null check above rejects null.
     let value = unsafe { *value };
     mutate(world, |s| {
         let (id, current) = renderer(s, handle)?;
@@ -257,6 +260,7 @@ pub unsafe extern "C" fn disunity_mesh_filter_read(
     }
     mutate(world, |s| {
         let (_, value) = filter(s, handle)?;
+        // SAFETY: The caller guarantees `output` is writable for one u64, and the null check above rejects null.
         unsafe { *output = value.mesh };
         Ok(())
     })
@@ -319,6 +323,7 @@ pub unsafe extern "C" fn disunity_mesh_filter_drawn_read(
     }
     mutate(world, |s| {
         let (_, value) = filter(s, handle)?;
+        // SAFETY: The caller guarantees `output` is writable for one u64, and the null check above rejects null.
         unsafe { *output = value.drawn_mesh };
         Ok(())
     })
@@ -347,6 +352,7 @@ pub unsafe extern "C" fn disunity_skinned_renderer_write(
     }
     let pose = (!root_bind_pose.is_null()).then(|| {
         let mut values = [0.0; 16];
+        // SAFETY: The caller guarantees non-null `root_bind_pose` is readable for 16 floats, and the null check above couples its presence to a nonzero root id.
         unsafe { std::ptr::copy_nonoverlapping(root_bind_pose, values.as_mut_ptr(), 16) };
         values
     });

@@ -80,11 +80,11 @@ impl UiRouter {
     }
 }
 impl UiTextField {
-    fn geometry(&self, rect: &RectLayout) -> (super::TextRun, Vec<f32>, f32) {
+    fn geometry(&self, rect: &RectLayout) -> Result<(super::TextRun, Vec<f32>, f32), UiError> {
         let (run, cursor) = self.displayed();
-        let positions = self.metrics.positions(&run.text);
+        let positions = self.metrics.positions(&run.text)?;
         let offset = self.metrics.reveal(&positions, cursor, rect.size.x);
-        (run, positions, offset)
+        Ok((run, positions, offset))
     }
     pub(in crate::ui) fn caret_area(
         &self,
@@ -94,7 +94,7 @@ impl UiTextField {
         if !rect.on_screen() || rect.size.min_element() <= 0. {
             return Err(UiError::InvalidRect);
         }
-        let (_, positions, offset) = self.geometry(rect);
+        let (_, positions, offset) = self.geometry(rect)?;
         let cursor = self.displayed().1;
         let local = Vec3::new(
             positions[cursor] - offset,
@@ -126,7 +126,7 @@ impl UiTextField {
         if rect.mode != crate::ui::CanvasMode::ScreenSpaceOverlay || rect.size.min_element() <= 0. {
             return Err(UiError::InvalidRect.into());
         }
-        let (run, positions, offset) = self.geometry(rect);
+        let (run, positions, offset) = self.geometry(rect)?;
         let canvas = context
             .canvases
             .get(&rect.canvas)

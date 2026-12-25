@@ -120,6 +120,23 @@ fn retained_terrain_mip_history_is_visible_in_raw_and_load_composed_witnesses() 
     let _turn = fixture_turn();
     let (captures, trace) = run_terrain_mip_fixture("retained-terrain-mips.fixture");
     let composed = capture_of(&captures, 0);
+    assert_mip_pixels(composed);
+    let transaction = recordings(&trace, 0);
+    let draws: Vec<_> = transaction
+        .iter()
+        .filter_map(|event| match event {
+            Recording::Draw {
+                color_targets,
+                entry,
+                ..
+            } => Some((color_targets, *entry)),
+            _ => None,
+        })
+        .collect();
+    assert_raw_witness_entries(&draws);
+}
+
+fn assert_mip_pixels(composed: &Capture) {
     assert_eq!(
         composed.pixel(16, 32),
         FIRST_MIP_ON_SCREEN,
@@ -135,19 +152,9 @@ fn retained_terrain_mip_history_is_visible_in_raw_and_load_composed_witnesses() 
         [255, 0, 255, 255],
         "untouched sentinel"
     );
+}
 
-    let transaction = recordings(&trace, 0);
-    let draws: Vec<_> = transaction
-        .iter()
-        .filter_map(|event| match event {
-            Recording::Draw {
-                color_targets,
-                entry,
-                ..
-            } => Some((color_targets, *entry)),
-            _ => None,
-        })
-        .collect();
+fn assert_raw_witness_entries(draws: &[(&Vec<ColorTarget>, Option<PassEntry>)]) {
     let raw_entries: Vec<_> = draws
         .iter()
         .filter_map(|(targets, entry)| {

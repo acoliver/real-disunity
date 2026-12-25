@@ -7,7 +7,7 @@ use worldrunner_render_plan::{
 const ORANGE: [u32; 3] = [2_500_000, 625_000, 0];
 const HDR_ORANGE: [f32; 3] = [2.5, 0.625, 0.0];
 
-fn texels(width: u32, bytes: Box<[u8]>) -> SceneTexture {
+fn texels(width: u32, bytes: std::sync::Arc<[u8]>) -> SceneTexture {
     SceneTexture::Texels {
         format: TexelFormat::Rgba8Unorm,
         color_space: TextureColorSpace::Linear,
@@ -373,14 +373,14 @@ fn check_packed_impostor(material: &SceneMaterial, textures: Vec<SceneTexture>) 
 
 fn packed_impostor_textures() -> Vec<SceneTexture> {
     [[16, 12, 20, 255], [255, 0, 0, 255], [0, 255, 102, 255]]
-        .map(|rgba| texels(1, Box::new(rgba)))
+        .map(|rgba| texels(1, rgba.into()))
         .into()
 }
 
 #[test]
 fn packed_impostor_emission_color_uses_the_authored_lane_over_the_separate_map() {
     let mut textures = packed_impostor_textures();
-    textures.push(texels(1, Box::new([255, 0, 0, 255])));
+    textures.push(texels(1, [255, 0, 0, 255].into()));
     let material = packed_impostor_material(Some(TextureHandle::from_raw(3)));
     check_packed_impostor(&material, textures);
 }
@@ -580,8 +580,8 @@ fn explicit_black_emission_color_differs_from_an_absent_color() {
         let source = emission_scene(
             false,
             vec![
-                texels(1, Box::new([16, 12, 20, 255])),
-                texels(1, Box::new([255; 4])),
+                texels(1, [16, 12, 20, 255].into()),
+                texels(1, [255; 4].into()),
             ],
             &material,
             true,
@@ -687,10 +687,7 @@ fn lit_mask_scene_with_color(
         .with_emission_color(SceneEmissionColor::new(color).unwrap());
     let source = emission_scene(
         billboard,
-        vec![
-            texels(1, Box::new([255; 4])),
-            half_float_emission_mask(mask),
-        ],
+        vec![texels(1, [255; 4].into()), half_float_emission_mask(mask)],
         &material,
         false,
     );

@@ -108,6 +108,24 @@ pub(super) fn validate_compute_pass<'a>(
     if pass.color.is_some() || !pass.additional_colors.is_empty() || pass.depth.is_some() {
         return Err(FrameError::AttachmentContract(entry));
     }
+    validate_writes(entry, compute, produced)?;
+    for feature in declared {
+        validate_compute_feature(entry, compute, feature, produced)?;
+    }
+    produced.extend(
+        compute
+            .writes
+            .iter()
+            .map(|write| (write.resource, write.produced())),
+    );
+    Ok(())
+}
+
+fn validate_writes(
+    entry: PassEntry,
+    compute: &ComputeDeclaration,
+    produced: &Produced,
+) -> Result<(), FrameError> {
     for (index, write) in compute.writes.iter().enumerate() {
         if write.size.contains(&0) {
             return Err(FrameError::AttachmentContract(entry));
@@ -122,26 +140,27 @@ pub(super) fn validate_compute_pass<'a>(
             return Err(FrameError::AttachmentHazard(write.resource));
         }
     }
-    for feature in declared {
-        if feature.color_format.is_some()
-            || !feature.additional_color_formats.is_empty()
-            || feature.depth_format.is_some()
-        {
-            return Err(FrameError::AttachmentContract(entry));
-        }
-        for &read in &feature.reads {
-            if compute.writes.iter().any(|write| write.resource == read) {
-                return Err(FrameError::AttachmentHazard(read));
-            }
-            require_producer(produced, read)?;
-        }
+    Ok(())
+}
+
+fn validate_compute_feature(
+    entry: PassEntry,
+    compute: &ComputeDeclaration,
+    feature: &FeaturePass,
+    produced: &Produced,
+) -> Result<(), FrameError> {
+    if feature.color_format.is_some()
+        || !feature.additional_color_formats.is_empty()
+        || feature.depth_format.is_some()
+    {
+        return Err(FrameError::AttachmentContract(entry));
     }
-    produced.extend(
-        compute
-            .writes
-            .iter()
-            .map(|write| (write.resource, write.produced())),
-    );
+    for &read in &feature.reads {
+        if compute.writes.iter().any(|write| write.resource == read) {
+            return Err(FrameError::AttachmentHazard(read));
+        }
+        require_producer(produced, read)?;
+    }
     Ok(())
 }
 

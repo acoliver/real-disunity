@@ -349,7 +349,8 @@ fn world_canvas_packs_native_channels_and_index_order() {
         tint,
         colour,
         generated_generation(&geometry, tint, colour),
-    );
+    )
+    .unwrap();
     assert_eq!(packed.vertex_count, 3);
     assert_eq!(packed.indices, [2, 0, 1]);
     assert_eq!(
@@ -469,7 +470,7 @@ fn world_canvas_vertex_colours_are_bounded_before_packing() {
     let tint = [1., 1., 1., 1.];
     for colour in [GeneratedColour::CanvasGamma, GeneratedColour::Linear] {
         let generation = generated_generation(&geometry, tint, colour);
-        let packed = generated_channels(&geometry, tint, colour, generation);
+        let packed = generated_channels(&geometry, tint, colour, generation).unwrap();
         let colours = packed.channels.iter().find(|c| c.number == 3).unwrap();
         for rgba in colours.data.chunks_exact(4) {
             assert!(rgba.iter().all(|c| c.is_finite() && *c >= 0.), "{rgba:?}");

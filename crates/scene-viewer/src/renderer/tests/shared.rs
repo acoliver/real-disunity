@@ -42,7 +42,7 @@ fn encoded_scene() -> RenderScene {
             vec![SceneTexture::Encoded {
                 encoding: TextureEncoding::DdsContainer,
                 color_space: TextureColorSpace::Srgb,
-                bytes: vec![1, 2, 3].into_boxed_slice(),
+                bytes: vec![1, 2, 3].into(),
             }],
             vec![],
         )

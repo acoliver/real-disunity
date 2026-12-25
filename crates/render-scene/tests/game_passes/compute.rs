@@ -586,7 +586,7 @@ impl GameFeatureFactory for ComputeGame {
         "compute"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         let mut targets = vec![seed(), chain(), digest()];
         match self.extra {
             Extra::ChainOnly => {}

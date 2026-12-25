@@ -39,12 +39,14 @@ impl GpuFlush<'_> {
             return Ok(());
         }
         let mut owned = native::DisunityBuffer::default();
+        // SAFETY: owned is one writable buffer descriptor for this synchronous error transfer.
         let taken = unsafe { crate::ffi::buffers::disunity_error_take(self.world, &mut owned) };
         if taken.code != 0 {
             return Err(HostError::Abi(taken.code));
         }
         let mut bytes = vec![0; owned.length as usize];
         let mut written = 0;
+        // SAFETY: bytes owns the transferred length; written is one writable local output word.
         let copied = unsafe {
             crate::ffi::buffers::disunity_buffer_copy(
                 owned.handle,
@@ -169,6 +171,7 @@ impl DisunityHost {
         let register: unsafe extern "C" fn(Option<Trampoline>, u64) -> R =
             crate::ffi::gpu_flush::disunity_gpu_flush_register_default;
         let callback = (!context.is_null()).then_some(trampoline as Trampoline);
+        // SAFETY: the callback pointer and context are registered as a pair; null disables both.
         let result = unsafe { register(callback, context as u64) };
         if result.code == 0 {
             Ok(())
@@ -182,6 +185,7 @@ impl DisunityHost {
         let register: unsafe extern "C" fn(u64, Option<Trampoline>, u64) -> R =
             crate::ffi::gpu_flush::disunity_gpu_flush_register;
         let callback = (!context.is_null()).then_some(trampoline as Trampoline);
+        // SAFETY: world is live; the callback and stable boxed context are registered together.
         let result = unsafe { register(world, callback, context as u64) };
         if result.code == 0 {
             Ok(())

@@ -47,12 +47,8 @@ pub(crate) const PLANE_DEPTH: [f64; 2] = [0.6, 0.8];
 
 /// Left edge of the bar at `frame`.
 pub(crate) fn bar_left(frame: u64) -> f64 {
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "frame indices of a test sequence are far below 2^52"
-    )]
-    let frames = frame as f64;
-    BAR_START + SPEED * frames
+    let frames = u32::try_from(frame).expect("a test sequence has few frames");
+    BAR_START + SPEED * f64::from(frames)
 }
 
 fn inside(p: [f64; 2], origin: [f64; 2], size: [f64; 2]) -> bool {
@@ -60,13 +56,9 @@ fn inside(p: [f64; 2], origin: [f64; 2], size: [f64; 2]) -> bool {
 }
 
 fn checker(p: [f64; 2]) -> f64 {
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "cell indices of a 160 x 96 canvas are tiny"
-    )]
-    let cell = |v: f64| (v / CELL).floor() as i64;
-    let parity = (cell(p[0]) + cell(p[1])).rem_euclid(2);
-    CHECKER[usize::from(parity == 1)]
+    let cell = |v: f64| (v / CELL).floor();
+    let parity = (cell(p[0]) + cell(p[1])).rem_euclid(2.0);
+    CHECKER[usize::from(parity > 0.5)]
 }
 
 fn plane(p: [f64; 2]) -> Option<f64> {

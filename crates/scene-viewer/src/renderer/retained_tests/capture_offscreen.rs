@@ -2,17 +2,18 @@ use super::offscreen::{clearing_operations, is_cleared};
 use super::*;
 use crate::{CaptureJitter, CaptureOutput, RetainedCaptureRecipe, RetainedHost};
 
+fn offscreen_fixture(options: crate::ViewerOptions) -> (RetainedHost, Renderer) {
+    let mut host = RetainedHost::new(crate::renderer::retained_tests::source(), options).unwrap();
+    let renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
+    (host, renderer)
+}
+
 fn capture_offscreen(ordinary_prewarm_frames: usize) {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
-    let mut host = RetainedHost::new(
-        crate::renderer::retained_tests::source(),
-        crate::ViewerOptions {
-            size: [64, 64],
-            ..crate::tests::options()
-        },
-    )
-    .unwrap();
-    let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
+    let (mut host, mut renderer) = offscreen_fixture(crate::ViewerOptions {
+        size: [64, 64],
+        ..crate::tests::options()
+    });
     for _ in 0..ordinary_prewarm_frames {
         assert!(renderer.render_retained(&mut host).unwrap().is_some());
         renderer.drain().unwrap();
@@ -75,16 +76,11 @@ fn accumulated_capture_offscreen_packet_is_handed_off_after_ordinary_prewarm() {
 #[test]
 fn accumulated_capture_keeps_offscreen_packet_when_admission_is_blocked() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
-    let mut host = RetainedHost::new(
-        crate::renderer::retained_tests::source(),
-        crate::ViewerOptions {
-            size: [64, 64],
-            frames_in_flight: 2,
-            ..crate::tests::options()
-        },
-    )
-    .unwrap();
-    let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
+    let (mut host, mut renderer) = offscreen_fixture(crate::ViewerOptions {
+        size: [64, 64],
+        frames_in_flight: 2,
+        ..crate::tests::options()
+    });
     let device = renderer.context.device().clone();
     let authority = renderer.context.submission().clone();
     let (operations, image, _runtime) = clearing_operations(&device, &authority);

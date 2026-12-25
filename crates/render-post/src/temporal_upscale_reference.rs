@@ -7,7 +7,9 @@
 //! integer `s` lies at `(s + 0.5 - jitter) / R`. See `taa_reference` for the shared conventions.
 use crate::TaaSettings;
 use crate::cas_reference::Image;
-use crate::taa_history_reference::{blend_clipped, catmull_rom_history, neighbourhood_box};
+use crate::taa_history_reference::{
+    blend_clipped, catmull_rom_history, neighbourhood_box, pixel_base,
+};
 use crate::taa_reference::{MOTION_K, sanitize};
 
 /// One frame of temporal reconstruction.
@@ -53,29 +55,19 @@ impl Temporal<'_> {
 
     /// The internal texel nearest the sample position, centre of the clipping neighbourhood.
     fn nearest(&self, at: [i32; 2]) -> [i32; 2] {
-        self.sample_position(at).map(|v| {
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "bounded by the image extent"
-            )]
-            let texel = (v + 0.5).floor() as i32;
-            texel
-        })
+        let q = self.sample_position(at);
+        [0, 1].map(|i| pixel_base((q[i] + 0.5).floor(), self.color.size[i]))
     }
 
     /// The 4x4 internal taps around the sample position as (weight, sanitised sample), weights
     /// before normalisation, in row-major order from `floor(q) - 1`.
     pub fn footprint(&self, at: [i32; 2]) -> Vec<(f64, [f64; 4])> {
         let q = self.sample_position(at);
-        let base = q.map(f64::floor);
+        let base = [0, 1].map(|i| pixel_base(q[i].floor(), self.color.size[i]));
         let mut taps = Vec::with_capacity(16);
         for dy in -1..=2 {
             for dx in -1..=2 {
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    reason = "bounded by the image extent"
-                )]
-                let (x, y) = (base[0] as i32 + dx, base[1] as i32 + dy);
+                let (x, y) = (base[0] + dx, base[1] + dy);
                 let w = lanczos2(q[0] - f64::from(x)) * lanczos2(q[1] - f64::from(y));
                 taps.push((w, self.sample(x, y)));
             }

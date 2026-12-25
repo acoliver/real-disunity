@@ -33,7 +33,7 @@ fn explicit_black_half_float_mask_upload_backend_smoke() {
         let source = emission_scene(
             false,
             vec![
-                texels(1, Box::new([16, 12, 20, 255])),
+                texels(1, [16, 12, 20, 255].into()),
                 half_float_emission_mask(red),
             ],
             &black,

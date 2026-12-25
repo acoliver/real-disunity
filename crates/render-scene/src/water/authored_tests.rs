@@ -21,7 +21,7 @@ fn endpoint_seed_dimensions_require_two_samples_per_axis() {
                 width,
                 height,
                 mips: 1,
-                bytes: vec![128; usize::try_from(width * height * 2).unwrap()].into_boxed_slice(),
+                bytes: vec![128; usize::try_from(width * height * 2).unwrap()].into(),
             }],
         );
         assert_eq!(
@@ -64,7 +64,7 @@ fn authored_map_representations_and_tiles_fail_before_allocation() {
                 width: 1,
                 height: 1,
                 mips: 1,
-                bytes: vec![128, 128, 255, 255].into_boxed_slice(),
+                bytes: vec![128, 128, 255, 255].into(),
             }],
         );
         assert_eq!(
@@ -233,7 +233,7 @@ fn map(bytes: Vec<u8>) -> SceneTexture {
         width: 4,
         height: 1,
         mips: 1,
-        bytes: bytes.into_boxed_slice(),
+        bytes: bytes.into(),
     }
 }
 #[test]

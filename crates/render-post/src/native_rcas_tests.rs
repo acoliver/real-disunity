@@ -263,64 +263,73 @@ fn srgb(v: f64) -> f64 {
     }
 }
 
+fn assert_rcas_domain(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    baseline: &[u8],
+    domain: RcasDomain,
+) -> Vec<u8> {
+    let chain = chain(
+        device,
+        Some(NativeRcasSettings {
+            stops: 0.75,
+            domain,
+        }),
+    );
+    paint(device, queue, chain.targets().texture(), 1);
+    let mut expected = fixture([7, 3], 1);
+    for pixel in &mut expected.pixels {
+        for value in &mut pixel[..3] {
+            *value = ToneMapOutput::evaluate(*value, 1.0);
+            if domain == RcasDomain::EncodedOutput {
+                *value = srgb(*value);
+            }
+        }
+    }
+    expected = expected.sharpen(0.75);
+    let actual = capture(device, queue, &chain);
+    assert!(actual[9 * 4] < baseline[9 * 4]);
+    assert!(actual[10 * 4] > baseline[10 * 4]);
+    for (a, e) in actual.chunks_exact(4).zip(expected.pixels) {
+        for c in 0..4 {
+            let value = if c == 3 || domain == RcasDomain::EncodedOutput {
+                e[c]
+            } else {
+                srgb(e[c])
+            };
+            assert!(
+                (f64::from(a[c]) - value.clamp(0.0, 1.0) * 255.0).abs() <= 1.0,
+                "{domain:?} channel {c}: {} != {value}",
+                a[c]
+            );
+        }
+    }
+    let schedule = chain
+        .factory()
+        .build(device, chain.targets(), &Resources::default())
+        .unwrap();
+    assert_eq!(
+        schedule
+            .stages
+            .iter()
+            .map(|s| s.id.name)
+            .collect::<Vec<_>>(),
+        ["tone", "rcas"]
+    );
+    actual
+}
+
 #[test]
 fn gpu_native_rcas_domains_match_independent_reference() {
     let (device, queue) = crate::gpu_tests::gpu();
-    let baseline = chain(&device, None);
-    paint(&device, &queue, baseline.targets().texture(), 1);
-    let baseline = capture(&device, &queue, &baseline);
+    let baseline_chain = chain(&device, None);
+    paint(&device, &queue, baseline_chain.targets().texture(), 1);
+    let baseline = capture(&device, &queue, &baseline_chain);
     assert_edge(&baseline);
-    let mut results = Vec::new();
-    for domain in [RcasDomain::DisplayLinear, RcasDomain::EncodedOutput] {
-        let chain = chain(
-            &device,
-            Some(NativeRcasSettings {
-                stops: 0.75,
-                domain,
-            }),
-        );
-        paint(&device, &queue, chain.targets().texture(), 1);
-        let mut expected = fixture([7, 3], 1);
-        for pixel in &mut expected.pixels {
-            for value in &mut pixel[..3] {
-                *value = ToneMapOutput::evaluate(*value, 1.0);
-                if domain == RcasDomain::EncodedOutput {
-                    *value = srgb(*value);
-                }
-            }
-        }
-        expected = expected.sharpen(0.75);
-        let actual = capture(&device, &queue, &chain);
-        assert!(actual[9 * 4] < baseline[9 * 4]);
-        assert!(actual[10 * 4] > baseline[10 * 4]);
-        for (a, e) in actual.chunks_exact(4).zip(expected.pixels) {
-            for c in 0..4 {
-                let value = if c == 3 || domain == RcasDomain::EncodedOutput {
-                    e[c]
-                } else {
-                    srgb(e[c])
-                };
-                assert!(
-                    (f64::from(a[c]) - value.clamp(0.0, 1.0) * 255.0).abs() <= 1.0,
-                    "{domain:?} channel {c}: {} != {value}",
-                    a[c]
-                );
-            }
-        }
-        let schedule = chain
-            .factory()
-            .build(&device, chain.targets(), &Resources::default())
-            .unwrap();
-        assert_eq!(
-            schedule
-                .stages
-                .iter()
-                .map(|s| s.id.name)
-                .collect::<Vec<_>>(),
-            ["tone", "rcas"]
-        );
-        results.push(actual);
-    }
+    let results: Vec<_> = [RcasDomain::DisplayLinear, RcasDomain::EncodedOutput]
+        .into_iter()
+        .map(|domain| assert_rcas_domain(&device, &queue, &baseline, domain))
+        .collect();
     assert_ne!(results[0], results[1]);
 }
 

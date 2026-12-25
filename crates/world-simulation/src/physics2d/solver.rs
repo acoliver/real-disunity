@@ -91,10 +91,14 @@ pub(super) fn resolve(
     apply_impulse(motions, collider_b.owner, rb, normal * impulse);
     friction_impulse(
         motions,
-        collider_a.owner,
-        collider_b.owner,
-        ra,
-        rb,
+        ContactArm {
+            owner: collider_a.owner,
+            arm: ra,
+        },
+        ContactArm {
+            owner: collider_b.owner,
+            arm: rb,
+        },
         normal,
         material.friction() * impulse,
     );
@@ -123,27 +127,27 @@ fn correct_positions(colliders: &[Collider], motions: &mut Motions, impact: Impa
         m.position += correction * ib;
     }
 }
-fn friction_impulse(
-    m: &mut Motions,
-    a: ObjectHandle,
-    b: ObjectHandle,
-    ra: Vec2,
-    rb: Vec2,
-    normal: Vec2,
-    limit: f32,
-) {
+#[derive(Clone, Copy)]
+struct ContactArm {
+    owner: ObjectHandle,
+    arm: Vec2,
+}
+
+fn friction_impulse(m: &mut Motions, a: ContactArm, b: ContactArm, normal: Vec2, limit: f32) {
     if limit == 0.0 {
         return;
     }
     let tangent = normal.perp();
-    let denominator = effective_mass(m, a, ra, tangent) + effective_mass(m, b, rb, tangent);
+    let denominator =
+        effective_mass(m, a.owner, a.arm, tangent) + effective_mass(m, b.owner, b.arm, tangent);
     if denominator <= 0.0 {
         return;
     }
-    let speed = (point_velocity(m, a, ra) - point_velocity(m, b, rb)).dot(tangent);
+    let speed =
+        (point_velocity(m, a.owner, a.arm) - point_velocity(m, b.owner, b.arm)).dot(tangent);
     let impulse = (speed / denominator).clamp(-limit, limit);
-    apply_impulse(m, a, ra, -tangent * impulse);
-    apply_impulse(m, b, rb, tangent * impulse);
+    apply_impulse(m, a.owner, a.arm, -tangent * impulse);
+    apply_impulse(m, b.owner, b.arm, tangent * impulse);
 }
 fn inverse_mass(m: &Motions, o: ObjectHandle) -> Vec2 {
     m.get(&o).map_or(Vec2::ZERO, |m| m.inverse_mass)
@@ -175,13 +179,7 @@ pub(super) fn earliest_impact(
     let mut earliest: Option<Impact> = None;
     for (i, a) in colliders.iter().enumerate() {
         for (j, b) in colliders.iter().enumerate().skip(i + 1) {
-            if (motions.get(&a.owner).is_none_or(|m| m.sleeping)
-                && motions.get(&b.owner).is_none_or(|m| m.sleeping))
-                || !pair_allowed(a, b)
-                || a.trigger
-                || b.trigger
-                || (!responsive(motions, a.owner) && !responsive(motions, b.owner))
-            {
+            if !pair_is_responsive(a, b, motions) {
                 continue;
             }
             if let Some((t, n)) = super::ccd::sweep(a, b, motions, remaining, budget)?
@@ -194,6 +192,15 @@ pub(super) fn earliest_impact(
     }
     Ok(earliest)
 }
+fn pair_is_responsive(a: &Collider, b: &Collider, motions: &Motions) -> bool {
+    let awake = |owner| motions.get(&owner).is_some_and(|m| !m.sleeping);
+    (awake(a.owner) || awake(b.owner))
+        && pair_allowed(a, b)
+        && !a.trigger
+        && !b.trigger
+        && (responsive(motions, a.owner) || responsive(motions, b.owner))
+}
+
 pub(super) fn collect_triggers(
     colliders: &[Collider],
     motions: &Motions,

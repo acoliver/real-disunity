@@ -1,4 +1,98 @@
-use std::{io::Cursor, sync::Arc, time::Duration};
+use std::{
+    io::{Cursor, Read, Seek, SeekFrom},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+struct PanicAfterHeader {
+    bytes: Cursor<Vec<u8>>,
+    panic_on_frame: Arc<AtomicBool>,
+    frame_read_attempted: Arc<AtomicBool>,
+}
+
+impl Read for PanicAfterHeader {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let position = self.bytes.position();
+        if position >= 32 && self.panic_on_frame.load(Ordering::Acquire) {
+            self.frame_read_attempted.store(true, Ordering::Release);
+            panic!("injected frame read panic");
+        }
+        if position < 32 {
+            let header_bytes = usize::try_from(32 - position).unwrap();
+            let read_len = buffer.len().min(header_bytes);
+            return self.bytes.read(&mut buffer[..read_len]);
+        }
+        self.bytes.read(buffer)
+    }
+}
+
+impl Seek for PanicAfterHeader {
+    fn seek(&mut self, position: SeekFrom) -> std::io::Result<u64> {
+        self.bytes.seek(position)
+    }
+}
+
+fn panic_source() -> (PanicAfterHeader, Arc<AtomicBool>, Arc<AtomicBool>) {
+    let panic_on_frame = Arc::new(AtomicBool::new(true));
+    let frame_read_attempted = Arc::new(AtomicBool::new(false));
+    (
+        PanicAfterHeader {
+            bytes: Cursor::new(FIXTURE.to_vec()),
+            panic_on_frame: panic_on_frame.clone(),
+            frame_read_attempted: frame_read_attempted.clone(),
+        },
+        panic_on_frame,
+        frame_read_attempted,
+    )
+}
+
+fn panicking_video() -> (VideoPlayer, Arc<AtomicBool>, Arc<AtomicBool>) {
+    let (source, panic_on_frame, frame_read_attempted) = panic_source();
+    let mut video = VideoPlayer::open(source).unwrap();
+    video.play().unwrap();
+    (video, panic_on_frame, frame_read_attempted)
+}
+
+#[test]
+fn decode_thread_panic_is_reported() {
+    let (mut video, _, attempted) = panicking_video();
+    for _ in 0..1000 {
+        if attempted.load(Ordering::Acquire) {
+            break;
+        }
+        std::thread::yield_now();
+    }
+    let failure = (0..1000).find_map(|_| {
+        let failure = video.update(Duration::ZERO).err();
+        std::thread::yield_now();
+        failure
+    });
+    assert!(matches!(failure, Some(VideoError::WorkerStopped)));
+}
+
+#[test]
+fn decode_thread_panic_source_recovers_after_stop_and_play() {
+    let (mut video, panic_on_frame, attempted) = panicking_video();
+    for _ in 0..1000 {
+        if attempted.load(Ordering::Acquire) {
+            break;
+        }
+        std::thread::yield_now();
+    }
+    assert!(matches!(
+        video.wait_for_next_frame(),
+        Err(VideoError::WorkerStopped)
+    ));
+    panic_on_frame.store(false, Ordering::Release);
+    video.stop();
+    video.play().unwrap();
+    video.wait_for_next_frame().unwrap();
+    video.update(Duration::ZERO).unwrap();
+    assert_eq!(video.current_frame().unwrap().index, 0);
+}
 
 use sha2::{Digest, Sha256};
 use worldrunner_texture::video::{
@@ -487,7 +581,6 @@ fn converts_neutral_and_red_samples_to_rgba8() {
 }
 
 #[test]
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn converter_table_tracks_direct_power_reference() {
     let converter = VideoRgba8Converter::new(0.7727);
     for sample in 0..=255 {
@@ -510,9 +603,9 @@ fn converter_table_tracks_direct_power_reference() {
             (1, value - 0.714 * cr - 0.344 * cb),
             (2, value + 1.772 * cb),
         ] {
-            let expected = (linear.clamp(0.0, 1.0).powf(0.7727) * 255.0).round() as u8;
+            let expected = linear.clamp(0.0, 1.0).powf(0.7727) * 255.0;
             assert!(
-                rgba[channel].abs_diff(expected) <= 1,
+                (f32::from(rgba[channel]) - expected.round()).abs() <= 1.0,
                 "sample {sample}, channel {channel}"
             );
         }
@@ -520,7 +613,6 @@ fn converter_table_tracks_direct_power_reference() {
 }
 
 #[test]
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn rgba_conversion_tracks_float_reference_over_dense_yuv_samples() {
     let width = 256_usize;
     let height = 512_usize;
@@ -528,19 +620,17 @@ fn rgba_conversion_tracks_float_reference_over_dense_yuv_samples() {
     let frame = VideoFrame {
         index: 0,
         pts: Duration::ZERO,
-        y: Arc::new(
-            (0..width * height)
-                .map(|sample| (sample % 256) as u8)
-                .collect(),
-        ),
+        y: Arc::new((0_u8..=u8::MAX).cycle().take(width * height).collect()),
         u: Arc::new(
-            (0..chroma_width * height.div_ceil(2))
-                .map(|sample| (sample % 256) as u8)
+            (0_u8..=u8::MAX)
+                .cycle()
+                .take(chroma_width * height.div_ceil(2))
                 .collect(),
         ),
         v: Arc::new(
-            (0..chroma_width * height.div_ceil(2))
-                .map(|sample| ((sample / 256) % 256) as u8)
+            (0_u8..=u8::MAX)
+                .flat_map(|sample| std::iter::repeat_n(sample, 256))
+                .take(chroma_width * height.div_ceil(2))
                 .collect(),
         ),
         width: u32::try_from(width).unwrap(),
@@ -562,9 +652,9 @@ fn rgba_conversion_tracks_float_reference_over_dense_yuv_samples() {
                     luminance + 1.772 * cb,
                 ];
                 for (channel, linear) in expected.into_iter().enumerate() {
-                    let byte = (linear.clamp(0.0, 1.0).powf(exponent) * 255.0).round() as u8;
+                    let expected = linear.clamp(0.0, 1.0).powf(exponent) * 255.0;
                     assert!(
-                        rgba[pixel * 4 + channel].abs_diff(byte) <= 1,
+                        (f32::from(rgba[pixel * 4 + channel]) - expected.round()).abs() <= 1.0,
                         "pixel {pixel}, channel {channel}"
                     );
                 }

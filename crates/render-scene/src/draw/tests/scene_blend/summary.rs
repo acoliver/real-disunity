@@ -1,4 +1,5 @@
 use super::*;
+use crate::draw::tests::append::mesh_replacement;
 use crate::test_support::{SceneTestSession, upload_scene};
 use worldrunner_render_plan::{SceneAppend, SceneLodMaterialSlot};
 
@@ -52,8 +53,9 @@ fn scene_blend_summary_follows_resident_edits_and_ignores_unused_materials() {
     check(&gpu, Some(true));
     let opaque_slot = with_slot(MaterialHandle::from_raw(0));
     let replace = |gpu: &mut SceneGpu, slots| {
-        let replacement = crate::draw::PreparedMeshReplacement::new(&source, mesh, slots).unwrap();
-        gpu.replace_mesh_prepared(device, replacement).unwrap();
+        let replacement = mesh_replacement(&source, mesh.raw(), slots);
+        gpu.replace_resources_prepared(device, context.submission(), &pipelines, &replacement)
+            .unwrap();
     };
     replace(&mut gpu, &opaque_slot);
     check(&gpu, None);
@@ -110,7 +112,7 @@ fn scene_blend_invalid_replacement_lod_material_preserves_resident_mesh() {
             ..
         }
     ));
-    let replacement = crate::draw::PreparedMeshReplacement::new(&source, mesh, &malformed).unwrap();
+    let replacement = mesh_replacement(&source, mesh.raw(), &malformed);
 
     let meshes = gpu.lent_meshes();
     let slots = gpu.mesh_selection[0].material_slots.clone();
@@ -118,7 +120,8 @@ fn scene_blend_invalid_replacement_lod_material_preserves_resident_mesh() {
     let depth_write = gpu.blend_depth_write();
     let filters_casters = gpu.blend_summary.filters_casters();
     assert_eq!(depth_write, Some(true));
-    let result = gpu.replace_mesh_prepared(device, replacement);
+    let result =
+        gpu.replace_resources_prepared(device, context.submission(), &pipelines, &replacement);
     let error = result.expect_err("an out-of-range slot in any LOD must fail before installation");
     assert_eq!(
         error

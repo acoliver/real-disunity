@@ -153,7 +153,7 @@ pub fn compute_census(
 }
 
 /// The names of the serialized files directly inside `data_directory`, sorted.
-fn serialized_names(data_directory: &Path) -> Result<Vec<String>, PlayerError> {
+pub(crate) fn serialized_names(data_directory: &Path) -> Result<Vec<String>, PlayerError> {
     let entries = std::fs::read_dir(data_directory).map_err(|source| PlayerError::Io {
         path: data_directory.to_owned(),
         source,

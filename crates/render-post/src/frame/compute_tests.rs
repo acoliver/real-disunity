@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_gpu::submission::capture::{
-    CaptureError, CaptureWrites, WriteError, WriteKey,
+    CaptureError, CaptureWrites, PreparedSuffix, WriteError, WriteKey,
 };
 
 use crate::contracts::ContractError;
@@ -530,21 +530,24 @@ fn an_item_whose_commands_write_another_level_than_it_declares_is_refused() {
     );
 }
 
-/// Encodes `frame()` with `dispatches()` staged as the suffix of a capture whose contract
-/// declares the writes to the seed and the output, and to the chain only when `own_chain`.
-/// Returns what the capture said, the key of the chain's allocation and the log of what the
-/// frame recorded.
-fn captured(own_chain: bool) -> (Result<(), CaptureError<FrameError>>, WriteKey, Vec<String>) {
-    let rig = Rig::new();
-    let output = wgpu::TextureFormat::Rgba8Unorm;
-    let mut chain = PostChain::new(
+fn capture_chain(rig: &Rig, output: wgpu::TextureFormat) -> PostChain<CopyOutput> {
+    PostChain::new(
         &rig.device,
         FrameConfig::new(SIZE, output, 1),
         Resources::default(),
         CopyOutput::new(&rig.device, output),
         crate::SceneDepth::Independent,
     )
-    .unwrap();
+    .unwrap()
+}
+
+/// Declares capture writes to the seed and output, and to the chain only when `own_chain`.
+/// Returns the contract, the key of the chain's allocation and the publication key.
+fn capture_contract(
+    chain: &mut PostChain<CopyOutput>,
+    rig: &Rig,
+    own_chain: bool,
+) -> (CaptureWrites, WriteKey, WriteKey) {
     let mut key = |texture: &wgpu::Texture| chain.capture_write_keys(&[texture]).unwrap()[0];
     let (seed_key, out_key, chain_key) = (key(&rig.seed), key(&rig.out), key(&rig.chain));
     let mut owned = vec![seed_key, out_key];
@@ -554,6 +557,18 @@ fn captured(own_chain: bool) -> (Result<(), CaptureError<FrameError>>, WriteKey,
     let publication = WriteKey::Resident(1);
     let suffix: Vec<_> = owned.iter().copied().chain([publication]).collect();
     let contract = CaptureWrites::new([], suffix, owned).unwrap();
+    (contract, chain_key, publication)
+}
+
+/// Encodes `frame()` with `dispatches()` staged as the suffix of a capture whose contract
+/// declares the writes to the seed and the output, and to the chain only when `own_chain`.
+/// Returns what the capture said, the key of the chain's allocation and the log of what the
+/// frame recorded.
+fn captured(own_chain: bool) -> (Result<(), CaptureError<FrameError>>, WriteKey, Vec<String>) {
+    let rig = Rig::new();
+    let output = wgpu::TextureFormat::Rgba8Unorm;
+    let mut chain = capture_chain(&rig, output);
+    let (contract, chain_key, publication) = capture_contract(&mut chain, &rig, own_chain);
 
     let (passes, features) = frame();
     let views = rig.views();
@@ -605,20 +620,28 @@ fn captured(own_chain: bool) -> (Result<(), CaptureError<FrameError>>, WriteKey,
             )
         },
     );
-    let outcome = match result {
-        Ok(suffix) => suffix
-            .submit()
-            .unwrap()
-            .finish(&rig.device, |_, _| Ok::<_, ()>(()))
-            .map_err(|_| unreachable!("the capture finishes")),
-        Err(error) => {
-            authority.drain_captures(&rig.device).unwrap();
-            Err(error)
-        }
-    };
+    let outcome = finish_recorded_capture(result, &authority, &rig.device);
     drop(borrowed);
     let logged = log.read().clone();
     (outcome, chain_key, logged)
+}
+
+fn finish_recorded_capture(
+    result: Result<PreparedSuffix<()>, CaptureError<FrameError>>,
+    authority: &SubmissionAuthority,
+    device: &wgpu::Device,
+) -> Result<(), CaptureError<FrameError>> {
+    match result {
+        Ok(suffix) => suffix
+            .submit()
+            .unwrap()
+            .finish(device, |_, _| Ok::<_, ()>(()))
+            .map_err(|_| unreachable!("the capture finishes")),
+        Err(error) => {
+            authority.drain_captures(device).unwrap();
+            Err(error)
+        }
+    }
 }
 
 #[test]

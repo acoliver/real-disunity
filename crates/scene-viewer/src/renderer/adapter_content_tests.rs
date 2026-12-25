@@ -189,7 +189,7 @@ fn supplier_selected_scene_determines_required_features_before_preparation() {
                 vec![SceneTexture::Encoded {
                     encoding: TextureEncoding::DdsContainer,
                     color_space: TextureColorSpace::Srgb,
-                    bytes: vec![1, 2, 3].into_boxed_slice(),
+                    bytes: vec![1, 2, 3].into(),
                 }],
                 vec![],
             )

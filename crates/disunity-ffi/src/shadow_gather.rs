@@ -80,11 +80,13 @@ pub unsafe extern "C" fn disunity_shadow_casters(
     let sources = if retained || count == 0 {
         &[]
     } else {
+        // SAFETY: `sources` is non-null and readable for `count` records, as checked above.
         unsafe { std::slice::from_raw_parts(sources, count as usize) }
     };
     let output = if capacity == 0 {
         &mut []
     } else {
+        // SAFETY: `output` is non-null and writable for `capacity` records, as checked above.
         unsafe {
             std::slice::from_raw_parts_mut(
                 output.cast::<MaybeUninit<DisunityShadowCaster>>(),
@@ -105,6 +107,7 @@ pub unsafe extern "C" fn disunity_shadow_casters(
             slot.map(|slot| slot.write(encode_caster(renderer, caster)))
                 .is_some()
         });
+        // SAFETY: `written` is non-null and writable for one value, as checked above.
         unsafe { *written = if emitted { total as u32 } else { u32::MAX } };
         Ok(())
     })
@@ -122,6 +125,7 @@ pub unsafe extern "C" fn disunity_shadow_mesh_bounds_write(
     if mesh == 0 || values.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: `values` is non-null and readable for six floats, as checked above.
     let values = unsafe { std::slice::from_raw_parts(values, 6) };
     mutate(world, |s| {
         s.native.set_shadow_mesh_bounds(

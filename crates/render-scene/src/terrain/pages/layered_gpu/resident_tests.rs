@@ -132,7 +132,7 @@ pub(super) fn compressed(format: u32, size: u32, mips: u32, block: &[u8]) -> Sce
     SceneTexture::Encoded {
         encoding: TextureEncoding::DdsContainer,
         color_space: TextureColorSpace::Linear,
-        bytes: header.into_boxed_slice(),
+        bytes: header.into(),
     }
 }
 

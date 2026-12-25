@@ -33,7 +33,7 @@ fn texels(format: TexelFormat, space: TextureColorSpace, pixel: &[u8]) -> SceneT
         width: 4,
         height: 4,
         mips: 1,
-        bytes: pixel.repeat(16).into_boxed_slice(),
+        bytes: pixel.repeat(16).into(),
     }
 }
 

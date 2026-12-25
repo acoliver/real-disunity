@@ -411,14 +411,6 @@ mod tests {
 
     const EPS: f64 = 1e-9;
 
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "the test stores f32 pixels"
-    )]
-    fn narrow(v: f64) -> f32 {
-        v as f32
-    }
-
     fn gray(v: f32) -> [f32; 4] {
         [v, v, v, 1.0]
     }
@@ -624,7 +616,12 @@ mod tests {
         scene.valid = false;
         let history = Image::from_fn(size, |x, y| {
             let g = scene.resolve([x, y]);
-            [narrow(g[0]), narrow(g[1]), narrow(g[2]), 1.0]
+            [
+                crate::taa::narrow(g[0]),
+                crate::taa::narrow(g[1]),
+                crate::taa::narrow(g[2]),
+                1.0,
+            ]
         });
         scene.history = history;
         scene.valid = true;

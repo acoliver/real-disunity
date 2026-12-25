@@ -128,6 +128,7 @@ pub(crate) fn read_texture(
     check: impl Fn(native::DisunityResult) -> Result<(), HostError>,
 ) -> Result<Option<PlayerTexture>, HostError> {
     let mut info = native::DisunityTextureInfo::default();
+    // SAFETY: info is one writable record; null bytes with zero capacity requests metadata only.
     check(unsafe { read(world, identity, &mut info, std::ptr::null_mut(), 0) })?;
     if info.present == 0 || info.generation == known_generation {
         return Ok(None);
@@ -137,6 +138,7 @@ pub(crate) fn read_texture(
         dimension: info.dimension,
     })?;
     let mut bytes = vec![0; info.length as usize];
+    // SAFETY: bytes owns the probed length; the FFI checks the current stored length before copying.
     check(unsafe { read(world, identity, &mut info, bytes.as_mut_ptr(), info.length) })?;
     Ok(Some(PlayerTexture {
         format: info.format,
@@ -162,6 +164,7 @@ pub(crate) fn read_sampler(
     check: impl Fn(native::DisunityResult) -> Result<(), HostError>,
 ) -> Result<Option<TextureSampler>, HostError> {
     let mut sampler = native::DisunitySampler::default();
+    // SAFETY: sampler is one readable/writable record for this synchronous FFI call.
     check(unsafe { read(world, identity, &mut sampler) })?;
     Ok((sampler.present != 0).then_some(TextureSampler {
         generation: sampler.generation,

@@ -87,22 +87,14 @@ pub(crate) fn matrix_fit(rgb: [f64; 3]) -> [f64; 3] {
     transform(OUTPUT, fitted).map(|v| v.clamp(0.0, 1.0))
 }
 fn matrix_shader() -> String {
-    use std::fmt::Write;
-    let mut source = String::new();
-    for (name, matrix) in [("hill_input", INPUT), ("hill_output", OUTPUT)] {
-        write!(
-            source,
-            "fn {name}(v: vec3<f32>) -> vec3<f32> {{ return vec3<f32>("
-        )
-        .unwrap();
-        for (i, row) in matrix.iter().enumerate() {
-            if i > 0 {
-                source.push(',');
-            }
-            write!(source, "dot(vec3<f32>({},{},{}),v)", row[0], row[1], row[2]).unwrap();
-        }
-        source.push_str("); }\n");
-    }
+    let matrices = [("hill_input", INPUT), ("hill_output", OUTPUT)]
+        .map(|(name, matrix)| {
+            let rows = matrix
+                .map(|row| format!("dot(vec3<f32>({},{},{}),v)", row[0], row[1], row[2]))
+                .join(",");
+            format!("fn {name}(v: vec3<f32>) -> vec3<f32> {{ return vec3<f32>({rows}); }}\n")
+        })
+        .join("");
     let [
         num_linear,
         num_constant,
@@ -110,9 +102,8 @@ fn matrix_shader() -> String {
         den_linear,
         den_constant,
     ] = RATIONAL;
-    writeln!(source, "fn hill_display(rgb: vec3<f32>) -> vec3<f32> {{
+    format!("{matrices}fn hill_display(rgb: vec3<f32>) -> vec3<f32> {{
         let x = hill_input(min(rgb, vec3<f32>(1e18)));
         let v = (x * (x + vec3<f32>({num_linear})) + vec3<f32>({num_constant})) / (x * ({den_square} * x + vec3<f32>({den_linear})) + vec3<f32>({den_constant}));
-        return clamp(hill_output(v), vec3<f32>(0.0), vec3<f32>(1.0)); }}").unwrap();
-    source
+        return clamp(hill_output(v), vec3<f32>(0.0), vec3<f32>(1.0)); }}\n")
 }

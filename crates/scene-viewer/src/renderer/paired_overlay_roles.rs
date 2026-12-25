@@ -187,7 +187,7 @@ fn expected_stand_in_source() -> worldrunner_render_plan::SceneTexture {
         width: 1,
         height: 1,
         mips: 1,
-        bytes: vec![0; 4].into_boxed_slice(),
+        bytes: vec![0; 4].into(),
     }
     .with_sampler(TextureSampler {
         filter: TextureFilter::Point,
@@ -577,7 +577,7 @@ mod tests {
         if let SceneTexture::Sampled { texture, .. } = &mut changed
             && let SceneTexture::Texels { bytes, .. } = texture.as_mut()
         {
-            bytes[0] = 1;
+            std::sync::Arc::make_mut(bytes)[0] = 1;
         }
         assert_eq!(
             check_stand_in(witness(1, &changed, &7), 1, false, false, 7, 7),
@@ -589,7 +589,7 @@ mod tests {
             width: 1,
             height: 1,
             mips: 1,
-            bytes: vec![0; 4].into_boxed_slice(),
+            bytes: vec![0; 4].into(),
         }
         .with_sampler(TextureSampler {
             filter: TextureFilter::Point,

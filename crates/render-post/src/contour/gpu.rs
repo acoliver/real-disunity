@@ -9,6 +9,24 @@ pub(super) fn append(
     output: (wgpu::TextureFormat, StageTarget),
 ) -> Result<(), PostError> {
     let texture = source.texture();
+    validate_source(device, texture)?;
+    let layout = layout(device, contour.ids.sample_count());
+    let pipeline = composite_pipeline(contour, device, texture, &layout, output.0)?;
+    let group = composite_inputs(contour, device, source, &layout);
+    set.stages.push(Stage {
+        id: StageId::new("contour composite", 0),
+        label: "contour composite".into(),
+        enabled: true,
+        operation: Operation::Fullscreen {
+            pipeline,
+            groups: vec![group],
+            target: output.1,
+        },
+    });
+    Ok(())
+}
+
+fn validate_source(device: &wgpu::Device, texture: &wgpu::Texture) -> Result<(), PostError> {
     if texture.sample_count() != 1
         || texture.dimension() != wgpu::TextureDimension::D2
         || texture.depth_or_array_layers() != 1
@@ -25,14 +43,23 @@ pub(super) fn append(
             "contour source must be single-level D2 float color",
         ));
     }
+    Ok(())
+}
+
+fn composite_pipeline(
+    contour: &ContourComposite,
+    device: &wgpu::Device,
+    texture: &wgpu::Texture,
+    layout: &wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
+) -> Result<wgpu::RenderPipeline, PostError> {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("display-space contour composite"),
         source: wgpu::ShaderSource::Wgsl(shader(contour.ids.sample_count()).into()),
     });
-    let layout = layout(device, contour.ids.sample_count());
     let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("contour composite"),
-        bind_group_layouts: &[Some(&layout)],
+        bind_group_layouts: &[Some(layout)],
         immediate_size: 0,
     });
     let maximum = contour
@@ -45,7 +72,9 @@ pub(super) fn append(
         .unwrap_or(0);
     let radius = (u64::from(maximum) * u64::from(texture.height()))
         .div_ceil(u64::from(contour.table.reference_extent()[1]) * 1_000_000);
-    let pipeline = crate::fullscreen_pipeline(
+    let radius =
+        u32::try_from(radius).map_err(|_| PostError::UnsupportedProfile("contour radius"))?;
+    Ok(crate::fullscreen_pipeline(
         device,
         crate::FullscreenDescriptor {
             label: Some("contour composite"),
@@ -53,7 +82,7 @@ pub(super) fn append(
             module: &module,
             vertex_entry: "vertex",
             fragment_entry: "composite",
-            format: output.0,
+            format,
             constants: &[
                 ("WORK_WIDTH", f64::from(texture.width())),
                 ("WORK_HEIGHT", f64::from(texture.height())),
@@ -61,20 +90,25 @@ pub(super) fn append(
                     "REFERENCE_HEIGHT",
                     f64::from(contour.table.reference_extent()[1]),
                 ),
-                (
-                    "MAX_RADIUS",
-                    f64::from(u32::try_from(radius).expect("device-bounded contour radius")),
-                ),
+                ("MAX_RADIUS", f64::from(radius)),
                 ("SAMPLES", f64::from(contour.ids.sample_count())),
             ],
         },
-    );
+    ))
+}
+
+fn composite_inputs(
+    contour: &ContourComposite,
+    device: &wgpu::Device,
+    source: &wgpu::TextureView,
+    layout: &wgpu::BindGroupLayout,
+) -> wgpu::BindGroup {
     let ids = contour
         .ids
         .create_view(&wgpu::TextureViewDescriptor::default());
-    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("contour composite inputs"),
-        layout: &layout,
+        layout,
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
@@ -93,18 +127,7 @@ pub(super) fn append(
                 resource: contour.frame.as_entire_binding(),
             },
         ],
-    });
-    set.stages.push(Stage {
-        id: StageId::new("contour composite", 0),
-        label: "contour composite".into(),
-        enabled: true,
-        operation: Operation::Fullscreen {
-            pipeline,
-            groups: vec![group],
-            target: output.1,
-        },
-    });
-    Ok(())
+    })
 }
 
 pub(super) fn shader(samples: u32) -> String {

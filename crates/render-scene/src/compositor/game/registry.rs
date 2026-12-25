@@ -82,8 +82,9 @@ pub trait GameFeatureFactory: Send + Sync {
     /// Names the contribution in errors.
     fn name(&self) -> &'static str;
 
-    /// The targets this contribution owns, for the allocation budget and the store.
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    /// The targets this contribution owns for `frame`, the candidate generation. The answer
+    /// may depend only on this factory's fixed inputs and `frame`.
+    fn targets(&self, _frame: &FrameConfig) -> Vec<TargetDeclaration> {
         Vec::new()
     }
 
@@ -222,10 +223,10 @@ impl GamePasses {
         self.stock_replacement().terrain_surface
     }
 
-    fn declarations(&self) -> Vec<TargetDeclaration> {
+    fn declarations(&self, frame: &FrameConfig) -> Vec<TargetDeclaration> {
         self.factories
             .iter()
-            .flat_map(|factory| factory.targets())
+            .flat_map(|factory| factory.targets(frame))
             .collect()
     }
 
@@ -235,11 +236,18 @@ impl GamePasses {
     /// that texture under its own owner, and the game store borrows it.
     pub(crate) fn allocations(
         &self,
-        frame: [u32; 2],
+        frame: &FrameConfig,
         previous: Option<&TargetStore>,
+        borrowed: &[&'static str],
     ) -> AllocationSet {
         let mut set = AllocationSet::default();
-        TargetStore::allocate(&mut set, previous, &self.declarations(), frame, &[]);
+        TargetStore::allocate(
+            &mut set,
+            previous,
+            &self.declarations(frame),
+            frame.size,
+            borrowed,
+        );
         set
     }
 
@@ -247,10 +255,11 @@ impl GamePasses {
     /// declaration must describe the route's single-mip, single-layer per-frame target.
     pub(crate) fn route_targets(
         &self,
+        frame: &FrameConfig,
         route: &[(&'static str, wgpu::TextureFormat)],
     ) -> Result<Vec<&'static str>, PostError> {
         let mut borrowed = Vec::new();
-        for declaration in self.declarations() {
+        for declaration in self.declarations(frame) {
             let Some((_, format)) = route.iter().find(|(name, _)| *name == declaration.name) else {
                 continue;
             };
@@ -273,13 +282,21 @@ impl GamePasses {
     /// Refuses a declaration the device cannot allocate and a name declared twice.
     pub(crate) fn validate(
         &self,
-        frame: [u32; 2],
+        frame: &FrameConfig,
         limits: &wgpu::Limits,
         features: wgpu::Features,
+        route: &[(&'static str, wgpu::TextureFormat)],
     ) -> Result<(), PostError> {
-        let declarations = self.declarations();
+        let declarations = self.declarations(frame);
         for (index, declaration) in declarations.iter().enumerate() {
-            declaration.validate(frame, limits, features)?;
+            let route_depth = route.iter().any(|(name, format)| {
+                *name == declaration.name
+                    && *format == declaration.format
+                    && format.is_depth_stencil_format()
+            });
+            if !route_depth {
+                declaration.validate(frame.size, limits, features)?;
+            }
             if declarations[..index]
                 .iter()
                 .any(|other| other.name == declaration.name)
@@ -309,14 +326,14 @@ impl GamePasses {
         }
         renderer.game.replaces = self.stock_replacement();
         let frame = renderer.targets().config();
-        let declarations = self.declarations();
+        let declarations = self.declarations(&frame);
         // A declaration naming a route target borrows the route's texture instead of
         // allocating a second one. The route lives on the scene, which the renderer does
         // not own, so the inventory borrows from the route the caller registered on the
         // scene before installing; without one, every declaration allocates as before.
         let route = renderer.game.route.clone();
         let borrowed: Vec<&'static str> = if let Some(route) = &route {
-            self.route_targets(route.targets())?
+            self.route_targets(&frame, route.targets())?
         } else {
             Vec::new()
         };
@@ -360,13 +377,17 @@ impl RouteHandle {
         targets: Vec<(&'static str, wgpu::TextureFormat)>,
         shared: Arc<parking_lot::RwLock<Option<crate::draw::deferred::Targets>>>,
     ) -> Self {
+        let depth_name = targets
+            .iter()
+            .find(|(_, format)| format.is_depth_stencil_format())
+            .map(|(name, _)| *name);
         let view = RouteViews::new(move |name: &str| {
             shared.read().as_ref().and_then(|targets| {
                 targets
                     .colors()
-                    .iter()
+                    .into_iter()
                     .find(|view| view.resource().name == name)
-                    .cloned()
+                    .or_else(|| (depth_name == Some(name)).then(|| targets.depth()))
             })
         });
         Self { targets, view }

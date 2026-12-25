@@ -222,6 +222,8 @@ fn submit_frame(run: &mut WindowlessRetained<'_>) {
         if submitted {
             return;
         }
+        // With every frame slot taken, a slot comes free only when the device is polled.
+        run.poll().unwrap();
         std::thread::yield_now();
     }
 }
@@ -279,6 +281,18 @@ fn assert_frame_identity(delivered: &Delivered, submitted: &Submitted, look: Loo
     assert_eq!(delivered.observation.final_sample.frame, submitted.frame);
     assert_eq!(delivered.observation.scene, submitted.scene);
     assert_eq!(delivered.time, Duration::from_secs(look.seconds));
+}
+
+#[test]
+fn submit_frame_draws_after_every_frame_slot_was_taken() {
+    // This run has its own device, so only the helper can poll it and free a slot.
+    let mut driver = Driver::default();
+    let mut run = water_host().windowless(&mut driver, None).unwrap();
+    let drawn = run.drawn_frames();
+    run.fill_frame_slots().unwrap();
+    submit_frame(&mut run);
+    assert_eq!(run.drawn_frames() - drawn, 1);
+    run.shutdown().unwrap();
 }
 
 #[test]

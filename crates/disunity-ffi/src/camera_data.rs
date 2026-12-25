@@ -19,6 +19,7 @@ pub unsafe extern "C" fn disunity_camera_data_read(
             return Err("UniversalAdditionalCameraData required".into());
         };
         let value = data.get(property).ok_or("unknown camera setting")?;
+        // SAFETY: The caller guarantees `output` is writable for one u32, and the null check above rejects null.
         unsafe {
             *output = value;
         }
@@ -61,6 +62,7 @@ pub unsafe extern "C" fn disunity_light2d_layers(
     let layers = if count == 0 {
         vec![]
     } else {
+        // SAFETY: The caller guarantees `layers` is readable for `count` i32 values when non-null, and the checks above reject null and counts over 32768.
         unsafe { std::slice::from_raw_parts(layers, count as usize) }.to_vec()
     };
     mutate(world, |s| {
@@ -115,6 +117,7 @@ pub unsafe extern "C" fn disunity_light2d_layers_read(
         else {
             return Err("Global Light2D required".into());
         };
+        // SAFETY: The caller guarantees `written` is writable for one u32, and the null check above rejects null.
         unsafe {
             *written = light.sorting_layers.len() as u32;
         }
@@ -124,6 +127,7 @@ pub unsafe extern "C" fn disunity_light2d_layers_read(
         if (capacity as usize) < light.sorting_layers.len() {
             return Err("sorting layer capacity is too small".into());
         }
+        // SAFETY: The capacity check proves `output` fits the complete layer list, the initial check rejects null for positive capacity, and the list remains borrowed for the copy.
         unsafe {
             std::ptr::copy_nonoverlapping(
                 light.sorting_layers.as_ptr(),

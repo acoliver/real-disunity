@@ -329,30 +329,35 @@ impl LayoutReport {
     /// packer accepts a member of that shape. A buffer with structs counts as one, and the
     /// members of its structs by shape as well.
     fn add_members(&mut self, parameters: &VariantParameters) {
-        let bound = parameters
+        for binding in parameters
             .bindings
             .iter()
-            .filter(|binding| binding.kind == ResourceKind::ConstantBuffer);
-        for binding in bound {
-            let layouts = parameters.constant_buffers.iter();
-            for buffer in layouts.filter(|buffer| buffer.name == binding.name) {
-                if !buffer.structs.is_empty() {
-                    let packs = packs(pack_variant_buffer(buffer, &[], 0).is_ok());
-                    count(
-                        &mut self.member_shapes,
-                        format!("buffer with structs: {packs}"),
-                    );
-                }
-                for member in &buffer.members {
-                    let alone = alone_in_buffer(member);
-                    self.add_member("", member, &alone);
-                }
-                for layout in &buffer.structs {
-                    for member in &layout.members {
-                        let alone = alone_in_struct(member);
-                        self.add_member("struct member ", member, &alone);
-                    }
-                }
+            .filter(|binding| binding.kind == ResourceKind::ConstantBuffer)
+        {
+            for buffer in parameters
+                .constant_buffers
+                .iter()
+                .filter(|buffer| buffer.name == binding.name)
+            {
+                self.add_buffer_members(buffer);
+            }
+        }
+    }
+
+    fn add_buffer_members(&mut self, buffer: &ConstantBuffer) {
+        if !buffer.structs.is_empty() {
+            let accepted = packs(pack_variant_buffer(buffer, &[], 0).is_ok());
+            count(
+                &mut self.member_shapes,
+                format!("buffer with structs: {accepted}"),
+            );
+        }
+        for member in &buffer.members {
+            self.add_member("", member, &alone_in_buffer(member));
+        }
+        for layout in &buffer.structs {
+            for member in &layout.members {
+                self.add_member("struct member ", member, &alone_in_struct(member));
             }
         }
     }

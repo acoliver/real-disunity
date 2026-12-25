@@ -43,7 +43,7 @@ fn repeated_pass_frame() -> (OffscreenFrame, Record) {
     frame.renderers.insert(
         id,
         Renderer {
-            revision: 0,
+            revision: 1,
             mesh: MeshId(3),
             materials: Arc::default(),
             layer: 1,
@@ -105,6 +105,7 @@ fn repeated_passes_share_dependencies_but_keep_individual_draw_inputs() {
         Ok(Verdict::Exact)
     );
     let mut changed = frame.clone();
+    changed.renderers.get_mut(&id).unwrap().revision = 2;
     changed.renderers.get_mut(&id).unwrap().layer = 2;
     let edited = Env {
         frame: &changed,
@@ -130,7 +131,7 @@ fn material_refresh_frame() -> (OffscreenFrame, Arc<DrawList>, Record) {
     frame.renderers.insert(
         id,
         Renderer {
-            revision: 0,
+            revision: 1,
             mesh: MeshId(3),
             materials: Arc::new(vec![MaterialId(9)]),
             layer: 1,
@@ -139,7 +140,13 @@ fn material_refresh_frame() -> (OffscreenFrame, Arc<DrawList>, Record) {
             per_draw: PropertyLayer::default().into(),
         },
     );
-    frame.materials.insert(MaterialId(9), Material::default());
+    frame.materials.insert(
+        MaterialId(9),
+        Material {
+            revision: 1,
+            ..Material::default()
+        },
+    );
     let list = Arc::new(DrawList {
         camera_ui: None,
         target: Attachments::default(),
@@ -198,6 +205,7 @@ fn a_refreshed_stamp_keeps_the_copy_of_a_material_whose_values_did_not_change() 
     ));
 
     let mut changed = next.clone();
+    changed.materials.get_mut(&MaterialId(9)).unwrap().revision = 2;
     changed
         .materials
         .get_mut(&MaterialId(9))
@@ -223,7 +231,7 @@ fn override_frame(eleven: Material, ids: [u64; 2]) -> (OffscreenFrame, Record) {
     frame.renderers.insert(
         RendererId(7),
         Renderer {
-            revision: 0,
+            revision: 1,
             mesh: MeshId(3),
             materials: Arc::new(vec![MaterialId(9)]),
             layer: 1,
@@ -233,6 +241,7 @@ fn override_frame(eleven: Material, ids: [u64; 2]) -> (OffscreenFrame, Record) {
         },
     );
     let ten = Material {
+        revision: 1,
         shader: Some(ShaderId(4)),
         keywords: vec!["_FOG".to_owned()],
         ..Material::default()
@@ -285,6 +294,7 @@ fn verdict_after_override(eleven: Material, now: [u64; 2]) -> Result<Verdict, St
 
 fn copy_of_ten() -> Material {
     Material {
+        revision: 1,
         shader: Some(ShaderId(4)),
         keywords: vec!["_FOG".to_owned()],
         ..Material::default()
@@ -302,9 +312,11 @@ fn a_list_whose_material_is_a_new_copy_with_the_same_content_is_reused() {
 #[test]
 fn a_new_material_id_with_different_content_is_still_refused() {
     let mut other_shader = copy_of_ten();
+    other_shader.revision = 2;
     other_shader.shader = Some(ShaderId(5));
     assert!(verdict_after_override(other_shader, [11, 11]).is_err());
     let mut other_keywords = copy_of_ten();
+    other_keywords.revision = 3;
     other_keywords.keywords.clear();
     assert!(verdict_after_override(other_keywords, [11, 11]).is_err());
 }
@@ -323,7 +335,7 @@ fn same_arc_replays_via_identity_path_without_value_compare() {
     frame.renderers.insert(
         id,
         Renderer {
-            revision: 0,
+            revision: 1,
             mesh: MeshId(3),
             materials: Arc::new(vec![MaterialId(9)]),
             layer: 1,
@@ -332,7 +344,13 @@ fn same_arc_replays_via_identity_path_without_value_compare() {
             per_draw: PropertyLayer::default().into(),
         },
     );
-    frame.materials.insert(MaterialId(9), Material::default());
+    frame.materials.insert(
+        MaterialId(9),
+        Material {
+            revision: 1,
+            ..Material::default()
+        },
+    );
     let list = Arc::new(DrawList {
         camera_ui: None,
         target: Attachments::default(),
@@ -703,35 +721,5 @@ fn a_material_shader_change_gives_draws_for_material() {
     assert_eq!(
         stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
         Err(StampMismatch::Draws)
-    );
-}
-
-#[test]
-fn revision_zero_takes_the_value_path() {
-    let (frame, record) = revision_frame(0);
-    let frame = leak_frame(frame);
-    let env = env_leaked(frame);
-    let stamp = capture_stamp(frame, &record);
-    list_values::take_layer_compares();
-    assert_eq!(
-        stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
-        Ok(Verdict::Exact)
-    );
-    assert!(
-        list_values::take_layer_compares() > 0,
-        "revision 0 must compare layer values"
-    );
-    let mut changed = (*frame).clone();
-    set_float(
-        Arc::make_mut(&mut changed.renderers.get_mut(&RendererId(9)).unwrap().block),
-        "_Tint",
-        0.5,
-    );
-    let env = env_leaked(leak_frame(changed));
-    assert!(
-        stamp
-            .validate(&env, &mut Interned::default(), (&record, &frame.globals))
-            .is_err(),
-        "a value change under revision 0 is refused, not identified"
     );
 }

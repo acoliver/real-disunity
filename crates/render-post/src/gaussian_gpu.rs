@@ -10,6 +10,16 @@ pub(crate) struct GaussianPyramid<'a> {
 }
 
 #[derive(Clone, Copy)]
+struct BlurLevel<'a> {
+    index: u32,
+    level: GaussianLevel,
+    policies: crate::BloomPolicies,
+    target: &'a wgpu::TextureView,
+    scratch: &'a wgpu::TextureView,
+    lower: Option<&'a wgpu::TextureView>,
+}
+
+#[derive(Clone, Copy)]
 struct Pass<'a> {
     entry: &'static str,
     level: u32,
@@ -48,7 +58,7 @@ impl<'a> GaussianPyramid<'a> {
         bloom: Bloom,
         levels: &[GaussianLevel; 8],
         exposure: Option<(&wgpu::Buffer, f64)>,
-    ) -> wgpu::TextureView {
+    ) -> Result<wgpu::TextureView, crate::PostError> {
         let extents = crate::gaussian_extents(
             [
                 source.view(0).texture().width(),
@@ -56,38 +66,38 @@ impl<'a> GaussianPyramid<'a> {
             ],
             bloom.levels,
             bloom.policies.terminal,
-        )
-        .expect("validated Gaussian extents");
+        )?;
         let mut pyramid = Vec::new();
-        for (index, size) in extents.into_iter().enumerate() {
+        for (index, size) in (0_u32..).zip(extents) {
             let target = self.texture(size);
             let read = pyramid.last().map_or(Read::Scene(source), Read::View);
             self.reduce_level(index, read, &target, bloom, exposure);
             pyramid.push(target);
         }
         let mut lower = None;
-        for (index, target) in
-            pyramid.iter().enumerate().rev().take(
-                usize::try_from(bloom.levels - bloom.policies.selection.first_blurred).unwrap(),
-            )
+        let indexed: Vec<_> = (0_u32..).zip(&pyramid).collect();
+        for &(index, target) in indexed
+            .iter()
+            .rev()
+            .take((bloom.levels - bloom.policies.selection.first_blurred) as usize)
         {
             let scratch = self.texture([target.texture().width(), target.texture().height()]);
-            self.blur_level(
+            self.blur_level(BlurLevel {
                 index,
-                levels[index],
-                bloom.policies,
+                level: levels[index as usize],
+                policies: bloom.policies,
                 target,
-                &scratch,
-                lower.as_ref(),
-            );
+                scratch: &scratch,
+                lower: lower.as_ref(),
+            })?;
             lower = Some(target.clone());
         }
-        pyramid[usize::try_from(bloom.policies.selection.output).unwrap()].clone()
+        Ok(pyramid[bloom.policies.selection.output as usize].clone())
     }
 
     fn reduce_level(
         &mut self,
-        index: usize,
+        index: u32,
         source: Read<'_>,
         target: &wgpu::TextureView,
         bloom: Bloom,
@@ -112,7 +122,7 @@ impl<'a> GaussianPyramid<'a> {
         }
         self.pass(Pass {
             entry,
-            level: u32::try_from(index).unwrap(),
+            level: index,
             source,
             target,
             lower: None,
@@ -127,24 +137,21 @@ impl<'a> GaussianPyramid<'a> {
         });
     }
 
-    fn blur_level(
-        &mut self,
-        index: usize,
-        level: GaussianLevel,
-        policies: crate::BloomPolicies,
-        target: &wgpu::TextureView,
-        scratch: &wgpu::TextureView,
-        lower: Option<&wgpu::TextureView>,
-    ) {
-        let weights_for = |extent| {
-            policies
-                .kernel
-                .weights(level.radius, extent)
-                .expect("validated Gaussian radius")
-        };
-        let horizontal = self.weight_buffer(&weights_for(target.texture().width()));
+    fn blur_level(&mut self, blur: BlurLevel<'_>) -> Result<(), crate::PostError> {
+        let BlurLevel {
+            index,
+            level,
+            policies,
+            target,
+            scratch,
+            lower,
+        } = blur;
+        let weights_for = |extent| policies.kernel.weights(level.radius, extent);
+        let horizontal = self.weight_buffer(&weights_for(target.texture().width())?);
         let vertical = (policies.kernel != crate::GaussianKernelRule::RadiusThird)
-            .then(|| self.weight_buffer(&weights_for(target.texture().height())));
+            .then(|| weights_for(target.texture().height()))
+            .transpose()?
+            .map(|weights| self.weight_buffer(&weights));
         for (entry, extent, source, destination) in [
             (
                 "gaussian_horizontal",
@@ -159,10 +166,7 @@ impl<'a> GaussianPyramid<'a> {
                 target,
             ),
         ] {
-            let weights = policies
-                .kernel
-                .weights(level.radius, extent)
-                .expect("validated Gaussian radius");
+            let weights = weights_for(extent)?;
             let buffer = if entry == "gaussian_vertical" {
                 vertical.as_ref().unwrap_or(&horizontal)
             } else {
@@ -170,13 +174,14 @@ impl<'a> GaussianPyramid<'a> {
             };
             let constants = blur_constants(
                 level,
-                weights.taps.len(),
+                u32::try_from(weights.taps.len())
+                    .map_err(|_| crate::PostError::UnsupportedProfile("Gaussian bloom radius"))?,
                 policies.tint_pass,
                 lower.is_some(),
             );
             self.pass(Pass {
                 entry,
-                level: u32::try_from(index).unwrap(),
+                level: index,
                 source: Read::View(source),
                 lower,
                 weights: Some(buffer),
@@ -188,6 +193,7 @@ impl<'a> GaussianPyramid<'a> {
         }
         self.set.resources.buffers.push(horizontal);
         self.set.resources.buffers.extend(vertical);
+        Ok(())
     }
 
     fn weight_buffer(&self, weights: &crate::GaussianWeights) -> wgpu::Buffer {
@@ -281,12 +287,12 @@ impl<'a> GaussianPyramid<'a> {
 
 fn blur_constants(
     level: GaussianLevel,
-    tap_count: usize,
+    tap_count: u32,
     tint_pass: crate::BloomTintPass,
     fold: bool,
 ) -> [(&'static str, f64); 7] {
     [
-        ("TAPS", f64::from(u32::try_from(tap_count).unwrap())),
+        ("TAPS", f64::from(tap_count)),
         ("TINT_R", level.tint[0].into()),
         ("TINT_G", level.tint[1].into()),
         ("TINT_B", level.tint[2].into()),

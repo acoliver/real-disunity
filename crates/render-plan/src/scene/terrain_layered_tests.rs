@@ -50,7 +50,7 @@ fn explicit_textures() -> Vec<SceneTexture> {
         width: 1,
         height: 1,
         mips: 1,
-        bytes: vec![128; if format == TexelFormat::R8Unorm { 1 } else { 4 }].into_boxed_slice(),
+        bytes: vec![128; if format == TexelFormat::R8Unorm { 1 } else { 4 }].into(),
     })
     .collect()
 }
@@ -141,7 +141,7 @@ fn layered_inputs_reject_encoded_layouts_in_every_slot() {
     let encoded = SceneTexture::Encoded {
         encoding: TextureEncoding::OpaqueExact,
         color_space: TextureColorSpace::Linear,
-        bytes: Box::default(),
+        bytes: Vec::new().into(),
     };
     for slot in 0..3 {
         for wrapped in [false, true] {
@@ -295,7 +295,7 @@ fn layered_data_rejects_srgb_and_wrong_channel_layouts() {
         width: 1,
         height: 1,
         mips: 1,
-        bytes: bytes.into_boxed_slice(),
+        bytes: bytes.into(),
     };
     let mut textures = vec![
         texture(
@@ -352,7 +352,7 @@ fn compressed_colorization(format: u32) -> SceneTexture {
     SceneTexture::Encoded {
         encoding: TextureEncoding::DdsContainer,
         color_space: TextureColorSpace::Linear,
-        bytes: bytes.into_boxed_slice(),
+        bytes: bytes.into(),
     }
 }
 

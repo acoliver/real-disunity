@@ -23,7 +23,11 @@ impl UiRouter {
         self.text_clicks.time = None;
         response
     }
-    pub(super) fn pointer_field(&mut self, layout: &UiLayout, pressed: bool) {
+    pub(super) fn pointer_field(
+        &mut self,
+        layout: &UiLayout,
+        pressed: bool,
+    ) -> Result<(), WorldError> {
         let Some(object) = self
             .capture
             .filter(|o| {
@@ -34,20 +38,20 @@ impl UiRouter {
             if pressed {
                 self.text_clicks.last = None;
             }
-            return;
+            return Ok(());
         };
         let Some(position) = self.position else {
-            return;
+            return Ok(());
         };
         let Some(rect) = layout.rect(object) else {
-            return;
+            return Ok(());
         };
         if rect.size.x <= 0. {
-            return;
+            return Ok(());
         }
         let point = glam::DVec2::new(position[0], f64::from(layout.viewport.y) - position[1]);
         let Some(local) = super::targets::coordinates(rect, point) else {
-            return;
+            return Ok(());
         };
         let edit = if !pressed {
             PointerEdit::Drag
@@ -63,8 +67,9 @@ impl UiRouter {
             let local = local
                 .clamp(glam::DVec2::splat(-1.), glam::DVec2::splat(2.))
                 .as_vec2();
-            field.pointer(local.x * rect.size.x, rect.size.x, edit);
+            field.pointer(local.x * rect.size.x, rect.size.x, edit)?;
         }
+        Ok(())
     }
     fn double_click(&mut self, object: ObjectHandle, position: [f64; 2]) -> bool {
         let Some(time) = self.text_clicks.time else {

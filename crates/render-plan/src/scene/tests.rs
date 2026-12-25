@@ -10,7 +10,7 @@ pub(super) fn texture() -> crate::scene::resource::SceneTexture {
     crate::scene::resource::SceneTexture::Encoded {
         encoding: TextureEncoding::OpaqueExact,
         color_space: TextureColorSpace::Linear,
-        bytes: Vec::new().into_boxed_slice(),
+        bytes: Vec::new().into(),
     }
 }
 
@@ -304,7 +304,7 @@ fn empty_tables_are_representable_without_references() {
                 width: 1,
                 height: 1,
                 mips: 1,
-                bytes: vec![0].into_boxed_slice(),
+                bytes: vec![0].into(),
             }],
             vec![material],
         )

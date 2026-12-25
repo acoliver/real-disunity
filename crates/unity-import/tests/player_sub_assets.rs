@@ -94,6 +94,62 @@ const UNLISTED_SCRIPT: i64 = 10;
 /// `main` is the only listed resource. It references `sub`, a script asset that is not listed,
 /// and a component of a game object. `sub` references an unlisted script asset whose class has
 /// no layout, and `main` again.
+fn resource_objects(none: PPtr) -> Vec<worldrunner_unity_serialized::write::ObjectData> {
+    vec![
+        object(
+            &TYPES,
+            MAIN,
+            ClassId::MONO_BEHAVIOUR,
+            behaviour(
+                none,
+                CONFIG_SCRIPT,
+                "main",
+                3,
+                ptr(0, SUB),
+                ptr(0, COMPONENT),
+            ),
+        ),
+        object(
+            &TYPES,
+            CONFIG_SCRIPT,
+            ClassId::MONO_SCRIPT,
+            script("Config"),
+        ),
+        object(
+            &TYPES,
+            SUB,
+            ClassId::MONO_BEHAVIOUR,
+            behaviour(
+                none,
+                CONFIG_SCRIPT,
+                "sub",
+                9,
+                ptr(0, UNLISTED),
+                ptr(0, MAIN),
+            ),
+        ),
+        object(
+            &TYPES,
+            COMPONENT,
+            ClassId::MONO_BEHAVIOUR,
+            behaviour(ptr(0, 8), CONFIG_SCRIPT, "", 1, none, none),
+        ),
+        object(&TYPES, 8, ClassId::GAME_OBJECT, Vec::new()),
+        object(
+            &TYPES,
+            UNLISTED,
+            ClassId::MONO_BEHAVIOUR,
+            behaviour(none, UNLISTED_SCRIPT, "unlisted", 1, none, none),
+        ),
+        object(
+            &TYPES,
+            UNLISTED_SCRIPT,
+            ClassId::MONO_SCRIPT,
+            script("Unlisted"),
+        ),
+    ]
+}
+
 fn planned() -> (tempfile::TempDir, ResourcesPlan) {
     let dir = tempfile::tempdir().unwrap();
     write_file(
@@ -115,59 +171,7 @@ fn planned() -> (tempfile::TempDir, ResourcesPlan) {
         "resources.assets",
         &TYPES,
         Some([7; 16]),
-        vec![
-            object(
-                &TYPES,
-                MAIN,
-                ClassId::MONO_BEHAVIOUR,
-                behaviour(
-                    none,
-                    CONFIG_SCRIPT,
-                    "main",
-                    3,
-                    ptr(0, SUB),
-                    ptr(0, COMPONENT),
-                ),
-            ),
-            object(
-                &TYPES,
-                CONFIG_SCRIPT,
-                ClassId::MONO_SCRIPT,
-                script("Config"),
-            ),
-            object(
-                &TYPES,
-                SUB,
-                ClassId::MONO_BEHAVIOUR,
-                behaviour(
-                    none,
-                    CONFIG_SCRIPT,
-                    "sub",
-                    9,
-                    ptr(0, UNLISTED),
-                    ptr(0, MAIN),
-                ),
-            ),
-            object(
-                &TYPES,
-                COMPONENT,
-                ClassId::MONO_BEHAVIOUR,
-                behaviour(ptr(0, 8), CONFIG_SCRIPT, "", 1, none, none),
-            ),
-            object(&TYPES, 8, ClassId::GAME_OBJECT, Vec::new()),
-            object(
-                &TYPES,
-                UNLISTED,
-                ClassId::MONO_BEHAVIOUR,
-                behaviour(none, UNLISTED_SCRIPT, "unlisted", 1, none, none),
-            ),
-            object(
-                &TYPES,
-                UNLISTED_SCRIPT,
-                ClassId::MONO_SCRIPT,
-                script("Unlisted"),
-            ),
-        ],
+        resource_objects(none),
         &[],
     );
     let plan = plan_player_resources(dir.path(), &layouts(), &dir.path().join("out")).unwrap();

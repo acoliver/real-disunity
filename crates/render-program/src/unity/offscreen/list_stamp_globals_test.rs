@@ -125,3 +125,33 @@ fn unknown_global_reads_replay_only_when_every_global_is_equal() {
         );
     }
 }
+
+#[test]
+fn revision_zero_takes_the_value_path() {
+    let (frame, record) = revision_frame(0);
+    let frame = leak_frame(frame);
+    let env = env_leaked(frame);
+    let stamp = capture_stamp(frame, &record);
+    list_values::take_layer_compares();
+    assert_eq!(
+        stamp.validate(&env, &mut Interned::default(), (&record, &frame.globals)),
+        Ok(Verdict::Exact)
+    );
+    assert!(
+        list_values::take_layer_compares() > 0,
+        "revision 0 must compare layer values"
+    );
+    let mut changed = (*frame).clone();
+    set_float(
+        Arc::make_mut(&mut changed.renderers.get_mut(&RendererId(9)).unwrap().block),
+        "_Tint",
+        0.5,
+    );
+    let env = env_leaked(leak_frame(changed));
+    assert!(
+        stamp
+            .validate(&env, &mut Interned::default(), (&record, &frame.globals))
+            .is_err(),
+        "a value change under revision 0 is refused, not identified"
+    );
+}

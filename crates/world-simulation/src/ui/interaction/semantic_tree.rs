@@ -5,7 +5,7 @@ use super::{
         UiSemanticUpdate, UiSemanticValue,
     },
 };
-use crate::ui::{RectLayout, UiLayout};
+use crate::ui::{RectLayout, UiError, UiLayout};
 use crate::{ComponentDesc, ObjectHandle, World, WorldError};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,7 +25,7 @@ fn attach_rects(
             .unwrap_or(UiNodeId::Window);
         nodes
             .get_mut(&parent)
-            .expect("tree parent")
+            .ok_or(UiError::MissingLayout)?
             .children
             .push(UiNodeId::Object(rect.object));
     }
@@ -63,12 +63,12 @@ impl UiRouter {
         let mut nodes = BTreeMap::new();
         nodes.insert(UiNodeId::Window, window(layout));
         for rect in &targets.rects {
-            let node = self.semantic_node(rect, &targets, &texts, &lists, layout);
+            let node = self.semantic_node(rect, &targets, &texts, &lists, layout)?;
             nodes.insert(node.id, node);
         }
         attach_rects(world, &targets, &mut nodes)?;
         self.control_labels(world, &texts, &mut nodes)?;
-        super::semantic_links::append(world, layout, &targets, &mut nodes);
+        super::semantic_links::append(world, layout, &targets, &mut nodes)?;
         Ok(UiSemanticTree {
             nodes,
             focus: self.focus.map_or(UiNodeId::Window, UiNodeId::from),
@@ -111,7 +111,7 @@ impl UiRouter {
         texts: &BTreeMap<ObjectHandle, String>,
         lists: &BTreeSet<ObjectHandle>,
         layout: &UiLayout,
-    ) -> UiSemanticNode {
+    ) -> Result<UiSemanticNode, WorldError> {
         let object = rect.object;
         let metadata = self.semantics.get(&object);
         let role = if targets.modal == Some(object) {
@@ -123,7 +123,7 @@ impl UiRouter {
         };
         let value = self.semantic_value(object);
         let eligible = targets.interactable(object.into());
-        UiSemanticNode {
+        Ok(UiSemanticNode {
             id: UiNodeId::Object(object),
             role,
             value,
@@ -131,11 +131,11 @@ impl UiRouter {
                 .and_then(|s| s.label.clone())
                 .or_else(|| texts.get(&object).cloned())
                 .unwrap_or_default(),
-            bounds: bounds(rect, layout),
+            bounds: bounds(rect, layout)?,
             children: Vec::new(),
             actions: actions(value, eligible, role),
             disabled: self.controls.contains_key(&object) && !eligible,
-        }
+        })
     }
     fn semantic_role(
         &self,
@@ -225,20 +225,20 @@ fn actions(value: UiSemanticValue, eligible: bool, role: UiRole) -> Vec<UiAccess
         UiSemanticValue::None => vec![Focus, Press],
     }
 }
-fn bounds(rect: &RectLayout, layout: &UiLayout) -> [f64; 4] {
-    let corners = rect.screen_corners.expect("screen target");
+fn bounds(rect: &RectLayout, layout: &UiLayout) -> Result<[f64; 4], WorldError> {
+    let corners = rect.screen_corners.ok_or(UiError::MissingLayout)?;
     let min = corners
         .into_iter()
         .fold(glam::Vec2::splat(f32::INFINITY), glam::Vec2::min);
     let max = corners
         .into_iter()
         .fold(glam::Vec2::splat(f32::NEG_INFINITY), glam::Vec2::max);
-    [
+    Ok([
         f64::from(min.x),
         f64::from(layout.viewport.y) - f64::from(max.y),
         f64::from(max.x),
         f64::from(layout.viewport.y) - f64::from(min.y),
-    ]
+    ])
 }
 fn window(layout: &UiLayout) -> UiSemanticNode {
     UiSemanticNode {

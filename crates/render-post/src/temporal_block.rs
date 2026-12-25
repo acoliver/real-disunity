@@ -82,10 +82,7 @@ const MAX_EXTENT: u32 = 1 << 24;
 const REJECTED: &str = "temporal reconstruction block";
 
 /// `v` as f32; exact for the validated range 0..=2^24.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "validated to at most 2^24, which f32 represents exactly"
-)]
 fn exact(v: u32) -> f32 {
-    v as f32
+    let [b0, b1, b2, b3] = v.to_le_bytes();
+    f32::from(u16::from_le_bytes([b2, b3])) * 65_536.0 + f32::from(u16::from_le_bytes([b0, b1]))
 }

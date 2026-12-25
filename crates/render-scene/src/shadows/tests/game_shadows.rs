@@ -73,7 +73,7 @@ impl GameFeatureFactory for Probe {
         "shadow probe"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         if !self.sample {
             return Vec::new();
         }

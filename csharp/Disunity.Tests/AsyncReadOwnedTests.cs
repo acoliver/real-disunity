@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Unity.IO.LowLevel.Unsafe;
 
@@ -20,6 +21,7 @@ public static unsafe class AsyncReadOwnedTests
 
     private static void Run(string path)
     {
+        NativeFailureCodes();
         AsyncReadHandleAcceptanceTests.Run();
         PipelineTypeTests.DefaultHandlesAreInvalid();
         if (_survivor.Identity != 0)
@@ -98,6 +100,24 @@ public static unsafe class AsyncReadOwnedTests
         catch (NotSupportedException) { }
         for (var i = 0; i < 8; i++) Expect.Equal((byte)0xa5, guarded[i], "rejected raw targets remain untouched");
     }
+
+    private static void NativeFailureCodes()
+    {
+        var callback = (nint)(delegate* unmanaged[Cdecl]<nint, uint, ulong, byte*, uint, ulong, long>)&ReturnFailureCode;
+        foreach (var code in new[] { -5, -6 })
+        {
+            var session = new Disunity.Hosting.AsyncReadBridge.Session((nint)code, callback);
+            var error = Expect.Catch<InvalidOperationException>(
+                () => session.Call(1, 1),
+                $"native result {code} becomes an InvalidOperationException");
+            Expect.That(error.Message.Contains(code == -5 ? "reader lock is poisoned" : "callback panicked"),
+                $"native result {code} preserves its failure reason");
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static long ReturnFailureCode(nint context, uint operation, ulong id, byte* buffer, uint length, ulong value)
+        => (long)context;
 
     [UnmanagedCallersOnly]
     public static int AfterDetach()

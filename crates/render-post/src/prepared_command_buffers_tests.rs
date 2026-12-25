@@ -207,41 +207,54 @@ enum Page {
 /// then for each of 4 mips 3 dispatches and 5 transfers, so its runs of dispatches are 15, 3, 3
 /// and 3 long.
 fn submit_pages(page: Page, pages: usize) -> Result<(), Vec<String>> {
-    let runs = [15, 3, 3, 3];
+    const RUNS: [usize; 4] = [15, 3, 3, 3];
     submit(|device, counter, encoder| match page {
         Page::Staged => prepare(device, encoder, |context| {
             for _ in 0..pages {
-                for dispatches in runs {
-                    for _ in 0..dispatches {
-                        context.record_prepared(
-                            "dispatch",
-                            PreparedAccess::default(),
-                            Box::new(counter.dispatch()),
-                        )?;
-                    }
-                    for _ in 0..5 {
-                        context.record_prepared(
-                            "transfer",
-                            PreparedAccess::default(),
-                            Box::new(counter.copy()),
-                        )?;
-                    }
-                }
+                stage_page(context, counter, RUNS)?;
             }
             Ok(())
         }),
         Page::Batched => {
             for _ in 0..pages {
-                for dispatches in runs {
-                    counter.raw_pass(encoder, dispatches);
-                    for _ in 0..5 {
-                        crate::PreparedCommands::record(&counter.copy(), encoder, "copy").unwrap();
-                    }
-                }
+                record_batched_page(counter, encoder, RUNS);
             }
             Ok(())
         }
     })
+}
+
+fn stage_page(
+    context: &mut PrepareContext<'_>,
+    counter: &Counter,
+    runs: [usize; 4],
+) -> Result<(), FrameError> {
+    for dispatches in runs {
+        for _ in 0..dispatches {
+            context.record_prepared(
+                "dispatch",
+                PreparedAccess::default(),
+                Box::new(counter.dispatch()),
+            )?;
+        }
+        for _ in 0..5 {
+            context.record_prepared(
+                "transfer",
+                PreparedAccess::default(),
+                Box::new(counter.copy()),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn record_batched_page(counter: &Counter, encoder: &mut wgpu::CommandEncoder, runs: [usize; 4]) {
+    for dispatches in runs {
+        counter.raw_pass(encoder, dispatches);
+        for _ in 0..5 {
+            crate::PreparedCommands::record(&counter.copy(), encoder, "copy").unwrap();
+        }
+    }
 }
 
 /// A transfer ends a run of dispatches, and a page of runs and transfers costs its runs' passes

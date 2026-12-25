@@ -17,6 +17,7 @@ fn answer(
     capacity: u32,
 ) {
     let length = 16 * depth.max(1);
+    // SAFETY: callers provide one writable info record and capacity writable bytes when nonzero.
     unsafe {
         *info = DisunityTextureInfo {
             identity: 1 << 40,

@@ -163,8 +163,8 @@ impl RendererBuilder {
                         None => (view, None, None),
                     }
                 };
-            let at = view.map(|view| {
-                let at = index_of(self.listing.views.len());
+            let at = if let Some(view) = view {
+                let at = index_of(self.listing.views.len())?;
                 let revision =
                     reused_revision.unwrap_or_else(|| world.graphics.next_renderer_revision());
                 let content_revision = reused_content_revision.unwrap_or(revision);
@@ -174,8 +174,10 @@ impl RendererBuilder {
                     .content_revisions
                     .make_mut()
                     .push(content_revision);
-                at
-            });
+                Some(at)
+            } else {
+                None
+            };
             self.indices.insert(handle, at);
             indices.extend(at);
         }

@@ -163,12 +163,12 @@ pub(super) struct RetainedRenderers {
 }
 
 impl RetainedRenderers {
-    pub(super) fn update(
-        cache: &mut Option<Self>,
+    pub(super) fn update<'a>(
+        cache: &'a mut Option<Self>,
         world: &mut World,
         handles: &[Vec<ComponentHandle>],
         changes: &[PresentationChange],
-    ) -> Result<(), WorldError> {
+    ) -> Result<&'a Self, WorldError> {
         let started = world.graphics.phase_start();
         let interpolating = world.has_step_poses() && handles.iter().any(|set| !set.is_empty());
         let mut refusal = match cache.as_ref() {
@@ -178,17 +178,21 @@ impl RetainedRenderers {
         };
         world.graphics.phase_end(TakePhase::RendererScan, started);
         if refusal.is_none()
-            && let Some(held) = cache
+            && let Some(held) = cache.as_mut()
         {
             let started = world.graphics.phase_start();
             let refreshed = held.refresh(world, changes);
             world
                 .graphics
                 .phase_end(TakePhase::RendererRefresh, started);
-            if refreshed? {
-                return Ok(());
+            if !refreshed? {
+                refusal = Some("view");
             }
-            refusal = Some("view");
+        }
+        if refusal.is_none()
+            && let Some(held) = cache
+        {
+            return Ok(held);
         }
         world
             .graphics
@@ -203,9 +207,9 @@ impl RetainedRenderers {
         world
             .graphics
             .phase_end(TakePhase::RendererRebuild, started);
-        *cache = Some(read?);
+        let installed = cache.insert(read?);
         rebuilt(world, section);
-        Ok(())
+        Ok(installed)
     }
 
     /// Whether a new table can be merged from this one: every view this table holds was read

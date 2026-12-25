@@ -73,7 +73,7 @@ fn contribution(size: [u32; 2]) -> WorldSceneContribution {
                 width: 1,
                 height: 1,
                 mips: 1,
-                bytes: vec![128, 64, 32, 128].into_boxed_slice(),
+                bytes: vec![128, 64, 32, 128].into(),
             }),
         )]),
     };
@@ -208,7 +208,7 @@ fn sorting_plan(base: &WorldSceneContribution, orders: &[i32]) -> WorldSceneCont
         width: 1,
         height: 1,
         mips: 1,
-        bytes: vec![255; 4].into_boxed_slice(),
+        bytes: vec![255; 4].into(),
     });
     WorldSceneContribution::new(plan, &std::collections::BTreeMap::from([(42, texture)])).unwrap()
 }
@@ -480,7 +480,7 @@ fn global_light_frame(lit: bool, layer: i32, active_light: Option<bool>) -> Worl
                 width: 1,
                 height: 1,
                 mips: 1,
-                bytes: vec![255; 4].into_boxed_slice(),
+                bytes: vec![255; 4].into(),
             }),
         )]),
     };
@@ -546,7 +546,7 @@ fn sampling_frame(
         width: 2,
         height: 1,
         mips: 1,
-        bytes: vec![0, 0, 0, 255, 255, 255, 255, 255].into_boxed_slice(),
+        bytes: vec![0, 0, 0, 255, 255, 255, 255, 255].into(),
     };
     let texture = sampler.map_or_else(|| texture.clone(), |s| texture.clone().with_sampler(s));
     let textures = SpriteTextures {
@@ -751,7 +751,7 @@ fn mip_frame(sampler: Option<worldrunner_render_plan::TextureSampler>) -> WorldS
         width: 16,
         height: 16,
         mips: 2,
-        bytes: bytes.into_boxed_slice(),
+        bytes: bytes.into(),
     };
     frame.textures[0] =
         sampler.map_or_else(|| texture.clone(), |s| texture.clone().with_sampler(s));

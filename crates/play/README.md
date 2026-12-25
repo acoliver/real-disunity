@@ -302,7 +302,7 @@ cargo run -p worldrunner-play -- --player OW_Data --frames 43 --size 1920x1080 -
 Every player run draws with reversed depth: near is 1 and far is 0, depth clears to 0, a pass's `ZTest LEqual` is `GreaterEqual` (and `Less` is `Greater`), a shadow lookup's comparison is `GreaterEqual`, and a camera's `unity_MatrixVP` maps near to w and far to 0.
 There is no setting for it, so the GPU side and the managed side cannot disagree:
 
-- `prepare_player`: Writes `"reversed_z_buffer": true` into the bridge's request, and the managed `PlayerDevice` declares a reversed depth buffer (`SystemInfo.usesReversedZBuffer`).
+- `prepare_player`: Stops at startup with `NoSpirvPrograms` when a player has shaders but none with Vulkan, and writes `"reversed_z_buffer": true` into the bridge's request, so the managed `PlayerDevice` declares a reversed depth buffer (`SystemInfo.usesReversedZBuffer`).
 - `OffscreenState`: Clears depth to `1 - d`, reverses depth tests and the shadow comparison, and negates the constant and slope terms of a depth bias.
 - `clip_from_gl`: The adapter builds the clip space of every camera render and renderer list view with it.
   It also negates clip Y, ahead of the negation every compiled player stage applies, so the scene's up lands in the last rows and a render texture's rows are bottom first like a stored texture's (a shader's texture coordinate, a pixel read and a blit then agree on which row is which).
@@ -700,7 +700,7 @@ It persists from frame to frame like a render texture of the world, so a draw wi
 A target that names the camera target with no screen set is left out as `UnboundTarget`, as it was before.
 A `CameraRender` record always names a render texture, so it never draws into the screen; a camera with no texture draws through its command buffers.
 
-`OffscreenHost::screen_written` says whether work (a frame or a flush) has drawn into the screen's colour since the last `OffscreenHost::take_screen_written`, which also starts the count again.
+`OffscreenHost::screen_written` says whether work (a frame or a flush) has written the screen's colour (a draw with an empty colour write mask, or one that planning left out, writes nothing) since the last `OffscreenHost::take_screen_written`, which also starts the count again.
 `PlayerGpu::set_screen` sets the size, and `PlayerGpu::frame_for_viewer` and `PlayerGpu::frame` number the screen with the frame whose work or flush drew into it (`PlayerGpu::drawn_screen`).
 Tests read the screen back with `OffscreenHost::read_screen`, the copy and read a `ReadPixels` uses, in a submission of its own that it waits for.
 The result is a `ScreenImage { width, height, rgba, frame }`: 8-bit RGBA as the sRGB texture stores it, rows top first (the GPU copy is bottom first, so its rows are turned over).
@@ -716,7 +716,8 @@ Ordinary window frames require no screen readback or sprite upload.
 A requested window capture reads the composed output, including the UI, and holds the game until it arrives.
 
 For each synchronous segment, Play checks the admitted operations for a write to mip 0, layer 0 of the current screen colour texture.
-A depth-only clear that loads and stores the colour leaves its previous writer in place, even when both operations share a segment.
+A depth-only clear that loads and stores the colour leaves its previous writer in place, even when both operations share a segment, and so does a pass whose draws all have an empty colour write mask.
+A viewer frame's `export_screen` asks the built operations by the same rule, so it names the screen only when the admitted packet has a writer for it.
 Only a successful submission publishes that writer with the texture. If a later segment fails, the earlier write still counts.
 The handoff carries the allocation, subresource version, operation and its index in the admitted packet, together with the submission serial on the shared authority.
 A new allocation inherits no writer, and withdrawing the screen forgets the old one.

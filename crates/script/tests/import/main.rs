@@ -35,7 +35,12 @@ fn scripts() -> GameScripts {
 
 /// The chunk of `cases.lua` as the saved heap and this state know it.
 fn import_sources(scripts: &GameScripts) -> ImportSources {
-    let normalized = scripts.restore_sources().get(CHUNK).unwrap().clone();
+    let normalized = scripts
+        .restore_sources()
+        .unwrap()
+        .get(CHUNK)
+        .unwrap()
+        .clone();
     let stripped = parse(SOURCE.as_bytes()).unwrap();
     let mut sources = ImportSources::new();
     let chunk = ImportChunk::new(CHUNK, &stripped, normalized).unwrap();
@@ -202,10 +207,15 @@ fn check_imported_lists_a_permanent_this_state_lacks_without_restoring() {
         Saved::Permanent("game label".to_owned()),
     )];
     let snapshot = import(&scripts, &world, &importing);
-    assert!(scripts.check_imported(&snapshot, &importing).is_empty());
+    assert!(
+        scripts
+            .check_imported(&snapshot, &importing)
+            .unwrap()
+            .is_empty()
+    );
 
     let without = scripts.permanents(&PermanentSpec::default()).unwrap();
-    let refusals = scripts.check_imported(&snapshot, &without);
+    let refusals = scripts.check_imported(&snapshot, &without).unwrap();
 
     assert!(!refusals.is_empty());
     assert!(

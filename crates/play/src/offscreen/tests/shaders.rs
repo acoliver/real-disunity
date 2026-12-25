@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use wgpu::naga::{self, Binding, ShaderStage};
 
+use crate::PlayError;
+use crate::player::{PlayerLaunch, prepare_player};
 use worldrunner_render_program::unity::{module::StageParameters, shader::PassSelector};
 use worldrunner_unity_serialized::{
     object::{Layout, ObjectReader},
@@ -168,6 +170,25 @@ fn a_shader_with_no_vulkan_platform_is_named() {
     let error = loader.load(&source("level0", 1)).err().unwrap();
     assert!(matches!(error, ShaderLoadError::NoVulkanPlatform));
     assert_eq!(error.name(), "NoVulkanPlatform");
+}
+
+#[test]
+fn prepare_player_rejects_non_vulkan_shaders_before_building_tools() {
+    let directory = tempfile::tempdir().unwrap();
+    write(directory.path(), "level0", &[spec(1, &[OTHER], 1)]);
+
+    let result = prepare_player(directory.path(), "level0", PlayerLaunch::default());
+
+    assert!(
+        matches!(
+            result,
+            Err(PlayError::Player(
+                worldrunner_unity_import::PlayerError::NoSpirvPrograms { shaders: 1 }
+            ))
+        ),
+        "{:?}",
+        result.err()
+    );
 }
 
 #[test]

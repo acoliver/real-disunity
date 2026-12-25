@@ -63,12 +63,14 @@ impl Streaming {
                 "prepared scene replacement missing".into(),
             ));
         };
+        // The prepared scene holds the route whose depth the game may declare.
+        let route = pending.resident.scene_mut().route_handle();
+        plan.settings.validate(context, route.as_ref())?;
         let bindings = stage_scene(context, pending, host, &plan)?;
         let handles = replacement_handles(front, pending);
         if host.publication_blocked() {
             return Ok(());
         }
-        let route = pending.resident.scene_mut().route_handle();
         presentation.replace_scene(
             context,
             plan,
@@ -138,7 +140,7 @@ fn replacement_plan(
         ));
     };
     let overlay = host.readiness.overlay.as_ref();
-    let plan = PresentationPlan::new(
+    PresentationPlan::new(
         context,
         presentation.output_format(),
         [extents.render, extents.surface],
@@ -146,9 +148,7 @@ fn replacement_plan(
         scene.effects(),
         policy,
         overlay.is_some_and(|overlay| overlay.needs_depth()),
-    )?;
-    plan.settings.validate(context)?;
-    Ok(plan)
+    )
 }
 
 fn stage_scene(

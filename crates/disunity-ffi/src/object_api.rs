@@ -50,6 +50,7 @@ pub unsafe extern "C" fn disunity_transform_read(
             .native
             .local_transform(s.object(object)?)
             .map_err(crate::errors::AbiError::from)?;
+        // SAFETY: The null check and caller contract guarantee `output` is writable for one transform record.
         unsafe { *output = v.into() };
         Ok(())
     })
@@ -66,6 +67,7 @@ pub unsafe extern "C" fn disunity_transform_write(
     if value.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The null check and caller contract guarantee `value` is readable for one transform record.
     let v = unsafe { *value };
     mutate(world, |s| {
         s.native
@@ -97,6 +99,7 @@ pub unsafe extern "C" fn disunity_object_text_write(
     let input = if length == 0 {
         &[][..]
     } else {
+        // SAFETY: The caller provides `length` readable bytes; the checks above reject null and cap the length.
         unsafe { std::slice::from_raw_parts(bytes, length as usize) }
     };
     let Ok(text) = std::str::from_utf8(input) else {
@@ -137,6 +140,7 @@ pub unsafe extern "C" fn disunity_object_text_read(
         Err(error) => return crate::abi::translate_error(Some(world), &error),
     };
     let text = if field == 1 { object.tag } else { object.name };
+    // SAFETY: The null check and caller contract guarantee `written` is writable for one u32.
     unsafe { *written = text.len() as u32 };
     if text.len() > capacity as usize {
         return DisunityResult {
@@ -145,6 +149,7 @@ pub unsafe extern "C" fn disunity_object_text_read(
         };
     }
     if !text.is_empty() {
+        // SAFETY: The capacity check and caller contract guarantee `bytes` is writable for the full text length.
         unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), bytes, text.len()) };
     }
     DisunityResult::ok()
@@ -188,6 +193,7 @@ pub unsafe extern "C" fn disunity_object_layer_read(
     };
     match layer {
         Ok(object) => {
+            // SAFETY: The null check and caller contract guarantee `output` is writable for one u32.
             unsafe { *output = u32::from(object.layer) };
             DisunityResult::ok()
         }
@@ -217,6 +223,7 @@ pub unsafe extern "C" fn disunity_object_flags(
             .native
             .active_in_hierarchy(object)
             .map_err(crate::errors::AbiError::from)?;
+        // SAFETY: The null check and caller contract guarantee `output` is writable for one u32.
         unsafe { *output = u32::from(own) | (u32::from(hierarchy) << 1) };
         Ok(())
     })
@@ -233,6 +240,7 @@ pub unsafe extern "C" fn disunity_world_fixed_delta(
         return DisunityResult::invalid_argument();
     }
     mutate(world, |s| {
+        // SAFETY: The null check and caller contract guarantee `output` is writable for one f64.
         unsafe { *output = s.native.clock().fixed_step.seconds() };
         Ok(())
     })
@@ -272,6 +280,7 @@ pub unsafe extern "C" fn disunity_rotation_read(
             .native
             .world_rotation(s.object(object)?)
             .map_err(crate::errors::AbiError::from)?;
+        // SAFETY: The null checks and caller contract guarantee each coordinate pointer is writable for one f32.
         unsafe {
             *x = q.x;
             *y = q.y;
@@ -312,6 +321,7 @@ pub unsafe extern "C" fn disunity_presentation_revisions_address(
     if address.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The null check and caller contract guarantee `address` is writable for one pointer.
     unsafe { *address = std::ptr::from_ref(&crate::store::PRESENTATION_REVISIONS).cast() };
     DisunityResult {
         detail: worldrunner_world_simulation::PresentationRevisions::managed_dimensions(),
@@ -345,6 +355,7 @@ pub unsafe extern "C" fn disunity_object_alive(
                 stripe.load(std::sync::atomic::Ordering::Relaxed),
             )
         });
+        // SAFETY: The null checks and caller contract guarantee both outputs are writable for one u64.
         unsafe {
             *address = value.0;
             *epoch = value.1;
@@ -370,6 +381,7 @@ pub unsafe extern "C" fn disunity_script_retained(
             .scripts
             .handle_of(identity)
             .is_some_and(|script| s.native.script_retained(script));
+        // SAFETY: The null check and caller contract guarantee `retained` is writable for one u32.
         unsafe { *retained = u32::from(pending) };
         Ok(())
     })

@@ -102,11 +102,11 @@ fn declared_quad_mesh() -> (SceneMesh, worldrunner_render_plan::DeclaredVertexFo
 }
 
 fn declared_programs() -> crate::object::GameMaterialPrograms {
-    use crate::object::{GameMaterialProgram, GameMaterialPrograms};
+    use crate::object::{GameMaterialProgram, GameMaterialPrograms, GameStageSources};
     use std::collections::BTreeMap;
     use std::sync::Arc;
     use worldrunner_render_program::binding::ResourceLayout;
-    use worldrunner_render_program::module::StageSource;
+    use worldrunner_render_program::module::{StageKind, StageModule, StageSource};
     let shader = "
 struct Frame { view_projection: mat4x4<f32> }
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -125,12 +125,19 @@ struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) colou
 @fragment fn fs_gbuffer(input: VertexOutput) -> @location(0) vec4<f32> { return input.colour; }
 @fragment fn fs_caster_masked(input: VertexOutput) { if (input.position.x < 256.0) { discard; } }
 ";
+    let stage = |entry: &str, kind| StageModule {
+        source: StageSource::Wgsl(Arc::from(shader)),
+        entry_point: entry.into(),
+        kind,
+    };
+    let stages = GameStageSources::new(
+        stage("vs_game", StageKind::Vertex),
+        stage("fs_gbuffer", StageKind::Fragment),
+        Some(stage("fs_caster_masked", StageKind::Fragment)),
+    );
     let program = GameMaterialProgram {
         format_id: 0,
-        source: StageSource::Wgsl(Arc::from(shader)),
-        vertex_entry: "vs_game".into(),
-        fragment_entry: "fs_gbuffer".into(),
-        masked_caster_entry: "fs_caster_masked".into(),
+        stages,
         material_layout: ResourceLayout::default(),
         materials: BTreeMap::from([(
             1,
@@ -146,6 +153,7 @@ struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) colou
         ),
         caster_displacement: 0.0,
         skinned: false,
+        imports: BTreeMap::new(),
     };
     let mut programs = GameMaterialPrograms::default();
     programs.register(program);

@@ -44,6 +44,7 @@ fn draws_world(world: &World, object: ObjectHandle) -> bool {
             ComponentDesc::Sprite(_)
                 | ComponentDesc::MeshRenderer(_)
                 | ComponentDesc::Renderer { .. }
+                | ComponentDesc::SortingGroup(_)
                 | ComponentDesc::Tilemap(_)
         )
     })

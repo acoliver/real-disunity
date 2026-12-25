@@ -611,3 +611,42 @@ fn revisiting_two_draws_reuses_both_plans_and_every_submitted_mip() {
         assert_eq!(targets.plan_memo().retained_plans(), 2);
     }
 }
+
+fn named_depth_store(size: [u32; 2]) -> Arc<TargetStore> {
+    let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let depth = TargetDeclaration::new(
+        "named depth",
+        wgpu::TextureFormat::Depth32Float,
+        TargetExtent::Fixed(size),
+    );
+    Arc::new(TargetStore::build(&device, None, &[depth], SIZE))
+}
+
+#[test]
+fn named_depth_of_another_size_than_the_colour_is_refused() {
+    let mismatch_targets = GameTargets::new(named_depth_store([4, 4]));
+    let mismatch = GamePassSpec::new(GamePlace::BeforeOpaque, 7)
+        .writing([ColorOutput::Frame])
+        .with_depth_target(ResourceRef::new("named depth"), DepthAccess::ReadWrite);
+    assert!(matches!(
+        plan(&mismatch_targets, &mismatch, &[opaque()]),
+        Err(FrameError::AttachmentContract(entry)) if entry == mismatch.entry()
+    ));
+}
+
+#[test]
+fn named_depth_beside_a_prepass_product_of_another_size_plans() {
+    let prefix_targets = GameTargets::for_depth_prefix(named_depth_store(SIZE));
+    let mut prepass = prepass();
+    prepass.color.as_mut().unwrap().size = [4, 4];
+    let prefix = GamePassSpec::new(AFTER_PREPASS, 2)
+        .writing([ColorOutput::Prepass(NORMALS)])
+        .with_depth_target(ResourceRef::new("named depth"), DepthAccess::ReadWrite);
+    let mut passes = vec![prepass];
+    let mut ordered = Vec::new();
+    assert!(
+        prefix_targets
+            .plan_pass(&prefix, &mut passes, &mut PlanningViews::new(&mut ordered))
+            .is_ok()
+    );
+}

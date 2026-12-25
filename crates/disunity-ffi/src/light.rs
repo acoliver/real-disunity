@@ -141,6 +141,7 @@ pub unsafe extern "C" fn disunity_light_create(
     }
     match crate::physics::create(world, object, ComponentDesc::Light(Light::default())) {
         Ok(id) => {
+            // SAFETY: `output` is writable for one identity, as checked above.
             unsafe { *output = id };
             DisunityResult::ok()
         }
@@ -161,6 +162,7 @@ pub unsafe extern "C" fn disunity_light_read(
     }
     mutate(world, |s| {
         let (_, value) = light(s, handle)?;
+        // SAFETY: `output` is writable for one Light record, as checked above.
         unsafe { *output = DisunityLight::from_native(value) };
         Ok(())
     })
@@ -178,6 +180,7 @@ pub unsafe extern "C" fn disunity_light_write(
     if value.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: `value` is non-null and readable for one Light record, as checked above.
     let value = unsafe { *value };
     mutate(world, |s| {
         let (id, _) = light(s, handle)?;

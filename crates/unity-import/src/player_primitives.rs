@@ -65,6 +65,7 @@ fn quad() -> Geometry {
     geometry
 }
 
+/// The texture runs from +x to -x and from +z to -z.
 fn plane() -> Geometry {
     let mut geometry = Geometry::default();
     let side = PLANE_CELLS + 1;
@@ -76,7 +77,7 @@ fn plane() -> Geometry {
             );
             geometry
                 .positions
-                .push([(u - 0.5) * 10.0, 0.0, (v - 0.5) * 10.0]);
+                .push([(0.5 - u) * 10.0, 0.0, (0.5 - v) * 10.0]);
             geometry.normals.push([0.0, 1.0, 0.0]);
             geometry.uvs.push([u, v]);
         }

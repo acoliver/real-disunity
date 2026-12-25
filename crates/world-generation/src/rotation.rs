@@ -28,14 +28,14 @@ pub(super) fn from_draw(random: u64) -> EnvironmentOrientation {
     }
 }
 
-#[allow(
-    clippy::cast_precision_loss,
-    reason = "Q40 unit components have at most 41 significant bits, exactly representable in f64"
-)]
+/// `value` is a Q56 sine or cosine, so `rounded` is at most about 2^40 in magnitude. Its low 64 bits
+/// hold it completely, and both 32-bit halves and their sum are exact in `f64`.
 fn component(value: i128) -> f64 {
     let rounded = (value + value.signum() * (OUTPUT_QUANTUM / 2)) / OUTPUT_QUANTUM;
-    let numerator = i64::try_from(rounded).expect("Q40 unit component fits in i64");
-    numerator as f64 / OUTPUT_ONE
+    let bytes = rounded.to_le_bytes();
+    let low = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    let high = i32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+    (f64::from(high) * 4_294_967_296.0 + f64::from(low)) / OUTPUT_ONE
 }
 
 #[cfg(test)]

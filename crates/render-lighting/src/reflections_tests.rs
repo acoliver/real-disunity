@@ -67,6 +67,21 @@ fn roughness_interpolates_adjacent_radiance_mips() {
 }
 
 #[test]
+fn radiance_lod_picks_the_level_below_for_every_mip_count() {
+    for levels in 1..=32_u16 {
+        let top = f32::from(levels - 1);
+        for step in 0..=4_096_u16 {
+            let roughness = f32::from(step) / 4_096.0;
+            let (lower, upper, weight) = radiance_lod(roughness, u32::from(levels));
+            let level = f32::from(u16::try_from(lower).unwrap());
+            assert_eq!(level.to_bits(), (roughness * top).floor().to_bits());
+            assert_eq!(weight.to_bits(), (roughness * top).fract().to_bits());
+            assert_eq!(upper, (lower + 1).min(u32::from(levels) - 1));
+        }
+    }
+}
+
+#[test]
 fn water_selection_is_per_sample_and_never_uses_a_foreground_opaque_receiver() {
     for samples in [1, 4] {
         for sample in 0..samples {

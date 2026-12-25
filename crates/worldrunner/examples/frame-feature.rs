@@ -61,9 +61,12 @@ impl PreparedFeature for Prepared {
     fn draw(&self, context: &DrawContext, pass: &mut wgpu::RenderPass<'_>) -> post::DrawRecord {
         if context.slot == PassSlot::Opaque {
             pass.set_pipeline(&self.paint);
-        } else {
+        } else if let Some(group) = &self.group {
             pass.set_pipeline(&self.read);
-            pass.set_bind_group(0, self.group.as_ref().unwrap(), &[]);
+            pass.set_bind_group(0, group, &[]);
+        } else {
+            // `draw` cannot report an error. Without this draw, main's pixel check fails.
+            return post::DrawRecord::none();
         }
         pass.draw(0..3, 0..1);
         post::DrawRecord::none()
@@ -168,7 +171,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let (snapshot, _) = renderer
         .opaque_snapshot()
-        .expect("declared snapshot inputs");
+        .ok_or("opaque snapshot was not created")?;
     let bytes = Readback::new(
         device,
         FrameConfig::new([8, 8], wgpu::TextureFormat::Rgba16Float, 1),
@@ -203,7 +206,7 @@ fn fixture_view() -> Result<gpu::SceneView, gpu::ViewError> {
 
 fn frame_plan(
     renderer: &gpu::compositor::FrameRenderer,
-) -> Result<([PassDeclaration; 2], [AttachmentView; 2]), FrameError> {
+) -> Result<([PassDeclaration; 2], [AttachmentView; 2]), Box<dyn std::error::Error>> {
     let color = AttachmentView::new(
         ResourceRef::new("scene color"),
         renderer.targets().scene().texture(),
@@ -229,7 +232,15 @@ fn frame_plan(
     opaque.depth = Some(attachment(&depth, AttachmentLoad::ClearDepth(1.0)));
     let mut transparent = opaque.clone();
     transparent.slot = PassSlot::TransparentWater;
-    transparent.color.as_mut().unwrap().load = AttachmentLoad::Load;
-    transparent.depth.as_mut().unwrap().load = AttachmentLoad::Load;
+    transparent
+        .color
+        .as_mut()
+        .ok_or("transparent pass has no color attachment")?
+        .load = AttachmentLoad::Load;
+    transparent
+        .depth
+        .as_mut()
+        .ok_or("transparent pass has no depth attachment")?
+        .load = AttachmentLoad::Load;
     Ok(([opaque, transparent], [color, depth]))
 }

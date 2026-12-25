@@ -401,50 +401,7 @@ fn the_temporaries_a_work_list_allocates_are_named_before_it_is_adapted() {
     assert_eq!(super::super::temporary_ids(&work), expected);
 }
 
-#[test]
-fn globals_set_by_commands_reach_the_records_after_them_and_not_the_ones_before() {
-    let mut world = world();
-    let a = render_texture(&mut world, [8, 8]);
-    let map = render_texture(&mut world, [4, 4]);
-    record(&mut world, target(&[TargetRef::Render(a)], None));
-    record(&mut world, clear(true, false, false));
-    record(
-        &mut world,
-        OffscreenWork::SetGlobal(WorldValue::Float("_Scale".to_owned(), 2.0)),
-    );
-    record(
-        &mut world,
-        OffscreenWork::SetGlobalKeyword {
-            name: "FOG".to_owned(),
-            enabled: true,
-        },
-    );
-    record(
-        &mut world,
-        OffscreenWork::SetGlobal(WorldValue::Texture(
-            "_Map".to_owned(),
-            texture_slot(TextureRef::Render(map)),
-        )),
-    );
-    record(&mut world, clear(true, false, false));
-    record(
-        &mut world,
-        OffscreenWork::SetGlobal(WorldValue::Float("_Scale".to_owned(), 5.0)),
-    );
-    record(
-        &mut world,
-        OffscreenWork::SetGlobalKeyword {
-            name: "FOG".to_owned(),
-            enabled: false,
-        },
-    );
-    record(&mut world, clear(true, false, false));
-    // A change after the last record that draws or clears has no record to carry it.
-    record(
-        &mut world,
-        OffscreenWork::SetGlobal(WorldValue::Float("_Late".to_owned(), 1.0)),
-    );
-    let adapted = run(&mut world);
+fn assert_global_command_records(adapted: &Adapted, map: RenderTextureId) {
     let kinds: Vec<_> = adapted
         .frame
         .records
@@ -502,6 +459,53 @@ fn globals_set_by_commands_reach_the_records_after_them_and_not_the_ones_before(
         specs.contains(&[4, 4]),
         "the global texture is in the frame"
     );
+}
+
+#[test]
+fn globals_set_by_commands_reach_the_records_after_them_and_not_the_ones_before() {
+    let mut world = world();
+    let a = render_texture(&mut world, [8, 8]);
+    let map = render_texture(&mut world, [4, 4]);
+    record(&mut world, target(&[TargetRef::Render(a)], None));
+    record(&mut world, clear(true, false, false));
+    record(
+        &mut world,
+        OffscreenWork::SetGlobal(WorldValue::Float("_Scale".to_owned(), 2.0)),
+    );
+    record(
+        &mut world,
+        OffscreenWork::SetGlobalKeyword {
+            name: "FOG".to_owned(),
+            enabled: true,
+        },
+    );
+    record(
+        &mut world,
+        OffscreenWork::SetGlobal(WorldValue::Texture(
+            "_Map".to_owned(),
+            texture_slot(TextureRef::Render(map)),
+        )),
+    );
+    record(&mut world, clear(true, false, false));
+    record(
+        &mut world,
+        OffscreenWork::SetGlobal(WorldValue::Float("_Scale".to_owned(), 5.0)),
+    );
+    record(
+        &mut world,
+        OffscreenWork::SetGlobalKeyword {
+            name: "FOG".to_owned(),
+            enabled: false,
+        },
+    );
+    record(&mut world, clear(true, false, false));
+    // A change after the last record that draws or clears has no record to carry it.
+    record(
+        &mut world,
+        OffscreenWork::SetGlobal(WorldValue::Float("_Late".to_owned(), 1.0)),
+    );
+    let adapted = run(&mut world);
+    assert_global_command_records(&adapted, map);
 }
 
 /// The name stays in the globals as set to none, which a draw reads as the stand-in.

@@ -16,6 +16,7 @@ pub unsafe extern "C" fn disunity_input_text_push(
     text: *const u8,
     length: u32,
 ) -> DisunityResult {
+    // SAFETY: `bytes` checks null against `length` before creating the borrowed slice.
     let Some(bytes) = (unsafe { bytes(text, length) }) else {
         return DisunityResult::invalid_argument();
     };
@@ -38,11 +39,13 @@ pub unsafe extern "C" fn disunity_input_preedit_push(
     length: u32,
     cursor: *const u32,
 ) -> DisunityResult {
+    // SAFETY: `bytes` checks null against `length` before creating the borrowed slice.
     let Some(text) = (unsafe { bytes(text, length) }).and_then(|b| std::str::from_utf8(b).ok())
     else {
         return DisunityResult::invalid_argument();
     };
     let cursor =
+        // SAFETY: the true branch has two readable `u32` values at `cursor` under the ABI contract.
         (!cursor.is_null()).then(|| unsafe { (*cursor as usize, *cursor.add(1) as usize) });
     push(
         world,
@@ -55,10 +58,14 @@ pub unsafe extern "C" fn disunity_input_preedit_push(
     )
 }
 
+/// Borrows text bytes when the supplied length is nonzero.
+/// # Safety
+/// `text` is readable for `length` bytes when `length` is nonzero.
 unsafe fn bytes<'a>(text: *const u8, length: u32) -> Option<&'a [u8]> {
     match (text.is_null(), length) {
         (_, 0) => Some(&[]),
         (true, _) => None,
+        // SAFETY: `text` is non-null and readable for `length`, as checked by `bytes` callers.
         (false, _) => Some(unsafe { std::slice::from_raw_parts(text, length as usize) }),
     }
 }
@@ -103,6 +110,7 @@ pub unsafe extern "C" fn disunity_input_text_read(
     capacity: u32,
     written: *mut u32,
 ) -> DisunityResult {
+    // SAFETY: the public read entry points pass caller-provided outputs under their documented contract.
     unsafe {
         read(
             world,
@@ -129,6 +137,7 @@ pub unsafe extern "C" fn disunity_input_preedit_read(
     capacity: u32,
     written: *mut u32,
 ) -> DisunityResult {
+    // SAFETY: the public read entry points pass caller-provided outputs under their documented contract.
     unsafe {
         read(
             world,
@@ -149,6 +158,9 @@ struct Output {
     written: *mut u32,
 }
 
+/// Reads one input phase into the supplied output buffers.
+/// # Safety
+/// `out.output` is writable for `out.capacity` bytes and `out.written` is writable for one value.
 unsafe fn read(
     world: u64,
     phase: u32,
@@ -167,9 +179,11 @@ unsafe fn read(
         };
         let text = project(&session.native.input(phase).text);
         let length = u32::try_from(text.len()).map_err(|_| "text length exceeds u32")?;
+        // SAFETY: `written` is non-null and writable for one value, as checked above.
         unsafe { *out.written = length };
         fits = length <= out.capacity;
         if fits && length != 0 {
+            // SAFETY: `output` is non-null and writable for `text.len()` bytes because `fits` and nonzero length were checked.
             unsafe { std::ptr::copy_nonoverlapping(text.as_ptr(), out.output, text.len()) };
         }
         Ok(())

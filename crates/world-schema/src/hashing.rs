@@ -156,7 +156,7 @@ impl CanonicalWorldHasher {
     }
 
     fn length(&mut self, value: usize) {
-        self.u64(u64::try_from(value).expect("world collection length fits in u64"));
+        self.u64(value as u64);
     }
 
     fn u8(&mut self, value: u8) {

@@ -1,5 +1,7 @@
 //! Game material programs, which the objects draw the levels of a game-declared vertex format
 //! with. A game registers one per declared format; until it does, nothing draws those levels.
+mod imports;
+use imports::resolved_tables;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -20,11 +22,17 @@ use crate::terrain::program::RuntimeTarget;
 
 /// A game program with the scene's format it reads, the vertex layout made from that format and
 /// the set-1 imports of each scene material it draws.
+#[derive(Clone)]
 pub(crate) struct DeclaredMaterial {
     program: GameMaterialProgram,
     instance_data: worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
     layout: VertexLayoutSpec,
     tables: BTreeMap<usize, Arc<ImportTable>>,
+}
+
+/// The set-1 tables of every installed program, resolved again and not yet installed.
+pub(crate) struct PreparedImportRefresh {
+    tables: BTreeMap<u16, BTreeMap<usize, Arc<ImportTable>>>,
 }
 
 /// The context, pipeline index, material and declared format of a prepared declared pipeline.
@@ -170,6 +178,11 @@ pub enum GameProgramError {
     /// Declared placement indices share instance lanes with engine foliage parameters.
     #[error("declared game material programs cannot be registered for a scene with engine foliage")]
     EngineFoliage,
+    /// A declared import names a texture the resident scene does not hold.
+    #[error(
+        "declared import {semantic} names resident texture {texture}, beyond the resident texture table"
+    )]
+    UnknownResidentTexture { semantic: String, texture: u32 },
     /// The instance data does not fit the device's memory budget.
     #[error(transparent)]
     Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
@@ -245,13 +258,15 @@ impl PreparedObjects {
     /// and forgets the pipelines made from those.
     ///
     /// # Errors
-    /// [`GameProgramError`] for a program whose format the scene does not declare or whose
-    /// layout collides with the engine instance stream; nothing changes then.
+    /// [`GameProgramError`] for a program whose format the scene does not declare, whose
+    /// layout collides with the engine instance stream, or whose declared import names a
+    /// texture the scene does not hold; nothing changes then.
     pub(crate) fn set_game_programs(
         &mut self,
         programs: &GameMaterialPrograms,
         device: &wgpu::Device,
         census: &worldrunner_render_gpu::census::MemoryCensus,
+        textures: &[wgpu::Texture],
     ) -> Result<(), GameProgramError> {
         let mut materials = BTreeMap::new();
         for (&id, program) in programs.iter() {
@@ -263,11 +278,7 @@ impl PreparedObjects {
                 .clone();
             let layout = declared_layout(&format)
                 .map_err(|source| GameProgramError::Layout { format: id, source })?;
-            let tables = program
-                .materials
-                .iter()
-                .map(|(&material, table)| (material, Arc::new(table.clone())))
-                .collect();
+            let tables = resolved_tables(program, textures)?;
             let contents = if program.instance_data.is_empty() {
                 &[0_u8; 16][..]
             } else {
@@ -298,6 +309,38 @@ impl PreparedObjects {
         self.declared.pipelines.get_mut().clear();
         self.declared.programs.get_mut().clear();
         Ok(())
+    }
+
+    pub(crate) fn has_declared_materials(&self) -> bool {
+        !self.declared.materials.is_empty()
+    }
+
+    /// Resolves the declared imports of the installed programs against `textures`, changing
+    /// nothing.
+    ///
+    /// # Errors
+    /// [`GameProgramError::UnknownResidentTexture`] for an import `textures` does not hold.
+    pub(crate) fn prepare_declared_import_refresh(
+        &self,
+        textures: &[wgpu::Texture],
+    ) -> Result<PreparedImportRefresh, GameProgramError> {
+        let tables = self
+            .declared
+            .materials
+            .iter()
+            .map(|(&format, material)| Ok((format, resolved_tables(&material.program, textures)?)))
+            .collect::<Result<_, GameProgramError>>()?;
+        Ok(PreparedImportRefresh { tables })
+    }
+
+    /// Installs resolved tables and forgets the pipelines that bound the earlier ones.
+    pub(crate) fn install_declared_import_refresh(&mut self, prepared: PreparedImportRefresh) {
+        for (format, tables) in prepared.tables {
+            if let Some(material) = self.declared.materials.get_mut(&format) {
+                Arc::make_mut(material).tables = tables;
+            }
+        }
+        self.declared.pipelines.get_mut().clear();
     }
 
     /// Whether `context` draws levels of declared format `id`: the casters and the engine

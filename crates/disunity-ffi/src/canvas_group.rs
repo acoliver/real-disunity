@@ -86,6 +86,7 @@ pub unsafe extern "C" fn disunity_canvas_group_create(
     let desc = ComponentDesc::CanvasGroup(CanvasGroup::default());
     match crate::physics::create(world, object, desc) {
         Ok(id) => {
+            // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
             unsafe { *output = id };
             DisunityResult::ok()
         }
@@ -106,6 +107,7 @@ pub unsafe extern "C" fn disunity_canvas_group_read(
     }
     mutate(world, |s| {
         let (_, value) = group(s, handle)?;
+        // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
         unsafe { *output = DisunityCanvasGroup::from_native(value) };
         Ok(())
     })
@@ -123,6 +125,7 @@ pub unsafe extern "C" fn disunity_canvas_group_write(
     if value.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `value` is readable for one value, and the check above rejects null.
     let value = unsafe { *value };
     mutate(world, |s| {
         let (id, _) = group(s, handle)?;

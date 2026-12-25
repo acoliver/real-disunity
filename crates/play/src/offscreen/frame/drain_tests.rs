@@ -129,6 +129,9 @@ impl Scene {
         for (i, view) in (0_u8..).zip(current.renderers.make_mut()) {
             view.local_to_world[12] = f32::from(i);
         }
+        for revision in current.renderer_revisions.make_mut() {
+            *revision = revision.saturating_add(1);
+        }
         current
     }
 
@@ -279,6 +282,7 @@ fn moved_renderer_changes_only_its_draw_values() {
     let before = scene.step(&first);
     let mut moved = scene.take();
     moved.renderers.make_mut()[4].local_to_world[13] = 5.0;
+    moved.renderer_revisions.make_mut()[4] += 1;
     let after = scene.step(&moved);
     assert_eq!(after.report.renderer_remaps, 0);
     let changed: Vec<RendererId> = after
@@ -390,6 +394,7 @@ fn moved_renderer_builds_only_its_own_per_draw_layer() {
     let before = scene.step(&first);
     let mut moved = scene.take();
     moved.renderers.make_mut()[4].local_to_world[13] = 5.0;
+    moved.renderer_revisions.make_mut()[4] += 1;
     let after = scene.step(&moved);
     assert_eq!(after.report.per_draw_builds, 1);
     let changed: Vec<RendererId> = after
@@ -468,10 +473,10 @@ fn repeated_direct_writes_keep_their_order_without_remapping_the_next_start() {
         settled.global.as_ref().unwrap().generation,
         warm.global.as_ref().unwrap().generation + 2
     );
-    assert_eq!(scene.adapt(&settled).report.global_work, [0, 0]);
+    assert_eq!(scene.adapt(&settled).report.global_work, [1, 0]);
     scene.world.clear_global_properties();
     let cleared = scene.take();
-    assert_eq!(
+    assert_ne!(
         cleared.global.as_ref().unwrap().generation,
         settled.global.as_ref().unwrap().generation
     );
@@ -479,7 +484,7 @@ fn repeated_direct_writes_keep_their_order_without_remapping_the_next_start() {
 }
 
 #[test]
-fn starting_globals_check_each_kind_and_value_even_at_the_same_generation() {
+fn starting_globals_changes_with_new_generations_rebuild_once() {
     let mut scene = Scene::new();
     let mut take = scene.take();
     let _ = scene.adapt(&take);
@@ -496,24 +501,23 @@ fn starting_globals_check_each_kind_and_value_even_at_the_same_generation() {
         PropertyValue::MatrixArray("_B".into(), vec![[0.0; 16]]),
         PropertyValue::MatrixArray("_B".into(), vec![[-0.0; 16]]),
     ] {
-        take.global
-            .make_mut()
-            .as_mut()
-            .unwrap()
-            .properties
-            .set(value)
-            .unwrap();
+        let global = take.global.make_mut().as_mut().unwrap();
+        global.properties.set(value).unwrap();
+        global.generation += 1;
         assert_eq!(scene.adapt(&take).report.global_work, [1, 0]);
         assert_eq!(scene.adapt(&take).report.global_work, [0, 0]);
     }
     let global = take.global.make_mut().as_mut().unwrap();
     global.keywords.push("FOG_ON".into());
+    global.generation += 1;
     assert_eq!(scene.adapt(&take).report.global_work, [1, 0]);
-    let props = &mut take.global.make_mut().as_mut().unwrap().properties;
-    props.ints[0].0 = "_Other".into();
+    let global = take.global.make_mut().as_mut().unwrap();
+    global.properties.ints[0].0 = "_Other".into();
+    global.generation += 1;
     assert_eq!(scene.adapt(&take).report.global_work, [1, 0]);
-    let props = &mut take.global.make_mut().as_mut().unwrap().properties;
-    props.textures[0].1.offset[0] = -0.0;
+    let global = take.global.make_mut().as_mut().unwrap();
+    global.properties.textures[0].1.offset[0] = -0.0;
+    global.generation += 1;
     assert_eq!(scene.adapt(&take).report.global_work, [1, 0]);
 }
 
@@ -534,4 +538,26 @@ fn changed_texture_revisions_rebuild_the_starting_globals() {
         [1, 0],
         "the revision the global texture reached changed"
     );
+}
+
+#[test]
+fn light_only_and_environment_only_changes_rebuild_starting_globals() {
+    let mut scene = Scene::lit();
+    let warm = scene.take();
+    assert_eq!(scene.adapt(&warm).report.global_work, [1, 0]);
+    let unchanged = scene.take();
+    assert_eq!(scene.adapt(&unchanged).report.global_work, [0, 0]);
+
+    let mut light_changed = scene.take();
+    light_changed.lights.make_mut()[0].settings.intensity += 1.0;
+    assert_eq!(scene.adapt(&light_changed).report.global_work, [1, 0]);
+
+    let mut environment_changed = scene.take();
+    environment_changed.environment.make_mut().ambient = Some(
+        worldrunner_world_simulation::graphics::environment::Ambient {
+            intensity: 2.0,
+            ..Default::default()
+        },
+    );
+    assert_eq!(scene.adapt(&environment_changed).report.global_work, [1, 0]);
 }

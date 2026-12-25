@@ -8,18 +8,18 @@ use worldrunner_render_gpu::{configuration::AllocationBudget, submission::Submis
 use worldrunner_render_plan::*;
 
 const COLORS: [[u8; 4]; 4] = [
-    [24, 40, 80, 20],
-    [90, 110, 140, 70],
-    [170, 130, 80, 160],
-    [240, 210, 180, 240],
+    [110, 202, 133, 40],
+    [145, 181, 162, 72],
+    [171, 157, 185, 104],
+    [193, 127, 205, 136],
 ];
 const NORMALS: [[u8; 4]; 4] = [
-    [128, 128, 255, 30],
-    [160, 128, 255, 90],
-    [128, 160, 255, 160],
-    [100, 100, 255, 230],
+    [96, 112, 255, 40],
+    [128, 144, 255, 72],
+    [160, 112, 255, 104],
+    [128, 80, 255, 136],
 ];
-const HEIGHTS: [[u8; 4]; 4] = [[32; 4], [90; 4], [160; 4], [240; 4]];
+const HEIGHTS: [[u8; 4]; 4] = [[40; 4], [72; 4], [104; 4], [136; 4]];
 const SHAPES: [[u32; 2]; 3] = [[9, 5], [5, 9], [9, 2]];
 
 fn texture(index: usize, mips: u32) -> SceneTexture {
@@ -47,7 +47,7 @@ fn texture(index: usize, mips: u32) -> SceneTexture {
         width,
         height,
         mips,
-        bytes: bytes.into_boxed_slice(),
+        bytes: bytes.into(),
     }
 }
 
@@ -272,9 +272,9 @@ fn check_pages(
         for texel in actual {
             for (channel, (actual, expected)) in texel.into_iter().zip(&expected).enumerate() {
                 assert!(
-                    // Lavapipe builds round trilinear filtering differently: GitHub's runner
-                    // lands two steps from the oracle where the gate lands within one.
-                    actual.abs_diff(*expected) <= 2,
+                    // The source levels are calculated to differ by about 32 stored steps.
+                    // A calculated 0.02 level error therefore changes a channel by less than one byte step.
+                    actual.abs_diff(*expected) <= 1,
                     "depth {depth}, rotation {rotation}, repeat {repeat}, channel {channel}: {actual} != {expected}"
                 );
             }
@@ -450,9 +450,7 @@ fn crossover_resources(base: &SceneResources) -> (SceneResources, SceneResources
                 width: *width,
                 height: *height,
                 mips: 2,
-                bytes: [bytes.as_ref(), pixel.as_slice()]
-                    .concat()
-                    .into_boxed_slice(),
+                bytes: [bytes.as_ref(), pixel.as_slice()].concat().into(),
             };
             let last = SceneTexture::Texels {
                 format: *format,
@@ -460,7 +458,7 @@ fn crossover_resources(base: &SceneResources) -> (SceneResources, SceneResources
                 width: 1,
                 height: 1,
                 mips: 1,
-                bytes: pixel.into_boxed_slice(),
+                bytes: pixel.into(),
             };
             (authored, last)
         })

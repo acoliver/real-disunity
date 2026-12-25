@@ -1,5 +1,5 @@
 use super::{Targets, UiAction, UiControlKind, UiKey, UiResponse, UiRouter, groups_by_object};
-use crate::ui::{FontBook, UiLayout};
+use crate::ui::{FontBook, UiError, UiLayout};
 use crate::{ObjectHandle, TextInput, World, WorldError};
 
 impl UiRouter {
@@ -41,12 +41,10 @@ impl UiRouter {
         };
         if let Some(control) = self.text_target(world, layout)? {
             response.consumed = true;
-            match self
-                .text_fields
-                .get_mut(&control)
-                .expect("registered field")
-                .input(fonts, event)
-            {
+            let Some(field) = self.text_fields.get_mut(&control) else {
+                return Ok(response);
+            };
+            match field.input(fonts, event) {
                 Ok(true) => response.actions.push(UiAction::TextChanged { control }),
                 Ok(false) => {}
                 Err(reason) => response
@@ -66,7 +64,7 @@ impl UiRouter {
         let Some(control) = self.text_target(world, layout)? else {
             return Ok(None);
         };
-        let rect = layout.rect(control).expect("eligible rectangle");
+        let rect = layout.rect(control).ok_or(UiError::MissingLayout)?;
         fonts.validate_single_line(self.text_fields[&control].text_run())?;
         Ok(Some(
             self.text_fields[&control].caret_area(rect, layout.viewport.as_vec2().y)?,

@@ -168,9 +168,7 @@ fn each_typed_route_has_its_complete_authored_statistics() {
     );
 }
 
-#[test]
-fn observed_scene_statistics_mutations_are_rejected() {
-    let route = StatisticsRoute::RetainedFreshResident;
+fn authored_statistics_mutations(route: StatisticsRoute) -> Vec<SceneStatistics> {
     let mut mutations = Vec::new();
 
     let mut changed = expected_statistics(route);
@@ -228,6 +226,13 @@ fn observed_scene_statistics_mutations_are_rejected() {
     let mut changed = expected_statistics(route);
     changed.decals_total = 1;
     mutations.push(changed);
+    mutations
+}
+
+#[test]
+fn observed_scene_statistics_mutations_are_rejected() {
+    let route = StatisticsRoute::RetainedFreshResident;
+    let mutations = authored_statistics_mutations(route);
 
     assert_eq!(mutations.len(), 18);
     assert!(

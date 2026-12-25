@@ -244,12 +244,12 @@ impl RetainedCaptureRecipe {
                 .ok_or(CaptureRequestError::InvalidRecipe)?;
         }
         if self.accumulated() {
+            let output_count = u64::try_from(self.outputs.len())
+                .map_err(|_| CaptureRequestError::InvalidRecipe)?;
             let accumulation = u64::from(output_size[0])
                 .checked_mul(u64::from(output_size[1]))
                 .and_then(|n| n.checked_mul(48))
-                .and_then(|n| {
-                    n.checked_mul(u64::try_from(self.outputs.len()).expect("output count"))
-                })
+                .and_then(|n| n.checked_mul(output_count))
                 .ok_or(CaptureRequestError::InvalidRecipe)?;
             let offscreen = u64::from(size[0]) * u64::from(size[1]) * 4;
             bytes = bytes

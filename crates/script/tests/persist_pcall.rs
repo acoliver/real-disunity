@@ -95,8 +95,8 @@ fn a_thread_suspended_in_pcall_catches_the_error_after_restore() {
 
     let mut restored = game();
     restored.restore(&snapshot, &PERMANENTS).unwrap();
-    assert_eq!(restored.now(), 20);
-    assert_eq!(restored.thread_count(), 1);
+    assert_eq!(restored.now().unwrap(), 20);
+    assert_eq!(restored.thread_count().unwrap(), 1);
     assert_eq!(restored.advance(80).unwrap(), []);
     assert_eq!(log(&mut restored), expected);
 }
@@ -151,7 +151,7 @@ fn a_restored_pcall_thread_can_be_saved_again() {
 
     let mut third = game();
     third.restore(&again, &PERMANENTS).unwrap();
-    assert_eq!(third.now(), 30);
+    assert_eq!(third.now().unwrap(), 30);
     assert_eq!(third.advance(70).unwrap(), []);
     assert_eq!(
         log(&mut third),

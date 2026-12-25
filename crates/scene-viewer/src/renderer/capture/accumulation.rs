@@ -1,4 +1,4 @@
-use crate::{CaptureOutput, RetainedCaptureProducts, RetainedCaptureRecipe};
+use crate::{CaptureOutput, RetainedCaptureProducts, RetainedCaptureRecipe, ViewerError};
 use worldrunner_render_scene::{
     Viewport,
     offscreen::{LinearRgbaImage, RgbaImage},
@@ -8,17 +8,20 @@ pub(super) struct Accumulation {
     size: Viewport,
     factor: u32,
     divisor: u64,
+    linear_divisor: f64,
     display: Option<Vec<[u64; 4]>>,
     linear: Option<Vec<[f64; 4]>>,
 }
 impl Accumulation {
     pub fn new(size: Viewport, recipe: &RetainedCaptureRecipe) -> Self {
-        let count = usize::try_from(u64::from(size.width) * u64::from(size.height))
-            .expect("admitted pixels");
+        // Admission bounds the raster, so the pixel count fits.
+        let count = size.width as usize * size.height as usize;
+        let factor = f64::from(recipe.supersample());
         Self {
             size,
             factor: recipe.supersample(),
             divisor: u64::from(recipe.supersample()).pow(2) * u64::from(recipe.temporal_samples()),
+            linear_divisor: factor * factor * f64::from(recipe.temporal_samples()),
             display: recipe
                 .outputs()
                 .contains(&CaptureOutput::Srgb8)
@@ -29,7 +32,7 @@ impl Accumulation {
                 .then(|| vec![[0.0; 4]; count]),
         }
     }
-    pub fn add(&mut self, products: &RetainedCaptureProducts) {
+    pub fn add(&mut self, products: &RetainedCaptureProducts) -> Result<(), ViewerError> {
         let width = self.size.width * self.factor;
         if let Some(image) = &products.srgb8 {
             assert_eq!(
@@ -49,66 +52,89 @@ impl Accumulation {
                 }
             );
         }
-        for y in 0..self.size.height {
-            for x in 0..self.size.width {
-                let output = (y * self.size.width + x) as usize;
-                for dy in 0..self.factor {
-                    for dx in 0..self.factor {
-                        let input =
-                            ((y * self.factor + dy) * width + x * self.factor + dx) as usize;
-                        self.add_pixel(products, output, input);
-                    }
+        let mut display = requested(self.display.as_deref_mut(), products.srgb8.as_ref())?;
+        let mut linear = requested(self.linear.as_deref_mut(), products.linear_hdr.as_ref())?;
+        for_each_sample(self.size, self.factor, |output, input| {
+            if let Some((sum, image)) = &mut display {
+                for (channel, value) in sum[output].iter_mut().enumerate() {
+                    *value += u64::from(image.pixels[input * 4 + channel]);
                 }
             }
-        }
-    }
-    fn add_pixel(&mut self, products: &RetainedCaptureProducts, output: usize, input: usize) {
-        if let Some(sum) = &mut self.display {
-            let image = products.srgb8.as_ref().expect("requested display");
-            for (channel, value) in sum[output].iter_mut().enumerate() {
-                *value += u64::from(image.pixels[input * 4 + channel]);
+            if let Some((sum, image)) = &mut linear {
+                for (channel, value) in sum[output].iter_mut().enumerate() {
+                    *value += f64::from(image.pixels[input][channel]);
+                }
             }
-        }
-        if let Some(sum) = &mut self.linear {
-            let image = products.linear_hdr.as_ref().expect("requested linear");
-            for (channel, value) in sum[output].iter_mut().enumerate() {
-                *value += f64::from(image.pixels[input][channel]);
-            }
-        }
+        });
+        Ok(())
     }
-    pub fn finish(self) -> RetainedCaptureProducts {
-        RetainedCaptureProducts {
-            srgb8: self.display.map(|pixels| RgbaImage {
+    pub fn finish(self) -> Result<RetainedCaptureProducts, ViewerError> {
+        let srgb8 = self
+            .display
+            .map(|pixels| average_bytes(pixels, self.divisor))
+            .transpose()?
+            .map(|pixels| RgbaImage {
                 viewport: self.size,
-                pixels: pixels
-                    .into_iter()
-                    .flat_map(|pixel| {
-                        pixel.map(|v| {
-                            u8::try_from((v + self.divisor / 2) / self.divisor)
-                                .expect("averaged byte")
-                        })
-                    })
-                    .collect(),
-            }),
+                pixels,
+            });
+        Ok(RetainedCaptureProducts {
+            srgb8,
             linear_hdr: self.linear.map(|pixels| LinearRgbaImage {
                 viewport: self.size,
                 pixels: pixels
                     .into_iter()
                     .map(|pixel| {
-                        (glam::DVec4::from_array(pixel) / divisor_f64(self.divisor))
+                        (glam::DVec4::from_array(pixel) / self.linear_divisor)
                             .as_vec4()
                             .to_array()
                     })
                     .collect(),
             }),
             ..Default::default()
+        })
+    }
+}
+
+/// Pairs a requested sum with the image that feeds it.
+fn requested<'a, S, I>(
+    sum: Option<&'a mut [S]>,
+    image: Option<&'a I>,
+) -> Result<Option<(&'a mut [S], &'a I)>, ViewerError> {
+    match (sum, image) {
+        (Some(sum), Some(image)) => Ok(Some((sum, image))),
+        (Some(_), None) => Err(ViewerError::Driver(
+            "accumulated capture sample lacks a requested image".into(),
+        )),
+        (None, _) => Ok(None),
+    }
+}
+
+/// Visits every supersample with its output pixel index and its input pixel index.
+fn for_each_sample(size: Viewport, factor: u32, mut visit: impl FnMut(usize, usize)) {
+    let width = size.width * factor;
+    for y in 0..size.height {
+        for x in 0..size.width {
+            let output = (y * size.width + x) as usize;
+            for dy in 0..factor {
+                for dx in 0..factor {
+                    let input = ((y * factor + dy) * width + x * factor + dx) as usize;
+                    visit(output, input);
+                }
+            }
         }
     }
 }
-fn divisor_f64(value: u64) -> f64 {
-    // Admission bounds raster dimensions; temporal count is a u32.
-    f64::from(u32::try_from(value >> 32).expect("upper word")) * 4_294_967_296.0
-        + f64::from(u32::try_from(value & 0xffff_ffff).expect("lower word"))
+
+fn average_bytes(pixels: Vec<[u64; 4]>, divisor: u64) -> Result<Vec<u8>, ViewerError> {
+    pixels
+        .into_iter()
+        .flatten()
+        .map(|value| {
+            u8::try_from((value + divisor / 2) / divisor).map_err(|_| {
+                ViewerError::Driver("accumulated capture average exceeds a byte".into())
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -160,8 +186,9 @@ mod tests {
                 }),
                 linear_hdr: None,
                 ..Default::default()
-            });
+            })
+            .unwrap();
         }
-        assert_eq!(sum.finish().srgb8.unwrap().pixels, [7, 4, 5, 255]);
+        assert_eq!(sum.finish().unwrap().srgb8.unwrap().pixels, [7, 4, 5, 255]);
     }
 }

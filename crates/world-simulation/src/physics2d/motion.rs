@@ -33,56 +33,11 @@ impl World {
             let ComponentDesc::Body2d(b) = &c.desc else {
                 continue;
             };
-            if self.lifetime.components.contains(&c.handle)
-                || !b.enabled
-                || b.body_type == BodyType::Static
-                || !self.active_in_hierarchy(c.object)?
-            {
+            if !select_motion(self, c.object, c.handle, b.enabled, b.body_type)? {
                 continue;
             }
-            let start = self
-                .physics
-                .settings
-                .plane
-                .project(self.world_matrix(c.object)?.w_axis.truncate());
-            let velocity = self.body_velocity(c.handle, b, start, dt);
-            let (area, moment) = colliders
-                .iter()
-                .filter(|a| a.owner == c.object && !a.trigger)
-                .map(|a| geometry::area_moment(&a.shape, start))
-                .fold((0.0, 0.0), |(a, m), (b, n)| (a + b, m + n));
-            let inertia = if area > 1e-10 {
-                (b.mass * moment / area).max(1e-10)
-            } else {
-                b.mass
-            };
-            let dynamic = b.body_type == BodyType::Dynamic;
-            let angular = if b.freeze_rotation || b.sleeping {
-                0.0
-            } else {
-                b.angular_velocity
-            };
-            if !velocity.length_squared().is_finite() || !inertia.is_finite() {
-                return Err(PhysicsError::NumericOverflow.into());
-            }
-            motions.insert(
-                c.object,
-                Motion {
-                    component: c.handle,
-                    sleeping: b.sleeping,
-                    start,
-                    position: start,
-                    angle: 0.0,
-                    velocity,
-                    angular,
-                    inverse_mass: b.linear_mask() * if dynamic { 1.0 / b.mass } else { 0.0 },
-                    inverse_inertia: if dynamic && !b.freeze_rotation {
-                        1.0 / inertia
-                    } else {
-                        0.0
-                    },
-                },
-            );
+            let motion = build_motion(self, dt, colliders, c.object, c.handle, b)?;
+            motions.insert(c.object, motion);
         }
         Ok(motions)
     }
@@ -176,6 +131,75 @@ impl World {
         Ok(local)
     }
 }
+fn select_motion(
+    world: &World,
+    object: ObjectHandle,
+    component: crate::ComponentHandle,
+    enabled: bool,
+    body_type: BodyType,
+) -> Result<bool, WorldError> {
+    if world.lifetime.components.contains(&component)
+        || !enabled
+        || body_type == BodyType::Static
+        || !world.active_in_hierarchy(object)?
+    {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+fn build_motion(
+    world: &World,
+    dt: f32,
+    colliders: &[Collider],
+    object: ObjectHandle,
+    component: crate::ComponentHandle,
+    body: &super::Body2d,
+) -> Result<Motion, WorldError> {
+    let start = world
+        .physics
+        .settings
+        .plane
+        .project(world.world_matrix(object)?.w_axis.truncate());
+    let velocity = world.body_velocity(component, body, start, dt);
+    let (area, moment) = colliders
+        .iter()
+        .filter(|collider| collider.owner == object && !collider.trigger)
+        .map(|collider| geometry::area_moment(&collider.shape, start))
+        .fold((0.0, 0.0), |(area, moment), (next_area, next_moment)| {
+            (area + next_area, moment + next_moment)
+        });
+    let inertia = if area > 1e-10 {
+        (body.mass * moment / area).max(1e-10)
+    } else {
+        body.mass
+    };
+    let dynamic = body.body_type == BodyType::Dynamic;
+    let angular = if body.freeze_rotation || body.sleeping {
+        0.0
+    } else {
+        body.angular_velocity
+    };
+    if !velocity.length_squared().is_finite() || !inertia.is_finite() {
+        return Err(PhysicsError::NumericOverflow.into());
+    }
+    Ok(Motion {
+        component,
+        sleeping: body.sleeping,
+        start,
+        position: start,
+        angle: 0.0,
+        velocity,
+        angular,
+        inverse_mass: body.linear_mask() * if dynamic { 1.0 / body.mass } else { 0.0 },
+        inverse_inertia: if dynamic && !body.freeze_rotation {
+            1.0 / inertia
+        } else {
+            0.0
+        },
+    })
+}
+
 pub(super) fn advance(motions: &mut Motions, dt: f32) -> Result<(), WorldError> {
     for m in motions.values_mut() {
         if m.sleeping {

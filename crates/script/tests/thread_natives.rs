@@ -163,7 +163,7 @@ fn a_flagged_spawn_creates_the_thread_with_its_flags_on_its_clock() {
     let mut ran = log(&mut scripts);
     ran.sort();
     assert_eq!(ran, ["game@5", "map@5", "real@5"]);
-    assert_eq!(scripts.clock_now("game"), Some(5));
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(5));
 }
 
 #[test]
@@ -199,7 +199,7 @@ fn a_source_set_from_lua_is_kept_by_persisted_and_by_a_save() {
     );
     scripts.advance(10).unwrap();
 
-    let persisted = scripts.persisted(PERSIST);
+    let persisted = scripts.persisted(PERSIST).unwrap();
     let summary: Vec<_> = persisted
         .iter()
         .map(|p| (p.source.as_str(), p.clock.as_str(), p.flags, p.remaining))
@@ -243,12 +243,16 @@ fn a_clock_set_from_lua_moves_when_waiting_threads_are_due() {
          CreateGameTimeThread(function() Sleep(20) Note('early') end)",
     );
     scripts.advance(10).unwrap();
-    assert_eq!(scripts.clock_now("game"), Some(10));
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(10));
     assert!(log(&mut scripts).is_empty());
 
     run(&mut scripts, "ResetGameTime(90)");
-    assert_eq!(scripts.clock_now("game"), Some(90));
-    assert_eq!(scripts.clock_now("real"), Some(10), "other clocks stay");
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(90));
+    assert_eq!(
+        scripts.clock_now("real").unwrap(),
+        Some(10),
+        "other clocks stay"
+    );
     scripts.advance(0).unwrap();
     assert_eq!(
         log(&mut scripts),
@@ -259,10 +263,10 @@ fn a_clock_set_from_lua_moves_when_waiting_threads_are_due() {
     assert_eq!(log(&mut scripts), ["early@90", "late@100"]);
 
     run(&mut scripts, "ResetGameTime(0) ResetRealTime(7)");
-    assert_eq!(scripts.clock_now("game"), Some(0));
-    assert_eq!(scripts.clock_now("real"), Some(7));
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(0));
+    assert_eq!(scripts.clock_now("real").unwrap(), Some(7));
     run(&mut scripts, "ResetGameTime()");
-    assert_eq!(scripts.clock_now("game"), Some(0), "nil is zero");
+    assert_eq!(scripts.clock_now("game").unwrap(), Some(0), "nil is zero");
 }
 
 #[test]
@@ -292,8 +296,12 @@ fn an_interrupt_ends_the_advance_and_the_other_due_threads_stay_due() {
     );
     scripts.advance(50).unwrap();
     assert_eq!(log(&mut scripts), ["a@5", "b@10"]);
-    assert_eq!(scripts.now(), 10, "the clock stops where the advance ended");
-    assert_eq!(scripts.thread_count(), 4);
+    assert_eq!(
+        scripts.now().unwrap(),
+        10,
+        "the clock stops where the advance ended"
+    );
+    assert_eq!(scripts.thread_count().unwrap(), 4);
 
     scripts.advance(0).unwrap();
     assert_eq!(log(&mut scripts), ["a@5", "b@10", "c@10"]);

@@ -37,6 +37,17 @@ pub enum ReadbackError {
     Range(#[from] wgpu::MapRangeError),
 }
 
+struct LaneCapture<'a> {
+    source: &'a wgpu::Texture,
+    lanes: u32,
+    columns: u32,
+    stride: [u32; 2],
+    layer: u32,
+    width: u32,
+    #[cfg(feature = "test-support")]
+    transaction: &'a worldrunner_render_gpu::submission::Publications,
+}
+
 /// Retained padded staging storage. Returns native texture bytes, with no color conversion.
 /// A mutable read prevents overlapping maps. Hosts retain submission/window ownership.
 #[derive(Debug)]
@@ -181,62 +192,17 @@ impl Readback {
             paired_terminal::rejected_busy();
             return Err(ReadbackError::Busy);
         }
-        let observed_source = wgpu::TexelCopyTextureInfo {
-            origin: wgpu::Origin3d {
-                x: 0,
-                y: 0,
-                z: layer,
-            },
-            ..source.as_image_copy()
+        let capture = LaneCapture {
+            source,
+            lanes,
+            columns,
+            stride,
+            layer,
+            width,
+            #[cfg(feature = "test-support")]
+            transaction: &current,
         };
-        let observed_layout = wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(self.pitch),
-            rows_per_image: Some(self.size[1]),
-        };
-        let observed_extent = extent([width, self.size[1]]);
-        for lane in 0..lanes {
-            let source_copy = wgpu::TexelCopyTextureInfo {
-                origin: wgpu::Origin3d {
-                    x: lane % columns * stride[0],
-                    y: lane / columns * stride[1],
-                    z: layer,
-                },
-                ..observed_source
-            };
-            let buffer_copy = wgpu::TexelCopyBufferInfo {
-                buffer: &self.buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: u64::from(lane) * u64::try_from(self.row).expect("validated row")
-                        / u64::from(lanes),
-                    ..observed_layout
-                },
-            };
-            #[cfg(feature = "test-support")]
-            let command = paired_terminal::Command {
-                source,
-                staging: &self.buffer,
-                lanes,
-                columns,
-                stride,
-                source_copy,
-                destination_copy: buffer_copy,
-                extent: observed_extent,
-                expected_extent: self.size,
-                transaction: &current,
-            };
-            #[cfg(feature = "test-support")]
-            let Ok(invocation) = paired_terminal::admit(&command) else {
-                return Err(PostError::ReadbackSource.into());
-            };
-            #[cfg(feature = "test-support")]
-            let emission = paired_terminal::begin_emission(&current, encoder);
-            encoder.copy_texture_to_buffer(source_copy, buffer_copy, observed_extent);
-            #[cfg(feature = "test-support")]
-            let emission_token = paired_terminal::commit_emission(emission, &current, encoder);
-            #[cfg(feature = "test-support")]
-            paired_terminal::complete_emission(invocation, emission_token);
-        }
+        self.emit_lane_copies(encoder, &capture)?;
         let pending = self.pending.clone();
         if let Err(error) = current.stage_write(self.write_key(), move || {
             pending.store(true, std::sync::atomic::Ordering::Release);
@@ -250,12 +216,73 @@ impl Readback {
             self.pending
                 .store(false, std::sync::atomic::Ordering::Release);
         }
-        self.encoded_transaction = Some(current);
-        paired_terminal::commit(
-            self.encoded_transaction
-                .as_ref()
-                .expect("transaction assigned above"),
-        );
+        let transaction = self.encoded_transaction.insert(current);
+        paired_terminal::commit(transaction);
+        Ok(())
+    }
+
+    fn emit_lane_copies(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        capture: &LaneCapture<'_>,
+    ) -> Result<(), ReadbackError> {
+        let observed_source = wgpu::TexelCopyTextureInfo {
+            origin: wgpu::Origin3d {
+                x: 0,
+                y: 0,
+                z: capture.layer,
+            },
+            ..capture.source.as_image_copy()
+        };
+        let observed_layout = wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(self.pitch),
+            rows_per_image: Some(self.size[1]),
+        };
+        let observed_extent = extent([capture.width, self.size[1]]);
+        let row = u64::try_from(self.row).map_err(|_| ReadbackError::Limit)?;
+        for lane in 0..capture.lanes {
+            let source_copy = wgpu::TexelCopyTextureInfo {
+                origin: wgpu::Origin3d {
+                    x: lane % capture.columns * capture.stride[0],
+                    y: lane / capture.columns * capture.stride[1],
+                    z: capture.layer,
+                },
+                ..observed_source
+            };
+            let buffer_copy = wgpu::TexelCopyBufferInfo {
+                buffer: &self.buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: u64::from(lane) * row / u64::from(capture.lanes),
+                    ..observed_layout
+                },
+            };
+            #[cfg(feature = "test-support")]
+            let command = paired_terminal::Command {
+                source: capture.source,
+                staging: &self.buffer,
+                lanes: capture.lanes,
+                columns: capture.columns,
+                stride: capture.stride,
+                source_copy,
+                destination_copy: buffer_copy,
+                extent: observed_extent,
+                expected_extent: self.size,
+                transaction: capture.transaction,
+            };
+            #[cfg(feature = "test-support")]
+            let Ok(invocation) = paired_terminal::admit(&command) else {
+                return Err(PostError::ReadbackSource.into());
+            };
+            #[cfg(feature = "test-support")]
+            let emission = paired_terminal::begin_emission(capture.transaction, encoder);
+            encoder.copy_texture_to_buffer(source_copy, buffer_copy, observed_extent);
+            #[cfg(feature = "test-support")]
+            let emission_token =
+                paired_terminal::commit_emission(emission, capture.transaction, encoder);
+            #[cfg(feature = "test-support")]
+            paired_terminal::complete_emission(invocation, emission_token);
+        }
         Ok(())
     }
 
@@ -369,7 +396,10 @@ impl Readback {
             device_limit,
             transaction,
         )?;
-        *self.terminal_owner.lock().unwrap() = Some(observation.owner_token());
+        *self
+            .terminal_owner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(observation.owner_token());
         Ok(observation)
     }
 
@@ -379,7 +409,10 @@ impl Readback {
         &self,
         observation: paired_terminal::Observation,
     ) -> Result<paired_terminal::TerminalObservationResult, paired_terminal::Fault> {
-        let owner = self.terminal_owner.lock().unwrap();
+        let owner = self
+            .terminal_owner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(owner) = owner.as_ref() else {
             return Err(paired_terminal::Fault::Foreign);
         };

@@ -100,7 +100,7 @@ fn scene(feature: Feature, variant: Variant) -> RenderScene {
         width: 1,
         height: 1,
         mips: 1,
-        bytes: Box::new([70, 70, 80, 255]),
+        bytes: [70, 70, 80, 255].into(),
     };
     let object = |mesh, material| {
         SceneObject::new(

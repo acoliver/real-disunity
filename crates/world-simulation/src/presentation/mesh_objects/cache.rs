@@ -56,7 +56,15 @@ impl MeshObjectCache {
         &self,
         read: &mut MeshExtraction<'_>,
     ) -> Result<Vec<Arc<MeshObject>>, WorldError> {
-        let mut cache = self.0.lock().expect("mesh extraction cache lock poisoned");
+        let mut cache = match self.0.lock() {
+            Ok(cache) => cache,
+            Err(poisoned) => {
+                let mut cache = poisoned.into_inner();
+                *cache = None;
+                self.0.clear_poison();
+                cache
+            }
+        };
         if let Some(cached) = cache.as_mut()
             && cached.mask == read.mask
             && let PresentationChanges::Changes { cursor, changes } = read
@@ -74,12 +82,15 @@ impl MeshObjectCache {
     }
 
     pub(crate) fn note_material_change(&mut self, id: MaterialId) {
-        let Some(cached) = self
-            .0
-            .get_mut()
-            .expect("mesh extraction cache lock poisoned")
-            .as_mut()
-        else {
+        let cache = match self.0.get_mut() {
+            Ok(cache) => cache,
+            Err(poisoned) => {
+                *poisoned.into_inner() = None;
+                self.0.clear_poison();
+                return;
+            }
+        };
+        let Some(cached) = cache.as_mut() else {
             return;
         };
         cached.note_material_change(id);
@@ -156,17 +167,19 @@ impl CachedMeshes {
             self.visible.remove(&handle);
         }
         for root in old.skin_roots {
-            let users = self.skin_users.get_mut(&root).expect("indexed skin root");
-            users.remove(&owner);
-            if users.is_empty() {
-                self.skin_users.remove(&root);
+            if let Some(users) = self.skin_users.get_mut(&root) {
+                users.remove(&owner);
+                if users.is_empty() {
+                    self.skin_users.remove(&root);
+                }
             }
         }
         for id in old.material_ids.difference(next) {
-            let users = self.material_owners.get_mut(id).expect("indexed material");
-            users.remove(&owner);
-            if users.is_empty() {
-                self.material_owners.remove(id);
+            if let Some(users) = self.material_owners.get_mut(id) {
+                users.remove(&owner);
+                if users.is_empty() {
+                    self.material_owners.remove(id);
+                }
             }
         }
     }

@@ -18,10 +18,9 @@ impl UiRouter {
         let Some(control) = self.text_target(world, layout)? else {
             return Ok(response);
         };
-        let field = self
-            .text_fields
-            .get_mut(&control)
-            .expect("registered field");
+        let Some(field) = self.text_fields.get_mut(&control) else {
+            return Ok(response);
+        };
         let result = match command {
             ClipboardCommand::Paste => clipboard
                 .read_text()

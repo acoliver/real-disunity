@@ -111,6 +111,9 @@ pub struct VariantSpec {
     pub wgsl: String,
     pub entries: [&'static str; 2],
     pub parameters: VariantParameters,
+    /// The fragment module to store instead of the WGSL's, for what WGSL cannot say, such as a
+    /// combined image sampler.
+    pub fragment_spirv: Option<Vec<u32>>,
     /// Source channel and shader input of each vertex input.
     pub channels: Vec<[i8; 2]>,
 }
@@ -262,11 +265,13 @@ fn program_code(vertex: &[u32], fragment: &[u32]) -> Result<Vec<u8>, Serializati
 /// The record of a variant's program.
 fn program_record(variant: &VariantSpec) -> Result<Vec<u8>, SerializationError> {
     let vertex = stage_spirv(&variant.wgsl, variant.entries[0], naga::ShaderStage::Vertex);
-    let fragment = stage_spirv(
-        &variant.wgsl,
-        variant.entries[1],
-        naga::ShaderStage::Fragment,
-    );
+    let fragment = variant.fragment_spirv.clone().unwrap_or_else(|| {
+        stage_spirv(
+            &variant.wgsl,
+            variant.entries[1],
+            naga::ShaderStage::Fragment,
+        )
+    });
     let mut w = Writer(Vec::new());
     w.u32(RECORD_VERSION);
     w.u32(u32::from(SPIRV_PROGRAM.cast_unsigned()));

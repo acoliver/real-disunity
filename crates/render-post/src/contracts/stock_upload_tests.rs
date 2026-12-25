@@ -1,23 +1,27 @@
 use super::*;
 use crate::operations_tests::buffer;
 
-#[test]
-fn program_then_features_stages_128_uploads_by_packet_position() {
-    let (device, _) = crate::gpu_tests::gpu();
+fn staged_upload_packet(
+    device: &wgpu::Device,
+) -> (
+    ResourceRegistry,
+    crate::contracts::CompiledOperations,
+    wgpu::Texture,
+) {
     let mut registry = ResourceRegistry::default();
     let destination = buffer(
-        &device,
+        device,
         4 * 128,
         wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
     );
     let key = registry
         .import_buffer(&destination, ResourceLifetime::FrameLocal, None)
         .unwrap();
-    let screen = texture(&device);
+    let screen = texture(device);
     let mut operations = Vec::with_capacity(129);
     for index in 0..128_u32 {
         if index == 64 {
-            operations.push(retained_texture_writer(&device, &mut registry, &screen));
+            operations.push(retained_texture_writer(device, &mut registry, &screen));
         }
         let start = u64::from(index) * 4;
         operations.push(TypedOperation::new(
@@ -28,7 +32,14 @@ fn program_then_features_stages_128_uploads_by_packet_position() {
             },
         ));
     }
-    let packet = registry.compile_operations(&device, operations).unwrap();
+    let packet = registry.compile_operations(device, operations).unwrap();
+    (registry, packet, screen)
+}
+
+#[test]
+fn program_then_features_stages_128_uploads_by_packet_position() {
+    let (device, _) = crate::gpu_tests::gpu();
+    let (registry, packet, screen) = staged_upload_packet(&device);
     let staging = packet.upload_buffers();
     assert_eq!(staging.len(), packet.operations().len());
     assert_eq!(staging.iter().flatten().count(), 128);
@@ -66,34 +77,7 @@ fn program_then_features_stages_128_uploads_by_packet_position() {
     let generated_pointer_entries =
         crate::contracts::CompiledOperations::take_staged_pointer_entries();
 
-    let count = packet.operations().len();
-    let mut explicit = Vec::with_capacity(count + 1);
-    for index in (0..count).rev() {
-        explicit.push(AuthoredEntry::Program {
-            entry: PassEntry::nth(
-                PassSlot::GameProgram,
-                u32::try_from(count - index - 1).expect("test entry count fits u32"),
-            ),
-            operation: &packet.operations()[index],
-        });
-    }
-    explicit.push(AuthoredEntry::Feature(&pass));
-    let mixed = FrameEntries::Mixed {
-        entries: &explicit,
-        imports: ProgramImports::from_packet(&registry, &packet),
-    };
-    let mut joined = registry.clone();
-    crate::contracts::CompiledOperations::take_staged_pointer_entries();
-    let raster = compile_entries(
-        &device,
-        Checks::Contract,
-        &mixed.project(),
-        &views,
-        &features,
-        &mut joined,
-    )
-    .unwrap();
-    assert_operation_staging(&raster, &staging.iter().rev().cloned().collect::<Vec<_>>());
+    assert_mixed_upload_staging(&device, &registry, &packet, &views, &features, &pass);
     assert_eq!(
         generated_pointer_entries, 0,
         "ProgramThenFeatures should resolve packet staging by position"
@@ -121,6 +105,50 @@ fn assert_operation_staging(raster: &StockRaster, expected: &[Option<wgpu::Buffe
             _ => panic!("compiled operation staging did not match packet operation"),
         }
     }
+}
+
+fn assert_mixed_upload_staging(
+    device: &wgpu::Device,
+    registry: &ResourceRegistry,
+    packet: &crate::contracts::CompiledOperations,
+    views: &[AttachmentView],
+    features: &[FeatureDeclaration],
+    pass: &PassDeclaration,
+) {
+    let count = packet.operations().len();
+    let mut explicit = Vec::with_capacity(count + 1);
+    for index in (0..count).rev() {
+        explicit.push(AuthoredEntry::Program {
+            entry: PassEntry::nth(
+                PassSlot::GameProgram,
+                u32::try_from(count - index - 1).expect("test entry count fits u32"),
+            ),
+            operation: &packet.operations()[index],
+        });
+    }
+    explicit.push(AuthoredEntry::Feature(pass));
+    let mixed = FrameEntries::Mixed {
+        entries: &explicit,
+        imports: ProgramImports::from_packet(registry, packet),
+    };
+    let mut joined = registry.clone();
+    crate::contracts::CompiledOperations::take_staged_pointer_entries();
+    let raster = compile_entries(
+        device,
+        Checks::Contract,
+        &mixed.project(),
+        views,
+        features,
+        &mut joined,
+    )
+    .unwrap();
+    let expected = packet
+        .upload_buffers()
+        .iter()
+        .rev()
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_operation_staging(&raster, &expected);
 }
 
 #[test]

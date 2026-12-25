@@ -178,6 +178,35 @@ pub struct DepthAttachment<'a> {
     pub read_only: bool,
 }
 
+fn checked_atlas_draw_matches(
+    draw: &NativeDrawCommand,
+    view: &CheckedView,
+    before: Option<u32>,
+    load: &AttachmentLoad,
+    store: wgpu::StoreOp,
+    expected_pass: RasterId,
+) -> bool {
+    let Some((elements, instances)) = draw.atlas_ranges.as_ref() else {
+        return false;
+    };
+    before.is_none()
+        && matches!(load, AttachmentLoad::ClearColor(_))
+        && store == wgpu::StoreOp::Store
+        && draw.bindings.is_empty()
+        && draw.geometry.vertex_buffers.is_empty()
+        && draw.geometry.index.is_none()
+        && draw.geometry.base_vertex == 0
+        && elements == &(0..3)
+        && instances == &(0..1)
+        && draw.checked_draw.checked_atlas_attestation().as_ref()
+            == Some(&(elements.clone(), instances.clone()))
+        && draw
+            .live_pass
+            .as_ref()
+            .is_some_and(|live| live_draw_matches(live, view, expected_pass, before, load, &store))
+        && view.format() == wgpu::TextureFormat::Rgba8UnormSrgb
+}
+
 impl NativeOperationRow {
     pub const fn raster_id(&self) -> RasterId {
         self.id
@@ -234,24 +263,9 @@ impl NativeOperationRow {
             resolve,
         } = self.color_attachment(0)??;
         let draw = &self.draws[0];
-        let (elements, instances) = draw.atlas_ranges.as_ref()?;
-        (before.is_none()
-            && matches!(load, AttachmentLoad::ClearColor(_))
-            && *store == wgpu::StoreOp::Store
-            && resolve.is_none()
-            && draw.bindings.is_empty()
-            && draw.geometry.vertex_buffers.is_empty()
-            && draw.geometry.index.is_none()
-            && draw.geometry.base_vertex == 0
-            && elements == &(0..3)
-            && instances == &(0..1)
-            && draw.checked_draw.checked_atlas_attestation().as_ref()
-                == Some(&(elements.clone(), instances.clone()))
-            && draw.live_pass.as_ref().is_some_and(|live| {
-                live_draw_matches(live, view, expected_pass, before, load, store)
-            })
-            && view.format() == wgpu::TextureFormat::Rgba8UnormSrgb)
-            .then_some(draw)
+        (resolve.is_none()
+            && checked_atlas_draw_matches(draw, view, before, load, *store, expected_pass))
+        .then_some(draw)
     }
 
     /// An outer `None` means no raster pass or an out-of-range slot; an inner `None` is a hole.

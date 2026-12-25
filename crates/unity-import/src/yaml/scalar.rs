@@ -54,31 +54,48 @@ fn closing(text: &str) -> Option<usize> {
 /// YAML line folding: a single line break becomes a space and each empty line a newline.
 /// In double-quoted scalars a line ending in an escaping backslash joins without a space.
 fn fold(body: &str, escapes: bool) -> String {
-    let lines: Vec<&str> = body.split('\n').collect();
+    let Some((first, rest)) = body.split_once('\n') else {
+        return body.to_owned();
+    };
+    let (middle, last) = match rest.rsplit_once('\n') {
+        Some((middle, last)) => (Some(middle), last),
+        None => (None, rest),
+    };
     let mut text = String::new();
+    let mut join = push_line(&mut text, first.trim_end(), escapes);
     let mut blanks = 0;
-    let mut join = false;
-    for (index, line) in lines.iter().enumerate() {
-        let mut part = if index == 0 { *line } else { line.trim_start() };
-        if index + 1 < lines.len() {
-            part = part.trim_end();
-        }
-        if index > 0 && part.is_empty() && index + 1 < lines.len() {
+    for line in middle.into_iter().flat_map(|lines| lines.split('\n')) {
+        let part = line.trim();
+        if part.is_empty() {
             blanks += 1;
             continue;
         }
-        if index > 0 && !join {
-            if blanks == 0 {
-                text.push(' ');
-            } else {
-                text.extend(std::iter::repeat_n('\n', blanks));
-            }
-        }
+        push_break(&mut text, blanks, join);
         blanks = 0;
-        join = escapes && index + 1 < lines.len() && ends_with_escape(part);
-        text.push_str(if join { &part[..part.len() - 1] } else { part });
+        join = push_line(&mut text, part, escapes);
     }
+    push_break(&mut text, blanks, join);
+    text.push_str(last.trim_start());
     text
+}
+
+/// Appends a line that another line follows. Returns whether its escaped line break joins the
+/// two without a space.
+fn push_line(text: &mut String, part: &str, escapes: bool) -> bool {
+    let joined = part
+        .strip_suffix('\\')
+        .filter(|_| escapes && ends_with_escape(part));
+    text.push_str(joined.unwrap_or(part));
+    joined.is_some()
+}
+
+/// Appends what the line break after `blanks` empty lines folds to.
+fn push_break(text: &mut String, blanks: usize, join: bool) {
+    match (join, blanks) {
+        (true, _) => {}
+        (false, 0) => text.push(' '),
+        (false, _) => text.extend(std::iter::repeat_n('\n', blanks)),
+    }
 }
 
 fn ends_with_escape(part: &str) -> bool {
@@ -97,35 +114,37 @@ fn unescape(text: &str, line: usize) -> Result<String, YamlError> {
             .next()
             .ok_or_else(|| YamlError::syntax(line, "dangling escape"))?;
         out.push(match escape {
-            '0' => '\0',
-            'a' => '\u{7}',
-            'b' => '\u{8}',
-            't' | '\t' => '\t',
-            'n' => '\n',
-            'v' => '\u{b}',
-            'f' => '\u{c}',
-            'r' => '\r',
-            'e' => '\u{1b}',
-            ' ' => ' ',
-            '"' => '"',
-            '/' => '/',
-            '\\' => '\\',
-            'N' => '\u{85}',
-            '_' => '\u{a0}',
-            'L' => '\u{2028}',
-            'P' => '\u{2029}',
             'x' => hex(&mut chars, 2, line)?,
             'u' => hex(&mut chars, 4, line)?,
             'U' => hex(&mut chars, 8, line)?,
-            other => {
-                return Err(YamlError::syntax(
-                    line,
-                    format!("unknown escape `\\{other}`"),
-                ));
-            }
+            other => one_character_escape(other)
+                .ok_or_else(|| YamlError::syntax(line, format!("unknown escape `\\{other}`")))?,
         });
     }
     Ok(out)
+}
+
+fn one_character_escape(escape: char) -> Option<char> {
+    Some(match escape {
+        '0' => '\0',
+        'a' => '\u{7}',
+        'b' => '\u{8}',
+        't' | '\t' => '\t',
+        'n' => '\n',
+        'v' => '\u{b}',
+        'f' => '\u{c}',
+        'r' => '\r',
+        'e' => '\u{1b}',
+        ' ' => ' ',
+        '\"' => '\"',
+        '/' => '/',
+        '\\' => '\\',
+        'N' => '\u{85}',
+        '_' => '\u{a0}',
+        'L' => '\u{2028}',
+        'P' => '\u{2029}',
+        _ => return None,
+    })
 }
 
 fn hex(chars: &mut std::str::Chars<'_>, digits: usize, line: usize) -> Result<char, YamlError> {
@@ -137,4 +156,32 @@ fn hex(chars: &mut std::str::Chars<'_>, digits: usize, line: usize) -> Result<ch
         .ok()
         .and_then(char::from_u32)
         .ok_or_else(|| YamlError::syntax(line, format!("invalid escape code `{code}`")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fold;
+
+    #[test]
+    fn line_breaks_fold_to_spaces_and_empty_lines_to_newlines() {
+        for (body, expected) in [
+            ("one", "one"),
+            (" one ", " one "),
+            ("one  \n  two", "one two"),
+            ("one\n\n \n two ", "one\n\ntwo "),
+            ("\none", " one"),
+            ("one\n", "one "),
+        ] {
+            assert_eq!(fold(body, false), expected, "{body:?}");
+            assert_eq!(fold(body, true), expected, "{body:?}");
+        }
+    }
+
+    #[test]
+    fn only_an_escaping_backslash_joins_lines_without_a_space() {
+        assert_eq!(fold("one\\\n  two", true), "onetwo");
+        assert_eq!(fold("one\\\n\n  two", true), "onetwo");
+        assert_eq!(fold("one\\\n  two", false), "one\\ two");
+        assert_eq!(fold("one\\\\\n  two", true), "one\\\\ two");
+    }
 }

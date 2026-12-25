@@ -1,4 +1,17 @@
-use super::{OriginContext, RasterSlot, report_lines};
+use super::{OriginContext, RasterSlot, Row, report_lines};
+
+fn row<'a>(
+    context: &'a OriginContext,
+    stage: &'static str,
+    level: u32,
+    occurrence: u32,
+) -> Row<'a> {
+    Row {
+        context,
+        stage: worldrunner_render_post::StageId::new(stage, level),
+        occurrence,
+    }
+}
 
 #[test]
 fn admitted_compacted_draw_reports_real_two_color_views_and_original_record() {
@@ -156,10 +169,7 @@ fn attachment_effects_stay_separate_and_fullscreen_draw_state_is_unavailable() {
         frame: 12,
         ordinals: vec![4],
     };
-    let clear = super::attachment_detail(
-        &context,
-        worldrunner_render_post::StageId::new("offscreen list", 0),
-        0,
+    let clear = row(&context, "offscreen list", 0, 0).attachment(
         1,
         worldrunner_render_post::AttachmentLoad::ClearColor(wgpu::Color::BLACK),
         wgpu::StoreOp::Store,
@@ -180,11 +190,7 @@ fn attachment_effects_stay_separate_and_fullscreen_draw_state_is_unavailable() {
         "attachment effects are not draw eligibility"
     );
 
-    let fullscreen = super::fullscreen_detail(
-        &context,
-        worldrunner_render_post::StageId::new("offscreen list", 0),
-        0,
-    );
+    let fullscreen = row(&context, "offscreen list", 0, 0).fullscreen();
     assert!(
         fullscreen.starts_with(&detail_prefix(12, "offscreen list", 0, &context)),
         "{fullscreen}"
@@ -205,11 +211,7 @@ fn untrusted_origin_rows_stay_untrusted_and_absent_targets_report_unavailable() 
         frame: 12,
         ordinals: vec![],
     };
-    let fullscreen = super::fullscreen_detail(
-        &context,
-        worldrunner_render_post::StageId::new("offscreen camera", 0),
-        0,
-    );
+    let fullscreen = row(&context, "offscreen camera", 0, 0).fullscreen();
     assert!(
         fullscreen.contains("original-record=unknown (not proven) source-id-trust=untrusted"),
         "{fullscreen}"
@@ -217,10 +219,7 @@ fn untrusted_origin_rows_stay_untrusted_and_absent_targets_report_unavailable() 
 
     // A checked target state that exists makes eligibility real: an empty mask with a nonempty
     // range is false, never unavailable, and the exact blend still prints.
-    let draw = super::draw_detail(
-        &context,
-        worldrunner_render_post::StageId::new("offscreen camera", 0),
-        0,
+    let draw = row(&context, "offscreen camera", 0, 0).draw(
         0,
         0,
         (true, 0..6, 0..1),
@@ -233,15 +232,7 @@ fn untrusted_origin_rows_stay_untrusted_and_absent_targets_report_unavailable() 
         "{draw}"
     );
     // An absent target state leaves eligibility unresolved and says so on every field.
-    let absent = super::draw_detail(
-        &context,
-        worldrunner_render_post::StageId::new("offscreen camera", 0),
-        0,
-        0,
-        0,
-        (true, 0..6, 0..1),
-        None,
-    );
+    let absent = row(&context, "offscreen camera", 0, 0).draw(0, 0, (true, 0..6, 0..1), None);
     assert!(
         absent.contains("write-eligible=unavailable")
             && absent.contains("write-mask=unavailable")
@@ -250,27 +241,15 @@ fn untrusted_origin_rows_stay_untrusted_and_absent_targets_report_unavailable() 
     );
     // The negative origin case: a nonzero stage level and an empty ordinal map leave the row
     // untrusted while the target state itself stays unavailable.
-    let untrusted = super::row_prefix(
-        12,
-        worldrunner_render_post::StageId::new("offscreen camera", 1),
-        0,
-        &context,
-    );
+    let untrusted = row(&context, "offscreen camera", 1, 0).prefix();
     assert_eq!(
         untrusted,
         "frame 12 admitted raster stage=offscreen camera occurrence=0 original-record=unknown (not proven) source-id-trust=untrusted",
         "{untrusted}"
     );
     // Keep the ranges and slot even when the geometry is empty and the state absent.
-    let empty_range_absent = super::draw_detail(
-        &context,
-        worldrunner_render_post::StageId::new("offscreen camera", 0),
-        0,
-        1,
-        1,
-        (true, 0..0, 0..1),
-        None,
-    );
+    let empty_range_absent =
+        row(&context, "offscreen camera", 0, 0).draw(1, 1, (true, 0..0, 0..1), None);
     assert!(
         empty_range_absent.contains("kind=draw draw=1 slot=1 geometry=indexed elements=0..0 instances=0..1 write-eligible=unavailable write-mask=unavailable blend=unavailable"),
         "{empty_range_absent}"

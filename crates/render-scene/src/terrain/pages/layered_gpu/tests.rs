@@ -63,7 +63,7 @@ fn resources(channels: TerrainColorizationChannels) -> SceneResources {
         width: 2,
         height: 1,
         mips: 1,
-        bytes: bytes.into_boxed_slice(),
+        bytes: bytes.into(),
     };
     let mut textures = Vec::new();
     for i in 0..3u8 {

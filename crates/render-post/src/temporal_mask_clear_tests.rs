@@ -131,12 +131,13 @@ mod cancelled {
     const SCENE_RENDER: [u32; 2] = [80, 48];
     const WARM: u64 = 8;
 
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "the bar's left edge and velocity are small canvas coordinates"
-    )]
     fn bar(index: u64) -> [f32; 4] {
-        [scene::bar_left(index) as f32, scene::SPEED as f32, 0.0, 0.0]
+        [
+            crate::taa::narrow(scene::bar_left(index)),
+            crate::taa::narrow(scene::SPEED),
+            0.0,
+            0.0,
+        ]
     }
 
     fn frame(rig: &SceneRig, index: u64) {

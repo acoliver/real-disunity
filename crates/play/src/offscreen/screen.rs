@@ -5,7 +5,7 @@
 //! world: it persists from frame to frame until the screen's size changes, so a draw with no clear
 //! keeps the colour and the depth an earlier frame left. A run writes its screens from the texture
 //! itself (the viewer composes it with the UI on the GPU), so the host only notes
-//! that work drew into the colour ([`writes_screen`]).
+//! that the built operations write the colour (`OffscreenOperations::writes_contents`).
 //!
 //! Tests read what draws left in the screen back as a `ScreenImage`, with the copy and read that
 //! answers a script's `ReadPixels` (see the `pixels` module). The rows of the colour texture on the
@@ -17,9 +17,6 @@
 
 #[cfg(test)]
 use worldrunner_render_program::runtime::TargetImage;
-use worldrunner_render_program::unity::offscreen::frame::{Attachments, Record};
-
-use super::ids;
 
 /// The screen's colour is not four 8-bit channels, the only form of a [`ScreenImage`].
 #[cfg(test)]
@@ -73,30 +70,6 @@ impl ScreenImage {
     pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
         let at = (y as usize * self.width as usize + x as usize) * 4;
         std::array::from_fn(|channel| self.rgba[at + channel])
-    }
-}
-
-/// Whether any of `records` writes the screen's colour: a clear of the colour, a draw whose colour
-/// target is the screen, or a render, blit or copy into it. A record that only uses the screen's
-/// depth buffer, or reads the screen, leaves its colour as it was.
-pub(super) fn writes_screen(records: &[Record]) -> bool {
-    records.iter().any(writes_screen_colour)
-}
-
-fn writes_screen_colour(record: &Record) -> bool {
-    let screen = ids::screen_color();
-    let colour_is_screen =
-        |target: &Attachments| target.colors.iter().any(|colour| colour.texture == screen);
-    match record {
-        Record::CameraRender { target, .. }
-        | Record::Blit { target, .. }
-        | Record::CopyTexture { target, .. }
-        | Record::CopyTextureRegion { target, .. } => *target == screen,
-        Record::Clear { target, clear } => clear.color.is_some() && colour_is_screen(target),
-        Record::Draws(list) => colour_is_screen(&list.target),
-        Record::Procedural(draw) => colour_is_screen(&draw.target),
-        // Generating mips writes the levels below the base, and the screen has only its base.
-        Record::Globals(_) | Record::GenerateMips { .. } => false,
     }
 }
 

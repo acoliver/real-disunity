@@ -378,6 +378,28 @@ fn pass(name: &'static str, views: &[CheckedView]) -> RasterPass {
     }
 }
 
+fn assert_invalid_view_ranges(registry: &ResourceRegistry, key: AllocationKey) {
+    assert!(
+        registry
+            .view(key, TextureRange::single(1, 0, wgpu::TextureAspect::All), 0)
+            .is_err()
+    );
+    assert!(
+        registry
+            .view(key, TextureRange::single(0, 1, wgpu::TextureAspect::All), 0)
+            .is_err()
+    );
+    assert!(
+        registry
+            .view(
+                key,
+                TextureRange::single(0, 0, wgpu::TextureAspect::DepthOnly),
+                0
+            )
+            .is_err()
+    );
+}
+
 #[test]
 fn allocation_identity_generation_and_range_are_checked() {
     let (device, _queue) = device();
@@ -404,25 +426,7 @@ fn allocation_identity_generation_and_range_are_checked() {
             )
             .unwrap()
     );
-    assert!(
-        registry
-            .view(key, TextureRange::single(1, 0, wgpu::TextureAspect::All), 0)
-            .is_err()
-    );
-    assert!(
-        registry
-            .view(key, TextureRange::single(0, 1, wgpu::TextureAspect::All), 0)
-            .is_err()
-    );
-    assert!(
-        registry
-            .view(
-                key,
-                TextureRange::single(0, 0, wgpu::TextureAspect::DepthOnly),
-                0
-            )
-            .is_err()
-    );
+    assert_invalid_view_ranges(&registry, key);
     let old = view(&registry, key, 0);
     let compiled = registry
         .compile(&device, &[pass("stale", std::slice::from_ref(&old))])
@@ -561,18 +565,32 @@ fn authored_shadow_prepass_orders_are_not_sorted() {
     }
 }
 
-#[test]
-fn mrt_resolves_execute_at_one_and_four_samples() {
-    let (device, queue) = device();
-    for samples in [1, 4] {
-        let mut registry = ResourceRegistry::default();
-        let outputs: Vec<_> = (0..3).map(|_| texture(&device, 1)).collect();
-        let output_views: Vec<_> = outputs
-            .iter()
-            .map(|texture| {
+fn execute_mrt_sample_count(device: &wgpu::Device, queue: &wgpu::Queue, samples: u32) {
+    let mut registry = ResourceRegistry::default();
+    let outputs: Vec<_> = (0..3).map(|_| texture(device, 1)).collect();
+    let output_views: Vec<_> = outputs
+        .iter()
+        .map(|texture| {
+            let key = registry
+                .import(
+                    texture,
+                    ResourceLifetime::FrameLocal,
+                    Semantic::LinearColor,
+                    None,
+                    &[],
+                )
+                .unwrap();
+            view(&registry, key, 1)
+        })
+        .collect();
+    let render_views = if samples == 1 {
+        output_views.clone()
+    } else {
+        (0..3)
+            .map(|_| {
                 let key = registry
                     .import(
-                        texture,
+                        &texture(device, samples),
                         ResourceLifetime::FrameLocal,
                         Semantic::LinearColor,
                         None,
@@ -581,48 +599,38 @@ fn mrt_resolves_execute_at_one_and_four_samples() {
                     .unwrap();
                 view(&registry, key, 1)
             })
-            .collect();
-        let render_views = if samples == 1 {
-            output_views.clone()
-        } else {
-            (0..3)
-                .map(|_| {
-                    let key = registry
-                        .import(
-                            &texture(&device, samples),
-                            ResourceLifetime::FrameLocal,
-                            Semantic::LinearColor,
-                            None,
-                            &[],
-                        )
-                        .unwrap();
-                    view(&registry, key, 1)
-                })
-                .collect()
-        };
-        let mut raster = pass("mrt", &render_views);
-        for (index, color) in raster.colors.iter_mut().enumerate() {
-            let color = color.as_mut().unwrap();
-            color.load = AttachmentLoad::ClearColor(
-                [wgpu::Color::RED, wgpu::Color::GREEN, wgpu::Color::BLUE][index],
-            );
-            if samples > 1 {
-                color.resolve = Some(output_views[index].clone());
-            }
+            .collect()
+    };
+    let mut raster = pass("mrt", &render_views);
+    for (index, color) in raster.colors.iter_mut().enumerate() {
+        let color = color.as_mut().unwrap();
+        color.load = AttachmentLoad::ClearColor(
+            [wgpu::Color::RED, wgpu::Color::GREEN, wgpu::Color::BLUE][index],
+        );
+        if samples > 1 {
+            color.resolve = Some(output_views[index].clone());
         }
-        let compiled = registry.compile(&device, &[raster.clone()]).unwrap();
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        compiled.encode(&registry, &mut encoder, |_, _| {}).unwrap();
-        let submission = queue.submit([encoder.finish()]);
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: Some(std::time::Duration::from_secs(10)),
-            })
-            .unwrap();
-        assert_mrt_outputs(&device, &queue, outputs);
-        raster.colors[0].as_mut().unwrap().resolve = Some(render_views[0].clone());
-        assert!(registry.compile(&device, &[raster]).is_err());
+    }
+    let compiled = registry.compile(device, &[raster.clone()]).unwrap();
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    compiled.encode(&registry, &mut encoder, |_, _| {}).unwrap();
+    let submission = queue.submit([encoder.finish()]);
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(submission),
+            timeout: Some(std::time::Duration::from_secs(10)),
+        })
+        .unwrap();
+    assert_mrt_outputs(device, queue, outputs);
+    raster.colors[0].as_mut().unwrap().resolve = Some(render_views[0].clone());
+    assert!(registry.compile(device, &[raster]).is_err());
+}
+
+#[test]
+fn mrt_resolves_execute_at_one_and_four_samples() {
+    let (device, queue) = device();
+    for samples in [1, 4] {
+        execute_mrt_sample_count(&device, &queue, samples);
     }
 }
 

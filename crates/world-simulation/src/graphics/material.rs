@@ -326,11 +326,7 @@ impl World {
     }
 
     fn note_mesh_material_change(&mut self, id: MaterialId) {
-        self.graphics.mesh_material_epoch = self
-            .graphics
-            .mesh_material_epoch
-            .checked_add(1)
-            .expect("mesh material epoch overflow");
+        self.graphics.mesh_material_epoch = self.graphics.mesh_material_epoch.wrapping_add(1);
         self.mesh_objects.note_material_change(id);
     }
 

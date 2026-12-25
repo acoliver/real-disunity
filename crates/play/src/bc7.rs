@@ -153,6 +153,16 @@ pub fn decode_block(block: &[u8]) -> [[u8; 4]; TEXELS] {
 /// The expanded 8-bit endpoints, two per subset.
 fn read_endpoints(bits: &mut Bits, mode: &Mode) -> [[u8; 4]; 6] {
     let count = mode.subsets * 2;
+    let raw = read_endpoint_values(bits, mode, count);
+    let pbits = read_endpoint_pbits(bits, mode, count);
+    std::array::from_fn(|endpoint| {
+        std::array::from_fn(|channel| {
+            expand_endpoint(raw[endpoint][channel], pbits[endpoint], channel, mode)
+        })
+    })
+}
+
+fn read_endpoint_values(bits: &mut Bits, mode: &Mode, count: usize) -> [[u32; 4]; 6] {
     let mut raw = [[0_u32; 4]; 6];
     for channel in 0..3 {
         for endpoint in raw.iter_mut().take(count) {
@@ -164,6 +174,10 @@ fn read_endpoints(bits: &mut Bits, mode: &Mode) -> [[u8; 4]; 6] {
             endpoint[3] = bits.take(mode.alpha_bits);
         }
     }
+    raw
+}
+
+fn read_endpoint_pbits(bits: &mut Bits, mode: &Mode, count: usize) -> [u32; 6] {
     let mut pbits = [0_u32; 6];
     if mode.endpoint_pbit {
         for pbit in pbits.iter_mut().take(count) {
@@ -175,24 +189,22 @@ fn read_endpoints(bits: &mut Bits, mode: &Mode) -> [[u8; 4]; 6] {
             pbits[2 * subset..=2 * subset + 1].fill(shared);
         }
     }
-    let with_pbit = mode.endpoint_pbit || mode.shared_pbit;
-    std::array::from_fn(|endpoint| {
-        std::array::from_fn(|channel| {
-            let width = if channel == 3 {
-                mode.alpha_bits
-            } else {
-                mode.color_bits
-            };
-            if width == 0 {
-                return 255;
-            }
-            if with_pbit {
-                expand((raw[endpoint][channel] << 1) | pbits[endpoint], width + 1)
-            } else {
-                expand(raw[endpoint][channel], width)
-            }
-        })
-    })
+    pbits
+}
+
+fn expand_endpoint(raw: u32, pbit: u32, channel: usize, mode: &Mode) -> u8 {
+    let width = if channel == 3 {
+        mode.alpha_bits
+    } else {
+        mode.color_bits
+    };
+    if width == 0 {
+        255
+    } else if mode.endpoint_pbit || mode.shared_pbit {
+        expand((raw << 1) | pbit, width + 1)
+    } else {
+        expand(raw, width)
+    }
 }
 
 /// Widens a `width`-bit value to 8 bits by repeating its high bits.

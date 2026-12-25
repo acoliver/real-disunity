@@ -82,8 +82,8 @@ fn bc7_chain() -> SceneTexture {
 }
 
 fn sources() -> SceneResources {
-    let cube = SceneSpecularCube::new(4, vec![0x6a; 288].into_boxed_slice()).unwrap();
-    let prepared = SceneSpecularCube::rgba16_float(4, 1, vec![0x2b; 768].into_boxed_slice())
+    let cube = SceneSpecularCube::new(4, vec![0x6a; 288].into()).unwrap();
+    let prepared = SceneSpecularCube::rgba16_float(4, 1, vec![0x2b; 768].into())
         .unwrap()
         .with_preparation(preparation())
         .unwrap();

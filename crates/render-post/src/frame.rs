@@ -82,13 +82,27 @@ pub enum PassSlot {
     GameProgram,
 }
 
+impl GamePlace {
+    /// Stage and layer of a pass at this place, in the scale of [`PassSlot::forward_position`].
+    const fn forward_position(self) -> (u8, u32) {
+        match self {
+            Self::AfterDepthPrepass => (1, 1),
+            Self::BeforeOpaque => (8, 0),
+            Self::AfterOpaque => (10, 0),
+            Self::AfterOpaqueSnapshots => (12, 1),
+            Self::AfterTransparent => (17, 0),
+            Self::BeforePost => (22, 0),
+        }
+    }
+}
+
 impl PassSlot {
     /// Stage and layer of this role in stock forward composition, before conditional SSR ordering.
     pub const fn forward_position(self) -> (u8, u32) {
         match self {
             Self::ShadowCasters(layer) => (0, layer),
             Self::DepthNormalPrepass => (1, 0),
-            Self::Game(GamePlace::AfterDepthPrepass) => (1, 1),
+            Self::Game(place) => place.forward_position(),
             Self::DeferredGbuffer => (1, 2),
             Self::DepthPyramid(level) => (2, level),
             Self::OcclusionMetadata(level) => (3, level),
@@ -96,25 +110,21 @@ impl PassSlot {
             Self::SsaoBlurHorizontal => (5, 0),
             Self::SsaoBlur => (6, 0),
             Self::Celestial => (7, 0),
-            Self::Game(GamePlace::BeforeOpaque) | Self::GameProgram => (8, 0),
+            Self::GameProgram => (8, 0),
             Self::DeferredLighting => (8, 1),
             Self::Opaque => (9, 0),
-            Self::Game(GamePlace::AfterOpaque) => (10, 0),
             Self::ContourIds => (11, 0),
             Self::AfterOpaqueSnapshot => (11, 1),
             Self::AfterOpaqueDepth => (12, 0),
-            Self::Game(GamePlace::AfterOpaqueSnapshots) => (12, 1),
             Self::TransparentWater => (13, 0),
             Self::TransparentWaterMask => (14, 0),
             Self::BeforeAlphaDepth => (14, 1),
             Self::TransparentAlpha => (15, 0),
             Self::AfterWaterDepth => (16, 0),
-            Self::Game(GamePlace::AfterTransparent) => (17, 0),
             Self::ReflectionDepthPyramid(level) => (18, level),
             Self::ReflectionTrace => (19, 0),
             Self::ReflectionMip(level) => (20, level),
             Self::ReflectionResolve | Self::ScreenSpaceAfterTransparent => (21, 0),
-            Self::Game(GamePlace::BeforePost) => (22, 0),
         }
     }
 
@@ -527,22 +537,31 @@ fn validate_attachments(
         {
             return Err(FrameError::AttachmentContract(pass.entry()));
         }
-        if produced.contains_key(&attachment.resource)
-            && WRITTEN_ONCE.contains(&attachment.resource.name)
+        validate_attachment_producer(pass, attachment, produced)?;
+    }
+    Ok(())
+}
+
+fn validate_attachment_producer(
+    pass: &PassDeclaration,
+    attachment: &AttachmentDeclaration,
+    produced: &Produced,
+) -> Result<(), FrameError> {
+    if produced.contains_key(&attachment.resource)
+        && WRITTEN_ONCE.contains(&attachment.resource.name)
+    {
+        return Err(FrameError::AttachmentHazard(attachment.resource));
+    }
+    if attachment.load == AttachmentLoad::Load {
+        let previous = require_producer(produced, attachment.resource)?;
+        if previous.format != attachment.format
+            || previous.size != attachment.size
+            || previous.samples != attachment.samples
         {
-            return Err(FrameError::AttachmentHazard(attachment.resource));
+            return Err(FrameError::AttachmentContract(pass.entry()));
         }
-        if attachment.load == AttachmentLoad::Load {
-            let previous = require_producer(produced, attachment.resource)?;
-            if previous.format != attachment.format
-                || previous.size != attachment.size
-                || previous.samples != attachment.samples
-            {
-                return Err(FrameError::AttachmentContract(pass.entry()));
-            }
-        } else if produced.contains_key(&attachment.resource) {
-            return Err(FrameError::AttachmentHazard(attachment.resource));
-        }
+    } else if produced.contains_key(&attachment.resource) {
+        return Err(FrameError::AttachmentHazard(attachment.resource));
     }
     Ok(())
 }

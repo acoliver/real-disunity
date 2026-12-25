@@ -42,27 +42,32 @@ fn validate_polygon(p: &[Vec2]) -> Result<(), PhysicsError> {
     }
     let mut sign = 0.0_f32;
     for i in 0..p.len() {
-        let edge = p[(i + 1) % p.len()] - p[i];
-        if edge.length_squared() < 1e-12 {
-            return Err(PhysicsError::InvalidShape);
-        }
-        for j in 0..p.len() {
-            if j == i || j == (i + 1) % p.len() {
-                continue;
-            }
-            let cross = edge.perp_dot(p[j] - p[i]);
-            if cross.abs() < 1e-8 {
-                return Err(PhysicsError::InvalidShape);
-            }
-            if sign == 0.0 {
-                sign = cross.signum();
-            }
-            if cross * sign <= 0.0 {
-                return Err(PhysicsError::InvalidShape);
-            }
-        }
+        sign = validate_edge(p, i, sign)?;
     }
     Ok(())
+}
+
+fn validate_edge(p: &[Vec2], i: usize, mut sign: f32) -> Result<f32, PhysicsError> {
+    let edge = p[(i + 1) % p.len()] - p[i];
+    if edge.length_squared() < 1e-12 {
+        return Err(PhysicsError::InvalidShape);
+    }
+    for j in 0..p.len() {
+        if j == i || j == (i + 1) % p.len() {
+            continue;
+        }
+        let cross = edge.perp_dot(p[j] - p[i]);
+        if cross.abs() < 1e-8 {
+            return Err(PhysicsError::InvalidShape);
+        }
+        if sign == 0.0 {
+            sign = cross.signum();
+        }
+        if cross * sign <= 0.0 {
+            return Err(PhysicsError::InvalidShape);
+        }
+    }
+    Ok(sign)
 }
 
 /// Where a collider's shapes come from.

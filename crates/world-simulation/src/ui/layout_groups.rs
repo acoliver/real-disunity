@@ -77,7 +77,7 @@ impl UiLayoutRules {
             .map(|&o| self.intrinsic(world, o, rects).map(|size| (o, size)))
             .collect::<Result<Vec<_>, _>>()?;
         for (object, size) in sizes {
-            let rect = rects.get_mut(&object).expect("validated rectangle");
+            let rect = rects.get_mut(&object).ok_or(UiError::MissingLayout)?;
             rect.anchor_max = rect.anchor_min;
             rect.size_delta = size;
         }
@@ -146,13 +146,17 @@ impl UiLayoutRules {
                 .collect::<Result<Vec<_>, _>>()?;
             for (child, at) in children.into_iter().zip(group.positions(size, &sizes)?) {
                 let (at, extent) = at;
-                place(rects.get_mut(&child).expect("child rectangle"), at, extent);
+                place(
+                    rects.get_mut(&child).ok_or(UiError::MissingLayout)?,
+                    at,
+                    extent,
+                );
             }
         }
         if let Some(scroll) = self.scrolls.get(&object) {
             let content = rects
                 .get_mut(&scroll.content)
-                .expect("validated scroll content");
+                .ok_or(UiError::MissingLayout)?;
             let extent = content.size_delta.max(Vec2::ZERO).round();
             let offset = scroll
                 .offset()

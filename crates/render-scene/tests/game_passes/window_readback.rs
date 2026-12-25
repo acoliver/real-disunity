@@ -192,7 +192,7 @@ impl GameFeatureFactory for WindowGame {
         "window readback"
     }
 
-    fn targets(&self) -> Vec<TargetDeclaration> {
+    fn targets(&self, _frame: &worldrunner_render_post::FrameConfig) -> Vec<TargetDeclaration> {
         let copy = wgpu::TextureUsages::COPY_SRC;
         vec![
             TargetDeclaration::new(

@@ -50,6 +50,7 @@ impl Branches {
 
 /// A registry entry with owned names, so resolutions can outlive the
 /// decoded tree they were discovered from.
+#[derive(Clone)]
 pub(crate) struct OwnedEntry {
     pub(crate) class: String,
     pub(crate) assembly: String,
@@ -243,7 +244,7 @@ pub(crate) struct OwnedDiscovery<'d, F> {
     // Reference-registry entries, kept in array order. `managed` removes and
     // reinserts the one it walks so a re-entrant reference sees it as in use;
     // the scan is short because only a handful of managed values exist.
-    registry: Vec<(i64, &'d OwnedValue<Arc<str>>)>,
+    registry: Vec<(i64, OwnedEntry, &'d OwnedValue<Arc<str>>)>,
     active: Vec<i64>,
 }
 
@@ -268,13 +269,12 @@ impl<'d, F: FnMut(PPtr) -> Result<usize, String>> OwnedDiscovery<'d, F> {
             // One slot per id with the last entry winning, as the borrowed
             // discovery's map keeps it.
             self.registry.clear();
-            for (id, entry) in entries
-                .iter()
-                .filter_map(|entry| Some((owned_registry_entry(entry)?.0, entry)))
-            {
-                match self.registry.iter_mut().find(|(key, _)| *key == id) {
-                    Some(slot) => slot.1 = entry,
-                    None => self.registry.push((id, entry)),
+            for (id, parsed, entry) in entries.iter().filter_map(|entry| {
+                owned_registry_entry(entry).map(|(id, parsed)| (id, parsed, entry))
+            }) {
+                match self.registry.iter_mut().find(|(key, _, _)| *key == id) {
+                    Some(slot) => *slot = (id, parsed, entry),
+                    None => self.registry.push((id, parsed, entry)),
                 }
             }
         }
@@ -333,14 +333,13 @@ impl<'d, F: FnMut(PPtr) -> Result<usize, String>> OwnedDiscovery<'d, F> {
             ));
             return None;
         }
-        let Some(pos) = self.registry.iter().position(|(key, _)| *key == id) else {
+        let Some(pos) = self.registry.iter().position(|(key, _, _)| *key == id) else {
             self.differences.push(format!(
                 "{place}: [SerializeReference] value {id} is not in the object's reference registry"
             ));
             return None;
         };
-        let (_, value) = self.registry.remove(pos);
-        let (_, entry) = owned_registry_entry(value).expect("registry holds valid entries");
+        let (_, entry, value) = self.registry.remove(pos);
         self.active.push(id);
         let children = match value {
             OwnedValue::Struct(parts) => {
@@ -359,7 +358,7 @@ impl<'d, F: FnMut(PPtr) -> Result<usize, String>> OwnedDiscovery<'d, F> {
             _ => Branches::default(),
         };
         self.active.pop();
-        self.registry.push((id, value));
+        self.registry.push((id, entry.clone(), value));
         Some(Resolution::Managed(entry, children))
     }
 }

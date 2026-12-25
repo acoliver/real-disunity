@@ -13,7 +13,7 @@ use worldrunner_disunity_runtime::{
 use worldrunner_render_program::unity::synthetic::dots::{HEADER, METADATA, matrix, word};
 use worldrunner_world_simulation::graphics::OffscreenWork;
 
-use super::{PlayerKernels, SIDE, host};
+use super::{PlayerKernels, SIDE, byte, host};
 use crate::offscreen::assets::{AssetError, Assets};
 
 const MESH: u64 = (1 << 42) + 21;
@@ -31,7 +31,7 @@ fn rectangle(x0: f32, x1: f32, uv: [f32; 3]) -> MeshChannels {
             MeshChannel {
                 number: 4,
                 dimension: 4,
-                data: (0..4).flat_map(|_| [uv[0], uv[1], 0.0, 1.0]).collect(),
+                data: (0..4).flat_map(|_| [0.0, 0.0, uv[0], uv[1]]).collect(),
             },
             MeshChannel {
                 number: 5,
@@ -178,9 +178,9 @@ fn assert_mesh_versions_draw_to_their_own_halves() {
     let material = world.shader_and_material(b"texcoords_first");
     let target = world.target(SIDE, SIDE);
     world.identity_view(&Mat4::IDENTITY.to_cols_array());
-    store(&world, &rectangle(-1.0, 0.0, [1.0, 0.0, 0.0]));
+    store(&world, &rectangle(-1.0, 0.0, [1.0, 1.0, 0.0]));
     draw(&world, material);
-    store(&world, &rectangle(0.0, 1.0, [0.0, 0.0, 1.0]));
+    store(&world, &rectangle(0.0, 1.0, [0.0, 1.0, 1.0]));
     draw(&world, material);
     let request = world.request_pixels(target, SIDE, SIDE);
     let snapshot =
@@ -219,14 +219,6 @@ fn assert_mesh_versions_draw_to_their_own_halves() {
         assert_eq!(&row_pixels[..2], &[[255, 255, 0, 255]; 2]);
         assert_eq!(&row_pixels[2..], &[[0, 255, 255, 255]; 2]);
     }
-}
-
-/// The 8-bit value the target held for a channel that came back as a float.
-fn byte(channel: f32) -> u8 {
-    let rounded = (channel * 255.0).round();
-    (0..=u8::MAX)
-        .find(|value| f32::from(*value).to_bits() == rounded.to_bits())
-        .expect("readback channel must represent an RGBA8 value")
 }
 
 #[test]

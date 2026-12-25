@@ -190,10 +190,8 @@ impl<'a> Frame<'a> {
         features: impl Iterator<Item = &'f FeaturePass>,
     ) -> Result<(StockPass, Vec<crate::SampledRead>), FrameError> {
         let (mut uses, sampled) = self.sampled(timeline, features)?;
-        let id = RasterId::new(
-            StageId::new("stock geometry", 0),
-            u32::try_from(index).expect("bounded pass count"),
-        );
+        let occurrence = u32::try_from(index).map_err(|_| ContractError::Pipeline)?;
+        let id = RasterId::new(StageId::new("stock geometry", 0), occurrence);
         let stock = if pass.compute.is_some() {
             self.storage_writes(timeline, pass, &mut uses)?;
             timeline
@@ -327,9 +325,9 @@ impl Frame<'_> {
         };
         let key = self.held(scene_color)?.key;
         if program
-            .texture_writes(operation, rows)
+            .texture_writes(operation, rows)?
             .any(|usage| overlaps(usage, scene_color, key))
-            && program.texture_reads(operation, rows).any(|usage| {
+            && program.texture_reads(operation, rows)?.any(|usage| {
                 self.0.iter().any(|(resource, held)| {
                     resource.name == crate::REFLECTION_RADIANCE
                         && overlaps(usage, *resource, held.key)
@@ -349,7 +347,7 @@ impl Frame<'_> {
         pending: &mut PlanMap<ResourceRef, Product>,
         rows: Option<&[super::operation_validation::Accesses]>,
     ) -> Result<(), FrameError> {
-        for usage in work.0.texture_writes(work.1, rows) {
+        for usage in work.0.texture_writes(work.1, rows)? {
             for view in views
                 .iter()
                 .filter(|view| view.texture() == usage.view.view().texture())
@@ -447,17 +445,16 @@ impl NativeOrder {
         operation: &TypedOperation,
         rows: Option<&[super::operation_validation::Accesses]>,
     ) -> Result<(), FrameError> {
-        for usage in program.texture_reads(operation, rows) {
+        for usage in program.texture_reads(operation, rows)? {
             self.depth.check_access(
                 preceding,
                 entry,
-                usage.view.allocation(),
-                usage.view.range(),
+                (usage.view.allocation(), usage.view.range()),
                 usage.kind,
                 usage.access,
             )?;
         }
-        for usage in program.texture_writes(operation, rows) {
+        for usage in program.texture_writes(operation, rows)? {
             self.color.check(
                 preceding,
                 entry,
@@ -465,6 +462,86 @@ impl NativeOrder {
                 usage.view.range(),
             )?;
         }
+        Ok(())
+    }
+}
+
+struct EntryBuildState {
+    passes: Vec<StockPass>,
+    programs: Vec<ProgramEntry>,
+    reads: Vec<Vec<crate::SampledRead>>,
+    native_outputs: Vec<(usize, ResourceRef, Product)>,
+    pending: PlanMap<ResourceRef, Product>,
+    alpha_color: Option<ResourceRef>,
+}
+
+struct EntryInputs<'a, 'f, 's> {
+    device: &'a wgpu::Device,
+    frame: &'a Frame<'f>,
+    staging: &'a Staging<'s>,
+    order: Option<&'a NativeOrder>,
+    views: &'a [AttachmentView],
+    declared: &'a EntryFeatures<'a>,
+}
+
+impl EntryInputs<'_, '_, '_> {
+    fn compile_feature_entry(
+        &self,
+        timeline: &mut Timeline<'_>,
+        pass: &PassDeclaration,
+        state: &mut EntryBuildState,
+    ) -> Result<(), FrameError> {
+        if pass.entry() == PassEntry::STOCK_MESH_ALPHA {
+            state.alpha_color = pass.color.as_ref().map(|color| color.resource);
+        }
+        let index = state.reads.len();
+        let (compiled, sampled) = self.frame.compile_feature(
+            self.device,
+            timeline,
+            index,
+            pass,
+            self.declared.of_pass(index),
+        )?;
+        if !state.pending.is_empty() {
+            state.native_outputs.extend(
+                state
+                    .pending
+                    .drain()
+                    .map(|(resource, product)| (index, resource, product)),
+            );
+        }
+        state.passes.push(compiled);
+        state.reads.push(sampled);
+        Ok(())
+    }
+
+    fn compile_program_entry(
+        &self,
+        timeline: &mut Timeline<'_>,
+        entry: PassEntry,
+        operation: &TypedOperation,
+        state: &mut EntryBuildState,
+    ) -> Result<(), FrameError> {
+        let program =
+            timeline.compile_program(self.device, operation, self.staging, state.programs.len())?;
+        let access_rows = self.staging.access_rows();
+        if let Some(color) = state.alpha_color {
+            self.frame
+                .validate_alpha_program(color, &program, operation, access_rows)?;
+        }
+        if let Some(order) = self.order {
+            order.validate(state.reads.len(), entry, &program, operation, access_rows)?;
+        }
+        self.frame.collect_program_products(
+            timeline,
+            (&program, operation),
+            self.views,
+            &mut state.pending,
+            access_rows,
+        )?;
+        let index = state.programs.len();
+        state.programs.push(program);
+        state.passes.push(StockPass::Program(index));
         Ok(())
     }
 }
@@ -511,72 +588,68 @@ pub(crate) fn compile_entries(
     let declared = EntryFeatures::new(declarations, features);
     let total_entries = schedule.ordered().size_hint().0;
     let program_count = total_entries.saturating_sub(declarations.len());
-    let (mut passes, mut programs, mut reads) = (
+    let (passes, programs, reads) = (
         Vec::with_capacity(total_entries),
         Vec::with_capacity(program_count),
         Vec::with_capacity(declarations.len()),
     );
-    let mut native_outputs = Vec::new();
-    let mut pending = map_with_capacity(views.len());
-    let mut alpha_color = None;
+    let mut state = EntryBuildState {
+        passes,
+        programs,
+        reads,
+        native_outputs: Vec::new(),
+        pending: map_with_capacity(views.len()),
+        alpha_color: None,
+    };
+    let inputs = EntryInputs {
+        device,
+        frame: &frame,
+        staging: &staging,
+        order: order.as_ref(),
+        views,
+        declared: &declared,
+    };
+    compile_ordered_entries(&inputs, schedule, &mut timeline, &mut state)?;
+    finish_entries(&mut timeline, state, imports, packet_accesses, prepared)
+}
+
+fn finish_entries(
+    timeline: &mut Timeline<'_>,
+    state: EntryBuildState,
+    imports: Option<crate::frame::ProgramImports<'_>>,
+    packet_accesses: Option<std::sync::Arc<Vec<super::operation_validation::Accesses>>>,
+    prepared: Vec<ResourceUse>,
+) -> Result<StockRaster, FrameError> {
+    if let Some(imports) = imports {
+        timeline
+            .registry
+            .validate_reads(imports.final_reads, &mut timeline.textures)?;
+    }
+    Ok(StockRaster {
+        programs: state.programs,
+        program_accesses: packet_accesses,
+        passes: state.passes,
+        prepared,
+        reads: state.reads,
+        native_outputs: state.native_outputs,
+    })
+}
+
+fn compile_ordered_entries(
+    inputs: &EntryInputs<'_, '_, '_>,
+    schedule: crate::FrameEntries<'_>,
+    timeline: &mut Timeline<'_>,
+    state: &mut EntryBuildState,
+) -> Result<(), FrameError> {
     for work in schedule.ordered() {
         match work {
-            AuthoredEntry::Feature(pass) => {
-                if pass.entry() == PassEntry::STOCK_MESH_ALPHA {
-                    alpha_color = pass.color.as_ref().map(|color| color.resource);
-                }
-                let index = reads.len();
-                let (compiled, sampled) = frame.compile_feature(
-                    device,
-                    &mut timeline,
-                    index,
-                    pass,
-                    declared.of_pass(index),
-                )?;
-                if !pending.is_empty() {
-                    native_outputs.extend(
-                        pending
-                            .drain()
-                            .map(|(resource, product)| (index, resource, product)),
-                    );
-                }
-                passes.push(compiled);
-                reads.push(sampled);
-            }
+            AuthoredEntry::Feature(pass) => inputs.compile_feature_entry(timeline, pass, state)?,
             AuthoredEntry::Program { entry, operation } => {
-                let program =
-                    timeline.compile_program(device, operation, &staging, programs.len())?;
-                let access_rows = staging.access_rows();
-                if let Some(color) = alpha_color {
-                    frame.validate_alpha_program(color, &program, operation, access_rows)?;
-                }
-                if let Some(order) = &order {
-                    order.validate(reads.len(), entry, &program, operation, access_rows)?;
-                }
-                frame.collect_program_products(
-                    &mut timeline,
-                    (&program, operation),
-                    views,
-                    &mut pending,
-                    access_rows,
-                )?;
-                let index = programs.len();
-                programs.push(program);
-                passes.push(StockPass::Program(index));
+                inputs.compile_program_entry(timeline, entry, operation, state)?;
             }
         }
     }
-    if let Some(imports) = imports {
-        registry.validate_reads(imports.final_reads, &mut timeline.textures)?;
-    }
-    Ok(StockRaster {
-        programs,
-        program_accesses: packet_accesses,
-        passes,
-        prepared,
-        reads,
-        native_outputs,
-    })
+    Ok(())
 }
 
 #[cfg(test)]

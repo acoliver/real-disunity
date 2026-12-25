@@ -193,73 +193,87 @@ fn a_pass_samples_what_its_features_declare_in_declaration_order() {
     );
 }
 
+fn entry_features(device: &wgpu::Device) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("entry features"),
+        size: wgpu::Extent3d {
+            width: 4,
+            height: 4,
+            depth_or_array_layers: 4,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    })
+}
+
+fn named_view(texture: &wgpu::Texture, name: &'static str, layer: u32) -> AttachmentView {
+    let resource = ResourceRef {
+        name,
+        version: 0,
+        mip: 0,
+        layer,
+    };
+    AttachmentView::new(resource, texture).unwrap()
+}
+
 #[test]
 fn a_view_that_repeats_a_resource_or_a_subresource_is_refused_by_the_first_such_view() {
     let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
-    let texture = || {
-        device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("entry features"),
-            size: wgpu::Extent3d {
-                width: 4,
-                height: 4,
-                depth_or_array_layers: 4,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        })
-    };
-    let (first, second) = (texture(), texture());
-    let view = |texture: &wgpu::Texture, name: &'static str, layer| {
-        let resource = ResourceRef {
-            name,
-            version: 0,
-            mip: 0,
-            layer,
-        };
-        AttachmentView::new(resource, texture).unwrap()
-    };
+    let (first, second) = (entry_features(&device), entry_features(&device));
+    assert_repeated_resource_is_refused(&first, &second);
+    assert_repeated_layer_is_refused(&first, &second);
+    assert_distinct_views_are_accepted(&first, &second);
+}
+
+fn assert_repeated_resource_is_refused(first: &wgpu::Texture, second: &wgpu::Texture) {
     assert_eq!(
         validate_views(
             &[],
             &[
-                view(&first, "a", 0),
-                view(&first, "b", 1),
-                view(&second, "a", 0),
-                view(&second, "c", 2),
-                view(&second, "c", 2),
+                named_view(first, "a", 0),
+                named_view(first, "b", 1),
+                named_view(second, "a", 0),
+                named_view(second, "c", 2),
+                named_view(second, "c", 2),
             ]
         ),
         Err(FrameError::AttachmentHazard(
-            view(&second, "a", 0).resource()
+            named_view(second, "a", 0).resource()
         )),
         "another texture's view names the resource of an earlier view"
     );
+}
+
+fn assert_repeated_layer_is_refused(first: &wgpu::Texture, second: &wgpu::Texture) {
     assert_eq!(
         validate_views(
             &[],
             &[
-                view(&first, "a", 0),
-                view(&first, "b", 0),
-                view(&first, "c", 1),
-                view(&second, "c", 1),
+                named_view(first, "a", 0),
+                named_view(first, "b", 0),
+                named_view(first, "c", 1),
+                named_view(second, "c", 1),
             ]
         ),
         Err(FrameError::AttachmentHazard(
-            view(&first, "b", 0).resource()
+            named_view(first, "b", 0).resource()
         )),
         "the layer of the texture repeats under another name before a name repeats"
     );
+}
+
+fn assert_distinct_views_are_accepted(first: &wgpu::Texture, second: &wgpu::Texture) {
     assert_eq!(
         validate_views(
             &[],
             &[
-                view(&first, "a", 0),
-                view(&first, "b", 1),
-                view(&second, "c", 0)
+                named_view(first, "a", 0),
+                named_view(first, "b", 1),
+                named_view(second, "c", 0)
             ]
         ),
         Ok(())

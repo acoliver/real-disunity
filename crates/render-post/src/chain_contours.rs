@@ -39,11 +39,14 @@ impl<F: StageFactory> PostChain<F> {
                 .map(|set| vec![set])
         };
         self.factory.settle_build(built.is_ok());
-        let mut sets = built?;
+        let sets = built?;
         if sets.len() == 3 {
             self.configured = sets;
         } else {
-            self.configured[slot] = sets.pop().expect("one admitted slot replacement");
+            let mut replacement = sets.into_iter();
+            self.configured[slot] = replacement.next().ok_or(PostError::UnsupportedProfile(
+                "contour build produced no slot replacement",
+            ))?;
         }
         self.contours[slot] = contour;
         Ok(())
@@ -88,6 +91,42 @@ fn unchanged(
 
 #[cfg(test)]
 mod tests {
+    fn contour_fixture(
+        device: &wgpu::Device,
+        resolve: crate::PostResolve,
+    ) -> (crate::PostChain<crate::ToneMapOutput>, wgpu::Texture) {
+        let settings = crate::HdrPostSettings {
+            resolve,
+            adaptive: Some(super::super::post_effect_tests::adaptive()),
+            sharpen: Some(crate::CasSettings { sharpness: 0.5 }),
+            ..Default::default()
+        };
+        let chain = super::super::post_effect_tests::chain(device, &settings, [32, 24]);
+        let mask = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: crate::targets::extent([32, 24]),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        (chain, mask)
+    }
+
+    fn assert_stage_order(names: &[&str], resolve: crate::PostResolve) {
+        let position = |name| names.iter().position(|n| *n == name).unwrap();
+        assert!(position("histogram") < position("tone"));
+        assert!(position("tone") < position("contour composite"));
+        assert!(position("contour composite") < names.len() - 1);
+        if resolve.active_fxaa().is_some() {
+            assert!(position("contour composite") < position("fxaa"));
+        } else {
+            assert!(names[..position("tone")].iter().any(|n| n.contains("taa")));
+        }
+    }
+
     #[test]
     fn contour_hdr_stage_order_keeps_history_and_metering_upstream() {
         let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
@@ -95,24 +134,7 @@ mod tests {
             crate::PostResolve::fxaa(0.75, crate::FxaaQuality::default()),
             crate::PostResolve::taa(0.9),
         ] {
-            let settings = crate::HdrPostSettings {
-                resolve,
-                adaptive: Some(super::super::post_effect_tests::adaptive()),
-                sharpen: Some(crate::CasSettings { sharpness: 0.5 }),
-                ..Default::default()
-            };
-            let mut chain = super::super::post_effect_tests::chain(&device, &settings, [32, 24]);
-            let mask = device.create_texture(&wgpu::TextureDescriptor {
-                label: None,
-                size: crate::targets::extent([32, 24]),
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::R8Uint,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING
-                    | wgpu::TextureUsages::RENDER_ATTACHMENT,
-                view_formats: &[],
-            });
+            let (mut chain, mask) = contour_fixture(&device, resolve);
             let plain: Vec<_> = chain.configured[0]
                 .stages
                 .iter()
@@ -146,15 +168,7 @@ mod tests {
                 .iter()
                 .map(|s| s.id.name)
                 .collect();
-            let position = |name| names.iter().position(|n| *n == name).unwrap();
-            assert!(position("histogram") < position("tone"));
-            assert!(position("tone") < position("contour composite"));
-            assert!(position("contour composite") < names.len() - 1);
-            if resolve.active_fxaa().is_some() {
-                assert!(position("contour composite") < position("fxaa"));
-            } else {
-                assert!(names[..position("tone")].iter().any(|n| n.contains("taa")));
-            }
+            assert_stage_order(&names, resolve);
             chain
                 .set_contours(
                     &device,

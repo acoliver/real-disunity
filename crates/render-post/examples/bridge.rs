@@ -3,6 +3,6 @@
 #[path = "bridge/run.rs"]
 mod run;
 
-fn main() {
-    run::run(false);
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    run::run(false)
 }

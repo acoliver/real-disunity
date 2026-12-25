@@ -297,12 +297,42 @@ fn in_bar(x: i32, frame: i32) -> bool {
     (bar_left(frame)..bar_left(frame) + BAR_WIDTH).contains(&x)
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "the test stores f32 pixels"
-)]
-fn narrow(v: f64) -> f32 {
-    v as f32
+fn bar_case(frame: i32, history: &Image, with_velocity: bool) -> Case {
+    let color = Image::from_fn(BAR_SIZE, |x, _| {
+        gray(if in_bar(x, frame) { 1.0 } else { BACKGROUND })
+    });
+    let mut case = Case::new(color, history.clone());
+    case.valid = frame > 0;
+    case.depth = Depth::from_fn(BAR_SIZE, |x, _| if in_bar(x, frame) { 0.25 } else { 0.5 });
+    if with_velocity {
+        let step = f32::from(i16::try_from(BAR_STEP).unwrap()) / 32.0;
+        case.velocity = Some(Velocity::from_fn(BAR_SIZE, 1, |x, _, _| {
+            if in_bar(x, frame) {
+                [-step, 0.0]
+            } else {
+                [0.0; 2]
+            }
+        }));
+    }
+    case
+}
+
+fn bar_history(out: &[[f64; 4]]) -> Image {
+    Image {
+        size: BAR_SIZE,
+        pixels: out.iter().map(|p| p.map(crate::taa::narrow)).collect(),
+    }
+}
+
+fn bar_frame_error(out: &[[f64; 4]], frame: i32) -> f64 {
+    let trail = (bar_left(frame) - BAR_STEP)..bar_left(frame);
+    let error: f64 = (0..BAR_SIZE[1])
+        .flat_map(|y| trail.clone().map(move |x| (x, y)))
+        .map(|(x, y)| {
+            (out[usize::try_from(y * BAR_SIZE[0] + x).unwrap()][0] - f64::from(BACKGROUND)).abs()
+        })
+        .sum();
+    error / f64::from(BAR_SIZE[1] * BAR_STEP)
 }
 
 /// Mean absolute error against the true image over the strip the bar just left, over frames
@@ -311,37 +341,11 @@ fn bar_trail_error(with_velocity: bool) -> f64 {
     let mut history = Image::from_fn(BAR_SIZE, |_, _| gray(BACKGROUND));
     let mut total = 0.0;
     for frame in 0..BAR_FRAMES {
-        let color = Image::from_fn(BAR_SIZE, |x, _| {
-            gray(if in_bar(x, frame) { 1.0 } else { BACKGROUND })
-        });
-        let mut case = Case::new(color, history.clone());
-        case.valid = frame > 0;
-        case.depth = Depth::from_fn(BAR_SIZE, |x, _| if in_bar(x, frame) { 0.25 } else { 0.5 });
-        if with_velocity {
-            let step = f32::from(i16::try_from(BAR_STEP).unwrap()) / 32.0;
-            case.velocity = Some(Velocity::from_fn(BAR_SIZE, 1, |x, _, _| {
-                if in_bar(x, frame) {
-                    [-step, 0.0]
-                } else {
-                    [0.0; 2]
-                }
-            }));
-        }
+        let case = bar_case(frame, &history, with_velocity);
         let out = assert_matches_reference(&case, &format!("bar frame {frame}"));
-        history = Image {
-            size: BAR_SIZE,
-            pixels: out.iter().map(|p| p.map(narrow)).collect(),
-        };
+        history = bar_history(&out);
         if frame > 0 {
-            let trail = (bar_left(frame) - BAR_STEP)..bar_left(frame);
-            let error: f64 = (0..BAR_SIZE[1])
-                .flat_map(|y| trail.clone().map(move |x| (x, y)))
-                .map(|(x, y)| {
-                    (out[usize::try_from(y * BAR_SIZE[0] + x).unwrap()][0] - f64::from(BACKGROUND))
-                        .abs()
-                })
-                .sum();
-            total += error / f64::from(BAR_SIZE[1] * BAR_STEP);
+            total += bar_frame_error(&out, frame);
         }
     }
     total / f64::from(BAR_FRAMES - 1)

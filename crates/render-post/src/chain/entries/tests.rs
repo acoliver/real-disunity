@@ -120,35 +120,20 @@ fn mixed_schedule_reserves_stamps_only_for_an_active_frame_and_skips_the_prefix(
         .configure_timing(&device, &authority, TimingMode::Required)
         .unwrap();
 
-    let mut encoder = authority.begin(&device).unwrap();
-    chain
-        .encode_geometry_prefix(
-            &device,
-            &mut encoder,
-            &FramePlan {
-                entries: FrameEntries::Declared(std::slice::from_ref(&prefix)),
-                views: &views[..1],
-                requested: &[],
-            },
-            &mut [],
-        )
-        .unwrap();
-    chain.begin_timing(1).unwrap();
-    chain
-        .encode_geometry(&device, &mut encoder, &plan, &mut [])
-        .unwrap();
-    chain.finish_timing(&mut encoder).unwrap();
-    encoder.finish().submit().unwrap().index().unwrap();
-    let frames = crate::timing_test_support::take_frames(&device, 1, || chain.take_timings());
-    let ids: Vec<_> = frames[0].passes.iter().map(|pass| pass.pass_id).collect();
-    assert_eq!(
-        ids,
-        [
-            PassId::Geometry(entries[1].entry()),
-            PassId::Geometry(suffix.entry())
-        ]
+    record_active_mixed_schedule(
+        &device,
+        &authority,
+        &mut chain,
+        ActiveMixedSchedule {
+            prefix: &prefix,
+            views: &views,
+            plan: &plan,
+            expected_ids: [
+                PassId::Geometry(entries[1].entry()),
+                PassId::Geometry(suffix.entry()),
+            ],
+        },
     );
-    assert_eq!(chain.dropped_timing_frames(), 0);
 
     let mut encoder = authority.begin(&device).unwrap();
     STAMP_RESERVATION.set((0, 0));
@@ -161,6 +146,51 @@ fn mixed_schedule_reserves_stamps_only_for_an_active_frame_and_skips_the_prefix(
         (0, 0),
         "inactive frame: stamp visits and capacity"
     );
+}
+
+#[derive(Clone, Copy)]
+struct ActiveMixedSchedule<'a> {
+    prefix: &'a PassDeclaration,
+    views: &'a [AttachmentView],
+    plan: &'a FramePlan<'a>,
+    expected_ids: [PassId; 2],
+}
+
+fn record_active_mixed_schedule(
+    device: &wgpu::Device,
+    authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
+    chain: &mut PostChain<CopyOutput>,
+    schedule: ActiveMixedSchedule<'_>,
+) {
+    let ActiveMixedSchedule {
+        prefix,
+        views,
+        plan,
+        expected_ids,
+    } = schedule;
+    let mut encoder = authority.begin(device).unwrap();
+    chain
+        .encode_geometry_prefix(
+            device,
+            &mut encoder,
+            &FramePlan {
+                entries: FrameEntries::Declared(std::slice::from_ref(prefix)),
+                views: &views[..1],
+                requested: &[],
+            },
+            &mut [],
+        )
+        .unwrap();
+    chain.begin_timing(1).unwrap();
+    chain
+        .encode_geometry(device, &mut encoder, plan, &mut [])
+        .unwrap();
+    chain.finish_timing(&mut encoder).unwrap();
+    encoder.finish().submit().unwrap().index().unwrap();
+    let frames = crate::timing_test_support::take_frames(device, 1, || chain.take_timings());
+    let ids: Vec<_> = frames[0].passes.iter().map(|pass| pass.pass_id).collect();
+    assert_eq!(ids, expected_ids);
+    assert_eq!(chain.dropped_timing_frames(), 0);
 }
 
 #[test]

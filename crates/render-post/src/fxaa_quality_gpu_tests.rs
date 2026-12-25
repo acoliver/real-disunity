@@ -52,56 +52,64 @@ fn asymmetric_diagonals_have_independently_calculated_centre() {
     );
 }
 
+fn check_axis_edges(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    kernel: FxaaKernel,
+    vertical: bool,
+) {
+    let mut input = Image {
+        size: [5, 5],
+        pixels: vec![[0.125; 4]; 25],
+    };
+    for y in 0..5 {
+        for x in 0..5 {
+            let value = if (if vertical { x } else { y }) > 2 {
+                0.625
+            } else {
+                0.125
+            };
+            input.pixels[y * 5 + x] = [value, value, value, 0.25];
+        }
+    }
+    input.pixels[12][0] = 0.875;
+    let q = FxaaQuality {
+        kernel,
+        luminance: FxaaLuminance::Green,
+        ..Default::default()
+    };
+    for (edge_threshold, minimum_threshold) in [(0.79, 0.0), (0.81, 0.0), (0.0, 0.49), (0.0, 0.51)]
+    {
+        check(
+            (device, queue),
+            &input,
+            FxaaQuality {
+                edge_threshold,
+                minimum_threshold,
+                ..q
+            },
+        );
+    }
+    for pixel in &mut input.pixels {
+        pixel[1] = 0.25;
+    }
+    check(
+        (device, queue),
+        &input,
+        FxaaQuality {
+            edge_threshold: 0.0,
+            minimum_threshold: 0.0,
+            ..q
+        },
+    );
+}
+
 #[test]
 fn both_kernels_axis_edges_thresholds_and_zero_green_range() {
     let (device, queue) = crate::gpu_tests::gpu();
     for kernel in [FxaaKernel::Sobel, FxaaKernel::SecondDifference] {
         for vertical in [false, true] {
-            let mut input = Image {
-                size: [5, 5],
-                pixels: vec![[0.125; 4]; 25],
-            };
-            for y in 0..5 {
-                for x in 0..5 {
-                    let value = if (if vertical { x } else { y }) > 2 {
-                        0.625
-                    } else {
-                        0.125
-                    };
-                    input.pixels[y * 5 + x] = [value, value, value, 0.25];
-                }
-            }
-            input.pixels[12][0] = 0.875;
-            let q = FxaaQuality {
-                kernel,
-                luminance: FxaaLuminance::Green,
-                ..Default::default()
-            };
-            for (edge_threshold, minimum_threshold) in
-                [(0.79, 0.0), (0.81, 0.0), (0.0, 0.49), (0.0, 0.51)]
-            {
-                check(
-                    (&device, &queue),
-                    &input,
-                    FxaaQuality {
-                        edge_threshold,
-                        minimum_threshold,
-                        ..q
-                    },
-                );
-            }
-            for pixel in &mut input.pixels {
-                pixel[1] = 0.25;
-            }
-            check(
-                (&device, &queue),
-                &input,
-                FxaaQuality {
-                    edge_threshold: 0.0,
-                    minimum_threshold: 0.0,
-                    ..q
-                },
-            );
+            check_axis_edges(&device, &queue, kernel, vertical);
         }
     }
 }
@@ -193,9 +201,7 @@ fn fixture(size: [u16; 2], thin: bool) -> Image {
     Image { size, pixels }
 }
 
-#[test]
-fn fxaa_quality_diagonals_thin_lines_constants_and_odd_extents() {
-    let (device, queue) = crate::gpu_tests::gpu();
+fn check_diagonal_cases(device: &wgpu::Device, queue: &wgpu::Queue) {
     for kernel in [FxaaKernel::Sobel, FxaaKernel::SecondDifference] {
         for size in [[9, 7], [1, 1]] {
             for thin in [false, true] {
@@ -207,7 +213,7 @@ fn fxaa_quality_diagonals_thin_lines_constants_and_odd_extents() {
                 ] {
                     for subpixel_blend in [0.0, 0.5, 1.0] {
                         check(
-                            (&device, &queue),
+                            (device, queue),
                             &input,
                             FxaaQuality {
                                 edge_threshold: 0.2,
@@ -222,6 +228,12 @@ fn fxaa_quality_diagonals_thin_lines_constants_and_odd_extents() {
             }
         }
     }
+}
+
+#[test]
+fn fxaa_quality_diagonals_thin_lines_constants_and_odd_extents() {
+    let (device, queue) = crate::gpu_tests::gpu();
+    check_diagonal_cases(&device, &queue);
     let input = Image {
         size: [9, 7],
         pixels: vec![[0.25, 0.5, 0.75, 0.125]; 63],

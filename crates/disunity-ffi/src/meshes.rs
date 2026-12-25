@@ -4,9 +4,13 @@ use std::collections::BTreeMap;
 
 use crate::{DisunityResult, callbacks::mutate, mesh_channels::StoredChannels};
 
-/// Player meshes take renderer identities from here up, above the player textures (which count up
-/// from 2^40), so the two ranges meet only after 2^40 textures; this is the engine's choice.
+/// Script mesh identities start here. Reserved mesh versions use 1..2^40, below player textures
+/// and player meshes, and cannot name generated meshes in 2^61..2^62.
 pub const FIRST_PLAYER_MESH: u64 = 1 << 41;
+/// The first identity reserved for per-draw mesh contents.
+pub(crate) const FIRST_MESH_VERSION: u64 = 1;
+/// The exclusive end of the per-draw mesh identity range.
+pub(crate) const END_MESH_VERSIONS: u64 = 1 << 40;
 
 /// The most vertices one stored mesh holds.
 const MAX_VERTICES: u32 = 1 << 24;
@@ -76,6 +80,7 @@ pub struct DisunityMeshSubMesh {
 }
 
 /// One mesh of a world's session, kept until the world is unloaded.
+#[derive(Clone)]
 pub(crate) struct StoredMesh {
     info: DisunityMeshInfo,
     vertices: Vec<DisunityMeshVertex>,
@@ -191,6 +196,13 @@ pub unsafe extern "C" fn disunity_mesh_store(
             .meshes
             .get(&identity)
             .map_or(1, |held| held.info.generation + 1);
+        let version = s.next_mesh_version()?;
+        if s.native.freeze_mesh_draws(identity, version) {
+            if let Some(previous) = s.meshes.remove(&identity) {
+                s.meshes.insert(version, previous);
+                s.mesh_versions.insert(version);
+            }
+        }
         let info = DisunityMeshInfo {
             generation,
             present: 1,

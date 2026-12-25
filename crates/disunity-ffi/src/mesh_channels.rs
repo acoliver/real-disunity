@@ -68,6 +68,7 @@ pub struct DisunityMeshRange {
 }
 
 /// The channels of one stored mesh.
+#[derive(Clone)]
 pub(crate) struct StoredChannels {
     info: DisunityMeshChannelsInfo,
     channels: Vec<DisunityMeshChannel>,
@@ -180,26 +181,40 @@ pub unsafe extern "C" fn disunity_mesh_channels_store(
         ranges,
     };
     mutate(world, |s| {
-        let Some(mesh) = s.meshes.get_mut(&info.identity) else {
+        if s.mesh_versions.contains(&info.identity) {
+            return Err("mesh versions cannot be changed by script stores".into());
+        }
+        check_parts(&parts)?;
+        let Some(mesh) = s.meshes.get(&info.identity) else {
             return Err("channels need the fixed mesh stored under the same identity first".into());
         };
         if mesh.vertex_count() != info.vertex_count {
             return Err("the channels disagree with the fixed mesh's vertex count".into());
         }
-        check_parts(&parts)?;
         let next = mesh
             .channels
             .as_ref()
             .map_or(0, |held| held.generation() + 1);
-        let stored = DisunityMeshChannelsInfo {
-            generation: mesh.generation().max(next),
-            present: 1,
-            changed: 0,
-            copied: 0,
-            ..info
-        };
+        let generation = mesh.generation().max(next);
+        let version = s.next_mesh_version()?;
+        if s.native.freeze_mesh_draws(info.identity, version) {
+            if let Some(previous) = s.meshes.get(&info.identity).cloned() {
+                s.meshes.insert(version, previous);
+                s.mesh_versions.insert(version);
+            }
+        }
+        let mesh = s
+            .meshes
+            .get_mut(&info.identity)
+            .expect("checked mesh remains stored");
         mesh.channels = Some(StoredChannels {
-            info: stored,
+            info: DisunityMeshChannelsInfo {
+                generation,
+                present: 1,
+                changed: 0,
+                copied: 0,
+                ..info
+            },
             channels: channels.to_vec(),
             data: data.to_vec(),
             indices: indices.to_vec(),

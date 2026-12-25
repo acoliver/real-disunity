@@ -36,6 +36,10 @@ fn material(world: u64) -> u64 {
 
 /// Stores a one-triangle mesh under `identity`.
 fn store_mesh(world: u64, identity: u64) {
+    store_mesh_x(world, identity, 0.0);
+}
+
+fn store_mesh_x(world: u64, identity: u64, x: f32) {
     let info = DisunityMeshInfo {
         identity,
         vertex_count: 3,
@@ -43,7 +47,10 @@ fn store_mesh(world: u64, identity: u64) {
         submesh_count: 1,
         ..Default::default()
     };
-    let vertices = [DisunityMeshVertex::default(); 3];
+    let vertices = [DisunityMeshVertex {
+        x,
+        ..Default::default()
+    }; 3];
     let indices = [0_u32, 1, 2];
     let submeshes = [DisunityMeshSubMesh {
         slot: 0,
@@ -279,7 +286,7 @@ fn a_mesh_edit_between_draws_redirects_the_first_record_to_one_version() {
                 .code,
             0
         );
-        store_mesh(world, FIRST_PLAYER_MESH);
+        store_mesh_x(world, FIRST_PLAYER_MESH, 9.0);
         assert_eq!(
             disunity_offscreen_draw_mesh(world, FIRST_PLAYER_MESH, matrix.as_ptr(), material, 0, 0)
                 .code,
@@ -296,6 +303,76 @@ fn a_mesh_edit_between_draws_redirects_the_first_record_to_one_version() {
         .collect();
     assert_eq!(identities.len(), 2);
     assert_ne!(identities[0], identities[1]);
+    let mut old_info = DisunityMeshInfo {
+        vertex_count: 3,
+        index_count: 3,
+        submesh_count: 1,
+        ..Default::default()
+    };
+    let mut old_vertices = [DisunityMeshVertex::default(); 3];
+    let mut old_indices = [0; 3];
+    let mut old_submeshes = [DisunityMeshSubMesh::default(); 1];
+    old_info.identity = identities[0];
+    unsafe {
+        assert_eq!(
+            disunity_mesh_read(
+                world,
+                identities[0],
+                &mut old_info,
+                old_vertices.as_mut_ptr(),
+                old_indices.as_mut_ptr(),
+                old_submeshes.as_mut_ptr(),
+            )
+            .code,
+            0
+        );
+    }
+    assert!(old_vertices.iter().all(|vertex| vertex.x == 0.0));
+    let mut latest = DisunityMeshInfo {
+        vertex_count: 3,
+        index_count: 3,
+        submesh_count: 1,
+        ..Default::default()
+    };
+    let mut latest_vertices = [DisunityMeshVertex::default(); 3];
+    let mut latest_indices = [0; 3];
+    let mut latest_submeshes = [DisunityMeshSubMesh::default(); 1];
+    unsafe {
+        assert_eq!(
+            disunity_mesh_read(
+                world,
+                identities[1],
+                &mut latest,
+                latest_vertices.as_mut_ptr(),
+                latest_indices.as_mut_ptr(),
+                latest_submeshes.as_mut_ptr(),
+            )
+            .code,
+            0
+        );
+    }
+    assert!(latest_vertices.iter().all(|vertex| vertex.x == 9.0));
+    let version = identities[0];
+    assert!(snapshot(world).work.is_empty());
+    let mut expired = DisunityMeshInfo::default();
+    unsafe {
+        assert_eq!(
+            disunity_mesh_read(
+                world,
+                version,
+                &mut expired,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+            .code,
+            0
+        );
+    }
+    assert_eq!(
+        expired.present, 0,
+        "a version ends after the following snapshot take"
+    );
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }
 
@@ -309,10 +386,13 @@ fn several_mesh_stores_between_draws_keep_one_version() {
     store_mesh(world, FIRST_PLAYER_MESH);
     assert_eq!(draw(world, material, 0), 0);
     let records = snapshot(world).work;
-    let ids: Vec<_> = records.iter().filter_map(|record| match record {
-        OffscreenWork::DrawMesh { mesh, .. } => Some(*mesh),
-        _ => None,
-    }).collect();
+    let ids: Vec<_> = records
+        .iter()
+        .filter_map(|record| match record {
+            OffscreenWork::DrawMesh { mesh, .. } => Some(*mesh),
+            _ => None,
+        })
+        .collect();
     assert_eq!(ids.len(), 2);
     assert_ne!(ids[0], ids[1]);
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
@@ -328,10 +408,13 @@ fn storing_without_a_new_draw_does_not_create_another_version() {
     store_mesh(world, FIRST_PLAYER_MESH);
     assert_eq!(draw(world, material, 0), 0);
     let records = snapshot(world).work;
-    let ids: Vec<_> = records.iter().filter_map(|record| match record {
-        OffscreenWork::DrawMesh { mesh, .. } => Some(*mesh),
-        _ => None,
-    }).collect();
+    let ids: Vec<_> = records
+        .iter()
+        .filter_map(|record| match record {
+            OffscreenWork::DrawMesh { mesh, .. } => Some(*mesh),
+            _ => None,
+        })
+        .collect();
     assert_eq!(ids.len(), 2);
     assert_ne!(ids[0], ids[1]);
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };

@@ -345,10 +345,10 @@ impl Streaming {
                 update,
                 reservation,
             )?;
-            if let Some(replaced) = replaced {
+            if !replaced.is_empty() {
                 presentation.scheduler.empty_scene_lends();
                 self.retired_reservations
-                    .push_back((context.submission().submitted_serial(), vec![replaced]));
+                    .push_back((context.submission().submitted_serial(), replaced));
             }
         } else {
             let effects = self

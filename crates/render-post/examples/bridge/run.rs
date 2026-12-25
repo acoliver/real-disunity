@@ -18,6 +18,8 @@ use worldrunner_render_post::{
     },
 };
 
+type BridgeResult<T> = Result<T, Box<dyn std::error::Error>>;
+
 fn expected_color(reverse: bool) -> [u8; 4] {
     let destination = [0_u16, 255, 0, 255];
     let source = [255_u16, 0, 0, 255];
@@ -62,21 +64,25 @@ fn view(
     registry: &mut ResourceRegistry,
     texture: &wgpu::Texture,
     lifetime: ResourceLifetime,
-) -> CheckedView {
-    let key = registry
-        .import(texture, lifetime, Semantic::LinearColor, None, &[])
-        .unwrap();
-    registry
-        .view(key, TextureRange::single(0, 0, wgpu::TextureAspect::All), 1)
-        .unwrap()
+) -> BridgeResult<CheckedView> {
+    let key = registry.import(texture, lifetime, Semantic::LinearColor, None, &[])?;
+    Ok(registry.view(key, TextureRange::single(0, 0, wgpu::TextureAspect::All), 1)?)
 }
 fn pass(name: &'static str, target: CheckedView, resolve: Option<CheckedView>) -> RasterPass {
+    cleared_pass(name, target, resolve, wgpu::Color::BLACK)
+}
+fn cleared_pass(
+    name: &'static str,
+    target: CheckedView,
+    resolve: Option<CheckedView>,
+    clear: wgpu::Color,
+) -> RasterPass {
     RasterPass {
         id: id(name),
         colors: vec![Some(ColorAttachment {
             view: target,
             before: None,
-            load: AttachmentLoad::ClearColor(wgpu::Color::BLACK),
+            load: AttachmentLoad::ClearColor(clear),
             store: wgpu::StoreOp::Store,
             resolve,
         })],
@@ -85,12 +91,12 @@ fn pass(name: &'static str, target: CheckedView, resolve: Option<CheckedView>) -
         bindings: vec![],
     }
 }
-fn consumer(device: &wgpu::Device) -> CheckedDraw {
+fn consumer(device: &wgpu::Device) -> BridgeResult<CheckedDraw> {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("consumer procedural shader"),
         source: wgpu::ShaderSource::Wgsl("@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> { let p = array(vec2<f32>(-1., -1.), vec2<f32>(3., -1.), vec2<f32>(-1., 3.)); return vec4<f32>(p[i], 0., 1.); } @fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1., 0., 0., 0.25); }".into()),
     });
-    CheckedDraw::new(
+    Ok(CheckedDraw::new(
         device,
         &wgpu::RenderPipelineDescriptor {
             label: Some("consumer alpha draw"),
@@ -123,29 +129,32 @@ fn consumer(device: &wgpu::Device) -> CheckedDraw {
         vec![],
         0..3,
         0..1,
-    )
-    .unwrap()
+    )?)
 }
 fn recipe(
     device: &wgpu::Device,
     registry: &mut ResourceRegistry,
     output: &wgpu::Texture,
     reverse: bool,
-) -> (Vec<TypedOperation>, Vec<TypedOperation>, AllocationKey) {
+) -> BridgeResult<(Vec<TypedOperation>, Vec<TypedOperation>, AllocationKey)> {
     let imported = texture(device, 1);
-    let input = view(registry, &imported, ResourceLifetime::PersistentMutable);
-    let mut init = pass("consumer persistent initialization", input.clone(), None);
-    init.colors[0].as_mut().unwrap().load = AttachmentLoad::ClearColor(wgpu::Color::GREEN);
-    let msaa = view(registry, &texture(device, 4), ResourceLifetime::FrameLocal);
-    let resolved = view(registry, &texture(device, 1), ResourceLifetime::FrameLocal);
-    let exported = view(registry, &texture(device, 1), ResourceLifetime::FrameLocal);
-    let target = view(registry, output, ResourceLifetime::PersistentMutable);
+    let input = view(registry, &imported, ResourceLifetime::PersistentMutable)?;
+    let init = cleared_pass(
+        "consumer persistent initialization",
+        input.clone(),
+        None,
+        wgpu::Color::GREEN,
+    );
+    let msaa = view(registry, &texture(device, 4), ResourceLifetime::FrameLocal)?;
+    let resolved = view(registry, &texture(device, 1), ResourceLifetime::FrameLocal)?;
+    let exported = view(registry, &texture(device, 1), ResourceLifetime::FrameLocal)?;
+    let target = view(registry, output, ResourceLifetime::PersistentMutable)?;
     let mut mixed = pass("mixed providers", msaa.clone(), Some(resolved));
     mixed
         .uses
         .push(ResourceUse::read(input.clone(), UseKind::Sampled));
-    let stock = CopyOutput::checked_draw(device, registry, input, 4).unwrap();
-    let mut draws = vec![stock, consumer(device)];
+    let stock = CopyOutput::checked_draw(device, registry, input, 4)?;
+    let mut draws = vec![stock, consumer(device)?];
     if reverse {
         draws.reverse();
     }
@@ -166,9 +175,7 @@ fn recipe(
             },
         ),
     ];
-    let initial = registry
-        .view(target.allocation(), target.range().clone(), 0)
-        .unwrap();
+    let initial = registry.view(target.allocation(), target.range().clone(), 0)?;
     let initialize = pass("consumer output initialization", initial, None);
     prefix.push(TypedOperation::new(
         initialize.id,
@@ -181,7 +188,7 @@ fn recipe(
     consumer_pass
         .uses
         .push(ResourceUse::read(exported.clone(), UseKind::Sampled));
-    let copy = CopyOutput::checked_draw(device, registry, exported, 1).unwrap();
+    let copy = CopyOutput::checked_draw(device, registry, exported, 1)?;
     let suffix = vec![TypedOperation::new(
         consumer_pass.id,
         TypedWork::Draws {
@@ -189,67 +196,65 @@ fn recipe(
             draws: vec![copy],
         },
     )];
-    (prefix, suffix, target.allocation())
+    Ok((prefix, suffix, target.allocation()))
 }
 /// Runs the same declared work through cancellation and capture boundaries.
-pub(super) fn run(cancel: bool) {
-    run_order(cancel, false);
+pub(super) fn run(cancel: bool) -> BridgeResult<()> {
+    run_order(cancel, false)
 }
 
 /// Reversing providers demonstrates that packet order is observable.
-pub(super) fn run_order(cancel: bool, reverse: bool) {
+pub(super) fn run_order(cancel: bool, reverse: bool) -> BridgeResult<()> {
     let instance = wgpu::Instance::default();
     let adapter =
-        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-            .unwrap();
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
     let (device, queue) =
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
     let authority = SubmissionAuthority::new(queue);
     let output = texture(&device, 1);
     let mut registry = ResourceRegistry::default();
-    let (prefix, suffix, owned) = recipe(&device, &mut registry, &output, reverse);
+    let (prefix, suffix, owned) = recipe(&device, &mut registry, &output, reverse)?;
     assert!(
         registry
             .compile_operations(&device, suffix.clone())
             .is_err()
     );
     let prefix_ids: Vec<_> = prefix.iter().map(|op| op.id).collect();
-    let capture = registry
-        .compile_capture(&device, prefix, suffix, &[owned])
-        .unwrap();
+    let capture = registry.compile_capture(&device, prefix, suffix, &[owned])?;
     assert_eq!(capture.prefix().ids().collect::<Vec<_>>(), prefix_ids);
     if cancel {
-        cancel_prefix(&device, &authority, &registry, &capture, &output);
+        cancel_prefix(&device, &authority, &registry, &capture, &output)?;
     }
     let before = authority.submitted_serial();
     let continuation = authority
         .begin_capture(&device, capture.writes().clone(), (), |encoder, _, ()| {
             capture.prefix().encode_checked(&registry, encoder, None)
-        })
-        .unwrap()
-        .submit()
-        .unwrap();
+        })?
+        .submit()?;
     continuation
         .resume(
             &device,
             |_, _| Ok::<_, ContractError>(()),
             |encoder, _, (), ()| capture.suffix().encode_checked(&registry, encoder, None),
-        )
-        .unwrap()
-        .submit()
-        .unwrap()
-        .finish(&device, |_, _| Ok::<_, ()>(()))
-        .unwrap();
+        )?
+        .submit()?
+        .finish(&device, |_, _| Ok::<_, std::convert::Infallible>(()))?;
     assert_eq!(authority.submitted_serial(), before + 2);
     let expected = expected_color(reverse).repeat(4);
-    assert_eq!(read(&device, &authority, &output), expected);
+    assert_eq!(read(&device, &authority, &output)?, expected);
     if let TypedWork::Draws { pass, .. } = &capture.prefix().operations()[1].work {
-        let resolved = pass.colors[0].as_ref().unwrap().resolve.as_ref().unwrap();
+        let Some(resolved) = pass.colors[0]
+            .as_ref()
+            .and_then(|color| color.resolve.as_ref())
+        else {
+            return Err("the mixed providers pass lost its resolve target".into());
+        };
         assert_eq!(
-            read(&device, &authority, resolved.view().texture()),
+            read(&device, &authority, resolved.view().texture())?,
             expected
         );
     }
+    Ok(())
 }
 fn cancel_prefix(
     device: &wgpu::Device,
@@ -257,35 +262,32 @@ fn cancel_prefix(
     registry: &ResourceRegistry,
     capture: &worldrunner_render_post::contracts::CompiledCapture,
     output: &wgpu::Texture,
-) {
+) -> BridgeResult<()> {
     let published = Arc::new(AtomicUsize::new(0));
     let edited = published.clone();
-    let prepared = authority
-        .prepare(device, |encoder, edits| {
-            capture.prefix().encode_checked(registry, encoder, None)?;
-            edits.stage(move || {
-                edited.store(1, Ordering::SeqCst);
-            });
-            Ok::<_, ContractError>(())
-        })
-        .unwrap();
+    let prepared = authority.prepare(device, |encoder, edits| {
+        capture.prefix().encode_checked(registry, encoder, None)?;
+        edits.stage(move || {
+            edited.store(1, Ordering::SeqCst);
+        });
+        Ok::<_, ContractError>(())
+    })?;
     prepared.cancel();
     assert_eq!(authority.submitted_serial(), 0);
     assert_eq!(published.load(Ordering::SeqCst), 0);
-    assert_eq!(read(device, authority, output), [0; 16]);
+    assert_eq!(read(device, authority, output)?, [0; 16]);
+    Ok(())
 }
 
 fn read(
     device: &wgpu::Device,
     authority: &SubmissionAuthority,
     texture: &wgpu::Texture,
-) -> Vec<u8> {
-    Readback::new(
+) -> BridgeResult<Vec<u8>> {
+    let mut readback = Readback::new(
         device,
         FrameConfig::new([2, 2], wgpu::TextureFormat::Rgba8Unorm, 1),
         512,
-    )
-    .unwrap()
-    .read(device, authority, texture)
-    .unwrap()
+    )?;
+    Ok(readback.read(device, authority, texture)?)
 }

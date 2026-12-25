@@ -415,6 +415,24 @@ impl World {
         self.matching_handles(Shape::Box { min, max })
     }
 
+    fn radius_match(
+        &self,
+        center: Vec3,
+        radius: f32,
+        filter: &impl Fn(ObjectHandle) -> bool,
+    ) -> Result<(Option<(f32, ObjectHandle)>, bool), WorldError> {
+        let mut best: Option<(f32, ObjectHandle)> = None;
+        let scanned_all = self.visit_matches(Shape::Sphere { center, radius }, |handle, p| {
+            if filter(handle) {
+                let distance = (p - center).length_squared();
+                if best.is_none_or(|(d, h)| distance.total_cmp(&d).then(handle.cmp(&h)).is_lt()) {
+                    best = Some((distance, handle));
+                }
+            }
+        })?;
+        Ok((best, scanned_all))
+    }
+
     /// The object nearest to `center` among those within `max_radius` (inclusive, tested as in
     /// [`World::objects_in_radius`]) for which `filter` returns true, or `None`. Squared f32
     /// distances that compare equal are ties, and the lower handle wins. Callers exclude a
@@ -439,18 +457,7 @@ impl World {
         // than the best match inside the current radius would be inside it too.
         let mut radius = first.min(max_radius);
         loop {
-            let mut best: Option<(f32, ObjectHandle)> = None;
-            let scanned_all =
-                self.visit_matches(Shape::Sphere { center, radius }, |handle, p| {
-                    if filter(handle) {
-                        let distance = (p - center).length_squared();
-                        if best.is_none_or(|(d, h)| {
-                            distance.total_cmp(&d).then(handle.cmp(&h)).is_lt()
-                        }) {
-                            best = Some((distance, handle));
-                        }
-                    }
-                })?;
+            let (best, scanned_all) = self.radius_match(center, radius, &filter)?;
             if best.is_some() || radius >= max_radius {
                 return Ok(best.map(|(_, handle)| handle));
             }

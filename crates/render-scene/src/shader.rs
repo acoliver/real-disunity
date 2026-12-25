@@ -101,6 +101,16 @@ pub const FLAG_AMBIENT_OCCLUSION: u32 = 4;
 /// Bit marking a material that supplies a self-illumination mask.
 pub const FLAG_SELF_ILLUMINATION: u32 = 8;
 pub const FLAG_EMISSION_COLOR: u32 = 16;
+/// Bit marking a material shaded as Lambert with no specular term.
+pub const FLAG_SPECULAR_DISABLED: u32 = 32;
+/// The material sets its own dielectric specular level, carried in the bits from
+/// [`SPECULAR_SHIFT`] up as Godot `SPECULAR` micro units (at most 1,000,000 < 2^20).
+pub const FLAG_DIELECTRIC_SPECULAR: u32 = 64;
+pub const SPECULAR_SHIFT: u32 = 12;
+/// Bit marking a material whose direct diffuse lobe is Burley's (Godot `diffuse_burley`).
+pub const FLAG_BURLEY_DIFFUSE: u32 = 128;
+/// Bit marking a material whose direct diffuse lobe is Lambert's (Godot `diffuse_lambert`).
+pub const FLAG_LAMBERT_DIFFUSE: u32 = 256;
 
 /// Returns the fragment entry point a pipeline variant must bind.
 #[must_use]
@@ -192,6 +202,15 @@ mod decal_tests;
 
 #[cfg(test)]
 mod lighting_terms_tests;
+
+#[cfg(test)]
+mod lambert_lighting_tests;
+
+#[cfg(test)]
+mod burley_lighting_tests;
+
+#[cfg(test)]
+mod lambert_diffuse_lighting_tests;
 
 #[cfg(test)]
 mod impostor_uniformity_tests;

@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use mlua::{ChunkMode, Function, Lua, StdLib, UserData, UserDataMethods};
 
 use crate::config::ScriptConfig;
-use crate::error::ScriptError;
+use crate::error::{self, ScriptError};
 use crate::sandbox::{install_budget, lua_value_to_json, restrict_base, table_to_json};
 
 /// Version of the `worldrunner` API surface this host installs.
@@ -191,10 +191,7 @@ impl ScriptHost {
             .set_name(name)
             .set_mode(ChunkMode::Text)
             .exec()?;
-        self.modules
-            .write()
-            .expect("module table")
-            .insert(name.into(), source.to_vec());
+        error::recover_lock(self.modules.write()).insert(name.into(), source.to_vec());
         Ok(())
     }
 
@@ -247,7 +244,7 @@ impl ScriptHost {
 
     /// Structured records (logs + events) since the last take.
     pub fn take_records(&mut self) -> Vec<Record> {
-        std::mem::take(&mut *self.records.lock().expect("record sink"))
+        std::mem::take(&mut *error::recover_lock(self.records.lock()))
     }
 
     /// Executes a Lua chunk and returns whatever it returns, as JSON.
@@ -279,7 +276,7 @@ fn install_log(
                     Some(table) => table_to_json(&table)?,
                     None => serde_json::Value::Null,
                 };
-                sink.lock().expect("record sink").push(Record {
+                error::recover_lock(sink.lock()).push(Record {
                     kind: "log".into(),
                     level: Some(level.into()),
                     message,
@@ -307,7 +304,7 @@ fn install_events(
                 Some(table) => table_to_json(&table)?,
                 None => serde_json::Value::Null,
             };
-            sink.lock().expect("record sink").push(Record {
+            error::recover_lock(sink.lock()).push(Record {
                 kind: "event".into(),
                 level: None,
                 message: topic,
@@ -330,9 +327,7 @@ fn install_require(
     lua.globals().raw_set(
         "require",
         lua.create_function(move |lua, name: String| {
-            let source = resolver
-                .read()
-                .expect("module table")
+            let source = error::recover_lock(resolver.read())
                 .get(&name)
                 .cloned()
                 .ok_or_else(|| {
@@ -340,10 +335,13 @@ fn install_require(
                         "module {name} not found in the host resolver chain"
                     ))
                 })?;
-            let loaded: mlua::Table = lua
+            let loaded: mlua::Table = match lua
                 .globals()
                 .raw_get::<Option<mlua::Table>>("__host_loaded")?
-                .unwrap_or_else(|| lua.create_table().expect("loaded table"));
+            {
+                Some(loaded) => loaded,
+                None => lua.create_table()?,
+            };
             if let Some(cached) = loaded.raw_get::<Option<mlua::Value>>(name.as_str())? {
                 return Ok(cached);
             }

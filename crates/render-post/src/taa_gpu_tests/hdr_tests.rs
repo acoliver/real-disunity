@@ -13,6 +13,58 @@ fn native_history_caps_only_positive_scene_overflow_before_filtering() {
     assert_eq!(history, expected);
 }
 
+fn assert_saturated_history_reprojects(case: &mut Case, at: usize, max: f32, shader_red: f32) {
+    let (output, history, depth) = run_with_depth(case);
+    let size = case.color.size;
+    assert!(history.iter().flatten().all(|v| (0.0..=max).contains(v)));
+    assert_eq!(
+        history[at].map(f32::to_bits),
+        [max, max, max, 0.625].map(f32::to_bits)
+    );
+    assert_eq!(
+        output[at].map(f64::to_bits),
+        history[at].map(|v| f64::from(v).to_bits())
+    );
+    assert_eq!(depth[at].to_bits(), 2.0_f32.to_bits());
+
+    let stored = history[at];
+    case.color = Image::from_fn(size, |x, _| {
+        let value = match x {
+            2 => 32_768.0,
+            3 => max,
+            _ => 0.0,
+        };
+        [value, value, value, 0.625]
+    });
+    case.history = Image {
+        size,
+        pixels: history,
+    };
+    case.depth_history = Some(Depth {
+        size,
+        values: depth,
+        planes: vec![],
+    });
+    case.reprojection = IDENTITY;
+    case.settings.history_weight = 0.5;
+    let (reprojected, _) = run(case);
+    case.valid = false;
+    let (reset, _) = run(case);
+    assert_eq!(
+        reset[at].map(f64::to_bits),
+        [32_768.0, 32_768.0, 32_768.0, 0.625].map(f64::to_bits)
+    );
+    assert!(
+        (40_960.0..f64::from(max)).contains(&reprojected[at][0]),
+        "reprojection did not reuse finite history: {:?}",
+        reprojected[at],
+    );
+    println!(
+        "shader store input: {shader_red}; half history: {stored:?}; next frame red: {} vs reset {}",
+        reprojected[at][0], reset[at][0]
+    );
+}
+
 #[test]
 fn native_catmull_rom_overshoot_saturates_history_and_is_reprojected() {
     const MAX: f32 = 65_504.0;
@@ -51,47 +103,7 @@ fn native_catmull_rom_overshoot_saturates_history_and_is_reprojected() {
         MAX.to_bits(),
         "shader store input: {shader_red}; unclamped reference: {unclamped}"
     );
-    let (output, history, depth) = run_with_depth(&case);
-    assert!(history.iter().flatten().all(|v| (0.0..=MAX).contains(v)));
-    assert_eq!(
-        history[AT].map(f32::to_bits),
-        [MAX, MAX, MAX, 0.625].map(f32::to_bits)
-    );
-    assert_eq!(
-        output[AT].map(f64::to_bits),
-        history[AT].map(|v| f64::from(v).to_bits())
-    );
-    assert_eq!(depth[AT].to_bits(), 2.0_f32.to_bits());
-
-    let stored = history[AT];
-    case.color = current(32_768.0);
-    case.history = Image {
-        size: SIZE,
-        pixels: history,
-    };
-    case.depth_history = Some(Depth {
-        size: SIZE,
-        values: depth,
-        planes: vec![],
-    });
-    case.reprojection = IDENTITY;
-    case.settings.history_weight = 0.5;
-    let (reprojected, _) = run(&case);
-    case.valid = false;
-    let (reset, _) = run(&case);
-    assert_eq!(
-        reset[AT].map(f64::to_bits),
-        [32_768.0, 32_768.0, 32_768.0, 0.625].map(f64::to_bits)
-    );
-    assert!(
-        (40_960.0..f64::from(MAX)).contains(&reprojected[AT][0]),
-        "reprojection did not reuse finite history: {:?}",
-        reprojected[AT],
-    );
-    println!(
-        "shader store input: {shader_red}; half history: {stored:?}; next frame red: {} vs reset {}",
-        reprojected[AT][0], reset[AT][0]
-    );
+    assert_saturated_history_reprojects(&mut case, AT, MAX, shader_red);
 }
 
 fn probe_red(case: &Case, pixel: usize) -> f32 {

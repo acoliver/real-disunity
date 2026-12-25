@@ -85,28 +85,31 @@ fn composition_and_display_stages_have_explicit_order() {
     assert!(!HdrPostSettings::default().enabled());
 }
 
+fn legacy_expected(curve: ToneMap, exposure: f64, value: f64) -> f64 {
+    if value == f64::INFINITY {
+        let exposed = (65_504.0 + 0.25 * 0.5) * exposure;
+        match curve {
+            ToneMap::Reinhard => exposed / (1.0 + exposed),
+            ToneMap::Filmic => crate::aces::fitted(exposed).clamp(0.0, 1.0),
+            ToneMap::Clamp => exposed.min(1.0),
+            ToneMap::AcesFitted => unreachable!(),
+        }
+    } else if value.is_finite() {
+        curve.evaluate(value.max(0.0) + 0.25 * 0.5, exposure)
+    } else {
+        curve.evaluate(value, exposure)
+    }
+}
+
 #[test]
 fn legacy_reference_preserves_composition_and_special_values() {
     let grading = ColorGrading::default();
     for curve in [ToneMap::Reinhard, ToneMap::Filmic, ToneMap::Clamp] {
         for exposure in [0.0, 0.5, 2.0] {
             for value in [0.5, -0.5, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
-                let expected = if value == f64::INFINITY {
-                    let exposed = (65_504.0 + 0.25 * 0.5) * exposure;
-                    match curve {
-                        ToneMap::Reinhard => exposed / (1.0 + exposed),
-                        ToneMap::Filmic => crate::aces::fitted(exposed).clamp(0.0, 1.0),
-                        ToneMap::Clamp => exposed.min(1.0),
-                        ToneMap::AcesFitted => unreachable!(),
-                    }
-                } else if value.is_finite() {
-                    curve.evaluate(value.max(0.0) + 0.25 * 0.5, exposure)
-                } else {
-                    curve.evaluate(value, exposure)
-                };
                 assert_rgb(
                     grading.evaluate(curve, [value; 3], exposure, [0.25; 3], 0.5, [0.5; 2]),
-                    [expected; 3],
+                    [legacy_expected(curve, exposure, value); 3],
                 );
             }
         }

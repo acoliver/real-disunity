@@ -115,7 +115,7 @@ pub(super) fn generated_channels(
     tint: [f32; 4],
     colour: GeneratedColour,
     generation: u64,
-) -> MeshChannels {
+) -> Result<MeshChannels, String> {
     let mut vertices = UiVertices::default();
     for v in geometry.vertices() {
         let colour = match colour {
@@ -126,8 +126,9 @@ pub(super) fn generated_channels(
         vertices.normals.extend(v.normal);
     }
     let indices = geometry.indices().to_vec();
-    let count = u32::try_from(indices.len()).expect("validated geometry index limit");
-    vertices.finish(
+    let count = u32::try_from(indices.len())
+        .map_err(|_| "the mesh index count does not fit in u32".to_owned())?;
+    Ok(vertices.finish(
         generation,
         indices,
         vec![MeshRange {
@@ -136,5 +137,5 @@ pub(super) fn generated_channels(
             base_vertex: 0,
             topology: 0,
         }],
-    )
+    ))
 }

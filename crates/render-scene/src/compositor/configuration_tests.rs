@@ -136,6 +136,7 @@ fn initial_allocation_reports_loss_before_success_or_validation_failure() {
             &context,
             settings,
             AllocationBudget(4096),
+            None,
             |settings| {
                 let renderer = allocate(&context, settings, Carried::default());
                 context

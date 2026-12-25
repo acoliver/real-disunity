@@ -4,6 +4,24 @@ use super::{
 use crate::operations_tests::buffer;
 use wgpu::BufferUsages;
 
+fn uniform_reads(
+    registry: &ResourceRegistry,
+    key: super::AllocationKey,
+    draws: u64,
+    stride: u64,
+    bytes: u64,
+) -> Vec<BufferUse> {
+    (0..draws)
+        .map(|draw| {
+            let offset = draw * stride;
+            let view = registry
+                .buffer_view(key, offset..offset + bytes, 1)
+                .unwrap();
+            BufferUse::read(view, BufferUseKind::Uniform)
+        })
+        .collect()
+}
+
 #[test]
 fn packed_uniform_reads_do_not_allocate_buffer_version_ranges() {
     const DRAWS: u64 = 64;
@@ -24,15 +42,7 @@ fn packed_uniform_reads_do_not_allocate_buffer_version_ranges() {
         registry.buffer_view(key, 0..constants.size(), 1).unwrap(),
         BufferUseKind::Copy,
     );
-    let uniforms: Vec<_> = (0..DRAWS)
-        .map(|draw| {
-            let offset = draw * STRIDE;
-            let view = registry
-                .buffer_view(key, offset..offset + UNIFORM_BYTES, 1)
-                .unwrap();
-            BufferUse::read(view, BufferUseKind::Uniform)
-        })
-        .collect();
+    let uniforms = uniform_reads(&registry, key, DRAWS, STRIDE, UNIFORM_BYTES);
     let geometry = [
         (BufferUsages::VERTEX, BufferUseKind::Vertex, 96),
         (BufferUsages::INDEX, BufferUseKind::Index, 12),

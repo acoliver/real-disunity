@@ -165,6 +165,23 @@ fn gbuffer_frame(renderer: &mut ShadowedScene, context: &GpuContext) -> Vec<[u8;
     read_rgba8(context, &albedo)
 }
 
+/// Replaces the mesh at `handle` of the resident scene, which `source` describes.
+fn replace_mesh(
+    renderer: &mut ShadowedScene,
+    context: &GpuContext,
+    source: &RenderScene,
+    handle: MeshHandle,
+    mesh: SceneMesh,
+) -> Result<(), crate::draw::DrawError> {
+    let replacements = worldrunner_render_plan::SceneReplacements {
+        meshes: vec![(handle, mesh)],
+        ..Default::default()
+    };
+    let prepared = crate::draw::PreparedReplacements::new(source, &replacements).unwrap();
+    let (scene, pipelines) = renderer.scene_and_pipelines_mut();
+    scene.replace_resources_prepared(context.device(), context.submission(), pipelines, &prepared)
+}
+
 fn covered(texels: &[[u8; 4]]) -> usize {
     texels.iter().filter(|&&texel| texel == ALBEDO).count()
 }
@@ -189,11 +206,7 @@ fn a_replacement_that_changes_a_declared_unpack_value_is_refused() {
         .clone()
         .replace_mesh(handle, rescaled.clone())
         .unwrap();
-    let replacement =
-        crate::draw::PreparedMeshReplacement::new(&source, handle, &rescaled).unwrap();
-    let refused = renderer
-        .scene_mut()
-        .replace_mesh_prepared(context.device(), replacement);
+    let refused = replace_mesh(&mut renderer, &context, &source, handle, rescaled);
     assert!(
         matches!(
             refused,
@@ -208,12 +221,8 @@ fn a_replacement_that_changes_a_declared_unpack_value_is_refused() {
     assert_eq!(gbuffer_frame(&mut renderer, &context), before);
 
     // Vertices may change: an absent unpack value is the one the resident slot holds.
-    let smaller =
-        crate::draw::PreparedMeshReplacement::new(&source, handle, &unpacked_square(0.15)).unwrap();
-    renderer
-        .scene_mut()
-        .replace_mesh_prepared(context.device(), smaller)
-        .unwrap();
+    let smaller = unpacked_square(0.15);
+    replace_mesh(&mut renderer, &context, &source, handle, smaller).unwrap();
     let after = covered(&gbuffer_frame(&mut renderer, &context));
     assert!(
         after > 0 && after < covered(&before),

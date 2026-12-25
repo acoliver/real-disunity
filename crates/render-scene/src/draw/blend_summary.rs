@@ -18,6 +18,9 @@ struct Drawn {
 pub(super) struct BlendSummary {
     resident: usize,
     drawn: Drawn,
+    /// How many times the counts were taken over every placement.
+    #[cfg(test)]
+    pub(super) recounts: usize,
 }
 
 impl BlendSummary {
@@ -55,6 +58,10 @@ impl BlendSummary {
         meshes: &[MeshSelection],
         objects: &PreparedObjects,
     ) {
+        #[cfg(test)]
+        {
+            self.recounts += 1;
+        }
         self.drawn = Drawn::default();
         if self.resident == 0 {
             return;

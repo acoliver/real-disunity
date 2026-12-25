@@ -27,6 +27,7 @@ mod stock_losses;
 mod tangents;
 #[cfg(test)]
 mod tests;
+mod undecoded;
 mod validation;
 
 use std::collections::BTreeMap;
@@ -52,6 +53,7 @@ pub use materials::{
 use stock::Mapping;
 pub use stock::StockConversionError;
 pub use stock_losses::StockLoss;
+pub use undecoded::{GltfImages, GltfUndecodedImage, GltfUndecodedTexture};
 
 #[derive(Debug, Error)]
 pub enum GltfError {
@@ -157,6 +159,7 @@ impl GltfSpace {
 pub struct GltfOptions {
     pub space: GltfSpace,
     pub limits: GltfLimits,
+    pub images: GltfImages,
 }
 
 #[derive(Clone, Debug)]
@@ -174,9 +177,11 @@ pub struct GltfAsset {
     materials: Vec<GltfMaterial>,
     default_material: Option<GltfMaterial>,
     textures: Vec<SceneTexture>,
+    undecoded_textures: Vec<GltfUndecodedTexture>,
 }
 
-/// Owned asset tables. `worlds` is indexed by node, and texture handles index `textures`.
+/// Owned asset tables. `worlds` is indexed by node. Texture handles index `textures`, or
+/// `undecoded_textures` after a [`GltfImages::Undecoded`] load.
 #[derive(Debug)]
 pub struct GltfAssetParts {
     pub space: GltfSpace,
@@ -192,6 +197,8 @@ pub struct GltfAssetParts {
     /// Opaque white albedo for stock materials without a base colour texture.
     pub white_texture: Option<TextureHandle>,
     pub textures: Vec<SceneTexture>,
+    /// Empty unless the load asked for [`GltfImages::Undecoded`].
+    pub undecoded_textures: Vec<GltfUndecodedTexture>,
 }
 
 #[derive(Clone, Debug)]
@@ -270,7 +277,7 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
         .scene
         .as_ref()
         .map(gltf::json::Index::value);
-    let mut textures = images::Textures::new(&document, blob, options.limits);
+    let mut textures = images::Textures::new(&document, blob, options);
     let materials = limits::Budget::new("materials", options.limits.max_materials).try_collect(
         document.materials().len(),
         document.materials().enumerate().map(|(index, material)| {
@@ -305,7 +312,7 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
         .any(|material| material.base_color.is_none())
         .then(|| textures.white())
         .transpose()?;
-    let textures = textures.table;
+    let (textures, undecoded_textures) = textures.into_tables();
     Ok(GltfAsset {
         json_item_count,
         space: options.space,
@@ -323,6 +330,7 @@ pub fn load_glb(bytes: &[u8], options: GltfOptions) -> Result<GltfAsset, GltfErr
         materials,
         default_material,
         textures,
+        undecoded_textures,
     })
 }
 
@@ -524,6 +532,7 @@ impl GltfAsset {
             default_material: self.default_material,
             white_texture: self.white_texture,
             textures: self.textures,
+            undecoded_textures: self.undecoded_textures,
         }
     }
 
@@ -546,6 +555,12 @@ impl GltfAsset {
 
     pub fn textures(&self) -> &[SceneTexture] {
         &self.textures
+    }
+
+    /// The images as stored in the file. Empty unless the load asked for
+    /// [`GltfImages::Undecoded`], when texture handles index this table.
+    pub fn undecoded_textures(&self) -> &[GltfUndecodedTexture] {
+        &self.undecoded_textures
     }
 
     pub fn material(&self, index: Option<usize>) -> Option<&GltfMaterial> {

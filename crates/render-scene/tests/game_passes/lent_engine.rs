@@ -7,11 +7,12 @@ use super::shadowed::effects_with;
 use worldrunner_render_gpu::census::ResourceClass;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::{
-    RenderScene, SceneAppend, SceneSpecularConvention, SceneTexture, SceneWaterSettings,
-    TexelFormat, TextureColorSpace, TextureHandle,
+    RenderScene, SceneAppend, SceneReplacements, SceneSpecularConvention, SceneTexture,
+    SceneWaterSettings, TexelFormat, TextureColorSpace, TextureHandle,
 };
 use worldrunner_render_scene::{
     compositor::{BRDF_TABLE_SAMPLES, BRDF_TABLE_SIZE, FrameInputError, FrameWaterNormalError},
+    draw::PreparedReplacements,
     sky::preparation::{EnvironmentPreparation, encode},
     wgpu,
 };
@@ -377,25 +378,25 @@ fn replace_normal(rig: &mut Rig) {
     // table, so the swap runs against a plain-effects scene with the same resident texture;
     // the cache checks run on the live rig's views instead.
     let plain = effects_scene(&texel_scene(vec![128, 128, 255, 255], None), Vec::new());
-    let replacement = worldrunner_render_scene::draw::PreparedTextureReplacement::new(
-        &plain,
-        TextureHandle::from_raw(WATER_NORMAL),
-        &SceneTexture::Texels {
-            format: TexelFormat::Rgba8Unorm,
-            color_space: TextureColorSpace::Linear,
-            width: 1,
-            height: 1,
-            mips: 1,
-            bytes: vec![200, 200, 100, 255].into(),
-        },
-    )
-    .unwrap();
+    let normal = SceneTexture::Texels {
+        format: TexelFormat::Rgba8Unorm,
+        color_space: TextureColorSpace::Linear,
+        width: 1,
+        height: 1,
+        mips: 1,
+        bytes: vec![200, 200, 100, 255].into(),
+    };
+    let replacements = SceneReplacements {
+        textures: vec![(TextureHandle::from_raw(WATER_NORMAL), normal)],
+        ..SceneReplacements::default()
+    };
+    let prepared = PreparedReplacements::new(&plain, &replacements).unwrap();
     rig.gpu
-        .replace_texture_prepared(
-            &rig.context.device().clone(),
+        .replace_resources_prepared(
+            rig.context.device(),
             rig.context.submission(),
             &rig.pipelines,
-            &replacement,
+            &prepared,
         )
         .unwrap();
 }

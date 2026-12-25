@@ -14,7 +14,8 @@ use worldrunner_world_simulation::ui::{
     Canvas, CanvasRenderer, RectTransform, UiExtraUv, UiGeometry, UiVertex,
 };
 use worldrunner_world_simulation::{
-    ComponentDesc, ComponentHandle, LocalTransform, MeshRenderer, ObjectDesc, ParentSpace, World,
+    ComponentDesc, ComponentHandle, DrawSortKey, LocalTransform, MeshRenderer, ObjectDesc,
+    ParentSpace, World,
 };
 
 use super::super::{adapter::Settling, assets::texture_of, frame::Adapted};
@@ -289,7 +290,9 @@ fn check_sort_ties_and_reuse(room: &mut Room, mut tied: GraphicsSnapshot, canvas
         mesh_sequence(&same_layer)[2],
         [(MeshId(MESH), 0), (canvas_mesh, 0)]
     );
-    tied.renderers.make_mut()[ordinary].sorting_layer = 6;
+    let view = &mut tied.renderers.make_mut()[ordinary];
+    view.sorting_layer = 6;
+    view.sort_key = DrawSortKey::ungrouped(6, view.sorting_order);
     bump_renderer_revision(&mut tied, ordinary);
     let higher_layer = adapt(room, &tied);
     assert_eq!(
@@ -346,7 +349,8 @@ fn world_canvas_packs_native_channels_and_index_order() {
         tint,
         colour,
         generated_generation(&geometry, tint, colour),
-    );
+    )
+    .unwrap();
     assert_eq!(packed.vertex_count, 3);
     assert_eq!(packed.indices, [2, 0, 1]);
     assert_eq!(
@@ -466,7 +470,7 @@ fn world_canvas_vertex_colours_are_bounded_before_packing() {
     let tint = [1., 1., 1., 1.];
     for colour in [GeneratedColour::CanvasGamma, GeneratedColour::Linear] {
         let generation = generated_generation(&geometry, tint, colour);
-        let packed = generated_channels(&geometry, tint, colour, generation);
+        let packed = generated_channels(&geometry, tint, colour, generation).unwrap();
         let colours = packed.channels.iter().find(|c| c.number == 3).unwrap();
         for rgba in colours.data.chunks_exact(4) {
             assert!(rgba.iter().all(|c| c.is_finite() && *c >= 0.), "{rgba:?}");

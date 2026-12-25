@@ -714,3 +714,5 @@ fn an_append_prepared_for_other_tables_is_refused_and_changes_nothing() {
     );
     assert_eq!(fixture.resident.scene_mut().resource_base(), base);
 }
+
+mod batches;

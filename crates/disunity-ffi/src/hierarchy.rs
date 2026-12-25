@@ -90,6 +90,7 @@ pub unsafe extern "C" fn disunity_transform_get_parent(
     })();
     match result {
         Ok(parent) => {
+            // SAFETY: The caller guarantees `output` is writable for one u64, and the null check above rejects null.
             unsafe {
                 *output = parent;
             }
@@ -145,6 +146,7 @@ pub unsafe extern "C" fn disunity_script_enabled(
             .native
             .script_enabled(script)
             .map_err(crate::errors::AbiError::from)?;
+        // SAFETY: The caller guarantees `output` is writable for one u32, and the null check above rejects null.
         unsafe { *output = u32::from(value) };
         Ok(())
     })
@@ -210,6 +212,7 @@ pub unsafe extern "C" fn disunity_transform_children(
     })();
     match result {
         Ok(ids) => {
+            // SAFETY: The caller guarantees `written` is writable for one u32, and the initial check rejects null.
             unsafe { *written = ids.len() as u32 };
             if ids.len() > capacity as usize {
                 return DisunityResult {
@@ -218,6 +221,7 @@ pub unsafe extern "C" fn disunity_transform_children(
                 };
             }
             if !ids.is_empty() {
+                // SAFETY: `buffer` is non-null and writable for `capacity` ids by the check above; this branch copies no more than `capacity`.
                 unsafe { std::ptr::copy_nonoverlapping(ids.as_ptr(), buffer, ids.len()) };
             }
             DisunityResult::ok()

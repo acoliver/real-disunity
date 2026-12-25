@@ -39,13 +39,11 @@ impl BloomPyramid {
                 "bloom requires caller exposure storage",
             ));
         }
-        Ok(
-            crate::gaussian_gpu::GaussianPyramid::new(device, set).build(
-                &crate::scene_color::SceneColor::single(source.clone()),
-                self.bloom,
-                &self.levels,
-                exposure.map(|buffer| (buffer, 1.0)),
-            ),
+        crate::gaussian_gpu::GaussianPyramid::new(device, set).build(
+            &crate::scene_color::SceneColor::single(source.clone()),
+            self.bloom,
+            &self.levels,
+            exposure.map(|buffer| (buffer, 1.0)),
         )
     }
 }

@@ -278,19 +278,11 @@ impl GenerationProfile {
             hasher.update(&family.base_scale_millionths.to_le_bytes());
             hasher.update(&family.scale_jitter_modulus.to_le_bytes());
         }
-        hasher.update(
-            &u64::try_from(self.catalog.preferred_art_sets.len())
-                .expect("art set count fits in u64")
-                .to_le_bytes(),
-        );
+        hasher.update(&(self.catalog.preferred_art_sets.len() as u64).to_le_bytes());
         for art_set in &self.catalog.preferred_art_sets {
             hash_string(&mut hasher, art_set);
         }
-        hasher.update(
-            &u64::try_from(self.catalog.preferred_platform_profiles.len())
-                .expect("platform profile count fits in u64")
-                .to_le_bytes(),
-        );
+        hasher.update(&(self.catalog.preferred_platform_profiles.len() as u64).to_le_bytes());
         for platform_profile in &self.catalog.preferred_platform_profiles {
             hash_string(&mut hasher, platform_profile);
         }
@@ -310,14 +302,13 @@ pub struct ProfileDigest([u8; 32]);
 impl ProfileDigest {
     /// Lowercase hexadecimal form for provenance records.
     pub fn to_hex(self) -> String {
-        self.0
-            .iter()
-            .fold(String::with_capacity(64), |mut output, byte| {
-                use std::fmt::Write as _;
-
-                write!(&mut output, "{byte:02x}").expect("writing to a String cannot fail");
-                output
-            })
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut output = String::with_capacity(64);
+        for byte in self.0 {
+            output.push(char::from(HEX[usize::from(byte >> 4)]));
+            output.push(char::from(HEX[usize::from(byte & 0x0f)]));
+        }
+        output
     }
 }
 
@@ -427,11 +418,7 @@ fn validate_logical_id(value: &str, label: &str) -> Result<(), String> {
 }
 
 fn hash_string(hasher: &mut blake3::Hasher, value: &str) {
-    hasher.update(
-        &u64::try_from(value.len())
-            .expect("string length fits in u64")
-            .to_le_bytes(),
-    );
+    hasher.update(&(value.len() as u64).to_le_bytes());
     hasher.update(value.as_bytes());
 }
 

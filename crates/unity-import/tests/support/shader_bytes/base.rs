@@ -6,5 +6,5 @@ pub fn shader(name: &str, queue: Option<(&str, &str)>, passes: &[usize]) -> Vec<
     let tags: Vec<(&str, &str)> = queue
         .map(|queue| vec![("RenderType", "Opaque"), queue])
         .unwrap_or_default();
-    shader_with_tags(name, &tags, "", &names, &[], &[])
+    shader_with_tags(name, &tags, "", &names, &[], &[], &[])
 }

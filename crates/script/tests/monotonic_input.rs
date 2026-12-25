@@ -90,11 +90,11 @@ fn validation_sample_is_discarded_and_calls_are_ready_before_advancement() {
     let (input, reads) = scripted_input([millis(9_000), millis(9_037), millis(9_037)]);
     let mut scripts = boot(input);
     assert_eq!(reads.load(Ordering::SeqCst), 1);
-    assert_eq!(scripts.now(), 0);
+    assert_eq!(scripts.now().unwrap(), 0);
     assert_eq!(read(&mut scripts), 9_037);
     assert_eq!(read(&mut scripts), 9_037);
     assert_eq!(reads.load(Ordering::SeqCst), 3);
-    assert_eq!(scripts.now(), 0);
+    assert_eq!(scripts.now().unwrap(), 0);
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn fractional_samples_floor_and_preserve_equal_zero_and_nonzero_origins() {
     let opening = read(&mut scripts);
     *sample.lock().unwrap() = Duration::from_millis(9_037);
     assert_eq!(read(&mut scripts) - opening, 37);
-    assert_eq!(scripts.now(), 0);
+    assert_eq!(scripts.now().unwrap(), 0);
 }
 
 #[test]
@@ -333,7 +333,7 @@ fn stored_zero_consumer_stays_parked_after_later_positive_input() {
             .unwrap(),
         serde_json::json!([0, false])
     );
-    assert_eq!(scripts.thread_count(), 1);
+    assert_eq!(scripts.thread_count().unwrap(), 1);
     assert_eq!(reads.load(Ordering::SeqCst), 4);
 }
 
@@ -346,11 +346,11 @@ fn source_progress_is_independent_of_pause_advance_reset_and_overflow() {
     *sample.lock().unwrap() = Duration::from_millis(9_037);
     assert_eq!(read(&mut scripts) - opening, 37);
     assert!(scripts.advance(500).unwrap().is_empty());
-    assert_eq!(scripts.now(), 0);
+    assert_eq!(scripts.now().unwrap(), 0);
     assert_eq!(reads.load(Ordering::SeqCst), 3);
     scripts.set_clock_paused("game", false).unwrap();
     assert!(scripts.advance(600).unwrap().is_empty());
-    assert_eq!(scripts.now(), 600);
+    assert_eq!(scripts.now().unwrap(), 600);
     assert_eq!(read(&mut scripts), 9_037);
     scripts.set_clock("game", 0).unwrap();
     assert_eq!(read(&mut scripts), 9_037);
@@ -372,8 +372,8 @@ fn independent_boots_do_not_share_inputs_or_schedulers() {
     assert_eq!(read(&mut second), 80);
     assert_eq!(*value_b.lock().unwrap(), Duration::from_millis(80));
     first.advance(5).unwrap();
-    assert_eq!(first.now(), 5);
-    assert_eq!(second.now(), 0);
+    assert_eq!(first.now().unwrap(), 5);
+    assert_eq!(second.now().unwrap(), 0);
     assert_eq!(reads_a.load(Ordering::SeqCst), 2);
     assert_eq!(reads_b.load(Ordering::SeqCst), 2);
 }
@@ -439,6 +439,6 @@ fn source_errors_in_scheduled_work_are_reported_as_thread_failures() {
     let failures = scripts.advance(1).unwrap();
     assert_eq!(failures.len(), 1);
     assert!(failures[0].message.contains("scheduled source failure"));
-    assert_eq!(scripts.thread_count(), 0);
+    assert_eq!(scripts.thread_count().unwrap(), 0);
     assert_eq!(reads.load(Ordering::SeqCst), 2);
 }

@@ -41,13 +41,9 @@ fn white() -> GradientSpec {
     GradientSpec::white()
 }
 fn key(
-    time: f32,
-    value: f32,
-    in_slope: f32,
-    out_slope: f32,
+    [time, value, in_slope, out_slope]: [f32; 4],
     weighted_mode: i32,
-    in_weight: f32,
-    out_weight: f32,
+    [in_weight, out_weight]: [f32; 2],
 ) -> Key {
     Key {
         time,
@@ -176,7 +172,7 @@ fn plans_system_fields_and_curve_values() {
         1,
         2.5,
         1.5,
-        vec![key(0.25, 0.75, -1.0, 1.0, 0, 0.0, 0.0)],
+        vec![key([0.25, 0.75, -1.0, 1.0], 0, [0.0, 0.0])],
         Vec::new(),
     );
     let plan = planned(&spec, renderer_bytes(ptr(0), ptr(0)));

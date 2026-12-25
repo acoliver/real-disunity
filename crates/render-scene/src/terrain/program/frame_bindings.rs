@@ -1,16 +1,23 @@
 use wgpu::ShaderStages;
-use worldrunner_render_program::binding::{BindingAddress, ResourceKind, ResourceLayout};
+use worldrunner_render_program::binding::{
+    BindingAddress, ResourceBinding, ResourceKind, ResourceLayout,
+};
 
 use super::{declare, filtering, float, read_only, semantic};
 
 /// What the shader reads from the frame group, set 0.
 pub(crate) fn frame_bindings(limits: &wgpu::Limits, source: &str) -> ResourceLayout {
-    use crate::draw::local_light_diagnostics::{
-        HISTOGRAM_BINDING, HISTOGRAM_BYTES, HISTOGRAM_SHADER_MARKER,
-    };
+    let mut bindings = base_bindings();
+    append_local_lights(&mut bindings);
+    append_decal_bindings(&mut bindings, limits);
+    append_histogram_binding(&mut bindings, source);
+    ResourceLayout::new(bindings)
+}
+
+fn base_bindings() -> Vec<ResourceBinding> {
     use wgpu::TextureViewDimension::D2Array;
     let (fragment, both) = (ShaderStages::FRAGMENT, ShaderStages::VERTEX_FRAGMENT);
-    let mut bindings = vec![
+    vec![
         declare(
             BindingAddress { set: 0, binding: 0 },
             semantic::FRAME,
@@ -51,26 +58,39 @@ pub(crate) fn frame_bindings(limits: &wgpu::Limits, source: &str) -> ResourceLay
             fragment,
             float(D2Array),
         ),
-    ];
+    ]
+}
+
+fn append_local_lights(bindings: &mut Vec<ResourceBinding>) {
     bindings.push(declare(
         BindingAddress {
             set: 0,
             binding: crate::draw::local_lights::BINDING,
         },
         "scene.local_lights",
-        fragment,
+        ShaderStages::FRAGMENT,
         read_only(crate::draw::local_lights::BYTES),
     ));
+}
+
+fn append_decal_bindings(bindings: &mut Vec<ResourceBinding>, limits: &wgpu::Limits) {
+    use wgpu::TextureViewDimension::D2Array;
     bindings.extend(
         crate::draw::decals::extra_bindings(limits).map(|(binding, semantic)| {
             declare(
                 BindingAddress { set: 0, binding },
                 semantic,
-                fragment,
+                ShaderStages::FRAGMENT,
                 float(D2Array),
             )
         }),
     );
+}
+
+fn append_histogram_binding(bindings: &mut Vec<ResourceBinding>, source: &str) {
+    use crate::draw::local_light_diagnostics::{
+        HISTOGRAM_BINDING, HISTOGRAM_BYTES, HISTOGRAM_SHADER_MARKER,
+    };
     if source.contains(HISTOGRAM_SHADER_MARKER) {
         bindings.push(declare(
             BindingAddress {
@@ -78,12 +98,11 @@ pub(crate) fn frame_bindings(limits: &wgpu::Limits, source: &str) -> ResourceLay
                 binding: HISTOGRAM_BINDING,
             },
             "scene.local_light_histogram",
-            fragment,
+            ShaderStages::FRAGMENT,
             ResourceKind::Storage {
                 access: worldrunner_render_program::binding::StorageAccess::ReadWrite,
                 min_size: HISTOGRAM_BYTES,
             },
         ));
     }
-    ResourceLayout::new(bindings)
 }

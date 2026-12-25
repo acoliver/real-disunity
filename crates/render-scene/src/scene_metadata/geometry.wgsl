@@ -32,6 +32,8 @@ fn reflection_metadata(original: VertexOutput, front: bool, masked: bool, positi
     albedo = vec4<f32>(projected.albedo, albedo.a);
     roughness = projected.properties.x;
     metalness = projected.properties.y;
+    // SSR trace and resolve skip receivers that publish a negative roughness.
+    if scene_material_specular_disabled() { roughness = -1.0; }
     return METADATA_OUTPUT;
 }
 fn scene_metadata_direction(direction: vec3<f32>) -> vec3<f32> {

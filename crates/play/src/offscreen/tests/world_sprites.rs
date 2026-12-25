@@ -196,7 +196,8 @@ fn assert_range(frame: &GraphicsSnapshot) {
         *tint,
         *colour,
         generated_generation(geometry, *tint, *colour),
-    );
+    )
+    .unwrap();
     assert_eq!(mesh.vertex_count, 4);
     assert_eq!(
         mesh.ranges,

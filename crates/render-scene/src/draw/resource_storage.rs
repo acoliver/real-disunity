@@ -3,10 +3,8 @@
 use std::sync::Arc;
 
 use worldrunner_render_gpu::configuration::{AllocationReservation, AllocationSet};
-use worldrunner_render_plan::{MeshHandle, TextureHandle};
 
-use super::SceneGpu;
-use super::resources::table_index;
+use super::{PreparedReplacements, SceneGpu};
 
 /// The storage one upload asks for, divided by what releases it.
 #[derive(Clone, Debug, Default)]
@@ -111,29 +109,26 @@ impl SceneGpu {
         held.meshes.resize(meshes, Some(admitted.meshes));
     }
 
-    /// Keeps the storage of a texture's new contents admitted and returns the reservation of
-    /// the old ones, which the caller holds until the device has finished with them.
+    /// Keeps the storage of every new content of `replacements` admitted and returns the
+    /// reservation each replaced texture and mesh held, which the caller holds until the device
+    /// has finished with the old contents.
     #[must_use]
-    pub fn exchange_texture_reservation(
+    pub fn exchange_replaced_reservations(
         &mut self,
-        handle: TextureHandle,
+        replacements: &PreparedReplacements,
         admitted: ResourceReservations,
-    ) -> Option<Arc<AllocationReservation>> {
-        let next = admitted.textures.into_iter().next();
-        let held = &mut self.resource_counters.reservations.textures;
-        std::mem::replace(&mut held[table_index(handle)], next)
-    }
-
-    /// Keeps the storage of a mesh's new contents admitted and returns the reservation the old
-    /// ones shared with the meshes uploaded beside them.
-    #[must_use]
-    pub fn exchange_mesh_reservation(
-        &mut self,
-        handle: MeshHandle,
-        admitted: ResourceReservations,
-    ) -> Option<Arc<AllocationReservation>> {
-        let index = usize::try_from(handle.raw()).expect("u32 table index fits usize");
-        let held = &mut self.resource_counters.reservations.meshes;
-        held[index].replace(admitted.meshes)
+    ) -> Vec<Arc<AllocationReservation>> {
+        let held = &mut self.resource_counters.reservations;
+        let mut replaced: Vec<_> = replacements
+            .texture_indices()
+            .zip(admitted.textures)
+            .filter_map(|(index, next)| held.textures[index].replace(next))
+            .collect();
+        replaced.extend(
+            replacements
+                .mesh_indices()
+                .filter_map(|index| held.meshes[index].replace(Arc::clone(&admitted.meshes))),
+        );
+        replaced
     }
 }

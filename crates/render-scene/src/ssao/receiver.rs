@@ -66,6 +66,12 @@ pub(crate) fn source(source: &str, receiver: SceneSsaoReceiver) -> String {
             1,
             "ambient_occlusion * scene_screen_ao(world_position)",
             "min(1.01 * scene_screen_ao(world_position), ambient_occlusion)",
+        )
+        .anchored(
+            "ssao::receiver::source",
+            1,
+            "lambert_occlusion * scene_screen_ao(world_position)",
+            "min(1.01 * scene_screen_ao(world_position), lambert_occlusion)",
         );
     format!(
         "{source}\nstruct AoReceiver {{ view: mat4x4<f32>, }}\n@group(3) @binding(5) var<uniform> ao_receiver: AoReceiver;\n{}",

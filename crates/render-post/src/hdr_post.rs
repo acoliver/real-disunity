@@ -78,6 +78,13 @@ impl HdrPostSettings {
         if let Some(upscale) = self.upscale {
             upscale.validate()?;
         }
+        self.validate_adaptive()?;
+        self.validate_bloom()?;
+        self.validate_bloom_policies()?;
+        self.resolve.validate()?;
+        self.sharpen.map_or(Ok(()), crate::CasSettings::validate)
+    }
+    fn validate_adaptive(self) -> Result<(), PostError> {
         if let Some(a) = self.adaptive {
             a.metering.validate()?;
             let values = [
@@ -112,6 +119,10 @@ impl HdrPostSettings {
                 return Err(PostError::UnsupportedProfile("adaptive exposure settings"));
             }
         }
+        Ok(())
+    }
+
+    fn validate_bloom(self) -> Result<(), PostError> {
         if self.bloom.is_some_and(|b| {
             !b.threshold.is_finite()
                 || !(0.0..=b.policies.extraction.threshold_limit()).contains(&b.threshold)
@@ -123,10 +134,9 @@ impl HdrPostSettings {
         }) {
             return Err(PostError::UnsupportedProfile("bloom settings"));
         }
-        self.validate_bloom_policies()?;
-        self.resolve.validate()?;
-        self.sharpen.map_or(Ok(()), crate::CasSettings::validate)
+        Ok(())
     }
+
     fn validate_bloom_policies(self) -> Result<(), PostError> {
         if let Some(bloom) = self.bloom {
             bloom.policies.validate(bloom.levels)?;
@@ -328,22 +338,22 @@ impl HdrPost {
     ) -> Result<StageSet, PostError> {
         let mut set = StageSet::default();
         let exposure = &self.exposure[slot];
-        let color = self.settings.resolve.active_taa().map_or_else(
-            || crate::scene_color::SceneColor::single(targets.resolved().clone()),
-            |taa| {
-                crate::hdr_taa::append(
-                    device,
-                    &mut set,
-                    targets,
-                    taa,
-                    &self.taa_history,
-                    &self.taa[slot],
-                    self.settings
-                        .reconstructs_temporally(targets.config())
-                        .then_some(&self.camera[slot]),
-                )
-            },
-        );
+        let color = if let Some(taa) = self.settings.resolve.active_taa() {
+            crate::hdr_taa::append(crate::hdr_taa::AppendInput {
+                device,
+                set: &mut set,
+                targets,
+                settings: taa,
+                history: &self.taa_history,
+                uniform: &self.taa[slot],
+                temporal: self
+                    .settings
+                    .reconstructs_temporally(targets.config())
+                    .then_some(&self.camera[slot]),
+            })?
+        } else {
+            crate::scene_color::SceneColor::single(targets.resolved().clone())
+        };
         let scene = crate::hdr_taa::Scene {
             targets,
             color: &color,
@@ -531,9 +541,9 @@ pub fn histogram_bin(luminance: f32, range: [f32; 2]) -> usize {
     };
     let t =
         ((value.max(range[0].exp2()).log2() - range[0]) / (range[1] - range[0])).clamp(0.0, 1.0);
-    (0..255)
-        .find(|&bin| t < f32::from(u16::try_from(bin + 1).unwrap()) / 256.0)
-        .unwrap_or(255)
+    (0_u8..255)
+        .find(|&bin| t < (f32::from(bin) + 1.0) / 256.0)
+        .map_or(255, usize::from)
 }
 #[cfg(test)]
 pub(crate) fn target_exposure(bins: &[u32; 256], a: AdaptiveExposure) -> f64 {
@@ -548,12 +558,10 @@ pub(crate) fn target_exposure(bins: &[u32; 256], a: AdaptiveExposure) -> f64 {
     let mut prefix: f64 = 0.0;
     let mut sum: f64 = 0.0;
     let mut retained: f64 = 0.0;
-    for (i, &count) in bins.iter().enumerate() {
+    for (i, &count) in (0_u16..).zip(bins) {
         let weight = ((prefix + f64::from(count)).min(high) - prefix.max(low)).max(0.0);
         let center = f64::from(a.log_range[0])
-            + (f64::from(u16::try_from(i).unwrap()) + 0.5)
-                * f64::from(a.log_range[1] - a.log_range[0])
-                / 256.0;
+            + (f64::from(i) + 0.5) * f64::from(a.log_range[1] - a.log_range[0]) / 256.0;
         sum += weight * center;
         retained += weight;
         prefix += f64::from(count);

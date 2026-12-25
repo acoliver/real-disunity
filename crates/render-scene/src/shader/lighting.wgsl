@@ -62,6 +62,15 @@ fn fresnel_schlick(cosine: f32, f0: vec3<f32>) -> vec3<f32> {
     return rd_fresnel_schlick(cosine, f0);
 }
 
+// Godot's direct-light GGX Fresnel (scene_forward_lights_inc.glsl, light_compute):
+// f90 = clamp(dot(f0, vec3(50.0 * 0.33)), metallic, 1.0), F = f0 + (f90 - f0) * (1 - cos)^5.
+// Only the Burley and Lambert shadings use it; 50.0 * 0.33 is 16.5.
+fn scene_godot_fresnel(cosine: f32, f0: vec3<f32>, metalness: f32) -> vec3<f32> {
+    let f90 = clamp(dot(f0, vec3<f32>(16.5)), metalness, 1.0);
+    let t = clamp(1.0 - cosine, 0.0, 1.0);
+    return f0 + (vec3<f32>(f90) - f0) * t * t * t * t * t;
+}
+
 // Prepared E/pi polynomial, shared by all material passes in native Z-up space.
 fn scene_diffuse_environment(normal: vec3<f32>, ground: vec3<f32>, sky: vec3<f32>) -> vec3<f32> {
     if frame.lighting_options.x == 0.0 {
@@ -98,6 +107,10 @@ fn scene_surface_lighting(world_position: vec3<f32>, normal: vec3<f32>, albedo: 
         SceneSurfaceVisibility(raw, raw, direct_sunlight_visibility(raw), 1.0));
 }
 fn scene_surface_lighting_with_visibility(world_position: vec3<f32>, normal: vec3<f32>, albedo: vec3<f32>, properties: vec3<f32>, dielectric_f0: vec3<f32>, visibility: SceneSurfaceVisibility) -> SceneSurfaceLight {
+    return scene_surface_lighting_with_model(world_position, normal, albedo, properties, dielectric_f0, visibility, SCENE_DIFFUSE_STANDARD);
+}
+// Sun and ambient light for a material with its own diffuse model.
+fn scene_surface_lighting_with_model(world_position: vec3<f32>, normal: vec3<f32>, albedo: vec3<f32>, properties: vec3<f32>, dielectric_f0: vec3<f32>, visibility: SceneSurfaceVisibility, diffuse_model: u32) -> SceneSurfaceLight {
     if frame.grading.y != 0.0 { return SceneSurfaceLight(albedo, albedo, vec3<f32>(0.0), vec3<f32>(0.0), albedo, vec3<f32>(0.0), vec3<f32>(0.0)); }
     let roughness_in = properties.x;
     let metalness = properties.y;
@@ -112,10 +125,15 @@ fn scene_surface_lighting_with_visibility(world_position: vec3<f32>, normal: vec
     let view_dot_half = clamp(dot(view, half_vector), 0.0, 1.0);
     let f0 = scene_material_f0(albedo, metalness, dielectric_f0);
     let fresnel = fresnel_schlick(view_dot_half, f0);
-    let specular = scene_specular_brdf(vec4<f32>(normal_dot_view, normal_dot_light, normal_dot_half, view_dot_half), roughness, fresnel);
+    // Standard keeps its Fresnel for the specular lobe; the Godot shadings take Godot's f90.
+    var specular_fresnel = fresnel;
+    if diffuse_model != SCENE_DIFFUSE_STANDARD {
+        specular_fresnel = scene_godot_fresnel(view_dot_half, f0, metalness);
+    }
+    let specular = scene_specular_brdf(vec4<f32>(normal_dot_view, normal_dot_light, normal_dot_half, view_dot_half), roughness, specular_fresnel);
     // Metals have no diffuse lobe; their absorbed light does not re-emerge.
     let diffuse_colour = albedo * (1.0 - metalness);
-    let diffuse = scene_direct_diffuse_brdf(diffuse_colour, fresnel);
+    let diffuse = scene_direct_diffuse(diffuse_colour, fresnel, diffuse_model, vec4<f32>(normal_dot_view, normal_dot_light, view_dot_half, clamp(roughness_in, 0.0, 1.0)));
     let shadow = visibility.diffuse;
     let ao = scene_ao(ambient_occlusion, world_position, normal_dot_light, scene_surface_ambient_visibility(world_position, normal, visibility.ambient));
     var environment_roughness = roughness;
@@ -260,6 +278,56 @@ fn scene_direct_diffuse_brdf(diffuse_colour: vec3<f32>, fresnel: vec3<f32>) -> v
 fn scene_specular_brdf(dots: vec4<f32>, roughness: f32, fresnel: vec3<f32>) -> vec3<f32> {
     return fresnel * scene_distribution_ggx(dots.z, roughness)
         * rd_visibility(dots.x, dots.y, roughness, SCENE_SPECULAR_VISIBILITY);
+}
+
+// Diffuse models a material can select; the uniform carries the choice as a flag.
+const SCENE_DIFFUSE_STANDARD: u32 = 0u;
+const SCENE_DIFFUSE_BURLEY: u32 = 1u;
+const SCENE_DIFFUSE_LAMBERT: u32 = 2u;
+
+// Godot diffuse_burley, its default: Burley's (Disney) diffuse with no Fresnel weight.
+// `terms` is (N.V, N.L, L.H, perceptual roughness), clamped as Godot clamps them.
+fn scene_burley_brdf(diffuse_colour: vec3<f32>, terms: vec4<f32>) -> vec3<f32> {
+    if SCENE_DIRECT_DIFFUSE != 0u { return diffuse_colour; }
+    let fd90_minus_1 = 2.0 * terms.z * terms.z * terms.w - 0.5;
+    let fd_v = 1.0 + fd90_minus_1 * pow(1.0 - terms.x, 5.0);
+    let fd_l = 1.0 + fd90_minus_1 * pow(1.0 - terms.y, 5.0);
+    return diffuse_colour * (fd_v * fd_l / PI);
+}
+
+// The direct diffuse lobe of a material's diffuse model.
+fn scene_direct_diffuse(diffuse_colour: vec3<f32>, fresnel: vec3<f32>, model: u32, terms: vec4<f32>) -> vec3<f32> {
+    if model == SCENE_DIFFUSE_BURLEY { return scene_burley_brdf(diffuse_colour, terms); }
+    if model == SCENE_DIFFUSE_LAMBERT { return scene_lambert_brdf(diffuse_colour); }
+    return scene_direct_diffuse_brdf(diffuse_colour, fresnel);
+}
+
+// Godot diffuse_lambert: the diffuse lobe carries no Fresnel weight.
+fn scene_lambert_brdf(diffuse_colour: vec3<f32>) -> vec3<f32> {
+    if SCENE_DIRECT_DIFFUSE != 0u { return diffuse_colour; }
+    return diffuse_colour / PI;
+}
+// Sun and ambient diffuse for specular_disabled materials: no GGX, disk highlight or
+// environment reflection, so SSR forward publications keep their zero defaults.
+fn scene_lambert_lighting(world_position: vec3<f32>, normal: vec3<f32>, albedo: vec3<f32>,
+    properties: vec3<f32>, visibility: SceneSurfaceVisibility) -> SceneSurfaceLight {
+    if frame.grading.y != 0.0 { return SceneSurfaceLight(albedo, albedo, vec3<f32>(0.0), vec3<f32>(0.0), albedo, vec3<f32>(0.0), vec3<f32>(0.0)); }
+    let lambert_light = rd_toward_light(frame.sun_direction.xyz, false);
+    let lambert_no_l = clamp(dot(normal, lambert_light), 0.0, 1.0);
+    let lambert_colour = albedo * (1.0 - properties.y);
+    let lambert_occlusion = properties.z;
+    let lambert_ao = scene_ao(lambert_occlusion, world_position, lambert_no_l,
+        scene_surface_ambient_visibility(world_position, normal, visibility.ambient));
+    var lambert_diffuse_ao = 1.0;
+    if SCENE_SPECULAR_OCCLUSION != 0u { lambert_diffuse_ao = lambert_ao; }
+    let lambert_brdf = scene_lambert_brdf(lambert_colour);
+    let lambert_direct = lambert_brdf * lambert_diffuse_ao * frame.sun_irradiance.rgb * lambert_no_l * visibility.diffuse;
+    let lambert_irradiance = scene_diffuse_environment(normal, frame.ambient_ground.rgb, frame.ambient_sky.rgb);
+    var lambert_ambient = lambert_irradiance * lambert_colour * lambert_occlusion * scene_screen_ao(world_position);
+    if SCENE_SPECULAR_OCCLUSION != 0u { lambert_ambient = lambert_irradiance * lambert_colour * lambert_ao; }
+    let lambert_radiance = lambert_direct + lambert_ambient;
+    return SceneSurfaceLight(lambert_radiance, lambert_radiance, vec3<f32>(0.0),
+        lambert_direct, lambert_ambient, vec3<f32>(0.0), vec3<f32>(0.0));
 }
 
 // Environment coordinates are shared by forward shading and receiver publication.

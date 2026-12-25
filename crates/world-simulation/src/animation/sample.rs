@@ -8,18 +8,18 @@ use crate::LocalTransform;
 impl Curve {
     /// The curve's value at `time`: the first key's value before it, the last key's after it,
     /// and between two keys the cubic Hermite segment their values and slopes define.
-    pub(super) fn sample(&self, time: f64) -> f64 {
+    pub(super) fn sample(&self, time: f64) -> Option<f64> {
         let keys = &self.keys;
-        let first = keys.first().expect("validated curves have keys");
-        let last = keys.last().expect("validated curves have keys");
+        let first = keys.first()?;
+        let last = keys.last()?;
         if time <= f64::from(first.time) {
-            return f64::from(first.value);
+            return Some(f64::from(first.value));
         }
         if time >= f64::from(last.time) {
-            return f64::from(last.value);
+            return Some(f64::from(last.value));
         }
         let right = keys.partition_point(|key| f64::from(key.time) <= time);
-        segment(&keys[right - 1], &keys[right], time)
+        Some(segment(&keys[right - 1], &keys[right], time))
     }
 }
 
@@ -120,16 +120,19 @@ fn sampled_channels<const N: usize>(
     curves: &[Option<Curve>; N],
     time: f64,
     current: [f32; N],
-) -> [f64; N] {
-    std::array::from_fn(|i| {
-        curves[i]
-            .as_ref()
-            .map_or_else(|| f64::from(current[i]), |curve| curve.sample(time))
-    })
+) -> Option<[f64; N]> {
+    let mut sampled = current.map(f64::from);
+    for (index, curve) in curves.iter().enumerate() {
+        if let Some(curve) = curve {
+            sampled[index] = curve.sample(time)?;
+        }
+    }
+    Some(sampled)
 }
 
-fn vector(curves: &[Option<Curve>; 3], time: f64, current: Vec3) -> Vec3 {
-    DVec3::from_array(sampled_channels(curves, time, current.to_array())).as_vec3()
+fn vector(curves: &[Option<Curve>; 3], time: f64, current: Vec3) -> Option<Vec3> {
+    sampled_channels(curves, time, current.to_array())
+        .map(|sampled| DVec3::from_array(sampled).as_vec3())
 }
 
 /// The normalized quaternion the authored channels and current rotation give at `time`.
@@ -143,7 +146,7 @@ fn rotation(curves: &[Option<Curve>; 4], time: f64, current: Quat) -> Option<Qua
         return Some(current);
     }
     let current = current.to_array();
-    let sampled = sampled_channels(curves, time, current);
+    let sampled = sampled_channels(curves, time, current)?;
     let (animated_sq, unanimated_sq) =
         curves
             .iter()
@@ -202,9 +205,15 @@ impl AnimationClip {
 pub(super) fn apply(target: &CurveTarget, time: f64, value: &mut LocalTransform) -> bool {
     match target {
         CurveTarget::Translation(curves) => {
-            value.translation = vector(curves, time, value.translation);
+            let Some(translation) = vector(curves, time, value.translation) else {
+                return false;
+            };
+            value.translation = translation;
         }
-        CurveTarget::Scale(curves) => value.scale = vector(curves, time, value.scale),
+        CurveTarget::Scale(curves) => match vector(curves, time, value.scale) {
+            Some(scale) => value.scale = scale,
+            None => return false,
+        },
         CurveTarget::Rotation(curves) => match rotation(curves, time, value.rotation) {
             Some(rotation) => value.rotation = rotation,
             None => return false,

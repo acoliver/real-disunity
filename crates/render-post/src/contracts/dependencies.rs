@@ -1,7 +1,7 @@
 //! Diagnostic conflicts for the existing ordered executor. No scheduling or reduction.
 use super::{AccessMode, AllocationKey, CompiledOperations, RasterId, TextureRange};
 use rustc_hash::FxHashMap;
-use std::{collections::BTreeSet, fmt::Write, ops::Range};
+use std::{collections::BTreeSet, ops::Range};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Hazard {
@@ -36,23 +36,31 @@ impl DependencyGraph {
     /// state and cannot validate leases. It does not show undeclared external reads
     /// or shader side effects.
     pub fn to_dot(&self) -> String {
-        let mut dot = String::from("digraph operations {\n");
-        for (index, id) in self.operations.iter().enumerate() {
+        Dot(self).to_string()
+    }
+}
+
+struct Dot<'a>(&'a DependencyGraph);
+
+impl std::fmt::Display for Dot<'_> {
+    fn fmt(&self, dot: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let graph = self.0;
+        dot.write_str("digraph operations {\n")?;
+        for (index, id) in graph.operations.iter().enumerate() {
             let label = format!("{}[{}] #{}", id.stage.name, id.stage.level, id.occurrence);
-            writeln!(dot, "  n{index} [label={label:?}];").unwrap();
+            writeln!(dot, "  n{index} [label={label:?}];")?;
         }
-        if self.trailing_reads {
+        if graph.trailing_reads {
             writeln!(
                 dot,
                 "  n{} [label=\"trailing reads\"];",
-                self.operations.len()
-            )
-            .unwrap();
+                graph.operations.len()
+            )?;
         }
-        for (a, b) in self.order() {
-            writeln!(dot, "  n{a} -> n{b} [style=dashed];").unwrap();
+        for (a, b) in graph.order() {
+            writeln!(dot, "  n{a} -> n{b} [style=dashed];")?;
         }
-        for edge in &self.hazards {
+        for edge in &graph.hazards {
             writeln!(
                 dot,
                 "  n{} -> n{} [label=\"{:?} {}@{}\"];",
@@ -61,11 +69,9 @@ impl DependencyGraph {
                 edge.kind,
                 edge.allocation.id(),
                 edge.allocation.generation()
-            )
-            .unwrap();
+            )?;
         }
-        dot.push_str("}\n");
-        dot
+        dot.write_str("}\n")
     }
 }
 

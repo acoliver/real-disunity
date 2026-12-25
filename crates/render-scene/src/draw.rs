@@ -43,8 +43,7 @@ use worldrunner_render_gpu::resource::upload_buffer;
 mod admission;
 mod append;
 pub use append::PreparedAppend;
-pub use append::PreparedMeshReplacement;
-pub use append::PreparedTextureReplacement;
+pub use append::PreparedReplacements;
 pub use append::ResourceBase;
 mod resource_storage;
 pub use resource_storage::ResourceAllocations;
@@ -76,6 +75,7 @@ pub use local_lights::LocalLightFrameStatistics;
 mod descriptors;
 pub use descriptors::validate_object_placement;
 mod dynamic;
+mod game_inputs;
 mod lent_meshes;
 mod lod_material;
 mod mesh_arena;
@@ -192,6 +192,9 @@ pub enum DrawError {
         /// Smaller of the buffer and storage binding limits.
         limit: u64,
     },
+    /// A replacement names a handle outside its table, or one handle twice.
+    #[error("{0}")]
+    Replacement(#[source] worldrunner_render_plan::SceneValidationError),
     /// The device refused to create a buffer or texture of a scene upload, almost always because
     /// it is out of memory.
     #[error("the device could not allocate {bytes} bytes for {label}: {reason}")]
@@ -681,46 +684,6 @@ impl SceneGpu {
     /// Returns the route's resident resource store, if one has been registered.
     pub fn declared_resources(&self) -> Option<&crate::compositor::GameResources> {
         self.declared_resources.as_ref()
-    }
-
-    /// Carries declared route state across a retained resource edit without re-registering a
-    /// second store for the same resident route.
-    pub fn retain_declared_route_from(&mut self, previous: &Self) -> Result<(), DrawError> {
-        self.declared_resources
-            .clone_from(&previous.declared_resources);
-        if let Some(programs) = &previous.declared_programs {
-            self.set_game_material_programs(programs)?;
-        }
-        let slot = previous.deferred_slot();
-        self.set_deferred_route_with_slot(previous.declared_route.clone(), slot);
-        Ok(())
-    }
-
-    pub fn set_game_material_programs(
-        &mut self,
-        programs: &crate::object::GameMaterialPrograms,
-    ) -> Result<(), DrawError> {
-        let materials = programs
-            .iter()
-            .flat_map(|(_, program)| program.materials.keys().copied())
-            .collect();
-        if self.instances.declared_materials_have_foliage(&materials) {
-            return Err(crate::object::prepared::GameProgramError::EngineFoliage.into());
-        }
-        self.objects
-            .set_game_programs(programs, &self.device, &self.census)?;
-        self.instances.set_declared_object_ids(&materials);
-        self.instances
-            .set_game_displacements(programs.iter().flat_map(|(_, program)| {
-                program
-                    .materials
-                    .keys()
-                    .map(|&material| (material, program.caster_displacement))
-            }));
-        self.declared_programs
-            .get_or_insert_with(|| programs.clone())
-            .clone_from(programs);
-        Ok(())
     }
 
     /// How far the vertices of `material` may move from rest, which widens its caster bounds.

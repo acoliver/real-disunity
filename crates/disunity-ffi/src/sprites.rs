@@ -71,6 +71,7 @@ pub unsafe extern "C" fn disunity_sprite_create(
         ComponentDesc::Sprite(SpriteRenderer::default()),
     ) {
         Ok(id) => {
+            // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
             unsafe { *output = id };
             DisunityResult::ok()
         }
@@ -88,6 +89,7 @@ pub unsafe extern "C" fn disunity_sprite_write(
     if value.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller contract makes `value` accessible, and the null validation rejects an absent record.
     let v = unsafe { *value };
     if [
         v.present,
@@ -155,6 +157,7 @@ pub unsafe extern "C" fn disunity_sprite_read(
             return Err("component is not a sprite renderer".into());
         };
         let v = encode(r);
+        // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
         unsafe { *output = v };
         Ok(())
     })
@@ -181,6 +184,7 @@ pub unsafe extern "C" fn disunity_sprite_bounds(
         };
         let (min, max) = s.native.sprite_world_box(component.object, r)?;
         // Bounds remain in the same native coordinates as managed transforms.
+        // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
         unsafe {
             *output = DisunityBounds {
                 min_x: min.x,
@@ -202,6 +206,7 @@ pub unsafe extern "C" fn disunity_sprite_validate(value: *const DisunitySprite) 
     if value.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller contract makes `value` accessible, and the null validation rejects an absent record.
     let v = unsafe { *value };
     match content(&v).and_then(Sprite::validate) {
         Ok(()) => DisunityResult::ok(),
@@ -280,6 +285,7 @@ pub(crate) fn encode(r: &SpriteRenderer) -> DisunitySprite {
 /// Value is readable and writable for one sprite record.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn disunity_sprite_register(value: *mut DisunitySprite) -> DisunityResult {
+    // SAFETY: The caller contract makes `value` accessible, and the null validation rejects an absent record.
     let valid = unsafe { disunity_sprite_validate(value) };
     if valid.code != 0 {
         return valid;
@@ -288,6 +294,7 @@ pub unsafe extern "C" fn disunity_sprite_register(value: *mut DisunitySprite) ->
         Ok(identity) => identity,
         Err(e) => return crate::abi::translate_error(None, &e.into()),
     };
+    // SAFETY: The caller contract makes `value` accessible, and the null validation rejects an absent record.
     unsafe {
         (*value).identity = identity;
     }
@@ -308,6 +315,7 @@ pub unsafe extern "C" fn disunity_camera_create(
     }
     match create(world, object, ComponentDesc::Camera(Default::default())) {
         Ok(id) => {
+            // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
             unsafe {
                 *output = id;
             }

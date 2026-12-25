@@ -11,12 +11,10 @@ pub struct TerrainHeightBounds {
 
 impl TerrainHeightBounds {
     pub fn new(terrain: &SceneTerrain) -> Self {
-        let root = TerrainChunk::root(
-            terrain,
-            terrain.streaming_policy().expect("streaming policy"),
-        );
+        let policy = terrain.streaming_policy().expect("streaming policy");
+        let root = TerrainChunk::root(terrain, policy);
         let mut nodes = Vec::new();
-        build(terrain, root, &mut nodes);
+        build(terrain, root, policy.minimum_leaf_texels(), &mut nodes);
         nodes.sort_unstable_by_key(|(node, _)| *node);
         Self {
             nodes: nodes.into_boxed_slice(),
@@ -54,13 +52,13 @@ fn union(a: [i32; 2], b: [i32; 2]) -> [i32; 2] {
 fn build(
     terrain: &SceneTerrain,
     node: TerrainChunk,
+    minimum_leaf_texels: u32,
     nodes: &mut Vec<(TerrainChunk, [i32; 2])>,
 ) -> [i32; 2] {
     let mut range = [i32::MAX, i32::MIN];
-    if let Some(children) = node.children(terrain.streaming_policy().unwrap().minimum_leaf_texels())
-    {
+    if let Some(children) = node.children(minimum_leaf_texels) {
         for child in children {
-            range = union(range, build(terrain, child, nodes));
+            range = union(range, build(terrain, child, minimum_leaf_texels, nodes));
         }
     } else {
         let columns = terrain.columns() as usize;

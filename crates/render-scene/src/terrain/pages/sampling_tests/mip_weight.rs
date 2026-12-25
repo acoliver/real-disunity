@@ -80,6 +80,16 @@ fn terrain_pages_gpu_single_level_filter_matches_two_level_mix() {
                 .map(move |x| [x, 1.0 - x * 0.6, world, world])
         })
         .collect();
+    assert_filter_matches(device, &authority, &cache, &points);
+    assert_fractional_levels_differ(device, &authority, &cache, &points);
+}
+
+fn assert_filter_matches(
+    device: &wgpu::Device,
+    authority: &SubmissionAuthority,
+    cache: &ResidentPages,
+    points: &[[f32; 4]],
+) {
     for normals in [false, true] {
         let mode = harness::Mode {
             work: false,
@@ -89,15 +99,22 @@ fn terrain_pages_gpu_single_level_filter_matches_two_level_mix() {
             extent: [1.0; 2],
         };
         let leaves = [PageKey::ROOT];
-        let current = harness::sample_with(device, &authority, &cache, &leaves, &points, mode);
-        let reference =
-            harness::sample_two_level(device, &authority, &cache, &leaves, &points, mode);
+        let current = harness::sample_with(device, authority, cache, &leaves, points, mode);
+        let reference = harness::sample_two_level(device, authority, cache, &leaves, points, mode);
         if normals {
             assert_normals_close(&current, &reference);
         } else {
             assert_eq!(current, reference, "colour bytes");
         }
     }
+}
+
+fn assert_fractional_levels_differ(
+    device: &wgpu::Device,
+    authority: &SubmissionAuthority,
+    cache: &ResidentPages,
+    points: &[[f32; 4]],
+) {
     // The fractional footprints really blend distinct levels, so a wrong skip would show.
     let mode = harness::Mode {
         work: false,
@@ -106,11 +123,11 @@ fn terrain_pages_gpu_single_level_filter_matches_two_level_mix() {
         baseline: false,
         extent: [1.0; 2],
     };
-    let blended = harness::sample_with(device, &authority, &cache, &[PageKey::ROOT], &points, mode);
+    let blended = harness::sample_with(device, authority, cache, &[PageKey::ROOT], points, mode);
     let level_zero = harness::sample_with(
         device,
-        &authority,
-        &cache,
+        authority,
+        cache,
         &[PageKey::ROOT],
         &points
             .iter()

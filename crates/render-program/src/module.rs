@@ -77,6 +77,25 @@ pub struct StageModule {
     pub kind: StageKind,
 }
 
+/// Scalar kind of one located vertex input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VertexInputKind {
+    Float,
+    Sint,
+    Uint,
+}
+
+/// One user-provided vertex entry-point input after Naga validation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VertexInput {
+    /// Source argument or structure-member name, when available.
+    pub name: Option<String>,
+    /// Shader input location.
+    pub location: u32,
+    /// Scalar kind before vertex fetch conversion.
+    pub kind: VertexInputKind,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ModuleError {
     #[error("naga cannot parse the module: {0}")]
@@ -281,6 +300,30 @@ impl StageProgram {
         }
     }
 
+    /// Returns located user inputs for a validated vertex entry point.
+    #[must_use]
+    pub fn vertex_inputs(&self) -> Vec<VertexInput> {
+        if self.module.kind != StageKind::Vertex {
+            return Vec::new();
+        }
+        let Some(entry) = self.parsed.module.entry_points.iter().find(|entry| {
+            entry.name == self.module.entry_point && entry.stage == naga::ShaderStage::Vertex
+        }) else {
+            return Vec::new();
+        };
+        let mut inputs = Vec::new();
+        for argument in &entry.function.arguments {
+            Self::append_vertex_input(
+                &self.parsed.module,
+                argument.ty,
+                argument.binding.as_ref(),
+                argument.name.clone(),
+                &mut inputs,
+            );
+        }
+        inputs
+    }
+
     #[must_use]
     pub fn module(&self) -> &StageModule {
         &self.module
@@ -289,6 +332,60 @@ impl StageProgram {
     #[must_use]
     pub fn declarations(&self) -> &StageDeclarations {
         &self.declarations
+    }
+
+    fn append_vertex_input(
+        module: &naga::Module,
+        ty: naga::Handle<naga::Type>,
+        binding: Option<&naga::Binding>,
+        name: Option<String>,
+        output: &mut Vec<VertexInput>,
+    ) {
+        if let Some(naga::Binding::Location { location, .. }) = binding {
+            if let Some(kind) = Self::vertex_shape(module, ty) {
+                output.push(VertexInput {
+                    name,
+                    location: *location,
+                    kind,
+                });
+            }
+            return;
+        }
+        if binding.is_some() {
+            return;
+        }
+        if let naga::TypeInner::Struct { members, .. } = &module.types[ty].inner {
+            for member in members {
+                Self::append_vertex_input(
+                    module,
+                    member.ty,
+                    member.binding.as_ref(),
+                    member.name.clone(),
+                    output,
+                );
+            }
+        }
+    }
+
+    fn vertex_shape(
+        module: &naga::Module,
+        ty: naga::Handle<naga::Type>,
+    ) -> Option<VertexInputKind> {
+        match module.types[ty].inner {
+            naga::TypeInner::Scalar(scalar) | naga::TypeInner::Vector { scalar, .. } => {
+                Self::vertex_input_kind(scalar.kind)
+            }
+            _ => None,
+        }
+    }
+
+    fn vertex_input_kind(kind: naga::ScalarKind) -> Option<VertexInputKind> {
+        match kind {
+            naga::ScalarKind::Float => Some(VertexInputKind::Float),
+            naga::ScalarKind::Sint => Some(VertexInputKind::Sint),
+            naga::ScalarKind::Uint => Some(VertexInputKind::Uint),
+            _ => None,
+        }
     }
 
     /// A hash of the source, entry point, stage and overrides, which identifies the stage of a
@@ -587,3 +684,6 @@ fn parse_spirv(words: &[u32]) -> Result<naga::Module, ModuleError> {
     naga::front::spv::parse_u8_slice(&bytes, &options)
         .map_err(|error| ModuleError::Parse(error.to_string()))
 }
+
+#[cfg(test)]
+mod vertex_input_tests;

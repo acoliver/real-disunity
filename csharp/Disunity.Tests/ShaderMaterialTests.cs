@@ -243,10 +243,7 @@ internal static class ShaderMaterialTests
         };
         foreach (var (member, call) in calls) NotSupported(call, member, $"Shader.{member}");
         var space = default(LocalKeywordSpace);
-        NotSupported(() => _ = space.keywords, "keywords", "LocalKeywordSpace.keywords");
-        NotSupported(() => _ = space.keywordNames, "keywordNames", "LocalKeywordSpace.keywordNames");
-        NotSupported(() => _ = space.keywordCount, "keywordCount", "LocalKeywordSpace.keywordCount");
-        NotSupported(() => space.FindKeyword("x"), "FindKeyword", "LocalKeywordSpace.FindKeyword");
+        Ensure(space.keywords.Length == 0 && space.keywordNames.Length == 0 && space.keywordCount == 0 && !space.FindKeyword("x").isValid, "a default keyword space is empty");
         Ensure(space == default && space.Equals(default(LocalKeywordSpace)) && !(space != default) && space.Equals((object)default(LocalKeywordSpace)) && space.GetHashCode() == 0, "a default keyword space equals itself");
     }
 

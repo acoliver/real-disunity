@@ -5,7 +5,7 @@ mod common;
 pub use base::shader;
 #[path = "named.rs"]
 mod named;
-pub use named::named_shader;
+pub use named::named_shader_with_keywords;
 #[path = "tagged.rs"]
 mod tagged;
 pub use tagged::tagged_shader;

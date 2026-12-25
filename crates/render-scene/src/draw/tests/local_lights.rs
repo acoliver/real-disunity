@@ -41,6 +41,17 @@ fn dark_scene(
     objects: Vec<SceneObject>,
     lights: SceneLocalLights,
 ) -> RenderScene {
+    dark_scene_with(&material(alpha, false), quad(), objects, lights)
+}
+
+/// The dark scene of `dark_scene`, with the material and mesh of the lit
+/// surface named explicitly.
+fn dark_scene_with(
+    surface: &SceneMaterial,
+    mesh: SceneMesh,
+    objects: Vec<SceneObject>,
+    lights: SceneLocalLights,
+) -> RenderScene {
     let black = SceneColor {
         red: 0,
         green: 0,
@@ -57,9 +68,8 @@ fn dark_scene(
         ground_irradiance_micro: 0,
     };
     RenderScene::new(SceneParts {
-        resources: SceneResources::new(vec![white_texture()], vec![material(alpha, false)])
-            .unwrap(),
-        geometry: SceneGeometry::new(vec![quad()], objects).unwrap(),
+        resources: SceneResources::new(vec![white_texture()], vec![*surface]).unwrap(),
+        geometry: SceneGeometry::new(vec![mesh], objects).unwrap(),
         terrain: None,
         effects: Some(SceneEffects::new(parts).unwrap()),
     })
@@ -243,7 +253,11 @@ fn resident_light_set_changes_colour_and_can_be_cleared() {
     assert_eq!(capture(&mut gpu), [0; 3]);
 }
 
+mod burley;
+mod lambert;
+mod lambert_diffuse;
 mod linear_hdr;
+mod material_specular;
 mod room;
 
 mod diagnostics;

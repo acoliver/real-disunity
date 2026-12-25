@@ -84,10 +84,10 @@ pub fn generate_world_with_hash(
     let spacing = terrain_spacing(request, width, depth);
 
     let heights = generate_macro_elevation(request, width, depth, sample_count);
-    let climate = generate_climate(request, width, depth, &heights);
-    let material_indices = classify_surfaces(request, width, depth, spacing, &heights, &climate);
-    let biome_definitions = profile_biome_definitions(&request.profile);
-    let biome_regions = generate_biome_regions(request, width, depth, &heights, &climate);
+    let climate = generate_climate(request, width, depth, &heights)?;
+    let material_indices = classify_surfaces(request, width, depth, spacing, &heights, &climate)?;
+    let biome_definitions = profile_biome_definitions(&request.profile)?;
+    let biome_regions = generate_biome_regions(request, width, depth, &heights, &climate)?;
     let environment_instances =
         place_environment(request, width, depth, spacing, &heights, &material_indices)?;
 
@@ -104,7 +104,7 @@ pub fn generate_world_with_hash(
             depth_samples: depth,
             sample_spacing_millimeters: spacing,
             heights_millimeters: heights,
-            material_palette: profile_material_palette(&request.profile),
+            material_palette: profile_material_palette(&request.profile)?,
             material_indices,
         },
         biome_definitions,
@@ -152,18 +152,8 @@ fn sample_count(width: u32, depth: u32) -> Result<usize, GenerationError> {
 }
 
 fn terrain_spacing(request: &WorldGenerationRequest, width: u32, depth: u32) -> u32 {
-    let east_spacing = request
-        .dimensions
-        .width_meters
-        .saturating_mul(1_000)
-        .checked_div(width - 1)
-        .unwrap_or(1);
-    let north_spacing = request
-        .dimensions
-        .depth_meters
-        .saturating_mul(1_000)
-        .checked_div(depth - 1)
-        .unwrap_or(1);
+    let east_spacing = request.dimensions.width_meters.saturating_mul(1_000) / (width - 1);
+    let north_spacing = request.dimensions.depth_meters.saturating_mul(1_000) / (depth - 1);
     east_spacing.min(north_spacing).max(1)
 }
 
@@ -214,13 +204,13 @@ fn generate_climate(
     width: u32,
     depth: u32,
     heights: &[i32],
-) -> Vec<ClimateSample> {
+) -> Result<Vec<ClimateSample>, GenerationError> {
     let mut climate = Vec::with_capacity(heights.len());
     for north in 0..depth {
         let latitude = i64::from(north) * i64::from(u16::MAX) / i64::from(depth - 1);
         let equator_heat = i64::from(u16::MAX) - (latitude * 2 - i64::from(u16::MAX)).abs();
         for east in 0..width {
-            let index = index(width, east, north);
+            let index = index(width, east, north)?;
             let moisture_noise = hash_u64(request.seed.0, "climate-moisture", &[east, north]);
             let temperature_noise = hash_u64(request.seed.0, "climate-temperature", &[east, north]);
             let moisture = (moisture_noise >> 48) as u16;
@@ -230,11 +220,14 @@ fn generate_climate(
                 (equator_heat + variation - elevation_penalty).clamp(0, i64::from(u16::MAX));
             climate.push(ClimateSample {
                 moisture,
-                temperature: u16::try_from(temperature).expect("temperature is clamped to u16"),
+                temperature: {
+                    let [low, high, ..] = temperature.to_le_bytes();
+                    u16::from_le_bytes([low, high])
+                },
             });
         }
     }
-    climate
+    Ok(climate)
 }
 
 fn classify_surfaces(
@@ -244,17 +237,17 @@ fn classify_surfaces(
     spacing: u32,
     heights: &[i32],
     climate: &[ClimateSample],
-) -> Vec<u16> {
+) -> Result<Vec<u16>, GenerationError> {
     let sea_level = request.parameters.sea_level_millimeters;
     let amplitude =
         i32::try_from(request.parameters.elevation_amplitude_millimeters).unwrap_or(i32::MAX);
     let mut materials = Vec::with_capacity(heights.len());
     for north in 0..depth {
         for east in 0..width {
-            let sample_index = index(width, east, north);
+            let sample_index = index(width, east, north)?;
             let height = heights[sample_index];
-            let east_neighbor = heights[index(width, (east + 1).min(width - 1), north)];
-            let north_neighbor = heights[index(width, east, (north + 1).min(depth - 1))];
+            let east_neighbor = heights[index(width, (east + 1).min(width - 1), north)?];
+            let north_neighbor = heights[index(width, east, (north + 1).min(depth - 1))?];
             let slope = height
                 .abs_diff(east_neighbor)
                 .max(height.abs_diff(north_neighbor));
@@ -269,7 +262,7 @@ fn classify_surfaces(
             materials.push(material);
         }
     }
-    materials
+    Ok(materials)
 }
 
 fn generate_biome_regions(
@@ -278,16 +271,16 @@ fn generate_biome_regions(
     depth: u32,
     heights: &[i32],
     climate: &[ClimateSample],
-) -> Vec<BiomeRegion> {
+) -> Result<Vec<BiomeRegion>, GenerationError> {
     let world_width_mm = u64::from(request.dimensions.width_meters) * 1_000;
     let world_depth_mm = u64::from(request.dimensions.depth_meters) * 1_000;
     let radius = (world_width_mm.min(world_depth_mm) / u64::from(BIOME_GRID)).max(1);
-    let mut regions = Vec::with_capacity(usize::try_from(BIOME_GRID * BIOME_GRID).unwrap_or(64));
+    let mut regions = Vec::new();
     for north_cell in 0..BIOME_GRID {
         for east_cell in 0..BIOME_GRID {
             let east_sample = east_cell * (width - 1) / (BIOME_GRID - 1);
             let north_sample = north_cell * (depth - 1) / (BIOME_GRID - 1);
-            let sample = index(width, east_sample, north_sample);
+            let sample = index(width, east_sample, north_sample)?;
             let biomes = &request.profile.biomes;
             let coastal_max_height = i64::from(request.parameters.sea_level_millimeters)
                 + biomes.coastal_max_height_above_sea_millimeters;
@@ -309,17 +302,17 @@ fn generate_biome_regions(
                     east_cell,
                     BIOME_GRID,
                     world_width_mm,
-                ),
+                )?,
                 center_north_millimeters: centered_millimeters(
                     north_cell,
                     BIOME_GRID,
                     world_depth_mm,
-                ),
+                )?,
                 radius_millimeters: radius,
             });
         }
     }
-    regions
+    Ok(regions)
 }
 
 fn place_environment(
@@ -346,10 +339,10 @@ fn place_environment(
             &[low_u32(candidate), high_u32(candidate)],
         ) % world_depth_mm;
         let east_sample = u32::try_from((east_mm / u64::from(spacing)).min(u64::from(width - 1)))
-            .expect("sample coordinate is bounded by u32 terrain width");
+            .map_err(|_| GenerationError::TerrainTooLarge)?;
         let north_sample = u32::try_from((north_mm / u64::from(spacing)).min(u64::from(depth - 1)))
-            .expect("sample coordinate is bounded by u32 terrain depth");
-        let sample = index(width, east_sample, north_sample);
+            .map_err(|_| GenerationError::TerrainTooLarge)?;
+        let sample = index(width, east_sample, north_sample)?;
         if materials[sample] == 0 {
             continue;
         }
@@ -368,11 +361,11 @@ fn place_environment(
             .ok_or(GenerationError::TerrainTooLarge)?;
         instances.push(EnvironmentInstance {
             instance_id,
-            asset_id: logical_id(&choice.asset),
+            asset_id: logical_id(&choice.asset)?,
             position: WorldPosition {
-                east_meters: millimeters_to_centered_meters(east_mm, world_width_mm),
+                east_meters: millimeters_to_centered_meters(east_mm, world_width_mm)?,
                 elevation_meters: f64::from(heights[sample]) / 1_000.0,
-                north_meters: millimeters_to_centered_meters(north_mm, world_depth_mm),
+                north_meters: millimeters_to_centered_meters(north_mm, world_depth_mm)?,
             },
             orientation: rotation::from_draw(random),
             placement: EnvironmentPlacement::BoundsGrounded,
@@ -432,8 +425,7 @@ fn choose_prop(
         &placement.grass
     };
     let scale = family.base_scale_millionths
-        + u32::try_from((random >> 32) % u64::from(family.scale_jitter_modulus))
-            .expect("scale jitter draw is bounded by the modulus");
+        + low_u32((random >> 32) % u64::from(family.scale_jitter_modulus));
     Some(PropChoice {
         asset: family.asset_id.clone(),
         scale,
@@ -507,25 +499,31 @@ fn hash_u64(seed: u64, domain: &str, coordinates: &[u32]) -> u64 {
     for coordinate in coordinates {
         hasher.update(&coordinate.to_le_bytes());
     }
-    u64::from_le_bytes(
-        hasher.finalize().as_bytes()[..8]
-            .try_into()
-            .expect("BLAKE3 output has eight bytes"),
-    )
+    let digest = hasher.finalize();
+    let bytes = digest.as_bytes();
+    u64::from_le_bytes([
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+    ])
 }
 
-fn profile_biome_definitions(profile: &GenerationProfile) -> Vec<BiomeDefinition> {
+fn profile_biome_definitions(
+    profile: &GenerationProfile,
+) -> Result<Vec<BiomeDefinition>, GenerationError> {
     let biomes = &profile.biomes;
     [&biomes.coastal, &biomes.temperate, &biomes.highland]
         .into_iter()
-        .map(|choice| BiomeDefinition {
-            definition_id: choice.definition_id,
-            biome_asset_id: logical_id(&choice.biome_asset_id),
+        .map(|choice| {
+            Ok(BiomeDefinition {
+                definition_id: choice.definition_id,
+                biome_asset_id: logical_id(&choice.biome_asset_id)?,
+            })
         })
         .collect()
 }
 
-fn profile_material_palette(profile: &GenerationProfile) -> Vec<TerrainMaterialSlot> {
+fn profile_material_palette(
+    profile: &GenerationProfile,
+) -> Result<Vec<TerrainMaterialSlot>, GenerationError> {
     profile
         .surfaces
         .materials
@@ -536,63 +534,64 @@ fn profile_material_palette(profile: &GenerationProfile) -> Vec<TerrainMaterialS
         .collect()
 }
 
-fn terrain_material(value: &str, uv_scale_millimeters: u32) -> TerrainMaterialSlot {
-    TerrainMaterialSlot {
-        material_id: logical_id(value),
+fn terrain_material(
+    value: &str,
+    uv_scale_millimeters: u32,
+) -> Result<TerrainMaterialSlot, GenerationError> {
+    Ok(TerrainMaterialSlot {
+        material_id: logical_id(value)?,
         uv_scale_millimeters,
-    }
+    })
 }
 
-fn logical_id(value: &str) -> LogicalAssetId {
-    LogicalAssetId::new(value).expect("built-in logical asset IDs are valid")
+fn logical_id(value: &str) -> Result<LogicalAssetId, GenerationError> {
+    LogicalAssetId::new(value).map_err(|error| GenerationError::InvalidProfile(error.to_string()))
 }
 
-fn centered_millimeters(cell: u32, cells: u32, extent: u64) -> i64 {
+fn centered_millimeters(cell: u32, cells: u32, extent: u64) -> Result<i64, GenerationError> {
     let numerator = u64::from(cell)
         .saturating_mul(2)
         .saturating_add(1)
         .saturating_mul(extent);
     let coordinate = numerator / (u64::from(cells) * 2);
-    i64::try_from(coordinate).unwrap_or(i64::MAX) - i64::try_from(extent / 2).unwrap_or(i64::MAX)
+    let coordinate = i64::try_from(coordinate).map_err(|_| GenerationError::DimensionsTooLarge)?;
+    let center = i64::try_from(extent / 2).map_err(|_| GenerationError::DimensionsTooLarge)?;
+    coordinate
+        .checked_sub(center)
+        .ok_or(GenerationError::DimensionsTooLarge)
 }
 
-fn millimeters_to_centered_meters(value: u64, extent: u64) -> f64 {
-    let fallback = if value < extent / 2 {
-        i32::MIN
-    } else {
-        i32::MAX
-    };
-    let centered = i32::try_from(
-        i64::try_from(value).unwrap_or(i64::MAX) - i64::try_from(extent / 2).unwrap_or(i64::MAX),
-    )
-    .unwrap_or(fallback);
-    f64::from(centered) / 1_000.0
+fn millimeters_to_centered_meters(value: u64, extent: u64) -> Result<f64, GenerationError> {
+    let value = i64::try_from(value).map_err(|_| GenerationError::DimensionsTooLarge)?;
+    let center = i64::try_from(extent / 2).map_err(|_| GenerationError::DimensionsTooLarge)?;
+    let centered = value
+        .checked_sub(center)
+        .ok_or(GenerationError::DimensionsTooLarge)?;
+    let centered = centered.clamp(i64::from(i32::MIN), i64::from(i32::MAX));
+    let centered = i32::try_from(centered).map_err(|_| GenerationError::DimensionsTooLarge)?;
+    Ok(f64::from(centered) / 1_000.0)
 }
 
-fn index(width: u32, east: u32, north: u32) -> usize {
+fn index(width: u32, east: u32, north: u32) -> Result<usize, GenerationError> {
     usize::try_from(u64::from(north) * u64::from(width) + u64::from(east))
-        .expect("validated terrain sample index fits in usize")
+        .map_err(|_| GenerationError::TerrainTooLarge)
 }
 
 fn clamp_i32(value: i64) -> i32 {
-    i32::try_from(value.clamp(i64::from(i32::MIN), i64::from(i32::MAX)))
-        .expect("value was clamped to i32")
+    let [a, b, c, d, ..] = value
+        .clamp(i64::from(i32::MIN), i64::from(i32::MAX))
+        .to_le_bytes();
+    i32::from_le_bytes([a, b, c, d])
 }
 
 fn low_u32(value: u64) -> u32 {
-    u32::from_le_bytes(
-        value.to_le_bytes()[..4]
-            .try_into()
-            .expect("u64 has four low bytes"),
-    )
+    let [a, b, c, d, ..] = value.to_le_bytes();
+    u32::from_le_bytes([a, b, c, d])
 }
 
 fn high_u32(value: u64) -> u32 {
-    u32::from_le_bytes(
-        value.to_le_bytes()[4..]
-            .try_into()
-            .expect("u64 has four high bytes"),
-    )
+    let [.., e, f, g, h] = value.to_le_bytes();
+    u32::from_le_bytes([e, f, g, h])
 }
 
 #[derive(Clone, Copy)]

@@ -45,7 +45,7 @@ impl PairPositioning {
 fn parse_pair(data: &[u8]) -> Option<gpos::PairAdjustment<'_>> {
     match gpos::PositioningSubtable::parse(data, 2)? {
         gpos::PositioningSubtable::Pair(pair) => Some(pair),
-        _ => unreachable!("type 2 parses only PairPos"),
+        _ => None,
     }
 }
 
@@ -58,39 +58,38 @@ pub(super) struct ScaledPairs<'a> {
 }
 
 impl ScaledPairs<'_> {
-    pub(super) fn x_advance(self, first: u16, second: u16) -> f32 {
-        self.units(GlyphId(first), GlyphId(second)) * self.pixels_per_unit
+    pub(super) fn x_advance(self, first: u16, second: u16) -> Result<f32, UiError> {
+        Ok(self.units(GlyphId(first), GlyphId(second))? * self.pixels_per_unit)
     }
 
-    fn units(self, first: GlyphId, second: GlyphId) -> f32 {
+    fn units(self, first: GlyphId, second: GlyphId) -> Result<f32, UiError> {
         if let Some(subtables) = &self.positioning.subtables {
-            let data = self
-                .gpos
-                .expect("GPOS present when subtables were resolved");
+            let data = self.gpos.ok_or(UiError::InvalidFont)?;
             let mut matched_lookup = None;
             let mut advance = 0.;
             for subtable in subtables.iter() {
                 if matched_lookup == Some(subtable.lookup) {
                     continue;
                 }
-                let pair = parse_pair(&data[subtable.offset as usize..])
-                    .expect("PairPos validated at registration");
+                let offset = usize::try_from(subtable.offset).map_err(|_| UiError::InvalidFont)?;
+                let pair = parse_pair(data.get(offset..).ok_or(UiError::InvalidFont)?)
+                    .ok_or(UiError::InvalidFont)?;
                 if let Some(value) = pair_advance(pair, first, second) {
                     advance += f32::from(value);
                     // A matching zero advance also stops this lookup's subtable search.
                     matched_lookup = Some(subtable.lookup);
                 }
             }
-            advance
+            Ok(advance)
         } else {
-            self.kern.map_or(0., |kern| {
+            Ok(self.kern.map_or(0., |kern| {
                 kern.subtables
                     .into_iter()
                     .filter(|t| t.horizontal && !t.variable && !t.has_state_machine)
                     .filter_map(|t| t.glyphs_kerning(first, second))
                     .map(f32::from)
                     .sum()
-            })
+            }))
         }
     }
 }

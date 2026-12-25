@@ -130,6 +130,7 @@ pub unsafe extern "C" fn disunity_presentation_prepare_profile(
         return DisunityResult::invalid_argument();
     }
     read(world, |s| {
+        // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
         unsafe { *output = s.prepare_profile.unwrap_or_default().record };
         Ok(())
     })

@@ -130,7 +130,10 @@ impl FontBook {
         self.fonts.get(&id).cloned().ok_or(UiError::MissingFont(id))
     }
     pub fn cache_stats(&self) -> TextCacheStats {
-        self.cache.lock().expect("text cache lock").stats
+        self.cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .stats
     }
     /// Measures full metric content without constructing or caching a glyph atlas.
     pub fn measure(&self, run: &TextRun, size: Vec2) -> Result<TextMeasurement, UiError> {
@@ -159,9 +162,10 @@ impl FontBook {
         if raster.padding >= self.limits.max_atlas_side {
             return Err(UiError::AtlasLimit);
         }
+        // Layout builds before changing cache state, so a poisoned cache remains usable.
         self.cache
             .lock()
-            .expect("text cache lock")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .layout(run, size, raster, self.limits, || {
                 super::text::layout(font, run, size, self.limits, raster)
             })

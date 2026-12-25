@@ -6,42 +6,46 @@ use crate::{
 pub(super) mod reference;
 use reference::Image;
 
+fn fixture_value(size: [i32; 2], x: i32, y: i32, pattern: u32) -> f64 {
+    match pattern {
+        0 => 0.375,
+        1 => {
+            if x < size[0] / 2 {
+                0.125
+            } else {
+                0.875
+            }
+        }
+        2 => {
+            if x < y + (size[0] - size[1]) / 2 {
+                0.125
+            } else {
+                0.875
+            }
+        }
+        4 => f64::from((x + y) % 2),
+        5 => {
+            if x * size[1] < y * size[0] {
+                0.125
+            } else {
+                0.875
+            }
+        }
+        _ => {
+            if (x + y) % 2 == 0 {
+                0.125
+            } else {
+                0.875
+            }
+        }
+    }
+}
+
 pub(super) fn fixture(size: [i32; 2], pattern: u32) -> Image {
     let mut pixels = Vec::new();
     for y in 0..size[1] {
         for x in 0..size[0] {
-            let v = match pattern {
-                0 => 0.375,
-                1 => {
-                    if x < size[0] / 2 {
-                        0.125
-                    } else {
-                        0.875
-                    }
-                }
-                2 => {
-                    if x < y + (size[0] - size[1]) / 2 {
-                        0.125
-                    } else {
-                        0.875
-                    }
-                }
-                4 => f64::from((x + y) % 2),
-                5 => {
-                    if x * size[1] < y * size[0] {
-                        0.125
-                    } else {
-                        0.875
-                    }
-                }
-                _ => {
-                    if (x + y) % 2 == 0 {
-                        0.125
-                    } else {
-                        0.875
-                    }
-                }
-            };
+            let v = fixture_value(size, x, y, pattern);
             pixels.push([v, v * 0.5, 1.0 - v, 0.75]);
         }
     }

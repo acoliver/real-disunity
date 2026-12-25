@@ -75,7 +75,7 @@ impl GameScripts {
         permanents: &Permanents,
     ) -> Result<Restored, ScriptError> {
         self.instructions().store(0, Ordering::Relaxed);
-        let sources = self.loader().lock().expect("loader").sources();
+        let sources = crate::error::lock(self.loader(), "loader")?.sources();
         restore_all(self.lua(), self.debug(), snapshot, &sources, permanents)
             .map_err(|error| refused(format!("cannot restore: {error}")))
     }

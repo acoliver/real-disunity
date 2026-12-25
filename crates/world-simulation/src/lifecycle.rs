@@ -167,9 +167,9 @@ impl Lifecycle {
     }
 
     /// Records that the script's `Start` was issued.
-    pub(crate) fn mark_started(&mut self, script: ComponentHandle) {
+    pub(crate) fn mark_started(&mut self, script: ComponentHandle) -> Result<(), WorldError> {
         self.edit_script(script, |state| state.start = StartState::Started)
-            .expect("ready script");
+            .ok_or(WorldError::NotScript)
     }
 
     /// Gives a registered script the per-frame messages it defines.
@@ -332,7 +332,7 @@ impl World {
         self.lifecycle
             .scripts
             .get_mut(&script)
-            .expect("validated script")
+            .ok_or(WorldError::NotScript)?
             .enabled = enabled;
         if changed {
             self.note_managed_change(object, crate::managed_revisions::ReadKind::Enabled);
@@ -357,30 +357,7 @@ impl World {
             if self.is_unpublished(object) || self.lifetime.objects.contains(&object) {
                 continue;
             }
-            let active = self.active_in_hierarchy(object).expect("live hierarchy");
-            for script in self.object_scripts(object) {
-                let (woke, changed) = self
-                    .lifecycle
-                    .edit_script(script, |state| state.refresh(active))
-                    .expect("registered script");
-                if woke {
-                    awake.push(LifecycleWork {
-                        script,
-                        message: ScriptMessage::Awake,
-                    });
-                }
-                if !active {
-                    self.coroutines.cancel_script(script);
-                }
-                if let Some(eligible) = changed {
-                    let message = if eligible {
-                        ScriptMessage::OnEnable
-                    } else {
-                        ScriptMessage::OnDisable
-                    };
-                    transitions.push(LifecycleWork { script, message });
-                }
-            }
+            self.refresh_object_lifecycle(object, &mut awake, &mut transitions);
         }
         self.lifecycle
             .sort_for_delivery(&mut awake, |work| work.script);
@@ -388,6 +365,42 @@ impl World {
             .sort_for_delivery(&mut transitions, |work| work.script);
         awake.extend(transitions);
         self.lifecycle.mutations.insert(mutation.sequence, awake);
+    }
+
+    fn refresh_object_lifecycle(
+        &mut self,
+        object: ObjectHandle,
+        awake: &mut Vec<LifecycleWork>,
+        transitions: &mut Vec<LifecycleWork>,
+    ) {
+        let Ok(active) = self.active_in_hierarchy(object) else {
+            return;
+        };
+        for script in self.object_scripts(object) {
+            let Some((woke, changed)) = self
+                .lifecycle
+                .edit_script(script, |state| state.refresh(active))
+            else {
+                continue;
+            };
+            if woke {
+                awake.push(LifecycleWork {
+                    script,
+                    message: ScriptMessage::Awake,
+                });
+            }
+            if !active {
+                self.coroutines.cancel_script(script);
+            }
+            if let Some(eligible) = changed {
+                let message = if eligible {
+                    ScriptMessage::OnEnable
+                } else {
+                    ScriptMessage::OnDisable
+                };
+                transitions.push(LifecycleWork { script, message });
+            }
+        }
     }
 
     /// The object's registered, unretired scripts, in no delivery order. Reading the object's own

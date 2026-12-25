@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Disunity.Hosting;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 /// <summary>Shaders a player's plans reference: built once under their name, shared by every reference, found by
 /// <c>Shader.Find</c>, accepted by <c>new Material</c>, loadable through Resources, and left null when they did not
@@ -36,14 +37,15 @@ internal static class PlayerShaderTests
             AShaderThatDidNotPlanFailsNamingTheCause();
             ADisagreeingDeclarationKeepsTheFirstAndNotesIt();
             APlanWhosePassCountDisagreesWithItsNamesIsRefused();
+            KeywordSpaceCarriesDeclaredNamesAndSupportsMaterialKeywords();
         });
         ScenePlansBuildTheirShaders();
     }
 
-    private static JsonObject Declared(string name, int queue, string[] passNames, int subshaders) => new()
+    private static JsonObject Declared(string name, int queue, string[] passNames, int subshaders, string[]? keywordNames = null) => new()
     {
         ["type"] = "Shader", ["name"] = name, ["render_queue"] = queue, ["pass_count"] = passNames.Length,
-        ["pass_names"] = new JsonArray(passNames.Select(pass => (JsonNode)pass).ToArray()), ["subshader_count"] = subshaders, ["tags"] = new JsonArray(), ["fallback"] = "",
+        ["pass_names"] = new JsonArray(passNames.Select(pass => (JsonNode)pass).ToArray()), ["keyword_names"] = new JsonArray((keywordNames ?? ["FOG", "ALPHA"]).Select(keyword => (JsonNode)keyword).ToArray()), ["subshader_count"] = subshaders, ["tags"] = new JsonArray(), ["fallback"] = "",
     };
 
     private static JsonObject WithTag(JsonObject shader, string tag, string value)
@@ -64,7 +66,7 @@ internal static class PlayerShaderTests
         File.WriteAllText(Path.Combine(directory, "holder.json"), """{"first":{"$asset":0},"second":{"$asset":0},"failed":null}""");
         var assets = new JsonArray
         {
-            Declared(Lit, 3000, ["Forward", "Shadow"], 1),
+            Declared(Lit, 3000, ["Forward", "Shadow"], 1, ["FOG", "ALPHA"]),
             new JsonObject { ["type"] = "UnplannedShader", ["error"] = "shader object 3 of resources.assets: the declarations are truncated" },
             new JsonObject
             {
@@ -76,7 +78,7 @@ internal static class PlayerShaderTests
             Declared(Lit, 3500, ["Forward", "Shadow"], 1),
             Declared(Lit, 3000, ["Forward", "Shadow", "Meta"], 1),
             Declared(Lit, 3000, ["Forward", "Shadow"], 1),
-            Declared(Lit, 3000, ["Forward", "Depth"], 1),
+            Declared(Lit, 3000, ["Forward", "Depth"], 1, ["DEPTH_ONLY"]),
             Inconsistent(),
         };
         string[] paths = ["shaders/lit", "shaders/broken", "config/holder", "shaders/clash", "shaders/sprites", "shaders/queue", "shaders/passes", "shaders/same", "shaders/renamed", "shaders/inconsistent"];
@@ -127,6 +129,7 @@ internal static class PlayerShaderTests
         var differences = DisunityHost.Resources!.Differences;
         Expect.That(differences.Count == 4 && differences.All(line => line.Contains("first stays")), $"each disagreeing declaration is noted once and an agreeing one is not, got {string.Join("; ", differences)}");
         Expect.That(differences.Any(line => line.Contains("Forward, Depth")), "a declaration that differs only in a pass name is noted with the names it declares");
+        Expect.That(differences.Any(line => line.Contains("keywords (DEPTH_ONLY)")), "a keyword disagreement is noted with its names");
         var material = new Material(first);
         Expect.That(material.FindPass("Depth") == -1 && material.GetPassName(1) == "Shadow", "the first declaration's pass names stay");
         Expect.That(differences.Any(line => line.Contains("queue 3500")) && differences.Any(line => line.Contains("3 passes")) && differences.Any(line => line.Contains("queue 2000")), "the notes name the declared values");
@@ -139,6 +142,33 @@ internal static class PlayerShaderTests
         Expect.That(error.Message.Contains("3 passes") && error.Message.Contains("names 2"), $"the failure names both numbers, got {error.Message}");
         Expect.That(Shader.Find("Test/PlayerShaders/Inconsistent") is null, "a refused declaration registers nothing");
         Console.WriteLine("PASS: a shader plan whose pass count disagrees with its pass names is refused");
+    }
+
+    private static void KeywordSpaceCarriesDeclaredNamesAndSupportsMaterialKeywords()
+    {
+        var shader = Resources.Load<Shader>("shaders/lit")!;
+        var space = shader.keywordSpace;
+        var names = space.keywordNames;
+        Expect.That(names.SequenceEqual(["FOG", "ALPHA"]), $"keyword names retain order, got {string.Join(",", names)}");
+        Expect.That(space.keywordCount == 2 && space.keywords.Select(keyword => keyword.name).SequenceEqual(names), "keyword count and values follow declaration order");
+        Expect.That(space.FindKeyword("ALPHA").isValid && !space.FindKeyword("MISSING").isValid, "FindKeyword recognizes only declared names");
+        names[0] = "changed";
+        Expect.That(space.keywordNames[0] == "FOG", "keywordNames returns a copy");
+        var material = new Material(shader);
+        var keyword = space.FindKeyword("FOG");
+        material.EnableKeyword(ref keyword);
+        Expect.That(material.IsKeywordEnabled(ref keyword), "a found keyword enables on a material");
+        Expect.That(space == shader.keywordSpace, "spaces for the same shader compare equal");
+        Expect.That(space != default && !space.Equals(default(LocalKeywordSpace)), "a declared space differs from a default one");
+        var twin = DisunityHost.DeclareShader("Test/PlayerShaders/KeywordTwin", new ShaderDeclaration(2000, 1, 1, KeywordNames: ["FOG", "ALPHA"]), _ => { });
+        Expect.That(twin.keywordSpace.keywordNames.SequenceEqual(space.keywordNames) && twin.keywordSpace != space, "spaces of two shaders with the same keywords differ");
+        var notes = new List<string>();
+        DisunityHost.DeclareShader(twin.name, new ShaderDeclaration(2000, 1, 1, KeywordNames: ["ALPHA", "FOG"]), notes.Add);
+        Expect.That(notes.Count == 1 && notes[0].Contains("keywords (ALPHA, FOG)"), $"a declaration that differs only in keyword order is noted, got {string.Join("; ", notes)}");
+        Expect.That(twin.keywordSpace.keywordNames.SequenceEqual(["FOG", "ALPHA"]), "the first declaration's keywords stay");
+        var unknown = DisunityHost.RegisterShader("Test/PlayerShaders/UnknownKeywords");
+        var error = Expect.Catch<NotSupportedException>(() => _ = unknown.keywordSpace, "unknown shader keywords");
+        Expect.That(error.Message.Contains("Test/PlayerShaders/UnknownKeywords"), $"the error names its shader, got {error.Message}");
     }
 
     private static string ScenePlan() => new JsonObject

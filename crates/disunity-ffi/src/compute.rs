@@ -149,6 +149,7 @@ pub unsafe extern "C" fn disunity_compute_shader_create(
     if desc.is_null() || output.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The null check and caller contract guarantee `desc` is readable for one record.
     let desc = unsafe { *desc };
     if desc.kernel_count > MAX_KERNELS
         || (desc.kernel_count > 0 && kernels.is_null())
@@ -161,14 +162,17 @@ pub unsafe extern "C" fn disunity_compute_shader_create(
     let kernels: &[DisunityComputeKernel] = if desc.kernel_count == 0 {
         &[]
     } else {
+        // SAFETY: The caller provides the kernel records; checks above reject null for nonzero count and cap the length.
         unsafe { std::slice::from_raw_parts(kernels, desc.kernel_count as usize) }
     };
     mutate(world, |s| {
+        // SAFETY: The caller provides `text_length` readable bytes; checks above reject null and cap the length.
         let bytes = unsafe { std::slice::from_raw_parts(text, text_length as usize) };
         let blob = std::str::from_utf8(bytes).map_err(|_| "names must be UTF-8")?;
         let id = s
             .native
             .create_compute_shader(build_shader(&desc, blob, kernels)?)?;
+        // SAFETY: The null check and caller contract guarantee `output` is writable for one u64.
         unsafe { *output = id.to_bits() };
         Ok(())
     })
@@ -201,6 +205,7 @@ pub unsafe extern "C" fn disunity_compute_shader_read(
     if info.is_null() || kernels.is_null() != text.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The null check and caller contract guarantee `info` is readable for one record.
     let capacity = unsafe { *info };
     mutate(world, |s| {
         let held = s.native.compute_shader(shader_id(shader))?;
@@ -231,11 +236,14 @@ pub unsafe extern "C" fn disunity_compute_shader_read(
             {
                 return Err("the kernel or text capacity is too small".into());
             }
+            // SAFETY: The caller provides the capacities read from `info`; the capacity check above
+            // covers both arrays, and the source vectors remain alive for the copies.
             unsafe {
                 std::ptr::copy_nonoverlapping(records.as_ptr(), kernels, records.len());
                 std::ptr::copy_nonoverlapping(blob.as_ptr(), text, blob.len());
             }
         }
+        // SAFETY: The null check and caller contract guarantee `info` is writable for one record.
         unsafe { *info = reported };
         Ok(())
     })
@@ -271,11 +279,13 @@ pub unsafe extern "C" fn disunity_compute_buffer_create(
     if desc.is_null() || output.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The null check and caller contract guarantee `desc` is readable for one record.
     let desc = unsafe { *desc };
     mutate(world, |s| {
         let id = s
             .native
             .create_compute_buffer(desc.count, desc.stride, desc.kind)?;
+        // SAFETY: The null check and caller contract guarantee `output` is writable for one u64.
         unsafe { *output = id.to_bits() };
         Ok(())
     })
@@ -306,6 +316,7 @@ pub unsafe extern "C" fn disunity_compute_buffer_info(
         let held = s
             .native
             .compute_buffer(ComputeBufferId::from_bits(buffer))?;
+        // SAFETY: The null check and caller contract guarantee `output` is writable for one record.
         unsafe {
             *output = DisunityComputeBufferInfo {
                 count: held.count,
@@ -341,6 +352,7 @@ pub unsafe extern "C" fn disunity_compute_buffer_write(
     let bytes: &[u8] = if length == 0 {
         &[]
     } else {
+        // SAFETY: The caller provides `length` readable bytes; the check above rejects null for nonzero length.
         unsafe { std::slice::from_raw_parts(data, length as usize) }
     };
     mutate(world, |s| {
@@ -379,6 +391,8 @@ pub unsafe extern "C" fn disunity_compute_buffer_read(
             .filter(|&end| end <= held.contents.len())
             .ok_or("the range lies outside the compute buffer")?;
         if length > 0 {
+            // SAFETY: The range check establishes `length` initialized source bytes. The caller contract
+            // provides `length` writable bytes at `output`, and the null check covers nonzero lengths.
             unsafe {
                 std::ptr::copy_nonoverlapping(
                     held.contents[start..end].as_ptr(),
@@ -429,6 +443,7 @@ pub unsafe extern "C" fn disunity_compute_float_write(
     value: f32,
 ) -> DisunityResult {
     set_value(world, shader, kernel, || {
+        // SAFETY: The caller provides `length` readable bytes at `name`; `text` checks null and bounds it.
         Ok(PropertyValue::Float(unsafe { text(name, length) }?, value))
     })
 }
@@ -447,6 +462,7 @@ pub unsafe extern "C" fn disunity_compute_int_write(
     value: i32,
 ) -> DisunityResult {
     set_value(world, shader, kernel, || {
+        // SAFETY: The caller provides `length` readable bytes at `name`; `text` checks null and bounds it.
         Ok(PropertyValue::Int(unsafe { text(name, length) }?, value))
     })
 }
@@ -469,8 +485,10 @@ pub unsafe extern "C" fn disunity_compute_vector_write(
             return Err("a vector needs 4 floats".into());
         }
         let mut vector = [0.0; 4];
+        // SAFETY: The null check and caller contract guarantee `values` points to four readable floats.
         unsafe { std::ptr::copy_nonoverlapping(values, vector.as_mut_ptr(), vector.len()) };
         Ok(PropertyValue::Vector(
+            // SAFETY: The caller provides `length` readable bytes at `name`; `text` checks null and bounds it.
             unsafe { text(name, length) }?,
             vector,
         ))
@@ -495,8 +513,10 @@ pub unsafe extern "C" fn disunity_compute_matrix_write(
             return Err("a matrix needs 16 floats".into());
         }
         let mut matrix = [0.0; 16];
+        // SAFETY: The null check and caller contract guarantee `values` points to sixteen readable floats.
         unsafe { std::ptr::copy_nonoverlapping(values, matrix.as_mut_ptr(), matrix.len()) };
         Ok(PropertyValue::Matrix(
+            // SAFETY: The caller provides `length` readable bytes at `name`; `text` checks null and bounds it.
             unsafe { text(name, length) }?,
             matrix,
         ))
@@ -521,8 +541,10 @@ pub unsafe extern "C" fn disunity_compute_texture_write(
         if slot.is_null() {
             return Err("a texture needs a slot record".into());
         }
+        // SAFETY: The null check and caller contract guarantee `slot` is readable for one record.
         let slot = unsafe { *slot };
         Ok(PropertyValue::Texture(
+            // SAFETY: The caller provides `length` readable bytes at `name`; `text` checks null and bounds it.
             unsafe { text(name, length) }?,
             TextureSlot {
                 texture: texture_ref(slot.kind, slot.texture)?,
@@ -550,10 +572,14 @@ pub unsafe extern "C" fn disunity_compute_texture_global_write(
     if lengths.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The null check and caller contract guarantee `lengths` is readable for one record.
     let lengths = unsafe { *lengths };
     set_value(world, shader, kernel, || {
+        // SAFETY: The caller provides the concatenated names described by `lengths`; `text` checks null and bounds the first slice.
         let name = unsafe { text(names, lengths.name_length) }?;
         let rest = names.wrapping_add(lengths.name_length as usize);
+        // SAFETY: The caller provides the concatenated names described by `lengths`; the prior name length
+        // advances within that buffer and `text` checks null and bounds the second slice.
         let global = unsafe { text(rest, lengths.global_length) }?;
         Ok(PropertyValue::Texture(
             name,
@@ -579,6 +605,7 @@ pub unsafe extern "C" fn disunity_compute_buffer_bind(
     buffer: u64,
 ) -> DisunityResult {
     mutate(world, |s| {
+        // SAFETY: The caller provides `length` readable bytes at `name`; `text` checks null and bounds it.
         let name = unsafe { text(name, length) }?;
         s.native.bind_compute_buffer(
             shader_id(shader),

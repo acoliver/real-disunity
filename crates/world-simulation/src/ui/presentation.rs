@@ -106,9 +106,13 @@ impl UiDraw {
         if !self.gamma.is_finite() || self.gamma <= 0.0 {
             return Err(super::UiError::InvalidGamma);
         }
-        if let UiDrawKind::BackBuffer(blur) = self.kind {
-            blur.validate()?;
-        }
+        self.validate_stream_rules()?;
+        self.validate_back_buffer_rules()?;
+        self.validate_texture_pairing()?;
+        self.validate_distance_field()
+    }
+
+    fn validate_stream_rules(&self) -> Result<(), super::UiError> {
         if matches!(self.kind, UiDrawKind::StreamImage(_))
             && (self.texture.is_some()
                 || self.material.is_some()
@@ -118,6 +122,13 @@ impl UiDraw {
                 || self.distance_field.is_some())
         {
             return Err(super::UiError::InvalidImage);
+        }
+        Ok(())
+    }
+
+    fn validate_back_buffer_rules(&self) -> Result<(), super::UiError> {
+        if let UiDrawKind::BackBuffer(blur) = self.kind {
+            blur.validate()?;
         }
         if matches!(
             self.kind,
@@ -129,6 +140,10 @@ impl UiDraw {
         if let Some(owner) = self.canvas_camera {
             owner.validate()?;
         }
+        Ok(())
+    }
+
+    fn validate_texture_pairing(&self) -> Result<(), super::UiError> {
         let paired = matches!(
             (self.kind, self.texture),
             (_, None)
@@ -142,18 +157,23 @@ impl UiDraw {
                     Some(UiTexture::Image(_) | UiTexture::Target(_))
                 )
         );
-        if !paired {
+        if paired {
+            Ok(())
+        } else {
+            Err(super::UiError::InvalidTextEffect)
+        }
+    }
+
+    fn validate_distance_field(&self) -> Result<(), super::UiError> {
+        let Some(style) = self.distance_field else {
+            return Ok(());
+        };
+        style.validate()?;
+        let coverage = matches!(self.texture, Some(UiTexture::Coverage(_)));
+        if self.kind != UiDrawKind::Text || !coverage || self.triangle_uv.is_some() {
             return Err(super::UiError::InvalidTextEffect);
         }
-        if let Some(style) = self.distance_field {
-            style.validate()?;
-            let coverage = matches!(self.texture, Some(UiTexture::Coverage(_)));
-            if self.kind != UiDrawKind::Text || !coverage || self.triangle_uv.is_some() {
-                return Err(super::UiError::InvalidTextEffect);
-            }
-            validate_distance_mapping(self.corners, self.uv_rect)?;
-        }
-        Ok(())
+        validate_distance_mapping(self.corners, self.uv_rect)
     }
 }
 
@@ -197,53 +217,10 @@ impl UiPresentation {
     pub fn append(&mut self, mut other: Self) -> Result<(), super::UiError> {
         self.validate_streams()?;
         other.validate_streams()?;
-        for (id, incoming) in &other.streams {
-            if self
-                .streams
-                .get(id)
-                .is_some_and(|current| current != incoming)
-            {
-                return Err(super::UiError::ConflictingStreamFrame);
-            }
-        }
-        let vertices: usize = self
-            .draws
-            .iter()
-            .chain(&other.draws)
-            .map(|d| if d.triangle_uv.is_some() { 3 } else { 6 })
-            .sum();
-        if vertices > super::annotations::MAX_ANNOTATION_VERTICES {
-            return Err(super::UiError::AnnotationLimit);
-        }
-        let offset = if other.coverage.is_empty() {
-            0
-        } else {
-            self.coverage
-                .last_key_value()
-                .map_or(Some(0), |(id, _)| id.checked_add(1))
-                .ok_or(super::UiError::AtlasLimit)?
-        };
-        if other
-            .coverage
-            .keys()
-            .any(|id| id.checked_add(offset).is_none())
-        {
-            return Err(super::UiError::AtlasLimit);
-        }
-        for draw in &mut other.draws {
-            if draw.kind == UiDrawKind::Text {
-                draw.texture = draw
-                    .texture
-                    .map(|texture| match texture {
-                        UiTexture::Coverage(id) => id
-                            .checked_add(offset)
-                            .map(UiTexture::Coverage)
-                            .ok_or(super::UiError::AtlasLimit),
-                        other => Ok(other),
-                    })
-                    .transpose()?;
-            }
-        }
+        check_stream_conflicts(self, &other)?;
+        check_vertex_limit(self, &other)?;
+        let offset = coverage_offset(self, &other)?;
+        remap_coverage(&mut other, offset)?;
         self.coverage.extend(
             other
                 .coverage
@@ -367,6 +344,78 @@ impl UiPresentation {
             }
         }
     }
+}
+
+fn check_stream_conflicts(
+    current: &UiPresentation,
+    incoming: &UiPresentation,
+) -> Result<(), super::UiError> {
+    for (id, frame) in &incoming.streams {
+        if current
+            .streams
+            .get(id)
+            .is_some_and(|existing| existing != frame)
+        {
+            return Err(super::UiError::ConflictingStreamFrame);
+        }
+    }
+    Ok(())
+}
+
+fn check_vertex_limit(
+    current: &UiPresentation,
+    incoming: &UiPresentation,
+) -> Result<(), super::UiError> {
+    let vertices: usize = current
+        .draws
+        .iter()
+        .chain(&incoming.draws)
+        .map(|draw| if draw.triangle_uv.is_some() { 3 } else { 6 })
+        .sum();
+    if vertices > super::annotations::MAX_ANNOTATION_VERTICES {
+        return Err(super::UiError::AnnotationLimit);
+    }
+    Ok(())
+}
+
+fn coverage_offset(
+    current: &UiPresentation,
+    incoming: &UiPresentation,
+) -> Result<u64, super::UiError> {
+    if incoming.coverage.is_empty() {
+        return Ok(0);
+    }
+    current
+        .coverage
+        .last_key_value()
+        .map_or(Some(0), |(id, _)| id.checked_add(1))
+        .ok_or(super::UiError::AtlasLimit)
+}
+
+fn remap_coverage(other: &mut UiPresentation, offset: u64) -> Result<(), super::UiError> {
+    if other
+        .coverage
+        .keys()
+        .any(|id| id.checked_add(offset).is_none())
+    {
+        return Err(super::UiError::AtlasLimit);
+    }
+    for draw in &mut other.draws {
+        if draw.kind != UiDrawKind::Text {
+            continue;
+        }
+        draw.texture = draw
+            .texture
+            .map(|texture| match texture {
+                UiTexture::Coverage(id) => id
+                    .checked_add(offset)
+                    .map(UiTexture::Coverage)
+                    .ok_or(super::UiError::AtlasLimit),
+                other => Ok(other),
+            })
+            .transpose()?;
+    }
+    Ok(())
 }
 
 /// Splits four corner colours into a draw's `color` and `corner_colors`. Uniform colours

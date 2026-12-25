@@ -37,9 +37,9 @@ impl Hasher for PlanHasher {
     fn write(&mut self, bytes: &[u8]) {
         let mut words = bytes.chunks_exact(8);
         for word in words.by_ref() {
-            self.fold(u64::from_le_bytes(
-                word.try_into().expect("an eight byte chunk"),
-            ));
+            let mut bytes = [0; 8];
+            bytes.copy_from_slice(word);
+            self.fold(u64::from_le_bytes(bytes));
         }
         let tail = words.remainder();
         if !tail.is_empty() {

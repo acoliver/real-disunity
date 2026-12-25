@@ -68,9 +68,9 @@ impl UiDrawList<'_> {
     /// until the matching `pop_modifier`. Colour and alpha are inherited unchanged.
     /// Placements and colour modifiers share one stack and its depth limit.
     pub fn push_placement(&mut self, placement: UiPlacement) -> Result<(), UiError> {
-        let current = *self.top();
+        let current = self.top();
         let placement = current.placement.compose(placement)?;
-        if self.stack.len() >= self.limits.max_stack_depth {
+        if self.stack.len() + 1 >= self.limits.max_stack_depth {
             return Err(UiError::StackLimit);
         }
         self.stack.push(StackEntry {
@@ -79,8 +79,8 @@ impl UiDrawList<'_> {
         });
         Ok(())
     }
-    fn top(&self) -> &StackEntry {
-        self.stack.last().expect("root modifier")
+    fn top(&self) -> StackEntry {
+        self.stack.last().copied().unwrap_or(self.root_modifier)
     }
     pub(super) fn is_placement_hidden(&self) -> bool {
         self.top().placement.is_hidden()
@@ -94,13 +94,13 @@ impl UiDrawList<'_> {
         Ok(())
     }
     /// Draws skip hidden placements through `hidden` before building quads.
-    pub(super) fn place_points(&self, points: [Vec2; 4]) -> [Vec2; 4] {
+    pub(super) fn place_points(&self, points: [Vec2; 4]) -> Result<[Vec2; 4], UiError> {
         let placement = self.top().placement;
-        points.map(|p| {
-            placement
-                .point(p)
-                .expect("hidden draws are skipped before quads are built")
-        })
+        let mut placed = [Vec2::ZERO; 4];
+        for (index, point) in points.into_iter().enumerate() {
+            placed[index] = placement.point(point).ok_or(UiError::InvalidRect)?;
+        }
+        Ok(placed)
     }
     /// Validates `rect`, then places it, since clips live in viewport pixels.
     pub(super) fn place_clip(&self, rect: UiRect) -> Result<UiRect, UiError> {

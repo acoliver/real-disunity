@@ -43,17 +43,30 @@ impl TextCache {
             return Ok(entry.layout.clone());
         }
         let layout = Arc::new(build()?);
-        self.stats.layouts += 1;
-        self.stats.atlas_builds += u64::from(!layout.atlas.alpha.is_empty());
         let characters = run.text.chars().count().max(1);
         let pixels = layout.atlas.alpha.len();
-        while self.characters + characters > limits.max_glyphs
-            || self.pixels + pixels > limits.max_atlas_pixels
+        if characters > limits.max_glyphs {
+            return Err(UiError::GlyphLimit);
+        }
+        if pixels > limits.max_atlas_pixels {
+            return Err(UiError::AtlasLimit);
+        }
+        while self
+            .characters
+            .checked_add(characters)
+            .ok_or(UiError::GlyphLimit)?
+            > limits.max_glyphs
+            || self.pixels.checked_add(pixels).ok_or(UiError::AtlasLimit)? > limits.max_atlas_pixels
         {
-            let entry = self.entries.pop_front().expect("layout fits cache budgets");
+            // Empty entries imply both totals are zero because each total counts only entries.
+            let Some(entry) = self.entries.pop_front() else {
+                break;
+            };
             self.characters -= entry.characters;
             self.pixels -= entry.layout.atlas.alpha.len();
         }
+        self.stats.layouts += 1;
+        self.stats.atlas_builds += u64::from(!layout.atlas.alpha.is_empty());
         self.characters += characters;
         self.pixels += pixels;
         self.entries.push_back(Entry {

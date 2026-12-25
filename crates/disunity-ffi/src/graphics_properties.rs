@@ -150,6 +150,7 @@ pub unsafe extern "C" fn disunity_mesh_renderer_slot_block_target(
     }
     mutate(world, |s| {
         renderer(s, renderer_handle)?;
+        // SAFETY: The null check and caller contract guarantee `target` is writable for one u64.
         unsafe { *target = slot_block_token(renderer_handle, material_index)? };
         Ok(())
     })
@@ -236,6 +237,7 @@ pub unsafe extern "C" fn disunity_shader_float_write(
     value: f32,
 ) -> DisunityResult {
     write(world, scope, target, || {
+        // SAFETY: The caller provides `length` readable bytes at `name`; `text` checks null and bounds it.
         Ok(PropertyValue::Float(unsafe { text(name, length) }?, value))
     })
 }
@@ -254,6 +256,7 @@ pub unsafe extern "C" fn disunity_shader_int_write(
     value: i32,
 ) -> DisunityResult {
     write(world, scope, target, || {
+        // SAFETY: The caller provides `length` readable bytes at `name`; `text` checks null and bounds it.
         Ok(PropertyValue::Int(unsafe { text(name, length) }?, value))
     })
 }
@@ -276,8 +279,10 @@ pub unsafe extern "C" fn disunity_shader_vector_write(
             return Err("a vector property needs 4 floats".into());
         }
         let mut vector = [0.0; 4];
+        // SAFETY: The null check and caller contract guarantee `values` points to four readable floats.
         unsafe { std::ptr::copy_nonoverlapping(values, vector.as_mut_ptr(), vector.len()) };
         Ok(PropertyValue::Vector(
+            // SAFETY: The caller provides `length` readable bytes at `name`; `text` checks null and bounds it.
             unsafe { text(name, length) }?,
             vector,
         ))
@@ -302,8 +307,10 @@ pub unsafe extern "C" fn disunity_shader_matrix_write(
             return Err("a matrix property needs 16 floats".into());
         }
         let mut matrix = [0.0; 16];
+        // SAFETY: The null check and caller contract guarantee `values` points to sixteen readable floats.
         unsafe { std::ptr::copy_nonoverlapping(values, matrix.as_mut_ptr(), matrix.len()) };
         Ok(PropertyValue::Matrix(
+            // SAFETY: The caller provides `length` readable bytes at `name`; `text` checks null and bounds it.
             unsafe { text(name, length) }?,
             matrix,
         ))
@@ -336,6 +343,7 @@ pub(crate) unsafe fn copy_elements<const N: usize>(
     {
         return Err(DisunityResult::invalid_argument());
     }
+    // SAFETY: The caller guarantees readable floats; checks above validate alignment, null, count and byte length.
     let source = unsafe { std::slice::from_raw_parts(values, bytes / std::mem::size_of::<f32>()) };
     let mut elements = Vec::new();
     if elements.try_reserve_exact(count).is_err() {
@@ -365,12 +373,14 @@ pub unsafe extern "C" fn disunity_shader_global_vector_array_write(
     values: *const f32,
     count: u32,
 ) -> DisunityResult {
+    // SAFETY: `copy_elements` checks alignment, null, count, and byte-size bounds before reading the caller-provided span.
     let elements = match unsafe { copy_elements::<4>(values, count) } {
         Ok(elements) => elements,
         Err(refused) => return refused,
     };
     write(world, SCOPE_GLOBAL, 0, || {
         Ok(PropertyValue::VectorArray(
+            // SAFETY: The caller provides `length` readable bytes at `name`; `text` checks null and bounds it.
             unsafe { text(name, length) }?,
             elements,
         ))
@@ -391,12 +401,14 @@ pub unsafe extern "C" fn disunity_shader_global_matrix_array_write(
     values: *const f32,
     count: u32,
 ) -> DisunityResult {
+    // SAFETY: `copy_elements` checks alignment, null, count, and byte-size bounds before reading the caller-provided span.
     let elements = match unsafe { copy_elements::<16>(values, count) } {
         Ok(elements) => elements,
         Err(refused) => return refused,
     };
     write(world, SCOPE_GLOBAL, 0, || {
         Ok(PropertyValue::MatrixArray(
+            // SAFETY: The caller provides `length` readable bytes at `name`; `text` checks null and bounds it.
             unsafe { text(name, length) }?,
             elements,
         ))
@@ -420,7 +432,9 @@ pub unsafe extern "C" fn disunity_shader_texture_write(
         if slot.is_null() {
             return Err("a texture property needs a slot record".into());
         }
+        // SAFETY: The null check and caller contract guarantee `slot` is readable for one record.
         let slot = unsafe { *slot }.to_native()?;
+        // SAFETY: The caller provides `length` readable bytes at `name`; `text` checks null and bounds it.
         Ok(PropertyValue::Texture(unsafe { text(name, length) }?, slot))
     })
 }
@@ -471,6 +485,7 @@ pub unsafe extern "C" fn disunity_shader_keyword_write(
         if enabled > 1 {
             return Err("a keyword is enabled with 0 or 1".into());
         }
+        // SAFETY: The caller provides `length` readable bytes at `name`; `text` checks null and bounds it.
         let name = unsafe { text(name, length) }?;
         let enabled = enabled == 1;
         match scope_of(s, scope, target)? {
@@ -503,6 +518,7 @@ pub unsafe extern "C" fn disunity_shader_keyword_read(
         return DisunityResult::invalid_argument();
     }
     mutate(world, |s| {
+        // SAFETY: The caller provides `length` readable bytes at `name`; `text` checks null and bounds it.
         let name = unsafe { text(name, length) }?;
         let on = match scope_of(s, scope, target)? {
             Scope::Material(id) => s.native.material(id)?.keywords.contains(&name),
@@ -511,6 +527,7 @@ pub unsafe extern "C" fn disunity_shader_keyword_read(
                 return Err("a property block has no keywords".into());
             }
         };
+        // SAFETY: The null check and caller contract guarantee `enabled` is writable for one u32.
         unsafe { *enabled = u32::from(on) };
         Ok(())
     })
@@ -581,6 +598,7 @@ pub unsafe extern "C" fn disunity_shader_property_read(
         return DisunityResult::invalid_argument();
     }
     mutate(world, |s| {
+        // SAFETY: The caller provides `length` readable bytes at `name`; `text` checks null and bounds it.
         let name = unsafe { text(name, length) }?;
         let read = match scope_of(s, scope, target)? {
             Scope::Material(id) => read_values(&s.native.material(id)?.properties, &name),
@@ -598,6 +616,7 @@ pub unsafe extern "C" fn disunity_shader_property_read(
             }
             Scope::Draw => read_values(&s.draw_block, &name),
         };
+        // SAFETY: The null check and caller contract guarantee `output` is writable for one record.
         unsafe { *output = read };
         Ok(())
     })

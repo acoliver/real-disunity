@@ -35,15 +35,26 @@ impl Budget {
     }
 }
 
-pub(super) fn extract(
-    plan: &mut UiPresentation,
-    budget: &mut Budget,
-    fonts: &FontBook,
-    view: &ResolvedView,
-    anchor: AnnotationPoint,
-    run: &TextRun,
-    alignment: Vec2,
-) -> Result<(), UiError> {
+pub(super) struct LabelInput<'a> {
+    pub(super) plan: &'a mut UiPresentation,
+    pub(super) budget: &'a mut Budget,
+    pub(super) fonts: &'a FontBook,
+    pub(super) view: &'a ResolvedView,
+    pub(super) anchor: AnnotationPoint,
+    pub(super) run: &'a TextRun,
+    pub(super) alignment: Vec2,
+}
+
+pub(super) fn extract(input: LabelInput<'_>) -> Result<(), UiError> {
+    let LabelInput {
+        plan,
+        budget,
+        fonts,
+        view,
+        anchor,
+        run,
+        alignment,
+    } = input;
     if !alignment.is_finite() || alignment.min_element() < 0. || alignment.max_element() > 1. {
         return Err(UiError::InvalidAnnotation);
     }

@@ -26,7 +26,6 @@
 //! `Always`), so the Old World shaders whose passes carry no tag are drawn by the lists that name
 //! `SRPDefaultUnlit` and left out of the rest.
 
-use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
@@ -42,8 +41,9 @@ use worldrunner_render_program::unity::offscreen::frame::ListDraw;
 use worldrunner_render_program::unity::offscreen::frame::Record;
 use worldrunner_render_program::unity::shader::PassSelector;
 use worldrunner_render_program::unity::shader::tag_values_match;
+use worldrunner_world_simulation::DrawSortKey;
+use worldrunner_world_simulation::graphics::RendererListDesc;
 use worldrunner_world_simulation::graphics::RendererView;
-use worldrunner_world_simulation::graphics::{RendererListDesc, RendererMesh};
 use worldrunner_world_simulation::shadows::CASTS_NO_SHADOW;
 use worldrunner_world_simulation::shadows::SHADOWS_ONLY;
 
@@ -63,6 +63,9 @@ use super::light_data::item_layer;
 use super::light_data::item_lit;
 use super::record_set::RecordSet;
 use super::script::Culled;
+
+mod order;
+use order::{SORT_BY_LAYER, sort, sort_origin};
 
 mod retained;
 use retained::RetainedInputs;
@@ -146,8 +149,8 @@ pub(in crate::offscreen) struct Candidate {
     renderer: usize,
     slot: usize,
     queue: i32,
-    /// The renderer's sorting layer id and order within it.
-    sorting: (i32, i32),
+    /// The renderer's effective sorting-group path and own painter order.
+    sorting: DrawSortKey,
     distance: f32,
 }
 
@@ -158,6 +161,8 @@ struct DrawingFilter<'a> {
     pass_tags: &'a [String],
     /// The tag an override material's draws are counted under, built once for the list.
     override_tag: Option<String>,
+    /// The list sorts by layer, so a grouped renderer is measured at its group.
+    by_layer: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -183,23 +188,7 @@ impl<'a> Mapper<'a> {
                 (index, snapshot.renderer_revisions.get(index).copied())
             })
             .collect();
-        if let Some(held) = self.storage.retained_culls.get(&id)
-            && held.record == record
-            && held.mask == mask
-            && held.planes.len() == planes.len()
-            && held.planes.iter().zip(planes).all(|(held, plane)| {
-                held.iter()
-                    .zip(plane)
-                    .all(|(held, current)| held.to_bits() == current.to_bits())
-            })
-            && held.candidates == candidate_inputs
-        {
-            let report = &mut self.report.lists;
-            report.culls += 1;
-            report.kept += held.kept;
-            report.out_by_planes += held.out_by_planes;
-            self.script.culls.insert(id, Arc::clone(&held.culled));
-            self.script.cull_masks.insert(id, mask);
+        if self.reuse_cull((record, id, mask), planes, &candidate_inputs) {
             return;
         }
         let mut by_planes = 0;
@@ -481,6 +470,7 @@ impl<'a> Mapper<'a> {
             queues: *queue_min..=*queue_max,
             pass_tags,
             override_tag: replacement.map(|_| format!("override pass {override_pass}")),
+            by_layer: sorting & SORT_BY_LAYER != 0,
         };
         let mut candidates = std::mem::take(&mut self.storage.candidates);
         for &index in culled {
@@ -547,8 +537,8 @@ impl<'a> Mapper<'a> {
                 renderer: index,
                 slot,
                 queue,
-                sorting: (view.sorting_layer, view.sorting_order),
-                distance: (sort_origin(view) - eye).length_squared(),
+                sorting: view.sort_key.clone(),
+                distance: (sort_origin(view, filter.by_layer) - eye).length_squared(),
             });
         }
     }
@@ -617,7 +607,7 @@ impl<'a> Mapper<'a> {
                 renderer: index,
                 slot,
                 queue,
-                sorting: (0, 0),
+                sorting: DrawSortKey::ungrouped(0, 0),
                 distance: 0.0,
             });
         }
@@ -718,42 +708,6 @@ fn shadow_selector() -> Arc<PassSelector> {
 
 fn origin_of(view: &RendererView) -> Vec3 {
     Vec3::from_slice(&view.local_to_world[12..15])
-}
-
-fn sort_origin(view: &RendererView) -> Vec3 {
-    match &view.mesh {
-        RendererMesh::Generated { sort_origin, .. } => Vec3::from_array(*sort_origin),
-        RendererMesh::Asset(_) => origin_of(view),
-    }
-}
-
-/// Orders the candidates by the sorting bits of a list: bit 2 by render queue; within a queue,
-/// bit 1 by sorting layer and then by the order within it, lower first; then bit 4 back to front
-/// or else bit 8 front to back by distance from the camera. Leaves that share a sorting canvas
-/// share its distance key and retain hierarchy order, including stencil producers before children. The
-/// world keeps a renderer's sorting layer as its id, so layers are ordered by id. The other bits
-/// (state grouping, canvas order and priority) name keys a renderer here does not have. Equal
-/// keys keep the culling order.
-fn sort(candidates: &mut [Candidate], sorting: u32) {
-    let by_layer = sorting & 1 != 0;
-    let by_queue = sorting & 2 != 0;
-    let back_to_front = sorting & 4 != 0;
-    let front_to_back = sorting & 8 != 0 && !back_to_front;
-    candidates.sort_by(|a, b| {
-        let mut order = Ordering::Equal;
-        if by_queue {
-            order = a.queue.cmp(&b.queue);
-        }
-        if order == Ordering::Equal && by_layer {
-            order = a.sorting.cmp(&b.sorting);
-        }
-        if order == Ordering::Equal && back_to_front {
-            order = b.distance.total_cmp(&a.distance);
-        } else if order == Ordering::Equal && front_to_back {
-            order = a.distance.total_cmp(&b.distance);
-        }
-        order
-    });
 }
 
 /// The candidate renderer indices of a list, in the order its resolution reads them.

@@ -71,6 +71,7 @@ pub unsafe extern "C" fn disunity_font_register(
     if output.is_null() || bytes.is_null() || length > 8 * 1024 * 1024 {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `bytes` is readable for `length` bytes, and the check above rejects null.
     let bytes = unsafe { std::slice::from_raw_parts(bytes, length as usize) }.to_vec();
     mutate(world, |s| {
         let next = s
@@ -86,6 +87,7 @@ pub unsafe extern "C" fn disunity_font_register(
             .register(bytes)
             .map_err(crate::errors::AbiError::from)?;
         s.font_ids.insert(next, id);
+        // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
         unsafe { *output = next };
         Ok(())
     })
@@ -121,6 +123,7 @@ pub unsafe extern "C" fn disunity_ui_create(
     };
     match create(world, object, desc) {
         Ok(id) => {
+            // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
             unsafe { *output = id };
             DisunityResult::ok()
         }
@@ -139,6 +142,7 @@ pub unsafe extern "C" fn disunity_rect_write(
     if value.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `value` is readable for one value, and the check above rejects null.
     let v = unsafe { *value };
     mutate(world, |s| {
         let id = component(s, handle)?;
@@ -186,6 +190,7 @@ pub unsafe extern "C" fn disunity_rect_read(
         else {
             return Err("component is not a rectangle".into());
         };
+        // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
         unsafe {
             *output = DisunityRect {
                 min_x: r.anchor_min.x,
@@ -268,6 +273,7 @@ pub unsafe extern "C" fn disunity_canvas_write(
     if value.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `value` is readable for one value, and the check above rejects null.
     let v = unsafe { *value };
     mutate(world, |s| {
         let (id, current) = crate::canvas::canvas(s, handle)?;
@@ -312,6 +318,7 @@ pub unsafe extern "C" fn disunity_canvas_read(
                 v.plane_distance = plane_distance;
             }
         }
+        // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
         unsafe { *output = v };
         Ok(())
     })
@@ -333,6 +340,8 @@ pub unsafe extern "C" fn disunity_text_write(
     let bytes = if length == 0 {
         &[]
     } else {
+        // SAFETY: The caller guarantees `bytes` is readable for `length` bytes, and the check above rejects null
+        // for a nonzero length.
         unsafe { std::slice::from_raw_parts(bytes, length as usize) }
     };
     let Ok(text) = std::str::from_utf8(bytes) else {
@@ -385,6 +394,8 @@ pub unsafe extern "C" fn disunity_text_read(
         return DisunityResult::invalid_argument();
     };
     let bytes = run.text.as_bytes();
+    // SAFETY: The caller guarantees `written` and `size` are writable for one value each, and the check above
+    // rejects null.
     unsafe {
         *written = bytes.len() as u32;
         *size = run.font_size
@@ -393,6 +404,8 @@ pub unsafe extern "C" fn disunity_text_read(
         return DisunityResult { code: 2, detail: 0 };
     }
     if !bytes.is_empty() {
+        // SAFETY: The caller guarantees `buffer` is writable for `capacity` bytes, and the check above keeps the
+        // text within that.
         unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), buffer, bytes.len()) };
     }
     DisunityResult::ok()
@@ -419,6 +432,7 @@ pub unsafe extern "C" fn disunity_ui_rect(
             .map_err(crate::errors::AbiError::from)?
             .ok_or("UI rectangle needs a RectTransform")?;
         camera_bound = uses_camera;
+        // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
         unsafe {
             *output = DisunityRect {
                 size_x: r.size.x,
@@ -488,12 +502,15 @@ pub unsafe extern "C" fn disunity_ui_take_rect_size_changes(
             collect_rect_size_changes(s, UVec2::new(width, height))?;
         }
         let rows = &mut s.rect_size_snapshot;
+        // SAFETY: The caller guarantees `written` is writable for one value, and the check above rejects null.
         unsafe {
             *written = u32::try_from(rows.len()).map_err(|_| "rectangle change count overflow")?
         };
         if !output.is_null() {
             short = (capacity as usize) < rows.len();
             if !short {
+                // SAFETY: The caller guarantees a non-null `output` is writable for `capacity` records, and `short` is
+                // false only when every row fits.
                 unsafe { std::ptr::copy_nonoverlapping(rows.as_ptr(), output, rows.len()) };
                 rows.clear();
             }
@@ -544,6 +561,7 @@ pub unsafe extern "C" fn disunity_canvas_render_order(
     }
     mutate(world, |s| {
         let rank = s.native.canvas_render_order(component(s, handle)?)?;
+        // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
         unsafe { *output = rank };
         Ok(())
     })
@@ -568,6 +586,7 @@ pub unsafe extern "C" fn disunity_ui_camera_canvas_pose(
             .native
             .ui_camera_canvas_pose(UVec2::new(width, height), s.object(object)?)?;
         let value = pose.map_or_else(DisunityTransform::default, DisunityTransform::from);
+        // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
         unsafe { *output = value };
         Ok(())
     })
@@ -592,6 +611,7 @@ pub unsafe extern "C" fn disunity_ui_camera_rect_matrix(
             .native
             .ui_camera_rect_matrix(UVec2::new(width, height), s.object(object)?)?;
         let value = matrix.map_or_else(DisunityMatrix::default, |m| m.to_cols_array().into());
+        // SAFETY: The caller guarantees `output` is writable for one value, and the check above rejects null.
         unsafe { *output = value };
         Ok(())
     })

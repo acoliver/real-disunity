@@ -1,12 +1,11 @@
 //! Appending and replacing textures, materials and meshes of a resident scene.
 //!
-//! The CPU half ([`PreparedAppend`] and the replacement types) needs no device. It prepares only
+//! The CPU half ([`PreparedAppend`] and [`PreparedReplacements`]) needs no device. It prepares only
 //! the new bytes. The GPU half uploads only those bytes, builds the imports only for the new or
 //! affected materials and extends the per-resource tables, so its cost follows the size of the
 //! edit. Anything that depends on state shared by the whole scene (impostor atlases, fade
 //! thresholds and references, terrain contact, specular cubes, effects that hold texture or
 //! mesh views) is refused with [`DrawError::NeedsRebuild`] before any upload.
-use std::collections::BTreeSet;
 
 use wgpu::{BufferUsages, Device, TextureView, TextureViewDescriptor};
 use worldrunner_render_gpu::configuration::AllocationSet;
@@ -22,11 +21,28 @@ use crate::instances::skin::{SkinNeed, skin_needs};
 use crate::object::prepared::LentMaterial;
 use crate::renderer::ScenePipelines;
 use crate::texture::{OwnedPreparedTexture, prepare_texture};
-use crate::upload::upload_texture;
 use worldrunner_render_gpu::resource::upload_buffer;
 
-mod mesh;
-pub use mesh::PreparedMeshReplacement;
+mod replace;
+pub use replace::PreparedReplacements;
+
+pub(super) fn declared_material_indices(
+    programs: &crate::object::GameMaterialPrograms,
+) -> std::collections::BTreeSet<usize> {
+    programs
+        .iter()
+        .flat_map(|(_, program)| program.bound_material_indices())
+        .collect()
+}
+
+pub(super) fn resident_texture_resources(
+    textures: &[worldrunner_render_gpu::census::Tracked<wgpu::Texture>],
+) -> Vec<wgpu::Texture> {
+    textures
+        .iter()
+        .map(worldrunner_render_gpu::census::Tracked::resource)
+        .collect()
+}
 
 /// The table sizes of the resident scene an append was prepared against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -304,140 +320,6 @@ fn require_plain_effects(
     Ok(())
 }
 
-/// A texture swapped in place, with the materials whose bind groups must be rebuilt.
-#[derive(Debug)]
-pub struct PreparedTextureReplacement {
-    index: usize,
-    texture: OwnedPreparedTexture,
-    materials: Vec<(usize, SceneMaterial)>,
-}
-
-impl PreparedTextureReplacement {
-    /// Prepares `texture` as the new contents of `handle` in `scene`, which still holds the old
-    /// contents.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DrawError::NeedsRebuild`] when the old or new texture is a specular cube, or
-    /// when something other than the plain maps of ordinary object materials uses the texture:
-    /// terrain, decals, impostors, fade thresholds, wind fields or sky effects.
-    pub fn new(
-        scene: &RenderScene,
-        handle: TextureHandle,
-        texture: &SceneTexture,
-    ) -> Result<Self, DrawError> {
-        let index = table_index(handle);
-        let old = scene.resources().textures().get(index);
-        if matches!(
-            old.map(SceneTexture::payload),
-            Some(SceneTexture::SpecularCube(_))
-        ) {
-            return Err(needs_rebuild(
-                "texture",
-                index,
-                "the old texture is a specular cube",
-            ));
-        }
-        require_plain_effects(scene, "texture", index)?;
-        let uses = material_uses(scene, handle)?;
-        let copied = copied_materials(scene)?;
-        if let Some((material, _)) = uses
-            .iter()
-            .find(|(material, _)| copied.contains(&u32::try_from(*material).unwrap_or(u32::MAX)))
-        {
-            return Err(needs_rebuild(
-                "material",
-                *material,
-                "terrain palettes and decals hold their own copies of texture contents",
-            ));
-        }
-        Ok(Self {
-            index,
-            texture: prepare_plain_texture(index, texture)?,
-            materials: uses,
-        })
-    }
-
-    /// The device features the new texture needs.
-    #[must_use]
-    pub fn required_features(&self) -> wgpu::Features {
-        texture_features(std::slice::from_ref(&self.texture))
-    }
-
-    /// The device storage the replacement asks for.
-    #[must_use]
-    pub fn allocations(&self) -> ResourceAllocations {
-        ResourceAllocations {
-            textures: vec![texture_storage(&self.texture)],
-            ..ResourceAllocations::default()
-        }
-    }
-}
-
-/// The materials that sample `handle`, each with its handle, or the first one that uses it
-/// through shared state.
-fn material_uses(
-    scene: &RenderScene,
-    handle: TextureHandle,
-) -> Result<Vec<(usize, SceneMaterial)>, DrawError> {
-    let mut uses = Vec::new();
-    for (index, material) in scene.resources().materials().iter().enumerate() {
-        let maps = [
-            Some(material.albedo()),
-            material.normal(),
-            material.roughness_metallic(),
-            material.ambient_occlusion(),
-            material.self_illumination(),
-        ];
-        if maps.contains(&Some(handle)) || uses_texture(material, handle) {
-            admit_material(index, material)?;
-            uses.push((index, *material));
-        }
-    }
-    Ok(uses)
-}
-
-/// The materials terrain palettes and decals copy texture contents for.
-fn copied_materials(scene: &RenderScene) -> Result<BTreeSet<u32>, DrawError> {
-    if scene
-        .terrain()
-        .is_some_and(|terrain| terrain.layered_source().is_some())
-    {
-        return Err(needs_rebuild(
-            "texture",
-            0,
-            "layered terrain keeps its own copies of texture contents",
-        ));
-    }
-    Ok(scene
-        .terrain()
-        .into_iter()
-        .flat_map(|terrain| terrain.surfaces().iter().map(|s| s.material().raw()))
-        .chain(scene.decals().iter().map(|decal| decal.material.raw()))
-        .collect())
-}
-
-/// Whether a material refused for shared state names `handle` among its extra maps.
-fn uses_texture(material: &SceneMaterial, handle: TextureHandle) -> bool {
-    let atlas = material.impostor();
-    let field = material
-        .features()
-        .and_then(|features| features.wind)
-        .and_then(worldrunner_render_plan::SceneWind::field)
-        .map(worldrunner_render_plan::ScenePlanarWindField::texture);
-    let fade = match material.fade_coverage() {
-        SceneFadeCoverage::Hashed => None,
-        SceneFadeCoverage::Threshold { texture, .. } => Some(texture),
-    };
-    [
-        atlas.and_then(|atlas| atlas.relief().map(|relief| relief.0)),
-        atlas.and_then(worldrunner_render_plan::SceneImpostor::borders),
-        field,
-        fade,
-    ]
-    .contains(&Some(handle))
-}
-
 impl SceneGpu {
     /// The table sizes an append to this scene must have been prepared against.
     #[must_use]
@@ -534,74 +416,6 @@ impl SceneGpu {
         self.instances
             .extend_resources(&prepared.materials, self.meshes.len());
         self.instances.skin.extend_meshes(prepared.skeletons);
-        Ok(())
-    }
-
-    /// Uploads the new contents of one texture and rebinds the materials that sample it.
-    ///
-    /// Nothing changes when this fails.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DrawError`] for a handle outside the resident table or a failed upload.
-    pub fn replace_texture_prepared(
-        &mut self,
-        device: &Device,
-        authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
-        pipelines: &ScenePipelines,
-        replacement: &PreparedTextureReplacement,
-    ) -> Result<(), DrawError> {
-        let index = replacement.index;
-        if index >= self.retained.textures.len() {
-            return Err(needs_rebuild("texture", index, "it is not resident"));
-        }
-        let bytes = replacement.texture.as_prepared().payload_bytes();
-        let texture = upload_texture(device, authority, &replacement.texture.as_prepared())?;
-        let texture = authority.census().track_texture(
-            worldrunner_render_gpu::census::ResourceClass::Texture,
-            "scene texture",
-            texture,
-        );
-        let fresh = texture.create_view(&TextureViewDescriptor::default());
-        let tables = {
-            let resident = &self.retained.textures;
-            let lookup = |handle: TextureHandle| -> TextureView {
-                let at = table_index(handle);
-                if at == index {
-                    fresh.clone()
-                } else {
-                    resident[at].create_view(&TextureViewDescriptor::default())
-                }
-            };
-            let placeholder = self
-                .retained
-                .placeholder
-                .create_view(&TextureViewDescriptor::default());
-            let inputs = GroupInputs {
-                placeholder: &placeholder,
-                heights: &self.retained.contact_heights,
-                view: &lookup,
-            };
-            let mut samplers = crate::sampling::MaterialSamplers::default();
-            replacement
-                .materials
-                .iter()
-                .map(|(at, material)| {
-                    let sampler = samplers.get(device, material);
-                    let uniform = &self.retained.material_uniforms[*at];
-                    (*at, material_imports(&inputs, material, uniform, sampler))
-                })
-                .collect::<Vec<_>>()
-        };
-        self.resource_counters.replace_texture(index, bytes);
-        self.retained.textures[index] = texture;
-        self.retained.lent_textures.get_mut().take();
-        for (at, table) in tables {
-            self.objects.replace(at, table);
-        }
-        self.objects.warm(pipelines.object_context());
-        // Alpha-tested casters cut their shadow from the replaced texels.
-        self.casters.global();
         Ok(())
     }
 }

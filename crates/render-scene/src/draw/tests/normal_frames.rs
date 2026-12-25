@@ -27,6 +27,28 @@ fn terrain_palettes_refuse_unimplemented_normal_settings_before_upload() {
 }
 
 #[test]
+fn terrain_surfaces_refuse_the_lambert_shading_bit() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let base = terrain_scene(1);
+    let material = base.resources().materials()[0]
+        .with_surface_shading(worldrunner_render_plan::SceneSurfaceShading::LambertWithoutSpecular);
+    let scene = RenderScene::new(SceneParts {
+        resources: SceneResources::new(base.resources().textures().to_vec(), vec![material])
+            .unwrap(),
+        geometry: base.geometry().clone(),
+        terrain: base.terrain().cloned(),
+        effects: base.effects().cloned(),
+    })
+    .unwrap();
+    assert!(matches!(
+        super::super::PreparedScene::new(&scene),
+        Err(DrawError::Frame(
+            crate::frame::FrameError::UnsupportedEffect("terrain material surface features")
+        ))
+    ));
+}
+
+#[test]
 fn absent_tangents_and_default_normal_settings_match_stock_shading_bytes() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let stock = concat!(

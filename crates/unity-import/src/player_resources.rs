@@ -660,6 +660,7 @@ impl ResourcePlanner {
                 render_queue: decl.render_queue,
                 pass_count: decl.pass_count,
                 pass_names: decl.pass_names,
+                keyword_names: decl.keyword_names,
                 subshader_count: decl.subshader_count,
                 tags: decl.tags,
                 fallback: decl.fallback,

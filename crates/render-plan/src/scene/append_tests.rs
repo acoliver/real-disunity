@@ -6,6 +6,9 @@ use crate::scene::{
     TextureHandle,
 };
 
+#[path = "replacement_tests.rs"]
+mod replacements;
+
 fn texture(value: u8) -> SceneTexture {
     SceneTexture::Texels {
         format: TexelFormat::Rgba8Unorm,

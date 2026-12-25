@@ -137,37 +137,38 @@ impl CanvasOrders {
             PresentationChanges::Changes { cursor, changes } => {
                 self.cursor = cursor;
                 for change in changes {
-                    let flags = match change.kind {
-                        PresentationKind::Hierarchy => TOPOLOGY,
-                        PresentationKind::Activity | PresentationKind::Enabled => CONTEXT,
-                        PresentationKind::Rect if world.ui_has_canvas(change.object) => TOPOLOGY,
-                        PresentationKind::Rect | PresentationKind::Transform => LAYOUT,
-                        PresentationKind::Render if change.deleted => CONTEXT,
-                        PresentationKind::Render => GROUPS | ROWS | CLIPS,
-                    };
-                    let patch_root = (change.kind == PresentationKind::Render && !change.deleted)
-                        .then(|| self.patchable_root(world, change.object, change.revision))
-                        .flatten();
-                    let old_roots = self
-                        .ancestors
-                        .get(&change.object)
-                        .cloned()
-                        .unwrap_or_default();
-                    for root in old_roots {
-                        self.mark_render(root, flags, change.object, patch_root);
-                    }
-                    if !world.object_alive(change.object) {
-                        self.partitions.remove(&change.object);
-                        self.dirty.remove(&change.object);
-                        self.dirty_objects.remove(&change.object);
-                    } else if let Some(root) = world.ui_partition_key(change.object) {
-                        self.mark_render(root, flags, change.object, patch_root);
-                    }
-                    if change.kind == PresentationKind::Hierarchy || change.deleted {
-                        self.discover.insert(change.object);
-                    }
+                    self.apply_change(world, &change);
                 }
             }
+        }
+    }
+
+    fn apply_change(
+        &mut self,
+        world: &World,
+        change: &crate::presentation_revisions::PresentationChange,
+    ) {
+        let flags = change_flags(world, change);
+        let patch_root = (change.kind == PresentationKind::Render && !change.deleted)
+            .then(|| self.patchable_root(world, change.object, change.revision))
+            .flatten();
+        let old_roots = self
+            .ancestors
+            .get(&change.object)
+            .cloned()
+            .unwrap_or_default();
+        for root in old_roots {
+            self.mark_render(root, flags, change.object, patch_root);
+        }
+        if !world.object_alive(change.object) {
+            self.partitions.remove(&change.object);
+            self.dirty.remove(&change.object);
+            self.dirty_objects.remove(&change.object);
+        } else if let Some(root) = world.ui_partition_key(change.object) {
+            self.mark_render(root, flags, change.object, patch_root);
+        }
+        if change.kind == PresentationKind::Hierarchy || change.deleted {
+            self.discover.insert(change.object);
         }
     }
 
@@ -210,7 +211,16 @@ impl CanvasOrders {
         if !world.ui_is_partition(root) {
             return Ok(());
         }
-        let result = partition.refresh(world, fonts, viewport, camera, root, flags);
+        let result = partition.refresh(
+            &inputs::RefreshInputs {
+                world,
+                fonts,
+                viewport,
+                camera,
+            },
+            root,
+            flags,
+        );
         self.add_dependencies(root, &partition.dependencies);
         self.partitions.insert(root, partition);
         if result.is_err() {
@@ -245,6 +255,17 @@ impl CanvasOrders {
 
     fn mark(&mut self, root: ObjectHandle, flags: u8) {
         *self.dirty.entry(root).or_default() |= flags;
+    }
+}
+
+fn change_flags(world: &World, change: &crate::presentation_revisions::PresentationChange) -> u8 {
+    match change.kind {
+        PresentationKind::Hierarchy => TOPOLOGY,
+        PresentationKind::Activity | PresentationKind::Enabled => CONTEXT,
+        PresentationKind::Rect if world.ui_has_canvas(change.object) => TOPOLOGY,
+        PresentationKind::Rect | PresentationKind::Transform => LAYOUT,
+        PresentationKind::Render if change.deleted => CONTEXT,
+        PresentationKind::Render => GROUPS | ROWS | CLIPS,
     }
 }
 

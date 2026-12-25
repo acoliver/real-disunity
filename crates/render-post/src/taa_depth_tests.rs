@@ -17,9 +17,7 @@ pub(crate) fn terms() -> [f64; 2] {
 /// Device depth of linear view depth `d`.
 pub(crate) fn device(d: f64) -> f32 {
     let [a, b] = terms();
-    #[expect(clippy::cast_possible_truncation, reason = "the test stores f32 depth")]
-    let z = (a + b / d) as f32;
-    z
+    crate::taa::narrow(a + b / d)
 }
 
 fn gray(v: f32) -> [f32; 4] {
@@ -53,13 +51,11 @@ fn depth(bar: std::ops::Range<i32>) -> Depth {
 
 fn stored(bar: std::ops::Range<i32>) -> Depth {
     Depth::from_fn(SIZE, |x, _| {
-        #[expect(clippy::cast_possible_truncation, reason = "the test stores f32 depth")]
-        let d = (if bar.contains(&x) {
+        crate::taa::narrow(if bar.contains(&x) {
             BAR_DEPTH
         } else {
             BACKGROUND_DEPTH
-        }) as f32;
-        d
+        })
     })
 }
 
@@ -155,8 +151,7 @@ fn sky_over_sky_is_not_rejected() {
     let depth = Depth::from_fn([5, 5], |_, _| 1.0);
     let history = Image::from_fn([5, 5], |_, _| gray(0.5));
     let [a, b] = terms();
-    #[expect(clippy::cast_possible_truncation, reason = "the test stores f32 depth")]
-    let far = (b / (1.0 - a)) as f32;
+    let far = crate::taa::narrow(b / (1.0 - a));
     let stored = Depth::from_fn([5, 5], |_, _| far);
     let mut reprojection = IDENTITY;
     reprojection[3][3] = 1.5;

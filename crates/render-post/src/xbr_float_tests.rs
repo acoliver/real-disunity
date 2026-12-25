@@ -8,8 +8,6 @@
 //
 // Exact float comparisons are deliberate: they transcribe GLSL `notEqual`
 // and the quantization of a rounded store.
-#![allow(clippy::float_cmp)]
-
 use super::*;
 
 type V4 = [f64; 4];
@@ -52,12 +50,16 @@ fn step(edge: f64, x: f64) -> f64 {
 fn df(a: V4, b: V4) -> V4 {
     v4(|j| (a[j] - b[j]).abs())
 }
+fn float_equal(a: f64, b: f64) -> bool {
+    matches!(a.partial_cmp(&b), Some(std::cmp::Ordering::Equal))
+}
+
 fn diff(a: V4, b: V4) -> V4 {
     v4(|j| {
-        if a[j] != b[j] {
+        if !float_equal(a[j], b[j]) {
             note_tie(a[j], b[j]);
         }
-        if a[j] == b[j] { 0.0 } else { 1.0 }
+        if float_equal(a[j], b[j]) { 0.0 } else { 1.0 }
     })
 }
 fn eq(a: V4, b: V4) -> V4 {
@@ -66,9 +68,14 @@ fn eq(a: V4, b: V4) -> V4 {
 fn neq(a: V4, b: V4) -> V4 {
     v4(|j| 1.0 - eq(a, b)[j])
 }
-#[allow(clippy::too_many_arguments, clippy::many_single_char_names)]
-fn wd(a: V4, b: V4, c: V4, d: V4, e: V4, f: V4, g: V4, h: V4) -> V4 {
-    v4(|j| df(a, b)[j] + df(a, c)[j] + df(d, e)[j] + df(d, f)[j] + 4.0 * df(g, h)[j])
+fn wd(values: [V4; 8]) -> V4 {
+    v4(|j| {
+        df(values[0], values[1])[j]
+            + df(values[0], values[2])[j]
+            + df(values[3], values[4])[j]
+            + df(values[3], values[5])[j]
+            + 4.0 * df(values[6], values[7])[j]
+    })
 }
 fn mix3(a: V3, b: V3, t: f64) -> V3 {
     [0, 1, 2].map(|k| a[k] * (1.0 - t) + b[k] * t)
@@ -83,11 +90,6 @@ fn line(a: V4, b: V4, c: V4, delta: V4, ci: f64, fp: [f64; 2]) -> V4 {
 }
 
 /// The fragment shader at fractional position `fp` inside source texel `(sx, sy)`.
-#[allow(
-    clippy::many_single_char_names,
-    clippy::similar_names,
-    clippy::too_many_lines
-)]
 fn fragment(t: &impl Fn(i32, i32) -> V3, sx: i32, sy: i32, fp: [f64; 2], n: f64) -> V3 {
     let p = |dx, dy| t(sx + dx, sy + dy);
     let (a1, b1, c1) = (p(-1, -2), p(0, -2), p(1, -2));
@@ -98,14 +100,14 @@ fn fragment(t: &impl Fn(i32, i32) -> V3, sx: i32, sy: i32, fp: [f64; 2], n: f64)
     let (a0, d0, g0) = (p(-2, -1), p(-2, 0), p(-2, 1));
     let (c4, f4v, i4v) = (p(2, -1), p(2, 0), p(2, 1));
 
-    let b = [dot(pb), dot(pd), dot(ph), dot(pf)];
-    let c = [dot(pc), dot(pa), dot(pg), dot(pi)];
-    let d = [b[1], b[2], b[3], b[0]];
-    let e = [dot(pe); 4];
-    let f = [b[3], b[0], b[1], b[2]];
-    let g = [c[2], c[3], c[0], c[1]];
-    let h = [b[2], b[3], b[0], b[1]];
-    let i = [c[3], c[0], c[1], c[2]];
+    let lb = [dot(pb), dot(pd), dot(ph), dot(pf)];
+    let lc = [dot(pc), dot(pa), dot(pg), dot(pi)];
+    let ld = [lb[1], lb[2], lb[3], lb[0]];
+    let le = [dot(pe); 4];
+    let lf = [lb[3], lb[0], lb[1], lb[2]];
+    let lg = [lc[2], lc[3], lc[0], lc[1]];
+    let lh = [lb[2], lb[3], lb[0], lb[1]];
+    let li = [lc[3], lc[0], lc[1], lc[2]];
     let i4 = [dot(i4v), dot(c1), dot(a0), dot(g5)];
     let i5 = [dot(i5v), dot(c4), dot(a1), dot(g0)];
     let h5 = [dot(h5v), dot(f4v), dot(b1), dot(d0)];
@@ -115,30 +117,31 @@ fn fragment(t: &impl Fn(i32, i32) -> V3, sx: i32, sy: i32, fp: [f64; 2], n: f64)
     let delta_l = [0.5 / n, 1.0 / n, 0.5 / n, 1.0 / n];
     let delta_u = [delta_l[1], delta_l[0], delta_l[3], delta_l[2]];
 
-    let irlv0 = v4(|j| diff(e, f)[j] * diff(e, h)[j]);
+    let irlv0 = v4(|j| diff(le, lf)[j] * diff(le, lh)[j]);
     let irlv1 = v4(|j| {
         irlv0[j]
-            * (neq(f, b)[j] * neq(f, c)[j]
-                + neq(h, d)[j] * neq(h, g)[j]
-                + eq(e, i)[j] * (neq(f, f4)[j] * neq(f, i4)[j] + neq(h, h5)[j] * neq(h, i5)[j])
-                + eq(e, g)[j]
-                + eq(e, c)[j])
+            * (neq(lf, lb)[j] * neq(lf, lc)[j]
+                + neq(lh, ld)[j] * neq(lh, lg)[j]
+                + eq(le, li)[j]
+                    * (neq(lf, f4)[j] * neq(lf, i4)[j] + neq(lh, h5)[j] * neq(lh, i5)[j])
+                + eq(le, lg)[j]
+                + eq(le, lc)[j])
     });
-    let irlv2l = v4(|j| diff(e, g)[j] * diff(d, g)[j]);
-    let irlv2u = v4(|j| diff(e, c)[j] * diff(b, c)[j]);
+    let irlv2_left = v4(|j| diff(le, lg)[j] * diff(ld, lg)[j]);
+    let irlv2_up = v4(|j| diff(le, lc)[j] * diff(lb, lc)[j]);
 
     let fx45i = line(AO, BO, CO, delta, CI, fp);
     let fx45 = line(AO, BO, CO, delta, 0.0, fp);
     let fx30 = line(AX, BX, CX, delta_l, 0.0, fp);
     let fx60 = line(AY, BY, CY, delta_u, 0.0, fp);
 
-    let wd1 = wd(e, c, g, i, h5, f4, h, f);
-    let wd2 = wd(h, d, i5, f, i4, b, e, i);
+    let wd1 = wd([le, lc, lg, li, h5, f4, lh, lf]);
+    let wd2 = wd([lh, ld, i5, lf, i4, lb, le, li]);
     let edri = v4(|j| step(wd1[j], wd2[j]) * irlv0[j]);
     let edr = v4(|j| step(wd1[j] + 0.1, wd2[j]) * step(0.5, irlv1[j]));
-    let edr_l = v4(|j| step(2.0 * df(f, g)[j], df(h, c)[j]) * irlv2l[j] * edr[j]);
-    let edr_u = v4(|j| step(2.0 * df(h, c)[j], df(f, g)[j]) * irlv2u[j] * edr[j]);
-    let px = v4(|j| step(df(e, f)[j], df(e, h)[j]));
+    let edr_l = v4(|j| step(2.0 * df(lf, lg)[j], df(lh, lc)[j]) * irlv2_left[j] * edr[j]);
+    let edr_u = v4(|j| step(2.0 * df(lh, lc)[j], df(lf, lg)[j]) * irlv2_up[j] * edr[j]);
+    let px = v4(|j| step(df(le, lf)[j], df(le, lh)[j]));
     let maximos = v4(|j| {
         (edr_l[j] * fx30[j])
             .max(edr_u[j] * fx60[j])
@@ -177,7 +180,11 @@ fn float_scale(source: &[u8], width: usize, height: usize, factor: u32) -> (Vec<
             ties.push(NEAR_TIE.with(std::cell::Cell::get));
             for channel in rgb {
                 let level = (channel * 255.0).round();
-                out.push((0..=255u8).find(|&b| f64::from(b) == level).unwrap());
+                out.push(
+                    (0..=255u8)
+                        .find(|&b| float_equal(f64::from(b), level))
+                        .unwrap(),
+                );
             }
             out.push(255);
         }

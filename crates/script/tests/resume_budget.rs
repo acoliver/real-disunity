@@ -83,7 +83,11 @@ fn a_pcall_loop_ends_with_a_located_report() {
     let first_line = failures[0].lines().next().unwrap();
     assert!(first_line.contains("spin.lua\"]:3"), "{first_line}");
     assert!(failures[0].contains("stack traceback:"), "{failures:?}");
-    assert_eq!(scripts.thread_count(), 0, "the overrunning thread ended");
+    assert_eq!(
+        scripts.thread_count().unwrap(),
+        0,
+        "the overrunning thread ended"
+    );
     assert_eq!(
         scripts.eval_json("game", "return Survivors").unwrap(),
         serde_json::json!(1),
@@ -101,7 +105,7 @@ fn raise_error_reports_the_overrun_as_an_error() {
         failures[0].contains("instruction budget of 200000 exceeded"),
         "{failures:?}"
     );
-    assert_eq!(scripts.thread_count(), 0);
+    assert_eq!(scripts.thread_count().unwrap(), 0);
 }
 
 #[test]
@@ -182,7 +186,7 @@ fn a_coroutine_a_thread_creates_runs_under_the_resume_budget() {
     assert_eq!(failures.len(), 1, "{failures:?}");
     let first_line = failures[0].lines().next().unwrap();
     assert!(first_line.contains("nested.lua\"]:3"), "{first_line}");
-    assert_eq!(scripts.thread_count(), 0);
+    assert_eq!(scripts.thread_count().unwrap(), 0);
 }
 
 #[test]

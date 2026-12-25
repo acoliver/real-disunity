@@ -128,6 +128,13 @@ pub fn prepare_player(
     let root = workspace_root()?;
     let output = target(&root).join("play").join("player");
     std::fs::create_dir_all(&output).map_err(|error| PlayError::Io(output.clone(), error))?;
+    crate::startup::measure("vulkan_shader_check", || {
+        let paths = crate::offscreen::census::serialized_names(data)?
+            .iter()
+            .map(|name| data.join(name))
+            .collect::<Vec<_>>();
+        worldrunner_unity_import::player_shaders::require_vulkan_shader(&paths)
+    })?;
     let (layout_json, layouts) = script_layouts(&root, &output, data)?;
     let io = PlanIo::default();
     let started = Instant::now();

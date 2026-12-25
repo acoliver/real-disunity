@@ -52,6 +52,7 @@ unsafe fn elements<'a, T>(data: *const T, count: u32) -> Result<&'a [T], AbiErro
         return Err("a batch draw's list pointer is null for a nonzero count".into());
     }
     let length = usize::try_from(count).map_err(|_| AbiError::from("a batch list is too long"))?;
+    // SAFETY: The caller guarantees `data` spans `count` readable elements, and the null check above rejects null while checked conversion preserves that length.
     Ok(unsafe { std::slice::from_raw_parts(data, length) })
 }
 
@@ -174,7 +175,9 @@ pub unsafe extern "C" fn disunity_offscreen_draw_mesh_batch(
     if batch.is_null() {
         return DisunityResult::invalid_argument();
     }
+    // SAFETY: The caller guarantees `batch` is readable for one record, and the null check above rejects null.
     let batch = unsafe { *batch };
+    // SAFETY: Each list's caller contract guarantees its declared readable length, and `elements` checks each null pointer and count conversion.
     let lists = unsafe {
         (
             elements(names, batch.names_len),

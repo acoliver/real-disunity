@@ -80,11 +80,11 @@ impl UiRouter {
     }
 }
 impl UiTextField {
-    fn geometry(&self, rect: &RectLayout) -> (super::TextRun, Vec<f32>, f32) {
+    fn geometry(&self, rect: &RectLayout) -> Result<(super::TextRun, Vec<f32>, f32), UiError> {
         let (run, cursor) = self.displayed();
-        let positions = self.metrics.positions(&run.text);
+        let positions = self.metrics.positions(&run.text)?;
         let offset = self.metrics.reveal(&positions, cursor, rect.size.x);
-        (run, positions, offset)
+        Ok((run, positions, offset))
     }
     pub(in crate::ui) fn caret_area(
         &self,
@@ -94,7 +94,7 @@ impl UiTextField {
         if !rect.on_screen() || rect.size.min_element() <= 0. {
             return Err(UiError::InvalidRect);
         }
-        let (_, positions, offset) = self.geometry(rect);
+        let (_, positions, offset) = self.geometry(rect)?;
         let cursor = self.displayed().1;
         let local = Vec3::new(
             positions[cursor] - offset,
@@ -126,7 +126,7 @@ impl UiTextField {
         if rect.mode != crate::ui::CanvasMode::ScreenSpaceOverlay || rect.size.min_element() <= 0. {
             return Err(UiError::InvalidRect.into());
         }
-        let (run, positions, offset) = self.geometry(rect);
+        let (run, positions, offset) = self.geometry(rect)?;
         let canvas = context
             .canvases
             .get(&rect.canvas)
@@ -164,22 +164,7 @@ impl UiTextField {
                 context.style.caret,
             ));
         }
-        plan.graphics.push(UiGraphicContribution {
-            hierarchy_order: rect.hierarchy_order,
-            clip_rect: clip,
-            link: None,
-            graphic: UiGraphic {
-                object: rect.object,
-                canvas: rect.canvas,
-                overlay: true,
-                sorting_layer: rect.sorting_layer,
-                sorting_order: rect.sorting_order,
-                texture: None,
-                material: None,
-                quads,
-                triangles: Vec::new(),
-            },
-        });
+        plan.graphics.push(field_graphic(rect, clip, quads));
         plan.texts.push(text);
         Ok(())
     }
@@ -206,6 +191,31 @@ fn field_clip(
     let max = max.as_uvec2();
     Ok([min.x, min.y, max.x - min.x, max.y - min.y])
 }
+
+fn field_graphic(
+    rect: &RectLayout,
+    clip: [u32; 4],
+    quads: Vec<UiGraphicQuad>,
+) -> UiGraphicContribution {
+    UiGraphicContribution {
+        hierarchy_order: rect.hierarchy_order,
+        clip_rect: clip,
+        link: None,
+        graphic: UiGraphic {
+            object: rect.object,
+            canvas: rect.canvas,
+            overlay: true,
+            sorting_layer: rect.sorting_layer,
+            sorting_order: rect.sorting_order,
+            sort_key: crate::DrawSortKey::ungrouped(rect.sorting_layer, rect.sorting_order),
+            texture: None,
+            material: None,
+            quads,
+            triangles: Vec::new(),
+        },
+    }
+}
+
 fn quad(rect: &RectLayout, x: [f32; 2], color: [f32; 4]) -> UiGraphicQuad {
     let min = Vec2::new(x[0], 0.) - rect.pivot * rect.size;
     let max = Vec2::new(x[1], rect.size.y) - rect.pivot * rect.size;

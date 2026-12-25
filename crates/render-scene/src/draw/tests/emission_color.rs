@@ -543,6 +543,27 @@ fn decal_refuses_a_material_with_only_emission_color() {
 }
 
 #[test]
+fn decal_refuses_a_material_shaded_without_specular() {
+    let material = emission_material(None);
+    let projected = |material: &SceneMaterial| {
+        emission_scene(false, vec![white_texture()], material, true)
+            .with_decals(vec![worldrunner_render_plan::SceneDecal {
+                material: MaterialHandle::from_raw(0),
+                ..super::super::decals::decal()
+            }])
+            .unwrap()
+    };
+    let lambert = material
+        .with_surface_shading(worldrunner_render_plan::SceneSurfaceShading::LambertWithoutSpecular);
+    assert!(matches!(
+        crate::draw::PreparedScene::new(&projected(&lambert)),
+        Err(DrawError::Frame(
+            crate::frame::FrameError::UnsupportedEffect("unsupported decal material effect")
+        ))
+    ));
+}
+
+#[test]
 fn explicit_black_emission_color_differs_from_an_absent_color() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();

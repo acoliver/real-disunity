@@ -128,14 +128,10 @@ impl<'a> FrameEntries<'a> {
                 (packet.operations(), passes, &[][..])
             }
         };
-        operations
-            .iter()
-            .enumerate()
+        (0_u32..)
+            .zip(operations)
             .map(|(index, operation)| AuthoredEntry::Program {
-                entry: PassEntry::nth(
-                    PassSlot::GameProgram,
-                    u32::try_from(index).expect("bounded operations"),
-                ),
+                entry: PassEntry::nth(PassSlot::GameProgram, index),
                 operation,
             })
             .chain(passes.iter().map(AuthoredEntry::Feature))
@@ -158,8 +154,10 @@ impl<'a> FrameEntries<'a> {
             Self::Mixed { entries, .. } => validate_authored_identities(entries.iter().copied()),
             Self::ProgramThenFeatures { packet, passes, .. } => {
                 // Consecutive GameProgram ordinals are unique, and features cannot use that slot.
-                if let Some(last) = packet.operations().len().checked_sub(1) {
-                    u32::try_from(last).expect("bounded operations");
+                if u32::try_from(packet.operations().len()).is_err() {
+                    return Err(FrameError::UnsupportedEffect(
+                        "more program operations than entry ordinals",
+                    ));
                 }
                 validate_authored_identities(passes.iter().map(AuthoredEntry::Feature))
             }

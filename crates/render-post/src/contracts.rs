@@ -15,6 +15,8 @@ pub use draw_bundles::DrawRecording;
 pub use draws::CheckedDraw;
 mod capture;
 pub use capture::CompiledCapture;
+mod contents;
+pub use contents::writes_texture_contents;
 mod async_readback;
 mod bindings;
 mod samplers;

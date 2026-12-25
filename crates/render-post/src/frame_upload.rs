@@ -19,7 +19,7 @@ pub(crate) fn stage_copy(
 ) -> Result<(), PostError> {
     let frame = Publications::for_encoder(encoder).map_err(FrameError::from)?;
     let (source, offset) = frame.stage_upload(device, bytes);
-    let size = wgpu::BufferAddress::try_from(bytes.len()).expect("an upload fits a buffer address");
+    let size = bytes.len() as wgpu::BufferAddress;
     encoder.copy_buffer_to_buffer(&source, offset, destination, 0, size);
     Ok(())
 }

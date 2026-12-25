@@ -173,9 +173,7 @@ impl World {
     }
 
     fn publish_presentation_change(&mut self, index: usize) {
-        self.presentation_versions[index] = self.presentation_versions[index]
-            .checked_add(1)
-            .expect("presentation revision overflow");
+        self.presentation_versions[index] = self.presentation_versions[index].wrapping_add(1);
         if let Some(counters) = self.presentation_revisions {
             counters.publish(index);
         }
@@ -319,7 +317,7 @@ impl World {
         if current != layer {
             self.objects
                 .get_mut(handle.0)
-                .expect("validated object")
+                .ok_or(WorldError::StaleObject(handle))?
                 .layer = layer;
             self.note_presentation_change(crate::presentation_revisions::HIERARCHY);
             self.note_presentation_event(
@@ -343,7 +341,10 @@ impl World {
         if text.len() > 1024 {
             return Err(WorldError::InvalidObject);
         }
-        let object = self.objects.get_mut(handle.0).expect("validated object");
+        let object = self
+            .objects
+            .get_mut(handle.0)
+            .ok_or(WorldError::StaleObject(handle))?;
         if tag {
             object.tag = text;
         } else {
@@ -433,27 +434,29 @@ impl World {
             return Err(WorldError::InvalidComponent(ComponentError::Duplicate));
         }
         let handle = ComponentHandle(self.components.vacancy(self.identity)?);
-        if matches!(desc, ComponentDesc::Renderer { .. }) {
-            self.objects
-                .get_mut(object.0)
-                .expect("validated object")
-                .renderer = Some(handle);
-        }
-        if matches!(desc, ComponentDesc::MeshInstance(_)) {
-            self.objects
-                .get_mut(object.0)
-                .expect("validated object")
-                .mesh_instance = Some(handle);
-        }
+        let owner = self
+            .objects
+            .get_mut(object.0)
+            .ok_or(WorldError::StaleObject(object))?;
+        let renderer = matches!(desc, ComponentDesc::Renderer { .. });
+        let mesh_instance = matches!(desc, ComponentDesc::MeshInstance(_));
         let script = matches!(desc, ComponentDesc::Script { .. });
+        let changes = crate::presentation_revisions::component_changes(None, Some(&desc));
+        let channel = crate::presentation_revisions::component_channel(&desc);
+        let camera = matches!(
+            desc,
+            ComponentDesc::Camera(_) | ComponentDesc::UniversalAdditionalCameraData(_)
+        );
+        if renderer {
+            owner.renderer = Some(handle);
+        }
+        if mesh_instance {
+            owner.mesh_instance = Some(handle);
+        }
+        owner.components.push(handle);
         self.note_drawable_edit(None, desc.draw_input());
         self.physics_population.note_stored(&desc);
         self.graphics.ui_parts_epoch += 1;
-        self.objects
-            .get_mut(object.0)
-            .expect("validated object")
-            .components
-            .push(handle);
         self.components.insert(
             handle.0,
             ComponentSnapshot {
@@ -464,13 +467,6 @@ impl World {
         );
         self.register_component_lifetime(handle, object, script);
         self.note_component_added(handle);
-        let desc = &self.component(handle).expect("validated component").desc;
-        let changes = crate::presentation_revisions::component_changes(None, Some(desc));
-        let channel = crate::presentation_revisions::component_channel(desc);
-        let camera = matches!(
-            desc,
-            ComponentDesc::Camera(_) | ComponentDesc::UniversalAdditionalCameraData(_)
-        );
         self.note_presentation_components(object, changes, false, channel);
         if camera {
             self.note_camera_selection_changed();
@@ -508,45 +504,53 @@ impl World {
             return Err(WorldError::InvalidComponent(ComponentError::KindMismatch));
         }
         let shifts = self.follow_shifts(handle, &desc)?;
-        self.replace_component(handle, &desc);
+        self.replace_component(handle, &desc)?;
         for (transform, value) in shifts {
-            self.replace_component(transform, &ComponentDesc::Transform(value));
+            self.replace_component(transform, &ComponentDesc::Transform(value))?;
         }
         Ok(())
     }
 
-    fn replace_component(&mut self, handle: ComponentHandle, desc: &ComponentDesc) {
+    fn replace_component(
+        &mut self,
+        handle: ComponentHandle,
+        desc: &ComponentDesc,
+    ) -> Result<(), WorldError> {
         let after = desc.draw_input();
-        let before = &self.component(handle).expect("validated component").desc;
-        let changed = before != desc;
-        let revisions = crate::presentation_revisions::component_changes(Some(before), Some(desc));
+        let component = self.component(handle)?;
+        let object = component.object;
+        let (changed, revisions, light_settings_changed) = {
+            let before = &component.desc;
+            (
+                before != desc,
+                crate::presentation_revisions::component_changes(Some(before), Some(desc)),
+                matches!((before, desc), (ComponentDesc::Light(old), ComponentDesc::Light(new)) if old.settings != new.settings),
+            )
+        };
         let channel = changed
             .then(|| crate::presentation_revisions::component_channel(desc))
             .flatten();
-        if let (ComponentDesc::Light(old), ComponentDesc::Light(new)) = (before, desc)
-            && old.settings != new.settings
-        {
-            self.note_light_settings_changed();
-        }
         let previous = self
             .components
             .replace_desc(handle.0, desc)
-            .expect("validated component");
+            .ok_or(WorldError::StaleComponent(handle))?;
         let before = previous.draw_input();
-        self.note_drawable_edit(before, after);
-        self.note_component_replaced(handle, previous);
-        let object = self.component(handle).expect("validated component").object;
-        let stored = &self.component(handle).expect("validated component").desc;
         let camera = matches!(
-            stored,
+            desc,
             ComponentDesc::Camera(_) | ComponentDesc::UniversalAdditionalCameraData(_)
         );
+        if light_settings_changed {
+            self.note_light_settings_changed();
+        }
+        self.note_drawable_edit(before, after);
+        self.note_component_replaced(handle, previous);
         self.note_presentation_components(object, revisions, false, channel);
         // An identical write changes no observable, so it must not drop the cached camera
         // selection; every camera mutation reaches the feed only through this `changed` gate.
         if camera && changed {
             self.note_camera_selection_changed();
         }
+        Ok(())
     }
 
     pub(crate) fn note_camera_selection_changed(&mut self) {
@@ -601,9 +605,9 @@ impl World {
             return;
         };
         let (owner, kind) = (component.object, desc.kind());
-        self.components
-            .replace_desc(handle.0, desc)
-            .expect("stored component");
+        if self.components.replace_desc(handle.0, desc).is_none() {
+            return;
+        }
         if kind == ComponentKind::Transform {
             self.spatial_touch(owner);
         }

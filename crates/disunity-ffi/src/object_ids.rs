@@ -1,14 +1,14 @@
 //! The ABI identities of a session's objects, findable by identity and by native object.
 
 use rustc_hash::FxHashMap;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use worldrunner_world_simulation::ObjectHandle;
 
 /// Maps encoded ABI identities to native objects and back, so neither direction scans the session.
 #[derive(Debug, Default)]
 pub(crate) struct ObjectIds {
     by_id: FxHashMap<u64, ObjectHandle>,
-    ordered_ids: BTreeSet<u64>,
+    ordered_ids: BTreeMap<u64, ObjectHandle>,
     by_object: FxHashMap<ObjectHandle, u64>,
     /// The world's removed object count when the identities were last checked.
     checked_at: u64,
@@ -25,16 +25,19 @@ impl ObjectIds {
     }
 
     pub(crate) fn insert(&mut self, id: u64, object: ObjectHandle) {
-        self.ordered_ids.insert(id);
         if let Some(previous) = self.by_id.insert(id, object) {
             self.by_object.remove(&previous);
         }
-        self.by_object.insert(object, id);
+        if let Some(previous_id) = self.by_object.insert(object, id) {
+            self.by_id.remove(&previous_id);
+            self.ordered_ids.remove(&previous_id);
+        }
+        self.ordered_ids.insert(id, object);
     }
 
     pub(crate) fn remove(&mut self, id: &u64) -> Option<ObjectHandle> {
-        let object = self.by_id.remove(id)?;
-        self.ordered_ids.remove(id);
+        let object = self.ordered_ids.remove(id)?;
+        self.by_id.remove(id);
         self.by_object.remove(&object);
         Some(object)
     }
@@ -64,9 +67,7 @@ impl ObjectIds {
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&u64, &ObjectHandle)> {
-        self.ordered_ids
-            .iter()
-            .map(|id| (id, self.by_id.get(id).unwrap()))
+        self.ordered_ids.iter()
     }
 
     pub(crate) fn len(&self) -> usize {

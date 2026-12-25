@@ -638,7 +638,7 @@ fn shadowed_route_without_a_prefix_writer_clears_its_target() {
 }
 
 /// Encodes the stock prefix, then the rest of the frame, as a caller without depth fitting does.
-fn stock_prefix_frame(
+pub(super) fn stock_prefix_frame(
     context: &GpuContext,
     scheduler: &mut FrameRenderer,
     gpu: &mut crate::draw::SceneGpu,

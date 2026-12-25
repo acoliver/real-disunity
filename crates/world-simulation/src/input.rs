@@ -79,41 +79,46 @@ impl InputView {
             if event.timestamp > cutoff {
                 break;
             }
-            match event.action.clone() {
-                InputAction::Focus(focused) => {
-                    self.focused = focused;
-                    if !focused {
-                        self.up.extend(std::mem::take(&mut self.held));
-                        self.device_axes.clear();
-                        self.smoothed.clear();
-                        self.pointer.accept(PointerEvent::Cancel);
-                        self.text.push(TextInput::Cancel);
-                    }
-                }
-                InputAction::Pointer(event) if self.focused || event == PointerEvent::Cancel => {
-                    self.pointer.accept(event);
-                }
-                InputAction::Text(text) if self.focused => self.text.push(text),
-                InputAction::Key(key, pressed) if self.focused => {
-                    if pressed {
-                        if self.held.insert(key) {
-                            self.down.insert(key);
-                        }
-                    } else if self.held.remove(&key) {
-                        self.up.insert(key);
-                    }
-                }
-                InputAction::Axis(axis, value) if self.focused => {
-                    self.device_axes.insert(axis, value);
-                }
-                InputAction::Text(_)
-                | InputAction::Pointer(_)
-                | InputAction::Key(_, _)
-                | InputAction::Axis(_, _) => {}
-            }
+            self.project_action(event.action.clone());
             self.cursor = id;
         }
         self.cutoff = cutoff;
+    }
+    fn project_action(&mut self, action: InputAction) {
+        match action {
+            InputAction::Focus(focused) => self.project_focus(focused),
+            InputAction::Pointer(event) if self.focused || event == PointerEvent::Cancel => {
+                self.pointer.accept(event);
+            }
+            InputAction::Text(text) if self.focused => self.text.push(text),
+            InputAction::Key(key, pressed) if self.focused => self.project_key(key, pressed),
+            InputAction::Axis(axis, value) if self.focused => {
+                self.device_axes.insert(axis, value);
+            }
+            InputAction::Text(_)
+            | InputAction::Pointer(_)
+            | InputAction::Key(_, _)
+            | InputAction::Axis(_, _) => {}
+        }
+    }
+    fn project_focus(&mut self, focused: bool) {
+        self.focused = focused;
+        if !focused {
+            self.up.extend(std::mem::take(&mut self.held));
+            self.device_axes.clear();
+            self.smoothed.clear();
+            self.pointer.accept(PointerEvent::Cancel);
+            self.text.push(TextInput::Cancel);
+        }
+    }
+    fn project_key(&mut self, key: KeyCode, pressed: bool) {
+        if pressed {
+            if self.held.insert(key) {
+                self.down.insert(key);
+            }
+        } else if self.held.remove(&key) {
+            self.up.insert(key);
+        }
     }
 }
 #[derive(Clone, Default)]
@@ -177,6 +182,20 @@ impl Input {
         }
     }
 }
+fn validate_action(action: &InputAction) -> Result<(), WorldError> {
+    let valid = match action {
+        InputAction::Axis(_, value) => value.is_finite() && (-1.0..=1.0).contains(value),
+        InputAction::Pointer(pointer) => pointer.valid(),
+        InputAction::Text(text) => text.valid(),
+        InputAction::Key(_, _) | InputAction::Focus(_) => true,
+    };
+    if valid {
+        Ok(())
+    } else {
+        Err(WorldError::InvalidInput)
+    }
+}
+
 impl World {
     pub fn set_input_axes(
         &mut self,
@@ -220,21 +239,7 @@ impl World {
             {
                 return Err(WorldError::InputOrder);
             }
-            if let InputAction::Axis(_, value) = event.action
-                && (!value.is_finite() || !(-1.0..=1.0).contains(&value))
-            {
-                return Err(WorldError::InvalidInput);
-            }
-            if let InputAction::Pointer(pointer) = event.action
-                && !pointer.valid()
-            {
-                return Err(WorldError::InvalidInput);
-            }
-            if let InputAction::Text(text) = &event.action
-                && !text.valid()
-            {
-                return Err(WorldError::InvalidInput);
-            }
+            validate_action(&event.action)?;
             timestamp = event.timestamp;
         }
         for event in events.iter().cloned() {

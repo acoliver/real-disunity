@@ -313,6 +313,7 @@ rejects GPU dependencies anywhere in this crate's transitive closure.
 The `gltf` feature loads self-contained glTF 2.0 binary (`.glb`) assets on the CPU.
 `load_glb` borrows the input during parsing; `load_glb_path` reads a bounded file.
 The returned asset owns its scene, node, mesh, material and decoded texture tables. `into_parts` transfers those tables, the authored default scene index and required extension list to the caller.
+`GltfOptions::images` set to `GltfImages::Undecoded` skips decoding and mipmaps, for a caller that holds its own compressed copies. The asset then returns `undecoded_textures` in place of `textures`: each entry has the embedded PNG or JPEG bytes, the image index and the colour space of its use, and an image used both as colour and as data has two entries. `GltfUndecodedTexture::decode` produces what a default load would have. Only image headers are checked at load, `max_texture_bytes` limits the stored bytes instead of decoded ones, and images that no material uses are left out.
 `GltfLimits` sets independent ceilings for encoded input, JSON bytes, nesting depth and total JSON items, top-level records, total primitives, decoded RGBA8 mip chains, vertices and indices.
 The JSON preflight counts each value, array entry and object member, including extras and extensions.
 It rejects reserved `serde_json` object keys after unescaping.

@@ -6,7 +6,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use crate::{
-    StageSet, TAA_UNIFORM_BYTES, TEMPORAL_CAMERA_BYTES, TaaSettings, TemporalBlock, TemporalCamera,
+    StageSet, TAA_UNIFORM_BYTES, TaaSettings, TemporalBlock, TemporalCamera,
     history_key::HistoryKey, history_parity::HistoryParity, scene_color::SceneColor, taa_gpu,
     taa_upscale_gpu,
 };
@@ -18,12 +18,20 @@ use crate::{
 struct TaaHistory {
     key: HistoryKey,
     texture: wgpu::Texture,
-    /// The second colour history of temporal reconstruction: the upscale pass reads one and writes
-    /// the other. Native TAA has none.
-    alternate: Option<wgpu::Texture>,
-    depth: Option<wgpu::Texture>,
-    /// The lock history at the output grid, for temporal reconstruction with locks on only.
-    locks: Option<wgpu::Texture>,
+    kind: HistoryKind,
+}
+
+#[derive(Clone, Debug)]
+enum HistoryKind {
+    Native {
+        depth: wgpu::Texture,
+    },
+    Temporal {
+        /// The second colour history: the upscale pass reads one and writes the other.
+        alternate: wgpu::Texture,
+        /// The lock history at the output grid, with locks on only.
+        locks: Option<wgpu::Texture>,
+    },
 }
 impl TaaHistory {
     fn new(device: &wgpu::Device, key: HistoryKey) -> Self {
@@ -31,19 +39,20 @@ impl TaaHistory {
             Self {
                 key,
                 texture: taa_upscale_gpu::history(device, key.history_extent()),
-                alternate: Some(taa_upscale_gpu::history(device, key.history_extent())),
-                depth: None,
-                locks: taa_upscale_gpu::locks_enabled()
-                    .then(|| taa_upscale_gpu::lock_history(device, key.history_extent())),
+                kind: HistoryKind::Temporal {
+                    alternate: taa_upscale_gpu::history(device, key.history_extent()),
+                    locks: taa_upscale_gpu::locks_enabled()
+                        .then(|| taa_upscale_gpu::lock_history(device, key.history_extent())),
+                },
             }
         } else {
             let size = key.render();
             Self {
                 key,
                 texture: taa_gpu::history(device, size),
-                alternate: None,
-                depth: Some(taa_gpu::depth_history(device, size)),
-                locks: None,
+                kind: HistoryKind::Native {
+                    depth: taa_gpu::depth_history(device, size),
+                },
             }
         }
     }
@@ -115,7 +124,10 @@ impl SharedHistory {
 
     #[cfg(feature = "test-support")]
     pub fn depth_texture(&self) -> Option<wgpu::Texture> {
-        self.0.borrow().committed.as_ref()?.depth.clone()
+        match &self.0.borrow().committed.as_ref()?.kind {
+            HistoryKind::Native { depth } => Some(depth.clone()),
+            HistoryKind::Temporal { .. } => None,
+        }
     }
 
     #[cfg(test)]
@@ -154,12 +166,11 @@ pub(crate) fn camera_buffer(device: &wgpu::Device) -> wgpu::Buffer {
 }
 
 pub(crate) fn block_size() -> wgpu::BufferAddress {
-    wgpu::BufferAddress::try_from(TAA_UNIFORM_BYTES).expect("the block size fits a buffer address")
+    TAA_UNIFORM_BYTES as wgpu::BufferAddress
 }
 
 pub(crate) fn camera_size() -> wgpu::BufferAddress {
-    wgpu::BufferAddress::try_from(TEMPORAL_CAMERA_BYTES)
-        .expect("the block size fits a buffer address")
+    crate::TEMPORAL_CAMERA_BYTES as wgpu::BufferAddress
 }
 
 /// Copies `camera` into a slot's camera buffer through the recording frame's upload staging.
@@ -181,51 +192,100 @@ pub(crate) fn upload_camera(
 /// "taa history" and "taa depth history" on the render grid, or, for `temporal`, "temporal
 /// upscale" on the output grid, which writes the history of the frame's parity and nothing else:
 /// the stages after it read that history. `set` keeps the shared history alive.
-pub(crate) fn append(
-    device: &wgpu::Device,
-    set: &mut StageSet,
-    targets: &crate::FrameTargets,
-    settings: TaaSettings,
-    history: &SharedHistory,
-    uniform: &wgpu::Buffer,
-    temporal: Option<&wgpu::Buffer>,
-) -> SceneColor {
+pub(crate) fn append(input: AppendInput<'_>) -> Result<SceneColor, crate::PostError> {
+    let AppendInput {
+        device,
+        set,
+        targets,
+        settings,
+        history,
+        uniform,
+        temporal,
+    } = input;
     let config = targets.config();
     let output = temporal.map(|_| config.output_extent());
     let bank = history.acquire(device, HistoryKey::new(config.size, output, config.samples));
-    if let (Some(_), Some(camera)) = (output, temporal) {
-        let parity = history.parity();
-        append_temporal(device, set, targets, &bank, &parity, uniform, camera)
-    } else {
-        append_native(device, set, targets, settings, &bank, uniform)
+    match (&bank.kind, temporal) {
+        (HistoryKind::Temporal { alternate, locks }, Some(camera)) => {
+            let parity = history.parity();
+            append_temporal(
+                set,
+                &TemporalAppend {
+                    device,
+                    targets,
+                    bank: &bank,
+                    alternate,
+                    lock_history: locks.as_ref(),
+                    parity: &parity,
+                    uniform,
+                    camera,
+                },
+            )
+        }
+        (HistoryKind::Native { depth }, _) => Ok(append_native(AppendNative {
+            device,
+            set,
+            targets,
+            settings,
+            bank: &bank,
+            depth,
+            uniform,
+        })),
+        (HistoryKind::Temporal { .. }, None) => Err(crate::PostError::UnsupportedProfile(
+            "temporal history requires a temporal camera buffer",
+        )),
     }
 }
 
+pub(crate) struct AppendInput<'a> {
+    pub device: &'a wgpu::Device,
+    pub set: &'a mut StageSet,
+    pub targets: &'a crate::FrameTargets,
+    pub settings: TaaSettings,
+    pub history: &'a SharedHistory,
+    pub uniform: &'a wgpu::Buffer,
+    pub temporal: Option<&'a wgpu::Buffer>,
+}
+
+struct TemporalAppend<'a> {
+    device: &'a wgpu::Device,
+    targets: &'a crate::FrameTargets,
+    bank: &'a TaaHistory,
+    alternate: &'a wgpu::Texture,
+    lock_history: Option<&'a wgpu::Texture>,
+    parity: &'a HistoryParity,
+    uniform: &'a wgpu::Buffer,
+    camera: &'a wgpu::Buffer,
+}
+
 fn append_temporal(
-    device: &wgpu::Device,
     set: &mut StageSet,
-    targets: &crate::FrameTargets,
-    bank: &TaaHistory,
-    parity: &HistoryParity,
-    uniform: &wgpu::Buffer,
-    camera: &wgpu::Buffer,
-) -> SceneColor {
-    let alternate = bank
-        .alternate
-        .as_ref()
-        .expect("a temporal bank has two colour histories");
+    input: &TemporalAppend<'_>,
+) -> Result<SceneColor, crate::PostError> {
+    let &TemporalAppend {
+        device,
+        targets,
+        bank,
+        alternate,
+        lock_history,
+        parity,
+        uniform,
+        camera,
+    } = input;
     let history = [&bank.texture, alternate];
-    let lock_history = bank.locks.as_ref();
     let lock_bank =
         lock_history.map(|_| taa_upscale_gpu::lock_bank(device, bank.key.history_extent()));
+    let motion = targets
+        .velocity()
+        .ok_or(crate::PostError::UnsupportedProfile(
+            "temporal reconstruction requires a velocity attachment",
+        ))?;
     let reconstructed = taa_upscale_gpu::append(
         device,
         set,
         &taa_upscale_gpu::Inputs {
             color: targets.resolved(),
-            motion: targets
-                .velocity()
-                .expect("temporal reconstruction needs the velocity attachment"),
+            motion,
             depth: targets.depth(),
             render: targets.config().size,
             uniform,
@@ -257,25 +317,33 @@ fn append_temporal(
     set.resources
         .buffers
         .push(reconstructed.reconstructed.scatter);
-    SceneColor::alternating(
+    Ok(SceneColor::alternating(
         history.map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default())),
         parity.clone(),
-    )
+    ))
 }
 
-fn append_native(
-    device: &wgpu::Device,
-    set: &mut StageSet,
-    targets: &crate::FrameTargets,
+struct AppendNative<'a> {
+    device: &'a wgpu::Device,
+    set: &'a mut StageSet,
+    targets: &'a crate::FrameTargets,
     settings: TaaSettings,
-    bank: &TaaHistory,
-    uniform: &wgpu::Buffer,
-) -> SceneColor {
+    bank: &'a TaaHistory,
+    depth: &'a wgpu::Texture,
+    uniform: &'a wgpu::Buffer,
+}
+
+fn append_native(input: AppendNative<'_>) -> SceneColor {
+    let AppendNative {
+        device,
+        set,
+        targets,
+        settings,
+        bank,
+        depth: depth_history,
+        uniform,
+    } = input;
     let config = targets.config();
-    let depth_history = bank
-        .depth
-        .as_ref()
-        .expect("a native bank has a depth history");
     let output = taa_gpu::output(device, config.size);
     let depth_output = taa_gpu::depth_output(device, config.size);
     let output_view = output.create_view(&wgpu::TextureViewDescriptor::default());

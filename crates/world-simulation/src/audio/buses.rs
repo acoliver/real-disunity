@@ -159,7 +159,7 @@ impl Routing {
                 envelope: Envelope::default(),
             })
             .collect();
-        let times = rule_times(&config, rate);
+        let times = rule_times(&config, rate)?;
         let mut rule = Rule {
             config,
             sources,
@@ -211,12 +211,21 @@ impl Routing {
         let bus = &self.buses[index];
         bus.gain() * bus.duck
     }
-    pub fn reset(&mut self, rate: u32) {
-        for rule in &mut self.rules {
-            rule.times = rule_times(&rule.config, rate);
-            for target in &mut rule.targets {
-                target.envelope = Envelope::default();
-            }
+    pub fn reset(&mut self, rate: u32) -> Result<(), AudioError> {
+        let times = self
+            .rules
+            .iter()
+            .map(|rule| rule_times(&rule.config, rate))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (rule, times) in self.rules.iter_mut().zip(times) {
+            rule.times = times;
+        }
+        self.reset_envelopes();
+        Ok(())
+    }
+    pub fn reset_envelopes(&mut self) {
+        for target in self.rules.iter_mut().flat_map(|rule| &mut rule.targets) {
+            target.envelope = Envelope::default();
         }
     }
 }
@@ -257,8 +266,12 @@ fn validate_rule(rule: &DuckingRule) -> Result<(), AudioError> {
     Ok(())
 }
 
-fn rule_times(config: &DuckingRule, rate: u32) -> [u32; 3] {
-    [config.attack, config.hold, config.release].map(|time| duration_frames(time, rate))
+fn rule_times(config: &DuckingRule, rate: u32) -> Result<[u32; 3], AudioError> {
+    Ok([
+        duration_frames(config.attack, rate)?,
+        duration_frames(config.hold, rate)?,
+        duration_frames(config.release, rate)?,
+    ])
 }
 
 #[cfg(test)]
@@ -266,9 +279,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cached_demands_match_direct_tier_scan_bit_for_bit() {
+    fn cached_activity_demands_match_direct_tier_scan_bit_for_bit() {
+        assert_detector_matches_direct_scan(DuckingDetector::Activity);
+    }
+
+    #[test]
+    fn cached_peak_demands_match_direct_tier_scan_bit_for_bit() {
+        assert_detector_matches_direct_scan(DuckingDetector::Peak);
+    }
+
+    fn assert_detector_matches_direct_scan(detector: DuckingDetector) {
+        let names = bus_names();
+        let mut routing = configured_routing(&names, detector);
+        for changed in [0, 4, 31, 63] {
+            let mut config = routing.buses[changed].config;
+            config.tier = i32::MAX;
+            routing.configure(&names[changed], config).unwrap();
+            routing.begin_frame();
+            observe_sampled_buses(&mut routing);
+            assert_cached_demands_match_direct_scan(&routing, detector);
+        }
+    }
+
+    fn bus_names() -> Vec<String> {
+        (0..MAX_AUDIO_BUSES).map(|i| format!("b{i}")).collect()
+    }
+
+    fn configured_routing(names: &[String], detector: DuckingDetector) -> Routing {
         let mut routing = Routing::default();
-        let names: Vec<_> = (0..MAX_AUDIO_BUSES).map(|i| format!("b{i}")).collect();
         let tiers = [i32::MIN, 0, -1, 0, i32::MAX, 1];
         for (i, name) in names.iter().enumerate() {
             routing
@@ -282,54 +320,56 @@ mod tests {
                 )
                 .unwrap();
         }
-        for detector in [DuckingDetector::Activity, DuckingDetector::Peak] {
-            routing
-                .replace(
-                    vec![DuckingRule {
-                        source_buses: names.iter().step_by(2).cloned().collect(),
-                        target_buses: names.clone(),
-                        gain: 0.25,
-                        attack: Duration::ZERO,
-                        hold: Duration::ZERO,
-                        release: Duration::ZERO,
-                        envelope: EnvelopeMode::LinearGain,
-                        detector,
-                    }],
-                    48_000,
-                )
-                .unwrap();
-            for changed in [0, 4, 31, 63] {
-                let mut config = routing.buses[changed].config;
-                config.tier = i32::MAX;
-                routing.configure(&names[changed], config).unwrap();
-                routing.begin_frame();
-                for i in (0..MAX_AUDIO_BUSES).step_by(3) {
-                    routing.observe(i, [f32::from(u16::try_from(i).unwrap()) / 64.0; 2]);
-                }
-                let rule = &routing.rules[0];
-                let demands = source_demands(&routing.buses, &rule.sources, detector);
-                for target in &rule.targets {
-                    let direct = routing
-                        .buses
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, bus)| {
-                            i % 2 == 0 && bus.config.tier > routing.buses[target.bus].config.tier
-                        })
-                        .map(|(_, bus)| match detector {
-                            DuckingDetector::Activity => {
-                                if bus.active {
-                                    1.0
-                                } else {
-                                    0.0
-                                }
-                            }
-                            DuckingDetector::Peak => bus.peak,
-                        })
-                        .fold(0.0_f32, f32::max);
-                    assert_eq!(demands[target.source_count].to_bits(), direct.to_bits());
-                }
-            }
+        routing
+            .replace(
+                vec![DuckingRule {
+                    source_buses: names.iter().step_by(2).cloned().collect(),
+                    target_buses: names.to_vec(),
+                    gain: 0.25,
+                    attack: Duration::ZERO,
+                    hold: Duration::ZERO,
+                    release: Duration::ZERO,
+                    envelope: EnvelopeMode::LinearGain,
+                    detector,
+                }],
+                48_000,
+            )
+            .unwrap();
+        routing
+    }
+
+    fn observe_sampled_buses(routing: &mut Routing) {
+        for i in (0..MAX_AUDIO_BUSES).step_by(3) {
+            let sample = f32::from(u16::try_from(i).unwrap()) / 64.0;
+            routing.observe(i, [sample; 2]);
         }
+    }
+
+    fn assert_cached_demands_match_direct_scan(routing: &Routing, detector: DuckingDetector) {
+        let rule = &routing.rules[0];
+        let demands = source_demands(&routing.buses, &rule.sources, detector);
+        for target in &rule.targets {
+            let direct = direct_demand(routing, target.bus, detector);
+            assert_eq!(demands[target.source_count].to_bits(), direct.to_bits());
+        }
+    }
+
+    fn direct_demand(routing: &Routing, target: usize, detector: DuckingDetector) -> f32 {
+        routing
+            .buses
+            .iter()
+            .enumerate()
+            .filter(|(i, bus)| i % 2 == 0 && bus.config.tier > routing.buses[target].config.tier)
+            .map(|(_, bus)| match detector {
+                DuckingDetector::Activity => {
+                    if bus.active {
+                        1.0
+                    } else {
+                        0.0
+                    }
+                }
+                DuckingDetector::Peak => bus.peak,
+            })
+            .fold(0.0_f32, f32::max)
     }
 }

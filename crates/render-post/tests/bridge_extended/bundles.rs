@@ -188,32 +188,12 @@ fn color_uniforms(device: &wgpu::Device, alignment: u32) -> wgpu::Buffer {
     })
 }
 
-fn scene(device: &wgpu::Device, samples: u32) -> Scene {
-    let mut registry = ResourceRegistry::default();
-    let color = attachment_texture(device, wgpu::TextureFormat::Rgba8Unorm, samples);
-    let resolve =
-        (samples > 1).then(|| attachment_texture(device, wgpu::TextureFormat::Rgba8Unorm, 1));
-    let depth = attachment_texture(device, DEPTH_STENCIL, samples);
-    let output = resolve.clone().unwrap_or_else(|| color.clone());
-    // Each pass writes a new version of the color target and the resolve target.
-    let color_key = view(&mut registry, &color, 0, 1).allocation();
-    let resolve_key = resolve
-        .as_ref()
-        .map(|texture| view(&mut registry, texture, 0, 1).allocation());
-    let depth_key = view(&mut registry, &depth, 0, 1).allocation();
-    let range = TextureRange::single(0, 0, wgpu::TextureAspect::All);
-    let at = |registry: &ResourceRegistry, key, version| {
-        registry.view(key, range.clone(), version).unwrap()
-    };
-
-    let write = stencil_write(
-        device,
-        samples,
-        at(&registry, color_key, 1),
-        resolve_key.map(|key| at(&registry, key, 1)),
-        at(&registry, depth_key, 1),
-    );
-
+/// The draws of pass two and the uniform reads they declare.
+fn stencil_read_draws(
+    device: &wgpu::Device,
+    registry: &mut ResourceRegistry,
+    samples: u32,
+) -> (Vec<CheckedDraw>, Vec<BufferUse>) {
     // Pass two reads the stencil with a read-only depth-stencil attachment and colors by it,
     // one dynamic offset of one uniform buffer per color.
     let alignment = device.limits().min_uniform_buffer_offset_alignment;
@@ -235,8 +215,7 @@ fn scene(device: &wgpu::Device, samples: u32) -> Scene {
             binding.effective().unwrap(),
             BufferUseKind::Uniform,
         ));
-        let group =
-            CheckedBindings::build_with_buffers(device, &registry, &[], &[binding]).unwrap();
+        let group = CheckedBindings::build_with_buffers(device, registry, &[], &[binding]).unwrap();
         stencil_draw(
             device,
             FRAGMENT_UNIFORM,
@@ -276,6 +255,36 @@ fn scene(device: &wgpu::Device, samples: u32) -> Scene {
         magenta.clone(),
         magenta,
     ];
+    (draws, declarations)
+}
+
+fn scene(device: &wgpu::Device, samples: u32) -> Scene {
+    let mut registry = ResourceRegistry::default();
+    let color = attachment_texture(device, wgpu::TextureFormat::Rgba8Unorm, samples);
+    let resolve =
+        (samples > 1).then(|| attachment_texture(device, wgpu::TextureFormat::Rgba8Unorm, 1));
+    let depth = attachment_texture(device, DEPTH_STENCIL, samples);
+    let output = resolve.clone().unwrap_or_else(|| color.clone());
+    // Each pass writes a new version of the color target and the resolve target.
+    let color_key = view(&mut registry, &color, 0, 1).allocation();
+    let resolve_key = resolve
+        .as_ref()
+        .map(|texture| view(&mut registry, texture, 0, 1).allocation());
+    let depth_key = view(&mut registry, &depth, 0, 1).allocation();
+    let range = TextureRange::single(0, 0, wgpu::TextureAspect::All);
+    let at = |registry: &ResourceRegistry, key, version| {
+        registry.view(key, range.clone(), version).unwrap()
+    };
+
+    let write = stencil_write(
+        device,
+        samples,
+        at(&registry, color_key, 1),
+        resolve_key.map(|key| at(&registry, key, 1)),
+        at(&registry, depth_key, 1),
+    );
+
+    let (draws, declarations) = stencil_read_draws(device, &mut registry, samples);
     let second = stencil_read_pass(
         at(&registry, color_key, 2),
         resolve_key.map(|key| at(&registry, key, 2)),
@@ -337,6 +346,10 @@ fn replayed_bundles_draw_what_the_draws_drew(samples: u32) {
     #[cfg(feature = "test-support")]
     assert_eq!(counts(), (6, 0, 3));
 
+    assert_bundle_pixels(&one_by_one, &bundled, &reused);
+}
+
+fn assert_bundle_pixels(one_by_one: &[u8], bundled: &[u8], reused: &[u8]) {
     let colors: std::collections::HashSet<_> = one_by_one.chunks(4).collect();
     assert!(
         colors.len() >= 7,

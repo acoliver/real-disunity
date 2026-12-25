@@ -78,15 +78,10 @@ fn assert_ramp_across_gutter(bytes: &[u8], derivative: f32) {
     }
 }
 
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "clamped linear UNORM source"
-)]
 fn ramp(uv: [f64; 2]) -> Vec<LayerSample> {
     vec![LayerSample {
         color: [
-            (32.0 + uv[0] * 192.0).round().clamp(0.0, 255.0) as u8,
+            unorm8((32.0 + uv[0] * 192.0).round().clamp(0.0, 255.0)),
             64,
             192,
             255,
@@ -95,4 +90,17 @@ fn ramp(uv: [f64; 2]) -> Vec<LayerSample> {
         roughness: 180,
         weight: 1,
     }]
+}
+
+fn unorm8(value: f64) -> u8 {
+    let mut remaining = value;
+    let mut encoded = 0;
+    for bit in (0..=7).rev() {
+        let place = f64::from(1_u16 << bit);
+        if remaining >= place {
+            encoded |= 1_u8 << bit;
+            remaining -= place;
+        }
+    }
+    encoded
 }

@@ -8,9 +8,10 @@ use num_traits::ToPrimitive;
 use crate::{SceneTexture, TexelFormat, TextureColorSpace, TextureHandle};
 
 use super::{
-    GltfError, GltfLimits,
+    GltfError, GltfImages, GltfLimits, GltfOptions, GltfUndecodedTexture,
     limits::{Budget, IMAGE_SCRATCH_BYTES, TEXTURE_BYTES},
     png_stream::PixelPng,
+    undecoded::UndecodedTextures,
 };
 
 pub(super) struct Textures<'a> {
@@ -19,24 +20,35 @@ pub(super) struct Textures<'a> {
     scratch_limit: usize,
     budget: Budget,
     record_budget: Budget,
-    pub(super) table: Vec<SceneTexture>,
+    table: Vec<SceneTexture>,
+    /// Takes the images instead of `table` when the caller asked for them undecoded.
+    undecoded: Option<UndecodedTextures<'a>>,
     image_handles: HashMap<(usize, bool), TextureHandle>,
     content: HashMap<u64, Vec<TextureHandle>>,
 }
 
 impl<'a> Textures<'a> {
-    pub(super) fn new(document: &'a gltf::Document, blob: &'a [u8], limits: GltfLimits) -> Self {
+    pub(super) fn new(document: &'a gltf::Document, blob: &'a [u8], options: GltfOptions) -> Self {
+        let limits = options.limits;
+        // Each image has at most two colour spaces, plus a shared white texel.
+        let record_budget = Budget::new("decoded texture records", document.images().len() * 2 + 1);
         Self {
             blob,
             document,
             scratch_limit: limits.max_image_scratch_bytes,
             budget: Budget::new(TEXTURE_BYTES, limits.max_texture_bytes),
-            // Each image has at most two colour spaces, plus a shared white texel.
-            record_budget: Budget::new("decoded texture records", document.images().len() * 2 + 1),
+            record_budget,
             table: Vec::new(),
+            undecoded: (options.images == GltfImages::Undecoded)
+                .then(|| UndecodedTextures::new(limits, record_budget)),
             image_handles: HashMap::new(),
             content: HashMap::new(),
         }
+    }
+
+    pub(super) fn into_tables(self) -> (Vec<SceneTexture>, Vec<GltfUndecodedTexture>) {
+        let undecoded = self.undecoded.map(|undecoded| undecoded.table);
+        (self.table, undecoded.unwrap_or_default())
     }
 
     pub(super) fn finish_unused(&mut self) -> Result<(), GltfError> {
@@ -45,22 +57,23 @@ impl<'a> Textures<'a> {
                 .into_iter()
                 .any(|srgb| self.image_handles.contains_key(&(image.index(), srgb)))
             {
-                self.image(&image, false)?;
+                if self.undecoded.is_some() {
+                    let (input, format) = self.source(&image)?;
+                    input.check_header(format)?;
+                } else {
+                    self.image(&image, false)?;
+                }
             }
         }
         Ok(())
     }
 
     pub(super) fn white(&mut self) -> Result<TextureHandle, GltfError> {
+        if let Some(undecoded) = &mut self.undecoded {
+            return undecoded.white();
+        }
         charge_texture(&mut self.budget, 1, 1)?;
-        self.insert(
-            Rgba {
-                width: 1,
-                height: 1,
-                bytes: vec![255; 4],
-            },
-            true,
-        )
+        self.insert(Rgba::white(), true)
     }
 
     pub(super) fn texture(&mut self, index: usize, srgb: bool) -> Result<TextureHandle, GltfError> {
@@ -86,6 +99,12 @@ impl<'a> Textures<'a> {
         self.image_handles
             .try_reserve(1)
             .map_err(|_| self.record_budget.allocation_error())?;
+        let (input, format) = self.source(image)?;
+        if let Some(undecoded) = &mut self.undecoded {
+            let handle = undecoded.insert(&input, format, srgb)?;
+            self.image_handles.insert(key, handle);
+            return Ok(handle);
+        }
         if let Some(&handle) = self.image_handles.get(&(key.0, !srgb)) {
             let SceneTexture::Texels {
                 width,
@@ -117,6 +136,13 @@ impl<'a> Textures<'a> {
             self.image_handles.insert(key, handle);
             return Ok(handle);
         }
+        let rgba = input.decode(format, &mut self.budget, self.scratch_limit)?;
+        let handle = self.insert(rgba, srgb)?;
+        self.image_handles.insert(key, handle);
+        Ok(handle)
+    }
+
+    fn source(&self, image: &gltf::Image<'_>) -> Result<(ImageInput<'a>, ImageFormat), GltfError> {
         let gltf::image::Source::View { view, mime_type } = image.source() else {
             unreachable!("URI image passed document validation");
         };
@@ -125,19 +151,17 @@ impl<'a> Textures<'a> {
             .get(view.offset()..)
             .and_then(|bytes| bytes.get(..view.length()))
             .ok_or_else(|| GltfError::invalid("image buffer view exceeds the BIN chunk"))?;
-        let info = ImageInput {
+        let format = match mime_type {
+            "image/png" => ImageFormat::Png,
+            "image/jpeg" => ImageFormat::Jpeg,
+            "image/ktx2" => return Err(GltfError::unsupported("KTX2 images")),
+            mime => return Err(GltfError::Unsupported(format!("image type {mime}"))),
+        };
+        let input = ImageInput {
             index: image.index(),
             bytes,
         };
-        let rgba = match mime_type {
-            "image/png" => info.decode_png(&mut self.budget, self.scratch_limit),
-            "image/jpeg" => info.decode_jpeg(&mut self.budget, self.scratch_limit),
-            "image/ktx2" => return Err(GltfError::unsupported("KTX2 images")),
-            mime => return Err(GltfError::Unsupported(format!("image type {mime}"))),
-        }?;
-        let handle = self.insert(rgba, srgb)?;
-        self.image_handles.insert(key, handle);
-        Ok(handle)
+        Ok((input, format))
     }
 
     fn insert(&mut self, rgba: Rgba, srgb: bool) -> Result<TextureHandle, GltfError> {
@@ -150,26 +174,38 @@ impl<'a> Textures<'a> {
             .try_reserve(1)
             .map_err(|_| self.record_budget.allocation_error())?;
         let bucket = self.content.entry(hash.finish()).or_default();
-        let color_space = if srgb {
-            TextureColorSpace::Srgb
-        } else {
-            TextureColorSpace::Linear
-        };
+        let color_space = color_space(srgb);
         if let Some(&existing) = bucket.iter().find(|h| {
             matches!(self.table.get(h.raw() as usize), Some(SceneTexture::Texels { width, height, bytes, color_space: space, .. })
                 if *width == rgba.width && *height == rgba.height && *space == color_space && bytes.starts_with(&rgba.bytes))
         }) {
             return Ok(existing);
         }
-        let handle = TextureHandle::from_raw(
-            u32::try_from(self.table.len()).expect("each admitted JSON image yields at most two texture records plus one shared white texture"),
-        );
+        let handle = next_handle(self.table.len());
         self.record_budget.reserve(&mut self.table, 1)?;
         self.record_budget.reserve(bucket, 1)?;
         self.table.push(rgba.with_mips(color_space));
         bucket.push(handle);
         Ok(handle)
     }
+}
+
+pub(super) fn next_handle(records: usize) -> TextureHandle {
+    TextureHandle::from_raw(u32::try_from(records).expect(
+        "each admitted JSON image yields at most two texture records plus one shared white texture",
+    ))
+}
+
+pub(super) fn color_space(srgb: bool) -> TextureColorSpace {
+    if srgb {
+        TextureColorSpace::Srgb
+    } else {
+        TextureColorSpace::Linear
+    }
+}
+
+pub(super) fn white_texture() -> SceneTexture {
+    Rgba::white().with_mips(TextureColorSpace::Srgb)
 }
 
 #[cfg(test)]
@@ -201,6 +237,14 @@ struct Rgba {
 }
 
 impl Rgba {
+    fn white() -> Self {
+        Self {
+            width: 1,
+            height: 1,
+            bytes: vec![255; 4],
+        }
+    }
+
     fn with_mips(self, color_space: TextureColorSpace) -> SceneTexture {
         let Self {
             width,
@@ -347,6 +391,12 @@ fn charge_texture(budget: &mut Budget, width: u32, height: u32) -> Result<usize,
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ImageFormat {
+    Png,
+    Jpeg,
+}
+
 pub(super) struct ImageInput<'a> {
     pub(super) index: usize,
     pub(super) bytes: &'a [u8],
@@ -362,6 +412,38 @@ impl ImageInput<'_> {
 
     pub(super) fn unsupported(&self, coding: &str) -> GltfError {
         GltfError::Unsupported(format!("image {}: {coding}", self.index))
+    }
+
+    /// Checks what can be checked without decoding pixels.
+    pub(super) fn check_header(&self, format: ImageFormat) -> Result<(), GltfError> {
+        match format {
+            ImageFormat::Png => self.png_header().map(drop),
+            ImageFormat::Jpeg => self.jpeg_header().map(drop),
+        }
+    }
+
+    /// Decodes this image alone, with its mip chain.
+    pub(super) fn decode_texture(
+        &self,
+        format: ImageFormat,
+        color_space: TextureColorSpace,
+        limits: GltfLimits,
+    ) -> Result<SceneTexture, GltfError> {
+        let mut budget = Budget::new(TEXTURE_BYTES, limits.max_texture_bytes);
+        let rgba = self.decode(format, &mut budget, limits.max_image_scratch_bytes)?;
+        Ok(rgba.with_mips(color_space))
+    }
+
+    fn decode(
+        &self,
+        format: ImageFormat,
+        budget: &mut Budget,
+        scratch_limit: usize,
+    ) -> Result<Rgba, GltfError> {
+        match format {
+            ImageFormat::Png => self.decode_png(budget, scratch_limit),
+            ImageFormat::Jpeg => self.decode_jpeg(budget, scratch_limit),
+        }
     }
 
     fn decode_png(&self, budget: &mut Budget, scratch_limit: usize) -> Result<Rgba, GltfError> {

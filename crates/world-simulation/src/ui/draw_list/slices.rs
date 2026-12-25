@@ -144,79 +144,139 @@ impl UiDrawList<'_> {
         destination: UiRect,
         style: UiNineSlice,
     ) -> Result<(), UiError> {
-        destination.validate()?;
-        let source = image.source(style.source)?;
-        check_color(style.color)?;
-        if !(0.0..=1.0).contains(&style.desaturation) {
-            return Err(UiError::InvalidDesaturation);
-        }
-        if !style.gamma.is_finite() || style.gamma <= 0.0 {
-            return Err(UiError::InvalidGamma);
-        }
-        let i = style.insets;
-        if [i.left, i.top, i.right, i.bottom]
-            .into_iter()
-            .any(|v| !v.is_finite() || v < 0.)
-            || i.left + i.right > source.size.x
-            || i.top + i.bottom > source.size.y
-            || !style.scale.is_finite()
-            || style.scale.min_element() <= 0.
-        {
-            return Err(UiError::InvalidImage);
-        }
+        let source = validate_slice(image, destination, style)?;
         if self.hidden(destination) {
             return Ok(());
         }
         let (x, y) = slice_axes(source, destination, style)?;
         let max = self.limits.max_vertices / 6;
         let (cx, cy) = (x.counts(max)?, y.counts(max)?);
-        let mut count = cx
-            .iter()
-            .sum::<usize>()
-            .checked_mul(cy.iter().sum())
-            .ok_or(UiError::DrawLimit)?;
-        if style.center == UiSliceCenter::Omit {
-            count -= cx[1] * cy[1];
-        }
+        let count = slice_draw_count(cx, cy, style.center)?;
         self.check_count(count)?;
-        let (xs, ys) = (x.segments(cx), y.segments(cy));
-        let border_xs: Vec<_> = xs.iter().copied().filter(|x| !x.center).collect();
-        let mut draws = Vec::with_capacity(count);
-        let extent = image.size.as_vec2();
-        for y in ys {
-            let row = if y.center && style.center == UiSliceCenter::Omit {
-                &border_xs
-            } else {
-                &xs
-            };
-            for x in row {
-                let rect = UiRect {
-                    origin: destination.origin + Vec2::new(x.destination[0], y.destination[0]),
-                    size: Vec2::new(
-                        x.destination[1] - x.destination[0],
-                        y.destination[1] - y.destination[0],
-                    ),
-                };
-                let uv = [
-                    x.source[0] / extent.x,
-                    y.source[0] / extent.y,
-                    x.source[1] / extent.x,
-                    y.source[1] / extent.y,
-                ];
-                draws.push(self.quad(
-                    rect.points(),
-                    uv,
-                    style.color,
-                    Some(UiTexture::Image(image.id.0)),
-                    UiDrawKind::Graphic,
-                )?);
-                let draw = draws.last_mut().expect("just pushed UI slice");
-                draw.desaturation = style.desaturation;
-                draw.gamma = style.gamma;
-            }
-        }
+        let draws = build_slice_draws(
+            self,
+            SliceEmission {
+                image,
+                destination,
+                style,
+                x_axis: x,
+                y_axis: y,
+                x_counts: cx,
+                y_counts: cy,
+                count,
+            },
+        )?;
         self.commit(draws)
     }
+}
+
+fn validate_slice(
+    image: UiImage,
+    destination: UiRect,
+    style: UiNineSlice,
+) -> Result<UiRect, UiError> {
+    destination.validate()?;
+    let source = image.source(style.source)?;
+    check_color(style.color)?;
+    if !(0.0..=1.0).contains(&style.desaturation) {
+        return Err(UiError::InvalidDesaturation);
+    }
+    if !style.gamma.is_finite() || style.gamma <= 0.0 {
+        return Err(UiError::InvalidGamma);
+    }
+    let i = style.insets;
+    if [i.left, i.top, i.right, i.bottom]
+        .into_iter()
+        .any(|v| !v.is_finite() || v < 0.)
+        || i.left + i.right > source.size.x
+        || i.top + i.bottom > source.size.y
+        || !style.scale.is_finite()
+        || style.scale.min_element() <= 0.
+    {
+        return Err(UiError::InvalidImage);
+    }
+    Ok(source)
+}
+
+fn slice_draw_count(
+    x_counts: [usize; 3],
+    y_counts: [usize; 3],
+    center: UiSliceCenter,
+) -> Result<usize, UiError> {
+    let mut count = x_counts
+        .iter()
+        .sum::<usize>()
+        .checked_mul(y_counts.iter().sum())
+        .ok_or(UiError::DrawLimit)?;
+    if center == UiSliceCenter::Omit {
+        count -= x_counts[1] * y_counts[1];
+    }
+    Ok(count)
+}
+
+struct SliceEmission {
+    image: UiImage,
+    destination: UiRect,
+    style: UiNineSlice,
+    x_axis: Axis,
+    y_axis: Axis,
+    x_counts: [usize; 3],
+    y_counts: [usize; 3],
+    count: usize,
+}
+
+fn build_slice_draws(
+    list: &UiDrawList<'_>,
+    emission: SliceEmission,
+) -> Result<Vec<super::UiDraw>, UiError> {
+    let SliceEmission {
+        image,
+        destination,
+        style,
+        x_axis,
+        y_axis,
+        x_counts,
+        y_counts,
+        count,
+    } = emission;
+    let xs = x_axis.segments(x_counts);
+    let ys = y_axis.segments(y_counts);
+    let border_xs: Vec<_> = xs.iter().copied().filter(|x| !x.center).collect();
+    let mut draws = Vec::with_capacity(count);
+    let extent = image.size.as_vec2();
+    for y in ys {
+        let row = if y.center && style.center == UiSliceCenter::Omit {
+            &border_xs
+        } else {
+            &xs
+        };
+        for x in row {
+            let rect = UiRect {
+                origin: destination.origin + Vec2::new(x.destination[0], y.destination[0]),
+                size: Vec2::new(
+                    x.destination[1] - x.destination[0],
+                    y.destination[1] - y.destination[0],
+                ),
+            };
+            let uv = [
+                x.source[0] / extent.x,
+                y.source[0] / extent.y,
+                x.source[1] / extent.x,
+                y.source[1] / extent.y,
+            ];
+            let mut draw = list.quad(
+                rect.points(),
+                uv,
+                style.color,
+                Some(UiTexture::Image(image.id.0)),
+                UiDrawKind::Graphic,
+            )?;
+            draw.desaturation = style.desaturation;
+            draw.gamma = style.gamma;
+            draws.push(draw);
+        }
+    }
+    Ok(draws)
 }
 
 fn slice_axes(

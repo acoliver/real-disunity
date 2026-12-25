@@ -91,15 +91,15 @@ pub fn extract_annotations(
                 run,
                 alignment,
             } => {
-                labels::extract(
-                    &mut result,
-                    &mut budget,
+                labels::extract(labels::LabelInput {
+                    plan: &mut result,
+                    budget: &mut budget,
                     fonts,
                     view,
-                    *anchor,
+                    anchor: *anchor,
                     run,
-                    *alignment,
-                )?;
+                    alignment: *alignment,
+                })?;
             }
             primitive => shapes::extract(&mut result, &mut budget, primitive, view)?,
         }

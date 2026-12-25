@@ -26,7 +26,7 @@ fn object(world: &mut World) -> ObjectHandle {
 }
 
 fn captured(world: &mut World, mask: u32) -> Vec<ComponentHandle> {
-    let index = world.set_for(mask);
+    let index = world.set_for(mask).unwrap();
     world.graphics.render_sets.sets[index as usize].clone()
 }
 

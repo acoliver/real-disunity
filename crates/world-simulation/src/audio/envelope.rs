@@ -50,9 +50,9 @@ impl Envelope {
     }
 }
 
-pub(super) fn duration_frames(duration: Duration, rate: u32) -> u32 {
+pub(super) fn duration_frames(duration: Duration, rate: u32) -> Result<u32, super::AudioError> {
     u32::try_from((duration.as_nanos() * u128::from(rate)).div_ceil(1_000_000_000))
-        .expect("validated ducking time and rate")
+        .map_err(|_| super::AudioError::InvalidDuckingRule)
 }
 
 pub(super) fn gain_at(mode: EnvelopeMode, gain: f32, depth: f32) -> f32 {

@@ -97,33 +97,86 @@ pub struct Font {
 /// The length prefix of an empty string.
 const STRING_MIN: usize = 4;
 
+struct FontPrefix {
+    name: String,
+    default_material: PPtr,
+    font_size: f32,
+    texture: PPtr,
+    ascii_start_offset: i32,
+    spacing: FontSpacing,
+    convert_case: i32,
+}
+
+struct FontGlyphs {
+    characters: Vec<CharacterInfo>,
+    kerning: Vec<Kerning>,
+    pixel_scale: f32,
+    font_data: Range<usize>,
+}
+
+fn read_font_prefix(r: &mut ObjectReader<'_>) -> Result<FontPrefix, SerializedError> {
+    let name = r.string()?;
+    let line_spacing = r.f32()?;
+    let default_material = r.pptr()?;
+    let font_size = r.f32()?;
+    let texture = r.pptr()?;
+    let ascii_start_offset = r.i32()?;
+    let spacing = FontSpacing {
+        line_spacing,
+        tracking: r.f32()?,
+        character_spacing: r.i32()?,
+        character_padding: r.i32()?,
+    };
+    let convert_case = r.i32()?;
+    Ok(FontPrefix {
+        name,
+        default_material,
+        font_size,
+        texture,
+        ascii_start_offset,
+        spacing,
+        convert_case,
+    })
+}
+
+fn read_font_glyphs(r: &mut ObjectReader<'_>) -> Result<FontGlyphs, SerializedError> {
+    let characters = r.array("font character", CHARACTER_LEN, CharacterInfo::read)?;
+    let kerning = r.array("kerning pair", KERNING_LEN, |r| {
+        Ok(Kerning {
+            first: r.u16()?,
+            second: r.u16()?,
+            adjustment: r.f32()?,
+        })
+    })?;
+    let pixel_scale = r.f32()?;
+    let font_data = r.byte_range("font data byte")?;
+    Ok(FontGlyphs {
+        characters,
+        kerning,
+        pixel_scale,
+        font_data,
+    })
+}
+
 impl Layout for Font {
     const CLASS: ClassId = ClassId::FONT;
 
     fn read(r: &mut ObjectReader<'_>) -> Result<Self, SerializedError> {
-        let name = r.string()?;
-        let line_spacing = r.f32()?;
-        let default_material = r.pptr()?;
-        let font_size = r.f32()?;
-        let texture = r.pptr()?;
-        let ascii_start_offset = r.i32()?;
-        let spacing = FontSpacing {
-            line_spacing,
-            tracking: r.f32()?,
-            character_spacing: r.i32()?,
-            character_padding: r.i32()?,
-        };
-        let convert_case = r.i32()?;
-        let characters = r.array("font character", CHARACTER_LEN, CharacterInfo::read)?;
-        let kerning = r.array("kerning pair", KERNING_LEN, |r| {
-            Ok(Kerning {
-                first: r.u16()?,
-                second: r.u16()?,
-                adjustment: r.f32()?,
-            })
-        })?;
-        let pixel_scale = r.f32()?;
-        let font_data = r.byte_range("font data byte")?;
+        let FontPrefix {
+            name,
+            default_material,
+            font_size,
+            texture,
+            ascii_start_offset,
+            spacing,
+            convert_case,
+        } = read_font_prefix(r)?;
+        let FontGlyphs {
+            characters,
+            kerning,
+            pixel_scale,
+            font_data,
+        } = read_font_glyphs(r)?;
         Ok(Self {
             name,
             default_material,

@@ -36,6 +36,7 @@ pub unsafe extern "C" fn disunity_clone_create(
     let result = clone_subtree(world, template, parent);
     match result {
         Ok((handle, length)) => {
+            // SAFETY: `root` and `count` are non-null and writable for one value, as checked above.
             unsafe {
                 *root = handle;
                 *count = length;
@@ -88,6 +89,9 @@ fn encode_clone(
     clone: Instantiation,
     mut handles: std::vec::IntoIter<u64>,
 ) -> Result<(u64, u32), crate::errors::AbiError> {
+    if handles.len() < clone.objects.len() + clone.components.len() {
+        return Err("reserved clone identity is missing".into());
+    }
     let mut rows = Vec::new();
     let mut encoded = BTreeMap::new();
     let mut unbound = BTreeMap::new();
@@ -96,7 +100,7 @@ fn encode_clone(
             .objects
             .id_of(old)
             .ok_or("source object has no ABI identity")?;
-        let target = handles.next().expect("reserved identities");
+        let target = handles.next().ok_or("reserved clone identity is missing")?;
         session.objects.insert(target, new);
         encoded.insert(new, target);
         rows.push(DisunityCloneRow {
@@ -149,7 +153,7 @@ fn encode_components(
                     .map(|id| (id, 2))
             });
         if let Some((source, kind)) = binding {
-            let target = handles.next().expect("reserved identities");
+            let target = handles.next().ok_or("reserved clone identity is missing")?;
             let owner = encoded[&session
                 .native
                 .component(new)
@@ -192,6 +196,7 @@ pub unsafe extern "C" fn disunity_clone_copy(
     let Some(clone) = session.clones.get(&root) else {
         return DisunityResult::invalid_handle();
     };
+    // SAFETY: `written` is non-null and writable for one value; `rows` is writable for `capacity` records when non-null, as checked above.
     unsafe {
         *written = clone.rows.len() as u32;
     }
@@ -199,6 +204,7 @@ pub unsafe extern "C" fn disunity_clone_copy(
         return DisunityResult { code: 2, detail: 0 };
     }
     if !clone.rows.is_empty() {
+        // SAFETY: `rows` is non-null when capacity is nonzero, and the capacity check above guarantees room for every row.
         unsafe {
             std::ptr::copy_nonoverlapping(clone.rows.as_ptr(), rows, clone.rows.len());
         }
@@ -283,12 +289,11 @@ pub extern "C" fn disunity_clone_abort(world: u64, root: u64) -> DisunityResult 
     let result = (|| {
         let mut store = lock_store();
         let session = store.session_mut(world)?;
-        let clone = session.clones.get(&root).ok_or("unknown clone")?;
-        session
-            .native
-            .discard_instantiation(&clone.native)
-            .map_err(crate::errors::AbiError::from)?;
-        let clone = session.clones.remove(&root).expect("validated clone");
+        let clone = session.clones.remove(&root).ok_or("unknown clone")?;
+        if let Err(error) = session.native.discard_instantiation(&clone.native) {
+            session.clones.insert(root, clone);
+            return Err(crate::errors::AbiError::from(error));
+        }
         for script in clone.native.components.values() {
             session.dispatch.scripts.remove(script);
         }

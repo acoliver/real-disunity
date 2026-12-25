@@ -44,7 +44,7 @@ fn resolved_subtables_follow_lookup_list_order() {
         3 * std::mem::size_of::<PairSubtable>()
     );
     assert_eq!(
-        pairs.scaled(&face, 20.).x_advance(1, 2).to_bits(),
+        pairs.scaled(&face, 20.).x_advance(1, 2).unwrap().to_bits(),
         (-2.8_f32).to_bits()
     );
 }

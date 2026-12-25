@@ -8,7 +8,7 @@ const EDGE: u32 = 65;
 const MID: usize = 32;
 const HDR_LIMIT: f32 = 65_504.0;
 
-fn linear_capture(context: &GpuContext, scene: &RenderScene) -> LinearRgbaImage {
+pub(super) fn linear_capture(context: &GpuContext, scene: &RenderScene) -> LinearRgbaImage {
     let viewport = Viewport {
         width: EDGE,
         height: EDGE,
@@ -52,7 +52,7 @@ fn linear_capture(context: &GpuContext, scene: &RenderScene) -> LinearRgbaImage 
     LinearRgbaImage::from_native(viewport, texture.format(), &bytes).unwrap()
 }
 
-fn center(image: &LinearRgbaImage) -> [f32; 4] {
+pub(super) fn center(image: &LinearRgbaImage) -> [f32; 4] {
     image.pixels[MID * usize::try_from(EDGE).unwrap() + MID]
 }
 

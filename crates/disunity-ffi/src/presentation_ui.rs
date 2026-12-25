@@ -170,6 +170,7 @@ pub unsafe extern "C" fn disunity_presentation_ui_count(
         }
         let count = u32::try_from(ui.draws.len()).map_err(|_| "UI draw count overflow")?;
         let coverage = u32::try_from(ui.coverage.len()).map_err(|_| "UI texture count overflow")?;
+        // SAFETY: `draws` and `textures` are non-null and writable for one value, as checked above.
         unsafe {
             *draws = count;
             *textures = coverage;
@@ -203,6 +204,7 @@ pub unsafe extern "C" fn disunity_presentation_ui_draw(
             .get(index)
             .ok_or("presentation UI draw index out of range")?;
         validate_draw(draw, index.checked_sub(1).and_then(|i| ui.draws.get(i)))?;
+        // SAFETY: `output` and `quad` are non-null and writable for one record each, as checked above.
         unsafe {
             *output = encode_metadata(draw);
             *quad = encode(draw);
@@ -230,6 +232,7 @@ pub unsafe extern "C" fn disunity_presentation_ui_coverage(
             .as_ref()
             .and_then(|ui| ui.coverage.iter().nth(index as usize))
             .ok_or("presentation UI texture index out of range")?;
+        // SAFETY: output pointers were checked above; `copy_coverage` validates the requested capacity.
         unsafe { crate::presentation::copy_coverage(*identity, texture, output, bytes, capacity) }
     })
 }

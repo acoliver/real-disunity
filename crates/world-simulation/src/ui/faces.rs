@@ -181,7 +181,7 @@ impl FaceBook {
 
     /// The glyph index of a code point, 0 when the face has no glyph for it.
     pub fn glyph_index(&self, id: FaceId, code_point: u32) -> Result<u32, UiError> {
-        let face = self.get(id)?.parse();
+        let face = self.get(id)?.parse()?;
         Ok(char::from_u32(code_point)
             .and_then(|c| face.glyph_index(c))
             .map_or(0, |glyph| u32::from(glyph.0)))
@@ -189,9 +189,9 @@ impl FaceBook {
 
     pub fn glyph_metrics(&self, id: FaceId, glyph: u32) -> Result<GlyphMetrics, UiError> {
         let stored = self.get(id)?;
-        let face = stored.parse();
+        let face = stored.parse()?;
         let glyph = glyph_id(&face, glyph)?;
-        let k = stored.units_to_pixels(&face);
+        let k = stored.units_to_pixels(&face)?;
         let advance = face.glyph_hor_advance(glyph).map_or(0., f32::from) * k;
         Ok(face.glyph_bounding_box(glyph).map_or(
             GlyphMetrics {
@@ -213,7 +213,7 @@ impl FaceBook {
     /// only when the GPOS table has no kern feature. Only the first value's `XAdvance` is applied.
     pub fn pair_adjustments(&self, id: FaceId, glyphs: &[u32]) -> Result<Vec<GlyphPair>, UiError> {
         let stored = self.get(id)?;
-        let face = stored.parse();
+        let face = stored.parse()?;
         let positioning = stored.positioning.scaled(&face, stored.point_size);
         let mut ids: Vec<GlyphId> = glyphs
             .iter()
@@ -224,7 +224,7 @@ impl FaceBook {
         let mut pairs = Vec::new();
         for &first in &ids {
             for &second in &ids {
-                let x_advance = positioning.x_advance(first.0, second.0);
+                let x_advance = positioning.x_advance(first.0, second.0)?;
                 if x_advance != 0. {
                     pairs.push(GlyphPair {
                         first: u32::from(first.0),
@@ -239,8 +239,8 @@ impl FaceBook {
 
     pub fn face_info(&self, id: FaceId) -> Result<FaceInfo, UiError> {
         let stored = self.get(id)?;
-        let face = stored.parse();
-        let k = stored.units_to_pixels(&face);
+        let face = stored.parse()?;
+        let k = stored.units_to_pixels(&face)?;
         let em = stored.point_size;
         let px = |units: i16| f32::from(units) * k;
         let name = |wanted| {
@@ -298,13 +298,17 @@ impl FaceBook {
 }
 
 impl LoadedFace {
-    pub(super) fn parse(&self) -> Face<'_> {
-        Face::parse(&self.data, self.index).expect("face parsed when loaded")
+    pub(super) fn parse(&self) -> Result<Face<'_>, UiError> {
+        Face::parse(&self.data, self.index).map_err(|_| UiError::InvalidFont)
     }
 
     /// Pixels per font unit at the current point size.
-    pub(super) fn units_to_pixels(&self, face: &Face<'_>) -> f32 {
-        self.point_size / f32::from(face.units_per_em())
+    pub(super) fn units_to_pixels(&self, face: &Face<'_>) -> Result<f32, UiError> {
+        let units_per_em = face.units_per_em();
+        if units_per_em == 0 {
+            return Err(UiError::InvalidFont);
+        }
+        Ok(self.point_size / f32::from(units_per_em))
     }
 }
 

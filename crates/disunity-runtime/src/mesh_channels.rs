@@ -62,6 +62,7 @@ pub(crate) fn read_channels(
         generation: known_generation,
         ..Default::default()
     };
+    // SAFETY: info is one writable local record; null buffers request capacities only.
     let sizes = unsafe {
         read(
             world,
@@ -82,6 +83,7 @@ pub(crate) fn read_channels(
     let mut ranges = vec![native::DisunityMeshRange::default(); info.range_count as usize];
     let mut request = info;
     request.generation = known_generation;
+    // SAFETY: each vector owns its probed capacity; the FFI validates current counts before copying.
     check(unsafe {
         read(
             world,

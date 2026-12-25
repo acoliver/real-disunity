@@ -40,12 +40,12 @@ impl OffscreenHost {
     }
 
     /// Names the screen as the viewer's [`GAME_SCREEN`] among the outputs of `operations`, the
-    /// operations of the last [`frame`](Self::frame), when they write it. Returns whether they do: operations that
-    /// only read the screen or use its depth export nothing, and neither do those of a frame that
-    /// failed to build.
+    /// operations of the last [`frame`](Self::frame), when they write it. Returns whether they
+    /// do: operations that only read the screen, use its depth or draw into it with no colour
+    /// write export nothing, and neither do those of a frame that failed to build.
     ///
     /// # Errors
-    /// Fails when the operations do not write the screen after all, which the export checks.
+    /// Fails when the export refuses the screen.
     pub fn export_screen(
         &self,
         operations: &mut OffscreenOperations,

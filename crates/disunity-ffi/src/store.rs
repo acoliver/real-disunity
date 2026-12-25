@@ -142,13 +142,17 @@ impl Session {
         }
         Ok(object)
     }
-    pub(crate) fn next_mesh_version(&mut self) -> Result<u64, &'static str> {
+    pub(crate) fn mesh_version_candidate(&self) -> Result<u64, &'static str> {
         let version = self.next_mesh_version;
-        if version >= crate::meshes::END_MESH_VERSIONS {
+        if !crate::meshes::is_mesh_version_identity(version) {
             return Err("the session exhausted its mesh version identities");
         }
-        self.next_mesh_version = version + 1;
         Ok(version)
+    }
+
+    pub(crate) fn advance_mesh_version(&mut self, version: u64) {
+        debug_assert_eq!(self.next_mesh_version, version);
+        self.next_mesh_version = version + 1;
     }
 }
 

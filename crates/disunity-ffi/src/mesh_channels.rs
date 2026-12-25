@@ -4,7 +4,10 @@
 use crate::{
     DisunityResult,
     callbacks::mutate,
-    meshes::{MAX_INDICES, MAX_SUBMESHES, copy_records, records},
+    meshes::{
+        MAX_INDICES, MAX_SUBMESHES, copy_records, is_mesh_version_identity, preserve_mesh_draws,
+        records,
+    },
 };
 
 /// The engine's vertex channels: 0 position, 1 normal, 2 tangent, 3 colour, 4 to 11 texture
@@ -181,32 +184,25 @@ pub unsafe extern "C" fn disunity_mesh_channels_store(
         ranges,
     };
     mutate(world, |s| {
-        if s.mesh_versions.contains(&info.identity) {
-            return Err("mesh versions cannot be changed by script stores".into());
-        }
-        check_parts(&parts)?;
         let Some(mesh) = s.meshes.get(&info.identity) else {
             return Err("channels need the fixed mesh stored under the same identity first".into());
         };
         if mesh.vertex_count() != info.vertex_count {
             return Err("the channels disagree with the fixed mesh's vertex count".into());
         }
+        check_parts(&parts)?;
+        if is_mesh_version_identity(info.identity) {
+            return Err("mesh versions cannot be changed by script stores".into());
+        }
         let next = mesh
             .channels
             .as_ref()
             .map_or(0, |held| held.generation() + 1);
         let generation = mesh.generation().max(next);
-        let version = s.next_mesh_version()?;
-        if s.native.freeze_mesh_draws(info.identity, version) {
-            if let Some(previous) = s.meshes.get(&info.identity).cloned() {
-                s.meshes.insert(version, previous);
-                s.mesh_versions.insert(version);
-            }
-        }
-        let mesh = s
-            .meshes
-            .get_mut(&info.identity)
-            .expect("checked mesh remains stored");
+        preserve_mesh_draws(s, info.identity, false)?;
+        let Some(mesh) = s.meshes.get_mut(&info.identity) else {
+            return Err("channels need the fixed mesh stored under the same identity first".into());
+        };
         mesh.channels = Some(StoredChannels {
             info: DisunityMeshChannelsInfo {
                 generation,

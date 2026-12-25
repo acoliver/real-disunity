@@ -67,13 +67,7 @@ pub extern "C" fn disunity_profile_graphics_report(world: u64) -> crate::Disunit
     crate::DisunityResult::ok()
 }
 
-/// Takes the frame's pending graphics work and resource tables, including resources named by UI
-/// draws. The store lock is released before the host draws. Drop the snapshot before advancing
-/// the world so the world can mutate its tables in place.
-///
-/// Errors are returned directly to the linked Rust caller and do not change the ABI diagnostic.
-/// # Errors
-/// Keeps versions named by this take and drops the versions of work taken previously.
+/// Keeps versions named by this take and drops versions of work taken previously.
 fn retire_mesh_versions(session: &mut crate::store::Session, snapshot: &GraphicsSnapshot) {
     let previous = std::mem::take(&mut session.mesh_versions);
     let current: std::collections::BTreeSet<_> = snapshot
@@ -97,6 +91,12 @@ fn retire_mesh_versions(session: &mut crate::store::Session, snapshot: &Graphics
     session.mesh_versions = current;
 }
 
+/// Takes the frame's pending graphics work and resource tables, including resources named by UI
+/// draws. The store lock is released before the host draws. Drop the snapshot before advancing
+/// the world so the world can mutate its tables in place.
+///
+/// Errors are returned directly to the linked Rust caller and do not change the ABI diagnostic.
+/// # Errors
 /// Fails when `world` is not a live world, when the world refuses to describe an object it listed,
 /// or when the take names a renderer or record set it does not list.
 pub fn take_graphics_snapshot(world: u64) -> Result<GraphicsSnapshot, AbiError> {

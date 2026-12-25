@@ -385,7 +385,6 @@ fn a_second_camera_setup_with_another_projection_returns_new_list_equal_to_cold(
             view, projection, ..
         } = work
         {
-
             Some((*view, *projection))
         } else {
             None
@@ -438,9 +437,12 @@ fn moving_only_group_origin_reorders_list_without_remapping_renderer() {
     if let Some(OffscreenWork::CreateRendererList {
         desc: RendererListDesc::Draw { sorting, .. },
         ..
-    }) = current.work.make_mut().iter_mut().find(|work| {
-        matches!(work, OffscreenWork::CreateRendererList { .. })
-    }) {
+    }) = current
+        .work
+        .make_mut()
+        .iter_mut()
+        .find(|work| matches!(work, OffscreenWork::CreateRendererList { .. }))
+    {
         *sorting = 1 | 4;
     }
     let views = current.renderers.make_mut();

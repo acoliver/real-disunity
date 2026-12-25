@@ -19,7 +19,7 @@ use super::targets::{TargetDeclaration, TargetLifetime};
 use super::terrain::FrameTerrainHandle;
 use crate::compositor::FrameRenderer;
 use crate::device::GpuContext;
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::sync::Arc;
 use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_post::BuildContext;
@@ -85,14 +85,42 @@ pub trait GameScene: Send + Sync + 'static {
     fn publish(&self, generation: u64, edit: Self::Edit);
 }
 
+pub(crate) type ScenePublisher = fn(&dyn Any, u64, Box<dyn Any + Send>) -> Result<(), FrameError>;
+
+#[derive(Clone)]
+pub(crate) struct SceneInstance {
+    pub(crate) receiver: Arc<dyn Any + Send + Sync>,
+    pub(crate) edit_type: TypeId,
+    pub(crate) publish: ScenePublisher,
+}
+
+fn publish_to<S: GameScene>(
+    receiver: &dyn Any,
+    generation: u64,
+    edit: Box<dyn Any + Send>,
+) -> Result<(), FrameError> {
+    let receiver = receiver
+        .downcast_ref::<S>()
+        .ok_or(FrameError::UnsupportedEffect(
+            "game scene receiver type changed",
+        ))?;
+    let edit = edit
+        .downcast::<S::Edit>()
+        .map_err(|_| FrameError::UnsupportedEffect("game scene edit type changed"))?;
+    receiver.publish(generation, *edit);
+    Ok(())
+}
+
 impl GameBuild<'_> {
     /// Returns this generation's instance of the registered game scene.
     pub fn scene<S: GameScene>(&self) -> Result<Arc<S>, FrameError> {
-        self.scene
-            .as_ref()
-            .cloned()
-            .and_then(|scene| Arc::downcast::<S>(scene).ok())
-            .ok_or(FrameError::UnsupportedEffect("missing game scene receiver"))
+        let Some(scene) = &self.scene else {
+            return Err(FrameError::UnsupportedEffect(
+                "no game scene receiver registered",
+            ));
+        };
+        Arc::downcast::<S>(scene.clone())
+            .map_err(|_| FrameError::UnsupportedEffect("game scene receiver has another type"))
     }
 }
 
@@ -194,6 +222,9 @@ pub trait GameFeatureFactory: Send + Sync {
 pub struct GamePasses {
     factories: Vec<Arc<dyn GameFeatureFactory>>,
     scene_factory: Option<Arc<SceneFactory>>,
+    scene_type: Option<TypeId>,
+    scene_edit_type: Option<TypeId>,
+    scene_publisher: Option<ScenePublisher>,
 }
 
 impl std::fmt::Debug for GamePasses {
@@ -225,7 +256,15 @@ impl GamePasses {
         make: impl Fn() -> S + Send + Sync + 'static,
     ) -> Self {
         self.scene_factory = Some(Arc::new(move || Arc::new(make())));
+        self.scene_type = Some(TypeId::of::<S>());
+        self.scene_edit_type = Some(TypeId::of::<S::Edit>());
+        self.scene_publisher = Some(publish_to::<S>);
         self
+    }
+
+    /// Whether this inventory registered a receiver of `S`.
+    pub fn registers_scene<S: GameScene>(&self) -> bool {
+        self.scene_type == Some(TypeId::of::<S>())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -357,6 +396,19 @@ impl GamePasses {
         context: &GpuContext,
         previous: Option<&TargetStore>,
     ) -> Result<(), PostError> {
+        if renderer.game.scene.is_none()
+            && let (Some(make), Some(edit_type), Some(publish)) = (
+                &self.scene_factory,
+                self.scene_edit_type,
+                self.scene_publisher,
+            )
+        {
+            renderer.game.scene = Some(SceneInstance {
+                receiver: make(),
+                edit_type,
+                publish,
+            });
+        }
         if self.factories.is_empty() {
             return Ok(());
         }
@@ -383,20 +435,11 @@ impl GamePasses {
             &borrowed,
             source.as_ref(),
         ));
-        let scene = self.scene_factory.as_ref().map(|make| make());
         let engine = EngineConstants::new(context.device(), context.submission());
         renderer.game.engine = Some(engine.clone());
         let shared = SharedTextures::default();
         for factory in &self.factories {
-            install_factory(
-                renderer,
-                context,
-                factory,
-                &store,
-                &engine,
-                &shared,
-                scene.clone(),
-            )?;
+            install_factory(renderer, context, factory, &store, &engine, &shared)?;
         }
         renderer.game.store = Some(store);
         renderer.game.snapshot_reads = self.snapshot_reads();
@@ -456,8 +499,12 @@ fn install_factory(
     store: &Arc<TargetStore>,
     engine: &EngineConstants,
     shared: &SharedTextures,
-    scene: Option<Arc<dyn Any + Send + Sync>>,
 ) -> Result<(), PostError> {
+    let scene = renderer
+        .game
+        .scene
+        .as_ref()
+        .map(|scene| scene.receiver.clone());
     let frame = renderer.targets().config();
     let resources = GameResources::new(context.device(), context.submission(), shared.clone());
     resources.install_target_store(store.clone());
@@ -506,6 +553,8 @@ fn install_factory(
 /// What the game inventory installed on one renderer generation.
 #[derive(Default)]
 pub(crate) struct Installed {
+    /// The receiver and publisher carried across retained-scene generations.
+    pub(crate) scene: Option<SceneInstance>,
     /// The stock surfaces the inventory's factories draw themselves, set when the inventory is
     /// installed. The stock water registers after that, so a game that draws the water leaves
     /// the chain with no stock water feature.

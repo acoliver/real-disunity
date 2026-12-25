@@ -145,6 +145,7 @@ pub use registry::GamePasses;
 pub use registry::GameScene;
 pub(crate) use registry::Installed;
 pub use registry::RouteHandle;
+pub(crate) use registry::SceneInstance;
 pub use replacement::StockReplacement;
 pub use resources::GameBlockDestination;
 pub use resources::GameBuffer;

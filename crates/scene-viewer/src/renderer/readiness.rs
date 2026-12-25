@@ -236,6 +236,21 @@ impl Streaming {
             }
             return Ok(());
         }
+        if let Some(game) = &front.game
+            && !presentation.scheduler.accepts_game_edit(game.edit.as_ref())
+        {
+            return Err(ViewerError::Post(
+                worldrunner_render_post::PostError::Frame(
+                    worldrunner_render_post::FrameError::FeaturePreparation {
+                        feature: "game edit",
+                        reason: format!(
+                            "generation {} has an incompatible game edit type",
+                            front.generation
+                        ),
+                    },
+                ),
+            ));
+        }
         let serial = context.submission().submitted_serial();
         if !self.advance_preparation(context, Some(resident), (presentation, 0), front)? {
             return Ok(());
@@ -282,6 +297,13 @@ impl Streaming {
             super::retained::UiPublication::Deferred
         ) {
             return Ok(());
+        }
+        if let Some(game) = front.game.take() {
+            presentation
+                .scheduler
+                .publish_game_edit(front.generation, game.edit)
+                .map_err(worldrunner_render_post::PostError::from)?;
+            drop(game.credit);
         }
         host.publish_front();
         Ok(())
@@ -340,6 +362,9 @@ impl Streaming {
         front: &mut crate::retained::readiness::Preparation,
     ) -> Result<super::retained::UiPublication, ViewerError> {
         super::retained::preflight_preparation(presentation, front)?;
+        if matches!(front.update, QueuedUpdate::GameOnly) {
+            return Ok(super::retained::UiPublication::Applied);
+        }
         let QueuedUpdate::Edit(update) = &front.update else {
             unreachable!("whole-scene replacement cannot publish in place");
         };
@@ -422,7 +447,7 @@ impl Streaming {
                 candidate.frame.frame_profile,
                 Some(candidate.frame.presentation_budget.allocation_policy()),
             ),
-            QueuedUpdate::Edit(_) => {
+            QueuedUpdate::Edit(_) | QueuedUpdate::GameOnly => {
                 super::shared::validate_scene_device(context, prepared.scene(), self.shadows)?;
                 (self.shadows, self.profile, None)
             }

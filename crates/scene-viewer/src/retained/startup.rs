@@ -82,6 +82,7 @@ impl RetainedHost {
             initial_scene: scene.clone(),
             scene,
             preparation_limit: 64,
+            live_game_edits: std::sync::Arc::default(),
             initial_content: supplier,
             objects: super::BTreeMap::new(),
             visible: super::BTreeMap::new(),

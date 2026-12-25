@@ -453,6 +453,7 @@ pub struct RetainedHost {
     pub(crate) refusal_applied: u64,
     /// Bounds accepted updates on main; a full queue returns `ViewerError::BackPressure`.
     pub(crate) preparation_limit: usize,
+    pub(crate) live_game_edits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     pub(crate) scene: Option<RenderScene>,
     pub(crate) initial_scene: Option<RenderScene>,
     initial_content: Option<startup::Supplier>,

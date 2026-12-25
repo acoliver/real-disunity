@@ -419,12 +419,18 @@ impl RenderHost {
     /// Publishes the queue front only after its renderer update succeeded.
     pub(crate) fn publish_front(&mut self) {
         let front = self.readiness.publish_front();
+        assert!(
+            front.game.is_none(),
+            "generation {} has an undelivered game edit",
+            front.generation
+        );
         self.push_effect(MainEffect::Published(Publication::of(&self.readiness)));
         match front.update {
             QueuedUpdate::Edit(update) => self.push_effect(MainEffect::PublishEdit {
                 update,
                 pick_tables: front.pick_tables,
             }),
+            QueuedUpdate::GameOnly => {}
             QueuedUpdate::ReplaceScene(candidate) => {
                 self.install_replacement(
                     candidate,

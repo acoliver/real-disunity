@@ -667,6 +667,28 @@ impl ConfiguredFrameRenderer {
     pub fn generation(&self) -> u64 {
         self.state.generation()
     }
+    /// Whether the live renderer accepts this game's edit type.
+    pub fn accepts_game_edit(&self, edit: &dyn std::any::Any) -> bool {
+        self.state
+            .current()
+            .game
+            .scene
+            .as_ref()
+            .is_some_and(|scene| scene.edit_type == edit.type_id())
+    }
+    /// Publishes one checked edit to the live renderer's scene receiver.
+    pub fn publish_game_edit(
+        &self,
+        generation: u64,
+        edit: Box<dyn std::any::Any + Send>,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        let scene = self.state.current().game.scene.as_ref().ok_or(
+            worldrunner_render_post::FrameError::UnsupportedEffect(
+                "no game scene receiver registered",
+            ),
+        )?;
+        (scene.publish)(scene.receiver.as_ref(), generation, edit)
+    }
     /// Whether replacement must retain exposure storage from prior effects.
     pub fn has_effect_history(&self) -> bool {
         self.history.has_effect_history()
@@ -739,6 +761,10 @@ impl ConfiguredFrameRenderer {
             .keeps_scene()
             .then(|| previous.game.store.clone())
             .flatten();
+        let scene = replacement
+            .keeps_scene()
+            .then(|| previous.game.scene.clone())
+            .flatten();
         // A retained scene keeps the previous generation's route handle, whose slot the
         // scene still plans into. A new scene carries its own handle, prepared before
         // this generation builds.
@@ -772,6 +798,7 @@ impl ConfiguredFrameRenderer {
                     timing: Some(timing),
                     game: game.as_deref(),
                     route: route.clone(),
+                    scene: scene.clone(),
                 },
             )?;
             let scope =

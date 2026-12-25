@@ -59,7 +59,7 @@ public static class NativeBridge
         {
             var path = Marshal.PtrToStringUTF8(utf8Fixture);
             var kind = path == null ? "" : File.ReadAllText(path).Trim();
-            if (kind != "portable-terrain-fill-v1" && kind is not ("portable-lit-sprites-v1" or "portable-sprites-v1" or "portable-triangle-v1" or "portable-load-failure-v1" or "portable-callback-failure-v1" or "portable-long-failure-v1" or "portable-perspective-v1" or "portable-camera-rect-v1" or "portable-texture-v1" or "portable-atlas-v1" or "portable-mesh-v1" or "portable-compute-v1" or "portable-offscreen-v1" or "portable-retained-ui-v1" or "portable-legacy-text-v1" or "portable-ui-triangle-v1" or "portable-ui-target-v1" or "portable-ui-target-draw-v1" or "portable-pipeline-v1" or "portable-readback-v1" or "portable-screen-v1" or "portable-screen-count-v1" or "portable-screen-refused-v1" or "portable-screen-ui-v1" or "portable-resize-flush-v1" or "portable-authored-lighting-v1" or "portable-camera-canvas-v1" or "portable-camera-canvas-flush-v1" or "portable-camera-canvas-image-v1" or "portable-camera-canvas-conversion-v1" or "portable-camera-canvas-binding-v1" or "portable-camera-canvas-missing-v1" or "portable-camera-canvas-overlay-v1" or "portable-camera-canvas-mask-v1" or "portable-camera-canvas-queue-v1" or "portable-retained-camera-stack-v1" or "portable-retained-camera-stock-v1" or "portable-retained-terrain-mips-v1" or "portable-retained-terrain-mips-no-second-generation-v1" or "portable-retained-terrain-mips-base-only-v1" or "portable-world-canvas-v1" or "portable-world-sprite-v1" or "portable-authored-flush-v1" or "portable-authored-headless-v1" or "portable-authored-resize-v1" or "portable-pointer-v1" or "portable-world-pick-v1" or "portable-cadence-idle-v1" or "portable-cadence-move-v1" or "portable-idle-v1" or "portable-next-take-v1" or "portable-flush-recovery-v1" or "portable-retained-globals-v1" or "portable-setup-targets-v1"))
+            if (kind != "portable-terrain-fill-v1" && kind is not ("portable-lit-sprites-v1" or "portable-sprites-v1" or "portable-triangle-v1" or "portable-load-failure-v1" or "portable-callback-failure-v1" or "portable-long-failure-v1" or "portable-perspective-v1" or "portable-camera-rect-v1" or "portable-texture-v1" or "portable-atlas-v1" or "portable-mesh-v1" or "portable-compute-v1" or "portable-offscreen-v1" or "portable-retained-ui-v1" or "portable-legacy-text-v1" or "portable-ui-triangle-v1" or "portable-ui-target-v1" or "portable-ui-target-draw-v1" or "portable-pipeline-v1" or "portable-readback-v1" or "portable-screen-v1" or "portable-screen-mesh-v1" or "portable-screen-count-v1" or "portable-screen-refused-v1" or "portable-screen-ui-v1" or "portable-session-ui-v1" or "portable-resize-flush-v1" or "portable-authored-lighting-v1" or "portable-camera-canvas-v1" or "portable-camera-canvas-flush-v1" or "portable-camera-canvas-image-v1" or "portable-camera-canvas-conversion-v1" or "portable-camera-canvas-binding-v1" or "portable-camera-canvas-missing-v1" or "portable-camera-canvas-overlay-v1" or "portable-camera-canvas-mask-v1" or "portable-camera-canvas-queue-v1" or "portable-retained-camera-stack-v1" or "portable-retained-camera-stock-v1" or "portable-retained-terrain-mips-v1" or "portable-retained-terrain-mips-no-second-generation-v1" or "portable-retained-terrain-mips-base-only-v1" or "portable-world-canvas-v1" or "portable-world-sprite-v1" or "portable-authored-flush-v1" or "portable-authored-headless-v1" or "portable-authored-resize-v1" or "portable-authored-windowed-flush-v1" or "portable-authored-windowed-frame-v1" or "portable-authored-windowed-same-frame-v1" or "portable-pointer-v1" or "portable-world-pick-v1" or "portable-cadence-idle-v1" or "portable-cadence-move-v1" or "portable-idle-v1" or "portable-next-take-v1" or "portable-flush-recovery-v1" or "portable-retained-globals-v1" or "portable-setup-targets-v1"))
             {
                 return -2;
             }
@@ -74,7 +74,7 @@ public static class NativeBridge
             AssetsCreatedBefore = FixtureAsset.Created;
             DestroyedBefore = TriangleBehaviour.Destroyed;
             DisunityHost.LoadWorld();
-            if (kind is "portable-authored-lighting-v1" or "portable-camera-canvas-v1" or "portable-camera-canvas-flush-v1" or "portable-camera-canvas-image-v1" or "portable-camera-canvas-conversion-v1" or "portable-camera-canvas-binding-v1" or "portable-camera-canvas-missing-v1" or "portable-camera-canvas-overlay-v1" or "portable-camera-canvas-mask-v1" or "portable-camera-canvas-queue-v1" or "portable-retained-camera-stack-v1" or "portable-retained-camera-stock-v1" or "portable-retained-terrain-mips-v1" or "portable-retained-terrain-mips-no-second-generation-v1" or "portable-retained-terrain-mips-base-only-v1" or "portable-world-canvas-v1" or "portable-world-sprite-v1" or "portable-authored-flush-v1" or "portable-authored-headless-v1" or "portable-authored-resize-v1")
+            if (kind is "portable-authored-lighting-v1" or "portable-camera-canvas-v1" or "portable-camera-canvas-flush-v1" or "portable-camera-canvas-image-v1" or "portable-camera-canvas-conversion-v1" or "portable-camera-canvas-binding-v1" or "portable-camera-canvas-missing-v1" or "portable-camera-canvas-overlay-v1" or "portable-camera-canvas-mask-v1" or "portable-camera-canvas-queue-v1" or "portable-retained-camera-stack-v1" or "portable-retained-camera-stock-v1" or "portable-retained-terrain-mips-v1" or "portable-retained-terrain-mips-no-second-generation-v1" or "portable-retained-terrain-mips-base-only-v1" or "portable-world-canvas-v1" or "portable-world-sprite-v1" or "portable-authored-flush-v1" or "portable-authored-headless-v1" or "portable-authored-resize-v1" or "portable-authored-windowed-flush-v1" or "portable-authored-windowed-frame-v1" or "portable-authored-windowed-same-frame-v1")
             {
                 var dataDirectory = Path.GetDirectoryName(Path.GetFullPath(path!))!;
                 DisunityHost.LoadResources(Path.Combine(dataDirectory, "resources.json"), _ => typeof(NativeBridge).Assembly);
@@ -115,8 +115,10 @@ public static class NativeBridge
             if (kind == "portable-pipeline-v1") ProbePipeline.Install();
             if (kind == "portable-readback-v1") ReadbackFixture.Create();
             if (kind == "portable-screen-v1") ScreenFixture.Create();
+            if (kind == "portable-screen-mesh-v1") ScreenMeshFixture.Create();
             if (kind == "portable-screen-refused-v1") ScreenRefusedFixture.Create();
             if (kind == "portable-screen-ui-v1") ScreenUiFixture.Create();
+            if (kind == "portable-session-ui-v1") SessionUiFixture.Create();
             if (kind == "portable-screen-count-v1") ScreenCountFixture.Create();
             if (kind == "portable-resize-flush-v1") ResizeFlushFixture.Create();
             if (kind is "portable-cadence-idle-v1" or "portable-cadence-move-v1")
@@ -137,7 +139,7 @@ public static class NativeBridge
                 });
             if (kind == "portable-world-canvas-v1") WorldCanvasFixture.Create();
             if (kind == "portable-world-sprite-v1") WorldSpriteFixture.Create();
-            if (kind == "portable-authored-flush-v1") AuthoredFlushFixture.Run();
+            AuthoredFlushFixture.Start(kind);
             if (kind == "portable-authored-headless-v1") DisunityHost.CreateGameObject().AddComponent<AuthoredScreenFixture>().Headless = true;
             if (kind == "portable-authored-resize-v1") DisunityHost.CreateGameObject().AddComponent<AuthoredScreenFixture>();
             if (kind is "portable-retained-camera-stack-v1" or "portable-retained-camera-stock-v1")
@@ -277,6 +279,10 @@ public static class NativeBridge
         shader.Dispatch(0, 3, 2, 1);
         shader.Dispatch(1, 5, 1, 1);
         shader.GetKernelThreadGroupSizes(1, out var x, out var y, out var z);
+        // The size query drained both dispatches. Give GetData distinct work to flush.
+        var source = new RenderTexture(1, 1, 0);
+        var target = new RenderTexture(1, 1, 0);
+        Graphics.Blit(source, target);
         var result = new int[2];
         buffer.GetData(result);
         DisunityHost.CreateGameObject().transform.position = new Vector3(result[0], result[1], x * 100 + y * 10 + z);

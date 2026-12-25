@@ -1,16 +1,22 @@
 use std::collections::BTreeMap;
 
 use glam::{Quat, Vec3};
+use worldrunner_render_program::ids::RendererId;
+use worldrunner_render_program::properties::PropertyValue as RenderValue;
+use worldrunner_render_program::unity::offscreen::frame::OffscreenFrame;
 use worldrunner_world_simulation::graphics::{
     GraphicsSnapshot, MaterialEdit, MaterialId, OffscreenWork, PropertyValue, RenderTextureId,
     ShaderProperties, TextureRef,
 };
-use worldrunner_world_simulation::{ComponentHandle, MeshRenderer, World, presentation::Camera};
+use worldrunner_world_simulation::presentation::{Light, LightKind, LightSettings};
+use worldrunner_world_simulation::{
+    ComponentDesc, ComponentHandle, MeshRenderer, World, presentation::Camera,
+};
 
-use super::{Adapted, FrameStorage, MaterialCache, Settings, adapt_retained};
+use super::{Adapted, FrameStorage, MaterialCache, Report, Settings, adapt_retained};
 use crate::offscreen::tests::support::{
-    available, camera, material, render_texture, renderer_with, set, set_global_in_earlier_take,
-    shader, snapshot, texture_slot, world,
+    available, camera, material, object, render_texture, renderer_with, set,
+    set_global_in_earlier_take, shader, snapshot, texture_slot, world,
 };
 
 struct Scene {
@@ -65,7 +71,11 @@ impl Scene {
                     slot_materials: slots,
                     render_queue: Some(queue),
                     rendering_layer_mask: 1 << (i % 4),
-                    property_block: Some(block(f32::from(i))),
+                    property_block: Some(if i == 0 {
+                        textured_block(0.0, sampled)
+                    } else {
+                        block(f32::from(i))
+                    }),
                     slot_blocks: BTreeMap::from([(1, block(-f32::from(i)))]),
                     ..MeshRenderer::default()
                 },
@@ -81,6 +91,31 @@ impl Scene {
             storage: FrameStorage::default(),
             materials: MaterialCache::default(),
         }
+    }
+
+    /// A scene with two directional lights that affect every rendering layer. The first affects
+    /// only layer 2, which no renderer is on, and the second only layer 0, which half of them are
+    /// on. A camera that draws layer 2 picks the first, one that does not picks the second.
+    fn lit() -> Self {
+        let mut scene = Self::new();
+        for culling_mask in [LAYER_TWO, LAYER_ZERO] {
+            let object = object(&mut scene.world, 0, Vec3::ZERO, Quat::IDENTITY);
+            let settings = LightSettings {
+                kind: LightKind::Directional,
+                culling_mask,
+                rendering_layer_mask: u32::MAX,
+                ..LightSettings::default()
+            };
+            let light = Light {
+                enabled: true,
+                settings,
+            };
+            scene
+                .world
+                .add_component(object, ComponentDesc::Light(light))
+                .unwrap();
+        }
+        scene
     }
 
     fn take(&mut self) -> GraphicsSnapshot {
@@ -108,6 +143,41 @@ impl Scene {
         )
     }
 
+    /// Adapts `current` through the retained storage, checks the frame against an uncached adapt
+    /// of the same snapshot, and recycles the frame like the adapter does.
+    fn step(&mut self, current: &GraphicsSnapshot) -> Step {
+        let mut cold = FrameStorage::uncached();
+        let fresh = adapt_retained(
+            current.into(),
+            (&available(current, 1, &[])).into(),
+            &Settings::cameras(),
+            (false, None),
+            &mut cold,
+            None,
+        );
+        let retained = self.adapt(current);
+        assert_eq!(retained.frame.materials, fresh.frame.materials);
+        assert_eq!(
+            super::canonical(&retained.frame),
+            super::canonical(&fresh.frame)
+        );
+        assert_eq!(
+            retained.report.unresolved_textures,
+            fresh.report.unresolved_textures
+        );
+        assert_eq!(retained.report.census, fresh.report.census);
+        assert_eq!(
+            retained.report.renderers_skipped,
+            fresh.report.renderers_skipped
+        );
+        let step = Step {
+            report: retained.report,
+            frame: retained.frame.clone(),
+        };
+        self.storage.recycle(retained.frame, retained.placements);
+        step
+    }
+
     fn check_frame(&mut self) {
         let current = self.take();
         let mut cold = FrameStorage::uncached();
@@ -127,41 +197,45 @@ impl Scene {
     }
 }
 
+const LAYER_ZERO: u32 = 0b01;
+const LAYER_ONE: u32 = 0b10;
+const LAYER_TWO: u32 = 0b100;
+
+/// The `z` of a renderer's `unity_LightData`, or `None` when it has none.
+fn light_z(frame: &OffscreenFrame, id: u64) -> Option<f32> {
+    match frame.renderers[&RendererId(id)]
+        .per_draw
+        .values
+        .get("unity_LightData")
+    {
+        Some(RenderValue::Vector(value)) => Some(value[2]),
+        None => None,
+        other => panic!("unity_LightData is {other:?}, not a vector"),
+    }
+}
+
+struct Step {
+    report: Report,
+    frame: OffscreenFrame,
+}
+
+fn textured_block(value: f32, texture: RenderTextureId) -> ShaderProperties {
+    let mut block = block(value);
+    block
+        .set(PropertyValue::Texture(
+            "_Tex".into(),
+            texture_slot(TextureRef::Render(texture)),
+        ))
+        .unwrap();
+    block
+}
+
 fn block(value: f32) -> ShaderProperties {
     let mut block = ShaderProperties::default();
     block
         .set(PropertyValue::Float("_Override".into(), value))
         .unwrap();
     block
-}
-
-#[test]
-fn repeated_renderer_keys_map_once_in_a_drain() {
-    let mut scene = Scene::new();
-    let current = scene.take();
-    let mapped = scene.adapt(&current);
-    assert_eq!(mapped.frame.renderers.len(), 12);
-    assert_eq!(mapped.report.renderer_mappings, 3);
-    assert_eq!(mapped.report.mesh_resolutions, 2);
-}
-
-#[test]
-fn unchanged_globals_do_no_work_and_scripted_writes_copy_once() {
-    let mut scene = Scene::new();
-    let current = scene.take();
-    let _ = scene.adapt(&current);
-    let unchanged = scene.take();
-    assert_eq!(scene.adapt(&unchanged).report.global_work, [0, 0]);
-    set_global_in_earlier_take(&mut scene.world, PropertyValue::Float("_Fog".into(), 0.5));
-    scene
-        .world
-        .set_global_property(PropertyValue::Float("_Fog".into(), 0.75))
-        .unwrap();
-    let changed = scene.take();
-    assert_eq!(scene.adapt(&changed).report.global_work, [1, 1]);
-    let settled = scene.take();
-    assert_eq!(scene.adapt(&settled).report.global_work, [1, 0]);
-    assert_eq!(scene.adapt(&settled).report.global_work, [0, 0]);
 }
 
 #[test]
@@ -183,6 +257,187 @@ fn recycled_drain_matches_fresh_mapping_after_each_scripted_change() {
         PropertyValue::Float("_Amount".into(), 0.25),
     );
     scene.check_frame();
+}
+
+#[test]
+fn unchanged_snapshot_maps_no_renderer_again() {
+    let mut scene = Scene::new();
+    let first = scene.take();
+    let before = scene.step(&first);
+    assert_eq!(before.report.renderer_remaps, 12);
+    let second = scene.take();
+    let after = scene.step(&second);
+    assert_eq!(after.report.renderer_remaps, 0);
+    assert_eq!(after.frame.renderers.len(), 12);
+    assert_eq!(after.frame.renderers, before.frame.renderers);
+}
+
+#[test]
+fn moved_renderer_changes_only_its_draw_values() {
+    let mut scene = Scene::new();
+    let first = scene.take();
+    let before = scene.step(&first);
+    let mut moved = scene.take();
+    moved.renderers.make_mut()[4].local_to_world[13] = 5.0;
+    let after = scene.step(&moved);
+    assert_eq!(after.report.renderer_remaps, 0);
+    let changed: Vec<RendererId> = after
+        .frame
+        .renderers
+        .iter()
+        .filter(|(id, renderer)| renderer.per_draw != before.frame.renderers[*id].per_draw)
+        .map(|(id, _)| *id)
+        .collect();
+    assert_eq!(changed, [RendererId(4)]);
+}
+
+#[test]
+fn edited_shared_material_reaches_every_renderer_that_uses_it() {
+    let mut scene = Scene::new();
+    let first = scene.take();
+    let before = scene.step(&first);
+    set(
+        &mut scene.world,
+        scene.shared,
+        PropertyValue::Float("_Amount".into(), 0.25),
+    );
+    let edited = scene.take();
+    let after = scene.step(&edited);
+    assert_eq!(after.report.renderer_remaps, 0);
+    assert_eq!(after.frame.renderers.len(), 12);
+    assert_ne!(after.frame.materials, before.frame.materials);
+    let amount = |frame: &OffscreenFrame| {
+        frame
+            .materials
+            .values()
+            .filter(|material| material.properties.values.get("_Amount").is_some())
+            .count()
+    };
+    assert!(amount(&after.frame) > amount(&before.frame));
+}
+
+#[test]
+fn edited_property_block_remaps_only_that_renderer() {
+    let mut scene = Scene::new();
+    let first = scene.take();
+    scene.step(&first);
+    let mut edited = scene.take();
+    edited.renderers.make_mut()[2].property_block = Some(textured_block(2.0, scene.target));
+    let after = scene.step(&edited);
+    assert_eq!(after.report.renderer_remaps, 1);
+    assert!(
+        after.frame.renderers[&RendererId(2)]
+            .block
+            .textures
+            .contains_key("_Tex")
+    );
+}
+
+#[test]
+fn texture_a_block_names_resolving_differently_remaps_that_renderer() {
+    let mut scene = Scene::new();
+    let first = scene.take();
+    let before = scene.step(&first);
+    let mut desc = *scene.world.render_texture(scene.sampled).unwrap();
+    desc.sampler.filter = 0;
+    desc.sampler.aniso_level = 4;
+    scene
+        .world
+        .update_render_texture(scene.sampled, desc)
+        .unwrap();
+    let changed = scene.take();
+    let after = scene.step(&changed);
+    assert_eq!(after.report.renderer_remaps, 1);
+    assert_ne!(
+        after.frame.renderers[&RendererId(0)].block,
+        before.frame.renderers[&RendererId(0)].block
+    );
+}
+
+#[test]
+fn removed_renderer_shifts_the_ones_after_it() {
+    let mut scene = Scene::new();
+    let first = scene.take();
+    scene.step(&first);
+    let mut removed = scene.take();
+    removed.renderers.make_mut().remove(3);
+    let after = scene.step(&removed);
+    assert_eq!(after.frame.renderers.len(), 11);
+    assert_eq!(after.report.renderer_remaps, 11);
+    let next = scene.take();
+    let _ = scene.step(&next);
+}
+
+#[test]
+fn unchanged_snapshot_builds_no_per_draw_layer_again() {
+    // One scene at a time: an array of two would put more than 16 KB on the stack.
+    for make in [Scene::new as fn() -> Scene, Scene::lit] {
+        let mut scene = make();
+        let first = scene.take();
+        let before = scene.step(&first);
+        assert_eq!(before.report.per_draw_builds, 12);
+        let second = scene.take();
+        let after = scene.step(&second);
+        assert_eq!(after.report.per_draw_builds, 0);
+        assert_eq!(after.frame.renderers, before.frame.renderers);
+    }
+}
+
+#[test]
+fn moved_renderer_builds_only_its_own_per_draw_layer() {
+    let mut scene = Scene::lit();
+    let first = scene.take();
+    let before = scene.step(&first);
+    let mut moved = scene.take();
+    moved.renderers.make_mut()[4].local_to_world[13] = 5.0;
+    let after = scene.step(&moved);
+    assert_eq!(after.report.per_draw_builds, 1);
+    let changed: Vec<RendererId> = after
+        .frame
+        .renderers
+        .iter()
+        .filter(|(id, renderer)| renderer.per_draw != before.frame.renderers[*id].per_draw)
+        .map(|(id, _)| *id)
+        .collect();
+    assert_eq!(changed, [RendererId(4)]);
+}
+
+#[test]
+fn camera_mask_that_changes_the_light_agreement_rebuilds_the_renderers_it_reaches() {
+    let mut scene = Scene::lit();
+    let first = scene.take();
+    let before = scene.step(&first);
+    // The camera draws every layer and picks the light of layer 2, which lights neither.
+    assert_eq!(light_z(&before.frame, 0), Some(0.0));
+    assert_eq!(light_z(&before.frame, 1), Some(0.0));
+    let mut narrowed = scene.take();
+    for camera in narrowed.cameras.make_mut().values_mut() {
+        camera.settings.culling_mask = LAYER_ZERO | LAYER_ONE;
+    }
+    // The camera now picks the light of layer 0: its six renderers are lit, layer 1's are not.
+    let after = scene.step(&narrowed);
+    assert_eq!(after.report.per_draw_builds, 6);
+    assert_eq!(light_z(&after.frame, 0), Some(1.0));
+    assert_eq!(light_z(&after.frame, 1), Some(0.0));
+    let mut restored = scene.take();
+    let after = scene.step(&restored);
+    assert_eq!(after.report.per_draw_builds, 6);
+    assert_eq!(light_z(&after.frame, 0), Some(0.0));
+    restored.renderers.make_mut()[1].local_to_world[13] = 2.0;
+    assert_eq!(scene.step(&restored).report.per_draw_builds, 1);
+}
+
+#[test]
+fn main_light_that_changes_layers_rebuilds_every_renderer_it_changes() {
+    let mut scene = Scene::lit();
+    let first = scene.take();
+    scene.step(&first);
+    let mut switched = scene.take();
+    switched.lights.make_mut()[0].settings.culling_mask = LAYER_ZERO | LAYER_ONE | LAYER_TWO;
+    let after = scene.step(&switched);
+    assert_eq!(after.report.per_draw_builds, 12);
+    assert_eq!(light_z(&after.frame, 0), Some(1.0));
+    assert_eq!(light_z(&after.frame, 1), Some(1.0));
 }
 
 #[test]

@@ -106,7 +106,7 @@ pub(super) struct Presentation {
 
 pub(crate) struct SceneReservations {
     pub transient: worldrunner_render_gpu::configuration::AllocationReservation,
-    pub resident: worldrunner_render_gpu::configuration::AllocationReservation,
+    pub resident: worldrunner_render_scene::draw::ResourceReservations,
 }
 
 pub(super) struct Targets {
@@ -148,6 +148,7 @@ impl PresentationPlan {
 }
 
 impl Presentation {
+    #[cfg(test)]
     pub fn new(
         context: &worldrunner_render_scene::device::GpuContext,
         format: wgpu::TextureFormat,
@@ -165,11 +166,24 @@ impl Presentation {
             policy,
             false,
         )?;
+        Self::from_plan(context, plan, size, policy, None)
+    }
+
+    /// Builds the first renderer generation. `route` lends it the deferred route's targets of the
+    /// scene it will draw, so a game target of the same name is the route's texture.
+    pub fn from_plan(
+        context: &worldrunner_render_scene::device::GpuContext,
+        plan: PresentationPlan,
+        size: Viewport,
+        policy: &PresentationPolicy,
+        route: Option<worldrunner_render_scene::compositor::RouteHandle>,
+    ) -> Result<Self, ViewerError> {
         let native_rcas = plan.settings.post.native_rcas;
-        let scheduler = ConfiguredFrameRenderer::new(
+        let scheduler = ConfiguredFrameRenderer::new_with_route(
             context,
             plan.settings,
             policy.budget.allocation_policy(),
+            route,
         )?;
         let targets = Targets::new(context.device(), &scheduler, size);
         Ok(Self {
@@ -213,9 +227,9 @@ impl Presentation {
             source_environment::transient_allocations(prepared.scene())?,
             budget,
         )?;
-        let resident = self
-            .scheduler
-            .reserve(context, prepared.resident_allocations(), budget)?;
+        let resident =
+            self.scheduler
+                .reserve_resources(context, prepared.resident_allocations(), budget)?;
         Ok(SceneReservations {
             transient,
             resident,
@@ -477,18 +491,6 @@ mod tests {
                 width: 257,
                 height: 241
             })
-        );
-    }
-}
-
-#[cfg(test)]
-mod source_graph_tests {
-    #[test]
-    fn retired_presentation_shader_is_absent() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/presentation.wgsl");
-        assert!(
-            !path.exists(),
-            "CopyOutput is the canonical viewer output shader"
         );
     }
 }

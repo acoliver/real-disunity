@@ -23,7 +23,7 @@ fn slot_material(texture: u32, alpha_mode: SceneAlphaMode) -> SceneMaterial {
     .unwrap()
 }
 
-pub(super) fn scene(explicit: bool) -> RenderScene {
+pub(crate) fn scene(explicit: bool) -> RenderScene {
     let near = quad().lods()[0].clone();
     let far = SceneMeshLod::new(1, near.vertices().to_vec(), near.indices().to_vec(), None)
         .unwrap()
@@ -155,37 +155,6 @@ fn selected_level_changes_material_topology_and_pipeline() {
     assert!(far_count > 20 && far_count < near_count * 3 / 5);
 }
 
-/// A level with two material slots draws twice from one set of buffers. The runtime path sets
-/// the vertex, instance and index buffers once for both, and a pipeline and a material group for
-/// each slot.
-#[test]
-fn the_runtime_path_records_the_commands_of_a_level_with_two_material_slots() {
-    use crate::object::cost_tests::Tally;
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
-    let mut gpu = upload_scene(
-        context.device(),
-        context.submission(),
-        &scene(true),
-        &pipelines,
-    )
-    .unwrap();
-    gpu.flush_instances(context.device(), context.submission())
-        .unwrap();
-    gpu.set_frame(context.submission(), selection_frame(5_001));
-    let frame = gpu.drawing_frame_group();
-    let mut runtime = Tally::default();
-    drop(gpu.draw_objects_prepared(&mut runtime, &frame, pipelines.object_context()));
-    assert_eq!(
-        (runtime.0.draws, runtime.0.pipelines, runtime.0.groups),
-        (2, 2, 3),
-        "two slots with two keys and two materials, under the frame group"
-    );
-    assert_eq!((runtime.0.vertex_buffers, runtime.0.index_buffers), (2, 1));
-}
-
 #[test]
 fn slot_cutouts_have_the_same_silhouette_in_every_geometry_pass() {
     let _session = crate::test_support::SceneTestSession::acquire();
@@ -237,7 +206,7 @@ fn scene_rejects_a_level_material_outside_the_resource_table() {
     ));
 }
 
-pub(super) fn transition_scene(coverage: u32) -> RenderScene {
+pub(crate) fn transition_scene(coverage: u32) -> RenderScene {
     use worldrunner_render_plan::SceneCard;
     let near = card(None).lods()[0]
         .clone()

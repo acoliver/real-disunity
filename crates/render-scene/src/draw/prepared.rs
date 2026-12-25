@@ -17,6 +17,20 @@ pub struct PreparedScene {
     pub(super) contact: Vec<u8>,
     /// Every pose's palettes, laid out for the one scene palette buffer.
     pub(super) palette: crate::skinning::ScenePalette,
+    /// Whether a game replaces the stock terrain surface when this scene is uploaded.
+    pub(super) terrain_surface_replaced: bool,
+}
+
+impl PreparedScene {
+    /// Declares whether a game replaces the stock terrain surface when the scene is uploaded, so
+    /// that the upload allocates no stock page pool for it. The renderer's declaration, applied
+    /// to every frame, decides the surface from then on, so a different value here costs memory
+    /// or a later allocation, never a missing terrain.
+    #[must_use]
+    pub fn with_terrain_surface_replaced(mut self, replaced: bool) -> Self {
+        self.terrain_surface_replaced = replaced;
+        self
+    }
 }
 
 #[derive(Debug)]
@@ -26,11 +40,22 @@ pub(super) struct PreparedMesh {
 #[derive(Debug)]
 pub(super) struct PreparedLod {
     /// The vertex format of `vertices`, and of `transition`, which repacks the preceding level.
+    /// A declared level keeps the default layout, which nothing draws it with.
     pub layout: crate::object::layout::GeometryLayout,
+    /// The game-declared format `vertices` are packed in, when the game packed them.
+    pub declared: Option<DeclaredLevel>,
     pub vertices: Vec<u8>,
     pub indices: Vec<u8>,
     pub transition: Option<Vec<u8>>,
     pub index_count: u32,
+    /// Whether the level's card, if it has one, keeps every fragment of the level.
+    pub card_whole: bool,
+}
+/// A level's game-declared vertex format: its index in the scene's table and its stride.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) struct DeclaredLevel {
+    pub id: u16,
+    pub stride: u32,
 }
 #[derive(Debug)]
 pub(super) struct PreparedTerrain {
@@ -111,6 +136,7 @@ impl PreparedScene {
             selection: mesh_selections(scene),
             contact: contact::prepare(scene)?,
             palette,
+            terrain_surface_replaced: false,
         })
     }
 
@@ -255,7 +281,7 @@ fn prepare_meshes(scene: &RenderScene) -> Result<Vec<PreparedMesh>, DrawError> {
         .meshes()
         .iter()
         .enumerate()
-        .map(|(mesh, source)| prepare_mesh(mesh, source))
+        .map(|(mesh, source)| prepare_mesh(mesh, source, scene.geometry().declared_formats()))
         .collect()
 }
 
@@ -263,12 +289,16 @@ fn prepare_meshes(scene: &RenderScene) -> Result<Vec<PreparedMesh>, DrawError> {
 pub(super) fn prepare_mesh(
     mesh: usize,
     source: &worldrunner_render_plan::SceneMesh,
+    formats: &[worldrunner_render_plan::DeclaredVertexFormat],
 ) -> Result<PreparedMesh, DrawError> {
     let lods = source
         .lods()
         .iter()
         .enumerate()
-        .map(|(level, lod)| prepare_lod(mesh, source, level, lod))
+        .map(|(level, lod)| match lod.declared_vertices() {
+            Some(vertices) => prepare_declared(mesh, level, lod, vertices, formats),
+            None => prepare_lod(mesh, source, level, lod),
+        })
         .collect::<Result<Vec<_>, DrawError>>()?;
     Ok(PreparedMesh { lods })
 }
@@ -307,10 +337,47 @@ fn prepare_lod(
     };
     Ok(PreparedLod {
         layout,
+        declared: None,
         vertices,
         indices: pack_indices(lod),
         transition,
-        index_count: u32::try_from(lod.indices().len()).expect("validated index count"),
+        index_count: index_count(mesh, level, lod.indices().len())?,
+        card_whole: lod
+            .card()
+            .is_none_or(|card| card.coverage_micro() == crate::geometry::FULL_COVERAGE_MICRO),
+    })
+}
+
+fn index_count(mesh: usize, level: usize, count: usize) -> Result<u32, DrawError> {
+    u32::try_from(count).map_err(|_| DrawError::IndexCount { mesh, level, count })
+}
+
+/// Takes a level the game packed in a declared format as it is: the engine uploads its bytes
+/// once and never repacks them.
+fn prepare_declared(
+    mesh: usize,
+    level: usize,
+    lod: &worldrunner_render_plan::SceneMeshLod,
+    vertices: &worldrunner_render_plan::DeclaredVertices,
+    formats: &[worldrunner_render_plan::DeclaredVertexFormat],
+) -> Result<PreparedLod, DrawError> {
+    let id = vertices.format.raw();
+    let format = formats
+        .get(usize::from(id))
+        .ok_or(DrawError::UnknownDeclaredFormat { mesh, level, id })?;
+    Ok(PreparedLod {
+        layout: GeometryLayout::Static,
+        declared: Some(DeclaredLevel {
+            id,
+            stride: format.stride,
+        }),
+        vertices: vertices.bytes.to_vec(),
+        indices: pack_indices(lod),
+        transition: None,
+        index_count: index_count(mesh, level, lod.indices().len())?,
+        card_whole: lod
+            .card()
+            .is_none_or(|card| card.coverage_micro() == crate::geometry::FULL_COVERAGE_MICRO),
     })
 }
 
@@ -323,4 +390,22 @@ fn terrain_bounds(
         bounds.max.z = resources::page_elevation(terrain)[1];
     }
     bounds
+}
+
+#[cfg(all(test, target_pointer_width = "64"))]
+mod index_count_tests {
+    use super::{DrawError, index_count};
+
+    #[test]
+    fn a_level_beyond_the_32_bit_index_count_is_refused_by_mesh_and_level() {
+        assert!(matches!(index_count(3, 1, 0xffff_ffff), Ok(0xffff_ffff)));
+        assert!(matches!(
+            index_count(3, 1, 0x1_0000_0000),
+            Err(DrawError::IndexCount {
+                mesh: 3,
+                level: 1,
+                count: 0x1_0000_0000,
+            })
+        ));
+    }
 }

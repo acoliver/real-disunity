@@ -12,9 +12,11 @@ use worldrunner_world_simulation::graphics::{ComputeBindings, OffscreenWork, Tex
 use worldrunner_world_simulation::ui::presentation::CanvasCamera;
 
 use super::UiFrame;
-use super::frame::{Mapper, Placed, ProducerSelection, Skip, is_scratch_render};
+use super::census_text;
+use super::frame::{Mapper, Placed, ProducerSelection, Skip};
 use super::ids;
 use super::pixels::{self, Wanted};
+use super::record_set::RecordSet;
 use super::script::kind;
 use super::ui_authoring::{UiBatch, UiSchedule};
 use super::ui_frame::MAIN_TEXTURE;
@@ -44,7 +46,7 @@ fn pin_color(
     Ok((ordinal, output))
 }
 
-fn select_authored_output(
+pub(super) fn select_authored_output(
     work_ordinal: usize,
     output: ColorOutput,
     record_index: usize,
@@ -123,11 +125,7 @@ impl Mapper<'_> {
                 return;
             }
         };
-        *self
-            .report
-            .built_by_kind
-            .entry(kind(work).to_owned())
-            .or_default() += 1;
+        census_text::count(&mut self.report.built_by_kind, kind(work), 1);
         if let (Some(owner), OffscreenWork::DrawMesh { block, .. }) = (owner, work) {
             let image = block.as_ref().and_then(|block| {
                 block
@@ -143,53 +141,32 @@ impl Mapper<'_> {
                 canvas_layer: owner.layer,
                 image,
             };
-            for record in &mut records {
+            records.each_mut(|record| {
                 if let Record::Draws(list) = record {
                     Arc::make_mut(list).camera_ui = Some(ui);
                 }
-            }
+            });
         }
         self.append_records(records, selected);
     }
 
     fn count_skipped(&mut self, work: &OffscreenWork, skip: Skip) {
         *self.report.skipped.entry(skip).or_default() += 1;
-        *self
-            .report
-            .skipped_by_kind
-            .entry(format!("{}: {skip:?}", kind(work)))
-            .or_default() += 1;
+        census_text::count(
+            &mut self.report.skipped_by_kind,
+            census_text::skipped(kind(work), skip),
+            1,
+        );
     }
 
-    fn append_records(&mut self, records: Vec<Record>, selected: Option<(usize, ColorOutput)>) {
+    fn append_records(&mut self, records: RecordSet, selected: Option<(usize, ColorOutput)>) {
         if !records.is_empty()
             && let Some(pending) = self.pending_globals()
         {
             self.frame.records.push(pending);
         }
         let single_record = records.len() == 1;
-        let records = self.with_auto_mips(records);
-        // Generated mips precede the selected draw; they do not inherit its origin.
-        if let Some((ordinal, output)) = selected
-            && single_record
-            && let Some((record, prefix)) = records.split_last()
-        {
-            self.authored_producer = Some(select_authored_output(
-                ordinal,
-                output,
-                self.frame.records.len() + prefix.len(),
-                record,
-            ));
-        }
-        self.finish_records(records);
-    }
-
-    fn finish_records(&mut self, records: Vec<Record>) {
-        self.report.built += records
-            .iter()
-            .filter(|record| !is_scratch_render(record))
-            .count();
-        self.frame.records.extend(records);
+        self.with_auto_mips(records, selected, single_record);
     }
 
     /// Adds records the adapter made of its own, which no command of the world listed.

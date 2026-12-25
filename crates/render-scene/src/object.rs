@@ -7,6 +7,9 @@
 
 mod blend;
 mod casting;
+pub(crate) mod contexts;
+mod declared_layout;
+mod game_material;
 pub(crate) mod layout;
 pub(crate) mod prepared;
 pub(crate) mod program;
@@ -18,3 +21,9 @@ mod capture_tests;
 pub(crate) mod cost_tests;
 #[cfg(test)]
 mod program_tests;
+
+pub use game_material::{
+    GameImportSource, GameMaterialImports, GameMaterialProgram, GameMaterialPrograms,
+    GameStageSources,
+};
+pub use prepared::GameProgramError as GameMaterialProgramError;

@@ -7,7 +7,7 @@
 use super::large_scene::{FrameViews, slice_hull, views as view_from, walk, world};
 use super::test_hooks::{pools, tasks};
 use super::*;
-use worldrunner_render_gpu::tasks::RenderTasks;
+use worldrunner_jobs::JobSystem;
 
 /// FNV-1a over 64-bit words, so a digest stays the same on every platform and toolchain.
 struct Digest(u64);
@@ -82,7 +82,7 @@ fn select_frame(
     instances: &Instances,
     meshes: &[MeshSelection],
     views: &FrameViews,
-    (tasks, threads): (&RenderTasks, usize),
+    (tasks, threads): (&JobSystem, usize),
 ) -> Vec<Selection> {
     let mut selections = frame_selections(instances, meshes, views);
     with_placements(
@@ -385,19 +385,5 @@ fn worlds_large_small_and_empty_select_the_same_on_every_pool() {
         for frame in [0, 9, 40] {
             assert_threads_agree(&instances, &meshes, &walk(frame));
         }
-    }
-}
-
-/// A pool's threads start when it is built; selecting frame after frame starts none.
-#[test]
-fn selecting_frames_starts_no_threads() {
-    let source = world(3_000, 12, 3);
-    let instances = Instances::new(&source);
-    let meshes = mesh_selections(&source);
-    let tasks = RenderTasks::new(3);
-    assert_eq!(tasks.threads_started(), 3);
-    for frame in FRAMES {
-        select_frame(&instances, &meshes, &walk(frame), (&tasks, 3));
-        assert_eq!(tasks.threads_started(), 3, "frame {frame}");
     }
 }

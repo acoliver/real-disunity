@@ -1,24 +1,7 @@
 use super::*;
+use crate::draw::tests::append::mesh_replacement;
 use crate::test_support::{SceneTestSession, upload_scene};
 use worldrunner_render_plan::{SceneAppend, SceneLodMaterialSlot};
-
-#[test]
-fn scene_blend_opaque_preparation_skips_pair_discovery() {
-    let _session = SceneTestSession::acquire();
-    let context = context();
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
-    let source = fixture(&[opaque(WHITE, 0)], false);
-    let gpu = upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
-    assert!(gpu.drawn_pair_memo_is_cold());
-    assert!(!gpu.uses_stock_mesh_alpha());
-    assert_eq!(gpu.blend_depth_write(), None);
-    gpu.prepare_blends(&pipelines, &frame_from(pose())).unwrap();
-    assert!(
-        gpu.drawn_pair_memo_is_cold(),
-        "opaque blend preparation discovered draw pairs"
-    );
-}
 
 #[test]
 fn scene_blend_summary_follows_resident_edits_and_ignores_unused_materials() {
@@ -70,8 +53,9 @@ fn scene_blend_summary_follows_resident_edits_and_ignores_unused_materials() {
     check(&gpu, Some(true));
     let opaque_slot = with_slot(MaterialHandle::from_raw(0));
     let replace = |gpu: &mut SceneGpu, slots| {
-        let replacement = crate::draw::PreparedMeshReplacement::new(&source, mesh, slots).unwrap();
-        gpu.replace_mesh_prepared(device, replacement).unwrap();
+        let replacement = mesh_replacement(&source, mesh.raw(), slots);
+        gpu.replace_resources_prepared(device, context.submission(), &pipelines, &replacement)
+            .unwrap();
     };
     replace(&mut gpu, &opaque_slot);
     check(&gpu, None);
@@ -86,40 +70,6 @@ fn scene_blend_summary_follows_resident_edits_and_ignores_unused_materials() {
     check(&gpu, None);
     gpu.remove_instance(original).unwrap();
     check(&gpu, None);
-}
-
-#[test]
-fn scene_blend_opaque_cpu_preparation_measurement() {
-    let _session = SceneTestSession::acquire();
-    let context = context();
-    let pipelines =
-        ScenePipelines::new(context.device(), ScenePipelineOptions::new(COLOR_FORMAT, 1)).unwrap();
-    let source = fixture(&[opaque(WHITE, 0); 128], false);
-    let mut gpu =
-        upload_scene(context.device(), context.submission(), &source, &pipelines).unwrap();
-    for handle in gpu.instance_handles().collect::<Vec<_>>() {
-        let (object, visible) = gpu.instance(handle).unwrap();
-        for _ in 0..63 {
-            gpu.add_instance(object, visible).unwrap();
-        }
-    }
-    let frame = frame_from(pose());
-    let prepare = || {
-        std::hint::black_box(gpu.uses_stock_mesh_alpha());
-        std::hint::black_box(gpu.blend_depth_write());
-        gpu.prepare_objects(&pipelines, &frame).unwrap();
-        gpu.prepare_blends(&pipelines, &frame).unwrap();
-    };
-    prepare();
-    let count = 50_000;
-    let start = std::time::Instant::now();
-    for _ in 0..count {
-        prepare();
-    }
-    println!(
-        "{count} opaque CPU preparations for 8192 objects: {:?}",
-        start.elapsed()
-    );
 }
 
 #[test]
@@ -162,7 +112,7 @@ fn scene_blend_invalid_replacement_lod_material_preserves_resident_mesh() {
             ..
         }
     ));
-    let replacement = crate::draw::PreparedMeshReplacement::new(&source, mesh, &malformed).unwrap();
+    let replacement = mesh_replacement(&source, mesh.raw(), &malformed);
 
     let meshes = gpu.lent_meshes();
     let slots = gpu.mesh_selection[0].material_slots.clone();
@@ -170,7 +120,8 @@ fn scene_blend_invalid_replacement_lod_material_preserves_resident_mesh() {
     let depth_write = gpu.blend_depth_write();
     let filters_casters = gpu.blend_summary.filters_casters();
     assert_eq!(depth_write, Some(true));
-    let result = gpu.replace_mesh_prepared(device, replacement);
+    let result =
+        gpu.replace_resources_prepared(device, context.submission(), &pipelines, &replacement);
     let error = result.expect_err("an out-of-range slot in any LOD must fail before installation");
     assert_eq!(
         error

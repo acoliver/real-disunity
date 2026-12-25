@@ -73,6 +73,7 @@ mod tests {
         let mut slots = Vec::new();
         slots.extend((0..4).map(PassSlot::ShadowCasters));
         slots.push(PassSlot::DepthNormalPrepass);
+        slots.push(PassSlot::DeferredGbuffer);
         slots.extend((0..3).map(PassSlot::DepthPyramid));
         slots.extend((0..3).map(PassSlot::OcclusionMetadata));
         slots.extend([
@@ -80,6 +81,7 @@ mod tests {
             PassSlot::SsaoBlurHorizontal,
             PassSlot::SsaoBlur,
             PassSlot::Celestial,
+            PassSlot::DeferredLighting,
             PassSlot::Opaque,
             PassSlot::ContourIds,
             PassSlot::AfterOpaqueSnapshot,
@@ -112,6 +114,7 @@ mod tests {
             ShadowCasters(0),
             ShadowCasters(1),
             DepthNormalPrepass,
+            DeferredGbuffer,
             DepthPyramid(0),
             DepthPyramid(1),
             OcclusionMetadata(0),
@@ -120,6 +123,7 @@ mod tests {
             SsaoBlurHorizontal,
             SsaoBlur,
             Celestial,
+            DeferredLighting,
             Opaque,
             ContourIds,
             AfterOpaqueSnapshot,
@@ -176,34 +180,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn reflection_depth_and_composition_precede_alpha_but_game_depth_follows_it() {
-        use PassSlot::*;
-        let expected = [
-            TransparentWater,
-            BeforeAlphaDepth,
-            ReflectionDepthPyramid(0),
-            ReflectionTrace,
-            ReflectionMip(1),
-            ReflectionResolve,
-            TransparentAlpha,
-            AfterWaterDepth,
-            Game(GamePlace::AfterTransparent),
-            ScreenSpaceAfterTransparent,
-        ];
-        let reflection = reflection_declaration(expected[2..6].iter().copied());
-        let mut passes: Vec<_> = expected
-            .iter()
-            .rev()
-            .map(|&slot| PassDeclaration::new(slot))
-            .collect();
-        with_pre_alpha_reflections(&mut passes, Some(&reflection));
-        assert_eq!(
-            passes.iter().map(|pass| pass.slot).collect::<Vec<_>>(),
-            expected
-        );
     }
 
     #[test]

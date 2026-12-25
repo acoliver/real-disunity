@@ -59,9 +59,20 @@ stop the mixer and cancel pending voices. Drivers choose what to do next.
 
 Windowless initialization always selects the null device and refuses physical
 device startup. Its status remains `Unavailable(NullDevice)` even while simulated
-voices run. `advance_time` renders and discards samples at 48 kHz, carrying
-fractional frames between calls. `frame` or `poll` delivers the resulting endings;
-wall time alone cannot complete a simulated voice.
+voices run. `advance_time` renders at 48 kHz, carrying fractional frames between
+calls. `frame` or `poll` delivers the resulting endings; wall time alone cannot
+complete a simulated voice. To retain the rendered samples, install
+`AudioCapture::Hash(Box::default())` or
+`AudioCapture::Buffer(BufferSink::new(48_000)?)` through
+`host_mut().audio().set_capture(...)`; `HashSink` and `BufferSink` are in
+`worldrunner_world_simulation::audio::headless`. Each advance appends the same
+128-frame blocks the null device renders. `take_capture()` returns the installed
+sink, also after shutdown; replacing a capture returns the previous one. Capture
+is available only while the service has `Unavailable(NullDevice)` status and does
+not enable physical output. A 16,666,667 ns step renders 800 frames, with one
+additional frame every 62,500 steps. For exact 1/60 s fixed-step timing, use
+`TickRenderer` with `TimeSpan::new(1, 60)`; null-device timing follows the
+`Duration` supplied to `advance_time`.
 
 A mixer worker fills a preallocated 2048-frame atomic stereo ring in 128-frame
 blocks. The cpal data callback only reads samples, converts to the output type
@@ -142,8 +153,16 @@ emitting `Presented`. Desktop capture-only work leaves the displayed snapshot al
 Snapshots share meshes, textures, materials and unchanged object tables through
 `Arc`. A published object edit copies the previous table only if a displayed
 snapshot still references it. Accepting an edit keeps the existing batch-sized
-cost. There is no GPU readback, physics world or spatial acceleration structure.
-Picking uses undeformed resident LOD-zero triangles and material/LOD-slot sidedness.
+cost. There is no GPU readback or physics world. Each presented snapshot owns a
+render-plan `PickIndex` (a bounding-volume hierarchy over the placements' world
+bounds), built by the first pick against that presentation and shared with later
+presentations that change neither the scene nor any object. Repeated picks of an
+unchanged presentation reuse it, a ray that misses every placement does no
+per-placement work and never consults `include`, and a presentation nobody picks
+against builds nothing. A presentation that carries object edits discards the index
+and the next pick rebuilds it in O(objects log objects); until then the previous
+presentation keeps its own index, so the displayed frame stays pickable while a
+replacement is pending. Picking uses undeformed resident LOD-zero triangles and material/LOD-slot sidedness.
 Texture alpha, shader wind, distance-fade dithering, billboard replacement, terrain,
 water and UI are outside this geometric query. This is suitable for object selection,
 but does not reproduce every shaded pixel. The retained object API has no separate
@@ -510,11 +529,15 @@ smallest count that fits the budget. Each texture retains a base of at least
 directly, without resampling. If the maximum reduction still exceeds the budget,
 the maximum is used and the reported choice has `fits: false`.
 
-The choice includes incoming fixed-size scene textures and the device census at
-preparation time. Their sum uses `u128`; a total above the `u64::MAX` budget cap
+The choice includes incoming fixed-size scene textures, the device census at
+preparation time, and what the incoming scene allocates besides its textures
+before any of it exists: meshes, environment storage, terrain layer sources, the
+terrain page pool, the shadow depth map, and what the game passes may hold: the
+sum of every `GameFeatureFactory::resource_budget` (`GamePasses::resource_budget_bytes`),
+the ceiling the engine holds each factory's runtime and declared resources to. Their sum uses `u128`; a total above the `u64::MAX` budget cap
 cannot fit. During replacement, previous textures remain counted until their
 resident generation retires. This is a texture sizing policy, separate from
-presentation allocation admission. Allocations created after the choice and driver
+presentation allocation admission. Driver
 overhead are outside its estimate. With a policy enabled, retained texture
 replacements and appends containing textures prepare a complete replacement scene,
 so the global tier and its byte totals are recalculated together. Other resource
@@ -965,12 +988,21 @@ the operations; a later call checks compatibility before rendering.
 
 `SharedGpu` is the same instance, adapter and device without a window: `SharedGpu::headless` makes one, and `RetainedHost::windowless(driver, Some(gpu))` runs a windowless session on its device, refusing a scene feature the device lacks as a window does. `WindowlessRetained::is_closed` says when the session has ended, because the driver asked to exit or `shutdown` ran, so a loop that calls `frame` and `poll` knows when to stop.
 
-A windowless `frame()` can return `Ok(false)` while the renderer submits a
-sample for an accumulated capture. Read `submitted_recipe_sample()` after each
-successful `frame()` to get that sample's logical frame number. Ordinary frames,
-blocked requests and page warmup return `None` from the accessor. `poll()` does
-not clear it. The next `frame()` replaces it, so repeated polls do not count as
-new submissions. Use the capture outcome to identify the completed image.
+A windowless `frame()` returns `Ok(true)` once for each ordinary frame that has
+finished drawing, including frames completed by `poll()` since the previous call.
+It returns `Ok(false)` when admission has no room, when the frame it sent is still
+being drawn and no earlier draw is left to report, or when the submitted work is a
+capture-only subframe. With no capture outstanding, a call does not wait for the
+render thread. While any capture is outstanding, `frame()` waits for its submitted
+frame so that the draw event is delivered before the next update. While a capture
+still waits for the frame that takes it, `frame()` returns `Ok(false)` and later
+calls report the draws finished before it. A caller with a stall timeout should
+count `Presented` and `RenderedOffscreen` events as progress, because they arrive
+for every drawn frame during that wait. For an accumulated recipe sample, read
+`submitted_recipe_sample()` immediately after
+`frame()`; that call returns false and the accessor gives the sample's logical
+frame number. Ordinary frames, blocked requests and page warmup return `None`.
+Polling for readback does not clear the accessor; the next `frame()` replaces it.
 
 ## World-space procedural triangles
 

@@ -146,7 +146,7 @@ impl SceneGpu {
     }
 
     /// Builds the selection of every view in `views` whose inputs changed since it was last
-    /// built, on as many of the render task pool's threads as the work is worth. The views read
+    /// built, on as many shared job-system workers as the work is worth. The views read
     /// the same placements and fill a shared memo of each placement's level for the frame's eye,
     /// and each writes only its own selection, so their results do not depend on one another or
     /// on the order they run in.
@@ -174,6 +174,7 @@ impl SceneGpu {
                     .map_or(0, |(_, built)| built.ranges.len()),
             );
             selection.casters_only = key.casters_only;
+            selection.gpu_cull_candidates = cascade.is_some();
             selection.slice = self.view_slice(cascade).map(|(hull, _)| hull);
             jobs.push((index, key, Self::view_matrix(cascade, frame), selection));
         }
@@ -193,9 +194,9 @@ impl SceneGpu {
                     .collect();
                 let threads = placements.threads_for(
                     views.len(),
-                    super::visibility::selection_threads(&self.tasks),
+                    super::visibility::selection_threads(self.tasks),
                 );
-                placements.select_each(&mut views, &self.tasks, threads);
+                placements.select_each(&mut views, self.tasks, threads);
             },
         );
         for (index, key, _, selection) in jobs {
@@ -204,6 +205,12 @@ impl SceneGpu {
             view.rebuilds.store(view.rebuilds.load() + 1);
             *view.built.write() = Some((key, Arc::new(selection)));
         }
+    }
+
+    /// Whether an animated caster inside the light volume of `matrix` moves by a texel of a map of
+    /// `resolution` texels, so a map drawn with `matrix` is out of date on the next frame.
+    pub(crate) fn animated_caster_moves_texel(&self, matrix: glam::Mat4, resolution: u32) -> bool {
+        super::visibility::animated_reach(&self.instances, &self.mesh_selection, matrix, resolution)
     }
 
     /// Replaces each receiver with its fit over the casters, as the cascades of a frame ask for

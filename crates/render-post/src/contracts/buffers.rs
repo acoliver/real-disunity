@@ -34,6 +34,8 @@ pub enum BufferUseKind {
     Storage,
     Vertex,
     Index,
+    /// Draw args read by an indirect draw.
+    Indirect,
     Copy,
 }
 #[derive(Clone, Debug)]
@@ -141,6 +143,7 @@ impl ResourceRegistry {
             .generation
             .checked_add(1)
             .ok_or(ContractError::Identity(key))?;
+        self.backing_revision = self.backing_revision.wrapping_add(1);
         self.retired_buffers.push((key, entry.buffer.clone()));
         super::registry::replace_handle(&mut self.buffer_handles, &entry.buffer, buffer, slot);
         entry.buffer = buffer.clone();
@@ -192,6 +195,9 @@ pub(super) fn overlaps(a: &Range<u64>, b: &Range<u64>) -> bool {
 
 #[cfg(test)]
 mod version_tests;
+
+mod run;
+pub(super) use run::BufferRun;
 
 #[cfg(test)]
 thread_local! {
@@ -269,7 +275,16 @@ fn validate_range(
     usage: &BufferUse,
     initial: Option<u32>,
 ) -> Result<Range<usize>, ContractError> {
-    let range = &usage.view.range;
+    validate_span_range(spans, usage, &usage.view.range, initial)
+}
+
+/// As `validate_range`, for `range` of the usage's view: the part of it a run leaves exposed.
+fn validate_span_range(
+    spans: &[VersionSpan],
+    usage: &BufferUse,
+    range: &Range<u64>,
+    initial: Option<u32>,
+) -> Result<Range<usize>, ContractError> {
     let first = spans.partition_point(|span| {
         #[cfg(test)]
         record_version_visit();
@@ -372,6 +387,7 @@ fn validate_usage(allocation: &BufferAllocation, usage: &BufferUse) -> Result<()
         (BufferUseKind::Storage, _) => wgpu::BufferUsages::STORAGE,
         (BufferUseKind::Vertex, AccessMode::Read) => wgpu::BufferUsages::VERTEX,
         (BufferUseKind::Index, AccessMode::Read) => wgpu::BufferUsages::INDEX,
+        (BufferUseKind::Indirect, AccessMode::Read) => wgpu::BufferUsages::INDIRECT,
         (BufferUseKind::Copy, AccessMode::Read) => wgpu::BufferUsages::COPY_SRC,
         (BufferUseKind::Copy, AccessMode::Write) => wgpu::BufferUsages::COPY_DST,
         _ => return Err(ContractError::Binding(allocation.key)),

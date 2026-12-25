@@ -1,7 +1,7 @@
 #[cfg(all(test, feature = "test-support", target_os = "linux"))]
 use super::paired_recipe_waiting;
 use super::{FrameOutput, HostDispatch, Renderer, Resident};
-use crate::{ObjectId, RetainedHost, RetainedUpdate, SceneObjectEdit, ViewerError};
+use crate::{ObjectId, RenderHost, RetainedUpdate, SceneObjectEdit, ViewerError};
 use std::collections::BTreeMap;
 use worldrunner_render_gpu::flight::CompletionTicket;
 use worldrunner_render_plan::SceneEffects;
@@ -9,12 +9,12 @@ use worldrunner_render_scene::{
     SceneView,
     draw::{InstanceHandle, SceneGpu},
 };
-#[cfg(test)]
-mod test_hooks;
+#[cfg(any(test, feature = "test-support"))]
+pub(super) mod test_hooks;
 
 pub(super) fn finish_admitted_frame(
     renderer: &mut Renderer,
-    host: Option<&mut RetainedHost>,
+    host: Option<&mut RenderHost>,
     view: &SceneView,
     retained_capture: Option<(u64, super::capture::Products)>,
     ticket: CompletionTicket,
@@ -98,6 +98,7 @@ impl Objects {
                 | RetainedUpdate::AppendResources(_)
                 | RetainedUpdate::ReplaceTexture { .. }
                 | RetainedUpdate::ReplaceMesh { .. }
+                | RetainedUpdate::ReplaceResources(_)
                 | RetainedUpdate::Terrain(_)
                 | RetainedUpdate::Decal(_) => {
                     return Err(ViewerError::UnsupportedScene(
@@ -123,13 +124,16 @@ fn apply_edit(
         SceneObjectEdit::Remove(id) => {
             gpu.remove_instance(handles.remove(&id).expect("validated object ID"))?;
         }
+        SceneObjectEdit::SetVisible { id, visible } => {
+            gpu.set_instance_visible(*handles.get(&id).expect("validated object ID"), visible)?;
+        }
         SceneObjectEdit::Replace { id, object } => {
             let handle = handles.get_mut(&id).expect("validated object ID");
-            let old = gpu.instance(*handle)?.0;
+            let (old, visible) = gpu.instance(*handle)?;
             if old.mesh() == object.mesh() && old.material() == object.material() {
                 gpu.set_instance_object(*handle, object)?;
             } else {
-                let replacement = gpu.add_instance(object, true)?;
+                let replacement = gpu.add_instance(object, visible)?;
                 gpu.remove_instance(*handle)?;
                 *handle = replacement;
             }
@@ -141,7 +145,7 @@ fn apply_edit(
 impl Renderer {
     /// The requested generation when it is the published selected generation and no first
     /// readback or terminal event exists for it yet.
-    pub(super) fn first_drawable_for_frame(&self, host: &RetainedHost) -> Option<u64> {
+    pub(super) fn first_drawable_for_frame(&self, host: &RenderHost) -> Option<u64> {
         host.first_drawable_generation.filter(|generation| {
             *generation == host.readiness.published
                 && self.first_drawable_pending.is_none()
@@ -153,7 +157,7 @@ impl Renderer {
     /// output shape can be copied out of. Otherwise the generation fails once.
     pub(super) fn prepare_first_drawable(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         offscreen: bool,
         shape: super::execution::OutputShape,
     ) -> Option<u64> {
@@ -173,7 +177,7 @@ impl Renderer {
 
     pub(super) fn settle_first_drawable(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         generation: u64,
         native: bool,
         submitted: Result<
@@ -214,7 +218,7 @@ impl Renderer {
 
     pub(super) fn fail_first_drawable(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         failure: crate::FirstPresentedDrawableFailure,
     ) {
         if let Some(generation) = host.first_drawable_generation {
@@ -224,18 +228,15 @@ impl Renderer {
     }
 
     fn first_drawable_failure(
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         generation: u64,
         failure: crate::FirstPresentedDrawableFailure,
     ) {
-        if !host.first_drawable_events.iter().any(|event| {
-            matches!(event, crate::RetainedEvent::FirstPresentedDrawable { generation: queued, .. } if *queued == generation)
-        }) {
-            host.first_drawable_events
-                .push_back(crate::RetainedEvent::FirstPresentedDrawable {
-                    generation,
-                    outcome: crate::FirstPresentedDrawableOutcome::Failed(failure),
-                });
+        if !host.first_drawable_events.contains_generation(generation) {
+            host.first_drawable_events.push(
+                generation,
+                crate::FirstPresentedDrawableOutcome::Failed(failure),
+            );
         }
     }
 
@@ -243,7 +244,7 @@ impl Renderer {
         self.streaming.temporal_history_reset
     }
 
-    pub(super) fn prepare_camera_history(&mut self, host: &RetainedHost) {
+    pub(super) fn prepare_camera_history(&mut self, host: &RenderHost) {
         host.readiness.camera_history.prepare(|| {
             self.presentation.scheduler.reset_temporal_history();
             match &mut self.resident {
@@ -253,7 +254,7 @@ impl Renderer {
         });
     }
 
-    pub(super) fn submitted_camera_history(&mut self, host: &mut RetainedHost) {
+    pub(super) fn submitted_camera_history(&mut self, host: &mut RenderHost) {
         self.streaming.temporal_history_reset = host.readiness.camera_history.reset_reason();
         host.readiness.camera_history.submitted();
     }
@@ -301,8 +302,8 @@ impl Renderer {
     }
     /// Advances the pending first-drawable readback: once the lane submitted the frame its
     /// pixels map, then complete or fail once. Returns whether a readback still needs polling.
-    fn collect_first_drawable(&mut self, host: &mut RetainedHost) -> bool {
-        self.settle_drawable_if_device_lost(host);
+    fn collect_first_drawable(&mut self, host: &mut RenderHost) -> bool {
+        self.settle_render_drawable_if_device_lost(host);
         let Some(mut pending) = self.first_drawable_pending.take() else {
             return false;
         };
@@ -316,8 +317,7 @@ impl Renderer {
         self.read_first_drawable(host, pending)
     }
 
-    /// Settles pending readback before desktop error handling can close the session.
-    pub(crate) fn settle_drawable_if_device_lost(&mut self, host: &mut RetainedHost) {
+    pub(crate) fn settle_render_drawable_if_device_lost(&mut self, host: &mut RenderHost) {
         use crate::FirstPresentedDrawableFailure;
         if self.first_drawable_pending.is_none() || self.context.submission().check_device().is_ok()
         {
@@ -341,18 +341,16 @@ impl Renderer {
     /// still needs polling.
     fn read_first_drawable(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         mut pending: super::readback::FirstDrawable,
     ) -> bool {
         let generation = pending.generation;
         let frame = pending.frame;
         match pending.capture.try_read() {
             Ok(Some(image)) => {
-                host.first_drawable_events.push_back(
-                    crate::RetainedEvent::FirstPresentedDrawable {
-                        generation,
-                        outcome: crate::FirstPresentedDrawableOutcome::Completed { frame, image },
-                    },
+                host.first_drawable_events.push(
+                    generation,
+                    crate::FirstPresentedDrawableOutcome::Completed { frame, image },
                 );
             }
             Ok(None) => {
@@ -371,7 +369,7 @@ impl Renderer {
     /// Marks the readback submitted or failed once the lane has submitted the frame and its
     /// pixels can begin mapping. Returns whether the mapping may read now.
     fn start_first_drawable_mapping(
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         pending: &mut super::readback::FirstDrawable,
     ) -> bool {
         use crate::FirstPresentedDrawableFailure;
@@ -402,11 +400,22 @@ impl Renderer {
             .applied(self.resident.scene_mut().statistics())
     }
 
-    pub fn take_surface_recreated(&mut self) -> bool {
-        self.execution.take_recreated()
+    /// Collects finished GPU work for the retained host and applies what that did to main.
+    #[cfg(test)]
+    pub fn collect_retained(
+        &mut self,
+        host: &mut crate::RetainedHost,
+    ) -> Result<bool, ViewerError> {
+        host.stage_render();
+        let result = self.collect_render_host(&mut host.render);
+        host.apply_render_effects();
+        result
     }
 
-    pub fn collect_retained(&mut self, host: &mut RetainedHost) -> Result<bool, ViewerError> {
+    pub(crate) fn collect_render_host(
+        &mut self,
+        host: &mut RenderHost,
+    ) -> Result<bool, ViewerError> {
         self.collect_timing(host)?;
         self.collect_light_diagnostics(host);
         self.streaming
@@ -421,7 +430,7 @@ impl Renderer {
 
     pub(super) fn reject_offscreen_depth_fitting(
         &self,
-        host: &RetainedHost,
+        host: &RenderHost,
     ) -> Result<(), ViewerError> {
         if host.offscreen.is_some() && self.resident.depth_fitting_enabled() {
             return Err(ViewerError::UnsupportedScene(
@@ -431,32 +440,58 @@ impl Renderer {
         Ok(())
     }
 
+    /// Stages main's inputs, draws through the render side and applies what the frame did to
+    /// main, even when the frame fails.
+    #[cfg(test)]
     pub fn render_retained(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut crate::RetainedHost,
+    ) -> Result<Option<FrameOutput>, ViewerError> {
+        self.render_retained_with(host, HostDispatch::ordinary())
+    }
+
+    /// Draws one frame against `host`, which main staged; the caller hands its returns to main.
+    pub(crate) fn render_frame(
+        &mut self,
+        host: &mut RenderHost,
     ) -> Result<Option<FrameOutput>, ViewerError> {
         self.render_retained_inner(host, HostDispatch::ordinary())
     }
 
+    /// Like [`Self::render_frame`], under a paired-delivery dispatch.
     #[cfg(all(test, feature = "test-support", target_os = "linux"))]
-    pub(crate) fn render_retained_paired_delivery(
+    pub(crate) fn render_frame_paired(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         dispatch: HostDispatch<'_>,
     ) -> Result<Option<FrameOutput>, ViewerError> {
         self.render_retained_inner(host, dispatch)
     }
 
-    fn render_retained_inner(
+    #[cfg(test)]
+    fn render_retained_with(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut crate::RetainedHost,
         dispatch: HostDispatch<'_>,
     ) -> Result<Option<FrameOutput>, ViewerError> {
+        host.stage_render();
+        let result = self.render_retained_inner(&mut host.render, dispatch);
+        host.apply_render_effects();
+        result
+    }
+
+    fn render_retained_inner(
+        &mut self,
+        host: &mut RenderHost,
+        dispatch: HostDispatch<'_>,
+    ) -> Result<Option<FrameOutput>, ViewerError> {
+        #[cfg(test)]
+        self.test_hooks.run();
         let _render = crate::cpu_profile::CpuProfile::span("viewer_render");
         {
             let _poll = crate::cpu_profile::CpuProfile::span("viewer_poll");
             self.poll()?;
-            self.collect_retained(host)?;
+            self.collect_render_host(host)?;
         }
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         if matches!(dispatch, HostDispatch::Refuse) {

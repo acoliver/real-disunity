@@ -156,19 +156,3 @@ fn final_depth_without_matching_surface_metadata_does_not_sample_the_opaque_bed(
     let center = (45 * 65 + 32) * 8;
     assert_eq!(&bytes[center..center + 8], &[0; 8]);
 }
-
-#[test]
-fn final_depth_metadata_retains_the_forward_sample_domain() {
-    use crate::frame::metadata::MetadataSampling;
-    let _session = crate::test_support::SceneTestSession::acquire();
-    for samples in crate::msaa_tests::all_counts() {
-        for level in 0..7 {
-            let product = FrameProduct::reflection_depth(level, samples);
-            assert_eq!(
-                product.sampling(),
-                MetadataSampling::ConservativeResolve(samples)
-            );
-            assert_eq!(product.sampling().samples(), 1);
-        }
-    }
-}

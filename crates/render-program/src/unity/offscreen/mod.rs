@@ -10,9 +10,11 @@
 //! submission.
 
 mod blit_steps;
+mod block_sources;
 mod build;
 mod build_metrics;
 mod camera_steps;
+mod constant_sets;
 mod constants_plan;
 mod counts;
 mod counts_absorb;
@@ -28,12 +30,15 @@ mod finish_cache;
 mod format;
 pub mod frame;
 mod frame_draws;
+mod global_diff;
 mod keywords;
 mod list_effects;
 mod list_globals;
+mod list_repack;
 mod list_replay;
 mod list_stamp;
 mod list_steps;
+mod list_values;
 mod meshes;
 mod mips;
 mod operations;
@@ -47,10 +52,12 @@ pub mod producer;
 mod raster;
 mod readback;
 mod resample;
+mod retire;
 mod sampled_payloads;
 mod sampling;
 mod selection;
 mod selection_inputs;
+mod selection_reads;
 mod slot_dimension;
 mod steps;
 mod storage_buffers;
@@ -100,7 +107,9 @@ struct PlannedRecords {
     selected_range: Option<std::ops::Range<usize>>,
 }
 
-pub use build_metrics::{BuildKind, BuildMetrics, BuildOffer, ListPlanKind, ReplayMetrics};
+pub use build_metrics::{
+    BuildKind, BuildMetrics, BuildOffer, ListPlanKind, RecordSlots, ReplayMetrics,
+};
 pub use error::{OffscreenError, Refusal};
 pub use format::RENDER_FORMATS;
 pub use operations::{
@@ -151,6 +160,8 @@ pub struct OffscreenState {
     retired_constants: Vec<BufferHandle>,
     planning: selection::RetainedPlanning,
     keyword_sets: keywords::KeywordSets,
+    /// The keyword sets of materials under the global keywords they were prepared for.
+    prepared_keywords: keywords::PreparedKeywords,
     selection_inputs: selection_inputs::SelectionInputs,
     /// The draw lists the last successful build kept.
     lists: list_replay::ListBook,
@@ -192,6 +203,7 @@ impl OffscreenState {
             retired_constants: Vec::new(),
             planning: selection::RetainedPlanning::default(),
             keyword_sets: keywords::KeywordSets::default(),
+            prepared_keywords: keywords::PreparedKeywords::default(),
             selection_inputs: selection_inputs::SelectionInputs::default(),
             lists: list_replay::ListBook::default(),
         }
@@ -284,10 +296,7 @@ impl OffscreenState {
     /// color of a render texture, or its depth when it has no color.
     #[must_use]
     pub fn texture_handle(&self, id: TextureId) -> Option<TextureHandle> {
-        self.textures
-            .get(id)
-            .ok()
-            .map(textures::TextureInfo::primary)
+        self.textures.get(id).ok().map(|info| info.primary)
     }
 
     /// Whether `id` is a render texture the state holds that no frame it built has written. Storage
@@ -395,11 +404,12 @@ impl OffscreenState {
         runtime: &mut ProgramRuntime,
         frame: &OffscreenFrame,
         defaults: DefaultBuffers,
-        selected: Option<&(AuthoredProducer, producer::ProducerObservation)>,
+        window: steps::RecordWindow<'_>,
         storage: &mut AssemblyStorage<'_>,
     ) -> Result<PlannedRecords, Refusal> {
         self.selection_inputs
-            .begin(&self.textures, frame.undeclared_textures);
+            .begin(&self.textures, frame.undeclared_textures)?;
+        self.prepared_keywords.begin_build();
         let mut services = Services {
             metrics: storage.metrics,
             runtime,
@@ -418,7 +428,7 @@ impl OffscreenState {
             selection_inputs: &mut self.selection_inputs,
             global_blocks: packed_blocks::GlobalBlocks::default(),
             keyword_sets: &mut self.keyword_sets,
-            prepared_keywords: keywords::PreparedKeywords::default(),
+            prepared_keywords: &mut self.prepared_keywords,
             missing: &mut storage.missing,
             counts: &mut storage.counts,
             shares: &mut storage.shares,
@@ -435,12 +445,13 @@ impl OffscreenState {
                 services.import(spec.id)?;
             }
         }
-        let planned = steps::plan_steps(
-            &mut services,
-            frame,
-            selected.map(|(producer, _)| producer.record_index),
-        );
-        services.planning().finish_frame(frame.records.len());
+        let planned = steps::plan_steps(&mut services, frame, window);
+        if window.finish_frame {
+            let extent = window.slots.map_or(frame.records.len(), |slots| {
+                slots.ordinals.last().map_or(0, |last| last + 1)
+            });
+            services.planning()?.finish_frame(window.offset + extent);
+        }
         let planned = planned?;
         Ok(PlannedRecords {
             steps: planned.steps,
@@ -691,3 +702,151 @@ mod retained_terminal_tests;
 
 #[cfg(test)]
 mod fullscreen_tests;
+
+#[cfg(test)]
+mod block_sources_tests;
+
+#[cfg(test)]
+mod record_slot_validation_tests {
+    use super::build::validate_record_slots;
+    use super::{BuildKind, OffscreenError, RecordSlots};
+
+    fn validate(
+        records: usize,
+        offset: usize,
+        slots: Option<RecordSlots<'_>>,
+    ) -> Result<(), OffscreenError> {
+        validate_record_slots(records, offset, BuildKind::Sync, true, slots)
+    }
+
+    #[test]
+    fn malformed_slot_lengths_are_rejected() {
+        for ordinals in [&[][..], &[0][..], &[0, 1, 2][..]] {
+            let error = validate(
+                2,
+                7,
+                Some(RecordSlots {
+                    original_len: 3,
+                    ordinals,
+                }),
+            )
+            .unwrap_err();
+            assert!(
+                matches!(error, OffscreenError::RecordSlotsLength { records: 2, slots: found } if found == ordinals.len())
+            );
+            assert!(error.is_frame_wide());
+        }
+    }
+
+    #[test]
+    fn invalid_extent_and_final_index_overflow_are_rejected() {
+        let error = validate(
+            1,
+            usize::MAX,
+            Some(RecordSlots {
+                original_len: 1,
+                ordinals: &[0],
+            }),
+        )
+        .unwrap_err();
+        assert!(matches!(error, OffscreenError::RecordSlotOverflow));
+        let error = validate(
+            1,
+            usize::MAX - 1,
+            Some(RecordSlots {
+                original_len: 2,
+                ordinals: &[0],
+            }),
+        )
+        .unwrap_err();
+        assert!(matches!(error, OffscreenError::RecordSlotOverflow));
+        let error = validate(
+            1,
+            0,
+            Some(RecordSlots {
+                original_len: usize::MAX,
+                ordinals: &[usize::MAX],
+            }),
+        )
+        .unwrap_err();
+        assert!(matches!(error, OffscreenError::RecordSlotsInvalid));
+    }
+
+    #[test]
+    fn wrong_kind_empty_and_valid_gapped_maps_are_checked() {
+        let wrong_kind = validate_record_slots(
+            1,
+            0,
+            BuildKind::Ordinary,
+            true,
+            Some(RecordSlots {
+                original_len: 2,
+                ordinals: &[1],
+            }),
+        )
+        .unwrap_err();
+        assert!(matches!(wrong_kind, OffscreenError::RecordSlotsWrongKind));
+        assert!(wrong_kind.is_frame_wide());
+        assert!(
+            validate(
+                0,
+                12,
+                Some(RecordSlots {
+                    original_len: 4,
+                    ordinals: &[]
+                })
+            )
+            .is_ok()
+        );
+        assert!(
+            validate(
+                2,
+                12,
+                Some(RecordSlots {
+                    original_len: 5,
+                    ordinals: &[1, 4]
+                })
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn duplicate_reversed_and_out_of_range_maps_are_rejected() {
+        for ordinals in [&[1, 1][..], &[2, 1][..], &[0, 3][..]] {
+            let error = validate(
+                2,
+                0,
+                Some(RecordSlots {
+                    original_len: 3,
+                    ordinals,
+                }),
+            )
+            .unwrap_err();
+            assert!(matches!(error, OffscreenError::RecordSlotsInvalid));
+            assert!(error.is_frame_wide());
+        }
+    }
+
+    #[test]
+    fn sparse_maximum_ordinal_is_valid_without_dense_extent_allocation() {
+        assert!(
+            validate(
+                1,
+                0,
+                Some(RecordSlots {
+                    original_len: usize::MAX,
+                    ordinals: &[usize::MAX - 1]
+                })
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn ordinary_unmapped_offset_overflow_is_rejected() {
+        let error =
+            validate_record_slots(1, usize::MAX, BuildKind::Ordinary, false, None).unwrap_err();
+        assert!(matches!(error, OffscreenError::RecordSlotOverflow));
+    }
+}

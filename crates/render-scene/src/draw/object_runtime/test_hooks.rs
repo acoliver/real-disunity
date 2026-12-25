@@ -3,6 +3,10 @@
 use super::*;
 
 impl SceneGpu {
+    pub(crate) fn take_declared_indirect_draw_for_test() -> bool {
+        super::record::take_declared_indirect_draw_for_test()
+    }
+
     /// The group the object draws bind at set 0, for tests that record the objects into pass
     /// commands of their own.
     pub(crate) fn drawing_frame_group_for_test(&self) -> wgpu::BindGroup {
@@ -29,6 +33,49 @@ impl SceneGpu {
         sink.keys
     }
 
+    /// The fragment entry point of every caster program that `cascade`'s selection draws with
+    /// `context` (`None` for a program with no fragment stage), found as the pass finds it: the
+    /// walk's draws, the index and material they record as, and the program that index names.
+    /// Needs the scene's instance updates flushed.
+    pub(crate) fn caster_fragment_entries(
+        &self,
+        context: &Context,
+        cascade: ShadowCascade,
+    ) -> std::collections::BTreeSet<Option<String>> {
+        let frame = self.drawing_uniform();
+        let selection = self.select_objects(Some(cascade), &frame);
+        let mut sink = CasterSink {
+            objects: &self.objects,
+            context,
+            drawn: std::collections::BTreeSet::new(),
+        };
+        self.record_stock_selection(
+            &mut sink,
+            SelectionView {
+                cascade: Some(cascade),
+                frame: &frame,
+            },
+            &selection.ranges,
+        );
+        let target = crate::terrain::program::RuntimeTarget {
+            device: context.device(),
+            authority: self.objects.authority(),
+        };
+        context.family().with_objects(target, |runtime| {
+            sink.drawn
+                .iter()
+                .map(|&(index, geometry)| {
+                    let program = context
+                        .program_at(runtime, index, geometry)
+                        .expect("a drawn caster has a program");
+                    program
+                        .fragment()
+                        .map(|fragment| fragment.module().entry_point.clone())
+                })
+                .collect()
+        })
+    }
+
     /// [`draw_objects_prepared`](Self::draw_objects_prepared), sending pipeline index `i` to the
     /// pipeline of key `i ^ mask`.
     pub(crate) fn draw_objects_prepared_masked<P: PassCommands + ?Sized>(
@@ -37,7 +84,7 @@ impl SceneGpu {
         frame_group: &wgpu::BindGroup,
         context: &Context,
         mask: usize,
-    ) -> DrawnObjects {
+    ) -> Result<DrawnObjects, worldrunner_render_post::FrameError> {
         let view = self.begin_objects(pass, frame_group, None);
         let mut scratch = self.sink_scratch.take();
         let mut sink =
@@ -50,9 +97,11 @@ impl SceneGpu {
             },
             &view.selection.ranges,
         );
-        sink.finish();
+        let result = sink.finish();
         self.sink_scratch.give(scratch);
-        view.drawn(objects)
+        result
+            .map(|()| view.drawn(objects))
+            .map_err(super::recording_error("scene objects"))
     }
 }
 
@@ -80,4 +129,33 @@ impl DrawSink for KeySink {
 pub(crate) struct KeySink {
     pub(super) mask: usize,
     pub(super) keys: std::collections::BTreeSet<usize>,
+}
+
+/// Collects the pipeline index and vertex format every caster draw records as.
+struct CasterSink<'a> {
+    objects: &'a PreparedObjects,
+    context: &'a Context,
+    drawn: std::collections::BTreeSet<(usize, GeometryLayout)>,
+}
+
+impl DrawSink for CasterSink<'_> {
+    fn instances(&mut self, _: &Buffer, _: Option<&Buffer>, _: Option<&Buffer>) {}
+
+    fn vertices(&mut self, _: &Buffer) {}
+
+    fn indices(&mut self, _: &Buffer) {}
+
+    fn accepts(&self, material: usize) -> bool {
+        self.objects.accepts(self.context, material)
+    }
+
+    fn draw(&mut self, draw: Draw) {
+        let (index, _) = self.objects.recorded_as(
+            self.context,
+            draw.pipeline,
+            draw.material,
+            draw.uses_depth_only_pipeline(),
+        );
+        self.drawn.insert((index, draw.geometry));
+    }
 }

@@ -1,5 +1,6 @@
 //! Stock-only operations, without allocation-changing access to the renderer.
 use super::{ConfiguredFrameRenderer, FrameRenderer};
+use crate::compositor::snapshot_capture::ComposedCapture;
 use crate::compositor::{FrameInput, PassPlan};
 use worldrunner_render_post::{BorrowedFeature, FrameError, PostError};
 #[cfg(test)]
@@ -39,7 +40,7 @@ impl ConfiguredFrameRenderer {
         capture: &crate::compositor::terms::TermCapture,
         scene: &crate::draw::SceneGpu,
         shadow: Option<super::super::terms::ShadowBinding<'_>>,
-    ) {
+    ) -> Result<(), FrameError> {
         capture.encode_with_frame(
             device,
             encoder,
@@ -48,7 +49,7 @@ impl ConfiguredFrameRenderer {
                 shadow,
                 frame: Some(self.state.current()),
             },
-        );
+        )
     }
     /// Borrows an existing configured frame product without allocating a target.
     pub fn feature_target(&self, feature: super::super::FeatureTarget) -> Option<&wgpu::Texture> {
@@ -128,6 +129,12 @@ impl ConfiguredFrameRenderer {
     pub fn game_targets(&self) -> crate::compositor::GameTargets {
         self.state.current().game_targets()
     }
+
+    /// The deferred route handle of the live generation, when one is registered.
+    pub fn route_handle(&self) -> Option<crate::compositor::RouteHandle> {
+        self.state.current().game.route.clone()
+    }
+
     /// The projection jitter the configuration selected, `None` when the scene passes render
     /// unjittered. Derived from the settings on construction and on every reconfiguration.
     pub fn projection_jitter(&self) -> Option<worldrunner_render_post::ProjectionJitter> {
@@ -229,21 +236,23 @@ impl FrameEncoding<'_> {
         self.0.encode_authored_frame(
             device,
             encoder,
-            PassPlan {
-                passes: &passes,
-                views: &views,
-            },
-            offscreen.as_ref(),
-            &mut [BorrowedFeature {
-                declaration,
-                prepared: &mut stock,
-            }],
-            &super::super::ComposedFrameInput {
-                frame: FrameInput {
-                    uniform: frame,
-                    shadow: None,
+            ComposedCapture {
+                plan: PassPlan {
+                    passes: &passes,
+                    views: &views,
                 },
-                mesh_alpha: Some(mesh_alpha),
+                program: offscreen.as_ref(),
+                features: &mut [BorrowedFeature {
+                    declaration,
+                    prepared: &mut stock,
+                }],
+                input: &super::super::ComposedFrameInput {
+                    frame: FrameInput {
+                        uniform: frame,
+                        shadow: None,
+                    },
+                    mesh_alpha: Some(mesh_alpha),
+                },
             },
         )
     }

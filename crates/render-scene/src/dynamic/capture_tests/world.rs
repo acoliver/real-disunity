@@ -68,14 +68,14 @@ pub(super) fn sprite_frame() -> WorldSceneContribution {
     let textures = SpriteTextures {
         textures: std::collections::BTreeMap::from([(
             42,
-            SceneTexture::Texels {
+            std::sync::Arc::new(SceneTexture::Texels {
                 format: TexelFormat::Rgba8Unorm,
                 color_space: TextureColorSpace::Srgb,
                 width: 1,
                 height: 1,
                 mips: 1,
                 bytes: vec![128, 64, 32, 128].into_boxed_slice(),
-            },
+            }),
         )]),
     };
     WorldSceneContribution::new(
@@ -111,6 +111,7 @@ pub(super) fn glyph_frame() -> WorldSceneContribution {
             overlay: true,
             sorting_layer: 0,
             sorting_order: 0,
+            sort_key: worldrunner_world_simulation::DrawSortKey::ungrouped(0, 0),
             color: [1., 1., 1., 0.5],
             texture: Some(CoverageTexture {
                 width: 1,

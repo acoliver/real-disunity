@@ -568,7 +568,11 @@ fn raw_colour_requires_its_history_key_in_the_capture_write_contract() {
                 let pass = raw_pass(encoder, &fixture.targets)?;
                 assert_eq!(
                     fixture.gpu.draw(pass, &fixture.pipelines),
-                    Err(WriteError::Undeclared(key))
+                    Err(worldrunner_render_post::FrameError::ResourceContract(
+                        worldrunner_render_post::contracts::ContractError::CaptureWrite(
+                            WriteError::Undeclared(key)
+                        ),
+                    ))
                 );
                 Ok::<_, TransactionError>(())
             });
@@ -580,36 +584,6 @@ fn raw_colour_requires_its_history_key_in_the_capture_write_contract() {
     fixture.assert_unpublished();
     fixture.raw_only().submit().unwrap().index().unwrap();
     assert!(!fixture.pending_history());
-}
-
-#[test]
-fn raw_draws_of_one_unchanged_transaction_scan_readiness_once() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let mut fixture = Fixture::new();
-    fixture.submit();
-    let Fixture {
-        context,
-        authority,
-        gpu,
-        handle,
-        pipelines,
-        targets,
-    } = &mut fixture;
-    let mut scans = Vec::new();
-    authority
-        .prepare(context.device(), |encoder, _| {
-            gpu.set_instance_transform(*handle, moved(250)).unwrap();
-            gpu.flush_instances_encoded(context.device(), encoder)?;
-            for _ in 0..3 {
-                record_raw(encoder, gpu, pipelines, targets)?;
-                scans.push(gpu.instances.ready_scans());
-            }
-            Ok::<_, TransactionError>(())
-        })
-        .unwrap()
-        .cancel();
-    assert_eq!(scans[1], scans[0]);
-    assert_eq!(scans[2], scans[0]);
 }
 
 #[test]

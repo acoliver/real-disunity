@@ -100,12 +100,16 @@ fn variant() -> VariantParameters {
 }
 
 fn kernel(form: Form) -> StageProgram {
+    kernel_of(KERNEL, form)
+}
+
+fn kernel_of(source: &str, form: Form) -> StageProgram {
     let parameters: StageParameters = match form {
         Form::Program => parameters().into(),
         Form::Variant => variant().into(),
     };
     let table = vec![same(0, 3), same(0, 5), same(0, 7)];
-    stage(KERNEL, ("main", StageKind::Compute), table, parameters)
+    stage(source, ("main", StageKind::Compute), table, parameters)
 }
 
 #[test]
@@ -172,6 +176,56 @@ fn a_kernel_writes_in(form: Form) {
         .map(|i| if i < 10 { 22 * i + 103 } else { SENTINEL })
         .collect();
     assert_eq!(got, expected);
+}
+
+#[test]
+fn kernels_with_one_layout_and_different_code_each_run_their_own() {
+    each_form(kernels_with_one_layout_each_run_their_own_in);
+}
+
+/// The second kernel differs only in subtracting the index. A program built again from the first
+/// module still runs the first kernel after the second has run.
+fn kernels_with_one_layout_each_run_their_own_in(form: Form) {
+    let mut runtime = runtime();
+    let adds = kernel_program(&runtime, form);
+    let subtracts = KERNEL.replace("params.bias + id.x", "params.bias - id.x");
+    assert_ne!(subtracts, KERNEL);
+    let subtracts = runtime
+        .compute_program(&kernel_of(&subtracts, form))
+        .unwrap();
+    let again = kernel_program(&runtime, form);
+    let uniform = runtime
+        .create_buffer("params", &words_to_bytes(&[2, 5, 4, 0]))
+        .unwrap();
+    let input = runtime
+        .create_buffer("source", &words_to_bytes(&[10, 20, 30, 40]))
+        .unwrap();
+    for (program, expected) in [
+        (&adds, [25, 46, 67, 88]),
+        (&subtracts, [25, 44, 63, 82]),
+        (&again, [25, 46, 67, 88]),
+    ] {
+        let output = runtime
+            .create_buffer("result", &words_to_bytes(&[SENTINEL; 4]))
+            .unwrap();
+        let bindings = [
+            BoundResource::buffer(0, 3, uniform),
+            BoundResource::buffer(0, 5, input),
+            BoundResource::buffer(0, 7, output),
+        ];
+        run(&mut runtime, |runtime, encoder| {
+            runtime.dispatch(
+                encoder,
+                &DispatchRequest {
+                    program,
+                    bindings: &bindings,
+                    groups: [1, 1, 1],
+                },
+            )
+        })
+        .unwrap();
+        assert_eq!(read_words(&mut runtime, output), expected);
+    }
 }
 
 fn read_words(runtime: &mut ProgramRuntime, buffer: BufferHandle) -> Vec<u32> {
@@ -285,54 +339,6 @@ fn a_resource_that_does_not_suit_its_binding_is_a_named_error_in(form: Form) {
             ..
         }
     ));
-}
-
-#[test]
-fn equal_dispatches_share_one_pipeline_and_one_module() {
-    each_form(equal_dispatches_share_one_pipeline_and_one_module_in);
-}
-
-fn equal_dispatches_share_one_pipeline_and_one_module_in(form: Form) {
-    let mut runtime = runtime();
-    let program = kernel_program(&runtime, form);
-    let [uniform, input, output] =
-        ["u", "i", "o"].map(|name| runtime.create_buffer(name, &[0; 64]).unwrap());
-    let bindings = [
-        BoundResource::buffer(0, 3, uniform),
-        BoundResource::buffer(0, 5, input),
-        BoundResource::buffer(0, 7, output),
-    ];
-    let request = DispatchRequest {
-        program: &program,
-        bindings: &bindings,
-        groups: [1, 1, 1],
-    };
-    for _ in 0..2 {
-        run(&mut runtime, |runtime, encoder| {
-            runtime.dispatch(encoder, &request)
-        })
-        .unwrap();
-    }
-    assert_eq!(
-        (runtime.cached_pipelines(), runtime.cached_modules()),
-        (1, 1)
-    );
-    // A program built again from the same SPIR-V has the same content.
-    let again = kernel_program(&runtime, form);
-    run(&mut runtime, |runtime, encoder| {
-        runtime.dispatch(
-            encoder,
-            &DispatchRequest {
-                program: &again,
-                ..request
-            },
-        )
-    })
-    .unwrap();
-    assert_eq!(
-        (runtime.cached_pipelines(), runtime.cached_modules()),
-        (1, 1)
-    );
 }
 
 #[test]

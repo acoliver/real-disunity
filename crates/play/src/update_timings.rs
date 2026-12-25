@@ -10,7 +10,7 @@ const ORIGINAL_STAGE_COUNT: usize = 12;
 /// `lights_camera`) count toward the scene phase beside what `play_scene` itself still does.
 /// `presentation_prepare` and `presentation_read` are the two halves of `presentation_export`.
 /// The new render sub-spans stay at the end so the original twelve phase fields keep their place.
-const STAGES: [(&str, usize); 42] = [
+const STAGES: [(&str, usize); 43] = [
     ("adapt", 2),
     ("game_loop", 1),
     ("managed_render", 3),
@@ -53,12 +53,13 @@ const STAGES: [(&str, usize); 42] = [
     ("viewer_scene_encode", 3),
     ("viewer_submit", 3),
     ("viewer_finish", 3),
+    ("sync_render_drain", 3),
 ];
 
-pub(super) fn begin() -> CpuProfile {
+pub(super) fn begin() -> Result<CpuProfile, String> {
     let mut report = Report::default();
     CpuProfile::begin_updates(move |update| report.record(&update))
-        .expect("play owns the CPU profile")
+        .ok_or_else(|| "the CPU profile is already owned".to_string())
 }
 
 #[derive(Default)]
@@ -83,8 +84,6 @@ impl Report {
 }
 
 fn format_update(update: &UpdateSpans<'_>) -> (String, [Duration; PHASES.len()]) {
-    use std::fmt::Write as _;
-
     let mut stages = [Duration::ZERO; STAGES.len()];
     let mut phases = [Duration::ZERO; PHASES.len()];
     let mut meshes = "0";
@@ -112,37 +111,78 @@ fn format_update(update: &UpdateSpans<'_>) -> (String, [Duration; PHASES.len()])
     }
     phases[0] = update.total;
     phases[5] = update.total.saturating_sub(phases[1..5].iter().sum());
+    let mut line = update_header(update, meshes, screen);
+    write_stage_fields(
+        &mut line,
+        &stages,
+        &phases,
+        &StageTotals {
+            host,
+            advance,
+            drains,
+            drain_calls,
+        },
+    );
+    write_detail_fields(&mut line, update);
+    (line, phases)
+}
+
+fn update_header(update: &UpdateSpans<'_>, meshes: &str, screen: bool) -> String {
     let occupied = if screen { "current" } else { "unchanged" };
-    let mut line = format!(
+    format!(
         "[upd] F{} t={:.6} meshes={meshes} screen={occupied} dropped={} gap={:.6}",
         update.frame,
         update.elapsed.as_secs_f64(),
         update.dropped,
         update.gap.as_secs_f64(),
-    );
+    )
+}
+
+struct StageTotals {
+    host: Duration,
+    advance: Duration,
+    drains: Duration,
+    drain_calls: usize,
+}
+
+fn write_stage_fields(
+    line: &mut String,
+    stages: &[Duration; STAGES.len()],
+    phases: &[Duration; PHASES.len()],
+    totals: &StageTotals,
+) {
+    use std::fmt::Write as _;
+
     // Before host_advance had its own span, its exclusive work belonged to game_loop.
-    let mut fields = STAGES.into_iter().zip(stages).map(|((name, _), value)| {
-        (
-            name,
-            if name == "game_loop" {
-                value + host
-            } else {
-                value
-            },
-        )
-    });
+    // Borrow the stage names instead of consuming STAGES, so the zip below yields
+    // `(&str, Duration)` fields rather than references to the iterator items.
+    let mut fields = STAGES
+        .iter()
+        .zip(stages.iter())
+        .map(|(&(name, _), &value)| {
+            (
+                name,
+                if name == "game_loop" {
+                    value + totals.host
+                } else {
+                    value
+                },
+            )
+        });
     for (name, value) in PHASES
-        .into_iter()
-        .zip(phases)
+        .iter()
+        .copied()
+        .zip(phases.iter().copied())
         .chain(fields.by_ref().take(ORIGINAL_STAGE_COUNT))
     {
         let _ = write!(line, " {name}={:.6}", value.as_secs_f64());
     }
     let _ = write!(
         line,
-        " advance={:.6} sync_drain={:.6} drains={drain_calls}",
-        advance.as_secs_f64(),
-        drains.as_secs_f64()
+        " advance={:.6} sync_drain={:.6} drains={}",
+        totals.advance.as_secs_f64(),
+        totals.drains.as_secs_f64(),
+        totals.drain_calls
     );
     for (stage, value) in fields {
         // The existing sync_drain field reports inclusive time for load-burst attribution.
@@ -153,12 +193,18 @@ fn format_update(update: &UpdateSpans<'_>) -> (String, [Duration; PHASES.len()])
         };
         let _ = write!(line, " {name}={:.6}", value.as_secs_f64());
     }
+}
+
+fn write_detail_fields(line: &mut String, update: &UpdateSpans<'_>) {
+    use std::fmt::Write as _;
+
     for row in update.rows.iter().filter(|row| {
         matches!(
             row.stage,
             "offscreen_build_metrics"
                 | "work_counters"
                 | "mapper_counters"
+                | "encode_counters"
                 | "prior_submission"
                 | "budget_submission"
         )
@@ -167,7 +213,6 @@ fn format_update(update: &UpdateSpans<'_>) -> (String, [Duration; PHASES.len()])
             let _ = write!(line, " {}", numeric_detail(row.stage, detail));
         }
     }
-    (line, phases)
 }
 
 // Keep the two existing numeric formats readable by tools that sum repeated groups.
@@ -263,122 +308,7 @@ fn summary_line(name: &str, samples: &mut [Duration]) -> Option<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn prior_submission_status_is_evidence_outside_phase_totals() {
-        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
-        let row = CpuSpan {
-            stage: "prior_submission",
-            frame: 8,
-            duration: Duration::ZERO,
-            exclusive: Duration::ZERO,
-            detail: Some("prior_submission=completed_during_tick".to_string()),
-        };
-        let budget = CpuSpan {
-            stage: "budget_submission",
-            detail: Some("budget_submission=still_pending".to_string()),
-            ..row
-        };
-        let total = Duration::from_millis(2);
-        let (line, phases) = format_update(&UpdateSpans {
-            frame: 8,
-            elapsed: total,
-            total,
-            gap: Duration::ZERO,
-            rows: &[row, budget],
-            dropped: 0,
-        });
-        assert!(
-            line.contains(" prior_submission=completed_during_tick"),
-            "{line}"
-        );
-        assert!(line.contains(" budget_submission=still_pending"), "{line}");
-        assert_eq!(phases[5], total);
-    }
-
-    #[test]
-    fn every_timed_play_span_has_an_exclusive_report_row() {
-        let sources = [
-            include_str!("gpu_player/flush.rs"),
-            include_str!("gpu_player/frame.rs"),
-            include_str!("offscreen/adapter.rs"),
-            include_str!("offscreen/adapter/reclaim.rs"),
-            include_str!("offscreen/flush.rs"),
-            include_str!("offscreen/flush/submission.rs"),
-            include_str!("offscreen/flush/synchronous.rs"),
-            include_str!("retained_driver.rs"),
-            include_str!("retained_driver/scene_frame.rs"),
-            include_str!("retained_driver/step.rs"),
-            include_str!("window_script.rs"),
-        ];
-        let reported = STAGES
-            .iter()
-            .map(|&(name, _)| name)
-            .collect::<std::collections::BTreeSet<_>>();
-        let missing = sources
-            .into_iter()
-            .flat_map(span_names)
-            .filter(|name| !reported.contains(name))
-            .collect::<std::collections::BTreeSet<_>>();
-
-        assert!(
-            missing.is_empty(),
-            "spans without a report row: {missing:?}"
-        );
-    }
-
-    fn span_names(source: &str) -> impl Iterator<Item = &str> {
-        source
-            .split("span(\"")
-            .skip(1)
-            .filter_map(|suffix| suffix.split_once('"').map(|(name, _)| name))
-    }
-
-    #[test]
-    fn viewer_render_sub_spans_report_as_render_phase_fields() {
-        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
-
-        let row = |stage, ms, exclusive_ms| CpuSpan {
-            stage,
-            frame: 42,
-            duration: Duration::from_millis(ms),
-            exclusive: Duration::from_millis(exclusive_ms),
-            detail: None,
-        };
-        let total = Duration::from_millis(40);
-        let (line, phases) = format_update(&UpdateSpans {
-            frame: 42,
-            total,
-            elapsed: total,
-            gap: Duration::ZERO,
-            rows: &[
-                row("viewer_render", 30, 10),
-                row("viewer_acquire", 2, 2),
-                row("viewer_offscreen_admit", 6, 6),
-                row("viewer_scene_encode", 8, 8),
-                row("viewer_submit", 2, 2),
-                row("viewer_finish", 2, 2),
-            ],
-            dropped: 0,
-        });
-        for (name, ms) in [
-            ("viewer_render", 10),
-            ("viewer_acquire", 2),
-            ("viewer_offscreen_admit", 6),
-            ("viewer_scene_encode", 8),
-            ("viewer_submit", 2),
-            ("viewer_finish", 2),
-        ] {
-            let field = format!("{name}={:.6}", f64::from(ms) / 1000.0);
-            assert!(
-                line.split_whitespace().any(|word| word == field),
-                "missing {field}: {line}"
-            );
-        }
-        // The sub-spans count to the render phase, and their exclusive times leave viewer_render
-        // whole: 30 ms inclusive splits into 10 exclusive plus 2 + 6 + 8 + 2 + 2.
-        assert_eq!(phases[3], Duration::from_millis(30));
-        assert_eq!(phases[0], phases[1..].iter().sum());
-    }
+    mod report_tests;
 
     #[test]
     fn update_timings_attribute_ordered_graphics_without_double_counting() {
@@ -394,8 +324,14 @@ mod tests {
                 field("build").is_some_and(|seconds| seconds >= 0.005),
                 "ordered graphics build missing from update: {line}"
             );
-            assert!(phases[3] >= Duration::from_millis(5));
-            assert!(phases[5] < Duration::from_millis(1), "{line}");
+            let span = |stage: &str| update.rows.iter().find(|row| row.stage == stage).unwrap();
+            let offer = span("offscreen_offer");
+            let build = span("build");
+            assert!(build.exclusive >= Duration::from_millis(5));
+            assert_eq!(offer.exclusive + build.exclusive, offer.duration);
+            assert_eq!(phases[3], offer.duration, "{line}");
+            // Time outside the offer can include an arbitrary scheduling delay.
+            assert_eq!(offer.duration + phases[5], update.total, "{line}");
             assert_eq!(phases[0], phases[1..].iter().sum());
         })
         .unwrap();
@@ -411,62 +347,13 @@ mod tests {
     }
 
     #[test]
-    fn update_timings_preserve_inclusive_load_burst_fields() {
-        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
-
-        let row = |stage, ms, exclusive_ms| CpuSpan {
-            stage,
-            frame: 42,
-            duration: Duration::from_millis(ms),
-            exclusive: Duration::from_millis(exclusive_ms),
-            detail: None,
-        };
-        let total = Duration::from_millis(20);
-        let (line, phases) = format_update(&UpdateSpans {
-            frame: 42,
-            total,
-            elapsed: total,
-            gap: Duration::ZERO,
-            rows: &[
-                row("game_loop", 20, 7),
-                row("sync_drain", 10, 2),
-                row("sync_drain", 3, 3),
-                row("build", 8, 8),
-            ],
-            dropped: 0,
-        });
-        assert!(
-            line.contains(
-                " viewer_scene=0.000000 advance=0.020000 sync_drain=0.013000 drains=2 host_advance=0.000000 driver_step="
-            ),
-            "{line}"
+    fn update_report_includes_encode_counters() {
+        let detail = concat!(
+            "operations_validated=2 operations_reused=5 draws_validated=9 ",
+            "draws_fresh_checked=4 draws_packet_reused=11 draws_recorded=3 ",
+            "bundles_built=1 bundles_executed=4 passes_begun=6 draw_ops_fresh=7 ",
+            "draw_ops_unremembered=8 draw_ops_changed=1"
         );
-        assert!(line.contains(" sync_drain_exclusive=0.005000 "), "{line}");
-        assert_eq!(phases[1], Duration::from_millis(7));
-        assert_eq!(phases[3], Duration::from_millis(13));
-        assert_eq!(phases[5], Duration::ZERO);
-    }
-    #[test]
-    fn steady_update_report_includes_build_spans_and_cache_counts() {
-        let fields = [
-            "offscreen_offer_targets=0.001000",
-            "offscreen_offer_plan=0.002000",
-            "offscreen_offer_pack_constants=0.003000",
-            "offscreen_offer_upload=0.004000",
-            "offscreen_offer_finish=0.005000",
-            "blocks_packed=1",
-            "blocks_reused=2",
-            "plans_selected=3",
-            "plans_reused=4",
-            "descriptions_rebuilt=5",
-            "descriptions_reused=6",
-            "pipelines_built=7",
-            "pipeline_hit=8",
-            "renderer_list_plan_ns=1234",
-            "mesh_list_plan_ns=5678",
-            "renderer_list_plan_calls=1",
-            "mesh_list_plan_calls=2",
-        ];
         let (line, _) = format_update(&UpdateSpans {
             frame: 42,
             elapsed: Duration::ZERO,
@@ -474,350 +361,77 @@ mod tests {
             gap: Duration::ZERO,
             rows: &[worldrunner_scene_viewer::cpu_profile::CpuSpan {
                 frame: 42,
-                stage: "offscreen_build_metrics",
+                stage: "encode_counters",
                 duration: Duration::ZERO,
                 exclusive: Duration::ZERO,
-                detail: Some(
-                    concat!(
-                        "offscreen_offer_targets=0.001000 offscreen_offer_plan=0.002000 ",
-                        "offscreen_offer_pack_constants=0.003000 offscreen_offer_upload=0.004000 ",
-                        "offscreen_offer_finish=0.005000 blocks_packed=1 blocks_reused=2 ",
-                        "plans_selected=3 plans_reused=4 descriptions_rebuilt=5 ",
-                        "descriptions_reused=6 pipelines_built=7 pipeline_hit=8 ",
-                        "renderer_list_plan_ns=1234 mesh_list_plan_ns=5678 ",
-                        "renderer_list_plan_calls=1 mesh_list_plan_calls=2 list_runs=0:3"
-                    )
-                    .into(),
-                ),
-            }],
-            dropped: 0,
-        });
-        for field in fields {
-            assert!(
-                line.split_whitespace().any(|word| word == field),
-                "missing {field}: {line}"
-            );
-        }
-    }
-
-    #[test]
-    fn host_advance_reports_nested_work_without_changing_phase_totals() {
-        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
-
-        let row = |stage, ms, exclusive_ms| CpuSpan {
-            stage,
-            frame: 42,
-            duration: Duration::from_millis(ms),
-            exclusive: Duration::from_millis(exclusive_ms),
-            detail: None,
-        };
-        let total = Duration::from_millis(20);
-        let format = |rows: &[CpuSpan]| {
-            format_update(&UpdateSpans {
-                frame: 42,
-                total,
-                elapsed: total,
-                gap: Duration::ZERO,
-                rows,
-                dropped: 0,
-            })
-        };
-        let (legacy, original_phases) = format(&[
-            row("game_loop", 12, 9),
-            row("snapshot", 1, 1),
-            row("managed_render", 2, 2),
-        ]);
-        let (line, phases) = format(&[
-            row("game_loop", 12, 6),
-            row("host_advance", 6, 3),
-            row("snapshot", 1, 1),
-            row("managed_render", 2, 2),
-        ]);
-        for field in [
-            " advance=0.012000 ",
-            " game_loop=0.009000 ",
-            " game=0.009000 ",
-        ] {
-            assert!(legacy.contains(field), "{legacy}");
-            assert!(line.contains(field), "{line}");
-        }
-        assert_eq!(phases, original_phases);
-        assert!(line.contains(" host_advance=0.003000 "), "{line}");
-        assert!(line.contains(" snapshot=0.001000 "), "{line}");
-        assert!(line.contains(" managed_render=0.002000 "), "{line}");
-        assert_eq!(phases[5], Duration::from_millis(8));
-        assert_eq!(
-            phases[0],
-            phases[1..].iter().sum::<Duration>(),
-            "{phases:?} {line}"
-        );
-    }
-    #[test]
-    fn update_report_includes_scene_work_counters() {
-        let (line, _) = format_update(&UpdateSpans {
-            frame: 42,
-            elapsed: Duration::ZERO,
-            total: Duration::ZERO,
-            gap: Duration::ZERO,
-            rows: &[worldrunner_scene_viewer::cpu_profile::CpuSpan {
-                frame: 42,
-                stage: "work_counters",
-                duration: Duration::ZERO,
-                exclusive: Duration::ZERO,
-                detail: Some("scene_objects_prepared=0 scene_object_edits=0".into()),
+                detail: Some(detail.into()),
             }],
             dropped: 0,
         });
         let fields: Vec<_> = line.split_whitespace().collect();
-        assert!(fields.contains(&"scene_objects_prepared=0"), "{line}");
-        assert!(fields.contains(&"scene_object_edits=0"), "{line}");
+        let mut keys = std::collections::BTreeSet::new();
+        for field in detail.split_whitespace() {
+            let (key, _) = field.split_once('=').unwrap();
+            assert!(keys.insert(key), "duplicate key in fixture: {key}");
+            assert!(fields.contains(&field), "{field} missing from {line}");
+            let prefix = format!("{key}=");
+            assert_eq!(
+                fields
+                    .iter()
+                    .filter(|word| word.starts_with(&prefix))
+                    .count(),
+                1,
+                "{line}"
+            );
+        }
+        assert_eq!(line.matches("draws_fresh_checked=").count(), 1, "{line}");
+        assert_eq!(line.matches("draws_packet_reused=").count(), 1, "{line}");
     }
 
     #[test]
-    fn update_report_keeps_repeated_mapper_details_inside_adapt() {
-        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
-
-        let total = Duration::from_millis(12);
-        let adapt = Duration::from_millis(8);
-        let detail =
-            "renderer_list_ns=1200 renderer_list_calls=4 mesh_list_ns=900 mesh_list_calls=3";
-        let counters = || CpuSpan {
+    fn update_report_prints_two_encode_counter_groups_in_order() {
+        let first = concat!(
+            "operations_validated=1 operations_reused=2 draws_validated=3 ",
+            "draws_fresh_checked=4 draws_packet_reused=5 draws_recorded=6 ",
+            "bundles_built=7 bundles_executed=8 passes_begun=9 draw_ops_fresh=10 ",
+            "draw_ops_unremembered=11 draw_ops_changed=12"
+        );
+        let second = concat!(
+            "operations_validated=13 operations_reused=14 draws_validated=15 ",
+            "draws_fresh_checked=16 draws_packet_reused=17 draws_recorded=18 ",
+            "bundles_built=19 bundles_executed=20 passes_begun=21 draw_ops_fresh=22 ",
+            "draw_ops_unremembered=23 draw_ops_changed=24"
+        );
+        let row = |detail: &str| worldrunner_scene_viewer::cpu_profile::CpuSpan {
             frame: 42,
-            stage: "mapper_counters",
+            stage: "encode_counters",
             duration: Duration::ZERO,
             exclusive: Duration::ZERO,
             detail: Some(detail.into()),
         };
-        let (line, phases) = format_update(&UpdateSpans {
-            frame: 42,
-            elapsed: total,
-            total,
-            gap: Duration::ZERO,
-            rows: &[
-                counters(),
-                counters(),
-                CpuSpan {
-                    frame: 42,
-                    stage: "adapt",
-                    duration: adapt,
-                    exclusive: adapt,
-                    detail: None,
-                },
-            ],
-            dropped: 0,
-        });
-        assert_eq!(line.matches(detail).count(), 2, "{line}");
-        assert!(line.contains(" adapt=0.008000 "), "{line}");
-        let zero = Duration::ZERO;
-        let other = Duration::from_millis(4);
-        assert_eq!(phases, [total, zero, adapt, zero, zero, other]);
-    }
-
-    #[test]
-    fn update_report_includes_mapper_counters() {
         let (line, _) = format_update(&UpdateSpans {
             frame: 42,
             elapsed: Duration::ZERO,
             total: Duration::ZERO,
             gap: Duration::ZERO,
-            rows: &[worldrunner_scene_viewer::cpu_profile::CpuSpan {
-                frame: 42,
-                stage: "mapper_counters",
-                duration: Duration::ZERO,
-                exclusive: Duration::ZERO,
-                detail: Some("globals_records=1 globals_clones=2 view_layers_built=3".into()),
-            }],
+            rows: &[row(first), row(second)],
             dropped: 0,
         });
-        let fields: Vec<_> = line.split_whitespace().collect();
-        for field in [
-            "globals_records=1",
-            "globals_clones=2",
-            "view_layers_built=3",
-        ] {
-            assert!(fields.contains(&field), "{line}");
-        }
-    }
-
-    #[test]
-    fn update_report_splits_play_scene_into_scene_stage_fields() {
-        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
-
-        let row = |stage, ms| CpuSpan {
-            stage,
-            frame: 42,
-            duration: Duration::from_millis(ms),
-            exclusive: Duration::from_millis(ms),
-            detail: None,
+        let position = |field: &str| {
+            line.split_whitespace()
+                .position(|word| word == field)
+                .unwrap_or_else(|| panic!("{field} missing from {line}"))
         };
-        let total = Duration::from_millis(70);
-        let (line, phases) = format_update(&UpdateSpans {
-            frame: 42,
-            total,
-            elapsed: total,
-            gap: Duration::ZERO,
-            rows: &[
-                row("play_scene", 10),
-                row("presentation_export", 5),
-                row("scene_fetch", 15),
-                row("ui_prepare", 10),
-                row("scene_tables", 20),
-                row("ui_update", 4),
-                row("lights_camera", 6),
-            ],
-            dropped: 0,
-        });
-        for (name, ms) in [
-            ("presentation_export", 5),
-            ("scene_fetch", 15),
-            ("ui_prepare", 10),
-            ("scene_tables", 20),
-            ("ui_update", 4),
-            ("lights_camera", 6),
-        ] {
-            let field = format!("{name}={:.6}", f64::from(ms) / 1000.0);
-            assert!(line.split_whitespace().any(|word| word == field), "{line}");
+        let first_at = position("operations_validated=1");
+        let second_at = position("operations_validated=13");
+        assert!(first_at < second_at, "{line}");
+        for field in first.split_whitespace().chain(second.split_whitespace()) {
+            assert!(
+                line.split_whitespace().any(|word| word == field),
+                "{field} missing from {line}"
+            );
         }
-        // Exclusive times leave out nested spans, so the parts add to play_scene's own 10 ms.
-        assert_eq!(phases[2], Duration::from_millis(70));
-        assert_eq!(phases[0], phases[1..].iter().sum());
-    }
-
-    #[test]
-    fn update_report_splits_presentation_export_into_prepare_and_read() {
-        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
-
-        let row = |stage, ms| CpuSpan {
-            stage,
-            frame: 42,
-            duration: Duration::from_millis(ms),
-            exclusive: Duration::from_millis(ms),
-            detail: None,
-        };
-        let counters = "scene_objects_prepared=0 scene_object_edits=0 presentation=changed \
-                        prepare_decision=ui feed_transform=1 feed_ui=2 extract_world=0.000000 \
-                        extract_ui_orders=0.001500 extract_meshes=0.000000 \
-                        extract_lights=0.000000 compose_ui=0.000250";
-        let total = Duration::from_millis(40);
-        let (line, phases) = format_update(&UpdateSpans {
-            frame: 42,
-            total,
-            elapsed: total,
-            gap: Duration::ZERO,
-            rows: &[
-                row("play_scene", 3),
-                row("presentation_export", 2),
-                row("presentation_prepare", 20),
-                row("presentation_read", 9),
-                CpuSpan {
-                    detail: Some(counters.into()),
-                    ..row("work_counters", 0)
-                },
-            ],
-            dropped: 0,
-        });
-        let words: Vec<_> = line.split_whitespace().collect();
-        for field in [
-            "presentation_export=0.002000",
-            "presentation_prepare=0.020000",
-            "presentation_read=0.009000",
-        ] {
-            assert!(words.contains(&field), "missing {field}: {line}");
-        }
-        for field in counters.split_whitespace() {
-            assert!(words.contains(&field), "missing {field}: {line}");
-        }
-        // Both halves are scene work, so the scene phase still adds up to the update.
-        assert_eq!(phases[2], Duration::from_millis(34));
-        assert_eq!(phases[0], phases[1..].iter().sum());
-    }
-
-    #[test]
-    fn update_timings_summary_uses_midpoint_median_and_nearest_rank_p90() {
-        let mut samples = [12, 1, 4, 2, 5, 3, 6, 7, 8, 9]
-            .map(Duration::from_secs)
-            .to_vec();
-        assert_eq!(
-            summary_line("scene", &mut samples).as_deref(),
-            Some("[upd-summary] scene median=5.500000 p90=9.000000")
-        );
-        assert_eq!(summary_line("scene", &mut []), None);
-    }
-
-    #[test]
-    fn update_timings_are_off_by_default_and_take_no_argument() {
-        let parse = |args: &[&str]| super::super::parse(args.iter().map(ToString::to_string));
-        let default = parse(&["--player", "Game_Data", "--size", "1280x720"]).unwrap();
-        assert!(!default.update_phase_timers);
-        let enabled = parse(&[
-            "--player",
-            "Game_Data",
-            "--update-phase-timers",
-            "--size",
-            "1280x720",
-        ])
-        .unwrap();
-        assert!(enabled.update_phase_timers);
-        assert!(enabled.check_update_timings().is_ok());
-        let headless = parse(&["--player", "Game_Data", "--update-phase-timers"]).unwrap();
-        assert!(headless.check_update_timings().is_err());
-    }
-
-    #[test]
-    fn complete_updates_report_ranges_once_in_offer_order_without_changing_numeric_rows() {
-        use worldrunner_scene_viewer::cpu_profile::CpuSpan;
-        let first = "records_planned=2 records_reused=0 draws_planned=1 replay_sync=1";
-        let second = "records_planned=3 records_reused=1 draws_planned=0 replay_sync=0";
-        let row = |stage, detail| CpuSpan {
-            stage,
-            frame: 42,
-            duration: Duration::ZERO,
-            exclusive: Duration::ZERO,
-            detail,
-        };
-        let mut rows = [
-            row("sync_snapshot", None),
-            row(
-                "offscreen_build_metrics",
-                Some(format!("{first} list_runs=-")),
-            ),
-            row("sync_drain", None),
-            row(
-                "offscreen_build_metrics",
-                Some(format!("{second} list_runs=0:1,3:4")),
-            ),
-        ];
-        let output = |rows: &[CpuSpan], dropped| {
-            let update = UpdateSpans {
-                frame: 42,
-                elapsed: Duration::ZERO,
-                total: Duration::ZERO,
-                gap: Duration::ZERO,
-                rows,
-                dropped,
-            };
-            let mut runs = Vec::new();
-            write_list_runs(&update, &mut runs);
-            let mut drains = Vec::new();
-            report_drains(&update, &mut drains);
-            (
-                format_update(&update).0,
-                drains,
-                String::from_utf8(runs).unwrap(),
-            )
-        };
-        let (line, drains, runs) = output(&rows, 0);
-        assert_eq!(
-            runs,
-            format!(
-                "[list-runs] F42 offer0=0 {first} list_runs=-\n[list-runs] F42 offer0=1 {second} list_runs=0:1,3:4\n"
-            )
-        );
-        let dropped = output(&rows, 1);
-        assert!(dropped.2.is_empty());
-        rows[1].detail = Some(first.into());
-        rows[3].detail = Some(second.into());
-        assert_eq!(output(&rows, 0), (line, drains, String::new()));
-        assert_eq!(output(&rows, 1), dropped);
+        assert_eq!(line.matches("operations_validated=").count(), 2, "{line}");
+        assert_eq!(line.matches("draws_packet_reused=").count(), 2, "{line}");
     }
 }

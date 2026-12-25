@@ -25,6 +25,41 @@ struct PlannedAssembly<'a> {
     draws: usize,
 }
 
+pub(super) fn validate_record_slots(
+    records: usize,
+    record_offset: usize,
+    kind: super::BuildKind,
+    retain_selections: bool,
+    record_slots: Option<super::RecordSlots<'_>>,
+) -> Result<(), OffscreenError> {
+    let Some(mapping) = record_slots else {
+        record_offset
+            .checked_add(records)
+            .ok_or(OffscreenError::RecordSlotOverflow)?;
+        return Ok(());
+    };
+    if kind != super::BuildKind::Sync || !retain_selections {
+        return Err(OffscreenError::RecordSlotsWrongKind);
+    }
+    if mapping.ordinals.len() != records {
+        return Err(OffscreenError::RecordSlotsLength {
+            records,
+            slots: mapping.ordinals.len(),
+        });
+    }
+    record_offset
+        .checked_add(mapping.original_len)
+        .ok_or(OffscreenError::RecordSlotOverflow)?;
+    let mut previous = None;
+    for &ordinal in mapping.ordinals {
+        if ordinal >= mapping.original_len || previous.is_some_and(|last| ordinal <= last) {
+            return Err(OffscreenError::RecordSlotsInvalid);
+        }
+        previous = Some(ordinal);
+    }
+    Ok(())
+}
+
 /// A frame's operations and the render textures they write.
 struct Assembled {
     operations: OffscreenOperations,
@@ -44,6 +79,7 @@ struct Attempt<'a> {
     mode: ListMode,
     metrics: Option<&'a BuildMetrics>,
     offer: BuildOffer<'a>,
+    finish_frame: bool,
 }
 
 impl Attempt<'_> {
@@ -52,6 +88,7 @@ impl Attempt<'_> {
             mode,
             metrics,
             offer: BuildOffer::default(),
+            finish_frame: true,
         }
     }
 }
@@ -133,14 +170,27 @@ impl OffscreenState {
         offer: BuildOffer<'_>,
         metrics: Option<&BuildMetrics>,
     ) -> Result<OffscreenOperations, Refusal> {
+        validate_record_slots(
+            frame.records.len(),
+            offer.record_offset,
+            offer.kind,
+            offer.retain_selections,
+            offer.record_slots,
+        )?;
         let attempt = Attempt {
             mode: ListMode::Replay,
             metrics,
             offer,
+            finish_frame: !offer.retain_selections,
         };
         let (operations, written) = self.assemble(runtime, arena, frame, None, attempt)?;
         self.textures.mark_written(written);
         Ok(operations)
+    }
+
+    /// Discards retained synchronous selections beyond the global end of a completed drain.
+    pub fn finish_sync_frame(&mut self, records: usize) {
+        self.planning.finish_frame(records);
     }
 
     /// Builds a frame and freezes the native color screen's terminal writer path before appending
@@ -242,15 +292,18 @@ impl OffscreenState {
         frame: &OffscreenFrame,
         metrics: Option<&BuildMetrics>,
     ) -> Result<(), OffscreenError> {
-        self.assemble(
+        let retained = std::mem::take(&mut self.planning);
+        let result = self.assemble(
             runtime,
             arena,
             frame,
             None,
             Attempt::unretained(ListMode::Check, metrics),
-        )
-        .map(|_operations| ())
-        .map_err(|refusal| refusal.error)
+        );
+        self.planning = retained;
+        result
+            .map(|_operations| ())
+            .map_err(|refusal| refusal.error)
     }
 
     /// Plans one frame into its operations and the render textures they write, and keeps nothing of
@@ -360,7 +413,18 @@ impl OffscreenState {
             shares: Vec::new(),
             lists: ListBuild::for_frame(attempt.mode, attempt.offer, frame),
         };
-        let records = self.plan_records(runtime, frame, defaults, selected, &mut storage)?;
+        let records = self.plan_records(
+            runtime,
+            frame,
+            defaults,
+            steps::RecordWindow {
+                offset: attempt.offer.record_offset,
+                slots: attempt.offer.record_slots,
+                selected: selected.map(|(producer, _)| producer.record_index),
+                finish_frame: attempt.finish_frame,
+            },
+            &mut storage,
+        )?;
         let draws = records.steps.iter().map(steps::Step::planned_draws).sum();
         if let Some(metrics) = metrics {
             let (lists, list_draws) = storage.lists.replayed_counts();

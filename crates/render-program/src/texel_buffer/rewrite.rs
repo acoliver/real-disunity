@@ -8,6 +8,7 @@ use super::{id, instruction, malformed};
 use crate::module::ModuleError;
 use crate::spirv_rewrite::Declarations;
 
+#[derive(Clone, Copy)]
 struct Element {
     ty: u32,
     pointer: u32,
@@ -20,6 +21,24 @@ struct Rewrite {
     annotations: Vec<Instruction>,
     elements: BTreeMap<u32, Element>,
     index_zero: u32,
+}
+
+struct Fetch {
+    image: Image,
+    image_id: u32,
+    variable: u32,
+    coordinate: Operand,
+    result_type: Option<u32>,
+    result_id: u32,
+}
+
+struct FetchResult {
+    image: Image,
+    result_type: Option<u32>,
+    result_id: u32,
+    value_id: u32,
+    zero: u32,
+    one: u32,
 }
 
 impl Rewrite {
@@ -110,17 +129,53 @@ impl Rewrite {
     }
 
     fn fetch(&mut self, i: &Instruction, scan: &Scan) -> Result<Vec<Instruction>, ModuleError> {
-        let variable = scan.loads[&id(&i.operands[0]).unwrap()];
-        let image = scan.variables[&variable];
+        let load = i
+            .operands
+            .first()
+            .and_then(id)
+            .ok_or_else(|| malformed("image fetch load ID"))?;
+        let variable = scan
+            .loads
+            .get(&load)
+            .copied()
+            .ok_or_else(|| malformed("image fetch load"))?;
+        let image_id = scan.variables[&variable];
+        let image = scan.images[&image_id];
+        let result_id = i
+            .result_id
+            .ok_or_else(|| malformed("image fetch result ID"))?;
+        let coordinate = i
+            .operands
+            .get(1)
+            .cloned()
+            .ok_or_else(|| malformed("image fetch coordinate"))?;
+        self.rewrite_fetch(Fetch {
+            image,
+            image_id,
+            variable,
+            coordinate,
+            result_type: i.result_type,
+            result_id,
+        })
+    }
+
+    fn rewrite_fetch(&mut self, fetch: Fetch) -> Result<Vec<Instruction>, ModuleError> {
+        let Fetch {
+            image,
+            image_id,
+            variable,
+            coordinate,
+            result_type,
+            result_id,
+        } = fetch;
         let pointer_id = self.declarations.allocate()?;
-        let components = scan.images[&image].components;
-        let value_id = if components == 4 {
-            i.result_id.unwrap()
+        let value_id = if image.components == 4 {
+            result_id
         } else {
             self.declarations.allocate()?
         };
-        let element = &self.elements[&image];
-        let mut result = vec![
+        let element = self.elements[&image_id];
+        let result = vec![
             instruction(
                 Op::AccessChain,
                 Some(element.pointer),
@@ -128,7 +183,7 @@ impl Rewrite {
                 vec![
                     Operand::IdRef(variable),
                     Operand::IdRef(self.index_zero),
-                    i.operands[1].clone(),
+                    coordinate,
                 ],
             ),
             instruction(
@@ -138,33 +193,49 @@ impl Rewrite {
                 vec![Operand::IdRef(pointer_id)],
             ),
         ];
-        if components == 4 {
+        if image.components == 4 {
             return Ok(result);
         }
-        let mut values = vec![Operand::IdRef(value_id)];
-        let zero = element.zero;
-        let one = element.one;
-        if components == 2 {
+        self.complete_fetch(
+            &FetchResult {
+                image,
+                result_type,
+                result_id,
+                value_id,
+                zero: element.zero,
+                one: element.one,
+            },
+            result,
+        )
+    }
+
+    fn complete_fetch(
+        &mut self,
+        fetch: &FetchResult,
+        mut result: Vec<Instruction>,
+    ) -> Result<Vec<Instruction>, ModuleError> {
+        let mut values = vec![Operand::IdRef(fetch.value_id)];
+        if fetch.image.components == 2 {
             values.clear();
             for index in 0..2 {
                 let component = self.declarations.allocate()?;
                 result.push(instruction(
                     Op::CompositeExtract,
-                    Some(scan.images[&image].scalar),
+                    Some(fetch.image.scalar),
                     Some(component),
-                    vec![Operand::IdRef(value_id), Operand::LiteralBit32(index)],
+                    vec![Operand::IdRef(fetch.value_id), Operand::LiteralBit32(index)],
                 ));
                 values.push(Operand::IdRef(component));
             }
         }
         while values.len() < 3 {
-            values.push(Operand::IdRef(zero));
+            values.push(Operand::IdRef(fetch.zero));
         }
-        values.push(Operand::IdRef(one));
+        values.push(Operand::IdRef(fetch.one));
         result.push(instruction(
             Op::CompositeConstruct,
-            i.result_type,
-            i.result_id,
+            fetch.result_type,
+            Some(fetch.result_id),
             values,
         ));
         Ok(result)
@@ -182,7 +253,9 @@ pub(super) fn rewrite(module: &mut Module, scan: &Scan) -> Result<(), ModuleErro
         i.class.opcode == Op::TypeInt
             && i.operands == [Operand::LiteralBit32(32), Operand::LiteralBit32(0)]
     }) {
-        Some(i) => i.result_id.unwrap(),
+        Some(i) => i
+            .result_id
+            .ok_or_else(|| malformed("index integer type ID"))?,
         None => rewrite.declarations.declare(
             Op::TypeInt,
             None,
@@ -199,32 +272,59 @@ pub(super) fn rewrite(module: &mut Module, scan: &Scan) -> Result<(), ModuleErro
         rewrite.elements.insert(image_id, element);
     }
     replace_globals(module, scan, &mut rewrite)?;
-    for function in &mut module.functions {
-        for block in &mut function.blocks {
-            let mut instructions = Vec::new();
-            for i in std::mem::take(&mut block.instructions) {
-                if i.result_id.is_some_and(|id| scan.loads.contains_key(&id)) {
-                    continue;
-                }
-                if i.class.opcode == Op::ImageFetch
-                    && i.operands
-                        .first()
-                        .and_then(id)
-                        .is_some_and(|id| scan.loads.contains_key(&id))
-                {
-                    instructions.extend(rewrite.fetch(&i, scan)?);
-                } else {
-                    instructions.push(i);
-                }
-            }
-            block.instructions = instructions;
-        }
-    }
-    module.header.as_mut().unwrap().bound = rewrite.declarations.bound();
+    rewrite_functions(module, scan, &mut rewrite)?;
+    let version = module
+        .header
+        .as_ref()
+        .ok_or_else(|| malformed("module header"))?
+        .version;
+    module
+        .header
+        .as_mut()
+        .ok_or_else(|| malformed("module header"))?
+        .bound = rewrite.declarations.bound();
     module
         .capabilities
         .retain(|i| i.operands != [Operand::Capability(Capability::SampledBuffer)]);
-    add_storage_extension(module);
+    add_storage_extension(module, version);
+    Ok(())
+}
+
+fn rewrite_functions(
+    module: &mut Module,
+    scan: &Scan,
+    rewrite: &mut Rewrite,
+) -> Result<(), ModuleError> {
+    for function in &mut module.functions {
+        for block in &mut function.blocks {
+            rewrite_block(block, scan, rewrite)?;
+        }
+    }
+    Ok(())
+}
+
+fn rewrite_block(
+    block: &mut rspirv::dr::Block,
+    scan: &Scan,
+    rewrite: &mut Rewrite,
+) -> Result<(), ModuleError> {
+    let mut instructions = Vec::new();
+    for i in std::mem::take(&mut block.instructions) {
+        if i.result_id.is_some_and(|id| scan.loads.contains_key(&id)) {
+            continue;
+        }
+        if i.class.opcode == Op::ImageFetch
+            && i.operands
+                .first()
+                .and_then(id)
+                .is_some_and(|id| scan.loads.contains_key(&id))
+        {
+            instructions.extend(rewrite.fetch(&i, scan)?);
+        } else {
+            instructions.push(i);
+        }
+    }
+    block.instructions = instructions;
     Ok(())
 }
 
@@ -274,13 +374,11 @@ fn replace_globals(
     Ok(())
 }
 
-fn add_storage_extension(module: &mut Module) {
+fn add_storage_extension(module: &mut Module, version: u32) {
     let extension = vec![Operand::LiteralString(
         "SPV_KHR_storage_buffer_storage_class".into(),
     )];
-    if module.header.as_ref().unwrap().version < 0x0001_0300
-        && !module.extensions.iter().any(|i| i.operands == extension)
-    {
+    if version < 0x0001_0300 && !module.extensions.iter().any(|i| i.operands == extension) {
         module
             .extensions
             .push(instruction(Op::Extension, None, None, extension));

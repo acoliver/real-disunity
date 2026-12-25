@@ -81,12 +81,12 @@ impl TermCapture {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         gpu: &SceneGpu,
-    ) {
+    ) -> Result<(), worldrunner_render_post::FrameError> {
         let bindings = FrameBindings {
             shadow: None,
             frame: None,
         };
-        self.encode_with_frame(device, encoder, gpu, bindings);
+        self.encode_with_frame(device, encoder, gpu, bindings)
     }
     pub(crate) fn encode_with_frame(
         &self,
@@ -94,7 +94,7 @@ impl TermCapture {
         encoder: &mut wgpu::CommandEncoder,
         gpu: &SceneGpu,
         bindings: FrameBindings<'_>,
-    ) {
+    ) -> Result<(), worldrunner_render_post::FrameError> {
         let FrameBindings { shadow, frame } = bindings;
         let screen = frame.and_then(|frame| frame.ssao.as_ref());
         let pipelines = pipelines(device, self.term, shadow.map(|s| s.layout), screen);
@@ -109,30 +109,27 @@ impl TermCapture {
             shadow: shadow.map(|s| s.group),
             screen: group,
         };
-        self.replay(encoder, gpu, &pipelines, groups);
+        self.replay(encoder, gpu, &pipelines, groups)
     }
     /// Draws the term into this capture's texture with `pipelines`, binding the shadow group at
     /// set two and the screen group at set three. The terrain's and the objects' pipelines are
     /// prepared before the pass opens.
     ///
-    /// # Panics
-    /// Panics when the terrain or object programs do not prepare against the pipelines' layouts,
-    /// which the program tests rule out for every context the crate builds. A replay returns no
-    /// error.
+    /// # Errors
+    /// Returns the preparation error of the terrain or object programs, or a draw-recording
+    /// error from the object pass.
     pub(crate) fn replay(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         gpu: &SceneGpu,
         pipelines: &ScenePipelines,
         groups: ReplayGroups<'_>,
-    ) {
-        gpu.prepare_terrain_replay(pipelines)
-            .expect("the terrain program of a term replay prepares against its layouts");
-        gpu.prepare_objects_replay(pipelines)
-            .expect("the object programs of a term replay prepare against their layouts");
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        gpu.prepare_terrain_replay(pipelines)?;
+        gpu.prepare_objects_replay(pipelines)?;
         self.record(encoder, groups, |pass| {
-            gpu.draw_opaque_capture(pass, pipelines, groups.shadow);
-        });
+            gpu.draw_opaque_capture(pass, pipelines, groups.shadow)
+        })
     }
     /// Opens the replay pass over this capture's texture and depth, binds the shadow group at set
     /// two and the screen group at set three, and records `draw` into it.
@@ -140,8 +137,8 @@ impl TermCapture {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         groups: ReplayGroups<'_>,
-        draw: impl FnOnce(&mut wgpu::RenderPass<'_>),
-    ) {
+        draw: impl FnOnce(&mut wgpu::RenderPass<'_>) -> Result<(), worldrunner_render_post::FrameError>,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
         let color = self
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -175,7 +172,7 @@ impl TermCapture {
         if let Some(group) = groups.screen {
             pass.set_bind_group(3, group, &[]);
         }
-        draw(&mut pass);
+        draw(&mut pass)
     }
 }
 fn pipelines(
@@ -206,13 +203,20 @@ pub(crate) fn pipelines_for(
         }
     });
     let stock = sources(stock, screen.is_some(), reflection);
-    ScenePipelines::with_screen_space(
+    let object =
+        crate::object::contexts::ObjectContextInputs::Term(crate::object::contexts::TermInputs {
+            term,
+            shadowed: shadow.is_some(),
+            screen,
+            gather: None,
+        });
+    ScenePipelines::from_inputs(
         device,
         crate::renderer::SceneTarget {
             format: wgpu::TextureFormat::Rgba16Float,
             samples: 1,
         },
-        &stock.object,
+        object,
         &stock.terrain,
         shadow,
         layout.as_ref(),

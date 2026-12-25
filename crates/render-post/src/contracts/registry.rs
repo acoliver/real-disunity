@@ -1,6 +1,7 @@
 use rustc_hash::FxHashMap;
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use super::{AllocationKey, CheckedView, ContractError, ResourceLifetime, Semantic, TextureRange};
 
@@ -57,19 +58,72 @@ impl AllocationIndex {
     }
 }
 
+/// What a cached view selects besides its texture.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ViewSelection {
+    range: TextureRange,
+    dimension: wgpu::TextureViewDimension,
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+}
+
+/// Views created for each texture, shared by every registry built from the same import keys so a
+/// steady scene creates its views once. The texture handle is part of the key, so a replaced or
+/// recreated texture never matches an older view; `retain_imported` drops the rest.
+#[derive(Clone, Default)]
+struct ViewCache(Arc<Mutex<ViewsByTexture>>);
+
+/// The views made of each texture, with what each selects.
+type ViewsByTexture = FxHashMap<wgpu::Texture, Vec<(ViewSelection, wgpu::TextureView)>>;
+
+impl ViewCache {
+    fn get_or_create(
+        &self,
+        texture: &wgpu::Texture,
+        selection: ViewSelection,
+        create: impl FnOnce(&ViewSelection) -> wgpu::TextureView,
+    ) -> wgpu::TextureView {
+        let mut cache = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let views = cache.entry(texture.clone()).or_default();
+        if let Some((_, view)) = views.iter().find(|(known, _)| *known == selection) {
+            return view.clone();
+        }
+        let view = create(&selection);
+        views.push((selection, view.clone()));
+        view
+    }
+
+    /// Drops the views of every texture `registry` did not import.
+    fn retain_imported(&self, registry: &ResourceRegistry) {
+        let mut cache = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        cache.retain(|texture, _| registry.texture_handles.contains_key(texture));
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        let cache = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        cache.values().map(Vec::len).sum()
+    }
+}
+
 /// Allocation identities from the previous build, indexed by exact GPU backing. Carries no
 /// versions, resource uses, or initialization state into the next registry.
 #[derive(Clone, Default)]
 pub struct ResourceImportKeys {
     textures: FxHashMap<wgpu::Texture, AllocationKey>,
     pub(super) buffers: FxHashMap<wgpu::Buffer, AllocationKey>,
+    views: ViewCache,
 }
 
 /// Physical identity is shared across cloned imports. Replacements invalidate old views.
 #[derive(Clone, Default)]
 pub struct ResourceRegistry {
     pub(super) prior_keys: ResourceImportKeys,
+    views: ViewCache,
     pub(super) allocations: Vec<Allocation>,
+    /// Bumps whenever a backing is replaced under an existing key. A packet-freshness
+    /// memo recorded before the bump cannot stand for a packet checked after it.
+    pub(super) backing_revision: u64,
     texture_index: AllocationIndex,
     texture_handles: FxHashMap<wgpu::Texture, usize>,
     pub(super) buffers: Vec<super::buffers::BufferAllocation>,
@@ -78,11 +132,21 @@ pub struct ResourceRegistry {
     pub(super) retired_buffers: Vec<(AllocationKey, wgpu::Buffer)>,
     retired: Vec<(AllocationKey, wgpu::Texture)>,
 }
+struct ViewRequest<'a> {
+    key: AllocationKey,
+    range: TextureRange,
+    version: u32,
+    dimension: wgpu::TextureViewDimension,
+    format: wgpu::TextureFormat,
+    held: Option<&'a wgpu::TextureView>,
+}
+
 impl ResourceRegistry {
     /// Starts a fresh registry that keeps allocation identities for matching physical backing.
     /// Each import still declares its current lifetime, lease and initial version.
     pub fn reusing_import_keys(prior_keys: ResourceImportKeys) -> Self {
         Self {
+            views: prior_keys.views.clone(),
             prior_keys,
             ..Self::default()
         }
@@ -91,6 +155,7 @@ impl ResourceRegistry {
     /// Ends import key reuse and returns the identities actually imported in this build.
     pub fn finish_imports(&mut self) -> ResourceImportKeys {
         self.prior_keys = ResourceImportKeys::default();
+        self.views.retain_imported(self);
         ResourceImportKeys {
             textures: self
                 .allocations
@@ -102,7 +167,13 @@ impl ResourceRegistry {
                 .iter()
                 .map(|a| (a.buffer.clone(), a.key))
                 .collect(),
+            views: self.views.clone(),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn cached_view_count(&self) -> usize {
+        self.views.len()
     }
 
     fn push_texture(&mut self, entry: Allocation) {
@@ -296,6 +367,7 @@ impl ResourceRegistry {
             .generation
             .checked_add(1)
             .ok_or(ContractError::Identity(key))?;
+        self.backing_revision = self.backing_revision.wrapping_add(1);
         self.retired.push((key, entry.texture.clone()));
         replace_handle(&mut self.texture_handles, &entry.texture, texture, slot);
         entry.texture = texture.clone();
@@ -371,7 +443,14 @@ impl ResourceRegistry {
         dimension: wgpu::TextureViewDimension,
         format: wgpu::TextureFormat,
     ) -> Result<CheckedView, ContractError> {
-        self.view_format_reusing(key, range, version, dimension, format, None)
+        self.view_format_reusing(ViewRequest {
+            key,
+            range,
+            version,
+            dimension,
+            format,
+            held: None,
+        })
     }
     /// [`Self::view`] of a single mip and layer in the allocation's format, checked in full, that
     /// takes `held` as its native view when `held` selects exactly that range and a created view
@@ -384,91 +463,125 @@ impl ResourceRegistry {
         held: &wgpu::TextureView,
     ) -> Result<CheckedView, ContractError> {
         let format = self.allocation(key)?.texture.format();
-        self.view_format_reusing(
+        self.view_format_reusing(ViewRequest {
             key,
             range,
             version,
-            wgpu::TextureViewDimension::D2,
+            dimension: wgpu::TextureViewDimension::D2,
             format,
-            Some(held),
-        )
+            held: Some(held),
+        })
     }
-    fn view_format_reusing(
-        &self,
-        key: AllocationKey,
-        range: TextureRange,
-        version: u32,
-        dimension: wgpu::TextureViewDimension,
-        format: wgpu::TextureFormat,
-        held: Option<&wgpu::TextureView>,
-    ) -> Result<CheckedView, ContractError> {
-        let entry = self.allocation(key)?;
-        validate_range(entry, &range)?;
-        let layers = range.layers.end - range.layers.start;
-        let width = entry.texture.width();
-        let height = entry.texture.height();
-        let volume = entry.texture.dimension() == wgpu::TextureDimension::D3;
-        let valid = match dimension {
-            // A volume is tracked as one cell whatever its depth, and a view of it is whole.
-            wgpu::TextureViewDimension::D2 | wgpu::TextureViewDimension::D3 => layers == 1,
-            wgpu::TextureViewDimension::D2Array => true,
-            wgpu::TextureViewDimension::Cube => {
-                layers == 6 && width == height && entry.texture.sample_count() == 1
-            }
-            wgpu::TextureViewDimension::CubeArray => {
-                layers.is_multiple_of(6) && width == height && entry.texture.sample_count() == 1
-            }
-            wgpu::TextureViewDimension::D1 => false,
-        };
-        if !valid
-            || volume != (dimension == wgpu::TextureViewDimension::D3)
-            || (entry.texture.sample_count() > 1
-                && (dimension != wgpu::TextureViewDimension::D2 || range.mips.len() != 1))
-        {
-            return Err(ContractError::Range(key));
-        }
-        if format != entry.texture.format() && !entry.view_formats.contains(&format) {
-            return Err(ContractError::ViewFormat {
-                allocation: key,
-                format,
-            });
-        }
-        let usage = super::declared_texture::view_usage(&entry.texture, format);
-        // A held view of one mip and layer, with the texture's own format and every usage of it,
-        // is the view that would be created here.
-        let identical = |held: &&wgpu::TextureView| {
-            held.texture() == &entry.texture
-                && dimension == wgpu::TextureViewDimension::D2
-                && format == entry.texture.format()
-                && usage == entry.texture.usage()
-                && range.aspect == wgpu::TextureAspect::All
-                && range.mips.len() == 1
-                && range.layers.len() == 1
-        };
-        let view = held.filter(identical).cloned().unwrap_or_else(|| {
-            entry.texture.create_view(&wgpu::TextureViewDescriptor {
-                format: (format != entry.texture.format()).then_some(format),
-                usage: Some(usage),
-                dimension: Some(dimension),
-                aspect: range.aspect,
-                base_mip_level: range.mips.start,
-                mip_level_count: Some(range.mips.end - range.mips.start),
-                base_array_layer: range.layers.start,
-                array_layer_count: Some(range.layers.end - range.layers.start),
-                ..Default::default()
-            })
-        });
+    fn view_format_reusing(&self, request: ViewRequest<'_>) -> Result<CheckedView, ContractError> {
+        let entry = self.allocation(request.key)?;
+        validate_range(entry, &request.range)?;
+        validate_view_shape(entry, &request.range, request.dimension)?;
+        validate_view_format(entry, request.key, request.format)?;
+        let usage = super::declared_texture::view_usage(&entry.texture, request.format);
+        let view = self.create_view(entry, &request, usage);
         Ok(CheckedView {
-            allocation: key,
-            range,
-            version,
+            allocation: request.key,
+            range: request.range,
+            version: request.version,
             view,
-            dimension,
-            format,
+            dimension: request.dimension,
+            format: request.format,
             usage,
             lease: entry.lease.clone(),
         })
     }
+
+    fn create_view(
+        &self,
+        entry: &Allocation,
+        request: &ViewRequest<'_>,
+        usage: wgpu::TextureUsages,
+    ) -> wgpu::TextureView {
+        // A held view of one mip and layer, with the texture's own format and every usage of it,
+        // is the view that would be created here.
+        let identical = |held: &&wgpu::TextureView| {
+            held.texture() == &entry.texture
+                && request.dimension == wgpu::TextureViewDimension::D2
+                && request.format == entry.texture.format()
+                && usage == entry.texture.usage()
+                && request.range.aspect == wgpu::TextureAspect::All
+                && request.range.mips.len() == 1
+                && request.range.layers.len() == 1
+        };
+        match request.held.filter(identical) {
+            Some(held) => held.clone(),
+            None => self.views.get_or_create(
+                &entry.texture,
+                ViewSelection {
+                    range: request.range.clone(),
+                    dimension: request.dimension,
+                    format: request.format,
+                    usage,
+                },
+                |selection| {
+                    entry.texture.create_view(&wgpu::TextureViewDescriptor {
+                        format: (request.format != entry.texture.format())
+                            .then_some(request.format),
+                        usage: Some(selection.usage),
+                        dimension: Some(request.dimension),
+                        aspect: request.range.aspect,
+                        base_mip_level: request.range.mips.start,
+                        mip_level_count: Some(request.range.mips.end - request.range.mips.start),
+                        base_array_layer: request.range.layers.start,
+                        array_layer_count: Some(
+                            request.range.layers.end - request.range.layers.start,
+                        ),
+                        ..Default::default()
+                    })
+                },
+            ),
+        }
+    }
+}
+
+fn validate_view_shape(
+    entry: &Allocation,
+    range: &TextureRange,
+    dimension: wgpu::TextureViewDimension,
+) -> Result<(), ContractError> {
+    let layers = range.layers.end - range.layers.start;
+    let width = entry.texture.width();
+    let height = entry.texture.height();
+    let volume = entry.texture.dimension() == wgpu::TextureDimension::D3;
+    let valid = match dimension {
+        // A volume is tracked as one cell whatever its depth, and a view of it is whole.
+        wgpu::TextureViewDimension::D2 | wgpu::TextureViewDimension::D3 => layers == 1,
+        wgpu::TextureViewDimension::D2Array => true,
+        wgpu::TextureViewDimension::Cube => {
+            layers == 6 && width == height && entry.texture.sample_count() == 1
+        }
+        wgpu::TextureViewDimension::CubeArray => {
+            layers.is_multiple_of(6) && width == height && entry.texture.sample_count() == 1
+        }
+        wgpu::TextureViewDimension::D1 => false,
+    };
+    if !valid
+        || volume != (dimension == wgpu::TextureViewDimension::D3)
+        || (entry.texture.sample_count() > 1
+            && (dimension != wgpu::TextureViewDimension::D2 || range.mips.len() != 1))
+    {
+        return Err(ContractError::Range(entry.key));
+    }
+    Ok(())
+}
+
+fn validate_view_format(
+    entry: &Allocation,
+    key: AllocationKey,
+    format: wgpu::TextureFormat,
+) -> Result<(), ContractError> {
+    if format != entry.texture.format() && !entry.view_formats.contains(&format) {
+        return Err(ContractError::ViewFormat {
+            allocation: key,
+            format,
+        });
+    }
+    Ok(())
 }
 
 fn indexed_slot<K: Eq + Hash>(index: &FxHashMap<K, usize>, key: &K) -> Option<usize> {

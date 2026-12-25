@@ -254,7 +254,7 @@ impl Walk {
 
     fn step(&mut self) {
         let type_name = format!("T{}", self.next(3));
-        match self.next(10) {
+        match self.next(11) {
             0 => {
                 let object = self.world.create_object(ObjectDesc::default()).unwrap();
                 let script = self.world.add_component(object, desc(&type_name)).unwrap();
@@ -275,6 +275,7 @@ impl Walk {
             5 => self.remove_script(),
             6 => self.destroy_object(),
             8 | 9 => self.toggle_object(),
+            10 => self.reorder(),
             _ => start_all(&mut self.world),
         }
     }
@@ -284,6 +285,15 @@ impl Walk {
             let clone = self.world.instantiate(object, None).unwrap();
             self.world.take_lifecycle_work(clone.mutation).unwrap();
             self.objects.push(clone.root);
+        }
+    }
+
+    fn reorder(&mut self) {
+        if let Some(script) = self.script() {
+            let order = i32::try_from(self.next(5)).unwrap() - 2;
+            self.world
+                .set_script_execution_order(script, order)
+                .unwrap();
         }
     }
 
@@ -328,6 +338,7 @@ fn a_long_mixed_history_queues_what_the_full_scan_queues() {
         for _ in 0..400 {
             walk.step();
             assert_phases_match(&mut walk.world);
+            assert_cached_candidates_match(&mut walk.world);
             walk.world.lifecycle.assert_index_matches_scripts();
         }
     }
@@ -371,7 +382,10 @@ fn scripts_that_cannot_be_ready_are_not_candidates_until_they_can() {
     let mutation = world.set_active(object, true).unwrap();
     world.take_lifecycle_work(mutation).unwrap();
     for message in [ScriptMessage::Start, ScriptMessage::FixedUpdate] {
-        assert_eq!(world.lifecycle.phase_candidates(message), vec![script]);
+        assert_eq!(
+            world.lifecycle.phase_candidates(message).to_vec(),
+            vec![script]
+        );
     }
     let mutation = world.set_active(object, false).unwrap();
     world.take_lifecycle_work(mutation).unwrap();
@@ -389,7 +403,10 @@ fn a_script_that_is_not_awake_is_not_a_candidate_even_when_marked_active() {
     let mut world = world();
     let (_, script) = ready_script(&mut world, "Actor");
     assert_eq!(
-        world.lifecycle.phase_candidates(ScriptMessage::Start),
+        world
+            .lifecycle
+            .phase_candidates(ScriptMessage::Start)
+            .to_vec(),
         vec![script]
     );
     world
@@ -417,5 +434,162 @@ fn a_script_pending_destruction_leaves_the_start_candidates_at_once() {
             .is_empty()
     );
     assert!(world.lifecycle.scripts.contains_key(&script));
+    assert_phases_match(&mut world);
+}
+
+const CACHED: [ScriptMessage; 4] = [
+    ScriptMessage::Start,
+    ScriptMessage::FixedUpdate,
+    ScriptMessage::Update,
+    ScriptMessage::LateUpdate,
+];
+
+fn rebuilds() -> usize {
+    crate::lifecycle::CANDIDATE_REBUILDS.with(std::cell::Cell::get)
+}
+
+/// Asserts that every cached phase list equals one built from the script table, and so primes
+/// the cache for the next change.
+fn assert_cached_candidates_match(world: &mut World) {
+    for message in CACHED {
+        let expected = world.lifecycle.uncached_phase_candidates(message);
+        assert_eq!(
+            world.lifecycle.phase_candidates(message).to_vec(),
+            expected,
+            "{message:?}"
+        );
+    }
+}
+
+fn crowded_world() -> World {
+    let mut world = world();
+    for index in 0..400_i32 {
+        let (_, script) = ready_script(&mut world, "Actor");
+        world
+            .set_script_execution_order(script, index % 7 - 3)
+            .unwrap();
+        let messages = match index % 4 {
+            0 => ScriptMessages::UPDATE,
+            1 => ScriptMessages::FIXED_UPDATE.union(ScriptMessages::UPDATE),
+            2 => ScriptMessages::ALL,
+            _ => ScriptMessages::NONE,
+        };
+        world.set_script_messages(script, messages).unwrap();
+    }
+    start_all(&mut world);
+    world
+}
+
+#[test]
+fn a_second_frame_with_no_lifecycle_change_rebuilds_no_candidate_list() {
+    let mut world = crowded_world();
+    let frame = |world: &mut World| {
+        [
+            ScriptMessage::FixedUpdate,
+            ScriptMessage::Update,
+            ScriptMessage::LateUpdate,
+        ]
+        .map(|message| queued_scripts(world, message))
+    };
+    let first = frame(&mut world);
+    assert!(first.iter().all(|phase| !phase.is_empty()));
+    let before = rebuilds();
+    let second = frame(&mut world);
+    assert_eq!(rebuilds() - before, 0, "the second frame rebuilt a list");
+    assert_eq!(second, first);
+    assert_phases_match(&mut world);
+}
+
+#[test]
+fn each_change_to_the_lifecycle_changes_the_next_phase_list() {
+    let mut world = crowded_world();
+    assert_cached_candidates_match(&mut world);
+    let (object, script) = ready_script(&mut world, "Added");
+    assert_cached_candidates_match(&mut world);
+    assert_phases_match(&mut world);
+    world.set_script_execution_order(script, -9).unwrap();
+    assert_cached_candidates_match(&mut world);
+    assert_eq!(
+        world.lifecycle.phase_candidates(ScriptMessage::Start)[0],
+        script
+    );
+    start_all(&mut world);
+    assert_cached_candidates_match(&mut world);
+    assert_phases_match(&mut world);
+    world
+        .set_script_messages(script, ScriptMessages::LATE_UPDATE)
+        .unwrap();
+    assert_cached_candidates_match(&mut world);
+    assert_phases_match(&mut world);
+    world.set_script_enabled(script, false).unwrap();
+    assert_cached_candidates_match(&mut world);
+    assert_phases_match(&mut world);
+    world.set_script_enabled(script, true).unwrap();
+    assert_cached_candidates_match(&mut world);
+    let mutation = world.set_active(object, false).unwrap();
+    world.take_lifecycle_work(mutation).unwrap();
+    assert_cached_candidates_match(&mut world);
+    assert_phases_match(&mut world);
+    let mutation = world.set_active(object, true).unwrap();
+    world.take_lifecycle_work(mutation).unwrap();
+    assert_cached_candidates_match(&mut world);
+    assert_phases_match(&mut world);
+    world.remove_component(script).unwrap();
+    assert_cached_candidates_match(&mut world);
+    assert!(
+        !world
+            .lifecycle
+            .phase_candidates(ScriptMessage::LateUpdate)
+            .contains(&script)
+    );
+    assert_phases_match(&mut world);
+}
+
+#[test]
+fn equal_execution_orders_deliver_in_registration_order_whatever_the_handle_slot() {
+    let mut world = world();
+    let (_, first) = ready_script(&mut world, "Actor");
+    let (_, second) = ready_script(&mut world, "Actor");
+    let (_, third) = ready_script(&mut world, "Actor");
+    start_all(&mut world);
+    assert_cached_candidates_match(&mut world);
+    world.remove_component(second).unwrap();
+    let (_, fourth) = ready_script(&mut world, "Actor");
+    start_all(&mut world);
+    assert_cached_candidates_match(&mut world);
+    let delivered: Vec<_> = queued_scripts(&mut world, ScriptMessage::Update)
+        .into_iter()
+        .map(|(script, _)| script)
+        .collect();
+    assert_eq!(delivered, vec![first, third, fourth]);
+    assert_phases_match(&mut world);
+}
+
+#[test]
+fn rolling_back_a_staged_script_restores_the_cached_lists() {
+    let mut world = crowded_world();
+    let (object, _) = ready_script(&mut world, "Actor");
+    assert_cached_candidates_match(&mut world);
+    let before = world
+        .lifecycle
+        .phase_candidates(ScriptMessage::Update)
+        .to_vec();
+    world.stage_for_test();
+    let staged = world.add_component(object, desc("Actor")).unwrap();
+    world.set_script_execution_order(staged, -20).unwrap();
+    assert_cached_candidates_match(&mut world);
+    assert_eq!(
+        world.lifecycle.phase_candidates(ScriptMessage::Update)[0],
+        staged
+    );
+    world.roll_back_for_test();
+    assert_cached_candidates_match(&mut world);
+    assert_eq!(
+        world
+            .lifecycle
+            .phase_candidates(ScriptMessage::Update)
+            .to_vec(),
+        before
+    );
     assert_phases_match(&mut world);
 }

@@ -205,11 +205,6 @@ pub(super) fn fixture() -> RenderScene {
 }
 
 #[test]
-fn card_rejection_fixture_uses_supported_decals() {
-    crate::draw::decals::validate_decal_materials(&fixture()).unwrap();
-}
-
-#[test]
 fn gpu_paired_card_rejection_matches_base_all_attachment_bytes() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
@@ -411,7 +406,10 @@ fn check_relief_coverage(frames: &[Vec<Vec<u8>>; 4]) {
                 card_depth.to_bits(),
                 "visible relief depth at {i}"
             );
-            assert_eq!(actual_color, card_color, "visible relief color at {i}");
+            assert!(
+                within_one_half_ulp(actual_color, card_color),
+                "visible relief color at {i}: {actual_color:?} != {card_color:?}"
+            );
             visible += 1;
         }
     }
@@ -485,4 +483,17 @@ fn relief_occluder_fixture() -> RenderScene {
     .unwrap()
     .with_decals(base.decals().to_vec())
     .unwrap()
+}
+
+/// Whether two RGBA16F texels match within one unit in the last place per channel. Lavapipe
+/// builds differ in the last bit of blended half floats (GitHub's runner wrote 0x38BE where the
+/// gate writes 0x38BF), which says nothing about whether the relief was drawn.
+fn within_one_half_ulp(actual: &[u8], expected: &[u8]) -> bool {
+    actual.len() == expected.len()
+        && actual
+            .chunks_exact(2)
+            .zip(expected.chunks_exact(2))
+            .all(|(a, e)| {
+                u16::from_le_bytes([a[0], a[1]]).abs_diff(u16::from_le_bytes([e[0], e[1]])) <= 1
+            })
 }

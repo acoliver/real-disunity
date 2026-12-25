@@ -28,6 +28,7 @@ internal static unsafe class BatchRendererGroupDrawTests
         public byte Layer;
         public int Calls;
         public Plane[] SeenPlanes = [];
+        public readonly List<Plane[]> SeenPlaneSets = [];
         public BatchCullingViewType SeenView;
         public uint SeenLayerMask;
         public Action<BatchRendererGroup>? BeforeEmit;
@@ -37,6 +38,7 @@ internal static unsafe class BatchRendererGroupDrawTests
             Calls++;
             BeforeEmit?.Invoke(group);
             SeenPlanes = context.cullingPlanes.ToArray();
+            SeenPlaneSets.Add(SeenPlanes);
             (SeenView, SeenLayerMask) = (context.viewType, context.cullingLayerMask);
             if (Runs.Length == 0) return default;
             var result = (BatchCullingOutputDrawCommands*)output.drawCommands.GetUnsafePtr();
@@ -123,14 +125,24 @@ internal static unsafe class BatchRendererGroupDrawTests
             Console.WriteLine("PASS: the culling callback sees the camera's culling planes, a camera view and the culling mask");
             AShadowListGetsTheShadowCasterTags();
             Console.WriteLine("PASS: a shadow list invokes the callback with the split's planes as a light view and draws with the ShadowCaster tag, for casters only");
+            ACallbackWithMaskOneCastsInCascadesZeroAndOne();
+            Console.WriteLine("PASS: a callback that writes mask 1 casts in cascades 0 and 1");
+            AShadowSplitWithoutAMaskStillDrawsCasters();
+            Console.WriteLine("PASS: a shadow split with no mask still draws its casters");
+            DefaultSplitDataStillDrawsCasters();
+            Console.WriteLine("PASS: a shadow list with default split data still draws its casters");
             SplitVisibilityMasksSelectCameraAndCascadeDraws();
-            Console.WriteLine("PASS: camera and shadow renderer lists select batch commands by split visibility mask");
+            Console.WriteLine("PASS: camera lists select batch commands by bit 0 and shadow lists draw every caster their culling returned");
+            ShadowInfosReachEachBatchListCull();
+            Console.WriteLine("PASS: each shadow batch callback receives its light's next split and draws only its own callback result");
             EachListTakesTheDrawsItsFilterAccepts();
             Console.WriteLine("PASS: each renderer list of a camera takes the batch draws whose material is in its queue range and whose range shares a rendering layer");
             ACallbackMayRemoveTheEmptyBatchBeforeEmitting();
             Console.WriteLine("PASS: a callback that removes the empty batch ID and then emits draw commands has its draws recorded");
             AThrowingCallbackLeavesOutOnlyThatCull();
             Console.WriteLine("PASS: a callback that throws gives no draws for that cull and is asked again at the next one");
+            ARepeatBatchDrawAllocatesNothingForItsNames();
+            Console.WriteLine("PASS: recording a batch draw again reuses its metadata names and pass tags");
         }
         finally
         {
@@ -175,6 +187,26 @@ internal static unsafe class BatchRendererGroupDrawTests
     {
         var parameters = new RendererListParams(culling, Drawing(tags), filtering);
         return context.CreateRendererList(ref parameters);
+    }
+
+    // Old World records hundreds of batch draws per update. Each one rebuilt the metadata name list, joined it and the pass
+    // tags into strings and encoded both (about 60 samples of the game phase in RomeTurn42, gpujob 001548). A batch's metadata
+    // and a list's tags do not change, so a repeat draw sends the bytes it sent before.
+    private static void ARepeatBatchDrawAllocatesNothingForItsNames()
+    {
+        using var group = new Group(2000);
+        var batch = group.Brg.GetBatch(group.Emitter.Batch)!;
+        var draw = new BatchDraw(group.Mesh, group.Materials[0], 0, batch, [0, 1], new BatchFilterSettings { layer = 0 }, 1, 0);
+        string[] tags = ["UniversalForward", "SRPDefaultUnlit"];
+        GraphicsProbe.Take();
+        WorldGraphics.RecordDrawBatch(draw, tags, 0);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        WorldGraphics.RecordDrawBatch(draw, tags, 0);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        var drawn = GraphicsProbe.TakeOrdered().Where(line => line.StartsWith("DrawMeshBatch", StringComparison.Ordinal)).ToArray();
+        Expect.Equal(2, drawn.Length, "both draws were recorded");
+        Expect.Equal(drawn[0], drawn[1], "the repeat draw records the same names, words and tags");
+        Expect.That(allocated == 0, $"a repeat batch draw allocated {allocated} bytes");
     }
 
     private static void TwoCommandsGiveTwoBatchDrawsWithTheirVisibleIndexesAndTags()
@@ -335,7 +367,6 @@ internal static unsafe class BatchRendererGroupDrawTests
         var split = new ShadowSplitData { cullingSphere = new Vector4(1f, 2f, 3f, 40f), cullingPlaneCount = 2 };
         split.SetCullingPlane(0, new Plane(new Vector3(0f, 1f, 0f), 2.5f));
         split.SetCullingPlane(1, new Plane(new Vector3(1f, 0f, 0f), -4f));
-        split.SplitVisibilityMask = 1;
         var settings = new ShadowDrawingSettings(culling, 0) { splitData = split };
         var shadow = context.CreateShadowRendererList(ref settings);
         Expect.Equal(2, group.Emitter.SeenPlanes.Length, "the callback sees the split's planes");
@@ -357,6 +388,56 @@ internal static unsafe class BatchRendererGroupDrawTests
         var noColor = DrawList(context, third, FilteringSettings.defaultValue, "UniversalForward");
         Expect.Sequence(new[] { group.Line(0, "4,6", "ShadowCaster") }, DrawAll(context, shadowsOnly, noColor),
             "ShadowsOnly batch ranges draw in shadow lists and never in camera colour lists");
+    }
+
+    private static void ACallbackWithMaskOneCastsInCascadesZeroAndOne()
+    {
+        using var group = new Group(2000);
+        group.Emitter.Runs = [(0, 1)];
+        group.Emitter.Visible = [20];
+        group.Emitter.SplitMasks = [1];
+        var context = default(ScriptableRenderContext);
+        var parameters = CameraParameters();
+        var firstCull = context.Cull(ref parameters);
+        var cascadeZero = ShadowList(context, firstCull);
+        Expect.Sequence(new[] { group.Line(0, "20", "ShadowCaster", 1) }, DrawAll(context, cascadeZero),
+            "mask 1 casts in cascade 0");
+        var secondCull = context.Cull(ref parameters);
+        var cascadeOne = ShadowList(context, secondCull);
+        Expect.Sequence(new[] { group.Line(0, "20", "ShadowCaster", 1) }, DrawAll(context, cascadeOne),
+            "mask 1 also casts in cascade 1 after its culling callback");
+    }
+
+    private static void AShadowSplitWithoutAMaskStillDrawsCasters()
+    {
+        using var group = new Group(2000);
+        group.Emitter.Runs = [(0, 1)];
+        group.Emitter.Visible = [20];
+        var context = default(ScriptableRenderContext);
+        var parameters = CameraParameters();
+        var culling = context.Cull(ref parameters);
+        var split = new ShadowSplitData { cullingSphere = new Vector4(1f, 2f, 3f, 40f), cullingPlaneCount = 1 };
+        split.SetCullingPlane(0, new Plane(new Vector3(0f, 1f, 0f), 2.5f));
+        var settings = new ShadowDrawingSettings(culling, 0) { splitData = split };
+        var shadow = context.CreateShadowRendererList(ref settings);
+        Expect.Sequence(new[] { group.Line(0, "20", "ShadowCaster") }, DrawAll(context, shadow),
+            "a split built without a visibility mask draws the casters returned for its planes");
+    }
+
+    private static void DefaultSplitDataStillDrawsCasters()
+    {
+        using var group = new Group(2000);
+        group.Emitter.Runs = [(0, 1)];
+        group.Emitter.Visible = [20];
+        var context = default(ScriptableRenderContext);
+        var parameters = CameraParameters();
+        var culling = context.Cull(ref parameters);
+        var settings = new ShadowDrawingSettings(culling, 0);
+        var shadow = context.CreateShadowRendererList(ref settings);
+        Expect.Equal(0, group.Emitter.SeenPlanes.Length, "default split data gives the callback no planes");
+        Expect.Equal(BatchCullingViewType.Light, group.Emitter.SeenView, "default split data still culls for a light");
+        Expect.Sequence(new[] { group.Line(0, "20", "ShadowCaster") }, DrawAll(context, shadow),
+            "a shadow list with default split data draws its casters");
     }
 
     private static void EachListTakesTheDrawsItsFilterAccepts()
@@ -404,22 +485,58 @@ internal static unsafe class BatchRendererGroupDrawTests
         var parameters = CameraParameters();
         var culling = context.Cull(ref parameters);
         var camera = DrawList(context, culling, FilteringSettings.defaultValue, "UniversalForward");
-        var first = ShadowList(context, culling, 1);
-        var second = ShadowList(context, culling, 2);
+        var first = ShadowList(context, culling);
+        var second = ShadowList(context, culling);
         Expect.Sequence(new[]
         {
             group.Line(0, "21", "UniversalForward", 1),
+            group.Line(0, "20", "ShadowCaster", 2),
             group.Line(0, "21", "ShadowCaster", 1),
             group.Line(0, "20", "ShadowCaster", 2),
+            group.Line(0, "21", "ShadowCaster", 1),
         }, DrawAll(context, camera, first, second),
-            "the camera and each shadow cascade select only commands visible in their own split");
+            "the camera uses bit 0 and each shadow list draws every caster its culling returned");
     }
 
-    private static RendererList ShadowList(ScriptableRenderContext context, CullingResults culling, ushort splitMask)
+    private static void ShadowInfosReachEachBatchListCull()
+    {
+        using var group = new Group(2000);
+        group.Emitter.BeforeEmit = _ =>
+        {
+            var instance = group.Emitter.Calls == 2 ? 20 : 21;
+            group.Emitter.Runs = [(0, 1)];
+            group.Emitter.Visible = [instance];
+        };
+        var context = default(ScriptableRenderContext);
+        var parameters = CameraParameters();
+        var culling = context.Cull(ref parameters);
+        using var splits = new NativeArray<ShadowSplitData>([SplitForBatch(1f), SplitForBatch(2f)], Allocator.Temp);
+        using var lights = new NativeArray<LightShadowCasterCullingInfo>(
+            [new LightShadowCasterCullingInfo { splitRange = new RangeInt(0, 2) }], Allocator.Temp);
+        context.CullShadowCasters(culling, new ShadowCastersCullingInfos { splitBuffer = splits, perLightInfos = lights });
+        group.Emitter.SeenPlaneSets.Clear();
+        var settings = new ShadowDrawingSettings(culling, 0);
+        var first = context.CreateShadowRendererList(ref settings);
+        var second = context.CreateShadowRendererList(ref settings);
+        Expect.That(group.Emitter.SeenPlaneSets[0].SequenceEqual(new[] { splits[0].GetCullingPlane(0) })
+            && group.Emitter.SeenPlaneSets[1].SequenceEqual(new[] { splits[1].GetCullingPlane(0) }),
+            "the two batch callbacks see the planes of their corresponding split, got plane counts "
+            + string.Join(",", group.Emitter.SeenPlaneSets.Select(planes => planes.Length)));
+        Expect.Sequence(new[] { group.Line(0, "20", "ShadowCaster"), group.Line(0, "21", "ShadowCaster") }, DrawAll(context, first, second),
+            "each shadow list draws only the caster returned by its own callback, in list order");
+    }
+
+    private static ShadowSplitData SplitForBatch(float offset)
+    {
+        var split = new ShadowSplitData { cullingSphere = new Vector4(offset, 0f, 0f, 20f), cullingPlaneCount = 1 };
+        split.SetCullingPlane(0, new Plane(new Vector3(1f, 0f, 0f), -offset));
+        return split;
+    }
+
+    private static RendererList ShadowList(ScriptableRenderContext context, CullingResults culling)
     {
         var split = new ShadowSplitData { cullingSphere = new Vector4(1f, 2f, 3f, 40f), cullingPlaneCount = 1 };
         split.SetCullingPlane(0, new Plane(new Vector3(0f, 1f, 0f), 2.5f));
-        split.SplitVisibilityMask = splitMask;
         var settings = new ShadowDrawingSettings(culling, 0) { splitData = split };
         return context.CreateShadowRendererList(ref settings);
     }

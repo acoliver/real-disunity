@@ -5,9 +5,9 @@ use super::draw_batch::DrawBatch;
 use super::readback::Rect;
 use super::renderer_lists::RendererListDesc;
 use super::{
-    CameraBuffers, ComputeBindings, ComputeShaderId, GlobalShaderState, GraphicsError, MaterialId,
-    PropertyValue, RenderTextureId, ShaderProperties, TargetRef, TextureRef, WorldMaterial,
-    WorldRenderTexture,
+    CameraBuffers, ComputeBindings, ComputeBufferId, ComputeShaderId, GlobalShaderState,
+    GraphicsError, MaterialId, PropertyValue, RenderTextureId, ShaderProperties, TargetRef,
+    TextureRef, WorldMaterial, WorldRenderTexture,
 };
 use crate::{ComponentDesc, ComponentHandle, World, WorldError};
 
@@ -100,8 +100,8 @@ pub enum OffscreenWork {
     /// Releases the temporary render texture of a name id.
     ReleaseTemporary { name_id: i32 },
     /// Draws after this record use the camera's view and projection (column-major, as the world
-    /// holds them). The setup-time destination selects the projection convention. Only a setup
-    /// with `bind_targets` also installs the camera target, viewport and attachments.
+    /// holds them). Only a setup with `bind_targets` also installs the camera target, viewport and
+    /// attachments.
     ///
     /// `buffers` are the camera's target buffers as the script set them when it made the call,
     /// which the target is [`TargetRef::CameraTarget`] for: the camera's own target then is these
@@ -144,6 +144,8 @@ pub enum OffscreenWork {
     CreateRendererList { id: u64, desc: RendererListDesc },
     /// Draws a renderer list created earlier in the frame into the bound targets.
     DrawRendererList { list: u64 },
+    /// Marks where screen-space overlay UI runs sample global state.
+    DrawUiOverlay,
     /// The view and projection the draws that follow use, until the next camera setup or view
     /// change: two column-major matrices, as a camera setup carries them. It names no camera and
     /// leaves the bound targets as they are.
@@ -186,6 +188,21 @@ pub enum OffscreenWork {
         pass: i32,
         block: Option<Box<ShaderProperties>>,
         instances: u32,
+    },
+    /// Draws the mesh the identity `mesh` names as [`DrawMesh`](Self::DrawMesh) does, with an
+    /// instance count the five 32-bit words of indexed draw args at byte `offset` of the compute
+    /// buffer `args` hold, which a kernel may have written on the GPU: the world never reads
+    /// them. The world checks that the buffer is live, that `offset` is a multiple of 4 and that 20
+    /// bytes from it lie inside the buffer.
+    DrawMeshIndirect {
+        mesh: u64,
+        matrix: [f32; 16],
+        material: MaterialId,
+        submesh: u32,
+        pass: i32,
+        block: Option<Box<ShaderProperties>>,
+        args: ComputeBufferId,
+        offset: u64,
     },
     /// Draws instances of one sub-mesh of the mesh the identity `mesh` names, with the material's
     /// pass (-1 for every pass), into the bound targets with the current view and projection. The
@@ -253,6 +270,9 @@ impl OffscreenWork {
                 property_render_textures(&bindings.properties).any(matches)
             }
             Self::DrawMesh {
+                block: Some(block), ..
+            }
+            | Self::DrawMeshIndirect {
                 block: Some(block), ..
             } => property_render_textures(block).any(matches),
             Self::SetRenderTarget { color, depth, .. } => color

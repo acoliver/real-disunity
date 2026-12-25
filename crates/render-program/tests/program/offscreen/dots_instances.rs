@@ -59,14 +59,14 @@ pub(super) fn dots_item(data: &Data, visible: Vec<u32>) -> ListDraw {
         renderer: RendererId(1),
         slot: 0,
         material: Some(MaterialId(1)),
-        pass: alpha(),
+        pass: alpha().into(),
         instances: Instances::Dots(DotsBatch {
             buffer: data.buffer,
             window: data.window.clone(),
-            metadata: vec![(METADATA.to_owned(), word())],
+            metadata: vec![(METADATA.to_owned(), word())].into(),
             visible,
         }),
-        per_draw: PropertyLayer::default(),
+        per_draw: PropertyLayer::default().into(),
     }
 }
 

@@ -4,19 +4,7 @@
 //! entries.
 
 pub(crate) mod stream;
-mod stream_references;
-
-#[cfg(test)]
-thread_local! {
-    static VALUE_BACKINGS: std::cell::Cell<[usize; 3]> = const { std::cell::Cell::new([0; 3]) };
-}
-
-#[cfg(test)]
-fn count_backing(kind: usize) {
-    let mut counts = VALUE_BACKINGS.get();
-    counts[kind] += 1;
-    VALUE_BACKINGS.set(counts);
-}
+pub(crate) mod stream_references;
 
 use std::{
     collections::BTreeMap,
@@ -79,15 +67,6 @@ impl<'d, 'layout, F: FnMut(PPtr) -> Result<Json, String>> FieldWriter<'d, 'layou
         for (name, value) in fields {
             if *name != REFERENCES {
                 let json = self.value(&format_args!("{place}.{name}"), value);
-                #[cfg(test)]
-                {
-                    if out.is_empty() {
-                        count_backing(1);
-                    }
-                    if !name.is_empty() {
-                        count_backing(0);
-                    }
-                }
                 out.insert((*name).to_owned(), json);
             }
         }
@@ -95,14 +74,6 @@ impl<'d, 'layout, F: FnMut(PPtr) -> Result<Json, String>> FieldWriter<'d, 'layou
     }
 
     fn value(&mut self, path: &dyn Display, value: &Value<&'layout str>) -> Json {
-        #[cfg(test)]
-        if match value {
-            Value::Bool(_) | Value::Int(_) | Value::UInt(_) | Value::Float(_) => true,
-            Value::String(text) => !text.is_empty(),
-            _ => false,
-        } {
-            count_backing(2);
-        }
         match value {
             Value::Bool(flag) => Json::String(if *flag { "1" } else { "0" }.to_owned()),
             Value::Int(number) => Json::String(number.to_string()),
@@ -176,7 +147,7 @@ pub(crate) fn not_held(pptr: PPtr) -> String {
 }
 
 /// A float as the loader parses it; Rust writes infinities as `inf`, which .NET does not read.
-struct FloatText(f64);
+pub(crate) struct FloatText(pub(crate) f64);
 
 impl Display for FloatText {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {

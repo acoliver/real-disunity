@@ -87,6 +87,7 @@ impl EnginePlaceholder {
 struct BrdfTable {
     convention: SceneSpecularConvention,
     texture: Tracked<wgpu::Texture>,
+    integration_parameters: Vec<Tracked<wgpu::Buffer>>,
     integration: Fill,
 }
 
@@ -106,7 +107,7 @@ pub struct EngineConstants {
     state: Arc<parking_lot::RwLock<State>>,
     /// The scene the frame in flight lends, which terrain products are built from.
     scene: Lent<SceneSources>,
-    /// The factory whose runtime ledger and budget the terrain material arrays are charged to.
+    /// The factory whose runtime ledger the terrain material arrays are charged to.
     charge: Option<GameResources>,
 }
 
@@ -122,7 +123,7 @@ impl EngineConstants {
     }
 
     /// These constants as one factory's feature sees them: the same cache and scene, with the
-    /// arrays it asks for charged to `resources`, the factory's own ledger and budget.
+    /// arrays it asks for charged to `resources`, the factory's own ledger.
     pub(crate) fn charged_to(&self, resources: &GameResources) -> Self {
         Self {
             charge: Some(resources.clone()),
@@ -137,6 +138,10 @@ impl EngineConstants {
         self.scene.publish(sources);
     }
 
+    pub(crate) fn empty_scene(&self) {
+        self.scene.empty();
+    }
+
     /// The one-texel texture `which` names, for the binding sourced from `semantic`. It is made
     /// on first use and shared after that.
     pub fn placeholder(&self, semantic: EngineSemantic, which: EnginePlaceholder) -> Import {
@@ -144,9 +149,11 @@ impl EngineConstants {
         let slot = &mut state.placeholders[which.slot()];
         let texture = slot.get_or_insert_with(|| {
             let texture = which.create(&self.device, &self.authority);
-            self.authority
-                .census()
-                .track_texture(ResourceClass::Texture, texture)
+            self.authority.census().track_texture(
+                ResourceClass::Texture,
+                "engine placeholder",
+                texture,
+            )
         });
         Import::texture(
             semantic,
@@ -181,8 +188,10 @@ impl EngineConstants {
                     convention,
                     texture: self.authority.census().track_texture(
                         ResourceClass::Texture,
+                        "brdf table",
                         crate::sky::preparation::table_texture(&self.device, BRDF_TABLE_SIZE),
                     ),
+                    integration_parameters: Vec::new(),
                     integration: Fill::default(),
                 });
                 state.tables.len() - 1
@@ -190,11 +199,14 @@ impl EngineConstants {
         let table = &mut state.tables[at];
         let frame = context.publications();
         if table.integration.is_needed_in(&frame) {
-            crate::sky::preparation::stage_table(
-                context,
-                &table.texture,
-                (convention, BRDF_TABLE_SAMPLES),
-            );
+            table
+                .integration_parameters
+                .push(crate::sky::preparation::stage_table(
+                    context,
+                    self.authority.census(),
+                    &table.texture,
+                    (convention, BRDF_TABLE_SAMPLES),
+                ));
             table.integration.stage_in(frame);
         }
         Import::texture(

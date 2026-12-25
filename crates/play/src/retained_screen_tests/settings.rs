@@ -268,7 +268,7 @@ fn refused_settings_recover_material_slot_on_text_only_change() {
     assert_ne!(material.albedo().raw(), 0);
     assert_eq!(
         scene.resources().textures()[material.albedo().raw() as usize],
-        driver.sprites.textures[&image]
+        *driver.sprites.textures[&image]
     );
     assert_eq!(
         scene.geometry().meshes()[object.mesh().raw() as usize],
@@ -293,12 +293,12 @@ fn refused_settings_resend_replaced_texels_once_under_the_published_handle() {
     let rows = Arc::clone(driver.accepted_base.as_ref().unwrap().objects_for_test());
     let image = rows[0].slots[0].texture;
     let blue = &before.resources().textures()[index];
-    assert_eq!(blue, &driver.sprites.textures[&image]);
+    assert_eq!(blue, &*driver.sprites.textures[&image]);
 
     queue_settings(&mut viewer, 1_000_000);
     wheel(&mut driver, 2.);
     step_frame(&mut viewer, &mut driver, 2).unwrap();
-    assert_ne!(blue, &driver.sprites.textures[&image]);
+    assert_ne!(blue, &*driver.sprites.textures[&image]);
     viewer.refuse_settings_for_test(&mut driver);
     assert_eq!(viewer.published_scene_for_test(), before);
     wheel(&mut driver, 1.);
@@ -316,7 +316,7 @@ fn refused_settings_resend_replaced_texels_once_under_the_published_handle() {
     );
     assert_eq!(
         recovered.resources().textures()[index],
-        driver.sprites.textures[&image]
+        *driver.sprites.textures[&image]
     );
     assert_eq!(
         driver.accepted_base.as_ref().unwrap().objects_for_test(),
@@ -374,7 +374,7 @@ fn assert_visible_assets(scene: &RenderScene, driver: &PlayerRetainedDriver) {
     assert_ne!(material.albedo().raw(), 0);
     assert_eq!(
         scene.resources().textures()[material.albedo().raw() as usize],
-        driver.sprites.textures[&rows[0].slots[0].texture]
+        *driver.sprites.textures[&rows[0].slots[0].texture]
     );
     assert_eq!(
         scene.geometry().meshes()[object.mesh().raw() as usize],
@@ -430,7 +430,7 @@ fn check_refusal_and_recovery(
     assert_ne!(new_image, old_image);
     assert_eq!(
         new_image,
-        &driver.sprites.textures[&rows[0].slots[0].texture]
+        &*driver.sprites.textures[&rows[0].slots[0].texture]
     );
     assert_eq!(
         driver.accepted_base.as_ref().unwrap().objects_for_test(),

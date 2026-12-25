@@ -12,7 +12,7 @@ use worldrunner_camera::{
     resolve,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SpriteQuad {
     pub lighting: super::SpriteLighting,
     pub overlay: bool,
@@ -22,6 +22,7 @@ pub struct SpriteQuad {
     pub texture: Option<u64>,
     pub sorting_layer: i32,
     pub sorting_order: i32,
+    pub sort_key: crate::DrawSortKey,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldRenderPlan {
@@ -33,6 +34,35 @@ pub struct WorldRenderPlan {
 }
 pub fn extract_world(world: &World, viewport: [u32; 2]) -> Result<WorldRenderPlan, WorldError> {
     extract_world_in(&ScreenCamera::new(world), viewport)
+}
+
+/// Retargets a stored plan's camera to `viewport` by re-resolving its stored
+/// camera state there. The stored state is the authoritative pose and lens,
+/// so the retargeted view unprojects overlay corners at the new size exactly
+/// as a fresh extraction at that size would. Returns `Ok(false)` when the
+/// plan carries no camera.
+pub fn retarget_plan_camera(
+    plan: &mut WorldRenderPlan,
+    viewport: [u32; 2],
+) -> Result<bool, WorldError> {
+    let Some(mut state) = plan.camera_state else {
+        return Ok(false);
+    };
+    if plan.camera.is_some_and(|camera| {
+        (camera.viewport().width, camera.viewport().height) == (viewport[0], viewport[1])
+    }) {
+        return Ok(true);
+    }
+    state.viewport = Viewport {
+        width: viewport[0],
+        height: viewport[1],
+    };
+    plan.camera =
+        Some(resolve(&state).map_err(|_| {
+            WorldError::InvalidComponent(crate::ComponentError::InvalidPresentation)
+        })?);
+    plan.camera_state = Some(state);
+    Ok(true)
 }
 
 pub(super) fn extract_world_in(
@@ -51,20 +81,8 @@ pub(super) fn extract_world_in(
     let selected = screen.selected()?;
     let mask = selected.map_or(u32::MAX, |selected| selected.camera.culling_mask);
     result.quads = extract_sprite_quads(world, mask, &lighting)?;
-    if let Some(selected) = selected
-        && world.active_in_hierarchy(selected.component.object)?
-    {
-        let basis = view_basis();
-        let matrix = basis * world.presented_matrix(selected.component.object)?;
+    if let Some((selected, state)) = presented_camera(world, viewport)? {
         result.clear = selected.camera.clear_color()?;
-        let state = camera_state(
-            world,
-            selected.component.object,
-            *selected.camera,
-            matrix,
-            basis,
-            viewport,
-        )?;
         result.camera = Some(resolve(&state).map_err(|_| {
             WorldError::InvalidComponent(crate::ComponentError::InvalidPresentation)
         })?);
@@ -72,11 +90,11 @@ pub(super) fn extract_world_in(
     }
     result
         .quads
-        .sort_by_key(|q| (q.overlay, q.sorting_layer, q.sorting_order));
+        .sort_by(|a, b| (a.overlay, &a.sort_key).cmp(&(b.overlay, &b.sort_key)));
     Ok(result)
 }
 /// The basis change from the native world's axes to the view's.
-pub(crate) fn view_basis() -> Mat4 {
+pub fn view_basis() -> Mat4 {
     Mat4::from_cols_array(&[
         1., 0., 0., 0., 0., 0., 1., 0., 0., -1., 0., 0., 0., 0., 0., 1.,
     ])
@@ -87,27 +105,27 @@ std::thread_local! {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct SelectedCamera<'a> {
-    pub(crate) component: &'a ComponentSnapshot,
-    pub(crate) camera: &'a Camera,
+pub struct SelectedCamera<'a> {
+    pub component: &'a ComponentSnapshot,
+    pub camera: &'a Camera,
 }
 
 /// Camera selection shared by the consumers of one immutable world extraction. Resolve at the
 /// first use so extraction still reports earlier validation errors before camera errors.
-pub(crate) struct ScreenCamera<'a> {
+pub struct ScreenCamera<'a> {
     pub(crate) world: &'a World,
     selected: OnceCell<Result<Option<SelectedCamera<'a>>, WorldError>>,
 }
 
 impl<'a> ScreenCamera<'a> {
-    pub(crate) fn new(world: &'a World) -> Self {
+    pub fn new(world: &'a World) -> Self {
         Self {
             world,
             selected: OnceCell::new(),
         }
     }
 
-    pub(crate) fn selected(&self) -> Result<Option<SelectedCamera<'a>>, WorldError> {
+    pub fn selected(&self) -> Result<Option<SelectedCamera<'a>>, WorldError> {
         self.selected
             .get_or_init(|| selected_camera(self.world))
             .as_ref()
@@ -191,6 +209,34 @@ pub(crate) fn camera_admits(
         None => Ok(true),
     }
 }
+/// The camera the presentation presents for `viewport`, with its state: the
+/// selected camera on an active object, in the view basis. One selection for
+/// the export header and for the camera-only read, so the two cannot pick
+/// different cameras. `None` when no camera draws to the screen or the
+/// selected camera is inactive.
+pub fn presented_camera(
+    world: &World,
+    viewport: [u32; 2],
+) -> Result<Option<(SelectedCamera<'_>, CameraState)>, WorldError> {
+    let Some(selected) = ScreenCamera::new(world).selected()? else {
+        return Ok(None);
+    };
+    if !world.active_in_hierarchy(selected.component.object)? {
+        return Ok(None);
+    }
+    let basis = view_basis();
+    let matrix = basis * world.presented_matrix(selected.component.object)?;
+    let state = camera_state(
+        world,
+        selected.component.object,
+        *selected.camera,
+        matrix,
+        basis,
+        viewport,
+    )?;
+    Ok(Some((selected, state)))
+}
+
 fn camera_state(
     world: &World,
     object: crate::ObjectHandle,
@@ -282,6 +328,7 @@ pub(super) fn quad(
         texture: Some(sprite.texture),
         sorting_layer: sorting[0],
         sorting_order: sorting[1],
+        sort_key: crate::DrawSortKey::ungrouped(sorting[0], sorting[1]),
     }
 }
 
@@ -349,11 +396,12 @@ pub fn append_ui_from(
                 texture: Some(id),
                 sorting_layer: text.sorting_layer,
                 sorting_order: text.sorting_order,
+                sort_key: text.sort_key.clone(),
             });
         }
     }
     plan.quads
-        .sort_by_key(|q| (q.overlay, q.sorting_layer, q.sorting_order));
+        .sort_by(|a, b| (a.overlay, &a.sort_key).cmp(&(b.overlay, &b.sort_key)));
     Ok(())
 }
 

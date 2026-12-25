@@ -156,7 +156,7 @@ public static partial class DisunityHost
 
     public static unsafe void Dispatch(ulong identity, uint message)
     {
-        var scriptType = UpdateTiming.Enabled && Scripts.ContainsKey(identity) ? Scripts[identity].GetType().Name : "host";
+        var scriptType = UpdateTiming.Enabled && Scripts.TryGetValue(identity, out var script) ? script.GetType() : null;
         using var timing = UpdateTiming.Dispatch(scriptType, message);
         DispatchCore(identity, message);
     }
@@ -263,6 +263,8 @@ public static partial class DisunityHost
 
     public static void UnloadWorld()
     {
+        // Jobs may still use native memory that teardown frees. Nobody completed the ones still pending, so their failures go unreported.
+        Unity.Jobs.JobScheduler.WaitForAll();
         try { UnloadWorldCore(); }
         finally { ResetLifecycleTrace(); }
     }
@@ -297,6 +299,7 @@ public static partial class DisunityHost
                 CurrentScene = null; LoadedScenes.Clear(); UnloadingScenes.Clear(); AxisDefinitions.Clear(); Tracked.Clear(); TrackedByHandle.Clear(); Scripts.Clear(); RectDimensionMessages.Reset(); CanvasMessages.Reset(); ChildDestroyMessages.Reset(); PendingComponents.Clear(); Pending.Clear(); NativeComponents.Clear(); Fonts.Clear(); Assets.Clear(); PhysicsMaterial2D.Clear(); ClearChangedMeshes();
                 var world = WorldHandle;
                 WorldHandle = 0;
+                AnimatorWorld.ClearRegistrations();
                 Shader.ForgetWorldTextures();
                 _listenerDiagnostic = null;
                 UndrawnCalls.Reset();

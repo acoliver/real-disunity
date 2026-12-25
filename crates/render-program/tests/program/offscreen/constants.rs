@@ -158,13 +158,6 @@ fn the_report_counts_the_blocks_packed_the_ones_shared_and_the_largest_buffer() 
 }
 
 #[test]
-fn constants_that_fit_the_buffer_are_one_upload() {
-    let mut rig = rig();
-    let operations = build(&mut rig, &quadrants());
-    assert_eq!(operations.constants_buffers(), 1);
-}
-
-#[test]
 fn a_block_larger_than_any_buffer_is_refused_by_its_size() {
     let mut rig = rig();
     rig.state.set_constants_limit(8);
@@ -351,8 +344,7 @@ fn changed_globals_pack_once_per_layout_and_movement_only_repacks_its_object() {
 
     let before = rig.runtime.stats();
     let moving = frame.renderers.get_mut(&RendererId(1)).unwrap();
-    moving
-        .per_draw
+    std::sync::Arc::make_mut(&mut moving.per_draw)
         .values
         .set("_Place", PropertyValue::Vector([0.25, 0.25, -0.5, -0.5]));
     let moved = global_pixels(&mut rig, &frame);

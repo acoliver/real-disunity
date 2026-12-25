@@ -102,7 +102,7 @@ fn draw_with_color(
 
 fn overlay(
     texture: UiTexture,
-    textures: &BTreeMap<u64, SceneTexture>,
+    textures: &BTreeMap<u64, std::sync::Arc<SceneTexture>>,
 ) -> std::sync::Arc<UiOverlay> {
     let presentation = UiPresentation {
         draws: vec![draw(texture)],
@@ -112,7 +112,10 @@ fn overlay(
     std::sync::Arc::new(UiOverlay::from_presentation(&presentation, textures, &layers).unwrap())
 }
 
-fn overlay_draw(draw: UiDraw, textures: &BTreeMap<u64, SceneTexture>) -> std::sync::Arc<UiOverlay> {
+fn overlay_draw(
+    draw: UiDraw,
+    textures: &BTreeMap<u64, std::sync::Arc<SceneTexture>>,
+) -> std::sync::Arc<UiOverlay> {
     let presentation = UiPresentation {
         draws: vec![draw],
         ..UiPresentation::default()
@@ -162,7 +165,7 @@ fn overlay_pixels(
         None,
     )
     .unwrap();
-    renderer.prepare_scene_inputs(device, scene);
+    renderer.prepare_scene_inputs(device, scene).unwrap();
     renderer.overlay.prepare_depth(device, None, &frame());
     let target = OffscreenTarget::new(
         device,
@@ -251,7 +254,7 @@ fn ui_image_gamma_applies_before_srgb_target_encoding() {
         bytes: vec![value, value, value, 255].into_boxed_slice(),
     }
     .with_sampler(sampler());
-    let textures = BTreeMap::from([(44, texture)]);
+    let textures = BTreeMap::from([(44, std::sync::Arc::new(texture))]);
     for (gamma, expected_linear) in [
         (1.0, f32::from(value) / 255.0),
         (1.7, (f32::from(value) / 255.0).powf(1.7)),
@@ -329,18 +332,23 @@ fn a_rebound_texture_replaces_the_old_one() {
     assert_eq!(at(&pixels, 2, 2), BLUE);
 }
 
-fn stored(color_space: TextureColorSpace, texel: [u8; 4]) -> BTreeMap<u64, SceneTexture> {
+fn stored(
+    color_space: TextureColorSpace,
+    texel: [u8; 4],
+) -> BTreeMap<u64, std::sync::Arc<SceneTexture>> {
     BTreeMap::from([(
         1 << 40,
-        SceneTexture::Texels {
-            format: TexelFormat::Rgba8Unorm,
-            color_space,
-            width: 1,
-            height: 1,
-            mips: 1,
-            bytes: texel.to_vec().into(),
-        }
-        .with_sampler(sampler()),
+        std::sync::Arc::new(
+            SceneTexture::Texels {
+                format: TexelFormat::Rgba8Unorm,
+                color_space,
+                width: 1,
+                height: 1,
+                mips: 1,
+                bytes: texel.to_vec().into(),
+            }
+            .with_sampler(sampler()),
+        ),
     )])
 }
 
@@ -453,15 +461,17 @@ fn a_stored_image_shows_its_first_row_at_the_top() {
     let context = GpuContext::shared_for_test().unwrap();
     let image = BTreeMap::from([(
         1 << 40,
-        SceneTexture::Texels {
-            format: TexelFormat::Rgba8Unorm,
-            color_space: TextureColorSpace::Linear,
-            width: 1,
-            height: 2,
-            mips: 1,
-            bytes: [RED, BLUE].concat().into(),
-        }
-        .with_sampler(sampler()),
+        std::sync::Arc::new(
+            SceneTexture::Texels {
+                format: TexelFormat::Rgba8Unorm,
+                color_space: TextureColorSpace::Linear,
+                width: 1,
+                height: 2,
+                mips: 1,
+                bytes: [RED, BLUE].concat().into(),
+            }
+            .with_sampler(sampler()),
+        ),
     )]);
     let pixels = shown(
         &context,

@@ -284,12 +284,13 @@ fn failed_flush_drains_the_pair_before_an_empty_retry_and_fresh_input() {
     assert_eq!(failed.work.as_slice(), pending);
     assert_eq!(failed.record_renderers(0), Some([0].as_slice()));
 
-    // Inspect the retry itself: a later take would hide any work the retry replayed.
+    // The refused pair was drained, so the retry has nothing pending and skips the flush
+    // callback; a replayed pair would reach it. A later take would hide any replayed work.
     assert_eq!(disunity_gpu_flush(world).code, 0);
-    assert_eq!(observations.borrow().len(), 1);
-    let retry = observations.borrow_mut().pop().unwrap();
-    assert!(retry.work.is_empty(), "the retry replayed the refused pair");
-    assert!(retry.record_sets.is_empty());
+    assert!(
+        observations.borrow().is_empty(),
+        "the retry replayed the refused pair"
+    );
     let drained = host.graphics_snapshot().unwrap();
     assert!(drained.work.is_empty() && drained.record_sets.is_empty());
 

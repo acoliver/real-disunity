@@ -73,9 +73,9 @@ fn record_batch(scene: &mut Scene, buffer: ComputeBufferId) {
                 buffer,
                 offset: 0,
                 size: 64,
-                metadata: Vec::new(),
+                metadata: Vec::new().into(),
                 visible: vec![0],
-                pass_tags: Vec::new(),
+                pass_tags: Vec::new().into(),
                 layer: 0,
                 list: 0,
                 split_visibility_mask: 1,
@@ -305,4 +305,28 @@ fn a_buffer_only_an_earlier_state_of_a_material_bound_is_shared_not_copied() {
         assert!(shares_with_world(&scene.world, &taken, id), "{id:?}");
     }
     assert_eq!(cloned_bytes(&mut scene.world), 0);
+}
+
+#[test]
+fn an_indirect_draw_snapshots_the_buffer_that_holds_its_args() {
+    let (mut scene, _buffers) = scene_with_buffers();
+    let args = filled(&mut scene.world, 7);
+    scene.queue();
+    scene
+        .world
+        .record_offscreen(OffscreenWork::DrawMeshIndirect {
+            mesh: MESH,
+            matrix: [0.0; 16],
+            material: scene.material,
+            submesh: 0,
+            pass: 0,
+            block: None,
+            args,
+            offset: 20,
+        })
+        .unwrap();
+    let snapshot = take(&mut scene.world);
+
+    assert_eq!(snapshot.compute_buffers[&args].contents[..], [7; LEN]);
+    assert!(shares_with_world(&scene.world, &snapshot, args));
 }

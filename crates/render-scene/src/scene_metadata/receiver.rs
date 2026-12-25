@@ -1,5 +1,6 @@
 //! Lossless primitive receiver displacements, produced once at pixel centres.
 mod admission;
+pub(crate) use admission::{card_reject, metadata_colors, selects_card_reject};
 #[cfg(test)]
 mod arithmetic_reference;
 #[cfg(test)]
@@ -41,6 +42,16 @@ pub(crate) enum ReceiverLayout {
     Opposing,
 }
 impl ReceiverLayout {
+    /// The layout a frame's receivers need: opposing sides when a non-zero normal bias meets
+    /// transmissive content, the front side otherwise.
+    pub(crate) fn select(bias: f32, transmission: bool) -> Self {
+        if bias != 0.0 && transmission {
+            Self::Opposing
+        } else {
+            Self::Front
+        }
+    }
+
     pub(crate) const fn sides(self) -> u32 {
         match self {
             Self::Front => 1,
@@ -102,7 +113,7 @@ pub(crate) enum ReceiverCapture {
     MainArithmetic,
 }
 impl ReceiverCapture {
-    fn select(layout: ReceiverLayout, bias: f32, transmission: bool) -> Self {
+    pub(crate) fn select(layout: ReceiverLayout, bias: f32, transmission: bool) -> Self {
         if bias == 0.0 && layout == ReceiverLayout::Front && !transmission {
             Self::Position
         } else {
@@ -144,11 +155,7 @@ impl crate::compositor::FrameRenderer {
                 screen.receiver = None;
                 return Ok(());
             }
-            let layout = if bias != 0.0 && gpu.has_transmission() {
-                ReceiverLayout::Opposing
-            } else {
-                ReceiverLayout::Front
-            };
+            let layout = ReceiverLayout::select(bias, gpu.has_transmission());
             if !self.receiver_gradients.admits(layout) {
                 return Err(worldrunner_render_post::FrameError::UnsupportedEffect(
                     "receiver displacements exceed configured reservation",

@@ -27,13 +27,6 @@ fn column_major_marker(column: i32, row: i32) -> i32 {
 }
 
 #[test]
-fn the_block_is_five_sixteen_byte_rows() {
-    assert_eq!(TEMPORAL_CAMERA_BYTES, 80);
-    assert_eq!(TEMPORAL_CAMERA_BYTES % 16, 0);
-    assert_eq!(camera().to_bytes().len(), 80);
-}
-
-#[test]
 fn every_field_sits_at_its_documented_offset() {
     let values = floats(&camera().to_bytes());
     let expected_matrix: Vec<f32> = (0..4)

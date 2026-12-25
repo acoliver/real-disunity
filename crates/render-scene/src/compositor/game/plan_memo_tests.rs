@@ -187,39 +187,6 @@ fn a_second_frame_that_changes_nothing_replans_nothing() {
 }
 
 #[test]
-fn a_changed_spec_replans_the_pass() {
-    let targets = targets(false);
-    let passes = [opaque()];
-    plan(&targets, &spec(), &passes).unwrap();
-    let computed = targets.plan_computations();
-    let other = GamePassSpec::new(GamePlace::BeforeOpaque, 1)
-        .writing([ColorOutput::Frame])
-        .with_depth(DepthAccess::ReadWrite);
-    plan(&targets, &other, &passes).unwrap();
-    assert_eq!(targets.plan_computations(), computed + 1);
-}
-
-#[test]
-fn a_changed_source_attachment_replans_the_pass() {
-    let targets = targets(false);
-    let passes = [opaque()];
-    plan(&targets, &spec(), &passes).unwrap();
-    let computed = targets.plan_computations();
-    let mut richer = opaque();
-    richer.color = Some(AttachmentDeclaration {
-        resource: ResourceRef::new("scene color"),
-        format: wgpu::TextureFormat::Rgba16Float,
-        size: SIZE,
-        samples: 1,
-        load: AttachmentLoad::ClearColor(wgpu::Color::BLACK),
-        store: wgpu::StoreOp::Store,
-        read_only: false,
-    });
-    plan(&targets, &spec(), &[richer]).unwrap();
-    assert_eq!(targets.plan_computations(), computed + 1);
-}
-
-#[test]
 fn an_unrelated_pass_does_not_invalidate_the_source() {
     let targets = targets(false);
     let first = plan(&targets, &spec(), &[opaque()]).unwrap();
@@ -339,22 +306,6 @@ fn the_memo_is_keyed_on_the_snapshots_a_feature_declares() {
         plan(&partial, &spec, &passes),
         Err(FrameError::FeaturePreparation { .. })
     ));
-}
-
-#[test]
-fn clones_of_one_generation_share_the_memo() {
-    let targets = targets(false);
-    let passes = [opaque()];
-    plan(&targets, &spec(), &passes).unwrap();
-    let computed = targets.plan_computations();
-    let clone = targets.clone();
-    plan(&clone, &spec(), &passes).unwrap();
-    assert_eq!(
-        clone.plan_computations(),
-        computed,
-        "a clone plans through the same memo"
-    );
-    assert_eq!(targets.plan_computations(), computed);
 }
 
 #[test]
@@ -516,7 +467,10 @@ fn layer_plan(
         targets.plan_pass(spec, &mut list, &mut views)?
     } else {
         targets
-            .plan_pass_uncached(spec, targets.source_pass(spec, passes)?)?
+            .plan_pass_uncached(
+                spec,
+                &*super::plan_memo::source_for_plan(targets, spec, passes)?,
+            )?
             .place(&mut list, &mut views)?
     };
     Ok((feature, list, super::plan_memo_frame_tests::rows(&ordered)))

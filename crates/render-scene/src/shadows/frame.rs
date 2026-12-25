@@ -1,4 +1,5 @@
 use crate::compositor::pass_plan::PassPlanMut;
+use crate::compositor::snapshot_capture::ComposedCapture;
 use crate::compositor::{ColorDepth, ComposedFrameInput, FrameInput, PassPlan};
 
 use super::{
@@ -57,6 +58,9 @@ struct SceneFrame {
     selected: ScenePipelines,
     frame: FrameUniform,
     screen: Option<crate::scene_metadata::Geometry>,
+    color_format: wgpu::TextureFormat,
+    depth_format: wgpu::TextureFormat,
+    samples: u32,
 }
 
 struct ShadowWork {
@@ -150,12 +154,13 @@ impl ShadowFrameResources<'_> {
             self.gpu,
             self.settings.normal_bias_meters,
         )?;
-        scheduler.prepare_scene_inputs(context.device(), self.gpu);
+        scheduler.prepare_scene_inputs(context.device(), self.gpu)?;
         let depth_mode = scheduler.forward_depth(self.gpu, depth);
         let selected = scheduler
             .receiver_pipelines(self.pipelines, depth_mode)
             .for_depth(depth_mode);
         self.gpu.prepare_dynamic(encoder, &selected)?;
+        self.gpu.prepare_gbuffer(&selected)?;
         let frame = scheduler.prepare_uniform(FrameUniform::new(view, Some(self.effects))?)?;
         self.gpu
             .prepare_frame_geometry(context.device(), encoder, &frame, color.size())?;
@@ -180,6 +185,9 @@ impl ShadowFrameResources<'_> {
             selected,
             frame,
             screen,
+            color_format: color.format(),
+            depth_format: depth.format(),
+            samples: color.texture().sample_count(),
         })
     }
 
@@ -239,53 +247,83 @@ impl ShadowFrameResources<'_> {
             contour,
             map,
         } = work;
-        scheduler.publish_game_shadows(|| {
+        let lend = || {
             lent::lend(
                 map,
                 &shadow.cascades,
                 self.settings,
                 self.effects.shadows().sampling(),
             )
-        });
-        let mut feature = ShadowFeature {
+        };
+        scheduler.publish_game_shadows(lend);
+        let (occlusion, environment) = scheduler.lighting_inputs();
+        // A frame whose receivers skip their shadows lights the G-buffer without them too.
+        let lighting_inputs = crate::draw::deferred::lighting_inputs::LightingInputs {
+            shadows: (self.shadows_enabled && self.gpu.has_deferred_lighting())
+                .then(lend)
+                .flatten(),
+            occlusion,
+            environment,
+        };
+        let frame = scene.frame;
+        let mut feature =
+            self.make_shadow_feature(scene, shadow, &groups, contour, map, lighting_inputs);
+        scheduler.encode_authored_frame(
+            context.device(),
+            encoder,
+            ComposedCapture {
+                plan: PassPlan {
+                    passes: &schedule.passes,
+                    views: &schedule.views,
+                },
+                program: offscreen.as_ref(),
+                features: &mut [BorrowedFeature {
+                    declaration: schedule.declaration,
+                    prepared: &mut feature,
+                }],
+                input: &ComposedFrameInput {
+                    frame: FrameInput {
+                        uniform: frame,
+                        shadow: Some(&map.group),
+                    },
+                    mesh_alpha: Some(schedule.mesh_alpha),
+                },
+            },
+        )?;
+        Ok(())
+    }
+
+    fn make_shadow_feature<'a>(
+        &'a mut self,
+        scene: SceneFrame,
+        shadow: ShadowWork,
+        groups: &'a crate::scene_metadata::receiver::SetTwo,
+        contour: Option<crate::draw::ContourDraw>,
+        map: &'a ShadowMap,
+        lighting_inputs: crate::draw::deferred::lighting_inputs::LightingInputs,
+    ) -> ShadowFeature<'a> {
+        ShadowFeature {
             publications: crate::draw::DrawPublications::default(),
             screen: scene.screen,
             contour,
             gpu: self.gpu,
-            pipelines: &scene.selected,
+            pipelines: scene.selected,
             object_caster: self.object_caster,
             terrain_caster: self.terrain_caster,
             depth_frames: self.depth_frames,
-            shadow_groups: &groups,
+            shadow_groups: groups,
             alpha_shadow: &map.group,
             cascades: shadow.cascades,
             refresh: shadow.refresh,
+            color_format: scene.color_format,
+            depth_format: scene.depth_format,
+            samples: scene.samples,
             frame: scene.frame,
             shadow_uniform: &map.uniform,
             settings: self.settings,
             sampling: self.effects.shadows().sampling(),
-        };
-        scheduler.encode_authored_frame(
-            context.device(),
-            encoder,
-            PassPlan {
-                passes: &schedule.passes,
-                views: &schedule.views,
-            },
-            offscreen.as_ref(),
-            &mut [BorrowedFeature {
-                declaration: schedule.declaration,
-                prepared: &mut feature,
-            }],
-            &ComposedFrameInput {
-                frame: FrameInput {
-                    uniform: scene.frame,
-                    shadow: Some(&map.group),
-                },
-                mesh_alpha: Some(schedule.mesh_alpha),
-            },
-        )?;
-        Ok(())
+            lighting_inputs,
+        }
     }
 }
 
@@ -309,6 +347,7 @@ impl ShadowWork {
             depth,
             &scene.selected,
             self.refresh,
+            scheduler,
         )?;
         schedule.complete(
             scheduler,
@@ -349,7 +388,7 @@ struct ShadowFeature<'a> {
     screen: Option<crate::scene_metadata::Geometry>,
     contour: Option<crate::draw::ContourDraw>,
     gpu: &'a mut SceneGpu,
-    pipelines: &'a ScenePipelines,
+    pipelines: ScenePipelines,
     object_caster: &'a crate::object::program::Context,
     terrain_caster: &'a terrain_caster::TerrainCaster,
     depth_frames: &'a [(wgpu::Buffer, wgpu::BindGroup)],
@@ -357,10 +396,14 @@ struct ShadowFeature<'a> {
     alpha_shadow: &'a wgpu::BindGroup,
     cascades: cascades::CascadeViews,
     refresh: [bool; 4],
+    color_format: wgpu::TextureFormat,
+    depth_format: wgpu::TextureFormat,
+    samples: u32,
     frame: FrameUniform,
     shadow_uniform: &'a wgpu::Buffer,
     settings: DirectionalShadowSettings,
     sampling: worldrunner_render_plan::SceneShadowSampling,
+    lighting_inputs: crate::draw::deferred::lighting_inputs::LightingInputs,
 }
 
 const _: () = worldrunner_render_post::assert_send_sync::<ShadowFeature<'static>>();
@@ -369,6 +412,23 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
         &mut self,
         _context: &mut worldrunner_render_post::PrepareContext<'_>,
     ) -> Result<(), worldrunner_render_post::FrameError> {
+        self.gpu.refuse_multisampled_route(self.samples)?;
+        if self.gpu.has_deferred_lighting() {
+            self.gpu
+                .prepare_deferred_lighting(
+                    &self.pipelines,
+                    self.color_format,
+                    self.depth_format,
+                    self.samples,
+                    &self.lighting_inputs,
+                )
+                .map_err(
+                    |error| worldrunner_render_post::FrameError::FeaturePreparation {
+                        feature: "deferred lighting",
+                        reason: error.to_string(),
+                    },
+                )?;
+        }
         Ok(())
     }
 
@@ -419,9 +479,10 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
         pass: &mut wgpu::RenderPass<'_>,
     ) -> worldrunner_render_post::DrawRecord {
         if context.slot == worldrunner_render_post::PassSlot::ContourIds {
-            self.gpu
-                .draw_contours(pass, self.contour.as_ref().expect("declared contour pass"));
-            return worldrunner_render_post::DrawRecord::none();
+            return self
+                .gpu
+                .draw_contours(pass, self.contour.as_ref().expect("declared contour pass"))
+                .into();
         }
         if context.slot == worldrunner_render_post::PassSlot::Celestial {
             self.gpu.draw_celestial(pass);
@@ -429,10 +490,28 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
         }
         #[cfg(test)]
         crate::scene_metadata::record_pass(context.slot);
+        if context.slot == worldrunner_render_post::PassSlot::DeferredGbuffer {
+            return self
+                .gpu
+                .draw_gbuffer(pass, &self.pipelines)
+                .map(drop)
+                .into();
+        }
+        if context.slot == worldrunner_render_post::PassSlot::DeferredLighting {
+            return self.gpu.draw_deferred_lighting(pass).into();
+        }
         let drawn = match context.slot {
-            worldrunner_render_post::PassSlot::DepthNormalPrepass => self.draw_prepass(pass),
+            worldrunner_render_post::PassSlot::DepthNormalPrepass => {
+                match self.draw_prepass(pass) {
+                    Ok(drawn) => drawn,
+                    Err(error) => return worldrunner_render_post::DrawRecord::failed(error),
+                }
+            }
             worldrunner_render_post::PassSlot::ShadowCasters(index) => {
-                let Some(drawn) = self.draw_casters(pass, index) else {
+                let Some(drawn) = (match self.draw_casters(pass, index) {
+                    Ok(drawn) => drawn,
+                    Err(error) => return worldrunner_render_post::DrawRecord::failed(error),
+                }) else {
                     return worldrunner_render_post::DrawRecord::none();
                 };
                 drawn
@@ -448,32 +527,36 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
                     pass.set_bind_group(3, group, &[]);
                 }
                 crate::draw::SceneDrawn::Blends {
-                    light_statistics: self.gpu.draw_blends(pass, self.pipelines),
+                    light_statistics: self.gpu.draw_blends(pass, &self.pipelines),
                 }
             }
-            _ => self.draw_color(pass),
+            _ => match self.draw_color(pass) {
+                Ok(drawn) => drawn,
+                Err(error) => return worldrunner_render_post::DrawRecord::failed(error),
+            },
         };
         worldrunner_render_post::DrawRecord::new(drawn)
     }
 }
 
 impl ShadowFeature<'_> {
-    fn draw_prepass(&self, pass: &mut wgpu::RenderPass<'_>) -> crate::draw::SceneDrawn {
+    fn draw_prepass(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> Result<crate::draw::SceneDrawn, worldrunner_render_post::FrameError> {
         let screen = self.screen.as_ref().expect("declared prepass");
-        crate::draw::SceneDrawn::Prepass(self.gpu.draw_prepass(
-            pass,
-            screen.prepass_pipelines(),
-            &screen.group,
-        ))
+        self.gpu
+            .draw_prepass(pass, screen.prepass_pipelines(), &screen.group)
+            .map(crate::draw::SceneDrawn::Prepass)
     }
 
     fn draw_casters(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         index: u32,
-    ) -> Option<crate::draw::SceneDrawn> {
+    ) -> Result<Option<crate::draw::SceneDrawn>, worldrunner_render_post::FrameError> {
         if self.cascades.no_receivers {
-            return None;
+            return Ok(None);
         }
         let matrix = self.cascades.matrices[index as usize];
         let group = &self.depth_frames[index as usize].1;
@@ -482,7 +565,7 @@ impl ShadowFeature<'_> {
             group,
             self.object_caster,
             crate::draw::ShadowCascade { index, matrix },
-        );
+        )?;
         let caster = self
             .terrain_caster
             .pipeline()
@@ -493,11 +576,11 @@ impl ShadowFeature<'_> {
             group,
             crate::draw::ShadowCascade { index, matrix },
         );
-        Some(crate::draw::SceneDrawn::Casters {
+        Ok(Some(crate::draw::SceneDrawn::Casters {
             index,
             drawn,
             terrain,
-        })
+        }))
     }
 
     fn bind_receivers(&self, pass: &mut wgpu::RenderPass<'_>) {
@@ -514,12 +597,13 @@ impl ShadowFeature<'_> {
         pass.set_bind_group(2, &self.shadow_groups.object, &[]);
     }
 
-    fn draw_color(&self, pass: &mut wgpu::RenderPass<'_>) -> crate::draw::SceneDrawn {
+    fn draw_color(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> Result<crate::draw::SceneDrawn, worldrunner_render_post::FrameError> {
         self.bind_receivers(pass);
-        self.gpu.colour_drawn(self.gpu.draw_shadowed(
-            pass,
-            self.pipelines,
-            &self.shadow_groups.terrain,
-        ))
+        self.gpu
+            .draw_shadowed(pass, &self.pipelines, &self.shadow_groups.terrain)
+            .map(|drawn| self.gpu.colour_drawn(drawn))
     }
 }

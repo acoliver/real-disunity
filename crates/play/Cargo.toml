@@ -15,6 +15,7 @@ blake3.workspace = true
 glam.workspace = true
 png.workspace = true
 rustc-hash.workspace = true
+rustix = { workspace = true, features = ["event"] }
 pollster.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -35,9 +36,11 @@ worldrunner-unity-serialized = { path = "../unity-serialized" }
 worldrunner-world-simulation = { path = "../world-simulation" }
 
 [dev-dependencies]
+allocation-counter = "0.8.1"
 wgpu = { workspace = true, features = ["noop"] }
 worldrunner-disunity-ffi = { path = "../disunity-ffi" }
 worldrunner-render-gpu = { path = "../render-gpu", features = ["test-support"] }
+worldrunner-render-post = { path = "../render-post", features = ["test-support"] }
 worldrunner-render-program = { path = "../render-program", features = ["unity", "test-support"] }
 worldrunner-scene-viewer = { path = "../scene-viewer", features = ["test-support"] }
 # The one engine image runs the world in test builds, so the mesh-extraction cross-check the

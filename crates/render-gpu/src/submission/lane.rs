@@ -138,7 +138,7 @@ impl<T: LaneTarget> Lane<T> {
         let (running, finished) = mpsc::channel::<()>();
         let thread = Arc::new(OnceLock::new());
         let lane_thread = Arc::clone(&thread);
-        crate::threads::start(LANE_NAME.into(), move || {
+        worldrunner_jobs::start(LANE_NAME.into(), move || {
             let _running = running;
             lane_thread.get_or_init(|| std::thread::current().id());
             run(target, &jobs, &lost);
@@ -150,9 +150,14 @@ impl<T: LaneTarget> Lane<T> {
         }
     }
     pub(super) fn push(&self, job: Job<T>) {
-        let sender = self.sender.as_ref().expect("a live lane has a sender");
-        if let Err(mpsc::SendError(job)) = sender.send(job) {
-            fail(job, "the render submission lane has stopped");
+        let message = "the render submission lane has stopped";
+        match self.sender.as_ref() {
+            Some(sender) => {
+                if let Err(mpsc::SendError(job)) = sender.send(job) {
+                    fail(job, message);
+                }
+            }
+            None => fail(job, message),
         }
     }
 }

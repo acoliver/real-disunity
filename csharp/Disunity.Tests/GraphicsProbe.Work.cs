@@ -38,6 +38,7 @@ internal static unsafe partial class GraphicsProbe
     private readonly record struct ShadowList(ulong Id, ulong Cull, View<Float4> Planes, Float4 Sphere, int Light,
         uint Filter, uint Projection, uint LayerTest);
     private readonly record struct Mesh(ulong MeshId, ulong Material, Float16 Matrix, uint Submesh, int Pass, uint Instances, uint HasBlock);
+    private readonly record struct MeshIndirect(ulong MeshId, ulong Material, Float16 Matrix, uint Submesh, int Pass, ulong Args, ulong Offset, uint HasBlock);
     private readonly record struct Procedural(ulong Material, Float16 Matrix, int Pass, uint Topology, uint Vertices, uint Instances);
     private readonly record struct Batch(ulong Mesh, ulong Material, ulong Buffer, ulong Offset, ulong Size, ulong List,
         View<Metadata> Metadata, View<uint> Visible, View<View<byte>> Tags, uint Submesh, int Pass, uint Layer, uint Split, uint Flags);
@@ -53,6 +54,7 @@ internal static unsafe partial class GraphicsProbe
         9 => new() { Tag = kind, NameId = *(int*)row, Line = $"Release {*(int*)row}" },
         12 => PixelWork(*(ReadPixels*)row),
         16 => MeshWork(*(Mesh*)row),
+        25 => MeshIndirectWork(*(MeshIndirect*)row),
         _ => new() { Tag = kind, Line = Command(kind, row) },
     };
 
@@ -94,6 +96,12 @@ internal static unsafe partial class GraphicsProbe
             + (row.Instances == 1 ? "" : $" instances={row.Instances}"),
     };
 
+    private static ManagedWork MeshIndirectWork(MeshIndirect row) => new()
+    {
+        Tag = 25, Material = row.Material, HasBlock = row.HasBlock != 0,
+        Line = $"DrawMeshIndirect mesh={row.MeshId} matrix={Floats(row.Matrix)} material={row.Material} submesh={row.Submesh} pass={row.Pass} args={row.Args} offset={row.Offset}",
+    };
+
     private static string Command(uint kind, void* row) => kind switch
     {
         4 => DescribeTargets(*(Targets*)row),
@@ -113,6 +121,7 @@ internal static unsafe partial class GraphicsProbe
         22 => $"DepthBias bias={Number(((float*)row)[0])} slope={Number(((float*)row)[1])}",
         23 => DescribeBatch(*(Batch*)row),
         24 => DescribeShadowList(*(ShadowList*)row),
+        26 => "DrawUiOverlay",
         _ => throw new InvalidOperationException($"unknown typed work observation {kind}"),
     };
 
@@ -120,7 +129,7 @@ internal static unsafe partial class GraphicsProbe
     {
         3 => $"Dispatch shader={work.Shader} kernel={work.Kernel} groups={string.Join("x", work.Groups)} bindings=[{string.Join(",", work.Bindings.Select(entry => entry.Name))}]",
         6 => $"SetGlobal {DescribeProperty(work.Properties.Single())}",
-        16 => $"{work.Line} block=[{(work.HasBlock ? string.Join(", ", work.Properties.Select(DescribeProperty)) : "-")}]",
+        16 or 25 => $"{work.Line} block=[{(work.HasBlock ? string.Join(", ", work.Properties.Select(DescribeProperty)) : "-")}]",
         _ => work.Line,
     };
 

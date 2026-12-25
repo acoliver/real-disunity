@@ -3,13 +3,31 @@
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
-use crate::properties::{PropertySet, PropertyValue, lookup, same_reading};
+use crate::properties::{PropertySet, same_reading};
 use crate::stats::Counters;
 use crate::unity::buffers::BufferLayout;
 use crate::unity::constants::{ConstantError, PackedConstants, pack_layout};
 
+use super::block_sources::Sources;
 use super::build_metrics::BuildMetrics;
+use super::constants_plan::{BlockIdentity, hash_bytes};
 use super::plan::ProgramEntry;
+
+#[derive(Clone, Copy)]
+pub(super) struct BlockTarget<'a> {
+    pub(super) entry: &'a Arc<ProgramEntry>,
+    pub(super) index: usize,
+    pub(super) min_len: usize,
+}
+
+pub(super) struct GlobalBlockRequest<'a> {
+    pub(super) scope: GlobalScope<'a>,
+    pub(super) draw: &'a mut PackedBlocks,
+    pub(super) target: BlockTarget<'a>,
+    pub(super) layers: &'a [&'a PropertySet],
+    pub(super) counters: &'a Counters,
+    pub(super) metrics: Option<&'a BuildMetrics>,
+}
 
 #[derive(Default)]
 pub(super) struct PackedBlocks {
@@ -44,6 +62,17 @@ struct SharedReads {
     base: Option<Arc<Block>>,
 }
 
+impl SharedReads {
+    /// Whether a draw with `layers` reads every value from the global and view layers.
+    fn reads_only_shared_layers(&self, scope: GlobalScope<'_>, layers: &[&PropertySet]) -> bool {
+        let base = [scope.view.unwrap_or(scope.globals), scope.globals];
+        let keys = self.first.sources.keys();
+        keys.readings(layers)
+            .zip(keys.readings(&base))
+            .all(|(actual, base)| same_reading(actual, base))
+    }
+}
+
 impl GlobalBlocks {
     fn layout_id(&mut self, layout: &BufferLayout) -> usize {
         *self
@@ -62,15 +91,19 @@ impl GlobalBlocks {
 
     pub(super) fn get(
         &mut self,
-        scope: GlobalScope<'_>,
-        draw: &mut PackedBlocks,
-        (entry, index, min_len): (&Arc<ProgramEntry>, usize, usize),
-        layers: &[&PropertySet],
-        counters: &Counters,
-        metrics: Option<&BuildMetrics>,
+        request: GlobalBlockRequest<'_>,
     ) -> Result<Option<Arc<Block>>, ConstantError> {
         use std::collections::hash_map::Entry;
 
+        let GlobalBlockRequest {
+            scope,
+            draw,
+            target,
+            layers,
+            counters,
+            metrics,
+        } = request;
+        let (entry, index) = (target.entry, target.index);
         let layout = &entry.constants[index].buffer;
         if !layout
             .name
@@ -84,10 +117,10 @@ impl GlobalBlocks {
             view: scope.view.map(std::ptr::from_ref),
         };
         let layout_id = self.layout_id(layout);
-        let held = match self.blocks.entry((key, layout_id, min_len)) {
+        let held = match self.blocks.entry((key, layout_id, target.min_len)) {
             Entry::Occupied(block) => block.into_mut(),
             Entry::Vacant(block) => {
-                let first = draw.get((entry, index, min_len), layers, counters, metrics)?;
+                let first = draw.get(target, layers, counters, metrics)?;
                 return Ok(Some(
                     block
                         .insert(SharedReads {
@@ -99,7 +132,7 @@ impl GlobalBlocks {
                 ));
             }
         };
-        if held.first.matches_values(layout, layers) {
+        if held.first.matches_values(layers) {
             draw.remember(entry, index, &held.first);
             counters.blocks_reused();
             return Ok(Some(held.first.clone()));
@@ -108,43 +141,46 @@ impl GlobalBlocks {
             let base = held
                 .base
                 .as_ref()
-                .filter(|base| base.matches_values(layout, layers));
+                .filter(|base| base.matches_values(layers));
             if let Some(base) = base {
                 draw.remember(entry, index, base);
                 counters.blocks_reused();
             }
             return Ok(base.cloned());
         }
-        let base = [scope.view.unwrap_or(scope.globals), scope.globals];
-        if !readings(layout, layers)
-            .zip(readings(layout, &base))
-            .all(|(actual, base)| same_reading(actual, base))
-        {
+        if !held.reads_only_shared_layers(scope, layers) {
             return Ok(None);
         }
-        let base = draw.get((entry, index, min_len), layers, counters, metrics)?;
+        let base = draw.get(target, layers, counters, metrics)?;
         Ok(Some(held.base.insert(base.clone()).clone()))
     }
 }
 
 pub(super) struct Block {
     identity: Arc<()>,
+    /// The hash of the packed bytes, which a reused block brings to every build that places it.
+    hash: blake3::Hash,
     entry: Arc<ProgramEntry>,
     index: usize,
     min_len: usize,
-    sources: Vec<Option<PropertyValue>>,
+    sources: Sources,
     pub(super) packed: PackedConstants,
 }
 impl PackedBlocks {
     pub(super) fn get(
         &mut self,
-        (entry, index, min_len): (&Arc<ProgramEntry>, usize, usize),
+        target: BlockTarget<'_>,
         layers: &[&PropertySet],
         counters: &Counters,
         metrics: Option<&BuildMetrics>,
     ) -> Result<&Arc<Block>, ConstantError> {
         use std::collections::hash_map::Entry;
 
+        let BlockTarget {
+            entry,
+            index,
+            min_len,
+        } = target;
         let target = &entry.constants[index];
         let block = match self.blocks.entry((target.set, target.binding)) {
             Entry::Occupied(held) => {
@@ -179,8 +215,11 @@ impl PackedBlocks {
 }
 
 impl Block {
-    pub(super) fn identity(&self) -> Arc<()> {
-        self.identity.clone()
+    pub(super) fn identity(&self) -> BlockIdentity {
+        BlockIdentity {
+            identity: self.identity.clone(),
+            hash: self.hash,
+        }
     }
 
     fn matches(
@@ -196,13 +235,11 @@ impl Block {
         self.min_len == min_len
             && ((Arc::ptr_eq(entry, &self.entry) && index == self.index)
                 || *buffer == self.entry.constants[self.index].buffer)
-            && self.matches_values(buffer, layers)
+            && self.matches_values(layers)
     }
 
-    fn matches_values(&self, buffer: &BufferLayout, layers: &[&PropertySet]) -> bool {
-        readings(buffer, layers)
-            .zip(&self.sources)
-            .all(|(current, retained)| same_reading(current, retained.as_ref()))
+    fn matches_values(&self, layers: &[&PropertySet]) -> bool {
+        self.sources.matches(layers)
     }
 
     fn pack(
@@ -224,11 +261,10 @@ impl Block {
                 .bytes_packed
                 .set(metrics.bytes_packed.get() + packed.bytes.len());
         }
-        let sources = readings(buffer, layers)
-            .map(Option::<&PropertyValue>::cloned)
-            .collect();
+        let sources = Sources::capture(buffer, layers);
         Ok(Self {
             identity: Arc::new(()),
+            hash: hash_bytes(&packed.bytes, metrics),
             entry: entry.clone(),
             index,
             min_len,
@@ -238,15 +274,7 @@ impl Block {
     }
 }
 
-/// The first value of each member (including struct members), before the packer's numeric
-/// coercions. A shadowed value cannot affect the packed bytes or missing member report.
-fn readings<'a>(
-    buffer: &'a BufferLayout,
-    layers: &'a [&PropertySet],
-) -> impl Iterator<Item = Option<&'a PropertyValue>> {
-    member_names(buffer).map(|name| name.and_then(|name| lookup(layers, name)))
-}
-
+/// Each member's name (including struct members), or none for a member named by index.
 pub(super) fn member_names(buffer: &BufferLayout) -> impl Iterator<Item = Option<&str>> {
     buffer
         .members

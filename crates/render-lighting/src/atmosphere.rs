@@ -118,19 +118,10 @@ impl HeightFog {
         if self.full_ray_density && x.abs() < 0.0001 {
             x = if x > 0.0 { 0.0001 } else { -0.0001 };
         }
-        let log_integral = if x.abs() < 0.001 {
-            (1.0 - x * 0.5 + x * x / 6.0 - x * x * x / 24.0).ln()
-        } else if x < -50.0 {
-            -x + (-x.exp()).ln_1p() - (-x).ln()
-        } else {
-            (-(-x).exp_m1() / x).ln()
-        };
-        let log_depth = self.density.ln() - self.falloff * height + distance.ln() + log_integral;
-        if log_depth >= 5.0 {
-            0.0
-        } else {
-            (-log_depth.exp()).exp()
-        }
+        let log_integral = log_height_integral(x);
+        transmittance_from_log_depth(
+            self.density.ln() - self.falloff * height + distance.ln() + log_integral,
+        )
     }
     pub fn apply(self, radiance: Vec3, eye: Vec3, offset: Vec3, up: Vec3) -> Vec3 {
         self.radiance
@@ -142,3 +133,21 @@ fn positive_color(value: Vec3) -> bool {
 }
 
 pub mod scattering;
+
+fn log_height_integral(x: f32) -> f32 {
+    if x.abs() < 0.001 {
+        (1.0 - x * 0.5 + x * x / 6.0 - x * x * x / 24.0).ln()
+    } else if x < -50.0 {
+        -x + (-x.exp()).ln_1p() - (-x).ln()
+    } else {
+        (-(-x).exp_m1() / x).ln()
+    }
+}
+
+fn transmittance_from_log_depth(log_depth: f32) -> f32 {
+    if log_depth >= 5.0 {
+        0.0
+    } else {
+        (-log_depth.exp()).exp()
+    }
+}

@@ -2,21 +2,22 @@
 //! still imports resources, checks their current state and builds new tracker views.
 
 use rustc_hash::FxHashMap;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use crate::ids::{CameraId, MaterialId, MeshId, RendererId, ShaderId, TextureId};
-use crate::properties::{PropertyValue, same_reading};
 use crate::resources::{BufferHandle, TextureHandle};
 use crate::unity::shader::PassSelector;
 use crate::unity::state::RenderState;
 
+use super::error::OffscreenError;
 use super::frame::{Attachment, OffscreenFrame, Record};
 use super::keywords::KeywordSetId;
 use super::list_steps::AttachmentViews;
 use super::packed_blocks::PackedBlocks;
 use super::plan::{DrawSpec, ProgramEntry, Services};
 use super::selection_inputs::InputStamp;
+use super::selection_reads::{StampedLayers, StateRead};
 use super::storage_buffers::StorageInput;
 use super::texture_binding::ChosenTexture;
 use super::textures::TextureTable;
@@ -144,7 +145,7 @@ impl RecordKey {
 
 #[derive(Default)]
 pub(super) struct RetainedPlanning {
-    records: Vec<RetainedRecord>,
+    records: BTreeMap<usize, RetainedRecord>,
     record: usize,
 }
 
@@ -201,11 +202,8 @@ impl DrawOccurrences {
 
 impl RetainedPlanning {
     pub(super) fn begin_record(&mut self, index: usize, key: RecordKey) {
-        if self.records.len() <= index {
-            self.records.resize_with(index + 1, RetainedRecord::default);
-        }
         self.record = index;
-        let record = &mut self.records[index];
+        let record = self.records.entry(index).or_default();
         if record.key.as_ref() != Some(&key) {
             for sources in record.passes.values_mut() {
                 for draws in sources.values_mut() {
@@ -221,32 +219,44 @@ impl RetainedPlanning {
         }
     }
 
-    pub(super) fn attachment_views(&mut self) -> &mut Option<Arc<AttachmentViews>> {
-        &mut self.records[self.record].views
+    fn current_record(&mut self) -> Result<&mut RetainedRecord, OffscreenError> {
+        self.records
+            .get_mut(&self.record)
+            .ok_or_else(|| OffscreenError::Refused("retained record is not active".into()))
     }
 
-    pub(super) fn draw_slot(&mut self, spec: &DrawSpec<'_>) -> &mut RetainedDraw {
-        let passes = &mut self.records[self.record].passes;
+    pub(super) fn attachment_views(
+        &mut self,
+    ) -> Result<&mut Option<Arc<AttachmentViews>>, OffscreenError> {
+        Ok(&mut self.current_record()?.views)
+    }
+
+    pub(super) fn draw_slot(
+        &mut self,
+        spec: &DrawSpec<'_>,
+    ) -> Result<&mut RetainedDraw, OffscreenError> {
+        let passes = &mut self.current_record()?.passes;
+        // Tag selectors own strings. Clone only when this record first uses the selector.
         if !passes.contains_key(spec.selector) {
             passes.insert(spec.selector.clone(), FxHashMap::default());
         }
-        passes
+        let sources = passes
             .get_mut(spec.selector)
-            .expect("current selector")
-            .entry(spec.source)
-            .or_default()
-            .next()
+            .ok_or_else(|| OffscreenError::Refused("retained selector is not active".into()))?;
+        Ok(sources.entry(spec.source).or_default().next())
     }
 
-    pub(super) fn finish_record(&mut self) {
-        self.records[self.record].passes.retain(|_, sources| {
+    pub(super) fn finish_record(&mut self) -> Result<(), OffscreenError> {
+        let record = self.current_record()?;
+        record.passes.retain(|_, sources| {
             sources.retain(|_, slots| slots.finish());
             !sources.is_empty()
         });
+        Ok(())
     }
 
     pub(super) fn finish_frame(&mut self, records: usize) {
-        self.records.truncate(records);
+        self.records.retain(|index, _| *index < records);
     }
 }
 
@@ -273,7 +283,7 @@ pub(super) struct SelectionKey {
     pub(super) selector: PassSelector,
     pub(super) keywords: KeywordSetId,
     pub(super) inputs: InputStamp,
-    pub(super) state_reads: Vec<(String, Option<PropertyValue>)>,
+    pub(super) state_reads: Vec<StateRead>,
 }
 
 impl Selection {
@@ -292,15 +302,27 @@ impl Selection {
             && key.keywords == spec.keywords
             // `add_shader` removes the program entry; an old entry can never validate again.
             && svc.programs.get(&key.program).is_some_and(|entry| Arc::ptr_eq(entry, &self.entry))
-            && (key.inputs == inputs || self.reads_match(svc, spec))
+            && (key.inputs == inputs || self.reads_match(svc, spec, inputs))
     }
 
-    /// A layer generation can change without changing this program's effective reads.
-    fn reads_match(&self, svc: &Services<'_>, spec: &DrawSpec<'_>) -> bool {
-        self.key.state_reads.iter().all(|(name, value)| {
+    /// A layer generation can change without changing this program's effective reads. The state
+    /// values are looked up only in layers whose stamp changed, when the stamps were made with
+    /// every state name.
+    fn reads_match(&self, svc: &Services<'_>, spec: &DrawSpec<'_>, inputs: InputStamp) -> bool {
+        let held = &self.key.inputs;
+        let names = svc.selection_inputs.state_names().len();
+        let stamps =
+            (held.state_names() == names && inputs.state_names() == names).then(|| StampedLayers {
+                held: held.layer_ids(),
+                now: inputs.layer_ids(),
+            });
+        let layers = spec.layers.as_slice();
+        let mut lookups = 0;
+        let same = self.key.state_reads.iter().all(|read| {
             count_comparison(svc);
-            same_reading(spec.layers.value(name), value.as_ref())
-        }) && self.resources_match(svc, spec)
+            read.matches(layers, stamps, &mut lookups)
+        });
+        same && self.resources_match(svc, spec)
     }
 
     fn resources_match(&self, svc: &Services<'_>, spec: &DrawSpec<'_>) -> bool {

@@ -20,6 +20,7 @@ use worldrunner_render_program::runtime::BufferHandle;
 use worldrunner_render_program::sampler::SamplerState;
 use worldrunner_world_simulation::graphics::{
     ComputeBufferId, PropertyValue as WorldValue, RenderTextureId, ShaderProperties, TextureRef,
+    TextureSlot,
 };
 
 use super::assets::sampler_of_world;
@@ -268,6 +269,50 @@ fn stand_in(layer: &mut PropertyLayer, name: &str, texture: TextureId, reason: S
     layer
         .stand_ins
         .insert(name.to_owned(), reason.label().to_owned());
+}
+
+/// What one texture slot of a property block reads: the texture and sampler it resolves to, or
+/// why it names none. Equal readings of equal blocks make equal layers.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Reading {
+    found: Option<(TextureId, Option<SamplerState>)>,
+    missing: Option<StandInReason>,
+}
+
+/// The readings of every texture slot of `blocks`, in order. Reading on a `textures` that keeps its
+/// own notes leaves the notes of the frame alone.
+pub(super) fn readings<'p>(
+    blocks: impl Iterator<Item = &'p ShaderProperties>,
+    textures: &mut Textures<'_>,
+) -> Vec<Reading> {
+    blocks
+        .flat_map(|block| &block.textures)
+        .map(|(_, slot)| read_slot(slot, textures))
+        .collect()
+}
+
+fn read_slot(slot: &TextureSlot, textures: &mut Textures<'_>) -> Reading {
+    let found = textures.resolve(&slot.texture);
+    let missing = found
+        .is_none()
+        .then(|| textures.why_missing(&slot.texture))
+        .flatten();
+    Reading { found, missing }
+}
+
+/// Whether [`readings`] of `blocks` is `known`, without building the list.
+pub(super) fn readings_match<'p>(
+    blocks: impl Iterator<Item = &'p ShaderProperties>,
+    textures: &mut Textures<'_>,
+    known: &[Reading],
+) -> bool {
+    let mut known = known.iter();
+    for (_, slot) in blocks.flat_map(|block| &block.textures) {
+        if known.next() != Some(&read_slot(slot, textures)) {
+            return false;
+        }
+    }
+    known.next().is_none()
 }
 
 /// The layer of `properties`.

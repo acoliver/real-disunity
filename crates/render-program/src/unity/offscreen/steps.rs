@@ -3,12 +3,13 @@
 
 use std::sync::Arc;
 
-use std::collections::BTreeMap;
 use std::ops::Range;
 
+use rustc_hash::FxHashMap;
 use worldrunner_render_post::StageId;
 use worldrunner_render_post::contracts::{
-    AllocationKey, BufferUse, BufferUseKind, RasterId, RasterPass, ResourceUse, TypedOperation,
+    AllocationKey, BufferUse, BufferUseKind, BufferView, RasterId, RasterPass, ResourceUse,
+    TypedOperation,
 };
 
 use crate::ids::{MaterialId, MeshId, ShaderId, TextureId};
@@ -35,6 +36,14 @@ use super::tap;
 use super::tracker::Tracker;
 use super::vertices::PlannedGeometry;
 
+#[derive(Clone, Copy)]
+pub(super) struct RecordWindow<'a> {
+    pub(super) offset: usize,
+    pub(super) slots: Option<super::RecordSlots<'a>>,
+    pub(super) selected: Option<usize>,
+    pub(super) finish_frame: bool,
+}
+
 pub(super) struct PlannedSteps {
     pub(super) steps: Vec<Step>,
     pub(super) taps: Vec<TapRead>,
@@ -50,6 +59,8 @@ pub(super) struct CameraDraw {
     pub(super) plan: DrawIndex,
     pub(super) geometry: Arc<PlannedGeometry>,
     pub(super) instances: Range<u32>,
+    /// The draw args the instance count comes from, when a buffer holds them.
+    pub(super) indirect: Option<BufferView>,
     pub(super) signature: TargetSignature,
     pub(super) front_face: wgpu::FrontFace,
     /// The scissor and depth bias the record that made the draw set.
@@ -124,71 +135,45 @@ pub(super) fn raster_id(name: &'static str, index: usize) -> RasterId {
 pub(super) fn plan_steps(
     svc: &mut Services<'_>,
     frame: &OffscreenFrame,
-    selected_record: Option<usize>,
+    window: RecordWindow<'_>,
 ) -> Result<PlannedSteps, Refusal> {
-    let mut steps = Vec::with_capacity(frame.records.len());
-    let mut taps = Vec::new();
+    let mut planned = PlannedSteps {
+        steps: Vec::with_capacity(frame.records.len()),
+        taps: Vec::new(),
+        selected_range: None,
+    };
     let mut globals = Globals {
         layer: &frame.globals.values,
         keywords: &frame.globals.keywords,
         source: &frame.globals,
     };
-    let selected_range = if let Some(index) = selected_record.filter(|&i| i < frame.records.len()) {
-        let record = &frame.records[index];
-        plan_range(svc, frame, 0..index, &mut globals, &mut steps, &mut taps)?;
-        let before = steps.len();
-        plan_one(svc, frame, index, record, &mut globals, &mut steps)?;
-        let selected = before..steps.len();
-        taps.extend(tap::plan_taps(svc, frame, index, &mut steps));
-        plan_range(
+    for (index, record) in frame.records.iter().enumerate() {
+        let before = planned.steps.len();
+        plan_one(
             svc,
             frame,
-            index + 1..frame.records.len(),
+            (index, record),
+            window,
             &mut globals,
-            &mut steps,
-            &mut taps,
+            &mut planned.steps,
         )?;
-        Some(selected)
-    } else {
-        plan_range(
-            svc,
-            frame,
-            0..frame.records.len(),
-            &mut globals,
-            &mut steps,
-            &mut taps,
-        )?;
-        None
-    };
-    taps.extend(tap::past_the_end(frame));
-    Ok(PlannedSteps {
-        steps,
-        taps,
-        selected_range,
-    })
-}
-
-fn plan_range<'a>(
-    svc: &mut Services<'_>,
-    frame: &'a OffscreenFrame,
-    range: Range<usize>,
-    globals: &mut Globals<'a>,
-    steps: &mut Vec<Step>,
-    taps: &mut Vec<TapRead>,
-) -> Result<(), Refusal> {
-    for index in range {
-        let record = &frame.records[index];
-        plan_one(svc, frame, index, record, globals, steps)?;
-        taps.extend(tap::plan_taps(svc, frame, index, steps));
+        // The selected range ends before the record's taps add their copies.
+        if window.selected == Some(index) {
+            planned.selected_range = Some(before..planned.steps.len());
+        }
+        planned
+            .taps
+            .extend(tap::plan_taps(svc, frame, index, &mut planned.steps));
     }
-    Ok(())
+    planned.taps.extend(tap::past_the_end(frame));
+    Ok(planned)
 }
 
 fn plan_one<'a>(
     svc: &mut Services<'_>,
     frame: &'a OffscreenFrame,
-    index: usize,
-    record: &'a Record,
+    (index, record): (usize, &'a Record),
+    window: RecordWindow<'_>,
     globals: &mut Globals<'a>,
     steps: &mut Vec<Step>,
 ) -> Result<(), Refusal> {
@@ -203,14 +188,49 @@ fn plan_one<'a>(
         steps.push(step);
         return Ok(());
     }
+    let record_offset = window.offset;
+    let record_slots = window.slots.map(|mapping| mapping.ordinals);
+    let original_len = window.slots.map(|mapping| mapping.original_len);
+    let slot = record_slots.map_or(index, |slots| slots[index]);
+    let split_original_len = original_len.unwrap_or(frame.records.len());
+    if frame.is_split_prefix(
+        index,
+        record_offset,
+        record,
+        split_original_len,
+        record_slots,
+    ) {
+        plan_record(svc, frame, (index, record), globals, steps)
+            .map_err(|error| Refusal::at(index, error))?;
+        return Ok(());
+    }
+    if matches!(
+        record,
+        Record::CopyTexture { .. } | Record::CopyTextureRegion { .. } | Record::GenerateMips { .. }
+    ) {
+        plan_record(svc, frame, (index, record), globals, steps)
+            .map_err(|error| Refusal::at(index, error))?;
+        let key = super::selection::RecordKey::read(svc.textures, frame, record);
+        let planning = svc.planning().map_err(|error| Refusal::at(index, error))?;
+        planning.begin_record(record_offset + slot, key);
+        return planning
+            .finish_record()
+            .map_err(|error| Refusal::at(index, error));
+    }
     let key = super::selection::RecordKey::read(svc.textures, frame, record);
-    svc.planning().begin_record(index, key);
+    svc.planning()
+        .map_err(|error| Refusal::at(index, error))?
+        .begin_record(record_offset + slot, key);
     let result = plan_record(svc, frame, (index, record), globals, steps);
-    svc.planning().finish_record();
+    let finished = svc
+        .planning()
+        .and_then(super::selection::RetainedPlanning::finish_record);
     if let Some(list_plan) = list_plan {
         list_plan.finish_on_miss();
     }
-    result.map_err(|error| Refusal::at(index, error))
+    result
+        .and(finished)
+        .map_err(|error| Refusal::at(index, error))
 }
 
 /// Plans one record into the steps it adds to `steps`: none for a record of globals or one that
@@ -533,6 +553,7 @@ pub(super) fn camera_draw(
         topology: wgpu::PrimitiveTopology::TriangleList,
         plan,
         instances: geometry.draw.instances.clone(),
+        indirect: None,
         geometry,
         signature,
         front_face,
@@ -582,7 +603,7 @@ pub(super) fn push_buffer_use(uses: &mut Vec<BufferUse>, usage: BufferUse) {
 /// conflict, so the span stands for each of the reads in it.
 #[derive(Default)]
 pub(super) struct BufferReads {
-    places: BTreeMap<(AllocationKey, u32, u8), usize>,
+    places: FxHashMap<(AllocationKey, u32, u8), usize>,
     spans: Vec<(BufferUse, Range<u64>)>,
 }
 
@@ -601,16 +622,16 @@ impl BufferReads {
         }
     }
 
-    /// The merged uses, in the order their buffers were first read.
-    pub(super) fn finish(self, tracker: &Tracker) -> Result<Vec<BufferUse>, OffscreenError> {
-        self.spans
-            .into_iter()
-            .map(|(usage, span)| {
-                let view =
-                    tracker.buffer_view(usage.view.allocation(), span, usage.view.version())?;
-                Ok(BufferUse { view, ..usage })
-            })
-            .collect()
+    /// The merged uses, in the order their buffers were first read. The reads start empty again
+    /// and keep their capacity for the next pass.
+    pub(super) fn finish(&mut self, tracker: &Tracker) -> Result<Vec<BufferUse>, OffscreenError> {
+        self.places.clear();
+        let mut merged = Vec::with_capacity(self.spans.len());
+        for (usage, span) in self.spans.drain(..) {
+            let view = tracker.buffer_view(usage.view.allocation(), span, usage.view.version())?;
+            merged.push(BufferUse { view, ..usage });
+        }
+        Ok(merged)
     }
 }
 
@@ -621,5 +642,6 @@ fn kind_rank(kind: BufferUseKind) -> u8 {
         BufferUseKind::Vertex => 2,
         BufferUseKind::Index => 3,
         BufferUseKind::Copy => 4,
+        BufferUseKind::Indirect => 5,
     }
 }

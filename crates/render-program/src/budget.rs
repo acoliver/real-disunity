@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use worldrunner_render_gpu::census::{CensusEntry, MemoryCensus, ResourceClass};
 use worldrunner_render_gpu::configuration::{
     AllocationBudget, AllocationReservation, AllocationSet, ConfigurationError,
 };
@@ -25,6 +26,9 @@ enum Arena {
     Open {
         id: u64,
         backing: Backing,
+        /// The arena's reservation, which the census counts as the arena, not beside the
+        /// runtime: it is the room the runtime's own allocations are made in.
+        bytes: u64,
     },
     /// The arena retired or was dropped. What it admitted keeps its share, and nothing new is
     /// admitted, since it would hold storage nobody reserved.
@@ -38,6 +42,8 @@ pub(crate) struct Note {
     pub(crate) label: String,
     /// Its shape when that tells the allocations apart, such as a texture's size and format.
     pub(crate) detail: String,
+    /// Whether the owner also counts these bytes in the shared memory census.
+    pub(crate) in_census: bool,
 }
 
 impl Note {
@@ -45,14 +51,26 @@ impl Note {
         Self {
             label: label.to_owned(),
             detail: detail.into(),
+            in_census: false,
         }
+    }
+
+    /// The same note for bytes the shared memory census counts too, so admission subtracts
+    /// them from the census once.
+    pub(crate) fn also_in_census(mut self) -> Self {
+        self.in_census = true;
+        self
     }
 }
 
 /// One live allocation set: the descriptor bytes it alone accounts for and its note.
 struct Live {
     own: u64,
+    /// The part of `own` the shared memory census counts too.
+    counted: u64,
     note: Note,
+    /// Keeps this set in the shared census until its reservation is dropped.
+    _census: Option<CensusEntry>,
 }
 
 #[derive(Default)]
@@ -62,6 +80,8 @@ struct Held {
     arenas: u64,
     sets: HashMap<u64, Live>,
     bytes: u64,
+    /// The part of `bytes` the shared memory census counts too.
+    counted: u64,
     /// The most bytes held at once since the ledger was made.
     peak: u64,
 }
@@ -86,18 +106,21 @@ fn lock(held: &Mutex<Held>) -> MutexGuard<'_, Held> {
 }
 
 impl Ledger {
-    /// Admits `set` on top of everything live, or refuses it and changes nothing.
+    /// Admits `set` on top of everything live, or refuses it and changes nothing. `census` is
+    /// what the shared memory census counts now: the bytes of it that are not this ledger's own
+    /// sit on the same device, so they come off `budget`.
     pub(crate) fn admit(
         &self,
         limits: &wgpu::Limits,
         budget: AllocationBudget,
+        (memory_census, census): (&MemoryCensus, u64),
         set: &AllocationSet,
         note: Note,
     ) -> Result<Reservation, ProgramError> {
         let mut held = lock(&self.0);
-        let backing = match &held.arena {
-            Arena::None => None,
-            Arena::Open { backing, .. } => Some(backing.clone()),
+        let (backing, arena) = match &held.arena {
+            Arena::None => (None, 0),
+            Arena::Open { backing, bytes, .. } => (Some(backing.clone()), *bytes),
             Arena::Closed => return Err(LeaseError::Expired.into()),
         };
         // The runtime's sets share no storage with one another, so their bytes add.
@@ -108,16 +131,44 @@ impl Ledger {
             .bytes
             .checked_add(own)
             .ok_or(ProgramError::InvalidAllocation("allocation byte overflow"))?;
-        if total > budget.0 {
+        let own_in_census = held.counted.saturating_add(arena);
+        let budget = budget
+            .0
+            .saturating_sub(census.saturating_sub(own_in_census));
+        if total > budget {
             return Err(refusal(ConfigurationError::Budget {
                 required: total,
-                budget: budget.0,
+                budget,
             }));
         }
+        // Inside an arena the census counts the arena whole, so a set it holds is counted only
+        // when its owner counts it as well.
+        let counted = if backing.is_some() && !note.in_census {
+            0
+        } else {
+            own
+        };
+        let census_entry = (!note.in_census && backing.is_none()).then(|| {
+            let class = if note.detail.is_empty() {
+                ResourceClass::Uniform
+            } else {
+                ResourceClass::Texture
+            };
+            memory_census.track_owned(class, &note.label, own)
+        });
         held.next += 1;
         let id = held.next;
-        held.sets.insert(id, Live { own, note });
+        held.sets.insert(
+            id,
+            Live {
+                own,
+                counted,
+                note,
+                _census: census_entry,
+            },
+        );
         held.bytes = total;
+        held.counted += counted;
         held.peak = held.peak.max(total);
         Ok(Reservation {
             ledger: self.clone(),
@@ -132,14 +183,14 @@ impl Ledger {
     /// # Errors
     /// Fails when allocations made before any arena are still held, since the reservation could
     /// not cover them and would be given back while they are live.
-    pub(crate) fn open_arena(&self, backing: Backing) -> Result<u64, ProgramError> {
+    pub(crate) fn open_arena(&self, backing: Backing, bytes: u64) -> Result<u64, ProgramError> {
         let mut held = lock(&self.0);
         if matches!(held.arena, Arena::None) && !held.sets.is_empty() {
             return Err(ProgramError::ArenaAfterAllocations { live: held.bytes });
         }
         held.arenas += 1;
         let id = held.arenas;
-        held.arena = Arena::Open { id, backing };
+        held.arena = Arena::Open { id, backing, bytes };
         Ok(id)
     }
 
@@ -158,6 +209,16 @@ impl Ledger {
 
     pub(crate) fn live_bytes(&self) -> u64 {
         lock(&self.0).bytes
+    }
+
+    /// The bytes of `census` that are not this ledger's own.
+    pub(crate) fn outside_bytes(&self, census: u64) -> u64 {
+        let held = lock(&self.0);
+        let arena = match &held.arena {
+            Arena::Open { bytes, .. } => *bytes,
+            Arena::None | Arena::Closed => 0,
+        };
+        census.saturating_sub(held.counted.saturating_add(arena))
     }
 
     pub(crate) fn peak_bytes(&self) -> u64 {
@@ -196,11 +257,22 @@ pub(crate) struct Reservation {
     _backing: Option<Backing>,
 }
 
+impl Reservation {
+    /// The descriptor bytes this reservation alone accounts for.
+    pub(crate) fn bytes(&self) -> u64 {
+        lock(&self.ledger.0)
+            .sets
+            .get(&self.id)
+            .map_or(0, |live| live.own)
+    }
+}
+
 impl Drop for Reservation {
     fn drop(&mut self) {
         let mut held = lock(&self.ledger.0);
         if let Some(live) = held.sets.remove(&self.id) {
             held.bytes = held.bytes.saturating_sub(live.own);
+            held.counted = held.counted.saturating_sub(live.counted);
         }
     }
 }
@@ -217,5 +289,9 @@ fn refusal(error: ConfigurationError<Infallible>) -> ProgramError {
         ConfigurationError::ForeignDevice => ProgramError::InvalidAllocation("foreign device"),
         ConfigurationError::Allocation(never) => match never {},
         ConfigurationError::Submission(error) => error.into(),
+        ConfigurationError::Memory(refusal) => ProgramError::OverBudget {
+            required: refusal.bytes,
+            budget: refusal.free,
+        },
     }
 }

@@ -130,7 +130,7 @@ fn a_rebuild_after_object_edits_prepares_the_edited_objects() {
         meshes: host.scene().geometry().meshes().to_vec(),
     })
     .unwrap();
-    let preparation = host.readiness.queue.back().unwrap();
+    let preparation = host.preparations_for_test().into_iter().last().unwrap();
     let ids: Vec<_> = host.objects().map(|(id, _)| id).collect();
     assert_eq!(preparation.ids, ids);
     let prepared = preparation
@@ -370,4 +370,66 @@ fn host_with_styles() -> RetainedHost {
     host.apply(RetainedUpdate::Settings(styled(&host, &[1])))
         .unwrap();
     host
+}
+
+#[test]
+fn hidden_objects_stay_hidden_through_replace_and_id_reuse() {
+    let mut host = host();
+    let id = ObjectId(0);
+    host.apply(RetainedUpdate::Objects(vec![SceneObjectEdit::SetVisible {
+        id,
+        visible: false,
+    }]))
+    .unwrap();
+    assert_eq!(host.visible.get(&id), Some(&false));
+
+    let replacement = object_at(1);
+    host.apply(RetainedUpdate::Replace {
+        id,
+        object: replacement,
+    })
+    .unwrap();
+    assert_eq!(host.visible.get(&id), Some(&false));
+
+    host.apply(RetainedUpdate::Objects(vec![
+        SceneObjectEdit::Remove(id),
+        SceneObjectEdit::Add {
+            id,
+            object: object_at(0),
+        },
+    ]))
+    .unwrap();
+    assert_eq!(host.visible.get(&id), None);
+    assert_eq!(
+        host.staged_preparations.back().unwrap().visibility.get(&id),
+        None
+    );
+}
+
+#[test]
+fn queued_object_visibility_is_snapshot_with_its_generation() {
+    let mut host = host();
+    let id = ObjectId(0);
+    host.apply(RetainedUpdate::Objects(vec![SceneObjectEdit::SetVisible {
+        id,
+        visible: false,
+    }]))
+    .unwrap();
+    assert_eq!(
+        host.staged_preparations.back().unwrap().visibility.get(&id),
+        Some(&false)
+    );
+    host.apply(RetainedUpdate::Objects(vec![SceneObjectEdit::SetVisible {
+        id,
+        visible: true,
+    }]))
+    .unwrap();
+    assert_eq!(
+        host.staged_preparations
+            .front()
+            .unwrap()
+            .visibility
+            .get(&id),
+        Some(&false)
+    );
 }

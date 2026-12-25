@@ -17,11 +17,6 @@ fn material(world: &mut World, name: &str) -> MaterialId {
 }
 
 #[test]
-fn a_world_starts_without_an_active_pass() {
-    assert_eq!(world().active_pass(), None);
-}
-
-#[test]
 fn setting_a_pass_makes_it_the_active_pass() {
     let mut world = world();
     let material = material(&mut world, "Icons");

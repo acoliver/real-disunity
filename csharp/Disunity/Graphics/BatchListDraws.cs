@@ -17,6 +17,9 @@ internal sealed class BatchListDraws
 {
     internal const string ShadowCasterTag = "ShadowCaster";
 
+    // One array for every shadow list, so its encoded tags are built once.
+    private static readonly string[] ShadowCasterTags = [ShadowCasterTag];
+
     private readonly IReadOnlyList<BatchDraw> _draws;
     private readonly string[] _tags;
     private readonly Func<BatchDraw, bool> _accepts;
@@ -29,10 +32,10 @@ internal sealed class BatchListDraws
             && (draw.Filter.renderingLayerMask & renderingLayerMask) != 0
             && draw.Filter.shadowCastingMode != ShadowCastingMode.ShadowsOnly);
 
-    /// <summary>The draws of a shadow list, which come from the culling for the shadow split.</summary>
-    internal static BatchListDraws ForShadows(BatchCull cull, ushort splitVisibilityMask) =>
-        new(cull.Draws, [ShadowCasterTag], draw => (draw.SplitVisibilityMask & splitVisibilityMask) != 0
-            && draw.Filter.shadowCastingMode != ShadowCastingMode.Off);
+    /// <summary>The draws of a shadow list. Its culling callback ran for this list alone and is not told which split it is for, so
+    /// a draw's split visibility mask is not tested here.</summary>
+    internal static BatchListDraws ForShadows(BatchCull cull) =>
+        new(cull.Draws, ShadowCasterTags, draw => draw.Filter.shadowCastingMode != ShadowCastingMode.Off);
 
     private static bool InQueues(BatchDraw draw, RenderQueueRange queues)
     {

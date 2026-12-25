@@ -89,6 +89,7 @@ fn frame(undeclared_textures: UndeclaredTextures) -> OffscreenFrame {
         materials: BTreeMap::from([(
             MaterialId(1),
             Material {
+                revision: 0,
                 shader: Some(SHADER),
                 keywords: Vec::new(),
                 properties: PropertyLayer::default(),

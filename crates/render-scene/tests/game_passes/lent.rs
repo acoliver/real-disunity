@@ -4,9 +4,8 @@
 use super::common::{self, texture_binding};
 use super::fixture::{Rig, SIZE, quad_scene};
 use std::sync::{Arc, Mutex};
-use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_plan::{
-    MeshHandle, RenderScene, SceneAppend, SceneSpecularConvention, TextureHandle,
+    MeshHandle, RenderScene, SceneAppend, SceneReplacements, SceneSpecularConvention, TextureHandle,
 };
 use worldrunner_render_post::{
     BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
@@ -29,7 +28,7 @@ use worldrunner_render_scene::{
         FrameWaterNormalError, GameBuild, GameFeatureFactory, GamePassSpec, GamePasses,
         GameResources, GameTargets, PassTarget, TargetDeclaration, TargetExtent,
     },
-    draw::{PreparedAppend, PreparedMeshReplacement},
+    draw::{PreparedAppend, PreparedReplacements},
     wgpu,
 };
 
@@ -120,6 +119,8 @@ pub(super) struct Seen {
     pub(super) refusals: Vec<FrameSceneMeshError>,
     /// Per frame and body, whether the lent water normal map is the resident texture.
     pub(super) water: Vec<Result<bool, FrameWaterNormalError>>,
+    /// The default view the scene view cache lent for body 0 in each frame.
+    pub(super) water_normal_views: Vec<Result<wgpu::TextureView, FrameWaterNormalError>>,
     pub(super) lent: Vec<String>,
     /// What a depth-prefix feature was answered for a terrain material array.
     pub(super) terrain: Vec<String>,
@@ -245,10 +246,6 @@ impl GameFeatureFactory for LentGame {
         ]
     }
 
-    fn resource_budget(&self) -> AllocationBudget {
-        AllocationBudget(1 << 20)
-    }
-
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
         KEPT.with_borrow_mut(|kept| {
             kept.meshes = Some(context.scene_meshes.clone());
@@ -268,6 +265,9 @@ impl GameFeatureFactory for LentGame {
             point,
             seen: self.seen.clone(),
             draw: parking_lot::RwLock::new(None),
+            normal_cache: std::sync::Mutex::new(
+                worldrunner_render_scene::compositor::SceneViewCache::default(),
+            ),
         }))))
     }
 }
@@ -283,6 +283,7 @@ struct Parts {
     point: worldrunner_render_scene::compositor::GameSampler,
     seen: Shared,
     draw: parking_lot::RwLock<Option<PreparedProgramDraw>>,
+    normal_cache: std::sync::Mutex<worldrunner_render_scene::compositor::SceneViewCache>,
 }
 
 #[derive(Clone)]
@@ -425,6 +426,14 @@ impl Game {
             })
             .collect::<Vec<_>>();
         parts.seen.lock().unwrap().water.extend(found);
+        let mut cache = parts.normal_cache.lock().unwrap();
+        let view = cache
+            .water_normal(&textures, 0, semantic("lent.water"))
+            .map(|lent| match lent.resource {
+                ImportedResource::Texture(texture) => texture.view,
+                _ => panic!("a texture import"),
+            });
+        parts.seen.lock().unwrap().water_normal_views.push(view);
         Ok(())
     }
 
@@ -584,14 +593,21 @@ fn the_lent_meshes_change_snapshot_on_append_and_replacement_and_refuse_by_type(
         )
         .unwrap();
     rig.render().unwrap();
-    let replacement = PreparedMeshReplacement::new(
-        &scene,
-        MeshHandle::from_raw(0),
-        &scene.geometry().meshes()[0],
-    )
-    .unwrap();
+    let replacements = SceneReplacements {
+        meshes: vec![(
+            MeshHandle::from_raw(0),
+            scene.geometry().meshes()[0].clone(),
+        )],
+        ..SceneReplacements::default()
+    };
+    let prepared = PreparedReplacements::new(&scene, &replacements).unwrap();
     rig.gpu
-        .replace_mesh_prepared(rig.context.device(), replacement)
+        .replace_resources_prepared(
+            rig.context.device(),
+            rig.context.submission(),
+            &rig.pipelines,
+            &prepared,
+        )
         .unwrap();
     rig.render().unwrap();
 

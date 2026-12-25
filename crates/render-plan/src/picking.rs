@@ -1,6 +1,11 @@
 //! CPU queries against resident, undeformed LOD-zero triangle geometry.
-use crate::{RenderScene, SceneMeshLod, SceneObject, SceneTransform};
+mod index;
+
+pub use index::{PickIndex, PickWork};
+
+use crate::{RenderScene, SceneMaterial, SceneMesh, SceneMeshLod, SceneObject, SceneTransform};
 use glam::{DVec3, Mat4, Vec3};
+use std::sync::Arc;
 use worldrunner_camera::ScreenRay;
 
 /// Caller-selected identity. Retained initial objects use IDs `0..object_count`.
@@ -19,7 +24,24 @@ pub struct PickHit {
     pub barycentric: [f64; 3],
 }
 
+/// The mesh and material tables a pick reads, shared with the scene they came from. Holding
+/// them keeps no texture alive.
+#[derive(Clone, Debug)]
+pub struct PickTables {
+    meshes: Arc<Vec<SceneMesh>>,
+    materials: Arc<Vec<SceneMaterial>>,
+}
+
 impl RenderScene {
+    /// The tables picks against this scene read.
+    #[must_use]
+    pub fn pick_tables(&self) -> PickTables {
+        PickTables {
+            meshes: self.geometry().shared_meshes(),
+            materials: self.resources().shared_materials(),
+        }
+    }
+
     /// Picks resident LOD-zero triangles using scene-space metres, without GPU work.
     /// Objects need unique IDs, validated transforms and handles into this scene's
     /// resource tables. Filtering precedes bounds tests. Exact ties choose the lowest `ObjectId`,
@@ -32,17 +54,30 @@ impl RenderScene {
         &self,
         ray: ScreenRay,
         objects: impl IntoIterator<Item = (ObjectId, SceneObject)>,
+        include: impl FnMut(ObjectId) -> bool,
+    ) -> Option<PickHit> {
+        self.pick_tables().pick(ray, objects, include)
+    }
+}
+
+impl PickTables {
+    /// Whether both are the same allocations, so an index built from one serves the other.
+    #[must_use]
+    pub fn shares_tables(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.meshes, &other.meshes) && Arc::ptr_eq(&self.materials, &other.materials)
+    }
+
+    fn pick(
+        &self,
+        ray: ScreenRay,
+        objects: impl IntoIterator<Item = (ObjectId, SceneObject)>,
         mut include: impl FnMut(ObjectId) -> bool,
     ) -> Option<PickHit> {
-        let origin = ray.origin_meters.as_dvec3();
-        let direction = ray.direction.as_dvec3().try_normalize()?;
-        if !origin.is_finite() || !direction.is_finite() {
-            return None;
-        }
+        let ray = unit_ray(ray)?;
         let mut nearest = None;
         for (id, object) in objects {
             if include(id) {
-                self.pick_object(Ray { origin, direction }, id, object, &mut nearest);
+                self.pick_object(ray, id, object, &mut nearest);
             }
         }
         nearest
@@ -55,7 +90,16 @@ impl RenderScene {
         object: SceneObject,
         nearest: &mut Option<PickHit>,
     ) {
-        let lod = &self.geometry().meshes()[object.mesh().raw() as usize].lods()[0];
+        let (minimum, maximum) = self.world_bounds(object);
+        if ray_bounds_entry(ray, minimum, maximum).is_some() {
+            self.pick_triangles(ray, id, object, nearest);
+        }
+    }
+
+    /// World AABB of the placement's LOD-zero bounds. The per-placement query and the
+    /// `PickIndex` both take their bounds from here, so they reject the same rays.
+    pub(crate) fn world_bounds(&self, object: SceneObject) -> (DVec3, DVec3) {
+        let lod = &self.meshes[object.mesh().raw() as usize].lods()[0];
         let model = model_matrix(object.transform()).as_dmat4();
         let (minimum, maximum) = lod.bounds_meters();
         let center = model.transform_point3((minimum + maximum) * 0.5);
@@ -66,9 +110,18 @@ impl RenderScene {
             model.z_axis.truncate(),
         ];
         let extent = axes[0].abs() * extent.x + axes[1].abs() * extent.y + axes[2].abs() * extent.z;
-        if !intersects_bounds(ray, center - extent, center + extent) {
-            return;
-        }
+        (center - extent, center + extent)
+    }
+
+    fn pick_triangles(
+        &self,
+        ray: Ray,
+        id: ObjectId,
+        object: SceneObject,
+        nearest: &mut Option<PickHit>,
+    ) {
+        let lod = &self.meshes[object.mesh().raw() as usize].lods()[0];
+        let model = model_matrix(object.transform()).as_dmat4();
         // The rasterizer reverses its front-face convention for a mirror. Inverse-
         // transforming the ray cancels the same reversal, so local winding is authoritative.
         let inverse = model.inverse();
@@ -111,7 +164,7 @@ impl RenderScene {
             }
             slots[*material_slot].material()
         });
-        self.resources().materials()[handle.raw() as usize].double_sided()
+        self.materials[handle.raw() as usize].double_sided()
     }
 }
 
@@ -123,6 +176,13 @@ struct Ray {
     direction: DVec3,
 }
 
+/// Normalizes the caller's ray; nonfinite or zero-length rays have no pick.
+fn unit_ray(ray: ScreenRay) -> Option<Ray> {
+    let origin = ray.origin_meters.as_dvec3();
+    let direction = ray.direction.as_dvec3().try_normalize()?;
+    (origin.is_finite() && direction.is_finite()).then_some(Ray { origin, direction })
+}
+
 fn precedes(hit: PickHit, old: PickHit) -> bool {
     hit.distance_meters
         .total_cmp(&old.distance_meters)
@@ -131,13 +191,15 @@ fn precedes(hit: PickHit, old: PickHit) -> bool {
         .is_lt()
 }
 
-fn intersects_bounds(ray: Ray, minimum: DVec3, maximum: DVec3) -> bool {
+/// Ray parameter at which the ray enters the box, or `None` when it misses. Starts at zero
+/// for an origin inside the box.
+fn ray_bounds_entry(ray: Ray, minimum: DVec3, maximum: DVec3) -> Option<f64> {
     let mut near = 0.0_f64;
     let mut far = f64::INFINITY;
     for axis in 0..3 {
         if ray.direction[axis] == 0.0 {
             if ray.origin[axis] < minimum[axis] || ray.origin[axis] > maximum[axis] {
-                return false;
+                return None;
             }
         } else {
             let a = (minimum[axis] - ray.origin[axis]) / ray.direction[axis];
@@ -146,7 +208,7 @@ fn intersects_bounds(ray: Ray, minimum: DVec3, maximum: DVec3) -> bool {
             far = far.min(a.max(b));
         }
     }
-    near <= far
+    (near <= far).then_some(near)
 }
 
 fn intersect_triangle(

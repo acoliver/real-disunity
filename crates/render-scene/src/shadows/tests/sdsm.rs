@@ -1,5 +1,6 @@
 mod depth_reuse;
 mod game_targets;
+pub(super) use game_targets::route_writer;
 mod gaps;
 mod history;
 mod ssr;
@@ -541,4 +542,74 @@ fn screen_source() -> RenderScene {
         effects: Some(effects),
     })
     .unwrap()
+}
+
+/// A same-frame depth-fitted capture of a scene with SSAO, stock water, enabled reflections and
+/// terrain, through a renderer whose game draws all three stock surfaces itself. The capture
+/// contract must name only what the frame still writes once the stock resources are gone.
+#[test]
+fn gpu_sdsm_capture_with_game_replacing_water_reflections_and_terrain() {
+    use crate::compositor::StockReplacement;
+    use crate::shadows::sdsm::{AdoptionPolicy, SdsmSettings};
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let base = super::terrain::terrain_scene(&scene(&[[0, 0, 1000]], 600_000, None), true, false);
+    let mut parts = fixture::effects_parts(600_000);
+    parts.ssao = Some(crate::ssr::neutral_ao());
+    parts.water = Some(unsupported_water_body());
+    let effects = SceneEffects::new(parts)
+        .unwrap()
+        .with_ssr(SceneSsr {
+            enabled: true,
+            ..Default::default()
+        })
+        .unwrap();
+    let source = RenderScene::new(SceneParts {
+        resources: base.resources().clone(),
+        geometry: base.geometry().clone(),
+        terrain: base.terrain().cloned(),
+        effects: Some(effects),
+    })
+    .unwrap();
+    let view = view();
+    let replaces = StockReplacement::TERRAIN_SURFACE
+        .union(StockReplacement::WATER)
+        .union(StockReplacement::REFLECTIONS);
+    let mut frame = super::shadowed_capture::frame_declaring(&context, &source, &view, replaces);
+    let mut renderer = shadowed_hdr(&context, &source, settings()).unwrap();
+    renderer
+        .set_depth_fitting(
+            &context,
+            Some(SdsmSettings {
+                policy: AdoptionPolicy::SameFrameCapture,
+                range: policy(),
+            }),
+        )
+        .unwrap();
+    let color = AttachmentView::new(
+        ResourceRef::new("scene color"),
+        frame.targets().scene().texture(),
+    )
+    .unwrap();
+    let depth = AttachmentView::new(
+        ResourceRef::new("scene depth"),
+        frame.targets().depth().texture(),
+    )
+    .unwrap();
+    let fitted = renderer.render_depth_fitted_host(
+        &context,
+        &view,
+        crate::compositor::ColorDepth {
+            color: &color,
+            depth: &depth,
+        },
+        crate::shadows::sdsm::HostFrame {
+            source_frame: Some(0),
+            same_frame_capture: true,
+            terms: &[],
+        },
+        &mut frame,
+    );
+    let fitted = fitted.expect("depth-fitted capture with replaced stock surfaces");
+    assert_eq!(fitted.fit.unwrap().source_frame, 0);
 }

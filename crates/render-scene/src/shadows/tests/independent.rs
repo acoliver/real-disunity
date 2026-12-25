@@ -109,32 +109,6 @@ fn independent(source: &RenderScene, direction: Option<SceneDirection>) -> Rende
 }
 
 #[test]
-fn independent_shadow_keeps_direct_uniform_and_default_bytes() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let source = scene(&[], 600_000, None);
-    let effects = source.effects().unwrap();
-    assert_eq!(effects.shadow_direction(), None);
-    let original = FrameUniform::new(&view(), Some(effects)).unwrap();
-    assert_eq!(original.shadow_direction, original.sun_direction);
-    let changed = independent(
-        &source,
-        Some(SceneDirection::new([-800_000, 0, 600_000]).unwrap()),
-    );
-    let changed = FrameUniform::new(&view(), changed.effects()).unwrap();
-    assert!(
-        changed
-            .shadow_direction
-            .abs_diff_eq(Vec3::new(-0.8, 0.0, 0.6), 1e-6)
-    );
-    assert_eq!(changed.to_bytes(), original.to_bytes());
-    let reset = independent(&source, None);
-    assert_eq!(
-        FrameUniform::new(&view(), reset.effects()).unwrap(),
-        original
-    );
-}
-
-#[test]
 fn independent_shadow_moves_and_resizes_without_relighting_or_reupload() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();

@@ -1,7 +1,7 @@
 //! The resident scene textures a game's passes sample: the textures the stock renderer uploaded
 //! for the scene the frame draws, lent by scene texture handle so a game never uploads a copy.
 use super::lent::{FrameInputError, Lent};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use worldrunner_render_plan::TextureHandle;
 use worldrunner_render_program::binding::EngineSemantic;
 use worldrunner_render_program::runtime::Import;
@@ -64,16 +64,26 @@ impl FrameSceneTextures {
         semantic: EngineSemantic,
         body: usize,
     ) -> Result<Import, FrameWaterNormalError> {
+        let handle = self.water_normal_handle(body)?;
+        Ok(self.import(semantic, handle)?)
+    }
+
+    /// The resident handle of installed water body `body`'s normal map.
+    ///
+    /// # Errors
+    /// As [`Self::water_normal_map`].
+    pub fn water_normal_handle(&self, body: usize) -> Result<TextureHandle, FrameWaterNormalError> {
         let bodies = self.water_normals.len();
         if bodies == 0 {
             return Err(FrameWaterNormalError::NoWater);
         }
-        let handle = self
-            .water_normals
-            .get(body)
-            .ok_or(FrameWaterNormalError::UnknownBody { body, bodies })?
-            .ok_or(FrameWaterNormalError::NoNormalMap { body })?;
-        Ok(self.import(semantic, handle)?)
+        let Some(handle) = self.water_normals.get(body) else {
+            return Err(FrameWaterNormalError::UnknownBody { body, bodies });
+        };
+        handle
+            .as_ref()
+            .copied()
+            .ok_or(FrameWaterNormalError::NoNormalMap { body })
     }
 
     /// Textures in the resident table.
@@ -172,6 +182,74 @@ impl FrameSceneTexturesHandle {
     pub(crate) fn publish(&self, textures: impl FnOnce() -> FrameSceneTextures) {
         self.0.publish_with(textures);
     }
+
+    pub(crate) fn empty(&self) {
+        self.0.empty();
+    }
+}
+
+/// A cache of the default views of installed water bodies' normal maps, keyed by the
+/// texture table, the resolved handle and the body. The view is reused while the table,
+/// handle and body stay the same, and invalidated on any change, so a replacement at the
+/// same handle or a remapped body rebinds on the next frame.
+#[derive(Default)]
+pub struct SceneViewCache {
+    entry: Option<CachedNormal>,
+}
+
+struct CachedNormal {
+    table: Weak<[wgpu::Texture]>,
+    handle: TextureHandle,
+    body: usize,
+    view: wgpu::TextureView,
+}
+
+impl SceneViewCache {
+    /// The normal map of installed water body `body`, for the binding sourced from
+    /// `semantic`, through a default view the cache reuses while the texture table, the
+    /// resolved handle and the body stay the same. The semantic is reapplied on every
+    /// call, so a cached view still binds the current frame's binding.
+    ///
+    /// # Errors
+    /// As [`FrameSceneTextures::water_normal_map`].
+    pub fn water_normal(
+        &mut self,
+        textures: &FrameSceneTextures,
+        body: usize,
+        semantic: EngineSemantic,
+    ) -> Result<Import, FrameWaterNormalError> {
+        let handle = match textures.water_normal_handle(body) {
+            Ok(handle) => handle,
+            Err(error) => {
+                self.entry = None;
+                return Err(error);
+            }
+        };
+        if let Some(cached) = &self.entry
+            && cached
+                .table
+                .upgrade()
+                .is_some_and(|table| Arc::ptr_eq(&table, &textures.textures))
+            && cached.handle == handle
+            && cached.body == body
+        {
+            return Ok(Import::texture(
+                semantic,
+                textures.texture(handle)?.clone(),
+                cached.view.clone(),
+            ));
+        }
+        self.entry = None;
+        let texture = textures.texture(handle)?;
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.entry = Some(CachedNormal {
+            table: Arc::downgrade(&textures.textures),
+            handle,
+            body,
+            view: view.clone(),
+        });
+        Ok(Import::texture(semantic, texture.clone(), view))
+    }
 }
 
 impl From<FrameSceneTextureError> for worldrunner_render_post::FrameError {
@@ -184,6 +262,15 @@ impl From<FrameSceneTextureError> for worldrunner_render_post::FrameError {
 }
 
 impl crate::compositor::FrameRenderer {
+    /// Drops snapshots that can retain texture or mesh storage replaced between frames.
+    pub(crate) fn empty_replaced_scene_lends(&self) {
+        self.game_textures.empty();
+        self.game.meshes.empty();
+        if let Some(engine) = &self.game.engine {
+            engine.empty_scene();
+        }
+    }
+
     /// Lends `gpu`'s resident textures and meshes to the game's features, when there are any.
     /// Every route calls it before features prepare, and the depth prefix calls it before its
     /// game passes.
@@ -218,7 +305,7 @@ impl crate::compositor::FrameRenderer {
 
 #[cfg(test)]
 mod tests {
-    use super::{FrameSceneTextureError, FrameSceneTextures};
+    use super::{FrameSceneTextureError, FrameSceneTextures, SceneViewCache};
     use crate::device::GpuContext;
     use crate::test_support::SceneTestSession;
     use worldrunner_render_plan::TextureHandle;
@@ -275,5 +362,53 @@ mod tests {
                 resident: 2
             })
         );
+    }
+
+    #[test]
+    fn view_cache_does_not_retain_a_retired_scene_table() {
+        let _session = SceneTestSession::acquire();
+        let context =
+            GpuContext::shared_for_test_with_features(wgpu::Features::empty()).expect("a test GPU");
+        let mut cache = SceneViewCache::default();
+        let table = std::sync::Arc::new([texture(&context, wgpu::TextureDimension::D2)]);
+        let weak = std::sync::Arc::downgrade(&table);
+        let textures = FrameSceneTextures::new(
+            table.clone(),
+            std::sync::Arc::from([Some(TextureHandle::from_raw(0))]),
+        );
+        cache
+            .water_normal(&textures, 0, EngineSemantic::named("normal"))
+            .unwrap();
+        drop(textures);
+        drop(table);
+        assert!(
+            weak.upgrade().is_none(),
+            "the cache must not pin retired textures"
+        );
+    }
+
+    #[test]
+    fn failed_scene_replacement_discards_the_previous_normal_view() {
+        let _session = SceneTestSession::acquire();
+        let context =
+            GpuContext::shared_for_test_with_features(wgpu::Features::empty()).expect("a test GPU");
+        let valid = FrameSceneTextures::new(
+            [texture(&context, wgpu::TextureDimension::D2)].into(),
+            [Some(TextureHandle::from_raw(0))].into(),
+        );
+        let missing = FrameSceneTextures::new(
+            [texture(&context, wgpu::TextureDimension::D2)].into(),
+            super::Arc::from([]),
+        );
+        let mut cache = SceneViewCache::default();
+        cache
+            .water_normal(&valid, 0, EngineSemantic::named("normal"))
+            .unwrap();
+        assert!(
+            cache
+                .water_normal(&missing, 0, EngineSemantic::named("normal"))
+                .is_err()
+        );
+        assert!(cache.entry.is_none());
     }
 }

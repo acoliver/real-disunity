@@ -1,10 +1,9 @@
 #[cfg(test)]
 mod tests;
 
-use super::{RenderScene, RetainedHost, ViewerError, ViewerOptions, capture, readiness};
+use super::{RenderScene, RetainedHost, ViewerError, ViewerOptions, readiness};
 use crate::scene_content::validate_scene_content;
 use crate::{FrameSettings, InitialContext, SceneContent, SceneStartCamera};
-use std::sync::Arc;
 
 pub(super) type Supplier =
     Box<dyn FnOnce(InitialContext<'_>) -> Result<SceneContent, String> + Send>;
@@ -47,29 +46,45 @@ impl RetainedHost {
         supplier: Option<Supplier>,
     ) -> Self {
         let mut host = Self {
+            accepted_generation: initial_readiness(scene.as_ref(), &options).accepted,
+            queued: std::collections::VecDeque::new(),
+            staged_preparations: std::collections::VecDeque::new(),
+            changed_inputs: super::render_host::ChangedInputs::default(),
+            statistics: None,
+            capture_events: std::collections::VecDeque::new(),
+            capture_counts: super::capture::CaptureCounts::default(),
+            remote: None,
+            remote_flight: None,
+            finished_frames: std::collections::VecDeque::new(),
+            remote_failure: None,
+            #[cfg(test)]
+            preparation_hook: None,
+            collect_pending: None,
+            submitted_sample: None,
+            capture_pool,
+            light_diagnostics: super::light_diagnostics::LightDiagnosticsState::default(),
+            gpu_timing: super::timing::GpuTimings::new(options.gpu_timing),
+            first_drawable_request: None,
+            offscreen_offer: super::OffscreenSlot::default(),
+            drawable_events: super::render_host::DrawableEvents::default(),
+            replacement_events: std::collections::VecDeque::new(),
+            published: readiness::Publication::of(&initial_readiness(scene.as_ref(), &options)),
+            refused_settings: None,
+            refusal_shown: None,
+            refusal_applied: 0,
             clipboard: super::clipboard::HostClipboard::default(),
             accessibility: super::accessibility::Accessibility::default(),
             picking: super::picking::Picking::default(),
             work: super::work::WorkServices::default(),
             timers: super::timers::Timers::default(),
             audio: super::AudioService::default(),
-            statistics: None,
-            gpu_timing: super::timing::GpuTimings::new(options.gpu_timing),
-            light_diagnostics: super::light_diagnostics::LightDiagnosticsState::default(),
-            captures: capture::Captures::default(),
-            first_drawable_generation: None,
-            first_drawable_events: std::collections::VecDeque::new(),
-            capture_pool,
-            offscreen: super::offscreen_slot::OffscreenSlot::default(),
-            game_screen: None,
-            world_procedural: None,
-            ui_layers: None,
-            ui_targets: Vec::new(),
-            readiness: initial_readiness(scene.as_ref(), &options),
+            render: initial_render(capture_pool, &options, scene.as_ref()),
             initial_scene: scene.clone(),
             scene,
+            preparation_limit: 64,
             initial_content: supplier,
             objects: super::BTreeMap::new(),
+            visible: super::BTreeMap::new(),
             objects_stale: false,
             decals: super::BTreeMap::new(),
             input_state: super::input::InputState::default(),
@@ -82,13 +97,14 @@ impl RetainedHost {
             #[cfg(test)]
             texture_tier_memory_override: None,
         };
-        if let Some(scene) = &host.scene {
-            host.derive_maps(Arc::new(scene.clone()));
+        if let Some(scene) = host.scene.clone() {
+            host.derive_maps(&scene);
         }
         host
     }
 
-    pub(super) fn derive_maps(&mut self, scene: Arc<RenderScene>) {
+    pub(super) fn derive_maps(&mut self, scene: &RenderScene) {
+        self.visible.clear();
         self.objects = scene
             .geometry()
             .objects()
@@ -104,7 +120,7 @@ impl RetainedHost {
             .enumerate()
             .map(|(index, decal)| (index as u64, decal))
             .collect();
-        self.picking.initialize(scene, &self.objects);
+        self.picking.initialize(scene.pick_tables(), &self.objects);
     }
 
     pub(crate) fn resolve_initial_content(
@@ -124,9 +140,13 @@ impl RetainedHost {
                 self.initial_scene = Some(bundle.scene);
                 let candidate = candidate?;
                 self.options = candidate.options;
+                let options = self.options.clone();
                 self.capture_pool = candidate.capture_pool;
-                self.captures
-                    .resolve_frame(&self.options, self.capture_pool)?;
+                let render = self.lent();
+                render.capture_pool = candidate.capture_pool;
+                render
+                    .captures
+                    .resolve_frame(&options, candidate.capture_pool)?;
             }
             return Ok(());
         }
@@ -137,15 +157,17 @@ impl RetainedHost {
         let bundle = supplier(context).map_err(ViewerError::InitialContent)?;
         let candidate = validate_scene_content(self.options.clone(), &bundle)?;
         let scene = candidate.scene_override.unwrap_or(bundle.scene);
-        self.readiness = initial_readiness(Some(&scene), &candidate.options);
+        self.lent().readiness = initial_readiness(Some(&scene), &candidate.options);
+        self.published = readiness::Publication::of(&self.lent().readiness);
         self.options = candidate.options;
+        self.lent().capture_pool = candidate.capture_pool;
         self.capture_pool = candidate.capture_pool;
         self.validate_initial_captures()?;
         self.size = context.surface_extent;
         self.input_state.surface_extent = Some(context.surface_extent);
         self.initial_scene = Some(scene.clone());
         self.scene = Some(scene.clone());
-        self.derive_maps(Arc::new(scene));
+        self.derive_maps(&scene);
         Ok(())
     }
 
@@ -186,15 +208,29 @@ fn concrete_content(
     }
 }
 
-fn initial_readiness(scene: Option<&RenderScene>, options: &ViewerOptions) -> readiness::Readiness {
+fn initial_render(
+    capture_pool: u64,
+    options: &ViewerOptions,
+    scene: Option<&RenderScene>,
+) -> super::RenderHost {
+    super::RenderHost::new(
+        capture_pool,
+        options,
+        initial_readiness(scene, options),
+        scene.is_some(),
+    )
+}
+
+pub(super) fn initial_readiness(
+    scene: Option<&RenderScene>,
+    options: &ViewerOptions,
+) -> readiness::Readiness {
     readiness::Readiness {
         queue: std::collections::VecDeque::new(),
-        limit: 64,
         accepted: 0,
         ready: 0,
         published: 0,
         metadata: readiness::SceneReadiness::new(scene, options),
-        refused_settings: None,
         replacement_events: std::collections::VecDeque::new(),
         overlay: None,
         page_wait: false,
@@ -203,7 +239,5 @@ fn initial_readiness(scene: Option<&RenderScene>, options: &ViewerOptions) -> re
         world_view: None,
         shadow_policy: None,
         camera_history: super::camera::CameraHistory::default(),
-        #[cfg(test)]
-        preparation_hook: None,
     }
 }

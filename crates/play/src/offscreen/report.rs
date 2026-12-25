@@ -22,6 +22,15 @@ pub struct Reclaimed {
     pub targets: usize,
     /// Their bytes, as the budget counted them.
     pub bytes: u64,
+    /// Textures and meshes uploaded again after an earlier reclaim gave them back, and their
+    /// bytes as the budget counted them when they were given back. A fresh identity, or one
+    /// nothing names again, is not counted.
+    pub reuploaded_textures: usize,
+    pub reuploaded_meshes: usize,
+    pub reuploaded_bytes: u64,
+    /// The reclaims that waited for the GPU to finish with what they gave back. A reclaim that
+    /// takes only what the GPU has already finished is not counted.
+    pub waits: usize,
 }
 
 impl Reclaimed {
@@ -31,6 +40,29 @@ impl Reclaimed {
         self.meshes += other.meshes;
         self.targets += other.targets;
         self.bytes += other.bytes;
+        self.reuploaded_textures += other.reuploaded_textures;
+        self.reuploaded_meshes += other.reuploaded_meshes;
+        self.reuploaded_bytes += other.reuploaded_bytes;
+        self.waits += other.waits;
+    }
+
+    /// The counts as the report's line about storage given back: what went, what came back
+    /// again, and how many reclaims waited for the GPU.
+    #[must_use]
+    pub fn line(&self) -> String {
+        format!(
+            "given back to make room: {} textures, {} render textures, {} meshes, {} bytes; \
+             uploaded again after being given back: {} textures, {} meshes, {} bytes; \
+             reclaims that waited for the GPU: {}",
+            self.textures,
+            self.targets,
+            self.meshes,
+            self.bytes,
+            self.reuploaded_textures,
+            self.reuploaded_meshes,
+            self.reuploaded_bytes,
+            self.waits
+        )
     }
 }
 
@@ -39,10 +71,45 @@ impl Reclaimed {
 pub struct Report {
     #[cfg(test)]
     pub(crate) material_rebuilds: usize,
-    #[cfg(test)]
+    /// The renderer slot lists mapped from scratch, not taken from the drain's cache.
     pub(crate) renderer_mappings: usize,
+    /// The reused renderers whose slot lists were checked slot by slot against the materials they
+    /// map to.
+    pub(crate) slot_checks: usize,
+    /// The reused renderers that kept their slot lists because the materials and the available
+    /// shaders are those of the update before.
+    pub(crate) slots_kept: usize,
+    /// The renderers of the frame mapped from their views, not reused from the update before.
+    /// The `remap_*` counts below split it by why; they sum to it.
+    pub(crate) renderer_remaps: usize,
+    /// The renderers reused from the update before with at most their placement recomputed.
+    pub(crate) renderers_reused: usize,
+    /// Remapped because the cache had no entry for the renderer: the first update, a cache
+    /// dropped for a changed renderer count, or the renderer was skipped last time.
+    pub(crate) remap_new: usize,
+    /// Remapped because the view changed apart from its placement.
+    pub(crate) remap_view: usize,
+    /// Remapped because the mesh the view names resolves to another mesh or none.
+    pub(crate) remap_mesh: usize,
+    /// Remapped because the material slots map to other materials.
+    pub(crate) remap_slots: usize,
+    /// Remapped because the textures its blocks name read differently.
+    pub(crate) remap_readings: usize,
+    /// 1 when the renderer cache was dropped because the snapshot's renderer count changed, and
+    /// the counts it was kept for and was asked for.
+    pub(crate) renderer_cache_dropped: usize,
+    pub(crate) renderer_cache_prev: usize,
+    pub(crate) renderer_cache_now: usize,
+    pub(crate) main_light_picks: usize,
+    /// The main-light agreements of the cameras worked out, not taken from the memo.
+    pub(crate) agreements: usize,
+    /// The per-draw layers of renderers built, not reused from the update before.
+    pub(crate) per_draw_builds: usize,
     #[cfg(test)]
     pub(crate) mesh_resolutions: usize,
+    /// The renderer entries the frame held that a mapping put another in place of.
+    #[cfg(test)]
+    pub(crate) renderer_entries_replaced: usize,
     #[cfg(test)]
     pub(crate) global_work: [usize; 2],
     /// The records the world listed.

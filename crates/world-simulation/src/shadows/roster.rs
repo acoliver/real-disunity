@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use glam::Vec3;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -46,8 +44,14 @@ pub(crate) struct ShadowRoster {
     slots: Vec<Slot>,
     owners: FxHashMap<ObjectHandle, Vec<usize>>,
     meshes: FxHashMap<u64, FxHashSet<usize>>,
-    casters: BTreeMap<usize, ShadowCaster>,
+    /// Each slot's caster with the slot's id, in roster order. The full output walks this
+    /// contiguously instead of a tree of indices plus each slot.
+    casters: Vec<Option<(u64, ShadowCaster)>>,
     roots: FxHashSet<ObjectHandle>,
+    /// Every caster owner and its ancestors. A changed object outside this set has no caster in
+    /// its subtree. Reparenting can add ancestors; [`Self::sync`] adds them, and the set may keep
+    /// objects that no longer lead to a caster.
+    ancestry: FxHashSet<ObjectHandle>,
     dirty: FxHashMap<usize, bool>,
     needs_index: bool,
     needs_output: bool,
@@ -120,12 +124,15 @@ impl ShadowRoster {
 
     fn index(&mut self, world: &World) {
         self.owners.clear();
+        self.ancestry.clear();
         self.meshes.clear();
         self.casters.clear();
+        self.casters.resize(self.slots.len(), None);
         self.dirty.clear();
         for (index, slot) in self.slots.iter().enumerate() {
             if let Ok(component) = world.component(slot.source.renderer) {
                 self.owners.entry(component.object).or_default().push(index);
+                add_chain(&mut self.ancestry, world, component.object);
                 mark(&mut self.dirty, index, false);
             }
         }
@@ -138,7 +145,18 @@ impl ShadowRoster {
             self.index(world);
         }
         if !self.roots.is_empty() {
-            let roots: Vec<_> = self.roots.drain().collect();
+            let ancestry = &self.ancestry;
+            let roots: Vec<_> = self
+                .roots
+                .drain()
+                .filter(|root| ancestry.contains(root))
+                .collect();
+            // A changed root may have been reparented under objects not yet in the set.
+            for &root in &roots {
+                add_chain(&mut self.ancestry, world, root);
+            }
+            #[cfg(test)]
+            super::gather::ROOT_WALKS.with(|count| count.set(count.get() + roots.len()));
             for owner in world.descendants(&roots).into_iter().chain(roots) {
                 self.mark_owner(owner, true);
             }
@@ -154,6 +172,7 @@ impl ShadowRoster {
         #[cfg(test)]
         super::gather::CASTER_WALKS.with(|count| count.set(count.get() + 1));
         let slot = &mut self.slots[index];
+        let id = slot.id;
         if pose {
             slot.bounds = None;
         }
@@ -170,13 +189,12 @@ impl ShadowRoster {
         let caster = world.shadow_caster(slot.source, |owner, shape| {
             slot.current_bounds(world, owner, shape)
         });
-        match caster {
-            Some(caster) => {
-                let old = self.casters.insert(index, caster);
-                self.needs_output |= old.is_none_or(|old| !same_caster(old, caster));
-            }
-            None => self.needs_output |= self.casters.remove(&index).is_some(),
-        }
+        let old = std::mem::replace(&mut self.casters[index], caster.map(|caster| (id, caster)));
+        self.needs_output |= match (old, caster) {
+            (Some((_, old)), Some(caster)) => !same_caster(old, caster),
+            (None, None) => false,
+            _ => true,
+        };
     }
 }
 
@@ -186,6 +204,19 @@ fn unlink_mesh(meshes: &mut FxHashMap<u64, FxHashSet<usize>>, mesh: u64, index: 
         if entry.get().is_empty() {
             entry.remove();
         }
+    }
+}
+
+/// Adds `object` and its ancestors, stopping at the first one already present: the set holds
+/// every ancestor of each member.
+fn add_chain(ancestry: &mut FxHashSet<ObjectHandle>, world: &World, object: ObjectHandle) {
+    let mut node = world.parent(object).ok().flatten();
+    ancestry.insert(object);
+    while let Some(object) = node {
+        if !ancestry.insert(object) {
+            break;
+        }
+        node = world.parent(object).ok().flatten();
     }
 }
 
@@ -229,8 +260,8 @@ impl World {
             let emit = replace || std::mem::take(&mut roster.needs_output);
             if emit {
                 roster.needs_output = false;
-                for (&index, &caster) in &roster.casters {
-                    roster.needs_output |= !visit(roster.slots[index].id, caster);
+                for &(id, caster) in roster.casters.iter().flatten() {
+                    roster.needs_output |= !visit(id, caster);
                 }
             }
             emit

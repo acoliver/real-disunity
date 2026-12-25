@@ -20,6 +20,7 @@ fn specular_intensity_matches_closed_form_single_sample_without_changing_cube() 
             .prepare(device, |encoder, _| {
                 maps = Some(encode(
                     device,
+                    context.submission().census(),
                     encoder,
                     &source,
                     settings,
@@ -78,6 +79,7 @@ fn prefilter_uses_source_mip_footprints_but_mirror_keeps_mip_zero() {
         .prepare(device, |encoder, _| {
             maps = Some(encode(
                 device,
+                context.submission().census(),
                 encoder,
                 &source,
                 settings(),
@@ -153,6 +155,7 @@ fn cancellation_does_not_publish_environment_resources() {
         .prepare(device, |encoder, _| {
             maps = Some(encode(
                 device,
+                context.submission().census(),
                 encoder,
                 &source,
                 settings(),
@@ -171,6 +174,7 @@ fn cancellation_does_not_publish_environment_resources() {
         .prepare(device, |encoder, _| {
             maps = Some(encode(
                 device,
+                context.submission().census(),
                 encoder,
                 &source,
                 settings(),
@@ -421,6 +425,7 @@ fn encode_rejects_an_under_budget_environment_job() {
             assert!(matches!(
                 encode(
                     device,
+                    context.submission().census(),
                     encoder,
                     &source,
                     settings(),
@@ -465,6 +470,7 @@ fn selected_environment_conventions_match_reference_integrals() {
                 .prepare(context.device(), |encoder, _| {
                     maps = Some(encode(
                         context.device(),
+                        context.submission().census(),
                         encoder,
                         &source,
                         settings,
@@ -500,3 +506,44 @@ mod reference;
 
 #[path = "policy_tests.rs"]
 mod policy_tests;
+
+#[test]
+fn environment_integration_parameters_count_while_the_job_lives() {
+    use worldrunner_render_gpu::census::ResourceClass;
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = crate::device::GpuContext::shared_for_test().unwrap();
+    let census = context.submission().census().clone();
+    let before = census.snapshot();
+    let device = context.device();
+    let source = source_cube(&context);
+    let mut maps = None;
+    let prepared = context
+        .submission()
+        .prepare(device, |encoder, _| {
+            maps = Some(encode(
+                device,
+                context.submission().census(),
+                encoder,
+                &source,
+                settings(),
+                AllocationBudget(1_000_000),
+            )?);
+            Ok::<_, PreparationError>(())
+        })
+        .unwrap();
+    prepared.submit().unwrap().index().unwrap();
+    let maps = maps.unwrap();
+    let snapshot = census.snapshot();
+    let jobs = settings().mip_count + 1;
+    assert_eq!(
+        snapshot.get(ResourceClass::Uniform) - before.get(ResourceClass::Uniform),
+        u64::from(jobs) * 32,
+        "each integration job counts its 32-byte uniform buffer"
+    );
+    assert!(snapshot.owners().contains(&(
+        "environment integration parameters".to_owned(),
+        u64::from(jobs) * 32
+    )));
+    drop(maps);
+    assert_eq!(census.snapshot(), before);
+}

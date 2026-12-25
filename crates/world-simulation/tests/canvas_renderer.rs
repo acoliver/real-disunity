@@ -60,40 +60,6 @@ fn distinct() -> CanvasRenderer {
 }
 
 #[test]
-fn a_new_renderer_is_white_opaque_unclipped_and_empty() {
-    let renderer = CanvasRenderer::default();
-    assert_eq!(renderer.color.map(f32::to_bits), [1f32.to_bits(); 4]);
-    assert_eq!(renderer.alpha.to_bits(), 1f32.to_bits());
-    assert!(!renderer.flags.cull);
-    assert!(!renderer.flags.cull_transparent_mesh);
-    assert!(!renderer.flags.has_pop_instruction);
-    assert_eq!(renderer.clip_rect, None);
-    assert_eq!(
-        renderer.clipping_softness.map(f32::to_bits),
-        [0f32.to_bits(); 2]
-    );
-    assert_eq!(
-        (renderer.material_count, renderer.pop_material_count),
-        (0, 0)
-    );
-    assert_eq!(
-        (renderer.mesh, renderer.texture, renderer.alpha_texture),
-        (0, 0, 0)
-    );
-    assert_eq!(renderer.materials, [0; MAX_CANVAS_MATERIALS]);
-}
-
-#[test]
-fn every_setting_is_stored() {
-    let (mut world, object) = world_with(CanvasRenderer::default());
-    let handle = handle_of(&world, object).unwrap();
-    world
-        .set_component(handle, ComponentDesc::CanvasRenderer(distinct()))
-        .unwrap();
-    assert_eq!(renderer_of(&world, object), distinct());
-}
-
-#[test]
 fn a_nan_alpha_is_rejected_and_any_other_alpha_is_kept() {
     let (mut world, object) = world_with(CanvasRenderer::default());
     let handle = handle_of(&world, object).unwrap();

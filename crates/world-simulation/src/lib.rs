@@ -9,6 +9,7 @@
 //! # Ok::<(), worldrunner_world_simulation::WorldError>(())
 //! ```
 
+pub mod animation;
 mod assets;
 pub mod audio;
 mod camera_layers;
@@ -41,7 +42,10 @@ mod journal;
 mod managed_revisions;
 mod mesh_instance;
 mod mesh_renderer;
+pub mod navigation;
 pub mod physics2d;
+#[cfg(feature = "physics3d")]
+pub mod physics3d;
 #[cfg(test)]
 mod presentation_feed_tests;
 mod presentation_revisions;
@@ -71,7 +75,7 @@ pub use mesh_renderer::{
     DrawnMaterial, MAX_RENDERER_MATERIALS, MeshFilter, MeshRenderer, RendererKind,
     RendererSwitches, SkinBinding, SkinRoot,
 };
-pub use sorting_group::SortingGroup;
+pub use sorting_group::{DrawSortKey, SortingGroup};
 mod clone;
 mod construction;
 mod fields;
@@ -130,6 +134,8 @@ pub enum ComponentError {
     InvalidMeshRenderer,
     #[error("component kind cannot be changed")]
     KindMismatch,
+    #[error("invalid animation: {0}")]
+    InvalidAnimation(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

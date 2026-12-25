@@ -17,6 +17,8 @@
 //! [`MaterialUniform`](crate::pipeline::MaterialUniform) and lent as a buffer, so there is one
 //! source of truth for its offsets.
 
+#[path = "program_bindings.rs"]
+mod bindings;
 #[path = "contour.rs"]
 mod contour;
 use std::collections::BTreeMap;
@@ -26,9 +28,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use worldrunner_render_plan::SceneBlendKind;
 
 use wgpu::{BindGroupLayout, Device, FrontFace, ShaderStages, TextureFormat};
-use worldrunner_render_program::binding::{
-    BindingAddress, ResourceBinding, ResourceKind, ResourceLayout,
-};
+use worldrunner_render_program::binding::{BindingAddress, ResourceKind, ResourceLayout};
 use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::module::{
     StageDeclarations, StageKind, StageModule, StageProgram, StageSource,
@@ -39,33 +39,14 @@ use worldrunner_render_program::runtime::{
 use worldrunner_render_program::state::{RasterState, RenderState};
 use worldrunner_render_program::variant::{FeatureId, FeatureSet};
 
+use super::game_material::GameMaterialProgram;
 use super::layout::GeometryLayout;
-use super::skin_source::{PALETTE_BINDING, skinned_source};
-use crate::pipeline::{MATERIAL_UNIFORM_BYTES, MaskCoverage, PipelineKey};
+use super::skin_source::skinned_source;
+use crate::pipeline::{MaskCoverage, PipelineKey};
 use crate::renderer::depth::DepthMode;
-use crate::skinning::PALETTE_ENTRY_BYTES;
-use crate::terrain::program::{
-    Family, Screen, declare, filtering, float, frame_bindings, object_shadow_bindings, read_only,
-};
-
-/// The engine semantics the material's bindings are filled from.
-pub(crate) mod semantic {
-    pub(crate) const MATERIAL: &str = "object.material";
-    pub(crate) const ALBEDO: &str = "object.albedo";
-    pub(crate) const NORMAL: &str = "object.normal";
-    pub(crate) const ROUGH_METAL: &str = "object.rough_metal";
-    pub(crate) const AMBIENT_OCCLUSION: &str = "object.ambient_occlusion";
-    pub(crate) const SELF_ILLUMINATION: &str = "object.self_illumination";
-    pub(crate) const SAMPLER: &str = "object.sampler";
-    pub(crate) const CONTACT_HEIGHTS: &str = "object.contact_heights";
-    pub(crate) const IMPOSTOR_DEPTH: &str = "object.impostor_depth";
-    pub(crate) const IMPOSTOR_BORDERS: &str = "object.impostor_borders";
-    pub(crate) const WIND_FIELD: &str = "object.wind_field";
-    /// The scene palette, bound in the programs of skinned geometry only.
-    pub(crate) const SKIN_PALETTE: &str = "object.skin_palette";
-    /// Declared by the frame set in the contexts that write the object-motion residual.
-    pub(crate) const PREVIOUS_FRAME: &str = "scene.previous_frame";
-}
+use crate::terrain::program::{Family, Screen, declare, object_shadow_bindings, read_only};
+use bindings::object_frame_bindings;
+pub(crate) use bindings::{material_bindings_of, semantic};
 
 const VERTEX_ENTRY: &str = crate::shader::VERTEX_ENTRY_POINT;
 
@@ -106,120 +87,25 @@ impl PipelineKey {
     }
 }
 
-/// The bindings of the object's own set, the set 1 the material owns. Only the fragment stage
-/// reads the surface maps and the relief depth; the vertex stage reads the impostor borders and
-/// the wind field, and both read the material block, the sampler and the contact heights.
-pub(crate) fn material_bindings() -> Vec<ResourceBinding> {
-    use wgpu::TextureViewDimension::D2;
-    let (fragment, vertex, both) = (
-        ShaderStages::FRAGMENT,
-        ShaderStages::VERTEX,
-        ShaderStages::VERTEX_FRAGMENT,
-    );
-    let mut bindings = vec![declare(
-        BindingAddress { set: 1, binding: 0 },
-        semantic::MATERIAL,
-        both,
-        ResourceKind::Uniform {
-            min_size: MATERIAL_UNIFORM_BYTES as u64,
-        },
-    )];
-    for (binding, name) in [
-        (1, semantic::ALBEDO),
-        (2, semantic::NORMAL),
-        (3, semantic::ROUGH_METAL),
-        (4, semantic::AMBIENT_OCCLUSION),
-        (5, semantic::SELF_ILLUMINATION),
-    ] {
-        bindings.push(declare(
-            BindingAddress { set: 1, binding },
-            name,
-            fragment,
-            float(D2),
-        ));
-    }
-    bindings.push(declare(
-        BindingAddress { set: 1, binding: 6 },
-        semantic::SAMPLER,
-        both,
-        filtering(),
-    ));
-    bindings.push(declare(
-        BindingAddress { set: 1, binding: 7 },
-        semantic::CONTACT_HEIGHTS,
-        both,
-        read_only(CONTACT_HEADER_BYTES),
-    ));
-    bindings.push(declare(
-        BindingAddress { set: 1, binding: 8 },
-        semantic::IMPOSTOR_DEPTH,
-        fragment,
-        float(D2),
-    ));
-    bindings.push(declare(
-        BindingAddress { set: 1, binding: 9 },
-        semantic::IMPOSTOR_BORDERS,
-        vertex,
-        float(D2),
-    ));
-    bindings.push(declare(
-        BindingAddress {
-            set: 1,
-            binding: 10,
-        },
-        semantic::WIND_FIELD,
-        vertex,
-        float(D2),
-    ));
-    bindings
-}
-
-/// The bindings of the material set of `geometry`: the static ones, and for skinned geometry
-/// the scene palette, which only the vertex stage reads.
-pub(crate) fn material_bindings_of(geometry: GeometryLayout) -> Vec<ResourceBinding> {
-    let mut bindings = material_bindings();
-    if geometry.is_skinned() {
-        bindings.push(declare(
-            BindingAddress {
-                set: 1,
-                binding: PALETTE_BINDING,
-            },
-            semantic::SKIN_PALETTE,
-            ShaderStages::VERTEX,
-            read_only(PALETTE_ENTRY_BYTES),
-        ));
-    }
-    bindings
-}
-
-/// What the shader reads from the frame group, set 0: terrain's bindings and the previous-frame
-/// block that the velocity contexts' vertex stage reads.
-fn object_frame_bindings(limits: &wgpu::Limits, source: &str) -> ResourceLayout {
-    let mut bindings = frame_bindings(limits, source).bindings;
-    bindings.push(declare(
-        BindingAddress { set: 0, binding: 6 },
-        semantic::PREVIOUS_FRAME,
-        ShaderStages::VERTEX_FRAGMENT,
-        ResourceKind::Uniform {
-            min_size: PREVIOUS_FRAME_BYTES,
-        },
-    ));
-    ResourceLayout::new(bindings)
+/// The stored shader text of a [`Description`]: an object context's [`StoredText`], or the
+/// celestial mesh text, which is not an object context.
+#[derive(Clone)]
+pub(crate) enum DescriptionText {
+    Object(crate::object::contexts::StoredText),
+    Celestial(Arc<str>),
 }
 
 /// Everything a context's programs are built from.
 #[derive(Clone)]
 pub(crate) struct Description {
     pub device: Device,
-    pub source: Arc<str>,
+    pub text: DescriptionText,
     pub colors: Vec<TextureFormat>,
     pub samples: u32,
     pub front_face: FrontFace,
     /// How the pass shares its depth with the prepass: the representation, test and stencil
     /// state of every object pipeline.
     pub depth: DepthMode,
-    /// Whether the pass writes the object-motion residual, which adds the third vertex buffer.
-    pub previous_transforms: bool,
     /// The SCENE_* override constants of the fragment stage.
     pub constants: Vec<(&'static str, f64)>,
     pub frame: BindGroupLayout,
@@ -227,6 +113,24 @@ pub(crate) struct Description {
     pub screen: Option<BindGroupLayout>,
     /// Which entry points the programs use, and for the casters their depth state.
     pub entry: Entry,
+}
+
+impl Description {
+    /// The stored shader source before decal and skin composition.
+    pub(crate) fn source(&self) -> &str {
+        match &self.text {
+            DescriptionText::Object(stored) => stored.source(),
+            DescriptionText::Celestial(source) => source,
+        }
+    }
+
+    /// Whether the pass writes the object-motion residual.
+    pub(crate) fn previous_transforms(&self) -> bool {
+        match &self.text {
+            DescriptionText::Object(stored) => stored.previous_transforms(),
+            DescriptionText::Celestial(_) => false,
+        }
+    }
 }
 
 /// The entry points a context's programs are made from.
@@ -243,6 +147,9 @@ pub(crate) enum Entry {
     /// The camera-relative celestial bodies, drawn into the sky's mesh target with the
     /// celestial entry points.
     Celestial,
+    /// The engine G-buffer of a deferred route: only game-declared levels draw, with the game
+    /// material program's vertex and G-buffer entries, into the route's targets.
+    Gbuffer,
 }
 
 /// The depth state of a directional map's casters.
@@ -280,11 +187,16 @@ struct ContextState {
     family: Family,
     screen: Option<Screen>,
     contour_layout: Option<BindGroupLayout>,
+    declared_unpack_layout: BindGroupLayout,
     contour: parking_lot::RwLock<Option<Context>>,
     blends: parking_lot::RwLock<BTreeMap<(SceneBlendKind, bool), Context>>,
+    gbuffers: parking_lot::RwLock<Vec<(Vec<TextureFormat>, Context)>>,
     contour_groups: parking_lot::RwLock<BTreeMap<u8, wgpu::BindGroup>>,
+    contour_counts: parking_lot::RwLock<BTreeMap<u8, worldrunner_render_gpu::census::CensusEntry>>,
     vertex: parking_lot::RwLock<BTreeMap<GeometryLayout, StageProgram>>,
     programs: parking_lot::RwLock<BTreeMap<(GeometryLayout, FeatureSet), GraphicsProgram>>,
+    /// Set only by tests that compare depth-only casters with fragment casters.
+    keep_fragments: std::sync::atomic::AtomicBool,
 }
 
 /// A context that does not keep its programs alive.
@@ -308,22 +220,35 @@ impl std::fmt::Debug for Context {
 
 impl Context {
     pub(crate) fn new(description: Description, family: &Family) -> Self {
+        if let DescriptionText::Object(stored) = &description.text
+            && let Some(expected) = stored.entry()
+        {
+            assert_eq!(
+                crate::object::contexts::EntryClass::of(&description.entry),
+                expected,
+                "context entry must match its recorded inputs"
+            );
+        }
         let screen = description
             .screen
             .as_ref()
-            .and_then(|_| Screen::of(&description.source));
+            .and_then(|_| Screen::of(description.source()));
         Self(Arc::new(ContextState {
             id: CONTEXTS.fetch_add(1, Ordering::Relaxed),
             contour_layout: matches!(description.entry, Entry::Contour)
                 .then(|| contour::layout(&description.device)),
+            declared_unpack_layout: declared_unpack_layout(&description.device),
             contour: parking_lot::RwLock::default(),
             blends: parking_lot::RwLock::default(),
+            gbuffers: parking_lot::RwLock::default(),
             contour_groups: parking_lot::RwLock::default(),
+            contour_counts: parking_lot::RwLock::default(),
             description,
             family: family.clone(),
             screen,
             vertex: parking_lot::RwLock::default(),
             programs: parking_lot::RwLock::default(),
+            keep_fragments: std::sync::atomic::AtomicBool::new(false),
         }))
     }
 
@@ -339,12 +264,98 @@ impl Context {
             .write()
             .entry((kind, depth_write))
             .or_insert_with(|| {
+                use crate::object::contexts::{ObjectContextInputs, StoredText, TextOrigin};
                 let mut description = self.0.description.clone();
+                description.text = match &description.text {
+                    DescriptionText::Object(stored) => match stored.origin() {
+                        TextOrigin::Inputs(ObjectContextInputs::Alpha(alpha)) => {
+                            DescriptionText::Object(StoredText::built(ObjectContextInputs::Blend {
+                                alpha: *alpha,
+                                kind,
+                                depth_write,
+                            }))
+                        }
+                        TextOrigin::Inputs(other) => {
+                            panic!("blend of a non-alpha context: {other:?}")
+                        }
+                        #[cfg(test)]
+                        TextOrigin::Verbatim(_) => description.text.clone(),
+                    },
+                    DescriptionText::Celestial(_) => panic!("blend of a celestial context"),
+                };
                 description.entry = Entry::Blend(kind, depth_write);
                 description.colors.truncate(1);
                 Self::new(description, &self.0.family)
             })
             .clone()
+    }
+
+    /// The G-buffer context of this pass for a route whose targets have `colors`: single-sample,
+    /// with its own depth and only the frame set, so its programs bind nothing a G-buffer pass
+    /// does not hold.
+    pub(crate) fn gbuffer(&self, colors: &[TextureFormat]) -> Self {
+        if let Some((_, context)) = self.0.gbuffers.read().iter().find(|(c, _)| c == colors) {
+            return context.clone();
+        }
+        let mut description = self.0.description.clone();
+        description.entry = Entry::Gbuffer;
+        description.colors = colors.to_vec();
+        description.samples = 1;
+        description.depth = DepthMode::Independent;
+        description.shadow = None;
+        description.screen = None;
+        let context = Self::new(description, &self.0.family);
+        self.0
+            .gbuffers
+            .write()
+            .push((colors.to_vec(), context.clone()));
+        context
+    }
+
+    /// Whether the context draws an engine G-buffer, which only game-declared levels draw into.
+    pub(crate) fn is_gbuffer(&self) -> bool {
+        matches!(self.0.description.entry, Entry::Gbuffer)
+    }
+
+    /// Makes every caster draw of the context use the coverage fragment stage.
+    #[cfg(test)]
+    pub(crate) fn keep_fragments_for_test(&self) {
+        self.0.keep_fragments.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the casters of the context may draw without a fragment stage.
+    pub(crate) fn casts_depth_only(&self) -> bool {
+        !self.0.keep_fragments.load(Ordering::Relaxed)
+    }
+
+    /// The recorded inputs of this context; panics on test verbatim texts and celestial contexts.
+    #[cfg(test)]
+    pub(crate) fn inputs(&self) -> crate::object::contexts::ObjectContextInputs {
+        match &self.0.description.text {
+            DescriptionText::Object(stored) => stored.inputs(),
+            DescriptionText::Celestial(_) => panic!("celestial contexts have no object inputs"),
+        }
+    }
+
+    /// The source this context stores, before the decal and skin composition of `vertex`.
+    #[cfg(test)]
+    pub(crate) fn stored_source(&self) -> &str {
+        self.0.description.source()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn entry(&self) -> Entry {
+        self.0.description.entry
+    }
+
+    #[cfg(test)]
+    pub(crate) fn screen(&self) -> Option<Screen> {
+        self.0.screen
+    }
+
+    #[cfg(test)]
+    pub(crate) fn writes_previous_transforms(&self) -> bool {
+        self.0.description.previous_transforms()
     }
 
     #[cfg(test)]
@@ -354,7 +365,7 @@ impl Context {
             && !self
                 .0
                 .description
-                .source
+                .source()
                 .contains(crate::draw::local_light_diagnostics::HISTOGRAM_SHADER_MARKER)
             && !self.0.programs.read().is_empty()
     }
@@ -378,7 +389,7 @@ impl Context {
     /// Whether the pass the context draws into writes the object-motion residual, so that its
     /// pipelines read the previous-instance buffer.
     pub(crate) fn previous_transforms(&self) -> bool {
-        self.0.description.previous_transforms
+        self.0.description.previous_transforms()
     }
 
     /// The pass the context draws into.
@@ -443,7 +454,7 @@ impl Context {
         let mut sets = vec![ExternalSet {
             set: 0,
             layout: description.frame.clone(),
-            bindings: object_frame_bindings(&description.device.limits(), &description.source),
+            bindings: object_frame_bindings(&description.device.limits(), description.source()),
         }];
         if let Some(layout) = &self.0.contour_layout {
             sets.push(ExternalSet {
@@ -456,7 +467,7 @@ impl Context {
             sets.push(ExternalSet {
                 set: 2,
                 layout: shadow.clone(),
-                bindings: object_shadow_bindings(&description.source),
+                bindings: object_shadow_bindings(description.source()),
             });
         }
         if let (Some(layout), Some(screen)) = (&description.screen, self.0.screen) {
@@ -469,13 +480,40 @@ impl Context {
         sets
     }
 
+    /// The declared-level uniform is lent only to game programs, at a set unused by their
+    /// caster and G-buffer contexts.
+    fn declared_external(&self) -> Vec<ExternalSet> {
+        let mut sets = self.external();
+        let set = 3;
+        let layout = self.0.declared_unpack_layout.clone();
+        sets.push(ExternalSet {
+            set,
+            layout,
+            bindings: ResourceLayout::new(vec![
+                declare(
+                    BindingAddress { set, binding: 0 },
+                    semantic::DECLARED_UNPACK,
+                    ShaderStages::VERTEX,
+                    ResourceKind::Uniform { min_size: 16 },
+                ),
+                declare(
+                    BindingAddress { set, binding: 1 },
+                    semantic::INSTANCE_DATA,
+                    ShaderStages::VERTEX_FRAGMENT,
+                    read_only(16),
+                ),
+            ]),
+        });
+        sets
+    }
+
     /// The vertex stage every key of `geometry` shares, parsed once per context.
     fn vertex(&self, geometry: GeometryLayout) -> Result<StageProgram, ProgramError> {
         if let Some(vertex) = self.0.vertex.read().get(&geometry) {
             return Ok(vertex.clone());
         }
         let source = crate::draw::decals::shader_source(
-            &self.0.description.source,
+            self.0.description.source(),
             &self.0.description.device.limits(),
         );
         let source: Arc<str> = if geometry.is_skinned() {
@@ -487,7 +525,9 @@ impl Context {
             StageModule {
                 source: StageSource::Wgsl(source),
                 entry_point: match self.0.description.entry {
-                    Entry::Forward | Entry::Contour | Entry::Blend(..) => VERTEX_ENTRY,
+                    Entry::Forward | Entry::Contour | Entry::Blend(..) | Entry::Gbuffer => {
+                        VERTEX_ENTRY
+                    }
                     Entry::Caster(_) => CASTER_VERTEX,
                     Entry::Celestial => CELESTIAL_VERTEX,
                 }
@@ -498,6 +538,50 @@ impl Context {
         )?;
         self.0.vertex.write().insert(geometry, vertex.clone());
         Ok(vertex)
+    }
+
+    /// The program a pipeline index names, built on first use: the caster of a depth-only index
+    /// has no fragment stage.
+    ///
+    /// # Errors
+    /// As [`Self::program`].
+    pub(crate) fn program_at(
+        &self,
+        runtime: &ProgramRuntime,
+        index: usize,
+        geometry: GeometryLayout,
+    ) -> Result<GraphicsProgram, ProgramError> {
+        let key = crate::pipeline::material_key(index);
+        if crate::pipeline::depth_only(index) {
+            return self.depth_only_program(runtime, key, geometry);
+        }
+        self.program(runtime, key, geometry)
+    }
+
+    /// The caster of `key` for `geometry` with no fragment stage, built on first use. The vertex
+    /// stage is the one the caster with a fragment stage draws with.
+    fn depth_only_program(
+        &self,
+        runtime: &ProgramRuntime,
+        key: PipelineKey,
+        geometry: GeometryLayout,
+    ) -> Result<GraphicsProgram, ProgramError> {
+        assert!(
+            self.is_caster() && !key.masked && !key.sampling.is_impostor(),
+            "only an opaque caster has a form with no fragment stage"
+        );
+        let mut features = caster_key(key).features();
+        features.insert(FeatureId::new("DEPTH_ONLY"));
+        if let Some(program) = self.0.programs.read().get(&(geometry, features.clone())) {
+            return Ok(program.clone());
+        }
+        let vertex = self.vertex(geometry)?;
+        let program = runtime.vertex_only_program_in(&vertex, &self.external())?;
+        self.0
+            .programs
+            .write()
+            .insert((geometry, features), program.clone());
+        Ok(program)
     }
 
     /// The program of `key` for `geometry`, built on first use.
@@ -551,6 +635,11 @@ impl Context {
             (Entry::Blend(..), _) if key.relief => "fs_relief_blend",
             (Entry::Blend(..), _) => "fs_blend",
             (Entry::Contour, _) => contour::entry(key),
+            (Entry::Gbuffer, _) => {
+                return Err(ProgramError::UnsupportedState {
+                    what: "an engine-format level drawn into the engine G-buffer",
+                });
+            }
         };
         let fragment = vertex
             .sibling(entry, StageKind::Fragment)?
@@ -563,6 +652,81 @@ impl Context {
             .insert((geometry, features), program.clone());
         Ok(program)
     }
+
+    /// The features of the program `key` selects in this context: casters cast as their caster
+    /// key.
+    pub(crate) fn program_features(&self, key: PipelineKey) -> FeatureSet {
+        if matches!(self.0.description.entry, Entry::Caster(_)) {
+            caster_key(key).features()
+        } else {
+            key.features()
+        }
+    }
+
+    /// The program of `key` built from a game's material program, which replaces the engine
+    /// source for levels of its declared format. Casters cast with its vertex stage alone, or with
+    /// its masked caster entry when the key is masked. The caller keeps what it builds.
+    ///
+    /// # Errors
+    /// Fails when the game source does not parse, its entry points do not match the declared
+    /// resources, or the device cannot hold the layout.
+    pub(crate) fn declared_program(
+        &self,
+        runtime: &ProgramRuntime,
+        key: PipelineKey,
+        game: &GameMaterialProgram,
+    ) -> Result<GraphicsProgram, ProgramError> {
+        let caster = matches!(self.0.description.entry, Entry::Caster(_));
+        let key = if caster { caster_key(key) } else { key };
+        let declarations = || StageDeclarations {
+            resources: game.material_layout.clone(),
+            constants: Vec::new(),
+        };
+        let vertex = StageProgram::new(game.stages.vertex.clone(), declarations())?;
+        if caster && !key.masked {
+            return runtime.vertex_only_program_in(&vertex, &self.declared_external());
+        }
+        let stage = if caster {
+            game.stages
+                .masked_caster
+                .as_ref()
+                .ok_or(ProgramError::UnsupportedState {
+                    what: "a masked declared caster has no fragment stage",
+                })?
+        } else {
+            &game.stages.fragment
+        };
+        let fragment = StageProgram::new(stage.clone(), declarations())?;
+        runtime.graphics_program_in(&vertex, &fragment, &self.declared_external())
+    }
+}
+
+fn declared_unpack_layout(device: &Device) -> BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("declared level unpack"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: std::num::NonZeroU64::new(16),
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: std::num::NonZeroU64::new(16),
+                },
+                count: None,
+            },
+        ],
+    })
 }
 
 fn declarations(geometry: GeometryLayout) -> StageDeclarations {

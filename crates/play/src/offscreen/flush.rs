@@ -4,7 +4,10 @@
 //! offscreen state, and the adapters that load shaders, meshes, textures and compute kernels once.
 //!
 //! * [`OffscreenHost::frame`] adapts and builds a snapshot's records for the scene to encode
-//!   before its own passes. Dispatches are not part of it; they are counted as left out.
+//!   before its own passes. Dispatches are not part of it. A window flushes a world whose pending
+//!   work holds one before it takes the frame's snapshot, which waits for the render thread and
+//!   the GPU as a script's flush does. A headless frame counts a pending dispatch and leaves it
+//!   out.
 //!   The game buffers its materials bind are updated first, through the pool shared with flushes.
 //! * [`OffscreenHost::flush`] runs a snapshot's work to completion before it returns. It follows
 //!   the records in call order, offscreen records and dispatches alike. Each run of records is
@@ -25,8 +28,6 @@
 //! each submission of its own, so the draws one part planned are dropped before the next is
 //! planned.
 
-use std::time::Instant;
-
 use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::offscreen::ExportWriter;
 use worldrunner_render_program::runtime::{ProgramArena, ProgramRuntime, TextureHandle};
@@ -35,9 +36,7 @@ use worldrunner_render_program::unity::offscreen::{
 };
 use worldrunner_world_simulation::graphics::ComputeBufferId;
 
-use super::adapter::{
-    AdaptInputs, BuiltOperations, Gpu, OffscreenAdapter, Settling, build, build_terminal,
-};
+use super::adapter::{AdaptInputs, BuiltOperations, Gpu, OffscreenAdapter, Settling};
 use super::assets::Assets;
 use super::compute::{ComputeAdapter, DispatchTrace, Prepared};
 use super::frame::Adapted;
@@ -49,13 +48,17 @@ use super::probe::{BeforeDispatch, Probe};
 #[cfg(test)]
 use super::screen::ScreenImage;
 use super::screen::writes_screen;
+use super::settle::wait_and_collect;
 use super::sink::BufferSink;
-use super::taps;
 use super::trace::WorkTrace;
 use super::{AuthoredProducerRequest, FrameWork};
 
 #[cfg(test)]
 mod budget_submission;
+mod build_steps;
+pub(crate) use build_steps::AdaptStep;
+pub(crate) use build_steps::PendingBuild;
+pub(crate) use synchronous::PendingFlush;
 mod parts;
 mod screen_view;
 mod submission;
@@ -235,6 +238,9 @@ pub struct OffscreenHost {
     /// The most draws a build plans before the flush submits them and plans the next (see
     /// [`set_draw_budget`](Self::set_draw_budget)).
     draw_budget: usize,
+    /// The thread the last frame was built on.
+    #[cfg(test)]
+    pub(crate) built_on: Option<std::thread::ThreadId>,
 }
 
 impl OffscreenHost {
@@ -253,10 +259,22 @@ impl OffscreenHost {
         self.runtime.budget().0
     }
 
+    /// The bytes of the shared device's budget that the viewer holds, which Play's runtime does
+    /// not hold itself and cannot give back.
+    #[must_use]
+    pub fn viewer_bytes(&self) -> u64 {
+        self.runtime.viewer_bytes()
+    }
+
     /// The most bytes of GPU storage the runtime has held at once.
     #[must_use]
     pub fn peak_bytes(&self) -> u64 {
         self.runtime.peak_bytes()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_runtime_stats(&self) -> worldrunner_render_program::runtime::RuntimeStats {
+        self.runtime.stats()
     }
 
     /// Bytes of GPU storage the runtime holds now: the render textures and uploads it keeps, and
@@ -277,6 +295,12 @@ impl OffscreenHost {
     #[cfg(test)]
     pub(crate) fn game_buffer_uploads(&self) -> [usize; 2] {
         self.game_buffers.uploads
+    }
+
+    /// The buffers and bytes the last flush staged for readback.
+    #[cfg(test)]
+    pub(crate) fn game_buffer_readbacks(&self) -> [usize; 2] {
+        self.game_buffers.readbacks
     }
 
     /// The authority the runtime records and submits through.
@@ -305,6 +329,8 @@ impl OffscreenHost {
             screen_flushed: None,
             game_buffers: GpuBuffers::default(),
             draw_budget: DRAW_BUDGET,
+            #[cfg(test)]
+            built_on: None,
         }
     }
 
@@ -433,6 +459,7 @@ impl OffscreenHost {
                     .sum::<usize>(),
             live_before,
             live_after: self.runtime.live_bytes(),
+            reclaimed: report.reclaimed,
             phases: report.phases,
             error,
         });
@@ -461,6 +488,7 @@ impl OffscreenHost {
     ///
     /// # Errors
     /// Fails with the error of the records that are left when they still do not build together.
+    #[cfg(test)]
     pub(crate) fn frame(
         &mut self,
         work: FrameWork<'_>,
@@ -472,18 +500,39 @@ impl OffscreenHost {
             .map_err(|refusal| refusal.error)
     }
 
-    pub(crate) fn frame_with_terminal(
+    /// Adapts the records of `snapshot` for the scene's next frame, up to the build the player's
+    /// build thread runs ([`BuildWorker`](super::build_worker::BuildWorker)).
+    ///
+    /// # Errors
+    /// Fails when the frame cannot be adapted.
+    pub(crate) fn adapt_frame(
+        &mut self,
+        work: FrameWork<'_>,
+        assets: &dyn Assets,
+        settling: Settling,
+        reads: &[crate::TargetRead],
+    ) -> Result<AdaptStep, Refusal> {
+        self.adapt_for_build(work, assets, settling, FrameGoal::Ordinary(reads))
+    }
+
+    /// Adapts a terminal frame, up to the build the player's build thread runs.
+    ///
+    /// # Errors
+    /// Fails when the frame cannot be adapted.
+    pub(crate) fn adapt_terminal_frame(
         &mut self,
         work: FrameWork<'_>,
         assets: &dyn Assets,
         settling: Settling,
         request: Option<&AuthoredProducerRequest>,
         host_work_count: usize,
-    ) -> Result<FrameBuild, Refusal> {
+    ) -> Result<AdaptStep, Refusal> {
         let goal = FrameGoal::Terminal(request.map(|request| (request, host_work_count)));
-        self.build_frame(work, assets, settling, goal)
+        self.adapt_for_build(work, assets, settling, goal)
     }
 
+    /// Adapts and builds a frame on the calling thread, for tests of the host alone.
+    #[cfg(test)]
     fn build_frame(
         &mut self,
         work: FrameWork<'_>,
@@ -491,90 +540,10 @@ impl OffscreenHost {
         settling: Settling,
         goal: FrameGoal<'_>,
     ) -> Result<FrameBuild, Refusal> {
-        let (reads, producer) = match goal {
-            FrameGoal::Ordinary(reads) => (reads, None),
-            FrameGoal::Terminal(request) => (&[][..], request),
-        };
-        let live_before = self.runtime.live_bytes();
-        let started = Instant::now();
-        self.frame_writes_screen = false;
-        let uploaded = {
-            let _span = crate::update_timing::Profile::span("material_uploads");
-            self.game_buffers
-                .upload_material_buffers(&mut self.runtime, work.snapshot)
-        };
-        let mut gpu = Gpu {
-            state: &mut self.state,
-            runtime: &mut self.runtime,
-        };
-        let mut adapted = self.adapter.adapt_frame(
-            work,
-            assets,
-            &mut gpu,
-            AdaptInputs {
-                probe: false,
-                buffers: &uploaded.handles,
-                settling,
-                producer,
-            },
-        );
-        adapted
-            .report
-            .count_many("materialbuffer:BufferUpload", uploaded.refused);
-        adapted.report.phases.adapt = started.elapsed();
-        if let Some(error) = adapted.ui_error.take() {
-            let error = OffscreenError::Refused(error);
-            self.note(
-                "frame",
-                live_before,
-                &adapted.report,
-                Some(error.to_string()),
-            );
-            self.adapter.recycle_frame(adapted);
-            return Err(error.into());
+        match self.adapt_for_build(work, assets, settling, goal)? {
+            AdaptStep::Done(built) => Ok(*built),
+            AdaptStep::Build(pending) => self.build_pending(pending),
         }
-        taps::arrange(&mut adapted, reads);
-        if adapted.frame.records.is_empty() {
-            if let Some(context) = &adapted.report.raster_origin {
-                super::raster_origin::report_unavailable(
-                    context.frame,
-                    "the selected frame has no admitted packet",
-                );
-            }
-            self.note("frame", live_before, &adapted.report, None);
-            return Ok(FrameBuild {
-                built: None,
-                report: self.adapter.recycle_frame(adapted),
-                raster_candidates: Vec::new(),
-            });
-        }
-        let reclaimed =
-            self.adapter
-                .make_room(&mut self.state, &mut self.runtime, &adapted.frame, settling);
-        adapted.report.reclaimed.add(reclaimed);
-        let selection = producer.and(adapted.authored_producer);
-        let built = match goal {
-            FrameGoal::Terminal(_) => build_terminal(
-                &mut self.state,
-                &mut self.runtime,
-                &self.arena,
-                &mut adapted,
-                selection,
-            ),
-            FrameGoal::Ordinary(_) => build(
-                &mut self.state,
-                &mut self.runtime,
-                &self.arena,
-                &mut adapted,
-            )
-            .map(|operations| BuiltOperations {
-                operations,
-                diagnostic: None,
-            })
-            .map_err(Refusal::from),
-        };
-        let raster_candidates = self.selected_raster_candidates(&adapted, &built);
-        self.finish_built_frame(live_before, adapted, built, raster_candidates)
     }
 
     /// Collects the render textures a selected frame's records write to, for the origin report
@@ -641,16 +610,7 @@ impl OffscreenHost {
     /// last one's temporaries.
     pub fn settle(&mut self) {
         let _span = crate::update_timing::Profile::span("settle");
-        // Waiting covers only work the lane has handed to the queue.
-        let _ = self.runtime.authority().wait_submitted();
-        let waited = self.runtime.device().poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: None,
-        });
-        // A device that cannot be waited on has nothing further to collect.
-        if waited.is_ok() {
-            self.runtime.collect();
-        }
+        wait_and_collect(&self.runtime, ());
     }
 
     /// Frees the storage released meanwhile that the GPU has finished with, without waiting for

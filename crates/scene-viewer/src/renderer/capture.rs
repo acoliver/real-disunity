@@ -6,10 +6,12 @@ mod paired_pending;
 #[cfg(all(test, feature = "test-support"))]
 pub(crate) use paired_pending::ExpectedPending;
 mod products;
+#[cfg(test)]
+use crate::RetainedHost;
 use crate::retained::CaptureCompletion;
 #[cfg(feature = "test-support")]
 use crate::{DisplayDiagnostic, DisplayDiagnosticError, DisplayDiagnosticSignature};
-use crate::{RetainedCaptureProducts, RetainedHost, ViewerError};
+use crate::{RenderHost, RetainedCaptureProducts, ViewerError};
 #[cfg(all(test, feature = "test-support", target_os = "linux"))]
 pub(super) use products::DisplayRoute;
 pub(super) use products::Products;
@@ -26,7 +28,7 @@ struct Pending {
 }
 
 impl Pending {
-    fn deliver(&self, host: &mut RetainedHost, products: RetainedCaptureProducts) {
+    fn deliver(&self, host: &mut RenderHost, products: RetainedCaptureProducts) {
         if !host.captures.accepts_result(self.id) {
             // Cancellation delivery must not publish a second result.
             return;
@@ -82,7 +84,7 @@ pub(super) struct HostCapture {
 impl Renderer {
     pub(super) fn prepare_host_capture(
         &mut self,
-        host: Option<&mut RetainedHost>,
+        host: Option<&mut RenderHost>,
         view: &worldrunner_render_scene::SceneView,
         output: super::execution::OutputShape,
     ) -> Result<HostCapture, ViewerError> {
@@ -114,7 +116,7 @@ pub(super) struct Captures {
     frame: u64,
     pub(super) active: Option<advanced::Active>,
     /// Keeps finished readbacks undelivered, so tests can render later frames first.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) readback_held: bool,
 }
 impl Captures {
@@ -139,7 +141,7 @@ impl Captures {
     pub(super) fn prepare(
         &mut self,
         device: &wgpu::Device,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         output: super::execution::OutputShape,
         scheduler: &worldrunner_render_scene::compositor::ConfiguredFrameRenderer,
         pages_ready: bool,
@@ -183,7 +185,7 @@ impl Captures {
 
     pub(super) fn submitted(
         &mut self,
-        host: &mut RetainedHost,
+        host: &mut RenderHost,
         image: Option<(u64, Products)>,
         ticket: CompletionTicket,
         completion: &CaptureCompletion,
@@ -221,7 +223,7 @@ impl Captures {
         Ok(())
     }
 
-    pub(super) fn collect(&mut self, host: &mut RetainedHost) -> Result<(), ViewerError> {
+    pub(super) fn collect(&mut self, host: &mut RenderHost) -> Result<(), ViewerError> {
         if host.captures.waiting.is_empty() && self.active.is_some() {
             self.active = None;
             return Ok(());
@@ -235,7 +237,7 @@ impl Captures {
                 .finish(host, sample);
         }
         let mut index = 0;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.readback_held {
             return Ok(());
         }

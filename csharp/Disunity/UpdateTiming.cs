@@ -56,9 +56,29 @@ internal static class UpdateTiming
 
     internal static Scope Measure(string name) => Enabled ? new Scope(name) : default;
 
-    internal static Scope Dispatch(string type, uint message) => Enabled ? new Scope($"dispatch|{type}|{MessageName(message)}") : default;
+    /// <summary>A scope for one script message. <paramref name="type"/> is the script's type, or null for host work.</summary>
+    internal static Scope Dispatch(Type? type, uint message) => Enabled ? new Scope(DispatchName(type, message)) : default;
 
-    internal static Scope Api(string family) => Enabled ? new Scope("api|" + family) : default;
+    internal static Scope Api(string family) => Enabled ? new Scope(ApiName(family)) : default;
+
+    // A profiled update opens thousands of scopes; their names are built once per family or (type, message) so
+    // naming a scope allocates nothing inside the time it measures.
+    private static readonly Dictionary<string, string> ApiNames = new(StringComparer.Ordinal);
+    // Keyed by the type object, so a lookup hashes a reference instead of the type's name.
+    private static readonly Dictionary<(Type? Type, uint Message), string> DispatchNames = new();
+
+    private static string ApiName(string family)
+    {
+        if (!ApiNames.TryGetValue(family, out var name)) ApiNames.Add(family, name = "api|" + family);
+        return name;
+    }
+
+    private static string DispatchName(Type? type, uint message)
+    {
+        if (!DispatchNames.TryGetValue((type, message), out var name))
+            DispatchNames.Add((type, message), name = $"dispatch|{type?.Name ?? "host"}|{MessageName(message)}");
+        return name;
+    }
 
     internal static void CameraStart()
     {

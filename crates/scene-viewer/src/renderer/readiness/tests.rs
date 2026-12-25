@@ -37,9 +37,17 @@ fn baked_effect_edits_prepare_then_publish_through_the_shared_renderer() {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while host.ready_generation() != host.accepted_generation() {
             context.device().poll(wgpu::PollType::Poll).unwrap();
+            host.stage_render();
             streaming
-                .publish(&context, &mut resident, &mut presentation, &mut host, None)
+                .publish(
+                    &context,
+                    &mut resident,
+                    &mut presentation,
+                    &mut host.render,
+                    None,
+                )
                 .unwrap();
+            host.apply_render_effects();
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
         }
@@ -97,10 +105,19 @@ fn ssr_parameter_settings_publish_without_a_rebuild() {
         .unwrap();
     host.apply(RetainedUpdate::Settings(Box::new(next.clone())))
         .unwrap();
-    assert!(host.readiness.queue.back().unwrap().scene.is_none());
+    host.stage_render();
+    assert!(host.render.readiness.queue.back().unwrap().scene.is_none());
+    host.stage_render();
     streaming
-        .publish(&context, &mut resident, &mut presentation, &mut host, None)
+        .publish(
+            &context,
+            &mut resident,
+            &mut presentation,
+            &mut host.render,
+            None,
+        )
         .unwrap();
+    host.apply_render_effects();
     assert_eq!(host.ready_generation(), host.accepted_generation());
     assert!(streaming.retired.is_empty(), "the resident scene was kept");
     assert_configured(&presentation, &next);
@@ -246,9 +263,17 @@ fn pending_preparation_keeps_rendering_then_publishes_whole_generations() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while host.ready_generation() == 0 {
         context.device().poll(wgpu::PollType::Poll).unwrap();
+        host.stage_render();
         streaming
-            .publish(&context, &mut resident, &mut presentation, &mut host, None)
+            .publish(
+                &context,
+                &mut resident,
+                &mut presentation,
+                &mut host.render,
+                None,
+            )
             .unwrap();
+        host.apply_render_effects();
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();
     }
@@ -265,9 +290,17 @@ fn pending_preparation_keeps_rendering_then_publishes_whole_generations() {
         initial
     );
     context.device().poll(wgpu::PollType::Poll).unwrap();
+    host.stage_render();
     streaming
-        .publish(&context, &mut resident, &mut presentation, &mut host, None)
+        .publish(
+            &context,
+            &mut resident,
+            &mut presentation,
+            &mut host.render,
+            None,
+        )
         .unwrap();
+    host.apply_render_effects();
     assert_eq!(host.ready_generation(), 2);
     assert_ne!(host.view().unwrap().unwrap().view_matrix(), before_view);
     assert!(streaming.retired.is_empty());
@@ -287,7 +320,7 @@ fn enqueue_replacement(
         bytes: vec![255, 0, 0, 255].into_boxed_slice(),
     };
     let (send, receive) = std::sync::mpsc::sync_channel(1);
-    host.readiness.preparation_hook = Some(Box::new(move || receive.recv().unwrap()));
+    host.preparation_hook = Some(Box::new(move || receive.recv().unwrap()));
     host.apply(RetainedUpdate::Resources {
         resources: SceneResources::new(textures, source.resources().materials().to_vec()).unwrap(),
         meshes: source.geometry().meshes().to_vec(),
@@ -358,7 +391,7 @@ fn asynchronous_rebuilds_complete_in_reverse_but_publish_in_order() {
     );
     let mut streaming = Streaming::new(None, crate::tests::CLAMP);
     let (release, gate) = std::sync::mpsc::sync_channel(1);
-    host.readiness.preparation_hook = Some(Box::new(move || gate.recv().unwrap()));
+    host.preparation_hook = Some(Box::new(move || gate.recv().unwrap()));
     for _ in 0..2 {
         host.apply(RetainedUpdate::Resources {
             resources: source.resources().clone(),
@@ -366,7 +399,8 @@ fn asynchronous_rebuilds_complete_in_reverse_but_publish_in_order() {
         })
         .unwrap();
     }
-    let second = host.readiness.queue[1]
+    host.stage_render();
+    let second = host.render.readiness.queue[1]
         .scene
         .as_ref()
         .unwrap()
@@ -375,27 +409,52 @@ fn asynchronous_rebuilds_complete_in_reverse_but_publish_in_order() {
         .unwrap();
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     send.send(Ok(second)).unwrap();
-    host.readiness.queue[1].scene = Some(receive);
+    host.stage_render();
+    host.render.readiness.queue[1].scene = Some(receive);
+    host.stage_render();
     streaming
-        .publish(&context, &mut resident, &mut presentation, &mut host, None)
+        .publish(
+            &context,
+            &mut resident,
+            &mut presentation,
+            &mut host.render,
+            None,
+        )
         .unwrap();
+    host.apply_render_effects();
     assert_eq!(host.ready_generation(), 0);
     release.send(()).unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while host.ready_generation() == 0 {
         context.device().poll(wgpu::PollType::Poll).unwrap();
+        host.stage_render();
         streaming
-            .publish(&context, &mut resident, &mut presentation, &mut host, None)
+            .publish(
+                &context,
+                &mut resident,
+                &mut presentation,
+                &mut host.render,
+                None,
+            )
             .unwrap();
+        host.apply_render_effects();
         assert!(std::time::Instant::now() < deadline);
         std::thread::yield_now();
     }
 
     assert_eq!(host.ready_generation(), 1);
     assert_eq!(host.preparations_in_flight(), 1);
+    host.stage_render();
     streaming
-        .publish(&context, &mut resident, &mut presentation, &mut host, None)
+        .publish(
+            &context,
+            &mut resident,
+            &mut presentation,
+            &mut host.render,
+            None,
+        )
         .unwrap();
+    host.apply_render_effects();
     assert_eq!(host.ready_generation(), 2);
 }
 
@@ -413,9 +472,11 @@ fn keep_previous_generation(
     let replacement_meshes = host.scene().geometry().meshes().as_ptr();
     for _ in 0..3 {
         context.device().poll(wgpu::PollType::Poll).unwrap();
+        host.stage_render();
         streaming
-            .publish(context, resident, presentation, host, None)
+            .publish(context, resident, presentation, &mut host.render, None)
             .unwrap();
+        host.apply_render_effects();
         assert_eq!(host.ready_generation(), 0);
         assert_eq!(host.view().unwrap().unwrap().view_matrix(), before_view);
         assert_eq!(
@@ -512,6 +573,18 @@ fn prepare_stream_frame(
         .unwrap()
 }
 
+/// Waits until every submission on `context` has run on the GPU.
+fn settle(context: &GpuContext) {
+    context.submission().wait_submitted().unwrap();
+    context
+        .device()
+        .poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        })
+        .unwrap();
+}
+
 #[test]
 fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
@@ -534,16 +607,6 @@ fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
         crate::presentation::fixtures::presentation(&context, crate::presentation::COLOR, size);
     let mut streaming = Streaming::new(None, crate::tests::CLAMP);
 
-    let settle = |context: &GpuContext| {
-        context.submission().wait_submitted().unwrap();
-        context
-            .device()
-            .poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: None,
-            })
-            .unwrap();
-    };
     // Preparation runs off-thread, so one `publish` call need not install the update; drain to
     // the accepted generation so each snapshot below holds the revision it names.
     let drain = |host: &mut RetainedHost,
@@ -551,15 +614,18 @@ fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
                  resident: &mut Resident,
                  presentation: &mut Presentation| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while host.readiness.published != host.accepted_generation() {
+        while host.render.readiness.published != host.accepted_generation() {
             context.device().poll(wgpu::PollType::Poll).unwrap();
+            host.stage_render();
             streaming
-                .publish(&context, resident, presentation, host, None)
+                .publish(&context, resident, presentation, &mut host.render, None)
                 .unwrap();
+            host.apply_render_effects();
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
         }
-        assert!(host.readiness.queue.is_empty());
+        host.stage_render();
+        assert!(host.render.readiness.queue.is_empty());
     };
     // Each revision is published and its frame finished before the next one, so the only thing
     // holding the two plane sets below is the retained overlay snapshots, not GPU timing.
@@ -592,17 +658,29 @@ fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
     .unwrap();
     let accepted = host.accepted_generation();
     let ready = host.ready_generation();
-    let published = host.readiness.published;
+    let published = host.render.readiness.published;
     // Several settled rounds, so a deferral cannot be mistaken for unfinished preparation.
     for _ in 0..8 {
         settle(&context);
+        host.stage_render();
         streaming
-            .publish(&context, &mut resident, &mut presentation, &mut host, None)
+            .publish(
+                &context,
+                &mut resident,
+                &mut presentation,
+                &mut host.render,
+                None,
+            )
             .unwrap();
+        host.apply_render_effects();
     }
     assert_eq!(host.ready_generation(), ready);
-    assert_eq!(host.readiness.published, published);
-    assert_eq!(host.readiness.queue.front().unwrap().generation, accepted);
+    assert_eq!(host.render.readiness.published, published);
+    host.stage_render();
+    assert_eq!(
+        host.render.readiness.queue.front().unwrap().generation,
+        accepted
+    );
     assert_eq!(
         presentation.scheduler.configuration().ui_depth,
         configured_depth
@@ -610,7 +688,7 @@ fn stream_plane_backpressure_defers_depth_change_until_the_slot_is_released() {
 
     drop(held.remove(0));
     drain(&mut host, &mut streaming, &mut resident, &mut presentation);
-    assert_eq!(host.readiness.published, accepted);
+    assert_eq!(host.render.readiness.published, accepted);
     assert!(presentation.scheduler.configuration().ui_depth);
 }
 
@@ -659,15 +737,17 @@ impl ContourRig {
 
     /// Publishes the front generation only, so a test can look between two queued updates.
     fn publish_front(&mut self) {
+        self.host.stage_render();
         self.streaming
             .publish(
                 &self.context,
                 &mut self.resident,
                 &mut self.presentation,
-                &mut self.host,
+                &mut self.host.render,
                 None,
             )
             .unwrap();
+        self.host.apply_render_effects();
     }
 
     fn frame(&mut self) -> RgbaImage {

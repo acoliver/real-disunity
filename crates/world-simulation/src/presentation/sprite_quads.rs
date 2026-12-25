@@ -92,17 +92,28 @@ impl QuadReader<'_> {
             ComponentDesc::Sprite(renderer) if renderer.enabled && self.admits(component)? => {
                 let mut renderer = renderer.clone();
                 renderer.color = self.lighting.color(&renderer);
-                Ok(extract_sprite(&renderer, presented)
-                    .map(|mut quad| {
-                        quad.lighting = renderer.lighting;
-                        quad
-                    })
-                    .into_iter()
-                    .collect())
+                let Some(mut quad) = extract_sprite(&renderer, presented) else {
+                    return Ok(Vec::new());
+                };
+                quad.lighting = renderer.lighting;
+                quad.sort_key = world.draw_sort_key(
+                    component.object,
+                    renderer.sorting_layer,
+                    renderer.sorting_order,
+                )?;
+                Ok(vec![quad])
             }
             ComponentDesc::Tilemap(map) if map.enabled && self.admits(component)? => {
+                let key =
+                    world.draw_sort_key(component.object, map.sorting_layer, map.sorting_order)?;
                 let mut quads = Vec::new();
-                append_tiles(&mut quads, map, view_basis() * presented, self.lighting);
+                append_tiles(
+                    &mut quads,
+                    map,
+                    view_basis() * presented,
+                    self.lighting,
+                    &key,
+                );
                 Ok(quads)
             }
             _ => Ok(Vec::new()),
@@ -222,7 +233,7 @@ impl CachedQuads {
     }
 
     fn output(&self) -> Vec<SpriteQuad> {
-        self.quads.values().flatten().copied().collect()
+        self.quads.values().flatten().cloned().collect()
     }
 }
 
@@ -231,6 +242,7 @@ fn append_tiles(
     map: &crate::tilemap::Tilemap,
     matrix: Mat4,
     lighting: &GlobalLighting,
+    sort_key: &crate::DrawSortKey,
 ) {
     for &cell in &map.cells {
         let tile = map.tile(cell);
@@ -247,6 +259,7 @@ fn append_tiles(
             [map.sorting_layer, map.sorting_order],
         );
         tile_quad.lighting = map.lighting;
+        tile_quad.sort_key = sort_key.clone();
         quads.push(tile_quad);
     }
 }

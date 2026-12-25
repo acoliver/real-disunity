@@ -195,6 +195,9 @@ impl GameTargets {
     /// the ordinary feature takes its attachments from `Opaque#0`. Without stock mesh alpha,
     /// a lone Opaque entry can have another occurrence.
     ///
+    /// The walk also refuses a pass whose colour outputs differ in size or sample count:
+    /// wgpu draws every colour attachment of one pass at one viewport.
+    ///
     /// # Errors
     /// [`FrameError::MissingPass`] when the scene Opaque entry is absent or ambiguous
     /// (no depth prepass at [`GamePlace::AfterDepthPrepass`]),
@@ -231,6 +234,26 @@ impl GameTargets {
         let mut colors = Vec::new();
         for output in &spec.colors {
             colors.push(self.color_attachment(spec, *output, source, &mut added)?);
+        }
+        // A pass whose colour outputs have different sizes or sample counts cannot open:
+        // wgpu draws every colour attachment of one pass at one viewport. A mixed-size MRT
+        // (e.g. a HalfFrame target beside a Frame target) is refused here, before any draw.
+        // The frame's prepass products are exempt only for the outputs that are prepass
+        // products themselves: they carry the prepass's own extents, and the prepass itself
+        // opens with them (see `prefix_tests`). A non-prepass output of a different size
+        // beside them is still refused.
+        let mut non_prepass: Vec<&AttachmentDeclaration> = Vec::new();
+        for (output, color) in spec.colors.iter().zip(colors.iter()) {
+            if !matches!(output, ColorOutput::Prepass(_)) {
+                non_prepass.push(color);
+            }
+        }
+        if non_prepass.len() > 1
+            && non_prepass.iter().any(|color| {
+                color.size != non_prepass[0].size || color.samples != non_prepass[0].samples
+            })
+        {
+            return Err(FrameError::AttachmentContract(spec.entry()));
         }
         let mut colors = colors.into_iter();
         pass.color = colors.next();
@@ -602,7 +625,10 @@ pub(crate) fn reconcile_loads(passes: &mut [PassDeclaration]) {
     let mut written_by_game = BTreeSet::new();
     for pass in passes {
         let game = is_game(pass);
-        let opaque = pass.slot == PassSlot::Opaque;
+        let stock_after_game = matches!(
+            pass.slot,
+            PassSlot::Opaque | PassSlot::DeferredGbuffer | PassSlot::DeferredLighting
+        );
         let attachments = pass
             .color
             .iter_mut()
@@ -614,7 +640,7 @@ pub(crate) fn reconcile_loads(passes: &mut [PassDeclaration]) {
                 AttachmentLoad::ClearColor(_) | AttachmentLoad::ClearDepth(_)
             );
             let kept = (game && written.contains(&attachment.resource))
-                || (opaque && written_by_game.contains(&attachment.resource));
+                || (stock_after_game && written_by_game.contains(&attachment.resource));
             if clears && kept {
                 attachment.load = AttachmentLoad::Load;
             }

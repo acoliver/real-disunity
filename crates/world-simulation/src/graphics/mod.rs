@@ -44,7 +44,7 @@ pub use compute::{
     MAX_COMPUTE_TOTAL_BYTES, WorldComputeBuffer, WorldComputeShader,
 };
 pub use context::MAX_CULL_PLANES;
-pub use draw_batch::{DrawBatch, MAX_BATCH_PASS_TAGS, MAX_BATCH_VISIBLE};
+pub use draw_batch::{DrawBatch, INDIRECT_ARGS_BYTES, MAX_BATCH_PASS_TAGS, MAX_BATCH_VISIBLE};
 pub use environment::Environment;
 pub use material::{GlobalShaderState, MaterialEdit, WorldMaterial};
 pub use offscreen::{DrawTopology, MAX_OFFSCREEN_WORK, OffscreenWork};
@@ -224,6 +224,9 @@ pub(crate) struct GraphicsState {
     snapshot_rebuilds: Vec<&'static str>,
     graphics_measurements: Option<GraphicsMeasurements>,
     retained_snapshot: snapshot::RetainedSnapshot,
+    /// The last renderer revision given out. It outlives every retained renderer table, so a
+    /// table read from nothing never repeats a revision an earlier snapshot carried.
+    renderer_revision: u64,
     shader_revision: u64,
     material_membership: u64,
     light_settings_revision: u64,
@@ -274,6 +277,9 @@ pub(crate) struct GraphicsState {
     /// Counts the layout revision bumps that carry no change-ledger entry, so a retained
     /// reader cannot tell which object they concern.
     unattributed_layout: u64,
+    /// Counts the edits that change what an ancestry node reads: a component added or removed
+    /// from an object, an object's active flag, or its parent.
+    pub(crate) ui_parts_epoch: u64,
 }
 
 impl GraphicsState {
@@ -302,6 +308,7 @@ impl GraphicsState {
             snapshot_rebuilds: Vec::new(),
             graphics_measurements: None,
             retained_snapshot: snapshot::RetainedSnapshot::new(),
+            renderer_revision: 0,
             shader_revision: 0,
             material_membership: 0,
             light_settings_revision: 0,
@@ -332,6 +339,7 @@ impl GraphicsState {
             render_sets: render_sets::RenderSets::new(),
             drawable_epoch: 0,
             unattributed_layout: 0,
+            ui_parts_epoch: 0,
         }
     }
 }
@@ -410,6 +418,8 @@ pub struct GraphicsMeasurements {
     pub drawable_epoch_bumps: u64,
     /// Names of sections rebuilt by the snapshot.
     pub section_rebuilds: Vec<&'static str>,
+    /// Why each renderer table rebuild could not refresh the table it held, one entry per rebuild.
+    pub renderer_rebuild_reasons: Vec<&'static str>,
     /// Nanoseconds each phase of the snapshot take spent since the preceding snapshot, indexed by
     /// [`TakePhase`]; read them through [`GraphicsMeasurements::phases`].
     pub(crate) phase_ns: [u64; TakePhase::COUNT],

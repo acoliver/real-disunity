@@ -17,7 +17,14 @@ pub struct DrawGeometry {
     pub elements: Range<u32>,
     pub base_vertex: i32,
     pub instances: Range<u32>,
+    /// Draw args (index count, instance count, first index, base vertex, first instance) a
+    /// dispatch or copy wrote. The instance count is then unknown, so `instances` only keeps the
+    /// shape checks satisfied.
+    pub indirect: Option<BufferView>,
 }
+
+/// An indexed indirect draw reads five 32-bit words.
+const INDIRECT_ARGS_BYTES: u64 = 20;
 
 #[derive(Clone, Debug)]
 pub(super) struct VertexAbi {
@@ -32,6 +39,7 @@ impl DrawGeometry {
             || self.instances.is_empty()
             || self.vertex_buffers.len() != slots
             || (self.index.is_none() && self.base_vertex != 0)
+            || (self.indirect.is_some() && self.index.is_none())
         {
             return Err(ContractError::Pipeline);
         }
@@ -92,6 +100,9 @@ impl DrawGeometry {
     pub(super) fn check_ranges(&self, abi: &[VertexAbi]) -> Result<(), ContractError> {
         for (view, slot) in self.vertex_buffers.iter().zip(abi) {
             let count = match slot.step {
+                wgpu::VertexStepMode::Instance if self.indirect.is_some() => {
+                    return Err(ContractError::Pipeline);
+                }
                 wgpu::VertexStepMode::Instance => self.instances.end,
                 wgpu::VertexStepMode::Vertex if self.index.is_none() => self.elements.end,
                 wgpu::VertexStepMode::Vertex => 1,
@@ -115,6 +126,12 @@ impl DrawGeometry {
                 return Err(ContractError::Range(index.view.allocation));
             }
         }
+        if let Some(args) = &self.indirect {
+            check_slice(args, 4, wgpu::BufferUsages::INDIRECT)?;
+            if args.range.end - args.range.start != INDIRECT_ARGS_BYTES {
+                return Err(ContractError::Range(args.allocation));
+            }
+        }
         Ok(())
     }
     /// The views the draw reads and the kind each is read as, vertex streams before the index.
@@ -127,6 +144,16 @@ impl DrawGeometry {
                     .iter()
                     .map(|index| (&index.view, BufferUseKind::Index)),
             )
+            .chain(
+                self.indirect
+                    .iter()
+                    .map(|view| (view, BufferUseKind::Indirect)),
+            )
+    }
+    /// Whether every stream is still the registry's current backing.
+    pub(super) fn check_fresh(&self, registry: &ResourceRegistry) -> Result<(), ContractError> {
+        self.reads()
+            .try_for_each(|(view, _)| registry.check_buffer(view))
     }
     pub(super) fn validate(
         &self,
@@ -148,23 +175,54 @@ impl DrawGeometry {
         }
         Ok(())
     }
-    pub(super) fn encode(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(super) fn encode_bundle<'a>(&'a self, bundle: &mut wgpu::RenderBundleEncoder<'a>) {
         for (slot, view) in self.vertex_buffers.iter().enumerate() {
-            pass.set_vertex_buffer(
+            bundle.set_vertex_buffer(
                 u32::try_from(slot).expect("checked vertex slot"),
                 view.buffer.slice(view.range.clone()),
             );
         }
         if let Some(index) = &self.index {
-            pass.set_index_buffer(
+            bundle.set_index_buffer(
                 index.view.buffer.slice(index.view.range.clone()),
                 index.format,
             );
-            pass.draw_indexed(
-                self.elements.clone(),
-                self.base_vertex,
-                self.instances.clone(),
+            if let Some(args) = &self.indirect {
+                bundle.draw_indexed_indirect(&args.buffer, args.range.start);
+            } else {
+                bundle.draw_indexed(
+                    self.elements.clone(),
+                    self.base_vertex,
+                    self.instances.clone(),
+                );
+            }
+        } else {
+            bundle.draw(self.elements.clone(), self.instances.clone());
+        }
+    }
+    pub(super) fn encode(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        state: &mut super::pass_state::PassState,
+    ) {
+        for (slot, view) in self.vertex_buffers.iter().enumerate() {
+            state.set_vertex_buffer(
+                pass,
+                u32::try_from(slot).expect("checked vertex slot"),
+                view,
             );
+        }
+        if let Some(index) = &self.index {
+            state.set_index_buffer(pass, index);
+            if let Some(args) = &self.indirect {
+                pass.draw_indexed_indirect(&args.buffer, args.range.start);
+            } else {
+                pass.draw_indexed(
+                    self.elements.clone(),
+                    self.base_vertex,
+                    self.instances.clone(),
+                );
+            }
         } else {
             pass.draw(self.elements.clone(), self.instances.clone());
         }

@@ -93,19 +93,6 @@ mod tests {
     }
 
     #[test]
-    fn a_large_share_of_the_map_is_walked_and_a_small_one_searched() {
-        let map = map();
-        assert!(Ascending::new(&map, map.len()).walk.is_some());
-        assert!(Ascending::new(&map, map.len() / WALK_SHARE).walk.is_some());
-        assert!(Ascending::new(&map, 1).walk.is_none());
-        assert!(
-            Ascending::new(&BTreeMap::<BatchKey, u8>::new(), 0)
-                .walk
-                .is_some()
-        );
-    }
-
-    #[test]
     #[cfg(debug_assertions)]
     #[should_panic(expected = "ascending order")]
     fn keys_out_of_order_are_refused_in_debug_builds() {

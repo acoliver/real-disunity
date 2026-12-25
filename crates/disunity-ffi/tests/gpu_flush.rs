@@ -316,7 +316,7 @@ fn a_flush_started_inside_the_flush_is_refused_and_the_outer_flush_still_complet
 }
 
 #[test]
-fn the_work_is_taken_once_so_a_second_flush_finds_none() {
+fn the_work_is_taken_once_so_a_second_flush_does_not_call_the_host() {
     let world = new_world();
     let id = buffer(world, 2);
     let compute = shader(world);
@@ -328,14 +328,41 @@ fn the_work_is_taken_once_so_a_second_flush_finds_none() {
     register(world, &mut state);
     assert_eq!(flush_with_timeout(world).code, 0);
     assert_eq!(flush_with_timeout(world).code, 0);
-    assert_eq!(state.calls, 2);
+    assert_eq!(state.calls, 1);
+    assert_one_dispatch(&state.taken, compute);
+}
+
+#[test]
+fn a_flush_with_no_pending_work_does_not_call_the_host() {
+    let world = new_world();
+    let id = buffer(world, 2);
+    let compute = shader(world);
+    let mut state = Probe {
+        buffer: id,
+        ..Default::default()
+    };
+    register(world, &mut state);
+    assert_eq!(flush_with_timeout(world).code, 0);
+    assert_eq!(
+        state.calls, 0,
+        "nothing was recorded, so the host has nothing to run"
+    );
+    dispatch(world, compute, id);
+    assert_eq!(flush_with_timeout(world).code, 0);
+    assert_eq!(state.calls, 1, "a recorded dispatch runs the host");
+    assert_eq!(flush_with_timeout(world).code, 0);
+    assert_eq!(state.calls, 1, "the dispatch was taken by the first flush");
     assert_one_dispatch(&state.taken, compute);
 }
 
 #[test]
 fn a_failing_callback_fails_the_flush_with_its_message() {
     let world = new_world();
+    let id = buffer(world, 2);
+    let compute = shader(world);
+    dispatch(world, compute, id);
     let mut state = Probe {
+        buffer: id,
         fail_with: Some("the executor lost the device"),
         ..Default::default()
     };
@@ -355,7 +382,13 @@ fn a_failing_callback_fails_the_flush_with_its_message() {
 #[test]
 fn registering_nothing_removes_the_callback() {
     let world = new_world();
-    let mut state = Probe::default();
+    let id = buffer(world, 2);
+    let compute = shader(world);
+    dispatch(world, compute, id);
+    let mut state = Probe {
+        buffer: id,
+        ..Default::default()
+    };
     register(world, &mut state);
     unsafe { assert_eq!(disunity_gpu_flush_register(world, None, 0).code, 0) };
     assert_eq!(flush_with_timeout(world).code, 0);
@@ -366,7 +399,16 @@ fn registering_nothing_removes_the_callback() {
 fn a_callback_belongs_to_the_world_it_was_registered_on() {
     let first = new_world();
     let second = new_world();
-    let mut state = Probe::default();
+    let ids = [first, second].map(|world| {
+        let id = buffer(world, 2);
+        let compute = shader(world);
+        dispatch(world, compute, id);
+        id
+    });
+    let mut state = Probe {
+        buffer: ids[0],
+        ..Default::default()
+    };
     register(first, &mut state);
     assert_eq!(flush_with_timeout(second).code, 0);
     assert_eq!(state.calls, 0);

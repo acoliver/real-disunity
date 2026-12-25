@@ -44,11 +44,13 @@
 //!   projection times the view. The projection is the engine layer's; the clip space is the one
 //!   `render-program`'s conventions tests measured, with depth reversed: near is w and far is 0
 //!   (see the module documentation of [`offscreen`](super) for the evidence).
-//! * `glstate_matrix_projection` uses the same reversed depth as `unity_MatrixVP`. For a
-//!   camera rendering to a texture it also uses the same clip Y, so reprojecting a view ray
-//!   reaches the depth and grab rows for that ray. For a presenting camera it keeps OpenGL's
-//!   clip Y. Both destinations store rows bottom first; this only changes the standalone
-//!   shader matrix, not geometry rasterization or screen sampling.
+//! * `glstate_matrix_projection` is [`clip_from_gl`](super::camera::clip_from_gl) times the
+//!   OpenGL projection, the projection part of `unity_MatrixVP`, for every camera. Reprojecting a
+//!   view ray therefore reaches the depth and grab rows for that ray, whether the camera renders
+//!   to a texture or presents to the screen.
+//!   The sign follows retail Old World on Vulkan, whose shaders the engine runs: its Year 42
+//!   frame of 2026-12-05 has the fog projector's haze in the top rows of the map. The OpenGL
+//!   capture of 2026-11-22 has it in the bottom rows.
 //! * `_WorldSpaceCameraPos` is the translation of the inverse of the view, with 0 in the fourth
 //!   component for a member of three floats to ignore.
 //! * `unity_MatrixInvV` is that inverse, left out when the view has none, as
@@ -165,7 +167,7 @@
 //!   repository defines. `<texture>_TexelSize` (1,980) is not left to the host:
 //!   `render-program` fills it with the size of the texture bound under `<texture>`.
 
-use glam::{Mat4, Vec3, Vec4};
+use glam::{Mat4, Vec4};
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::properties::PropertyValue;
 
@@ -208,7 +210,7 @@ const SINGULAR: f32 = 1.0e-12;
 #[must_use]
 pub fn instanced_draw_layer() -> PropertyLayer {
     let mut layer = PropertyLayer::default();
-    layer.values.set(
+    layer.values.set_static(
         WORLD_TRANSFORM_PARAMS,
         PropertyValue::Vector([0.0, 0.0, 0.0, 1.0]),
     );
@@ -219,18 +221,19 @@ pub fn instanced_draw_layer() -> PropertyLayer {
 #[must_use]
 pub fn draw_layer(local_to_world: &[f32; 16]) -> PropertyLayer {
     let matrix = Mat4::from_cols_array(local_to_world);
+    let determinant = matrix.determinant();
     let mut layer = instanced_draw_layer();
     layer
         .values
-        .set(OBJECT_TO_WORLD, PropertyValue::Matrix(*local_to_world));
-    if matrix.determinant() < 0.0 {
-        layer.values.set(
+        .set_static(OBJECT_TO_WORLD, PropertyValue::Matrix(*local_to_world));
+    if determinant < 0.0 {
+        layer.values.set_static(
             WORLD_TRANSFORM_PARAMS,
             PropertyValue::Vector([0.0, 0.0, 0.0, -1.0]),
         );
     }
-    if matrix.determinant().abs() > SINGULAR {
-        layer.values.set(
+    if determinant.abs() > SINGULAR {
+        layer.values.set_static(
             WORLD_TO_OBJECT,
             PropertyValue::Matrix(matrix.inverse().to_cols_array()),
         );
@@ -257,20 +260,13 @@ pub fn blit_layer() -> PropertyLayer {
     for name in [OBJECT_TO_WORLD, WORLD_TO_OBJECT, VIEW_PROJECTION] {
         layer
             .values
-            .set(name, PropertyValue::Matrix(Mat4::IDENTITY.to_cols_array()));
+            .set_static(name, PropertyValue::Matrix(Mat4::IDENTITY.to_cols_array()));
     }
     layer.values.set(
         PROJECTION_PARAMS,
         PropertyValue::Vector(DEPTHLESS_PROJECTION_PARAMS),
     );
     layer
-}
-
-/// The camera's destination, independent of the intermediate attachments a pipeline binds.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ProjectionTarget {
-    Screen,
-    Texture,
 }
 
 /// The values of a native camera render into a render texture of `size` pixels.
@@ -282,7 +278,6 @@ pub fn camera_layer(view: &CameraView, size: [u32; 2]) -> PropertyLayer {
         &projection(&view.settings, aspect),
         Some(size),
         Some(view.settings.half_height),
-        ProjectionTarget::Texture,
     )
 }
 
@@ -296,14 +291,9 @@ pub(super) fn view_layer(
     projection: &Mat4,
     size: Option<[u32; 2]>,
     camera_half_height: Option<f32>,
-    destination: ProjectionTarget,
 ) -> PropertyLayer {
     let clip_projection = clip_from_gl() * *projection;
     let view_projection = clip_projection * *world_to_camera;
-    let shader_projection = match destination {
-        ProjectionTarget::Screen => Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0)) * clip_projection,
-        ProjectionTarget::Texture => clip_projection,
-    };
     let position: Vec4 = world_to_camera.inverse().w_axis;
     let mut layer = PropertyLayer::default();
     layer
@@ -315,7 +305,7 @@ pub(super) fn view_layer(
     );
     layer.values.set(
         PROJECTION,
-        PropertyValue::Matrix(shader_projection.to_cols_array()),
+        PropertyValue::Matrix(clip_projection.to_cols_array()),
     );
     layer.values.set(
         CAMERA_POSITION,

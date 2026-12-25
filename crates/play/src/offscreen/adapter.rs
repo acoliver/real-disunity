@@ -15,7 +15,7 @@ use worldrunner_render_program::unity::offscreen::frame::{
     ChannelFormat, Mesh, MeshChannel, MeshIndices, OffscreenFrame, SubMesh,
 };
 use worldrunner_render_program::unity::offscreen::{
-    BuildKind, BuildMetrics, BuildOffer, OffscreenError, OffscreenOperations, OffscreenState,
+    BuildMetrics, BuildOffer, OffscreenError, OffscreenOperations, OffscreenState, Refusal,
 };
 use worldrunner_world_simulation::graphics::{
     ComputeBufferId, ShaderId as WorldShaderId, WorldShader,
@@ -46,6 +46,7 @@ mod reclaim_targets_test;
 #[cfg(test)]
 mod residency_tests;
 mod terminal;
+mod texture_refs;
 mod textures;
 
 pub(super) struct Gpu<'a> {
@@ -89,6 +90,8 @@ pub struct OffscreenAdapter {
     /// The epoch of the last snapshot or frame that named each render texture the state may hold.
     targets: BTreeMap<TextureId, u64>,
     frame_storage: FrameStorage,
+    /// What the shared sections of the last snapshot named, while the sections stay the same.
+    texture_sections: texture_refs::SectionReferences,
 }
 
 struct RegisteredShader {
@@ -123,6 +126,7 @@ impl OffscreenAdapter {
             epoch: 0,
             collections: 0,
             targets: BTreeMap::new(),
+            texture_sections: texture_refs::SectionReferences::default(),
             frame_storage: FrameStorage::with_counts(
                 std::env::var_os("DISUNITY_OFFSCREEN_ADAPTER_COUNTS")
                     .is_some_and(|value| value == "1"),
@@ -161,10 +165,11 @@ impl OffscreenAdapter {
 
     #[cfg(test)]
     pub(super) fn mesh_metadata_counts(&self) -> (usize, usize, usize) {
+        let meshes = self.residency.meshes.values();
         (
-            self.residency.meshes.len(),
-            self.residency.bounds.len(),
-            self.residency.sub_meshes.len(),
+            meshes.clone().count(),
+            meshes.clone().filter(|held| held.bounds.is_some()).count(),
+            meshes.filter(|held| !held.sub_meshes.is_empty()).count(),
         )
     }
 
@@ -219,6 +224,7 @@ impl OffscreenAdapter {
             .device()
             .features()
             .contains(wgpu::Features::FLOAT32_FILTERABLE);
+        available.indirect_draws = gpu.runtime.supports_indirect_draws();
         if !self.blit_mesh {
             let blit = gpu.state.set_mesh(gpu.runtime, BLIT_MESH, &blit_mesh());
             self.blit_mesh = blit.is_ok();
@@ -236,7 +242,11 @@ impl OffscreenAdapter {
             format!(
                 concat!(
                     "globals_records={} globals_clones={} view_layers_built={} ",
-                    "renderer_list_ns={} renderer_list_calls={} mesh_list_ns={} mesh_list_calls={}"
+                    "renderer_list_ns={} renderer_list_calls={} mesh_list_ns={} mesh_list_calls={} ",
+                    "renderers_reused={} renderers_remapped={} remap_view={} remap_mesh={} ",
+                    "remap_slots={} remap_readings={} remap_new={} renderer_cache_dropped={} ",
+                    "renderer_cache_prev={} renderer_cache_now={} per_draw_builds={} ",
+                    "main_light_picks={} renderer_mappings={} light_agreements={}"
                 ),
                 adapted.report.globals_records,
                 adapted.report.globals_clones,
@@ -245,6 +255,20 @@ impl OffscreenAdapter {
                 adapted.report.renderer_list_calls,
                 adapted.report.mesh_list_ns,
                 adapted.report.mesh_list_calls,
+                adapted.report.renderers_reused,
+                adapted.report.renderer_remaps,
+                adapted.report.remap_view,
+                adapted.report.remap_mesh,
+                adapted.report.remap_slots,
+                adapted.report.remap_readings,
+                adapted.report.remap_new,
+                adapted.report.renderer_cache_dropped,
+                adapted.report.renderer_cache_prev,
+                adapted.report.renderer_cache_now,
+                adapted.report.per_draw_builds,
+                adapted.report.main_light_picks,
+                adapted.report.renderer_mappings,
+                adapted.report.agreements,
             )
         });
         for spec in &adapted.frame.render_textures {
@@ -264,7 +288,7 @@ impl OffscreenAdapter {
     ) -> (Available, BTreeSet<u64>) {
         let snapshot = work.snapshot;
         let mut available = Available::default();
-        let texture_references = reclaim::texture_references(work);
+        let texture_references = reclaim::texture_references(&mut self.texture_sections, work);
         let prior_textures = self.retain_targets(
             work,
             gpu,
@@ -490,7 +514,15 @@ pub fn build(
     arena: &ProgramArena,
     adapted: &mut Adapted,
 ) -> Result<OffscreenOperations, OffscreenError> {
-    build_for(state, runtime, arena, adapted, BuildKind::Ordinary)
+    build_for(state, runtime, arena, adapted, BuildOffer::default(), None)
+}
+
+/// What a build may use to give storage back when the budget refuses the frame: the adapter that
+/// mapped the frame, which knows what its snapshot names, and how the GPU is got to finish with
+/// what is given back.
+pub(crate) struct Reclaiming<'a> {
+    pub(crate) adapter: &'a mut OffscreenAdapter,
+    pub(crate) settling: Settling,
 }
 
 pub(super) fn build_for(
@@ -498,7 +530,8 @@ pub(super) fn build_for(
     runtime: &mut ProgramRuntime,
     arena: &ProgramArena,
     adapted: &mut Adapted,
-    kind: BuildKind,
+    offer: BuildOffer<'_>,
+    reclaiming: Option<Reclaiming<'_>>,
 ) -> Result<OffscreenOperations, OffscreenError> {
     let _span = crate::update_timing::Profile::span("build");
     let started = Instant::now();
@@ -508,33 +541,38 @@ pub(super) fn build_for(
     });
     let before = metrics.as_ref().map(|_| runtime.stats());
     let offer = BuildOffer {
-        kind,
         replay: metrics.as_ref().map(|metrics| &metrics.replay),
+        ..offer
     };
-    let operations =
-        match state.build_offer(runtime, arena, &adapted.frame, offer, metrics.as_ref()) {
-            Ok(operations) => operations,
-            Err(first) => {
-                let copies = snapshot_copy_count(&adapted.frame);
-                let rebuilt = isolation::rebuild_without_unusable_parts(
-                    state,
-                    runtime,
-                    arena,
-                    adapted,
-                    first,
-                    offer,
-                    metrics.as_ref(),
-                );
-                adapted.report.phases.build += started.elapsed();
-                let operations = rebuilt?;
-                if snapshot_copy_count(&adapted.frame) != copies {
-                    return Err(OffscreenError::Refused(
-                        "a drained camera list's texture snapshot could not be recorded".into(),
-                    ));
-                }
-                operations
-            }
-        };
+    let kind = offer.kind;
+    let mut built = state.build_offer(runtime, arena, &adapted.frame, offer, metrics.as_ref());
+    let mut cause = None;
+    if let (Err(first), Some(room)) = (&built, reclaiming)
+        && room.adapter.make_room_after(
+            state,
+            runtime,
+            &first.error,
+            room.settling,
+            &mut adapted.report.reclaimed,
+        )
+    {
+        cause = Some(first.error.to_string());
+        built = isolation::retry_build(state, runtime, arena, adapted, offer, metrics.as_ref());
+    }
+    let operations = match built {
+        Ok(operations) => operations,
+        Err(first) => {
+            let refused = Refused {
+                cause: cause.unwrap_or_else(|| first.error.to_string()),
+                first,
+                offer,
+                metrics: metrics.as_ref(),
+            };
+            let rebuilt = rebuild_keeping_snapshot_copies(state, runtime, arena, adapted, refused);
+            adapted.report.phases.build += started.elapsed();
+            rebuilt?
+        }
+    };
     let phases = &mut adapted.report.phases;
     if phases.refusals == 0 {
         phases.build += started.elapsed();
@@ -547,6 +585,44 @@ pub(super) fn build_for(
             offer_detail::append_list_runs(&mut row, &adapted.frame.records);
             row
         });
+    }
+    Ok(operations)
+}
+
+/// A build of the whole frame that the state refused, with what builds the frame again.
+struct Refused<'a> {
+    first: Refusal,
+    /// The error that refused the frame first, which `first` is when the frame was built once.
+    cause: String,
+    offer: BuildOffer<'a>,
+    metrics: Option<&'a BuildMetrics>,
+}
+
+/// Builds the frame again without the parts the state refuses. A frame that loses a texture
+/// snapshot copy is refused whole, since the camera list drained after it would draw a stale
+/// snapshot, and the refusal names the error that refused the frame at first.
+fn rebuild_keeping_snapshot_copies(
+    state: &mut OffscreenState,
+    runtime: &mut ProgramRuntime,
+    arena: &ProgramArena,
+    adapted: &mut Adapted,
+    refused: Refused<'_>,
+) -> Result<OffscreenOperations, OffscreenError> {
+    let copies = snapshot_copy_count(&adapted.frame);
+    let operations = isolation::rebuild_without_unusable_parts(
+        state,
+        runtime,
+        arena,
+        adapted,
+        refused.first,
+        refused.offer,
+        refused.metrics,
+    )?;
+    if snapshot_copy_count(&adapted.frame) != copies {
+        return Err(OffscreenError::Refused(format!(
+            "a drained camera list's texture snapshot could not be recorded after {}",
+            refused.cause
+        )));
     }
     Ok(operations)
 }

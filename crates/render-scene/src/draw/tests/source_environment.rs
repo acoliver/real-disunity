@@ -96,6 +96,7 @@ fn direct(context: &crate::device::GpuContext, source: &wgpu::Texture) -> wgpu::
         .prepare(context.device(), |encoder, _| {
             maps = Some(preparation::encode(
                 context.device(),
+                context.submission().census(),
                 encoder,
                 &view,
                 EnvironmentPreparation::from(request()),
@@ -112,6 +113,7 @@ fn direct(context: &crate::device::GpuContext, source: &wgpu::Texture) -> wgpu::
         .prepare(context.device(), |encoder, _| {
             maps = Some(preparation::encode(
                 context.device(),
+                context.submission().census(),
                 encoder,
                 &view,
                 EnvironmentPreparation::from(request()),
@@ -219,8 +221,9 @@ fn map_read(context: &crate::device::GpuContext, buffer: &wgpu::Buffer, side: u3
     let mapped = buffer.slice(..).get_mapped_range().unwrap();
     let result = mapped
         .chunks_exact(256)
-        .flat_map(|row| row[..side as usize * 8].iter().copied())
-        .collect();
+        .map(|row| &row[..side as usize * 8])
+        .collect::<Vec<_>>()
+        .concat();
     drop(mapped);
     buffer.unmap();
     result

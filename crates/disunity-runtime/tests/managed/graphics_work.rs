@@ -97,6 +97,16 @@ row!(Mesh {
     instances: u32,
     has_block: u32
 });
+row!(MeshIndirect {
+    mesh: u64,
+    material: u64,
+    matrix: [f32; 16],
+    submesh: u32,
+    pass: i32,
+    args: u64,
+    offset: u64,
+    has_block: u32
+});
 row!(Procedural {
     material: u64,
     matrix: [f32; 16],
@@ -254,6 +264,7 @@ fn emit_command(sink: &Sink, work: &OffscreenWork) -> Outcome {
         ),
         AllocateTemporary { name_id, desc } => allocate(sink, *name_id, desc),
         ReleaseTemporary { name_id } => sink.emit(9, name_id),
+        DrawUiOverlay => sink.emit(26, &()),
         _ => emit_view_or_draw(sink, work),
     }
 }
@@ -344,6 +355,34 @@ fn emit_draw(sink: &Sink, work: &OffscreenWork) -> Outcome {
                     submesh: *submesh,
                     pass: *pass,
                     instances: *instances,
+                    has_block: u32::from(block.is_some()),
+                },
+            )?;
+            if let Some(block) = block {
+                properties::all(sink, block)?;
+            }
+            Ok(())
+        }
+        DrawMeshIndirect {
+            mesh,
+            matrix,
+            material,
+            submesh,
+            pass,
+            block,
+            args,
+            offset,
+        } => {
+            sink.emit(
+                25,
+                &MeshIndirect {
+                    mesh: *mesh,
+                    material: material.to_bits(),
+                    matrix: *matrix,
+                    submesh: *submesh,
+                    pass: *pass,
+                    args: args.to_bits(),
+                    offset: *offset,
                     has_block: u32::from(block.is_some()),
                 },
             )?;

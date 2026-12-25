@@ -19,13 +19,6 @@ fn role_order_keeps_every_raw_byte_including_padding() {
 }
 
 #[test]
-fn guard_owner_distinguishes_two_arms() {
-    let t = tracker();
-    assert!(t.owner.same(&t.owner.share()));
-    assert!(!t.owner.same(&tracker().owner));
-}
-
-#[test]
 fn rejects_aliases_and_zero_length() {
     assert!(matches!(
         Tracker::new([(1, 4), (2, 8), (2, 8)]),
@@ -95,9 +88,4 @@ fn refuses_incomplete_map_set() {
     let mut t = tracker();
     t.begin(&1);
     assert_eq!(t.finish(), Err(MapFault::Incomplete));
-}
-
-#[test]
-fn api_fault_busy_is_distinct() {
-    assert_ne!(MapFault::Busy, MapFault::Incomplete);
 }

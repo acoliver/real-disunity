@@ -98,6 +98,7 @@ pub(super) fn plan(color: [f32; 4]) -> UiRenderPlan {
             overlay: true,
             sorting_layer: 0,
             sorting_order: 0,
+            sort_key: worldrunner_world_simulation::DrawSortKey::ungrouped(0, 0),
             color,
             texture: Some(
                 worldrunner_world_simulation::presentation::CoverageTexture {
@@ -307,7 +308,7 @@ fn shutting_down_pending_overlay_capture_publishes_only_cancellation() {
     let mut run = overlay_host().windowless(&mut driver, None).unwrap();
     apply(&mut run, plan([1.; 4]));
     let id = run.host_mut().request_capture(1).unwrap();
-    assert!(run.frame().unwrap());
+    assert!(run.frame_settled().unwrap());
     run.shutdown().unwrap();
     let events = events.borrow();
     let outcomes: Vec<_> = events

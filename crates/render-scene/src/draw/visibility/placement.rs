@@ -172,12 +172,8 @@ pub(super) fn refresh(
     batch.bounds.write().refresh(
         shape.reliefs(),
         &shape.levels,
-        batch
-            .slots()
-            .iter()
-            .enumerate()
-            .filter_map(|(slot, placement)| placement.as_ref().map(|(object, _)| (slot, object))),
-        |object, boxes, slot| {
+        batch.slots(),
+        |(object, _), boxes, slot| {
             shape.fill(mesh, instances, object, boxes);
             shape.fill_levels(mesh, object, slot);
         },
@@ -232,7 +228,7 @@ fn view_independent(
     let transform = object.transform();
     mesh.wind_bounds(
         transform,
-        instances.wind_extents[material],
+        instances.wind_extent(material),
         instances.curved_wind[material].map(|bend| bend.with_shape(object.foliage_wind_shape())),
         [impostor[0], impostor[2]],
         reach,

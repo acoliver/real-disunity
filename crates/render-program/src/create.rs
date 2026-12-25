@@ -52,8 +52,8 @@ impl ProgramRuntime {
         })
     }
 
-    /// Admits and uploads `bytes` to a new buffer usable as uniform, storage, vertex and index
-    /// data.
+    /// Admits and uploads `bytes` to a new buffer usable as uniform, storage, vertex, index and
+    /// indirect-args data.
     fn upload(
         &self,
         label: &str,
@@ -70,9 +70,12 @@ impl ProgramRuntime {
             | wgpu::BufferUsages::STORAGE
             | wgpu::BufferUsages::VERTEX
             | wgpu::BufferUsages::INDEX
+            | wgpu::BufferUsages::INDIRECT
             | wgpu::BufferUsages::COPY_SRC
             | wgpu::BufferUsages::COPY_DST;
-        let buffer = self.guarded(|| upload_buffer(&self.device, label, usage, &contents))?;
+        let buffer = self.guarded_allocation(&reservation, || {
+            upload_buffer(&self.device, label, usage, &contents)
+        })?;
         Ok((buffer, reservation))
     }
 
@@ -114,7 +117,7 @@ impl ProgramRuntime {
         let mut allocations = AllocationSet::default();
         allocations.buffer("render-program write", len, 1);
         let staged = Arc::new(self.admit(&allocations, Note::new("write staging", ""))?);
-        let staging = self.guarded(|| {
+        let staging = self.guarded_allocation(&staged, || {
             upload_buffer(
                 &self.device,
                 "render-program write",
@@ -151,7 +154,9 @@ impl ProgramRuntime {
             padded(bytes)
         } else {
             let capacity = usize::try_from(entry.len.next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT))
-                .expect("buffer capacity was admitted from padded host bytes");
+                .map_err(|_| {
+                    ProgramError::InvalidAllocation("buffer capacity exceeds host size")
+                })?;
             let mut extended = vec![0; capacity];
             extended[..bytes.len()].copy_from_slice(bytes);
             Cow::Owned(extended)
@@ -292,7 +297,7 @@ impl ProgramRuntime {
             format!("{}x{}x{} {format:?}", size[0], size[1], size[2]),
         );
         let reservation = self.admit(&allocations, note)?;
-        let texture = self.guarded(|| {
+        let texture = self.guarded_allocation(&reservation, || {
             upload.upload(
                 &self.device,
                 &self.authority,
@@ -312,27 +317,14 @@ impl ProgramRuntime {
         format: wgpu::TextureFormat,
         bytes: &[u8],
     ) -> Result<TextureHandle, ProgramError> {
+        self.authority.check_device()?;
+        let face_len = shape.validate(format, bytes)?;
         let SourceShape {
             kind,
             size,
             faces,
             mips: levels,
         } = shape;
-        self.authority.check_device()?;
-        let block = format
-            .block_copy_size(None)
-            .filter(|_| !format.is_depth_stencil_format() && !format.is_multi_planar_format())
-            .ok_or_else(|| ProgramError::Gpu(format!("{format:?} is not a color format")))?;
-        let face_len = chain_len(format, shape, block);
-        let needed = face_len * faces as usize;
-        if bytes.len() != needed {
-            return Err(ProgramError::TextureData {
-                size,
-                format,
-                needed,
-                given: bytes.len(),
-            });
-        }
         let mips = (0..faces as usize)
             .map(|face| {
                 packed_mips(
@@ -364,7 +356,7 @@ impl ProgramRuntime {
         );
         let note = Note::new(label, format!("{}x{} {format:?}", size[0], size[1]));
         let reservation = self.admit(&allocations, note)?;
-        let texture = self.guarded(|| {
+        let texture = self.guarded_allocation(&reservation, || {
             upload.upload(
                 &self.device,
                 &self.authority,
@@ -421,13 +413,17 @@ impl ProgramRuntime {
         );
         let reservation = self.admit(&allocations, note)?;
         let attachment = wgpu::TextureUsages::RENDER_ATTACHMENT;
-        let color = self.new_texture(
-            label,
-            size,
-            color,
-            attachment | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
-        let depth = depth.map(|format| entry(self.new_texture(label, size, format, attachment)));
+        let (color, depth) = self.guarded_allocation(&reservation, || {
+            let color = self.new_texture(
+                label,
+                size,
+                color,
+                attachment | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING,
+            );
+            let depth = depth.map(|format| self.new_texture(label, size, format, attachment));
+            (color, depth)
+        })?;
+        let depth = depth.map(entry);
         let target = TargetEntry {
             color: entry(color),
             depth,
@@ -463,7 +459,7 @@ impl ProgramRuntime {
             ),
         );
         let reservation = self.admit(&allocations, note)?;
-        let texture = self.guarded(|| {
+        let texture = self.guarded_allocation(&reservation, || {
             self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
@@ -525,7 +521,7 @@ impl ProgramRuntime {
             ),
         );
         let reservation = self.admit(&allocations, note)?;
-        let texture = self.guarded(|| {
+        let texture = self.guarded_allocation(&reservation, || {
             self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
@@ -696,6 +692,26 @@ struct SourceShape {
     size: [u32; 2],
     faces: u32,
     mips: u32,
+}
+
+impl SourceShape {
+    fn validate(self, format: wgpu::TextureFormat, bytes: &[u8]) -> Result<usize, ProgramError> {
+        let block = format
+            .block_copy_size(None)
+            .filter(|_| !format.is_depth_stencil_format() && !format.is_multi_planar_format())
+            .ok_or_else(|| ProgramError::Gpu(format!("{format:?} is not a color format")))?;
+        let face_len = chain_len(format, self, block);
+        let needed = face_len * self.faces as usize;
+        if bytes.len() != needed {
+            return Err(ProgramError::TextureData {
+                size: self.size,
+                format,
+                needed,
+                given: bytes.len(),
+            });
+        }
+        Ok(face_len)
+    }
 }
 
 /// The bytes of one face's levels, base level first, each tightly packed in blocks of `block`

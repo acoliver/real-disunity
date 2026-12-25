@@ -12,6 +12,9 @@ pub(super) struct Carried<'a> {
     pub history: Option<&'a ToneMapOutput>,
     pub timing: Option<worldrunner_render_post::TimingState>,
     pub game: Option<&'a TargetStore>,
+    /// The route handle for the scene this generation serves, registered before the game
+    /// inventory installs. `None` when the scene has no deferred route.
+    pub route: Option<crate::compositor::RouteHandle>,
 }
 
 pub(super) fn allocate(
@@ -65,6 +68,8 @@ fn new_renderer(
         game_camera: super::super::FrameCameraHandle::default(),
         game_terrain: super::super::FrameTerrainHandle::default(),
         game_textures: super::super::game::FrameSceneTexturesHandle::default(),
+        capture_state: crate::compositor::snapshot_capture::CaptureState::Idle,
+        capture_retained: Vec::new(),
         chain: scene_chain(context, settings, factory)?,
         environment_conventions: [None; 2],
         water: None,
@@ -120,9 +125,14 @@ fn finish_renderer(
     carried: Carried<'_>,
 ) -> Result<(), PostError> {
     let device = context.device();
-    renderer.install_reflections(device)?;
+    if !settings.game_passes.stock_replacement().reflections {
+        renderer.install_reflections(device)?;
+    }
     renderer.share_metadata_depth(device);
     install_jitter(renderer, settings)?;
+    // The route registers first: the inventory borrows the route's targets only when the
+    // handle is on the renderer before it installs.
+    renderer.game.route.clone_from(&carried.route);
     // The inventory installs first: what its factories draw decides whether the stock water
     // registers.
     settings
@@ -130,16 +140,6 @@ fn finish_renderer(
         .install(renderer, context, carried.game)?;
     renderer.install_water_bodies(device, context.submission(), settings.water.clone())?;
     ensure_snapshots(renderer, device, settings);
-    if settings.needs_before_alpha_depth() {
-        let banks = renderer
-            .snapshots
-            .as_mut()
-            .expect("reflection snapshot banks");
-        for bank in banks {
-            bank.ensure_before_alpha_depth(device, settings.frame);
-        }
-    }
-    renderer.ensure_game_snapshots(device);
     restore_timing(renderer, context, settings.timing, carried.timing)?;
     Ok(())
 }
@@ -149,11 +149,7 @@ fn ensure_snapshots(
     device: &wgpu::Device,
     settings: &RendererConfiguration,
 ) {
-    if (settings.ui_depth || renderer.ssr.is_some()) && renderer.snapshots.is_none() {
-        renderer.snapshots = Some(std::array::from_fn(|_| {
-            crate::water::snapshots::Snapshots::new(device, settings.frame)
-        }));
-    }
+    renderer.ensure_snapshots(device, super::snapshots::reservation(settings));
 }
 
 fn restore_timing(

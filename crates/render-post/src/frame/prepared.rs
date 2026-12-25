@@ -247,21 +247,18 @@ impl<'a> PrepareContext<'a> {
     ) -> Result<(), FrameError> {
         let mut written = Vec::new();
         for write in writes {
-            let on_texture: Vec<ResourceRef> = self
-                .views
-                .iter()
-                .filter(|view| *view.texture() == write.texture)
-                .map(AttachmentView::resource)
-                .collect();
-            let Some(&named) = on_texture.first() else {
+            let on_texture = self.views_of(&write.texture);
+            let Some(&first) = on_texture.first() else {
                 continue;
             };
+            let named = self.views[first].resource();
             for mip in write.mips.clone() {
                 for layer in write.layers.clone() {
                     let shown = on_texture
                         .iter()
+                        .map(|&position| self.views[position].resource())
                         .find(|view| view.mip == mip && view.layer == layer);
-                    written.push(shown.copied().unwrap_or(ResourceRef {
+                    written.push(shown.unwrap_or(ResourceRef {
                         mip,
                         layer,
                         ..named
@@ -369,3 +366,7 @@ pub(super) fn record_in_pass(
         .record_in_pass(pass, label)
         .map_err(|refusal| FrameError::PreparedRefused { label, refusal })
 }
+
+#[cfg(test)]
+#[path = "check_writes_tests.rs"]
+mod check_writes_tests;

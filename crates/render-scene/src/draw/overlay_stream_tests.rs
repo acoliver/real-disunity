@@ -122,14 +122,14 @@ fn invalid_publications_leave_snapshot_and_work_unchanged() {
     bad_slot.quads[3].stream_slot = Some(1);
     let mut bad_still = picture(2);
     bad_still.textures[0] = texel(42);
-    bad_still.textures[1] = worldrunner_render_plan::SceneTexture::Texels {
+    bad_still.textures[1] = std::sync::Arc::new(worldrunner_render_plan::SceneTexture::Texels {
         format: worldrunner_render_plan::TexelFormat::Rgba8Unorm,
         color_space: worldrunner_render_plan::TextureColorSpace::Linear,
         width: 1,
         height: 1,
         mips: 1,
         bytes: vec![0].into(),
-    };
+    });
     let mut late_stream = picture(2);
     late_stream.streams.push(snapshot(3, UVec2::new(5, 3)));
     for invalid in [picture(1), bad_size, bad_slot, bad_still, late_stream] {
@@ -238,7 +238,7 @@ fn stream_and_still_bindings_record_together_on_noop() {
     });
     install(&mut f, overlay).unwrap();
     let mut renderer = crate::compositor::FrameRenderer::new(&f.device);
-    renderer.prepare_scene_inputs(&f.device, &f.scene);
+    renderer.prepare_scene_inputs(&f.device, &f.scene).unwrap();
     let target = crate::offscreen::OffscreenTarget::new(
         &f.device,
         crate::Viewport {

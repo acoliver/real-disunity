@@ -1,14 +1,16 @@
 //! Native world contributions use the resident scene's existing unlit quad pipeline.
 mod overlay;
+mod overlay_coverage;
 mod ui_target;
 pub use overlay::UiOverlay;
+pub use overlay_coverage::CoverageCache;
 pub use ui_target::{UiTarget, UiTargetRefusal};
 
 use crate::{
     SceneView,
     dynamic::{DynamicError, DynamicQuad},
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 use worldrunner_render_plan::{SceneTexture, TexelFormat, TextureColorSpace};
 use worldrunner_world_simulation::presentation::extraction::WorldRenderPlan;
 
@@ -27,7 +29,7 @@ impl WorldSceneContribution {
     /// textures); the plan's texture wins when both hold the identity.
     pub fn new(
         plan: WorldRenderPlan,
-        supplied: &BTreeMap<u64, SceneTexture>,
+        supplied: &BTreeMap<u64, Arc<SceneTexture>>,
     ) -> Result<Self, DynamicError> {
         let camera = plan.camera.ok_or(DynamicError::DeviceLimit(
             "native scene requires an active camera",
@@ -36,7 +38,10 @@ impl WorldSceneContribution {
             .round()
             .as_i64vec3()
             .to_array();
-        let mut all = supplied.clone();
+        let mut all: BTreeMap<u64, SceneTexture> = supplied
+            .iter()
+            .map(|(&id, texture)| (id, SceneTexture::clone(texture)))
+            .collect();
         for (id, texture) in plan.textures {
             all.insert(
                 id,
@@ -56,8 +61,24 @@ impl WorldSceneContribution {
             indices.insert(id, textures.len());
             textures.push(texture);
         }
-        let mut quads = vec![];
-        for (index, q) in plan.quads.into_iter().enumerate() {
+        let quads = resolve_quads(plan.quads, &indices)?;
+        Ok(Self {
+            view: SceneView::from_resolved(camera, eye),
+            textures,
+            quads,
+            clear: plan.clear,
+        })
+    }
+}
+
+fn resolve_quads(
+    quads: Vec<worldrunner_world_simulation::presentation::extraction::SpriteQuad>,
+    indices: &BTreeMap<u64, usize>,
+) -> Result<Vec<DynamicQuad>, DynamicError> {
+    quads
+        .into_iter()
+        .enumerate()
+        .map(|(index, q)| {
             let texture = q
                 .texture
                 .map(|id| {
@@ -67,22 +88,17 @@ impl WorldSceneContribution {
                     })
                 })
                 .transpose()?;
-            quads.push(DynamicQuad {
+            Ok(DynamicQuad {
                 corners: Some(q.corners),
                 overlay: q.overlay,
                 texture,
                 tint: q.color,
                 uv_rect: q.uv_rect,
-                sorting_layer: q.sorting_layer,
-                sorting_order: q.sorting_order,
+                sorting_layer: 0,
+                sorting_order: 0,
+                hierarchy_order: index,
                 ..DynamicQuad::default()
-            });
-        }
-        Ok(Self {
-            view: SceneView::from_resolved(camera, eye),
-            textures,
-            quads,
-            clear: plan.clear,
+            })
         })
-    }
+        .collect()
 }

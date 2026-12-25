@@ -6,6 +6,7 @@ use super::{
     MeshHandle, RenderScene, SceneMaterial, SceneMesh, SceneTexture, SceneValidationError,
     TextureHandle, require_handle, table_limit,
 };
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// Textures, materials and meshes to add after the ones a scene holds. The new entries take the
@@ -22,6 +23,42 @@ impl SceneAppend {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.textures.is_empty() && self.materials.is_empty() && self.meshes.is_empty()
+    }
+}
+
+/// New contents for textures and meshes a scene already holds, applied together. No handle may
+/// appear twice in one table.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SceneReplacements {
+    pub textures: Vec<(TextureHandle, SceneTexture)>,
+    pub meshes: Vec<(MeshHandle, SceneMesh)>,
+}
+
+impl SceneReplacements {
+    /// Checks that every replacement handle addresses its table and appears once.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first out-of-range or duplicate handle.
+    pub fn validate_handles(&self, scene: &RenderScene) -> Result<(), SceneValidationError> {
+        require_distinct(
+            "texture replacement",
+            "texture",
+            self.textures.iter().map(|(handle, _)| handle.raw()),
+            table_limit(scene.resources().textures().len(), "textures")?,
+        )?;
+        require_distinct(
+            "mesh replacement",
+            "mesh",
+            self.meshes.iter().map(|(handle, _)| handle.raw()),
+            table_limit(scene.geometry().meshes().len(), "meshes")?,
+        )
+    }
+
+    /// Whether there is nothing to replace.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.textures.is_empty() && self.meshes.is_empty()
     }
 }
 
@@ -82,14 +119,10 @@ impl RenderScene {
         handle: TextureHandle,
         texture: SceneTexture,
     ) -> Result<(), SceneValidationError> {
-        let limit = table_limit(self.resources.textures().len(), "textures")?;
-        require_handle("texture replacement", handle.raw(), "texture", limit)?;
-        let index = usize::try_from(handle.raw()).expect("u32 table index fits usize");
-        let mut proposed = self.clone();
-        proposed.resources.replace_texture(index, texture)?;
-        proposed.validate_mesh_scalar_channels()?;
-        self.resources = proposed.resources;
-        Ok(())
+        self.replace_resources(SceneReplacements {
+            textures: vec![(handle, texture)],
+            meshes: Vec::new(),
+        })
     }
 
     /// Replaces one mesh. Every handle keeps its meaning.
@@ -104,21 +137,87 @@ impl RenderScene {
         handle: MeshHandle,
         mesh: SceneMesh,
     ) -> Result<(), SceneValidationError> {
-        let limit = table_limit(self.geometry.meshes.len(), "meshes")?;
-        require_handle("mesh replacement", handle.raw(), "mesh", limit)?;
-        mesh.validate()?;
-        let materials = table_limit(self.resources.materials().len(), "materials")?;
-        mesh_materials(&mesh, materials)?;
-        let index = usize::try_from(handle.raw()).expect("u32 table index fits usize");
-        self.geometry.validate_mesh_skinning(&mesh)?;
-        let mut proposed = self.clone();
-        Arc::make_mut(&mut proposed.geometry.meshes)[index] = mesh;
-        // A replacement can gain or lose a skeleton, so the objects drawing it need rechecking.
-        proposed.geometry.validate_objects()?;
-        proposed.validate_mesh_scalar_channels()?;
-        self.geometry = proposed.geometry;
-        Ok(())
+        self.replace_resources(SceneReplacements {
+            textures: Vec::new(),
+            meshes: vec![(handle, mesh)],
+        })
     }
+
+    /// Replaces every named texture and mesh together. Every handle keeps its meaning.
+    ///
+    /// Only the resulting scene has to be valid, so the entries may depend on each other and
+    /// their order does not matter.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SceneValidationError`] when a handle is outside its table or named twice, a
+    /// replacement is invalid, or the rest of the scene can no longer use one. The scene is
+    /// unchanged.
+    pub fn replace_resources(
+        &mut self,
+        replacements: SceneReplacements,
+    ) -> Result<(), SceneValidationError> {
+        replacements.validate_handles(self)?;
+        let SceneReplacements {
+            mut textures,
+            mut meshes,
+        } = replacements;
+        let materials = table_limit(self.resources.materials().len(), "materials")?;
+        for (_, mesh) in &meshes {
+            mesh.validate()?;
+            mesh_materials(mesh, materials)?;
+            self.geometry.validate_mesh_skinning(mesh)?;
+        }
+        // Edited in place: a proposed copy of the scene would copy every texture's bytes.
+        self.resources.replace_textures(&mut textures)?;
+        self.swap_meshes(&mut meshes);
+        let result = self.validate_replaced(!meshes.is_empty());
+        if result.is_err() {
+            self.swap_meshes(&mut meshes);
+            self.resources
+                .replace_textures(&mut textures)
+                .expect("the replaced textures were valid");
+        }
+        result
+    }
+
+    /// Exchanges each named mesh with the one in the table. A second call undoes the first.
+    fn swap_meshes(&mut self, meshes: &mut [(MeshHandle, SceneMesh)]) {
+        if meshes.is_empty() {
+            return;
+        }
+        let table = Arc::make_mut(&mut self.geometry.meshes);
+        for (handle, mesh) in meshes {
+            let index = usize::try_from(handle.raw()).expect("u32 table index fits usize");
+            std::mem::swap(&mut table[index], mesh);
+        }
+    }
+
+    /// Checks what the objects ask of replaced textures and meshes.
+    fn validate_replaced(&self, meshes: bool) -> Result<(), SceneValidationError> {
+        if meshes {
+            // A replacement can gain or lose a skeleton, so the objects drawing it need rechecking.
+            self.geometry.validate_objects()?;
+        }
+        self.validate_mesh_scalar_channels()
+    }
+}
+
+/// Requires every handle of a batch to address its table, and none to appear twice.
+fn require_distinct(
+    part: &'static str,
+    resource: &'static str,
+    handles: impl Iterator<Item = u32>,
+    limit: u64,
+) -> Result<(), SceneValidationError> {
+    let mut seen = BTreeSet::new();
+    for handle in handles {
+        require_handle(part, handle, resource, limit)?;
+        if !seen.insert(handle) {
+            return Err(SceneValidationError::DuplicateReplacement { resource, handle });
+        }
+    }
+    Ok(())
 }
 
 /// Requires every level material slot of `mesh` to address a material table of `limit` entries.

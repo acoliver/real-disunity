@@ -14,7 +14,8 @@ use worldrunner_world_simulation::ui::{
     Canvas, CanvasRenderer, RectTransform, UiExtraUv, UiGeometry, UiVertex,
 };
 use worldrunner_world_simulation::{
-    ComponentDesc, ComponentHandle, LocalTransform, MeshRenderer, ObjectDesc, ParentSpace, World,
+    ComponentDesc, ComponentHandle, DrawSortKey, LocalTransform, MeshRenderer, ObjectDesc,
+    ParentSpace, World,
 };
 
 use super::super::{adapter::Settling, assets::texture_of, frame::Adapted};
@@ -265,25 +266,34 @@ fn world_canvas_lists_bounds_sorting_clip_and_cache() {
     check_geometry_edits(&mut room, &mut world, leaf, canvas_mesh);
 }
 
+fn bump_renderer_revision(snapshot: &mut GraphicsSnapshot, index: usize) {
+    let next = snapshot
+        .renderer_revisions
+        .iter()
+        .copied()
+        .max()
+        .unwrap_or(0)
+        + 1;
+    snapshot.renderer_revisions.make_mut()[index] = next;
+}
+
 fn check_sort_ties_and_reuse(room: &mut Room, mut tied: GraphicsSnapshot, canvas_mesh: MeshId) {
     let ordinary = tied
         .renderers
-        .make_mut()
-        .iter_mut()
-        .find(|view| view.layer == 0)
+        .iter()
+        .position(|view| view.layer == 0)
         .unwrap();
-    ordinary.render_queue = Some(3100);
+    tied.renderers.make_mut()[ordinary].render_queue = Some(3100);
+    bump_renderer_revision(&mut tied, ordinary);
     let same_layer = adapt(room, &tied);
     assert_eq!(
         mesh_sequence(&same_layer)[2],
         [(MeshId(MESH), 0), (canvas_mesh, 0)]
     );
-    tied.renderers
-        .make_mut()
-        .iter_mut()
-        .find(|view| view.layer == 0)
-        .unwrap()
-        .sorting_layer = 6;
+    let view = &mut tied.renderers.make_mut()[ordinary];
+    view.sorting_layer = 6;
+    view.sort_key = DrawSortKey::ungrouped(6, view.sorting_order);
+    bump_renderer_revision(&mut tied, ordinary);
     let higher_layer = adapt(room, &tied);
     assert_eq!(
         mesh_sequence(&higher_layer)[2],

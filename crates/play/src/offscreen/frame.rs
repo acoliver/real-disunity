@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use worldrunner_render_program::ids::{CameraId, MaterialId, MeshId, RendererId};
+use worldrunner_render_program::ids::{CameraId, MeshId, RendererId};
 use worldrunner_render_program::runtime::BufferHandle;
 use worldrunner_render_program::unity::offscreen::CameraProbe;
 use worldrunner_render_program::unity::offscreen::frame::{
@@ -28,7 +28,8 @@ use super::defaults::{DefaultTexture, ShaderFill, StandInLook};
 use super::ids;
 use super::mips::AutoMips;
 use super::properties::Textures;
-use super::record_sets::RecordSet;
+use super::record_set::RecordSet;
+use super::record_sets::RendererSet;
 use super::residency::{FrameAssets, MeshLookup};
 use super::script::Script;
 use super::stand_ins::StandInReason;
@@ -41,12 +42,27 @@ mod drain;
 mod drain_tests;
 mod finish;
 mod globals;
+mod kept;
+#[cfg(test)]
+mod light_tests;
+#[cfg(test)]
+mod list_retention_tests;
 #[cfg(test)]
 mod material_tests;
 mod materials;
+#[cfg(test)]
+mod mesh_draw_retention_tests;
+mod reuse;
+#[cfg(test)]
+mod reuse_tests;
+#[cfg(test)]
+mod revision_tests;
+#[cfg(test)]
+mod slot_reuse_tests;
 pub(super) use finish::texture_spec;
+mod renderer_ids;
 mod skip;
-mod storage;
+pub(super) mod storage;
 pub(super) use storage::FrameStorage;
 
 pub(crate) use adaptation::FrameWork;
@@ -197,6 +213,8 @@ pub struct Available {
     /// Whether the device filters 32-bit float textures, which decides whether the mips of one
     /// can be generated.
     pub float32_filterable: bool,
+    /// Whether the device draws with an instance count a buffer holds.
+    pub indirect_draws: bool,
 }
 
 impl Available {
@@ -233,7 +251,8 @@ pub struct Adapted {
     pub frame: OffscreenFrame,
     pub report: Report,
     /// The dispatches and pixel reads of the snapshot, in call order. The frame holds none: a
-    /// host that runs them splits `frame.records` at these places.
+    /// host that runs them splits `frame.records` at these places, as the synchronous flush does.
+    /// The frame path runs none, so a window flushes a pending dispatch before its snapshot.
     pub placements: Vec<Placed>,
     /// The selected authored output, or its exact refusal.
     pub authored_producer: Option<Result<AuthoredProducer, AdaptProducerError>>,
@@ -278,20 +297,36 @@ pub(super) fn is_scratch_render(record: &Record) -> bool {
     matches!(record, Record::CameraRender { target, .. } if ids::is_probe_scratch(*target))
 }
 
-/// The textures a record reads or writes.
-pub(super) fn textures_of(record: &Record) -> Vec<worldrunner_render_program::ids::TextureId> {
-    match *record {
-        Record::CameraRender { target, .. } => vec![target],
+/// Visits the textures a record reads or writes, in the order named.
+pub(super) fn each_texture(
+    record: &Record,
+    mut visit: impl FnMut(worldrunner_render_program::ids::TextureId),
+) {
+    match record {
+        Record::CameraRender { target, .. } => visit(*target),
         Record::Blit { source, target, .. }
         | Record::CopyTexture { source, target, .. }
         | Record::CopyTextureRegion { source, target, .. } => {
-            vec![source, target]
+            visit(*source);
+            visit(*target);
         }
-        Record::Clear { ref target, .. } => target.textures().collect(),
-        Record::Draws(ref list) => list.target.textures().collect(),
-        Record::Procedural(ref draw) => draw.target.textures().collect(),
-        Record::GenerateMips { texture } => vec![texture],
-        Record::Globals(_) => Vec::new(),
+        Record::Clear { target, .. } => {
+            for texture in target.textures() {
+                visit(texture);
+            }
+        }
+        Record::Draws(list) => {
+            for texture in list.target.textures() {
+                visit(texture);
+            }
+        }
+        Record::Procedural(draw) => {
+            for texture in draw.target.textures() {
+                visit(texture);
+            }
+        }
+        Record::GenerateMips { texture } => visit(*texture),
+        Record::Globals(_) => {}
     }
 }
 
@@ -314,7 +349,6 @@ pub(super) struct Mapper<'a> {
     pub(super) sets: BTreeMap<u32, Arc<BTreeSet<RendererId>>>,
     drain: drain::Drain<'a>,
     pub(super) mesh_plans: super::mesh_draw::MeshPlans,
-    queued: BTreeMap<(WorldMaterialId, i32), MaterialId>,
     /// The render textures whose camera renders are examined, and those with a scratch copy.
     probed: BTreeSet<RenderTextureId>,
     scratch: BTreeSet<RenderTextureId>,
@@ -322,6 +356,11 @@ pub(super) struct Mapper<'a> {
     variants: usize,
     /// The flagged render textures written and waiting for their mips.
     pub(super) auto_mips: AutoMips,
+    /// The main-light work shared by the draws of this pass.
+    pub(super) light_memo: super::light_data::LightMemo,
+    /// The previous update's mapping of each renderer, by snapshot index, for the renderers the
+    /// lists and the cameras map. `renderers` puts it back in the storage.
+    pub(super) renderer_cache: Vec<Option<reuse::Cached>>,
 }
 
 impl<'a> Mapper<'a> {
@@ -339,12 +378,22 @@ impl<'a> Mapper<'a> {
             textures,
         } = assets;
         let mut textures = Textures::with_render(render_textures, textures);
-        let (mut frame, placements) = storage.begin(available);
+        let (mut frame, placements) = storage.begin(snapshot, available);
+        storage.renderer_ids.begin(&snapshot.renderers);
         let (reflection, rebuilt) = storage.globals.resolve(snapshot, settings, &mut textures);
         #[cfg(not(test))]
         let _ = rebuilt;
         frame.globals = Arc::clone(storage.globals.state());
         let script = Script::new(Arc::clone(&frame.globals), settings.screen);
+        let (renderer_cache, cache_take) = storage.take_renderer_cache(snapshot.renderers.len());
+        #[cfg(test)]
+        let light_memo = if storage.unmemoized_lights {
+            super::light_data::LightMemo::bypassed()
+        } else {
+            super::light_data::LightMemo::default()
+        };
+        #[cfg(not(test))]
+        let light_memo = super::light_data::LightMemo::default();
         Self {
             snapshot,
             available,
@@ -358,6 +407,9 @@ impl<'a> Mapper<'a> {
                 #[cfg(test)]
                 global_work: [usize::from(rebuilt), 0],
                 census: BTreeMap::from([(reflection.census().to_owned(), 1)]),
+                renderer_cache_dropped: usize::from(cache_take.dropped),
+                renderer_cache_prev: cache_take.held,
+                renderer_cache_now: cache_take.asked,
                 ..Report::default()
             },
             script,
@@ -368,11 +420,12 @@ impl<'a> Mapper<'a> {
             sets: BTreeMap::new(),
             drain: drain::Drain::default(),
             mesh_plans: super::mesh_draw::MeshPlans::default(),
-            queued: BTreeMap::new(),
             probed: BTreeSet::new(),
             scratch: BTreeSet::new(),
             variants: 0,
             auto_mips: AutoMips::default(),
+            light_memo,
+            renderer_cache,
         }
     }
 
@@ -401,21 +454,18 @@ impl<'a> Mapper<'a> {
         };
     }
 
-    pub(super) fn record(
-        &mut self,
-        index: usize,
-        work: &OffscreenWork,
-    ) -> Result<Vec<Record>, Skip> {
+    pub(super) fn record(&mut self, index: usize, work: &OffscreenWork) -> Result<RecordSet, Skip> {
         match work {
             OffscreenWork::Dispatch { .. } => unreachable!("dispatches are placed, not mapped"),
             OffscreenWork::CameraRender { camera, target } => {
                 // The world fixes a set for every camera render whose camera it can read.
                 let set = self.record_set(index).ok_or(Skip::StaleCamera)?;
-                let mut records = vec![self.camera_render(*camera, *target, set.clone())?];
+                let mut records = Vec::new();
+                records.push(self.camera_render(*camera, *target, set.clone())?);
                 if self.probed.contains(target) {
                     records.extend(self.test_renders(*camera, *target, set)?);
                 }
-                Ok(records)
+                Ok(RecordSet::Many(records))
             }
             OffscreenWork::Blit {
                 source,
@@ -435,7 +485,7 @@ impl<'a> Mapper<'a> {
                 extent,
             } => {
                 let (source, target) = (self.source(source)?, self.work_target(target)?);
-                Ok(vec![Record::CopyTextureRegion {
+                Ok(RecordSet::One(Record::CopyTextureRegion {
                     source,
                     source_element: *source_element,
                     source_mip: *source_mip,
@@ -445,7 +495,7 @@ impl<'a> Mapper<'a> {
                     target_mip: *target_mip,
                     target_origin: *target_origin,
                     extent: *extent,
-                }])
+                }))
             }
             OffscreenWork::CopyTexture {
                 source,
@@ -456,14 +506,14 @@ impl<'a> Mapper<'a> {
                 target_mip,
             } => {
                 let (source, target) = (self.source(source)?, self.work_target(target)?);
-                Ok(vec![Record::CopyTexture {
+                Ok(RecordSet::One(Record::CopyTexture {
                     source,
                     source_element: *source_element,
                     source_mip: *source_mip,
                     target,
                     target_element: *target_element,
                     target_mip: *target_mip,
-                }])
+                }))
             }
             OffscreenWork::ReadPixels { .. } => unreachable!("pixel reads are placed, not mapped"),
             OffscreenWork::Cull {
@@ -473,7 +523,7 @@ impl<'a> Mapper<'a> {
                 ..
             } => {
                 self.cull(index, *id, *culling_mask, planes);
-                Ok(Vec::new())
+                Ok(RecordSet::None)
             }
             _ => self.command(work),
         }
@@ -531,7 +581,7 @@ impl<'a> Mapper<'a> {
         &mut self,
         handle: ComponentHandle,
         target: RenderTextureId,
-        set: RecordSet,
+        set: RendererSet,
     ) -> Result<Record, Skip> {
         let view = self
             .snapshot
@@ -555,6 +605,7 @@ impl<'a> Mapper<'a> {
             let id = CameraId(self.frame.cameras.len() as u64);
             let camera = self.camera(view, size, set.renderers);
             self.frame.cameras.insert(id, camera);
+            self.light_memo.cameras_changed();
             self.cameras.insert(key, id);
             id
         };
@@ -569,7 +620,7 @@ impl<'a> Mapper<'a> {
         &mut self,
         handle: ComponentHandle,
         target: RenderTextureId,
-        set: RecordSet,
+        set: RendererSet,
     ) -> Result<Vec<Record>, Skip> {
         let view = self
             .snapshot
@@ -598,6 +649,7 @@ impl<'a> Mapper<'a> {
             .map(|scratch| {
                 let id = CameraId(self.frame.cameras.len() as u64);
                 self.frame.cameras.insert(id, camera.clone());
+                self.light_memo.cameras_changed();
                 Record::CameraRender {
                     camera: id,
                     target: scratch,
@@ -636,17 +688,17 @@ impl<'a> Mapper<'a> {
         target: &TargetRef,
         material: Option<WorldMaterialId>,
         pass: i32,
-    ) -> Result<Vec<Record>, Skip> {
+    ) -> Result<RecordSet, Skip> {
         let target = self.work_target(target)?;
         let source = self.source(source)?;
         let Some(material) = material else {
             self.frame.blit_mesh.get_or_insert(BLIT_MESH);
-            return Ok(vec![Record::Blit {
+            return Ok(RecordSet::One(Record::Blit {
                 source,
                 target,
                 material: None,
                 pass: 0,
-            }]);
+            }));
         };
         let (id, passes) = self.material_and_passes(material)?;
         self.frame.blit_mesh = Some(BLIT_MESH);
@@ -655,14 +707,16 @@ impl<'a> Mapper<'a> {
             Ok(pass) => pass..pass + 1,
             Err(_) => 0..passes,
         };
-        Ok(passes
-            .map(|pass| Record::Blit {
-                source,
-                target,
-                material: Some(id),
-                pass,
-            })
-            .collect())
+        Ok(RecordSet::Many(
+            passes
+                .map(|pass| Record::Blit {
+                    source,
+                    target,
+                    material: Some(id),
+                    pass,
+                })
+                .collect(),
+        ))
     }
 
     pub(super) fn material_queue(&self, id: WorldMaterialId) -> Option<i32> {
@@ -673,4 +727,54 @@ impl<'a> Mapper<'a> {
             Some(self.available.shaders.get(&material.shader)?.queue)
         }
     }
+}
+
+/// The frame's Debug text with each renderer id renamed to its rank by the renderer's own content.
+/// A retained adapter keeps a renderer's id while the table around it changes, so the same
+/// renderers carry other numbers, and sort in another order, than a cold adapter gives them. The
+/// renderers are listed by content, and every reference to an id in the rest of the frame is
+/// renamed the same way, so what each record draws is still compared.
+#[cfg(test)]
+pub(in crate::offscreen) fn canonical(frame: &OffscreenFrame) -> String {
+    let mut rest = frame.clone();
+    let renderers = std::mem::take(&mut rest.renderers);
+    let mut listed: Vec<(String, RendererId)> = renderers
+        .iter()
+        .map(|(id, renderer)| (format!("{renderer:?}"), *id))
+        .collect();
+    listed.sort();
+    let mut text = format!("{rest:?}");
+    for (rank, (_, id)) in listed.iter().enumerate() {
+        text = text.replace(&format!("{id:?}"), &format!("RendererId(#{rank})"));
+    }
+    let contents: Vec<&str> = listed.iter().map(|(content, _)| content.as_str()).collect();
+    format!("{}\nrenderers: {contents:?}", sorted_id_sets(&text))
+}
+
+/// `text` with every set of renamed renderer ids, which Debug prints in id order, listed by rank.
+#[cfg(test)]
+fn sorted_id_sets(text: &str) -> String {
+    const OPEN: &str = "{RendererId(#";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(OPEN) {
+        let Some(len) = rest[at..].find('}') else {
+            break;
+        };
+        out.push_str(&rest[..at]);
+        let inner = &rest[at + 1..at + len];
+        let mut ids: Vec<&str> = inner.split(", ").collect();
+        ids.sort_by_key(|id| {
+            id.trim_start_matches("RendererId(#")
+                .trim_end_matches(')')
+                .parse::<usize>()
+                .unwrap_or(usize::MAX)
+        });
+        out.push('{');
+        out.push_str(&ids.join(", "));
+        out.push('}');
+        rest = &rest[at + len + 1..];
+    }
+    out.push_str(rest);
+    out
 }

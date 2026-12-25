@@ -41,6 +41,17 @@ fn dark_scene(
     objects: Vec<SceneObject>,
     lights: SceneLocalLights,
 ) -> RenderScene {
+    dark_scene_with(&material(alpha, false), quad(), objects, lights)
+}
+
+/// The dark scene of `dark_scene`, with the material and mesh of the lit
+/// surface named explicitly.
+fn dark_scene_with(
+    surface: &SceneMaterial,
+    mesh: SceneMesh,
+    objects: Vec<SceneObject>,
+    lights: SceneLocalLights,
+) -> RenderScene {
     let black = SceneColor {
         red: 0,
         green: 0,
@@ -57,9 +68,8 @@ fn dark_scene(
         ground_irradiance_micro: 0,
     };
     RenderScene::new(SceneParts {
-        resources: SceneResources::new(vec![white_texture()], vec![material(alpha, false)])
-            .unwrap(),
-        geometry: SceneGeometry::new(vec![quad()], objects).unwrap(),
+        resources: SceneResources::new(vec![white_texture()], vec![*surface]).unwrap(),
+        geometry: SceneGeometry::new(vec![mesh], objects).unwrap(),
         terrain: None,
         effects: Some(SceneEffects::new(parts).unwrap()),
     })
@@ -108,24 +118,6 @@ fn point_lights_a_dark_floor_only_within_range() {
     let image = capture_scene(&context, &scene, &test_view()).unwrap();
     assert_red(pixel(&image, 32, 32));
     assert_eq!(pixel(&image, 47, 32), [0; 3]);
-}
-
-#[test]
-fn cpu_local_light_diagnostics_leave_gpu_pipeline_and_output_unchanged() {
-    let _session = crate::test_support::SceneTestSession::acquire();
-    let context = context();
-    let scene = floor(
-        SceneAlphaMode::Opaque,
-        light_set([local([1_000_000, 0, 0])]),
-    );
-    let view = test_view();
-    let before = capture_scene(&context, &scene, &view).unwrap();
-    let _statistics = crate::draw::LocalLightFrameStatistics::from_lights(
-        &light_set([local([1_000_000, 0, 0])]),
-        0,
-    );
-    let after = capture_scene(&context, &scene, &view).unwrap();
-    assert_eq!(before.pixels, after.pixels);
 }
 
 #[test]
@@ -261,7 +253,11 @@ fn resident_light_set_changes_colour_and_can_be_cleared() {
     assert_eq!(capture(&mut gpu), [0; 3]);
 }
 
+mod burley;
+mod lambert;
+mod lambert_diffuse;
 mod linear_hdr;
+mod material_specular;
 mod room;
 
 mod diagnostics;

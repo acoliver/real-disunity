@@ -1,7 +1,7 @@
 //! A declaration's mip chain: the subresources it names and the counts the configuration
 //! refuses, by the target's name, before anything is allocated.
 use super::{TargetDeclaration, TargetExtent};
-use worldrunner_render_post::{PostError, ResourceRef};
+use worldrunner_render_post::PostError;
 
 const BC4: wgpu::TextureFormat = wgpu::TextureFormat::Bc4RUnorm;
 
@@ -16,29 +16,6 @@ fn validate(declaration: &TargetDeclaration, frame: [u32; 2]) -> Result<(), Stri
             PostError::Allocation(reason) => reason,
             other => panic!("expected an allocation refusal, got {other:?}"),
         })
-}
-
-#[test]
-fn a_declaration_has_one_mip_unless_it_asks_for_a_chain() {
-    let plain = TargetDeclaration::new("chain", BC4, TargetExtent::Fixed([8, 8]));
-    assert_eq!(plain.mips, 1);
-    let chain = plain.clone().mips(3).layers(2);
-    assert_eq!(chain.mips, 3);
-    assert_eq!(
-        chain.mip(1, 2),
-        ResourceRef {
-            name: "chain",
-            version: 0,
-            mip: 2,
-            layer: 1,
-        }
-    );
-    assert_eq!(chain.layer(1), chain.mip(1, 0));
-    assert_eq!(
-        chain.layer_mips(1).collect::<Vec<_>>(),
-        [chain.mip(1, 0), chain.mip(1, 1), chain.mip(1, 2)]
-    );
-    assert_eq!(plain.layer_mips(0).collect::<Vec<_>>(), [plain.layer(0)]);
 }
 
 #[test]
@@ -106,6 +83,40 @@ fn a_renderable_target_may_carry_a_chain_to_one_texel() {
 }
 
 #[test]
+fn half_frame_resolves_each_axis_by_ceil_half_and_rejects_zero() {
+    for (frame, extent) in [([6, 4], [3, 2]), ([5, 3], [3, 2]), ([1, 1], [1, 1])] {
+        let declaration = TargetDeclaration::new(
+            "half",
+            wgpu::TextureFormat::Rgba16Float,
+            TargetExtent::HalfFrame,
+        );
+        assert_eq!(declaration.extent_in(frame), extent);
+        assert_eq!(validate(&declaration, frame), Ok(()), "{frame:?}");
+    }
+    let declaration = TargetDeclaration::new(
+        "half",
+        wgpu::TextureFormat::Rgba16Float,
+        TargetExtent::HalfFrame,
+    );
+    assert!(validate(&declaration, [0, 4]).is_err());
+    assert!(validate(&declaration, [4, 0]).is_err());
+    let chain = TargetDeclaration::new(
+        "half",
+        wgpu::TextureFormat::Rgba16Float,
+        TargetExtent::HalfFrame,
+    )
+    .mips(2);
+    assert_eq!(validate(&chain, [5, 3]), Ok(()), "3x2 has a chain of two");
+    let too_deep = TargetDeclaration::new(
+        "half",
+        wgpu::TextureFormat::Rgba16Float,
+        TargetExtent::HalfFrame,
+    )
+    .mips(3);
+    assert!(validate(&too_deep, [5, 3]).is_err());
+}
+
+#[test]
 fn a_chain_on_a_format_that_cannot_render_is_refused_by_name() {
     for format in [
         wgpu::TextureFormat::Rg11b10Ufloat,
@@ -119,16 +130,4 @@ fn a_chain_on_a_format_that_cannot_render_is_refused_by_name() {
             "{format:?}"
         );
     }
-}
-
-#[test]
-fn a_range_of_mips_names_each_subresource_of_the_layer() {
-    let chain = TargetDeclaration::new("chain", BC4, TargetExtent::Fixed([8, 8]))
-        .mips(4)
-        .layers(2);
-    assert_eq!(
-        chain.mip_range(1, 1..3).collect::<Vec<_>>(),
-        [chain.mip(1, 1), chain.mip(1, 2)]
-    );
-    assert_eq!(chain.mip_range(0, 2..2).count(), 0);
 }

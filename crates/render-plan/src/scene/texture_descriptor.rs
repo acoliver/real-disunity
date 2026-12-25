@@ -8,7 +8,7 @@
 
 use super::{
     SceneResources, SceneTexture, SceneValidationError, TexelFormat, TextureColorSpace,
-    validate_extent, validate_texel_layout,
+    TextureHandle, validate_extent, validate_texel_layout,
 };
 use crate::scene::{SceneSpecularCube, SceneSpecularCubeFormat, SceneSpecularPreparation};
 
@@ -372,15 +372,23 @@ impl SceneResources {
             .ok_or_else(total_overflow)
     }
 
-    /// Returns the cached total with the texture at `index` replaced, without publishing it.
+    /// Returns the cached total with the named textures replaced, without publishing it. The old
+    /// sizes all leave the total before a new one enters it.
     pub(super) fn total_replacing(
         &self,
-        index: usize,
-        replacement: &SceneTexture,
+        replacements: &[(TextureHandle, SceneTexture)],
     ) -> Result<u64, SceneValidationError> {
-        self.logical_bytes
-            .checked_sub(self.textures[index].logical_source_bytes())
-            .and_then(|rest| rest.checked_add(replacement.logical_source_bytes()))
+        let kept = replacements
+            .iter()
+            .try_fold(self.logical_bytes, |total, (handle, _)| {
+                let index = usize::try_from(handle.raw()).expect("u32 table index fits usize");
+                total.checked_sub(self.textures[index].logical_source_bytes())
+            });
+        replacements
+            .iter()
+            .try_fold(kept.ok_or_else(total_overflow)?, |total, (_, texture)| {
+                total.checked_add(texture.logical_source_bytes())
+            })
             .ok_or_else(total_overflow)
     }
 

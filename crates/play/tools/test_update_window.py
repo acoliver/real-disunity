@@ -36,13 +36,20 @@ def adapter_line(name="AMD"):
             '"driver":"AMD RADV","driver_info":"Mesa 24.1.0"}')
 
 
-def cli_command(log):
+def packet(fresh, reused, validated=0):
+    return (f" draws_validated={validated} draws_fresh_checked={fresh}"
+            f" draws_packet_reused={reused}")
+
+
+def cli_command(log, last=1):
     return [sys.executable, "-B", str(Path(__file__).with_name("update_window.py")),
-            log, "1", "1"]
+            log, "1", str(last)]
 
 
 REPLAY_FIELDS = ("eligible", "disabled", "missing_none", "missing_ordinary", "missing_sync",
-                 "effects", "stamp_list", "stamp_globals", "stamp_state_names",
+                 "effects", "effects_imports", "effects_tracker", "effects_constants",
+                 "stamp_list", "stamp_list_shape", "stamp_list_draws", "stamp_list_values",
+                 "stamp_globals", "stamp_state_names",
                  "stamp_record", "stamp_draws", "stamp_world")
 
 
@@ -232,6 +239,40 @@ class UpdateWindow(unittest.TestCase):
         self.assertEqual(result["counters"]["mesh_list_calls"], 10)
         self.assertEqual(result["elapsed_ms"], 1200)
 
+    def test_renderer_cache_counters_sum_per_update_and_report_the_median_update(self):
+        def cache(reused, remapped, dropped, prev, now):
+            return (f" renderers_reused={reused} renderers_remapped={remapped} remap_view=1"
+                    f" remap_mesh=2 remap_slots=3 remap_readings=4 remap_new={remapped - 10}"
+                    f" renderer_cache_dropped={dropped} renderer_cache_prev={prev}"
+                    f" renderer_cache_now={now} per_draw_builds=5 main_light_picks=6"
+                    " renderer_mappings=7 light_agreements=8")
+        lines = [row(1, 0.1) + cache(100, 12, 0, 112, 112) + cache(1, 11, 0, 5, 5),
+                 row(2, 0.9, 1) + cache(9999, 9999, 1, 1, 1),
+                 row(3, 0.1) + cache(0, 112, 1, 112, 113),
+                 row(4, 0.1) + cache(112, 10, 0, 113, 113)]
+        result = summarize(lines, 1, 4)
+        self.assertEqual(result["counters"]["renderers_reused"], 101 + 0 + 112)
+        self.assertEqual(result["counters"]["renderers_remapped"], 23 + 112 + 10)
+        self.assertEqual(result["counters"]["renderer_cache_dropped"], 1)
+        self.assertEqual(result["counters"]["renderer_cache_now"], 117 + 113 + 113)
+        per_update = result["counters_per_update"]
+        self.assertEqual(per_update["renderers_reused"],
+                         {"samples": 3, "sum": 213, "median": 101, "p90": 112})
+        self.assertEqual(per_update["renderer_cache_dropped"]["median"], 0)
+        for key in ("remap_view", "remap_mesh", "remap_slots", "remap_readings", "remap_new",
+                    "renderer_cache_prev", "per_draw_builds", "main_light_picks",
+                    "renderer_mappings", "light_agreements"):
+            self.assertEqual(per_update[key]["samples"], 3, key)
+
+    def test_renderer_cache_counters_are_absent_without_the_log_keys(self):
+        result = summarize([row(1, 0.1)], 1, 1)
+        self.assertEqual(result["counters_per_update"], {})
+        self.assertNotIn("renderers_reused", result["counters"])
+
+    def test_negative_renderer_cache_counters_fail(self):
+        with self.assertRaises(ValueError):
+            summarize([row(1, 0.1) + " renderers_reused=-1"], 1, 1)
+
     def test_mapper_counters_distinguish_absent_from_explicit_zero(self):
         absent = summarize([row(1, 0.1)], 1, 1)
         zero = summarize([row(1, 0.1) +
@@ -245,6 +286,165 @@ class UpdateWindow(unittest.TestCase):
         self.assertEqual(zero["details_ms"]["mesh_list"]["sum"], 0)
         self.assertEqual(zero["counters"]["renderer_list_calls"], 0)
         self.assertEqual(zero["counters"]["mesh_list_calls"], 0)
+
+    def test_encode_counters_report_per_update_medians_and_exclude_dropped_updates(self):
+        def counters(validated, reused, recorded, built, executed, passes):
+            return (f" operations_validated={validated} operations_reused={reused}"
+                    f" draws_validated={validated * 3} draws_recorded={recorded}"
+                    f" bundles_built={built} bundles_executed={executed}"
+                    f" passes_begun={passes} draw_ops_fresh={passes - 1}"
+                    f" draw_ops_unremembered=0 draw_ops_changed={validated}")
+        lines = [row(1, 0.1) + counters(4, 0, 40, 0, 0, 5),
+                 row(2, 0.1) + counters(0, 4, 0, 2, 6, 5),
+                 row(3, 0.9, 1) + counters(99, 99, 99, 99, 99, 99),
+                 row(4, 0.1) + counters(0, 4, 0, 0, 8, 7)]
+        encode = summarize(lines, 1, 4)["encode_counters"]
+        self.assertEqual(set(encode), {
+            "operations_validated", "operations_reused", "draws_validated",
+            "draws_recorded", "bundles_built", "bundles_executed", "passes_begun",
+            "draw_ops_fresh", "draw_ops_unremembered", "draw_ops_changed"})
+        self.assertEqual(encode["operations_validated"],
+                         {"samples": 3, "sum": 4, "median": 0, "p90": 4})
+        self.assertEqual(encode["operations_reused"]["median"], 4)
+        self.assertEqual(encode["draws_validated"]["sum"], 12)
+        self.assertEqual(encode["draws_recorded"]["sum"], 40)
+        self.assertEqual(encode["bundles_built"]["median"], 0)
+        self.assertEqual(encode["bundles_executed"]["median"], 6)
+        self.assertEqual(encode["passes_begun"]["median"], 5)
+        self.assertEqual(encode["draw_ops_fresh"]["median"], 4)
+        self.assertEqual(encode["draw_ops_changed"]["sum"], 4)
+        self.assertNotIn("operations_validated", summarize(lines, 1, 4)["counters"])
+
+    def test_repeated_encode_counters_sum_within_an_update_and_absence_is_not_zero(self):
+        absent = summarize([row(1, 0.1)], 1, 1)
+        self.assertEqual(absent["encode_counters"], {})
+        twice = summarize([row(1, 0.1) + " bundles_executed=3 passes_begun=1"
+                           " bundles_executed=4 passes_begun=2",
+                           row(2, 0.1) + " bundles_executed=0"], 1, 2)["encode_counters"]
+        self.assertEqual(twice["bundles_executed"],
+                         {"samples": 2, "sum": 7, "median": 3.5, "p90": 7})
+        self.assertEqual(twice["passes_begun"]["samples"], 1)
+
+    def test_negative_or_malformed_encode_counters_fail(self):
+        for detail in ("operations_reused=-1", "draws_recorded=1.5", "bundles_built=x"):
+            with self.subTest(detail=detail), self.assertRaises(ValueError):
+                summarize([row(1, 0.1) + " " + detail], 1, 1)
+
+    def test_two_complete_encode_counter_groups_sum_within_an_update(self):
+        def complete(first):
+            return (" operations_validated=%d operations_reused=%d draws_validated=%d"
+                    " draws_fresh_checked=%d draws_packet_reused=%d draws_recorded=%d"
+                    " bundles_built=%d bundles_executed=%d passes_begun=%d"
+                    " draw_ops_fresh=%d draw_ops_unremembered=%d draw_ops_changed=%d"
+                    % tuple(first + i for i in range(12)))
+        encode = summarize([row(1, 0.1) + complete(1) + complete(13)], 1, 1)["encode_counters"]
+        self.assertEqual(set(encode), set(
+            "operations_validated operations_reused draws_validated draws_fresh_checked"
+            " draws_packet_reused draws_recorded bundles_built bundles_executed passes_begun"
+            " draw_ops_fresh draw_ops_unremembered draw_ops_changed".split()))
+        for index, key in enumerate(encode):
+            self.assertEqual(encode[key],
+                             {"samples": 1, "sum": (index + 1) + (index + 13),
+                              "median": (index + 1) + (index + 13),
+                              "p90": (index + 1) + (index + 13)}, key)
+
+    def test_packet_counters_report_per_update_stats_and_exclude_dropped_updates(self):
+        # Fresh checks and packet reuse each accrue per update. The
+        # dropped update (99 of each) must not leak into samples, sums or p90.
+        lines = [row(1, 0.1) + packet(4, 0, 2),
+                 row(2, 0.1) + packet(0, 4, 2),
+                 row(3, 0.9, 1) + packet(99, 99, 99),
+                 row(4, 0.1) + packet(2, 2, 2),
+                 row(5, 0.1) + packet(0, 6, 2)]
+        encode = summarize(lines, 1, 5)["encode_counters"]
+        self.assertEqual(encode["draws_fresh_checked"],
+                         {"samples": 4, "sum": 6, "median": 1.0, "p90": 4})
+        self.assertEqual(encode["draws_packet_reused"],
+                         {"samples": 4, "sum": 12, "median": 3.0, "p90": 6})
+        self.assertEqual(encode["draws_validated"]["sum"], 8)
+        self.assertNotIn("draws_fresh_checked",
+                         summarize(lines, 1, 5)["counters"])
+
+    def test_packet_counters_sum_within_an_update_and_distinguish_absent_from_zero(self):
+        absent = summarize([row(1, 0.1)], 1, 1)
+        self.assertEqual(absent["encode_counters"], {})
+        # The A, B, A, B case needs both keys present even when one side is
+        # zero: an explicit zero is a sample, an absent key is not.
+        zero = summarize([row(1, 0.1) + " draws_fresh_checked=0 draws_packet_reused=0",
+                          row(2, 0.1) + " draws_fresh_checked=3 draws_packet_reused=2"], 1, 2)
+        encode = zero["encode_counters"]
+        self.assertEqual(encode["draws_fresh_checked"],
+                         {"samples": 2, "sum": 3, "median": 1.5, "p90": 3})
+        self.assertEqual(encode["draws_packet_reused"],
+                         {"samples": 2, "sum": 2, "median": 1.0, "p90": 2})
+        # Repeated fields on one update sum before the per-update stats.
+        repeated = summarize(
+            [row(1, 0.1) + " draws_fresh_checked=1 draws_packet_reused=1"
+             " draws_fresh_checked=2 draws_packet_reused=3"], 1, 1)["encode_counters"]
+        self.assertEqual(repeated["draws_fresh_checked"],
+                         {"samples": 1, "sum": 3, "median": 3, "p90": 3})
+        self.assertEqual(repeated["draws_packet_reused"]["sum"], 4)
+
+    def test_negative_or_malformed_packet_counters_fail(self):
+        for detail in ("draws_fresh_checked=-1", "draws_packet_reused=-1",
+                       "draws_fresh_checked=1.5", "draws_packet_reused=x"):
+            with self.subTest(detail=detail), self.assertRaises(ValueError):
+                summarize([row(1, 0.1) + " " + detail], 1, 1)
+
+    def test_cli_reports_both_packet_counters_for_a_multi_update_window(self):
+        # One stdin window holds a repeat, an explicit zero, a dropped update
+        # with huge counts, and out-of-window noise. The CLI JSON must report
+        # both counters exactly and keep the dropped counts out of every stat.
+        payload = ("\n".join([
+            row(0, 0.1) + packet(9, 9, 9),
+            row(1, 0.1) + packet(4, 0, 2),
+            row(2, 0.1) + " draws_fresh_checked=1 draws_packet_reused=1"
+            " draws_fresh_checked=2 draws_packet_reused=3",
+            row(3, 0.9, 1) + packet(99, 99, 99),
+            row(4, 0.1) + " draws_fresh_checked=0 draws_packet_reused=0",
+            row(5, 0.1) + packet(0, 6, 2),
+        ]) + "\n").encode("utf-8")
+        result = subprocess.run(cli_command("-", 5), input=payload,
+                                capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads(result.stdout)
+        self.assertEqual((summary["first"], summary["last"],
+                          summary["included"], summary["dropped_frames"]),
+                         (1, 5, 4, [3]))
+        self.assertEqual(summary["encode_counters"], {
+            "draws_fresh_checked": {"samples": 4, "sum": 7, "median": 1.5, "p90": 4},
+            "draws_packet_reused": {"samples": 4, "sum": 10, "median": 2.0, "p90": 6},
+            "draws_validated": {"samples": 2, "sum": 4, "median": 2.0, "p90": 2}})
+        self.assertNotIn("draws_fresh_checked", summary["counters"])
+        self.assertNotIn("draws_packet_reused", summary["counters"])
+
+    def test_cli_packet_counters_distinguish_absent_from_explicit_zero(self):
+        payload = (row(1, 0.1) + "\n" + row(2, 0.1)
+                   + " draws_fresh_checked=0 draws_packet_reused=0\n").encode("utf-8")
+        result = subprocess.run(cli_command("-", 2), input=payload,
+                                capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        encode = json.loads(result.stdout)["encode_counters"]
+        self.assertEqual(encode["draws_fresh_checked"],
+                         {"samples": 1, "sum": 0, "median": 0, "p90": 0})
+        self.assertEqual(encode["draws_packet_reused"],
+                         {"samples": 1, "sum": 0, "median": 0, "p90": 0})
+
+    def test_cli_rejects_negative_or_fractional_packet_counters_without_a_summary(self):
+        for detail in ("draws_fresh_checked=-1", "draws_packet_reused=-1",
+                       "draws_fresh_checked=1.5", "draws_packet_reused=2.5"):
+            with self.subTest(detail=detail):
+                result = subprocess.run(cli_command("-"),
+                                        input=(row(1, 0.1) + " " + detail + "\n").encode("utf-8"),
+                                        capture_output=True, check=False)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, b"")
+                # Negatives name the key; fractional values surface as the
+                # raw int() error carrying the offending value.
+                self.assertTrue(
+                    detail.partition("=")[0].encode("utf-8") in result.stderr
+                    or detail.partition("=")[2].encode("utf-8") in result.stderr,
+                    result.stderr)
 
     def test_plan_timings_and_offscreen_offer_timings_sum_and_keep_existing_fields(self):
         measured = (
@@ -528,9 +728,11 @@ class UpdateWindow(unittest.TestCase):
     def test_ordinary_and_synchronous_builds_are_counted_separately_and_reconcile(self):
         line = (plain_row(1) + offer(False, replayed=2, built=5, eligible=7, disabled=1,
                                      missing_none=1, missing_ordinary=2, effects=3,
-                                     stamp_world=4) +
+                                     stamp_list=6, stamp_list_shape=1, stamp_list_draws=2,
+                                     stamp_list_values=3, stamp_world=4) +
                 offer(True, replayed=1, built=9, eligible=10, missing_sync=6, stamp_list=2,
-                      stamp_globals=1, stamp_state_names=3, stamp_record=4, stamp_draws=5))
+                      stamp_list_shape=1, stamp_list_values=1, stamp_globals=1,
+                      stamp_state_names=3, stamp_record=4, stamp_draws=5))
         result = summarize([line], 1, 1)
         builds = result["builds"]
         self.assertEqual((builds["ordinary"]["builds"], builds["synchronous"]["builds"]), (1, 1))
@@ -544,6 +746,13 @@ class UpdateWindow(unittest.TestCase):
                       *(f"replay_{name}" for name in REPLAY_FIELDS)):
             self.assertEqual(builds["ordinary"][field] + builds["synchronous"][field],
                              builds["total"][field], field)
+        total = builds["total"]
+        self.assertEqual((total["replay_stamp_list"], total["replay_stamp_list_shape"],
+                          total["replay_stamp_list_draws"], total["replay_stamp_list_values"]),
+                         (8, 2, 2, 4))
+        self.assertEqual(total["replay_stamp_list"],
+                         total["replay_stamp_list_shape"] + total["replay_stamp_list_draws"]
+                         + total["replay_stamp_list_values"])
         self.assertEqual(builds["total"]["lists_built"], result["counters"]["lists_built"])
         self.assertEqual(builds["total"]["lists_replayed"], result["counters"]["lists_replayed"])
 

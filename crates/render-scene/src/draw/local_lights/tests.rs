@@ -114,3 +114,27 @@ fn adjacent_authored_millimetres_stay_distinct_at_the_position_limit() {
         assert!((0.0005..0.0015).contains(&(outer - inner).abs()));
     }
 }
+
+#[test]
+fn zero_local_lights_buffer_counts_while_it_lives() {
+    use worldrunner_render_gpu::census::ResourceClass;
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = crate::device::GpuContext::shared_for_test().unwrap();
+    let census = context.submission().census().clone();
+    let before = census.snapshot();
+    let buffer = zero_buffer(context.device(), &census).unwrap();
+    assert_eq!(buffer.size(), BYTES);
+    let snapshot = census.snapshot();
+    assert_eq!(
+        snapshot.get(ResourceClass::Uniform) - before.get(ResourceClass::Uniform),
+        BYTES,
+        "the immutable zero local lights count as a uniform buffer"
+    );
+    assert!(
+        snapshot
+            .owners()
+            .contains(&("immutable zero local lights".to_owned(), BYTES))
+    );
+    drop(buffer);
+    assert_eq!(census.snapshot(), before);
+}

@@ -29,28 +29,31 @@ pub(super) fn frame_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
-pub(super) fn source(source: &str) -> String {
+pub(crate) fn source(source: &str) -> String {
+    // The specular_disabled twin of scene_local_radiance repeats the stock walker
+    // text these anchors match, so the anchors that occur in it carry count 2 and
+    // the instrumented variant instruments both walkers.
     const NAME: &str = "local-light histogram variant";
     let source = source
-        .anchored(NAME, 1,
+        .anchored(NAME, 2,
             "light: SceneLocalLight, receiver_mask: u32)",
             "light: SceneLocalLight, receiver_mask: u32, survivors: ptr<function, u32>)")
-        .anchored(NAME, 1,
+        .anchored(NAME, 2,
             "let ratio = distance / light.position_range.w;",
             "*survivors += 1u;\n    let ratio = distance / light.position_range.w;")
         .anchored(NAME, 1,
             "if words == 0u || mask == 0u || frame.grading.y != 0.0 { return vec3<f32>(0.0); }",
             "if words == 0u || mask == 0u || frame.grading.y != 0.0 {\n        record_local_light_counts(0u, 0u);\n        return vec3<f32>(0.0);\n    }")
-        .anchored(NAME, 1,
+        .anchored(NAME, 2,
             "var radiance = vec3<f32>(0.0);\n    for (var word",
             "var candidates = 0u;\n    var survivors = 0u;\n    var radiance = vec3<f32>(0.0);\n    for (var word")
-        .anchored(NAME, 1,
+        .anchored(NAME, 2,
             "let bit = firstTrailingBit(bits);",
             "candidates += 1u;\n            let bit = firstTrailingBit(bits);")
-        .anchored(NAME, 1,
+        .anchored(NAME, 2,
             "scene_local_lights.lights[word * 32u + bit], mask);",
             "scene_local_lights.lights[word * 32u + bit], mask, &survivors);")
-        .anchored(NAME, 1,
+        .anchored(NAME, 2,
             "bits &= bits - 1u;\n        }\n    }\n    return radiance;",
             "bits &= bits - 1u;\n        }\n    }\n    record_local_light_counts(candidates, survivors);\n    return radiance;");
     format!(

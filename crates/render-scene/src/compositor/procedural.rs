@@ -2,9 +2,11 @@
 mod pipeline;
 
 use super::pass_plan::OpaqueRouting;
+use super::snapshot_capture::ComposedCapture;
 use super::{ComposedFrameInput, FrameInput, FrameRenderer, PassPlan, PassTarget};
 use pipeline::{Pipelines, Signature};
 use std::sync::Arc;
+use worldrunner_render_gpu::census::{CensusEntry, ResourceClass};
 use worldrunner_render_plan::world_procedural::{WorldProceduralFrame, WorldProceduralMaterial};
 use worldrunner_render_post::{
     AttachmentLoad, BorrowedFeature, DrawContext, FeatureDeclaration, FeaturePass, FrameError,
@@ -31,6 +33,8 @@ struct Resources {
 struct Slot {
     vertices: Option<wgpu::Buffer>,
     camera: Option<wgpu::Buffer>,
+    _counted_vertices: Option<CensusEntry>,
+    _counted_camera: Option<CensusEntry>,
 }
 
 struct Feature {
@@ -74,12 +78,14 @@ impl FrameRenderer {
         self.encode_authored_frame(
             device,
             encoder,
-            plan,
-            program,
-            features,
-            &ComposedFrameInput {
-                frame: input,
-                mesh_alpha: None,
+            ComposedCapture {
+                plan,
+                program,
+                features,
+                input: &ComposedFrameInput {
+                    frame: input,
+                    mesh_alpha: None,
+                },
             },
         )
     }
@@ -88,14 +94,17 @@ impl FrameRenderer {
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        plan: PassPlan<'_>,
-        program: Option<&worldrunner_render_program::offscreen::AdmittedOffscreen>,
-        features: &mut [BorrowedFeature<'_>],
-        input: &ComposedFrameInput<'_>,
+        composed: ComposedCapture<'_, '_, '_, '_, '_>,
     ) -> Result<(), FrameError> {
         let Some(frame) = self.procedural.frame.clone() else {
-            return self.encode_composed_frame(device, encoder, plan, program, features, input);
+            return self.encode_composed_frame(device, encoder, composed);
         };
+        let ComposedCapture {
+            plan,
+            program,
+            features,
+            input,
+        } = composed;
         let (pass, declaration) = schedule(&OpaqueRouting::new(plan.passes, input.mesh_alpha))?;
         let mut draw = Feature {
             entry: pass.entry(),
@@ -125,7 +134,16 @@ impl FrameRenderer {
             passes: &passes,
             views: plan.views,
         };
-        self.encode_composed_frame(device, encoder, plan, program, &mut combined, input)
+        self.encode_composed_frame(
+            device,
+            encoder,
+            ComposedCapture {
+                plan,
+                program,
+                features: &mut combined,
+                input,
+            },
+        )
     }
 }
 
@@ -191,17 +209,31 @@ impl PreparedFeature for Feature {
         }
         let pipelines = pipelines.as_ref().expect("prepared pipelines");
         let slot = &mut slots[self.slot];
+        let Slot {
+            vertices: vertex_slot,
+            camera: camera_slot,
+            _counted_vertices: counted_vertices,
+            _counted_camera: counted_camera,
+        } = slot;
         let bytes = pack_vertices(&self.frame);
         let size = bytes.len() as u64;
+        let publications = context.publications();
+        let census = publications.authority().census();
         let vertices = reserve(
             device,
-            &mut slot.vertices,
+            census,
+            ResourceClass::Mesh,
+            vertex_slot,
+            counted_vertices,
             size.next_power_of_two(),
             wgpu::BufferUsages::VERTEX,
         );
         let camera = reserve(
             device,
-            &mut slot.camera,
+            census,
+            ResourceClass::Uniform,
+            camera_slot,
+            counted_camera,
             CAMERA_BYTES,
             wgpu::BufferUsages::UNIFORM,
         );
@@ -246,17 +278,22 @@ impl PreparedFeature for Feature {
 
 fn reserve(
     device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+    class: ResourceClass,
     slot: &mut Option<wgpu::Buffer>,
+    counted: &mut Option<CensusEntry>,
     size: u64,
     usage: wgpu::BufferUsages,
 ) -> wgpu::Buffer {
     if slot.as_ref().is_none_or(|buffer| buffer.size() < size) {
-        *slot = Some(device.create_buffer(&wgpu::BufferDescriptor {
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(LABEL),
             size,
             usage: usage | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
-        }));
+        });
+        *counted = Some(census.track_owned(class, LABEL, buffer.size()));
+        *slot = Some(buffer);
     }
     slot.as_ref().expect("reserved stream buffer").clone()
 }

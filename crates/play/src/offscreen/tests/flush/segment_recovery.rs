@@ -16,7 +16,7 @@ use crate::offscreen::tests::gpu::{Quad, SIDE, target, vector};
 use crate::offscreen::tests::pixels::flush as flush_pixels;
 use crate::offscreen::tests::support::{snapshot, world};
 
-fn adapt(host: &mut OffscreenHost, snapshot: &GraphicsSnapshot) -> Adapted {
+pub(super) fn adapt(host: &mut OffscreenHost, snapshot: &GraphicsSnapshot) -> Adapted {
     let adapted = host.adapter.adapt_frame(
         snapshot.into(),
         &Quad,
@@ -50,7 +50,7 @@ fn table_addresses(frame: &OffscreenFrame, camera: CameraId) -> [*const (); 3] {
     ]
 }
 
-fn camera_record(frame: &OffscreenFrame) -> (CameraId, TextureId) {
+pub(super) fn camera_record(frame: &OffscreenFrame) -> (CameraId, TextureId) {
     frame
         .records
         .iter()
@@ -110,7 +110,7 @@ fn camera_after_isolated_copy_mismatch_uses_borrowed_tables() {
     let mut segment = vec![copy];
     segment.extend_from_slice(&records);
     let (operations, kept) = host
-        .build_segment(&mut frame, segment, &mut report)
+        .build_segment(&mut frame, segment, 0, &mut report)
         .unwrap();
     assert_copy_isolated(&report);
     assert_eq!(kept, 1);
@@ -127,7 +127,7 @@ fn camera_after_isolated_copy_mismatch_uses_borrowed_tables() {
     });
     let mut next = Report::default();
     let (operations, kept) = host
-        .build_segment(&mut frame, next_segment, &mut next)
+        .build_segment(&mut frame, next_segment, 0, &mut next)
         .unwrap();
     assert_eq!(kept, 1);
     assert!(next.failures.is_empty(), "{:?}", next.failures);
@@ -252,4 +252,250 @@ fn fresh_drain_after_required_snapshot_refusal_draws_changed_material_and_remove
     let outcome = flush_pixels(&mut host, &mut world);
     assert_eq!(outcome.report.pixel_reads, 1);
     assert_height_image(&mut world, changed, CHANGED, CLEAR);
+}
+
+/// Diagnostics use private planning state and cannot erase retained draws in the live frame.
+#[test]
+fn diagnostic_checks_do_not_consume_retained_selection_slots() {
+    use std::sync::Arc;
+    use worldrunner_render_program::unity::offscreen::BuildMetrics;
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = host(directory.path());
+    let mut world = world();
+    let height = target(&mut world, HEIGHT);
+    let (camera, _) = camera_and_renderer(&mut world, "camera");
+    record_render(&mut world, camera, height);
+    let mut frame = adapt(&mut host, &snapshot(&mut world)).frame;
+    let (camera, source) = camera_record(&frame);
+    let draw = frame.records[0].clone();
+    let seed = vec![draw.clone(), Record::Globals(Arc::default()), draw.clone()];
+    let before = host.test_runtime_stats();
+    let seeded = submit_recovery_segment(&mut host, &mut frame, seed.clone(), 1, 2);
+    assert_plan_delta(before, seeded, 2, 0);
+
+    let mut short = frame.clone();
+    short.records = vec![Record::Globals(Arc::default())];
+    host.state
+        .check(&mut host.runtime, &host.arena, &short)
+        .unwrap();
+    let metrics = BuildMetrics::default();
+    host.state
+        .check_measured(&mut host.runtime, &host.arena, &short, Some(&metrics))
+        .unwrap();
+    check_preserved(&mut host, &mut frame, &seed);
+
+    let conflicting = conflicting_probe(&frame, camera);
+    host.state
+        .check(&mut host.runtime, &host.arena, &conflicting)
+        .unwrap();
+    let metrics = BuildMetrics::default();
+    host.state
+        .check_measured(&mut host.runtime, &host.arena, &conflicting, Some(&metrics))
+        .unwrap();
+    let after_conflicting = host.test_runtime_stats();
+    let conflict_control = submit_recovery_segment(&mut host, &mut frame, seed.clone(), 1, 2);
+    assert_plan_delta(after_conflicting, conflict_control, 0, 2);
+
+    let bad_copy = mismatched_copy(&mut frame, source, TextureId(91));
+    let mut failed = conflicting;
+    failed.render_textures.push(
+        frame
+            .render_textures
+            .iter()
+            .find(|spec| spec.id == TextureId(91))
+            .unwrap()
+            .clone(),
+    );
+    failed.records.push(bad_copy.clone());
+    let error = host
+        .state
+        .check(&mut host.runtime, &host.arena, &failed)
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            worldrunner_render_program::unity::offscreen::OffscreenError::CopyMismatch { .. }
+        ),
+        "{error:?}"
+    );
+    let metrics = BuildMetrics::default();
+    let measured_error = host
+        .state
+        .check_measured(&mut host.runtime, &host.arena, &failed, Some(&metrics))
+        .unwrap_err();
+    assert!(
+        matches!(
+            measured_error,
+            worldrunner_render_program::unity::offscreen::OffscreenError::CopyMismatch { .. }
+        ),
+        "{measured_error:?}"
+    );
+
+    let before_refusal = host.test_runtime_stats();
+    let outcome = refuse_then_recover(&mut host, &mut frame, draw, bad_copy, seed, 1);
+    assert_copy_isolated(&outcome.refusal.report);
+    assert!(
+        outcome.clean.report.failures.is_empty(),
+        "{:?}",
+        outcome.clean.report.failures
+    );
+    assert_eq!((outcome.refusal.kept, outcome.refusal.emitted), (2, 2));
+    assert_eq!((outcome.clean.kept, outcome.clean.emitted), (2, 2));
+    assert_plan_delta(before_refusal, outcome.refusal.after, 0, 3);
+    assert_plan_delta(outcome.refusal.after, outcome.clean.after, 0, 2);
+    host.settle();
+}
+
+/// Removing a refused record preserves whole-frame slots across retries and later offers.
+#[test]
+fn compaction_keeps_retained_draws_on_original_slots() {
+    use std::sync::Arc;
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = host(directory.path());
+    let mut world = world();
+    let height = target(&mut world, HEIGHT);
+    let (camera, _) = camera_and_renderer(&mut world, "camera");
+    record_render(&mut world, camera, height);
+    let mut frame = adapt(&mut host, &snapshot(&mut world)).frame;
+    let (_, source) = camera_record(&frame);
+    let draw = frame.records[0].clone();
+    let seed = vec![draw.clone(), Record::Globals(Arc::default()), draw.clone()];
+    let before = host.test_runtime_stats();
+    let seeded = submit_recovery_segment(&mut host, &mut frame, seed.clone(), 1, 2);
+    assert_plan_delta(before, seeded, 2, 0);
+    let clean = submit_recovery_segment(&mut host, &mut frame, seed.clone(), 1, 2);
+    assert_plan_delta(seeded, clean, 0, 2);
+
+    let bad_copy = mismatched_copy(&mut frame, source, TextureId(91));
+    let before_refusal = host.test_runtime_stats();
+    let outcome = refuse_then_recover(&mut host, &mut frame, draw, bad_copy, seed, 1);
+    assert_copy_isolated(&outcome.refusal.report);
+    assert!(
+        outcome.clean.report.failures.is_empty(),
+        "{:?}",
+        outcome.clean.report.failures
+    );
+    assert_eq!((outcome.refusal.kept, outcome.refusal.emitted), (2, 2));
+    assert_eq!((outcome.clean.kept, outcome.clean.emitted), (2, 2));
+    assert_plan_delta(before_refusal, outcome.refusal.after, 0, 3);
+    assert_plan_delta(outcome.refusal.after, outcome.clean.after, 0, 2);
+    host.settle();
+}
+
+fn conflicting_probe(frame: &OffscreenFrame, camera: CameraId) -> OffscreenFrame {
+    use std::sync::Arc;
+
+    let mut conflicting = frame.clone();
+    conflicting.cameras.get_mut(&camera).unwrap().culling_mask ^= 1;
+    let record = frame.records[0].clone();
+    conflicting.records = vec![
+        Record::Globals(Arc::default()),
+        record.clone(),
+        Record::Globals(Arc::default()),
+        record,
+    ];
+    conflicting
+}
+
+fn check_preserved(host: &mut OffscreenHost, frame: &mut OffscreenFrame, seed: &[Record]) {
+    let after = host.test_runtime_stats();
+    let clean = submit_recovery_segment(host, frame, seed.to_vec(), 1, 2);
+    assert_plan_delta(after, clean, 0, 2);
+}
+
+struct RecoveryOffer {
+    after: worldrunner_render_program::runtime::RuntimeStats,
+    report: Report,
+    kept: usize,
+    emitted: usize,
+}
+
+struct RecoveryOutcome {
+    refusal: RecoveryOffer,
+    clean: RecoveryOffer,
+}
+
+fn refuse_then_recover(
+    host: &mut OffscreenHost,
+    frame: &mut OffscreenFrame,
+    draw: Record,
+    bad_copy: Record,
+    clean_records: Vec<Record>,
+    offset: usize,
+) -> RecoveryOutcome {
+    let mut refusal_report = Report::default();
+    let (operations, refusal_kept) = host
+        .build_segment(
+            frame,
+            vec![draw.clone(), bad_copy, draw],
+            offset,
+            &mut refusal_report,
+        )
+        .unwrap();
+    let refusal_emitted = operations
+        .camera_draws()
+        .iter()
+        .map(|item| item.drawn)
+        .sum();
+    host.submit(Some(operations), None, None, None).unwrap();
+    let refusal = RecoveryOffer {
+        after: host.test_runtime_stats(),
+        report: refusal_report,
+        kept: refusal_kept,
+        emitted: refusal_emitted,
+    };
+    let mut clean_report = Report::default();
+    let (operations, clean_kept) = host
+        .build_segment(frame, clean_records, offset, &mut clean_report)
+        .unwrap();
+    let clean_emitted = operations
+        .camera_draws()
+        .iter()
+        .map(|item| item.drawn)
+        .sum();
+    host.submit(Some(operations), None, None, None).unwrap();
+    let clean = RecoveryOffer {
+        after: host.test_runtime_stats(),
+        report: clean_report,
+        kept: clean_kept,
+        emitted: clean_emitted,
+    };
+    RecoveryOutcome { refusal, clean }
+}
+
+fn submit_recovery_segment(
+    host: &mut OffscreenHost,
+    frame: &mut OffscreenFrame,
+    records: Vec<Record>,
+    offset: usize,
+    expected_draws: usize,
+) -> worldrunner_render_program::runtime::RuntimeStats {
+    let mut report = Report::default();
+    let (operations, kept) = host
+        .build_segment(frame, records, offset, &mut report)
+        .unwrap();
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    assert_eq!(kept, expected_draws);
+    assert_eq!(
+        operations
+            .camera_draws()
+            .iter()
+            .map(|item| item.drawn)
+            .sum::<usize>(),
+        expected_draws
+    );
+    host.submit(Some(operations), None, None, None).unwrap();
+    host.test_runtime_stats()
+}
+
+fn assert_plan_delta(
+    before: worldrunner_render_program::runtime::RuntimeStats,
+    after: worldrunner_render_program::runtime::RuntimeStats,
+    selected: u64,
+    reused: u64,
+) {
+    assert_eq!(after.plans_selected - before.plans_selected, selected);
+    assert_eq!(after.plans_reused - before.plans_reused, reused);
 }

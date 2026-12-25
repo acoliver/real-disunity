@@ -1,9 +1,14 @@
 //! The opaque snapshots across frame slots, frames that stop reading them, a reader of only the
 //! linear depth and a reconfiguration to another extent. The frames
 //! are real: a configured renderer over the synthetic quad scene on lavapipe.
+use super::box_copy_game::read_half_grid;
 use super::fixture::{Rig, SIZE, quad_scene};
-use super::snapshot_game::{DEPTH_PROBE, LINEAR_PASS, Plan, SnapGame, read_texels, texel};
+use super::snapshot_game::{
+    COLOR_COPY, DEPTH_PROBE, Fill, LINEAR_PASS, Plan, Seen, SnapGame, built_handle, read_texels,
+    texel,
+};
 use super::snapshots::{COVERED, DEPTHS, UNCOVERED};
+use std::sync::{Arc, Mutex};
 use worldrunner_render_post::FrameConfig;
 use worldrunner_render_scene::compositor::{FrameSnapshotError, SnapshotReads, SnapshotStatistics};
 
@@ -155,4 +160,106 @@ fn reconfiguring_to_another_extent_owns_the_device_depth_before_the_next_frame_p
     rig.render().unwrap();
     assert_eq!(rig.renderer.snapshot_statistics(), owned);
     assert_eq!(seen.lock().unwrap().lent, [Ok(()), Ok(())]);
+}
+fn render_publication(
+    rig: &mut Rig,
+    seen: &Arc<Mutex<Seen>>,
+    frame: usize,
+    height: i64,
+) -> Vec<[f32; 4]> {
+    seen.lock().unwrap().replan = Some(Plan {
+        copy_color: true,
+        probe_depth: true,
+        fill: if frame.is_multiple_of(2) {
+            Fill::AfterOpaque
+        } else {
+            Fill::Nowhere
+        },
+        ..Plan::default()
+    });
+    rig.render_in_slot(frame % 3, height).unwrap();
+    let color = rig.renderer.game_targets().texture(COLOR_COPY).unwrap();
+    let probe = rig.renderer.game_targets().texture(DEPTH_PROBE).unwrap();
+    let probed = read_texels(rig, &probe, 16);
+    let [device, linear, ..] = texel(&probed, 4, COVERED.0, COVERED.1);
+    let metres = f32::from(u16::try_from(height).unwrap()) / 1000.0;
+    assert!(
+        (linear - metres).abs() < 1e-3,
+        "frame {frame}: {linear} m, expected {metres} m"
+    );
+    assert!(
+        (device - device_depth_at(metres)).abs() < 1e-5,
+        "frame {frame}: device depth {device}, expected {}",
+        device_depth_at(metres)
+    );
+    read_half_grid(rig, &color)
+}
+fn assert_fresh_publications(colors: &[Vec<[f32; 4]>]) {
+    assert_ne!(
+        colors[0], colors[1],
+        "the second publication has fresh colour"
+    );
+    assert_ne!(
+        colors[1], colors[2],
+        "the third publication has fresh colour"
+    );
+    assert_ne!(colors[2], colors[3], "the reused slot has fresh colour");
+}
+
+#[test]
+fn views_follow_slot_and_publication() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let (inventory, seen) = SnapGame::inventory(
+        SnapshotReads {
+            color: true,
+            linear_depth: true,
+            device_depth: true,
+            ..SnapshotReads::NONE
+        },
+        Plan {
+            copy_color: true,
+            probe_depth: true,
+            ..Plan::default()
+        },
+    );
+    let mut rig = Rig::new(&quad_scene(), SIZE, |settings| {
+        settings.game_passes = inventory;
+    });
+    let heights = [3000, 5000, 8000, 2000];
+    let colors = heights
+        .into_iter()
+        .enumerate()
+        .map(|(frame, height)| render_publication(&mut rig, &seen, frame, height))
+        .collect::<Vec<_>>();
+    assert_fresh_publications(&colors);
+    let handle = built_handle();
+    assert_eq!(
+        handle.current().unwrap_err(),
+        FrameSnapshotError::OutsideFrame,
+        "a gap lends nothing between frames"
+    );
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.lent, [Ok(()); 4]);
+    let views = &seen.lent_views;
+    assert_eq!(views.len(), 4, "one publication per frame");
+    for (frame, frame_views) in views.iter().enumerate() {
+        assert!(
+            frame_views.iter().all(Option::is_some),
+            "frame {frame} lent colour, linear and device depth"
+        );
+    }
+    for (product, first_view) in views[0].iter().enumerate() {
+        assert_eq!(
+            first_view, &views[3][product],
+            "the fourth publication reuses slot zero's product {product} view"
+        );
+        assert_ne!(
+            first_view, &views[1][product],
+            "slot one has its own product {product} view"
+        );
+        assert_ne!(
+            first_view, &views[2][product],
+            "slot two has its own product {product} view"
+        );
+    }
 }

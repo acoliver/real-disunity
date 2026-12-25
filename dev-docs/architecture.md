@@ -20,11 +20,13 @@ Every behavior has exactly one owner. When something is missing, extend its owne
 
 ## Crates
 
-The layer of each crate is declared in `crates/xtask/src/layers.rs`, and `cargo xtask policy` rejects dependencies that point the wrong way. The allowed directions are listed in [quality gates](quality-gates.md#dependency-and-layer-policy).
+`.hn/quality-rules.toml` assigns each engine crate to a layer. `cargo xtask policy` enforces the [allowed dependency directions](quality-gates.md#dependency-and-layer-policy).
+
+Among engine workspace members under `crates/`, only Graphics crates, `scene-viewer` and `play` may depend directly on `wgpu`. The check uses Cargo’s package name, so it also covers renamed and inherited dependencies. It checks optional, target-specific, build and development dependencies even when the current build does not use them. Games and external shells run their own dependency checks.
 
 | Layer | Crates |
 | --- | --- |
-| Foundation | `core-types` (identifiers, units, hashes), `asset-id`, `catalog`, `package` (content-addressed packages), `texture`, `mesh`, `material`, `import-schema`, `camera` (CPU camera math), `script` (sandboxed Lua 5.4), `unity-serialized` (Unity's binary serialized file format), `world-simulation`, `disunity-ffi` |
+| Foundation | `core-types` (identifiers, units, hashes), `jobs` (shared CPU job lanes), `asset-id`, `catalog`, `package` (content-addressed packages), `texture`, `mesh`, `material`, `import-schema`, `camera` (CPU camera math), `script` (sandboxed Lua 5.4), `unity-serialized` (Unity's binary serialized file format), `world-simulation`, `disunity-ffi` |
 | World | `world-schema` (world documents), `world-model` (semantic world documents), `world-generation` (deterministic seed-based generation), `save` |
 | Bridge | `render-plan` |
 | Graphics | `render-gpu`, `render-lighting`, `render-shadow`, `render-post`, `render-program` (Unity player shader programs; `render-scene` draws them), `render-scene` |
@@ -34,6 +36,8 @@ The layer of each crate is declared in `crates/xtask/src/layers.rs`, and `cargo 
 | Facade | `worldrunner` |
 
 Running object state belongs to `world-simulation`.
+
+`world-simulation::navigation` owns caller-populated tile-cost grids, directed links, deterministic synchronous path searches and cost-bounded floods. Grid clones share immutable copy-on-write cost blocks and link indexes; tile and link changes advance a revision that paths report and can validate against newer grids. Profiles control area multipliers, link-kind masks and expanded-node budgets. Queries can select several goals, constrain movement to a circle measured from the grid's first outer corner in tile-size units, or request a potentially expensive partial route to the reachable tile nearest a goal. Region labels are lazily cached per 64-by-64 sector, and blocked/open tile updates relabel only affected sectors before rebuilding the joined map; an early unreachable refusal ignores the circle. Searches use an admissible octile estimate scaled by the lowest area cost, or zero when permitted links may invalidate that estimate. Eight-way movement prevents blocked-corner cuts. Partial paths end at expanded tiles and break equal nearness by cost, then tile index.
 
 ## A frame
 

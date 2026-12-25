@@ -70,19 +70,45 @@ from the supplied origin. Camera screen rays start on the near plane.
 Each mesh LOD caches its local bounds at construction. A query transforms the
 LOD-zero bounds to a world AABB, rejects nonintersecting placements, then tests
 indexed triangles with a double-precision ray in local space. It uses the same
-affine model matrix as rasterization, including float unit conversion. Exact distance ties choose the lowest `ObjectId`, then the
-lowest triangle index. Single-sided materials reject back faces; LOD material
-slots override the placement material. Misses return `None`.
+affine model matrix as rasterization, including float unit conversion. Exact
+distance ties choose the lowest `ObjectId`, then the lowest triangle index.
+Single-sided materials reject back faces; LOD material slots override the
+placement material. Misses return `None`.
 
 This query uses undeformed LOD-zero geometry. It does not sample texture alpha,
-shader wind, fade dithering, billboard replacements, terrain or water. `SceneTransform` stores a signed linear basis in millionths and translation in
+shader wind, fade dithering, billboard replacements, terrain or water.
+`SceneTransform` stores a signed linear basis in millionths and translation in
 millimetres. After inverse-transforming the ray, the authored local winding
 matches rasterization, which flips its front-face convention for mirrored
-placements. The query allocates no spatial
-index or per-query triangle storage. Worst-case work is O(objects * triangles),
-with O(objects) bounds rejection when all objects miss. The `measure_pick_cost`
-test prints timings for 1000 objects with 100 triangles each, both all-hit bounds
-and all-rejected bounds, with no machine-dependent timing assertion.
+placements.
+
+`RenderScene::pick` allocates no spatial index or per-query triangle storage. It
+tests every included placement's bounds, so a ray that misses everything costs
+O(objects). Callers that pick repeatedly against one placement set build a
+`PickIndex::new(&scene, objects)` once and query it with
+`RenderScene::pick_indexed(ray, &index, include)`. The index is a bounding-volume
+hierarchy over the same world AABBs, with four placements per leaf, built by
+median splits and about O(n log n) to construct. A query walks it with a fixed
+64-entry stack and no allocation, visits the nearer child first, and skips a
+subtree when the ray misses its box or the box begins beyond the best hit. The
+distance comparison is strict and carries a 1e-9 relative margin, so exact ties
+still resolve by `ObjectId` and triangle. `pick_indexed` returns exactly what
+`pick` returns for the same objects, including exclusions, mirrored transforms,
+sidedness and barycentrics. `include` is consulted only for placements whose
+bounds the ray enters, so a complete miss never calls it. The index holds one
+copy of each placement and its world bounds; a moved, added or removed placement
+needs a new index, and an index must be queried with the scene it was built from.
+`pick_indexed_measured` also returns a `PickWork` count of bounds tests (inner
+nodes and placements).
+
+The `measure_pick_cost` test prints timings for 1000 objects with 100 triangles
+each, both all-hit bounds and all-rejected bounds, and the bounds-test counts of
+both queries on a sparse scene (25 groups of 40 placements 1 km apart) for a full
+miss, a localized hit and heavy overlap. It makes no machine-dependent timing
+assertion. Typical counts: a full miss tests 1000 placements per placement and 1
+bound through the index; a localized hit 1000 versus 29; 1000 coincident
+placements 1000 versus 1511, because every placement is a candidate and the inner
+nodes add tests, so overlap-heavy scenes gain nothing from the index.
 
 ## Terrain normal inputs
 
@@ -287,6 +313,7 @@ rejects GPU dependencies anywhere in this crate's transitive closure.
 The `gltf` feature loads self-contained glTF 2.0 binary (`.glb`) assets on the CPU.
 `load_glb` borrows the input during parsing; `load_glb_path` reads a bounded file.
 The returned asset owns its scene, node, mesh, material and decoded texture tables. `into_parts` transfers those tables, the authored default scene index and required extension list to the caller.
+`GltfOptions::images` set to `GltfImages::Undecoded` skips decoding and mipmaps, for a caller that holds its own compressed copies. The asset then returns `undecoded_textures` in place of `textures`: each entry has the embedded PNG or JPEG bytes, the image index and the colour space of its use, and an image used both as colour and as data has two entries. `GltfUndecodedTexture::decode` produces what a default load would have. Only image headers are checked at load, `max_texture_bytes` limits the stored bytes instead of decoded ones, and images that no material uses are left out.
 `GltfLimits` sets independent ceilings for encoded input, JSON bytes, nesting depth and total JSON items, top-level records, total primitives, decoded RGBA8 mip chains, vertices and indices.
 The JSON preflight counts each value, array entry and object member, including extras and extensions.
 It rejects reserved `serde_json` object keys after unescaping.

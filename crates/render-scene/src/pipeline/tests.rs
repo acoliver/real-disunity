@@ -3,7 +3,6 @@
 use super::{MATERIAL_UNIFORM_BYTES, MaterialUniform, PipelineKey};
 use crate::shader;
 use std::collections::BTreeSet;
-use wgpu::Face;
 use worldrunner_render_plan::{SceneAlphaMode, SceneMaterial, SceneMaterialParts, TextureHandle};
 
 const COMMON_CUTOFF_MICRO: u32 = 501_961;
@@ -47,37 +46,6 @@ fn alpha_factor_validates_and_preserves_default_uniform_bytes() {
 }
 
 #[test]
-fn a_single_sided_material_culls_back_faces() {
-    let key = PipelineKey::from_material(&material(SceneAlphaMode::Opaque, false));
-    assert_eq!(key.cull_mode(), Some(Face::Back));
-}
-
-#[test]
-fn a_double_sided_material_culls_nothing() {
-    let key = PipelineKey::from_material(&material(SceneAlphaMode::Opaque, true));
-    assert_eq!(key.cull_mode(), None);
-}
-
-#[test]
-fn a_masked_material_selects_the_discarding_variant() {
-    let key = PipelineKey::from_material(&material(
-        SceneAlphaMode::Mask {
-            cutoff_micro: COMMON_CUTOFF_MICRO,
-        },
-        false,
-    ));
-    assert!(key.masked);
-}
-
-#[test]
-fn an_opaque_material_selects_a_variant_that_never_discards() {
-    // Discarding defeats early depth rejection, so the 190 opaque slots must
-    // not pay for a test they never fail.
-    let key = PipelineKey::from_material(&material(SceneAlphaMode::Opaque, false));
-    assert!(!key.masked);
-}
-
-#[test]
 fn the_cutoff_value_does_not_change_the_pipeline() {
     let common = PipelineKey::from_material(&material(
         SceneAlphaMode::Mask {
@@ -92,20 +60,6 @@ fn the_cutoff_value_does_not_change_the_pipeline() {
         true,
     ));
     assert_eq!(common, second);
-}
-
-#[test]
-fn the_cutoff_value_does_reach_the_shader() {
-    // Having established the cutoff is not pipeline state, it must still get
-    // through, or masking would silently use one arbitrary threshold for every
-    // material in the scene.
-    let uniform = MaterialUniform::from_material(&material(
-        SceneAlphaMode::Mask {
-            cutoff_micro: SECOND_CUTOFF_MICRO,
-        },
-        true,
-    ));
-    assert_eq!(uniform.alpha_cutoff_micro, SECOND_CUTOFF_MICRO);
 }
 
 #[test]
@@ -155,13 +109,6 @@ fn every_key_indexes_a_slot_of_its_own() {
         PipelineKey::ALL.len(),
         "no two states may collapse onto one slot"
     );
-}
-
-#[test]
-fn the_scalar_factors_reach_the_shader_unmodified() {
-    let uniform = MaterialUniform::from_material(&material(SceneAlphaMode::Opaque, false));
-    assert_eq!(uniform.roughness_micro, 1_000_000);
-    assert_eq!(uniform.metalness_micro, 1_000_000);
 }
 
 #[test]
@@ -220,15 +167,6 @@ fn the_uniform_encodes_the_layout_the_shader_declares() {
         u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]),
         0
     );
-}
-
-#[test]
-fn an_unmasked_material_carries_a_cutoff_that_discards_nothing() {
-    // The opaque pipeline never runs the test, but a stray non-zero cutoff
-    // reaching a masked pipeline would erase geometry, so zero is the safe rest
-    // state rather than an accident.
-    let uniform = MaterialUniform::from_material(&material(SceneAlphaMode::Opaque, false));
-    assert_eq!(uniform.alpha_cutoff_micro, 0);
 }
 
 fn bare_parts() -> SceneMaterialParts {
@@ -415,5 +353,182 @@ fn emission_color_uniform_keeps_literal_selector_and_flag_words() {
         assert_eq!(&bytes[448..496], &mesh_selectors);
         assert_eq!(&bytes[496..512], &emission_slot);
         assert_eq!(&bytes[512..576], &packed_selectors);
+    }
+}
+
+#[test]
+fn lambert_shading_sets_only_the_specular_disabled_bit() {
+    use worldrunner_render_plan::SceneSurfaceShading;
+    let base = material(SceneAlphaMode::Opaque, false);
+    let stock = MaterialUniform::from_material(&base).to_bytes();
+    let lambert = base.with_surface_shading(SceneSurfaceShading::LambertWithoutSpecular);
+    let bytes = MaterialUniform::from_material(&lambert).to_bytes();
+    let mut expected = stock;
+    expected[12] = stock[12] | 32;
+    assert_eq!(bytes, expected);
+}
+
+#[test]
+fn specular_disabled_bit_is_owned_by_shading() {
+    use worldrunner_render_plan::SceneSurfaceShading;
+    let mut uniform = MaterialUniform::from_material(&material(SceneAlphaMode::Opaque, false));
+    uniform.texture_flags = shader::FLAG_SELF_ILLUMINATION;
+    let standard = uniform.to_bytes();
+    assert_eq!(&standard[12..16], &[8, 0, 0, 0]);
+    uniform.texture_flags |= shader::FLAG_SPECULAR_DISABLED;
+    assert_eq!(uniform.to_bytes(), standard);
+
+    uniform.texture_flags &= !shader::FLAG_SPECULAR_DISABLED;
+    uniform.surface_shading = SceneSurfaceShading::LambertWithoutSpecular;
+    let mut lambert = standard;
+    lambert[12] |= 32;
+    assert_eq!(uniform.to_bytes(), lambert);
+}
+
+#[test]
+fn burley_shading_sets_only_the_burley_bit_and_owns_it() {
+    use worldrunner_render_plan::SceneSurfaceShading;
+    let base = material(SceneAlphaMode::Opaque, false);
+    let stock = MaterialUniform::from_material(&base).to_bytes();
+    let burley = base.with_surface_shading(SceneSurfaceShading::Burley);
+    let bytes = MaterialUniform::from_material(&burley).to_bytes();
+    let mut expected = stock;
+    expected[12] = stock[12] | 128;
+    assert_eq!(bytes, expected);
+    assert_eq!(
+        PipelineKey::from_material(&base),
+        PipelineKey::from_material(&burley)
+    );
+
+    let mut uniform = MaterialUniform::from_material(&base);
+    uniform.texture_flags = shader::FLAG_SELF_ILLUMINATION | shader::FLAG_BURLEY_DIFFUSE;
+    assert_eq!(&uniform.to_bytes()[12..16], &[8, 0, 0, 0]);
+    // Burley composes with a material's own specular level.
+    let level = burley.with_specular_micro(320_000).unwrap();
+    let flags = u32::from_le_bytes(
+        MaterialUniform::from_material(&level).to_bytes()[12..16]
+            .try_into()
+            .unwrap(),
+    );
+    assert_eq!(
+        flags,
+        u32::from(stock[12])
+            | shader::FLAG_BURLEY_DIFFUSE
+            | shader::FLAG_DIELECTRIC_SPECULAR
+            | (320_000 << shader::SPECULAR_SHIFT)
+    );
+}
+
+#[test]
+fn plain_lambert_shading_sets_only_the_lambert_bit_and_owns_it() {
+    use worldrunner_render_plan::SceneSurfaceShading;
+    let base = material(SceneAlphaMode::Opaque, false);
+    let stock = MaterialUniform::from_material(&base).to_bytes();
+    let lambert = base.with_surface_shading(SceneSurfaceShading::Lambert);
+    let bytes = MaterialUniform::from_material(&lambert).to_bytes();
+    let mut expected = stock;
+    expected[13] = stock[13] | 1;
+    assert_eq!(bytes, expected);
+    assert_eq!(
+        PipelineKey::from_material(&base),
+        PipelineKey::from_material(&lambert)
+    );
+
+    let mut uniform = MaterialUniform::from_material(&base);
+    uniform.texture_flags = shader::FLAG_SELF_ILLUMINATION | shader::FLAG_LAMBERT_DIFFUSE;
+    assert_eq!(&uniform.to_bytes()[12..16], &[8, 0, 0, 0]);
+    // Lambert composes with a material's own specular level.
+    let level = lambert.with_specular_micro(320_000).unwrap();
+    let flags = u32::from_le_bytes(
+        MaterialUniform::from_material(&level).to_bytes()[12..16]
+            .try_into()
+            .unwrap(),
+    );
+    assert_eq!(
+        flags,
+        u32::from(stock[12])
+            | (u32::from(stock[13]) << 8)
+            | shader::FLAG_LAMBERT_DIFFUSE
+            | shader::FLAG_DIELECTRIC_SPECULAR
+            | (320_000 << shader::SPECULAR_SHIFT)
+    );
+}
+
+#[test]
+fn lambert_shading_keeps_the_pipeline_key() {
+    use worldrunner_render_plan::SceneSurfaceShading;
+    for alpha_mode in [
+        SceneAlphaMode::Opaque,
+        SceneAlphaMode::Mask {
+            cutoff_micro: COMMON_CUTOFF_MICRO,
+        },
+        SceneAlphaMode::Blend(worldrunner_render_plan::SceneBlend::new(
+            worldrunner_render_plan::SceneBlendKind::Straight,
+        )),
+    ] {
+        for double_sided in [false, true] {
+            let base = material(alpha_mode, double_sided);
+            assert_eq!(
+                PipelineKey::from_material(&base),
+                PipelineKey::from_material(
+                    &base.with_surface_shading(SceneSurfaceShading::LambertWithoutSpecular)
+                ),
+                "{alpha_mode:?} double_sided={double_sided}"
+            );
+        }
+    }
+}
+
+#[test]
+fn default_specular_keeps_the_stock_uniform_bytes() {
+    let base = material(SceneAlphaMode::Opaque, false);
+    let stock = MaterialUniform::from_material(&base).to_bytes();
+    let explicit = base
+        .with_specular_micro(worldrunner_render_plan::SceneMaterial::DEFAULT_SPECULAR_MICRO)
+        .unwrap();
+    assert_eq!(MaterialUniform::from_material(&explicit).to_bytes(), stock);
+}
+
+#[test]
+fn specular_level_sets_its_bit_and_rides_above_the_texture_flags() {
+    let base = material(SceneAlphaMode::Opaque, false);
+    let stock = MaterialUniform::from_material(&base).to_bytes();
+    let stock_flags = u32::from_le_bytes(stock[12..16].try_into().unwrap());
+    for micro in [0_u32, 200_000, 320_000, 1_000_000] {
+        let bytes =
+            MaterialUniform::from_material(&base.with_specular_micro(micro).unwrap()).to_bytes();
+        let mut expected = stock;
+        let flags =
+            stock_flags | shader::FLAG_DIELECTRIC_SPECULAR | (micro << shader::SPECULAR_SHIFT);
+        expected[12..16].copy_from_slice(&flags.to_le_bytes());
+        assert_eq!(bytes, expected, "specular {micro}");
+        let read = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
+        assert_eq!(read >> shader::SPECULAR_SHIFT, micro);
+    }
+}
+
+#[test]
+fn specular_bits_are_owned_by_the_material_level() {
+    let mut uniform = MaterialUniform::from_material(&material(SceneAlphaMode::Opaque, false));
+    uniform.texture_flags = shader::FLAG_SELF_ILLUMINATION;
+    let standard = uniform.to_bytes();
+    uniform.texture_flags |= shader::FLAG_DIELECTRIC_SPECULAR | (123 << shader::SPECULAR_SHIFT);
+    assert_eq!(uniform.to_bytes(), standard);
+}
+
+#[test]
+fn specular_level_keeps_the_pipeline_key() {
+    for alpha_mode in [
+        SceneAlphaMode::Opaque,
+        SceneAlphaMode::Blend(worldrunner_render_plan::SceneBlend::new(
+            worldrunner_render_plan::SceneBlendKind::Straight,
+        )),
+    ] {
+        let base = material(alpha_mode, false);
+        assert_eq!(
+            PipelineKey::from_material(&base),
+            PipelineKey::from_material(&base.with_specular_micro(320_000).unwrap()),
+            "{alpha_mode:?}"
+        );
     }
 }

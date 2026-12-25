@@ -32,13 +32,13 @@ use worldrunner_world_simulation::graphics::WorldRenderTexture;
 use worldrunner_world_simulation::graphics::WorldSampler;
 use worldrunner_world_simulation::graphics::dimension;
 
-use super::builtins::ProjectionTarget;
 use super::frame::Mapper;
 use super::frame::RendererSkip;
 use super::frame::Skip;
 use super::ids;
 use super::mesh_draw::MeshDraw;
 use super::raster::RasterScript;
+use super::record_set::RecordSet;
 
 mod globals;
 use globals::Globals;
@@ -140,7 +140,6 @@ impl Screen {
 /// the camera's rectangle of its target.
 pub(super) struct CameraSetup {
     target: TargetRef,
-    pub(super) destination: ProjectionTarget,
     /// The buffers the camera drew into when the script set it up, which are its target when it
     /// has them.
     pub(super) buffers: Option<CameraBuffers>,
@@ -166,7 +165,7 @@ pub(super) fn covers(rect: [f32; 4], size: [u32; 2]) -> bool {
 }
 
 /// The renderers a culling record sorted, as indices into the snapshot's renderers.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Culled {
     /// The renderers of the layer mask inside the view volume: what a drawing list draws from.
     pub(super) kept: Vec<usize>,
@@ -196,9 +195,9 @@ pub(super) struct Script {
     /// The culling mask each culling record gave, which picks the main light of its draws.
     pub(super) cull_masks: BTreeMap<u64, u32>,
     /// The renderer lists made so far.
-    pub(super) lists: BTreeMap<u64, RendererListDesc>,
+    pub(super) lists: BTreeMap<u64, Arc<RendererListDesc>>,
     /// The renderers a list asked the frame to hold, and whether it could.
-    pub(super) renderers: BTreeMap<usize, Result<(), RendererSkip>>,
+    pub(super) renderers: Vec<Option<Result<(), RendererSkip>>>,
     /// How many mesh draws have made a renderer of their own.
     pub(super) mesh_draws: u64,
     /// The screen of the host, if it has one.
@@ -219,7 +218,7 @@ impl Script {
             culls: BTreeMap::new(),
             cull_masks: BTreeMap::new(),
             lists: BTreeMap::new(),
-            renderers: BTreeMap::new(),
+            renderers: Vec::new(),
             mesh_draws: 0,
             screen: screen.map(Screen::new),
         }
@@ -245,12 +244,14 @@ pub(super) fn kind(work: &OffscreenWork) -> &'static str {
         OffscreenWork::ReadPixels { .. } => "ReadPixels",
         OffscreenWork::CreateRendererList { .. } => "CreateRendererList",
         OffscreenWork::DrawRendererList { .. } => "DrawRendererList",
+        OffscreenWork::DrawUiOverlay => "DrawUiOverlay",
         OffscreenWork::SetViewProjection { .. } => "SetViewProjection",
         OffscreenWork::SetViewport { .. } => "SetViewport",
         OffscreenWork::EnableScissor { .. } => "EnableScissor",
         OffscreenWork::DisableScissor => "DisableScissor",
         OffscreenWork::SetDepthBias { .. } => "SetDepthBias",
         OffscreenWork::DrawMesh { .. } => "DrawMesh",
+        OffscreenWork::DrawMeshIndirect { .. } => "DrawMeshIndirect",
         OffscreenWork::DrawMeshBatch { .. } => "DrawMeshBatch",
         OffscreenWork::DrawProcedural { .. } => "DrawProcedural",
         OffscreenWork::GenerateMips { .. } => "GenerateMips",
@@ -259,7 +260,7 @@ pub(super) fn kind(work: &OffscreenWork) -> &'static str {
 
 impl Mapper<'_> {
     /// Runs a command that sets the running state or makes a record from it.
-    pub(super) fn command(&mut self, work: &OffscreenWork) -> Result<Vec<Record>, Skip> {
+    pub(super) fn command(&mut self, work: &OffscreenWork) -> Result<RecordSet, Skip> {
         match work {
             OffscreenWork::SetRenderTarget { .. }
             | OffscreenWork::SetGlobal(_)
@@ -274,7 +275,7 @@ impl Mapper<'_> {
             | OffscreenWork::DisableScissor
             | OffscreenWork::SetDepthBias { .. } => {
                 self.set_state(work)?;
-                Ok(Vec::new())
+                Ok(RecordSet::None)
             }
             OffscreenWork::ClearRenderTarget {
                 color,
@@ -292,6 +293,7 @@ impl Mapper<'_> {
                 *stencil_value,
             ),
             OffscreenWork::DrawRendererList { list } => self.draw_list(*list),
+            OffscreenWork::DrawUiOverlay => Ok(RecordSet::None),
             OffscreenWork::DrawMesh {
                 mesh,
                 matrix,
@@ -311,6 +313,7 @@ impl Mapper<'_> {
                 block.as_deref(),
                 *instances,
             ),
+            OffscreenWork::DrawMeshIndirect { .. } => self.draw_mesh_indirect_work(work),
             OffscreenWork::DrawMeshBatch {
                 mesh,
                 material,
@@ -613,22 +616,22 @@ impl Mapper<'_> {
         value: [f32; 4],
         depth_value: f32,
         stencil_value: u32,
-    ) -> Result<Vec<Record>, Skip> {
+    ) -> Result<RecordSet, Skip> {
         let target = self.bound_target()?;
         if !(color || depth || stencil) {
-            return Ok(Vec::new());
+            return Ok(RecordSet::None);
         }
-        Ok(vec![Record::Clear {
+        Ok(RecordSet::One(Record::Clear {
             target,
             clear: Clear {
                 color: color.then(|| value.map(f64::from)),
                 depth: depth.then_some(depth_value),
                 stencil: stencil.then_some(stencil_value),
             },
-        }])
+        }))
     }
 
-    /// Both setup calls supply the camera destination. Only the context setup replaces the
+    /// Both setup calls set the view and projection. Only the context setup replaces the
     /// attachments and the state used to bind `CameraTarget` later.
     fn setup_camera(
         &mut self,
@@ -638,16 +641,8 @@ impl Mapper<'_> {
         buffers: Option<CameraBuffers>,
         bind_targets: bool,
     ) -> Result<(), Skip> {
-        let destination = if buffers.is_some()
-            || matches!(target, TargetRef::Render(_) | TargetRef::Temporary(_))
-        {
-            ProjectionTarget::Texture
-        } else {
-            ProjectionTarget::Screen
-        };
         let held = self.snapshot.cameras.get(&camera).map(|held| held.settings);
         let setup = self.set_view_projection(view, projection);
-        setup.destination = destination;
         if !bind_targets {
             return Ok(());
         }
@@ -702,7 +697,6 @@ impl Mapper<'_> {
         );
         let setup = self.script.camera.get_or_insert(CameraSetup {
             target: TargetRef::CameraTarget,
-            destination: ProjectionTarget::Screen,
             buffers: None,
             view,
             projection,

@@ -34,8 +34,10 @@ use crate::pipeline::PipelineKey;
 use crate::renderer::ScenePipelines;
 
 mod casters;
+mod depth_only;
 mod gather;
 mod grid;
+mod indirect;
 pub(in crate::object) mod prepass;
 pub(in crate::object) mod scenes;
 mod shadow;
@@ -371,7 +373,7 @@ pub(in crate::object) fn capture(rig: &mut Rig<'_>, case: &Case<'_>) -> Captured
     let scene = render(context, case.target, &mut rig.gpu, |pass, gpu| {
         bind(pass);
         if case.mask == 0 {
-            let drawn = gpu.draw_color(pass, case.pipelines, case.shadow);
+            let drawn = gpu.draw_color(pass, case.pipelines, case.shadow).unwrap();
             assert_eq!(
                 drawn.terrain,
                 DrawCount::default(),
@@ -380,7 +382,8 @@ pub(in crate::object) fn capture(rig: &mut Rig<'_>, case: &Case<'_>) -> Captured
             assert_eq!(drawn.sky, DrawCount::default(), "the fixture draws no sky");
         } else {
             let frame = gpu.drawing_frame_group_for_test();
-            gpu.draw_objects_prepared_masked(pass, &frame, selected.object_context(), case.mask);
+            gpu.draw_objects_prepared_masked(pass, &frame, selected.object_context(), case.mask)
+                .unwrap();
         }
     });
     rig.prime();

@@ -9,6 +9,7 @@ use worldrunner_render_post::{
 
 pub(crate) struct SceneFeature<'a> {
     pub(crate) publications: crate::draw::DrawPublications,
+    pub(crate) lighting_inputs: Option<crate::draw::deferred::lighting_inputs::LightingInputs>,
     pub gpu: &'a mut crate::draw::SceneGpu,
     /// Borrowed by the depth prefix, which selects nothing; owned by the stock scene, which
     /// selects its pipelines for the frame's depth mode and outlives the renderer borrow.
@@ -35,6 +36,23 @@ impl PreparedFeature for SceneFeature<'_> {
         &mut self,
         _context: &mut worldrunner_render_post::PrepareContext<'_>,
     ) -> Result<(), FrameError> {
+        self.gpu.refuse_multisampled_route(self.pipelines.samples)?;
+        if let Some(lighting_inputs) = &self.lighting_inputs
+            && self.gpu.has_deferred_lighting()
+        {
+            self.gpu
+                .prepare_deferred_lighting(
+                    &self.pipelines,
+                    self.pipelines.color_format,
+                    self.pipelines.depth.format(),
+                    self.pipelines.samples,
+                    lighting_inputs,
+                )
+                .map_err(|error| FrameError::FeaturePreparation {
+                    feature: "deferred lighting",
+                    reason: error.to_string(),
+                })?;
+        }
         Ok(())
     }
     fn commit(&mut self, context: &mut worldrunner_render_post::PrepareContext<'_>) {
@@ -76,9 +94,10 @@ impl PreparedFeature for SceneFeature<'_> {
         pass: &mut wgpu::RenderPass<'_>,
     ) -> worldrunner_render_post::DrawRecord {
         if context.slot == PassSlot::ContourIds {
-            self.gpu
-                .draw_contours(pass, self.contour.as_ref().expect("declared contour pass"));
-            return worldrunner_render_post::DrawRecord::none();
+            return self
+                .gpu
+                .draw_contours(pass, self.contour.as_ref().expect("declared contour pass"))
+                .into();
         }
         if context.slot == PassSlot::Celestial {
             self.gpu.draw_celestial(pass);
@@ -86,8 +105,21 @@ impl PreparedFeature for SceneFeature<'_> {
         }
         #[cfg(test)]
         crate::scene_metadata::record_pass(context.slot);
+        if context.slot == PassSlot::DeferredGbuffer {
+            return self
+                .gpu
+                .draw_gbuffer(pass, &self.pipelines)
+                .map(drop)
+                .into();
+        }
+        if context.slot == PassSlot::DeferredLighting {
+            return self.gpu.draw_deferred_lighting(pass).into();
+        }
         if let Some(drawn) = self.draw_metadata(context.slot, pass) {
-            return worldrunner_render_post::DrawRecord::new(drawn);
+            return match drawn {
+                Ok(drawn) => worldrunner_render_post::DrawRecord::new(drawn),
+                Err(error) => worldrunner_render_post::DrawRecord::failed(error),
+            };
         }
         if context.slot == PassSlot::TransparentAlpha {
             let pipelines = self
@@ -108,12 +140,19 @@ impl PreparedFeature for SceneFeature<'_> {
         if let Some(screen) = &self.screen {
             if let Some((pipelines, group)) = &screen.forward {
                 pass.set_bind_group(3, group, &[]);
-                let drawn = self.gpu.draw_color(pass, pipelines, None);
-                return worldrunner_render_post::DrawRecord::new(self.gpu.colour_drawn(drawn));
+                return match self.gpu.draw_color(pass, pipelines, None) {
+                    Ok(drawn) => {
+                        worldrunner_render_post::DrawRecord::new(self.gpu.colour_drawn(drawn))
+                    }
+                    Err(error) => worldrunner_render_post::DrawRecord::failed(error),
+                };
             }
             pass.set_bind_group(3, &screen.ambient, &[]);
         }
-        let drawn = self.gpu.draw_color(pass, &self.pipelines, None);
+        let drawn = match self.gpu.draw_color(pass, &self.pipelines, None) {
+            Ok(drawn) => drawn,
+            Err(error) => return worldrunner_render_post::DrawRecord::failed(error),
+        };
         if let Some(programs) = self
             .programs
             .as_ref()
@@ -130,14 +169,12 @@ impl SceneFeature<'_> {
         &self,
         slot: PassSlot,
         pass: &mut wgpu::RenderPass<'_>,
-    ) -> Option<crate::draw::SceneDrawn> {
+    ) -> Option<Result<crate::draw::SceneDrawn, worldrunner_render_post::FrameError>> {
         let screen = self.screen.as_ref()?;
         (slot == PassSlot::DepthNormalPrepass).then(|| {
-            crate::draw::SceneDrawn::Prepass(self.gpu.draw_prepass(
-                pass,
-                screen.prepass_pipelines(),
-                &screen.group,
-            ))
+            self.gpu
+                .draw_prepass(pass, screen.prepass_pipelines(), &screen.group)
+                .map(crate::draw::SceneDrawn::Prepass)
         })
     }
 }
@@ -337,6 +374,7 @@ struct SceneDraw<'a, 'b> {
     programs: Option<worldrunner_render_program::runtime::AdmittedPrograms>,
     offscreen: Option<worldrunner_render_program::offscreen::AdmittedOffscreen>,
     depth_mode: crate::renderer::depth::DepthMode,
+    lighting_inputs: crate::draw::deferred::lighting_inputs::LightingInputs,
 }
 
 fn declare_scene_passes(
@@ -406,7 +444,7 @@ fn prepare_scene_draw<'a, 'b>(
     if let Some(screen) = &mut renderer.ssao {
         screen.receiver = None;
     }
-    renderer.prepare_scene_inputs(device, gpu);
+    renderer.prepare_scene_inputs(device, gpu)?;
     let depth_mode = renderer.forward_depth(gpu, depth);
     let selected = renderer.color_pipelines(pipelines, depth_mode);
     let pipelines = &selected;
@@ -417,6 +455,7 @@ fn prepare_scene_draw<'a, 'b>(
         offscreen,
     } = encode_player_work(gpu, encoder, renderer, pipelines, velocity.is_some())?;
     gpu.prepare_dynamic(encoder, pipelines)?;
+    gpu.prepare_gbuffer(pipelines)?;
     let frame = renderer.prepare_uniform(*frame)?;
     gpu.prepare_terrain_geometry(device, encoder, &frame, color.size())?;
     renderer.publish_game_terrain(gpu, &frame, color.size());
@@ -424,6 +463,7 @@ fn prepare_scene_draw<'a, 'b>(
     gpu.prepare_terrain_pages(device, encoder, &frame, color.size())?;
     let screen = renderer.geometry_for_depth(depth_mode);
     prepare_scene_pipelines(gpu, &frame, pipelines, screen.as_ref())?;
+    let (occlusion, environment) = renderer.lighting_inputs();
     Ok(SceneDraw {
         gpu,
         pipelines: selected,
@@ -435,6 +475,11 @@ fn prepare_scene_draw<'a, 'b>(
         programs,
         offscreen,
         depth_mode,
+        lighting_inputs: crate::draw::deferred::lighting_inputs::LightingInputs {
+            shadows: None,
+            occlusion,
+            environment,
+        },
     })
 }
 
@@ -470,6 +515,7 @@ impl<'a> SceneDraw<'a, '_> {
     fn into_feature(self, contour: Option<crate::draw::ContourDraw>) -> SceneFeature<'a> {
         SceneFeature {
             publications: crate::draw::DrawPublications::default(),
+            lighting_inputs: Some(self.lighting_inputs),
             screen: self.screen,
             programs: self.programs,
             contour,

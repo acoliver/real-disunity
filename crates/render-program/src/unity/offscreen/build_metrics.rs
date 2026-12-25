@@ -30,11 +30,26 @@ pub enum ListPlanKind {
     Mesh,
 }
 
+/// Sparse retained-record identities within the original segment that recovery compacted.
+#[derive(Clone, Copy)]
+pub struct RecordSlots<'a> {
+    /// Number of records in the original segment before recovery removed any.
+    pub original_len: usize,
+    /// Original segment ordinals aligned with the offered compacted frame.
+    pub ordinals: &'a [usize],
+}
+
 /// Build identity and optional replay tally, independent of CPU spans so recovery can keep its
 /// existing timing scope.
 #[derive(Clone, Copy, Default)]
 pub struct BuildOffer<'a> {
     pub kind: BuildKind,
+    /// Whole-frame index represented by the first record of this build.
+    pub record_offset: usize,
+    /// Original record identities for a compacted synchronous retry.
+    pub record_slots: Option<RecordSlots<'a>>,
+    /// Retain selections across this segment; the caller must finish the global frame afterward.
+    pub retain_selections: bool,
     /// Receives the tally of the final counted build. Refusals leave it untouched.
     pub replay: Option<&'a Cell<ReplayMetrics>>,
 }
@@ -47,13 +62,35 @@ pub struct ReplayMetrics {
     pub missing_none: usize,
     pub missing_ordinary: usize,
     pub missing_sync: usize,
+    /// Lists whose stamp matched and whose effects on the build's shared state could not be
+    /// applied again: the sum of the three counters that follow.
     pub effects: usize,
+    /// A re-import of a texture or buffer the list imported gave another allocation.
+    pub effects_imports: usize,
+    /// An allocation the list touched had other writes or versions than when it was planned.
+    pub effects_tracker: usize,
+    /// The constants plan would place the list's blocks elsewhere.
+    pub effects_constants: usize,
+    /// Lists whose stamp differs from the frame's list: the sum of the three counters that
+    /// follow.
     pub stamp_list: usize,
+    /// The record is not a draw list, or its camera UI, target, raster, front face or number of
+    /// draws differ.
+    pub stamp_list_shape: usize,
+    /// The draws are as many but one differs in renderer, slot, material override, pass or
+    /// instances, which includes a reordering.
+    pub stamp_list_draws: usize,
+    /// Shape and draws agree and values differ that more than constants read.
+    pub stamp_list_values: usize,
     pub stamp_globals: usize,
     pub stamp_state_names: usize,
     pub stamp_record: usize,
     pub stamp_draws: usize,
     pub stamp_world: usize,
+    /// Hits whose retained operation was kept and only constants that read changed values were
+    /// packed again, those of globals or of the draws' per-draw values, property blocks,
+    /// materials and view. Counted within `eligible`, not as a miss.
+    pub repacked: usize,
 }
 
 /// Additive measurements for a caller's offered build.
@@ -112,6 +149,13 @@ pub struct BuildMetrics {
     pub constant_placements: Cell<usize>,
     #[cfg(feature = "test-support")]
     pub pipeline_key_hashes: Cell<usize>,
+    /// Owned pipeline shapes built for key lookups; a request that matches a held shape in
+    /// place builds none.
+    #[cfg(feature = "test-support")]
+    pub pipeline_shapes_built: Cell<usize>,
+    /// Draw geometries cloned to look up or make a checked draw; a draw that hits builds none.
+    #[cfg(feature = "test-support")]
+    pub draw_geometry_clones: Cell<usize>,
 }
 
 impl BuildMetrics {

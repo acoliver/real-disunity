@@ -25,6 +25,9 @@ pub trait PassCommands {
     fn set_index_buffer(&mut self, buffer: &wgpu::Buffer, format: wgpu::IndexFormat);
     fn draw(&mut self, vertices: Range<u32>, instances: Range<u32>);
     fn draw_indexed(&mut self, indices: Range<u32>, base_vertex: i32, instances: Range<u32>);
+    /// An indexed draw whose five argument words an argument buffer holds at `offset`:
+    /// `index_count`, `instance_count`, `first_index`, `base_vertex`, `first_instance`.
+    fn draw_indexed_indirect(&mut self, buffer: &wgpu::Buffer, offset: u64);
 }
 
 impl PassCommands for wgpu::RenderPass<'_> {
@@ -45,6 +48,9 @@ impl PassCommands for wgpu::RenderPass<'_> {
     }
     fn draw_indexed(&mut self, indices: Range<u32>, base_vertex: i32, instances: Range<u32>) {
         Self::draw_indexed(self, indices, base_vertex, instances);
+    }
+    fn draw_indexed_indirect(&mut self, buffer: &wgpu::Buffer, offset: u64) {
+        wgpu::RenderPass::draw_indexed_indirect(self, buffer, offset);
     }
 }
 
@@ -306,6 +312,54 @@ impl PreparedPipeline {
     ) -> Result<(), ProgramError> {
         self.check_layout(geometry.layout)?;
         geometry.record(pass);
+        Ok(())
+    }
+
+    /// Sets the buffers of an indexed draw and issues one indirect draw for the argument words
+    /// the argument buffer holds at `offset`, with the pipeline bound. The argument buffer must
+    /// allow `INDIRECT` usage, and the geometry must be indexed, since an indirect draw reads
+    /// its index count and first index from the argument words.
+    ///
+    /// # Errors
+    /// Fails as [`draw_borrowed`](Self::draw_borrowed) does on a buffer count other than the
+    /// layout's and on geometry that runs past a buffer, and with `GeometryLayoutMismatch` when
+    /// the layout is not the pipeline's. Fails with `IndirectGeometryUnsupported` when the
+    /// geometry is not indexed.
+    pub fn draw_indirect<P: PassCommands + ?Sized>(
+        &self,
+        pass: &mut P,
+        layout: &VertexLayoutSpec,
+        vertex: &[&wgpu::Buffer],
+        geometry: BorrowedGeometry<'_>,
+        args: &wgpu::Buffer,
+        offset: u64,
+    ) -> Result<(), ProgramError> {
+        let BorrowedGeometry::Indexed {
+            buffer,
+            format,
+            first,
+            count,
+            base_vertex,
+        } = geometry
+        else {
+            return Err(ProgramError::IndirectGeometryUnsupported);
+        };
+        let geometry = BorrowedGeometry::Indexed {
+            buffer,
+            format,
+            first,
+            count,
+            base_vertex,
+        };
+        check_draw(layout, vertex, geometry, &(0..1))?;
+        self.check_layout(layout.id)?;
+        for (slot, buffer) in vertex.iter().enumerate() {
+            let slot = u32::try_from(slot)
+                .map_err(|_| ProgramError::InvalidAllocation("vertex buffer slot"))?;
+            pass.set_vertex_buffer(slot, buffer);
+        }
+        pass.set_index_buffer(buffer, format);
+        pass.draw_indexed_indirect(args, offset);
         Ok(())
     }
 

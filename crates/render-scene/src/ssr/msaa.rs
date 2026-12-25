@@ -92,11 +92,11 @@ fn assert_snapshot_sampling(snapshots: &Snapshots, samples: u32) {
     for (product, texture) in [
         (
             FrameProduct::opaque_depth(snapshots.samples),
-            &snapshots.depth,
+            snapshots.depth(),
         ),
         (
             FrameProduct::final_depth(snapshots.samples),
-            &snapshots.final_depth,
+            snapshots.final_depth(),
         ),
     ] {
         assert_eq!(
@@ -114,65 +114,69 @@ fn gpu_sloped_receivers_keep_reflections_at_every_supported_sample_count_and_wat
  {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
-    let size = [9, 9];
     for samples in crate::msaa_tests::supported_samples(&context) {
-        let config = FrameConfig::new(size, wgpu::TextureFormat::Rgba16Float, samples);
-        let (ssr, depth) = setup(&context, config);
-        let snapshots = Snapshots::new(context.device(), config);
-        assert_snapshot_sampling(&snapshots, samples);
-        let source = AttachmentView::new(ResourceRef::new("scene depth"), &depth).unwrap();
-        let group = snapshots.source_group(context.device(), &source, true);
-        let slope = depth_pipeline(&context, samples, false, u32::MAX);
-        let water = depth_pipeline(&context, samples, true, u32::MAX);
-        let partial = depth_pipeline(&context, samples, true, 1);
-        for water_pipeline in [None, Some(&water), Some(&partial)] {
-            let mut encoder = context.submission().begin(context.device()).unwrap();
-            let mut feature = SnapshotFeature {
-                snapshots: snapshots.clone(),
-                frame: frame(),
-                color_source: None,
-                depth_source: None,
-                device_depth: false,
-                final_device_depth: false,
-            };
-            let mut prepare = PrepareContext::new(context.device(), &mut encoder).unwrap();
-            feature.commit(&mut prepare);
-            prepare.finish();
-            draw_depth(&mut encoder, &depth, &slope, true);
-            snapshot(
-                &mut encoder,
-                &snapshots.depth,
-                &snapshots.depth_pipeline,
-                &group,
-            );
-            if let Some(pipeline) = water_pipeline {
-                draw_depth(&mut encoder, &depth, pipeline, false);
-            }
-            snapshot(
-                &mut encoder,
-                &snapshots.final_depth,
-                &snapshots.depth_pipeline,
-                &group,
-            );
-            encoder.finish().submit().unwrap().index().unwrap();
-            let result = super::regressions::resolve(
-                &context,
-                &ssr,
-                &snapshots.depth,
-                &snapshots.final_depth,
-                false,
-                samples,
-            );
-            assert_reflection(
-                &context,
-                &snapshots,
-                &result,
-                samples,
-                water_pipeline.is_some(),
-            );
-        }
+        assert_sloped_reflections_at_samples(&context, samples);
     }
 }
+
+fn assert_sloped_reflections_at_samples(context: &GpuContext, samples: u32) {
+    let config = FrameConfig::new([9, 9], wgpu::TextureFormat::Rgba16Float, samples);
+    let (ssr, depth) = setup(context, config);
+    let snapshots = Snapshots::with_depths(context.device(), config, true, true);
+    assert_snapshot_sampling(&snapshots, samples);
+    let source = AttachmentView::new(ResourceRef::new("scene depth"), &depth).unwrap();
+    let group = snapshots.source_group(context.device(), &source, true);
+    let slope = depth_pipeline(context, samples, false, u32::MAX);
+    let water = depth_pipeline(context, samples, true, u32::MAX);
+    let partial = depth_pipeline(context, samples, true, 1);
+    for water_pipeline in [None, Some(&water), Some(&partial)] {
+        let mut encoder = context.submission().begin(context.device()).unwrap();
+        let mut feature = SnapshotFeature {
+            snapshots: snapshots.clone(),
+            frame: frame(),
+            color_source: None,
+            depth_source: None,
+            device_depth: false,
+            final_device_depth: false,
+        };
+        let mut prepare = PrepareContext::new(context.device(), &mut encoder).unwrap();
+        feature.commit(&mut prepare);
+        prepare.finish();
+        draw_depth(&mut encoder, &depth, &slope, true);
+        snapshot(
+            &mut encoder,
+            snapshots.depth(),
+            &snapshots.depth_pipeline,
+            &group,
+        );
+        if let Some(pipeline) = water_pipeline {
+            draw_depth(&mut encoder, &depth, pipeline, false);
+        }
+        snapshot(
+            &mut encoder,
+            snapshots.final_depth(),
+            &snapshots.depth_pipeline,
+            &group,
+        );
+        encoder.finish().submit().unwrap().index().unwrap();
+        let result = super::regressions::resolve(
+            context,
+            &ssr,
+            snapshots.depth(),
+            snapshots.final_depth(),
+            false,
+            samples,
+        );
+        assert_reflection(
+            context,
+            &snapshots,
+            &result,
+            samples,
+            water_pipeline.is_some(),
+        );
+    }
+}
+
 fn snapshot(
     encoder: &mut wgpu::CommandEncoder,
     target: &wgpu::Texture,
@@ -278,8 +282,8 @@ fn assert_reflection(
             "no-water sloped receivers must retain the specular contribution"
         );
         assert_eq!(
-            read(context, &snapshots.depth),
-            read(context, &snapshots.final_depth)
+            read(context, snapshots.depth()),
+            read(context, snapshots.final_depth())
         );
     }
 }

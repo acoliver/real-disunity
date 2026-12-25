@@ -5,8 +5,9 @@ use super::common::{self, texture_binding, uniform_binding};
 use super::fixture::{Rig, SIZE, quad_scene};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use worldrunner_render_gpu::configuration::AllocationBudget;
-use worldrunner_render_plan::{SceneTexture, TexelFormat, TextureColorSpace, TextureHandle};
+use worldrunner_render_plan::{
+    SceneReplacements, SceneTexture, TexelFormat, TextureColorSpace, TextureHandle,
+};
 use worldrunner_render_post::{
     BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, GamePlace,
     PassDeclaration, PassEntry, PassSlot, PlanningViews, PrepareContext, PreparedFeature,
@@ -27,7 +28,7 @@ use worldrunner_render_scene::{
         GamePasses, GameResourceError, GameResources, GameSampler, GameTargets, GameTexture,
         GameTextureDeclaration, PassTarget, TargetDeclaration, TargetExtent,
     },
-    draw::PreparedTextureReplacement,
+    draw::PreparedReplacements,
     wgpu,
 };
 
@@ -194,10 +195,6 @@ impl GameFeatureFactory for ResourceGame {
             )
             .with_usage(wgpu::TextureUsages::COPY_SRC),
         ]
-    }
-
-    fn resource_budget(&self) -> AllocationBudget {
-        AllocationBudget(BUDGET)
     }
 
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
@@ -450,14 +447,17 @@ fn check_stores() {
             resources.vertex_input(tint, 16, wgpu::VertexStepMode::Vertex, Vec::new()),
             Err(GameResourceError::Usage { .. })
         ));
-        assert!(matches!(
-            resources.declare_buffer(&GameBufferDeclaration {
-                label: "resources.too-big",
-                usage: GameBufferUsage::Storage,
-                contents: &vec![0; usize::try_from(BUDGET).unwrap()],
-            }),
-            Err(GameResourceError::Budget { .. })
-        ));
+        resources.authority().census().set_capacity(BUDGET - 1);
+        let refused = resources.declare_buffer(&GameBufferDeclaration {
+            label: "resources.too-big",
+            usage: GameBufferUsage::Storage,
+            contents: &vec![0; usize::try_from(BUDGET).unwrap()],
+        });
+        assert!(
+            matches!(&refused, Err(GameResourceError::Memory(refusal))
+                if refusal.owner == "resources.too-big" && refusal.bytes == BUDGET),
+            "{refused:?}"
+        );
         assert!(matches!(
             resources.declare_buffer(&GameBufferDeclaration {
                 label: "resources.empty",
@@ -527,10 +527,13 @@ fn a_game_pass_draws_with_declared_resources_and_lent_scene_textures() {
         mips: 1,
         bytes: vec![10, 20, REPLACED_BLUE, 255].into(),
     };
-    let prepared =
-        PreparedTextureReplacement::new(&scene, TextureHandle::from_raw(0), &replacement).unwrap();
+    let replacements = SceneReplacements {
+        textures: vec![(TextureHandle::from_raw(0), replacement)],
+        ..SceneReplacements::default()
+    };
+    let prepared = PreparedReplacements::new(&scene, &replacements).unwrap();
     rig.gpu
-        .replace_texture_prepared(
+        .replace_resources_prepared(
             rig.context.device(),
             rig.context.submission(),
             &rig.pipelines,

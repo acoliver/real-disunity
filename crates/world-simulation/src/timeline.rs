@@ -60,10 +60,14 @@ pub(crate) enum Task {
     Asset(u64, ScriptMessage, bool),
     Teardown(LifecycleWork),
     Phase(ScriptMessage),
-    Fixed(crate::clock::FixedPhase),
+    /// A fixed step and the input time its projection covers.
+    Fixed(crate::clock::FixedPhase, TimeSpan),
     Physics,
+    /// After `Update`'s delayed tasks and before `LateUpdate`: animators write their poses.
+    Animate,
     Contacts,
-    Dynamic,
+    /// The input time the dynamic projection covers.
+    Dynamic(TimeSpan),
     Coroutines(CoroutinePhase),
     /// Unity's delayed tasks after `Update` coroutines: work posted to the main thread's
     /// synchronization context runs here.
@@ -195,8 +199,10 @@ impl World {
     }
     pub fn advance(&mut self, elapsed: TimeSpan) -> Result<Advance, WorldError> {
         self.require_idle()?;
-        self.graphics.begin_frame();
         let (clock, phases) = self.clock.plan(elapsed)?;
+        let (fixed, dynamic) = self.input.intervals(&phases, clock.unscaled_time)?;
+        // The frame is admitted: a refusal above has changed nothing.
+        self.graphics.begin_frame();
         self.scheduler.fixed_steps = u32::try_from(phases.len()).expect("bounded steps");
         self.scheduler.frame_delta = clock.delta;
         self.scheduler.frame_unscaled_delta = clock.unscaled_delta;
@@ -204,14 +210,15 @@ impl World {
         self.clock = clock;
         self.expire_destruction()?;
         let mut tasks = VecDeque::from([Task::Phase(ScriptMessage::Start)]);
-        for phase in phases {
-            tasks.push_back(Task::Fixed(phase));
+        for (phase, elapsed) in phases.into_iter().zip(fixed) {
+            tasks.push_back(Task::Fixed(phase, elapsed));
         }
         tasks.extend([
-            Task::Dynamic,
+            Task::Dynamic(dynamic),
             Task::Phase(ScriptMessage::Update),
             Task::Coroutines(CoroutinePhase::Update),
             Task::DelayedTasks,
+            Task::Animate,
             Task::Phase(ScriptMessage::LateUpdate),
             Task::WillRender,
             Task::Coroutines(CoroutinePhase::End),
@@ -380,27 +387,20 @@ impl World {
     pub(crate) fn phase_tasks(&mut self, message: ScriptMessage) -> Vec<Task> {
         let scripts = self.lifecycle.phase_candidates(message);
         let mut tasks = Vec::new();
-        for script in scripts {
+        for &script in scripts.iter() {
             let state = &self.lifecycle.scripts[&script];
             let starting = state.start == crate::lifecycle::StartState::Pending;
-            if !starting && (message == ScriptMessage::Start || !state.messages.wants(message)) {
+            let wanted = message != ScriptMessage::Start && state.messages.wants(message);
+            if !(starting || wanted) || !self.state_ready(script, state).unwrap_or(false) {
                 continue;
             }
-            if !self.eligible(script) {
-                continue;
-            }
-            let state = self
-                .lifecycle
-                .scripts
-                .get_mut(&script)
-                .expect("registered script");
-            if state.start == crate::lifecycle::StartState::Pending {
+            if starting {
                 tasks.push(Task::Work(LifecycleWork {
                     script,
                     message: ScriptMessage::Start,
                 }));
             }
-            if message != ScriptMessage::Start && state.messages.wants(message) {
+            if wanted {
                 tasks.push(Task::Work(LifecycleWork { script, message }));
             }
         }
@@ -677,6 +677,12 @@ impl World {
             self.enqueue_front(work.into_iter().chain([Task::Cleanup]));
         }
     }
+    /// Faults the world after a native step fails mid-frame and gives the failure back.
+    fn fault(&mut self, error: WorldError) -> WorldError {
+        self.scheduler.faulted = true;
+        self.scheduler.scopes.clear();
+        error
+    }
     fn run_task(&mut self, task: Task) -> Result<Option<Advance>, WorldError> {
         match task {
             Task::Work(work) | Task::Teardown(work) => return self.dispatch(work),
@@ -684,12 +690,12 @@ impl World {
                 let tasks = self.phase_tasks(message);
                 self.enqueue_front(tasks);
             }
-            Task::Fixed(phase) => {
+            Task::Fixed(phase, elapsed) => {
                 self.clock.fixed_frame = phase.frame;
                 self.clock.fixed_time = phase.time;
                 self.clock.delta = self.clock.fixed_step;
                 self.clock.unscaled_delta = phase.unscaled_delta;
-                self.input.project(InputPhase::Fixed, phase.cutoff);
+                self.input.project(InputPhase::Fixed, phase.cutoff, elapsed);
                 self.enqueue_front([
                     Task::Phase(ScriptMessage::FixedUpdate),
                     Task::Physics,
@@ -698,19 +704,19 @@ impl World {
                 ]);
             }
             Task::Physics => {
-                #[allow(clippy::cast_possible_truncation)]
-                let delta = self.clock.fixed_step.seconds() as f32;
-                if let Err(error) = self.step_physics_inner(delta) {
-                    self.scheduler.faulted = true;
-                    self.scheduler.scopes.clear();
-                    return Err(error);
-                }
+                let delta = self.clock.fixed_step.seconds_f32();
+                let stepped = self.step_physics_inner(delta);
+                stepped.map_err(|error| self.fault(error))?;
             }
-            Task::Dynamic => {
+            Task::Animate => {
+                let animated = self.evaluate_animators();
+                animated.map_err(|error| self.fault(error))?;
+            }
+            Task::Dynamic(elapsed) => {
                 self.clock.delta = self.scheduler.frame_delta;
                 self.clock.unscaled_delta = self.scheduler.frame_unscaled_delta;
                 self.input
-                    .project(InputPhase::Dynamic, self.clock.unscaled_time);
+                    .project(InputPhase::Dynamic, self.clock.unscaled_time, elapsed);
             }
             Task::Contacts => {
                 let tasks = self.contact_tasks();

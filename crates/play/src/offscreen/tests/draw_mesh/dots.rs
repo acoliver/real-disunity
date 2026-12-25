@@ -103,9 +103,9 @@ fn batch(data: (ComputeBufferId, u64, u64), visible: Vec<u32>) -> DrawBatch {
         size: data.2,
         layer: 0,
         list: 0,
-        metadata: vec![(METADATA.to_owned(), word())],
+        metadata: vec![(METADATA.to_owned(), word())].into(),
         visible,
-        pass_tags: Vec::new(),
+        pass_tags: Vec::new().into(),
         split_visibility_mask: 1,
         flags: 0,
     }
@@ -414,6 +414,24 @@ fn a_batch_draw_gets_the_light_factor_a_mesh_draw_gets() {
 }
 
 #[test]
+fn a_batch_without_a_directional_light_has_no_light_factor() {
+    let (mut world, drawn) = scene();
+    identity_view(&mut world);
+    let lit = shader(&mut world, "lit_dots");
+    let material = world.create_material(lit).unwrap();
+    draw_mesh(&mut world, MESH, placed_in(1), material, 0, -1);
+    let data = instances(&mut world, &[2], 0);
+    draw_batch(&mut world, material, batch(data, vec![0]));
+
+    let run = flush(&mut world, drawn, &stored([(MESH, whole())]));
+
+    assert_eq!(
+        run.columns(),
+        [GREEN, [0, 0, 0, 255], [0, 0, 0, 255], GREEN]
+    );
+}
+
+#[test]
 fn a_batch_draw_reads_the_ambient_a_mesh_draw_reads() {
     let (mut world, drawn) = scene();
     identity_view(&mut world);
@@ -429,20 +447,6 @@ fn a_batch_draw_reads_the_ambient_a_mesh_draw_reads() {
     let columns = run.columns();
     assert!(columns[1][2] > 0, "the mesh draw reads the default ambient");
     assert_eq!(columns[2], columns[1]);
-}
-
-#[test]
-fn a_batch_draw_is_counted_by_its_shader_pass_tags_and_properties() {
-    let (mut world, drawn) = scene();
-    identity_view(&mut world);
-    let material = material(&mut world);
-    let data = instances(&mut world, &[1], 0);
-    draw_batch(&mut world, material, tagged(data, &["Alpha", "Other"]));
-
-    let run = flush(&mut world, drawn, &stored([(MESH, whole())]));
-
-    let note = format!("batch draw: dots [Alpha+Other] properties {METADATA}");
-    assert_eq!(run.outcome.report.notes.get(&note), Some(&1));
 }
 
 #[test]

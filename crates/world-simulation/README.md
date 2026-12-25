@@ -32,6 +32,14 @@ Pending removal invalidates managed camera and canvas reads and publishes a Rend
 
 `apply_edits` and `step_with_edits` validate a batch, apply it in place and keep an undo log of the components it touched and a copy of the physics state. A failure restores component contents, arena slot identities, physics state and the journal, so no whole-world clone is needed.
 
+## Animation playback
+
+`animation::AnimationClip` stores a duration, frame rate, wrap mode and transform curves. A curve names an object by its slash-separated path below its animator and animates local translation, rotation or scale. Scalar keys use cubic Hermite interpolation, optional weighted Bezier tangents and infinite-tangent steps; sampled rotations normalize their four components. Frame rate is clip metadata and does not quantize playback time.
+
+`World::add_animation_clip` and `World::add_animator_controller` store shared assets. Each `ComponentDesc::Animator` gets independent playback when `set_animator_controller` attaches a controller. Its default state is sampled at time zero on the next frame. `play_animator_state` chooses a state by its short-name or full-path hash and samples the requested normalized time on the next frame. `set_animator_speed` changes the per-instance multiplier; `pause_animator` and `resume_animator` suspend and continue state time without changing that multiplier.
+
+The animation phase runs after `Update` and before `LateUpdate`, using the frame's scaled delta. `Loop` wraps sampled clip time, `PingPong` reverses the sampled time each duration, and `Clamp` holds the first or last pose while state time continues. Transform channels the clip does not author retain their current values. Disabled or inactive animators do not advance or write. `animator_state` reports state time, normalized time, clip duration and loop status. `animator_diagnostics` reports unsupported curves, missing object paths, degenerate rotations and states without clips.
+
 ## Spatial queries
 
 `enable_spatial_index(cell_size)` indexes the world positions of live, active, published objects in a uniform grid.
@@ -39,6 +47,42 @@ Choose a cell size near the typical query radius, in world units.
 Small box and radius queries visit only intersecting grid cells and collect matching handles directly into the returned vector, sorted by ascending handle.
 A query also checks objects waiting for placement, so moves and removals are reflected before `refresh_spatial_index`.
 When the query bounds span more cells than the grid contains, it scans the occupied cells instead.
+
+## 3D segment queries (`physics3d` feature)
+
+`physics3d` is an opt-in module of segment queries against axis-aligned boxes
+for 3D games. It works in metres and has no up axis, gravity or normals, so
+callers may use any Cartesian frame consistently for boxes and segments; the
+module introduces no frame conversion. `Box3::try_from_min_max(min, max)` takes
+f64 corners, refuses non-finite corners (`NonFiniteBox`), `min > max` on any
+axis (`InvertedBox`) and corners beyond `±COORDINATE_LIMIT` (2^40 m,
+`OutOfRange`), and stores the centre and half extents. A zero-size box is
+valid. Callers with f32 data widen it with `as_dvec3`, which is exact. The box
+queried is `[c - h, c + h]` from the stored centre and half extents. Where
+`min + max` or `max - min` rounds in f64, each end can move by about one ulp of
+the larger corner magnitude on that axis, past its corner or short of it. It
+equals `[min, max]` when the sums are exact, as for widened ship-scale f32
+corners.
+
+`Segment::try_new(start, end)` checks for non-finite endpoints
+(`NonFiniteSegment`), endpoints beyond `±COORDINATE_LIMIT` (`OutOfRange`) and a
+segment shorter than `MIN_SEGMENT_AXIS` (2^-30 m) on every axis
+(`DegenerateSegment`), in that order. It then stores every smaller component of
+`end - start`, including subnormals and `-0.0`, as `+0.0`. The end moves by less
+than 2^-30 m on that axis, and every value the box test computes stays finite.
+
+`RapierQueries` implements the `QueryService` trait on Rapier (`rapier3d-f64`,
+built with only `dim3` and `f64`). `replace_group(group, colliders)` replaces a
+`ColliderGroup`'s boxes in the given order and refuses a batch with two equal
+ids (`DuplicateId`) without changing any group. `cast_segment(group, segment)`
+returns the nearest `SegmentHit { id, fraction }` in that group, refusing a
+group never set (`UnknownGroup`); on equal fractions the collider given earlier
+wins. Fractions lie in `[0, 1)` and are never `-0.0`: a start inside or on a
+box hits at `+0.0`, and a box touched only at the segment's end is not hit. The
+search reaches every box whose own ray test reports a hit, at any coordinate
+within the limit: each box enters the BVH widened by a fixed 2^-10 m margin,
+which covers every rounding difference between the BVH's test and the box's.
+The feature's dependency licences are listed in `THIRD-PARTY-LICENSES.md`.
 
 ## Short-clip audio
 
@@ -64,6 +108,24 @@ last source sample until the clip duration expires. This is a short-sound
 approximation without an anti-alias filter; downsampling can alias frequencies
 above the destination Nyquist frequency. The known-tone regression pins exact
 upsampled values. Clip duration is rounded up to a whole output frame.
+`tests/audio_golden.rs` pins the output bits of ordinary playback, overlap,
+clipping, suspension and ducking; any change to the mixer must keep them.
+
+### Pitch and start frame
+
+`PlaybackOptions::pitch` is a `Pitch`: a playback rate multiplier held as a
+whole number of 1/65536 steps in 1/16..=16, which `Pitch::from_ratio` rounds to
+the nearest step. A voice advances its phase by `clip_rate * steps >> 16` per
+output frame, so pitched playback keeps the integer phase and renders the same
+bits on every platform. `start_frame` starts playback at that source frame and
+must lie before the clip's end. `Pitch::ONE` at frame 0 is ordinary playback.
+`Clip::duration(pitch, start_frame)` is the exact playing time of such a voice
+as a `TimeSpan`: a voice consumes `step` source frames per second, so it lasts
+`(len - start_frame) / step` seconds whatever the output rate. A game can
+schedule against its own fixed tick with it and needs no mixer or device:
+`TimeSpan::ceil_steps(tick)` gives the whole ticks the sound occupies.
+`voice_frames(clip, pitch, start_frame)` is that time at the mixer's current
+output rate, rounded up to whole output frames.
 
 Per-voice and master gains are finite in 0..=16. Voices sum in creation order;
 master gain follows the sum, then output hard-clips to [-1, 1]. Mute outputs zero
@@ -73,6 +135,50 @@ uses caller storage and preallocated voice/completion queues. `take_finished`
 releases a slot. `stop` removes an active voice without producing an ending.
 Handles from another mixer cannot control this one. Output rate can only change
 when all voice/completion slots are empty.
+
+### Listener and positional gains
+
+`Listener::new(position, forward, up)` takes a pose in the engine scene frame
+(right-handed, Z-up, metres) and keeps the position and the unit right vector
+`forward x up`. It refuses (`InvalidListener`) non-finite components, a position
+component beyond `MAX_POSITION` (2^24 m), and forward and up that are zero or
+within about 0.06 degrees of parallel, so a pitched camera with a fixed world up
+is accepted. `Listener::distance` refuses a non-finite or out-of-bound source
+position (`InvalidPosition`). `Attenuation::inverse_distance(unit_gain,
+unit_size, max_distance, max_gain)` validates its parameters
+(`InvalidAttenuation`), and `Attenuation::FLAT` has no distance attenuation.
+`Attenuation::gain(distance)` takes a finite nonnegative distance and evaluates
+`min(unit_gain / (d / unit_size + 1e-5), max_gain) * max(1 - d / max_distance, 0)`
+in that order. `Listener::gains` returns the per-channel gains for a
+`Positional` source: the same gain on both channels for `Panning::Centre`, or
+constant-power panning by the cosine to the listener's right for
+`Panning::ConstantPower`, centred within 1 cm. A positional voice folds stereo to
+mono for constant-power panning; `Panning::Centre` preserves the stereo image.
+Listener and source changes ramp over `RAMP_FRAMES` (256) rendered, unsuspended
+frames. At 48 kHz that is about 5.3 ms; at 384 kHz it is about 0.67 ms. Listener
+and position changes take effect on the next frame rendered by the mixer. Through
+a device, the frame reaches the speaker after the ring backlog of up to 2,048
+frames, about 43 ms at 48 kHz. All of it is explicit `f32` arithmetic in a fixed
+order, so the bits are the same on every platform. For a
+given distance the gain matches a game's evaluation of the same expression bit
+for bit; a game that computes distance in another frame or summation order can
+differ in the last bit, and should log these functions instead.
+
+### Fixed-step and headless audio
+
+`audio::headless::TickRenderer` carries the fractional output frame between exact
+`TimeSpan` steps. It accepts steps from above zero through one second and renders
+in 128-frame blocks. The mixer's output rate must match the renderer. A mismatch
+returns `AudioError::RateMismatch` before the mixer, sink, or step remainder changes.
+`frames_for_next_step` reports the next block's whole-frame count.
+
+Implement `audio::headless::AudioSink` to receive each rendered block.
+`BufferSink::new(rate)` captures stereo frames and `to_wav` writes float32 stereo
+RIFF/WAVE, or returns `AudioError::CaptureTooLarge` past the 32-bit RIFF size.
+`HashSink` hashes each channel's IEEE bits in little-endian order with BLAKE3 and
+counts frames. Its digest matches BLAKE3 over the WAV data payload.
+These sinks provide deterministic headless output for the mixer inputs covered by
+`audio_golden.rs`; `LinearDb` routing remains outside the sample-exact promise.
 
 ### Pause reasons and voice eligibility
 
@@ -92,14 +198,18 @@ cursor without restarting. Gain, bus and mute changes never release suspension.
 An unsuspended voice still advances under master or bus mute. Stop remains
 destructive and emits no ending.
 
-`PlaybackOptions::new(gain)` is unrouted and pause-eligible. Use
-`play_with_options(clip, PlaybackOptions { gain, bus, pause_eligible })` to choose
-eligibility independently of any named bus. `bus` is `Option<String>` and must
+`PlaybackOptions::new(gain)` is unrouted, pause-eligible, unpitched and starts at
+frame 0. Use `play_with_options` with `PlaybackOptions { pause_eligible, ..PlaybackOptions::new(gain) }`
+to choose eligibility independently of any named bus. `bus` is `Option<String>` and must
 name an existing bus when present. Ordinary `play` and `play_on_bus` use this
 same admission path with eligibility true. Admission resolves the bus, validates
-gain, owner and capacity, then returns `AudioError::Paused` for an eligible
-start under a nonzero mask. Refusal allocates no identity or slot and queues
-nothing for later playback. Ineligible voices admit and advance normally,
+gain and owner, refuses a pitch whose step would be zero (`InvalidPitch`) and a
+start at or past the clip's end (`StartBeyondEnd`), then validates listener and source
+position for positional playback, checks capacity, and returns `AudioError::Paused`
+for an eligible start under a nonzero mask. Through `AudioService`, capacity, counting
+completions the host has not yet delivered, is checked before the mixer validates
+anything, so there `VoiceLimit` precedes every other refusal. Refusal allocates no
+identity or slot and queues nothing for later playback. Ineligible voices admit and advance normally,
 subject to the same validation and capacity limits.
 
 Typed commands expose `PlayWithOptions`, `Pause`, `Resume` and `PauseMask`;
@@ -233,7 +343,7 @@ The world retains derived snapshot sections between takes and invalidates them f
 The camera section tracks the named cameras' settings and target buffers directly, along with pose changes on their objects and ancestors.
 Render-only camera settings refresh the snapshot without invalidating rectangle layout.
 When the captured lists stay the same, a placement change refreshes the views that depend on the changed object. For mesh and sprite lists, changes to renderer descriptions also refresh the affected entries. A material slot edit updates the set of materials the views reach.
-A changed list, missing change history, affected hierarchy change or unattributed layout change forces a rebuild. Lists containing canvas leaves keep the stricter layout and renderer checks.
+A changed list, missing change history, affected hierarchy change or unattributed layout change forces a rebuild. A canvas leaf's view reads its whole canvas, so a refresh after any change re-reads every captured canvas leaf; a leaf that gains or loses its view forces a rebuild.
 Material versions created for individual draws are copied into that take without invalidating the live material cache.
 A take still drains work, record indices and retired textures; the returned snapshot owns shared, copy-on-write sections.
 `GraphicsSnapshot::take_with_materials` also includes the materials, shaders and buffers bound by UI draws.

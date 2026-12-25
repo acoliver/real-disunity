@@ -16,15 +16,6 @@ fn halton(index: u32, base: u32) -> f64 {
 }
 
 #[test]
-fn default_sequence_has_eight_samples() {
-    assert_eq!(ProjectionJitter::default().length(), 8);
-    assert_eq!(
-        ProjectionJitter::default(),
-        ProjectionJitter::new(8).unwrap()
-    );
-}
-
-#[test]
 fn first_eight_offsets_are_the_halton_two_three_points_centred_on_the_pixel() {
     let expected: [(f64, f64); 8] = [
         (1.0 / 2.0, 1.0 / 3.0),

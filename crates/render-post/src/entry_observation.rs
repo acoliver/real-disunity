@@ -70,6 +70,16 @@ pub fn observing() -> bool {
     ACTIVE.with_borrow(Option::is_some)
 }
 
+/// Adds what another thread observed of work this thread waited for.
+pub fn absorb(observation: Observation) {
+    ACTIVE.with_borrow_mut(|active| {
+        if let Some(active) = active {
+            active.recordings.extend(observation.recordings);
+            active.captures.extend(observation.captures);
+        }
+    });
+}
+
 pub fn composed_capture(capture: ComposedCapture) {
     ACTIVE.with_borrow_mut(|active| {
         if let Some(active) = active {

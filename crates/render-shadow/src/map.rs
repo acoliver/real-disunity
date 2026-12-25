@@ -1,4 +1,7 @@
 use crate::{DEPTH_FORMAT, ReceiverDimension, begin_depth_pass};
+use worldrunner_render_gpu::census::{
+    CensusEntry, MemoryCensus, MemoryRefusal, Reservation, ResourceClass, Tracked,
+};
 
 /// Caller-owned resource ceilings, independent of scene or quality policy.
 #[derive(Clone, Copy, Debug)]
@@ -41,6 +44,9 @@ pub enum DepthMapError {
     LayerIndex { requested: u32, layers: u32 },
     #[error("this depth map was created without readback usage")]
     ReadbackDisabled,
+    /// The device's free memory cannot hold the allocation.
+    #[error(transparent)]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
 }
 
 impl DepthMapDescriptor<'_> {
@@ -123,7 +129,7 @@ fn readback_layout(resolution: u32) -> Result<(u32, u64), DepthMapError> {
 /// Retained texture, explicit receiver view and independent per-layer attachments.
 #[derive(Debug)]
 pub struct DepthMap {
-    texture: wgpu::Texture,
+    texture: Tracked<wgpu::Texture>,
     receiver_view: wgpu::TextureView,
     layer_views: Vec<wgpu::TextureView>,
     resolution: u32,
@@ -133,12 +139,53 @@ pub struct DepthMap {
 }
 
 impl DepthMap {
+    /// Creates the depth texture, admitted against `census` under the shadow map owner.
+    ///
+    /// # Errors
+    /// [`DepthMapError::Memory`] when the device's free memory cannot hold the texture, and the
+    /// validation errors of [`DepthMapDescriptor::validate`].
     pub fn new(
         device: &wgpu::Device,
+        census: &MemoryCensus,
         descriptor: DepthMapDescriptor<'_>,
     ) -> Result<Self, DepthMapError> {
+        Self::create(device, descriptor, |texture| {
+            census.create_texture(
+                device,
+                "shadow depth map",
+                ResourceClass::ShadowMap,
+                texture,
+            )
+        })
+    }
+
+    /// Creates the depth texture from bytes `reservation` already admitted, counting it once.
+    ///
+    /// # Errors
+    /// [`DepthMapError::Memory`] when the texture needs more than the reservation holds and the
+    /// rest does not fit, and the validation errors of [`DepthMapDescriptor::validate`].
+    pub fn from_reservation(
+        device: &wgpu::Device,
+        reservation: &Reservation,
+        descriptor: DepthMapDescriptor<'_>,
+    ) -> Result<Self, DepthMapError> {
+        Self::create(device, descriptor, |texture| {
+            reservation.create_texture(device, texture)
+        })
+    }
+
+    /// The census entry that counts the depth texture while any clone of it lives.
+    pub fn census_entry(&self) -> &CensusEntry {
+        self.texture.entry()
+    }
+
+    fn create(
+        device: &wgpu::Device,
+        descriptor: DepthMapDescriptor<'_>,
+        make: impl FnOnce(&wgpu::TextureDescriptor<'_>) -> Result<Tracked<wgpu::Texture>, MemoryRefusal>,
+    ) -> Result<Self, DepthMapError> {
         descriptor.validate(&device.limits())?;
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
+        let texture = make(&wgpu::TextureDescriptor {
             label: descriptor.label,
             size: wgpu::Extent3d {
                 width: descriptor.resolution,
@@ -157,7 +204,7 @@ impl DepthMap {
                     wgpu::TextureUsages::empty()
                 },
             view_formats: &[],
-        });
+        })?;
         let receiver_view = texture.create_view(&wgpu::TextureViewDescriptor {
             label: descriptor.label,
             dimension: Some(descriptor.receiver_dimension.into()),
@@ -186,7 +233,7 @@ impl DepthMap {
         })
     }
 
-    pub const fn texture(&self) -> &wgpu::Texture {
+    pub fn texture(&self) -> &wgpu::Texture {
         &self.texture
     }
     pub const fn receiver_view(&self) -> &wgpu::TextureView {
@@ -223,6 +270,7 @@ impl DepthMap {
     pub fn copy_layer_to_readback(
         &self,
         device: &wgpu::Device,
+        census: &MemoryCensus,
         encoder: &mut wgpu::CommandEncoder,
         layer: u32,
     ) -> Result<DepthReadback, DepthMapError> {
@@ -234,12 +282,17 @@ impl DepthMap {
             self.resolution,
             self.max_readback_bytes.min(device.limits().max_buffer_size),
         )?;
-        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("depth layer readback"),
-            size,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let buffer = census.create_buffer(
+            device,
+            "shadow depth readback",
+            ResourceClass::Staging,
+            &wgpu::BufferDescriptor {
+                label: Some("depth layer readback"),
+                size,
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        )?;
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.texture,
@@ -276,7 +329,7 @@ impl DepthMap {
 /// One layer's asynchronous readback storage and padded-row interpretation.
 #[derive(Debug)]
 pub struct DepthReadback {
-    pub buffer: wgpu::Buffer,
+    pub buffer: Tracked<wgpu::Buffer>,
     pub bytes_per_row: u32,
     pub resolution: u32,
 }

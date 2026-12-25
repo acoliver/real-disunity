@@ -1,3 +1,19 @@
+## File sources
+
+`MountTable` orders host directories, ZIP archives, and existing `DirHandle`s
+under virtual paths. `root()` and `open()` return handles fixed to the mounts
+present at creation. `host_dir()` creates a handle over one host directory
+without adding a table mount. Archives are mounted with `mount_zip()` through a
+handle, and `DirHandle::overlay_zip(at, name, limits)` adds an archive to that
+handle at a relative virtual directory. Read-only access is preserved when a
+handle is mounted elsewhere.
+
+A handle supports file reads and seekable streams, merged directory listings,
+metadata lookup, and writes through the highest-priority covering directory
+mount. Read-only mounts and archives reject mutations rather than falling
+through to lower mounts. `read_dir()` lists entries provided by mounts and does
+not synthesize mount points.
+
 # Package format
 
 This crate builds and reads version 2 content-addressed packages.

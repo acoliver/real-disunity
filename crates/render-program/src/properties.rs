@@ -1,6 +1,8 @@
 //! Material and global property values, looked up by name.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::resources::Resource;
 
@@ -58,10 +60,87 @@ pub(crate) fn same_reading(a: Option<&PropertyValue>, b: Option<&PropertyValue>)
     }
 }
 
+/// A property name with its hash, so a caller that reads one name from many sets hashes it once.
+#[derive(Clone, Copy)]
+pub(crate) struct NameKey<'a> {
+    name: &'a str,
+    hash: u64,
+}
+
+impl<'a> NameKey<'a> {
+    pub(crate) fn new(name: &'a str) -> Self {
+        Self::with_hash(name, hash_name(name))
+    }
+
+    /// For a name whose [`hash_name`] the caller kept.
+    pub(crate) fn with_hash(name: &'a str, hash: u64) -> Self {
+        Self { name, hash }
+    }
+}
+
+/// A multiplicative hash of the name's bytes, eight at a time.
+pub(crate) fn hash_name(name: &str) -> u64 {
+    const MULTIPLIER: u64 = 0x517c_c1b7_2722_0a95;
+    name.as_bytes().chunks(8).fold(0, |hash, chunk| {
+        let mut word = [0; 8];
+        word[..chunk.len()].copy_from_slice(chunk);
+        (hash.rotate_left(5) ^ u64::from_le_bytes(word)).wrapping_mul(MULTIPLIER)
+    })
+}
+
+const FILTER_WORDS: usize = 32;
+
+/// One bit per hashed name: a clear bit proves the set lacks the name, so a lookup of an absent
+/// name skips the string search.
+#[derive(Clone, Debug)]
+struct NameFilter([u64; FILTER_WORDS]);
+
+impl NameFilter {
+    /// The word and bit of a hash, from its top eleven bits, which a multiplicative hash mixes
+    /// best.
+    fn position(hash: u64) -> (usize, u64) {
+        let [.., high, higher] = hash.to_le_bytes();
+        let bit = usize::from(u16::from_le_bytes([high, higher]) >> 5);
+        (bit / 64, 1 << (bit % 64))
+    }
+
+    fn insert(&mut self, hash: u64) {
+        let (word, mask) = Self::position(hash);
+        self.0[word] |= mask;
+    }
+
+    fn may_contain(&self, hash: u64) -> bool {
+        let (word, mask) = Self::position(hash);
+        self.0[word] & mask != 0
+    }
+}
+
+static NEXT_STAMP: AtomicU64 = AtomicU64::new(1);
+
 /// Named property values, such as a material's or the globals'.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 pub struct PropertySet {
-    values: BTreeMap<String, PropertyValue>,
+    values: BTreeMap<Cow<'static, str>, PropertyValue>,
+    filter: NameFilter,
+    /// 0 for an empty set, otherwise a number no other content shares: set on every change and
+    /// kept by a clone, which holds the same values.
+    stamp: u64,
+}
+
+/// Prints the values only: the name filter follows from them and the stamp is identity, so two
+/// sets with the same values print the same.
+impl std::fmt::Debug for PropertySet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PropertySet")
+            .field("values", &self.values)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for PropertySet {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values
+    }
 }
 
 impl PropertySet {
@@ -69,16 +148,49 @@ impl PropertySet {
     pub fn new() -> Self {
         Self {
             values: BTreeMap::new(),
+            filter: NameFilter([0; FILTER_WORDS]),
+            stamp: 0,
         }
     }
 
     pub fn set(&mut self, name: &str, value: PropertyValue) {
-        self.values.insert(name.to_owned(), value);
+        self.changed(hash_name(name));
+        self.values.insert(Cow::Owned(name.to_owned()), value);
+    }
+
+    /// Records a change under a name with this hash.
+    fn changed(&mut self, hash: u64) {
+        self.filter.insert(hash);
+        self.stamp = NEXT_STAMP.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// [`Self::set`] for a name that lives for the whole program, such as a builtin's: the set
+    /// keeps the name as it is and does not copy it.
+    pub fn set_static(&mut self, name: &'static str, value: PropertyValue) {
+        self.changed(hash_name(name));
+        self.values.insert(Cow::Borrowed(name), value);
     }
 
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&PropertyValue> {
         self.values.get(name)
+    }
+
+    /// Equal stamps mean equal values: every change gives the set a stamp no other content has,
+    /// and an empty set has 0.
+    #[cfg(any(feature = "unity", test))]
+    pub(crate) fn stamp(&self) -> u64 {
+        self.stamp
+    }
+
+    /// [`Self::get`] for a name whose hash the caller holds: a set that cannot hold the name
+    /// answers without searching.
+    pub(crate) fn get_keyed(&self, key: NameKey<'_>) -> Option<&PropertyValue> {
+        if self.filter.may_contain(key.hash) {
+            self.values.get(key.name)
+        } else {
+            None
+        }
     }
 
     #[cfg(feature = "unity")]
@@ -90,6 +202,9 @@ impl PropertySet {
     /// [`PropertyValue::same_bits`].
     #[cfg(feature = "unity")]
     pub(crate) fn same_bits(&self, other: &Self) -> bool {
+        if self.stamp != 0 && self.stamp == other.stamp {
+            return true;
+        }
         self.values.len() == other.values.len()
             && self
                 .values
@@ -100,9 +215,7 @@ impl PropertySet {
 
     /// The values in name order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &PropertyValue)> {
-        self.values
-            .iter()
-            .map(|(name, value)| (name.as_str(), value))
+        self.values.iter().map(|(name, value)| (&**name, value))
     }
 }
 
@@ -115,5 +228,198 @@ impl Default for PropertySet {
 /// The value of the first set that has `name`: callers list a material before the globals.
 #[must_use]
 pub fn lookup<'a>(layers: &[&'a PropertySet], name: &str) -> Option<&'a PropertyValue> {
-    layers.iter().find_map(|set| set.get(name))
+    lookup_keyed(layers, NameKey::new(name))
+}
+
+/// [`lookup`] for a name hashed once.
+pub(crate) fn lookup_keyed<'a>(
+    layers: &[&'a PropertySet],
+    key: NameKey<'_>,
+) -> Option<&'a PropertyValue> {
+    layers.iter().find_map(|set| set.get_keyed(key))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BUILTINS: [&str; 4] = [
+        "unity_ObjectToWorld",
+        "unity_WorldToObject",
+        "unity_WorldTransformParams",
+        "unity_LightData",
+    ];
+
+    fn value(i: u8) -> PropertyValue {
+        PropertyValue::Vector([f32::from(i), 0.0, 1.0, 0.0])
+    }
+
+    #[test]
+    fn a_static_name_gives_the_set_the_owned_name_gives() {
+        let mut owned = PropertySet::new();
+        let mut kept = PropertySet::new();
+        // Out of name order, with a name the static path replaces and a dynamic name between.
+        for (i, name) in (0_u8..).zip(BUILTINS.iter().rev()) {
+            owned.set(name, value(i));
+            kept.set_static(name, value(i));
+            owned.set("_Dynamic", value(i + 10));
+            kept.set("_Dynamic", value(i + 10));
+        }
+        owned.set(BUILTINS[0], value(99));
+        kept.set_static(BUILTINS[0], value(99));
+        assert_eq!(kept, owned);
+        for name in BUILTINS.into_iter().chain(["_Dynamic", "_Absent"]) {
+            assert_eq!(kept.get(name), owned.get(name), "{name}");
+        }
+        let kept_order: Vec<_> = kept.iter().collect();
+        assert_eq!(kept_order, owned.iter().collect::<Vec<_>>());
+        let names: Vec<_> = kept.iter().map(|(name, _)| name).collect();
+        let mut sorted = names.clone();
+        sorted.sort_unstable();
+        assert_eq!(names, sorted);
+    }
+
+    #[test]
+    fn a_static_name_and_an_owned_name_replace_each_other() {
+        let mut set = PropertySet::new();
+        set.set_static(BUILTINS[0], value(1));
+        set.set(BUILTINS[0], value(2));
+        set.set_static(BUILTINS[1], value(3));
+        set.set(BUILTINS[1], value(4));
+        assert_eq!(set.iter().count(), 2);
+        assert_eq!(set.get(BUILTINS[0]), Some(&value(2)));
+        assert_eq!(set.get(BUILTINS[1]), Some(&value(4)));
+    }
+
+    #[cfg(feature = "unity")]
+    #[test]
+    fn every_change_gives_a_stamp_no_earlier_content_had() {
+        let mut first = PropertySet::new();
+        let mut second = PropertySet::new();
+        let mut seen = vec![first.stamp()];
+        for round in 0..4_u8 {
+            first.set("_A", value(round));
+            seen.push(first.stamp());
+            first.set_static(BUILTINS[usize::from(round)], value(round));
+            seen.push(first.stamp());
+            // The same name and value again is still a change a reader cannot tell apart.
+            first.set("_A", value(round));
+            seen.push(first.stamp());
+            second.set("_A", value(round));
+            seen.push(second.stamp());
+        }
+        let mut sorted = seen.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), seen.len(), "no stamp repeats: {seen:?}");
+    }
+
+    #[cfg(feature = "unity")]
+    #[test]
+    fn sets_with_the_same_values_print_the_same() {
+        // Structural comparisons of adapted frames print them; the stamp is identity, not content.
+        let mut first = PropertySet::new();
+        let mut second = PropertySet::new();
+        first.set("_A", value(1));
+        second.set("_A", value(1));
+        assert_ne!(first.stamp(), second.stamp());
+        assert_eq!(format!("{first:#?}"), format!("{second:#?}"));
+    }
+
+    #[cfg(feature = "unity")]
+    #[test]
+    fn a_clone_keeps_the_stamp_until_either_side_changes() {
+        let mut set = PropertySet::new();
+        set.set("_A", value(1));
+        let mut copy = set.clone();
+        assert_eq!(copy.stamp(), set.stamp());
+        assert_eq!(PropertySet::new().clone().stamp(), 0);
+        copy.set_static(BUILTINS[0], value(2));
+        assert_ne!(copy.stamp(), set.stamp());
+        let before = set.stamp();
+        set.set("_B", value(3));
+        assert_ne!(set.stamp(), before);
+        assert_ne!(set.stamp(), copy.stamp());
+    }
+
+    #[cfg(feature = "unity")]
+    #[test]
+    fn equality_ignores_the_stamp() {
+        let mut a = PropertySet::new();
+        let mut b = PropertySet::new();
+        a.set("_A", value(1));
+        b.set_static(BUILTINS[0], value(0));
+        b.set("_A", value(1));
+        assert_ne!(a, b);
+        let mut c = PropertySet::new();
+        c.set_static(BUILTINS[0], value(0));
+        c.set("_A", value(1));
+        assert_ne!(c.stamp(), b.stamp());
+        assert_eq!(c, b);
+    }
+
+    /// Names that agree in the first eight bytes, in the last, and in length.
+    fn awkward_names(random: &mut impl FnMut() -> u64) -> Vec<String> {
+        let mut names = Vec::new();
+        for i in 0..400_u64 {
+            names.push(format!("unity_Prefix{i}"));
+            names.push(format!("unity_Prefix_{}_tail", random() % 50));
+            names.push(format!("{:08x}{:x}", random() >> 32, random() % 7));
+            names.push(format!("_{}", "x".repeat(usize::try_from(i % 40).unwrap())));
+            names.push(format!(
+                "{}{i}",
+                "abcdefgh".repeat(usize::try_from(i % 4).unwrap())
+            ));
+        }
+        names.push(String::new());
+        names
+    }
+
+    fn generator() -> impl FnMut() -> u64 {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        }
+    }
+
+    #[test]
+    fn the_name_filter_never_hides_a_name_the_set_holds() {
+        let mut random = generator();
+        let names = awkward_names(&mut random);
+        let mut set = PropertySet::new();
+        for (i, name) in names.iter().enumerate() {
+            if i % 3 == 0 {
+                set.set(name, value(u8::try_from(i % 200).unwrap()));
+            } else if i % 3 == 1 {
+                // A key the set holds as a borrowed name.
+                set.set_static(Box::leak(name.clone().into_boxed_str()), value(1));
+            }
+        }
+        for name in &names {
+            assert_eq!(set.get_keyed(NameKey::new(name)), set.get(name), "{name:?}");
+        }
+        assert!(names.iter().any(|name| set.get(name).is_some()));
+        assert!(names.iter().any(|name| set.get(name).is_none()));
+        let layers = [&PropertySet::new(), &set];
+        for name in &names {
+            assert_eq!(lookup(&layers, name), set.get(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn lookup_prefers_the_first_layer_and_skips_layers_without_the_name() {
+        let (mut front, mut back, empty) =
+            (PropertySet::new(), PropertySet::new(), PropertySet::new());
+        back.set("_A", value(2));
+        back.set("_B", value(3));
+        front.set("_B", value(4));
+        let layers = [&empty, &front, &back];
+        assert_eq!(lookup(&layers, "_A"), Some(&value(2)));
+        assert_eq!(lookup(&layers, "_B"), Some(&value(4)));
+        assert_eq!(lookup(&layers, "_C"), None);
+        assert_eq!(lookup(&[], "_A"), None);
+    }
 }

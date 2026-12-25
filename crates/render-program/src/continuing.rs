@@ -493,6 +493,13 @@ fn operands(expression: &Expression) -> Vec<Expr> {
 
 /// Calls `visit` with each expression `expression` takes as an operand.
 fn each_operand(expression: &mut Expression, visit: &mut dyn FnMut(&mut Expr)) {
+    if matches!(
+        expression,
+        Expression::ImageSample { .. } | Expression::ImageLoad { .. }
+    ) {
+        each_image_operand(expression, visit);
+        return;
+    }
     match expression {
         Expression::Literal(_)
         | Expression::Constant(_)
@@ -506,7 +513,9 @@ fn each_operand(expression: &mut Expression, visit: &mut dyn FnMut(&mut Expr)) {
         | Expression::WorkGroupUniformLoadResult { .. }
         | Expression::RayQueryProceedResult
         | Expression::SubgroupBallotResult
-        | Expression::SubgroupOperationResult { .. } => {}
+        | Expression::SubgroupOperationResult { .. }
+        | Expression::ImageSample { .. }
+        | Expression::ImageLoad { .. } => {}
         Expression::Compose { components, .. } => components.iter_mut().for_each(visit),
         Expression::Access { base, index } => [base, index].into_iter().for_each(visit),
         Expression::AccessIndex { base: value, .. }
@@ -522,6 +531,48 @@ fn each_operand(expression: &mut Expression, visit: &mut dyn FnMut(&mut Expr)) {
         | Expression::ArrayLength(value)
         | Expression::RayQueryVertexPositions { query: value, .. }
         | Expression::RayQueryGetIntersection { query: value, .. } => visit(value),
+        Expression::ImageQuery { image, query } => {
+            visit(image);
+            if let ImageQuery::Size { level: Some(level) } = query {
+                visit(level);
+            }
+        }
+        Expression::Binary { left, right, .. } => [left, right].into_iter().for_each(visit),
+        Expression::Select {
+            condition,
+            accept,
+            reject,
+        } => [condition, accept, reject].into_iter().for_each(visit),
+        Expression::Math { .. }
+        | Expression::CooperativeLoad { .. }
+        | Expression::CooperativeMultiplyAdd { .. } => each_composite_operand(expression, visit),
+    }
+}
+
+fn each_composite_operand(expression: &mut Expression, visit: &mut dyn FnMut(&mut Expr)) {
+    match expression {
+        Expression::Math {
+            arg,
+            arg1,
+            arg2,
+            arg3,
+            ..
+        } => {
+            visit(arg);
+            [arg1, arg2, arg3].into_iter().flatten().for_each(visit);
+        }
+        Expression::CooperativeLoad { data, .. } => {
+            [&mut data.pointer, &mut data.stride]
+                .into_iter()
+                .for_each(visit);
+        }
+        Expression::CooperativeMultiplyAdd { a, b, c } => [a, b, c].into_iter().for_each(visit),
+        _ => {}
+    }
+}
+
+fn each_image_operand(expression: &mut Expression, visit: &mut dyn FnMut(&mut Expr)) {
+    match expression {
         Expression::ImageSample {
             image,
             sampler,
@@ -558,34 +609,7 @@ fn each_operand(expression: &mut Expression, visit: &mut dyn FnMut(&mut Expr)) {
                 .flatten()
                 .for_each(visit);
         }
-        Expression::ImageQuery { image, query } => {
-            visit(image);
-            if let ImageQuery::Size { level: Some(level) } = query {
-                visit(level);
-            }
-        }
-        Expression::Binary { left, right, .. } => [left, right].into_iter().for_each(visit),
-        Expression::Select {
-            condition,
-            accept,
-            reject,
-        } => [condition, accept, reject].into_iter().for_each(visit),
-        Expression::Math {
-            arg,
-            arg1,
-            arg2,
-            arg3,
-            ..
-        } => {
-            visit(arg);
-            [arg1, arg2, arg3].into_iter().flatten().for_each(visit);
-        }
-        Expression::CooperativeLoad { data, .. } => {
-            [&mut data.pointer, &mut data.stride]
-                .into_iter()
-                .for_each(visit);
-        }
-        Expression::CooperativeMultiplyAdd { a, b, c } => [a, b, c].into_iter().for_each(visit),
+        _ => {}
     }
 }
 
@@ -613,6 +637,13 @@ fn statement_operands_only(statement: &Statement) -> Statement {
 
 /// Calls `visit` with each expression `statement` names itself, not in its nested blocks.
 fn each_statement_operand(statement: &mut Statement, visit: &mut dyn FnMut(&mut Expr)) {
+    if matches!(
+        statement,
+        Statement::If { .. } | Statement::Switch { .. } | Statement::Loop { .. }
+    ) {
+        each_control_operand(statement, visit);
+        return;
+    }
     match statement {
         Statement::Emit(_)
         | Statement::Block(_)
@@ -620,28 +651,15 @@ fn each_statement_operand(statement: &mut Statement, visit: &mut dyn FnMut(&mut 
         | Statement::Continue
         | Statement::Kill
         | Statement::ControlBarrier(_)
-        | Statement::MemoryBarrier(_) => {}
-        Statement::If {
-            condition: value, ..
-        }
-        | Statement::Switch {
-            selector: value, ..
-        }
-        | Statement::WorkGroupUniformLoad {
-            pointer: value,
-            result: _,
-        } => visit(value),
-        Statement::Loop { break_if, .. } => break_if.iter_mut().for_each(visit),
+        | Statement::MemoryBarrier(_)
+        | Statement::If { .. }
+        | Statement::Switch { .. }
+        | Statement::Loop { .. } => {}
+        Statement::WorkGroupUniformLoad { pointer, .. } => visit(pointer),
         Statement::Return { value } => value.iter_mut().for_each(visit),
         Statement::Store { pointer, value } => [pointer, value].into_iter().for_each(visit),
-        Statement::ImageStore {
-            image,
-            coordinate,
-            array_index,
-            value,
-        } => {
-            [image, coordinate, value].into_iter().for_each(&mut *visit);
-            array_index.iter_mut().for_each(visit);
+        Statement::ImageStore { .. } | Statement::ImageAtomic { .. } => {
+            each_image_statement_operand(statement, visit);
         }
         Statement::Atomic {
             pointer,
@@ -652,33 +670,8 @@ fn each_statement_operand(statement: &mut Statement, visit: &mut dyn FnMut(&mut 
             [pointer, value].into_iter().for_each(&mut *visit);
             atomic_operand(fun, visit);
         }
-        Statement::ImageAtomic {
-            image,
-            coordinate,
-            array_index,
-            fun,
-            value,
-        } => {
-            [image, coordinate, value].into_iter().for_each(&mut *visit);
-            array_index.iter_mut().for_each(&mut *visit);
-            atomic_operand(fun, visit);
-        }
         Statement::Call { arguments, .. } => arguments.iter_mut().for_each(visit),
-        Statement::RayQuery { query, fun } => {
-            visit(query);
-            match fun {
-                RayQueryFunction::Initialize {
-                    acceleration_structure,
-                    descriptor,
-                } => [acceleration_structure, descriptor]
-                    .into_iter()
-                    .for_each(visit),
-                RayQueryFunction::GenerateIntersection { hit_t } => visit(hit_t),
-                RayQueryFunction::Proceed { .. }
-                | RayQueryFunction::ConfirmIntersection
-                | RayQueryFunction::Terminate => {}
-            }
-        }
+        Statement::RayQuery { .. } => each_ray_query_operand(statement, visit),
         Statement::RayPipelineFunction(RayPipelineFunction::TraceRay {
             acceleration_structure,
             descriptor,
@@ -697,6 +690,62 @@ fn each_statement_operand(statement: &mut Statement, visit: &mut dyn FnMut(&mut 
                 .into_iter()
                 .for_each(visit);
         }
+    }
+}
+
+fn each_ray_query_operand(statement: &mut Statement, visit: &mut dyn FnMut(&mut Expr)) {
+    let Statement::RayQuery { query, fun } = statement else {
+        return;
+    };
+    visit(query);
+    match fun {
+        RayQueryFunction::Initialize {
+            acceleration_structure,
+            descriptor,
+        } => {
+            [acceleration_structure, descriptor]
+                .into_iter()
+                .for_each(visit);
+        }
+        RayQueryFunction::GenerateIntersection { hit_t } => visit(hit_t),
+        RayQueryFunction::Proceed { .. }
+        | RayQueryFunction::ConfirmIntersection
+        | RayQueryFunction::Terminate => {}
+    }
+}
+
+fn each_image_statement_operand(statement: &mut Statement, visit: &mut dyn FnMut(&mut Expr)) {
+    match statement {
+        Statement::ImageStore {
+            image,
+            coordinate,
+            array_index,
+            value,
+        } => {
+            [image, coordinate, value].into_iter().for_each(&mut *visit);
+            array_index.iter_mut().for_each(visit);
+        }
+        Statement::ImageAtomic {
+            image,
+            coordinate,
+            array_index,
+            fun,
+            value,
+        } => {
+            [image, coordinate, value].into_iter().for_each(&mut *visit);
+            array_index.iter_mut().for_each(&mut *visit);
+            atomic_operand(fun, visit);
+        }
+        _ => {}
+    }
+}
+
+fn each_control_operand(statement: &mut Statement, visit: &mut dyn FnMut(&mut Expr)) {
+    match statement {
+        Statement::If { condition, .. } => visit(condition),
+        Statement::Switch { selector, .. } => visit(selector),
+        Statement::Loop { break_if, .. } => break_if.iter_mut().for_each(visit),
+        _ => {}
     }
 }
 

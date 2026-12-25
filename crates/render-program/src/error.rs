@@ -1,5 +1,6 @@
 //! Errors of the GPU-facing operations.
 
+use worldrunner_render_gpu::census::MemoryRefusal;
 use worldrunner_render_gpu::submission::{LeaseError, SubmitError, TransactionError};
 use worldrunner_render_gpu::texture::UploadError;
 
@@ -14,6 +15,8 @@ pub enum ProgramError {
     DynamicOffsetsUnsupported { offsets: usize },
     #[error("authored program segment refused: {0}")]
     AuthoredFrame(#[from] worldrunner_render_post::FrameError),
+    #[error(transparent)]
+    Memory(#[from] MemoryRefusal),
     #[error(transparent)]
     Module(#[from] ModuleError),
     #[error(transparent)]
@@ -197,6 +200,8 @@ pub enum ProgramError {
         base_vertex: i32,
         vertices: u64,
     },
+    #[error("an indirect draw needs indexed geometry, which a vertex draw is not")]
+    IndirectGeometryUnsupported,
     #[error("the allocation takes the runtime to {required} bytes, over its budget of {budget}")]
     OverBudget { required: u64, budget: u64 },
     #[error("the runtime may hold {budget} bytes and the arena reserves {arena}")]
@@ -242,6 +247,11 @@ pub enum ProgramError {
     DeviceLost(String),
     #[error("the GPU rejected the operation: {0}")]
     Gpu(String),
+    /// The device could not allocate memory for something the runtime does not count in its
+    /// budget, such as a pipeline or a bind group. A failed buffer or texture allocation lowers
+    /// the budget to the bytes held and is reported as [`ProgramError::OverBudget`].
+    #[error("the device is out of memory: {0}")]
+    OutOfDeviceMemory(String),
     #[error("reading back from the GPU failed: {0}")]
     Readback(String),
 }

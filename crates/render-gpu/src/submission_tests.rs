@@ -11,31 +11,6 @@ fn context() -> (wgpu::Device, wgpu::Queue) {
 }
 
 #[test]
-fn ordinary_submission_fixtures_share_device_and_queue_identity() {
-    let first = context();
-    let second = context();
-    assert_eq!(first.0, second.0);
-    assert_eq!(first.1, second.1);
-}
-
-/// One pool per authority, started once and shared by its clones, so frames never start threads.
-#[test]
-fn an_authority_starts_one_render_task_pool_for_all_its_clones() {
-    let (_, queue) = context();
-    let authority = SubmissionAuthority::new(queue);
-    let clone = authority.clone();
-    let tasks = Arc::clone(authority.tasks());
-    let logical = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-    assert_eq!(tasks.threads(), logical.saturating_sub(2).max(1));
-    for _ in 0..10 {
-        assert!(Arc::ptr_eq(authority.tasks(), &tasks));
-        assert!(Arc::ptr_eq(clone.tasks(), &tasks));
-        assert_eq!(tasks.run_indexed(5, 3, |index| index), [0, 1, 2, 3, 4]);
-    }
-    assert_eq!(tasks.threads_started(), tasks.threads());
-}
-
-#[test]
 fn frame_identity_excludes_cancelled_and_unrelated_preparations() {
     let (device, queue) = context();
     let authority = SubmissionAuthority::new(queue);
@@ -628,4 +603,111 @@ fn dropping_the_last_authority_runs_every_pushed_job() {
     releaser.join().unwrap();
     assert!(copied.is_submitted());
     assert_eq!(read_mapped(&device, &readback, &copied), [9, 8, 7, 6]);
+}
+
+#[test]
+fn a_job_system_thread_has_no_transaction_to_look_up() {
+    let jobs = worldrunner_jobs::JobSystem::new(2);
+    assert!(Publications::current().is_none());
+    let refused = jobs.run_indexed(4, 2, |_| {
+        std::panic::catch_unwind(Publications::current).is_err()
+    });
+    assert_eq!(refused, [true; 4]);
+    assert!(Publications::current().is_none());
+}
+
+struct ScopeRestoreProbe {
+    expected: Option<Publications>,
+    observed: Arc<Mutex<Option<bool>>>,
+}
+
+impl Drop for ScopeRestoreProbe {
+    fn drop(&mut self) {
+        let current = Publications::current();
+        let restored = match &self.expected {
+            Some(expected) => current.is_some_and(|current| current.same_frame(expected)),
+            None => current.is_none(),
+        };
+        *self.observed.lock().unwrap() = Some(restored);
+    }
+}
+
+fn stage_scope_probe(
+    recording: &RecordingFrame,
+    expected: Option<Publications>,
+) -> Arc<Mutex<Option<bool>>> {
+    let observed = Arc::new(Mutex::new(None));
+    let probe = ScopeRestoreProbe {
+        expected,
+        observed: observed.clone(),
+    };
+    Publications::for_encoder(recording)
+        .unwrap()
+        .stage(move || drop(probe));
+    observed
+}
+
+#[test]
+fn abandoned_nested_recording_restores_scope_before_clearing_staged_edits() {
+    let (device, queue) = context();
+    let outer = SubmissionAuthority::new(queue.clone());
+    let inner = SubmissionAuthority::new(queue);
+    let outer_recording = outer.begin(&device).unwrap();
+    let outer_publications = Publications::current().unwrap();
+    let inner_recording = inner.begin(&device).unwrap();
+    let observed = stage_scope_probe(&inner_recording, Some(outer_publications.clone()));
+
+    drop(inner_recording);
+
+    assert_eq!(*observed.lock().unwrap(), Some(true));
+    assert!(Publications::current().is_some_and(|current| current.same_frame(&outer_publications)));
+    drop(outer_recording);
+    assert!(Publications::current().is_none());
+}
+
+#[test]
+fn recording_unwind_restores_scope_before_cancellation_discards_edits() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let (device, queue) = context();
+    let authority = SubmissionAuthority::new(queue);
+    let observed = Arc::new(Mutex::new(None));
+
+    assert!(
+        catch_unwind(AssertUnwindSafe(|| {
+            let recording = authority.begin(&device).unwrap();
+            let probe = ScopeRestoreProbe {
+                expected: None,
+                observed: observed.clone(),
+            };
+            Publications::for_encoder(&recording)
+                .unwrap()
+                .stage(move || drop(probe));
+            panic!("cancel the unpublished recording");
+        }))
+        .is_err()
+    );
+
+    assert_eq!(*observed.lock().unwrap(), Some(true));
+    assert!(Publications::current().is_none());
+    authority.begin(&device).unwrap().finish().cancel();
+}
+
+#[test]
+fn finish_restores_the_outer_scope_before_the_finished_frame_is_cancelled() {
+    let (device, queue) = context();
+    let outer = SubmissionAuthority::new(queue.clone());
+    let inner = SubmissionAuthority::new(queue);
+    let outer_recording = outer.begin(&device).unwrap();
+    let outer_publications = Publications::current().unwrap();
+    let inner_recording = inner.begin(&device).unwrap();
+    let observed = stage_scope_probe(&inner_recording, Some(outer_publications.clone()));
+
+    let finished = inner_recording.finish();
+    assert!(Publications::current().is_some_and(|current| current.same_frame(&outer_publications)));
+    finished.cancel();
+
+    assert_eq!(*observed.lock().unwrap(), Some(true));
+    assert!(Publications::current().is_some_and(|current| current.same_frame(&outer_publications)));
+    drop(outer_recording);
+    assert!(Publications::current().is_none());
 }

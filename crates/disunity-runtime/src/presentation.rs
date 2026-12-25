@@ -176,7 +176,7 @@ impl DisunityHost {
         }
     }
 }
-fn camera_state(h: native::DisunityPresentation) -> Result<CameraState, HostError> {
+pub(crate) fn camera_state(h: native::DisunityPresentation) -> Result<CameraState, HostError> {
     let lens = match h.lens {
         0 => CameraLens::Orthographic {
             half_height_meters: h.half_height,
@@ -226,6 +226,10 @@ pub(crate) fn decode_quad(q: native::DisunityQuad) -> SpriteQuad {
         texture: (q.textured == 1).then_some(q.texture),
         sorting_layer: q.sorting_layer,
         sorting_order: q.sorting_order,
+        sort_key: worldrunner_world_simulation::DrawSortKey::ungrouped(
+            q.sorting_layer,
+            q.sorting_order,
+        ),
     }
 }
 

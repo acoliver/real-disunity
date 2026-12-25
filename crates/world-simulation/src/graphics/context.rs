@@ -119,6 +119,23 @@ impl World {
                     .flat_map(|block| &block.textures)
                     .try_for_each(|(_, slot)| self.check_texture(&slot.texture))
             }
+            OffscreenWork::DrawMeshIndirect {
+                mesh,
+                matrix,
+                material,
+                pass,
+                block,
+                args,
+                offset,
+                ..
+            } => {
+                self.check_draw_mesh(*mesh, matrix, *material, *pass)?;
+                self.check_indirect_args(*args, *offset)?;
+                block
+                    .iter()
+                    .flat_map(|block| &block.textures)
+                    .try_for_each(|(_, slot)| self.check_texture(&slot.texture))
+            }
             OffscreenWork::DrawMeshBatch {
                 mesh,
                 material,

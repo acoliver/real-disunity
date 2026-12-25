@@ -38,7 +38,7 @@ Merges require `PR gate`. Andrew merges external contributors' PRs; maintainer s
 
 ## Dependency and layer policy
 
-`crates/xtask/src/layers.rs` is the authoritative package classification. New workspace packages fail until classified; workspace packages beneath `games/` are classified as games by their canonical manifest location. Package names are not classified by substrings such as `cpu` or `loader`.
+The `[layers]` table of `.hn/quality-rules.toml` is the authoritative package classification, read by `crates/xtask/src/layers.rs`. New workspace packages fail until classified; workspace packages beneath `games/` are classified as games by their canonical manifest location. Package names are not classified by substrings such as `cpu` or `loader`.
 
 Allowed internal dependency directions:
 
@@ -61,7 +61,7 @@ The no-default facade graph is obtained from a separate temporary consumer with 
 
 ## Explicit policy registry
 
-`crates/xtask/policy/explicit.toml` contains current obligations, not a history-based suppression list. Unknown keys, duplicate types/coverage, missing definitions/files, traversal paths, stale entries, parse errors, and source symlinks fail the checks.
+`.hn/explicit.toml` contains current obligations, not a history-based suppression list. Unknown keys, duplicate types/coverage, missing definitions/files, traversal paths, stale entries, parse errors, and source symlinks fail the checks.
 
 - Registered DTOs require unconditional `serde(deny_unknown_fields)` for named content. Container/variant/field serde defaults and nested `Option` fields are forbidden; fields cannot flatten or skip deserialization.
 - Registered DTOs and runtime types cannot derive `Default`, implement the trait (including renamed imports), or define an inherent `default` constructor. Registered-name renames/type aliases and Option aliases are rejected conservatively to prevent simple scanner evasions. Implementations are searched across scanned source files, not just the definition file.

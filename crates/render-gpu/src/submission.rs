@@ -10,6 +10,7 @@ mod lane;
 mod lease;
 mod pass;
 mod staging;
+use crate::PoisonedMutexGuard;
 pub use lease::FrameLease;
 pub use lease::FrameOwner;
 pub use lease::LeaseError;
@@ -20,6 +21,7 @@ use std::hash::Hash;
 use std::hash::Hasher;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
@@ -62,6 +64,14 @@ pub enum TransactionStatus {
     Cancelled,
 }
 
+struct SubmissionPayload {
+    commands: lane::Commands,
+    leases: Vec<lease::LeaseUse>,
+    transaction: u64,
+    present: Option<wgpu::SurfaceTexture>,
+    completion: Option<Completion>,
+}
+
 thread_local! {
     static PREPARATION: RefCell<Option<Publications>> = const { RefCell::new(None) };
 }
@@ -88,10 +98,17 @@ pub struct Publications {
 impl std::fmt::Debug for Publications {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Publications")
-            .field("count", &self.edits.lock().unwrap().len())
+            .field("count", &self.edits.lock().into_inner_or_poison().len())
             .finish_non_exhaustive()
     }
 }
+impl Publications {
+    /// The nonzero serial of the transaction this publication set stages for.
+    pub fn transaction_id(&self) -> u64 {
+        self.transaction
+    }
+}
+
 impl<E> PrepareError<E> {
     pub fn into_error(self) -> E
     where
@@ -113,12 +130,12 @@ impl Publications {
         if !current
             .leases
             .lock()
-            .unwrap()
+            .into_inner_or_poison()
             .iter()
             .any(|usage| usage.same_owner(lease))
         {
             let usage = lease.acquire(&current.authority)?;
-            current.leases.lock().unwrap().push(usage);
+            current.leases.lock().into_inner_or_poison().push(usage);
         }
         Ok(())
     }
@@ -127,7 +144,10 @@ impl Publications {
             scope.reject(capture::WriteError::Unkeyed);
             return;
         }
-        self.edits.lock().unwrap().push(Box::new(publish));
+        self.edits
+            .lock()
+            .into_inner_or_poison()
+            .push(Box::new(publish));
     }
     /// Records a declared CPU publication or resource write in a capture segment.
     pub fn write(&self, key: capture::WriteKey) -> Result<(), capture::WriteError> {
@@ -145,20 +165,23 @@ impl Publications {
         publish: impl FnOnce() + Send + 'static,
     ) -> Result<(), capture::WriteError> {
         self.write(key)?;
-        self.edits.lock().unwrap().push(Box::new(publish));
+        self.edits
+            .lock()
+            .into_inner_or_poison()
+            .push(Box::new(publish));
         Ok(())
     }
     /// The dynamically scoped write set lets encoder-only adapters stage publication. It is the
-    /// recording thread's: a render task thread has no transaction, and a draw that looks for
+    /// recording thread's: a job system thread has no transaction, and a draw that looks for
     /// one there would lose what it stages, so the lookup panics there instead.
     ///
     /// # Panics
     ///
-    /// On a render task pool thread.
+    /// On a shared job-system worker thread.
     pub fn current() -> Option<Self> {
         assert!(
-            !crate::tasks::on_render_task(),
-            "a render task thread has no transaction; return the value to the recording thread"
+            !worldrunner_jobs::on_worker_thread(),
+            "a job system thread has no transaction; return the value to the recording thread"
         );
         PREPARATION.with(|current| current.borrow().clone())
     }
@@ -170,7 +193,7 @@ impl Publications {
         Ok(current)
     }
     pub fn status(&self) -> TransactionStatus {
-        *self.status.lock().unwrap()
+        *self.status.lock().into_inner_or_poison()
     }
     /// The serial of this transaction within its authority, once committed. Preparing and
     /// cancelled transactions have none. Like [`Submitted::serial`], this identifies a push
@@ -179,7 +202,11 @@ impl Publications {
         if self.status() != TransactionStatus::Submitted {
             return None;
         }
-        self.queued.lock().unwrap().as_ref().map(Submitted::serial)
+        self.queued
+            .lock()
+            .into_inner_or_poison()
+            .as_ref()
+            .map(Submitted::serial)
     }
     /// Whether the lane has handed this transaction's commands to the queue. A submitted
     /// transaction may still wait on the lane; mapping a buffer it writes before then would make
@@ -187,7 +214,7 @@ impl Publications {
     pub fn on_queue(&self) -> bool {
         self.queued
             .lock()
-            .unwrap()
+            .into_inner_or_poison()
             .as_ref()
             .is_some_and(Submitted::is_submitted)
     }
@@ -249,6 +276,8 @@ struct State {
 #[derive(Debug)]
 struct Inner {
     queue: wgpu::Queue,
+    /// Whether the negotiated device can execute indexed-indirect draws.
+    indirect_draws: AtomicBool,
     /// Every submission and authority queue write, in push order.
     lane: lane::Lane<lane::WgpuTarget>,
     state: Mutex<State>,
@@ -263,8 +292,6 @@ struct Inner {
     census: crate::census::MemoryCensus,
     staging: Arc<staging::Staging>,
     transactions: AtomicU64,
-    /// The render task pool, started on first use.
-    tasks: std::sync::OnceLock<Arc<crate::tasks::RenderTasks>>,
 }
 
 /// Runs once the GPU has finished a submission, on whichever thread collects the completion.
@@ -309,6 +336,7 @@ impl SubmissionAuthority {
         );
         Self(Arc::new(Inner {
             queue,
+            indirect_draws: AtomicBool::new(true),
             lane,
             state: Mutex::new(State::default()),
             in_flight: AtomicUsize::new(0),
@@ -319,7 +347,6 @@ impl SubmissionAuthority {
             census: crate::census::MemoryCensus::new(),
             staging,
             transactions: AtomicU64::new(0),
-            tasks: std::sync::OnceLock::new(),
         }))
     }
     /// The resident-byte tally for resources created on this queue's device. Clones of the
@@ -327,12 +354,17 @@ impl SubmissionAuthority {
     pub fn census(&self) -> &crate::census::MemoryCensus {
         &self.0.census
     }
-    /// The render task pool the renderer runs its parallel work on, sized for this machine. It is
-    /// started on the first call and shared by every clone of the authority after it.
-    pub fn tasks(&self) -> &Arc<crate::tasks::RenderTasks> {
-        self.0
-            .tasks
-            .get_or_init(|| Arc::new(crate::tasks::RenderTasks::for_machine()))
+    /// Whether this authority's device can execute indirect draws with nonzero first instances.
+    #[must_use]
+    pub fn supports_indirect_draws(&self) -> bool {
+        self.0.indirect_draws.load(Ordering::Relaxed)
+    }
+
+    /// Records the negotiated capabilities for this authority.
+    pub fn set_indirect_draw_support(&self, flags: wgpu::DownlevelFlags, features: wgpu::Features) {
+        let supported = flags.contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION)
+            && features.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE);
+        self.0.indirect_draws.store(supported, Ordering::Relaxed);
     }
     /// Counters of the reusable upload staging behind [`Publications::stage_upload`].
     pub fn upload_staging(&self) -> StagingStatistics {
@@ -392,15 +424,15 @@ impl SubmissionAuthority {
         release
     }
     pub fn report_device_loss(&self, message: String) {
-        *self.0.lost.lock().unwrap() = Some(message);
+        *self.0.lost.lock().into_inner_or_poison() = Some(message);
     }
     /// Reports loss without retaining the queue, which itself retains the device.
     pub fn device_loss_reporter(&self) -> impl Fn(String) + Send + 'static {
         let lost = Arc::clone(&self.0.lost);
-        move |message| *lost.lock().unwrap() = Some(message)
+        move |message| *lost.lock().into_inner_or_poison() = Some(message)
     }
     pub fn check_device(&self) -> Result<(), SubmitError> {
-        if let Some(lost) = &*self.0.lost.lock().unwrap() {
+        if let Some(lost) = &*self.0.lost.lock().into_inner_or_poison() {
             return Err(SubmitError::DeviceLost(lost.clone()));
         }
         Ok(())
@@ -425,7 +457,7 @@ impl SubmissionAuthority {
     pub fn try_replacement(&self) -> Result<ConfigurationGuard, SubmitError> {
         self.retire_capture();
         let mut state = self.0.state.lock().unwrap();
-        if let Some(lost) = &*self.0.lost.lock().unwrap() {
+        if let Some(lost) = &*self.0.lost.lock().into_inner_or_poison() {
             return Err(SubmitError::DeviceLost(lost.clone()));
         }
         if state.preparing || state.configuring {
@@ -447,7 +479,7 @@ impl SubmissionAuthority {
         self.0
             .unsettled
             .lock()
-            .unwrap()
+            .into_inner_or_poison()
             .first()
             .is_none_or(|&first| first > serial)
     }
@@ -455,7 +487,7 @@ impl SubmissionAuthority {
         self.retire_capture();
         {
             let mut state = self.0.state.lock().unwrap();
-            if let Some(lost) = &*self.0.lost.lock().unwrap() {
+            if let Some(lost) = &*self.0.lost.lock().into_inner_or_poison() {
                 return Err(SubmitError::DeviceLost(lost.clone()));
             }
             if state.preparing || state.configuring {
@@ -499,9 +531,9 @@ impl SubmissionAuthority {
         let previous =
             PREPARATION.with(|current| current.replace(Some(frame.publications.clone())));
         RecordingFrame {
-            frame: Some(frame),
-            encoder: Some(encoder),
-            previous,
+            frame,
+            encoder,
+            _restore: PreparationRestore { previous },
         }
     }
     pub fn prepare<E>(
@@ -545,19 +577,31 @@ impl SubmissionAuthority {
             encoder: None,
             buffers: commands.into_iter().collect(),
         };
-        self.enqueue(&mut state, commands, Vec::new(), 0, present, completion)
+        self.enqueue(
+            &mut state,
+            SubmissionPayload {
+                commands,
+                leases: Vec::new(),
+                transaction: 0,
+                present,
+                completion,
+            },
+        )
     }
     /// The recording-thread half of a submission: checks, serial, in-flight count, leases and
     /// completion bookkeeping, then the push. The lane does the rest in push order.
     fn enqueue(
         &self,
         _state: &mut State,
-        commands: lane::Commands,
-        leases: Vec<lease::LeaseUse>,
-        transaction: u64,
-        present: Option<wgpu::SurfaceTexture>,
-        completion: Option<Completion>,
+        payload: SubmissionPayload,
     ) -> Result<Submitted, SubmitError> {
+        let SubmissionPayload {
+            commands,
+            leases,
+            transaction,
+            present,
+            completion,
+        } = payload;
         for usage in &leases {
             usage.check()?;
         }
@@ -567,7 +611,11 @@ impl SubmissionAuthority {
         for usage in &leases {
             usage.submitted(serial);
         }
-        self.0.unsettled.lock().unwrap().insert(serial);
+        self.0
+            .unsettled
+            .lock()
+            .into_inner_or_poison()
+            .insert(serial);
         // The lane's submit may dispatch earlier callbacks synchronously. They take no
         // submission lock, and the lane holds none across the registration.
         let inner = Arc::downgrade(&self.0);
@@ -582,7 +630,11 @@ impl SubmissionAuthority {
                     inner.completed.fetch_max(serial, Ordering::AcqRel);
                     inner.in_flight.fetch_sub(1, Ordering::AcqRel);
                     drop(retained);
-                    inner.unsettled.lock().unwrap().remove(&serial);
+                    inner
+                        .unsettled
+                        .lock()
+                        .into_inner_or_poison()
+                        .remove(&serial);
                 }
                 if let Some(completion) = completion {
                     completion();
@@ -617,6 +669,15 @@ impl PreparedFrame {
     }
 
     pub fn cancel(self) {}
+
+    /// Records `commands` after everything the frame already recorded, into the same unfinished
+    /// encoder, so they reach the queue in the frame's own submission. A presenting frame copies
+    /// its output into the drawable this way once the drawable is acquired at submit.
+    pub fn record_after(&mut self, commands: impl FnOnce(&mut wgpu::CommandEncoder)) {
+        if let Some(encoder) = self.commands.as_mut() {
+            commands(encoder);
+        }
+    }
     /// Pushes the frame to the lane and returns at once: its publications are committed and the
     /// next frame may begin while the lane finishes and submits this one. Callers that need the
     /// GPU to have the work wait on [`Submitted::index`].
@@ -651,19 +712,23 @@ impl PreparedFrame {
         };
         let submitted = self.authority.enqueue(
             &mut state,
-            commands,
-            std::mem::take(&mut *self.publications.leases.lock().unwrap()),
-            self.publications.transaction,
-            present,
-            completion,
+            SubmissionPayload {
+                commands,
+                leases: std::mem::take(
+                    &mut *self.publications.leases.lock().into_inner_or_poison(),
+                ),
+                transaction: self.publications.transaction,
+                present,
+                completion,
+            },
         )?;
         drop(state);
-        *self.publications.queued.lock().unwrap() = Some(submitted.clone());
+        *self.publications.queued.lock().into_inner_or_poison() = Some(submitted.clone());
         Ok(submitted)
     }
     fn commit(&mut self) {
-        *self.publications.status.lock().unwrap() = TransactionStatus::Submitted;
-        let edits = std::mem::take(&mut *self.publications.edits.lock().unwrap());
+        *self.publications.status.lock().into_inner_or_poison() = TransactionStatus::Submitted;
+        let edits = std::mem::take(&mut *self.publications.edits.lock().into_inner_or_poison());
         for publish in edits {
             publish();
         }
@@ -672,21 +737,17 @@ impl PreparedFrame {
 impl Drop for PreparedFrame {
     fn drop(&mut self) {
         if self.publications.status() == TransactionStatus::Preparing {
-            *self
-                .publications
-                .status
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = TransactionStatus::Cancelled;
+            *self.publications.status.lock().into_inner_or_poison() = TransactionStatus::Cancelled;
         }
         self.publications
             .edits
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .into_inner_or_poison()
             .clear();
         self.publications
             .leases
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .into_inner_or_poison()
             .clear();
         // Only a frame that never reached the queue still holds mapped, recording staging.
         if self.publications.status() == TransactionStatus::Cancelled {
@@ -700,7 +761,7 @@ impl Drop for PreparedFrame {
                 .0
                 .state
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .into_inner_or_poison()
                 .preparing = false;
         }
     }
@@ -721,30 +782,39 @@ impl ConfigurationGuard {
 }
 impl Drop for ConfigurationGuard {
     fn drop(&mut self) {
-        self.0
-            .0
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .configuring = false;
+        self.0.0.state.lock().into_inner_or_poison().configuring = false;
+    }
+}
+
+/// Restores the previous dynamically scoped frame when recording ends or unwinds.
+struct PreparationRestore {
+    previous: Option<Publications>,
+}
+impl Drop for PreparationRestore {
+    fn drop(&mut self) {
+        PREPARATION.with(|current| *current.borrow_mut() = self.previous.take());
     }
 }
 
 /// Owns the encoder and its bound publication scope while recording.
 /// Finish returns a consuming frame; dropping either handle cancels publication.
 pub struct RecordingFrame {
-    frame: Option<PreparedFrame>,
-    encoder: Option<wgpu::CommandEncoder>,
-    previous: Option<Publications>,
+    // Fields drop in this order: the outer scope is back before the frame discards its edits.
+    _restore: PreparationRestore,
+    frame: PreparedFrame,
+    encoder: wgpu::CommandEncoder,
 }
 impl RecordingFrame {
     /// The frame's write set, for the callback that records it.
     fn publications(&self) -> Publications {
-        self.frame.as_ref().unwrap().publications.clone()
+        self.frame.publications.clone()
     }
-    pub fn finish(mut self) -> PreparedFrame {
-        let mut frame = self.frame.take().unwrap();
-        let encoder = self.encoder.take().unwrap();
+    pub fn finish(self) -> PreparedFrame {
+        let Self {
+            mut frame,
+            encoder,
+            _restore,
+        } = self;
         frame.valid_encoder =
             frame.publications.encoder.load(Ordering::Acquire) == encoder_identity(&encoder);
         frame.commands = Some(encoder);
@@ -754,16 +824,11 @@ impl RecordingFrame {
 impl std::ops::Deref for RecordingFrame {
     type Target = wgpu::CommandEncoder;
     fn deref(&self) -> &Self::Target {
-        self.encoder.as_ref().unwrap()
+        &self.encoder
     }
 }
 impl std::ops::DerefMut for RecordingFrame {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        self.encoder.as_mut().unwrap()
-    }
-}
-impl Drop for RecordingFrame {
-    fn drop(&mut self) {
-        PREPARATION.with(|current| *current.borrow_mut() = self.previous.take());
+        &mut self.encoder
     }
 }

@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::ids::{CameraId, MaterialId, MeshId, RendererId, ShaderId, TextureId};
 use crate::layers::PropertyLayer;
@@ -134,8 +134,10 @@ impl RenderTextureSpec {
 }
 
 /// A material: a shader, keywords and properties.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default)]
 pub struct Material {
+    /// Nonzero content identity supplied by the host; zero compares the material by value.
+    pub revision: u64,
     pub shader: Option<ShaderId>,
     pub keywords: Vec<String>,
     pub properties: PropertyLayer,
@@ -149,22 +151,74 @@ pub struct Material {
     pub render_queue: i32,
 }
 
+impl std::fmt::Debug for Material {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Material")
+            .field("shader", &self.shader)
+            .field("keywords", &self.keywords)
+            .field("properties", &self.properties)
+            .field("fallback", &self.fallback)
+            .field("below_globals", &self.below_globals)
+            .field("render_queue", &self.render_queue)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Equal content. The revision is a cache identity a host assigns, so it is left out: a retained
+/// adapt and a cold one give the same material different revisions.
+impl PartialEq for Material {
+    fn eq(&self, other: &Self) -> bool {
+        self.shader == other.shader
+            && self.keywords == other.keywords
+            && self.properties == other.properties
+            && self.fallback == other.fallback
+            && self.below_globals == other.below_globals
+            && self.render_queue == other.render_queue
+    }
+}
+
 /// A renderer: a mesh with a material for each sub-mesh slot. A sub-mesh without a slot is not
 /// drawn.
-#[derive(Debug, PartialEq)]
 pub struct Renderer {
+    /// Nonzero content identity supplied by the host; zero compares the renderer by value.
+    pub revision: u64,
     pub mesh: MeshId,
     pub materials: Arc<Vec<MaterialId>>,
     pub layer: u32,
     /// The renderer's property block, which every slot's draws read.
-    pub block: PropertyLayer,
+    pub block: Arc<PropertyLayer>,
     /// The property block of single slots, by slot index. A slot's draws read its block above
     /// `block`, so it wins over `block` for a name both set. A slot without an entry reads
     /// `block` alone.
-    pub slot_blocks: BTreeMap<usize, PropertyLayer>,
+    pub slot_blocks: Arc<BTreeMap<usize, PropertyLayer>>,
     /// The values the caller supplies for this renderer's draws, such as its matrices, under
     /// the names its shaders use.
-    pub per_draw: PropertyLayer,
+    pub per_draw: Arc<PropertyLayer>,
+}
+
+impl std::fmt::Debug for Renderer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Renderer")
+            .field("mesh", &self.mesh)
+            .field("materials", &self.materials)
+            .field("layer", &self.layer)
+            .field("block", &self.block)
+            .field("slot_blocks", &self.slot_blocks)
+            .field("per_draw", &self.per_draw)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Equal content, leaving out the revision as [`Material`]'s equality does.
+impl PartialEq for Renderer {
+    fn eq(&self, other: &Self) -> bool {
+        self.mesh == other.mesh
+            && self.materials == other.materials
+            && self.layer == other.layer
+            && self.block == other.block
+            && self.slot_blocks == other.slot_blocks
+            && self.per_draw == other.per_draw
+    }
 }
 
 #[cfg(feature = "test-support")]
@@ -185,6 +239,7 @@ impl Clone for Renderer {
         #[cfg(feature = "test-support")]
         RENDERER_CLONES.with(|count| count.set(count.get() + 1));
         Self {
+            revision: self.revision,
             mesh: self.mesh,
             materials: self.materials.clone(),
             layer: self.layer,
@@ -278,6 +333,18 @@ pub enum Instances {
     Count(u32),
     /// Instances whose data is in a raw buffer, drawn through the shader's DOTS instancing variant.
     Dots(DotsBatch),
+    /// The sub-mesh repeated as many times as the draw args in a buffer say. A kernel may have
+    /// written them on the GPU, so their value is never read here. The mesh must be indexed.
+    Indirect(IndirectArgs),
+}
+
+/// Where the five 32-bit words of an indexed draw's args are: index count, instance count, first
+/// index, base vertex and first instance. A draw whose first instance is not 0 draws nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IndirectArgs {
+    pub buffer: BufferHandle,
+    /// The byte offset of the first word: a multiple of 4 that leaves 20 bytes in the buffer.
+    pub offset: u64,
 }
 
 /// A batch of instances a game shader reads from a raw buffer, as the game's own code laid it out.
@@ -292,8 +359,8 @@ pub struct DotsBatch {
     pub window: Range<u64>,
     /// The metadata word of each per-instance property the game set, by the property's name
     /// (`unity_ObjectToWorld`, `_Color`). The word is the value the game gave the property's
-    /// metadata, copied as it is.
-    pub metadata: Vec<(String, u32)>,
+    /// metadata, copied as it is. Draws that repeat a list share it.
+    pub metadata: std::sync::Arc<[(String, u32)]>,
     /// The index of each instance to draw, in the order they draw.
     pub visible: Vec<u32>,
 }
@@ -305,13 +372,14 @@ pub struct ListDraw {
     pub slot: usize,
     /// The material that replaces the slot's own, if any.
     pub material: Option<MaterialId>,
-    /// Which pass of the material's shader draws.
-    pub pass: PassSelector,
+    /// Which pass of the material's shader draws. Items of one list share a selector.
+    pub pass: Arc<PassSelector>,
     /// The instances of the sub-mesh the draw makes.
     pub instances: Instances,
     /// The values the list gives this draw alone, such as a light factor that depends on the
     /// culling result the draw came from. They win over the renderer's own `per_draw` values.
-    pub per_draw: PropertyLayer,
+    /// Items with equal values share one layer.
+    pub per_draw: Arc<PropertyLayer>,
 }
 
 /// The raster state a script set for the draws of a record, over the state their passes resolve.
@@ -523,6 +591,53 @@ pub struct ReadRange {
     pub layers: Range<u32>,
 }
 
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct SplitPrefixOrigin {
+    prefix: Arc<GlobalState>,
+    original_len: usize,
+}
+
+#[doc(hidden)]
+#[derive(Default)]
+pub struct SplitPrefixOrigins(Mutex<BTreeMap<usize, SplitPrefixOrigin>>);
+
+impl Clone for SplitPrefixOrigins {
+    fn clone(&self) -> Self {
+        Self(Mutex::new(
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        ))
+    }
+}
+
+impl std::fmt::Debug for SplitPrefixOrigins {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .fmt(f)
+    }
+}
+
+impl PartialEq for SplitPrefixOrigins {
+    fn eq(&self, other: &Self) -> bool {
+        let ours = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let theirs = other
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        ours == theirs
+    }
+}
+
 /// One frame of offscreen work.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OffscreenFrame {
@@ -557,6 +672,9 @@ pub struct OffscreenFrame {
     /// depth. A read leaves the frame's work as it was; see
     /// [`OffscreenOperations::take_taps`](super::OffscreenOperations::take_taps).
     pub taps: Vec<usize>,
+    /// Per-frame proof of globals prefixes inserted by the synchronous splitter.
+    #[doc(hidden)]
+    pub split_prefix_origins: SplitPrefixOrigins,
 }
 
 /// The texture an unset, undeclared slot reads, by the view dimension of the slot.
@@ -600,12 +718,67 @@ impl Default for OffscreenFrame {
             probe: CameraProbe::default(),
             undeclared_textures: UndeclaredTextures::default(),
             taps: Vec::new(),
+            split_prefix_origins: SplitPrefixOrigins::default(),
         }
     }
 }
 
 impl OffscreenFrame {
-    /// The most draws building `record` plans, which a host that builds a frame in parts uses to
+    /// Replaces the compact origin proofs for parts emitted by one synchronous split.
+    pub fn register_split_prefixes(&self, prefixes: Vec<(Range<usize>, Arc<GlobalState>)>) {
+        *self
+            .split_prefix_origins
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = prefixes
+            .into_iter()
+            .filter_map(|(range, prefix)| {
+                Some((
+                    range.start.checked_sub(1)?,
+                    SplitPrefixOrigin {
+                        original_len: range.len().saturating_add(1),
+                        prefix,
+                    },
+                ))
+            })
+            .collect();
+    }
+
+    /// Whether this first globals record is the splitter's verified prefix for this part.
+    pub fn is_split_prefix(
+        &self,
+        index: usize,
+        record_offset: usize,
+        record: &Record,
+        original_len: usize,
+        ordinals: Option<&[usize]>,
+    ) -> bool {
+        let Record::Globals(actual) = record else {
+            return false;
+        };
+        if index != 0 || ordinals.is_some_and(|slots| slots.first() != Some(&0)) {
+            return false;
+        }
+        self.split_prefix_origins
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&record_offset)
+            .is_some_and(|origin| {
+                original_len == origin.original_len && Arc::ptr_eq(actual, &origin.prefix)
+            })
+    }
+
+    /// Drops split proofs before recycling any records they might have described.
+    pub fn clear_split_prefixes(&self) {
+        self.split_prefix_origins
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+    }
+
+    /// The most draws building `record`, which a host that builds a frame in parts uses to
     /// keep a part within a budget of planned draws before it plans any.
     ///
     /// A camera render is bound by the material slots of the renderers its mask selects, a list

@@ -8,12 +8,19 @@ use crate::retained_driver::ui_tests::{booted_fixture_host, fixture_turn};
 use crate::shader_fixture::{SHADER_FILE, executable_shader, write_objects};
 use worldrunner_render_gpu::submission::TransactionStatus;
 use worldrunner_render_program::unity::synthetic::{
-    PassSpec, shader,
+    PassSpec, SyntheticShader, shader,
     shaders::{TINT, no_cull, tint_parameters, variant},
 };
 use worldrunner_scene_viewer::entry_observation::{PassSlot, Record, Recording, WorkKind, observe};
 
 fn fixture(directory: &Path) -> std::path::PathBuf {
+    write_copy_kernel(directory);
+    marker_resources(directory, "flush")
+}
+
+/// Writes `flush.assets`, whose kernel `Copy` compares its input texture with the marker and
+/// writes the result into a buffer and a storage image.
+pub(crate) fn write_copy_kernel(directory: &Path) {
     let mut variant_code = Variant::new(
         &code(
             r"
@@ -47,7 +54,6 @@ fn fixture(directory: &Path) -> std::path::PathBuf {
             shader_bytes("Transform", vec![Kernel::single("Copy", variant_code)]),
         )],
     );
-    marker_resources(directory, "flush")
 }
 
 pub(crate) fn marker_resources(directory: &Path, fixture: &str) -> std::path::PathBuf {
@@ -58,12 +64,23 @@ pub(crate) fn marker_resources(directory: &Path, fixture: &str) -> std::path::Pa
             variants: vec![variant(&[], TINT, "fs_main", tint_parameters())],
         }],
     ));
-    write_objects(directory, SHADER_FILE, vec![executable_shader(1, &marker)]);
+    material_resources(directory, fixture, &marker)
+}
+
+/// Writes the material `fixture/camera-marker` with `marker` as its shader, and the request that
+/// runs `portable-authored-{fixture}-v1`.
+pub(crate) fn material_resources(
+    directory: &Path,
+    fixture: &str,
+    marker: &SyntheticShader,
+) -> std::path::PathBuf {
+    write_objects(directory, SHADER_FILE, vec![executable_shader(1, marker)]);
+    let passes = marker.shader.parsed.sub_shaders[0].passes.len();
     let resources = serde_json::json!({
         "entries": [{"path": "fixture/camera-marker", "class": "Material", "asset": 1}],
         "assets": [
             {"type": "Shader", "name": "fixture/marker-shader", "render_queue": 2000,
-             "pass_count": 1, "pass_names": [""], "subshader_count": 1,
+             "pass_count": passes, "pass_names": vec![""; passes], "subshader_count": 1,
              "tags": [], "fallback": "", "file": SHADER_FILE, "path_id": 1},
             {"type": "Material", "name": "fixture/marker", "shader": 0,
              "render_queue": 2000, "keywords": [], "tags": [], "disabled_passes": [],
@@ -172,7 +189,7 @@ fn player_flush_reads_authored_camera_and_dispatch_in_call_order() {
     let request = fixture(stage.path());
     for (budget, planned) in [(usize::MAX, 2), (1, 1)] {
         let gpu = PlayerGpu::headless(stage.path(), &GpuLaunch::default()).unwrap();
-        gpu.offscreen.borrow_mut().set_draw_budget(budget);
+        gpu.host().set_draw_budget(budget);
         let mut host = booted_fixture_host();
         gpu.install(&mut host, false).unwrap();
         let trace = observe(|| host.run_slice(&request).unwrap());
@@ -238,10 +255,7 @@ fn authored_headless_draw_and_tap_share_one_submission() {
     let (size, bytes) = crate::retained_driver::screen_run_tests::decoded(&file);
     assert_eq!(size, [8, 4]);
     assert_eq!(bytes, [0, 0, 255, 255].repeat(32));
-    assert_eq!(
-        gpu.offscreen.borrow_mut().read_screen(0).unwrap().rgba,
-        bytes
-    );
+    assert_eq!(gpu.host().read_screen(0).unwrap().rgba, bytes);
     let before_idle = gpu.authority.submitted_serial();
     let idle = observe(|| gpu.frame(&mut host).unwrap());
     assert!(idle.recordings.is_empty());
@@ -255,7 +269,7 @@ fn authored_headless_refusal_leaves_the_target_read_unwritten() {
     let request = marker_resources(stage.path(), "headless");
     let gpu = PlayerGpu::headless(stage.path(), &GpuLaunch::default()).unwrap();
     gpu.set_screen(Some([8, 4]));
-    gpu.offscreen.borrow_mut().set_constants_limit(8);
+    gpu.host().set_constants_limit(8);
     let file = stage.path().join("refused.png");
     gpu.set_reads(vec![crate::TargetRead {
         frame: 0,
@@ -284,4 +298,109 @@ fn authored_headless_refusal_leaves_the_target_read_unwritten() {
     assert_eq!(gpu.authority.submitted_serial(), before);
     assert_eq!(gpu.drawn_screen(), None);
     assert!(!file.exists());
+}
+
+/// Runs the authored flush fixture once on a player whose drain is `drain`, returning the player
+/// and the result of the slice.
+fn flush_with(
+    stage: &Path,
+    drain: Option<worldrunner_scene_viewer::RenderDrain>,
+) -> (PlayerGpu, Result<(), String>) {
+    let request = fixture(stage);
+    let gpu = PlayerGpu::headless(stage, &GpuLaunch::default()).unwrap();
+    if let Some(drain) = drain {
+        gpu.set_render_drain(drain);
+    }
+    let mut host = booted_fixture_host();
+    gpu.install(&mut host, false).unwrap();
+    let outcome = host
+        .run_slice(&request)
+        .map(drop)
+        .map_err(|e| e.to_string());
+    (gpu, outcome)
+}
+
+#[test]
+fn flush_drains_the_render_thread_before_executing() {
+    use std::sync::{Arc, Mutex};
+    let _turn = fixture_turn();
+    let stage = tempfile::tempdir().unwrap();
+    let request = fixture(stage.path());
+    let gpu = PlayerGpu::headless(stage.path(), &GpuLaunch::default()).unwrap();
+    // The submission serial the drain sees: execute has not submitted anything yet.
+    let authority = gpu.authority.clone();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&log);
+    gpu.set_render_drain(worldrunner_scene_viewer::RenderDrain::new(move || {
+        seen.lock().unwrap().push(authority.submitted_serial());
+        Ok(())
+    }));
+    let before = gpu.authority.submitted_serial();
+    let mut host = booted_fixture_host();
+    gpu.install(&mut host, false).unwrap();
+    host.run_slice(&request).unwrap();
+    assert_eq!(
+        *log.lock().unwrap(),
+        [before],
+        "one drain, before any submission"
+    );
+    assert!(
+        gpu.authority.submitted_serial() > before,
+        "the flush executed after the drain"
+    );
+    let report = gpu.report();
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.flushes, 1);
+    assert_eq!(report.buffers_written, 1);
+}
+
+#[test]
+fn flush_with_no_render_thread_executes_without_waiting() {
+    let _turn = fixture_turn();
+    let stage = tempfile::tempdir().unwrap();
+    let (gpu, outcome) = flush_with(stage.path(), None);
+    outcome.unwrap();
+    let report = gpu.report();
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.flushes, 1);
+    assert_eq!(report.buffers_written, 1);
+    assert_eq!(report.pixel_reads, 2);
+}
+
+#[test]
+fn a_drain_error_fails_the_flush_and_skips_execute() {
+    use worldrunner_scene_viewer::{RenderDrain, ViewerError};
+    let _turn = fixture_turn();
+    let stage = tempfile::tempdir().unwrap();
+    let drain = RenderDrain::new(|| Err(ViewerError::Driver("render thread ended".into())));
+    let (gpu, _outcome) = flush_with(stage.path(), Some(drain));
+    let report = gpu.report();
+    let (message, count) = report
+        .errors
+        .iter()
+        .next()
+        .expect("the drain error is counted");
+    assert!(message.contains("render thread ended"), "{message}");
+    assert_eq!(*count, 1);
+    assert_eq!(report.errors.len(), 1, "{:?}", report.errors);
+    assert_eq!(report.buffers_written, 0, "execute did not run");
+    assert_eq!(report.pixel_reads, 0, "execute did not run");
+    assert_eq!(gpu.authority.submitted_serial(), 0, "nothing was submitted");
+}
+
+#[test]
+fn no_flush_is_built_on_the_calling_thread() {
+    let _turn = fixture_turn();
+    let stage = tempfile::tempdir().unwrap();
+    let request = fixture(stage.path());
+    let gpu = PlayerGpu::headless(stage.path(), &GpuLaunch::default()).unwrap();
+    let mut host = booted_fixture_host();
+    gpu.install(&mut host, false).unwrap();
+    host.run_slice(&request).unwrap();
+    let report = gpu.report();
+    assert_eq!(report.flushes, 1);
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let built = gpu.host().built_on;
+    assert!(built.is_some(), "the flush was built");
+    assert_ne!(built, Some(std::thread::current().id()));
 }

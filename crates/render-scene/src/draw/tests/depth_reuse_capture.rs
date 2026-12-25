@@ -114,7 +114,8 @@ impl Pair {
                 ..Default::default()
             });
             pass.set_stencil_reference(1);
-            gpu.draw_prepass(&mut pass, &self.metadata, &self.metadata_group);
+            gpu.draw_prepass(&mut pass, &self.metadata, &self.metadata_group)
+                .unwrap();
         }
         let (checkpoint, row, stride) = copy_bytes(
             context.device(),
@@ -135,7 +136,7 @@ impl Pair {
             });
             pass.set_stencil_reference(1);
             pass.set_bind_group(3, &self.forward_group, &[]);
-            gpu.draw_color(&mut pass, &self.forward, None);
+            gpu.draw_color(&mut pass, &self.forward, None).unwrap();
         }
         encoder.finish().submit().unwrap().index().unwrap();
         unpack(context.device(), &checkpoint, row, stride)
@@ -399,6 +400,7 @@ fn copy_bytes(
 fn unpack(device: &Device, buffer: &Buffer, row: u32, stride: u32) -> Vec<u8> {
     map_pixels(device, buffer)
         .chunks_exact(stride as usize)
-        .flat_map(|row_bytes| row_bytes[..row as usize].iter().copied())
-        .collect()
+        .map(|row_bytes| &row_bytes[..row as usize])
+        .collect::<Vec<_>>()
+        .concat()
 }

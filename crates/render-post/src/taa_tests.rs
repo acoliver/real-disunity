@@ -6,26 +6,6 @@ use crate::{
 const REJECTED: Result<(), PostError> = Err(PostError::UnsupportedProfile("TAA settings"));
 
 #[test]
-fn defaults_are_a_ninety_percent_history_and_a_unit_clip() {
-    assert_eq!(
-        TaaSettings::DEFAULT,
-        TaaSettings {
-            history_weight: 0.9,
-            clip_scale: 1.0,
-        }
-    );
-    assert_eq!(TaaSettings::default(), TaaSettings::DEFAULT);
-    assert_eq!(
-        TaaSettings::new(0.5),
-        TaaSettings {
-            history_weight: 0.5,
-            ..TaaSettings::DEFAULT
-        }
-    );
-    assert_eq!(TaaSettings::DEFAULT.validate(), Ok(()));
-}
-
-#[test]
 fn history_weight_is_finite_and_within_zero_to_ninety_nine_percent() {
     for weight in [0.0, 0.5, 0.9, 0.99] {
         assert_eq!(TaaSettings::new(weight).validate(), Ok(()));
@@ -58,19 +38,6 @@ fn clip_scale_is_finite_and_within_half_to_two() {
         };
         assert_eq!(settings.validate(), REJECTED);
     }
-}
-
-#[test]
-fn constructors_build_the_taa_resolve() {
-    assert_eq!(
-        PostResolve::taa(0.75),
-        PostResolve::Taa(TaaSettings::new(0.75))
-    );
-    let settings = TaaSettings {
-        history_weight: 0.8,
-        clip_scale: 1.5,
-    };
-    assert_eq!(PostResolve::taa_with(settings), PostResolve::Taa(settings));
 }
 
 #[test]

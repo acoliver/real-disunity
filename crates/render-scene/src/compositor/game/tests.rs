@@ -236,6 +236,24 @@ fn a_frame_without_a_game_pass_keeps_every_clear() {
 }
 
 #[test]
+fn deferred_lighting_loads_scene_depth_written_by_a_game_pass() {
+    let mut writer = game(GamePlace::BeforeOpaque, 0);
+    writer.depth = Some(depth(AttachmentLoad::ClearDepth(0.5), false));
+    let lighting = pass(
+        PassSlot::DeferredLighting,
+        None,
+        Some(depth(AttachmentLoad::ClearDepth(1.0), false)),
+    );
+    let mut passes = vec![writer, lighting];
+    reconcile_loads(&mut passes);
+    assert_eq!(
+        passes[1].depth.as_ref().unwrap().load,
+        AttachmentLoad::Load,
+        "lighting must preserve a scene depth written by a game pass"
+    );
+}
+
+#[test]
 fn opaque_and_later_game_passes_load_what_an_earlier_game_pass_wrote() {
     let mut first = game(GamePlace::BeforeOpaque, 0);
     first.color = Some(attachment("scene color", COLOR, clear_color(), false));
@@ -420,7 +438,7 @@ mod resize_keeps_device_depth {
             .with(Arc::new(DepthReader))
             .install(&mut renderer, &context, None)
             .unwrap();
-        renderer.ensure_game_snapshots(device);
+        renderer.ensure_snapshots(device, crate::water::planning::SnapshotRequest::default());
         let owned = SnapshotStatistics {
             slots: 3,
             device_depth_slots: 3,
@@ -430,95 +448,6 @@ mod resize_keeps_device_depth {
         assert!(renderer.resize(device, [16, 16]).unwrap());
         assert_eq!(renderer.snapshot_statistics(), owned);
     }
-}
-
-const TIMING_NAMES: [&str; 38] = [
-    "timing.0",
-    "timing.1",
-    "timing.2",
-    "timing.3",
-    "timing.4",
-    "timing.5",
-    "timing.6",
-    "timing.7",
-    "timing.8",
-    "timing.9",
-    "timing.10",
-    "timing.11",
-    "timing.12",
-    "timing.13",
-    "timing.14",
-    "timing.15",
-    "timing.16",
-    "timing.17",
-    "timing.18",
-    "timing.19",
-    "timing.20",
-    "timing.21",
-    "timing.22",
-    "timing.23",
-    "timing.24",
-    "timing.25",
-    "timing.26",
-    "timing.27",
-    "timing.28",
-    "timing.29",
-    "timing.30",
-    "timing.31",
-    "timing.32",
-    "timing.33",
-    "timing.34",
-    "timing.35",
-    "timing.36",
-    "timing.37",
-];
-
-#[test]
-fn a_pass_reading_38_targets_of_5_layers_plans_in_time() {
-    use super::TargetDeclaration;
-
-    let declarations: Vec<TargetDeclaration> = TIMING_NAMES
-        .iter()
-        .map(|name| {
-            TargetDeclaration::new(
-                name,
-                TextureFormat::R32Float,
-                super::TargetExtent::Fixed(SIZE),
-            )
-            .layers(5)
-            .mips(4)
-        })
-        .collect();
-    let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
-    let store = super::TargetStore::build(&device, None, &declarations, SIZE);
-    let targets = GameTargets::new(Arc::new(store));
-    let mut reads = Vec::new();
-    for name in TIMING_NAMES {
-        for layer in 0..5 {
-            reads.push(ResourceRef {
-                name,
-                version: 0,
-                mip: 0,
-                layer,
-            });
-        }
-    }
-    let spec = GamePassSpec::new(GamePlace::AfterOpaqueSnapshots, 0)
-        .writing([ColorOutput::Frame])
-        .with_depth(DepthAccess::ReadOnlySampled)
-        .reading(reads);
-    let iters = 20;
-    let start = std::time::Instant::now();
-    let mut read_count = 0;
-    for _ in 0..iters {
-        let mut passes = vec![opaque(AttachmentLoad::ClearDepth(1.0))];
-        let mut ordered = Vec::new();
-        let mut views = PlanningViews::new(&mut ordered);
-        let planned = targets.plan_pass(&spec, &mut passes, &mut views).unwrap();
-        read_count = planned.reads.len();
-    }
-    let micros = start.elapsed().as_secs_f64() * 1_000_000.0 / f64::from(iters);
-    println!("plan_pass 38x5: {micros:.1} micros/call, {read_count} reads");
 }
 
 #[test]

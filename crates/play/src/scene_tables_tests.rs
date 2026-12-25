@@ -67,10 +67,10 @@ fn object(object: u64, mesh: u64, matrix: [f32; 16]) -> MeshObjectView {
         object,
         mesh,
         local_to_world: matrix,
-        slots: vec![MeshSlot {
+        slots: std::sync::Arc::from([MeshSlot {
             color: [1.0; 4],
             texture: 0,
-        }],
+        }]),
     }
 }
 
@@ -179,21 +179,6 @@ fn the_first_frame_appends_its_meshes_and_adds_its_objects_in_one_update() {
         "each object has its own id"
     );
     assert!(replaces(&first).is_empty() && removes(&first).is_empty());
-}
-
-#[test]
-fn an_unchanged_frame_applies_nothing() {
-    let mut tables = SceneTables::new().unwrap();
-    let objects = [
-        object(7, 100, at(0., 0., 0.)),
-        object(8, 101, at(1., 0., 0.)),
-    ];
-    let shown = content(&[100, 101]);
-    update(&mut tables, &objects, &shown);
-    let again = update(&mut tables, &objects, &shown);
-    assert!(sends_no_resources(&again));
-    assert!(again.edits.is_empty());
-    assert!(again.into_updates().is_empty());
 }
 
 #[test]
@@ -364,7 +349,7 @@ fn slot(color: [f32; 4], texture: u64) -> MeshSlot {
 }
 
 fn with_slot(mut view: MeshObjectView, slot: MeshSlot) -> MeshObjectView {
-    view.slots = vec![slot];
+    view.slots = std::sync::Arc::from([slot]);
     view
 }
 
@@ -471,7 +456,7 @@ fn a_texture_that_has_no_texels_yet_draws_white_until_it_arrives() {
 fn the_slots_after_the_first_are_not_drawn_and_the_census_counts_them() {
     let mut tables = SceneTables::new().unwrap();
     let mut view = object(1, 100, at(0., 0., 0.));
-    view.slots = vec![slot([1., 0., 0., 1.], 0), slot([0., 0., 1., 1.], 5)];
+    view.slots = std::sync::Arc::from([slot([1., 0., 0., 1.], 0), slot([0., 0., 1., 1.], 5)]);
     let first = update(&mut tables, &[view], &content(&[100]));
     let id = adds(&first)[0];
     assert_eq!(
@@ -486,7 +471,7 @@ fn the_slots_after_the_first_are_not_drawn_and_the_census_counts_them() {
 fn an_object_without_material_slots_draws_white_and_untinted() {
     let mut tables = SceneTables::new().unwrap();
     let mut view = object(1, 100, at(0., 0., 0.));
-    view.slots.clear();
+    view.slots = std::sync::Arc::from([]);
     let first = update(&mut tables, &[view], &content(&[100]));
     let id = adds(&first)[0];
     assert_eq!(material_of(&first, id), 0);
@@ -741,6 +726,15 @@ mod substitution;
 
 #[path = "scene_tables_tests/retained.rs"]
 mod retained;
+
+#[path = "scene_tables_tests/oracle.rs"]
+mod oracle;
+
+#[path = "scene_tables_tests/equivalence.rs"]
+mod equivalence;
+
+#[path = "scene_tables_tests/steady.rs"]
+mod steady;
 
 #[path = "scene_tables_tests/block_textures.rs"]
 mod block_textures;

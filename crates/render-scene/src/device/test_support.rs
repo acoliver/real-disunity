@@ -73,10 +73,15 @@ impl GpuContext {
         ))
         .map_err(|error| DeviceError::DeviceRefused(error.to_string()))?;
         SceneTestSession::retain(&gpu);
+        let submission = SubmissionAuthority::new(gpu.queue);
+        submission.set_indirect_draw_support(
+            adapter.get_downlevel_capabilities().flags,
+            gpu.device.features(),
+        );
         Ok(Self {
             adapter: gpu.adapter,
             device: gpu.device,
-            submission: SubmissionAuthority::new(gpu.queue),
+            submission,
             unavailable_optional_limits: Vec::new(),
         })
     }

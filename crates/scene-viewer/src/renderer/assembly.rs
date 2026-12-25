@@ -1,15 +1,13 @@
 use super::{
     Presentation, Renderer, Resident, ViewerError, capture, readiness, startup::Resolved, target,
 };
-use std::sync::{Arc, mpsc};
-use winit::window::Window;
-use worldrunner_render_scene::{SceneView, Viewport, device::GpuContext};
+use std::sync::mpsc;
+use worldrunner_render_scene::{SceneView, Viewport, compositor::RouteHandle, device::GpuContext};
 
 pub(super) struct RendererParts {
     pub(super) execution: target::Execution,
     #[cfg(all(test, target_os = "linux"))]
     pub(super) instance: wgpu::Instance,
-    pub(super) window: Option<Arc<Window>>,
     pub(super) context: GpuContext,
     pub(super) presentation: Presentation,
     pub(super) resident: Resident,
@@ -24,7 +22,6 @@ impl Renderer {
             execution: parts.execution,
             #[cfg(all(test, target_os = "linux"))]
             instance: parts.instance,
-            window: parts.window,
             context: parts.context,
             presentation: parts.presentation,
             resident: parts.resident,
@@ -37,6 +34,8 @@ impl Renderer {
             first_drawable_capture: None,
             first_drawable_pending: None,
             light_capture: super::light_diagnostics::LightCaptures::default(),
+            #[cfg(test)]
+            test_hooks: super::retained::test_hooks::RenderHooks::default(),
         };
         renderer.check_errors()?;
         Ok(renderer)
@@ -67,6 +66,7 @@ pub(super) fn surface_presentation(
     policy: worldrunner_render_gpu::surface::SurfacePolicy,
     sizes: [Viewport; 2],
     resolved: &Resolved<'_>,
+    route: Option<RouteHandle>,
 ) -> Result<Presentation, ViewerError> {
     configured_presentation(
         context,
@@ -74,13 +74,16 @@ pub(super) fn surface_presentation(
         sizes,
         resolved.profile,
         resolved.scene.effects(),
-        &crate::presentation::PresentationPolicy {
-            receiver_gradients: crate::presentation::receiver_reservation(resolved.shadows),
-            budget: resolved.startup.presentation_budget,
-            capture_pool: crate::CapturePoolPolicy::Fixed(resolved.startup.capture_pool),
-            recipes: resolved.startup.recipes,
-            game: resolved.startup.game.clone(),
-        },
+        (
+            &crate::presentation::PresentationPolicy {
+                receiver_gradients: crate::presentation::receiver_reservation(resolved.shadows),
+                budget: resolved.startup.presentation_budget,
+                capture_pool: crate::CapturePoolPolicy::Fixed(resolved.startup.capture_pool),
+                recipes: resolved.startup.recipes,
+                game: resolved.startup.game.clone(),
+            },
+            route,
+        ),
     )
 }
 
@@ -90,7 +93,13 @@ pub(super) fn configured_presentation(
     sizes: [Viewport; 2],
     profile: crate::FrameProfile,
     effects: Option<&worldrunner_render_plan::SceneEffects>,
-    policy: &crate::presentation::PresentationPolicy,
+    (policy, route): (
+        &crate::presentation::PresentationPolicy,
+        Option<RouteHandle>,
+    ),
 ) -> Result<Presentation, ViewerError> {
-    Presentation::new(context, format, sizes, profile, effects, policy)
+    let plan = crate::presentation::PresentationPlan::new(
+        context, format, sizes, profile, effects, policy, false,
+    )?;
+    Presentation::from_plan(context, plan, sizes[0], policy, route)
 }

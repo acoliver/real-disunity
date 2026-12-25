@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use worldrunner_render_program::unity::offscreen::ViewCounts;
 
+use super::report::Reclaimed;
+
 /// The time a flush or frame spent in each of its steps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Phases {
@@ -95,6 +97,8 @@ pub struct WorkTrace {
     /// Bytes the runtime held before and after.
     pub live_before: u64,
     pub live_after: u64,
+    /// What the work gave back to make room, and what it uploaded again after giving back.
+    pub reclaimed: Reclaimed,
     pub phases: Phases,
     /// Why the work was refused, if it was.
     pub error: Option<String>,
@@ -132,6 +136,7 @@ impl WorkTrace {
             self.phases.probes,
             self.phases.planner_line(),
         );
+        write!(line, ", {}", self.reclaimed.line()).ok();
         if let Some(error) = &self.error {
             write!(line, ", refused: {error}").ok();
         }

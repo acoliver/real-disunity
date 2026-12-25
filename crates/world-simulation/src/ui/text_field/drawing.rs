@@ -164,22 +164,7 @@ impl UiTextField {
                 context.style.caret,
             ));
         }
-        plan.graphics.push(UiGraphicContribution {
-            hierarchy_order: rect.hierarchy_order,
-            clip_rect: clip,
-            link: None,
-            graphic: UiGraphic {
-                object: rect.object,
-                canvas: rect.canvas,
-                overlay: true,
-                sorting_layer: rect.sorting_layer,
-                sorting_order: rect.sorting_order,
-                texture: None,
-                material: None,
-                quads,
-                triangles: Vec::new(),
-            },
-        });
+        plan.graphics.push(field_graphic(rect, clip, quads));
         plan.texts.push(text);
         Ok(())
     }
@@ -206,6 +191,31 @@ fn field_clip(
     let max = max.as_uvec2();
     Ok([min.x, min.y, max.x - min.x, max.y - min.y])
 }
+
+fn field_graphic(
+    rect: &RectLayout,
+    clip: [u32; 4],
+    quads: Vec<UiGraphicQuad>,
+) -> UiGraphicContribution {
+    UiGraphicContribution {
+        hierarchy_order: rect.hierarchy_order,
+        clip_rect: clip,
+        link: None,
+        graphic: UiGraphic {
+            object: rect.object,
+            canvas: rect.canvas,
+            overlay: true,
+            sorting_layer: rect.sorting_layer,
+            sorting_order: rect.sorting_order,
+            sort_key: crate::DrawSortKey::ungrouped(rect.sorting_layer, rect.sorting_order),
+            texture: None,
+            material: None,
+            quads,
+            triangles: Vec::new(),
+        },
+    }
+}
+
 fn quad(rect: &RectLayout, x: [f32; 2], color: [f32; 4]) -> UiGraphicQuad {
     let min = Vec2::new(x[0], 0.) - rect.pivot * rect.size;
     let max = Vec2::new(x[1], rect.size.y) - rect.pivot * rect.size;
@@ -213,7 +223,7 @@ fn quad(rect: &RectLayout, x: [f32; 2], color: [f32; 4]) -> UiGraphicQuad {
         corners: [min, Vec2::new(max.x, min.y), max, Vec2::new(min.x, max.y)]
             .map(|p| rect.drawn_point(p.extend(0.)).to_array()),
         uv_rect: [0., 0., 1., 1.],
-        color,
+        colors: [color; 4],
         extra_uv: [UiExtraUv::default(); 4],
     }
 }

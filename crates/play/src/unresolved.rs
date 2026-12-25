@@ -1,5 +1,8 @@
 //! Sprites whose texture the frame cannot draw.
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use worldrunner_render_plan::SceneTexture;
 use worldrunner_world_simulation::presentation::extraction::WorldRenderPlan;
@@ -19,7 +22,7 @@ impl UnresolvedTextures {
     pub fn drop_unresolved(
         &mut self,
         plan: &mut WorldRenderPlan,
-        supplied: &BTreeMap<u64, SceneTexture>,
+        supplied: &BTreeMap<u64, Arc<SceneTexture>>,
     ) -> Vec<u64> {
         let textures = &plan.textures;
         let mut missing = BTreeSet::new();
@@ -43,7 +46,7 @@ impl UnresolvedTextures {
 #[cfg(test)]
 mod tests {
     use super::UnresolvedTextures;
-    use std::collections::BTreeMap;
+    use std::{collections::BTreeMap, sync::Arc};
     use worldrunner_render_plan::{SceneTexture, TexelFormat, TextureColorSpace};
     use worldrunner_world_simulation::presentation::{
         CoverageTexture, SpriteLighting,
@@ -60,6 +63,7 @@ mod tests {
             texture,
             sorting_layer: 0,
             sorting_order: 0,
+            sort_key: worldrunner_world_simulation::DrawSortKey::ungrouped(0, 0),
         }
     }
 
@@ -80,7 +84,7 @@ mod tests {
     }
 
     /// Supplied sprite textures holding identity 2.
-    fn supplied() -> BTreeMap<u64, SceneTexture> {
+    fn supplied() -> BTreeMap<u64, Arc<SceneTexture>> {
         let one = SceneTexture::Texels {
             format: TexelFormat::Rgba8Unorm,
             color_space: TextureColorSpace::Srgb,
@@ -89,7 +93,7 @@ mod tests {
             mips: 1,
             bytes: Box::new([255; 4]),
         };
-        BTreeMap::from([(2, one)])
+        BTreeMap::from([(2, Arc::new(one))])
     }
 
     #[test]

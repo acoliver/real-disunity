@@ -28,6 +28,9 @@ pub enum ConfigurationError<E> {
     ForeignDevice,
     #[error("replacement allocation failed: {0}")]
     Allocation(E),
+    /// The device cannot hold the new generation beside what is live and reserved.
+    #[error(transparent)]
+    Memory(#[from] crate::census::MemoryRefusal),
     #[error(transparent)]
     Submission(#[from] SubmitError),
 }
@@ -70,16 +73,16 @@ struct Allocation {
 #[derive(Clone, Debug, Default)]
 pub struct AllocationSet(Vec<Allocation>);
 impl AllocationSet {
-    pub fn texture(
-        &mut self,
+    fn texture_allocation(
         name: &'static str,
         extent: [u32; 3],
         format: wgpu::TextureFormat,
         mip_samples: [u32; 2],
         count: u32,
-    ) {
+        backing: u64,
+    ) -> Allocation {
         let [mips, samples] = mip_samples;
-        self.0.push(Allocation {
+        Allocation {
             name,
             storage: Storage::Texture {
                 extent,
@@ -88,9 +91,21 @@ impl AllocationSet {
                 samples,
             },
             count,
-            shared: false,
-            backing: 0,
-        });
+            shared: true,
+            backing,
+        }
+    }
+    pub fn texture(
+        &mut self,
+        name: &'static str,
+        extent: [u32; 3],
+        format: wgpu::TextureFormat,
+        mip_samples: [u32; 2],
+        count: u32,
+    ) {
+        let mut allocation = Self::texture_allocation(name, extent, format, mip_samples, count, 0);
+        allocation.shared = false;
+        self.0.push(allocation);
     }
     /// Declares a 3D texture of `extent` (width, height, depth) with `mips` levels.
     pub fn volume(
@@ -121,8 +136,14 @@ impl AllocationSet {
         mip_samples: [u32; 2],
         count: u32,
     ) {
-        self.texture(name, extent, format, mip_samples, count);
-        self.0.last_mut().unwrap().shared = true;
+        self.0.push(Self::texture_allocation(
+            name,
+            extent,
+            format,
+            mip_samples,
+            count,
+            0,
+        ));
     }
     pub fn buffer(&mut self, name: &'static str, bytes: u64, count: u32) {
         self.0.push(Allocation {
@@ -146,8 +167,14 @@ impl AllocationSet {
         format: wgpu::TextureFormat,
         mip_samples: [u32; 2],
     ) {
-        self.shared_texture(name, extent, format, mip_samples, 1);
-        self.0.last_mut().unwrap().backing = backing;
+        self.0.push(Self::texture_allocation(
+            name,
+            extent,
+            format,
+            mip_samples,
+            1,
+            backing,
+        ));
     }
     pub fn shared_buffer(&mut self, name: &'static str, bytes: u64, count: u32) {
         self.0.push(Allocation {
@@ -179,8 +206,13 @@ impl AllocationSet {
     /// Declares one host-owned CPU reservation retained across generations, charged at the
     /// largest capacity until any larger retired generation has completed.
     pub fn shared_cpu(&mut self, name: &'static str, bytes: u64) {
-        self.cpu(name, bytes);
-        self.0.last_mut().unwrap().shared = true;
+        self.0.push(Allocation {
+            name,
+            storage: Storage::Cpu(bytes),
+            count: 1,
+            shared: true,
+            backing: 0,
+        });
     }
     /// Declares `bytes` of GPU storage that its owner creates outside the set's rules (a
     /// texture of any extent or format, for example) and has already checked against the
@@ -440,6 +472,7 @@ pub struct Configuration<T> {
     authority: SubmissionAuthority,
     reservations: Vec<std::sync::Weak<AllocationSet>>,
     census: Option<Counted>,
+    owner: &'static str,
 }
 impl<T> Configuration<T> {
     /// `policy` is a fixed [`AllocationBudget`] or a policy that resolves one from the
@@ -466,7 +499,14 @@ impl<T> Configuration<T> {
             policy,
             authority: authority.clone(),
             census: None,
+            owner: "renderer generation",
         })
+    }
+    /// Names what this configuration holds in a refusal of the device's memory.
+    #[must_use]
+    pub fn owned_by(mut self, owner: &'static str) -> Self {
+        self.owner = owner;
+        self
     }
     /// Counts the GPU bytes of the current and retired generations' admitted allocation sets
     /// in the authority's census under `class`, until each generation retires. Reservations
@@ -475,10 +515,31 @@ impl<T> Configuration<T> {
     pub fn counted(mut self, class: crate::census::ResourceClass, limits: &wgpu::Limits) -> Self {
         self.census = Some(Counted {
             limits: limits.clone(),
-            entry: self.authority.census().track(class, 0),
+            entry: self.authority.census().count_named(class, self.owner, 0),
         });
         self.recount();
         self
+    }
+    /// Holds the device memory of a generation about to be built, while it is built, for a
+    /// counted configuration; an uncounted one only checks that it fits.
+    fn reserve_generation(
+        &self,
+        allocations: &AllocationSet,
+        limits: &wgpu::Limits,
+    ) -> Result<Option<crate::census::Reservation>, crate::census::MemoryRefusal> {
+        let bytes = gpu_total([allocations], limits).unwrap_or(u64::MAX);
+        let census = self.authority.census();
+        let Some(counted) = &self.census else {
+            census.admits(
+                crate::census::ResourceClass::RenderTarget,
+                self.owner,
+                bytes,
+            )?;
+            return Ok(None);
+        };
+        census
+            .reserve(counted.entry.class(), self.owner, bytes)
+            .map(Some)
     }
     fn recount(&mut self) {
         let Some(counted) = &self.census else {
@@ -488,7 +549,10 @@ impl<T> Configuration<T> {
             .chain(self.retired.iter().map(|old| &old.allocations));
         // Admission already validated every set, so a size error cannot occur here.
         let bytes = gpu_total(sets, &counted.limits).unwrap_or(0);
-        let entry = self.authority.census().track(counted.entry.class(), bytes);
+        let entry = self
+            .authority
+            .census()
+            .count_named(counted.entry.class(), self.owner, bytes);
         if let Some(counted) = &mut self.census {
             counted.entry = entry;
         }
@@ -591,6 +655,8 @@ impl<T> Configuration<T> {
         .map_err(ConfigurationError::Invalid)?;
         let policy = policy.unwrap_or(self.policy);
         let budget = policy.resolve(required)?;
+        // Built while the live generation still holds its storage, so the device must hold both.
+        let _reserved = self.reserve_generation(&allocations, limits)?;
         let replacement = allocate();
         self.authority.check_device()?;
         let replacement = replacement.map_err(ConfigurationError::Allocation)?;

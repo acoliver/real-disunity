@@ -93,7 +93,7 @@ fn base(
     );
     frame.render_textures = vec![texture(10, [4, 4])];
     frame.renderers.get_mut(&RendererId(1)).unwrap().per_draw =
-        layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]);
+        std::sync::Arc::new(layer(&[("_Place", [1.0, 1.0, 0.0, 0.0])]));
     let bytes = vec![0; (size[0] * size[1] * 4) as usize];
     rig.state
         .set_texture(&mut rig.runtime, &source(7, size, bytes))

@@ -1,11 +1,13 @@
 use super::{STAMP_RESERVATION, record_schedule};
 use crate::contracts::{CompiledOperations, RasterId, ResourceRegistry, TypedOperation, TypedWork};
 use crate::{
-    AttachmentDeclaration, AttachmentLoad, AttachmentView, AuthoredEntry, CopyOutput, FrameConfig,
-    FrameEntries, FrameError, FramePlan, PassDeclaration, PassEntry, PassId, PassSlot, PassTimer,
-    PostChain, ProgramImports, ProgramSegment, ResourceRef, Resources, SceneDepth, StageId,
+    AttachmentDeclaration, AttachmentLoad, AttachmentView, AuthoredEntry, BorrowedFeature,
+    CopyOutput, DrawContext, DrawRecord, DrawRecords, FrameConfig, FrameEntries, FrameError,
+    FramePlan, PassDeclaration, PassEntry, PassId, PassSlot, PassTimer, PostChain, PrepareContext,
+    PreparedFeature, ProgramImports, ProgramSegment, ResourceRef, Resources, SceneDepth, StageId,
     TimingMode,
 };
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
@@ -323,4 +325,221 @@ fn identity_errors_keep_slot_rules_and_authored_order() {
         mixed(&[AuthoredEntry::Feature(&bad_slot)]),
         Err(FrameError::AttachmentContract(bad_slot.entry()))
     );
+}
+
+mod replayed_lists {
+    use super::*;
+    use crate::contracts::encode_stats::{self, EncodeStats};
+    use crate::operations_draw_test_support::Rig;
+    use std::time::{Duration, Instant};
+
+    const LISTS: u32 = 500;
+    const DRAWS: usize = 4;
+
+    fn rig() -> (Rig, wgpu::Queue) {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        (Rig::with_device(device.clone(), queue.clone()), queue)
+    }
+
+    /// Admits a packet of draw lists once, then encodes its schedule through the chain once per
+    /// update.
+    #[test]
+    fn program_lists_are_validated_once_and_replayed_as_bundles_on_the_chain_path() {
+        let (mut rig, queue) = rig();
+        let authority = crate::test_authority(&queue);
+        let mut chain = PostChain::new(
+            &rig.device,
+            FrameConfig::new([4, 4], FORMAT, 1),
+            Resources::default(),
+            CopyOutput::new(&rig.device, FORMAT),
+            SceneDepth::Independent,
+        )
+        .unwrap();
+        let operations = rig.chain(8, DRAWS);
+        let packet = rig
+            .registry
+            .compile_operations(&rig.device, operations)
+            .unwrap();
+        let plan = FramePlan {
+            entries: FrameEntries::ProgramThenFeatures {
+                packet: &packet,
+                registry: &rig.registry,
+                passes: &[],
+            },
+            views: &[],
+            requested: &[],
+        };
+        let mut updates = Vec::new();
+        for _ in 0..3 {
+            let mut encoder = authority.begin(&rig.device).unwrap();
+            encode_stats::take();
+            chain
+                .encode_geometry(&rig.device, &mut encoder, &plan, &mut [])
+                .unwrap();
+            updates.push(encode_stats::take());
+            encoder.finish().cancel();
+        }
+        assert_eq!(
+            updates,
+            [
+                EncodeStats {
+                    draws_recorded: 8 * DRAWS,
+                    passes_begun: 8,
+                    ..EncodeStats::default()
+                },
+                EncodeStats {
+                    bundles_built: 8,
+                    bundles_executed: 8,
+                    passes_begun: 8,
+                    ..EncodeStats::default()
+                },
+                EncodeStats {
+                    bundles_executed: 8,
+                    passes_begun: 8,
+                    ..EncodeStats::default()
+                },
+            ],
+            "nothing is validated at encode, and from the second update the lists replay bundles"
+        );
+    }
+
+    fn average(total: Duration) -> Duration {
+        total / LISTS
+    }
+
+    /// Prints where the time of 500 lists of four draws goes. Run with
+    /// `cargo test -p worldrunner-render-post phase_split -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "prints timings"]
+    fn phase_split_of_500_lists_of_four_draws() {
+        let (mut rig, queue) = rig();
+        let authority = crate::test_authority(&queue);
+        let operations = rig.chain(LISTS, DRAWS);
+        encode_stats::take();
+        let started = Instant::now();
+        let packet = rig
+            .registry
+            .compile_operations(&rig.device, operations)
+            .unwrap();
+        let validate = started.elapsed();
+        println!("admit counts: {:?}", encode_stats::take());
+        for round in 1..=3 {
+            let schedule = FrameEntries::ProgramThenFeatures {
+                packet: &packet,
+                registry: &rig.registry,
+                passes: &[],
+            };
+            let started = Instant::now();
+            let raster = crate::contracts::stock::compile_entries(
+                &rig.device,
+                crate::chain::Checks::Contract,
+                &schedule.project(),
+                &[],
+                &[],
+                &mut rig.registry.clone(),
+            )
+            .unwrap();
+            let compile = started.elapsed();
+            let counts = encode_stats::take();
+            let mut encoder = authority.begin(&rig.device).unwrap();
+            let started = Instant::now();
+            raster.preflight_programs(schedule, &encoder).unwrap();
+            let preflight = started.elapsed();
+            let started = Instant::now();
+            record_schedule(schedule, &raster, &mut encoder, &[], None, |_, _, _, _| {
+                unreachable!("programs only")
+            })
+            .unwrap();
+            let record = started.elapsed();
+            encoder.finish().cancel();
+            println!(
+                "round {round}: validate {validate:?} ({:?}/list), compile_entries {compile:?} ({:?}/list), \
+                 preflight {preflight:?} ({:?}/list), record {record:?} ({:?}/list)\n  \
+                 compile counts {counts:?}\n  record counts {:?}",
+                average(validate),
+                average(compile),
+                average(preflight),
+                average(record),
+                encode_stats::take(),
+            );
+        }
+    }
+}
+
+/// A feature whose draws return `failure`, or nothing to report, and that counts its calls.
+#[derive(Default)]
+struct CountedDraw {
+    failure: Option<FrameError>,
+    draws: AtomicUsize,
+    finishes: AtomicUsize,
+}
+
+impl PreparedFeature for CountedDraw {
+    fn prepare(&mut self, _: &mut PrepareContext<'_>) -> Result<(), FrameError> {
+        Ok(())
+    }
+    fn draw(&self, _: &DrawContext, _: &mut wgpu::RenderPass<'_>) -> DrawRecord {
+        self.draws.fetch_add(1, Ordering::SeqCst);
+        self.failure
+            .clone()
+            .map_or_else(DrawRecord::none, DrawRecord::failed)
+    }
+    fn finish_draws(&mut self, _: &mut PrepareContext<'_>, _: DrawRecords) {
+        self.finishes.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// `prepared` drawing in opaque entry `occurrence`.
+fn drawing_in_opaque(occurrence: u32, prepared: &mut CountedDraw) -> BorrowedFeature<'_> {
+    BorrowedFeature {
+        declaration: crate::FeatureDeclaration {
+            passes: vec![crate::FeaturePass::nth(PassSlot::Opaque, occurrence)],
+            effects: Vec::new(),
+        },
+        prepared,
+    }
+}
+
+#[test]
+fn failed_second_feature_draw_returns_its_error_before_finish_draws() {
+    let (device, queue) = noop();
+    let (first, first_view) = feature(&device, "failure-first", 0);
+    let (second, second_view) = feature(&device, "failure-second", 1);
+    let passes = [first, second];
+    let views = [first_view, second_view];
+    let expected = FrameError::UnsupportedEffect("second raster draw failed");
+    let mut successful = CountedDraw::default();
+    let mut failing = CountedDraw {
+        failure: Some(expected.clone()),
+        ..CountedDraw::default()
+    };
+    let mut borrowed = [
+        drawing_in_opaque(0, &mut successful),
+        drawing_in_opaque(1, &mut failing),
+    ];
+    let mut chain = PostChain::new(
+        &device,
+        FrameConfig::new([4, 4], FORMAT, 1),
+        Resources::default(),
+        CopyOutput::new(&device, FORMAT),
+        SceneDepth::Independent,
+    )
+    .unwrap();
+    let authority = crate::test_authority(&queue);
+    let mut encoder = authority.begin(&device).unwrap();
+    let result = chain.encode_geometry(
+        &device,
+        &mut encoder,
+        &FramePlan {
+            entries: FrameEntries::Declared(&passes),
+            views: &views,
+            requested: &[],
+        },
+        &mut borrowed,
+    );
+    assert_eq!(result, Err(expected));
+    assert_eq!(failing.draws.load(Ordering::SeqCst), 1);
+    assert_eq!(failing.finishes.load(Ordering::SeqCst), 0);
+    assert_eq!(successful.draws.load(Ordering::SeqCst), 1);
+    assert_eq!(successful.finishes.load(Ordering::SeqCst), 0);
 }

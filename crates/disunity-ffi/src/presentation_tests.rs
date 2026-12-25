@@ -203,6 +203,7 @@ fn quad_with(
         texture,
         sorting_layer: 0,
         sorting_order: 0,
+        sort_key: worldrunner_world_simulation::DrawSortKey::ungrouped(0, 0),
     }
 }
 
@@ -327,6 +328,19 @@ mod mesh_objects {
     }
 
     #[test]
+    fn rereading_unchanged_rows_shares_their_slot_storage() {
+        let world = world_with_mesh_object();
+        prepare(world);
+        let first = prepared_mesh_objects(world, 1).unwrap();
+        let second = prepared_mesh_objects(world, 1).unwrap();
+        assert!(!first[0].slots.is_empty());
+        assert!(
+            std::ptr::eq(first[0].slots.as_ptr(), second[0].slots.as_ptr()),
+            "a read of an unchanged row copies no slots"
+        );
+    }
+
+    #[test]
     fn one_read_preserves_prepared_mesh_order_slots_and_edits() {
         use crate::store::STORE_LOCKS;
         use worldrunner_world_simulation::DrawnMaterial;
@@ -343,10 +357,13 @@ mod mesh_objects {
             let other = session.native.create_object(ObjectDesc::default()).unwrap();
             session.objects.insert(3, other);
             let mut row = session.mesh_objects[0].as_ref().clone();
-            std::sync::Arc::make_mut(&mut session.mesh_objects[0]).slots[1] = tint;
+            let edited = std::sync::Arc::make_mut(&mut session.mesh_objects[0]);
+            let mut slots = edited.slots.to_vec();
+            slots[1] = tint;
+            edited.slots = slots.into();
             row.object = other;
             row.local_to_world[12] = -4.;
-            row.slots.clear();
+            row.slots = std::sync::Arc::from([]);
             let matrices = (session.mesh_objects[0].local_to_world, row.local_to_world);
             session.mesh_objects.push(std::sync::Arc::new(row));
             matrices
@@ -360,7 +377,7 @@ mod mesh_objects {
             (rows[0].local_to_world, rows[1].local_to_world),
             (first, second)
         );
-        assert_eq!(rows[0].slots, [DrawnMaterial::default(), tint]);
+        assert_eq!(*rows[0].slots, [DrawnMaterial::default(), tint]);
         assert!(rows[1].slots.is_empty());
         assert_eq!(prepared_mesh_objects(world, 1).unwrap(), rows[..1]);
         let error = prepared_mesh_objects(world, 3).unwrap_err();
@@ -369,7 +386,7 @@ mod mesh_objects {
         assert_eq!(crate::store::last_error(world).unwrap(), Some(message));
         prepare(world);
         let fresh = prepared_mesh_objects(world, 1).unwrap();
-        assert_eq!(fresh[0].slots, [DrawnMaterial::default(); 2]);
+        assert_eq!(*fresh[0].slots, [DrawnMaterial::default(); 2]);
         assert_eq!(rows[0].slots[1], tint);
         let before = STORE_LOCKS.get();
         assert!(prepared_mesh_objects(world, 0).unwrap().is_empty());

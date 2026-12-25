@@ -52,6 +52,9 @@ impl SceneGpu {
             .collect();
         for (pipeline, mesh, material) in keys {
             for (level, slots) in self.mesh_selection[mesh].material_slots.iter().enumerate() {
+                if self.meshes[mesh].lods[level].declared.is_some() {
+                    continue;
+                }
                 let geometry = self.meshes[mesh].lods[level].layout;
                 let pairs: Vec<_> = slots.as_ref().map_or_else(
                     || vec![(pipeline, material)],
@@ -88,12 +91,21 @@ impl SceneGpu {
             .instances
             .contour_members
             .values()
-            .map(|&id| (id, context.contour_group(id)))
+            .map(|&id| {
+                (
+                    id,
+                    context.contour_group(id, self.objects.authority().census()),
+                )
+            })
             .collect();
         Ok(ContourDraw { context, groups })
     }
 
-    pub(crate) fn draw_contours<P: PassCommands + ?Sized>(&self, pass: &mut P, draw: &ContourDraw) {
+    pub(crate) fn draw_contours<P: PassCommands + ?Sized>(
+        &self,
+        pass: &mut P,
+        draw: &ContourDraw,
+    ) -> Result<(), FrameError> {
         let frame = self.drawing_uniform();
         let selection = self.select_objects(None, &frame);
         let mut drawn = super::ObjectDraws::new(super::ObjectRecording::Ranged);
@@ -110,10 +122,12 @@ impl SceneGpu {
                 );
                 // The camera's compacted instance indices do not address original skin streams.
                 self.record_lod_range::<true>(&mut sink, &selected, &mut drawn);
-                sink.finish();
+                let result = sink.finish();
                 self.sink_scratch.give(scratch);
+                result.map_err(super::object_runtime::recording_error("contour IDs"))?;
             }
         }
+        Ok(())
     }
 }
 

@@ -48,6 +48,7 @@
 //! [`GamePlace`]: worldrunner_render_post::GamePlace
 //! [`GamePlace::AfterOpaqueSnapshots`]: worldrunner_render_post::GamePlace::AfterOpaqueSnapshots
 //! [`GamePlace::BeforePost`]: worldrunner_render_post::GamePlace::BeforePost
+mod box_copy;
 mod camera;
 mod compute;
 mod declared_textures;
@@ -55,6 +56,7 @@ mod declared_textures;
 mod declaring;
 mod engine;
 mod environment;
+mod external;
 mod frame_start;
 mod lent;
 mod level_import;
@@ -62,6 +64,7 @@ mod occlusion;
 mod pass_target;
 mod plan;
 mod plan_memo;
+mod prepared_draw;
 mod registry;
 mod replacement;
 mod resources;
@@ -73,6 +76,11 @@ mod snapshots;
 mod targets;
 mod terrain;
 
+pub use box_copy::OpaqueBoxCopy;
+pub use box_copy::box_mean;
+pub use box_copy::device_depth_filterable;
+pub use box_copy::output_extent;
+pub use box_copy::replicated_grid;
 pub use camera::FrameCamera;
 pub use camera::FrameCameraHandle;
 pub use compute::GameComputeSpec;
@@ -104,10 +112,17 @@ pub use plan::GamePassSpec;
 pub(crate) use plan::place_after_prepass;
 pub use plan::prepass_writes_frame_depth;
 pub(crate) use plan::reconcile_loads;
+pub use prepared_draw::GameDraw;
+pub use prepared_draw::GameDrawGeometry;
+pub use prepared_draw::IndexDeclaration;
+pub use prepared_draw::IndexedGeometry;
+pub use prepared_draw::ReadyDraw;
+pub use prepared_draw::VertexInputDeclaration;
 pub use registry::GameBuild;
 pub use registry::GameFeatureFactory;
 pub use registry::GamePasses;
 pub(crate) use registry::Installed;
+pub use registry::RouteHandle;
 pub use replacement::StockReplacement;
 pub use resources::GameBlockDestination;
 pub use resources::GameBuffer;
@@ -135,6 +150,7 @@ pub use scene_textures::FrameSceneTextureError;
 pub use scene_textures::FrameSceneTextures;
 pub use scene_textures::FrameSceneTexturesHandle;
 pub use scene_textures::FrameWaterNormalError;
+pub use scene_textures::SceneViewCache;
 pub use shadows::CascadeSelection;
 pub use shadows::FrameShadowHandle;
 pub use shadows::FrameShadows;
@@ -157,18 +173,30 @@ pub use terrain::FrameTerrainHandle;
 pub(crate) use terrain::probe as terrain_probe;
 
 impl super::FrameRenderer {
+    /// The frame's ambient occlusion and specular environment, when the renderer has them.
+    pub(crate) fn lighting_inputs(
+        &self,
+    ) -> (
+        Option<super::FrameOcclusion>,
+        Option<super::FrameEnvironment>,
+    ) {
+        (
+            self.ssao
+                .as_ref()
+                .map(|metadata| metadata.passes.lend_occlusion()),
+            self.lend_environment(),
+        )
+    }
+
     /// Lends the frame's ambient occlusion and specular environment to the game's features,
     /// when the renderer has any. Every route calls it as it begins encoding the frame.
     pub(crate) fn publish_game_inputs(&self) {
         if self.game.features == 0 {
             return;
         }
-        self.game.occlusion.publish(
-            self.ssao
-                .as_ref()
-                .map(|metadata| metadata.passes.lend_occlusion()),
-        );
-        self.game.environment.publish(self.lend_environment());
+        let (occlusion, environment) = self.lighting_inputs();
+        self.game.occlusion.publish(occlusion);
+        self.game.environment.publish(environment);
     }
 
     /// Records the block transfers and readbacks the game's features asked of their resources
@@ -199,5 +227,7 @@ mod inputs_tests;
 mod plan_memo_frame_tests;
 #[cfg(test)]
 mod plan_memo_tests;
+#[cfg(test)]
+mod route_targets_tests;
 #[cfg(test)]
 mod tests;

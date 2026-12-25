@@ -5,7 +5,7 @@ use crate::presentation::SpriteLighting;
 use crate::presentation::extraction::{
     ScreenCamera, SpriteQuad, WorldRenderPlan, camera_admits, ui_corners,
 };
-use crate::ui::clip::{CanvasClip, Clipped};
+use crate::ui::clip::{CanvasClip, ClipQuad};
 use crate::ui::group::{effective_alpha, groups_by_object};
 use crate::ui::tint::{channel, modulate, unit};
 use crate::ui::{CanvasRenderer, RectLayout, UiLayout, UiMaterial, UiTexture};
@@ -17,8 +17,9 @@ pub struct UiGraphicQuad {
     pub corners: [[f32; 3]; 4],
     /// As `SpriteQuad::uv_rect`.
     pub uv_rect: [f32; 4],
-    /// The renderer's colour times the quad's vertex colour times the inherited alpha.
-    pub color: [f32; 4],
+    /// The renderer's colour times each vertex colour times the inherited alpha, in the
+    /// order of `corners`.
+    pub colors: [[f32; 4]; 4],
     /// The extra texture coordinates of each corner, in the order of `corners`.
     pub extra_uv: [super::UiExtraUv; 4],
 }
@@ -31,6 +32,7 @@ pub struct UiGraphic {
     pub overlay: bool,
     pub sorting_layer: i32,
     pub sorting_order: i32,
+    pub sort_key: crate::DrawSortKey,
     /// The texture the quads sample, or none for plain colour. A `Target` is kept when the world
     /// no longer holds it; the player decides what a missing render texture draws.
     pub texture: Option<UiTexture>,
@@ -115,7 +117,18 @@ pub(super) fn extract_graphic<'a>(
         .clip_rect
         .and_then(|clip| CanvasClip::new(clip, root_rect(rect.canvas)?.local_to_world));
     let material = UiMaterial::of(world, renderer.world_material);
-    Ok(graphic(renderer, rect, (overlay, alpha, clip), material))
+    let sort_key = if overlay {
+        crate::DrawSortKey::ungrouped(rect.sorting_layer, rect.sorting_order)
+    } else {
+        world.draw_sort_key(component.object, rect.sorting_layer, rect.sorting_order)?
+    };
+    Ok(graphic(
+        renderer,
+        rect,
+        (overlay, alpha, clip),
+        material,
+        sort_key,
+    ))
 }
 
 fn graphic(
@@ -123,6 +136,7 @@ fn graphic(
     rect: &RectLayout,
     (overlay, alpha, clip): (bool, f32, Option<CanvasClip>),
     material: Option<UiMaterial>,
+    sort_key: crate::DrawSortKey,
 ) -> Option<UiGraphic> {
     let found = renderer.geometry.as_ref()?.quads();
     let tint = [
@@ -135,21 +149,23 @@ fn graphic(
         .quads
         .iter()
         .filter_map(|quad| {
-            let world = quad
-                .positions
-                .map(|p| rect.local_to_world.transform_point3(glam::Vec3::from(p)));
-            let (world, uv_rect, extra_uv) = match clip.map_or(Clipped::Whole, |c| {
-                c.clip(world, quad.uv_rect, quad.extra_uv)
-            }) {
-                Clipped::Whole => (world, quad.uv_rect, quad.extra_uv),
-                Clipped::Outside => return None,
-                Clipped::Cut(world, uv_rect, extra_uv) => (world, uv_rect, extra_uv),
+            let whole = ClipQuad {
+                world: quad
+                    .positions
+                    .map(|p| rect.local_to_world.transform_point3(glam::Vec3::from(p))),
+                uv_rect: quad.uv_rect,
+                extra_uv: quad.extra_uv,
+                colors: quad.colors,
+            };
+            let drawn = match clip {
+                Some(clip) => clip.clip(whole)?,
+                None => whole,
             };
             Some(UiGraphicQuad {
-                corners: world.map(|p| rect.drawn_world_point(p).to_array()),
-                uv_rect,
-                color: modulate(tint, quad.color),
-                extra_uv,
+                corners: drawn.world.map(|p| rect.drawn_world_point(p).to_array()),
+                uv_rect: drawn.uv_rect,
+                colors: drawn.colors.map(|color| modulate(tint, color)),
+                extra_uv: drawn.extra_uv,
             })
         })
         .collect();
@@ -159,6 +175,7 @@ fn graphic(
         overlay,
         sorting_layer: rect.sorting_layer,
         sorting_order: rect.sorting_order,
+        sort_key,
         texture: renderer.graphic_texture,
         material,
         quads,
@@ -245,7 +262,7 @@ pub fn append_graphics<'a>(
         let triangles = graphic.triangles.iter().map(|&[a, b, c]| UiGraphicQuad {
             corners: [a.position, b.position, c.position, c.position],
             uv_rect: [a.uv[0], 1. - c.uv[1], c.uv[0], 1. - a.uv[1]],
-            color: a.color,
+            colors: [a.color, b.color, c.color, c.color],
             extra_uv: [a.extra_uv, b.extra_uv, c.extra_uv, c.extra_uv],
         });
         for quad in graphic.quads.iter().copied().chain(triangles) {
@@ -254,14 +271,15 @@ pub fn append_graphics<'a>(
                 overlay: graphic.overlay,
                 corners: ui_corners(plan.camera.as_ref(), quad.corners, graphic.overlay)?,
                 uv_rect: quad.uv_rect,
-                color: quad.color,
+                color: quad.colors[0],
                 texture,
                 sorting_layer: graphic.sorting_layer,
                 sorting_order: graphic.sorting_order,
+                sort_key: graphic.sort_key.clone(),
             });
         }
     }
     plan.quads
-        .sort_by_key(|q| (q.overlay, q.sorting_layer, q.sorting_order));
+        .sort_by(|a, b| (a.overlay, &a.sort_key).cmp(&(b.overlay, &b.sort_key)));
     Ok(())
 }

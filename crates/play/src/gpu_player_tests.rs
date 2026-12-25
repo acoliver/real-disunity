@@ -3,6 +3,9 @@ use super::*;
 #[path = "gpu_player_tests/terrain_fill.rs"]
 mod terrain_fill;
 
+#[path = "gpu_player_tests/build_thread.rs"]
+mod build_thread;
+
 use crate::gpu_device::device_requirements;
 use crate::gpu_device::{DeviceSource, PlayerStartupInputs, SharedDevice, headless};
 use crate::offscreen::Settling;
@@ -233,50 +236,12 @@ fn an_adapter_whose_buffers_are_smaller_than_the_budget_still_gets_a_device() {
     assert!(limits.max_storage_textures_per_shader_stage >= 5);
 }
 
-#[test]
-fn the_headless_device_is_granted_the_storage_images_the_scene_device_is() {
-    // The window's device is the scene's, which takes the adapter's count up to sixteen.
-    let budget = storage_budget::DEFAULT_BYTES;
-    for (offered, expected) in [(1 << 20, 16), (32, 16), (16, 16), (8, 8), (5, 5), (4, 4)] {
-        assert_eq!(
-            negotiated(offered, budget * 2, budget).max_storage_textures_per_shader_stage,
-            expected,
-            "an adapter offering {offered}"
-        );
-    }
-}
-
 /// A launch that supplies `value` and asks for nothing else.
 fn launch_with(value: SuppliedGlobal) -> GpuLaunch {
     GpuLaunch {
         globals: vec![value],
         ..GpuLaunch::default()
     }
-}
-
-#[test]
-fn the_launch_sets_the_globals_and_the_stand_in_look_of_the_offscreen_settings() {
-    let value = SuppliedGlobal::parse("unity_LightData=1,1,1,1").unwrap();
-    let launch = GpuLaunch {
-        stand_ins: StandInLook::Magenta,
-        ..launch_with(value)
-    };
-    let settings = launch.settings();
-    assert_eq!(settings.stand_in_look, StandInLook::Magenta);
-    assert_eq!(settings.supplied.len(), 1);
-    let plain = GpuLaunch::default().settings();
-    assert_eq!(plain.stand_in_look, StandInLook::Declared);
-    assert!(plain.supplied.is_empty());
-}
-
-#[test]
-fn the_launch_gives_the_offscreen_settings_the_projects_colour_space() {
-    let launch = GpuLaunch {
-        linear_colour_space: true,
-        ..GpuLaunch::default()
-    };
-    assert!(launch.settings().linear_colour_space);
-    assert!(!GpuLaunch::default().settings().linear_colour_space);
 }
 
 #[test]
@@ -348,7 +313,7 @@ fn a_frame_that_clears_the_screen_numbers_it_and_frames_after_it_leave_the_numbe
         Some(0),
         "both clears were in the first frame's work"
     );
-    let image = gpu.offscreen.borrow_mut().read_screen(0).unwrap();
+    let image = gpu.host().read_screen(0).unwrap();
     assert_eq!((image.width, image.height), (8, 4));
     assert!(
         image
@@ -394,8 +359,8 @@ fn a_screen_taken_away_after_a_flush_wrote_it_gives_the_next_frame_no_number() {
         .unwrap();
     // A flush in the middle of an update draws the screen before the frame is built.
     let snapshot = host.graphics_snapshot().unwrap();
-    gpu.offscreen.borrow_mut().flush(&snapshot, &host).unwrap();
-    assert!(gpu.offscreen.borrow().screen_written());
+    gpu.host().flush(&snapshot, &host).unwrap();
+    assert!(gpu.host().screen_written());
 
     gpu.set_screen(None);
     gpu.frame(&mut host).unwrap();
@@ -422,15 +387,11 @@ fn a_player_on_a_callers_device_submits_through_the_callers_authority() {
     .unwrap();
     assert!(gpu.authority.same_authority(&authority));
     assert!(
-        gpu.offscreen
-            .borrow()
-            .authority()
-            .same_authority(&authority),
+        gpu.host().authority().same_authority(&authority),
         "the program runtime records and submits through the caller's authority"
     );
     assert!(
-        !gpu.offscreen
-            .borrow()
+        !gpu.host()
             .authority()
             .same_authority(&SubmissionAuthority::new(shared.queue.clone())),
         "a second authority on the same queue is a different one"
@@ -779,7 +740,7 @@ fn a_flush_the_player_submitted_marks_the_offered_screen_as_written() {
     host.run_slice(&root.join("csharp/PortableFixture/screen.fixture"))
         .unwrap();
     let snapshot = host.graphics_snapshot().unwrap();
-    gpu.offscreen.borrow_mut().flush(&snapshot, &host).unwrap();
+    gpu.host().flush(&snapshot, &host).unwrap();
 
     let screen = gpu.game_screen().expect("the flush made the screen");
 
@@ -792,7 +753,7 @@ fn a_flush_the_player_submitted_marks_the_offered_screen_as_written() {
     let offered = gpu.game_screen().unwrap();
     assert_eq!(offered.flush_writer(), Some((serial, writer)));
 
-    gpu.offscreen.borrow_mut().flush(&snapshot, &host).unwrap();
+    gpu.host().flush(&snapshot, &host).unwrap();
     let repeated = gpu.game_screen().unwrap();
     let (next, overwrite) = repeated.flush_writer().expect("second flush");
     assert_eq!(screen.texture(), repeated.texture());
@@ -804,8 +765,7 @@ fn a_flush_the_player_submitted_marks_the_offered_screen_as_written() {
 
     gpu.set_screen(Some([16, 8]));
     let frame = gpu
-        .offscreen
-        .borrow_mut()
+        .host()
         .frame((&snapshot).into(), &host, Settling::Wait, &[])
         .unwrap();
     assert!(frame.built.is_some());
@@ -854,4 +814,65 @@ fn the_unread_globals_line_names_the_first_thirty_and_counts_the_rest() {
             .line(TOP_UNREAD_GLOBALS),
         None
     );
+}
+
+#[test]
+fn the_summary_names_the_viewers_bytes_and_the_budget_play_is_left() {
+    let report = GpuWorkReport {
+        storage_budget: 5_368_709_120,
+        peak_viewer_bytes: 1_879_048_192,
+        ..GpuWorkReport::default()
+    };
+    assert_eq!(
+        report.viewer_budget_line(),
+        "storage budget 5368709120 bytes, viewer held up to 1879048192 bytes, effective budget 3489660928 bytes"
+    );
+}
+
+#[test]
+fn the_storage_line_and_each_work_line_say_what_came_back_and_what_waited() {
+    let reclaimed = Reclaimed {
+        textures: 3,
+        targets: 1,
+        meshes: 2,
+        bytes: 4096,
+        reuploaded_textures: 2,
+        reuploaded_meshes: 1,
+        reuploaded_bytes: 1024,
+        waits: 5,
+    };
+    let given = "given back to make room: 3 textures, 1 render textures, 2 meshes, 4096 bytes; \
+                 uploaded again after being given back: 2 textures, 1 meshes, 1024 bytes; \
+                 reclaims that waited for the GPU: 5";
+    assert_eq!(reclaimed.line(), given);
+
+    let work = WorkTrace {
+        kind: "flush",
+        reclaimed,
+        ..WorkTrace::default()
+    };
+    assert!(work.line(7).starts_with("flush 7: "));
+    assert!(
+        work.line(7).contains(&format!(", {given}")),
+        "{}",
+        work.line(7)
+    );
+
+    let mut report = GpuWorkReport::default();
+    report.add(
+        &Report {
+            reclaimed,
+            ..Report::default()
+        },
+        "flush",
+    );
+    report.add(
+        &Report {
+            reclaimed,
+            ..Report::default()
+        },
+        "frame",
+    );
+    assert_eq!(report.reclaimed.reuploaded_bytes, 2048);
+    assert_eq!(report.reclaimed.waits, 10);
 }

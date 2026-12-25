@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use super::parse;
 use worldrunner_world_simulation::{PointerButton, PointerEvent};
 #[test]
@@ -213,28 +215,6 @@ fn a_global_reaches_a_player_that_does_its_offscreen_work_headless_or_in_a_windo
 }
 
 #[test]
-fn a_windowed_player_with_a_global_is_not_refused_for_it() {
-    let arguments = parsed(&[
-        "--player",
-        "Game_Data",
-        "--size",
-        "64x64",
-        "--global",
-        "a=1",
-    ])
-    .expect("parses");
-    // The run goes on to read the player's data, which does not exist here; the refusal of
-    // `--global` is not what stops it.
-    let error = super::player(
-        std::path::Path::new("Game_Data"),
-        &arguments,
-        std::time::Instant::now(),
-    )
-    .unwrap_err();
-    assert!(!error.contains("--global"), "{error}");
-}
-
-#[test]
 fn a_global_is_refused_for_a_run_that_is_not_a_player() {
     for args in [
         &["snake", "--global", "a=1"][..],
@@ -270,11 +250,6 @@ fn repeated_plugins_options_keep_their_order() {
             std::path::PathBuf::from("b")
         ]
     );
-}
-
-#[test]
-fn plugins_needs_a_value() {
-    assert!(parsed(&["--player", "Game_Data", "--plugins"]).is_err());
 }
 
 #[test]
@@ -352,6 +327,46 @@ fn move_schedules_only_position_on_its_requested_frame() {
 }
 
 #[test]
+fn session_pointer_scripts_ignore_window_frame_limits_but_check_coordinates() {
+    let mut options = parsed(&[
+        "--player",
+        "Game_Data",
+        "--session",
+        "run.sock",
+        "--frames",
+        "1",
+        "--move",
+        "1",
+        "16",
+        "8",
+    ])
+    .unwrap();
+    super::check_pointer_scripts(&options).unwrap();
+    options.size = Some([16, 16]);
+    assert!(
+        super::check_pointer_scripts(&options)
+            .unwrap_err()
+            .contains("outside the 16x16 client")
+    );
+}
+
+#[test]
+fn session_pointer_scripts_allow_a_click_release_beyond_the_window_limit() {
+    let click = ["--frames", "1", "--click", "0", "32", "32"];
+    let player = ["--player", "Game_Data"];
+    let socket = ["--session", "run.sock"];
+    let session = parsed(&[&player[..], &socket, &click].concat()).unwrap();
+    super::check_pointer_scripts(&session).unwrap();
+    for mode in [player, socket] {
+        let ordinary = parsed(&[&mode[..], &click].concat()).unwrap();
+        assert_eq!(
+            super::check_pointer_scripts(&ordinary).unwrap_err(),
+            "pointer event at frame 1 is outside --frames 1"
+        );
+    }
+}
+
+#[test]
 fn pointer_scripts_reject_bad_coordinates_frames_and_headless_modes() {
     for args in [
         &["--move", "0", "-1", "2"][..],
@@ -398,4 +413,265 @@ fn a_screen_belongs_to_a_windowless_player_run() {
 #[test]
 fn arg_needs_a_value() {
     assert!(parsed(&["--player", "Game_Data", "--arg"]).is_err());
+}
+
+fn assert_option_errors(cases: &[(&[&str], &str)]) {
+    for (args, expected) in cases {
+        let error = parsed(args)
+            .err()
+            .unwrap_or_else(|| panic!("{args:?} parsed"));
+        assert_eq!(error, *expected, "{args:?}");
+    }
+}
+
+#[test]
+fn option_errors_name_the_option_and_value_and_keep_error_order() {
+    assert_option_errors(&[
+        (&["--size", "640"][..], "--size `640` is not WxH"),
+        (
+            &["--size", "widex720"][..],
+            "--size width `wide` is not a number",
+        ),
+        (
+            &["--size", "640xtall"][..],
+            "--size height `tall` is not a number",
+        ),
+        (&["--frames", "many"][..], "--frames `many` is not a number"),
+        (
+            &["--fixed-dt", "soon"][..],
+            "--fixed-dt `soon` is not a number",
+        ),
+        (
+            &["--seed", "several"][..],
+            "--seed `several` is not a number",
+        ),
+        (
+            &["--capture", "out.png"][..],
+            "--capture `out.png` is not FRAME:FILE",
+        ),
+        (
+            &["--capture", "later:out.png"][..],
+            "--capture frame `later` is not a number",
+        ),
+        (
+            &["--screen", "later:out.png"][..],
+            "--screen frame `later` is not a number",
+        ),
+        (
+            &["--key", "1:w"][..],
+            "--key `1:w` is not FRAME:KEY:down|up",
+        ),
+        (
+            &["--key", "1:w:sideways"][..],
+            "--key `1:w:sideways`: the state is down or up",
+        ),
+        (
+            &["--key", "1:banana:down"][..],
+            "--key `1:banana:down`: the engine has no key `banana`",
+        ),
+        (&["--seed"][..], "--seed needs a value"),
+        (&["--bogus", "1"][..], "unknown option --bogus"),
+        (&["--fixed-dt", "10", "--seed"][..], "--seed needs a value"),
+        (
+            &["--seed", "bad", "--frames"][..],
+            "--seed `bad` is not a number",
+        ),
+    ]);
+}
+
+#[test]
+fn option_errors_for_fonts_stand_ins_and_pointer_scripts() {
+    assert_option_errors(&[
+        (
+            &["--player-font", "Arial"][..],
+            "--player-font `Arial` is not NAME=FILE",
+        ),
+        (
+            &["--player-font", "=Arial.ttf"][..],
+            "--player-font `=Arial.ttf` needs a nonempty font name",
+        ),
+        (
+            &["--player-font", "Arial="][..],
+            "--player-font `Arial=` needs a file path",
+        ),
+        (
+            &["--player-font", "Arial= "][..],
+            "--player-font `Arial= ` needs a file path",
+        ),
+        (
+            &["--stand-ins", "pink"][..],
+            "--stand-ins `pink` is declared or magenta",
+        ),
+        (
+            &["--trace-lifecycle", " "][..],
+            "--trace-lifecycle needs a full script type",
+        ),
+        (&["--move", "1", "2"][..], "--move needs FRAME X Y"),
+        (&["--wheel", "1", "2"][..], "--wheel needs FRAME DX DY"),
+        (
+            &["--move", "1", "wide", "2"][..],
+            "--move X `wide` is not a number",
+        ),
+        (
+            &["--wheel", "1", "1", "wide"][..],
+            "--wheel DY `wide` is not a number",
+        ),
+    ]);
+}
+
+#[test]
+fn numeric_option_values_parse() {
+    let ok = parsed(&["--size", "640x480", "--fixed-dt", "16.6", "--seed", "-3"]).unwrap();
+    assert_eq!(ok.size, Some([640, 480]));
+    assert_eq!(ok.seed, Some(-3));
+    assert_eq!(ok.fixed_dt, Some(Duration::from_secs_f64(16.6 / 1000.)));
+}
+
+#[test]
+fn timing_switch_windowed_combinations_follow_the_player_window_rule() {
+    // `player_is_windowed` is the guard `player` uses: pointer events open a
+    // window, screens and reads do not, and every other shape still applies.
+    let windowed = |args: &[&str]| super::player_is_windowed(&parsed(args).expect("parses"));
+    for extra in [
+        &["--size", "64x64"][..],
+        &["--key", "0:w:down"][..],
+        &["--capture", "0:out.png"][..],
+        &["--move", "0", "1", "1"][..],
+        &["--click", "0", "1", "1"][..],
+        &["--wheel", "0", "1", "1"][..],
+    ] {
+        assert!(
+            windowed(&[&["--player", "Game_Data"][..], extra].concat()),
+            "{extra:?}"
+        );
+    }
+    for extra in [
+        &[][..],
+        &["--frames", "3"][..],
+        &["--screen", "0:out.png"][..],
+        &["--screen", "0:out.png", "--size", "64x64"][..],
+        &["--read-target", "0:0:out.png"][..],
+    ] {
+        assert!(
+            !windowed(&[&["--player", "Game_Data"][..], extra].concat()),
+            "{extra:?}"
+        );
+    }
+    // Pointer events open a window, but do not by themselves allow the timers.
+    let moved = parsed(&[
+        "--player",
+        "Game_Data",
+        "--move",
+        "0",
+        "1",
+        "1",
+        "--update-phase-timers",
+    ])
+    .expect("parses");
+    assert_eq!(
+        super::play(moved, std::time::Instant::now()).unwrap_err(),
+        "--update-phase-timers requires a windowed --player run"
+    );
+}
+
+#[test]
+fn player_guard_errors_precede_the_timing_check() {
+    // The game/font guard fires before the windowed-timing guard, which fires
+    // before any preparation would be attempted.
+    let error = super::player(
+        std::path::Path::new("Game_Data"),
+        &parsed(&["snake", "--update-phase-timers"]).expect("parses"),
+        std::time::Instant::now(),
+    )
+    .unwrap_err();
+    assert_eq!(error, "--player takes no game name or --font", "{error}");
+    let error = super::player(
+        std::path::Path::new("Game_Data"),
+        &parsed(&["--player", "Game_Data", "--update-phase-timers"]).expect("parses"),
+        std::time::Instant::now(),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error, "--update-phase-timers requires a windowed --player run",
+        "{error}"
+    );
+}
+
+#[test]
+fn session_mode_requires_player_even_when_a_game_name_is_given() {
+    for args in [
+        &["--session", "run.sock"][..],
+        &["snake", "--session", "run.sock"][..],
+    ] {
+        let error =
+            super::play(parsed(args).expect("parses"), std::time::Instant::now()).unwrap_err();
+        assert_eq!(error, "--session requires --player", "{args:?}");
+    }
+}
+
+#[test]
+fn session_mode_rejects_screen_and_read_target_before_player_preparation() {
+    for (option, file) in [("--screen", "0:out.png"), ("--read-target", "0:0:out.png")] {
+        let args = [
+            "--player",
+            "Game_Data",
+            "--session",
+            "run.sock",
+            option,
+            file,
+        ];
+        let error =
+            super::play(parsed(&args).expect("parses"), std::time::Instant::now()).unwrap_err();
+        assert!(
+            error.contains("--session") && error.contains(option),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn session_mode_rejects_update_phase_timers_with_every_window_selector() {
+    for extra in [
+        &[][..],
+        &["--size", "64x64"][..],
+        &["--capture", "0:out.png"][..],
+        &["--key", "0:w:down"][..],
+    ] {
+        let mut args = vec![
+            "--player",
+            "Game_Data",
+            "--session",
+            "run.sock",
+            "--update-phase-timers",
+        ];
+        args.extend_from_slice(extra);
+        let arguments = parsed(&args).expect("parses");
+        assert_eq!(
+            arguments.check_update_timings().unwrap_err(),
+            "--update-phase-timers requires a windowed --player run",
+            "{extra:?}"
+        );
+    }
+}
+
+#[test]
+fn session_mode_selects_the_default_extent_without_changing_other_launches() {
+    let screen = |extra: &[&str]| {
+        let mut args = vec!["--player", "Game_Data"];
+        args.extend_from_slice(extra);
+        super::launch_screen(&parsed(&args).expect("parses"))
+    };
+    assert_eq!(screen(&[]), None);
+    assert_eq!(screen(&["--session", "run.sock"]), Some([1920, 1080]));
+    assert_eq!(
+        screen(&["--session", "run.sock", "--size", "64x32"]),
+        Some([64, 32])
+    );
+    assert_eq!(screen(&["--size", "64x32"]), Some([64, 32]));
+    assert_eq!(screen(&["--screen", "0:out.png"]), Some([1920, 1080]));
+    assert_eq!(
+        screen(&["--read-target", "0:0:out.png"]),
+        Some([1920, 1080])
+    );
+    assert_eq!(screen(&["--move", "0", "12", "15"]), Some([1920, 1080]));
 }

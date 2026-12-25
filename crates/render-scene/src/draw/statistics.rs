@@ -56,9 +56,7 @@ pub struct SceneStatistics {
 
 #[derive(Debug)]
 pub(super) struct ResourceCounters {
-    pub reservation: Option<worldrunner_render_gpu::configuration::AllocationReservation>,
-    /// Storage admitted for appended and replaced resources, kept until this resident retires.
-    pub appended: Vec<worldrunner_render_gpu::configuration::AllocationReservation>,
+    pub reservations: super::resource_storage::ResidentReservations,
     pub textures: u64,
     pub meshes: u64,
     /// Payload bytes of each texture and mesh, so a replacement adjusts the totals.
@@ -93,8 +91,10 @@ impl ResourceCounters {
             })
             .collect();
         Self {
-            reservation: None,
-            appended: Vec::new(),
+            reservations: super::resource_storage::ResidentReservations::new(
+                texture_sizes.len(),
+                mesh_sizes.len(),
+            ),
             textures: texture_sizes.iter().sum(),
             meshes: mesh_sizes.iter().sum(),
             texture_sizes,
@@ -113,14 +113,6 @@ impl ResourceCounters {
     }
 }
 impl SceneGpu {
-    /// Keeps scene storage admitted until this resident is retired.
-    pub fn retain_resource_reservation(
-        &mut self,
-        reservation: worldrunner_render_gpu::configuration::AllocationReservation,
-    ) {
-        self.resource_counters.reservation = Some(reservation);
-    }
-
     /// Reads submitted pass draws and prepared decal counts without polling or allocation.
     pub fn statistics(&self) -> SceneStatistics {
         SceneStatistics {
@@ -140,7 +132,7 @@ impl SceneGpu {
             terrain_pages: self
                 .terrain
                 .as_ref()
-                .and_then(|terrain| terrain.pages.as_ref())
+                .and_then(super::GpuTerrain::pages)
                 .map_or_else(TerrainPageStatistics::default, |pages| {
                     pages.read().statistics.load()
                 }),

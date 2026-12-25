@@ -49,6 +49,51 @@ pub(in crate::draw) fn caster_placement(
     })
 }
 
+/// Whether an animated caster inside the light volume of `matrix` moves by a texel of a map of
+/// `resolution` texels. Skinned meshes always move. A wind-bent material moves by its wind extent
+/// projected onto the map's axes. Each batch's box stands in for its casters, so the answer errs
+/// toward moving.
+pub(in crate::draw) fn animated_reach(
+    instances: &Instances,
+    meshes: &[MeshSelection],
+    matrix: Mat4,
+    resolution: u32,
+) -> bool {
+    placement::refresh_all(instances, meshes);
+    let rows = matrix.transpose();
+    let texels_per_clip = f32::from(u16::try_from(resolution).expect("bounded resolution")) * 0.5;
+    instances.batches.iter().any(|(key, batch)| {
+        let skinned = instances.skin.is_skinned(key.1);
+        let wind = meshes[key.1]
+            .lod_materials(key.2)
+            .map(|material| instances.wind_extents[material])
+            .fold(Vec3::ZERO, Vec3::max);
+        if !skinned && wind == Vec3::ZERO {
+            return false;
+        }
+        let bounds = batch.bounds.read();
+        let Some(root) = bounds.tree().root() else {
+            return false;
+        };
+        let [min, max] = bounds.tree().node(root).bounds();
+        let light = Bounds { min, max }.transformed_enclosing(matrix);
+        let reaches = light.max.x >= -1.0
+            && light.min.x <= 1.0
+            && light.max.y >= -1.0
+            && light.min.y <= 1.0
+            && light.max.z >= 0.0
+            && light.min.z <= 1.0;
+        let motion = rows
+            .x_axis
+            .truncate()
+            .abs()
+            .dot(wind)
+            .max(rows.y_axis.truncate().abs().dot(wind))
+            * texels_per_clip;
+        reaches && (skinned || motion >= 1.0)
+    })
+}
+
 /// Capacity a frame's fits keep for the next frame: the search heap and the batch roots.
 #[derive(Debug, Default)]
 pub(in crate::draw) struct FitScratch {
@@ -369,7 +414,7 @@ mod tests {
         bounds.refresh(
             &[0.0_f32.to_bits()],
             &crate::instances::slot_bounds::Shape::default(),
-            (0..boxes.len()).map(|slot| (slot, &transform)),
+            &vec![Some(transform); boxes.len()],
             |_, stored, _| stored[0] = *next.next().unwrap(),
         );
         (

@@ -30,12 +30,30 @@ pub struct PipelineKey {
 /// Raster winding is an instance property; the shader/material key stays unchanged.
 const WINDING_OFFSET: usize = PipelineKey::ALL.len();
 
+/// A shadow caster's index names its fragment stage as well: the indices below this are the
+/// casters that run the coverage or alpha fragment stage, and the same indices plus this offset
+/// are the casters with no fragment stage. Only opaque, non-impostor keys have the second form:
+/// the two caster keys that differ in double-sidedness, in both windings. A caster context so has
+/// at most twenty pipeline indices per material and vertex format, where it had sixteen. Forward
+/// passes never use the offset.
+const DEPTH_ONLY_OFFSET: usize = 2 * WINDING_OFFSET;
+
 pub(crate) const fn with_winding(index: usize, mirrored: bool) -> usize {
     index % WINDING_OFFSET + if mirrored { WINDING_OFFSET } else { 0 }
 }
 
 pub(crate) const fn mirrored(index: usize) -> bool {
-    index >= WINDING_OFFSET
+    index % DEPTH_ONLY_OFFSET >= WINDING_OFFSET
+}
+
+/// The caster index `index` names with its fragment stage removed, which keeps its winding.
+pub(crate) const fn with_depth_only(index: usize) -> usize {
+    index % DEPTH_ONLY_OFFSET + DEPTH_ONLY_OFFSET
+}
+
+/// Whether a caster index names the program without a fragment stage.
+pub(crate) const fn depth_only(index: usize) -> bool {
+    index >= DEPTH_ONLY_OFFSET
 }
 
 pub(crate) const fn material_key(index: usize) -> PipelineKey {
@@ -172,6 +190,8 @@ pub struct MaterialUniform {
     pub normal_scale_micro: u32,
     pub alpha_factor_micro: u32,
     pub translucency_micro: u32,
+    pub surface_shading: worldrunner_render_plan::SceneSurfaceShading,
+    pub specular_micro: u32,
     pub terrain_contact: Option<worldrunner_render_plan::SceneTerrainContact>,
     /// Alpha below which a masked fragment is discarded, in micro units.
     ///
@@ -187,6 +207,11 @@ pub struct MaterialUniform {
     /// samples as opaque black: an absent ambient-occlusion map would darken
     /// the surface to nothing rather than leave it unoccluded. So presence is
     /// stated here instead of inferred there.
+    ///
+    /// Non-texture bits are owned by [`Self::to_bytes`]: bit 4 encodes the
+    /// presence of `emission_color`, bits 5, 7 and 8 the `surface_shading` choice,
+    /// bit 6 a non-default `specular_micro` and the bits from 12 up its value. A
+    /// stray copy of any of them in this field is stripped before encoding.
     pub texture_flags: u32,
     /// Independent emission colour and the sole source of the encoded presence bit.
     pub emission_color: Option<worldrunner_render_plan::SceneEmissionColor>,
@@ -226,6 +251,8 @@ impl MaterialUniform {
             normal_scale_micro: material.normal_scale_micro(),
             alpha_factor_micro: material.alpha_factor_micro(),
             translucency_micro: material.translucency_micro(),
+            surface_shading: material.surface_shading(),
+            specular_micro: material.specular_micro(),
             terrain_contact: material.terrain_contact(),
             alpha_cutoff_micro,
             roughness_micro: material.roughness_micro(),
@@ -234,6 +261,38 @@ impl MaterialUniform {
             emission_color: material.emission_color(),
             features: material.features().copied(),
         }
+    }
+
+    /// Combines the texture bits with the ones the other fields own.
+    fn flags(self) -> u32 {
+        let owned = shader::FLAG_EMISSION_COLOR
+            | shader::FLAG_SPECULAR_DISABLED
+            | shader::FLAG_DIELECTRIC_SPECULAR
+            | shader::FLAG_BURLEY_DIFFUSE
+            | shader::FLAG_LAMBERT_DIFFUSE
+            | (u32::MAX << shader::SPECULAR_SHIFT);
+        let mut flags = self.texture_flags & !owned;
+        if self.emission_color.is_some() {
+            flags |= shader::FLAG_EMISSION_COLOR;
+        }
+        match self.surface_shading {
+            worldrunner_render_plan::SceneSurfaceShading::Standard => {}
+            worldrunner_render_plan::SceneSurfaceShading::LambertWithoutSpecular => {
+                flags |= shader::FLAG_SPECULAR_DISABLED;
+            }
+            worldrunner_render_plan::SceneSurfaceShading::Burley => {
+                flags |= shader::FLAG_BURLEY_DIFFUSE;
+            }
+            worldrunner_render_plan::SceneSurfaceShading::Lambert => {
+                flags |= shader::FLAG_LAMBERT_DIFFUSE;
+            }
+        }
+        // The default level keeps the stock bytes; others ride above the texture bits.
+        if self.specular_micro != worldrunner_render_plan::SceneMaterial::DEFAULT_SPECULAR_MICRO {
+            flags |=
+                shader::FLAG_DIELECTRIC_SPECULAR | (self.specular_micro << shader::SPECULAR_SHIFT);
+        }
+        flags
     }
 
     /// Encodes the uniform in the layout the shader's `Material` struct declares.
@@ -254,14 +313,12 @@ impl MaterialUniform {
         bytes[0..4].copy_from_slice(&alpha_cutoff.to_le_bytes());
         bytes[4..8].copy_from_slice(&roughness.to_le_bytes());
         bytes[8..12].copy_from_slice(&metalness.to_le_bytes());
-        let mut flags = self.texture_flags & !shader::FLAG_EMISSION_COLOR;
         if let Some(color) = self.emission_color {
-            flags |= shader::FLAG_EMISSION_COLOR;
             for (slot, channel) in bytes[500..512].chunks_exact_mut(4).zip(color.channels()) {
                 slot.copy_from_slice(&(channel as f32 / MICRO_SCALE).to_le_bytes());
             }
         }
-        bytes[12..16].copy_from_slice(&flags.to_le_bytes());
+        bytes[12..16].copy_from_slice(&self.flags().to_le_bytes());
         features::encode(&mut bytes, self.features.as_ref());
         features::encode_impostor(&mut bytes, self.impostor);
         features::encode_surface(&mut bytes, self.translucency_micro, self.terrain_contact);

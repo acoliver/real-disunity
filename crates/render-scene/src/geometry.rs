@@ -88,6 +88,11 @@ pub enum GeometryError {
     },
 }
 
+/// The coverage of a card that keeps every fragment of its level, in millionths. Vertices carry the
+/// uncovered remainder, so a level without a card and one with this coverage both carry zero and
+/// the fragment stage's card test keeps every fragment.
+pub(crate) const FULL_COVERAGE_MICRO: u32 = 1_000_000;
+
 /// Packs one mesh LOD's vertices into a GPU vertex buffer.
 ///
 /// # Errors
@@ -106,7 +111,7 @@ pub fn pack_vertices(lod: &SceneMeshLod) -> Result<Vec<u8>, GeometryError> {
         let mode = billboard_mode(lod.billboard());
         let coverage = lod
             .card()
-            .map_or(0, |card| (1_000_000 - card.coverage_micro()) << 2);
+            .map_or(0, |card| (FULL_COVERAGE_MICRO - card.coverage_micro()) << 2);
         bytes.extend_from_slice(&(mode | coverage).to_le_bytes());
         let ao = lod
             .vertex_occlusion_micro()
@@ -235,6 +240,8 @@ fn pack_model(matrix: Mat4, stride: usize) -> Vec<u8> {
     bytes.resize(stride, 0);
     bytes
 }
+
+pub(crate) const INSTANCE_OBJECT_ID_OFFSET: usize = 80;
 
 pub(crate) fn pack_object(object: worldrunner_render_plan::SceneObject) -> Vec<u8> {
     let mut bytes = pack_model_instance(model_matrix(object.transform()));
@@ -470,7 +477,7 @@ pub(crate) fn pack_transition(
     let mut bytes = pack_vertices(lod)?;
     for vertex in bytes.chunks_exact_mut(VERTEX_BYTES) {
         let mode = u32::from_le_bytes(vertex[32..36].try_into().expect("mode")) & 3;
-        let flags = mode | ((1_000_000 - coverage_micro) << 2) | (1 << 31);
+        let flags = mode | ((FULL_COVERAGE_MICRO - coverage_micro) << 2) | (1 << 31);
         vertex[32..36].copy_from_slice(&flags.to_le_bytes());
     }
     Ok(bytes)

@@ -4,6 +4,7 @@ use std::{
     cell::RefCell,
     marker::PhantomData,
     rc::Rc,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -20,6 +21,10 @@ struct Records {
     dropped: u64,
     covered: Duration,
     updates: Option<Updates>,
+    /// Where a worker thread's rows go instead of `rows`.
+    sink: Option<SharedSink>,
+    /// Merged rows for updates that have not started, released by `start_update`.
+    ahead: Vec<CpuSpan>,
 }
 
 struct Updates {
@@ -72,6 +77,8 @@ impl CpuProfile {
                 dropped: 0,
                 covered: Duration::ZERO,
                 updates: None,
+                sink: None,
+                ahead: Vec::new(),
             });
             Some(Self(PhantomData))
         })
@@ -87,6 +94,11 @@ impl CpuProfile {
     /// Whether this thread is currently recording.
     pub fn enabled() -> bool {
         ACTIVE.with_borrow(Option::is_some)
+    }
+
+    /// The update this thread's spans are recorded for, when it records.
+    pub fn current_frame() -> Option<u64> {
+        ACTIVE.with_borrow(|active| active.as_ref().map(|records| records.frame))
     }
 
     pub(crate) fn tracking_updates() -> bool {
@@ -177,6 +189,7 @@ impl CpuProfile {
                 updates.start = Some(now);
                 updates.previous = Some(now);
                 records.clear_rows();
+                records.ahead.clear();
             }
         });
     }
@@ -190,6 +203,7 @@ impl CpuProfile {
             {
                 records.frame = frame;
                 updates.gap = Some(previous.elapsed());
+                records.release_ahead(frame);
             }
         });
     }
@@ -240,6 +254,9 @@ impl CpuProfile {
         ACTIVE.with_borrow_mut(|active| {
             if let Some(records) = active {
                 records.frame = frame;
+                if let Some(sink) = &records.sink {
+                    locked(sink).frame = frame;
+                }
             }
         });
     }
@@ -273,12 +290,149 @@ impl CpuProfile {
         });
     }
 
+    /// Reports this thread's encode counts as one `encode_counters` detail row, taking them so
+    /// each count is reported exactly once. Call once per frame on every thread that admits and
+    /// encodes, so a windowed run carries the render thread's counts as well as the main thread's:
+    /// rows from the render thread land in the update that is current when main merges them,
+    /// because production never tags the render thread's frame. Only taken while the profile
+    /// records, so the counts keep accruing for the next report when it is off.
+    pub fn encode_counters() {
+        Self::detail("encode_counters", || {
+            let stats = worldrunner_render_post::contracts::take_encode_stats();
+            format!(
+                concat!(
+                    "operations_validated={} operations_reused={} draws_validated={} ",
+                    "draws_fresh_checked={} draws_packet_reused={} draws_recorded={} ",
+                    "bundles_built={} bundles_executed={} passes_begun={} ",
+                    "draw_ops_fresh={} draw_ops_unremembered={} draw_ops_changed={}"
+                ),
+                stats.operations_validated,
+                stats.operations_reused,
+                stats.draws_validated,
+                stats.draws_fresh_checked,
+                stats.draws_packet_reused,
+                stats.draws_recorded,
+                stats.bundles_built,
+                stats.bundles_executed,
+                stats.passes_begun,
+                stats.draw_ops_fresh,
+                stats.draw_ops_unremembered,
+                stats.draw_ops_changed,
+            )
+        });
+    }
+
     /// Stop collection and return retained rows and the count omitted at the bound.
     pub fn finish(self) -> (Vec<CpuSpan>, u64) {
         ACTIVE.with_borrow_mut(|active| {
             let records = active.take().expect("owned CPU recorder");
             (records.rows, records.dropped)
         })
+    }
+}
+
+/// Rows a worker thread recorded, shared between its recorder and the collector's owner.
+struct Sink {
+    rows: Vec<CpuSpan>,
+    dropped: u64,
+    frame: u64,
+}
+
+const WORKER_LIMIT: usize = 4096;
+
+type SharedSink = Arc<Mutex<Sink>>;
+
+fn locked(sink: &SharedSink) -> MutexGuard<'_, Sink> {
+    sink.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Collects spans recorded on another thread. It is `Send` so the worker can own it, and
+/// `take` hands its rows to the profile thread for `CpuProfile::merge`.
+pub struct WorkerSpans(SharedSink);
+
+/// Spans a worker recorded, ready to merge into the profile thread's update. Each row keeps the
+/// frame it was recorded for; `frame` is the worker's frame when the batch was taken.
+#[derive(Debug)]
+pub struct SpanBatch {
+    pub frame: u64,
+    pub rows: Vec<CpuSpan>,
+    /// Rows the worker's own bound refused.
+    pub dropped: u64,
+}
+
+/// Records on the installing thread until dropped.
+pub struct WorkerRecorder(PhantomData<Rc<()>>);
+
+impl CpuProfile {
+    /// A collector a worker thread installs to record its spans.
+    pub fn worker() -> WorkerSpans {
+        WorkerSpans(Arc::new(Mutex::new(Sink {
+            rows: Vec::new(),
+            dropped: 0,
+            frame: 0,
+        })))
+    }
+
+    /// Add a worker's spans to the update their rows name, counting them against this
+    /// recorder's row bound. Rows for an update that has not started wait for it; rows for an
+    /// update already emitted go out with the next line under their own frame.
+    pub fn merge(batch: SpanBatch) {
+        ACTIVE.with_borrow_mut(|active| {
+            if let Some(records) = active {
+                records.merge(batch);
+            }
+        });
+    }
+
+    /// As [`Self::merge`], for spans of work this thread waited for: their time counts as covered,
+    /// so a span open here keeps only its own.
+    pub fn merge_waited(batch: SpanBatch) {
+        ACTIVE.with_borrow_mut(|active| {
+            if let Some(records) = active {
+                records.covered += batch.rows.iter().map(|row| row.exclusive).sum::<Duration>();
+                records.merge(batch);
+            }
+        });
+    }
+}
+
+impl WorkerSpans {
+    /// Record this thread's spans into the collector. A thread that already records its own
+    /// profile cannot also host a worker.
+    pub fn install(&self) -> Option<WorkerRecorder> {
+        ACTIVE.with_borrow_mut(|active| {
+            if active.is_some() {
+                return None;
+            }
+            let frame = locked(&self.0).frame;
+            *active = Some(Records {
+                rows: Vec::new(),
+                limit: WORKER_LIMIT,
+                frame,
+                dropped: 0,
+                covered: Duration::ZERO,
+                updates: None,
+                sink: Some(Arc::clone(&self.0)),
+                ahead: Vec::new(),
+            });
+            Some(WorkerRecorder(PhantomData))
+        })
+    }
+
+    /// Hand over the spans recorded so far, leaving the collector empty.
+    pub fn take(&self) -> SpanBatch {
+        let mut sink = locked(&self.0);
+        SpanBatch {
+            frame: sink.frame,
+            rows: std::mem::take(&mut sink.rows),
+            dropped: std::mem::take(&mut sink.dropped),
+        }
+    }
+}
+
+impl Drop for WorkerRecorder {
+    fn drop(&mut self) {
+        drop(ACTIVE.with_borrow_mut(Option::take));
     }
 }
 
@@ -296,11 +450,42 @@ impl Records {
     }
 
     fn push(&mut self, row: CpuSpan) {
-        if self.rows.len() < self.limit {
+        if let Some(sink) = &self.sink {
+            let mut sink = locked(sink);
+            if sink.rows.len() < self.limit {
+                sink.rows.push(row);
+            } else {
+                sink.dropped = sink.dropped.saturating_add(1);
+            }
+        } else if self.has_room() {
             self.rows.push(row);
         } else {
             self.dropped = self.dropped.saturating_add(1);
         }
+    }
+
+    fn merge(&mut self, batch: SpanBatch) {
+        self.dropped = self.dropped.saturating_add(batch.dropped);
+        for row in batch.rows {
+            if self.updates.is_some() && row.frame > self.frame && self.has_room() {
+                self.ahead.push(row);
+            } else {
+                self.push(row);
+            }
+        }
+    }
+
+    fn has_room(&self) -> bool {
+        self.rows.len() + self.ahead.len() < self.limit
+    }
+
+    /// Move merged rows for updates up to `frame` into the update that just started.
+    fn release_ahead(&mut self, frame: u64) {
+        let (ready, later) = std::mem::take(&mut self.ahead)
+            .into_iter()
+            .partition(|row| row.frame <= frame);
+        self.ahead = later;
+        self.rows.extend(ready);
     }
 }
 
@@ -356,6 +541,185 @@ impl Drop for Span {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+
+    const fn assert_send<T: Send>() {}
+    const _: () = {
+        assert_send::<WorkerSpans>();
+        assert_send::<SpanBatch>();
+    };
+
+    type Lines = Rc<RefCell<Vec<(u64, Vec<(u64, &'static str, Duration, Duration)>, u64)>>>;
+
+    fn collect_lines() -> (Lines, CpuProfile) {
+        let lines = Lines::default();
+        let sink = Rc::clone(&lines);
+        let profile = CpuProfile::begin_updates(move |update| {
+            let rows = update
+                .rows
+                .iter()
+                .map(|row| (row.frame, row.stage, row.duration, row.exclusive))
+                .collect();
+            sink.borrow_mut().push((update.frame, rows, update.dropped));
+        })
+        .unwrap();
+        CpuProfile::start_updates();
+        (lines, profile)
+    }
+
+    fn record_on_worker(frame: u64, work: impl FnOnce() + Send + 'static) -> SpanBatch {
+        let spans = CpuProfile::worker();
+        std::thread::spawn(move || {
+            let recorder = spans.install().expect("worker thread is not profiling");
+            CpuProfile::frame(frame);
+            work();
+            drop(recorder);
+            spans
+        })
+        .join()
+        .unwrap()
+        .take()
+    }
+
+    fn sleep_span(stage: &'static str, ms: u64) {
+        let _span = CpuProfile::span(stage);
+        std::thread::sleep(Duration::from_millis(ms));
+    }
+
+    #[test]
+    fn worker_spans_merge_into_the_next_update_line() {
+        let (lines, profile) = collect_lines();
+        CpuProfile::start_update(5);
+        sleep_span("host_advance", 1);
+        let batch = record_on_worker(5, || sleep_span("viewer_submit", 4));
+        assert_eq!(batch.frame, 5);
+        CpuProfile::merge(batch);
+        CpuProfile::complete_update();
+        drop(profile);
+        let lines = lines.borrow();
+        assert_eq!(lines.len(), 1);
+        let (frame, rows, dropped) = &lines[0];
+        assert_eq!((*frame, *dropped), (5, 0));
+        let submit = rows.iter().find(|row| row.1 == "viewer_submit").unwrap();
+        assert_eq!(submit.0, 5);
+        assert!(submit.2 >= Duration::from_millis(4));
+        assert_eq!(submit.2, submit.3);
+        assert!(rows.iter().any(|row| row.1 == "host_advance"));
+    }
+
+    #[test]
+    fn exclusive_time_stays_within_each_thread() {
+        let (lines, profile) = collect_lines();
+        CpuProfile::start_update(1);
+        {
+            let _outer = CpuProfile::span("viewer_render");
+            let batch = record_on_worker(1, || {
+                let _parent = CpuProfile::span("viewer_scene_encode");
+                std::thread::sleep(Duration::from_millis(2));
+                sleep_span("viewer_submit", 3);
+            });
+            CpuProfile::merge(batch);
+        }
+        CpuProfile::complete_update();
+        drop(profile);
+        let lines = lines.borrow();
+        let rows = &lines[0].1;
+        let row = |stage| rows.iter().find(|row| row.1 == stage).unwrap();
+        let (outer, parent, child) = (
+            row("viewer_render"),
+            row("viewer_scene_encode"),
+            row("viewer_submit"),
+        );
+        assert_eq!(
+            outer.2, outer.3,
+            "a worker span must not reduce this thread's span"
+        );
+        assert_eq!(child.2, child.3);
+        assert_eq!(parent.3 + child.3, parent.2);
+        assert!(parent.3 >= Duration::from_millis(2));
+    }
+
+    #[test]
+    fn a_late_batch_lands_in_the_next_line_under_its_own_frame() {
+        let (lines, profile) = collect_lines();
+        CpuProfile::start_update(1);
+        CpuProfile::complete_update();
+        CpuProfile::start_update(2);
+        CpuProfile::merge(record_on_worker(1, || sleep_span("viewer_submit", 1)));
+        CpuProfile::merge(record_on_worker(3, || sleep_span("viewer_finish", 1)));
+        CpuProfile::complete_update();
+        CpuProfile::start_update(3);
+        CpuProfile::complete_update();
+        drop(profile);
+        let lines = lines.borrow();
+        let stages = |line: usize| {
+            lines[line]
+                .1
+                .iter()
+                .map(|row| (row.0, row.1))
+                .collect::<Vec<_>>()
+        };
+        assert!(stages(0).is_empty());
+        assert_eq!(stages(1), [(1, "viewer_submit")]);
+        assert_eq!(stages(2), [(3, "viewer_finish")]);
+    }
+
+    #[test]
+    fn a_span_around_waited_worker_spans_keeps_only_its_own_time() {
+        let profile = CpuProfile::begin().unwrap();
+        {
+            let _wait = CpuProfile::span("build_wait");
+            CpuProfile::merge_waited(record_on_worker(0, || sleep_span("build", 5)));
+        }
+        let (rows, _) = profile.finish();
+        let row = |stage| rows.iter().find(|row| row.stage == stage).unwrap();
+        let (wait, build) = (row("build_wait"), row("build"));
+        assert_eq!(
+            wait.exclusive,
+            wait.duration.saturating_sub(build.exclusive)
+        );
+    }
+
+    #[test]
+    fn merged_batches_count_against_the_limit() {
+        let profile = CpuProfile::begin().unwrap();
+        for _ in 0..4090 {
+            CpuProfile::detail("filler", String::new);
+        }
+        CpuProfile::merge(record_on_worker(0, || {
+            for _ in 0..10 {
+                drop(CpuProfile::span("worker"));
+            }
+        }));
+        let (rows, dropped) = profile.finish();
+        assert_eq!((rows.len(), dropped), (4096, 4));
+
+        let profile = CpuProfile::begin().unwrap();
+        let batch = record_on_worker(0, || {
+            for _ in 0..4100 {
+                drop(CpuProfile::span("worker"));
+            }
+        });
+        assert_eq!((batch.rows.len(), batch.dropped), (4096, 4));
+        CpuProfile::merge(batch);
+        let (rows, dropped) = profile.finish();
+        assert_eq!((rows.len(), dropped), (4096, 4));
+    }
+
+    #[test]
+    fn a_taken_batch_is_not_delivered_twice() {
+        let spans = CpuProfile::worker();
+        let spans = std::thread::spawn(move || {
+            let recorder = spans.install().unwrap();
+            drop(CpuProfile::span("once"));
+            drop(recorder);
+            spans
+        })
+        .join()
+        .unwrap();
+        assert_eq!(spans.take().rows.len(), 1);
+        assert!(spans.take().rows.is_empty());
+    }
 
     #[test]
     fn only_advancing_ticks_report_their_own_prior_submission() {
@@ -381,6 +745,56 @@ mod tests {
             CpuProfile::complete_update();
         }
         drop(profile);
+    }
+
+    #[test]
+    fn the_encode_counters_report_carries_each_count_once_and_resets() {
+        use worldrunner_render_post::contracts::{
+            EncodeStats, encode_stats::seed as seed_encode_stats, take_encode_stats,
+        };
+        take_encode_stats();
+        let profile = CpuProfile::begin().unwrap();
+        seed_encode_stats(EncodeStats {
+            operations_validated: 1,
+            operations_reused: 2,
+            draws_validated: 3,
+            draws_fresh_checked: 4,
+            draws_packet_reused: 5,
+            draws_recorded: 6,
+            bundles_built: 7,
+            bundles_executed: 8,
+            passes_begun: 9,
+            draw_ops_fresh: 10,
+            draw_ops_unremembered: 11,
+            draw_ops_changed: 12,
+        });
+        CpuProfile::encode_counters();
+        CpuProfile::encode_counters();
+        let (rows, dropped) = profile.finish();
+        assert_eq!(dropped, 0);
+        let groups: Vec<_> = rows
+            .iter()
+            .filter(|row| row.stage == "encode_counters")
+            .collect();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(
+            groups[0].detail.as_deref(),
+            Some(concat!(
+                "operations_validated=1 operations_reused=2 draws_validated=3 ",
+                "draws_fresh_checked=4 draws_packet_reused=5 draws_recorded=6 ",
+                "bundles_built=7 bundles_executed=8 passes_begun=9 ",
+                "draw_ops_fresh=10 draw_ops_unremembered=11 draw_ops_changed=12"
+            ))
+        );
+        assert_eq!(
+            groups[1].detail.as_deref(),
+            Some(concat!(
+                "operations_validated=0 operations_reused=0 draws_validated=0 ",
+                "draws_fresh_checked=0 draws_packet_reused=0 draws_recorded=0 ",
+                "bundles_built=0 bundles_executed=0 passes_begun=0 ",
+                "draw_ops_fresh=0 draw_ops_unremembered=0 draw_ops_changed=0"
+            ))
+        );
     }
 
     #[test]

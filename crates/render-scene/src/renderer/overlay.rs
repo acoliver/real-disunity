@@ -79,10 +79,16 @@ fn build_overlay(
     let depth_layout = tested.then(|| depth_layout(device));
     let module = super::scene_shader(device, "native UI overlay", &shader);
     let distance_layout = crate::dynamic::distance::layout(device);
-    let mut groups = vec![depth_layout.as_ref(), material, Some(&distance_layout)];
-    if let Some(extra) = extra {
-        groups.push(Some(extra));
-    }
+    let groups = overlay_group_order(tested, material.is_some(), extra.is_some())
+        .into_iter()
+        .map(|group| match group {
+            Some(OverlayGroup::Depth) => depth_layout.as_ref(),
+            Some(OverlayGroup::Material) => material,
+            Some(OverlayGroup::Distance) => Some(&distance_layout),
+            Some(OverlayGroup::Extra) => extra,
+            None => None,
+        })
+        .collect::<Vec<_>>();
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("native UI overlay"),
         bind_group_layouts: &groups,
@@ -156,7 +162,7 @@ fn pipeline(
             },
             targets: &[Some(wgpu::ColorTargetState {
                 format,
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
         }),
@@ -241,4 +247,44 @@ pub(crate) fn source(depth: bool) -> String {
     super::depth::DepthMode::Independent
         .vertex_source(&format!("{}\n{source}", crate::shader::ENVIRONMENT_WGSL))
         .into_owned()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OverlayGroup {
+    Depth,
+    Material,
+    Distance,
+    Extra,
+}
+
+fn overlay_group_order(tested: bool, material: bool, extra: bool) -> Vec<Option<OverlayGroup>> {
+    let mut groups = vec![
+        None,
+        material.then_some(OverlayGroup::Material),
+        Some(OverlayGroup::Distance),
+    ];
+    if tested {
+        groups.push(Some(OverlayGroup::Depth));
+    }
+    if extra {
+        groups.push(Some(OverlayGroup::Extra));
+    }
+    groups
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{OverlayGroup, overlay_group_order};
+
+    #[test]
+    fn tested_and_ordinary_overlay_layouts_share_material_and_distance_indices() {
+        let tested = overlay_group_order(true, true, false);
+        let ordinary = overlay_group_order(false, true, false);
+
+        assert_eq!(tested[1], Some(OverlayGroup::Material));
+        assert_eq!(tested[2], Some(OverlayGroup::Distance));
+        assert_eq!(ordinary[1], Some(OverlayGroup::Material));
+        assert_eq!(ordinary[2], Some(OverlayGroup::Distance));
+        assert_eq!(tested[3], Some(OverlayGroup::Depth));
+    }
 }

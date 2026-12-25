@@ -17,6 +17,7 @@ mod stock_material_contracts;
 mod tangent_grouping;
 mod tangent_handedness;
 mod tangent_weighting;
+mod undecoded_images;
 
 fn assert_unsupported(result: Result<GltfAsset, GltfError>, feature: &str) {
     let err = result.unwrap_err();

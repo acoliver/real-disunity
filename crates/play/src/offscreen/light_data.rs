@@ -22,10 +22,13 @@
 //!   A camera a script sets up after the frame's renderers were made does not count.
 //! * Mesh, procedural and batch draws use the frame light: `z` is 1 when the frame has a main light.
 
+use rustc_hash::FxHashMap;
+use std::cell::RefCell;
+use std::sync::Arc;
+
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_world_simulation::graphics::WorldLight;
-use worldrunner_world_simulation::presentation::LightSettings;
 
 use super::builtins::{draw_layer, instanced_draw_layer};
 use super::frame::Mapper;
@@ -56,17 +59,19 @@ struct LightMasks {
 impl MainLight {
     /// What the view with culling mask `mask` picks among `lights`.
     pub(super) fn picked_by(lights: &[WorldLight], mask: u32) -> Self {
-        let sharing: Vec<&LightSettings> = lights
-            .iter()
-            .map(|light| &light.settings)
-            .filter(|settings| settings.culling_mask & mask != 0)
-            .collect();
+        let all = lights.iter().map(|light| &light.settings);
+        let mut sharing = all
+            .clone()
+            .filter(|settings| settings.culling_mask & mask != 0);
+        let picked = main_light_index(sharing.clone())
+            .and_then(|index| sharing.nth(index))
+            .map(|settings| LightMasks {
+                culling: settings.culling_mask,
+                rendering: settings.rendering_layer_mask,
+            });
         Self {
-            exists: main_light_index(lights.iter().map(|light| &light.settings)).is_some(),
-            picked: main_light_index(sharing.iter().copied()).map(|index| LightMasks {
-                culling: sharing[index].culling_mask,
-                rendering: sharing[index].rendering_layer_mask,
-            }),
+            exists: main_light_index(all).is_some(),
+            picked,
         }
     }
 
@@ -96,24 +101,121 @@ pub(super) fn add_light_data(layer: &mut PropertyLayer, lit: Option<bool>) {
         let factor = if lit { 1.0 } else { 0.0 };
         layer
             .values
-            .set(LIGHT_DATA, PropertyValue::Vector([0.0, 0.0, factor, 0.0]));
+            .set_static(LIGHT_DATA, PropertyValue::Vector([0.0, 0.0, factor, 0.0]));
     }
 }
 
-/// The values a list item carries above its renderer's own, for the renderer on `layer` under
-/// the main light `main`.
-pub(super) fn item_values(
-    main: &MainLight,
-    layer: u32,
-    rendering_mask: Option<u32>,
-) -> PropertyLayer {
-    let mut values = PropertyLayer::default();
-    let lit = rendering_mask.map_or_else(
+/// The per-draw values of a renderer at `local_to_world` that the cameras agreed to light as `lit`
+/// says.
+pub(super) fn lit_draw_layer(local_to_world: &[f32; 16], lit: Option<bool>) -> PropertyLayer {
+    let mut per_draw = draw_layer(local_to_world);
+    add_light_data(&mut per_draw, lit);
+    per_draw
+}
+
+/// Whether the main light `main` affects a list item for the renderer on `layer`, which is all
+/// that the values the item carries above its renderer's own depend on.
+pub(super) fn item_lit(main: &MainLight, layer: u32, rendering_mask: Option<u32>) -> Option<bool> {
+    rendering_mask.map_or_else(
         || main.affects(layer),
         |mask| main.affects_rendering_layer(layer, mask),
-    );
-    add_light_data(&mut values, lit);
-    values
+    )
+}
+
+/// The values a list item carries above its renderer's own when the main light affects it as
+/// `lit` says. Only three layers exist, so a storage keeps them and items share them.
+pub(super) fn item_layer(
+    held: &mut [Option<Arc<PropertyLayer>>; 3],
+    lit: Option<bool>,
+) -> Arc<PropertyLayer> {
+    let slot = match lit {
+        None => 0,
+        Some(false) => 1,
+        Some(true) => 2,
+    };
+    Arc::clone(held[slot].get_or_insert_with(|| {
+        let mut values = PropertyLayer::default();
+        add_light_data(&mut values, lit);
+        Arc::new(values)
+    }))
+}
+
+/// What one mapping pass has worked out about the main light, so thousands of renderers do not
+/// each repeat it. The picks depend only on the lights, which a pass does not change. The
+/// agreement of the cameras also depends on the frame's cameras, so whoever adds a camera must
+/// call [`Self::cameras_changed`].
+#[derive(Debug, Default)]
+pub(super) struct LightMemo {
+    /// The main light each camera culling mask picks.
+    picks: RefCell<FxHashMap<u32, MainLight>>,
+    /// What the cameras agree on for a (layer, rendering layer mask).
+    agreements: RefCell<FxHashMap<(u32, u32), Option<bool>>>,
+    /// Set by tests to compare against the plain computation.
+    bypassed: bool,
+    counts: std::cell::Cell<[usize; 3]>,
+}
+
+impl LightMemo {
+    /// A memo that recomputes every answer.
+    #[cfg(test)]
+    pub(super) fn bypassed() -> Self {
+        Self {
+            bypassed: true,
+            ..Self::default()
+        }
+    }
+
+    /// The frame's cameras changed, so the agreements no longer hold.
+    pub(super) fn cameras_changed(&self) {
+        self.agreements.borrow_mut().clear();
+    }
+
+    /// What the view with culling mask `mask` picks among `lights`.
+    pub(super) fn main_light(&self, lights: &[WorldLight], mask: u32) -> MainLight {
+        if self.memoizes()
+            && let Some(known) = self.picks.borrow().get(&mask)
+        {
+            return *known;
+        }
+        self.count(0);
+        let picked = MainLight::picked_by(lights, mask);
+        if self.memoizes() {
+            self.picks.borrow_mut().insert(mask, picked);
+        }
+        picked
+    }
+
+    /// The agreement of the frame's cameras on `layer` and `rendering_mask`, from `compute` when
+    /// the pass has not worked it out since the cameras last changed.
+    fn agreement(&self, key: (u32, u32), compute: impl FnOnce() -> Option<bool>) -> Option<bool> {
+        if self.memoizes()
+            && let Some(known) = self.agreements.borrow().get(&key)
+        {
+            return *known;
+        }
+        self.count(1);
+        let agreed = compute();
+        if self.memoizes() {
+            self.agreements.borrow_mut().insert(key, agreed);
+        }
+        agreed
+    }
+
+    const fn memoizes(&self) -> bool {
+        !self.bypassed
+    }
+
+    fn count(&self, which: usize) {
+        let mut counts = self.counts.get();
+        counts[which] += 1;
+        self.counts.set(counts);
+    }
+
+    /// How many main-light picks, agreement computations and renderer per-draw layers the pass
+    /// made.
+    pub(super) fn counts(&self) -> [usize; 3] {
+        self.counts.get()
+    }
 }
 
 impl Mapper<'_> {
@@ -125,39 +227,60 @@ impl Mapper<'_> {
         layer: u32,
         rendering_mask: u32,
     ) -> PropertyLayer {
-        let mut per_draw = draw_layer(local_to_world);
-        add_light_data(&mut per_draw, self.cameras_agree_on(layer, rendering_mask));
-        per_draw
+        #[cfg(test)]
+        self.count_renderer_draw();
+        lit_draw_layer(local_to_world, self.cameras_agree_on(layer, rendering_mask))
+    }
+
+    /// Counts a renderer's per-draw layer built, for the tests that check one is not built again.
+    pub(super) fn count_renderer_draw(&self) {
+        self.light_memo.count(2);
     }
 
     /// The per-draw values of a draw with no layer at `local_to_world`.
     pub(super) fn layerless_draw(&self, local_to_world: &[f32; 16]) -> PropertyLayer {
-        self.with_layerless_light(draw_layer(local_to_world))
+        Self::layerless_draw_lit(local_to_world, self.layerless_light())
     }
 
-    /// The per-draw values of a batch draw use the frame light. The shader reads each instance's
-    /// matrices from the batch's buffer.
-    pub(super) fn layerless_batch_draw(&self) -> PropertyLayer {
-        self.with_layerless_light(instanced_draw_layer())
+    /// Whether the frame has a main light for a draw with no layer, the only input of the light
+    /// factor of its per-draw values.
+    pub(super) fn layerless_light(&self) -> bool {
+        self.light_memo
+            .main_light(&self.snapshot.lights, u32::MAX)
+            .exists
     }
 
-    /// `per_draw` with the light factor of a draw with no layer.
-    fn with_layerless_light(&self, mut per_draw: PropertyLayer) -> PropertyLayer {
-        let any = MainLight::picked_by(&self.snapshot.lights, u32::MAX);
-        add_light_data(&mut per_draw, any.exists.then_some(true));
+    /// The per-draw values of a draw with no layer at `local_to_world` under light answer `lit`.
+    pub(super) fn layerless_draw_lit(local_to_world: &[f32; 16], lit: bool) -> PropertyLayer {
+        let mut per_draw = draw_layer(local_to_world);
+        add_light_data(&mut per_draw, lit.then_some(true));
+        per_draw
+    }
+
+    /// The per-draw values of a batch draw under light answer `lit`.
+    pub(super) fn layerless_batch_lit(lit: bool) -> PropertyLayer {
+        let mut per_draw = instanced_draw_layer();
+        add_light_data(&mut per_draw, lit.then_some(true));
         per_draw
     }
 
     /// What the cameras of the frame that see `layer` say of the main light: their common answer,
     /// 0 when they differ, and nothing when no camera sees the layer.
-    fn cameras_agree_on(&self, layer: u32, rendering_mask: u32) -> Option<bool> {
+    pub(super) fn cameras_agree_on(&self, layer: u32, rendering_mask: u32) -> Option<bool> {
+        self.light_memo.agreement((layer, rendering_mask), || {
+            self.compute_agreement(layer, rendering_mask)
+        })
+    }
+
+    fn compute_agreement(&self, layer: u32, rendering_mask: u32) -> Option<bool> {
         let says: Vec<Option<bool>> = self
             .frame
             .cameras
             .values()
             .filter(|camera| has_layer(camera.culling_mask, layer))
             .map(|camera| {
-                MainLight::picked_by(&self.snapshot.lights, camera.culling_mask)
+                self.light_memo
+                    .main_light(&self.snapshot.lights, camera.culling_mask)
                     .affects_rendering_layer(layer, rendering_mask)
             })
             .collect();

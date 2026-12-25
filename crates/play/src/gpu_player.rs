@@ -16,6 +16,9 @@
 //!   waits for the submission, and writes the changed buffers back before the read returns. It
 //!   reads meshes, textures and samplers through [`GpuFlush`], so one the flush names for the
 //!   first time is there for that flush.
+//! * A window's frame whose pending work holds a dispatch starts the same flush itself, since
+//!   only a flush runs dispatches. That frame waits for the render thread and the GPU, as a
+//!   script flush does. A headless frame counts a pending dispatch and does not run it.
 //!
 
 use std::cell::Cell;
@@ -24,6 +27,7 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use worldrunner_render_gpu::configuration::AllocationBudget;
@@ -34,7 +38,9 @@ use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_program::runtime::ProgramRuntime;
 use worldrunner_render_program::unity::offscreen::ListDraws;
 use worldrunner_scene_viewer::GameScreen;
+use worldrunner_scene_viewer::RenderDrain;
 
+mod budget_line;
 mod flush;
 mod frame;
 #[cfg(test)]
@@ -43,6 +49,7 @@ mod refusal;
 mod ui_offer;
 pub(crate) use ui_offer::UiOffer;
 
+use crate::PlayError;
 use crate::counts_line::names_line;
 use crate::counts_line::top_counts_line;
 use crate::global_listing::GlobalListing;
@@ -128,7 +135,7 @@ pub struct GpuWorkReport {
     pub global_listings: Vec<GlobalListing>,
     /// Frames whose snapshot held work.
     pub frames_with_work: u64,
-    /// Flushes the managed engine asked for.
+    /// Flushes asked for by the managed engine, or by a window's frame with a pending dispatch.
     pub flushes: u64,
     /// Records the world listed, the frame records built from them and the dispatches among them.
     pub records: usize,
@@ -154,12 +161,18 @@ pub struct GpuWorkReport {
     pub peak_live_bytes: u64,
     /// The most bytes the runtime held at any moment, not only after a flush.
     pub peak_runtime_bytes: u64,
+    /// The most bytes of the shared device's budget the viewer held, and the budget the runtime
+    /// was left with when the run last looked.
+    pub peak_viewer_bytes: u64,
+    pub storage_budget: u64,
     /// What the runtime held when the budget first refused an allocation, and the frame it was
     /// in.
     pub refusal_holdings: Vec<String>,
     pub refusal_frame: u64,
     /// The uploaded textures and meshes given back to make room.
     pub reclaimed: Reclaimed,
+    /// When the budget line last printed.
+    budget_cadence: budget_line::BudgetCadence,
     /// The records of frames and flushes the GPU refused whole. Their other counts are not in the
     /// totals above, which a refused piece of work never reaches.
     pub refused_records: usize,
@@ -223,6 +236,23 @@ pub struct GpuWorkReport {
 }
 
 impl GpuWorkReport {
+    /// Notes the budget the runtime has now and the bytes of it the viewer holds.
+    pub(crate) fn note_budget(&mut self, offscreen: &OffscreenHost) {
+        self.peak_viewer_bytes = self.peak_viewer_bytes.max(offscreen.viewer_bytes());
+        self.storage_budget = offscreen.storage_budget();
+    }
+
+    /// What the viewer takes off the budget and what Play may hold of it, which is the ceiling its
+    /// allocations are refused at.
+    pub(crate) fn viewer_budget_line(&self) -> String {
+        format!(
+            "storage budget {} bytes, viewer held up to {} bytes, effective budget {} bytes",
+            self.storage_budget,
+            self.peak_viewer_bytes,
+            self.storage_budget.saturating_sub(self.peak_viewer_bytes)
+        )
+    }
+
     pub(crate) fn keep_traces(&mut self, traces: impl IntoIterator<Item = WorkTrace>) {
         for trace in traces {
             if trace.error.is_some() {
@@ -410,13 +440,8 @@ impl GpuWorkReport {
             "[gpu] most storage held after a flush {} bytes, at any moment {} bytes",
             self.peak_live_bytes, self.peak_runtime_bytes
         );
-        eprintln!(
-            "[gpu] given back to make room: {} textures, {} render textures, {} meshes, {} bytes",
-            self.reclaimed.textures,
-            self.reclaimed.targets,
-            self.reclaimed.meshes,
-            self.reclaimed.bytes
-        );
+        eprintln!("[gpu] {}", self.viewer_budget_line());
+        eprintln!("[gpu] {}", self.reclaimed.line());
         for line in &self.refusal_holdings {
             eprintln!(
                 "[gpu] held when the budget first refused, in frame {}: {line}",
@@ -515,9 +540,16 @@ impl GpuWorkReport {
     }
 }
 
+fn lock_host(host: &Mutex<OffscreenHost>) -> Result<MutexGuard<'_, OffscreenHost>, PlayError> {
+    host.lock()
+        .map_err(|_| PlayError::Invalid("the offscreen host's lock is poisoned".into()))
+}
+
 /// A device and the player's offscreen host on it.
 pub struct PlayerGpu {
-    offscreen: Rc<RefCell<OffscreenHost>>,
+    offscreen: Arc<Mutex<OffscreenHost>>,
+    /// The thread that builds every frame of `offscreen`.
+    builder: Rc<crate::offscreen::BuildWorker>,
     report: Rc<RefCell<GpuWorkReport>>,
     authority: SubmissionAuthority,
     device: wgpu::Device,
@@ -532,6 +564,8 @@ pub struct PlayerGpu {
     ui_atlas: Cell<Option<[u32; 2]>>,
     /// The reads of a record's target the run was asked for, which the frames they name make.
     reads: RefCell<Vec<crate::TargetRead>>,
+    /// What a synchronous flush waits on before it executes; shared with the flush handler.
+    render_drain: Rc<RefCell<RenderDrain>>,
 }
 
 fn selected_adapter_line(info: &wgpu::AdapterInfo) -> String {
@@ -566,14 +600,28 @@ fn selected_adapter_line(info: &wgpu::AdapterInfo) -> String {
 }
 
 impl PlayerGpu {
+    /// The host, for the callers that have no error to return. A poisoned lock means a panic
+    /// already unwound through a holder; the host's state is still the last one it wrote, so the
+    /// guard is taken as it is.
+    fn host(&self) -> MutexGuard<'_, OffscreenHost> {
+        self.offscreen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The host, refusing when a panic poisoned its lock.
+    fn host_checked(&self) -> Result<MutexGuard<'_, OffscreenHost>, PlayError> {
+        lock_host(&self.offscreen)
+    }
+
     pub(crate) fn startup_shader_times(&self) -> [std::time::Duration; 3] {
-        self.offscreen.borrow().startup_shader_times()
+        self.host().startup_shader_times()
     }
 
     /// Bytes of GPU storage the runtime may hold.
     #[must_use]
     pub fn storage_budget(&self) -> u64 {
-        self.offscreen.borrow().storage_budget()
+        self.host().storage_budget()
     }
 
     /// A device without a window and the host on it, with shaders loaded from the player in
@@ -604,11 +652,12 @@ impl PlayerGpu {
         setup: VulkanSetup,
     ) -> Result<Self, String> {
         let wanted = player_device(adapter, inputs);
-        let (device, queue, _) = pollster::block_on(request_device(adapter, &wanted.requirements))
-            .map_err(|error| format!("no device: {error}"))?;
+        let (device, queue, negotiated) =
+            pollster::block_on(request_device(adapter, &wanted.requirements))
+                .map_err(|error| format!("no device: {error}"))?;
         drop(setup);
         let info = adapter.get_info();
-        Self::build(
+        let player = Self::build(
             device,
             SubmissionAuthority::new(queue),
             AllocationBudget(wanted.choice.bytes),
@@ -616,7 +665,18 @@ impl PlayerGpu {
             &format!("adapter {} ({:?})", info.name, info.backend),
             wanted.choice.source,
             settings,
-        )
+        )?;
+        player.set_indirect_draws(negotiated.supports_indirect_draws());
+        Ok(player)
+    }
+
+    /// Tells the runtime whether the device draws with an instance count a buffer holds. A
+    /// device the player did not make is assumed not to, and its indirect draws are counted as
+    /// left out.
+    fn set_indirect_draws(&self, supported: bool) {
+        self.host()
+            .runtime_mut()
+            .set_indirect_draws_supported(supported);
     }
 
     /// The host on the one device `source` makes for a window: the adapter's requirements and
@@ -650,7 +710,7 @@ impl PlayerGpu {
         let (device, authority) = source.device(&wanted.requirements)?;
         let info = adapter.get_info();
         eprintln!("{}", selected_adapter_line(&info));
-        Self::build(
+        let player = Self::build(
             device,
             authority,
             AllocationBudget(wanted.choice.bytes),
@@ -661,7 +721,14 @@ impl PlayerGpu {
             ),
             wanted.choice.source,
             settings,
-        )
+        )?;
+        player.set_indirect_draws(
+            adapter
+                .get_downlevel_capabilities()
+                .flags
+                .contains(wgpu::DownlevelFlags::INDIRECT_EXECUTION),
+        );
+        Ok(player)
     }
 
     /// The host on a device and submission authority the caller already has, such as the
@@ -701,7 +768,8 @@ impl PlayerGpu {
         source: &str,
         settings: Settings,
     ) -> Result<Self, String> {
-        let runtime = ProgramRuntime::new(device.clone(), authority.clone(), budget);
+        let mut runtime = ProgramRuntime::new(device.clone(), authority.clone(), budget);
+        runtime.count_viewer();
         let limits = device.limits();
         let mut renderer = Configuration::new(
             &authority,
@@ -738,8 +806,12 @@ impl PlayerGpu {
             OffscreenAdapter::new(data, settings),
             ComputeAdapter::new(PlayerKernels::new(data)),
         );
+        let offscreen = Arc::new(Mutex::new(offscreen));
+        let builder = crate::offscreen::BuildWorker::spawn(Arc::clone(&offscreen))
+            .map_err(|error| format!("the offscreen build thread did not start: {error}"))?;
         Ok(Self {
-            offscreen: Rc::new(RefCell::new(offscreen)),
+            offscreen,
+            builder: Rc::new(builder),
             report: Rc::new(RefCell::new(GpuWorkReport {
                 device: device_line,
                 supplied_globals,
@@ -752,7 +824,14 @@ impl PlayerGpu {
             flushed_ui: Rc::default(),
             ui_atlas: Cell::new(None),
             reads: RefCell::new(Vec::new()),
+            render_drain: Rc::default(),
         })
+    }
+
+    /// Sets what a synchronous flush waits on before it executes. A player with no render thread
+    /// keeps the default, which returns at once.
+    pub fn set_render_drain(&self, drain: RenderDrain) {
+        *self.render_drain.borrow_mut() = drain;
     }
 
     /// Sets the size of the screen a `CameraTarget` with no camera texture draws into, or takes
@@ -760,10 +839,17 @@ impl PlayerGpu {
     /// empty, so a window calls this when it is resized.
     pub fn set_screen(&self, size: Option<[u32; 2]>) {
         self.screen_size.set(size);
-        self.offscreen.borrow_mut().set_screen(size);
+        self.host().set_screen(size);
         if size.is_none() {
             self.drawn_screen.set(None);
         }
+    }
+
+    /// Whether a screen is currently asked for, or was taken away with
+    /// `set_screen(None)` and not yet offered again.
+    #[must_use]
+    pub fn has_screen(&self) -> bool {
+        self.screen_size.get().is_some()
     }
 
     /// Asks for the reads of a record's target, each made by the player's own frame it names.
@@ -786,7 +872,7 @@ impl PlayerGpu {
     /// old texture shows a size the window no longer has. A texture the viewer cannot sample is
     /// counted in the report and shows nothing.
     pub(crate) fn game_screen(&self) -> Option<GameScreen> {
-        let host = self.offscreen.borrow();
+        let host = self.host();
         let (texture, flushed) = host.screen_texture()?;
         if self.screen_size.get() != Some([texture.width(), texture.height()]) {
             return None;
@@ -814,13 +900,13 @@ impl PlayerGpu {
     }
 
     #[cfg(test)]
-    pub(crate) fn test_offscreen(&self) -> std::cell::RefMut<'_, OffscreenHost> {
-        self.offscreen.borrow_mut()
+    pub(crate) fn test_offscreen(&self) -> MutexGuard<'_, OffscreenHost> {
+        self.host()
     }
 
     #[cfg(test)]
     pub(crate) fn capture_camera_target(&self, frame: u64) -> crate::Capture {
-        let image = self.offscreen.borrow_mut().read_screen(frame).unwrap();
+        let image = self.host().read_screen(frame).unwrap();
         crate::Capture {
             frame: image.frame,
             width: image.width,
@@ -834,7 +920,7 @@ impl PlayerGpu {
     /// of the atlas that frame planned: a resize or a plan that needs a larger atlas makes the
     /// next frame that has runs a new texture.
     pub(crate) fn ui_layers(&self) -> Option<wgpu::Texture> {
-        let texture = self.offscreen.borrow().ui_layers_texture()?;
+        let texture = self.host().ui_layers_texture()?;
         (self.ui_atlas.get() == Some([texture.width(), texture.height()])).then_some(texture)
     }
 
@@ -850,7 +936,7 @@ impl PlayerGpu {
 
     /// Numbers the screen `frame` when work drew into it since the last frame.
     fn note_drawn_screen(&self, frame: u64) {
-        if self.offscreen.borrow_mut().take_screen_written() {
+        if self.host().take_screen_written() {
             self.drawn_screen.set(Some(frame));
         }
     }

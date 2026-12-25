@@ -7,8 +7,8 @@ pub(super) fn contributions(
     text: &TextLayout,
     shift: Vec2,
     font_size: f32,
-    color: [f32; 4],
-    clip_rect: [u32; 4],
+    (color, clip_rect): ([f32; 4], [u32; 4]),
+    sort_key: &crate::DrawSortKey,
 ) -> Vec<UiGraphicContribution> {
     let thickness = (font_size / 16.).max(1.);
     let mut result: Vec<UiGraphicContribution> = Vec::new();
@@ -32,7 +32,7 @@ pub(super) fn contributions(
                     .to_array()
             }),
             uv_rect: [0., 0., 1., 1.],
-            color: std::array::from_fn(|i| color[i] * segment.color[i]),
+            colors: [std::array::from_fn(|i| color[i] * segment.color[i]); 4],
             extra_uv: [UiExtraUv::default(); 4],
         };
         if let Some(entry) = result.iter_mut().find(|c| c.link == Some(segment.link)) {
@@ -45,6 +45,7 @@ pub(super) fn contributions(
                     overlay: rect.on_screen(),
                     sorting_layer: rect.sorting_layer,
                     sorting_order: rect.sorting_order,
+                    sort_key: sort_key.clone(),
                     texture: None,
                     material: None,
                     quads: vec![quad],

@@ -6,11 +6,77 @@ use worldrunner_render_program::error::ProgramError;
 use worldrunner_render_program::runtime::{ProgramArena, ProgramRuntime};
 use worldrunner_render_program::unity::offscreen::frame::{OffscreenFrame, Record};
 use worldrunner_render_program::unity::offscreen::{
-    BuildMetrics, BuildOffer, OffscreenError, OffscreenOperations, OffscreenState, Refusal,
+    BuildKind, BuildMetrics, BuildOffer, OffscreenError, OffscreenOperations, OffscreenState,
+    RecordSlots, Refusal,
 };
 
-use super::super::frame::{Adapted, textures_of};
+use super::super::frame::{Adapted, each_texture};
 use super::super::{holdings, record_names};
+
+/// The retained refusal path's view of the segment before recovery pruned any record: the
+/// original length, carried through every recovery retry so a compacted build keeps the slots
+/// its survivors had. The reclaim retry in `adapter::build_for` has no such view: it rebuilds
+/// the unpruned frame, so it builds without a mapping.
+struct RetryContext<'a> {
+    original_len: Option<usize>,
+    offer: BuildOffer<'a>,
+    metrics: Option<&'a BuildMetrics>,
+}
+
+impl<'a> RetryContext<'a> {
+    /// Starts recovery for a refused synchronous segment, preserving its length once before
+    /// any record is pruned. Other builds preserve nothing and retry without a mapping.
+    fn start(
+        adapted: &mut Adapted,
+        offer: BuildOffer<'a>,
+        metrics: Option<&'a BuildMetrics>,
+    ) -> Self {
+        let original_len = (offer.kind == BuildKind::Sync && offer.retain_selections).then(|| {
+            adapted
+                .record_ordinals
+                .get_or_insert_with(|| (0..adapted.frame.records.len()).collect());
+            adapted.frame.records.len()
+        });
+        Self {
+            original_len,
+            offer,
+            metrics,
+        }
+    }
+
+    fn offer_for<'b>(&'b self, adapted: &'b Adapted) -> BuildOffer<'b> {
+        let record_slots = self.original_len.and_then(|original_len| {
+            adapted
+                .record_ordinals
+                .as_deref()
+                .map(|ordinals| RecordSlots {
+                    original_len,
+                    ordinals,
+                })
+        });
+        BuildOffer {
+            record_slots,
+            ..self.offer
+        }
+    }
+
+    fn retry_build(
+        &self,
+        state: &mut OffscreenState,
+        runtime: &mut ProgramRuntime,
+        arena: &ProgramArena,
+        adapted: &Adapted,
+    ) -> Result<OffscreenOperations, Refusal> {
+        retry_build(
+            state,
+            runtime,
+            arena,
+            adapted,
+            self.offer_for(adapted),
+            self.metrics,
+        )
+    }
+}
 
 /// Builds the frame again after `first` refused it, without the parts that do not build alone.
 ///
@@ -53,15 +119,14 @@ pub(super) fn rebuild_without_unusable_parts(
     if first.error.is_frame_wide() {
         return Err(first.error);
     }
+    let retry = RetryContext::start(adapted, offer, metrics);
     if let Some(index) = first.record.filter(|_| !over_budget) {
-        return rebuild_without_named_records(
-            state, runtime, arena, adapted, index, offer, metrics,
-        );
+        return rebuild_without_named_records(state, runtime, arena, adapted, index, &retry);
     }
     adapted.report.phases.probes += adapted.frame.render_textures.len();
     drop_unusable_textures(state, runtime, arena, adapted);
     if over_budget {
-        match retry_build(state, runtime, arena, adapted, offer, metrics) {
+        match retry.retry_build(state, runtime, arena, adapted) {
             Ok(operations) => return Ok(operations),
             Err(refusal) if refusal.error.is_frame_wide() || is_over_budget(&refusal.error) => {
                 return Err(refusal.error);
@@ -71,7 +136,7 @@ pub(super) fn rebuild_without_unusable_parts(
     }
     adapted.report.phases.probes += adapted.frame.records.len();
     drop_unusable_records(state, runtime, arena, adapted);
-    build_rest(state, runtime, arena, adapted, offer, metrics)
+    build_rest(state, runtime, arena, adapted, &retry)
 }
 
 /// Leaves out the record the state refused and builds the frame again, for as long as the state
@@ -83,12 +148,11 @@ fn rebuild_without_named_records(
     arena: &ProgramArena,
     adapted: &mut Adapted,
     named: usize,
-    offer: BuildOffer<'_>,
-    metrics: Option<&BuildMetrics>,
+    retry: &RetryContext<'_>,
 ) -> Result<OffscreenOperations, OffscreenError> {
     let mut index = named;
     while drop_record_refused_alone(state, runtime, arena, adapted, index) {
-        match retry_build(state, runtime, arena, adapted, offer, metrics) {
+        match retry.retry_build(state, runtime, arena, adapted) {
             Ok(operations) => return Ok(operations),
             Err(refusal) if refusal.error.is_frame_wide() => return Err(refusal.error),
             Err(Refusal {
@@ -99,12 +163,11 @@ fn rebuild_without_named_records(
     }
     adapted.report.phases.probes += adapted.frame.records.len();
     drop_unusable_records(state, runtime, arena, adapted);
-    build_rest(state, runtime, arena, adapted, offer, metrics)
+    build_rest(state, runtime, arena, adapted, retry)
 }
 
-/// Keep timings and descriptions from the initial attempt. Only the successful build
-/// determines how many records and draws the offer planned or reused.
-fn retry_build(
+/// Count only the work from a successful retry, preserving the initial attempt's timings.
+pub(super) fn retry_build(
     state: &mut OffscreenState,
     runtime: &mut ProgramRuntime,
     arena: &ProgramArena,
@@ -128,10 +191,11 @@ fn build_rest(
     runtime: &mut ProgramRuntime,
     arena: &ProgramArena,
     adapted: &Adapted,
-    offer: BuildOffer<'_>,
-    metrics: Option<&BuildMetrics>,
+    retry: &RetryContext<'_>,
 ) -> Result<OffscreenOperations, OffscreenError> {
-    retry_build(state, runtime, arena, adapted, offer, metrics).map_err(|refusal| refusal.error)
+    retry
+        .retry_build(state, runtime, arena, adapted)
+        .map_err(|refusal| refusal.error)
 }
 
 /// Builds the record at `index` alone, with the globals in force for it. When the state refuses
@@ -228,7 +292,11 @@ fn drop_unusable_textures(
         .frame
         .records
         .iter()
-        .map(|record| !textures_of(record).iter().any(|id| unusable.contains(id)))
+        .map(|record| {
+            let mut hit = false;
+            each_texture(record, |id| hit |= unusable.contains(&id));
+            !hit
+        })
         .collect();
     if let Some(ordinals) = &mut adapted.record_ordinals {
         assert_eq!(

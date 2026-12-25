@@ -91,6 +91,7 @@ pub struct WorldSnapshot {
 /// The sole owner of live object and component state for a simulation session.
 #[cfg_attr(test, derive(Clone))]
 pub struct World {
+    pub(crate) animation: crate::animation::Animation,
     pub(crate) assets: crate::assets::Assets,
     pub(crate) assets_limit: u32,
     pub(crate) clock: crate::Clock,
@@ -182,6 +183,7 @@ impl World {
 
     pub fn new(settings: WorldSettings) -> Result<Self, WorldError> {
         Ok(Self {
+            animation: crate::animation::Animation::default(),
             assets: crate::assets::Assets::default(),
             assets_limit: settings.max_objects,
             clock: crate::Clock::default(),
@@ -298,6 +300,11 @@ impl World {
         })
     }
 
+    /// The name of a live object, without copying it.
+    pub(crate) fn object_name(&self, handle: ObjectHandle) -> Result<&str, WorldError> {
+        Ok(&self.live_object(handle)?.name)
+    }
+
     /// The layer of a live object.
     pub(crate) fn object_layer(&self, handle: ObjectHandle) -> Result<u8, WorldError> {
         Ok(self.live_object(handle)?.layer)
@@ -344,6 +351,12 @@ impl World {
         }
         self.record_change(Change::Properties(handle));
         Ok(())
+    }
+
+    /// How many components this world has removed, including unwound inserts. It never decreases,
+    /// so an unchanged count means every component handle that was live is still live.
+    pub fn component_removals(&self) -> u64 {
+        self.components.removals()
     }
 
     pub fn component(&self, handle: ComponentHandle) -> Result<&ComponentSnapshot, WorldError> {
@@ -435,6 +448,7 @@ impl World {
         let script = matches!(desc, ComponentDesc::Script { .. });
         self.note_drawable_edit(None, desc.draw_input());
         self.physics_population.note_stored(&desc);
+        self.graphics.ui_parts_epoch += 1;
         self.objects
             .get_mut(object.0)
             .expect("validated object")
@@ -556,6 +570,7 @@ impl World {
     /// pending retirement mark: every other step reads the component by handle first, and the
     /// arena removes only the slot's current occupant.
     pub(crate) fn retire_component(&mut self, component: ComponentHandle) {
+        self.graphics.ui_parts_epoch += 1;
         self.lifetime.components.remove(&component);
         self.lifecycle.remove_script(component);
         self.physics.targets.remove(&component);
@@ -598,6 +613,7 @@ impl World {
         let Some(component) = self.components.get(handle.0) else {
             return;
         };
+        self.graphics.ui_parts_epoch += 1;
         let owner = component.object;
         if matches!(component.desc, ComponentDesc::Renderer { .. })
             && let Some(object) = self.objects.get_mut(owner.0)
@@ -634,6 +650,13 @@ impl World {
         self.destroy(handle, crate::DestroyWhen::EndOfFrame)?;
         self.retire_subtree(handle);
         Ok(())
+    }
+
+    /// The epoch an ancestry cache stamps its nodes with, which the edits that change what a
+    /// node reads move.
+    #[cfg(feature = "ui")]
+    pub(crate) fn ui_epoch(&self) -> u64 {
+        self.graphics.ui_parts_epoch
     }
 
     pub fn local_transform(&self, object: ObjectHandle) -> Result<LocalTransform, WorldError> {

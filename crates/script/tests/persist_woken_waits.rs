@@ -160,7 +160,7 @@ fn a_woken_wait_saves_and_restores_with_its_pending_values() {
     let unlinks = Arc::new(AtomicUsize::new(0));
     let mut restored = game(&unlinks);
     restored.restore(&snapshot, &[]).unwrap();
-    assert_eq!(restored.now(), 5);
+    assert_eq!(restored.now().unwrap(), 5);
     assert!(log(&mut restored).is_empty(), "restoring runs no game code");
     assert!(restored.advance(60).unwrap().is_empty());
     assert_eq!(log(&mut restored), RESUMED);

@@ -9,8 +9,8 @@ use worldrunner_render_program::unity::offscreen::{OffscreenOperations, PendingI
 
 use super::{GpuWorkReport, PlayerGpu};
 use crate::offscreen::{
-    Assets, AuthoredProducerRequest, BuiltOperations, FrameBuild, FrameWork, ProducerDiagnostic,
-    Settling, UiBatch, UiFrame,
+    AdaptStep, Assets, AuthoredProducerRequest, BuiltOperations, FrameBuild, FrameWork,
+    ProducerDiagnostic, Settling, UiBatch, UiFrame,
 };
 use crate::target_read::{Finished, finish, refuse};
 use crate::{PlayError, TargetRead};
@@ -26,6 +26,8 @@ pub(crate) trait TestFrameHost: Assets {
     fn graphics_snapshot(
         &mut self,
     ) -> Result<worldrunner_world_simulation::graphics::GraphicsSnapshot, PlayError>;
+
+    fn flush_pending_dispatches(&mut self) -> Result<(), PlayError>;
 }
 
 #[cfg(test)]
@@ -34,6 +36,10 @@ impl TestFrameHost for DisunityHost {
         &mut self,
     ) -> Result<worldrunner_world_simulation::graphics::GraphicsSnapshot, PlayError> {
         Ok(DisunityHost::graphics_snapshot(self)?)
+    }
+
+    fn flush_pending_dispatches(&mut self) -> Result<(), PlayError> {
+        Ok(DisunityHost::flush_pending_dispatches(self)?)
     }
 }
 
@@ -74,6 +80,14 @@ impl Delivery {
 }
 
 impl PlayerGpu {
+    /// Builds an adapted frame on the build thread and waits for it. The host's lock must be free.
+    fn build_on_worker(&self, step: AdaptStep) -> Result<FrameBuild, Refusal> {
+        match step {
+            AdaptStep::Done(built) => Ok(*built),
+            AdaptStep::Build(pending) => self.builder.run(pending),
+        }
+    }
+
     /// Takes the frame's snapshot and runs its offscreen work: records it, submits it and waits
     /// for it on the player's own. A frame with none returns at once and leaves the device alone.
     ///
@@ -91,8 +105,9 @@ impl PlayerGpu {
     /// the viewer ran this packet; a newer packet can replace it before encoding.
     ///
     /// # Errors
-    /// Fails if the snapshot or first build is refused, the packet is empty, or it cannot
-    /// export the written screen as the viewer's game screen.
+    /// Fails if a compute dispatch is pending, since only a flush runs one and a flush would take
+    /// the work the packet must hold. Fails too if the snapshot or first build is refused, the
+    /// packet is empty, or it cannot export the written screen as the viewer's game screen.
     pub fn frame_for_viewer_with_terminal(
         &self,
         host: &mut DisunityHost,
@@ -120,6 +135,11 @@ impl PlayerGpu {
         ui: Option<&UiFrame>,
         request: Option<&AuthoredProducerRequest>,
     ) -> Result<TerminalFrame<Option<ProducerDiagnostic>>, PlayError> {
+        if host.has_pending_dispatch()? {
+            return Err(PlayError::Invalid(
+                "terminal frame has a pending dispatch, which its packet cannot run".into(),
+            ));
+        }
         let BuiltOperations {
             mut operations,
             diagnostic,
@@ -137,6 +157,10 @@ impl PlayerGpu {
     /// submitted and nothing waits on the GPU here: storage the GPU has finished with is freed,
     /// and the rest goes when a later frame finds its submission complete.
     ///
+    /// A pending compute dispatch is the exception. The host first flushes all the pending work,
+    /// as a script's flush does, which waits for the render thread and the GPU. A flush that
+    /// fails is counted in the report, and the frame goes on.
+    ///
     /// Operations that draw into the screen name it as the viewer's game screen, so the frame that
     /// runs them shows the result; the texture is [`Self::game_screen`]. Nothing is read back for
     /// the window. Operations the viewer replaces before it renders never run, and the viewer
@@ -151,8 +175,23 @@ impl PlayerGpu {
         host: &mut FrameHost,
         ui: Option<&UiFrame>,
     ) -> Result<Option<PendingOffscreen>, PlayError> {
+        self.flush_dispatches(host);
         self.frame_with(host, Delivery::Viewer, ui, Capture::None)
             .map(|built| built.map(|operations| operations.operations.into_pending()))
+    }
+
+    /// Flushes a pending dispatch before the frame borrows what the flush handler borrows. The
+    /// handler counts the failures it returns; one it could not count, as after a panic, is
+    /// counted here.
+    fn flush_dispatches(&self, host: &mut FrameHost) {
+        let counted = || self.report.borrow().errors.values().sum::<usize>();
+        let before = counted();
+        if let Err(error) = host.flush_pending_dispatches()
+            && counted() == before
+        {
+            let mut report = self.report.borrow_mut();
+            *report.errors.entry(error.to_string()).or_default() += 1;
+        }
     }
 
     fn frame_with(
@@ -192,13 +231,12 @@ impl PlayerGpu {
             ui,
             batch: UiBatch::Final(&prior_ui),
         };
-        let built = match capture {
+        let adapted = match capture {
             Capture::None => self
-                .offscreen
-                .borrow_mut()
-                .frame(work, assets, settling, &reads)
-                .map_err(Refusal::from),
-            Capture::Terminal(request) => self.offscreen.borrow_mut().frame_with_terminal(
+                .host_checked()?
+                .adapt_frame(work, assets, settling, &reads)
+                .map_err(|refusal| Refusal::from(refusal.error)),
+            Capture::Terminal(request) => self.host_checked()?.adapt_terminal_frame(
                 work,
                 assets,
                 settling,
@@ -206,10 +244,11 @@ impl PlayerGpu {
                 host_work_count,
             ),
         };
+        let built = adapted.and_then(|step| self.build_on_worker(step));
         if built.is_ok() {
             self.ui_atlas.set(ui.map(UiFrame::atlas_size));
         }
-        report.keep_traces(self.offscreen.borrow_mut().drain_traces());
+        report.keep_traces(self.host().drain_traces());
         let handed = self.process_build(
             &mut report,
             built,
@@ -217,7 +256,8 @@ impl PlayerGpu {
             &reads,
             matches!(capture, Capture::Terminal(_)),
         );
-        report.peak_runtime_bytes = self.offscreen.borrow().peak_bytes();
+        report.peak_runtime_bytes = self.host().peak_bytes();
+        report.note_budget(&self.host());
         self.note_drawn_screen(report.frames);
         report.frame_time += started.elapsed();
         report.frames += 1;
@@ -248,7 +288,7 @@ impl PlayerGpu {
     fn begin(&self, delivery: Delivery) {
         if delivery == Delivery::Viewer {
             let _span = worldrunner_scene_viewer::cpu_profile::CpuProfile::span("offscreen_poll");
-            self.offscreen.borrow_mut().collect_completed();
+            self.host().collect_completed();
         }
     }
 
@@ -284,8 +324,7 @@ impl PlayerGpu {
         };
         if terminal {
             if !self
-                .offscreen
-                .borrow()
+                .host_checked()?
                 .export_screen(&mut operations)
                 .map_err(|error| PlayError::Invalid(error.to_string()))?
             {
@@ -294,7 +333,7 @@ impl PlayerGpu {
                 ));
             }
             // Same handoff bookkeeping as the ordinary viewer route. No submit occurs here.
-            self.offscreen.borrow_mut().frame_submitted();
+            self.host().frame_submitted();
             return Ok(Some(BuiltOperations {
                 operations,
                 diagnostic,
@@ -332,16 +371,16 @@ impl PlayerGpu {
         frame_reads: FrameReads<'_>,
     ) -> Option<OffscreenOperations> {
         if delivery == Delivery::Viewer {
-            if let Err(error) = self.offscreen.borrow().export_screen(&mut operations) {
+            if let Err(error) = self.host().export_screen(&mut operations) {
                 *report.errors.entry(error.to_string()).or_default() += 1;
             }
             // The viewer runs them in the frame this update's capture waits for.
-            self.offscreen.borrow_mut().frame_submitted();
+            self.host().frame_submitted();
             return Some(operations);
         }
         let submitted = Instant::now();
         let ran = self.run(operations, frame_reads);
-        self.offscreen.borrow_mut().settle();
+        self.host().settle();
         if let Some(work) = report.work.last_mut() {
             work.phases.submit += submitted.elapsed();
         }
@@ -392,7 +431,7 @@ impl PlayerGpu {
             .submit()
             .and_then(|submitted| submitted.index())
             .map_err(|error| error.to_string())?;
-        self.offscreen.borrow_mut().frame_submitted();
+        self.host().frame_submitted();
         self.device
             .poll(wgpu::PollType::Wait {
                 submission_index: Some(submission),

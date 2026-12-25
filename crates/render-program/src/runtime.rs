@@ -15,6 +15,7 @@ use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
 
+use worldrunner_render_gpu::census::ResourceClass;
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_gpu::submission::Publications;
@@ -111,7 +112,15 @@ pub struct ProgramRuntime {
     /// Registered programs and the materials made from them.
     pub(crate) registry: Registry,
     pub(crate) ledger: Ledger,
-    pub(crate) budget: AllocationBudget,
+    /// The bytes the runtime may hold. It only goes down after construction, when the device
+    /// fails an allocation the budget admitted.
+    budget: AtomicU64,
+    /// Whether the budget is the device's, shared with the viewer's census bytes, and not an
+    /// allotment of its own. See [`count_viewer`](Self::count_viewer).
+    viewer_counted: bool,
+    /// Makes the next guarded allocation report the device out of memory.
+    #[cfg(feature = "test-support")]
+    fail_next: std::sync::atomic::AtomicBool,
     /// The one sampler every sampler binding gets: linear filtering, clamped to the edge.
     pub(crate) sampler: worldrunner_render_post::contracts::CheckedSampler,
     /// The sampler of a binding declared non-filtering: nearest texel and mip, clamped to the
@@ -128,6 +137,8 @@ pub struct ProgramRuntime {
     pub(crate) counters: Counters,
     /// The staging buffer of block-image transfers, made by the first and reused after.
     pub(crate) block_staging: Mutex<Option<crate::block_transfer::Staging>>,
+    /// Whether the device runs draws whose instance counts a buffer holds.
+    indirect_draws: bool,
 }
 
 /// Receives a completed renderer wall-time span on the calling thread.
@@ -179,7 +190,10 @@ impl ProgramRuntime {
             phase_reporter: None,
             registry: Registry::new(NEXT_RUNTIME.fetch_add(1, Ordering::Relaxed)),
             ledger: Ledger::default(),
-            budget,
+            budget: AtomicU64::new(budget.0),
+            viewer_counted: false,
+            #[cfg(feature = "test-support")]
+            fail_next: std::sync::atomic::AtomicBool::new(false),
             sampler,
             non_filtering_sampler,
             modules: HashMap::new(),
@@ -189,7 +203,19 @@ impl ProgramRuntime {
             compute_pipelines: HashMap::new(),
             counters: Counters::default(),
             block_staging: Mutex::new(None),
+            indirect_draws: false,
         }
+    }
+
+    /// Records whether the device runs indirect draws, which render-gpu's negotiated device
+    /// reports. Without it a draw whose count a buffer holds is refused when it is planned.
+    pub fn set_indirect_draws_supported(&mut self, supported: bool) {
+        self.indirect_draws = supported;
+    }
+
+    #[must_use]
+    pub fn supports_indirect_draws(&self) -> bool {
+        self.indirect_draws
     }
 
     #[must_use]
@@ -205,7 +231,7 @@ impl ProgramRuntime {
 
     #[must_use]
     pub fn budget(&self) -> AllocationBudget {
-        self.budget
+        AllocationBudget(self.budget.load(Ordering::Relaxed))
     }
 
     /// Descriptor bytes held now: live resources, released resources that submitted work may
@@ -236,16 +262,63 @@ impl ProgramRuntime {
         self.store.collect(self.authority.completed_serial())
     }
 
-    /// Admits `allocations` against the budget on top of everything live, or refuses them by
-    /// name before anything is created.
+    /// Admits `allocations` against the budget, less what the viewer holds in the census, on top
+    /// of everything live, or refuses them by name before anything is created.
     pub(crate) fn admit(
         &self,
         allocations: &AllocationSet,
         note: Note,
     ) -> Result<Reservation, ProgramError> {
         self.collect();
-        self.ledger
-            .admit(&self.device.limits(), self.budget, allocations, note)
+        self.ledger.admit(
+            &self.device.limits(),
+            self.admission_budget(),
+            (self.authority.census(), self.census_bytes()),
+            allocations,
+            note,
+        )
+    }
+
+    /// The budget admission is held to: for a runtime that counts the viewer, no more than the
+    /// census capacity, which the host may state after the runtime is made.
+    fn admission_budget(&self) -> AllocationBudget {
+        let budget = self.budget();
+        match self.authority.census().capacity() {
+            Some(capacity) if self.viewer_counted => AllocationBudget(budget.0.min(capacity)),
+            _ => budget,
+        }
+    }
+
+    /// What the census counts, when this runtime shares its budget with it: live resources
+    /// plus reserved bytes, so admission sees reservations the census holds for planned work.
+    fn census_bytes(&self) -> u64 {
+        if self.viewer_counted {
+            let census = self.authority.census();
+            let Some(capacity) = census.capacity() else {
+                // The census sums in u128; more than u64 holds leaves no room at all.
+                return u64::try_from(census.snapshot().total()).unwrap_or(u64::MAX);
+            };
+            capacity.saturating_sub(census.free().unwrap_or(0))
+        } else {
+            0
+        }
+    }
+
+    /// Makes the budget the device's: admission takes the viewer's bytes off it (see
+    /// [`viewer_bytes`](Self::viewer_bytes)), so this runtime and the viewer, which count their
+    /// storage in the one memory census of the authority, share one card. A runtime built
+    /// without it has an allotment of its own, which bounds what it and its owners hold whatever
+    /// else the renderer counts.
+    pub fn count_viewer(&mut self) {
+        self.viewer_counted = true;
+    }
+
+    /// The bytes admission takes off [`budget`](Self::budget) for the viewer: what the memory
+    /// census of the authority counts that this runtime does not hold itself. Zero unless the
+    /// runtime [counts the viewer](Self::count_viewer).
+    #[must_use]
+    pub fn viewer_bytes(&self) -> u64 {
+        self.ledger.outside_bytes(self.census_bytes())
     }
 
     /// Checks that `encoder` records a frame the authority is preparing and that the device is
@@ -313,22 +386,33 @@ impl ProgramRuntime {
                             label: Some("render-program storage probe"),
                             entries: &[entry],
                         });
-                let _texture = self.device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("render-program storage probe"),
-                    size: wgpu::Extent3d {
-                        width: 1,
-                        height: 1,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: wgpu::TextureUsages::STORAGE_BINDING,
-                    view_formats: &[],
-                });
+                self.authority
+                    .census()
+                    .create_texture(
+                        &self.device,
+                        "render-program storage probe",
+                        ResourceClass::Texture,
+                        &wgpu::TextureDescriptor {
+                            label: Some("render-program storage probe"),
+                            size: wgpu::Extent3d {
+                                width: 1,
+                                height: 1,
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format,
+                            usage: wgpu::TextureUsages::STORAGE_BINDING,
+                            view_formats: &[],
+                        },
+                    )
+                    .map_err(|refusal| ProgramError::OverBudget {
+                        required: refusal.bytes,
+                        budget: refusal.free,
+                    })
             })
-            .is_ok();
+            .is_ok_and(|result| result.is_ok());
         self.storage_support
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -402,34 +486,95 @@ impl ProgramRuntime {
     }
 
     /// Runs `work` and reports a GPU validation error it caused as a named error instead of
-    /// letting wgpu's default handler panic.
+    /// letting wgpu's default handler panic. Work that creates a resource the runtime admitted
+    /// goes through [`guarded_allocation`](Self::guarded_allocation).
     pub(crate) fn guarded<T>(&self, work: impl FnOnce() -> T) -> Result<T, ProgramError> {
         guarded(&self.device, work)
     }
+
+    /// Runs `work`, which creates the resource `reservation` admitted. When the device cannot
+    /// allocate it, the device holds no more than the runtime already has: the budget drops to
+    /// those bytes, so everything admitted from now on is within what the device gave, and the
+    /// failure is reported as the budget refusing the allocation. The budget never rises again.
+    pub(crate) fn guarded_allocation<T>(
+        &self,
+        reservation: &Reservation,
+        work: impl FnOnce() -> T,
+    ) -> Result<T, ProgramError> {
+        let result = self.guarded(work);
+        #[cfg(feature = "test-support")]
+        let result = if self.fail_next.swap(false, Ordering::Relaxed) {
+            result.and(Err(ProgramError::OutOfDeviceMemory("injected".to_owned())))
+        } else {
+            result
+        };
+        match result {
+            Err(ProgramError::OutOfDeviceMemory(_)) => {
+                let required = self.ledger.live_bytes();
+                let held = required.saturating_sub(reservation.bytes());
+                let budget = self.budget.fetch_min(held, Ordering::Relaxed).min(held);
+                Err(ProgramError::OverBudget { required, budget })
+            }
+            other => other,
+        }
+    }
+
+    /// Makes the next guarded allocation fail as the device running out of memory, after its work ran.
+    #[cfg(feature = "test-support")]
+    pub fn fail_next_allocation(&self) {
+        self.fail_next.store(true, Ordering::Relaxed);
+    }
 }
 
-/// Runs `work` on `device` and reports a GPU validation error it caused as a named error instead
-/// of letting wgpu's default handler panic. What the runtime prepares guards its recording with
-/// this, so a dispatch recorded now and one recorded later by a frame fail alike.
+/// Runs `work` on `device` and reports a GPU error it caused as a named error instead of
+/// letting wgpu's default handler panic: a validation error is [`ProgramError::Gpu`] and a failed
+/// allocation is [`ProgramError::OutOfDeviceMemory`]. What the runtime prepares guards its
+/// recording with this, so a dispatch recorded now and one recorded later by a frame fail alike.
 pub(crate) fn guarded<T>(
     device: &wgpu::Device,
     work: impl FnOnce() -> T,
 ) -> Result<T, ProgramError> {
-    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let value = work();
-    let mut pending = pin!(scope.pop());
+    // Scopes pop innermost first. Both are popped before either is awaited, so neither is left
+    // open when the first one reports an error. A validation error is the more specific cause.
+    let validation = validation.pop();
+    let memory = memory.pop();
+    let validation = resolve(device, validation)?;
+    let memory = resolve(device, memory)?;
+    match validation.or(memory) {
+        Some(error) => Err(program_error(&error)),
+        None => Ok(value),
+    }
+}
+
+/// The error a popped scope caught, if any.
+fn resolve(
+    device: &wgpu::Device,
+    scope: impl Future<Output = Option<wgpu::Error>>,
+) -> Result<Option<wgpu::Error>, ProgramError> {
+    let mut pending = pin!(scope);
     let mut context = Context::from_waker(Waker::noop());
     // Native backends resolve the scope when it is popped; the poll covers a backend that
     // needs the device to make progress first.
     for _ in 0..PENDING_POLLS {
         if let Poll::Ready(error) = pending.as_mut().poll(&mut context) {
-            return error.map_or(Ok(value), |error| Err(ProgramError::Gpu(error.to_string())));
+            return Ok(error);
         }
         poll_device(device)?;
     }
     Err(ProgramError::Gpu(
         "the error scope did not resolve".to_owned(),
     ))
+}
+
+/// The named error for what an error scope caught.
+fn program_error(error: &wgpu::Error) -> ProgramError {
+    match error {
+        wgpu::Error::OutOfMemory { .. } => ProgramError::OutOfDeviceMemory(error.to_string()),
+        _ => ProgramError::Gpu(error.to_string()),
+    }
 }
 
 fn poll_device(device: &wgpu::Device) -> Result<(), ProgramError> {
@@ -444,3 +589,33 @@ fn poll_device(device: &wgpu::Device) -> Result<(), ProgramError> {
 
 /// Times a pending error scope is polled, with the device polled between.
 const PENDING_POLLS: usize = 4;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_allocation_the_device_refuses_is_out_of_memory_and_any_other_error_is_the_gpu_rejecting()
+    {
+        let oom = wgpu::Error::OutOfMemory {
+            source: "vkAllocateMemory failed".into(),
+        };
+        assert!(matches!(
+            program_error(&oom),
+            ProgramError::OutOfDeviceMemory(_)
+        ));
+        let invalid = wgpu::Error::Validation {
+            source: "invalid".into(),
+            description: "Texture is invalid".to_owned(),
+        };
+        assert_eq!(
+            program_error(&invalid),
+            ProgramError::Gpu("Texture is invalid".to_owned())
+        );
+        let internal = wgpu::Error::Internal {
+            source: "driver".into(),
+            description: "internal".to_owned(),
+        };
+        assert!(matches!(program_error(&internal), ProgramError::Gpu(_)));
+    }
+}

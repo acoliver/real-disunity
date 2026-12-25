@@ -96,10 +96,6 @@ enum Path {
     Reset,
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "half sizes, rates and depths are small canvas values"
-)]
 fn run(gpu: &(wgpu::Device, wgpu::Queue), render: [u32; 2], path: Path) -> Measured {
     let _undilated =
         matches!(path, Path::Pr2).then(crate::taa_reconstruct_gpu::WithoutDilation::new);
@@ -109,9 +105,9 @@ fn run(gpu: &(wgpu::Device, wgpu::Queue), render: [u32; 2], path: Path) -> Measu
     for frame in 0..FRAMES {
         let half = scene::half(frame);
         let bar = [
-            half as f32,
-            scene::rate(frame) as f32,
-            scene::depth(half) as f32,
+            crate::taa::narrow(half),
+            crate::taa::narrow(scene::rate(frame)),
+            crate::taa::narrow(scene::depth(half)),
             0.0,
         ];
         rig.frame(

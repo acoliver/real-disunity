@@ -443,7 +443,11 @@ impl World {
             StateTime::Normalized(value) => f64::from(value) * f64::from(self.state_length(state)?),
             StateTime::Seconds(value) => f64::from(value),
         };
-        let playback = self.animation.playback.get_mut(&animator).expect("checked");
+        let playback = self
+            .animation
+            .playback
+            .get_mut(&animator)
+            .ok_or_else(|| invalid("the animator has no playback"))?;
         playback.enter(index, time);
         Ok(())
     }

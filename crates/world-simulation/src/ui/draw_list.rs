@@ -32,7 +32,9 @@ pub struct UiDrawList<'fonts> {
     order: UiOrder,
     limits: UiDrawLimits,
     clips: Vec<UiRect>,
+    root_clip: UiRect,
     stack: Vec<StackEntry>,
+    root_modifier: StackEntry,
     presentation: UiPresentation,
     characters: usize,
     atlas_pixels: usize,
@@ -56,20 +58,24 @@ impl<'fonts> UiDrawList<'fonts> {
             .min(super::annotations::MAX_ANNOTATION_VERTICES);
         limits.max_characters = limits.max_characters.min(fonts.limits().max_glyphs);
         limits.max_atlas_pixels = limits.max_atlas_pixels.min(fonts.limits().max_atlas_pixels);
+        let root_clip = UiRect {
+            origin: Vec2::ZERO,
+            size: viewport.as_vec2(),
+        };
+        let root_modifier = StackEntry {
+            color: [1.; 4],
+            alpha: 1.,
+            placement: placement::Placed::IDENTITY,
+        };
         Ok(Self {
             fonts,
             viewport,
             order,
             limits,
-            clips: vec![UiRect {
-                origin: Vec2::ZERO,
-                size: viewport.as_vec2(),
-            }],
-            stack: vec![StackEntry {
-                color: [1.; 4],
-                alpha: 1.,
-                placement: placement::Placed::IDENTITY,
-            }],
+            clips: Vec::new(),
+            root_clip,
+            stack: Vec::new(),
+            root_modifier,
             presentation: UiPresentation::default(),
             characters: 0,
             atlas_pixels: 0,
@@ -78,25 +84,25 @@ impl<'fonts> UiDrawList<'fonts> {
     }
     pub fn push_clip(&mut self, rect: UiRect) -> Result<(), UiError> {
         let rect = self.place_clip(rect)?;
-        if self.clips.len() >= self.limits.max_stack_depth {
+        if self.clips.len() + 1 >= self.limits.max_stack_depth {
             return Err(UiError::StackLimit);
         }
-        self.clips
-            .push(self.clips.last().expect("root clip").intersect(rect));
+        let parent = self.clips.last().copied().unwrap_or(self.root_clip);
+        self.clips.push(parent.intersect(rect));
         Ok(())
     }
     /// Push a clip bounded only by the viewport, independently of the active clip.
     /// Popping restores the previous clip, including any ancestor intersections.
     pub fn push_clip_replace(&mut self, rect: UiRect) -> Result<(), UiError> {
         let rect = self.place_clip(rect)?;
-        if self.clips.len() >= self.limits.max_stack_depth {
+        if self.clips.len() + 1 >= self.limits.max_stack_depth {
             return Err(UiError::StackLimit);
         }
-        self.clips.push(self.clips[0].intersect(rect));
+        self.clips.push(self.root_clip.intersect(rect));
         Ok(())
     }
     pub fn pop_clip(&mut self) -> Result<(), UiError> {
-        if self.clips.len() == 1 {
+        if self.clips.is_empty() {
             return Err(UiError::StackUnderflow);
         }
         self.clips.pop();
@@ -104,21 +110,27 @@ impl<'fonts> UiDrawList<'fonts> {
     }
     pub fn set_color(&mut self, color: [f32; 4]) -> Result<(), UiError> {
         check_color(color)?;
-        self.stack.last_mut().expect("root modifier").color = color;
+        self.stack
+            .last_mut()
+            .unwrap_or(&mut self.root_modifier)
+            .color = color;
         Ok(())
     }
     pub fn set_alpha(&mut self, alpha: f32) -> Result<(), UiError> {
         check_color([alpha; 4])?;
-        self.stack.last_mut().expect("root modifier").alpha = alpha;
+        self.stack
+            .last_mut()
+            .unwrap_or(&mut self.root_modifier)
+            .alpha = alpha;
         Ok(())
     }
     pub fn push_modifier(&mut self, modifier: UiColorModifier) -> Result<(), UiError> {
         check_color(modifier.color)?;
         check_color([modifier.alpha; 4])?;
-        if self.stack.len() >= self.limits.max_stack_depth {
+        if self.stack.len() + 1 >= self.limits.max_stack_depth {
             return Err(UiError::StackLimit);
         }
-        let current = *self.stack.last().expect("root modifier");
+        let current = self.stack.last().copied().unwrap_or(self.root_modifier);
         self.stack.push(StackEntry {
             color: multiply(current.color, modifier.color),
             alpha: current.alpha * modifier.alpha,
@@ -127,7 +139,7 @@ impl<'fonts> UiDrawList<'fonts> {
         Ok(())
     }
     pub fn pop_modifier(&mut self) -> Result<(), UiError> {
-        if self.stack.len() == 1 {
+        if self.stack.is_empty() {
             return Err(UiError::StackUnderflow);
         }
         self.stack.pop();
@@ -137,13 +149,13 @@ impl<'fonts> UiDrawList<'fonts> {
         self.order.first_hierarchy..self.order.first_hierarchy + self.presentation.draws.len()
     }
     pub fn finish(self) -> Result<UiPresentation, UiError> {
-        if self.clips.len() != 1 || self.stack.len() != 1 {
+        if !self.clips.is_empty() || !self.stack.is_empty() {
             return Err(UiError::UnbalancedStack);
         }
         Ok(self.presentation)
     }
     fn clip(&self) -> [u32; 4] {
-        let clip = self.clips.last().expect("root clip");
+        let clip = self.clips.last().copied().unwrap_or(self.root_clip);
         let extent = self.viewport.as_vec2();
         let low = Vec2::new(clip.origin.x, extent.y - clip.origin.y - clip.size.y)
             .ceil()
@@ -161,7 +173,7 @@ impl<'fonts> UiDrawList<'fonts> {
         self.is_placement_hidden() || destination.empty() || clip[2] == 0 || clip[3] == 0
     }
     fn effective(&self, color: [f32; 4]) -> [f32; 4] {
-        let entry = self.stack.last().expect("root modifier");
+        let entry = self.stack.last().copied().unwrap_or(self.root_modifier);
         let mut color = multiply(color, entry.color);
         color[3] *= entry.alpha;
         color
@@ -203,7 +215,7 @@ impl<'fonts> UiDrawList<'fonts> {
         if points.iter().any(|p| !p.is_finite()) {
             return Err(UiError::InvalidRect);
         }
-        let points = self.place_points(points);
+        let points = self.place_points(points)?;
         let corners = points.map(|p| [p.x, height - p.y, 0.]);
         if corners.iter().flatten().any(|v| !v.is_finite()) {
             return Err(UiError::InvalidRect);

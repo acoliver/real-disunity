@@ -112,8 +112,8 @@ impl ContourComposite {
 }
 
 fn ratio(value: u32) -> f32 {
-    (f32::from(u16::try_from(value >> 16).expect("high half")) * 65_536.0
-        + f32::from(u16::try_from(value & 65_535).expect("low half")))
+    let [b0, b1, b2, b3] = value.to_le_bytes();
+    (f32::from(u16::from_le_bytes([b2, b3])) * 65_536.0 + f32::from(u16::from_le_bytes([b0, b1])))
         / 1_000_000.0
 }
 

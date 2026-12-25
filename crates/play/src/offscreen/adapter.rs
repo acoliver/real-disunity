@@ -216,20 +216,8 @@ impl OffscreenAdapter {
         let mut notes = Report::default();
         let (mut available, wanted) =
             self.register_frame_assets(&work, assets, gpu, &mut notes, inputs.settling);
-        available.default_textures = self.defaults.clone();
-        available.test_variants = inputs.probe && !self.variants_made;
-        available.buffers.clone_from(inputs.buffers);
-        available.float32_filterable = gpu
-            .runtime
-            .device()
-            .features()
-            .contains(wgpu::Features::FLOAT32_FILTERABLE);
-        available.indirect_draws = gpu.runtime.supports_indirect_draws();
-        if !self.blit_mesh {
-            let blit = gpu.state.set_mesh(gpu.runtime, BLIT_MESH, &blit_mesh());
-            self.blit_mesh = blit.is_ok();
-        }
-        let mut adapted = adapt_retained(
+        self.configure_available(&mut available, gpu, inputs);
+        let adapted = adapt_retained(
             work,
             FrameAssets::resident(&available, &self.residency, &wanted),
             &self.settings,
@@ -271,11 +259,36 @@ impl OffscreenAdapter {
                 adapted.report.agreements,
             )
         });
+        self.finish_frame(adapted, notes)
+    }
+
+    fn finish_frame(&mut self, mut adapted: Adapted, notes: Report) -> Adapted {
         for spec in &adapted.frame.render_textures {
             self.targets.insert(spec.id, self.epoch);
         }
         adapted.report.absorb_failures(notes);
         adapted
+    }
+
+    fn configure_available(
+        &mut self,
+        available: &mut Available,
+        gpu: &mut Gpu<'_>,
+        inputs: AdaptInputs<'_>,
+    ) {
+        available.default_textures.clone_from(&self.defaults);
+        available.test_variants = inputs.probe && !self.variants_made;
+        available.buffers.clone_from(inputs.buffers);
+        available.float32_filterable = gpu
+            .runtime
+            .device()
+            .features()
+            .contains(wgpu::Features::FLOAT32_FILTERABLE);
+        available.indirect_draws = gpu.runtime.supports_indirect_draws();
+        if !self.blit_mesh {
+            let blit = gpu.state.set_mesh(gpu.runtime, BLIT_MESH, &blit_mesh());
+            self.blit_mesh = blit.is_ok();
+        }
     }
 
     fn register_frame_assets(

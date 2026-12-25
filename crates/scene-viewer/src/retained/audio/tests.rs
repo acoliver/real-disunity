@@ -92,6 +92,7 @@ fn null_sink_carries_fractional_frames_and_cannot_open_a_device() {
     audio.advance(Duration::from_nanos(999_999_999));
     assert_eq!(audio.take_event(), None);
     audio.advance(Duration::from_nanos(1));
+
     assert_eq!(
         audio.take_event(),
         Some(RetainedEvent::AudioFinished { voice })
@@ -102,25 +103,16 @@ fn null_sink_carries_fractional_frames_and_cannot_open_a_device() {
     assert!(audio.set_master_gain(1.0).is_err());
 }
 
-#[test]
-fn null_device_commands_route_samples_configure_buses_and_keep_old_play_valid() {
-    let mut audio = AudioService::default();
-    audio.null_device();
-    let mut bytes = clip();
-    for sample in bytes[44..].chunks_exact_mut(2) {
-        sample.copy_from_slice(&16384_i16.to_le_bytes());
-    }
-    let clip = audio.load_wav(&bytes).unwrap();
-    let config = BusConfig {
-        gain: 0.5,
-        muted: false,
-        tier: 0,
-    };
+fn configure_buses_and_start(
+    audio: &mut AudioService,
+    clip: &ClipHandle,
+    config: BusConfig,
+) -> (VoiceHandle, VoiceHandle) {
     assert_eq!(
         audio
             .command(AudioCommand::ConfigureBus {
                 name: "music".into(),
-                config
+                config,
             })
             .unwrap(),
         AudioReply::Applied
@@ -146,13 +138,31 @@ fn null_device_commands_route_samples_configure_buses_and_keep_old_play_valid() 
             .command(AudioCommand::PlayOnBus {
                 clip: clip.clone(),
                 gain: 1.0,
-                bus: "music".into()
+                bus: "music".into(),
             })
             .unwrap(),
         AudioReply::Playing(_)
     ));
-    let source = audio.play_on_bus(&clip, 0.0, "speech").unwrap();
-    let old = audio.play(&clip, 0.25).unwrap();
+    let source = audio.play_on_bus(clip, 0.0, "speech").unwrap();
+    let old = audio.play(clip, 0.25).unwrap();
+    (source, old)
+}
+
+#[test]
+fn null_device_commands_route_samples_configure_buses_and_keep_old_play_valid() {
+    let mut audio = AudioService::default();
+    audio.null_device();
+    let mut bytes = clip();
+    for sample in bytes[44..].chunks_exact_mut(2) {
+        sample.copy_from_slice(&16384_i16.to_le_bytes());
+    }
+    let clip = audio.load_wav(&bytes).unwrap();
+    let config = BusConfig {
+        gain: 0.5,
+        muted: false,
+        tier: 0,
+    };
+    let (source, old) = configure_buses_and_start(&mut audio, &clip, config);
     let mut out = [[0.0; 2]];
     audio.state.lock().unwrap().mixer.render(&mut out);
     assert_eq!(out, [[0.25; 2]]);

@@ -102,7 +102,7 @@ fn repeated_screen_clear_frame() -> OffscreenFrame {
     }
 }
 
-fn color_then_depth_clear_frame() -> OffscreenFrame {
+pub(super) fn color_then_depth_clear_frame() -> OffscreenFrame {
     let mut render_texture = target(SCREEN);
     render_texture.depth_bits = 24;
     let target = Attachments::single(

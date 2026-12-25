@@ -97,8 +97,9 @@ fn recipe_settings(
     let size = recipe
         .render_size(size)
         .map_err(|error| ViewerError::Driver(error.to_string()))?;
-    let extents = Extents::new(size, limits.max_texture_dimension_2d)?
-        .expect("validated nonzero recipe extent");
+    let extents = Extents::new(size, limits.max_texture_dimension_2d)?.ok_or(
+        ViewerError::InvalidOptions("cannot plan an empty recipe extent"),
+    )?;
     settings.frame.size = size;
     settings.frame.output_size = None;
     settings.post.native_rcas = recipe.native_rcas().or(settings.post.native_rcas);

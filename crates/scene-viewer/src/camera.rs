@@ -1,4 +1,4 @@
-use glam::DVec3;
+use glam::{DVec3, I64Vec3};
 use worldrunner_render_plan::SceneCamera;
 use worldrunner_render_scene::{CameraPose, SceneView, Viewport};
 
@@ -70,8 +70,11 @@ impl OrbitCamera {
     }
 
     pub fn reset(&mut self) {
-        // Construction already proved the original pose is valid and in bounds.
-        *self = Self::new(self.initial, self.limits).expect("validated initial orbit");
+        let delta = vector(self.initial.eye_millimeters) - vector(self.initial.target_millimeters);
+        self.pose = self.initial;
+        self.distance = delta.length();
+        self.azimuth = delta.y.atan2(delta.x);
+        self.elevation = (delta.z / self.distance).asin();
     }
 
     /// Applies pixel motion normalized to the current viewport, not frame time.
@@ -119,20 +122,14 @@ impl OrbitCamera {
     }
 }
 
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "orbit math is floating point; final view validation detects unrepresentable poses"
-)]
+/// Orbit math is floating point; final view validation detects unrepresentable poses.
 fn vector(value: [i64; 3]) -> DVec3 {
-    DVec3::new(value[0] as f64, value[1] as f64, value[2] as f64)
+    I64Vec3::from_array(value).as_dvec3()
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "integer scene API requires millimetre rounding; Rust casts saturate at i64 bounds"
-)]
+/// The integer scene API requires millimetre rounding; the conversion saturates at i64 bounds.
 fn integers(value: DVec3) -> [i64; 3] {
-    value.to_array().map(|v| v.round() as i64)
+    value.round().as_i64vec3().to_array()
 }
 
 #[cfg(test)]

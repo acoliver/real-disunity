@@ -44,7 +44,7 @@ pub struct GlyphJob {
 const MAX_SIDE: u32 = 1024;
 
 fn small(value: u32) -> f32 {
-    f32::from(u16::try_from(value).expect("rectangles are at most 1024 pixels"))
+    UVec2::splat(value).as_vec2().x
 }
 
 impl FaceBook {
@@ -64,7 +64,8 @@ impl FaceBook {
             RenderMode::Sdf => MAX_SDF_SIDE,
         };
         check_rect(&job, limit, atlas.len(), width, height)?;
-        glyph_id(&stored.parse(), job.glyph)?;
+        let parsed = stored.parse()?;
+        glyph_id(&parsed, job.glyph)?;
         let scale = match job.mode {
             RenderMode::Coverage => 1,
             RenderMode::Sdf => SDF_SCALE,
@@ -82,9 +83,9 @@ impl FaceBook {
                 &coverage,
                 UVec2::new(job.rect.width, job.rect.height),
                 job.padding,
-            ),
+            )?,
         };
-        store(atlas, width, &job.rect, &bytes);
+        store(atlas, width, &job.rect, &bytes)?;
         Ok(())
     }
 }
@@ -122,7 +123,7 @@ fn check_rect(
 fn coverage_bitmap(face: &LoadedFace, job: &GlyphJob, scale: u32) -> Result<Vec<f32>, UiError> {
     let font = FontRef::try_from_slice_and_index(&face.data, face.index)
         .map_err(|_| UiError::InvalidFont)?;
-    let parsed = face.parse();
+    let parsed = face.parse()?;
     let units = face.point_size * small(scale) / f32::from(parsed.units_per_em());
     let id = glyph_id(&parsed, job.glyph)?;
     let (width, height) = (job.rect.width * scale, job.rect.height * scale);
@@ -145,26 +146,24 @@ fn coverage_bitmap(face: &LoadedFace, job: &GlyphJob, scale: u32) -> Result<Vec<
     let Some(outline) = font.outline_glyph(glyph) else {
         return Ok(vec![0.; count]);
     };
-    Ok(super::raster::coverage(
-        &outline,
-        UVec2::new(width, height),
-        Vec2::ZERO,
-    ))
+    super::raster::coverage(&outline, UVec2::new(width, height), Vec2::ZERO)
 }
 
 /// Copies a rectangle's rows, top row first, into the atlas with the top row on the highest row.
-fn store(atlas: &mut [u8], atlas_width: u32, rect: &GlyphRect, bytes: &[u8]) {
-    let stride = usize::try_from(atlas_width).expect("atlas width");
-    let (x, y) = (
-        usize::try_from(rect.x).expect("x"),
-        usize::try_from(rect.y).expect("y"),
-    );
-    let (w, h) = (
-        usize::try_from(rect.width).expect("width"),
-        usize::try_from(rect.height).expect("height"),
-    );
+fn store(
+    atlas: &mut [u8],
+    atlas_width: u32,
+    rect: &GlyphRect,
+    bytes: &[u8],
+) -> Result<(), UiError> {
+    let stride = usize::try_from(atlas_width).map_err(|_| UiError::AtlasLimit)?;
+    let x = usize::try_from(rect.x).map_err(|_| UiError::AtlasLimit)?;
+    let y = usize::try_from(rect.y).map_err(|_| UiError::AtlasLimit)?;
+    let w = usize::try_from(rect.width).map_err(|_| UiError::AtlasLimit)?;
+    let h = usize::try_from(rect.height).map_err(|_| UiError::AtlasLimit)?;
     for (row, line) in bytes.chunks_exact(w).enumerate() {
         let target = (y + h - 1 - row) * stride + x;
         atlas[target..target + w].copy_from_slice(line);
     }
+    Ok(())
 }

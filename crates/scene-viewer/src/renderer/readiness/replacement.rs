@@ -2,7 +2,10 @@ use super::{AllocationScope, PreparedResident, Presentation, QueuedUpdate, Resid
 use crate::presentation::{Extents, PresentationPlan, PresentationPolicy, receiver_reservation};
 use crate::renderer::{GpuContext, environment, shared::validate_scene_device};
 use crate::{CapturePoolPolicy, RenderHost, ViewerError};
-use worldrunner_render_scene::{Viewport, compositor::SceneFrameConfiguration};
+use worldrunner_render_scene::{
+    Viewport,
+    compositor::{RouteHandle, SceneFrameConfiguration},
+};
 
 impl Streaming {
     pub(super) fn publish_replacement(
@@ -32,64 +35,26 @@ impl Streaming {
         host: &mut RenderHost,
         viewport: Viewport,
     ) -> Result<(), ViewerError> {
-        let front = host.readiness.queue.front().expect("front replacement");
-        let QueuedUpdate::ReplaceScene(candidate) = &front.update else {
-            unreachable!("front scene replacement")
-        };
-        let scene = front
-            .pick_scene
-            .as_ref()
-            .expect("replacement scene snapshot");
+        let (front, candidate, scene) = front_replacement(host)?;
         validate_scene_device(context, scene, candidate.frame.shadows)?;
-        let extents = Extents::for_device([viewport.width, viewport.height], context.device())?
-            .expect("active viewport is nonzero");
-        let overlay = host.readiness.overlay.as_ref();
-        let policy = PresentationPolicy {
-            receiver_gradients: receiver_reservation(candidate.frame.shadows),
-            budget: candidate.frame.presentation_budget,
-            capture_pool: CapturePoolPolicy::Fixed(candidate.capture_pool),
-            recipes: true,
-            game: candidate.game.clone(),
-        };
-        if self
-            .replacement_registration
-            .as_ref()
-            .is_none_or(|(generation, _, _)| {
-                !super::registration_matches(*generation, Some(front.generation))
-            })
-        {
-            let (declared, route) = environment::Declared::register(context, &candidate.game)?;
-            self.replacement_registration = Some((front.generation, declared, route));
-        }
-        let route = self
-            .replacement_registration
-            .as_ref()
-            .and_then(|(_, _, route)| route.clone());
-        let plan = PresentationPlan::new(
-            context,
-            presentation.output_format(),
-            [extents.render, extents.surface],
-            candidate.frame.frame_profile,
-            scene.effects(),
-            (&policy, route.as_ref()),
-            overlay.is_some_and(|overlay| overlay.needs_depth()),
-        )?;
-        plan.settings.validate(context, route.as_ref())?;
+        let policy = replacement_policy(&candidate.frame, candidate.capture_pool, &candidate.game);
+        let route = self.replacement_route(context, front.generation, &candidate.game)?;
+        let look = (candidate.frame.frame_profile, &policy, route.as_ref());
+        let plan = replacement_plan(context, presentation, host, look, scene, viewport)?;
         let beside = replacement_beside(&plan.settings, route.as_ref(), &context.device().limits());
         if !self.advance_preparation(context, None, (presentation, beside), front)?
             || host.publication_blocked()
         {
             return Ok(());
         }
-        let pending = self.preparing.as_mut().expect("prepared scene replacement");
+        let Some(pending) = self.preparing.as_mut() else {
+            return Err(ViewerError::Driver(
+                "prepared scene replacement missing".into(),
+            ));
+        };
         let route = pending.resident.scene_mut().route_handle();
         let bindings = stage_scene(context, pending, host, &plan)?;
-        let handles = front
-            .ids
-            .iter()
-            .copied()
-            .zip(pending.resident.scene_mut().instance_handles())
-            .collect();
+        let handles = replacement_handles(front, pending);
         if host.publication_blocked() {
             return Ok(());
         }
@@ -102,7 +67,9 @@ impl Streaming {
                 route,
             },
         )?;
-        let pending = self.preparing.take().expect("staged scene");
+        let Some(pending) = self.preparing.take() else {
+            return Err(ViewerError::Driver("staged scene missing".into()));
+        };
         let serial = context.submission().submitted_serial();
         let mut old = std::mem::replace(resident, pending.resident);
         self.carried.add(&old.scene_mut().take_statistics());
@@ -118,6 +85,108 @@ impl Streaming {
         host.publish_front();
         Ok(())
     }
+
+    /// The route the front replacement's game registers. One registration serves every attempt at
+    /// that replacement, so its plan can count the route's targets before the scene is prepared.
+    fn replacement_route(
+        &mut self,
+        context: &GpuContext,
+        front: u64,
+        game: &crate::GameRendering,
+    ) -> Result<Option<RouteHandle>, ViewerError> {
+        if let Some((generation, _, route)) = &self.replacement_registration
+            && super::registration_matches(*generation, Some(front))
+        {
+            return Ok(route.clone());
+        }
+        let (declared, route) = environment::Declared::register(context, game)?;
+        self.replacement_registration = Some((front, declared, route.clone()));
+        Ok(route)
+    }
+}
+
+fn front_replacement(
+    host: &RenderHost,
+) -> Result<
+    (
+        &crate::retained::readiness::Preparation,
+        &crate::retained::replacement::Replacement,
+        &worldrunner_render_plan::RenderScene,
+    ),
+    ViewerError,
+> {
+    let Some(front) = host.readiness.queue.front() else {
+        return Err(ViewerError::Driver("front replacement missing".into()));
+    };
+    let QueuedUpdate::ReplaceScene(candidate) = &front.update else {
+        return Err(ViewerError::Driver(
+            "front update is not a scene replacement".into(),
+        ));
+    };
+    let Some(scene) = front.pick_scene.as_deref() else {
+        return Err(ViewerError::Driver(
+            "replacement scene snapshot missing".into(),
+        ));
+    };
+    Ok((front, candidate, scene))
+}
+
+fn replacement_handles(
+    front: &crate::retained::readiness::Preparation,
+    pending: &mut PreparedResident,
+) -> std::collections::BTreeMap<crate::ObjectId, worldrunner_render_scene::draw::InstanceHandle> {
+    front
+        .ids
+        .iter()
+        .copied()
+        .zip(pending.resident.scene_mut().instance_handles())
+        .collect()
+}
+
+fn replacement_policy(
+    frame: &crate::FrameSettings,
+    capture_pool: u64,
+    game: &crate::GameRendering,
+) -> PresentationPolicy {
+    PresentationPolicy {
+        receiver_gradients: receiver_reservation(frame.shadows),
+        budget: frame.presentation_budget,
+        capture_pool: CapturePoolPolicy::Fixed(capture_pool),
+        recipes: true,
+        game: game.clone(),
+    }
+}
+
+fn replacement_plan(
+    context: &GpuContext,
+    presentation: &Presentation,
+    host: &RenderHost,
+    (profile, policy, route): (
+        crate::FrameProfile,
+        &PresentationPolicy,
+        Option<&RouteHandle>,
+    ),
+    scene: &worldrunner_render_plan::RenderScene,
+    viewport: Viewport,
+) -> Result<PresentationPlan, ViewerError> {
+    let Some(extents) = Extents::for_device([viewport.width, viewport.height], context.device())?
+    else {
+        return Err(ViewerError::InvalidOptions(
+            "replacement viewport must be nonzero",
+        ));
+    };
+    let overlay = host.readiness.overlay.as_ref();
+    let plan = PresentationPlan::new(
+        context,
+        presentation.output_format(),
+        [extents.render, extents.surface],
+        profile,
+        scene.effects(),
+        (policy, route),
+        overlay.is_some_and(|overlay| overlay.needs_depth()),
+    )?;
+    plan.settings.validate(context, route)?;
+    Ok(plan)
 }
 
 fn stage_scene(
@@ -160,7 +229,7 @@ fn stage_scene(
 /// store). A plan past the device limits fills it.
 fn replacement_beside(
     settings: &worldrunner_render_scene::compositor::RendererConfiguration,
-    route: Option<&worldrunner_render_scene::compositor::RouteHandle>,
+    route: Option<&RouteHandle>,
     limits: &wgpu::Limits,
 ) -> u64 {
     match settings.allocations_with_route(route) {

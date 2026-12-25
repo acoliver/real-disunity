@@ -405,12 +405,14 @@ impl Extents {
         if size.iter().any(|&side| side > device_limit) {
             return Err(ViewerError::SurfaceExtent { size, device_limit });
         }
+        let render = bounded_viewport(size, device_limit)
+            .ok_or(ViewerError::SurfaceExtent { size, device_limit })?;
         Ok(Some(Self {
             surface: Viewport {
                 width: size[0],
                 height: size[1],
             },
-            render: bounded_viewport(size, device_limit).expect("nonzero supported extent"),
+            render,
         }))
     }
 }
@@ -427,12 +429,12 @@ fn bounded_viewport(size: [u32; 2], device_limit: u32) -> Option<Viewport> {
     let denominator = u64::from(longest.max(limit));
     let scale = |side| {
         u32::try_from((u64::from(side) * u64::from(limit) + denominator / 2) / denominator)
-            .expect("scaled dimension is at most 4096")
-            .max(1)
+            .ok()
+            .map(|value| value.max(1))
     };
     Some(Viewport {
-        width: scale(size[0]),
-        height: scale(size[1]),
+        width: scale(size[0])?,
+        height: scale(size[1])?,
     })
 }
 

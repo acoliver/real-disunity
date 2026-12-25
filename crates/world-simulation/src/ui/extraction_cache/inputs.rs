@@ -5,6 +5,13 @@ use crate::{ComponentDesc, ComponentKind, ComponentSnapshot};
 use crate::{ObjectHandle, World, WorldError};
 use std::collections::BTreeSet;
 
+pub(super) struct RefreshInputs<'a> {
+    pub(super) world: &'a World,
+    pub(super) fonts: &'a FontBook,
+    pub(super) viewport: [u32; 2],
+    pub(super) camera: Option<&'a Camera>,
+}
+
 impl World {
     pub(super) fn ui_has(
         &self,
@@ -150,13 +157,16 @@ impl Partition {
 
     pub(super) fn refresh(
         &mut self,
-        world: &World,
-        fonts: &FontBook,
-        viewport: [u32; 2],
-        camera: Option<&Camera>,
+        inputs: &RefreshInputs<'_>,
         root: ObjectHandle,
         flags: u8,
     ) -> Result<(), WorldError> {
+        let RefreshInputs {
+            world,
+            fonts,
+            viewport,
+            camera,
+        } = *inputs;
         let cold = self.path.is_empty();
         if self.nodes.is_empty() || flags & 16 != 0 {
             self.build_topology(world, root)?;
@@ -171,7 +181,7 @@ impl Partition {
         if cold || flags & 4 != 0 {
             self.build_groups(world, &components);
         }
-        if cold || flags & 8 != 0 {
+        if cold || flags & 8 != 0 || self.clips.is_none() {
             self.build_clips(world, &components);
         }
         if cold || flags & 2 != 0 {
@@ -190,7 +200,7 @@ impl Partition {
             );
             self.layout_dependencies(world, &components);
         }
-        if let Some(Ok(layout)) = &self.layout {
+        if let (Some(Ok(layout)), Some(clips)) = (&self.layout, &self.clips) {
             let published: Vec<_> = components
                 .iter()
                 .copied()
@@ -203,7 +213,7 @@ impl Partition {
                 fonts,
                 layout,
                 &self.groups,
-                self.clips.as_ref().expect("clip context"),
+                clips,
                 &published,
                 camera,
             );

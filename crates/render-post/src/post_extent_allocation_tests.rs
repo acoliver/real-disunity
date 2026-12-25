@@ -31,6 +31,10 @@ fn upscale(mode: UpscaleMode, sharpness: Option<f32>) -> UpscaleSettings {
     UpscaleSettings { mode, sharpness }
 }
 
+fn is_unsupported_reduced_mode(reduced: bool, upscale: Option<UpscaleSettings>) -> bool {
+    reduced && upscale.is_none_or(|settings| settings.mode == UpscaleMode::Temporal)
+}
+
 /// Every configuration that does not use `UpscaleMode::Temporal` at a reduced extent.
 fn existing_modes() -> Vec<(FrameConfig, HdrPostSettings)> {
     let resolves = [
@@ -53,9 +57,7 @@ fn existing_modes() -> Vec<(FrameConfig, HdrPostSettings)> {
                 (true, false, true),
             ] {
                 for reduced in [false, true] {
-                    let temporal_reduced =
-                        reduced && upscale.is_some_and(|u| u.mode == UpscaleMode::Temporal);
-                    if (reduced && upscale.is_none()) || temporal_reduced {
+                    if is_unsupported_reduced_mode(reduced, upscale) {
                         continue;
                     }
                     all.push((

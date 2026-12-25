@@ -186,6 +186,8 @@ pub enum AudioError {
     OutputBusy,
     #[error("pause-eligible playback is paused")]
     Paused,
+    #[error("audio voice identity space is exhausted")]
+    IdentityExhausted,
     #[error("pitch must be finite and in 1/16..=16 and advance the clip every output frame")]
     InvalidPitch,
     #[error("start frame must lie before the end of the clip")]
@@ -226,6 +228,7 @@ fn validate_rate(rate: u32) -> Result<(), AudioError> {
 }
 
 fn small_float(value: u32) -> f32 {
-    f32::from(u16::try_from(value >> 16).expect("high half")) * 65536.0
-        + f32::from(u16::try_from(value & 65535).expect("low half"))
+    let [high_a, high_b, low_a, low_b] = value.to_be_bytes();
+    f32::from(u16::from_be_bytes([high_a, high_b])) * 65536.0
+        + f32::from(u16::from_be_bytes([low_a, low_b]))
 }

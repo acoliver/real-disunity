@@ -294,35 +294,61 @@ fn build_path(
     }
 }
 
-/// The least any step can cost, or 0 if a link may be cheaper than the ground it skips.
-fn lowest_step_factor(grid: &NavGrid, profile: &NavProfile) -> u64 {
-    if grid
-        .links()
-        .iter()
-        .any(|link| link_usable(grid, link, profile))
-    {
-        return 0;
-    }
-    profile
-        .area_costs
-        .iter()
-        .copied()
-        .min()
-        .map_or(0, u64::from)
+/// Octile movement cost in the same 1000/1414 units used by ordinary steps.
+fn octile_distance(from: [i32; 2], to: [i32; 2]) -> u64 {
+    let across = u64::from(from[0].abs_diff(to[0]));
+    let along = u64::from(from[1].abs_diff(to[1]));
+    across.max(along) * 1000 + across.min(along) * 414
 }
 
-/// A lower bound on the cost from a tile to the nearest goal.
-fn estimate(factor: u64, goals: &[[i32; 2]], point: [i32; 2]) -> u64 {
-    if factor == 0 {
-        return 0;
+/// Exact lowest cost-to-distance ratio across ground movement and usable links.
+#[derive(Clone, Copy)]
+struct StepRatio {
+    cost: u64,
+    distance: u64,
+}
+
+impl StepRatio {
+    fn is_less_than(self, other: Self) -> bool {
+        u128::from(self.cost) * u128::from(other.distance)
+            < u128::from(other.cost) * u128::from(self.distance)
     }
+}
+
+/// Lowest exact cost per octile distance among ground movement and usable links.
+fn lowest_step_factor(grid: &NavGrid, profile: &NavProfile) -> StepRatio {
+    let mut weakest = StepRatio {
+        cost: u64::from(profile.area_costs.iter().copied().min().unwrap_or(0)),
+        distance: 1,
+    };
+    for link in grid
+        .links()
+        .iter()
+        .filter(|link| link_usable(grid, link, profile))
+    {
+        let distance = octile_distance(link.from, link.to);
+        if distance == 0 {
+            continue;
+        }
+        let candidate = StepRatio {
+            cost: link.cost,
+            distance,
+        };
+        if candidate.is_less_than(weakest) {
+            weakest = candidate;
+        }
+    }
+    weakest
+}
+
+/// A lower bound on cost to the nearest goal, rounded down after applying the exact movement ratio.
+fn estimate(factor: StepRatio, goals: &[[i32; 2]], point: [i32; 2]) -> u64 {
     goals
         .iter()
         .map(|goal| {
-            let across = u64::from(point[0].abs_diff(goal[0]));
-            let along = u64::from(point[1].abs_diff(goal[1]));
-            let steps = across.max(along) * 1000 + across.min(along) * 414;
-            steps.saturating_mul(factor)
+            let estimate = u128::from(octile_distance(point, *goal)) * u128::from(factor.cost)
+                / u128::from(factor.distance);
+            u64::try_from(estimate).unwrap_or(u64::MAX)
         })
         .min()
         .unwrap_or(0)
@@ -347,7 +373,7 @@ type Queued = Reverse<(u64, u64, usize, [i32; 2])>;
 struct Walk<'a> {
     grid: &'a NavGrid,
     query: &'a NavQuery,
-    factor: u64,
+    factor: StepRatio,
     distances: BTreeMap<[i32; 2], u64>,
     previous: BTreeMap<[i32; 2], Arrival>,
     queue: BinaryHeap<Queued>,

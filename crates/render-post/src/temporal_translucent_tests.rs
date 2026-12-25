@@ -48,12 +48,8 @@ pub(crate) fn error(image: &[f64], pixels: &[Pixel], left: f64) -> f64 {
     )
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "the bar's left edge is a small canvas coordinate"
-)]
 pub(crate) fn frame(rig: &SceneRig, index: u64, history_valid: bool, reactive: f32) {
-    let left = opaque::bar_left(index) as f32;
+    let left = crate::taa::narrow(opaque::bar_left(index));
     let tail = [scene::OFF_CANVAS, 0.0, left, reactive];
     rig.frame(index, history_valid, (tail, Some(static_camera())));
 }

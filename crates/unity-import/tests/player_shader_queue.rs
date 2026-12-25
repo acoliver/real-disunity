@@ -5,10 +5,11 @@ mod shader_bytes;
 
 use shader_bytes::shader;
 use worldrunner_unity_import::{player_shader_refs::shader_render_queue, player_shaders::VULKAN};
-#[path = "support/player_file.rs"]
-#[allow(dead_code)] // Other player integration tests use the remaining fixture helpers.
-mod player_file;
-use player_file::{object, write_file};
+#[path = "support/player_object.rs"]
+mod player_object;
+#[path = "support/player_write.rs"]
+mod player_write;
+use self::{player_object::object, player_write::write_file};
 use worldrunner_unity_serialized::{ClassId, shader::Shader};
 
 fn decoded(queue: Option<(&str, &str)>, passes: &[usize]) -> Shader {

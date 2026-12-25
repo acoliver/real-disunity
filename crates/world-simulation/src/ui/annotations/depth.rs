@@ -30,8 +30,12 @@ impl Depth {
                 .map_err(|_| UiError::InvalidAnnotation)
         };
         let (pa, pb) = (screen(a)?, screen(b)?);
-        let start = point(AnnotationPoint::World(a), view)?.expect("anchor inside frustum");
-        let end = point(AnnotationPoint::World(b), view)?.expect("anchor inside frustum");
+        let (Some(start), Some(end)) = (
+            point(AnnotationPoint::World(a), view)?,
+            point(AnnotationPoint::World(b), view)?,
+        ) else {
+            return Ok(None);
+        };
         Ok(Some(Self {
             start,
             direction: end - start,

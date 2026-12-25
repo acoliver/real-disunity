@@ -13,6 +13,9 @@ use worldrunner_render_gpu::submission::SubmissionAuthority;
 /// resolve, a later submission, completes behind up to as many frames already on the queue. The
 /// last slot is for the frame that begins before the take that reads the resolve.
 pub const TIMING_RING_SIZE: usize = 2 * worldrunner_render_gpu::flight::MAX_FRAMES_IN_FLIGHT + 1;
+/// [`TIMING_RING_SIZE`] as the count type of the allocation report.
+pub(crate) const TIMING_SLOTS: u32 = 7;
+const _: () = assert!(TIMING_SLOTS as usize == TIMING_RING_SIZE);
 pub(crate) const MAX_PASSES: u32 = 1024;
 pub(crate) const BUFFER_BYTES: u64 = MAX_PASSES as u64 * 16;
 
@@ -95,11 +98,15 @@ pub enum TimingError {
     Unsupported,
     #[error("timestamp readback failed: {0}")]
     Map(#[from] wgpu::BufferAsyncError),
+    #[error("timestamp mapped range unavailable: {0}")]
+    Range(#[from] wgpu::MapRangeError),
     #[error("timestamp callback disconnected")]
     Callback,
     #[error("timestamp resolve was not submitted: {0}")]
     Submit(worldrunner_render_gpu::submission::SubmitError),
 }
+
+type PendingMap = mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>;
 
 struct Slot {
     queries: wgpu::QuerySet,
@@ -111,7 +118,7 @@ struct Slot {
     transaction: Option<worldrunner_render_gpu::submission::Publications>,
     /// Timestamps the sampled frame wrote that are not yet resolved.
     sampled: Option<Sampled>,
-    pending: Option<mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>>,
+    pending: Option<PendingMap>,
     frame_id: u64,
     sequence: u64,
     passes: Vec<PassId>,
@@ -218,6 +225,8 @@ pub struct PassTimer {
     support: TimingSupport,
     slots: Vec<Slot>,
     active: Option<usize>,
+    /// Each admitted pass reserves a pair of consecutive timestamp indices.
+    next_query: u32,
     overflow: bool,
     sequence: u64,
     dropped: u64,
@@ -247,6 +256,7 @@ impl PassTimer {
                 Vec::new()
             },
             active: None,
+            next_query: 0,
             overflow: false,
             sequence: 0,
             dropped: 0,
@@ -294,6 +304,7 @@ impl PassTimer {
             .slots
             .iter()
             .position(|slot| slot.pending.is_none() && slot.sampled.is_none());
+        self.next_query = 0;
         self.overflow = false;
         if let Some(index) = self.active {
             let slot = &mut self.slots[index];
@@ -312,12 +323,13 @@ impl PassTimer {
     }
     pub(crate) fn stamp(&mut self, pass_id: PassId) -> Option<Stamp> {
         let slot = &mut self.slots[self.active?];
-        let begin = u32::try_from(slot.passes.len()).expect("bounded timestamp count") * 2;
+        let begin = self.next_query;
         if begin == MAX_PASSES * 2 {
             self.overflow = true;
             return None;
         }
         slot.passes.push(pass_id);
+        self.next_query += 2;
         Some(Stamp {
             queries: slot.queries.clone(),
             begin,
@@ -337,7 +349,7 @@ impl PassTimer {
         if slot.passes.is_empty() {
             return;
         }
-        let count = u32::try_from(slot.passes.len()).expect("bounded timestamp count") * 2;
+        let count = self.next_query;
         let gate = slot.transaction.is_none().then(|| {
             let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let signal = done.clone();
@@ -361,54 +373,34 @@ impl PassTimer {
             let Some(sampled) = slot.sampled.as_mut() else {
                 continue;
             };
-            let authority = match &slot.transaction {
+            let owner = match &slot.transaction {
                 Some(owner) if owner.status() != TransactionStatus::Submitted => continue,
-                Some(owner) => Some(owner.authority().clone()),
-                None => None,
+                Some(owner) => owner.authority().clone(),
+                None => self.untransacted.clone(),
             };
-            let gate = sampled.gate.get_or_insert_with(|| {
-                let authority = authority.as_ref().expect(
-                    "a transacted frame has an authority: SubmissionAuthority::begin sets it",
-                );
-                Gate::Serial(authority.clone(), authority.submitted_serial())
-            });
+            let count = sampled.count;
+            // A frame outside a transaction already has its marker gate from finish_frame.
+            let gate = sampled
+                .gate
+                .get_or_insert_with(|| Gate::Serial(owner.clone(), owner.submitted_serial()));
             if !gate.open() {
                 continue;
             }
             if matches!(gate, Gate::Marker(_)) {
                 slot.marker.unmap();
             }
-            let bytes = u64::from(sampled.count) * 8;
-            let mut encoder = self
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("timestamp resolve"),
-                });
-            encoder.resolve_query_set(&slot.queries, 0..sampled.count, &slot.resolve, 0);
-            encoder.copy_buffer_to_buffer(&slot.resolve, 0, &slot.readback, 0, bytes);
-            let (send, receive) = mpsc::sync_channel(1);
-            encoder.map_buffer_on_submit(
-                &slot.readback,
-                wgpu::MapMode::Read,
-                0..bytes,
-                move |result| {
-                    let _ = send.send(result);
-                },
-            );
-            let owner = authority.as_ref().unwrap_or(&self.untransacted);
-            let submitted = match owner.submit_commands([encoder.finish()]) {
-                Ok(_) => true,
-                Err(worldrunner_render_gpu::submission::SubmitError::Busy) => false,
+            match submit_sampled_resolve(&self.device, slot, count, &owner) {
+                Ok(Some(receive)) => {
+                    slot.sampled = None;
+                    slot.pending = Some(receive);
+                }
+                Ok(None) => {}
                 Err(error) => {
                     slot.sampled = None;
                     slot.passes.clear();
                     slot.transaction = None;
                     return Err(TimingError::Submit(error));
                 }
-            };
-            if submitted {
-                slot.sampled = None;
-                slot.pending = Some(receive);
             }
         }
         Ok(())
@@ -432,41 +424,10 @@ impl PassTimer {
         ordered.sort_by_key(|slot| slot.sequence);
         let mut results = Vec::new();
         for slot in ordered {
-            let Some(pending) = slot.pending.as_ref() else {
+            let Some(pairs) = ready_pairs(slot)? else {
                 break;
             };
-            match pending.try_recv() {
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => return Err(TimingError::Callback),
-                Ok(result) => {
-                    slot.pending = None;
-                    result?;
-                }
-            }
-            let bytes = slot
-                .readback
-                .slice(..slot.passes.len() as u64 * 16)
-                .get_mapped_range()
-                .expect("completed timestamp mapping");
-            let pairs = bytes
-                .chunks_exact(16)
-                .zip(&slot.passes)
-                .map(|(pair, &pass_id)| {
-                    let begin = u64::from_le_bytes(pair[..8].try_into().unwrap());
-                    let end = u64::from_le_bytes(pair[8..].try_into().unwrap());
-                    #[cfg(test)]
-                    if end < begin {
-                        eprintln!(
-                            "reversed timestamp frame={} pass={pass_id:?} begin={begin} end={end}",
-                            slot.frame_id
-                        );
-                    }
-                    (pass_id, begin, end)
-                })
-                .collect::<Vec<_>>();
             let passes = pass_timings(&pairs, self.period_ns);
-            drop(bytes);
-            slot.readback.unmap();
             self.unavailable += passes
                 .iter()
                 .filter(|pass| pass.duration_ns.is_none())
@@ -479,6 +440,87 @@ impl PassTimer {
         Ok(results)
     }
 }
+fn submit_sampled_resolve(
+    device: &wgpu::Device,
+    slot: &Slot,
+    count: u32,
+    owner: &SubmissionAuthority,
+) -> Result<Option<PendingMap>, worldrunner_render_gpu::submission::SubmitError> {
+    let bytes = u64::from(count) * 8;
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("timestamp resolve"),
+    });
+    encoder.resolve_query_set(&slot.queries, 0..count, &slot.resolve, 0);
+    encoder.copy_buffer_to_buffer(&slot.resolve, 0, &slot.readback, 0, bytes);
+    let (send, receive) = mpsc::sync_channel(1);
+    encoder.map_buffer_on_submit(
+        &slot.readback,
+        wgpu::MapMode::Read,
+        0..bytes,
+        move |result| {
+            let _ = send.send(result);
+        },
+    );
+    match owner.submit_commands([encoder.finish()]) {
+        Ok(_) => Ok(Some(receive)),
+        Err(worldrunner_render_gpu::submission::SubmitError::Busy) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// A pass with its begin and end timestamps, in ticks.
+type PassTicks = (PassId, u64, u64);
+
+fn ready_pairs(slot: &mut Slot) -> Result<Option<Vec<PassTicks>>, TimingError> {
+    let Some(pending) = slot.pending.as_ref() else {
+        return Ok(None);
+    };
+    match pending.try_recv() {
+        Err(mpsc::TryRecvError::Empty) => return Ok(None),
+        Err(mpsc::TryRecvError::Disconnected) => return Err(TimingError::Callback),
+        Ok(result) => {
+            slot.pending = None;
+            result?;
+        }
+    }
+    let bytes = match slot
+        .readback
+        .slice(..slot.passes.len() as u64 * 16)
+        .get_mapped_range()
+    {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            slot.readback.unmap();
+            return Err(error.into());
+        }
+    };
+    let pairs = bytes
+        .chunks_exact(16)
+        .zip(&slot.passes)
+        .map(|(pair, &pass_id)| {
+            let begin = read_u64(&pair[..8]);
+            let end = read_u64(&pair[8..]);
+            #[cfg(test)]
+            if end < begin {
+                eprintln!(
+                    "reversed timestamp frame={} pass={pass_id:?} begin={begin} end={end}",
+                    slot.frame_id
+                );
+            }
+            (pass_id, begin, end)
+        })
+        .collect();
+    drop(bytes);
+    slot.readback.unmap();
+    Ok(Some(pairs))
+}
+
+fn read_u64(bytes: &[u8]) -> u64 {
+    u64::from_le_bytes([
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+    ])
+}
+
 /// Builds a frame's pass timings from its `(pass, begin, end)` counter pairs in recording order.
 fn pass_timings(pairs: &[(PassId, u64, u64)], period: f64) -> Vec<PassTiming> {
     let mut latest_end = 0_u64;
@@ -515,8 +557,8 @@ fn ticks_to_ns(begin: u64, end: u64, period: f64) -> Option<f64> {
 /// Precision is applied to the delta, not absolute ticks.
 fn delta_to_ns(delta: u64, period: f64) -> f64 {
     let words = delta.to_le_bytes();
-    let delta = f64::from(u32::from_le_bytes(words[..4].try_into().unwrap()))
-        + f64::from(u32::from_le_bytes(words[4..].try_into().unwrap())) * 4_294_967_296.0;
+    let delta = f64::from(u32::from_le_bytes([words[0], words[1], words[2], words[3]]))
+        + f64::from(u32::from_le_bytes([words[4], words[5], words[6], words[7]])) * 4_294_967_296.0;
     delta * period
 }
 

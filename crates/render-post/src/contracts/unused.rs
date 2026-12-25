@@ -1,7 +1,7 @@
 //! Report operations with unused frame-local outputs, without changing execution.
 use super::{
     AccessMode, AllocationKey, BufferUse, CompiledOperations, ContractError, RasterId,
-    ResourceLifetime, ResourceRegistry, ResourceUse, TypedWork, UseKind,
+    ResourceLifetime, ResourceRegistry, ResourceUse, TypedOperation, TypedWork, UseKind,
 };
 use rustc_hash::FxHashMap;
 use std::ops::Range;
@@ -35,6 +35,20 @@ impl Consumers {
         textures: &[ResourceUse],
         buffers: &[BufferUse],
     ) -> Result<bool, ContractError> {
+        let (texture_writes, texture_observed) =
+            self.observe_texture_writes(registry, external, textures)?;
+        let (buffer_writes, buffer_observed) =
+            self.observe_buffer_writes(registry, external, buffers)?;
+        self.add_reads(textures, buffers);
+        Ok((texture_writes || buffer_writes) && !(texture_observed || buffer_observed))
+    }
+
+    fn observe_texture_writes(
+        &mut self,
+        registry: &ResourceRegistry,
+        external: &[AllocationKey],
+        textures: &[ResourceUse],
+    ) -> Result<(bool, bool), ContractError> {
         let mut writes = false;
         let mut observed = false;
         for usage in textures {
@@ -54,6 +68,17 @@ impl Consumers {
                 reads.retain(|other| !range.contains(other));
             }
         }
+        Ok((writes, observed))
+    }
+
+    fn observe_buffer_writes(
+        &mut self,
+        registry: &ResourceRegistry,
+        external: &[AllocationKey],
+        buffers: &[BufferUse],
+    ) -> Result<(bool, bool), ContractError> {
+        let mut writes = false;
+        let mut observed = false;
         for usage in buffers {
             registry.check_buffer(&usage.view)?;
             if usage.access == AccessMode::Read {
@@ -72,9 +97,28 @@ impl Consumers {
                 reads.retain(|other| other.start < range.start || other.end > range.end);
             }
         }
-        self.add_reads(textures, buffers);
-        Ok(writes && !observed)
+        Ok((writes, observed))
     }
+}
+
+fn collect_unused_candidate(
+    operation: &TypedOperation,
+    index: usize,
+    consumers: &mut Consumers,
+    registry: &ResourceRegistry,
+    external: &[AllocationKey],
+    compiled: &CompiledOperations,
+) -> Result<Option<RasterId>, ContractError> {
+    let Some((textures, buffers)) = compiled.operation_accesses(index) else {
+        return Err(ContractError::Pipeline);
+    };
+    let unused = consumers.unused(registry, external, textures, buffers)?;
+    Ok((unused
+        && !matches!(
+            operation.work,
+            TypedWork::ReadbackBuffer { .. } | TypedWork::ReadbackTexture { .. }
+        ))
+    .then_some(operation.id))
 }
 
 impl CompiledOperations {
@@ -99,16 +143,16 @@ impl CompiledOperations {
         }
         consumers.add_reads(self.trailing_reads(), &[]);
         let mut candidates = Vec::new();
-        for (index, op) in self.operations().iter().enumerate().rev() {
-            let (textures, buffers) = self.operation_accesses(index).expect("compiled operation");
-            let unused = consumers.unused(registry, external, textures, buffers)?;
-            if unused
-                && !matches!(
-                    op.work,
-                    TypedWork::ReadbackBuffer { .. } | TypedWork::ReadbackTexture { .. }
-                )
-            {
-                candidates.push(op.id);
+        for (index, operation) in self.operations().iter().enumerate().rev() {
+            if let Some(id) = collect_unused_candidate(
+                operation,
+                index,
+                &mut consumers,
+                registry,
+                external,
+                self,
+            )? {
+                candidates.push(id);
             }
         }
         candidates.reverse();

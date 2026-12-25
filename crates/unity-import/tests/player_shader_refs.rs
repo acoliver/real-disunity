@@ -20,7 +20,7 @@ use worldrunner_unity_serialized::{
 
 #[path = "support/shader_bytes/refs.rs"]
 mod shader_bytes;
-use shader_bytes::{lit, named_shader, shader, tagged_shader};
+use shader_bytes::{lit, named_shader_with_keywords, shader, tagged_shader};
 
 const TYPES: [ClassId; 6] = [
     ClassId::RESOURCE_MANAGER,
@@ -143,10 +143,12 @@ fn planned_resources() -> (tempfile::TempDir, ResourcesPlan) {
                 &TYPES,
                 7,
                 ClassId::SHADER,
-                named_shader(
+                named_shader_with_keywords(
                     "Test/Late",
                     Some(("Queue", "Geometry+200")),
                     &[&["Forward", "", "ShadowCaster"], &["Other"]],
+                    &[],
+                    &["FOG", "ALPHA", "FOG_ON"],
                 ),
             ),
             object(
@@ -270,6 +272,7 @@ fn a_planned_shader_carries_the_pass_names_of_its_first_sub_shader_in_order() {
 fn the_shader_plan_json_carries_the_pass_names() {
     let (_dir, plan) = planned_resources();
     let planned = serde_json::to_value(&plan.assets[5]).unwrap();
+    assert_eq!(planned["keyword_names"], json!(["FOG", "ALPHA", "FOG_ON"]));
     assert_eq!(
         planned["pass_names"],
         json!(["Forward", "", "ShadowCaster"])
@@ -414,6 +417,7 @@ fn a_scene_script_field_plans_its_shader_as_a_scene_asset_shared_by_both_referen
             render_queue,
             pass_count,
             pass_names,
+            keyword_names,
             subshader_count,
             tags,
             fallback,
@@ -430,6 +434,7 @@ fn a_scene_script_field_plans_its_shader_as_a_scene_asset_shared_by_both_referen
         ("Test/Lit", 3000, 2, 1)
     );
     assert_eq!(pass_names.len(), *pass_count);
+    assert!(keyword_names.is_empty());
     assert_eq!(
         *tags,
         [

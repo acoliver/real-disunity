@@ -12,24 +12,34 @@ use worldrunner_render_plan::{
 };
 
 #[derive(Clone, Copy)]
-struct Members {
+pub(super) struct Members {
     declared: bool,
     opaque: bool,
     card: bool,
 }
 
 impl Members {
-    const FULL: Self = Self {
-        declared: true,
+    pub(super) const STOCK: Self = Self {
+        declared: false,
         opaque: true,
-        card: true,
+        card: false,
     };
-    const ALONE: Self = Self {
+    pub(super) const ALONE: Self = Self {
         declared: true,
         opaque: false,
         card: false,
     };
-    const BACKGROUND: Self = Self {
+    pub(super) const NO_CARD: Self = Self {
+        declared: true,
+        opaque: true,
+        card: false,
+    };
+    pub(super) const FULL: Self = Self {
+        declared: true,
+        opaque: true,
+        card: true,
+    };
+    pub(super) const BACKGROUND: Self = Self {
         declared: false,
         opaque: false,
         card: false,
@@ -39,11 +49,6 @@ impl Members {
         opaque: false,
         card: true,
     };
-    const NO_CARD: Self = Self {
-        declared: true,
-        opaque: true,
-        card: false,
-    };
 }
 
 struct Rendered {
@@ -51,7 +56,11 @@ struct Rendered {
     forward_depth: Option<DepthMode>,
 }
 
-fn mixed_scene(members: Members) -> RenderScene {
+pub(super) fn mixed_scene(members: Members) -> RenderScene {
+    mixed_scene_at(members, [-457, 0, 2000])
+}
+
+pub(super) fn mixed_scene_at(members: Members, stock_position: [i64; 3]) -> RenderScene {
     let base = declared_scene();
     let cards = source(true, [255, 255, 0, 0], false);
     let mut textures = base.resources().textures().to_vec();
@@ -62,7 +71,7 @@ fn mixed_scene(members: Members) -> RenderScene {
     materials.push(card_material(texture_at));
     let meshes = mixed_meshes(&base, &cards);
     let card_mesh = u32::try_from(meshes.len() - 1).unwrap();
-    let objects = mixed_objects(members, &cards, card_mesh, material_at);
+    let objects = mixed_objects(members, &cards, card_mesh, material_at, stock_position);
     let geometry = SceneGeometry::new(meshes, objects)
         .and_then(|geometry| {
             geometry.with_declared_formats(vec![super::declared_casters::position_format()])
@@ -113,6 +122,7 @@ fn mixed_objects(
     cards: &RenderScene,
     card_mesh: u32,
     material_at: u32,
+    stock_position: [i64; 3],
 ) -> Vec<SceneObject> {
     let mut objects = Vec::new();
     if members.declared {
@@ -128,7 +138,7 @@ fn mixed_objects(
     if members.opaque {
         objects.push(
             SceneObject::new(
-                SceneTransform::from_uniform_scale([-457, 0, 2000], 90_000),
+                SceneTransform::from_uniform_scale(stock_position, 90_000),
                 MeshHandle::from_raw(0),
                 MaterialHandle::from_raw(0),
             )
@@ -195,7 +205,7 @@ fn make_frame(
     .unwrap()
 }
 
-fn make_renderer(context: &GpuContext, scene: &RenderScene) -> ShadowedScene {
+pub(super) fn make_renderer(context: &GpuContext, scene: &RenderScene) -> ShadowedScene {
     let mut renderer = ShadowedScene::new(
         context,
         PreparedScene::new(scene).unwrap(),

@@ -204,9 +204,9 @@ impl GameTargets {
     /// orders the list, and loads what an earlier pass left in an attachment that a later pass
     /// of the game or Opaque would otherwise clear.
     ///
-    /// A pass at [`GamePlace::AfterDepthPrepass`] takes the frame depth and the products of the
-    /// depth/normal prepass from the prepass's own attachments, and is planned only by the
-    /// feature a factory returns from
+    /// Passes at [`GamePlace::AfterDepthPrepass`] and
+    /// [`GamePlace::AfterDeferredGbuffer`] take depth and prepass products from the prepass's own
+    /// attachments, and are planned only by the feature a factory returns from
     /// [`GameFeatureFactory::build_depth_prefix`](super::GameFeatureFactory::build_depth_prefix);
     /// the ordinary feature takes its attachments from `Opaque#0`. Without stock mesh alpha,
     /// a lone Opaque entry can have another occurrence.
@@ -226,7 +226,8 @@ impl GameTargets {
     /// [`FrameError::AttachmentHazard`] for a target that shares its name with another
     /// attachment of the frame or a pass that writes the frame's depth and samples it, and
     /// [`FrameError::UnsupportedEffect`] for a pass planned by the wrong feature, a prepass
-    /// product outside [`GamePlace::AfterDepthPrepass`] or the frame's colour inside it,
+    /// product outside [`GamePlace::AfterDepthPrepass`] or
+    /// [`GamePlace::AfterDeferredGbuffer`] or the frame's colour inside either prefix place,
     /// and, when the planned frame is validated, [`FrameError::AttachmentHazard`] for a pass that
     /// samples a mip it also renders into and [`FrameError::MissingProducer`] for a sampled mip
     /// nothing wrote.
@@ -369,7 +370,10 @@ impl GameTargets {
         spec: &GamePassSpec,
         passes: &'a [PassDeclaration],
     ) -> Result<&'a PassDeclaration, FrameError> {
-        let in_prefix = spec.place == GamePlace::AfterDepthPrepass;
+        let in_prefix = matches!(
+            spec.place,
+            GamePlace::AfterDepthPrepass | GamePlace::AfterDeferredGbuffer
+        );
         if in_prefix != self.depth_prefix() {
             return Err(FrameError::UnsupportedEffect(if in_prefix {
                 "a game pass after the depth prepass belongs to the factory's depth-prefix feature"
@@ -394,7 +398,10 @@ impl GameTargets {
         source: &PassDeclaration,
         added: &mut Vec<AttachmentView>,
     ) -> Result<AttachmentDeclaration, FrameError> {
-        let in_prefix = spec.place == GamePlace::AfterDepthPrepass;
+        let in_prefix = matches!(
+            spec.place,
+            GamePlace::AfterDepthPrepass | GamePlace::AfterDeferredGbuffer
+        );
         match output {
             ColorOutput::Target(resource) => {
                 let view = self.view(resource)?;
@@ -460,7 +467,10 @@ fn depth_attachment(
         .ok_or(FrameError::AttachmentContract(spec.entry()))?;
     Ok(match access {
         DepthAccess::ReadWrite => AttachmentDeclaration {
-            load: if spec.place == GamePlace::AfterDepthPrepass {
+            load: if matches!(
+                spec.place,
+                GamePlace::AfterDepthPrepass | GamePlace::AfterDeferredGbuffer
+            ) {
                 AttachmentLoad::Load
             } else {
                 AttachmentLoad::ClearDepth(1.0)
@@ -647,21 +657,21 @@ fn feature_pass(pass: &PassDeclaration) -> Result<FeaturePass, FrameError> {
 /// [`FrameError::MissingPass`] naming the depth prepass when the game planned passes into a
 /// prefix whose stock passes, before index `stock`, list none. `passes` is then left as it was.
 pub(crate) fn place_after_prepass(
-    passes: &mut Vec<PassDeclaration>,
+    passes: &mut [PassDeclaration],
     stock: usize,
 ) -> Result<(), FrameError> {
     if passes.len() == stock {
         return Ok(());
     }
-    let after = 1 + passes[..stock]
+    if !passes[..stock]
         .iter()
-        .rposition(|pass| pass.slot == PassSlot::DepthNormalPrepass)
-        .ok_or(FrameError::MissingPass(PassEntry::new(
+        .any(|pass| pass.slot == PassSlot::DepthNormalPrepass)
+    {
+        return Err(FrameError::MissingPass(PassEntry::new(
             PassSlot::DepthNormalPrepass,
-        )))?;
-    let mut game: Vec<_> = passes.drain(stock..).collect();
-    crate::compositor::forward_order::forward_order(&mut game);
-    passes.splice(after..after, game);
+        )));
+    }
+    crate::compositor::forward_order::forward_order(passes);
     reconcile_loads(passes);
     Ok(())
 }

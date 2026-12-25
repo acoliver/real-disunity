@@ -1,6 +1,7 @@
 //! The base passes of a shadowed scene frame: the shadow casters of the cascades being refreshed,
 //! the opaque pass with its velocity attachment, the screen-space passes the frame adds and the
 //! celestial pass, with the declaration of the feature that draws in them.
+use crate::draw::GbufferFrame;
 use worldrunner_render_post::{
     AttachmentView, FeatureDeclaration, PassDeclaration, PassSlot, ResourceRef,
 };
@@ -19,6 +20,7 @@ pub(crate) struct ScheduleCompletion<'a> {
     pub size: [u32; 2],
     pub depth_mode: crate::renderer::depth::DepthMode,
     pub card_reject: bool,
+    pub encoder: &'a wgpu::CommandEncoder,
 }
 
 pub(crate) struct ShadowSchedule {
@@ -33,18 +35,18 @@ impl ShadowSchedule {
         &mut self,
         gpu: &crate::draw::SceneGpu,
         device: &wgpu::Device,
-        size: [u32; 2],
+        frame: &GbufferFrame,
     ) -> Result<(), worldrunner_render_post::FrameError> {
         gpu.plan_celestial(
             device,
-            size,
+            frame.size,
             &mut self.passes,
             &mut self.views,
             &mut self.declaration,
         );
-        gpu.plan_gbuffer(
+        gpu.plan_route(
             device,
-            size,
+            frame,
             &mut self.passes,
             &mut self.views,
             &mut self.declaration,
@@ -57,28 +59,10 @@ impl ShadowSchedule {
         scheduler: &crate::compositor::FrameRenderer,
         writes_velocity: bool,
         depth: crate::renderer::depth::DepthMode,
+        source: Option<&AttachmentView>,
     ) -> Result<(), worldrunner_render_post::FrameError> {
         let velocity = scheduler.velocity_attachment(writes_velocity)?;
-        let old = self
-            .passes
-            .iter()
-            .find(|pass| pass.slot == PassSlot::Opaque)
-            .and_then(|pass| pass.depth.as_ref())
-            .expect("opaque depth")
-            .resource;
-        let view = self
-            .views
-            .iter_mut()
-            .find(|view| view.resource() == old)
-            .expect("scene depth view");
-        let resource = scheduler.scene_depth_resource(view);
-        *view = view.with_resource(resource)?;
-        self.passes
-            .iter_mut()
-            .find(|pass| pass.slot == PassSlot::Opaque)
-            .and_then(|pass| pass.depth.as_mut())
-            .expect("opaque depth")
-            .resource = resource;
+        self.route_opaque_depth(scheduler, source)?;
         let opaque = self
             .passes
             .iter_mut()
@@ -118,6 +102,38 @@ impl ShadowSchedule {
         Ok(())
     }
 
+    fn route_opaque_depth(
+        &mut self,
+        scheduler: &crate::compositor::FrameRenderer,
+        source: Option<&AttachmentView>,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        let old = self
+            .passes
+            .iter()
+            .find(|pass| pass.slot == PassSlot::Opaque)
+            .and_then(|pass| pass.depth.as_ref())
+            .expect("opaque depth")
+            .resource;
+        let view = self
+            .views
+            .iter_mut()
+            .find(|view| view.resource() == old)
+            .expect("scene depth view");
+        let resource = scheduler.route_depth_resource(view, source)?;
+        *view = view.with_resource(resource)?;
+        let opaque = self
+            .passes
+            .iter_mut()
+            .find(|pass| pass.slot == PassSlot::Opaque)
+            .expect("the schedule always has an opaque pass");
+        let depth = opaque.depth.as_mut().expect("opaque depth");
+        depth.resource = resource;
+        if source.is_some_and(|source| source.texture() == view.texture()) {
+            depth.load = worldrunner_render_post::AttachmentLoad::Load;
+        }
+        Ok(())
+    }
+
     /// Adds the screen-space passes, the relief cards' read of the Opaque depth when they
     /// reject against it, and the celestial pass.
     pub fn complete(
@@ -132,8 +148,15 @@ impl ShadowSchedule {
             size,
             depth_mode,
             card_reject,
+            encoder,
         } = completion;
-        self.screen_space(scheduler, selected.writes_velocity(), depth_mode)?;
+        let frame = scheduler.gbuffer_frame(gpu, size, Some(encoder))?;
+        self.screen_space(
+            scheduler,
+            selected.writes_velocity(),
+            depth_mode,
+            frame.depth.as_ref(),
+        )?;
         if card_reject {
             debug_assert_eq!(depth_mode, crate::renderer::depth::DepthMode::Reuse);
             self.card_reject_depth();
@@ -143,8 +166,7 @@ impl ShadowSchedule {
         if let Some(depth_write) = blend_depth_write {
             self.declare_blends(depth_write);
         }
-        self.celestial(gpu, device, size)?;
-        Ok(())
+        self.celestial(gpu, device, &frame)
     }
 
     fn declare_blends(&mut self, depth_write: bool) {

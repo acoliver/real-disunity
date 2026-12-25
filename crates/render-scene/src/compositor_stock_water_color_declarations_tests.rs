@@ -112,7 +112,13 @@ fn plan_stock_water(
         velocity: None,
         ssao_requested: renderer.ssao_requested,
         ssr_requested: renderer.ssr_requested,
-        deferred: stock_plan::shape::DeferredShape::from_passes(opaque.passes),
+        deferred: stock_plan::shape::DeferredShape::for_frame(
+            opaque.passes,
+            renderer
+                .ssao
+                .as_ref()
+                .map(crate::scene_metadata::SceneMetadata::depth_resource),
+        ),
         overlay_depth: renderer.overlay.needs_depth(),
         shadow: false,
     };

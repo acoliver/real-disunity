@@ -23,6 +23,12 @@ struct RetryContext<'a> {
     metrics: Option<&'a BuildMetrics>,
 }
 
+pub(super) struct RefusedBuild<'a> {
+    pub(super) first: Refusal,
+    pub(super) offer: BuildOffer<'a>,
+    pub(super) metrics: Option<&'a BuildMetrics>,
+}
+
 impl<'a> RetryContext<'a> {
     /// Starts recovery for a refused synchronous segment, preserving its length once before
     /// any record is pruned. Other builds preserve nothing and retry without a mapping.
@@ -96,10 +102,13 @@ pub(super) fn rebuild_without_unusable_parts(
     runtime: &mut ProgramRuntime,
     arena: &ProgramArena,
     adapted: &mut Adapted,
-    first: Refusal,
-    offer: BuildOffer<'_>,
-    metrics: Option<&BuildMetrics>,
+    refused: RefusedBuild<'_>,
 ) -> Result<OffscreenOperations, OffscreenError> {
+    let RefusedBuild {
+        first,
+        offer,
+        metrics,
+    } = refused;
     adapted.report.phases.refusals += 1;
     // Leaving records out renumbers the ones after them, so a read could land on another record.
     adapted.frame.taps.clear();
@@ -266,6 +275,27 @@ fn drop_unusable_textures(
     arena: &ProgramArena,
     adapted: &mut Adapted,
 ) {
+    let unusable = probe_unusable_textures(state, runtime, arena, adapted);
+    if unusable.is_empty() {
+        return;
+    }
+    adapted
+        .frame
+        .render_textures
+        .retain(|spec| !unusable.contains(&spec.id));
+    drop_records_using_textures(adapted, &unusable);
+    adapted
+        .frame
+        .later_reads
+        .retain(|read| !unusable.contains(&read.texture));
+}
+
+fn probe_unusable_textures(
+    state: &mut OffscreenState,
+    runtime: &mut ProgramRuntime,
+    arena: &ProgramArena,
+    adapted: &mut Adapted,
+) -> BTreeSet<worldrunner_render_program::ids::TextureId> {
     let mut unusable = BTreeSet::new();
     let textures = std::mem::take(&mut adapted.frame.render_textures);
     for spec in &textures {
@@ -280,13 +310,13 @@ fn drop_unusable_textures(
         }
     }
     adapted.frame.render_textures = textures;
-    if unusable.is_empty() {
-        return;
-    }
-    adapted
-        .frame
-        .render_textures
-        .retain(|spec| !unusable.contains(&spec.id));
+    unusable
+}
+
+fn drop_records_using_textures(
+    adapted: &mut Adapted,
+    unusable: &BTreeSet<worldrunner_render_program::ids::TextureId>,
+) {
     let before = adapted.frame.records.len();
     let keep: Vec<bool> = adapted
         .frame
@@ -331,10 +361,6 @@ fn drop_unusable_textures(
             .entry("record:UnusableRenderTexture".to_owned())
             .or_default() += dropped;
     }
-    adapted
-        .frame
-        .later_reads
-        .retain(|read| !unusable.contains(&read.texture));
 }
 
 /// Removes the records that do not build on their own.

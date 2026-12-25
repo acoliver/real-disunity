@@ -9,47 +9,15 @@ pub(crate) enum Shape {
 impl Shape {
     pub(super) fn validate(&self) -> Result<(), PhysicsError> {
         match self {
-            Self::Circle { center, radius } => {
-                if !center.length_squared().is_finite() || !(radius * radius).is_finite() {
-                    return Err(PhysicsError::NumericOverflow);
-                }
-                if *radius <= 0.0 || radius * radius == 0.0 {
-                    return Err(PhysicsError::InvalidShape);
-                }
-            }
-            Self::Polygon(points) => {
-                if points.iter().any(|p| !p.length_squared().is_finite()) {
-                    return Err(PhysicsError::NumericOverflow);
-                }
-                let mut sign = 0.0;
-                for i in 0..points.len() {
-                    let edge = points[(i + 1) % points.len()] - points[i];
-                    let squared = edge.length_squared();
-                    if !squared.is_finite() {
-                        return Err(PhysicsError::NumericOverflow);
-                    }
-                    if squared == 0.0 || edge.try_normalize().is_none() {
-                        return Err(PhysicsError::InvalidShape);
-                    }
-                    let next = points[(i + 2) % points.len()] - points[(i + 1) % points.len()];
-                    let cross = f64::from(edge.x) * f64::from(next.y)
-                        - f64::from(edge.y) * f64::from(next.x);
-                    if cross == 0.0 || (sign != 0.0 && cross * sign <= 0.0) {
-                        return Err(PhysicsError::InvalidShape);
-                    }
-                    sign = cross.signum();
-                }
-            }
+            Self::Circle { center, radius } => validate_circle(*center, *radius)?,
+            Self::Polygon(points) => validate_polygon(points)?,
         }
         Ok(())
     }
     pub fn center(&self) -> Vec2 {
         match self {
             Self::Circle { center, .. } => *center,
-            Self::Polygon(p) => {
-                p.iter().copied().sum::<Vec2>()
-                    / f32::from(u16::try_from(p.len()).expect("bounded polygon"))
-            }
+            Self::Polygon(points) => centroid(points),
         }
     }
     pub fn translated(&self, v: Vec2) -> Self {
@@ -78,16 +46,62 @@ impl Shape {
     fn axes(&self, out: &mut Vec<Vec2>) {
         if let Self::Polygon(p) = self {
             for i in 0..p.len() {
-                out.push(
-                    (p[(i + 1) % p.len()] - p[i])
-                        .perp()
-                        .try_normalize()
-                        .expect("validated polygon edge"),
-                );
+                if let Some(axis) = (p[(i + 1) % p.len()] - p[i]).perp().try_normalize() {
+                    out.push(axis);
+                }
             }
         }
     }
 }
+fn validate_circle(center: Vec2, radius: f32) -> Result<(), PhysicsError> {
+    if !center.length_squared().is_finite() || !(radius * radius).is_finite() {
+        return Err(PhysicsError::NumericOverflow);
+    }
+    if radius <= 0.0 || radius * radius == 0.0 {
+        return Err(PhysicsError::InvalidShape);
+    }
+    Ok(())
+}
+fn centroid(points: &[Vec2]) -> Vec2 {
+    let sum = points.iter().copied().sum::<Vec2>();
+    let count = points.iter().fold(0.0_f32, |count, _| count + 1.0);
+    sum / count
+}
+
+fn validate_polygon(points: &[Vec2]) -> Result<(), PhysicsError> {
+    if points.iter().any(|p| !p.length_squared().is_finite()) {
+        return Err(PhysicsError::NumericOverflow);
+    }
+    let mut sign = 0.0;
+    for i in 0..points.len() {
+        let edge = points[(i + 1) % points.len()] - points[i];
+        let squared = edge.length_squared();
+        if !squared.is_finite() {
+            return Err(PhysicsError::NumericOverflow);
+        }
+        if squared == 0.0 || edge.try_normalize().is_none() {
+            return Err(PhysicsError::InvalidShape);
+        }
+        let next = points[(i + 2) % points.len()] - points[(i + 1) % points.len()];
+        let cross = f64::from(edge.x) * f64::from(next.y) - f64::from(edge.y) * f64::from(next.x);
+        if cross == 0.0 || (sign != 0.0 && cross * sign <= 0.0) {
+            return Err(PhysicsError::InvalidShape);
+        }
+        sign = cross.signum();
+    }
+    Ok(())
+}
+
+fn closest_vertex(points: &[Vec2], center: Vec2) -> Option<Vec2> {
+    points
+        .iter()
+        .min_by(|a, b| {
+            a.distance_squared(center)
+                .total_cmp(&b.distance_squared(center))
+        })
+        .copied()
+}
+
 // Separating-axis contact normal points from a toward b.
 pub(crate) fn overlap(a: &Shape, b: &Shape) -> Option<(Vec2, f32)> {
     let mut axes = Vec::new();
@@ -99,14 +113,9 @@ pub(crate) fn overlap(a: &Shape, b: &Shape) -> Option<(Vec2, f32)> {
         }
         (Shape::Circle { center, .. }, Shape::Polygon(p))
         | (Shape::Polygon(p), Shape::Circle { center, .. }) => {
-            let v = p
-                .iter()
-                .min_by(|a, b| {
-                    a.distance_squared(*center)
-                        .total_cmp(&b.distance_squared(*center))
-                })
-                .unwrap();
-            axes.push((*v - *center).try_normalize().unwrap_or(Vec2::X));
+            if let Some(vertex) = closest_vertex(p, *center) {
+                axes.push((vertex - *center).try_normalize().unwrap_or(Vec2::X));
+            }
         }
         _ => {}
     }
@@ -143,14 +152,9 @@ pub(super) fn separation(a: &Shape, b: &Shape) -> (Vec2, f32) {
         }
         (Shape::Circle { center, .. }, Shape::Polygon(p))
         | (Shape::Polygon(p), Shape::Circle { center, .. }) => {
-            let closest = p
-                .iter()
-                .min_by(|a, b| {
-                    a.distance_squared(*center)
-                        .total_cmp(&b.distance_squared(*center))
-                })
-                .expect("nonempty polygon");
-            if let Some(n) = (*closest - *center).try_normalize() {
+            if let Some(closest) = closest_vertex(p, *center)
+                && let Some(n) = (closest - *center).try_normalize()
+            {
                 axes.push(n);
             }
         }
@@ -211,8 +215,7 @@ fn circle_polygon(
     velocity: Vec2,
     max: f32,
 ) -> Option<(f32, Vec2)> {
-    let centroid = poly.iter().copied().sum::<Vec2>()
-        / f32::from(u16::try_from(poly.len()).expect("bounded polygon"));
+    let centroid = centroid(poly);
     let mut hit: Option<(f32, Vec2)> = None;
     let mut record = |time: f32, normal: Vec2| {
         if time >= 0.0
@@ -307,18 +310,12 @@ fn polygon_sweep(a: &Shape, b: &Shape, relative_velocity: Vec2, max: f32) -> Opt
         let (alo, ahi) = a.project(n);
         let (blo, bhi) = b.project(n);
         let speed = relative_velocity.dot(n);
-        if speed.abs() < 1e-8 {
-            if ahi < blo || bhi < alo {
-                return None;
+        let Some((t0, t1, sign)) = axis_interval(alo, ahi, blo, bhi, speed) else {
+            if speed.abs() < 1e-8 && !(ahi < blo || bhi < alo) {
+                continue;
             }
-            continue;
-        }
-        let mut t0 = (blo - ahi) / speed;
-        let mut t1 = (bhi - alo) / speed;
-        let sign = if speed > 0.0 { 1.0 } else { -1.0 };
-        if t0 > t1 {
-            std::mem::swap(&mut t0, &mut t1);
-        }
+            return None;
+        };
         if t0 > enter {
             enter = t0;
             normal = n * sign;
@@ -333,6 +330,19 @@ fn polygon_sweep(a: &Shape, b: &Shape, relative_velocity: Vec2, max: f32) -> Opt
     } else {
         None
     }
+}
+
+fn axis_interval(alo: f32, ahi: f32, blo: f32, bhi: f32, speed: f32) -> Option<(f32, f32, f32)> {
+    if speed.abs() < 1e-8 {
+        return None;
+    }
+    let mut enter = (blo - ahi) / speed;
+    let mut exit = (bhi - alo) / speed;
+    let sign = if speed > 0.0 { 1.0 } else { -1.0 };
+    if enter > exit {
+        std::mem::swap(&mut enter, &mut exit);
+    }
+    Some((enter, exit, sign))
 }
 
 pub(crate) fn area_moment(shape: &Shape, origin: Vec2) -> (f32, f32) {

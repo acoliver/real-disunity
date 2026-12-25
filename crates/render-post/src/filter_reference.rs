@@ -91,6 +91,41 @@ pub(super) fn luma(c: [f32; 4], transfer: crate::FxaaLuminance) -> f32 {
 pub(super) fn fxaa(image: &Image, uv: [f32; 2], amount: f32) -> [f32; 4] {
     fxaa_quality(image, uv, amount, crate::FxaaQuality::default())
 }
+struct EdgeMeasure {
+    minimum: f32,
+    maximum: f32,
+    gradient: [f32; 2],
+}
+
+fn measure_fxaa_edge(
+    image: &Image,
+    uv: [f32; 2],
+    transfer: crate::FxaaLuminance,
+    center_luma: f32,
+) -> EdgeMeasure {
+    let mut measure = EdgeMeasure {
+        minimum: center_luma,
+        maximum: center_luma,
+        gradient: [0.0; 2],
+    };
+    for y in -1_i16..=1 {
+        for x in -1_i16..=1 {
+            let value = luma(
+                image.sample([
+                    uv[0] + f32::from(x) / f32::from(image.size[0]),
+                    uv[1] + f32::from(y) / f32::from(image.size[1]),
+                ]),
+                transfer,
+            );
+            measure.minimum = measure.minimum.min(value);
+            measure.maximum = measure.maximum.max(value);
+            measure.gradient[0] += value * f32::from(x) * if y == 0 { 2.0 } else { 1.0 };
+            measure.gradient[1] += value * f32::from(y) * if x == 0 { 2.0 } else { 1.0 };
+        }
+    }
+    measure
+}
+
 pub(super) fn fxaa_quality(
     image: &Image,
     uv: [f32; 2],
@@ -101,36 +136,20 @@ pub(super) fn fxaa_quality(
     if q.kernel == crate::FxaaKernel::SecondDifference {
         return second_difference(image, uv, amount, q);
     }
-    let mut minimum = luma(center, q.luminance);
-    let mut maximum = minimum;
-    let mut gradient = [0.0; 2];
-    for y in -1_i16..=1 {
-        for x in -1_i16..=1 {
-            let value = luma(
-                image.sample([
-                    uv[0] + f32::from(x) / f32::from(image.size[0]),
-                    uv[1] + f32::from(y) / f32::from(image.size[1]),
-                ]),
-                q.luminance,
-            );
-            minimum = minimum.min(value);
-            maximum = maximum.max(value);
-            gradient[0] += value * f32::from(x) * if y == 0 { 2.0 } else { 1.0 };
-            gradient[1] += value * f32::from(y) * if x == 0 { 2.0 } else { 1.0 };
-        }
-    }
-    let norm = gradient[0].abs().max(gradient[1].abs());
+    let center_luma = luma(center, q.luminance);
+    let edge = measure_fxaa_edge(image, uv, q.luminance, center_luma);
+    let norm = edge.gradient[0].abs().max(edge.gradient[1].abs());
     let relative = if q.edge_threshold.to_bits() == 0.1_f32.to_bits() {
-        maximum / 10.0
+        edge.maximum / 10.0
     } else {
-        maximum * q.edge_threshold
+        edge.maximum * q.edge_threshold
     };
-    if maximum - minimum <= q.minimum_threshold.max(relative) || norm == 0.0 {
+    if edge.maximum - edge.minimum <= q.minimum_threshold.max(relative) || norm == 0.0 {
         return center;
     }
     let delta = [
-        -gradient[1] / norm * 1.5 / f32::from(image.size[0]),
-        gradient[0] / norm * 1.5 / f32::from(image.size[1]),
+        -edge.gradient[1] / norm * 1.5 / f32::from(image.size[0]),
+        edge.gradient[0] / norm * 1.5 / f32::from(image.size[1]),
     ];
     let negative = image.sample([uv[0] - delta[0], uv[1] - delta[1]]);
     let positive = image.sample([uv[0] + delta[0], uv[1] + delta[1]]);

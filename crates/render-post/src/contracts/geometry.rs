@@ -176,11 +176,8 @@ impl DrawGeometry {
         Ok(())
     }
     pub(super) fn encode_bundle<'a>(&'a self, bundle: &mut wgpu::RenderBundleEncoder<'a>) {
-        for (slot, view) in self.vertex_buffers.iter().enumerate() {
-            bundle.set_vertex_buffer(
-                u32::try_from(slot).expect("checked vertex slot"),
-                view.buffer.slice(view.range.clone()),
-            );
+        for (slot, view) in (0_u32..).zip(&self.vertex_buffers) {
+            bundle.set_vertex_buffer(slot, view.buffer.slice(view.range.clone()));
         }
         if let Some(index) = &self.index {
             bundle.set_index_buffer(
@@ -205,12 +202,8 @@ impl DrawGeometry {
         pass: &mut wgpu::RenderPass<'_>,
         state: &mut super::pass_state::PassState,
     ) {
-        for (slot, view) in self.vertex_buffers.iter().enumerate() {
-            state.set_vertex_buffer(
-                pass,
-                u32::try_from(slot).expect("checked vertex slot"),
-                view,
-            );
+        for (slot, view) in (0_u32..).zip(&self.vertex_buffers) {
+            state.set_vertex_buffer(pass, slot, view);
         }
         if let Some(index) = &self.index {
             state.set_index_buffer(pass, index);

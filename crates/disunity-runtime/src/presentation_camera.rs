@@ -30,6 +30,7 @@ impl DisunityHost {
         let world = self.world.ok_or(HostError::NoWorld)?;
         let refresh: Refresh = crate::ffi::presentation_camera::disunity_presentation_screen;
         let mut header = native::DisunityPresentation::default();
+        // SAFETY: header is writable for one presentation record; remaining arguments are scalar.
         self.check(unsafe { refresh(world, viewport[0], viewport[1], glyph_floor, &mut header) })?;
         (header.present == 1)
             .then(|| crate::presentation::camera_state(header))

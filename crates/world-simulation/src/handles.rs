@@ -184,15 +184,15 @@ impl<T> Arena<T> {
     pub fn iter(&self, world: u64) -> impl Iterator<Item = (Identity, &T)> {
         self.slots
             .iter()
-            .enumerate()
-            .filter_map(move |(index, slot)| {
+            .zip(0_u32..)
+            .filter_map(move |(slot, index)| {
                 #[cfg(test)]
                 ARENA_VISITS.with(|visits| visits.set(visits.get() + 1));
                 slot.value.as_ref().map(|value| {
                     (
                         Identity {
                             world,
-                            slot: u32::try_from(index).expect("arena bounds checked at allocation"),
+                            slot: index,
                             generation: slot.generation,
                         },
                         value,

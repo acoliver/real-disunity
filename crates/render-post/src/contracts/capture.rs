@@ -36,14 +36,13 @@ impl ResourceRegistry {
         let boundary = prefix.len();
         prefix.append(&mut suffix);
         let mut compiled = self.compile_operations(device, prefix)?;
+        let suffix_accesses = std::sync::Arc::get_mut(&mut compiled.accesses)
+            .ok_or(ContractError::Pipeline)?
+            .split_off(boundary);
         let suffix = CompiledOperations {
             operations: compiled.operations.split_off(boundary),
             labels: std::sync::OnceLock::new(),
-            accesses: std::sync::Arc::new(
-                std::sync::Arc::get_mut(&mut compiled.accesses)
-                    .expect("newly compiled capture has no program entries")
-                    .split_off(boundary),
-            ),
+            accesses: std::sync::Arc::new(suffix_accesses),
             reads: Vec::new(),
             device: device.clone(),
             staging: std::sync::OnceLock::new(),

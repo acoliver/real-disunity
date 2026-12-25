@@ -201,9 +201,10 @@ impl World {
         self.require_idle()?;
         let (clock, phases) = self.clock.plan(elapsed)?;
         let (fixed, dynamic) = self.input.intervals(&phases, clock.unscaled_time)?;
+        let fixed_steps = u32::try_from(phases.len()).map_err(|_| TimeError::StepBudget)?;
         // The frame is admitted: a refusal above has changed nothing.
         self.graphics.begin_frame();
-        self.scheduler.fixed_steps = u32::try_from(phases.len()).expect("bounded steps");
+        self.scheduler.fixed_steps = fixed_steps;
         self.scheduler.frame_delta = clock.delta;
         self.scheduler.frame_unscaled_delta = clock.unscaled_delta;
         self.scheduler.frame_start = true;
@@ -285,11 +286,9 @@ impl World {
         ticket: CallbackTicket,
         outcome: CallbackOutcome,
     ) -> Result<Advance, WorldError> {
-        let callback = self
-            .scheduler
-            .scopes
-            .last()
-            .and_then(|scope| scope.callback)
+        let scope_index = self.active_scope_index()?;
+        let callback = self.scheduler.scopes[scope_index]
+            .callback
             .ok_or(WorldError::WrongCallback)?;
         if ticket != callback.ticket() {
             return Err(WorldError::WrongCallback);
@@ -305,35 +304,30 @@ impl World {
         {
             return Err(WorldError::WrongCallback);
         }
-        if let CallbackOutcome::Yielded(wait) = outcome {
-            let Suspended::Script(CallbackWork {
+        let coroutine = match callback {
+            Suspended::Script(CallbackWork {
                 script,
                 message: ScriptMessage::Coroutine(id),
                 ..
-            }) = callback
-            else {
-                unreachable!()
+            }) => Some((script, id)),
+            _ => None,
+        };
+        if let CallbackOutcome::Yielded(wait) = outcome {
+            let Some((script, id)) = coroutine else {
+                return Err(WorldError::WrongCallback);
             };
             if self.coroutines.entries.contains_key(&id) {
                 let entry = self.coroutine_wait(script, wait)?;
                 self.coroutines.entries.insert(id, entry);
             }
-        } else if let Suspended::Script(CallbackWork {
-            message: ScriptMessage::Coroutine(id),
-            ..
-        }) = callback
-        {
+        } else if let Some((_, id)) = coroutine {
             if matches!(outcome, CallbackOutcome::Failed(_)) {
                 self.coroutines.cancel(id);
             } else {
                 self.coroutines.entries.remove(&id);
             }
         }
-        self.scheduler
-            .scopes
-            .last_mut()
-            .expect("checked scope")
-            .callback = None;
+        self.scheduler.scopes[scope_index].callback = None;
         if self.scheduler.failure.is_none() {
             self.initialize_scripts()?;
         }
@@ -355,14 +349,24 @@ impl World {
         }
         Ok(())
     }
-    fn enqueue_front(&mut self, tasks: impl IntoIterator<Item = Task>) {
+    fn active_scope_index(&self) -> Result<usize, WorldError> {
+        self.scheduler
+            .scopes
+            .len()
+            .checked_sub(1)
+            .ok_or(WorldError::WrongCallback)
+    }
+    fn enqueue_front(&mut self, tasks: impl IntoIterator<Item = Task>) -> Result<(), WorldError> {
+        let scope_index = self.active_scope_index()?;
         let tasks: Vec<_> = tasks.into_iter().collect();
-        let scope = self.scheduler.scopes.last_mut().expect("active scope");
+        let scope = &mut self.scheduler.scopes[scope_index];
         for task in tasks.into_iter().rev() {
             scope.tasks.push_front(task);
         }
+        Ok(())
     }
-    fn pending_lifecycle(&mut self) {
+    fn pending_lifecycle(&mut self) -> Result<(), WorldError> {
+        self.active_scope_index()?;
         let ready: Vec<_> = self
             .lifecycle
             .mutations
@@ -372,14 +376,11 @@ impl World {
             .collect();
         let batches: Vec<_> = ready
             .into_iter()
-            .flat_map(|id| {
-                self.lifecycle
-                    .mutations
-                    .remove(&id)
-                    .expect("selected mutation")
-            })
+            .filter_map(|id| self.lifecycle.mutations.remove(&id))
+            .flatten()
             .collect();
-        self.enqueue_front(batches.into_iter().map(Task::Work));
+        self.enqueue_front(batches.into_iter().map(Task::Work))?;
+        Ok(())
     }
     fn eligible(&self, script: ComponentHandle) -> bool {
         self.script_ready(script).unwrap_or(false)
@@ -472,33 +473,41 @@ impl World {
         }
         Ok(())
     }
-    fn enter_activation(&mut self, mut work: LifecycleWork) -> Option<LifecycleWork> {
+    fn enter_activation(
+        &mut self,
+        mut work: LifecycleWork,
+    ) -> Result<Option<LifecycleWork>, WorldError> {
         if work.message == ScriptMessage::OnEnable {
-            let state = &self.lifecycle.scripts[&work.script];
+            let state = self
+                .lifecycle
+                .scripts
+                .get(&work.script)
+                .ok_or(WorldError::StaleComponent(work.script))?;
             if state.entered == EnteredState::Enabled {
-                return None;
+                return Ok(None);
             }
             if state.entered == EnteredState::Dormant {
-                self.enqueue_front([Task::Work(work)]);
+                self.enqueue_front([Task::Work(work)])?;
                 work.message = ScriptMessage::Awake;
             }
         }
         if work.message == ScriptMessage::Awake {
-            let active = self
-                .component(work.script)
-                .is_ok_and(|c| self.active_in_hierarchy(c.object).expect("live hierarchy"));
+            let active = match self.component(work.script) {
+                Ok(component) => self.active_in_hierarchy(component.object)?,
+                Err(_) => false,
+            };
             let state = self
                 .lifecycle
                 .scripts
                 .get_mut(&work.script)
-                .expect("live script");
+                .ok_or(WorldError::StaleComponent(work.script))?;
             if state.entered != EnteredState::Dormant {
-                return None;
+                return Ok(None);
             }
             if !active {
                 self.lifecycle
                     .edit_script(work.script, |state| state.awake = false);
-                return None;
+                return Ok(None);
             }
             state.entered = EnteredState::Awake;
         } else if let Some(state) = self.lifecycle.scripts.get_mut(&work.script) {
@@ -510,7 +519,7 @@ impl World {
                 _ => {}
             }
         }
-        Some(work)
+        Ok(Some(work))
     }
     fn dispatch(&mut self, work: LifecycleWork) -> Result<Option<Advance>, WorldError> {
         let cleanup = matches!(
@@ -535,7 +544,7 @@ impl World {
         {
             return Ok(None);
         }
-        let Some(work) = self.enter_activation(work) else {
+        let Some(work) = self.enter_activation(work)? else {
             return Ok(None);
         };
         if let ScriptMessage::Contact2d(id) = work.message
@@ -552,11 +561,12 @@ impl World {
             return Ok(None);
         }
         if work.message == ScriptMessage::Start {
-            self.lifecycle.mark_started(work.script);
+            self.lifecycle.mark_started(work.script)?;
         }
         self.issue_callback(work)
     }
     fn issue_callback(&mut self, work: LifecycleWork) -> Result<Option<Advance>, WorldError> {
+        let scope_index = self.active_scope_index()?;
         self.scheduler.sequence = self
             .scheduler
             .sequence
@@ -570,11 +580,7 @@ impl World {
             script: work.script,
             message: work.message,
         };
-        self.scheduler
-            .scopes
-            .last_mut()
-            .expect("active scope")
-            .callback = Some(Suspended::Script(callback));
+        self.scheduler.scopes[scope_index].callback = Some(Suspended::Script(callback));
         Ok(Some(Advance::Callback(callback)))
     }
     pub(crate) fn open_asset_scope(&mut self, identity: u64) -> Result<Advance, WorldError> {
@@ -612,6 +618,7 @@ impl World {
         identity: u64,
         message: ScriptMessage,
     ) -> Result<Option<Advance>, WorldError> {
+        let scope_index = self.active_scope_index()?;
         self.scheduler.sequence = self
             .scheduler
             .sequence
@@ -625,26 +632,18 @@ impl World {
             identity,
             message,
         };
-        self.scheduler
-            .scopes
-            .last_mut()
-            .expect("active scope")
-            .callback = Some(Suspended::Asset(callback));
+        self.scheduler.scopes[scope_index].callback = Some(Suspended::Asset(callback));
         Ok(Some(Advance::AssetCallback(callback)))
     }
     fn poll_scheduler(&mut self) -> Result<Advance, WorldError> {
         loop {
-            self.pending_lifecycle();
-            let task = self
-                .scheduler
-                .scopes
-                .last_mut()
-                .expect("active scope")
-                .tasks
-                .pop_front();
+            let scope_index = self.active_scope_index()?;
+            self.pending_lifecycle()?;
+            let task = self.scheduler.scopes[scope_index].tasks.pop_front();
             let Some(task) = task else {
-                let scope = self.scheduler.scopes.pop().expect("active scope");
-                if scope.lifecycle {
+                let lifecycle = self.scheduler.scopes[scope_index].lifecycle;
+                self.scheduler.scopes.pop();
+                if lifecycle {
                     return Ok(Advance::LifecycleComplete);
                 }
                 self.finish_phase();
@@ -662,7 +661,8 @@ impl World {
             }
         }
     }
-    fn enqueue_cleanup(&mut self) {
+    fn enqueue_cleanup(&mut self) -> Result<(), WorldError> {
+        self.active_scope_index()?;
         let mut work: Vec<_> = self
             .take_cleanup()
             .into_iter()
@@ -674,8 +674,9 @@ impl World {
                 .map(|(id, message)| Task::Asset(id, message, true)),
         );
         if !work.is_empty() {
-            self.enqueue_front(work.into_iter().chain([Task::Cleanup]));
+            self.enqueue_front(work.into_iter().chain([Task::Cleanup]))?;
         }
+        Ok(())
     }
     /// Faults the world after a native step fails mid-frame and gives the failure back.
     fn fault(&mut self, error: WorldError) -> WorldError {
@@ -688,7 +689,7 @@ impl World {
             Task::Work(work) | Task::Teardown(work) => return self.dispatch(work),
             Task::Phase(message) => {
                 let tasks = self.phase_tasks(message);
-                self.enqueue_front(tasks);
+                self.enqueue_front(tasks)?;
             }
             Task::Fixed(phase, elapsed) => {
                 self.clock.fixed_frame = phase.frame;
@@ -701,7 +702,7 @@ impl World {
                     Task::Physics,
                     Task::Contacts,
                     Task::Coroutines(CoroutinePhase::Fixed),
-                ]);
+                ])?;
             }
             Task::Physics => {
                 let delta = self.clock.fixed_step.seconds_f32();
@@ -720,11 +721,11 @@ impl World {
             }
             Task::Contacts => {
                 let tasks = self.contact_tasks();
-                self.enqueue_front(tasks);
+                self.enqueue_front(tasks)?;
             }
             Task::Coroutines(phase) => {
                 let tasks = self.due_coroutines(phase);
-                self.enqueue_front(tasks);
+                self.enqueue_front(tasks)?;
             }
             Task::Asset(identity, message, _) => {
                 return self.issue_asset_callback(identity, message);
@@ -739,7 +740,7 @@ impl World {
                     return self.issue_identity_callback(identity, ScriptMessage::LateUpdate);
                 }
             }
-            Task::Cleanup => self.enqueue_cleanup(),
+            Task::Cleanup => self.enqueue_cleanup()?,
         }
         Ok(None)
     }

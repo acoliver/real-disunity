@@ -91,16 +91,34 @@ pub fn validate(spec: &Spec) -> Result<Layout, Error> {
         .and_then(|prefix| prefix.checked_add(row))
         .ok_or(Error::Overflow)?;
     let tight_len = row.checked_mul(u64::from(height)).ok_or(Error::Overflow)?;
-    let expected_source_usage = wgpu::TextureUsages::RENDER_ATTACHMENT
+    validate_source(spec.source, width, height)?;
+    validate_copy(spec.copy, width, height, pitch)?;
+    validate_staging(spec.staging, map_len)?;
+    Ok(Layout {
+        width,
+        height,
+        row,
+        pitch,
+        last_written_end,
+        map_len,
+        tight_len,
+        bytes_per_row: u32::try_from(pitch).map_err(|_| Error::Overflow)?,
+        rows_per_image: height,
+        extent: spec.copy.extent,
+        stride: spec.copy.stride,
+    })
+}
+
+fn validate_source(source: SourceSpec, width: u32, height: u32) -> Result<(), Error> {
+    let expected_usage = wgpu::TextureUsages::RENDER_ATTACHMENT
         | wgpu::TextureUsages::TEXTURE_BINDING
         | wgpu::TextureUsages::COPY_SRC;
-    let source = spec.source;
-    if source.size
-        != (wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        })
+    let expected_extent = wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
+    if source.size != expected_extent
         || source.dimension != wgpu::TextureDimension::D2
         || !matches!(
             source.format,
@@ -108,12 +126,20 @@ pub fn validate(spec: &Spec) -> Result<Layout, Error> {
         )
         || source.mip_count != 1
         || source.sample_count != 1
-        || source.usage != expected_source_usage
+        || source.usage != expected_usage
     {
         return Err(Error::WrongSource);
     }
-    let copy = spec.copy;
+    Ok(())
+}
+
+fn validate_copy(copy: CopySpec, width: u32, height: u32, pitch: u64) -> Result<(), Error> {
     let bytes_per_row = Some(u32::try_from(pitch).map_err(|_| Error::Overflow)?);
+    let expected_extent = wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
+    };
     if copy.lanes != 1
         || copy.columns != 1
         || copy.stride != [width, height]
@@ -123,16 +149,14 @@ pub fn validate(spec: &Spec) -> Result<Layout, Error> {
         || copy.layout.offset != 0
         || copy.layout.bytes_per_row != bytes_per_row
         || copy.layout.rows_per_image != Some(height)
-        || copy.extent
-            != (wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            })
+        || copy.extent != expected_extent
     {
         return Err(Error::WrongCopy);
     }
-    let staging = spec.staging;
+    Ok(())
+}
+
+fn validate_staging(staging: StagedSpec, map_len: u64) -> Result<(), Error> {
     if staging.usage != wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST {
         return Err(Error::WrongStagingUsage);
     }
@@ -151,17 +175,5 @@ pub fn validate(spec: &Spec) -> Result<Layout, Error> {
     if staging.size > MAX_BYTES_HARD_CAP {
         return Err(Error::AboveHardCap);
     }
-    Ok(Layout {
-        width,
-        height,
-        row,
-        pitch,
-        last_written_end,
-        map_len,
-        tight_len,
-        bytes_per_row: u32::try_from(pitch).map_err(|_| Error::Overflow)?,
-        rows_per_image: height,
-        extent: copy.extent,
-        stride: copy.stride,
-    })
+    Ok(())
 }

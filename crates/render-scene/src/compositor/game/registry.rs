@@ -237,9 +237,10 @@ impl GamePasses {
         &self,
         frame: [u32; 2],
         previous: Option<&TargetStore>,
+        borrowed: &[&'static str],
     ) -> AllocationSet {
         let mut set = AllocationSet::default();
-        TargetStore::allocate(&mut set, previous, &self.declarations(), frame, &[]);
+        TargetStore::allocate(&mut set, previous, &self.declarations(), frame, borrowed);
         set
     }
 
@@ -276,10 +277,18 @@ impl GamePasses {
         frame: [u32; 2],
         limits: &wgpu::Limits,
         features: wgpu::Features,
+        route: &[(&'static str, wgpu::TextureFormat)],
     ) -> Result<(), PostError> {
         let declarations = self.declarations();
         for (index, declaration) in declarations.iter().enumerate() {
-            declaration.validate(frame, limits, features)?;
+            let route_depth = route.iter().any(|(name, format)| {
+                *name == declaration.name
+                    && *format == declaration.format
+                    && format.is_depth_stencil_format()
+            });
+            if !route_depth {
+                declaration.validate(frame, limits, features)?;
+            }
             if declarations[..index]
                 .iter()
                 .any(|other| other.name == declaration.name)
@@ -360,13 +369,17 @@ impl RouteHandle {
         targets: Vec<(&'static str, wgpu::TextureFormat)>,
         shared: Arc<parking_lot::RwLock<Option<crate::draw::deferred::Targets>>>,
     ) -> Self {
+        let depth_name = targets
+            .iter()
+            .find(|(_, format)| format.is_depth_stencil_format())
+            .map(|(name, _)| *name);
         let view = RouteViews::new(move |name: &str| {
             shared.read().as_ref().and_then(|targets| {
                 targets
                     .colors()
-                    .iter()
+                    .into_iter()
                     .find(|view| view.resource().name == name)
-                    .cloned()
+                    .or_else(|| (depth_name == Some(name)).then(|| targets.depth()))
             })
         });
         Self { targets, view }

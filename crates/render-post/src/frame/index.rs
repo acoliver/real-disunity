@@ -9,9 +9,9 @@ use crate::plan_hash::map_with_capacity;
 /// which the checks of such a list then refuse.
 pub(crate) struct EntryFeatures<'a> {
     /// The group of each pass of the list, in list order.
-    group_of_pass: Vec<u32>,
+    group_of_pass: Vec<usize>,
     /// The feature passes of an authored entry, ordered by group and, within one, by declaration.
-    grouped: Vec<(u32, &'a FeaturePass)>,
+    grouped: Vec<(usize, &'a FeaturePass)>,
     /// The first pass, in list order, that names an entry an earlier pass names.
     repeated: Option<PassEntry>,
     /// The first feature pass, in declaration order, that draws in an entry the list lacks.
@@ -25,7 +25,7 @@ impl<'a> EntryFeatures<'a> {
         let group_of_pass = passes
             .iter()
             .map(|pass| {
-                let next = u32::try_from(groups.len()).expect("bounded pass count");
+                let next = groups.len();
                 let group = *groups.entry(pass.entry()).or_insert(next);
                 if group != next && repeated.is_none() {
                     repeated = Some(pass.entry());

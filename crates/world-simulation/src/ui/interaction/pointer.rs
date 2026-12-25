@@ -31,7 +31,7 @@ impl UiRouter {
             PointerEvent::Cancel => self.cancel(),
             PointerEvent::Moved(_) => {
                 self.drag_slider(layout, &mut response);
-                self.pointer_field(layout, false);
+                self.pointer_field(layout, false)?;
             }
             PointerEvent::Wheel(wheel) => {
                 if let Some(position) = self.position {
@@ -44,7 +44,7 @@ impl UiRouter {
                 button: PointerButton::Left,
                 pressed,
             } => {
-                self.control_press(&targets, hit, layout, pressed, &mut response);
+                self.control_press(&targets, hit, layout, pressed, &mut response)?;
             }
             PointerEvent::Button { .. } => {}
         }
@@ -57,15 +57,16 @@ impl UiRouter {
         layout: &UiLayout,
         pressed: bool,
         response: &mut UiResponse,
-    ) {
+    ) -> Result<(), WorldError> {
         let fresh = pressed && !self.primary_held;
         self.primary_button(targets, hit, pressed, response);
         if fresh {
-            self.pointer_field(layout, true);
+            self.pointer_field(layout, true)?;
         }
         if pressed {
             self.drag_slider(layout, response);
         }
+        Ok(())
     }
     fn primary_button(
         &mut self,

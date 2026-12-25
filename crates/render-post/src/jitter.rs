@@ -79,12 +79,8 @@ impl ProjectionJitter {
                 "render extent must be at least half of the output extent",
             ));
         }
-        let phases = render
-            .into_iter()
-            .zip(output)
-            .map(|(r, o)| phases_for_axis(r, o))
-            .max()
-            .expect("two axes");
+        let phases =
+            phases_for_axis(render[0], output[0]).max(phases_for_axis(render[1], output[1]));
         Self::new(u32::try_from(phases).unwrap_or(u32::MAX))
     }
 
@@ -95,17 +91,8 @@ impl ProjectionJitter {
 
     /// Sub-pixel offset of the projection for `frame_index`, in internal raster pixels.
     pub fn offset_pixels(self, frame_index: u64) -> [f32; 2] {
-        let point = u32::try_from(frame_index % u64::from(self.length))
-            .expect("the remainder is below a u32 length")
-            + 1;
-        [BASE_X, BASE_Y].map(|base| {
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "a value in (-0.5, 0.5) is exact enough in f32"
-            )]
-            let offset = (halton(point, base) - 0.5) as f32;
-            offset
-        })
+        let point = exact_remainder(frame_index % u64::from(self.length)) + 1;
+        [BASE_X, BASE_Y].map(|base| crate::taa::narrow(halton(point, base) - 0.5))
     }
 
     /// The offset the scene passes apply for a render target of `samples` samples per pixel.
@@ -138,12 +125,11 @@ impl ProjectionJitter {
         Self::clip_translation(self.offset_pixels_for(frame_index, samples), size)
     }
 
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "viewport extents are far below 2^24"
-    )]
     fn clip_translation([x, y]: [f32; 2], size: [u32; 2]) -> [f32; 2] {
-        [x * 2.0 / size[0] as f32, -y * 2.0 / size[1] as f32]
+        [
+            x * 2.0 / exact_extent(size[0]),
+            -y * 2.0 / exact_extent(size[1]),
+        ]
     }
 }
 
@@ -171,4 +157,14 @@ fn halton(mut index: u32, base: u32) -> f64 {
         index /= base;
     }
     result
+}
+
+fn exact_remainder(value: u64) -> u32 {
+    let [b0, b1, b2, b3, _, _, _, _] = value.to_le_bytes();
+    u32::from_le_bytes([b0, b1, b2, b3])
+}
+
+fn exact_extent(value: u32) -> f32 {
+    let [b0, b1, b2, b3] = value.to_le_bytes();
+    f32::from(u16::from_le_bytes([b2, b3])) * 65_536.0 + f32::from(u16::from_le_bytes([b0, b1]))
 }

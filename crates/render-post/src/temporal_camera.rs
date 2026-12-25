@@ -36,12 +36,16 @@ impl TemporalCamera {
     /// The block as bytes. A matrix or depth term that is not finite after the f32 narrowing
     /// uploads as [`Self::NONE`], never as NaN.
     pub fn to_bytes(self) -> [u8; TEMPORAL_CAMERA_BYTES] {
-        let matrix = self.reprojection.iter().flatten().map(|v| narrow(*v));
+        let matrix = self
+            .reprojection
+            .iter()
+            .flatten()
+            .map(|v| crate::taa::narrow(*v));
         let tail = [
             1.0,
             0.0,
-            narrow(self.depth_terms[0]),
-            narrow(self.depth_terms[1]),
+            crate::taa::narrow(self.depth_terms[0]),
+            crate::taa::narrow(self.depth_terms[1]),
         ];
         let values: Vec<f32> = matrix.chain(tail).collect();
         let usable = self.valid && values.iter().all(|v| v.is_finite());
@@ -65,9 +69,4 @@ impl From<&TaaUniform> for TemporalCamera {
             valid: uniform.history_valid,
         }
     }
-}
-
-#[expect(clippy::cast_possible_truncation, reason = "the GPU block is f32")]
-fn narrow(v: f64) -> f32 {
-    v as f32
 }

@@ -21,6 +21,7 @@ mod deferred_msaa;
 mod deferred_plain;
 mod deferred_prefix_writer;
 mod deferred_refusals;
+mod deferred_route_depth;
 mod depth_reuse;
 mod fade;
 mod fixture;

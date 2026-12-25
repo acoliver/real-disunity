@@ -49,6 +49,8 @@ fn checked_geometry_preserves_generated_ranges_and_empty_range_controls() {
         [Some((wgpu::ColorWrites::ALL, None))]
     );
     assert!(!generated.has_indexed_color_write(0));
+    assert!(generated.may_write_color(0));
+    assert!(!generated.may_write_color(1));
 }
 
 #[test]

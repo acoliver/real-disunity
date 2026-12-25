@@ -18,6 +18,33 @@ fn factory(device: &wgpu::Device, sharpness: Option<f32>) -> ToneMapOutput {
         .unwrap()
 }
 
+fn expected_hdr(sharpness: Option<f32>) -> Vec<[f64; 4]> {
+    let mut mapped = fixture([33, 17], 2);
+    for pixel in &mut mapped.pixels {
+        for channel in &mut pixel[..3] {
+            *channel = ToneMapOutput::evaluate(*channel, 1.0);
+        }
+    }
+    let expected = mapped.reconstruct([50, 26], true);
+    sharpness
+        .map_or_else(|| expected.clone(), |s| expected.sharpen(f64::from(s)))
+        .pixels
+}
+
+fn assert_encoded_hdr(actual: &[u8], expected: &[[f64; 4]]) {
+    for (actual, expected) in actual.chunks_exact(4).zip(expected) {
+        for channel in 0..4 {
+            let encoded = if channel == 3 {
+                expected[channel]
+            } else {
+                srgb(expected[channel])
+            };
+            // The sRGB attachment's quantization is permitted one 8-bit code step.
+            assert!((f64::from(actual[channel]) - encoded * 255.0).abs() <= 1.0);
+        }
+    }
+}
+
 #[test]
 fn gpu_hdr_upscale_runs_after_tone_mapping_before_transfer() {
     let (device, queue) = crate::gpu_tests::gpu();
@@ -33,23 +60,7 @@ fn gpu_hdr_upscale_runs_after_tone_mapping_before_transfer() {
         )
         .unwrap();
         paint(&device, &queue, chain.targets().texture(), 2);
-        let mut mapped = fixture([33, 17], 2);
-        for p in &mut mapped.pixels {
-            for c in &mut p[..3] {
-                *c = ToneMapOutput::evaluate(*c, 1.0);
-            }
-        }
-        let expected = mapped.reconstruct([50, 26], true);
-        let expected =
-            sharpness.map_or_else(|| expected.clone(), |s| expected.sharpen(f64::from(s)));
-        let actual = capture(&device, &queue, &chain);
-        for (a, e) in actual.chunks_exact(4).zip(expected.pixels) {
-            for c in 0..4 {
-                let encoded = if c == 3 { e[c] } else { srgb(e[c]) };
-                // The sRGB attachment's quantization is permitted one 8-bit code step.
-                assert!((f64::from(a[c]) - encoded * 255.0).abs() <= 1.0);
-            }
-        }
+        assert_encoded_hdr(&capture(&device, &queue, &chain), &expected_hdr(sharpness));
     }
 }
 fn srgb(value: f64) -> f64 {
@@ -123,6 +134,37 @@ fn gpu_native_extent_omits_reconstruction_and_sharpening() {
     assert_eq!(schedule.stages.iter().filter(|s| s.enabled).count(), 1);
 }
 
+fn report_timing_frame(
+    device: &wgpu::Device,
+    authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
+    chain: &PostChain<ToneMapOutput>,
+    view: &wgpu::TextureView,
+    (millionths, render, frame): (u32, [u32; 2], u64),
+) {
+    let mut encoder = authority.begin(device).unwrap();
+    chain.begin_timing(frame).unwrap();
+    chain.encode(&mut encoder, view);
+    chain.finish_timing(&mut encoder).unwrap();
+    let submission = encoder.finish().submit().unwrap();
+    device
+        .poll(wgpu::PollType::Wait {
+            submission_index: Some(submission.index().unwrap()),
+            timeout: Some(std::time::Duration::from_secs(30)),
+        })
+        .unwrap();
+    let timings = crate::timing_test_support::take_frames(device, 1, || chain.take_timings());
+    assert_eq!(timings.len(), 1);
+    let durations = crate::timing_test_support::checked_durations("post scale", &timings[0]);
+    let total = crate::timing_test_support::total(durations.iter().filter_map(|(_, ns)| *ns));
+    let gpu = total.map_or_else(
+        || "unavailable".to_owned(),
+        |ns| format!("{:.3} ms over the timed passes", ns / 1_000_000.0),
+    );
+    eprintln!(
+        "post scale={millionths}/1000000 render={render:?} output=[320, 180] frame={frame} GPU={gpu}"
+    );
+}
+
 #[test]
 fn gpu_post_chain_scale_timings_are_informational() {
     let (device, queue) =
@@ -160,30 +202,12 @@ fn gpu_post_chain_scale_timings_are_informational() {
         );
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
         for frame in 0..3 {
-            let mut encoder = authority.begin(&device).unwrap();
-            chain.begin_timing(frame).unwrap();
-            chain.encode(&mut encoder, &view);
-            chain.finish_timing(&mut encoder).unwrap();
-            let submission = encoder.finish().submit().unwrap();
-            device
-                .poll(wgpu::PollType::Wait {
-                    submission_index: Some(submission.index().unwrap()),
-                    timeout: Some(std::time::Duration::from_secs(30)),
-                })
-                .unwrap();
-            let timings =
-                crate::timing_test_support::take_frames(&device, 1, || chain.take_timings());
-            assert_eq!(timings.len(), 1);
-            let durations =
-                crate::timing_test_support::checked_durations("post scale", &timings[0]);
-            let total =
-                crate::timing_test_support::total(durations.iter().filter_map(|(_, ns)| *ns));
-            let gpu = total.map_or_else(
-                || "unavailable".to_owned(),
-                |ns| format!("{:.3} ms over the timed passes", ns / 1_000_000.0),
-            );
-            eprintln!(
-                "post scale={millionths}/1000000 render={render:?} output={output:?} frame={frame} GPU={gpu}"
+            report_timing_frame(
+                &device,
+                &authority,
+                &chain,
+                &view,
+                (millionths, render, frame),
             );
         }
     }

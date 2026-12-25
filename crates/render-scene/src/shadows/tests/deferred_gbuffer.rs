@@ -119,8 +119,8 @@ fn deferred_route_lights_the_first_depth_fitted_frame() {
         }
     }
 }
-/// The 0.25, 0.5, 0.75 albedo the test program's G-buffer entry writes, in `Rgba8Unorm`.
-pub(super) const ALBEDO: [u8; 4] = [64, 128, 191, 255];
+/// The 0.25, 0.6, 0.75 albedo the test program's G-buffer entry writes, in `Rgba8Unorm`.
+pub(super) const ALBEDO: [u8; 4] = [64, 153, 191, 255];
 
 pub(super) fn read_rgba8(context: &GpuContext, texture: &wgpu::Texture) -> Vec<[u8; 4]> {
     let [width, height] = [texture.width(), texture.height()];

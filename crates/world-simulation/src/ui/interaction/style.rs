@@ -28,14 +28,30 @@ impl Default for UiStyle {
 impl UiRouter {
     pub fn style_plan(&self, world: &World, plan: &mut UiRenderPlan) -> Result<(), WorldError> {
         let groups = groups_by_object(world.published_components());
-        let targets = Targets::new(world, &plan.layout, self, &groups)?;
+        let UiRenderPlan {
+            layout,
+            graphics,
+            texts,
+        } = plan;
+        let targets = Targets::new(world, layout, self, &groups)?;
         let hover = self.position.and_then(|p| targets.hit(p));
-        for graphic in &mut plan.graphics {
+        self.style_graphics(graphics, hover, &targets);
+        self.style_text(texts, hover, &targets);
+        Ok(())
+    }
+
+    fn style_graphics(
+        &self,
+        graphics: &mut [crate::ui::contribution::UiGraphicContribution],
+        hover: Option<TargetId>,
+        targets: &Targets<'_>,
+    ) {
+        for graphic in graphics {
             let id = TargetId {
                 object: graphic.graphic.object,
                 link: graphic.link,
             };
-            if let Some(tint) = self.tint(id, hover, &targets) {
+            if let Some(tint) = self.tint(id, hover, targets) {
                 for vertex in graphic.graphic.triangles.iter_mut().flatten() {
                     multiply(&mut vertex.color, tint);
                 }
@@ -46,8 +62,16 @@ impl UiRouter {
                 }
             }
         }
-        for text in &mut plan.texts {
-            if let Some(tint) = self.tint(text.object.into(), hover, &targets) {
+    }
+
+    fn style_text(
+        &self,
+        texts: &mut [crate::ui::contribution::UiTextContribution],
+        hover: Option<TargetId>,
+        targets: &Targets<'_>,
+    ) {
+        for text in texts {
+            if let Some(tint) = self.tint(text.object.into(), hover, targets) {
                 multiply(&mut text.color, tint);
             }
             if self
@@ -63,14 +87,14 @@ impl UiRouter {
                         object: text.object,
                         link: Some(link),
                     };
-                    if let Some(tint) = self.tint(id, hover, &targets) {
+                    if let Some(tint) = self.tint(id, hover, targets) {
                         multiply(&mut quad.color, tint);
                     }
                 }
             }
         }
-        Ok(())
     }
+
     fn tint(
         &self,
         mut id: TargetId,

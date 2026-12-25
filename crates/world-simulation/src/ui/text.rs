@@ -327,10 +327,12 @@ fn layout_line(
         .font
         .as_scaled(scale(&registered.font, run.font_size)?);
     let mut x = (extent.x - line.width) * run.horizontal.factor();
-    let mut previous = None;
+    let mut previous: Option<ab_glyph::GlyphId> = None;
     for &(byte, c) in &line.characters {
         let id = font.glyph_id(c);
-        x += previous.map_or(0., |p: ab_glyph::GlyphId| pairs.x_advance(p.0, id.0));
+        if let Some(previous) = previous {
+            x += pairs.x_advance(previous.0, id.0)?;
+        }
         let glyph = id.with_scale_and_position(font.scale(), point(x, -extent.y));
         if registered.empty_glyphs.binary_search(&id.0).is_err()
             && let Some(outlined) = font.font.outline_glyph(glyph)

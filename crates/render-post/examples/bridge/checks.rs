@@ -12,7 +12,7 @@ fn negative_contracts() {
     let device = gpu.device;
     let mut registry = ResourceRegistry::default();
     let output = texture(&device, 1);
-    let (prefix, suffix, owned) = recipe(&device, &mut registry, &output, false);
+    let (prefix, suffix, owned) = recipe(&device, &mut registry, &output, false).unwrap();
     assert!(
         registry
             .compile_capture(&device, prefix.clone(), suffix.clone(), &[])
@@ -47,23 +47,21 @@ fn negative_contracts() {
             .compile_capture(&device, prefix.clone(), stale, &[owned])
             .is_err()
     );
-    check_identity(&device, &mut registry, &output, owned);
+    check_identity(&device, &mut registry, &output, owned).unwrap();
 }
 fn check_identity(
     device: &wgpu::Device,
     registry: &mut ResourceRegistry,
     output: &wgpu::Texture,
     owned: worldrunner_render_post::contracts::AllocationKey,
-) {
-    let key = registry
-        .import(
-            &output.clone(),
-            ResourceLifetime::PersistentMutable,
-            Semantic::LinearColor,
-            None,
-            &[],
-        )
-        .unwrap();
+) -> Result<(), ContractError> {
+    let key = registry.import(
+        &output.clone(),
+        ResourceLifetime::PersistentMutable,
+        Semantic::LinearColor,
+        None,
+        &[],
+    )?;
     assert_eq!(key, owned);
     assert!(matches!(
         registry.import(
@@ -76,18 +74,14 @@ fn check_identity(
         Err(ContractError::Identity(_))
     ));
     let source = texture(device, 1);
-    let key = registry
-        .import(
-            &source,
-            ResourceLifetime::ImportedReadOnly,
-            Semantic::LinearColor,
-            Some(0),
-            &[],
-        )
-        .unwrap();
-    let target = registry
-        .view(key, TextureRange::single(0, 0, wgpu::TextureAspect::All), 1)
-        .unwrap();
+    let key = registry.import(
+        &source,
+        ResourceLifetime::ImportedReadOnly,
+        Semantic::LinearColor,
+        Some(0),
+        &[],
+    )?;
+    let target = registry.view(key, TextureRange::single(0, 0, wgpu::TextureAspect::All), 1)?;
     let pass = super::pass("read-only consumer target", target, None);
     let op = worldrunner_render_post::contracts::TypedOperation::new(
         id("read-only consumer target"),
@@ -97,21 +91,26 @@ fn check_identity(
         },
     );
     assert!(matches!(
-        underlying(registry.compile_operations(device, vec![op]).err().unwrap()),
+        underlying(refusal(registry.compile_operations(device, vec![op]))),
         ContractError::ReadOnly(_)
     ));
-    let old = registry
-        .view(
-            owned,
-            TextureRange::single(0, 0, wgpu::TextureAspect::All),
-            1,
-        )
-        .unwrap();
-    registry.replace(owned, &texture(device, 1)).unwrap();
+    let old = registry.view(
+        owned,
+        TextureRange::single(0, 0, wgpu::TextureAspect::All),
+        1,
+    )?;
+    registry.replace(owned, &texture(device, 1))?;
     assert!(matches!(
         registry.check_view(&old),
         Err(ContractError::StaleAllocation(_))
     ));
+    Ok(())
+}
+fn refusal<T>(result: Result<T, ContractError>) -> ContractError {
+    match result {
+        Ok(_) => panic!("the registry accepted an invalid contract"),
+        Err(error) => error,
+    }
 }
 fn underlying(error: ContractError) -> ContractError {
     match error {
@@ -141,16 +140,21 @@ fn check_packet_contracts(
     );
     let mut mismatch = prefix.to_vec();
     if let TypedWork::Draws { pass, .. } = &mut mismatch[1].work {
-        let color = pass.colors[0].as_mut().unwrap();
-        color.view = color.resolve.take().unwrap();
+        let Some(color) = pass.colors[0].as_mut() else {
+            panic!("the mixed pass has a color attachment");
+        };
+        let Some(resolved) = color.resolve.take() else {
+            panic!("the mixed pass resolves");
+        };
+        color.view = resolved;
     }
     assert!(matches!(
-        underlying(
-            registry
-                .compile_capture(device, mismatch, suffix.to_vec(), &[owned])
-                .err()
-                .unwrap()
-        ),
+        underlying(refusal(registry.compile_capture(
+            device,
+            mismatch,
+            suffix.to_vec(),
+            &[owned]
+        ))),
         ContractError::Pipeline
     ));
 }

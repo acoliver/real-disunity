@@ -435,29 +435,40 @@ pub fn fullscreen_pass(
     pipeline: &wgpu::RenderPipeline,
     groups: &[&wgpu::BindGroup],
 ) {
-    fullscreen_pass_timed(
+    fullscreen_pass_timed(TimedFullscreenPass {
         encoder,
         label,
-        &[Some(attachment)],
+        attachments: &[Some(attachment)],
         pipeline,
         groups,
-        None,
-        None,
-    );
+        stamp: None,
+        observer: None,
+    });
 }
 
-fn fullscreen_pass_timed(
-    encoder: &mut wgpu::CommandEncoder,
-    label: Option<&str>,
-    attachments: &[Option<wgpu::RenderPassColorAttachment<'_>>],
-    pipeline: &wgpu::RenderPipeline,
-    groups: &[&wgpu::BindGroup],
-    stamp: Option<&timing::Stamp>,
+struct TimedFullscreenPass<'a, 'audit> {
+    encoder: &'a mut wgpu::CommandEncoder,
+    label: Option<&'a str>,
+    attachments: &'a [Option<wgpu::RenderPassColorAttachment<'a>>],
+    pipeline: &'a wgpu::RenderPipeline,
+    groups: &'a [&'a wgpu::BindGroup],
+    stamp: Option<&'a timing::Stamp>,
     observer: Option<(
-        &mut chain::PostChainDestinationAudit<'_>,
-        &wgpu::TextureView,
+        &'a mut chain::PostChainDestinationAudit<'audit>,
+        &'a wgpu::TextureView,
     )>,
-) {
+}
+
+fn fullscreen_pass_timed(pass: TimedFullscreenPass<'_, '_>) {
+    let TimedFullscreenPass {
+        encoder,
+        label,
+        attachments,
+        pipeline,
+        groups,
+        stamp,
+        observer,
+    } = pass;
     let descriptor = wgpu::RenderPassDescriptor {
         label,
         timestamp_writes: stamp.map(timing::Stamp::render),
@@ -469,12 +480,8 @@ fn fullscreen_pass_timed(
     }
     let mut pass = encoder.begin_render_pass(&descriptor);
     pass.set_pipeline(pipeline);
-    for (index, group) in groups.iter().enumerate() {
-        pass.set_bind_group(
-            u32::try_from(index).expect("GPU bind group index fits u32"),
-            *group,
-            &[],
-        );
+    for (index, group) in (0_u32..).zip(groups) {
+        pass.set_bind_group(index, *group, &[]);
     }
     pass.draw(0..3, 0..1);
 }

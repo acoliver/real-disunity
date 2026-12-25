@@ -54,6 +54,7 @@ impl DisunityHost {
             generation: known_generation,
             ..Default::default()
         };
+        // SAFETY: info is one writable local record; null buffers request capacities only.
         let sizes = unsafe {
             read(
                 world,
@@ -73,6 +74,7 @@ impl DisunityHost {
         let mut runs = vec![native::DisunityMeshSubMesh::default(); info.submesh_count as usize];
         let mut request = info;
         request.generation = known_generation;
+        // SAFETY: vectors own the capacities returned by the probe; the FFI checks current counts.
         let copied = unsafe {
             read(
                 world,

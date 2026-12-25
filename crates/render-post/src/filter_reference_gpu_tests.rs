@@ -133,6 +133,31 @@ fn fixture(size: [u16; 2]) -> Image {
     Image { size, pixels }
 }
 
+fn run_fxaa_case(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    size: [u16; 2],
+    amount: f32,
+    format: wgpu::TextureFormat,
+) {
+    let mut input = fixture(size);
+    if format == wgpu::TextureFormat::Rgba8UnormSrgb {
+        for pixel in &mut input.pixels {
+            let value = if pixel[0] > 0.5 { 0.65625 } else { 0.125 };
+            *pixel = [value, value, value, 0.75];
+        }
+    }
+    let expected = Image::render(size, |uv| fxaa(&input, uv, amount));
+    super::fxaa_tolerance_tests::run_within(
+        (device, queue),
+        "fxaa",
+        (&input, None),
+        &expected,
+        format,
+        &[("FXAA", amount.into())],
+    );
+}
+
 #[test]
 fn gpu_fxaa_matches_scalar_reference_within_the_derived_bounds() {
     let (device, queue) = crate::gpu_tests::gpu();
@@ -142,22 +167,7 @@ fn gpu_fxaa_matches_scalar_reference_within_the_derived_bounds() {
                 wgpu::TextureFormat::Rgba8Unorm,
                 wgpu::TextureFormat::Rgba8UnormSrgb,
             ] {
-                let mut input = fixture(size);
-                if format == wgpu::TextureFormat::Rgba8UnormSrgb {
-                    for pixel in &mut input.pixels {
-                        let value = if pixel[0] > 0.5 { 0.65625 } else { 0.125 };
-                        *pixel = [value, value, value, 0.75];
-                    }
-                }
-                let expected = Image::render(size, |uv| fxaa(&input, uv, amount));
-                super::fxaa_tolerance_tests::run_within(
-                    (&device, &queue),
-                    "fxaa",
-                    (&input, None),
-                    &expected,
-                    format,
-                    &[("FXAA", amount.into())],
-                );
+                run_fxaa_case(&device, &queue, size, amount, format);
             }
         }
     }
@@ -253,43 +263,52 @@ fn pipeline(
     })
 }
 
+fn expected_channel_bytes(
+    value: f32,
+    channel: usize,
+    format: wgpu::TextureFormat,
+    entry: &str,
+) -> Vec<u8> {
+    if format == wgpu::TextureFormat::Rgba16Float {
+        let bits = half_bits(value);
+        assert!(
+            crate::tone_map_gpu_tests::half(&bits.to_le_bytes())
+                .total_cmp(&f64::from(value))
+                .is_eq(),
+            "half fixture must be exactly representable: {value}"
+        );
+        return bits.to_le_bytes().to_vec();
+    }
+    let value = f64::from(value);
+    let encoded = if format == wgpu::TextureFormat::Rgba8UnormSrgb && channel < 3 {
+        if value <= 0.003_130_8 {
+            value * 12.92
+        } else {
+            1.055 * value.powf(1.0 / 2.4) - 0.055
+        }
+    } else {
+        value
+    } * 255.0;
+    assert!(
+        (encoded - (encoded.floor() + 0.5)).abs() > 0.02,
+        "fixture at rounding boundary: {entry}: {encoded}"
+    );
+    vec![
+        (0..=u8::MAX)
+            .find(|&byte| f64::from(byte).total_cmp(&encoded.round()).is_eq())
+            .unwrap(),
+    ]
+}
+
 fn expected_bytes(expected: &Image, format: wgpu::TextureFormat, entry: &str) -> Vec<u8> {
     expected
         .pixels
         .iter()
         .flat_map(|pixel| {
-            pixel.iter().enumerate().flat_map(|(channel, &value)| {
-                if format == wgpu::TextureFormat::Rgba16Float {
-                    let bits = half_bits(value);
-                    assert!(
-                        crate::tone_map_gpu_tests::half(&bits.to_le_bytes())
-                            .total_cmp(&f64::from(value))
-                            .is_eq(),
-                        "half fixture must be exactly representable: {value}"
-                    );
-                    bits.to_le_bytes().to_vec()
-                } else {
-                    let value = f64::from(value);
-                    let encoded = if format == wgpu::TextureFormat::Rgba8UnormSrgb && channel < 3 {
-                        if value <= 0.003_130_8 {
-                            value * 12.92
-                        } else {
-                            1.055 * value.powf(1.0 / 2.4) - 0.055
-                        }
-                    } else {
-                        value
-                    } * 255.0;
-                    assert!(
-                        (encoded - (encoded.floor() + 0.5)).abs() > 0.02,
-                        "fixture at rounding boundary: {entry}: {encoded}"
-                    );
-                    vec![
-                        (0..=u8::MAX)
-                            .find(|&v| f64::from(v).total_cmp(&encoded.round()).is_eq())
-                            .unwrap(),
-                    ]
-                }
-            })
+            pixel
+                .iter()
+                .enumerate()
+                .flat_map(|(channel, &value)| expected_channel_bytes(value, channel, format, entry))
         })
         .collect()
 }

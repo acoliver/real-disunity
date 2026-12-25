@@ -236,17 +236,22 @@ impl DisunityHost {
                 message: "the slice path contains a NUL byte".into(),
             }
         })?;
+        // SAFETY: the loaded managed bridge exposes a scalar token allocator with no pointers.
         let token = unsafe { (self.bridge.token_alloc)() };
         self.live_token = Some(token);
+        // SAFETY: fixture owns its nul-terminated path until run_slice returns.
         let code = unsafe { (self.bridge.run_slice)(fixture.as_ptr()) };
         if code != 0 {
             // Read the failure before unloading, which may replace it.
             let message = self.bridge.failure();
+            // SAFETY: the loaded bridge unload entry point takes no pointers.
             unsafe { (self.bridge.unload)() };
+            // SAFETY: token was allocated by this bridge and is freed once after unload.
             unsafe { (self.bridge.token_free)(token) };
             self.live_token = None;
             return Err(HostError::SliceRun { code, message });
         }
+        // SAFETY: the loaded bridge returns a scalar handle for the world just loaded.
         self.world = Some(unsafe { (self.bridge.world_handle)() });
         self.last_mesh_objects = 0;
         self.first_dispatch = None;
@@ -261,6 +266,7 @@ impl DisunityHost {
         let Some(render) = self.bridge.render_frame else {
             return Ok(());
         };
+        // SAFETY: render is a bound, no-argument managed bridge function.
         if unsafe { render() } == 0 {
             Ok(())
         } else {
@@ -269,14 +275,18 @@ impl DisunityHost {
     }
 
     fn native_error(&self, result: DisunityResult) -> HostError {
+        let Some(world) = self.world else {
+            return HostError::NoWorld;
+        };
         let mut owned = native::DisunityBuffer::default();
-        let taken =
-            unsafe { ffi::buffers::disunity_error_take(self.world.unwrap_or(0), &mut owned) };
+        // SAFETY: owned is writable for one descriptor and remains alive through the call.
+        let taken = unsafe { ffi::buffers::disunity_error_take(world, &mut owned) };
         if taken.code != 0 {
             return HostError::Abi(taken.code);
         }
         let mut bytes = vec![0; owned.length as usize];
         let mut written = 0;
+        // SAFETY: bytes owns owned.length output bytes; written is one local output word.
         let copied = unsafe {
             ffi::buffers::disunity_buffer_copy(
                 owned.handle,
@@ -292,13 +302,14 @@ impl DisunityHost {
         HostError::Native {
             code: result.code,
             reason: decode_reason(result.detail),
-            message: String::from_utf8(bytes).expect("native diagnostics are UTF-8"),
+            message: String::from_utf8_lossy(&bytes).into_owned(),
         }
     }
 
     /// Mutates the very same native object used by managed wrappers.
     pub fn set_position(&mut self, object: u64, value: [f32; 3]) -> Result<(), HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
+        // SAFETY: the transform setter receives only scalar values and a live world handle.
         let result = unsafe {
             ffi::abi::disunity_transform_set_position(world, object, value[0], value[1], value[2])
         };
@@ -312,6 +323,7 @@ impl DisunityHost {
     pub fn managed_position(&self, object: u64) -> Result<[f32; 3], HostError> {
         self.world.ok_or(HostError::NoWorld)?;
         let mut value = [0.0; 3];
+        // SAFETY: value is writable for three floats through this synchronous bridge call.
         let code = unsafe { (self.bridge.read_position)(object, value.as_mut_ptr()) };
         if code == 0 {
             Ok(value)
@@ -324,7 +336,7 @@ impl DisunityHost {
     pub fn export_objects(&self) -> Result<Vec<DisunityObjectState>, HostError> {
         let world = self.world.ok_or(HostError::NoWorld)?;
         let mut written = 0_u32;
-        // SAFETY: capacity-probe call with a null buffer; written is a valid out-ptr.
+        // SAFETY: null states with zero capacity probes the count; written is one writable local word.
         let code = unsafe {
             ffi::abi::disunity_world_export_objects(world, std::ptr::null_mut(), 0, &mut written)
         };
@@ -343,7 +355,7 @@ impl DisunityHost {
             written as usize
         ];
         let mut filled = 0_u32;
-        // SAFETY: states has `written` rows; filled is a valid out-ptr.
+        // SAFETY: states owns `written` writable rows; filled is one writable local output word.
         let code = unsafe {
             ffi::abi::disunity_world_export_objects(
                 world,
@@ -364,7 +376,9 @@ impl DisunityHost {
         if let Some(world) = self.world {
             self.detach_gpu_flush(world);
         }
+        // SAFETY: the loaded managed bridge unload entry point takes no pointers.
         let code = unsafe { (self.bridge.unload)() };
+        // SAFETY: token was allocated by this bridge and is freed once after unload.
         unsafe { (self.bridge.token_free)(token) };
         self.world = None;
         self.live_token = None;
@@ -383,6 +397,7 @@ impl DisunityHost {
 
     /// Managed-side live token count, a genuine Rust-to-C# read.
     pub fn token_live(&self) -> i32 {
+        // SAFETY: the loaded bridge exposes a scalar token count with no pointers.
         unsafe { (self.bridge.token_live)() }
     }
 

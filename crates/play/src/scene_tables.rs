@@ -227,12 +227,22 @@ impl SceneTables {
         meshes: &[SceneMesh],
         objects: impl Iterator<Item = (ObjectId, SceneObject)>,
         content: &impl FrameContent,
-    ) -> Vec<SceneObjectEdit> {
-        self.meshes = u32::try_from(meshes.len()).expect("mesh handles fit in u32");
-        self.textures =
-            u32::try_from(resources.textures().len()).expect("texture handles fit in u32");
-        self.materials =
-            u32::try_from(resources.materials().len()).expect("material handles fit in u32");
+    ) -> Result<Vec<SceneObjectEdit>, SceneValidationError> {
+        let mesh_count = u32::try_from(meshes.len())
+            .map_err(|_| SceneValidationError::ArithmeticOverflow { part: "mesh table" })?;
+        let texture_count = u32::try_from(resources.textures().len()).map_err(|_| {
+            SceneValidationError::ArithmeticOverflow {
+                part: "texture table",
+            }
+        })?;
+        let material_count = u32::try_from(resources.materials().len()).map_err(|_| {
+            SceneValidationError::ArithmeticOverflow {
+                part: "material table",
+            }
+        })?;
+        self.meshes = mesh_count;
+        self.textures = texture_count;
+        self.materials = material_count;
         self.mesh_index.retain(|_, index| *index < self.meshes);
         self.texture_index.retain(|_, index| *index < self.textures);
         self.material_index
@@ -260,7 +270,7 @@ impl SceneTables {
             *held = object;
             true
         });
-        restored.into_keys().map(SceneObjectEdit::Remove).collect()
+        Ok(restored.into_keys().map(SceneObjectEdit::Remove).collect())
     }
 
     /// The updates that take every object, mesh and texture this table has sent out of the

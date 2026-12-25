@@ -8,8 +8,12 @@
 use std::path::Path;
 
 use glam::Quat;
+use worldrunner_render_post::AttachmentLoad;
+use worldrunner_render_post::contracts::{RasterId, TypedOperation, TypedWork};
+use worldrunner_render_program::offscreen::ExportWriter;
+use worldrunner_scene_viewer::GAME_SCREEN;
 
-use super::super::super::adapter::OffscreenAdapter;
+use super::super::super::adapter::{OffscreenAdapter, Settling};
 use super::super::super::compute::ComputeAdapter;
 use super::super::super::flush::{FlushOutcome, OffscreenHost};
 use super::super::super::frame::Settings;
@@ -20,9 +24,9 @@ use super::super::super::screen::ScreenImage;
 use super::super::gpu::SIDE;
 use super::super::support::{object, render_texture};
 use super::{
-    ARGB32, BLUE, GREEN, MESH, Mat4, Meshes, OTHER_MESH, RED, Rectangle, Shaders, Vec3, World,
-    bind_and_clear, draw_mesh, flat, gpu, gpu_with_budget, identity_view, mesh_of, record,
-    snapshot, stored, target, world,
+    ARGB32, BLUE, GREEN, MESH, Mat4, MaterialEdit, MaterialId, Meshes, OTHER_MESH, PropertyValue,
+    RED, Rectangle, Shaders, Vec3, World, bind_and_clear, draw_mesh, flat, gpu, gpu_with_budget,
+    identity_view, material, mesh_of, record, snapshot, stored, target, world,
 };
 use worldrunner_world_simulation::graphics::{OffscreenWork, TargetRef};
 use worldrunner_world_simulation::presentation::Camera;
@@ -468,4 +472,178 @@ fn a_resized_screen_read_before_any_clear_holds_nothing() {
 
     assert_eq!((image.width, image.height), (2, 3));
     assert_eq!(rows(&image), [[[0; 4]; 2]; 3]);
+}
+
+/// A red material whose draws write the colour channels `mask` names.
+fn masked(world: &mut World, mask: f32) -> MaterialId {
+    let id = material(world, "checked_writes", [1.0, 0.0, 0.0, 1.0], [0.0; 4]);
+    set_mask(world, id, mask);
+    id
+}
+
+fn set_mask(world: &mut World, material: MaterialId, mask: f32) {
+    let value = PropertyValue::Float("_ColorMask".into(), mask);
+    world
+        .edit_material(material, MaterialEdit::Property(value))
+        .unwrap();
+}
+
+/// Draws the mesh under [`MESH`] into the bound target with the first pass of `material`.
+fn draw_first_pass(world: &mut World, material: MaterialId) {
+    identity_view(world);
+    draw_mesh(world, MESH, Mat4::IDENTITY, material, 0, 0);
+}
+
+#[test]
+fn a_flushed_draw_writes_the_screen_only_when_its_colour_write_mask_is_not_empty() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = host_with(directory.path(), Some([4, 4]));
+    let meshes = stored([(MESH, mesh_of(&[TOP]))]);
+    let mut world = world();
+    let red = masked(&mut world, 0.0);
+    bind_screen(&mut world);
+    draw_first_pass(&mut world, red);
+    flush(&mut host, &mut world, &meshes);
+    assert!(!host.screen_written());
+
+    set_mask(&mut world, red, 15.0);
+    bind_screen(&mut world);
+    draw_first_pass(&mut world, red);
+    flush(&mut host, &mut world, &meshes);
+    assert!(host.screen_written());
+}
+
+/// What a viewer's frame offers for the screen, admitted as the viewer admits it.
+struct Offered {
+    /// The draws the packet holds.
+    draws: usize,
+    /// The operation that clears a colour.
+    clear: Option<RasterId>,
+    exported: bool,
+    written: bool,
+    writer: Option<RasterId>,
+}
+
+fn draw_count(operations: &[TypedOperation]) -> usize {
+    operations
+        .iter()
+        .map(|operation| match &operation.work {
+            TypedWork::Draws { draws, .. } => draws.len(),
+            _ => 0,
+        })
+        .sum()
+}
+
+fn colour_clear(operations: &[TypedOperation]) -> Option<RasterId> {
+    let clears = |operation: &&TypedOperation| {
+        matches!(&operation.work, TypedWork::Draws { pass, .. }
+            if pass.colors.iter().flatten()
+                .any(|colour| matches!(colour.load, AttachmentLoad::ClearColor(_))))
+    };
+    operations.iter().find(clears).map(|operation| operation.id)
+}
+
+fn offer(host: &mut OffscreenHost, world: &mut World) -> Offered {
+    let snapshot = snapshot(world);
+    let meshes = stored([(MESH, mesh_of(&[TOP]))]);
+    let frame = host
+        .frame((&snapshot).into(), &meshes, Settling::Poll, &[])
+        .unwrap();
+    let mut operations = frame.built.unwrap().operations;
+    let draws = draw_count(operations.operations());
+    let clear = colour_clear(operations.operations());
+    let exported = host.export_screen(&mut operations).unwrap();
+    host.frame_submitted();
+    let (screen, _) = host.screen_texture().unwrap();
+    let runtime = host.runtime_mut();
+    let (device, authority) = (runtime.device().clone(), runtime.authority().clone());
+    let encoder = authority.begin(&device).unwrap();
+    let admitted = operations.admit(&encoder).unwrap();
+    Offered {
+        draws,
+        clear,
+        exported,
+        written: host.screen_written(),
+        writer: admitted
+            .export_writer(GAME_SCREEN, &screen)
+            .map(ExportWriter::operation),
+    }
+}
+
+/// A viewer's frame of the commands `record_commands` records with the screen bound.
+fn offered(record_commands: impl FnOnce(&mut World)) -> Offered {
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = host_with(directory.path(), Some([4, 4]));
+    let mut world = world();
+    bind_screen(&mut world);
+    record_commands(&mut world);
+    offer(&mut host, &mut world)
+}
+
+/// A draw that planning leaves out: its scissor holds no texel.
+fn draw_outside_the_scissor(world: &mut World) {
+    let red = flat(world, [1.0, 0.0, 0.0, 1.0]);
+    record(
+        world,
+        OffscreenWork::EnableScissor {
+            rect: [2.0, 2.0, 0.0, 3.0],
+        },
+    );
+    draw_first_pass(world, red);
+}
+
+#[test]
+fn a_frame_whose_only_screen_draw_writes_no_colour_does_not_export_the_screen() {
+    let frame = offered(|world| {
+        let hidden = masked(world, 0.0);
+        draw_first_pass(world, hidden);
+    });
+
+    assert_eq!(frame.draws, 1);
+    assert!(!frame.exported);
+    assert!(!frame.written);
+}
+
+#[test]
+fn a_frame_whose_only_screen_draw_is_left_out_does_not_export_the_screen() {
+    let frame = offered(draw_outside_the_scissor);
+
+    assert_eq!(frame.draws, 0);
+    assert!(!frame.exported);
+    assert!(!frame.written);
+}
+
+/// The viewer refuses a packet that exports the screen with no checked writer.
+#[test]
+fn a_frame_with_every_screen_draw_left_out_offers_no_export_without_a_writer() {
+    let frame = offered(draw_outside_the_scissor);
+
+    assert_eq!(frame.exported, frame.writer.is_some());
+}
+
+#[test]
+fn a_clear_stays_the_exported_writer_past_a_draw_that_writes_no_colour() {
+    let frame = offered(|world| {
+        clear_screen(world, [0.0, 1.0, 0.0, 1.0]);
+        let hidden = masked(world, 0.0);
+        draw_first_pass(world, hidden);
+    });
+
+    assert!(frame.exported);
+    assert!(frame.written);
+    assert!(frame.clear.is_some());
+    assert_eq!(frame.writer, frame.clear);
+}
+
+#[test]
+fn a_frame_that_draws_into_the_screen_exports_it_with_its_writer() {
+    let frame = offered(|world| {
+        let red = flat(world, [1.0, 0.0, 0.0, 1.0]);
+        draw_first_pass(world, red);
+    });
+
+    assert_eq!(frame.draws, 1);
+    assert!(frame.exported);
+    assert!(frame.written);
+    assert!(frame.writer.is_some());
 }

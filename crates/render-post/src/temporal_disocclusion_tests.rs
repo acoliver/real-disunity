@@ -40,15 +40,19 @@ impl Rig {
 
     /// Frame `index` with the bar's left edge and velocity (canvas pixels per frame) given, under
     /// a static camera with depth terms.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "the bar's left edge and velocity are small canvas coordinates"
-    )]
     fn moving(&self, index: u64, history_valid: bool, (left, speed): (f64, f64)) {
         self.0.frame(
             index,
             history_valid,
-            ([left as f32, speed as f32, 0.0, 0.0], Some(static_camera())),
+            (
+                [
+                    crate::taa::narrow(left),
+                    crate::taa::narrow(speed),
+                    0.0,
+                    0.0,
+                ],
+                Some(static_camera()),
+            ),
         );
     }
 

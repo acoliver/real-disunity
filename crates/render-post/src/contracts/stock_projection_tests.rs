@@ -78,6 +78,84 @@ fn feature_projection_borrows_the_declared_slice_through_preparation() {
     encoder.finish().cancel();
 }
 
+struct ProjectionRuns<'a> {
+    device: &'a wgpu::Device,
+    authority: &'a worldrunner_render_gpu::submission::SubmissionAuthority,
+    chain: &'a mut crate::PostChain<crate::CopyOutput>,
+    passes: &'a [PassDeclaration; 2],
+    views: &'a [AttachmentView; 3],
+    plan: &'a crate::FramePlan<'a>,
+    observer: &'a mut ProjectionObserver<'a>,
+    output: &'a wgpu::Texture,
+    readback: &'a mut crate::Readback,
+}
+
+impl ProjectionRuns<'_> {
+    fn encode_both(&mut self) -> [usize; 2] {
+        let mut counts = [0; 2];
+        for (index, prefixed) in [false, true].into_iter().enumerate() {
+            let mut encoder = self.authority.begin(self.device).unwrap();
+            if prefixed {
+                let prefix = crate::FramePlan {
+                    entries: FrameEntries::Declared(&self.passes[..1]),
+                    views: &self.views[..1],
+                    requested: &[],
+                };
+                self.chain
+                    .encode_geometry_prefix(self.device, &mut encoder, &prefix, &mut [])
+                    .unwrap();
+            }
+            let before = FrameEntries::mixed_projection_count();
+            self.chain
+                .encode_frozen(
+                    self.device,
+                    &mut encoder,
+                    self.plan,
+                    &mut [crate::BorrowedFeature {
+                        declaration: FeatureDeclaration {
+                            effects: vec![],
+                            passes: vec![FeaturePass {
+                                reads: vec![DESTINATION],
+                                color_format: Some(FORMAT),
+                                ..FeaturePass::new(PassSlot::Opaque)
+                            }],
+                        },
+                        prepared: self.observer,
+                    }],
+                )
+                .unwrap();
+            counts[index] = FrameEntries::mixed_projection_count() - before;
+            encoder.finish().submit().unwrap().index().unwrap();
+            assert_eq!(
+                self.readback
+                    .read(self.device, self.authority, self.output)
+                    .unwrap(),
+                [0, 0, 255, 255].repeat(16)
+            );
+        }
+        counts
+    }
+}
+
+fn mixed_projection_plan<'a>(
+    entries: &'a [AuthoredEntry<'a>],
+    registry: &'a ResourceRegistry,
+    views: &'a [AttachmentView; 3],
+) -> crate::FramePlan<'a> {
+    crate::FramePlan {
+        entries: FrameEntries::Mixed {
+            entries,
+            imports: ProgramImports {
+                registry,
+                original_packet: None,
+                final_reads: &[],
+            },
+        },
+        views,
+        requested: &[],
+    }
+}
+
 #[test]
 fn feature_projection_is_built_once_per_mixed_encode_in_authored_order() {
     let (device, queue) = crate::gpu_tests::gpu();
@@ -110,18 +188,7 @@ fn feature_projection_is_built_once_per_mixed_encode_in_authored_order() {
         },
         AuthoredEntry::Feature(&passes[1]),
     ];
-    let plan = crate::FramePlan {
-        entries: FrameEntries::Mixed {
-            entries: &entries,
-            imports: ProgramImports {
-                registry: &registry,
-                original_packet: None,
-                final_reads: &[],
-            },
-        },
-        views: &views,
-        requested: &[],
-    };
+    let plan = mixed_projection_plan(&entries, &registry, &views);
     let mut observer = ProjectionObserver {
         expected: &passes,
         sampled_copy: Some(passes[1].entry()),
@@ -132,49 +199,21 @@ fn feature_projection_is_built_once_per_mixed_encode_in_authored_order() {
         ),
     };
     let mut chain = projection_chain(&device);
-    let mut counts = Vec::new();
     let mut readback =
         crate::Readback::new(&device, crate::FrameConfig::new([4, 4], FORMAT, 1), 4096).unwrap();
-    for prefixed in [false, true] {
-        let mut encoder = authority.begin(&device).unwrap();
-        if prefixed {
-            let prefix = crate::FramePlan {
-                entries: FrameEntries::Declared(&passes[..1]),
-                views: &views[..1],
-                requested: &[],
-            };
-            chain
-                .encode_geometry_prefix(&device, &mut encoder, &prefix, &mut [])
-                .unwrap();
-        }
-        let before = FrameEntries::mixed_projection_count();
-        chain
-            .encode_frozen(
-                &device,
-                &mut encoder,
-                &plan,
-                &mut [crate::BorrowedFeature {
-                    declaration: FeatureDeclaration {
-                        effects: vec![],
-                        passes: vec![FeaturePass {
-                            reads: vec![DESTINATION],
-                            color_format: Some(FORMAT),
-                            ..FeaturePass::new(PassSlot::Opaque)
-                        }],
-                    },
-                    prepared: &mut observer,
-                }],
-            )
-            .unwrap();
-        counts.push(FrameEntries::mixed_projection_count() - before);
-        encoder.finish().submit().unwrap().index().unwrap();
-        assert_eq!(
-            readback.read(&device, &authority, &output).unwrap(),
-            [0, 0, 255, 255].repeat(16)
-        );
-    }
+    let mut run = ProjectionRuns {
+        device: &device,
+        authority: &authority,
+        chain: &mut chain,
+        passes: &passes,
+        views: &views,
+        plan: &plan,
+        observer: &mut observer,
+        output: &output,
+        readback: &mut readback,
+    };
     assert_eq!(
-        counts,
+        run.encode_both(),
         [1, 1],
         "one projection for each mixed encode, with or without a completed prefix"
     );

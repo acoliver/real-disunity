@@ -81,160 +81,164 @@ pub(crate) fn report_lines_admitted(
         let Some(pass) = raster(operation) else {
             continue;
         };
-        for (slot, attachment) in pass.colors.iter().enumerate() {
-            if let Some(attachment) = attachment {
-                details.push(attachment_detail(
-                    context,
-                    operation.id.stage,
-                    operation.id.occurrence,
-                    slot,
-                    attachment.load,
-                    attachment.store,
-                    attachment.resolve.is_some(),
-                ));
-            }
-        }
-        match &operation.work {
-            TypedWork::Draws { draws, .. } => {
-                for (index, draw) in draws.iter().enumerate() {
-                    let (indexed, elements, instances) = draw.geometry_ranges();
-                    for (slot, target) in draw.color_target_states().enumerate() {
-                        details.push(draw_detail(
-                            context,
-                            operation.id.stage,
-                            operation.id.occurrence,
-                            index,
-                            slot,
-                            (indexed, elements.clone(), instances.clone()),
-                            target.as_ref(),
-                        ));
-                    }
-                }
-            }
-            TypedWork::Fullscreen { .. } => {
-                details.push(fullscreen_detail(
-                    context,
-                    operation.id.stage,
-                    operation.id.occurrence,
-                ));
-            }
-            _ => {}
-        }
-        let mut colors = Vec::new();
-        let mut resolves = Vec::new();
-        for attachment in &pass.colors {
-            colors.push(
-                attachment
-                    .as_ref()
-                    .map(|a| checked_view(&a.view, candidates)),
-            );
-            resolves.push(
-                attachment
-                    .as_ref()
-                    .and_then(|a| a.resolve.as_ref())
-                    .map(|view| checked_view(view, candidates)),
-            );
-        }
-        slots.push(RasterSlot {
-            stage: operation.id.stage.name,
-            variant: operation.id.stage.level,
+        let row = Row {
+            context,
+            stage: operation.id.stage,
             occurrence: operation.id.occurrence,
-            colors,
-            resolves,
-        });
+        };
+        push_attachment_details(&mut details, &row, pass);
+        push_work_details(&mut details, &row, &operation.work);
+        slots.push(raster_slot(&row, pass, candidates));
     }
     let mut lines = report_lines(context, slots);
     lines.extend(details);
     lines
 }
 
-/// The shared row prefix every admitted raster row carries: the frame, stage, occurrence and the
-/// fail-closed origin attribution. Every row is built from this one formatter, so a detail row
-/// cannot borrow another record's attribution.
-pub(super) fn row_prefix(
-    frame: u64,
-    stage: StageId,
-    occurrence: u32,
-    context: &OriginContext,
-) -> String {
-    let origin = original_record(stage, occurrence, &context.ordinals).map_or_else(
-        || "unknown (not proven)".to_owned(),
-        |index| index.to_string(),
-    );
-    let trusted = original_record(stage, occurrence, &context.ordinals).is_some();
-    format!(
-        "frame {frame} admitted raster stage={} occurrence={occurrence} original-record={origin} source-id-trust={}",
-        stage.name,
-        if trusted {
-            "known-stage+occurrence"
-        } else {
-            "untrusted"
+fn push_attachment_details(details: &mut Vec<String>, row: &Row<'_>, pass: &RasterPass) {
+    for (slot, attachment) in pass.colors.iter().enumerate() {
+        if let Some(attachment) = attachment {
+            details.push(row.attachment(
+                slot,
+                attachment.load,
+                attachment.store,
+                attachment.resolve.is_some(),
+            ));
         }
-    )
+    }
 }
 
-fn attachment_detail(
-    context: &OriginContext,
-    stage: StageId,
-    occurrence: u32,
-    slot: usize,
-    load: worldrunner_render_post::AttachmentLoad,
-    store: wgpu::StoreOp,
-    has_resolve: bool,
-) -> String {
-    format!(
-        "{} kind=attachment slot={slot} load={load:?} store={store:?} resolve={}",
-        row_prefix(context.frame, stage, occurrence, context),
-        if has_resolve { "present" } else { "none" },
-    )
+fn push_work_details(details: &mut Vec<String>, row: &Row<'_>, work: &TypedWork) {
+    match work {
+        TypedWork::Draws { draws, .. } => {
+            for (index, draw) in draws.iter().enumerate() {
+                let geometry = draw.geometry_ranges();
+                for (slot, target) in draw.color_target_states().enumerate() {
+                    details.push(row.draw(index, slot, geometry.clone(), target.as_ref()));
+                }
+            }
+        }
+        TypedWork::Fullscreen { .. } => details.push(row.fullscreen()),
+        _ => {}
+    }
 }
 
-/// One checked draw's slot detail. An absent target state leaves eligibility unresolved, so it
-/// prints unavailable rather than false; only a checked empty mask or empty range is ineligible.
-fn draw_detail(
-    context: &OriginContext,
+fn raster_slot(
+    row: &Row<'_>,
+    pass: &RasterPass,
+    candidates: &[(TextureId, wgpu::Texture)],
+) -> RasterSlot {
+    let mut colors = Vec::new();
+    let mut resolves = Vec::new();
+    for attachment in &pass.colors {
+        colors.push(
+            attachment
+                .as_ref()
+                .map(|a| checked_view(&a.view, candidates)),
+        );
+        resolves.push(
+            attachment
+                .as_ref()
+                .and_then(|a| a.resolve.as_ref())
+                .map(|view| checked_view(view, candidates)),
+        );
+    }
+    RasterSlot {
+        stage: row.stage.name,
+        variant: row.stage.level,
+        occurrence: row.occurrence,
+        colors,
+        resolves,
+    }
+}
+
+/// The operation an admitted raster detail row describes. Every detail row starts with this
+/// row's prefix, so it cannot borrow another record's attribution.
+struct Row<'a> {
+    context: &'a OriginContext,
     stage: StageId,
     occurrence: u32,
-    draw: usize,
-    slot: usize,
-    geometry: (bool, std::ops::Range<u32>, std::ops::Range<u32>),
-    target: Option<&(wgpu::ColorWrites, Option<wgpu::BlendState>)>,
-) -> String {
-    let (indexed, elements, instances) = geometry;
-    let (eligible, write_state): (String, String) = match target {
-        None => (
-            "unavailable".to_owned(),
-            "write-mask=unavailable blend=unavailable".to_owned(),
-        ),
-        Some((mask, blend)) => (
-            if !mask.is_empty() && elements.start < elements.end && instances.start < instances.end
-            {
-                "true".to_owned()
+}
+
+impl Row<'_> {
+    /// The frame, stage, occurrence and the fail-closed origin attribution.
+    fn prefix(&self) -> String {
+        let record = original_record(self.stage, self.occurrence, &self.context.ordinals);
+        let origin = record.map_or_else(
+            || "unknown (not proven)".to_owned(),
+            |index| index.to_string(),
+        );
+        format!(
+            "frame {} admitted raster stage={} occurrence={} original-record={origin} source-id-trust={}",
+            self.context.frame,
+            self.stage.name,
+            self.occurrence,
+            if record.is_some() {
+                "known-stage+occurrence"
             } else {
-                "false".to_owned()
-            },
-            format!(
-                "write-mask={} blend={}",
-                color_mask(*mask),
-                blend.map_or_else(
-                    || "disabled".to_owned(),
-                    |blend| format!("explicit {blend:?}")
+                "untrusted"
+            }
+        )
+    }
+
+    fn attachment(
+        &self,
+        slot: usize,
+        load: worldrunner_render_post::AttachmentLoad,
+        store: wgpu::StoreOp,
+        has_resolve: bool,
+    ) -> String {
+        format!(
+            "{} kind=attachment slot={slot} load={load:?} store={store:?} resolve={}",
+            self.prefix(),
+            if has_resolve { "present" } else { "none" },
+        )
+    }
+
+    /// One checked draw's slot detail. An absent target state leaves eligibility unresolved, so
+    /// it prints unavailable rather than false; only a checked empty mask or empty range is
+    /// ineligible.
+    fn draw(
+        &self,
+        draw: usize,
+        slot: usize,
+        geometry: (bool, std::ops::Range<u32>, std::ops::Range<u32>),
+        target: Option<&(wgpu::ColorWrites, Option<wgpu::BlendState>)>,
+    ) -> String {
+        let (indexed, elements, instances) = geometry;
+        let (eligible, write_state): (String, String) = match target {
+            None => (
+                "unavailable".to_owned(),
+                "write-mask=unavailable blend=unavailable".to_owned(),
+            ),
+            Some((mask, blend)) => (
+                (!mask.is_empty()
+                    && elements.start < elements.end
+                    && instances.start < instances.end)
+                    .to_string(),
+                format!(
+                    "write-mask={} blend={}",
+                    color_mask(*mask),
+                    blend.map_or_else(
+                        || "disabled".to_owned(),
+                        |blend| format!("explicit {blend:?}")
+                    ),
                 ),
             ),
-        ),
-    };
-    format!(
-        "{} kind=draw draw={draw} slot={slot} geometry={} elements={elements:?} instances={instances:?} write-eligible={eligible} {write_state}",
-        row_prefix(context.frame, stage, occurrence, context),
-        if indexed { "indexed" } else { "generated" },
-    )
-}
+        };
+        format!(
+            "{} kind=draw draw={draw} slot={slot} geometry={} elements={elements:?} instances={instances:?} write-eligible={eligible} {write_state}",
+            self.prefix(),
+            if indexed { "indexed" } else { "generated" },
+        )
+    }
 
-fn fullscreen_detail(context: &OriginContext, stage: StageId, occurrence: u32) -> String {
-    format!(
-        "{} kind=fullscreen draw=unavailable geometry=unavailable write-mask=unavailable blend=unavailable",
-        row_prefix(context.frame, stage, occurrence, context),
-    )
+    fn fullscreen(&self) -> String {
+        format!(
+            "{} kind=fullscreen draw=unavailable geometry=unavailable write-mask=unavailable blend=unavailable",
+            self.prefix(),
+        )
+    }
 }
 
 fn color_mask(mask: wgpu::ColorWrites) -> String {

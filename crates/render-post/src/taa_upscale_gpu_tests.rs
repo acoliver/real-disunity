@@ -203,6 +203,41 @@ struct Rig {
     sink: wgpu::TextureView,
 }
 
+fn motion_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    case: &Case,
+    render: [u32; 2],
+) -> wgpu::Texture {
+    let motion = sampled(device, "motion", render, VELOCITY_FORMAT);
+    let field: Vec<u8> = case
+        .motion
+        .iter()
+        .flat_map(|v| f16_bits(*v).to_le_bytes())
+        .cycle()
+        .take(4 * case.color.pixels.len())
+        .collect();
+    write_texture(queue, &motion, &field, 4);
+    motion
+}
+
+fn history_textures(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    case: &Case,
+    output: [u32; 2],
+    history_format: wgpu::TextureFormat,
+) -> [wgpu::Texture; 2] {
+    if history_format == taa_upscale_gpu::FORMAT {
+        let history = [0, 1].map(|_| taa_upscale_gpu::history(device, output));
+        write_texture(queue, &history[1], &bytes16(&case.history.pixels), 8);
+        history
+    } else {
+        // The full-float probe starts with zero history.
+        [0, 1].map(|_| color_texture(device, "history probe", output, history_format))
+    }
+}
+
 impl Rig {
     fn new(case: &Case, format: wgpu::TextureFormat) -> Self {
         Self::with_history_format(case, format, taa_upscale_gpu::FORMAT)
@@ -217,23 +252,8 @@ impl Rig {
         let render = case.color.size.map(|v| u32::try_from(v).unwrap());
         let output = case.output();
         let color = sampled(&device, "color", render, format);
-        let motion = sampled(&device, "motion", render, VELOCITY_FORMAT);
-        let field: Vec<u8> = case
-            .motion
-            .iter()
-            .flat_map(|v| f16_bits(*v).to_le_bytes())
-            .cycle()
-            .take(4 * case.color.pixels.len())
-            .collect();
-        write_texture(&queue, &motion, &field, 4);
-        let history = if history_format == taa_upscale_gpu::FORMAT {
-            let history = [0, 1].map(|_| taa_upscale_gpu::history(&device, output));
-            write_texture(&queue, &history[1], &bytes16(&case.history.pixels), 8);
-            history
-        } else {
-            // The full-float probe starts with zero history.
-            [0, 1].map(|_| color_texture(&device, "history probe", output, history_format))
-        };
+        let motion = motion_texture(&device, &queue, case, render);
+        let history = history_textures(&device, &queue, case, output, history_format);
         let parity = HistoryParity::default();
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("temporal block"),

@@ -32,12 +32,14 @@ impl DisunityHost {
         let count: Count = crate::ffi::presentation_lights::disunity_presentation_light_count;
         let read: Read = crate::ffi::presentation_lights::disunity_presentation_light;
         let mut total = 0;
+        // SAFETY: total is writable for one count word during this call.
         self.check(unsafe { count(world, &mut total) })?;
         (0..total)
             .map(|index| {
                 let mut record = blank_record();
                 let mut object = 0;
                 let mut matrix = native::DisunityMatrix::default();
+                // SAFETY: the local record, object id, and matrix each hold one writable output.
                 self.check(unsafe { read(world, index, &mut record, &mut object, &mut matrix) })?;
                 Ok(PresentationLight {
                     object,
@@ -57,6 +59,7 @@ impl DisunityHost {
         let world = self.world.ok_or(HostError::NoWorld)?;
         let read: Count = crate::ffi::presentation_lights::disunity_presentation_render_shadows;
         let mut value = u32::MAX;
+        // SAFETY: value is writable for one render-shadow setting word during the call.
         self.check(unsafe { read(world, &mut value) })?;
         render_shadows(value)
     }

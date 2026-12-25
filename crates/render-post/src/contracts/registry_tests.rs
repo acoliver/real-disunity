@@ -77,6 +77,27 @@ fn assert_lookups(registry: &ResourceRegistry) {
     }
 }
 
+fn assert_retired_allocations(
+    joined: &mut ResourceRegistry,
+    tex: AllocationKey,
+    buf: AllocationKey,
+    original_texture: &wgpu::Texture,
+    original_buffer: &wgpu::Buffer,
+) {
+    assert!(
+        matches!(joined.allocation(tex), Err(ContractError::StaleAllocation(key)) if key == tex)
+    );
+    assert!(
+        matches!(joined.buffer_allocation(buf), Err(ContractError::StaleAllocation(key)) if key == buf)
+    );
+    assert!(
+        matches!(joined.import(original_texture, MUTABLE, Semantic::Unspecified, None, &[]), Err(ContractError::StaleAllocation(key)) if key == tex)
+    );
+    assert!(
+        matches!(joined.import_buffer(original_buffer, MUTABLE, None), Err(ContractError::StaleAllocation(key)) if key == buf)
+    );
+}
+
 #[test]
 fn allocation_lookups_track_import_replacement_retirement_and_join() {
     let (device, _) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
@@ -131,18 +152,7 @@ fn allocation_lookups_track_import_replacement_retirement_and_join() {
         joined.buffer_allocation(new_buf).unwrap().buffer,
         new_buffer
     );
-    assert!(
-        matches!(joined.allocation(tex), Err(ContractError::StaleAllocation(key)) if key == tex)
-    );
-    assert!(
-        matches!(joined.buffer_allocation(buf), Err(ContractError::StaleAllocation(key)) if key == buf)
-    );
-    assert!(
-        matches!(joined.import(&original_texture, MUTABLE, Semantic::Unspecified, None, &[]), Err(ContractError::StaleAllocation(key)) if key == tex)
-    );
-    assert!(
-        matches!(joined.import_buffer(&original_buffer, MUTABLE, None), Err(ContractError::StaleAllocation(key)) if key == buf)
-    );
+    assert_retired_allocations(&mut joined, tex, buf, &original_texture, &original_buffer);
 }
 
 #[test]

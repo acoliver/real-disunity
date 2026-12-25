@@ -110,7 +110,7 @@ fn read_only_opaque_is_not_a_writer() {
 #[test]
 fn a_loaded_depth_writer_can_extend_an_incomplete_depth_but_readers_cannot() {
     let order = resolved(&[writer(PassSlot::Opaque, 0), writer(PassSlot::Opaque, 1)]);
-    let read = |kind, access| order.check_access(1, READER, KEY, &CELL, kind, access);
+    let read = |kind, access| order.check_access(1, READER, (KEY, &CELL), kind, access);
     refused(&read(UseKind::Attachment, AccessMode::Read));
     refused(&read(UseKind::Copy, AccessMode::Read));
     refused(&read(UseKind::Sampled, AccessMode::Read));

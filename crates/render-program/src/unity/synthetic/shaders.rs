@@ -448,6 +448,7 @@ pub fn variant(
         wgsl: wgsl.to_owned(),
         entries: ["vs_main", fragment],
         parameters,
+        fragment_spirv: None,
         channels: POSITION_AND_UV.to_vec(),
     }
 }

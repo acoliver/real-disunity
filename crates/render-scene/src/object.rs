@@ -8,7 +8,7 @@
 mod blend;
 mod casting;
 pub(crate) mod contexts;
-mod declared_layout;
+pub(crate) mod declared_layout;
 pub(crate) mod game_material;
 pub(crate) mod layout;
 pub(crate) mod prepared;
@@ -23,8 +23,8 @@ pub(crate) mod cost_tests;
 mod program_tests;
 
 pub use game_material::{
-    FrameConstantBlock, GameImportSource, GameMaterialImports, GameMaterialInputUpdate,
-    GameMaterialProgram, GameMaterialPrograms, GameStageSources, GroupDraw, GroupId, InstanceGroup,
-    InstanceStreams, RecordField, RecordStream,
+    FrameConstantBlock, GameCullMode, GameImportSource, GameMaterialImports,
+    GameMaterialInputUpdate, GameMaterialProgram, GameMaterialPrograms, GameStageSources,
+    GroupDraw, GroupId, InstanceGroup, InstanceStreams, RecordField, RecordStream,
 };
 pub use prepared::GameProgramError as GameMaterialProgramError;

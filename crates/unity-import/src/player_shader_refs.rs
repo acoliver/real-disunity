@@ -27,7 +27,7 @@ use crate::{
     player_compute::{decode_compute_shader, unplanned_reference as unplanned_compute_reference},
     player_files::PlayerFiles,
     player_materials::{
-        declared_colors, decode_material, plan_material,
+        declared_colors, declared_hdr_colors, decode_material, plan_material,
         unplanned_reference as unplanned_material_reference,
     },
     player_plan::PlanSource,
@@ -60,8 +60,9 @@ pub(crate) struct ShaderDecl {
     pub(crate) file: String,
     pub(crate) path_id: i64,
     /// The properties the shader declares as colors, which a material saves with its vectors.
-    /// The plan of the shader does not hold them; the plans of its materials use them.
     pub(crate) colors: BTreeSet<String>,
+    /// The color properties declared with HDR, which bypass linear conversion.
+    pub(crate) hdr_colors: BTreeSet<String>,
 }
 
 impl ShaderDecl {
@@ -77,6 +78,7 @@ impl ShaderDecl {
             fallback: self.fallback,
             file: self.file,
             path_id: self.path_id,
+            hdr_colors: self.hdr_colors.into_iter().collect(),
         }
     }
 }
@@ -149,6 +151,7 @@ pub(crate) fn decode_shader(
         .map_err(|error| error.to_string())?;
     let queue = shader_render_queue(&shader)?;
     let colors = declared_colors(&shader);
+    let hdr_colors = declared_hdr_colors(&shader);
     let name = if shader.parsed.name.is_empty() {
         shader.name
     } else {
@@ -176,6 +179,7 @@ pub(crate) fn decode_shader(
         file: file_name(&files.data_dir, file),
         path_id: *path_id,
         colors,
+        hdr_colors,
     })
 }
 

@@ -7,6 +7,7 @@ use crate::object::layout::GeometryLayout;
 use worldrunner_render_gpu::census::ResourceClass;
 use worldrunner_render_plan::{
     AttributeFormat, DeclaredAttribute, DeclaredFormatId, DeclaredVertexFormat, DeclaredVertices,
+    SceneAffineMatrix, SceneSkeleton, SceneSkinPose, SkeletonHandle,
 };
 
 const STRIDE: u32 = 12;
@@ -14,6 +15,7 @@ const STRIDE: u32 = 12;
 fn position_format() -> DeclaredVertexFormat {
     DeclaredVertexFormat {
         name: "position".into(),
+        skinned: false,
         stride: STRIDE,
         attributes: vec![DeclaredAttribute {
             location: 0,
@@ -232,4 +234,59 @@ fn a_replacement_that_adds_a_declared_level_is_refused() {
         "{refused:?}"
     );
     assert_eq!(rig.render(&frame).pixels, before);
+}
+
+#[test]
+fn prepare_declared_sets_geometry_layout_from_format_skinned() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let skinned_format = DeclaredVertexFormat {
+        name: "skinned-position".into(),
+        skinned: true,
+        stride: STRIDE,
+        attributes: position_format().attributes,
+    };
+    let static_mesh = declared_mesh();
+    let skinned_lod = SceneMeshLod::declared(
+        0,
+        DeclaredVertices {
+            format: DeclaredFormatId::from_raw(1),
+            bytes: vec![0; STRIDE as usize * 3].into(),
+            unpack: None,
+        },
+        vec![0, 1, 2].into(),
+        ([-1_000; 3], [1_000; 3]),
+    )
+    .with_skin_declaration(SkeletonHandle::from_raw(0), 2)
+    .unwrap();
+    let skinned_mesh = SceneMesh::new(vec![skinned_lod]).unwrap();
+    let skeleton =
+        SceneSkeleton::new(vec![None, Some(0)], vec![SceneAffineMatrix::IDENTITY; 2]).unwrap();
+    let pose = SceneSkinPose::rest_pose(2).unwrap();
+    let geometry = SceneGeometry::new_with_skinning_resources(
+        vec![static_mesh, skinned_mesh],
+        Vec::new(),
+        vec![skeleton],
+        vec![pose],
+    )
+    .unwrap()
+    .with_declared_formats(vec![position_format(), skinned_format])
+    .unwrap();
+    let scene = RenderScene::new(SceneParts {
+        resources: SceneResources::new(Vec::new(), Vec::new()).unwrap(),
+        geometry,
+        terrain: None,
+        effects: None,
+    })
+    .unwrap();
+    let prepared = super::super::PreparedScene::new(&scene).unwrap();
+    assert_eq!(
+        prepared.meshes[0].lods[0].layout,
+        GeometryLayout::Static,
+        "the ordinary declared format stays static"
+    );
+    assert_eq!(
+        prepared.meshes[1].lods[0].layout,
+        GeometryLayout::Skinned,
+        "the skinned declaration selects the skinned layout"
+    );
 }

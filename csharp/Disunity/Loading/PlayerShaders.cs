@@ -15,7 +15,11 @@ internal static class PlayerShaders
             asset.TryGetProperty("file", out var file) ? file.GetString() : null, asset.TryGetProperty("path_id", out var pathId) ? pathId.GetInt64() : 0);
 
     private static ShaderDeclaration Declaration(JsonElement asset) => new(asset.Int("render_queue"), asset.Int("pass_count"), asset.Int("subshader_count"), PassNames(asset),
-        asset.GetProperty("tags").EnumerateArray().Select(tag => KeyValuePair.Create(tag[0].GetString() ?? "", tag[1].GetString() ?? "")).ToArray(), asset.Str("fallback"), KeywordNames: KeywordNames(asset));
+        asset.GetProperty("tags").EnumerateArray().Select(tag => KeyValuePair.Create(tag[0].GetString() ?? "", tag[1].GetString() ?? "")).ToArray(), asset.Str("fallback"),
+        KeywordNames: KeywordNames(asset),
+        HdrColors: asset.TryGetProperty("hdr_colors", out var hdrColors)
+            ? hdrColors.EnumerateArray().Select(color => color.GetString() ?? "").ToArray()
+            : []);
 
     private static string[]? KeywordNames(JsonElement asset)
     {

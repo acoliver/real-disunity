@@ -129,21 +129,14 @@ impl SceneGeometry {
         self.validate_internal(true)
     }
 
+    /// Initial construction passes false before the caller can attach a format table.
     fn validate_internal(&self, check_declared_formats: bool) -> Result<(), SceneValidationError> {
         for mesh in self.meshes.iter() {
             mesh.validate()?;
-            if check_declared_formats {
-                for lod in mesh.lods() {
-                    let Some(declared) = lod.declared_vertices() else {
-                        continue;
-                    };
-                    let id = declared.format.raw();
-                    let format = self
-                        .declared_formats
-                        .get(usize::from(id))
-                        .ok_or(SceneValidationError::UnknownDeclaredFormat { id })?;
-                    format.validate_level(&declared.bytes, lod.indices())?;
-                }
+        }
+        if check_declared_formats {
+            for mesh in self.meshes.iter() {
+                self.validate_declared_mesh(mesh)?;
             }
         }
         for skeleton in &self.skeletons {
@@ -156,6 +149,47 @@ impl SceneGeometry {
             self.validate_mesh_skinning(mesh)?;
         }
         self.validate_objects()
+    }
+
+    /// Validates declared format, byte-length, and index closure for one mesh.
+    /// Mesh admission and replacement use the same rule as full-scene validation.
+    pub(in crate::scene) fn validate_declared_mesh(
+        &self,
+        mesh: &SceneMesh,
+    ) -> Result<(), SceneValidationError> {
+        for lod in mesh.lods() {
+            let Some(declared) = lod.declared_vertices() else {
+                continue;
+            };
+            let id = declared.format.raw();
+            let format = self
+                .declared_formats
+                .get(usize::from(id))
+                .ok_or(SceneValidationError::UnknownDeclaredFormat { id })?;
+            match (format.skinned, lod.skeleton(), lod.declared_joint_count()) {
+                (false, Some(_), _) => return Err(SceneValidationError::PackedSkinOnRigidFormat),
+                (true, None, _) | (true, Some(_), None) => {
+                    return Err(SceneValidationError::MissingPackedSkinDeclaration);
+                }
+                (true, Some(_), Some(0)) => {
+                    return Err(SceneValidationError::PackedSkinJointCountZero);
+                }
+                (true, Some(handle), Some(count)) => {
+                    let skeleton_limit = table_len(self.skeletons.len(), "skeleton table")?;
+                    require_skin_handle("mesh lod", "skeleton", handle.raw(), skeleton_limit)?;
+                    let skeleton_count = self.skeletons[handle.raw() as usize].joint_count();
+                    if count > skeleton_count {
+                        return Err(SceneValidationError::PackedSkinJointCountOutOfRange {
+                            declared: count,
+                            skeleton: skeleton_count,
+                        });
+                    }
+                }
+                _ => {}
+            }
+            format.validate_level(&declared.bytes, lod.indices())?;
+        }
+        Ok(())
     }
 
     /// Checks one mesh's skinned LODs against this geometry's skeleton table.
@@ -176,6 +210,9 @@ impl SceneGeometry {
             )?;
             let skeleton = &self.skeletons[skeleton_handle.raw() as usize];
             let Some(influences) = lod.skin_influences() else {
+                if lod.declared_joint_count().is_some() {
+                    continue;
+                }
                 return Err(SceneValidationError::UnsupportedInput {
                     part: "skin influences and skeleton must be supplied together",
                 });
@@ -449,6 +486,7 @@ mod tests {
         use super::super::{AttributeFormat, DeclaredAttribute};
         super::super::DeclaredVertexFormat {
             name: "position".into(),
+            skinned: false,
             stride: 12,
             attributes: vec![DeclaredAttribute {
                 location: 0,

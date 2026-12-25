@@ -91,6 +91,7 @@ fn declared_quad_mesh() -> (SceneMesh, worldrunner_render_plan::DeclaredVertexFo
     .unwrap();
     let format = DeclaredVertexFormat {
         name: "position".into(),
+        skinned: false,
         stride: 12,
         attributes: vec![DeclaredAttribute {
             location: 0,

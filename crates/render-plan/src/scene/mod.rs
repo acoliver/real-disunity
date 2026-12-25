@@ -107,6 +107,9 @@ pub use declared_vertex::{
     AttributeFormat, DeclaredAttribute, DeclaredFormatId, DeclaredVertexFormat, DeclaredVertices,
 };
 mod geometry;
+#[cfg(test)]
+#[path = "packed_skin_tests.rs"]
+mod packed_skin_tests;
 mod scene_geometry;
 mod transform;
 pub use scene_geometry::SceneGeometry;

@@ -23,7 +23,7 @@ use worldrunner_render_program::variant::FeatureSet;
 use super::PreparedObjects;
 use crate::draw::DrawError;
 use crate::object::program::{Context, WeakContext};
-use crate::object::{GameMaterialProgram, GameMaterialPrograms};
+use crate::object::{GameCullMode, GameMaterialProgram, GameMaterialPrograms};
 use crate::terrain::program::RuntimeTarget;
 
 /// A game program with the scene's format it reads, the vertex layout made from that format and
@@ -315,9 +315,9 @@ pub enum GameProgramError {
         "declared import {semantic} names resident texture {texture}, beyond the resident texture table"
     )]
     UnknownResidentTexture { semantic: String, texture: u32 },
-    /// Declared skin palette imports do not have a supported pose-offset contract.
-    #[error("declared skin palette import {semantic} for skin pose {skin} is unsupported")]
-    UnsupportedSkin { semantic: String, skin: u32 },
+    /// A declared palette import has no resident scene palette.
+    #[error("declared skin palette import {semantic} requires a scene with skin poses")]
+    MissingResidentSkinPalette { semantic: String },
     /// A declared frame constant index must identify exactly one block.
     #[error("declared vertex format {format} repeats frame constant block {block}")]
     DuplicateFrameConstantBlock { format: u16, block: u32 },
@@ -510,6 +510,7 @@ impl PreparedObjects {
                     &material.program,
                     textures,
                     material.frame_constants.as_ref(),
+                    self.palette.as_ref(),
                 )?,
             );
             resolutions.extend(declared_imports_of(
@@ -602,6 +603,11 @@ impl PreparedObjects {
             })
     }
 
+    /// The format a lent scene-mesh level was packed in.
+    pub(crate) fn declared_format(&self, id: u16) -> Option<&DeclaredVertexFormat> {
+        self.declared.formats.get(usize::from(id))
+    }
+
     /// The vertex layout a draw of declared format `id` reads with.
     ///
     /// # Panics
@@ -682,6 +688,12 @@ impl PreparedObjects {
         id: u16,
     ) -> Result<GraphicsProgram, ProgramError> {
         let key = crate::pipeline::material_key(index);
+        let skinned = self.declared.formats[usize::from(id)].skinned;
+        if skinned && context.previous_transforms() {
+            return Err(ProgramError::UnsupportedState {
+                what: "skinned geometry in a pass that writes object motion",
+            });
+        }
         let game = &self.declared.materials[&id].program;
         let stages = game.slot_variants.get(&material).unwrap_or(&game.stages);
         let cache = (
@@ -765,6 +777,9 @@ fn prepare(
     };
     let sets: Vec<&PreparedSet> = set.iter().collect();
     let mut state = context.state(key);
+    if !context.is_caster() {
+        apply_gbuffer_cull(&mut state, game.program.gbuffer_cull);
+    }
     super::mirror(&mut state, index);
     runtime.prepare_pipeline(
         &PipelineDraw {
@@ -778,6 +793,19 @@ fn prepare(
         },
         context.signature()?,
     )
+}
+
+fn apply_gbuffer_cull(
+    state: &mut worldrunner_render_program::state::RenderState,
+    mode: GameCullMode,
+) {
+    use wgpu::Face;
+    match mode {
+        GameCullMode::Material => {}
+        GameCullMode::None => state.raster.cull = None,
+        GameCullMode::Front => state.raster.cull = Some(Face::Front),
+        GameCullMode::Back => state.raster.cull = Some(Face::Back),
+    }
 }
 
 #[cfg(test)]

@@ -39,6 +39,7 @@
 
 use worldrunner_render_program::properties::PropertyValue;
 use worldrunner_render_program::unity::offscreen::frame::{SourceDimension, SourceTexture};
+use worldrunner_unity_import::HDR_COLOR_FLAG;
 use worldrunner_unity_serialized::shader::Shader;
 
 use super::ids;
@@ -428,7 +429,9 @@ pub fn declared_fill(shader: &Shader) -> ShaderFill {
                 continue;
             }
             COLOR_PROPERTY => {
-                fill.colours.push(property.name.clone());
+                if property.flags & HDR_COLOR_FLAG == 0 {
+                    fill.colours.push(property.name.clone());
+                }
                 PropertyValue::Vector(default)
             }
             VECTOR_PROPERTY => PropertyValue::Vector(default),

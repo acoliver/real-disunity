@@ -2,7 +2,7 @@
 //! renderer cannot see managed memory, so the host reads them from here.
 use std::collections::BTreeMap;
 
-use crate::{DisunityResult, callbacks::mutate, mesh_channels::StoredChannels};
+use crate::{DisunityResult, callbacks::mutate, mesh_channels::StoredChannels, store::Session};
 
 /// Script mesh identities start here. Reserved mesh versions use 1..2^40, below player textures
 /// and player meshes, and cannot name generated meshes in 2^61..2^62.
@@ -16,6 +16,28 @@ pub(crate) const END_MESH_VERSIONS: u64 = 1 << 40;
 const MAX_VERTICES: u32 = 1 << 24;
 /// The most indices one stored mesh holds.
 pub(crate) const MAX_INDICES: u32 = 1 << 26;
+
+/// Whether an identity belongs to the reserved per-draw mesh version range.
+pub const fn is_mesh_version_identity(identity: u64) -> bool {
+    (FIRST_MESH_VERSION..END_MESH_VERSIONS).contains(&identity)
+}
+
+/// Preserves stored contents only when a recorded draw still names the live identity.
+pub(crate) fn preserve_mesh_draws(session: &mut Session, identity: u64) -> Result<bool, &'static str> {
+    let Some(previous) = session.meshes.get(&identity).cloned() else {
+        return Ok(false);
+    };
+    if !session.native.has_mesh_draws(identity) {
+        return Ok(false);
+    }
+    let version = session.next_mesh_version()?;
+    if !session.native.freeze_mesh_draws(identity, version) {
+        return Ok(false);
+    }
+    session.meshes.insert(version, previous);
+    session.mesh_versions.insert(version);
+    Ok(true)
+}
 /// The most sub-meshes one stored mesh holds.
 pub(crate) const MAX_SUBMESHES: u32 = 1 << 12;
 
@@ -111,7 +133,7 @@ fn check_store(
     indices: &[u32],
     submeshes: &[DisunityMeshSubMesh],
 ) -> Result<(), &'static str> {
-    if identity < FIRST_PLAYER_MESH || info.identity != identity {
+    if is_mesh_version_identity(identity) || identity < FIRST_PLAYER_MESH || info.identity != identity {
         return Err(
             "a stored mesh needs a player mesh identity of 2^41 or more, named in its description",
         );
@@ -196,13 +218,8 @@ pub unsafe extern "C" fn disunity_mesh_store(
             .meshes
             .get(&identity)
             .map_or(1, |held| held.info.generation + 1);
-        let version = s.next_mesh_version()?;
-        if s.native.freeze_mesh_draws(identity, version) {
-            if let Some(previous) = s.meshes.remove(&identity) {
-                s.meshes.insert(version, previous);
-                s.mesh_versions.insert(version);
-            }
-        }
+        preserve_mesh_draws(s, identity)?;
+        let _ = s.meshes.remove(&identity);
         let info = DisunityMeshInfo {
             generation,
             present: 1,

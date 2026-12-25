@@ -222,3 +222,20 @@ fn a_refused_indirect_draw_consumes_the_staged_block_and_a_good_one_carries_it()
     );
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }
+
+#[test]
+fn indirect_draws_redirect_to_the_contents_seen_before_store() {
+    let world = new_world();
+    let material = material(world);
+    store_mesh(world, FIRST_PLAYER_MESH);
+    let args = buffer(world);
+    assert_eq!(draw_indirect(world, material, args, 0), 0);
+    store_mesh(world, FIRST_PLAYER_MESH);
+    assert_eq!(draw_indirect(world, material, args, 0), 0);
+    let ids: Vec<_> = snapshot(world).work.iter().filter_map(|work| match work {
+        OffscreenWork::DrawMeshIndirect { mesh, .. } => Some(*mesh), _ => None
+    }).collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
+}

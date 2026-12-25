@@ -344,3 +344,21 @@ fn repeated_calls_share_one_metadata_list_and_one_tag_list() {
     );
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }
+
+#[test]
+fn batch_draws_redirect_to_the_contents_seen_before_store() {
+    let world = new_world();
+    let material = material(world);
+    let buffer = buffer(world);
+    store_mesh(world, FIRST_PLAYER_MESH);
+    let desc = description(buffer, material);
+    assert_eq!(call(&desc, world), 0);
+    store_mesh(world, FIRST_PLAYER_MESH);
+    assert_eq!(call(&desc, world), 0);
+    let ids: Vec<_> = snapshot(world).work.iter().filter_map(|work| match work {
+        OffscreenWork::DrawMeshBatch { mesh, .. } => Some(*mesh), _ => None
+    }).collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
+}

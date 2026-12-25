@@ -32,6 +32,11 @@ fn mesh_slot(work: &mut OffscreenWork) -> Option<&mut u64> {
 }
 
 impl World {
+    /// Whether a draw in this frame still names `id`.
+    pub fn has_mesh_draws(&self, id: u64) -> bool {
+        self.graphics.mesh_versions.live.contains_key(&id)
+    }
+
     /// Tracks the mesh identity of a draw before the record is appended.
     pub(super) fn note_mesh_draw(&mut self, work: &mut OffscreenWork) {
         if let Some(mesh) = mesh_slot(work).map(|slot| *slot) {

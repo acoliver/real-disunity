@@ -76,13 +76,14 @@ impl PresentationPolicy {
         mut settings: RendererConfiguration,
         capture_size: Viewport,
         limits: &wgpu::Limits,
+        route: Option<&worldrunner_render_scene::compositor::RouteHandle>,
     ) -> Result<(RendererConfiguration, Option<u64>), ViewerError> {
         settings.receiver_gradients = self.receiver_gradients;
         settings.game_passes = self.game.passes.clone();
         let pool = self.pool_bytes(&settings)?;
         settings.additional = planning::additional(capture_size, pool);
         let required = settings
-            .allocations()
+            .allocations_with_route(route)?
             .validate(limits)
             .map_err(worldrunner_render_gpu::configuration::ConfigurationError::Invalid)?;
         self.budget
@@ -130,14 +131,17 @@ impl PresentationPlan {
         [size, capture_size]: [Viewport; 2],
         profile: crate::FrameProfile,
         effects: Option<&worldrunner_render_plan::SceneEffects>,
-        policy: &PresentationPolicy,
+        (policy, route): (
+            &PresentationPolicy,
+            Option<&worldrunner_render_scene::compositor::RouteHandle>,
+        ),
         ui_depth: bool,
     ) -> Result<Self, ViewerError> {
         let (mut settings, scale) =
             setup::configuration(context.device().features(), format, size, profile, effects)?;
         settings.ui_depth = ui_depth;
         let (settings, capture_pool) =
-            policy.inventory(settings, capture_size, &context.device().limits())?;
+            policy.inventory(settings, capture_size, &context.device().limits(), route)?;
         Ok(Self {
             settings,
             scale,
@@ -163,7 +167,7 @@ impl Presentation {
             [size, capture_size],
             profile,
             effects,
-            policy,
+            (policy, None),
             false,
         )?;
         Self::from_plan(context, plan, size, policy, None)

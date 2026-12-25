@@ -99,7 +99,13 @@ pub(super) fn configured_presentation(
     ),
 ) -> Result<Presentation, ViewerError> {
     let plan = crate::presentation::PresentationPlan::new(
-        context, format, sizes, profile, effects, policy, false,
+        context,
+        format,
+        sizes,
+        profile,
+        effects,
+        (policy, route.as_ref()),
+        false,
     )?;
     Presentation::from_plan(context, plan, sizes[0], policy, route)
 }

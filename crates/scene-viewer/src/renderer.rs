@@ -1,5 +1,7 @@
 #[cfg(test)]
 mod budget_tests;
+#[cfg(test)]
+mod route_budget_tests;
 mod texture_tiers;
 
 use crate::retained::offscreen_slot::Settlement;

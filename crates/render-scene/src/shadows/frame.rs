@@ -160,6 +160,7 @@ impl ShadowFrameResources<'_> {
             .receiver_pipelines(self.pipelines, depth_mode)
             .for_depth(depth_mode);
         self.gpu.prepare_dynamic(encoder, &selected)?;
+        self.gpu.prepare_gbuffer_groups(&selected)?;
         self.gpu.prepare_gbuffer(&selected)?;
         let frame = scheduler.prepare_uniform(FrameUniform::new(view, Some(self.effects))?)?;
         self.gpu

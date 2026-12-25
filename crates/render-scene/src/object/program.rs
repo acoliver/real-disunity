@@ -39,7 +39,7 @@ use worldrunner_render_program::runtime::{
 use worldrunner_render_program::state::{RasterState, RenderState};
 use worldrunner_render_program::variant::{FeatureId, FeatureSet};
 
-use super::game_material::GameMaterialProgram;
+use super::game_material::{GameMaterialProgram, GameStageSources};
 use super::layout::GeometryLayout;
 use super::skin_source::skinned_source;
 use crate::pipeline::{MaskCoverage, PipelineKey};
@@ -482,8 +482,11 @@ impl Context {
 
     /// The declared-level uniform is lent only to game programs, at a set unused by their
     /// caster and G-buffer contexts.
-    fn declared_external(&self) -> Vec<ExternalSet> {
+    fn declared_external(&self, reads_set_three: bool) -> Vec<ExternalSet> {
         let mut sets = self.external();
+        if !reads_set_three {
+            return sets;
+        }
         let set = 3;
         let layout = self.0.declared_unpack_layout.clone();
         sets.push(ExternalSet {
@@ -675,6 +678,7 @@ impl Context {
         runtime: &ProgramRuntime,
         key: PipelineKey,
         game: &GameMaterialProgram,
+        stages: &GameStageSources,
     ) -> Result<GraphicsProgram, ProgramError> {
         let caster = matches!(self.0.description.entry, Entry::Caster(_));
         let key = if caster { caster_key(key) } else { key };
@@ -682,22 +686,36 @@ impl Context {
             resources: game.material_layout.clone(),
             constants: Vec::new(),
         };
-        let vertex = StageProgram::new(game.stages.vertex.clone(), declarations())?;
-        if caster && !key.masked {
-            return runtime.vertex_only_program_in(&vertex, &self.declared_external());
-        }
-        let stage = if caster {
-            game.stages
-                .masked_caster
-                .as_ref()
-                .ok_or(ProgramError::UnsupportedState {
-                    what: "a masked declared caster has no fragment stage",
-                })?
+        let vertex = StageProgram::new(stages.vertex.clone(), declarations())?;
+        let fragment = if caster && !key.masked {
+            None
         } else {
-            &game.stages.fragment
+            let stage = if caster {
+                stages
+                    .masked_caster
+                    .as_ref()
+                    .ok_or(ProgramError::UnsupportedState {
+                        what: "a masked declared caster has no fragment stage",
+                    })?
+            } else {
+                &stages.fragment
+            };
+            Some(StageProgram::new(stage.clone(), declarations())?)
         };
-        let fragment = StageProgram::new(stage.clone(), declarations())?;
-        runtime.graphics_program_in(&vertex, &fragment, &self.declared_external())
+        let reads_set_three = vertex.reflected().iter().any(|resource| resource.set == 3)
+            || fragment
+                .as_ref()
+                .is_some_and(|stage| stage.reflected().iter().any(|resource| resource.set == 3));
+        match fragment {
+            None => {
+                runtime.vertex_only_program_in(&vertex, &self.declared_external(reads_set_three))
+            }
+            Some(fragment) => runtime.graphics_program_in(
+                &vertex,
+                &fragment,
+                &self.declared_external(reads_set_three),
+            ),
+        }
     }
 }
 

@@ -2,7 +2,10 @@ use super::{AllocationScope, PreparedResident, Presentation, QueuedUpdate, Resid
 use crate::presentation::{Extents, PresentationPlan, PresentationPolicy, receiver_reservation};
 use crate::renderer::{GpuContext, environment, shared::validate_scene_device};
 use crate::{CapturePoolPolicy, RenderHost, ViewerError};
-use worldrunner_render_scene::{Viewport, compositor::SceneFrameConfiguration};
+use worldrunner_render_scene::{
+    Viewport,
+    compositor::{RouteHandle, SceneFrameConfiguration},
+};
 
 impl Streaming {
     pub(super) fn publish_replacement(
@@ -32,27 +35,13 @@ impl Streaming {
         host: &mut RenderHost,
         viewport: Viewport,
     ) -> Result<(), ViewerError> {
-        let (front, candidate, scene) = match host.readiness.queue.front() {
-            Some(front) => match (&front.update, front.pick_scene.as_ref()) {
-                (QueuedUpdate::ReplaceScene(candidate), Some(scene)) => (front, candidate, scene),
-                (QueuedUpdate::ReplaceScene(_), None) => {
-                    return Err(ViewerError::Driver(
-                        "replacement scene snapshot missing".into(),
-                    ));
-                }
-                _ => {
-                    return Err(ViewerError::Driver(
-                        "front update is not a scene replacement".into(),
-                    ));
-                }
-            },
-            None => return Err(ViewerError::Driver("front replacement missing".into())),
-        };
+        let (front, candidate, scene) = front_replacement(host)?;
         validate_scene_device(context, scene, candidate.frame.shadows)?;
         let policy = replacement_policy(&candidate.frame, candidate.capture_pool, &candidate.game);
-        let look = (candidate.frame.frame_profile, &policy);
+        let route = self.replacement_route(context, front.generation, &candidate.game)?;
+        let look = (candidate.frame.frame_profile, &policy, route.as_ref());
         let plan = replacement_plan(context, presentation, host, look, scene, viewport)?;
-        let beside = replacement_beside(&plan.settings, &context.device().limits());
+        let beside = replacement_beside(&plan.settings, route.as_ref(), &context.device().limits());
         if !self.advance_preparation(context, None, (presentation, beside), front)?
             || host.publication_blocked()
         {
@@ -63,9 +52,7 @@ impl Streaming {
                 "prepared scene replacement missing".into(),
             ));
         };
-        // The prepared scene holds the route whose depth the game may declare.
         let route = pending.resident.scene_mut().route_handle();
-        plan.settings.validate(context, route.as_ref())?;
         let bindings = stage_scene(context, pending, host, &plan)?;
         let handles = replacement_handles(front, pending);
         if host.publication_blocked() {
@@ -94,9 +81,54 @@ impl Streaming {
         self.profile = candidate.frame.frame_profile;
         self.shadow_policy = None;
         self.tiers.chosen = pending.chosen;
+        self.replacement_registration = None;
         host.publish_front();
         Ok(())
     }
+
+    /// The route the front replacement's game registers. One registration serves every attempt at
+    /// that replacement, so its plan can count the route's targets before the scene is prepared.
+    fn replacement_route(
+        &mut self,
+        context: &GpuContext,
+        front: u64,
+        game: &crate::GameRendering,
+    ) -> Result<Option<RouteHandle>, ViewerError> {
+        if let Some((generation, _, route)) = &self.replacement_registration
+            && super::registration_matches(*generation, Some(front))
+        {
+            return Ok(route.clone());
+        }
+        let (declared, route) = environment::Declared::register(context, game)?;
+        self.replacement_registration = Some((front, declared, route.clone()));
+        Ok(route)
+    }
+}
+
+fn front_replacement(
+    host: &RenderHost,
+) -> Result<
+    (
+        &crate::retained::readiness::Preparation,
+        &crate::retained::replacement::Replacement,
+        &worldrunner_render_plan::RenderScene,
+    ),
+    ViewerError,
+> {
+    let Some(front) = host.readiness.queue.front() else {
+        return Err(ViewerError::Driver("front replacement missing".into()));
+    };
+    let QueuedUpdate::ReplaceScene(candidate) = &front.update else {
+        return Err(ViewerError::Driver(
+            "front update is not a scene replacement".into(),
+        ));
+    };
+    let Some(scene) = front.pick_scene.as_deref() else {
+        return Err(ViewerError::Driver(
+            "replacement scene snapshot missing".into(),
+        ));
+    };
+    Ok((front, candidate, scene))
 }
 
 fn replacement_handles(
@@ -129,7 +161,11 @@ fn replacement_plan(
     context: &GpuContext,
     presentation: &Presentation,
     host: &RenderHost,
-    (profile, policy): (crate::FrameProfile, &PresentationPolicy),
+    (profile, policy, route): (
+        crate::FrameProfile,
+        &PresentationPolicy,
+        Option<&RouteHandle>,
+    ),
     scene: &worldrunner_render_plan::RenderScene,
     viewport: Viewport,
 ) -> Result<PresentationPlan, ViewerError> {
@@ -140,15 +176,17 @@ fn replacement_plan(
         ));
     };
     let overlay = host.readiness.overlay.as_ref();
-    PresentationPlan::new(
+    let plan = PresentationPlan::new(
         context,
         presentation.output_format(),
         [extents.render, extents.surface],
         profile,
         scene.effects(),
-        policy,
+        (policy, route),
         overlay.is_some_and(|overlay| overlay.needs_depth()),
-    )
+    )?;
+    plan.settings.validate(context, route)?;
+    Ok(plan)
 }
 
 fn stage_scene(
@@ -191,9 +229,13 @@ fn stage_scene(
 /// store). A plan past the device limits fills it.
 fn replacement_beside(
     settings: &worldrunner_render_scene::compositor::RendererConfiguration,
+    route: Option<&RouteHandle>,
     limits: &wgpu::Limits,
 ) -> u64 {
-    settings.allocations().validate(limits).unwrap_or(u64::MAX)
+    match settings.allocations_with_route(route) {
+        Ok(allocations) => allocations.validate(limits).unwrap_or(u64::MAX),
+        Err(_) => u64::MAX,
+    }
 }
 
 #[cfg(test)]

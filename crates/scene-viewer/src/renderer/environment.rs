@@ -82,7 +82,7 @@ impl Declared {
         Ok((Some(declared), handle))
     }
 
-    fn install(self, resident: &mut Resident) -> Result<(), ViewerError> {
+    pub(super) fn install(self, resident: &mut Resident) -> Result<(), ViewerError> {
         let scene = resident.scene_mut();
         scene
             .set_game_material_programs(&self.programs)
@@ -91,17 +91,6 @@ impl Declared {
         let (route, slot) = self.route.unzip();
         scene.set_deferred_route_with_slot(route, slot);
         Ok(())
-    }
-}
-
-pub(super) fn register_declared(
-    context: &GpuContext,
-    resident: &mut Resident,
-    game: &crate::GameRendering,
-) -> Result<(), ViewerError> {
-    match Declared::register(context, game)?.0 {
-        Some(declared) => declared.install(resident),
-        None => Ok(()),
     }
 }
 

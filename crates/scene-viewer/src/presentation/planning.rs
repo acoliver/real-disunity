@@ -27,6 +27,7 @@ pub struct PresentationPlanning<'a> {
 /// Plans one generation without a device or backing allocations. `size` is the
 /// actual physical surface extent; ordinary attachments keep the 4096 bound.
 /// Pass effective scene effects and the selected device's features and limits.
+/// It has no route, so it also counts game targets that would borrow a deferred route target.
 /// The returned inventory excludes other live generations; replacement admission
 /// adds those and deduplicates shared storage before deriving the budget.
 pub fn plan_presentation(

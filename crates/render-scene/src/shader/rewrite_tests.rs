@@ -104,6 +104,10 @@ fn depth_aware_gather_replaces_the_nearest_receiver_and_both_compositions() {
                 "min(1.01 * scene_screen_ao(world_position), ambient_occlusion)",
             ),
             (
+                "lambert_occlusion * scene_screen_ao(world_position)",
+                "min(1.01 * scene_screen_ao(world_position), lambert_occlusion)",
+            ),
+            (
                 "return textureLoad(ambient_texture, clamp(",
                 "return receiver_gather(uv, -(ao_receiver.view * vec4<f32>(world, 1.0)).z);",
             ),

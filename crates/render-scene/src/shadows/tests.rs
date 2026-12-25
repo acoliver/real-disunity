@@ -6,6 +6,7 @@ mod census_tests;
 mod compaction;
 mod culling;
 mod declared_casters;
+mod declared_inputs;
 mod declared_terrain_routes;
 mod declared_water;
 mod deferred_blend;

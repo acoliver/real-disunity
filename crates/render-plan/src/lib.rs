@@ -78,6 +78,7 @@ pub use scene::SceneSsrPassBehind;
 pub use scene::SceneSsrPyramid;
 pub use scene::SceneSsrTraversal;
 pub use scene::SceneSun;
+pub use scene::SceneSurfaceShading;
 pub use scene::SceneTerrain;
 pub use scene::SceneTerrainAppearance;
 pub use scene::SceneTerrainParts;

@@ -238,8 +238,11 @@ fn replacement_beside(
     route: Option<&RouteHandle>,
     limits: &wgpu::Limits,
 ) -> u64 {
-    match settings.allocations_with_route(route) {
-        Ok(allocations) => allocations.validate(limits).unwrap_or(u64::MAX),
+    match settings.new_scene_allocations_with_route(route) {
+        Ok(allocations) => allocations
+            .validate(limits)
+            .and_then(|_| allocations.gpu_bytes(limits))
+            .unwrap_or(u64::MAX),
         Err(_) => u64::MAX,
     }
 }

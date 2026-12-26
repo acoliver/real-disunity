@@ -517,19 +517,19 @@ smallest count that fits the budget. Each texture retains a base of at least
 directly, without resampling. If the maximum reduction still exceeds the budget,
 the maximum is used and the reported choice has `fits: false`.
 
-The choice includes incoming fixed-size scene textures, the device census at
-preparation time, and what the incoming scene allocates besides its textures
-before any of it exists: meshes, environment storage, terrain layer sources, the
-terrain page pool, the shadow depth map, and, for a replacement, the renderer
-generation built beside the live one. What game passes will allocate is not
-estimated; the census includes what they already hold. The sum uses `u128`; a total above the `u64::MAX` budget cap
-cannot fit. During replacement, previous textures remain counted until their
-resident generation retires. This is a texture sizing policy, separate from
-presentation allocation admission. Driver
-overhead are outside its estimate. With a policy enabled, retained texture
-replacements and appends containing textures prepare a complete replacement scene,
-so the global tier and its byte totals are recalculated together. Other resource
-edits keep their in-place upload path.
+The chooser counts live and reserved device memory, incoming fixed textures,
+meshes, environment storage, terrain layer sources, the terrain page pool and
+the shadow depth map. Scene replacement also counts the new renderer's GPU
+allocations, including readback buffers. Host capture images, the padded CPU
+read and the recipe pool count toward the presentation cap only. The census
+includes previous textures until retirement and storage game passes already
+hold. The estimate excludes future game pass allocations and driver overhead.
+It sums bytes in `u128`; a total above `u64::MAX` cannot fit.
+
+With a policy enabled, retained texture replacements and appends containing
+textures prepare a complete replacement scene, so the global tier and its byte
+totals are recalculated together. Other resource edits keep their in-place
+upload path.
 
 `RetainedFrameStatistics::texture_tier` reports the resident scene's choice:
 `dropped_levels`, `authored_bytes`, `kept_bytes`, and `saved_bytes()`. Byte counts

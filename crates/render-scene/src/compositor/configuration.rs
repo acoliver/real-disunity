@@ -93,6 +93,13 @@ impl RendererConfiguration {
     pub fn allocations(&self) -> AllocationSet {
         self.allocations_with_history(false)
     }
+    /// Allocations for a new scene generation, excluding the retained timing ring.
+    pub fn new_scene_allocations_with_route(
+        &self,
+        route: Option<&crate::compositor::RouteHandle>,
+    ) -> Result<AllocationSet, PostError> {
+        self.generation_plan(false, None, route)
+    }
     /// Inventory allocations after excluding game targets borrowed from a deferred route.
     pub fn allocations_with_route(
         &self,

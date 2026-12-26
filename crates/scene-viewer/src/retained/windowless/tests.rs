@@ -7,6 +7,8 @@ mod declared_route;
 mod encode_counters;
 pub(crate) mod environment;
 mod errors;
+#[cfg(feature = "test-support")]
+mod frame_records;
 mod frame_reports;
 mod game_screen;
 mod lifecycle;
@@ -20,6 +22,7 @@ pub(crate) mod pages;
 mod paired_payload;
 mod render_thread;
 pub(crate) use paired_payload::opaque_overlay;
+mod game_edits;
 mod picking;
 mod refusal;
 mod refusal_dropped;

@@ -102,7 +102,8 @@ public sealed class BatchRendererGroup : IDisposable
 
     /// <summary>
     /// Removes a batch. Batch ID 0 is <see cref="BatchID.Null"/>, the ID the group never hands out, so removing it does nothing.
-    /// Any other ID the group does not hold throws <see cref="ArgumentException"/> naming it.
+    /// Removing an ID this group handed out earlier does nothing if it was already removed. An ID this group never handed out
+    /// throws <see cref="ArgumentException"/> naming it.
     /// </summary>
     public void RemoveBatch(BatchID batchID)
     {
@@ -110,7 +111,8 @@ public sealed class BatchRendererGroup : IDisposable
         {
             ThrowIfDisposed();
             if (batchID == BatchID.Null) return;
-            if (!_batches.Remove(batchID.value)) throw new ArgumentException($"batch {batchID.value} is not a batch of this BatchRendererGroup", nameof(batchID));
+            if (_batches.Remove(batchID.value) || batchID.value <= _lastBatch) return;
+            throw new ArgumentException($"batch {batchID.value} is not a batch of this BatchRendererGroup", nameof(batchID));
         }
     }
 

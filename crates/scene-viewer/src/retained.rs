@@ -7,7 +7,7 @@ mod camera_tests;
 use crate::{ViewerError, ViewerOptions};
 pub use camera::{CameraContinuity, TemporalHistoryReset};
 pub(crate) use offscreen_slot::OffscreenSlot;
-use std::{collections::BTreeMap, time::Duration};
+use std::{any::Any, collections::BTreeMap, time::Duration};
 use worldrunner_render_plan::world_procedural::WorldProceduralFrame;
 use worldrunner_render_plan::{RenderScene, SceneCamera, SceneEffects, SceneObject};
 use worldrunner_render_program::offscreen::PendingOffscreen;
@@ -63,6 +63,7 @@ pub use first_drawable::{
     FirstPresentedDrawableRequestError,
 };
 mod event_host;
+mod game_facts;
 mod objects;
 pub(crate) mod resource_edits;
 pub use event_host::RetainedEventHost;
@@ -397,8 +398,11 @@ pub struct RetainedHost {
     pub(crate) remote_failure: Option<ViewerError>,
     /// Capture notifications the renderer handed over, not yet delivered to the driver.
     pub(crate) capture_events: std::collections::VecDeque<capture::CaptureEvent>,
+    pub(crate) capture_record: Option<(u64, Box<dyn std::any::Any + Send>)>,
     /// Main's counts of the captures it requested.
     pub(crate) capture_counts: capture::CaptureCounts,
+    /// Main's copy of the facts the game returned with its submitted frames.
+    pub(crate) game_facts: game_facts::GameFacts,
     /// The latest submitted frame's statistics, which main builds from the frame's result.
     pub(crate) statistics: Option<RetainedFrameStatistics>,
     /// The generation whose first presented drawable main asked for, until its outcome arrives.
@@ -422,6 +426,7 @@ pub struct RetainedHost {
     pub(crate) refusal_applied: u64,
     /// Bounds accepted updates on main; a full queue returns `ViewerError::BackPressure`.
     pub(crate) preparation_limit: usize,
+    pub(crate) live_game_edits: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     pub(crate) scene: Option<RenderScene>,
     pub(crate) initial_scene: Option<RenderScene>,
     initial_content: Option<startup::Supplier>,
@@ -454,6 +459,16 @@ impl RetainedHost {
         self.changed_inputs.world_procedural = Some(render_host::Replace(
             (!frame.draws().is_empty()).then(|| std::sync::Arc::new(frame)),
         ));
+    }
+
+    /// Returns the latest game facts copied from a render return on main.
+    pub fn game_facts<T: Any + Send>(&self) -> Option<&T> {
+        self.game_facts.get()
+    }
+
+    /// Whether the latest copied game facts belong to the current submitted frame.
+    pub fn game_facts_current(&self) -> bool {
+        self.game_facts.current
     }
 
     /// Effective startup options, including any selected-adapter frame decision.

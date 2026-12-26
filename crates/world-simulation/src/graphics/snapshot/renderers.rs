@@ -247,6 +247,7 @@ impl RetainedRenderers {
             indices: &self.indices,
             views: self.views.views.into_iter().map(Some).collect(),
             revisions: self.views.revisions.into_iter().map(Some).collect(),
+            content_revisions: self.views.content_revisions.into_iter().map(Some).collect(),
             stale,
         };
         RendererBuilder::merge(world, handles, Some(held))
@@ -379,11 +380,16 @@ impl RetainedRenderers {
                     .graphics
                     .count_renderer_cow_bytes(u64::try_from(bytes).unwrap_or(u64::MAX));
             }
-            let view_changed = self.views.views[index as usize] != view;
-            materials_changed |= self.views.views[index as usize].materials != view.materials;
-            if view_changed {
+            let previous = &self.views.views[index as usize];
+            let view_changed = previous != &view;
+            let content_changed = !super::renderer_content::same_content(previous, &view);
+            materials_changed |= previous.materials != view.materials;
+            if view_changed || content_changed {
                 let next = world.graphics.next_renderer_revision();
                 self.views.revisions.make_mut()[index as usize] = next;
+                if content_changed {
+                    self.views.content_revisions.make_mut()[index as usize] = next;
+                }
             }
             self.views.views.make_mut()[index as usize] = view;
         }

@@ -66,17 +66,31 @@ fn unchanged_revision_reuses_mapping_without_remapping() {
 }
 
 #[test]
+fn changed_content_revision_remaps_renderer() {
+    let mut current = scene_with_renderer();
+    let mut storage = FrameStorage::default();
+    let first = adapt(&current, &mut storage);
+    storage.recycle(first.frame, first.placements);
+
+    current.renderer_revisions.make_mut()[0] += 1;
+    current.renderer_content_revisions.make_mut()[0] += 1;
+    let edited = adapt(&current, &mut storage);
+    assert_eq!(edited.report.remap_view, 1);
+    assert_eq!(edited.report.renderer_remaps, 1);
+    storage.recycle(edited.frame, edited.placements);
+}
+
+#[test]
 fn changed_group_sort_key_remaps_renderer() {
     let mut current = scene_with_renderer();
     let mut storage = FrameStorage::default();
     let first = adapt(&current, &mut storage);
     storage.recycle(first.frame, first.placements);
+
     let view = &mut current.renderers.make_mut()[0];
-    view.sort_key = worldrunner_world_simulation::DrawSortKey::ungrouped(
-        view.sorting_layer,
-        view.sorting_order + 1,
-    );
+    view.sort_key = worldrunner_world_simulation::DrawSortKey::ungrouped(0, 1);
     current.renderer_revisions.make_mut()[0] += 1;
+    current.renderer_content_revisions.make_mut()[0] += 1;
 
     let changed = adapt(&current, &mut storage);
     assert_eq!(changed.report.remap_view, 1);

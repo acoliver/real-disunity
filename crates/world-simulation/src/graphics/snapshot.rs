@@ -14,8 +14,6 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use rustc_hash::{FxHashMap, FxHashSet};
-
 use glam::Mat4;
 
 use super::draw_placement::DrawPlacement;
@@ -29,6 +27,7 @@ use super::{
 use crate::presentation::{Camera, LightSettings};
 use crate::{ComponentDesc, ComponentHandle, MeshRenderer, ObjectHandle, World, WorldError};
 
+mod renderer_content;
 mod renderers;
 mod resources;
 mod shared;
@@ -161,6 +160,8 @@ pub struct GraphicsSnapshot {
     /// whenever any field of the view changes. It is excluded from content equality by
     /// construction, since it is a separate section, not a field of [`RendererView`].
     pub renderer_revisions: SharedSection<Vec<u64>>,
+    /// One revision per view, changing with view content and ignoring its world placement.
+    pub renderer_content_revisions: SharedSection<Vec<u64>>,
     /// The sets of renderers that camera renders and culls drew when the script called them, each
     /// as indices into `renderers`. A set is listed once however many records share it.
     pub renderer_sets: SharedSection<Vec<Vec<u32>>>,
@@ -511,220 +512,17 @@ fn light_views(
     Ok(lights)
 }
 
-/// The renderers a snapshot lists, and the sets of its records as indices into them.
-#[derive(Clone, Default)]
-struct RendererViews {
-    views: SharedSection<Vec<RendererView>>,
-    sets: SharedSection<Vec<Vec<u32>>>,
-    /// One revision per view in `views`, in the same order. Revisions are identity, not
-    /// content, so content equality of snapshots ignores them.
-    revisions: SharedSection<Vec<u64>>,
-    skinned_not_drawn: u32,
-    unsupported_clips: u32,
-}
-
-impl RendererViews {
-    fn copy_into(&self, snapshot: &mut GraphicsSnapshot) {
-        snapshot.renderers.clone_from(&self.views);
-        snapshot.renderer_revisions.clone_from(&self.revisions);
-        snapshot.renderer_sets.clone_from(&self.sets);
-        snapshot.skinned_not_drawn = self.skinned_not_drawn;
-        snapshot.canvas_unsupported_clips = self.unsupported_clips;
-    }
-}
-
-impl super::GraphicsState {
-    /// The revision a new or changed renderer view takes, unique within this world.
-    fn next_renderer_revision(&mut self) -> u64 {
-        self.renderer_revision = self.renderer_revision.saturating_add(1);
-        self.renderer_revision
-    }
-}
-
-/// The views of a held renderer table: an entry is reused once, for its handle, unless the handle
-/// is stale. A reused view carries its held revision, and so does a view read again that is equal
-/// to the held one.
-struct HeldViews<'a> {
-    indices: &'a FxHashMap<ComponentHandle, Option<u32>>,
-    views: Vec<Option<RendererView>>,
-    revisions: Vec<Option<u64>>,
-    /// The handles to read again, or `None` to read every one again.
-    stale: Option<&'a FxHashSet<ComponentHandle>>,
-}
-
-impl HeldViews<'_> {
-    fn reuse(&mut self, handle: ComponentHandle) -> Option<(RendererView, u64)> {
-        if self.stale.is_none_or(|stale| stale.contains(&handle)) {
-            return None;
-        }
-        let index = (*self.indices.get(&handle)?)?;
-        let view = self.views.get_mut(index as usize)?.take()?;
-        let revision = self.revisions.get_mut(index as usize)?.take()?;
-        Some((view, revision))
-    }
-
-    /// The held revision of `handle` when its held view equals `view`.
-    fn unchanged(&self, handle: ComponentHandle, view: &RendererView) -> Option<u64> {
-        let index = (*self.indices.get(&handle)?)? as usize;
-        let held = self.views.get(index)?.as_ref()?;
-        (held == view).then(|| self.revisions[index]).flatten()
-    }
-}
-
-struct RendererBuilder {
-    listing: RendererViews,
-    placement: DrawPlacement,
-    indices: FxHashMap<ComponentHandle, Option<u32>>,
-}
-
-/// The renderers of the `captured` sets, each listed once, and the sets as indices into them. A
-/// renderer the world no longer holds, or that no longer has a mesh, is left out of its set, and
-/// so is a skinned renderer with no placement, which is noted in `unplaced`. The renderer is read
-/// as it is now: the set fixes which renderers draw, and the view says what they draw.
+mod renderer_views;
 #[cfg(any(test, all(debug_assertions, feature = "verify-graphics-snapshot")))]
-fn renderer_views(
-    world: &mut World,
-    captured: &[Vec<ComponentHandle>],
-) -> Result<RendererViews, WorldError> {
-    Ok(RendererBuilder::read(world, captured)?.listing)
-}
-
-impl RendererBuilder {
-    fn new(set_count: usize) -> Self {
-        Self {
-            listing: RendererViews {
-                sets: Vec::with_capacity(set_count).into(),
-                ..Default::default()
-            },
-            placement: DrawPlacement::new(),
-            indices: FxHashMap::default(),
-        }
-    }
-
-    fn read(world: &mut World, captured: &[Vec<ComponentHandle>]) -> Result<Self, WorldError> {
-        Self::merge(world, captured, None)
-    }
-
-    /// Lists the captured sets like [`Self::read`], reusing `held` views where it can.
-    fn merge(
-        world: &mut World,
-        captured: &[Vec<ComponentHandle>],
-        mut held: Option<HeldViews<'_>>,
-    ) -> Result<Self, WorldError> {
-        let mut builder = Self::new(captured.len());
-        for set in captured {
-            let indices = builder.set_indices(world, set, held.as_mut())?;
-            builder.listing.sets.make_mut().push(indices);
-        }
-        Ok(builder)
-    }
-
-    /// Each handle is read at most once, including ones that produced no view.
-    fn set_indices(
-        &mut self,
-        world: &mut World,
-        set: &[ComponentHandle],
-        mut held: Option<&mut HeldViews<'_>>,
-    ) -> Result<Vec<u32>, WorldError> {
-        let mut indices = Vec::with_capacity(set.len());
-        for &handle in set {
-            if let Some(known) = self.indices.get(&handle) {
-                indices.extend(known);
-                continue;
-            }
-            let reused = held.as_deref_mut().and_then(|held| held.reuse(handle));
-            let (view, reused_revision) = if let Some((view, revision)) = reused {
-                (Some(view), Some(revision))
-            } else {
-                let view = self.read_view(world, handle)?;
-                let revision = held
-                    .as_deref()
-                    .zip(view.as_ref())
-                    .and_then(|(held, view)| held.unchanged(handle, view));
-                (view, revision)
-            };
-            let at = if let Some(view) = view {
-                let at = index_of(self.listing.views.len())?;
-                let revision =
-                    reused_revision.unwrap_or_else(|| world.graphics.next_renderer_revision());
-                self.listing.views.make_mut().push(view);
-                self.listing.revisions.make_mut().push(revision);
-                Some(at)
-            } else {
-                None
-            };
-            self.indices.insert(handle, at);
-            indices.extend(at);
-        }
-        Ok(indices)
-    }
-
-    fn read_view(
-        &mut self,
-        world: &mut World,
-        handle: ComponentHandle,
-    ) -> Result<Option<RendererView>, WorldError> {
-        #[cfg(test)]
-        renderers::VIEW_READS.with(|reads| reads.set(reads.get() + 1));
-        let Ok(component) = world.component(handle) else {
-            return Ok(None);
-        };
-        match &component.desc {
-            ComponentDesc::MeshRenderer(renderer) => {
-                let Some(mesh) = world.renderer_mesh(component.object, renderer) else {
-                    return Ok(None);
-                };
-                let Some(placement) = self.placement.mesh(world, component.object, renderer)?
-                else {
-                    self.listing.skinned_not_drawn += 1;
-                    return Ok(None);
-                };
-                let layer = u32::from(world.object_layer(component.object)?);
-                renderer_view(
-                    (handle, renderer),
-                    (&mut self.placement, placement),
-                    (mesh, layer),
-                    component.object,
-                    world,
-                )
-                .map(Some)
-            }
-            ComponentDesc::Sprite(renderer) => {
-                if world.lifetime.components.contains(&handle)
-                    || renderer.authored_sprite().is_none()
-                {
-                    return Ok(None);
-                }
-                let placement = self.placement.object(world, component.object)?;
-                let layer = world.object_layer(component.object)?;
-                let renderer = renderer.clone();
-                let Some(sprite) = renderer.authored_sprite() else {
-                    return Ok(None);
-                };
-                let at = (&mut self.placement, placement);
-                super::sprite_view::view(world, handle, layer, &renderer, sprite, at).map(Some)
-            }
-            #[cfg(feature = "ui")]
-            ComponentDesc::CanvasRenderer(renderer) => {
-                match self.placement.canvas_view(world, component, renderer) {
-                    Err(WorldError::Ui(crate::UiError::UnsupportedWorldClip)) => {
-                        self.listing.unsupported_clips += 1;
-                        Ok(None)
-                    }
-                    other => other,
-                }
-            }
-            _ => Ok(None),
-        }
-    }
-}
+use renderer_views::renderer_views;
+pub(super) use renderer_views::{HeldViews, RendererBuilder, RendererViews};
 
 /// What a camera needs of `renderer`, which draws `mesh` on `layer` at `placement`.
 fn renderer_view(
     (component, renderer): (ComponentHandle, &MeshRenderer),
     (placements, placement): (&mut DrawPlacement, Mat4),
     (mesh, layer): (u64, u32),
-    object: crate::ObjectHandle,
+    object: ObjectHandle,
     world: &World,
 ) -> Result<RendererView, WorldError> {
     let slots = renderer.drawn_slot_count();

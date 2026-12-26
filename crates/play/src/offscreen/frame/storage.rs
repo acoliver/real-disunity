@@ -38,7 +38,7 @@ pub(in crate::offscreen) struct FrameStorage {
     pub(super) unmemoized_lights: bool,
     // The previous update's mapping of each renderer, with its stable frame id.
     renderer_cache: Vec<Option<Cached>>,
-    renderer_cache_ids: Vec<RendererId>,
+    renderer_cache_ids: Vec<Option<RendererId>>,
     pub(in crate::offscreen) empty_slots: Arc<Vec<MaterialId>>,
     /// What the script mesh draws of the last update made, which the next shares.
     pub(in crate::offscreen) mesh_draws: crate::offscreen::mesh_draw_memory::MeshDrawMemory,
@@ -119,11 +119,19 @@ pub(crate) struct RetainedCull {
 
 /// What taking the renderer cache did, for the report.
 pub(super) struct CacheTake {
-    /// The entries were dropped because the snapshot's renderer count changed.
+    /// At least one held mapping was discarded because its renderer left the table.
     pub(super) dropped: bool,
     /// The entries the cache held and the renderers the snapshot has.
     pub(super) held: usize,
     pub(super) asked: usize,
+}
+
+/// Where each id sits in the last update's table.
+fn held_positions(ids: &[Option<RendererId>]) -> FxHashMap<RendererId, usize> {
+    ids.iter()
+        .enumerate()
+        .filter_map(|(position, id)| id.map(|id| (id, position)))
+        .collect()
 }
 
 /// The retained storage counts and time spent releasing stale entries in one pass.
@@ -244,26 +252,40 @@ impl FrameStorage {
         let mut old_ids = std::mem::take(&mut self.renderer_cache_ids);
         let mut cache = std::mem::take(&mut self.renderer_cache);
         let held = cache.len();
-        let had_cache = held > 0;
-        let count_changed = held != count;
-        if count_changed {
-            old_ids.clear();
-            cache.clear();
-        } else {
-            for index in 0..count {
-                let Some(id) = self.renderer_ids.get(index) else {
-                    continue;
-                };
-                if let Some(position) = old_ids.iter().position(|held| *held == id) {
-                    cache.swap(index, position);
-                    old_ids.swap(index, position);
+        // Room for every new index, so that an entry can move past the old end of a table that grew.
+        let room = held.max(count);
+        cache.resize_with(room, || None);
+        old_ids.resize(room, None);
+        let mut positions = None;
+        for index in 0..count {
+            let Some(id) = self.renderer_ids.get(index) else {
+                continue;
+            };
+            if old_ids.get(index).copied().flatten() == Some(id) {
+                continue;
+            }
+            let positions = positions.get_or_insert_with(|| held_positions(&old_ids));
+            if let Some(position) = positions.get(&id).copied() {
+                let displaced = old_ids.get(index).copied().flatten();
+                cache.swap(index, position);
+                old_ids.swap(index, position);
+                positions.insert(id, index);
+                if let Some(displaced) = displaced {
+                    positions.insert(displaced, position);
                 }
             }
         }
+        let mut dropped = cache.iter().skip(count).any(Option::is_some);
         cache.resize_with(count, || None);
-        let dropped = count_changed || cache.iter().any(Option::is_none);
+        old_ids.resize(count, None);
+        for index in 0..count {
+            if old_ids.get(index).copied().flatten() != self.renderer_ids.get(index) {
+                dropped |= cache[index].take().is_some();
+                old_ids[index] = self.renderer_ids.get(index);
+            }
+        }
         let taken = CacheTake {
-            dropped: self.cache_drain() && had_cache && dropped,
+            dropped: self.cache_drain() && dropped,
             held,
             asked: count,
         };
@@ -275,13 +297,9 @@ impl FrameStorage {
     }
 
     pub(super) fn keep_renderer_cache(&mut self, cache: Vec<Option<Cached>>) {
-        let mut renderer_cache_ids = Vec::with_capacity(cache.len());
-        for index in 0..cache.len() {
-            if let Some(id) = self.renderer_ids.get(index) {
-                renderer_cache_ids.push(id);
-            }
-        }
-        self.renderer_cache_ids = renderer_cache_ids;
+        self.renderer_cache_ids = (0..cache.len())
+            .map(|index| self.renderer_ids.get(index))
+            .collect();
         self.renderer_cache = cache;
     }
 

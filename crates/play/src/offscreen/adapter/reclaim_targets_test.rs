@@ -317,6 +317,22 @@ fn take_with_work(world: &mut World) -> GraphicsSnapshot {
     snapshot(world)
 }
 
+fn take_with_cull(
+    world: &mut World,
+    camera: worldrunner_world_simulation::ComponentHandle,
+) -> GraphicsSnapshot {
+    world
+        .record_offscreen(OffscreenWork::Cull {
+            id: 901,
+            camera,
+            culling_mask: u32::MAX,
+            planes: Vec::new(),
+            options: 0,
+        })
+        .unwrap();
+    take_with_work(world)
+}
+
 #[test]
 fn a_changed_global_or_environment_is_walked_again() {
     let mut world = world();
@@ -335,4 +351,209 @@ fn a_changed_global_or_environment_is_walked_again() {
     assert_eq!(named[0], [41].into());
     assert_eq!(named[1], [42].into());
     assert_eq!(named[2], named[1]);
+}
+
+#[test]
+fn moving_a_renderer_reuses_texture_names() {
+    let mut world = world();
+    let target = render_texture(&mut world, [4, 4]);
+    let renderer = renderer_with(
+        &mut world,
+        (0, true),
+        1,
+        MeshRenderer {
+            property_block: Some(properties_with_texture(
+                "_Block",
+                TextureRef::Render(target),
+            )),
+            ..MeshRenderer::default()
+        },
+    );
+    let camera = camera(&mut world, Camera::default(), Vec3::ZERO, Quat::IDENTITY);
+    let first = take_with_cull(&mut world, camera);
+    assert_eq!(first.renderers.len(), 1);
+    world
+        .set_local_transform(
+            renderer,
+            worldrunner_world_simulation::LocalTransform {
+                translation: Vec3::X,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let second = take_with_cull(&mut world, camera);
+    assert_eq!(second.renderers.len(), 1);
+    assert_ne!(
+        first.renderers[0].local_to_world,
+        second.renderers[0].local_to_world
+    );
+    let mut sections = SectionReferences::default();
+    let before = walked(&mut sections, &first);
+    let after = walked(&mut sections, &second);
+    assert_eq!(sections.walks(), 1);
+    assert_eq!(after.stored, before.stored);
+    assert_eq!(after.targets, before.targets);
+}
+
+#[test]
+fn walking_then_moving_does_not_hold_the_renderer_table() {
+    let mut world = world();
+    let target = render_texture(&mut world, [4, 4]);
+    let renderer = renderer_with(
+        &mut world,
+        (0, true),
+        1,
+        MeshRenderer {
+            property_block: Some(properties_with_texture(
+                "_Block",
+                TextureRef::Render(target),
+            )),
+            ..MeshRenderer::default()
+        },
+    );
+    let camera = camera(&mut world, Camera::default(), Vec3::ZERO, Quat::IDENTITY);
+    let first = take_with_cull(&mut world, camera);
+    assert_eq!(first.renderers.len(), 1);
+    let mut sections = SectionReferences::default();
+    walked(&mut sections, &first);
+    drop(first);
+    let warm = take_with_cull(&mut world, camera);
+    assert_eq!(warm.renderers.len(), 1);
+    let warmed_table = warm.renderers.as_ptr();
+    let warm_transform = warm.renderers[0].local_to_world;
+    drop(warm);
+    world
+        .set_local_transform(
+            renderer,
+            worldrunner_world_simulation::LocalTransform {
+                translation: Vec3::X,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let moved = take_with_cull(&mut world, camera);
+    assert_eq!(moved.renderers.len(), 1);
+    assert_ne!(moved.renderers[0].local_to_world, warm_transform);
+    assert_eq!(moved.renderers.as_ptr(), warmed_table);
+    assert_eq!(sections.walks(), 1);
+}
+
+#[test]
+fn a_world_property_block_change_is_walked_again() {
+    let mut world = world();
+    let [old_target, new_target] = std::array::from_fn(|_| render_texture(&mut world, [4, 4]));
+    let (_, component) = renderer_with_property_block(&mut world, old_target);
+    let camera = camera(&mut world, Camera::default(), Vec3::ZERO, Quat::IDENTITY);
+    let first = take_with_cull(&mut world, camera);
+    assert_eq!(first.renderers.len(), 1);
+    let mut changed = match world.component(component).unwrap().desc.clone() {
+        worldrunner_world_simulation::ComponentDesc::MeshRenderer(renderer) => renderer,
+        _ => panic!("expected mesh renderer"),
+    };
+    changed.property_block = Some(properties_with_texture(
+        "_Changed",
+        TextureRef::Render(new_target),
+    ));
+    world
+        .set_component(
+            component,
+            worldrunner_world_simulation::ComponentDesc::MeshRenderer(changed),
+        )
+        .unwrap();
+    let second = take_with_cull(&mut world, camera);
+    assert_eq!(second.renderers.len(), 1);
+    let mut sections = SectionReferences::default();
+    let before = walked(&mut sections, &first);
+    let after = walked(&mut sections, &second);
+    assert_eq!(sections.walks(), 2);
+    assert!(before.targets.contains(&ids::render_texture(old_target)));
+    assert!(after.targets.contains(&ids::render_texture(new_target)));
+}
+
+#[test]
+fn adding_and_removing_a_renderer_is_walked_again() {
+    let mut world = world();
+    let [first_target, second_target] = std::array::from_fn(|_| render_texture(&mut world, [4, 4]));
+    let (first_renderer, _) = renderer_with_property_block(&mut world, first_target);
+    let camera = camera(&mut world, Camera::default(), Vec3::ZERO, Quat::IDENTITY);
+    let first = take_with_cull(&mut world, camera);
+    assert_eq!(first.renderers.len(), 1);
+    renderer_with_property_block(&mut world, second_target);
+    let added = take_with_cull(&mut world, camera);
+    assert_eq!(added.renderers.len(), 2);
+    world.destroy_object(first_renderer).unwrap();
+    let removed = take_with_cull(&mut world, camera);
+    assert_eq!(removed.renderers.len(), 1);
+    let mut sections = SectionReferences::default();
+    assert!(
+        walked(&mut sections, &first)
+            .targets
+            .contains(&ids::render_texture(first_target))
+    );
+    let added_names = walked(&mut sections, &added);
+    assert!(
+        added_names
+            .targets
+            .contains(&ids::render_texture(first_target))
+    );
+    assert!(
+        added_names
+            .targets
+            .contains(&ids::render_texture(second_target))
+    );
+    let removed_names = walked(&mut sections, &removed);
+    assert!(
+        !removed_names
+            .targets
+            .contains(&ids::render_texture(first_target))
+    );
+    assert!(
+        removed_names
+            .targets
+            .contains(&ids::render_texture(second_target))
+    );
+    assert_eq!(sections.walks(), 3);
+}
+
+fn renderer_with_property_block(
+    world: &mut World,
+    target: RenderTextureId,
+) -> (
+    worldrunner_world_simulation::ObjectHandle,
+    worldrunner_world_simulation::ComponentHandle,
+) {
+    let object = world.create_object(Default::default()).unwrap();
+    world
+        .add_component(
+            object,
+            worldrunner_world_simulation::ComponentDesc::MeshFilter(
+                worldrunner_world_simulation::MeshFilter {
+                    mesh: 3,
+                    drawn_mesh: 1,
+                },
+            ),
+        )
+        .unwrap();
+    let component = world
+        .add_component(
+            object,
+            worldrunner_world_simulation::ComponentDesc::MeshRenderer(
+                worldrunner_world_simulation::MeshRenderer {
+                    material_count: 1,
+                    property_block: Some(properties_with_texture(
+                        "_Block",
+                        TextureRef::Render(target),
+                    )),
+                    ..Default::default()
+                },
+            ),
+        )
+        .unwrap();
+    (object, component)
+}
+
+fn properties_with_texture(name: &str, texture_ref: TextureRef) -> ShaderProperties {
+    let mut properties = ShaderProperties::default();
+    properties.set(texture(name, texture_ref)).unwrap();
+    properties
 }

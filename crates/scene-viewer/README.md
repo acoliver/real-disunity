@@ -869,7 +869,10 @@ per frame. When full,
 a new measurement is dropped while rendering continues. Mapping is asynchronous;
 normal nonblocking device polls deliver completions. Reading retains only the
 newest completed sample and never waits or consumes it. Resize and settings
-changes preserve the timing ring and its unread samples.
+changes preserve the timing ring and its unread samples. The presentation cap
+counts the ring once across all live generations. The device census already
+counts the ring, so replacement checks need no extra space for it. Both old and
+new render targets count until the old generation retires.
 
 ## Scene antialiasing
 

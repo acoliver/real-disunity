@@ -203,6 +203,12 @@ through the negotiation for 4 to 2^20 and the refusal for 0 to 3, a kernel of se
 storage images over seven mips of one texture prepared on a no-op device made with
 the request, and refused by name where the adapter offers four).
 
+When GPU timing is enabled, `ConfiguredFrameRenderer` checks the timestamp
+ring against both the renderer budget and device capacity at startup. A resize
+or scene change carries the same ring into the new renderer. The budget keeps
+one reservation for it while both generations' targets are live. The device
+check only needs room for the resources the replacement will create.
+
 ## Texture upload tiers
 
 `PreparedScene::apply_texture_tier` accepts a `TextureTierPolicy`, known adapter

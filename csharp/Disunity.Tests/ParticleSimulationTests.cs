@@ -31,6 +31,9 @@ internal static partial class ParticleSimulationTests
             APrewarmedSystemStartsAfterOneDuration, APrewarmStepsByTheFixedStep, APrewarmFiresABurstAtZeroOnce,
             APrewarmIgnoresTheStartDelay, ASystemThatDoesNotLoopIgnoresPrewarm, APrewarmKeepsLiveParticles,
             ResumingDoesNotPrewarm, PlayOnAwakePrewarms, ReactivationClearsTheEmission,
+            ReactivatingPrewarmsFromEmpty, ReactivationClearsLivePlayOnAwakeParticles,
+            ReactivationStopsManuallyStartedSystems, ReactivationClearsChildSystems,
+            ReactivationRestartsAPausedSystem,
         ];
         Action[] calls =
         [
@@ -496,7 +499,7 @@ internal static partial class ParticleSimulationTests
         UnityEngine.Object.DestroyImmediate(destroyed.gameObject);
         DisunityHost.Step(0.25f);
         Expect.Near(0.75f, Particles(active)[0].remainingLifetime, "an active system is stepped");
-        Expect.Near(1f, Particles(inactive)[0].remainingLifetime, "an inactive system is not stepped");
+        Expect.Equal(0, inactive.particleCount, "deactivation clears an inactive system's particles");
         Expect.Equal(2, DisunityHost.NativeComponentsOf<ParticleSystem>().Count(), "a destroyed system leaves the live systems");
     }
 
@@ -624,12 +627,88 @@ internal static partial class ParticleSimulationTests
         system.Step(0.75f);
         system.gameObject.SetActive(false);
         system.gameObject.SetActive(true);
+        Expect.Equal(0, system.particleCount, "reactivation clears the old particles");
         Expect.Near(0f, system.time, "reactivation starts at time 0");
-        system.Clear();
         system.Step(0.25f);
         Expect.Equal(0, system.particleCount, "reactivation clears the emission fraction");
         system.Step(0.5f);
         Expect.Equal(4, system.particleCount, "a burst fires again after reactivation");
+    }
+
+    private static void ReactivatingPrewarmsFromEmpty()
+    {
+        var system = Prewarmed(10.5f, 100f);
+        system.gameObject.SetActive(false);
+        system.gameObject.SetActive(true);
+        Expect.Equal(10, system.particleCount, "the first activation prewarms one duration");
+        system.gameObject.SetActive(false);
+        system.gameObject.SetActive(true);
+        Expect.Equal(10, system.particleCount, "the second activation replaces particles instead of doubling them");
+        Expect.Near(0f, system.time, "the second activation starts at time 0");
+    }
+
+    private static void ReactivationClearsLivePlayOnAwakeParticles()
+    {
+        var system = NewSystem(10f, 100f);
+        system.gameObject.SetActive(false);
+        system.gameObject.SetActive(true);
+        system.Step(0.5f);
+        Expect.Equal(5, system.particleCount, "play on awake creates live particles");
+        system.gameObject.SetActive(false);
+        system.gameObject.SetActive(true);
+        Expect.Equal(0, system.particleCount, "reactivation clears live particles before its first step");
+    }
+
+    private static void ReactivationStopsManuallyStartedSystems()
+    {
+        var system = NewSystem(10f, 100f);
+        var main = system.main;
+        main.playOnAwake = false;
+        system.Play();
+        system.Step(0.5f);
+        Expect.Equal(5, system.particleCount, "manual Play creates live particles");
+        system.gameObject.SetActive(false);
+        system.gameObject.SetActive(true);
+        Expect.Equal(0, system.particleCount, "reactivation clears manually started particles");
+        Expect.That(!system.isPlaying, "play on awake off does not restart the system");
+    }
+
+    private static void ReactivationClearsChildSystems()
+    {
+        var parent = new GameObject("parent");
+        var child = new GameObject("child");
+        child.transform.SetParent(parent.transform);
+        var system = child.AddComponent<ParticleSystem>();
+        var main = system.main;
+        main.startLifetime = 100f;
+        main.startSpeed = 0f;
+        main.playOnAwake = false;
+        var emission = system.emission;
+        emission.rateOverTime = 10f;
+        var shape = system.shape;
+        shape.enabled = false;
+        system.Play();
+        system.Step(0.5f);
+        parent.SetActive(false);
+        Expect.Equal(0, system.particleCount, "a child clears its particles when its parent deactivates");
+        parent.SetActive(true);
+        Expect.That(!system.isPlaying, "a child without play on awake stays stopped after parent activation");
+    }
+
+    private static void ReactivationRestartsAPausedSystem()
+    {
+        var system = Prewarmed(10.5f, 100f);
+        system.gameObject.SetActive(false);
+        system.gameObject.SetActive(true);
+        system.Step(0.25f);
+        system.Pause();
+        system.gameObject.SetActive(false);
+        Expect.That(system.isStopped, "going inactive stops a paused system");
+        Expect.Equal(0, system.particleCount, "going inactive clears a paused system");
+        system.gameObject.SetActive(true);
+        Expect.That(system.isPlaying, "activation starts the system that was paused");
+        Expect.Equal(10, system.particleCount, "a system that was paused prewarms from empty");
+        Expect.Near(0f, system.time, "a system that was paused starts at time 0");
     }
 
     private static void EmitAddsParticlesAtOnce()

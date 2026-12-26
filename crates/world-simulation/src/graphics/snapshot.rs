@@ -727,7 +727,7 @@ fn renderer_view(
     object: crate::ObjectHandle,
     world: &World,
 ) -> Result<RendererView, WorldError> {
-    let slots = renderer.material_count as usize;
+    let slots = renderer.drawn_slot_count();
     let own = (renderer.sorting_layer, renderer.sorting_order);
     let (sort_key, group_origin) = placements.sorting(world, object, own)?;
     Ok(RendererView {

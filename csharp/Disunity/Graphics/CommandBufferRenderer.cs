@@ -10,11 +10,11 @@ public sealed partial class CommandBuffer
         RecordDrawRenderer(renderer, material, submeshIndex, -1);
 
     /// <summary>Records a draw of the renderer's mesh with the given material, into the targets bound at this point of the buffer.
-    /// The renderer is read when the buffer runs: its mesh filter's mesh, its transform and the property block set on it then,
-    /// so a renderer moved between recording and execution draws where it is. A shader pass of -1 draws every pass. Only a
-    /// <see cref="MeshRenderer"/> can be drawn; any other renderer throws <see cref="NotSupportedException"/>. A renderer or
-    /// material destroyed after recording, a renderer with no mesh then, or a sub-mesh the mesh does not have then, is refused
-    /// when the buffer runs.</summary>
+    /// The renderer is read when the buffer runs: its current mesh, transform and property block,
+    /// so a renderer moved between recording and execution draws where it is. A shader pass of -1 draws every pass.
+    /// A <see cref="MeshRenderer"/> or <see cref="ParticleSystemRenderer"/> can be drawn; other renderer types throw
+    /// <see cref="NotSupportedException"/>. A destroyed renderer or material, a mesh renderer with no mesh, or a sub-mesh
+    /// the mesh does not have is refused when the buffer runs. A particle renderer without a live mesh draws nothing.</summary>
     public void DrawRenderer(Renderer renderer, Material material, int submeshIndex, int shaderPass) =>
         RecordDrawRenderer(renderer, material, submeshIndex, shaderPass);
 
@@ -25,7 +25,8 @@ public sealed partial class CommandBuffer
         ArgumentNullException.ThrowIfNull(material);
         if (!renderer) throw new ArgumentException($"{DrawRendererMember}: the renderer was destroyed", nameof(renderer));
         if (!material) throw new ArgumentException($"{DrawRendererMember}: the material was destroyed", nameof(material));
-        if (renderer is not MeshRenderer) throw new NotSupportedException(UnsupportedRenderer(renderer, material));
+        if (renderer is not (MeshRenderer or ParticleSystemRenderer))
+            throw new NotSupportedException(UnsupportedRenderer(renderer, material));
         if (submeshIndex < 0) throw new ArgumentException($"{DrawRendererMember}: sub-mesh {submeshIndex} is below 0", nameof(submeshIndex));
         if (shaderPass < -1) throw new ArgumentException($"{DrawRendererMember}: shader pass {shaderPass} is below -1", nameof(shaderPass));
         Record(() => DrawRendererNow(renderer, material, submeshIndex, shaderPass));
@@ -44,6 +45,7 @@ public sealed partial class CommandBuffer
     {
         if (!renderer) throw new ArgumentException($"{DrawRendererMember}: the renderer was destroyed", nameof(renderer));
         var mesh = renderer.BoundsMesh;
+        if (renderer is ParticleSystemRenderer && !mesh) return;
         if (!mesh) throw new ArgumentException($"{DrawRendererMember}: the renderer has no mesh to draw", nameof(renderer));
         var block = BlockOf(renderer);
         DrawNow(mesh!, renderer.localToWorldMatrix, material, (submeshIndex, shaderPass), block, DrawRendererMember, () => 1);

@@ -18,8 +18,9 @@ pub enum RendererKind {
     #[default]
     Mesh,
     Skinned,
-    /// The renderer of a particle system. It holds the common renderer settings; the particle
-    /// specific ones stay in the managed component.
+    /// The renderer of a particle system. It holds the common renderer settings and names the
+    /// mesh the host builds of its particles; the particle specific settings stay in the managed
+    /// component. It draws that mesh with its first material slot.
     Particle,
 }
 
@@ -71,7 +72,8 @@ pub struct SkinRoot {
     pub bind_pose: [f32; 16],
 }
 
-/// What a skinned renderer draws and where its skin puts it.
+/// The mesh a renderer names itself, as a skinned or particle renderer does, and where a skin puts
+/// it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SkinBinding {
     /// The renderer identity the host knows the mesh's contents by, 0 when the host has none.
@@ -118,7 +120,8 @@ pub struct MeshRenderer {
     /// A render queue that replaces the materials' queues for this renderer. No Unity member
     /// sets it; a host that sorts renderers by queue may.
     pub render_queue: Option<i32>,
-    /// The skin of a skinned renderer. Any other kind holds the default, which names nothing.
+    /// The own mesh of a skinned or particle renderer, with a skinned one's root bone. A mesh
+    /// renderer holds the default, which names nothing.
     pub skin: SkinBinding,
 }
 
@@ -159,29 +162,37 @@ impl MeshRenderer {
     }
 
     /// Whether the skin is one this kind of renderer holds: a skinned renderer's root bind pose is
-    /// finite, and every other kind names nothing.
+    /// finite, a particle renderer has no root bone and a mesh renderer names nothing.
     fn skin_fits_kind(&self) -> bool {
         match self.kind {
             RendererKind::Skinned => self
                 .skin
                 .root
                 .is_none_or(|root| root.bind_pose.iter().all(|value| value.is_finite())),
-            _ => self.skin == SkinBinding::default(),
+            RendererKind::Particle => self.skin.root.is_none(),
+            RendererKind::Mesh => self.skin == SkinBinding::default(),
         }
     }
 
-    /// Whether the renderer draws a mesh, as a mesh or skinned renderer does, and is enabled and
-    /// not forced off.
+    /// Whether the renderer is enabled and not forced off.
     pub(crate) fn shows(&self) -> bool {
-        self.kind != RendererKind::Particle
-            && self.switches.enabled
-            && !self.switches.force_rendering_off
+        self.switches.enabled && !self.switches.force_rendering_off
     }
 
-    /// The mesh a skinned renderer names itself, `None` for a renderer whose mesh is its object's
-    /// mesh filter's and for one without a drawn mesh.
+    /// How many material slots draw. A particle renderer draws its particles once, with the first
+    /// slot; a further slot belongs to trails, which are not drawn.
+    pub(crate) fn drawn_slot_count(&self) -> usize {
+        let count = self.material_count as usize;
+        match self.kind {
+            RendererKind::Particle => count.min(1),
+            RendererKind::Mesh | RendererKind::Skinned => count,
+        }
+    }
+
+    /// The mesh a skinned or particle renderer names itself, `None` for a renderer whose mesh is
+    /// its object's mesh filter's and for one without a drawn mesh.
     pub(crate) fn own_mesh(&self) -> Option<u64> {
-        (self.kind == RendererKind::Skinned && self.skin.drawn_mesh != 0)
+        (self.kind != RendererKind::Mesh && self.skin.drawn_mesh != 0)
             .then_some(self.skin.drawn_mesh)
     }
 

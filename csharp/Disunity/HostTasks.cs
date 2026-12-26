@@ -80,6 +80,7 @@ public static partial class DisunityHost
                 global::UnityEngine.LowLevel.PlayerLoop.Run(typeof(global::UnityEngine.PlayerLoop.PreLateUpdate));
                 // Here and not in RaiseWillRender, which Canvas.ForceUpdateCanvases also calls.
                 ParticleSystem.StepFrame();
+                ParticleSystemRenderer.BuildFrame();
                 Canvas.RaiseWillRender();
                 StoreChangedMeshes();
                 return true;

@@ -117,13 +117,13 @@ fn cleared_global_start_is_captured_before_later_work() {
     let live = primed.global.as_ref().unwrap();
     assert_eq!(live.properties.float("_Gain"), Some(3.0));
 
-    // Clearing properties also clears the replay start without changing its generation.
+    // Clearing properties clears the replay start and publishes a new generation.
     assert_eq!(disunity_shader_properties_clear(world, 1, 0).code, 0);
     set_gain(7.0);
     record_blit(world, target, 2);
     let cleared = take_graphics_snapshot(world).unwrap();
     let start = cleared.global.as_ref().unwrap();
-    assert_eq!(start.generation, live.generation);
+    assert_ne!(start.generation, live.generation);
     assert_eq!(
         start.properties.float("_Gain"),
         None,

@@ -49,6 +49,7 @@ struct VertexOutput {
 pub(super) fn position_format() -> DeclaredVertexFormat {
     DeclaredVertexFormat {
         name: "position".into(),
+        skinned: false,
         stride: 12,
         attributes: vec![DeclaredAttribute {
             location: 0,
@@ -60,6 +61,10 @@ pub(super) fn position_format() -> DeclaredVertexFormat {
 
 /// The fixture's 0.6 m caster quad, in metres, in the 12-byte position format.
 fn declared_quad(scale: f32) -> SceneMesh {
+    declared_quad_format(scale, 0)
+}
+
+fn declared_quad_format(scale: f32, format: u16) -> SceneMesh {
     let half = 0.3_f32;
     let corners = [
         [-half, -half, 0.0],
@@ -75,7 +80,7 @@ fn declared_quad(scale: f32) -> SceneMesh {
     let lod = SceneMeshLod::declared(
         0,
         DeclaredVertices {
-            format: DeclaredFormatId::from_raw(0),
+            format: DeclaredFormatId::from_raw(format),
             bytes: bytes.into(),
             unpack: Some([scale, scale, scale, 1.0]),
         },
@@ -88,6 +93,53 @@ fn declared_quad(scale: f32) -> SceneMesh {
 /// The fixture scene with its caster quad replaced by the declared one.
 pub(super) fn declared_scene() -> RenderScene {
     declared_scene_with_scale(1.0)
+}
+
+/// Adds an ordinary Engine-stream declared quad alongside a separate group format.
+pub(super) fn declared_scene_with_engine_stream_placement() -> RenderScene {
+    let source = scene(&[[0, 0, 1_000]], 600_000, None);
+    let geometry = SceneGeometry::new(
+        vec![
+            super::fixture::quad(3_000),
+            declared_quad_format(1.0, 1),
+            declared_quad_format(1.0, 0),
+        ],
+        vec![
+            super::fixture::object([0, 0, 0], 0, 0),
+            super::fixture::object([600, 0, 1_000], 1, 1),
+        ],
+    )
+    .and_then(|geometry| geometry.with_declared_formats(vec![position_format(), position_format()]))
+    .unwrap();
+    RenderScene::new(SceneParts {
+        resources: source.resources().clone(),
+        geometry,
+        terrain: None,
+        effects: source.effects().cloned(),
+    })
+    .unwrap()
+}
+
+/// Keeps the declared mesh available to group draws without placing it as an ordinary object.
+pub(super) fn declared_scene_without_declared_placements() -> RenderScene {
+    let source = declared_scene();
+    let objects = source
+        .geometry()
+        .objects()
+        .iter()
+        .filter(|object| object.mesh().raw() == 0)
+        .copied()
+        .collect();
+    let geometry = SceneGeometry::new(source.geometry().meshes().to_vec(), objects)
+        .and_then(|geometry| geometry.with_declared_formats(vec![position_format()]))
+        .unwrap();
+    RenderScene::new(SceneParts {
+        resources: source.resources().clone(),
+        geometry,
+        terrain: None,
+        effects: source.effects().cloned(),
+    })
+    .unwrap()
 }
 
 pub(super) fn declared_scene_with_scale(scale: f32) -> RenderScene {
@@ -128,24 +180,27 @@ pub(super) fn masked_declared_scene() -> RenderScene {
     .unwrap()
 }
 
-/// The three entries of `source` as separate stage modules.
-pub(super) fn game_stages(source: &str) -> GameStageSources {
-    let stage = |entry: &str, kind| StageModule {
-        source: StageSource::Wgsl(Arc::from(source)),
-        entry_point: entry.into(),
-        kind,
-    };
-    GameStageSources::new(
-        stage("vs_game", StageKind::Vertex),
-        stage("fs_gbuffer", StageKind::Fragment),
-        Some(stage("fs_caster_masked", StageKind::Fragment)),
-    )
-}
-
 pub(super) fn game_program(format_id: u16) -> GameMaterialProgram {
     GameMaterialProgram {
         format_id,
-        stages: game_stages(GAME_WGSL),
+        stages: crate::object::GameStageSources::new(
+            worldrunner_render_program::module::StageModule {
+                source: StageSource::Wgsl(Arc::from(GAME_WGSL)),
+                entry_point: "vs_game".into(),
+                kind: worldrunner_render_program::module::StageKind::Vertex,
+            },
+            worldrunner_render_program::module::StageModule {
+                source: StageSource::Wgsl(Arc::from(GAME_WGSL)),
+                entry_point: "fs_gbuffer".into(),
+                kind: worldrunner_render_program::module::StageKind::Fragment,
+            },
+            Some(worldrunner_render_program::module::StageModule {
+                source: StageSource::Wgsl(Arc::from(GAME_WGSL)),
+                entry_point: "fs_caster_masked".into(),
+                kind: worldrunner_render_program::module::StageKind::Fragment,
+            }),
+        ),
+        gbuffer_cull: crate::object::GameCullMode::Material,
         material_layout: ResourceLayout::default(),
         materials: BTreeMap::from([(1, ImportTable::default())]),
         instance_stride: 48,
@@ -158,7 +213,10 @@ pub(super) fn game_program(format_id: u16) -> GameMaterialProgram {
         ),
         caster_displacement: 0.0,
         skinned: false,
+        slot_variants: BTreeMap::new(),
         imports: BTreeMap::new(),
+        frame_constants: Vec::new(),
+        streams: crate::object::InstanceStreams::Engine,
     }
 }
 
@@ -215,7 +273,7 @@ fn cast_indirect(context: &GpuContext, source: &RenderScene) -> (Vec<Vec<f32>>, 
     let declared_draw_was_indirect = crate::draw::SceneGpu::take_declared_indirect_draw_for_test();
     (depth_layers(context, &renderer), declared_draw_was_indirect)
 }
-fn largest_difference(a: &[Vec<f32>], b: &[Vec<f32>]) -> f32 {
+pub(super) fn largest_difference(a: &[Vec<f32>], b: &[Vec<f32>]) -> f32 {
     assert_eq!(a.len(), b.len());
     a.iter()
         .flatten()
@@ -238,6 +296,36 @@ fn a_declared_caster_draws_the_depth_of_the_same_engine_geometry() {
     );
     // Without the game's program nothing draws the declared level, so its shadow is missing.
     assert!(largest_difference(&engine, &unregistered) > 1e-3);
+}
+
+#[test]
+fn slot_one_declared_caster_uses_its_variant_through_the_cascade() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let base = game_program(0);
+    let alternate_vertex = StageModule {
+        source: StageSource::Wgsl(Arc::from(GAME_WGSL.replace(
+            "let world = c0.xyz * unpacked.x + c1.xyz * unpacked.y + c2.xyz * unpacked.z + c3.xyz;",
+            "let world = c0.xyz * unpacked.x + c1.xyz * unpacked.y + c2.xyz * unpacked.z + c3.xyz + vec3<f32>(0.0, 0.0, 0.5);",
+        ))),
+        entry_point: "vs_game".into(),
+        kind: StageKind::Vertex,
+    };
+    let alternate = GameStageSources::new(
+        alternate_vertex,
+        base.stages.fragment.clone(),
+        base.stages.masked_caster.clone(),
+    );
+    let variant = base.clone().with_slot_variant(1, alternate);
+    let mut registrations = GameMaterialPrograms::default();
+    registrations.register(variant);
+
+    let default_depth = cast(&context, &declared_scene(), Some(programs(0)));
+    let variant_depth = cast(&context, &declared_scene(), Some(registrations));
+    assert!(
+        largest_difference(&default_depth, &variant_depth) > 1e-3,
+        "slot 1's declared vertex variant did not change cascade caster depth"
+    );
 }
 
 #[test]
@@ -399,7 +487,14 @@ pub(super) fn set1_program(
     use wgpu::util::DeviceExt;
     let mut program = game_program(0);
     let (source, visibility) = set1_source(reads);
-    program.stages = game_stages(&source);
+    let source = StageSource::Wgsl(Arc::from(source));
+    let stages = &mut program.stages;
+    for stage in [&mut stages.vertex, &mut stages.fragment]
+        .into_iter()
+        .chain(&mut stages.masked_caster)
+    {
+        stage.source = source.clone();
+    }
     let semantic = EngineSemantic::named("declared-test.tint");
     program.material_layout = ResourceLayout::new(vec![ResourceBinding {
         at: BindingAddress { set: 1, binding: 0 },
@@ -535,5 +630,124 @@ fn a_failed_caster_frame_returns_its_error_and_the_next_frame_draws() {
     assert!(
         largest_difference(&recovered, &without_the_quad) > 1e-3,
         "the declared quad cast no shadow"
+    );
+}
+
+/// `game_program` with material 1 bound through `imports` instead of `materials`.
+pub(super) fn import_only_program(format_id: u16) -> GameMaterialProgram {
+    let mut program = game_program(format_id);
+    program.materials.clear();
+    program
+        .imports
+        .insert(1, crate::object::GameMaterialImports::default());
+    program
+}
+
+#[test]
+fn an_import_only_material_gets_the_caster_displacement() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let mut renderer = shadowed(&context, &declared_scene(), settings()).unwrap();
+    let before = renderer.scene_mut().wind_extent(1);
+    let mut program = import_only_program(0);
+    program.caster_displacement = 2.0;
+    let mut registrations = GameMaterialPrograms::default();
+    registrations.register(program);
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&registrations)
+        .unwrap();
+    assert_eq!(
+        renderer.scene_mut().wind_extent(1),
+        before.max(glam::Vec3::splat(2.0)),
+        "import-only material reach"
+    );
+}
+
+/// A material declared through both binding maps keeps its displacement result once.
+#[test]
+fn a_material_in_both_game_binding_maps_keeps_one_displacement() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let mut renderer = shadowed(&context, &declared_scene(), settings()).unwrap();
+    let before = renderer.scene_mut().wind_extent(1);
+    let mut program = game_program(0);
+    program.caster_displacement = 2.0;
+    program.materials.insert(1, ImportTable::default());
+    program
+        .imports
+        .insert(1, crate::object::GameMaterialImports::default());
+    let mut registrations = GameMaterialPrograms::default();
+    registrations.register(program);
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&registrations)
+        .unwrap();
+    assert_eq!(
+        renderer.scene_mut().wind_extent(1),
+        before.max(glam::Vec3::splat(2.0))
+    );
+}
+
+fn declared_foliage_scene() -> RenderScene {
+    use worldrunner_render_plan::SceneFoliageWindShape;
+    let source = declared_scene();
+    let objects = source
+        .geometry()
+        .objects()
+        .iter()
+        .map(|object| {
+            if object.material().raw() == 1 {
+                object.with_foliage_wind_shape(
+                    SceneFoliageWindShape::new([1700, 650], 2_500_000).unwrap(),
+                )
+            } else {
+                *object
+            }
+        })
+        .collect();
+    let geometry = SceneGeometry::new(source.geometry().meshes().to_vec(), objects)
+        .and_then(|geometry| {
+            geometry.with_declared_formats(source.geometry().declared_formats().to_vec())
+        })
+        .unwrap();
+    RenderScene::new(SceneParts {
+        resources: source.resources().clone(),
+        geometry,
+        terrain: None,
+        effects: source.effects().cloned(),
+    })
+    .unwrap()
+}
+
+#[test]
+fn import_only_foliage_refusal_keeps_the_installed_program() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let mut renderer = shadowed(&context, &declared_foliage_scene(), settings()).unwrap();
+    let mut original_program = game_program(0);
+    original_program.materials.clear();
+    original_program.materials.insert(0, ImportTable::default());
+    let mut original = GameMaterialPrograms::default();
+    original.register(original_program);
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&original)
+        .unwrap();
+    let before = renderer.scene_mut().declared_program_counts(0);
+    let mut registrations = GameMaterialPrograms::default();
+    registrations.register(import_only_program(0));
+    let error = renderer
+        .scene_mut()
+        .set_game_material_programs(&registrations)
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "declared game material programs cannot be registered for a scene with engine foliage"
+    );
+    assert_eq!(
+        renderer.scene_mut().declared_program_counts(0),
+        before,
+        "refusal retains installed programs"
     );
 }

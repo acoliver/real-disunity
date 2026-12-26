@@ -50,6 +50,7 @@ fn receiver_inventory_reserves_only_the_configured_shadow_bias_domain() {
                     height: 49,
                 },
                 &wgpu::Limits::default(),
+                None,
             )
             .unwrap();
         assert_eq!(inventory.receiver_gradients, reservation);
@@ -152,7 +153,7 @@ fn synthetic_inventory(size: Viewport, options: &crate::ViewerOptions) -> Result
         recipes: true,
     };
     let limits = wgpu::Limits::default();
-    let (settings, _) = policy.inventory(settings, size, &limits)?;
+    let (settings, _) = policy.inventory(settings, size, &limits, None)?;
     Ok(settings.allocations().validate(&limits).unwrap())
 }
 

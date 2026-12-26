@@ -5,14 +5,27 @@ use std::cell::Cell;
 use wgpu::Buffer;
 use worldrunner_render_program::runtime::{BorrowedGeometry, PassCommands};
 
+use crate::object::prepared::declared::DeclaredUnpackBinding;
+
 #[cfg(test)]
 thread_local! {
     static DECLARED_INDIRECT_DRAW: Cell<bool> = const { Cell::new(false) };
+    static DECLARED_DRAW_COUNT: Cell<usize> = const { Cell::new(0) };
 }
 
 #[cfg(test)]
 pub(crate) fn take_declared_indirect_draw_for_test() -> bool {
     DECLARED_INDIRECT_DRAW.with(|drawn| drawn.replace(false))
+}
+
+#[cfg(test)]
+pub(crate) fn take_declared_draw_count_for_test() -> usize {
+    DECLARED_DRAW_COUNT.with(|draws| draws.replace(0))
+}
+
+#[cfg(test)]
+pub(crate) fn note_declared_draw_for_test() {
+    DECLARED_DRAW_COUNT.with(|draws| draws.set(draws.get() + 1));
 }
 
 impl<P: PassCommands + ?Sized> Recorder<'_, P> {
@@ -138,8 +151,7 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
         self.pass.named = Named::default();
     }
 
-    /// Records a draw of a level in a game-declared format with the game's program, over the
-    /// level's vertices and the engine instance stream.
+    /// Records a declared-format draw through its game pipeline and unpack binding.
     fn record_declared(
         &mut self,
         draw: Draw,
@@ -154,27 +166,32 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
     ) -> Result<(), worldrunner_render_program::error::ProgramError> {
         #[cfg(test)]
         DECLARED_INDIRECT_DRAW.with(|drawn| drawn.set(drawn.get() || indirect.is_some()));
+        #[cfg(test)]
+        note_declared_draw_for_test();
 
         let (set_pipeline, set_material) =
             self.state
                 .bind_declared(draw.pipeline, (draw.geometry, Some(format)), draw.material);
         if set_pipeline || set_material {
-            let pipeline = self.objects.declared_pipeline(
+            let prepared = self.objects.declared_pipeline(
                 self.context,
                 draw.pipeline,
                 draw.material,
                 format,
             )?;
-            pipeline.bind(&mut self.pass);
-            self.current = Some(pipeline);
+            prepared.pipeline.bind(&mut self.pass);
+            self.current = Some(prepared.pipeline.clone());
+            self.unpack = prepared.unpack.clone();
         }
+        let skin = self.declared_skin_stream(draw.geometry.is_skinned(), instances)?;
         let pipeline = self.current.as_ref().ok_or(
             worldrunner_render_program::error::ProgramError::UnsupportedState {
                 what: "a declared draw has no current pipeline",
             },
         )?;
-        let group = self.objects.declared_unpack_group(self.context, format);
-        self.pass.set_bind_group(3, &group, &[unpack_offset]);
+        if let DeclaredUnpackBinding::Required(group) = &self.unpack {
+            self.pass.set_bind_group(3, group, &[unpack_offset]);
+        }
         let indices = BorrowedGeometry::Indexed {
             buffer: indices,
             format: super::super::mesh_arena::INDEX_FORMAT,
@@ -183,22 +200,48 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
             base_vertex: draw.base_vertex,
         };
         let layout = self.objects.declared_layout(format);
-        let buffers = [vertices, &instances.current];
+        let buffers: &[&Buffer] = match skin {
+            Some(skin) => &[vertices, &instances.current, skin],
+            None => &[vertices, &instances.current],
+        };
         let result = match indirect {
             Some((args, indirect_offset)) => pipeline.draw_indirect(
                 &mut self.pass,
                 layout,
-                &buffers,
+                buffers,
                 indices,
                 args,
                 indirect_offset,
             ),
             None => {
-                pipeline.draw_borrowed(&mut self.pass, layout, &buffers, indices, draw.instances)
+                pipeline.draw_borrowed(&mut self.pass, layout, buffers, indices, draw.instances)
             }
         };
         result?;
         self.pass.named = Named::default();
         Ok(())
+    }
+
+    fn declared_skin_stream<'b>(
+        &mut self,
+        skinned: bool,
+        instances: &'b Instances,
+    ) -> Result<Option<&'b Buffer>, worldrunner_render_program::error::ProgramError> {
+        if !skinned {
+            return Ok(None);
+        }
+        if self.context.previous_transforms() {
+            return Err(
+                worldrunner_render_program::error::ProgramError::UnsupportedState {
+                    what: "skinned geometry in a pass that writes object motion",
+                },
+            );
+        }
+        self.pass.named.instances = true;
+        instances.skin.as_ref().map(Some).ok_or(
+            worldrunner_render_program::error::ProgramError::UnsupportedState {
+                what: "a skinned declared draw has no skin stream",
+            },
+        )
     }
 }

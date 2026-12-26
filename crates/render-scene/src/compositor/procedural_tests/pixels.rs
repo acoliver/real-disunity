@@ -485,8 +485,20 @@ fn blend_linear_pixel(background: [f32; 3], color: [u8; 3], alpha: f32) -> [f32;
     })
 }
 
-fn encoded(pixel: [f32; 3]) -> [u8; 3] {
-    pixel.map(|channel| (linear_to_srgb(channel) * 255.0).round().clamp(0.0, 255.0) as u8)
+fn encoded(pixel: [f32; 3]) -> [f32; 3] {
+    pixel.map(|channel| (linear_to_srgb(channel) * 255.0).round().clamp(0.0, 255.0))
+}
+
+fn submit_line(frame: &mut WorldProceduralFrame, color: [u8; 4]) {
+    frame
+        .submit_lines(
+            &[
+                vertex(-1.0, 0.015_625, -0.8, [0.0; 2], color),
+                vertex(1.0, 0.015_625, -0.8, [0.0; 2], color),
+            ],
+            true,
+        )
+        .unwrap();
 }
 
 #[test]
@@ -514,15 +526,7 @@ fn grid_line_ring_and_soft_triangle_blend_in_insertion_order() {
     frame
         .submit(&plane(-0.8, grid_color, [0.0; 2], [1.0; 2]), grid_material)
         .unwrap();
-    frame
-        .submit_lines(
-            &[
-                vertex(-1.0, 0.015_625, -0.8, [0.0; 2], line_color),
-                vertex(1.0, 0.015_625, -0.8, [0.0; 2], line_color),
-            ],
-            true,
-        )
-        .unwrap();
+    submit_line(&mut frame, line_color);
     frame
         .submit(&plane(-0.8, ring_color, [0.0; 2], [1.0; 2]), ring_material)
         .unwrap();
@@ -553,7 +557,7 @@ fn grid_line_ring_and_soft_triangle_blend_in_insertion_order() {
     expected = blend_pixel(expected, soft_color[..3].try_into().unwrap(), 90.0 / 255.0);
     let pixel = at(&image, 32, 31);
     for (actual, expected) in pixel[..3].iter().zip(encoded(expected)) {
-        close(*actual, f32::from(expected), "insertion-order blend");
+        close(*actual, expected, "insertion-order blend");
     }
     let mut swapped_frame = WorldProceduralFrame::default();
     swapped_frame
@@ -562,15 +566,7 @@ fn grid_line_ring_and_soft_triangle_blend_in_insertion_order() {
     swapped_frame
         .submit(&plane(-0.8, ring_color, [0.0; 2], [1.0; 2]), ring_material)
         .unwrap();
-    swapped_frame
-        .submit_lines(
-            &[
-                vertex(-1.0, 0.015_625, -0.8, [0.0; 2], line_color),
-                vertex(1.0, 0.015_625, -0.8, [0.0; 2], line_color),
-            ],
-            true,
-        )
-        .unwrap();
+    submit_line(&mut swapped_frame, line_color);
     swapped_frame
         .submit(
             &plane(-0.8, soft_color, [0.0; 2], [1.0; 2]),
@@ -594,6 +590,6 @@ fn grid_line_ring_and_soft_triangle_blend_in_insertion_order() {
     swapped = blend_pixel(swapped, line_color[..3].try_into().unwrap(), 128.0 / 255.0);
     swapped = blend_pixel(swapped, soft_color[..3].try_into().unwrap(), 90.0 / 255.0);
     for (actual, expected) in swapped_pixel[..3].iter().zip(encoded(swapped)) {
-        close(*actual, f32::from(expected), "swapped-order blend");
+        close(*actual, expected, "swapped-order blend");
     }
 }

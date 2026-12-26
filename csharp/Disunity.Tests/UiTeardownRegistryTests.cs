@@ -77,7 +77,7 @@ internal static class UiTeardownRegistryTests
     private static void Check(string name, List<string> failures, Action scenario)
     {
         try { scenario(); Console.WriteLine($"CASE PASS: {name}"); }
-        catch (Exception error) { failures.Add($"{name}: {error.Message}"); Console.WriteLine($"CASE FAIL: {name}: {error.Message}"); }
+        catch (Exception error) { failures.Add($"{name}: {error.Message}"); Console.WriteLine($"CASE FAIL: {name}: {error}"); }
     }
 
     private static GameObject NewTracked(string name, Transform? parent = null, bool active = true)

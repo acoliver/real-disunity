@@ -1,6 +1,7 @@
 //! The base passes of a scene frame without shadows: the opaque pass, its velocity attachment and
 //! the celestial pass, with the declaration of the scene feature that draws in them.
 use crate::compositor::{FrameRenderer, SceneFeature, attachment, attachment_resource};
+use crate::draw::{GbufferFrame, SceneGpu};
 use worldrunner_render_post::{
     AttachmentLoad, AttachmentView, FeatureDeclaration, FrameError, PassDeclaration, PassEntry,
     PassSlot,
@@ -44,12 +45,17 @@ pub(crate) fn unshadowed(
         velocity,
         depth_mode,
     } = *scene;
+    let frame = renderer.gbuffer_frame(gpu, color.size(), None)?;
     let color_id = attachment_resource("scene color", color);
-    let depth_id = renderer.scene_depth_resource(depth);
+    let depth_id = renderer.route_depth_resource(depth, frame.depth.as_ref())?;
     let mut opaque = PassDeclaration::new(PassSlot::Opaque);
     opaque.color = Some(renderer.color_attachment(color_id, color));
     opaque.depth = Some(attachment(depth_id, depth, true));
-    if depth_mode == crate::renderer::depth::DepthMode::Reuse {
+    let uses_prepass_depth = frame
+        .depth
+        .as_ref()
+        .is_some_and(|source| source.texture() == depth.texture());
+    if depth_mode == crate::renderer::depth::DepthMode::Reuse || uses_prepass_depth {
         opaque.depth.as_mut().expect("scene depth").load = AttachmentLoad::Load;
     }
     let mut declaration = SceneFeature::declaration(pipelines);
@@ -66,26 +72,14 @@ pub(crate) fn unshadowed(
     if let Some(depth_write) = blend_depth_write {
         declare_blends(depth_write, &mut passes, &mut declaration, []);
     }
-    gpu.plan_celestial(
-        device,
-        color.size(),
-        &mut passes,
-        &mut views,
-        &mut declaration,
-    );
-    gpu.plan_gbuffer(
-        device,
-        color.size(),
-        &mut passes,
-        &mut views,
-        &mut declaration,
-    )?;
-    Ok(Base {
+    let mut base = Base {
         mesh_alpha: blend_depth_write.is_some(),
         declaration,
         passes,
         views,
-    })
+    };
+    plan_objects(gpu, device, &frame, &mut base)?;
+    Ok(base)
 }
 
 pub(super) fn declare_blends(
@@ -116,4 +110,26 @@ pub(super) fn declare_blends(
     pass.depth = Some(depth);
     passes.push(pass);
     declaration.passes.push(feature);
+}
+
+pub(super) fn plan_objects(
+    gpu: &SceneGpu,
+    device: &wgpu::Device,
+    frame: &GbufferFrame,
+    base: &mut Base,
+) -> Result<(), FrameError> {
+    gpu.plan_celestial(
+        device,
+        frame.size,
+        &mut base.passes,
+        &mut base.views,
+        &mut base.declaration,
+    );
+    gpu.plan_route(
+        device,
+        frame,
+        &mut base.passes,
+        &mut base.views,
+        &mut base.declaration,
+    )
 }

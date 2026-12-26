@@ -20,6 +20,7 @@ pub(crate) struct SceneFeature<'a> {
     /// without screen-space passes, so the early returns below never skip them.
     pub programs: Option<worldrunner_render_program::runtime::AdmittedPrograms>,
     pub contour: Option<crate::draw::ContourDraw>,
+    pub(crate) gbuffer_mode: crate::renderer::depth::DepthMode,
 }
 impl SceneFeature<'_> {
     pub fn declaration(pipelines: &crate::renderer::ScenePipelines) -> FeatureDeclaration {
@@ -34,19 +35,23 @@ const _: () = worldrunner_render_post::assert_send_sync::<SceneFeature<'static>>
 impl PreparedFeature for SceneFeature<'_> {
     fn prepare(
         &mut self,
-        _context: &mut worldrunner_render_post::PrepareContext<'_>,
+        context: &mut worldrunner_render_post::PrepareContext<'_>,
     ) -> Result<(), FrameError> {
         self.gpu.refuse_multisampled_route(self.pipelines.samples)?;
+        self.gbuffer_mode = self.gpu.prepare_frame_gbuffer(&self.pipelines, context)?;
         if let Some(lighting_inputs) = &self.lighting_inputs
             && self.gpu.has_deferred_lighting()
         {
             self.gpu
                 .prepare_deferred_lighting(
                     &self.pipelines,
-                    self.pipelines.color_format,
-                    self.pipelines.depth.format(),
-                    self.pipelines.samples,
+                    (
+                        self.pipelines.color_format,
+                        self.pipelines.depth.format(),
+                        self.pipelines.samples,
+                    ),
                     lighting_inputs,
+                    context,
                 )
                 .map_err(|error| FrameError::FeaturePreparation {
                     feature: "deferred lighting",
@@ -108,7 +113,7 @@ impl PreparedFeature for SceneFeature<'_> {
         if context.slot == PassSlot::DeferredGbuffer {
             return self
                 .gpu
-                .draw_gbuffer(pass, &self.pipelines)
+                .draw_gbuffer(pass, &self.pipelines, self.gbuffer_mode)
                 .map(drop)
                 .into();
         }
@@ -429,6 +434,14 @@ pub struct ColorDepth<'a> {
     pub depth: &'a AttachmentView,
 }
 
+impl ColorDepth<'_> {
+    pub(crate) fn samples(self, pipeline_samples: u32) -> u32 {
+        pipeline_samples
+            .max(self.color.texture().sample_count())
+            .max(self.depth.texture().sample_count())
+    }
+}
+
 fn prepare_scene_draw<'a, 'b>(
     renderer: &mut FrameRenderer,
     device: &wgpu::Device,
@@ -441,6 +454,8 @@ fn prepare_scene_draw<'a, 'b>(
     let ColorDepth { color, depth } = attachments;
     renderer.validate_taa_depth(depth)?;
     validate_effects(renderer, gpu, pipelines)?;
+    renderer.check_stock_route(gpu, color.size(), attachments.samples(pipelines.samples))?;
+    renderer.validate_route_depth(gpu, color.size(), encoder, depth)?;
     if let Some(screen) = &mut renderer.ssao {
         screen.receiver = None;
     }
@@ -455,8 +470,9 @@ fn prepare_scene_draw<'a, 'b>(
         offscreen,
     } = encode_player_work(gpu, encoder, renderer, pipelines, velocity.is_some())?;
     gpu.prepare_dynamic(encoder, pipelines)?;
-    gpu.prepare_gbuffer_groups(pipelines)?;
-    gpu.prepare_gbuffer(pipelines)?;
+    if !gpu.uses_frame_depth() {
+        gpu.prepare_gbuffer(pipelines, crate::renderer::depth::DepthMode::Independent)?;
+    }
     let frame = renderer.prepare_uniform(*frame)?;
     gpu.prepare_terrain_geometry(device, encoder, &frame, color.size())?;
     renderer.publish_game_terrain(gpu, &frame, color.size());
@@ -523,6 +539,7 @@ impl<'a> SceneDraw<'a, '_> {
             gpu: self.gpu,
             pipelines: Cow::Owned(self.pipelines),
             frame: self.frame,
+            gbuffer_mode: crate::renderer::depth::DepthMode::Independent,
         }
     }
 }

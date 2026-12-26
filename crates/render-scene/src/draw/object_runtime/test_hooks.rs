@@ -8,6 +8,14 @@ impl SceneGpu {
         self.objects.installed_programs()
     }
 
+    /// The depth modes the declared G-buffer pipelines were built for. A pipeline missing at the
+    /// draw is built there, so pixels alone do not show that the wrong mode was prepared.
+    pub(crate) fn declared_gbuffer_depth_modes_for_test(
+        &self,
+    ) -> std::collections::BTreeSet<crate::renderer::depth::DepthMode> {
+        self.objects.gbuffer_depth_modes()
+    }
+
     pub(crate) fn take_declared_indirect_draw_for_test() -> bool {
         super::record::take_declared_indirect_draw_for_test()
     }

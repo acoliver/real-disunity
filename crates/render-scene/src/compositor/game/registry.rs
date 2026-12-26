@@ -123,7 +123,9 @@ pub trait GameFeatureFactory: Send + Sync {
     fn build(&self, context: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError>;
 
     /// Builds the feature that adds the game's passes after the depth prepass
-    /// ([`GamePlace::AfterDepthPrepass`](worldrunner_render_post::GamePlace::AfterDepthPrepass)),
+    /// ([`GamePlace::AfterDepthPrepass`](worldrunner_render_post::GamePlace::AfterDepthPrepass))
+    /// and after the deferred G-buffer
+    /// ([`GamePlace::AfterDeferredGbuffer`](worldrunner_render_post::GamePlace::AfterDeferredGbuffer)),
     /// or `None`, the default, for a game that adds none.
     ///
     /// These passes complete the depth prefix that the depth pyramid, the occlusion metadata,
@@ -144,8 +146,10 @@ pub trait GameFeatureFactory: Send + Sync {
     /// snapshots (`context.snapshots`) are written after Opaque, so no pass of this feature can
     /// declare a read of them.
     ///
-    /// The feature plans nothing in a frame without a depth prepass (no SSAO, reflections or
-    /// depth fitting), where [`GameTargets::plan_pass`] refuses the place with
+    /// A shared deferred G-buffer and its game writer are planned into the depth prefix; private
+    /// deferred routes remain in the suffix. Their declarations and target views must agree across
+    /// the split frame. The feature plans nothing in a frame without a depth prepass (no SSAO,
+    /// reflections or depth fitting), where [`GameTargets::plan_pass`] refuses the place with
     /// `FrameError::MissingPass`; check the pass list for `PassSlot::DepthNormalPrepass` first.
     /// Whenever it plans no pass, the frame prepares, commits and finishes it as an ordinary
     /// feature without passes (a prefix encoded separately leaves it to the rest of the frame),
@@ -387,7 +391,11 @@ impl RouteHandle {
                     .colors()
                     .into_iter()
                     .find(|view| view.resource().name == name)
-                    .or_else(|| (depth_name == Some(name)).then(|| targets.depth()))
+                    .or_else(|| {
+                        targets
+                            .depth()
+                            .filter(|view| depth_name == Some(name) && view.resource().name == name)
+                    })
             })
         });
         Self { targets, view }
@@ -600,6 +608,20 @@ impl FrameRenderer {
             .store
             .as_ref()
             .map_or_else(Vec::new, |store| store.write_keys())
+    }
+
+    pub(crate) fn capture_borrowed_route_keys(
+        &mut self,
+    ) -> Result<Vec<worldrunner_render_gpu::submission::capture::WriteKey>, FrameError> {
+        let textures = self
+            .game
+            .store
+            .as_ref()
+            .map_or_else(Vec::new, |store| store.route_textures());
+        if textures.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.capture_texture_keys(&textures.iter().collect::<Vec<_>>())
     }
 
     /// The writes the game's passes after the depth prepass add to a capture's prefix: each

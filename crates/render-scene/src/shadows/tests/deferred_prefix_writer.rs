@@ -351,7 +351,7 @@ fn frame_pipeline(
     })
 }
 /// A cold depth-fitted scene whose route is registered before the game installs.
-struct Fixture {
+pub(super) struct Fixture {
     context: GpuContext,
     scene: ShadowedScene,
     scheduler: FrameRenderer,
@@ -360,11 +360,24 @@ struct Fixture {
 
 impl Fixture {
     fn new(writes: bool) -> Self {
+        Self::configured(writes, false)
+    }
+
+    pub(super) fn shared(writes: bool) -> Self {
+        Self::configured(writes, true)
+    }
+
+    fn configured(writes: bool, shared: bool) -> Self {
         let context = context();
         let mut scene = shadowed(&context, &declared_scene(), settings()).unwrap();
         let gpu = scene.scene_mut();
         gpu.set_game_material_programs(&programs(0)).unwrap();
-        gpu.set_deferred_route(Some(lit_route()));
+        let route = lit_route();
+        gpu.set_deferred_route(Some(if shared {
+            route.with_frame_depth()
+        } else {
+            route
+        }));
         let mut scheduler = FrameRenderer::new(context.device());
         gpu.register_deferred_route(&mut scheduler);
         scheduler.set_clear_color(FRAME_CLEAR).unwrap();
@@ -396,32 +409,37 @@ impl Fixture {
     }
 
     /// Draws one frame and reads back the route's target.
-    fn frame(&mut self, view: &SceneView, capture: bool) -> (Vec<[u8; 4]>, usize) {
+    pub(super) fn frame(&mut self, view: &SceneView, capture: bool) -> (Vec<[u8; 4]>, usize) {
+        self.frame_result(view, capture).unwrap()
+    }
+
+    pub(super) fn frame_result(
+        &mut self,
+        view: &SceneView,
+        capture: bool,
+    ) -> Result<(Vec<[u8; 4]>, usize), ShadowError> {
         let target = OffscreenTarget::new(self.context.device(), view.viewport()).unwrap();
-        self.scheduler
-            .encoding()
-            .render_depth_fitted(
-                &self.context,
-                view,
-                ColorDepth {
-                    color: &target.color_attachment(),
-                    depth: &target.depth_attachment(),
-                },
-                HostFrame {
-                    source_frame: None,
-                    same_frame_capture: capture,
-                    terms: &[],
-                },
-                &mut self.scene,
-            )
-            .unwrap();
+        self.scheduler.encoding().render_depth_fitted(
+            &self.context,
+            view,
+            ColorDepth {
+                color: &target.color_attachment(),
+                depth: &target.depth_attachment(),
+            },
+            HostFrame {
+                source_frame: None,
+                same_frame_capture: capture,
+                terms: &[],
+            },
+            &mut self.scene,
+        )?;
         let texture = self.scene.scene_mut().route_texture(TARGET).unwrap();
         let width = texture.width();
         assert_eq!(
             [width, texture.height()],
             [view.viewport().width, view.viewport().height]
         );
-        (read_rgba8(&self.context, &texture), width as usize)
+        Ok((read_rgba8(&self.context, &texture), width as usize))
     }
     fn output_frame(&mut self, view: &SceneView, capture: bool) -> Vec<[u8; 4]> {
         let mut target = OffscreenTarget::new(self.context.device(), view.viewport()).unwrap();
@@ -479,7 +497,7 @@ fn assert_half((texels, width): (Vec<[u8; 4]>, usize), written: Option<u32>, fra
     );
 }
 
-fn resized() -> SceneView {
+pub(super) fn resized() -> SceneView {
     SceneView::new(
         crate::CameraPose {
             eye_millimeters: [0, -4_000, 6_500],

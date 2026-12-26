@@ -100,6 +100,18 @@ impl ShadowedScene {
         scheduler: &mut crate::compositor::FrameRenderer,
     ) -> Result<FittedFrame, ShadowError> {
         scheduler.validate_scene_mesh_alpha(&self.gpu)?;
+        scheduler.check_fitted_route(
+            &self.gpu,
+            attachments.color.size(),
+            attachments.samples(self.pipelines.samples),
+        )?;
+        check_retained_depth_fallback(
+            self.gpu.uses_frame_depth(),
+            self.depth_fitting
+                .as_ref()
+                .and_then(|state| state.metadata.as_ref()),
+            attachments.color.size(),
+        )?;
         let mut state = self
             .depth_fitting
             .take()
@@ -121,6 +133,55 @@ impl ShadowedScene {
         result
     }
 
+    fn select_route_metadata(
+        &mut self,
+        context: &GpuContext,
+        attachments: ColorDepth<'_>,
+        source_frame: u64,
+        state: &mut SceneDepthFitting,
+        scheduler: &mut crate::compositor::FrameRenderer,
+    ) -> Result<crate::scene_metadata::SceneMetadata, ShadowError> {
+        let shared = self.gpu.uses_frame_depth();
+        if shared {
+            scheduler.check_fitted_route(
+                &self.gpu,
+                attachments.color.size(),
+                attachments.samples(self.pipelines.samples),
+            )?;
+        } else {
+            self.prepare_sdsm_producers(
+                context,
+                attachments.depth,
+                source_frame,
+                state,
+                scheduler,
+            )?;
+            self.gpu
+                .prepare_route_targets(context.device(), attachments.color.size())?;
+        }
+        let selected = state.select_metadata(context, scheduler, attachments.color.size())?;
+        if shared {
+            let checked = crate::draw::GbufferFrame::from_metadata(selected.size, &selected)?;
+            self.gpu
+                .prepare_shared_route_targets(context.device(), &checked)?;
+            let source = worldrunner_render_post::AttachmentView::new(
+                selected.depth_resource(),
+                &selected.depth,
+            )?;
+            scheduler.route_depth_resource(attachments.depth, Some(&source))?;
+            self.prepare_sdsm_producers(
+                context,
+                attachments.depth,
+                source_frame,
+                state,
+                scheduler,
+            )?;
+            // The producers install the receiver targets that the prefix and the suffix both list.
+            return state.select_metadata(context, scheduler, attachments.color.size());
+        }
+        Ok(selected)
+    }
+
     fn render_sdsm(
         &mut self,
         context: &GpuContext,
@@ -134,22 +195,12 @@ impl ShadowedScene {
             terms,
             scheduler,
         } = work;
-        self.prepare_sdsm_producers(context, attachments.depth, source_frame, state, scheduler)?;
-        self.gpu
-            .prepare_route_targets(context.device(), attachments.color.size())?;
-        let metadata = state.bind(context, scheduler, attachments.color.size())?;
+        let selected =
+            self.select_route_metadata(context, attachments, source_frame, state, scheduler)?;
+        let metadata = state.bind(context, selected)?;
         let frame = scheduler.prepare_uniform(FrameUniform::new(view, Some(&self.effects))?)?;
         let clip = view.clip_distances_meters();
-        let blend_depth = self
-            .gpu
-            .blended_receiver_depths(&frame, clip)
-            .map_or(Ok(DepthRange::EmptyDepth), |[near, far]| {
-                state
-                    .settings
-                    .range
-                    .fit(DepthRange::Receivers { near, far }, clip)
-            })
-            .map_err(SdsmError::from)?;
+        let blend_depth = blend_depth(&self.gpu, state, &frame, clip)?;
         let input = RenderInput {
             context,
             view,
@@ -232,7 +283,8 @@ impl ShadowedScene {
         let captured_keys = capture.keys().to_vec();
         let scheduler = capture.renderer();
         let scene_keys = self.gpu.capture_write_keys(input.context.device())?;
-        let mut suffix = scene_keys.clone();
+        let mut prefix = Self::capture_prefix_keys(scheduler, scene_keys.clone())?;
+        let mut suffix = scene_keys;
         suffix.push(self.gpu.instance_history_key());
         suffix.push(crate::compositor::publication::key(&self.refresh));
         suffix.extend(scheduler.capture_write_keys());
@@ -253,12 +305,15 @@ impl ShadowedScene {
         ])?);
         let gbuffer = self.gpu.gbuffer_textures();
         if !gbuffer.is_empty() {
-            suffix.extend(scheduler.capture_texture_keys(&gbuffer.iter().collect::<Vec<_>>())?);
+            let keys = scheduler.capture_texture_keys(&gbuffer.iter().collect::<Vec<_>>())?;
+            partition_route_keys(self.gpu.uses_frame_depth(), keys, &mut prefix, &mut suffix);
+            if self.gpu.uses_frame_depth() {
+                suffix.extend(scheduler.capture_borrowed_route_keys()?);
+            }
         }
         for term in input.terms {
             suffix.extend(scheduler.capture_texture_keys(&term.textures())?);
         }
-        let prefix = Self::capture_prefix_keys(scheduler, scene_keys)?;
         let metadata = Self::capture_metadata_keys(input, scheduler)?;
         let scene_depth = scheduler.capture_texture_keys(&[input.attachments.depth.texture()])?[0];
         Ok(capture_writes(prefix, suffix, metadata, scene_depth, key).map_err(SdsmError::from)?)
@@ -540,14 +595,13 @@ impl SceneDepthFitting {
         }
         self.last_time = time;
     }
-    fn bind(
+    // An HDR frame configured with depth fitting owns this prepass and pairs its depth with Opaque. Only a frame without screen-space metadata leaves fitting to draw its own.
+    fn select_metadata(
         &mut self,
         context: &GpuContext,
         scheduler: &crate::compositor::FrameRenderer,
         size: [u32; 2],
     ) -> Result<crate::scene_metadata::SceneMetadata, ShadowError> {
-        // An HDR frame configured with depth fitting owns this prepass and pairs its depth with
-        // Opaque. Only a frame without screen-space metadata leaves fitting to draw its own.
         if scheduler.ssao.is_none()
             && self
                 .metadata
@@ -560,12 +614,19 @@ impl SceneDepthFitting {
                 crate::ssr::neutral_ao(),
             )?);
         }
-        let metadata = scheduler
+        Ok(scheduler
             .ssao
             .as_ref()
             .or(self.metadata.as_ref())
             .expect("metadata installed")
-            .clone();
+            .clone())
+    }
+
+    fn bind(
+        &mut self,
+        context: &GpuContext,
+        metadata: crate::scene_metadata::SceneMetadata,
+    ) -> Result<crate::scene_metadata::SceneMetadata, ShadowError> {
         let depth = FrameProduct::linear_depth(0).attachment(metadata.passes.depth_levels()[0])?;
         let normals = FrameProduct::normals().attachment(&metadata.normals)?;
         if let Some(fitting) = &mut self.fitting {
@@ -595,6 +656,35 @@ impl SceneDepthFitting {
         Ok(metadata)
     }
 }
+
+fn check_retained_depth_fallback(
+    uses_frame_depth: bool,
+    metadata: Option<&crate::scene_metadata::SceneMetadata>,
+    size: [u32; 2],
+) -> Result<(), ShadowError> {
+    if uses_frame_depth && let Some(source) = metadata.filter(|source| source.size == size) {
+        crate::draw::GbufferFrame::from_metadata(source.size, source)?;
+    }
+    Ok(())
+}
+
+fn blend_depth(
+    gpu: &crate::draw::SceneGpu,
+    state: &SceneDepthFitting,
+    frame: &FrameUniform,
+    clip: [f32; 2],
+) -> Result<DepthRange, ShadowError> {
+    let range = gpu
+        .blended_receiver_depths(frame, clip)
+        .map_or(Ok(DepthRange::EmptyDepth), |[near, far]| {
+            state
+                .settings
+                .range
+                .fit(DepthRange::Receivers { near, far }, clip)
+        })
+        .map_err(SdsmError::from)?;
+    Ok(range)
+}
 fn capture_error<E>(
     error: worldrunner_render_gpu::submission::capture::CaptureError<E>,
 ) -> ShadowError
@@ -623,6 +713,19 @@ fn drain_capture(context: &GpuContext) -> Result<(), ShadowError> {
         .submission()
         .drain_captures(context.device())
         .map_err(capture_error)
+}
+
+fn partition_route_keys(
+    shared: bool,
+    keys: Vec<worldrunner_render_gpu::submission::capture::WriteKey>,
+    prefix: &mut Vec<worldrunner_render_gpu::submission::capture::WriteKey>,
+    suffix: &mut Vec<worldrunner_render_gpu::submission::capture::WriteKey>,
+) {
+    if shared {
+        prefix.extend(keys);
+    } else {
+        suffix.extend(keys);
+    }
 }
 
 fn capture_writes(

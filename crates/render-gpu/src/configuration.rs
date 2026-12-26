@@ -251,6 +251,10 @@ impl AllocationSet {
     pub fn validate(&self, limits: &wgpu::Limits) -> Result<u64, &'static str> {
         total([self], limits)
     }
+    /// Returns the device-resident portion of a validated allocation inventory.
+    pub fn gpu_bytes(&self, limits: &wgpu::Limits) -> Result<u64, &'static str> {
+        gpu_total([self], limits)
+    }
 }
 fn add(a: u64, b: u64) -> Result<u64, &'static str> {
     a.checked_add(b).ok_or("allocation byte overflow")

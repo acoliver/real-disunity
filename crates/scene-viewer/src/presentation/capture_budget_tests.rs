@@ -1,4 +1,167 @@
 #[test]
+fn startup_admission_separates_full_presentation_budget_from_gpu_capacity() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    for timing in [false, true] {
+        let context = startup_context(timing);
+        assert_startup_modes(&context, timing);
+    }
+}
+
+fn startup_context(timing: bool) -> worldrunner_render_scene::device::GpuContext {
+    if timing {
+        worldrunner_render_scene::device::GpuContext::shared_for_test_with_features(
+            wgpu::Features::TIMESTAMP_QUERY,
+        )
+        .unwrap()
+    } else {
+        worldrunner_render_scene::device::GpuContext::shared_for_test().unwrap()
+    }
+}
+
+fn assert_startup_modes(context: &worldrunner_render_scene::device::GpuContext, timing: bool) {
+    let gpu = if timing { 357_176 } else { 13_056 };
+    let live: u64 = if timing { 344_888 } else { 768 };
+    for recipes in [false, true] {
+        let full = gpu + 7_168 + if recipes { 256 * 1024 * 1024 } else { 0 };
+        let policy = startup_policy(recipes, full);
+        let extents = tiny_extents([16, 16]);
+        for (capacity, cap, expected) in [
+            (gpu - 1, full, StartupOutcome::Memory(gpu, gpu - 1)),
+            (gpu, full, StartupOutcome::Success),
+            (full - 1, full, StartupOutcome::Success),
+            (full, full, StartupOutcome::Success),
+            (u64::MAX, full - 1, StartupOutcome::Budget(full, full - 1)),
+            (gpu - 1, full - 1, StartupOutcome::Budget(full, full - 1)),
+        ] {
+            assert_startup_attempt(
+                context,
+                &policy,
+                StartupCase {
+                    extents,
+                    full,
+                    live,
+                    capacity,
+                    cap,
+                    expected,
+                },
+            );
+        }
+    }
+}
+
+fn startup_policy(recipes: bool, cap: u64) -> PresentationPolicy {
+    PresentationPolicy {
+        presentation_cap_bytes: Some(cap),
+        recipes,
+        game: crate::GameRendering::default(),
+        receiver_gradients:
+            worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
+        capture_pool: crate::CapturePoolPolicy::default(),
+    }
+}
+
+enum StartupOutcome {
+    Success,
+    Memory(u64, u64),
+    Budget(u64, u64),
+}
+
+struct StartupCase {
+    extents: Extents,
+    full: u64,
+    live: u64,
+    capacity: u64,
+    cap: u64,
+    expected: StartupOutcome,
+}
+
+fn assert_startup_attempt(
+    context: &worldrunner_render_scene::device::GpuContext,
+    policy: &PresentationPolicy,
+    case: StartupCase,
+) {
+    let StartupCase {
+        extents,
+        full,
+        live,
+        capacity,
+        cap,
+        expected,
+    } = case;
+    let census = context.submission().census();
+    let baseline = census.snapshot();
+    assert_eq!(baseline.total(), 0);
+    census.set_capacity(capacity);
+    let mut attempt = policy.clone();
+    attempt.presentation_cap_bytes = Some(cap);
+    let result = Presentation::new(
+        context,
+        COLOR,
+        [extents.render, extents.surface],
+        crate::tests::CLAMP,
+        None,
+        &attempt,
+    );
+    match expected {
+        StartupOutcome::Success => assert_startup_success(context, result, extents, full, live),
+        other => assert_startup_failure(result, other),
+    }
+    assert_eq!(census.snapshot(), baseline);
+    assert_eq!(census.free(), Some(capacity));
+}
+
+fn assert_startup_success(
+    context: &worldrunner_render_scene::device::GpuContext,
+    result: Result<Presentation, crate::ViewerError>,
+    extents: Extents,
+    full: u64,
+    live: u64,
+) {
+    let presentation = result.unwrap();
+    let census = context.submission().census();
+    assert_eq!(presentation.capture_size, extents.surface);
+    assert_eq!(presentation.scheduler.generation(), 0);
+    assert_eq!(
+        presentation
+            .scheduler
+            .resident_bytes(&context.device().limits()),
+        Ok(full)
+    );
+    assert_eq!(census.snapshot().total(), u128::from(live));
+    drop(presentation);
+}
+
+fn assert_startup_failure(
+    result: Result<Presentation, crate::ViewerError>,
+    expected: StartupOutcome,
+) {
+    use worldrunner_render_gpu::{
+        census::{MemoryRefusal, ResourceClass},
+        configuration::ConfigurationError,
+    };
+    match (result, expected) {
+        (
+            Err(crate::ViewerError::Configuration(ConfigurationError::Budget { required, budget })),
+            StartupOutcome::Budget(expected_required, expected_budget),
+        ) => assert_eq!((required, budget), (expected_required, expected_budget)),
+        (
+            Err(crate::ViewerError::Configuration(ConfigurationError::Memory(refusal))),
+            StartupOutcome::Memory(bytes, free),
+        ) => assert_eq!(
+            refusal,
+            MemoryRefusal {
+                owner: "renderer generation".into(),
+                class: ResourceClass::RenderTarget,
+                bytes,
+                free,
+                cause: None,
+            }
+        ),
+        _ => panic!("unexpected startup result"),
+    }
+}
+
+#[test]
 fn hdr_without_recipes_has_only_ordinary_capture_inventory() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let context = worldrunner_render_scene::device::GpuContext::shared_for_test().unwrap();

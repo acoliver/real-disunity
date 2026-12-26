@@ -582,15 +582,17 @@ impl ConfiguredFrameRenderer {
             .map_err(ConfigurationError::Allocation)?;
         let timing = settings.timing_ring(context.device().features());
         let limits = context.device().limits();
-        let required = if let Some(ring) = &timing {
-            let mut startup = allocations.clone();
+        let mut startup = allocations.clone();
+        if let Some(ring) = &timing {
             startup.extend(ring.clone());
-            startup.validate(&limits)
-        } else {
-            allocations.validate(&limits)
         }
-        .map_err(ConfigurationError::Invalid)?;
+        let required = startup
+            .validate(&limits)
+            .map_err(ConfigurationError::Invalid)?;
         budget.resolve::<PostError>(required)?;
+        let device_required = startup
+            .gpu_bytes(&limits)
+            .map_err(ConfigurationError::Invalid)?;
         let _guard = context.submission().try_replacement()?;
         context
             .submission()
@@ -598,7 +600,7 @@ impl ConfiguredFrameRenderer {
             .admits(
                 worldrunner_render_gpu::census::ResourceClass::RenderTarget,
                 "renderer generation",
-                required,
+                device_required,
             )
             .map_err(ConfigurationError::Memory)?;
         let renderer = allocate(&settings);

@@ -436,10 +436,13 @@ Each scene-viewer device creation prints one startup line to stderr with the cen
 
 `ViewerOptions::presentation_cap_bytes` also limits what one host's presentation may hold. `None` means `DEFAULT_PRESENTATION_CAP_BYTES`, 1 GiB, and zero is refused. The cap counts frame targets, the capture pool, the scene's textures, meshes, skin palette and specular cubes, the temporary storage for preparing environment maps, appended and replaced resources, and older generations until they retire. Shadow maps and storage owned by other users of the device are outside it. A refusal is `ViewerError::Configuration(ConfigurationError::Budget { required, budget })`. The device check runs as well, and either limit can refuse.
 
-Desktop and windowless retained hosts reserve the configured capture-recipe pool in
-the initial inventory, reducing the headroom available to renderer targets even
-when no capture is requested. This host-wide pool is counted once across renderer
-generations. Admitting a recipe reserves storage without replacing targets.
+At startup the viewer checks the presentation cap first. CPU copies of capture
+images, the padded CPU readback and the capture-recipe pool count only toward
+that cap. The GPU staging buffers count toward both the cap and device capacity.
+
+Desktop and windowless retained hosts reserve the configured capture-recipe pool
+even when no capture is requested. The cap counts this host-wide pool once across
+renderer generations. Admitting a recipe reserves storage without replacing targets.
 Executing accumulated recipes can replace targets for their raster footprint or
 RCAS selection; restoring ordinary presentation uses the same admission policy.
 Ordinary desktop presentation does not reserve that pool. Attachment

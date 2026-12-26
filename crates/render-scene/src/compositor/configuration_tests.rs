@@ -1,3 +1,102 @@
+#[test]
+fn startup_admission_counts_only_gpu_bytes_after_budget_validation() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let mut settings =
+        RendererConfiguration::new([8, 8], wgpu::TextureFormat::Rgba8UnormSrgb, ToneMap::Clamp);
+    settings.additional.cpu("host capture", 7_168);
+    settings
+        .additional
+        .shared_cpu("host pool", 256 * 1024 * 1024);
+    let mut staging = AllocationSet::default();
+    staging.readback("startup staging", [16, 16], 4, 3);
+    settings.additional.extend(staging.counted_at_creation());
+    let required = settings
+        .allocations()
+        .validate(&context.device().limits())
+        .unwrap();
+    assert_eq!(required, 256 * 1024 * 1024 + 20_224);
+    let gpu = 13_056;
+    let census = context.submission().census();
+    let baseline = census.snapshot();
+    assert_short_device_is_typed_and_releases(&context, &settings, required, gpu, &baseline);
+
+    census.set_capacity(gpu);
+    let renderer = ConfiguredFrameRenderer::new_with(
+        &context,
+        settings.clone(),
+        AllocationBudget(required),
+        None,
+        |settings| allocate(&context, settings, Carried::default()),
+    )
+    .unwrap();
+    assert_eq!(census.snapshot().total(), 768);
+    assert_eq!(
+        renderer.state.resident_bytes(&context.device().limits()),
+        Ok(required)
+    );
+    drop(renderer);
+    assert_eq!(census.snapshot(), baseline);
+    assert_budget_failure_precedes_device_failure(&context, settings, required, gpu, &baseline);
+}
+
+fn assert_short_device_is_typed_and_releases(
+    context: &GpuContext,
+    settings: &RendererConfiguration,
+    required: u64,
+    gpu: u64,
+    baseline: &worldrunner_render_gpu::census::CensusSnapshot,
+) {
+    use worldrunner_render_gpu::census::{MemoryRefusal, ResourceClass};
+    let census = context.submission().census();
+    census.set_capacity(gpu - 1);
+    let result = ConfiguredFrameRenderer::new_with(
+        context,
+        settings.clone(),
+        AllocationBudget(required),
+        None,
+        |_| panic!("device preflight must precede allocation"),
+    );
+    assert_eq!(
+        result.err(),
+        Some(ConfigurationError::Memory(MemoryRefusal {
+            owner: "renderer generation".into(),
+            class: ResourceClass::RenderTarget,
+            bytes: gpu,
+            free: gpu - 1,
+            cause: None,
+        }))
+    );
+    assert_eq!(&census.snapshot(), baseline);
+}
+
+fn assert_budget_failure_precedes_device_failure(
+    context: &GpuContext,
+    settings: RendererConfiguration,
+    required: u64,
+    gpu: u64,
+    baseline: &worldrunner_render_gpu::census::CensusSnapshot,
+) {
+    let census = context.submission().census();
+    let short_budget = required - 1;
+    census.set_capacity(gpu - 1);
+    let result = ConfiguredFrameRenderer::new_with(
+        context,
+        settings,
+        AllocationBudget(short_budget),
+        None,
+        |_| panic!("budget preflight must precede device admission"),
+    );
+    assert_eq!(
+        result.err(),
+        Some(ConfigurationError::Budget {
+            required,
+            budget: short_budget,
+        })
+    );
+    assert_eq!(&census.snapshot(), baseline);
+}
+
 fn uploaded_reflection_maps(
     context: &GpuContext,
 ) -> crate::sky::preparation::PreparedEnvironmentMaps {

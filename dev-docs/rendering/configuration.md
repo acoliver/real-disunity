@@ -28,10 +28,12 @@ Custom compositions can use `Configuration<T>` with a builder that includes thei
 The viewer uses this transaction for attachment resize and retained settings changes.
 `RendererConfiguration::allocations_with_history` describes the complete allocation set,
 including retained exposure storage after effects are disabled or a recipe is restored.
-The viewer admits the set through its memory census, which tracks live and reserved device
-allocations and refuses a replacement before it is published. That capacity is device-derived.
-`ViewerOptions::presentation_cap_bytes` separately limits the presentation scheduler's own total,
-1 GiB when unset. A resource edit reserves against that cap, and its upload checks the device. `scene-viewer::plan_presentation` uses the
+At startup and replacement the viewer first checks the full plan against
+`ViewerOptions::presentation_cap_bytes`, which defaults to 1 GiB. The device memory census
+checks the GPU portion against available device capacity. GPU readback slots count toward
+both limits, even when their owner records them in the census only at creation. The padded
+CPU read and completed images count only toward the cap.
+A resource edit reserves against that cap, and its upload checks the device. `scene-viewer::plan_presentation` uses the
 same descriptors and capture reservations without constructing a device; recipe plans use
 the recipe's raster extent and native RCAS selection. `PresentationPlanning` also carries
 the retained effect-history state exposed by `ConfiguredFrameRenderer::has_effect_history`.
@@ -40,8 +42,8 @@ Retained desktop and windowless hosts include `ViewerOptions::capture_pool` in t
 inventory, defaulting to a fixed 256 MiB. `CapturePoolPolicy::Derived` evaluates the largest
 declared recipe once at host creation, at the policy's nonzero `max_extent`, using initial
 frame samples and AO format. It retains its own checked headroom, granularity and optional
-cap rule. This policy describes the host capture pool; the census counts the complete frame
-configuration allocation set once.
+cap rule. The pool uses host memory, so it reduces the available presentation budget
+without consuming device capacity.
 Capacity stays constant across resize, effect reconfiguration and capture raster
 overrides. The inventory uses `AllocationSet::shared_cpu` with the same descriptor
 across replacements, counting the host pool once even after GPU retirement.

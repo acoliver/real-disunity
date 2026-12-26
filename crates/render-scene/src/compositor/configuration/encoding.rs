@@ -32,6 +32,13 @@ impl FrameRenderer {
     }
 }
 impl ConfiguredFrameRenderer {
+    pub fn game_submitted(
+        &self,
+        submission: super::super::GameSubmission,
+    ) -> super::super::GameReturns {
+        self.state.current().game_submitted(submission)
+    }
+
     /// Replays opaque terms with this frame's AO and environment bindings.
     pub fn encode_term_capture(
         &self,

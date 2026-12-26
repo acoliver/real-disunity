@@ -4,6 +4,7 @@
 //! driver update mutates stays in [`super::RetainedHost`]; a value both sides need has a main-side
 //! original and a copy that [`super::RetainedHost::stage_render`] writes here once per update.
 
+use super::game_facts::GameFacts;
 use super::readiness::{Preparation, Publication, QueuedUpdate, Readiness};
 use super::replacement::Replacement;
 use super::{
@@ -188,6 +189,7 @@ pub(crate) struct RenderReturns {
     captures_waiting: usize,
     submitted_sample: Option<u64>,
     capture_pool: u64,
+    game_facts: GameFacts,
 }
 
 impl StagedInputs {
@@ -270,9 +272,22 @@ pub(crate) struct RenderHost {
     pub(crate) ui_targets: Vec<worldrunner_render_scene::simulation::UiTarget>,
     /// Staged copy of `ViewerOptions::gpu_timing`, which main owns.
     pub(crate) gpu_timing_requested: bool,
+    /// Facts of submitted frames that main does not have yet.
+    pub(crate) game_facts: GameFacts,
 }
 
 impl RenderHost {
+    pub(crate) fn accept_game_returns(
+        &mut self,
+        returns: worldrunner_render_scene::compositor::GameReturns,
+    ) -> Option<Box<dyn std::any::Any + Send>> {
+        self.game_facts.apply(GameFacts {
+            latest: returns.facts,
+            current: true,
+        });
+        returns.record
+    }
+
     pub(super) fn new(
         capture_pool: u64,
         options: &crate::ViewerOptions,
@@ -303,6 +318,7 @@ impl RenderHost {
             ui_layers: None,
             ui_targets: Vec::new(),
             gpu_timing_requested,
+            game_facts: GameFacts::default(),
         }
     }
 }
@@ -387,6 +403,7 @@ impl RenderHost {
             captures_waiting: self.captures.waiting.len(),
             submitted_sample: self.captures.submitted_sample.take(),
             capture_pool: self.capture_pool,
+            game_facts: self.game_facts.take_returned(),
         }
     }
 
@@ -419,12 +436,18 @@ impl RenderHost {
     /// Publishes the queue front only after its renderer update succeeded.
     pub(crate) fn publish_front(&mut self) {
         let front = self.readiness.publish_front();
+        assert!(
+            front.game.is_none(),
+            "generation {} has an undelivered game edit",
+            front.generation
+        );
         self.push_effect(MainEffect::Published(Publication::of(&self.readiness)));
         match front.update {
             QueuedUpdate::Edit(update) => self.push_effect(MainEffect::PublishEdit {
                 update,
                 pick_tables: front.pick_tables,
             }),
+            QueuedUpdate::GameOnly => {}
             QueuedUpdate::ReplaceScene(candidate) => {
                 self.install_replacement(
                     candidate,
@@ -437,6 +460,7 @@ impl RenderHost {
     /// Switches the renderer's side of a whole-scene replacement; main commits its side from the
     /// queued effect.
     fn install_replacement(&mut self, replacement: Replacement, scene: Arc<RenderScene>) {
+        self.game_facts = GameFacts::default();
         let camera = replacement.camera;
         self.staged.shadows = replacement.frame.shadows;
         self.capture_pool = replacement.capture_pool;
@@ -570,6 +594,7 @@ impl super::RetainedHost {
             captures_waiting,
             submitted_sample,
             capture_pool,
+            game_facts,
         } = returns;
         self.capture_pool = capture_pool;
         self.capture_counts.waiting = captures_waiting;
@@ -583,6 +608,7 @@ impl super::RetainedHost {
                     self.picking.publish(update, pick_tables);
                 }
                 MainEffect::InstallReplacement { replacement, scene } => {
+                    self.game_facts = GameFacts::default();
                     self.rebase_queued();
                     self.install_replacement(replacement, &scene);
                 }
@@ -615,6 +641,7 @@ impl super::RetainedHost {
                 } => self.restore_settings(scene, decal_ids, camera),
             }
         }
+        self.game_facts.apply(game_facts);
         self.drawable_events.append(&mut drawable);
         self.replacement_events.append(&mut replacements);
         let light_request = self.changed_inputs.light_diagnostics.is_some();

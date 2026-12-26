@@ -335,6 +335,9 @@ impl Renderer {
         dispatch: HostDispatch<'_>,
     ) -> Result<FrameOutput, ViewerError> {
         let execution::AdmittedFrame { admission, output } = admitted;
+        if let Some(host) = host.as_deref_mut() {
+            host.game_facts.current = false;
+        }
         let _ = &dispatch;
         self.prepare_admitted_scene(view, admission.slot(), host.as_deref())?;
         let (shape, frame) = output.into_parts();

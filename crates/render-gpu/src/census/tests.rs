@@ -1,5 +1,127 @@
 use super::*;
 
+#[test]
+fn admitted_buffer_creation_holds_charge_through_device_handoff() {
+    let gpu = crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
+        .unwrap();
+    let census = MemoryCensus::new();
+    census.set_capacity(64);
+    let buffer = census
+        .create_admitted_buffer(&gpu.device, "admitted", ResourceClass::Mesh, 64, || {
+            let refused = census
+                .reserve(ResourceClass::Texture, "peer", 1)
+                .unwrap_err();
+            assert_eq!((refused.bytes, refused.free), (1, 0));
+            assert_eq!(refused.owner, "peer");
+            assert_eq!(refused.class, ResourceClass::Texture);
+            assert!(refused.cause.is_none());
+            assert_eq!(census.snapshot().total(), 0);
+            gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("admitted"),
+                size: 64,
+                usage: wgpu::BufferUsages::VERTEX,
+                mapped_at_creation: false,
+            })
+        })
+        .unwrap();
+    let entry = buffer.entry();
+    assert_eq!(entry.class(), ResourceClass::Mesh);
+    assert_eq!(entry.bytes(), 64);
+    assert_eq!(census.snapshot().owners(), &[("admitted".to_owned(), 64)]);
+    drop(buffer);
+    assert_eq!(census.free(), Some(64));
+}
+
+#[test]
+fn direct_buffer_admission_covers_exact_fit_and_zero_size() {
+    let gpu = crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
+        .unwrap();
+    let census = MemoryCensus::new();
+    census.set_capacity(4);
+    let invalid = wgpu::BufferDescriptor {
+        label: Some("exact-fit"),
+        size: 4,
+        usage: wgpu::BufferUsages::empty(),
+        mapped_at_creation: false,
+    };
+    let refusal = census
+        .create_buffer(&gpu.device, "exact-fit", ResourceClass::Mesh, &invalid)
+        .unwrap_err();
+    assert!(matches!(
+        refusal.cause,
+        Some(crate::configuration::DriverAllocationError::Validation(_))
+    ));
+    assert_eq!(census.free(), Some(4));
+    assert_eq!(census.snapshot(), CensusSnapshot::default());
+    let full = census
+        .create_buffer(
+            &gpu.device,
+            "exact-fit",
+            ResourceClass::Mesh,
+            &wgpu::BufferDescriptor {
+                usage: wgpu::BufferUsages::VERTEX,
+                ..invalid
+            },
+        )
+        .unwrap();
+    assert_eq!(census.free(), Some(0));
+    let empty = census
+        .create_buffer_init(
+            &gpu.device,
+            "empty",
+            ResourceClass::Uniform,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("empty"),
+                contents: &[],
+                usage: wgpu::BufferUsages::UNIFORM,
+            },
+        )
+        .unwrap();
+    assert_eq!(empty.size(), 0);
+    assert_eq!(census.free(), Some(0));
+    drop(full);
+    assert_eq!(census.snapshot().get(ResourceClass::Uniform), 0);
+    assert_eq!(census.free(), Some(4));
+}
+
+#[test]
+fn init_admission_uses_padded_size_and_retry_releases_the_charge() {
+    let gpu = crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
+        .unwrap();
+    let census = MemoryCensus::new();
+    census.set_capacity(4);
+    let peer = census.reserve(ResourceClass::Mesh, "peer", 1).unwrap();
+    let descriptor = wgpu::util::BufferInitDescriptor {
+        label: Some("unaligned-init"),
+        contents: &[1, 2, 3],
+        usage: wgpu::BufferUsages::UNIFORM,
+    };
+    let refused = census
+        .create_buffer_init(
+            &gpu.device,
+            "unaligned",
+            ResourceClass::Uniform,
+            &descriptor,
+        )
+        .unwrap_err();
+    assert_eq!((refused.bytes, refused.free), (4, 3));
+    assert_eq!(census.snapshot().total(), 0);
+    drop(peer);
+    let made = census
+        .create_buffer_init(
+            &gpu.device,
+            "unaligned",
+            ResourceClass::Uniform,
+            &descriptor,
+        )
+        .unwrap();
+    assert_eq!(made.size(), 4);
+    assert_eq!(made.entry().bytes(), 4);
+    assert_eq!(census.free(), Some(0));
+    drop(made);
+    assert_eq!(census.free(), Some(4));
+}
+
 fn descriptor(
     size: [u32; 3],
     format: wgpu::TextureFormat,

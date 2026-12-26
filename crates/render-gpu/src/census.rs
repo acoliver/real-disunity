@@ -151,10 +151,10 @@ impl MemoryCensus {
         CensusSnapshot { classes, owners }
     }
 
-    /// Creates a buffer for `owner` once its size is admitted, and counts it under `class`.
+    /// Creates a buffer for `owner` while its full size remains admitted through device creation.
     ///
     /// # Errors
-    /// [`MemoryRefusal`](crate::census::MemoryRefusal) when it does not fit; nothing is created.
+    /// [`MemoryRefusal`](crate::census::MemoryRefusal) when it does not fit or the device rejects it.
     pub fn create_buffer(
         &self,
         device: &wgpu::Device,
@@ -162,27 +162,18 @@ impl MemoryCensus {
         class: ResourceClass,
         descriptor: &wgpu::BufferDescriptor<'_>,
     ) -> Result<Tracked<wgpu::Buffer>, crate::census::MemoryRefusal> {
-        self.admit_bytes(class, owner, descriptor.size)?;
-        let scope = crate::configuration::AllocationScope::new(device);
-        let buffer = device.create_buffer(descriptor);
-        let entry = self.count_named(class, owner, buffer.size());
-        scope
-            .finish()
-            .map_err(|error| crate::census::MemoryRefusal {
-                owner: owner.to_owned(),
-                class,
-                bytes: descriptor.size,
-                free: self.free().unwrap_or(0),
-                cause: Some(error),
-            })?;
-        Ok(Tracked::new(buffer, entry))
+        self.create_admitted_buffer(device, owner, class, descriptor.size, || {
+            device.create_buffer(descriptor)
+        })
     }
 
-    /// Creates an initialised buffer for `owner` once its contents are admitted, and counts it
-    /// under `class`.
+    /// Creates an initialised buffer while its padded backing size remains admitted.
+    ///
+    /// Nonempty contents are padded to [`wgpu::COPY_BUFFER_ALIGNMENT`], as wgpu does when
+    /// creating the buffer. Empty contents keep a zero-sized allocation.
     ///
     /// # Errors
-    /// [`MemoryRefusal`](crate::census::MemoryRefusal) when it does not fit; nothing is created.
+    /// [`MemoryRefusal`](crate::census::MemoryRefusal) when it does not fit or the device rejects it.
     pub fn create_buffer_init(
         &self,
         device: &wgpu::Device,
@@ -191,19 +182,24 @@ impl MemoryCensus {
         descriptor: &wgpu::util::BufferInitDescriptor<'_>,
     ) -> Result<Tracked<wgpu::Buffer>, crate::census::MemoryRefusal> {
         use wgpu::util::DeviceExt;
-        self.admit_bytes(class, owner, descriptor.contents.len() as u64)?;
-        let scope = crate::configuration::AllocationScope::new(device);
-        let buffer = device.create_buffer_init(descriptor);
-        let entry = self.count_named(class, owner, buffer.size());
-        scope
-            .finish()
-            .map_err(|error| crate::census::MemoryRefusal {
-                owner: owner.to_owned(),
-                class,
-                bytes: descriptor.contents.len() as u64,
-                free: self.free().unwrap_or(0),
-                cause: Some(error),
-            })?;
+        let bytes =
+            (descriptor.contents.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
+        self.create_admitted_buffer(device, owner, class, bytes, || {
+            device.create_buffer_init(descriptor)
+        })
+    }
+
+    fn create_admitted_buffer(
+        &self,
+        device: &wgpu::Device,
+        owner: &str,
+        class: ResourceClass,
+        bytes: u64,
+        create: impl FnOnce() -> wgpu::Buffer,
+    ) -> Result<Tracked<wgpu::Buffer>, crate::census::MemoryRefusal> {
+        let reservation = self.reserve(class, owner, bytes)?;
+        let buffer = scoped_create(self, device, owner, class, bytes, create)?;
+        let entry = reservation.count(buffer.size())?;
         Ok(Tracked::new(buffer, entry))
     }
 

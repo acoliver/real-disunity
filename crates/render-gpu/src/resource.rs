@@ -186,4 +186,60 @@ mod census_tests {
         assert!(matches!(refused, Err(MemoryRefusal { .. })));
         assert_eq!(census.snapshot().total(), 0);
     }
+
+    #[test]
+    fn upload_buffer_admits_backing_bytes_beside_another_owners_reservation() {
+        let gpu =
+            crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
+                .unwrap();
+        let census = MemoryCensus::new();
+        census.set_capacity(15);
+        let peer = census.track_owned(ResourceClass::Mesh, "peer live", 7);
+        let reservation = census
+            .reserve(ResourceClass::Staging, "peer reservation", 1)
+            .unwrap();
+        let bytes = [1, 2, 3, 4, 5];
+
+        let refusal = upload_buffer(
+            &gpu.device,
+            &census,
+            "caller upload",
+            wgpu::BufferUsages::UNIFORM,
+            &bytes,
+        )
+        .unwrap_err();
+        assert_eq!(refusal.owner, "caller upload");
+        assert_eq!(refusal.class, ResourceClass::Uniform);
+        assert_eq!(refusal.bytes, 8);
+        assert_eq!(refusal.free, 7);
+        assert!(refusal.cause.is_none());
+        assert_eq!(census.snapshot().total(), 7);
+        assert_eq!(census.snapshot().get(ResourceClass::Uniform), 0);
+        assert_eq!(census.free(), Some(7));
+        assert_eq!(reservation.owner(), "peer reservation");
+        assert_eq!(reservation.bytes(), 1);
+
+        drop(reservation);
+        assert_eq!(census.free(), Some(8));
+        let buffer = upload_buffer(
+            &gpu.device,
+            &census,
+            "caller upload",
+            wgpu::BufferUsages::UNIFORM,
+            &bytes,
+        )
+        .unwrap();
+        assert_eq!(buffer.size(), 8);
+        assert_eq!(census.snapshot().get(ResourceClass::Uniform), 8);
+        assert_eq!(census.snapshot().total(), 15);
+
+        let clone = buffer.clone();
+        drop(buffer);
+        assert_eq!(census.snapshot().get(ResourceClass::Uniform), 8);
+        drop(clone);
+        assert_eq!(census.snapshot().get(ResourceClass::Uniform), 0);
+        assert_eq!(census.snapshot().total(), 7);
+        assert_eq!(census.free(), Some(8));
+        drop(peer);
+    }
 }

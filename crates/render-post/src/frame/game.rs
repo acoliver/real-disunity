@@ -6,12 +6,16 @@ use crate::contracts::{CheckedView, TextureRange};
 /// Where a game's own pass sits among the stock passes of a forward frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum GamePlace {
-    /// Immediately after the depth/normal prepass, before the depth pyramid, the occlusion
-    /// metadata and SSAO read what it wrote. These passes load and write the prepass's depth and
-    /// colour products, and their depth writes complete the depth with the prepass's, so every
-    /// reader of the depth prefix sees what the game drew here. In a frame whose depth prefix is
-    /// submitted ahead of the rest, they run in that prefix.
+    /// Immediately after the depth/normal prepass and before the deferred G-buffer, depth pyramid,
+    /// occlusion metadata and SSAO. These passes load and write the prepass's depth and colour
+    /// products, and their depth writes complete the depth with the prepass's, so every reader of
+    /// the depth prefix sees what the game drew here. In a frame whose depth prefix is submitted
+    /// ahead of the rest, they run in that prefix.
     AfterDepthPrepass,
+    /// After the deferred G-buffer and before depth products and screen-space effects. A shared
+    /// deferred route and these passes run in the separate depth prefix; a private route remains
+    /// in the suffix.
+    AfterDeferredGbuffer,
     /// Immediately before the first Opaque entry. Opaque loads what these passes left in the
     /// attachments they share.
     BeforeOpaque,

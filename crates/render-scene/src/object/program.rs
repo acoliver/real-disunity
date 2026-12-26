@@ -190,7 +190,7 @@ struct ContextState {
     declared_unpack_layout: BindGroupLayout,
     contour: parking_lot::RwLock<Option<Context>>,
     blends: parking_lot::RwLock<BTreeMap<(SceneBlendKind, bool), Context>>,
-    gbuffers: parking_lot::RwLock<Vec<(Vec<TextureFormat>, Context)>>,
+    gbuffers: parking_lot::RwLock<Vec<(Vec<TextureFormat>, DepthMode, Context)>>,
     contour_groups: parking_lot::RwLock<BTreeMap<u8, wgpu::BindGroup>>,
     contour_counts: parking_lot::RwLock<BTreeMap<u8, worldrunner_render_gpu::census::CensusEntry>>,
     vertex: parking_lot::RwLock<BTreeMap<GeometryLayout, StageProgram>>,
@@ -206,6 +206,13 @@ pub(crate) struct WeakContext(std::sync::Weak<ContextState>);
 impl WeakContext {
     pub(crate) fn alive(&self) -> bool {
         self.0.strong_count() > 0
+    }
+
+    /// The depth mode of a live G-buffer context.
+    #[cfg(test)]
+    pub(crate) fn gbuffer_depth(&self) -> Option<DepthMode> {
+        let state = self.0.upgrade()?;
+        matches!(state.description.entry, Entry::Gbuffer).then_some(state.description.depth)
     }
 }
 
@@ -293,22 +300,30 @@ impl Context {
     /// The G-buffer context of this pass for a route whose targets have `colors`: single-sample,
     /// with its own depth and only the frame set, so its programs bind nothing a G-buffer pass
     /// does not hold.
-    pub(crate) fn gbuffer(&self, colors: &[TextureFormat]) -> Self {
-        if let Some((_, context)) = self.0.gbuffers.read().iter().find(|(c, _)| c == colors) {
-            return context.clone();
+    pub(crate) fn gbuffer(&self, colors: &[TextureFormat], depth: DepthMode) -> Self {
+        let cached = {
+            self.0
+                .gbuffers
+                .read()
+                .iter()
+                .find(|(c, mode, _)| c == colors && *mode == depth)
+                .map(|(_, _, context)| context.clone())
+        };
+        if let Some(context) = cached {
+            return context;
         }
         let mut description = self.0.description.clone();
         description.entry = Entry::Gbuffer;
         description.colors = colors.to_vec();
         description.samples = 1;
-        description.depth = DepthMode::Independent;
+        description.depth = depth;
         description.shadow = None;
         description.screen = None;
         let context = Self::new(description, &self.0.family);
         self.0
             .gbuffers
             .write()
-            .push((colors.to_vec(), context.clone()));
+            .push((colors.to_vec(), depth, context.clone()));
         context
     }
 
@@ -443,6 +458,11 @@ impl Context {
                 state.depth.as_mut().expect("blend depth test").write = depth_write;
                 state.colors[0].as_mut().expect("blend colour").blend =
                     Some(super::blend::blend_state(kind));
+            }
+            Entry::Gbuffer if description.depth == DepthMode::Prepass => {
+                let stencil = state.stencil.as_mut().expect("combined G-buffer");
+                stencil.ops.write_mask = crate::renderer::depth::DEFERRED_STENCIL;
+                stencil.reference = crate::renderer::depth::DEFERRED_STENCIL;
             }
             _ => {}
         }

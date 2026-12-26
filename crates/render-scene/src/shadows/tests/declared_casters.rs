@@ -229,7 +229,7 @@ pub(super) fn programs(format_id: u16) -> GameMaterialPrograms {
 pub(super) fn colored_programs(format_id: u16) -> GameMaterialPrograms {
     let mut program = game_program(format_id);
     program.instance_data = Arc::from(
-        [[0.25_f32, 0.5, 0.75, 1.0]; 3]
+        [[0.25_f32, 0.6, 0.75, 1.0]; 3]
             .into_iter()
             .flatten()
             .flat_map(f32::to_le_bytes)

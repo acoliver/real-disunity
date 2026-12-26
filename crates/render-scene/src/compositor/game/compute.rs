@@ -118,7 +118,11 @@ impl GameTargets {
         passes: &mut Vec<PassDeclaration>,
         views: &mut PlanningViews<'_>,
     ) -> Result<FeaturePass, FrameError> {
-        if spec.place == GamePlace::AfterDepthPrepass || self.depth_prefix() {
+        if matches!(
+            spec.place,
+            GamePlace::AfterDepthPrepass | GamePlace::AfterDeferredGbuffer
+        ) || self.depth_prefix()
+        {
             return Err(FrameError::UnsupportedEffect(
                 "a game compute pass runs only after the depth prefix, from the ordinary feature",
             ));

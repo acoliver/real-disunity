@@ -672,7 +672,7 @@ fn executors<'s>(
 }
 
 fn schedule_matches_deferred(schedule: &LogicalSchedule, deferred: &shape::DeferredShape) -> bool {
-    shape::DeferredShape::from_passes(&schedule.passes) == *deferred
+    shape::DeferredShape::for_frame(&schedule.passes, None) == *deferred
 }
 
 /// A cached plan must be the plan a fresh build gives. The key and the identity are meant to

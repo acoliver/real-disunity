@@ -15,7 +15,7 @@ mod group_frames;
 mod group_refusals;
 mod group_retained_edits;
 mod group_updates;
-mod groups;
+pub(super) mod groups;
 mod refusal;
 mod texture_replacements;
 

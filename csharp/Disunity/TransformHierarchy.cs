@@ -56,18 +56,27 @@ public partial class Transform
             HierarchyMessages.BeforeMove(gameObject, from, parent?.gameObject);
             if (gameObject.IsDestroyed) return;
         }
-        target = parent?.gameObject.NativeHandle ?? 0;
-        from = this.parent?.gameObject;
-        moved = !ReferenceEquals(from, parent?.gameObject);
-        // A rectangle's place comes from its anchored position, so keeping its world position means placing it again.
-        Vector3? keep = moved && worldPositionStays && this is RectTransform ? position : null;
         DisunityAdvance work;
-        try { DisunityHost.ThrowIfError(NativeParent(target, worldPositionStays, &work)); }
-        catch (DisunityException error) when (worldPositionStays && error.Reason == DisunityErrorReason.SingularParent)
+        Vector3? keep;
+        try
         {
-            // A parent scaled to zero has no inverse to keep the world pose through. The native world refuses and
-            // changes nothing, so the engine's choice is to keep the local values, as worldPositionStays false does.
-            DisunityHost.ThrowIfError(NativeParent(target, false, &work));
+            target = parent?.gameObject.NativeHandle ?? 0;
+            from = this.parent?.gameObject;
+            moved = !ReferenceEquals(from, parent?.gameObject);
+            // A rectangle's place comes from its anchored position, so keeping its world position means placing it again.
+            keep = moved && worldPositionStays && this is RectTransform ? position : null;
+            try { DisunityHost.ThrowIfError(NativeParent(target, worldPositionStays, &work)); }
+            catch (DisunityException error) when (worldPositionStays && error.Reason == DisunityErrorReason.SingularParent)
+            {
+                // A parent scaled to zero has no inverse to keep the world pose through. The native world refuses and
+                // changes nothing, so the engine's choice is to keep the local values, as worldPositionStays false does.
+                DisunityHost.ThrowIfError(NativeParent(target, false, &work));
+            }
+        }
+        catch
+        {
+            if (moved && !gameObject.IsDestroyed) HierarchyMessages.RefusedMove(gameObject);
+            throw;
         }
         if (keep is { } world && parent is RectTransform) position = world;
         MarkChanged();

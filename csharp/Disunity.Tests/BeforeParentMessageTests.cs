@@ -1,4 +1,5 @@
 using Disunity.Hosting;
+using Disunity.Native;
 using UnityEngine;
 
 internal static class BeforeParentMessageTests
@@ -54,6 +55,12 @@ internal static class BeforeParentMessageTests
         }
     }
 
+    private sealed class MoveParentUnderSelf : MonoBehaviour
+    {
+        public Transform? ParentToMove;
+        private void OnBeforeTransformParentChanged() => ParentToMove!.SetParent(transform, false);
+    }
+
     [ManagedTest("before-parent-message", Library = LibraryUse.Before, InFullRun = true, Order = 24)]
     public static void Run()
     {
@@ -68,6 +75,9 @@ internal static class BeforeParentMessageTests
             RunCase(nameof(DestroyedRequestedParent), DestroyedRequestedParent, failures);
             RunCase(nameof(NestedReparentKeepsRegistryAccurate), NestedReparentKeepsRegistryAccurate, failures);
             RunCase(nameof(ReparentingHandlersAreBounded), ReparentingHandlersAreBounded, failures);
+            RunCase(nameof(DestroyedParentRestoresCanvasRegistry), DestroyedParentRestoresCanvasRegistry, failures);
+            RunCase(nameof(CyclicParentRestoresCanvasRegistry), CyclicParentRestoresCanvasRegistry, failures);
+            RunCase(nameof(SkewedMoveRestoresCanvasRegistry), SkewedMoveRestoresCanvasRegistry, failures);
             RunCase(nameof(RefusedAndSingularMoves), RefusedAndSingularMoves, failures);
             RunCase(nameof(CanvasRegistry), CanvasRegistry, failures);
         }
@@ -171,6 +181,7 @@ internal static class BeforeParentMessageTests
         child.transform.SetParent(owner.transform, false);
         var descendant = child.AddComponent<RegistryProbe>();
         owner.transform.SetParent(requested, false);
+
         Expect.That(!Contains(first, early) && !Contains(first, late) && !Contains(first, descendant), "old canvas retains no scripts");
         Expect.That(!Contains(intermediate, early) && !Contains(intermediate, late) && !Contains(intermediate, descendant), "intermediate canvas retains no scripts");
         Expect.That(Contains(requested, early) && Contains(requested, late) && Contains(requested, descendant), "only requested canvas lists the moved subtree");
@@ -207,6 +218,61 @@ internal static class BeforeParentMessageTests
         Expect.That(owner.transform.parent == oldParent.transform, "a destroyed requested parent leaves the old parent unchanged");
     }
 
+    private static void DestroyedParentRestoresCanvasRegistry()
+    {
+        AssertRefusedMoveRestoresRegistry("destroyed-parent", (owner, requested) =>
+        {
+            var handler = owner.AddComponent<MoveOnBefore>();
+            handler.Destination = requested;
+            handler.DestroyDestination = true;
+        }, typeof(ObjectDisposedException));
+    }
+
+    private static void CyclicParentRestoresCanvasRegistry()
+    {
+        AssertRefusedMoveRestoresRegistry("cyclic-parent", (owner, requested) =>
+            owner.AddComponent<MoveParentUnderSelf>().ParentToMove = requested,
+            error => error is DisunityException disunity && disunity.Reason == DisunityErrorReason.InvalidArgument);
+    }
+
+    private static void SkewedMoveRestoresCanvasRegistry()
+    {
+        AssertRefusedMoveRestoresRegistry("skewed-parent", (owner, requested) =>
+        {
+            requested.localScale = new Vector3(2, 1, 1);
+            owner.transform.rotation = Quaternion.Euler(0, 0, 0.7f * (180f / MathF.PI));
+        }, error => error is DisunityException disunity && disunity.Reason == DisunityErrorReason.InvalidArgument,
+            worldPositionStays: true);
+    }
+
+    private static void AssertRefusedMoveRestoresRegistry(string name,
+        Action<GameObject, Transform> configure, Type exceptionType) =>
+        AssertRefusedMoveRestoresRegistry(name, configure, error => exceptionType.IsInstanceOfType(error));
+
+    private static void AssertRefusedMoveRestoresRegistry(string name,
+        Action<GameObject, Transform> configure, Func<Exception, bool> isExpected, bool worldPositionStays = false)
+    {
+        RegistryProbe.Entries.Clear();
+        var canvas = NewCanvas(name + "-canvas");
+        var requestedOwner = new GameObject(name + "-requested");
+        var requested = requestedOwner.transform;
+        var owner = new GameObject(name + "-owner");
+        owner.transform.SetParent(canvas, false);
+        var top = owner.AddComponent<RegistryProbe>();
+        var child = new GameObject(name + "-child");
+        child.transform.SetParent(owner.transform, false);
+        var descendant = child.AddComponent<RegistryProbe>();
+        configure(owner, requested);
+        Exception? caught = null;
+        try { owner.transform.SetParent(requested, worldPositionStays); }
+        catch (Exception error) { caught = error; }
+        Expect.That(caught is not null && isExpected(caught), name + " preserves the native refusal");
+        Expect.That(owner.transform.parent == canvas, name + " leaves moved object under its original parent");
+        Expect.That(Contains(canvas, top) && Contains(canvas, descendant), name + " restores every notified script to its current canvas");
+        Expect.That(RegistryProbe.Entries.Where(entry => entry.Value.Contains(top) || entry.Value.Contains(descendant))
+            .All(entry => ReferenceEquals(entry.Key, canvas)), name + " has no stale registration under another canvas");
+    }
+
     private static void HandlerMutations()
     {
         Recorder.Events.Clear();
@@ -235,6 +301,7 @@ internal static class BeforeParentMessageTests
         reparented.transform.SetParent(target.transform, false);
         Expect.That(reparented.transform.parent == target.transform, "outer move did not use current from after reparent handler");
 
+        Recorder.Events.Clear();
         var doomed = new GameObject("doomed");
         doomed.transform.SetParent(oldParent.transform, false);
         var doomedRecorder = doomed.AddComponent<Recorder>();
@@ -242,6 +309,8 @@ internal static class BeforeParentMessageTests
         doomedRecorder.DestroyOnBefore = true;
         doomed.transform.SetParent(target.transform, false);
         Expect.That(!doomed, "the before handler's immediate destruction was lost");
+        Expect.That(!Recorder.Events.Any(value => value.StartsWith("after:", StringComparison.Ordinal)),
+            "destroying the moved object during before sends no parent-changed message");
     }
 
     private static void RefusedAndSingularMoves()
@@ -266,6 +335,7 @@ internal static class BeforeParentMessageTests
         moving.transform.SetParent(singular.transform, true);
         Expect.That(moving.transform.parent == singular.transform, "SingularParent retry failed");
         Expect.Equal(1, Recorder.Events.Count(value => value == "before:singular-child"), "singular retry sends before once");
+        Expect.Equal(1, Recorder.Events.Count(value => value == "after:singular-child"), "singular retry sends changed once");
     }
 
     private static void CanvasRegistry()

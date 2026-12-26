@@ -11,6 +11,14 @@ namespace Disunity.Native
     internal static unsafe partial class NativeBindings
     {
         /// <summary>
+        ///  Copies out the profile of the world's last prepare-from-base.
+        ///
+        ///  # Safety
+        ///  `output` is writable for one record.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_presentation_prepare_profile", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_presentation_prepare_profile(ulong world, DisunityPrepareProfile* output);
+        /// <summary>
         ///  Refreshes the UI, lights, shadow switch and presented camera for `width` by
         ///  `height`, and writes the camera header into `output`. Fails when no full
         ///  extraction has stored a world picture to compose the UI over.

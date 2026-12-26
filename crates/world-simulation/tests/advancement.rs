@@ -156,10 +156,11 @@ fn pause_scale_waits_and_completion() {
 #[test]
 fn mutation_and_nested_clone_scopes_block_parent_resume() {
     let mut world = World::new(WorldSettings::default()).unwrap();
-    let (template, _) = script(&mut world);
+    let (template, template_script) = script(&mut world);
     let Advance::Callback(parent) = world.advance(TimeSpan::ZERO).unwrap() else {
         panic!()
     };
+    assert_eq!(parent.message, ScriptMessage::Awake);
     let clone = world.instantiate(template, None).unwrap();
     let Advance::Callback(child) = world.next_lifecycle(clone.mutation).unwrap() else {
         panic!()
@@ -199,12 +200,21 @@ fn mutation_and_nested_clone_scopes_block_parent_resume() {
     let work = world
         .resume(parent.ticket, CallbackOutcome::Returned)
         .unwrap();
-    let messages = drain(&mut world, work);
-    assert!(messages.contains(&ScriptMessage::OnDisable));
+    let mut messages = Vec::new();
+    let mut next = work;
+    while let Advance::Callback(callback) = next {
+        messages.push((callback.script, callback.message));
+        next = world
+            .resume(callback.ticket, CallbackOutcome::Returned)
+            .unwrap();
+    }
+    assert!(!messages.iter().any(
+        |(script, message)| *script == template_script && *message == ScriptMessage::OnDisable
+    ));
     assert_eq!(
         messages
             .iter()
-            .filter(|&&m| m == ScriptMessage::Start)
+            .filter(|&&(_, message)| message == ScriptMessage::Start)
             .count(),
         2
     );

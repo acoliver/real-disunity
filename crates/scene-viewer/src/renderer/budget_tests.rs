@@ -26,9 +26,30 @@ pub(super) fn retained_output_bytes(census: &worldrunner_render_gpu::census::Mem
 fn windowless_startup_survives_resize_settings_and_single_sample_recipe() {
     let mut host = host();
     let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
+    exercise_resize_settings_and_recipe(&mut renderer, &mut host);
+    let size = [2048, 2048];
+    renderer.resize(size).unwrap();
+
+    // The rows already meet the copy alignment. Staging and completed images each
+    // need three slots, and unpadding needs one additional image.
+    let image_bytes = u64::from(size[0]) * u64::from(size[1]) * 4;
+    let capture_pool = 256 * 1024 * 1024;
+    let inventory = renderer
+        .presentation
+        .scheduler
+        .configuration()
+        .additional
+        .validate(&renderer.context.device().limits())
+        .unwrap();
+    assert_eq!(inventory, capture_pool + 7 * image_bytes);
+    let census = renderer.context.submission().census();
+    assert_eq!(retained_output_bytes(census), image_bytes);
+}
+
+fn exercise_resize_settings_and_recipe(renderer: &mut Renderer, host: &mut crate::RetainedHost) {
     renderer.resize([16, 8]).unwrap();
     host.input(crate::RetainedInput::Resized([16, 8]));
-    assert!(renderer.render_retained(&mut host).unwrap().is_some());
+    assert!(renderer.render_retained(host).unwrap().is_some());
     renderer.drain().unwrap();
     let generation = renderer.presentation.scheduler.generation();
     let effects = host
@@ -42,12 +63,60 @@ fn windowless_startup_survives_resize_settings_and_single_sample_recipe() {
         });
     host.apply(crate::RetainedUpdate::Settings(Box::new(effects)))
         .unwrap();
-    assert!(renderer.render_retained(&mut host).unwrap().is_some());
+    assert!(renderer.render_retained(host).unwrap().is_some());
     renderer.drain().unwrap();
     assert!(renderer.presentation.scheduler.generation() > generation);
     assert_eq!(host.ready_generation(), host.accepted_generation());
-    assert_single_sample_generation(&mut renderer, &mut host);
-    renderer.resize([2048, 2048]).unwrap();
+    assert_single_sample_generation(renderer, host);
+}
+
+#[test]
+fn windowless_explicit_cap_survives_resize_settings_and_single_sample_recipe() {
+    const CAP: u64 = 300 * 1024 * 1024;
+    let mut host = host();
+    // Leave room for the default 256 MiB capture pool and the small frame targets.
+    host.options.presentation_cap_bytes = Some(CAP);
+    let mut renderer = pollster::block_on(Renderer::windowless(&mut host, None)).unwrap();
+    let census = renderer.context.submission().census().clone();
+    census.set_capacity(u64::MAX);
+    exercise_resize_settings_and_recipe(&mut renderer, &mut host);
+    let resident = census.snapshot();
+    let generation = renderer.presentation.scheduler.generation();
+    let old_extent = renderer
+        .presentation
+        .scheduler
+        .configuration()
+        .frame
+        .output_extent();
+
+    let result = renderer.resize([2048, 2048]);
+
+    assert!(
+        matches!(
+            &result,
+            Err(crate::ViewerError::Configuration(
+                worldrunner_render_gpu::configuration::ConfigurationError::Budget {
+                    required,
+                    budget,
+                }
+            )) if *required > *budget && *budget == CAP
+        ),
+        "the explicit viewer cap should refuse the larger resize: {result:?}"
+    );
+    assert_eq!(
+        renderer
+            .presentation
+            .scheduler
+            .configuration()
+            .frame
+            .output_extent(),
+        old_extent,
+        "a cap-refused resize must keep the published presentation"
+    );
+    assert_eq!(renderer.presentation.scheduler.generation(), generation);
+    assert_eq!(census.snapshot(), resident);
+    assert!(renderer.render_retained(&mut host).unwrap().is_some());
+    renderer.drain().unwrap();
 }
 
 #[test]

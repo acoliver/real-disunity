@@ -330,3 +330,81 @@ fn a_readback_whose_rows_need_no_padding_is_tightly_packed() {
         assert!(is_far(values[corner]), "corner texel {corner} was drawn");
     }
 }
+
+fn reserved_map(
+    device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+    bytes: u64,
+) -> DepthMap {
+    use worldrunner_render_gpu::census::ResourceClass;
+
+    census.set_capacity(bytes);
+    let held = census
+        .reserve(ResourceClass::ShadowMap, "directional shadow depth", bytes)
+        .unwrap();
+    assert_eq!(census.free(), Some(0));
+    let map =
+        DepthMap::from_reservation(device, &held, descriptor(1, ReceiverDimension::D2)).unwrap();
+    assert_eq!(held.bytes(), 0);
+    assert_eq!(census.snapshot().get(ResourceClass::ShadowMap), bytes);
+    assert_eq!(census.free(), Some(0));
+    map
+}
+
+#[test]
+fn copy_layer_readback_admission_boundary_is_exact_and_releases_on_drop() {
+    use worldrunner_render_gpu::census::ResourceClass;
+
+    let (device, queue) = device();
+    let census = census();
+    let map_bytes: u64 = 17 * 17 * 4;
+    let map = reserved_map(&device, &census, map_bytes);
+    let readback_bytes: u64 = 256 * 17;
+    let baseline = census.snapshot();
+    assert_eq!(baseline.total(), u128::from(map_bytes));
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    clear_layers(&map, &mut encoder);
+    let refuse = |encoder: &mut wgpu::CommandEncoder, free| {
+        let before = census.snapshot();
+        let error = map
+            .copy_layer_to_readback(&device, &census, encoder, 0)
+            .unwrap_err();
+        let DepthMapError::Memory(refusal) = error else {
+            panic!("expected typed memory refusal, got {error:?}");
+        };
+        assert_eq!(refusal.class, ResourceClass::Staging);
+        assert_eq!(refusal.owner, "shadow depth readback");
+        assert_eq!(refusal.bytes, readback_bytes);
+        assert_eq!(refusal.free, free);
+        assert!(refusal.cause.is_none());
+        assert_eq!(census.snapshot(), before);
+        assert_eq!(census.free(), Some(free));
+    };
+    for free in [0, readback_bytes - 1] {
+        census.set_capacity(map_bytes + free);
+        refuse(&mut encoder, free);
+    }
+    census.set_capacity(map_bytes + readback_bytes);
+    for _ in 0..2 {
+        assert_eq!(census.free(), Some(readback_bytes));
+        let copy = map
+            .copy_layer_to_readback(&device, &census, &mut encoder, 0)
+            .unwrap();
+        assert_eq!(copy.bytes_per_row, 256);
+        assert_eq!(copy.buffer.size(), readback_bytes);
+        assert_eq!(
+            census.snapshot().get(ResourceClass::Staging),
+            readback_bytes
+        );
+        refuse(&mut encoder, 0);
+        queue.submit([encoder.finish()]);
+        let values = depths(&device, &copy);
+        assert_eq!(values.len(), 289);
+        assert!(values.into_iter().all(is_far));
+        drop(copy);
+        assert_eq!(census.snapshot(), baseline);
+        encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    }
+    drop(map);
+    assert_eq!(census.snapshot().total(), 0);
+}

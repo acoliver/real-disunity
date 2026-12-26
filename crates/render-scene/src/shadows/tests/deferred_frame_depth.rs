@@ -5,6 +5,7 @@ use worldrunner_render_post::{
     AttachmentDeclaration, AttachmentLoad, FeatureDeclaration, FrameError, PassDeclaration,
 };
 mod acceptance;
+mod census_accounting;
 mod combined;
 mod groups;
 mod lighting;
@@ -284,11 +285,15 @@ fn refuse_shared_plan_inner(
 }
 
 fn frame_depth_source(context: &GpuContext) -> AttachmentView {
+    frame_depth_source_at(context, [8, 8])
+}
+
+fn frame_depth_source_at(context: &GpuContext, size: [u32; 2]) -> AttachmentView {
     let texture = context.device().create_texture(&wgpu::TextureDescriptor {
         label: Some("frame-depth source"),
         size: wgpu::Extent3d {
-            width: 8,
-            height: 8,
+            width: size[0],
+            height: size[1],
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,

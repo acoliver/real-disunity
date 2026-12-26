@@ -317,7 +317,7 @@ fn frame_depth_occlusion() {
     assert_private_reference(&context);
 }
 
-fn plan_shared(
+pub(super) fn plan_shared(
     renderer: &mut crate::shadows::ShadowedScene,
     context: &GpuContext,
     source: &AttachmentView,
@@ -327,7 +327,7 @@ fn plan_shared(
     pass.depth = Some(AttachmentDeclaration {
         resource: source.resource(),
         format: source.format(),
-        size: [8, 8],
+        size,
         samples: 1,
         load: AttachmentLoad::ClearDepth(1.0),
         store: wgpu::StoreOp::Store,
@@ -347,7 +347,7 @@ fn plan_shared(
         },
     )
 }
-fn failed_resize_keeps_slot(
+pub(super) fn failed_resize_keeps_slot(
     renderer: &mut crate::shadows::ShadowedScene,
     context: &GpuContext,
     source: &AttachmentView,

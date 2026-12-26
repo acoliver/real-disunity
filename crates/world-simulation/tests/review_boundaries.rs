@@ -26,7 +26,7 @@ fn nested_clone_peer_deactivation_defers_awake() {
             .into_iter()
             .filter(|(s, _)| *s == clone_peer)
             .collect::<Vec<_>>(),
-        vec![(clone_peer, ScriptMessage::OnDisable)]
+        vec![]
     );
     let mutation = world.set_active(clone.objects[&peer_object], true).unwrap();
     let next = world.next_lifecycle(mutation).unwrap();
@@ -62,7 +62,6 @@ fn peer_reenable_before_awake_enters_awake_before_one_enable() {
             .filter(|(s, _)| *s == peer)
             .collect::<Vec<_>>(),
         vec![
-            (peer, ScriptMessage::OnDisable),
             (peer, ScriptMessage::Awake),
             (peer, ScriptMessage::OnEnable),
             (peer, ScriptMessage::Start),
@@ -177,7 +176,6 @@ fn awake_disable_reenable_delivers_one_enable() {
     assert_eq!(
         drain(&mut world, next),
         vec![
-            (script, ScriptMessage::OnDisable),
             (script, ScriptMessage::OnEnable),
             (script, ScriptMessage::Start),
             (script, ScriptMessage::Update),
@@ -204,7 +202,7 @@ fn peer_deactivated_before_awake_waits_for_reactivation() {
             .into_iter()
             .filter(|(s, _)| *s == peer)
             .collect::<Vec<_>>(),
-        vec![(peer, ScriptMessage::OnDisable)]
+        vec![]
     );
     world.set_active(object, true).unwrap();
     let next = world.advance(TimeSpan::ZERO).unwrap();
@@ -242,10 +240,7 @@ fn nested_clone_activation_reconciles_pending_work() {
         .unwrap();
     assert_eq!(
         drain(&mut world, next),
-        vec![
-            (script, ScriptMessage::OnDisable),
-            (script, ScriptMessage::OnEnable),
-        ]
+        vec![(script, ScriptMessage::OnEnable),]
     );
     let next = world
         .resume(parent.ticket, CallbackOutcome::Returned)

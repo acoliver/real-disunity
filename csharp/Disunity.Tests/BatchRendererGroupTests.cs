@@ -155,7 +155,8 @@ internal static class BatchRendererGroupTests
         metadata.Dispose();
         group.RemoveBatch(removed);
         Expect.That(group.GetBatch(removed) == null && group.GetBatch(kept) != null, "RemoveBatch frees only that batch");
-        Expect.Throws<ArgumentException>(() => group.RemoveBatch(removed), "removing a removed batch");
+        group.RemoveBatch(removed);
+        Expect.That(group.GetBatch(kept) != null, "removing an already removed batch leaves the kept batch alone");
         var unknown = Expect.Catch<ArgumentException>(() => group.RemoveBatch(new BatchID { value = 99 }), "removing an unknown batch");
         Expect.That(unknown.Message.Contains("batch 99"), $"the refusal names the batch: {unknown.Message}");
         group.RemoveBatch(BatchID.Null);

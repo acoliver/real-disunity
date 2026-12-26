@@ -179,3 +179,121 @@ fn additional_bytes(
         .validate(&context.device().limits())
         .unwrap()
 }
+
+#[test]
+fn timing_and_recipe_resize_obeys_exact_budget_with_rollback() {
+    use worldrunner_render_gpu::configuration::ConfigurationError;
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let context = worldrunner_render_scene::device::GpuContext::shared_for_test_with_features(
+        wgpu::Features::TIMESTAMP_QUERY,
+    )
+    .unwrap();
+    let census = context.submission().census();
+    census.set_capacity(u64::MAX);
+    let first = tiny_extents([16, 16]);
+    let next = tiny_extents([24, 16]);
+    // One pool and timer ring, both sets of attachments and both capture inventories.
+    let peak = 256 * 1024 * 1024 + 344_120 + 2 * 768 + 19_456 + 20_992;
+    let mut short = timing_recipe_presentation(&context, first, Some(peak - 1));
+    let before = census.snapshot();
+    let error = short
+        .resize(&context, next.render, next.surface)
+        .unwrap_err();
+    let ViewerError::Configuration(reason) = error else {
+        panic!("{error:?}")
+    };
+    assert_eq!(
+        reason,
+        ConfigurationError::Budget {
+            required: peak,
+            budget: peak - 1
+        }
+    );
+    assert_eq!(short.capture_size, first.surface);
+    assert_eq!(short.scheduler.generation(), 0);
+    assert_eq!(census.snapshot(), before);
+    drop(short);
+    assert_eq!(census.snapshot().total(), 0);
+
+    let mut exact = timing_recipe_presentation(&context, first, Some(peak));
+    exact.resize(&context, next.render, next.surface).unwrap();
+    assert_eq!(exact.capture_size, next.surface);
+    assert_eq!(exact.scheduler.generation(), 1);
+    assert_eq!(census.snapshot(), before);
+    drop(exact);
+    assert_eq!(census.snapshot().total(), 0);
+}
+
+#[test]
+fn timing_and_recipe_resize_obeys_exact_device_capacity_with_rollback() {
+    use worldrunner_render_gpu::census::{MemoryRefusal, ResourceClass};
+    use worldrunner_render_gpu::configuration::ConfigurationError;
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let context = worldrunner_render_scene::device::GpuContext::shared_for_test_with_features(
+        wgpu::Features::TIMESTAMP_QUERY,
+    )
+    .unwrap();
+    let first = tiny_extents([16, 16]);
+    let next = tiny_extents([24, 16]);
+    let census = context.submission().census();
+    census.set_capacity(u64::MAX);
+    let mut presentation = timing_recipe_presentation(&context, first, None);
+    let before = census.snapshot();
+    assert_eq!(before.total(), 344_888);
+    // Replacement attachments and three staging slots of 16 padded rows each.
+    let fresh = 768 + 3 * 256 * 16;
+    let peak = 344_888 + fresh;
+    census.set_capacity(peak - 1);
+    let error = presentation
+        .resize(&context, next.render, next.surface)
+        .unwrap_err();
+    let ViewerError::Configuration(reason) = error else {
+        panic!("{error:?}")
+    };
+    assert_eq!(
+        reason,
+        ConfigurationError::Memory(MemoryRefusal {
+            owner: "renderer generation".into(),
+            class: ResourceClass::RenderTarget,
+            bytes: fresh,
+            free: fresh - 1,
+            cause: None,
+        })
+    );
+    assert_eq!(presentation.capture_size, first.surface);
+    assert_eq!(presentation.scheduler.generation(), 0);
+    assert_eq!(census.snapshot(), before);
+    census.set_capacity(peak);
+    presentation
+        .resize(&context, next.render, next.surface)
+        .unwrap();
+    assert_eq!(presentation.capture_size, next.surface);
+    assert_eq!(presentation.scheduler.generation(), 1);
+    assert_eq!(census.snapshot(), before);
+    drop(presentation);
+    assert_eq!(census.snapshot().total(), 0);
+    assert_eq!(census.free(), Some(peak));
+}
+
+fn timing_recipe_presentation(
+    context: &worldrunner_render_scene::device::GpuContext,
+    extents: Extents,
+    cap: Option<u64>,
+) -> Presentation {
+    Presentation::new(
+        context,
+        COLOR,
+        [extents.render, extents.surface],
+        crate::tests::CLAMP,
+        None,
+        &PresentationPolicy {
+            presentation_cap_bytes: cap,
+            game: crate::GameRendering::default(),
+            receiver_gradients:
+                worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
+            capture_pool: crate::CapturePoolPolicy::default(),
+            recipes: true,
+        },
+    )
+    .unwrap()
+}

@@ -738,3 +738,113 @@ fn frame_targets_count_once_and_a_replacement_needs_room_for_one_more_set() {
     renderer.collect();
     assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), targets);
 }
+
+#[test]
+fn retained_timing_ring_is_reserved_once_across_replacements() {
+    use worldrunner_render_gpu::census::{MemoryRefusal, ResourceClass};
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context =
+        GpuContext::shared_for_test_with_features(wgpu::Features::TIMESTAMP_QUERY).unwrap();
+    let census = context.submission().census();
+    let mut first =
+        RendererConfiguration::new([5, 3], wgpu::TextureFormat::Rgba8UnormSrgb, ToneMap::Clamp);
+    first.timing = TimingMode::Required;
+    let ring = worldrunner_render_post::allocation::timing_allocations()
+        .validate(&context.device().limits())
+        .unwrap();
+    assert_eq!(ring, 344_120);
+    let initial = first
+        .allocations()
+        .validate(&context.device().limits())
+        .unwrap();
+    assert_eq!(initial, 344_300);
+    assert_eq!(initial + 336, 344_636);
+    let mut renderer =
+        ConfiguredFrameRenderer::new(&context, first.clone(), AllocationBudget(initial + 336))
+            .unwrap();
+    let live = census.snapshot();
+    assert_eq!(live.get(ResourceClass::Staging), ring);
+    assert_eq!(live.total(), u128::from(initial));
+    let original = renderer.targets().texture().clone();
+    census.set_capacity(initial + 335);
+    first.frame.size = [7, 4];
+    assert_eq!(
+        renderer.reconfigure(&context, first.clone()),
+        Err(ConfigurationError::Memory(MemoryRefusal {
+            owner: "renderer generation".into(),
+            class: ResourceClass::RenderTarget,
+            bytes: 336,
+            free: 335,
+            cause: None,
+        }))
+    );
+    assert_eq!(renderer.generation(), 0);
+    assert_eq!(renderer.targets().texture(), &original);
+    assert_eq!(renderer.configuration().frame.size, [5, 3]);
+    assert_eq!(census.snapshot(), live);
+    assert_eq!(census.free(), Some(335));
+    drop(original);
+    census.set_capacity(initial + 336);
+    renderer.reconfigure(&context, first).unwrap();
+    assert_eq!(renderer.generation(), 1);
+    renderer.collect();
+    assert_eq!(census.snapshot().get(ResourceClass::Staging), ring);
+    assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), 336);
+    drop(renderer);
+    assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), 0);
+    assert_eq!(census.snapshot().get(ResourceClass::Staging), 0);
+    assert_eq!(census.free(), Some(initial + 336));
+}
+
+#[test]
+fn scene_replacement_counts_one_optional_ring_in_the_derived_budget() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    for (features, ring) in [
+        (wgpu::Features::empty(), 0),
+        (wgpu::Features::TIMESTAMP_QUERY, 344_120),
+    ] {
+        let context = GpuContext::shared_for_test_with_features(features).unwrap();
+        let census = context.submission().census();
+        let limits = context.device().limits();
+        let mut settings =
+            RendererConfiguration::new([5, 3], wgpu::TextureFormat::Rgba8UnormSrgb, ToneMap::Clamp);
+        settings.timing = TimingMode::Optional;
+        let policy = |cap_bytes| AllocationBudgetPolicy::Derived {
+            headroom_bytes: 0,
+            granularity_bytes: 1,
+            cap_bytes,
+        };
+        let mut renderer =
+            ConfiguredFrameRenderer::new(&context, settings.clone(), policy(None)).unwrap();
+        assert_eq!(renderer.budget(), AllocationBudget(ring + 180));
+        assert_eq!(renderer.resident_bytes(&limits), Ok(ring + 180));
+        let live = census.snapshot();
+        let peak = ring + 180 + 336;
+        let scene = |cap| SceneFrameConfiguration {
+            budget: policy(Some(cap)),
+            environment: None,
+            route: None,
+        };
+        settings.frame.size = [7, 4];
+        assert_eq!(
+            renderer.replace_scene(&context, settings.clone(), scene(peak - 1)),
+            Err(ConfigurationError::Budget {
+                required: peak,
+                budget: peak - 1
+            })
+        );
+        assert_eq!(renderer.generation(), 0);
+        assert_eq!(renderer.budget(), AllocationBudget(ring + 180));
+        assert_eq!(renderer.configuration().frame.size, [5, 3]);
+        assert_eq!(census.snapshot(), live);
+        renderer
+            .replace_scene(&context, settings, scene(peak))
+            .unwrap();
+        assert_eq!(renderer.budget(), AllocationBudget(peak));
+        assert_eq!(renderer.generation(), 1);
+        assert_eq!(renderer.resident_bytes(&limits), Ok(ring + 336));
+        assert_eq!(census.snapshot().total(), u128::from(ring + 336));
+        drop(renderer);
+        assert_eq!(census.snapshot().total(), 0);
+    }
+}

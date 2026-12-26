@@ -142,7 +142,7 @@ impl Rig {
     fn stage(&self, transaction: u64) -> u32 {
         let mut pool = self.pool.lock().unwrap();
         let created = u32::try_from(pool.statistics().chunks_created).unwrap() + 1;
-        pool.reserve(transaction, 4, || u64::MAX, |_| created)
+        pool.reserve_aligned(transaction, 4, || u64::MAX, |_| created, 8)
             .buffer
     }
 }
@@ -313,7 +313,13 @@ fn staging_is_unmapped_before_its_submit_and_remapped_after() {
     );
     // Remapped chunks return to the pool.
     let mut pool = rig.pool.lock().unwrap();
-    pool.reserve(4, 4, || u64::MAX, |_| unreachable!("a free chunk exists"));
+    pool.reserve_aligned(
+        4,
+        4,
+        || u64::MAX,
+        |_| unreachable!("a free chunk exists"),
+        8,
+    );
 }
 
 #[test]

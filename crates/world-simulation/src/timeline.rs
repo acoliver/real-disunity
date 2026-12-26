@@ -516,6 +516,7 @@ impl World {
                 ScriptMessage::OnDisable if state.entered == EnteredState::Enabled => {
                     state.entered = EnteredState::Awake;
                 }
+                ScriptMessage::OnDisable => return Ok(None),
                 _ => {}
             }
         }

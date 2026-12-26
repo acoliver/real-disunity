@@ -9,18 +9,20 @@ internal static class UiTeardownRegistryTests
     {
         public static readonly List<Tracked> Registry = new();
         public static bool ReenterParentMessage;
-        public int Enables;
-        public int Disables;
+        [NonSerialized] public int Enables;
+        [NonSerialized] public int Disables;
         public bool DisableState;
         public bool StartDuringTeardown;
 
-        private void OnEnable() { Enables++; Registry.Add(this); }
+        private void OnEnable() { Enables++; AddOnce(); }
         private void OnDisable() { Disables++; DisableState = isActiveAndEnabled; Registry.Remove(this); }
         private void OnDestroy() { if (StartDuringTeardown) StartCoroutine(Empty()); }
-        private void OnTransformParentChanged() { if (ReenterParentMessage && isActiveAndEnabled) Registry.Add(this); }
-        private void OnCanvasHierarchyChanged() { if (ReenterParentMessage && isActiveAndEnabled) Registry.Add(this); }
-        private void OnRectTransformDimensionsChange() { if (ReenterParentMessage && isActiveAndEnabled) Registry.Add(this); }
-        private void OnCanvasGroupChanged() { if (ReenterParentMessage && isActiveAndEnabled) Registry.Add(this); }
+        private void OnTransformParentChanged() => Reenter();
+        private void OnCanvasHierarchyChanged() => Reenter();
+        private void OnRectTransformDimensionsChange() => Reenter();
+        private void OnCanvasGroupChanged() => Reenter();
+        private void AddOnce() { if (!Registry.Contains(this)) Registry.Add(this); }
+        private void Reenter() { if (ReenterParentMessage && isActiveAndEnabled) AddOnce(); }
         private static IEnumerator Empty() { yield return null; }
     }
 
@@ -63,7 +65,9 @@ internal static class UiTeardownRegistryTests
             Check("instantiate then destroy in the same frame", failures, CloneBeforeCleanup);
             Check("lifecycle callbacks toggle enabled and active", failures, CallbackMutations);
             Check("teardown hierarchy callbacks and coroutine", failures, TeardownCallbacks);
+            Check("isActiveAndEnabled tracks lifecycle state", failures, LifecycleReads);
             Check("throwing OnDisable does not strand siblings", failures, ThrowingDisable);
+            Check("live and destroyed UI can leave a canvas", failures, RootUiReparent);
         }
         finally { Tracked.Registry.Clear(); DisunityHost.UnloadWorld(); }
         if (failures.Count != 0) throw new InvalidOperationException(string.Join("\n", failures));
@@ -80,6 +84,8 @@ internal static class UiTeardownRegistryTests
     {
         var owner = new GameObject(name);
         if (parent is not null) owner.transform.SetParent(parent);
+        owner.AddComponent<RectTransform>();
+        owner.AddComponent<Canvas>();
         owner.AddComponent<CanvasRenderer>();
         owner.AddComponent<Tracked>();
         owner.SetActive(active);
@@ -110,8 +116,10 @@ internal static class UiTeardownRegistryTests
             var parent = new GameObject("parent");
             var owner = targetParent ? new GameObject("child") : parent;
             if (targetParent) owner.transform.SetParent(parent.transform);
-            var tracked = owner.AddComponent<Tracked>();
+            owner.AddComponent<RectTransform>();
+            owner.AddComponent<Canvas>();
             owner.AddComponent<CanvasRenderer>();
+            var tracked = owner.AddComponent<Tracked>();
             DisunityHost.Step(0.01f);
             EngineObject.Destroy(targetParent ? parent : owner);
             var toggleTarget = toggleParent ? parent : owner;
@@ -225,7 +233,39 @@ internal static class UiTeardownRegistryTests
             gameObject.SetActive(false);
             gameObject.SetActive(true);
         }
-        private void OnDisable() { Disables++; DisableState = isActiveAndEnabled; }
+        private void OnDisable()
+        {
+            Disables++;
+            DisableState = isActiveAndEnabled;
+        }
+    }
+
+    private static void RootUiReparent()
+    {
+        Reset();
+        var canvas = new GameObject("root-canvas");
+        canvas.AddComponent<RectTransform>();
+        canvas.AddComponent<Canvas>();
+        var live = new GameObject("live-ui");
+        live.transform.SetParent(canvas.transform);
+        var liveRect = live.AddComponent<RectTransform>();
+        live.AddComponent<CanvasRenderer>();
+        live.AddComponent<Tracked>();
+        DisunityHost.Step(0.01f);
+        liveRect.sizeDelta = new Vector2(7, 9);
+        live.transform.SetParent(null);
+        DisunityHost.Step(0.01f);
+        Expect.That(live, "live UI was destroyed while leaving its canvas");
+        var retired = new GameObject("retired-ui");
+        retired.transform.SetParent(canvas.transform);
+        var retiredRect = retired.AddComponent<RectTransform>();
+        retired.AddComponent<CanvasRenderer>();
+        retired.AddComponent<Tracked>();
+        EngineObject.Destroy(retired);
+        retiredRect.sizeDelta = new Vector2(11, 13);
+        retired.transform.SetParent(null);
+        DisunityHost.Step(0.01f);
+        Expect.That(!Tracked.Registry.Any(item => !item), "destroyed UI remained registered after leaving its canvas");
     }
 
     private static void TeardownCallbacks()
@@ -233,6 +273,7 @@ internal static class UiTeardownRegistryTests
         Reset();
         Tracked.ReenterParentMessage = true;
         var parent = new GameObject("canvas-parent");
+        parent.AddComponent<RectTransform>();
         parent.AddComponent<Canvas>();
         parent.AddComponent<CanvasGroup>();
         var owner = new GameObject("tearing");
@@ -252,7 +293,11 @@ internal static class UiTeardownRegistryTests
         Canvas.WillRenderCanvases callback = () =>
         {
             foreach (var entry in Tracked.Registry)
-                _ = entry.GetComponent<CanvasRenderer>()!.GetColor();
+            {
+                var renderer = entry.GetComponent<CanvasRenderer>();
+                Expect.That(renderer is not null, "tracked registry entry has no CanvasRenderer");
+                _ = renderer!.GetColor();
+            }
             laterStep = true;
         };
         Canvas.willRenderCanvases += callback;
@@ -262,12 +307,51 @@ internal static class UiTeardownRegistryTests
         Verify(owner, tracked, new Walker());
     }
 
+    private sealed class LifecycleProbe : MonoBehaviour
+    {
+        public bool AwakeValue;
+        public bool EnableValue;
+        public bool DisableValue;
+        private void Awake() => AwakeValue = isActiveAndEnabled;
+        private void OnEnable() => EnableValue = isActiveAndEnabled;
+        private void OnDisable() => DisableValue = isActiveAndEnabled;
+    }
+
+    private static void LifecycleReads()
+    {
+        Reset();
+        var active = new GameObject("active-probe");
+        var added = active.AddComponent<LifecycleProbe>();
+        Expect.That(added.AwakeValue && added.EnableValue && added.isActiveAndEnabled,
+            "Awake, OnEnable or AddComponent reported inactive");
+
+        var inactive = new GameObject("inactive-probe");
+        inactive.SetActive(false);
+        var dormant = inactive.AddComponent<LifecycleProbe>();
+        Expect.That(!dormant.isActiveAndEnabled && !dormant.AwakeValue,
+            "inactive object reported active before activation");
+        inactive.SetActive(true);
+        Expect.That(dormant.AwakeValue && dormant.EnableValue, "activation callbacks reported inactive");
+
+        added.enabled = false;
+        Expect.That(!added.isActiveAndEnabled && !added.DisableValue,
+            "disabled script reported active after disable");
+        EngineObject.Destroy(inactive);
+        Expect.That(!dormant.isActiveAndEnabled && !dormant.DisableValue,
+            "pending destruction reported active during OnDisable");
+        DisunityHost.Step(0.01f);
+        Expect.That(!dormant, "destroyed probe remained live after the frame step");
+    }
+
     private static void ThrowingDisable()
     {
         Reset();
         var parent = new GameObject("parent");
+        parent.AddComponent<RectTransform>();
+        parent.AddComponent<Canvas>();
         var first = new GameObject("throws");
         first.transform.SetParent(parent.transform);
+        first.AddComponent<RectTransform>();
         first.AddComponent<DisableMutator>().Throw = true;
         var second = NewTracked("sibling", parent.transform);
         var tracked = second.GetComponent<Tracked>()!;

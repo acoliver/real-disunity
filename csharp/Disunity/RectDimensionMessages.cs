@@ -141,7 +141,7 @@ internal static class RectDimensionMessages
         listener.Snapshot = null;
         var script = listener.Script;
         if (script.Life != ComponentLife.Alive || script.Destroyed || script.transform is not RectTransform rect) return false;
-        if (!script.isActiveAndEnabled) return false;
+        if (!script.isActiveAndEnabled || !HasEnabledCanvas(script.gameObject)) return false;
         PresentationReadInstrumentation.Record(PresentationReadKind.RectListenerSize);
         stats.Add(RectFlushWork.SizeRead);
         var size = !live && snapshot is { } sampled ? sampled : rect.ReadRect(stats).size;
@@ -154,4 +154,7 @@ internal static class RectDimensionMessages
         ScriptMessages.Invoke(script, Message);
         return true;
     }
+
+    private static bool HasEnabledCanvas(GameObject owner) =>
+        ComponentQueries.Ancestors(owner).Any(candidate => candidate.GetComponent<Canvas>()?.enabled == true);
 }

@@ -90,7 +90,7 @@ impl ShadowedScene {
     ) -> Result<(), ShadowError> {
         self.refuse_programs()?;
         let FitInput { scheduler, fitting } = input;
-        scheduler.validate_scene_mesh_alpha(&self.gpu)?;
+        self.validate_fitted_route(scheduler, encoder, attachments)?;
         let offscreen = crate::compositor::offscreen::take_offscreen(&mut self.gpu, encoder)?;
         self.update_caster_pipelines(context);
         let mut replacement = self.replacement_map(context)?;
@@ -141,6 +141,29 @@ impl ShadowedScene {
     }
 }
 
+impl ShadowedScene {
+    fn validate_fitted_route(
+        &self,
+        scheduler: &mut crate::compositor::FrameRenderer,
+        encoder: &mut wgpu::CommandEncoder,
+        attachments: ColorDepth<'_>,
+    ) -> Result<(), ShadowError> {
+        scheduler.validate_scene_mesh_alpha(&self.gpu)?;
+        scheduler.check_suffix_route(
+            &self.gpu,
+            encoder,
+            attachments.color.size(),
+            attachments.samples(self.pipelines.samples),
+        )?;
+        scheduler.validate_route_depth(
+            &self.gpu,
+            attachments.color.size(),
+            encoder,
+            attachments.depth,
+        )?;
+        Ok(())
+    }
+}
 impl ShadowFrameResources<'_> {
     fn prepare_scene_frame(
         &mut self,
@@ -163,8 +186,10 @@ impl ShadowFrameResources<'_> {
             .receiver_pipelines(self.pipelines, depth_mode)
             .for_depth(depth_mode);
         self.gpu.prepare_dynamic(encoder, &selected)?;
-        self.gpu.prepare_gbuffer_groups(&selected)?;
-        self.gpu.prepare_gbuffer(&selected)?;
+        if !self.gpu.uses_frame_depth() {
+            self.gpu
+                .prepare_gbuffer(&selected, crate::renderer::depth::DepthMode::Independent)?;
+        }
         let frame = scheduler.prepare_uniform(FrameUniform::new(view, Some(self.effects))?)?;
         self.gpu
             .prepare_frame_geometry(context.device(), encoder, &frame, color.size())?;
@@ -327,6 +352,7 @@ impl ShadowFrameResources<'_> {
             settings: self.settings,
             sampling: self.effects.shadows().sampling(),
             lighting_inputs,
+            gbuffer_mode: crate::renderer::depth::DepthMode::Independent,
         }
     }
 }
@@ -362,6 +388,7 @@ impl ShadowWork {
                 size: color.size(),
                 depth_mode: scene.depth_mode,
                 card_reject: card_depth.is_some(),
+                encoder: &*encoder,
             },
         )?;
         gpu.hold_celestial(encoder)?;
@@ -412,23 +439,24 @@ struct ShadowFeature<'a> {
     settings: DirectionalShadowSettings,
     sampling: worldrunner_render_plan::SceneShadowSampling,
     lighting_inputs: crate::draw::deferred::lighting_inputs::LightingInputs,
+    gbuffer_mode: crate::renderer::depth::DepthMode,
 }
 
 const _: () = worldrunner_render_post::assert_send_sync::<ShadowFeature<'static>>();
 impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
     fn prepare(
         &mut self,
-        _context: &mut worldrunner_render_post::PrepareContext<'_>,
+        context: &mut worldrunner_render_post::PrepareContext<'_>,
     ) -> Result<(), worldrunner_render_post::FrameError> {
         self.gpu.refuse_multisampled_route(self.samples)?;
+        self.gbuffer_mode = self.gpu.prepare_frame_gbuffer(&self.pipelines, context)?;
         if self.gpu.has_deferred_lighting() {
             self.gpu
                 .prepare_deferred_lighting(
                     &self.pipelines,
-                    self.color_format,
-                    self.depth_format,
-                    self.samples,
+                    (self.color_format, self.depth_format, self.samples),
                     &self.lighting_inputs,
+                    context,
                 )
                 .map_err(
                     |error| worldrunner_render_post::FrameError::FeaturePreparation {
@@ -501,7 +529,7 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
         if context.slot == worldrunner_render_post::PassSlot::DeferredGbuffer {
             return self
                 .gpu
-                .draw_gbuffer(pass, &self.pipelines)
+                .draw_gbuffer(pass, &self.pipelines, self.gbuffer_mode)
                 .map(drop)
                 .into();
         }

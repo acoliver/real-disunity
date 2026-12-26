@@ -155,10 +155,14 @@ pub(crate) struct DeferredShape {
     pub has_route: bool,
     pub formats: Vec<wgpu::TextureFormat>,
     pub has_lighting: bool,
+    pub frame_depth: bool,
 }
 
 impl DeferredShape {
-    pub(crate) fn from_passes(passes: &[worldrunner_render_post::PassDeclaration]) -> Self {
+    pub(crate) fn from_passes(
+        passes: &[worldrunner_render_post::PassDeclaration],
+        frame_depth: bool,
+    ) -> Self {
         let gbuffer = passes
             .iter()
             .find(|pass| pass.slot == PassSlot::DeferredGbuffer);
@@ -177,7 +181,25 @@ impl DeferredShape {
             has_lighting: passes
                 .iter()
                 .any(|pass| pass.slot == PassSlot::DeferredLighting),
+            frame_depth: gbuffer.is_some() && frame_depth,
         }
+    }
+
+    pub(crate) fn for_frame(
+        passes: &[worldrunner_render_post::PassDeclaration],
+        metadata: Option<ResourceRef>,
+    ) -> Self {
+        let resource = |slot| {
+            passes
+                .iter()
+                .find(|p| p.entry() == worldrunner_render_post::PassEntry::new(slot))
+                .and_then(|p| p.depth.as_ref())
+                .map(|a| a.resource)
+        };
+        let gb = resource(PassSlot::DeferredGbuffer);
+        let pre = resource(PassSlot::DepthNormalPrepass).or(metadata);
+        let frame_depth = gb.zip(pre).is_some_and(|(g, p)| g == p);
+        Self::from_passes(passes, frame_depth)
     }
 }
 
@@ -270,6 +292,93 @@ pub(super) fn identities(views: &[AttachmentView]) -> Vec<ViewIdentity> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn gbuffer_pass() -> worldrunner_render_post::PassDeclaration {
+        use worldrunner_render_post::{AttachmentDeclaration, AttachmentLoad, PassDeclaration};
+        let mut pass = PassDeclaration::new(PassSlot::DeferredGbuffer);
+        pass.color = Some(AttachmentDeclaration {
+            resource: ResourceRef::new("albedo"),
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            size: [8, 8],
+            samples: 1,
+            load: AttachmentLoad::ClearColor(wgpu::Color::TRANSPARENT),
+            store: wgpu::StoreOp::Store,
+            read_only: false,
+        });
+        pass
+    }
+
+    #[test]
+    fn frame_depth_only_change_misses_slots() {
+        use super::super::cache::{Counters, Key, Lookup, Probe, Slots};
+        use worldrunner_render_post::{FeatureDeclaration, FrameConfig};
+        let pass = gbuffer_pass();
+        let key = |frame_depth| Key {
+            shape: Shape {
+                config: FrameConfig::new([8, 8], wgpu::TextureFormat::Rgba8Unorm, 1),
+                ssao_requested: None,
+                ssr_requested: None,
+                water: None,
+                screen: None,
+                deferred: DeferredShape::from_passes(std::slice::from_ref(&pass), frame_depth),
+                overlay_depth: false,
+                allocations: Vec::new(),
+            },
+            passes: vec![pass.clone()],
+            mesh_alpha: None,
+            features: Vec::<FeatureDeclaration>::new(),
+            views: Vec::new(),
+            shadow: false,
+        };
+        let probe = |frame_depth| Probe {
+            key: key(frame_depth),
+            identity: Identity {
+                slot: 0,
+                supplied: Vec::new(),
+                owned: Vec::new(),
+            },
+        };
+        let mut slots = Slots::<()>::default();
+        let mut counters = Counters::default();
+        slots.store(&mut counters, probe(false), (), Vec::new());
+        assert!(matches!(slots.lookup(&probe(false)), Lookup::Bound { .. }));
+        assert!(matches!(slots.lookup(&probe(true)), Lookup::Absent));
+    }
+
+    #[test]
+    fn frame_depth_option_changes_the_deferred_plan_shape() {
+        let pass = gbuffer_pass();
+        assert_ne!(
+            DeferredShape::from_passes(std::slice::from_ref(&pass), false),
+            DeferredShape::from_passes(&[pass], true)
+        );
+    }
+
+    #[test]
+    fn deferred_shape_for_frame_tracks_matching_depth_resources() {
+        use worldrunner_render_post::{AttachmentDeclaration, AttachmentLoad, PassDeclaration};
+        let resource = ResourceRef::new("scene depth");
+        let mut gbuffer = gbuffer_pass();
+        gbuffer.depth = Some(AttachmentDeclaration {
+            resource,
+            format: wgpu::TextureFormat::Depth32Float,
+            size: [8, 8],
+            samples: 1,
+            load: AttachmentLoad::Load,
+            store: wgpu::StoreOp::Store,
+            read_only: false,
+        });
+        let mut prepass = PassDeclaration::new(PassSlot::DepthNormalPrepass);
+        prepass.depth = gbuffer.depth.clone();
+        assert!(
+            DeferredShape::for_frame(std::slice::from_ref(&gbuffer), Some(resource)).frame_depth
+        );
+        assert!(DeferredShape::for_frame(&[prepass.clone(), gbuffer.clone()], None).frame_depth);
+        let mut private = gbuffer.clone();
+        private.depth.as_mut().unwrap().resource = ResourceRef::new("private depth");
+        assert!(!DeferredShape::for_frame(&[prepass, private], Some(resource)).frame_depth);
+        assert!(!DeferredShape::for_frame(std::slice::from_ref(&gbuffer), None).frame_depth);
+    }
 
     #[test]
     fn screen_shape_distinguishes_computed_occlusion_from_depth_only_metadata() {

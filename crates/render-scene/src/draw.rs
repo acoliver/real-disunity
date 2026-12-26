@@ -57,6 +57,7 @@ mod contact;
 mod contours;
 pub(crate) mod decals;
 pub(crate) mod deferred;
+pub(crate) use deferred::GbufferFrame;
 pub use deferred::{DeferredRoute, DeferredSlot};
 pub(crate) mod local_light_diagnostics;
 pub(crate) mod local_lights;

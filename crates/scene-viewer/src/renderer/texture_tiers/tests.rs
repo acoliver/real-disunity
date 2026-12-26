@@ -2,7 +2,7 @@ use super::*;
 use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass};
 use worldrunner_render_plan::{SceneTexture, TexelFormat, TextureColorSpace, TextureHandle};
 
-fn prepared(reducible: &[u32]) -> PreparedScene {
+pub(in crate::renderer) fn prepared(reducible: &[u32]) -> PreparedScene {
     let base = super::super::retained_tests::source();
     let bytes = (0..7).map(|level| 4 * (64_usize >> level).pow(2)).sum();
     let texture = SceneTexture::Texels {
@@ -35,7 +35,7 @@ fn prepared(reducible: &[u32]) -> PreparedScene {
     PreparedScene::new(&scene).unwrap()
 }
 
-fn tiers() -> TextureTiers {
+pub(in crate::renderer) fn tiers() -> TextureTiers {
     TextureTiers {
         policy: Some(TextureTierPolicy {
             budget_fraction_micro: 1_000_000,

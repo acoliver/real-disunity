@@ -221,6 +221,10 @@ memory, bytes already resident, and an eligibility predicate over scene texture
 handles. Call it before upload. The caller must exclude textures whose consumers
 require their authored dimensions or explicit mip levels.
 
+For scene replacement, add the GPU storage the new generation will allocate
+to the bytes the census already holds. Leave host storage out of this estimate.
+The census already includes the retained timestamp ring.
+
 The selector drops one global number of top mip levels from eligible textures,
 choosing the fewest levels that fit the policy's memory fraction. Reduction keeps
 a base of at least 4x4. Cubes and single-level textures keep their authored chains.

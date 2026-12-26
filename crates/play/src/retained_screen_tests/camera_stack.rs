@@ -717,16 +717,17 @@ fn retained_camera_stack_records_offscreen_work_alongside_stock_scene() {
     );
     let active = recordings(&trace, 0);
     let idle = recordings(&trace, 1);
+    // The scratch depth/stencil clear adds one game entry before the UI draw in either frame.
     assert_stock_draws(
         &active,
         &[
             (MARKER_ENTRY, INTERMEDIATE),
-            (PassEntry::nth(PassSlot::GameProgram, 5), UI_SCRATCH),
+            (PassEntry::nth(PassSlot::GameProgram, 6), UI_SCRATCH),
         ],
     );
     assert_stock_draws(
         &idle,
-        &[(PassEntry::nth(PassSlot::GameProgram, 3), UI_SCRATCH)],
+        &[(PassEntry::nth(PassSlot::GameProgram, 4), UI_SCRATCH)],
     );
     assert_camera_route(&active);
 }

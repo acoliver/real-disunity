@@ -151,7 +151,7 @@ impl MemoryCensus {
         CensusSnapshot { classes, owners }
     }
 
-    /// Creates a buffer for `owner` while its full size remains admitted through device creation.
+    /// Creates a buffer for `owner` while its full size remains admitted through publication.
     ///
     /// # Errors
     /// [`MemoryRefusal`](crate::census::MemoryRefusal) when it does not fit or the device rejects it.
@@ -162,8 +162,10 @@ impl MemoryCensus {
         class: ResourceClass,
         descriptor: &wgpu::BufferDescriptor<'_>,
     ) -> Result<Tracked<wgpu::Buffer>, crate::census::MemoryRefusal> {
-        self.create_admitted_buffer(device, owner, class, descriptor.size, || {
-            device.create_buffer(descriptor)
+        self.create_admitted(device, owner, class, descriptor.size, || {
+            let buffer = device.create_buffer(descriptor);
+            let bytes = buffer.size();
+            (buffer, bytes)
         })
     }
 
@@ -184,23 +186,25 @@ impl MemoryCensus {
         use wgpu::util::DeviceExt;
         let bytes =
             (descriptor.contents.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
-        self.create_admitted_buffer(device, owner, class, bytes, || {
-            device.create_buffer_init(descriptor)
+        self.create_admitted(device, owner, class, bytes, || {
+            let buffer = device.create_buffer_init(descriptor);
+            let actual_bytes = buffer.size();
+            (buffer, actual_bytes)
         })
     }
 
-    fn create_admitted_buffer(
+    fn create_admitted<T>(
         &self,
         device: &wgpu::Device,
         owner: &str,
         class: ResourceClass,
         bytes: u64,
-        create: impl FnOnce() -> wgpu::Buffer,
-    ) -> Result<Tracked<wgpu::Buffer>, crate::census::MemoryRefusal> {
+        create: impl FnOnce() -> (T, u64),
+    ) -> Result<Tracked<T>, crate::census::MemoryRefusal> {
         let reservation = self.reserve(class, owner, bytes)?;
-        let buffer = scoped_create(self, device, owner, class, bytes, create)?;
-        let entry = reservation.count(buffer.size())?;
-        Ok(Tracked::new(buffer, entry))
+        let (resource, actual_bytes) = scoped_create(self, device, owner, class, bytes, create)?;
+        let entry = reservation.count(actual_bytes)?;
+        Ok(Tracked::new(resource, entry))
     }
 
     /// Creates an initialised buffer for `owner` without admission, for storage a counted
@@ -307,11 +311,11 @@ impl MemoryCensus {
         Ok(Tracked::new(texture, entry))
     }
 
-    /// Creates a texture for `owner` once its backing bytes are admitted, and counts it under
-    /// `class`.
+    /// Creates a texture for `owner` while its backing bytes remain admitted through publication,
+    /// and counts it under `class`.
     ///
     /// # Errors
-    /// [`MemoryRefusal`](crate::census::MemoryRefusal) when it does not fit; nothing is created.
+    /// [`MemoryRefusal`](crate::census::MemoryRefusal) when it does not fit or the device rejects it.
     pub fn create_texture(
         &self,
         device: &wgpu::Device,
@@ -319,27 +323,18 @@ impl MemoryCensus {
         class: ResourceClass,
         descriptor: &wgpu::TextureDescriptor<'_>,
     ) -> Result<Tracked<wgpu::Texture>, crate::census::MemoryRefusal> {
-        self.admit_bytes(class, owner, texture_backing_bytes(descriptor))?;
-        let scope = crate::configuration::AllocationScope::new(device);
-        let texture = device.create_texture(descriptor);
-        let entry = self.count_named(class, owner, texture_backing_bytes(descriptor));
-        scope
-            .finish()
-            .map_err(|error| crate::census::MemoryRefusal {
-                owner: owner.to_owned(),
-                class,
-                bytes: texture_backing_bytes(descriptor),
-                free: self.free().unwrap_or(0),
-                cause: Some(error),
-            })?;
-        Ok(Tracked::new(texture, entry))
+        let bytes = texture_backing_bytes(descriptor);
+        self.create_admitted(device, owner, class, bytes, || {
+            let texture = device.create_texture(descriptor);
+            (texture, bytes)
+        })
     }
 
-    /// Creates a query set for `owner` once its counter storage is admitted, and counts it under
-    /// `class`. Timestamp queries use eight bytes per query.
+    /// Creates a query set for `owner` while its counter storage remains admitted through
+    /// publication, and counts it under `class`. Timestamp queries use eight bytes per query.
     ///
     /// # Errors
-    /// [`MemoryRefusal`](crate::census::MemoryRefusal) when it does not fit; nothing is created.
+    /// [`MemoryRefusal`](crate::census::MemoryRefusal) when it does not fit or the device rejects it.
     pub fn create_query_set(
         &self,
         device: &wgpu::Device,
@@ -348,20 +343,9 @@ impl MemoryCensus {
     ) -> Result<Tracked<wgpu::QuerySet>, crate::census::MemoryRefusal> {
         let bytes = u64::from(descriptor.count).saturating_mul(8);
         let class = ResourceClass::Staging;
-        self.admit_bytes(class, owner, bytes)?;
-        let scope = crate::configuration::AllocationScope::new(device);
-        let query_set = device.create_query_set(descriptor);
-        let entry = self.count_named(class, owner, bytes);
-        scope
-            .finish()
-            .map_err(|error| crate::census::MemoryRefusal {
-                owner: owner.to_owned(),
-                class,
-                bytes,
-                free: self.free().unwrap_or(0),
-                cause: Some(error),
-            })?;
-        Ok(Tracked::new(query_set, entry))
+        self.create_admitted(device, owner, class, bytes, || {
+            (device.create_query_set(descriptor), bytes)
+        })
     }
 
     /// Creates a texture for `owner` without admission, for storage a counted configuration's

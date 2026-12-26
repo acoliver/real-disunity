@@ -7,13 +7,14 @@ internal static class BeforeParentMessageTests
     {
         public static readonly List<string> Events = new();
         public Transform? ExpectedParent;
+        public bool CheckExpectedParent;
         public Transform? MoveAgain;
         public bool DestroyOnBefore;
         public bool ThrowOnBefore;
         private void OnBeforeTransformParentChanged()
         {
             Events.Add("before:" + name);
-            Expect.That(transform.parent == ExpectedParent, "before handler sees the old parent");
+            if (CheckExpectedParent) Expect.That(transform.parent == ExpectedParent, "before handler sees the old parent");
             if (ThrowOnBefore) throw new InvalidOperationException("before probe");
             if (MoveAgain is not null) transform.SetParent(MoveAgain, false);
             if (DestroyOnBefore) UnityEngine.Object.DestroyImmediate(gameObject);
@@ -23,31 +24,64 @@ internal static class BeforeParentMessageTests
 
     private sealed class RegistryProbe : MonoBehaviour
     {
-        public static readonly List<RegistryProbe> Entries = new();
-        private void OnEnable() => Add();
-        private void OnBeforeTransformParentChanged() => Entries.Remove(this);
-        private void OnTransformParentChanged()
+        public static readonly Dictionary<Transform, List<RegistryProbe>> Entries = new();
+        private void OnEnable() => AddToCurrentCanvas();
+        private void OnBeforeTransformParentChanged() => RemoveFromCurrentCanvas();
+        private void OnTransformParentChanged() => AddToCurrentCanvas();
+        private void OnDestroy() => RemoveFromCurrentCanvas();
+        private void AddToCurrentCanvas()
         {
-            if (transform.parent?.GetComponentInParent<Canvas>() is not null) Add();
+            var canvas = GetComponentInParent<Canvas>()?.transform;
+            if (canvas is null) return;
+            if (!Entries.TryGetValue(canvas, out var entries)) Entries.Add(canvas, entries = new());
+            if (!entries.Contains(this)) entries.Add(this);
         }
-        private void OnDestroy() => Entries.Remove(this);
-        private void Add() { if (!Entries.Contains(this)) Entries.Add(this); }
+        private void RemoveFromCurrentCanvas()
+        {
+            var canvas = GetComponentInParent<Canvas>()?.transform;
+            if (canvas is not null && Entries.TryGetValue(canvas, out var entries)) entries.Remove(this);
+        }
+    }
+
+    private sealed class MoveOnBefore : MonoBehaviour
+    {
+        public Transform? Destination;
+        public bool DestroyDestination;
+        private void OnBeforeTransformParentChanged()
+        {
+            if (DestroyDestination) UnityEngine.Object.DestroyImmediate(Destination!.gameObject);
+            else transform.SetParent(Destination, false);
+        }
     }
 
     [ManagedTest("before-parent-message", Library = LibraryUse.Before, InFullRun = true, Order = 24)]
     public static void Run()
     {
         DisunityHost.LoadWorld();
+        var failures = new List<string>();
         try
         {
-            BasicOrderAndEligibility();
-            HandlerMutations();
-            RefusedAndSingularMoves();
-            CanvasRegistry();
+            RunCase(nameof(BasicOrderAndEligibility), BasicOrderAndEligibility, failures);
+            RunCase(nameof(SameParent), SameParent, failures);
+            RunCase(nameof(AlreadyDestroyedObject), AlreadyDestroyedObject, failures);
+            RunCase(nameof(HandlerMutations), HandlerMutations, failures);
+            RunCase(nameof(DestroyedRequestedParent), DestroyedRequestedParent, failures);
+            RunCase(nameof(NestedReparentKeepsRegistryAccurate), NestedReparentKeepsRegistryAccurate, failures);
+            RunCase(nameof(ReparentingHandlersAreBounded), ReparentingHandlersAreBounded, failures);
+            RunCase(nameof(RefusedAndSingularMoves), RefusedAndSingularMoves, failures);
+            RunCase(nameof(CanvasRegistry), CanvasRegistry, failures);
         }
         finally { RegistryProbe.Entries.Clear(); DisunityHost.UnloadWorld(); }
+        if (failures.Count != 0) throw new InvalidOperationException(string.Join("\n", failures));
         Console.WriteLine("PASS: OnBeforeTransformParentChanged precedes successful parent moves");
     }
+
+    private static void RunCase(string name, Action scenario, List<string> failures)
+    {
+        try { scenario(); Console.WriteLine($"CASE PASS: {name}"); }
+        catch (Exception error) { failures.Add($"{name}: {error.Message}"); Console.WriteLine($"CASE FAIL: {name}: {error}"); }
+    }
+
 
     private static void BasicOrderAndEligibility()
     {
@@ -61,7 +95,9 @@ internal static class BeforeParentMessageTests
         var top = moved.AddComponent<Recorder>();
         var below = child.AddComponent<Recorder>();
         top.ExpectedParent = oldParent.transform;
+        top.CheckExpectedParent = true;
         below.ExpectedParent = moved.transform;
+        below.CheckExpectedParent = true;
         moved.transform.SetParent(newParent.transform, false);
         Expect.Sequence(new[] { "before:moved", "before:child", "after:moved", "after:child" }, Recorder.Events,
             "subtree receives before then after in hierarchy order");
@@ -70,6 +106,12 @@ internal static class BeforeParentMessageTests
         moved.transform.SetParent(newParent.transform, false);
         moved.transform.SetSiblingIndex(0);
         Expect.Equal(0, Recorder.Events.Count, "same parent and sibling changes send no parent messages");
+
+        var otherSibling = new GameObject("other sibling");
+        otherSibling.transform.SetParent(newParent.transform, false);
+        moved.transform.SetParent(newParent.transform, false);
+        Expect.That(moved.transform.hasChanged, "same-parent SetParent marks changed");
+        Expect.That(ReferenceEquals(newParent.transform.GetChild(0).gameObject, moved), "same-parent SetParent keeps sibling order");
 
         var disabled = new GameObject("disabled").AddComponent<Recorder>();
         disabled.enabled = false;
@@ -83,6 +125,86 @@ internal static class BeforeParentMessageTests
             "disabled scripts receive no before or after message");
         Expect.Sequence(new[] { "before:inactive", "after:inactive" }, Recorder.Events,
             "inactive objects match OnTransformParentChanged eligibility");
+    }
+
+    private static void SameParent()
+    {
+        var parent = new GameObject("already-parent");
+        var owner = new GameObject("same-parent");
+        owner.transform.SetParent(parent.transform, false);
+        owner.transform.hasChanged = false;
+        var watcher = owner.AddComponent<Recorder>();
+        watcher.ExpectedParent = parent.transform;
+        Recorder.Events.Clear();
+        owner.transform.SetParent(parent.transform, false);
+        Expect.That(owner.transform.hasChanged, "same-parent SetParent marks changed");
+        Expect.Equal(0, Recorder.Events.Count, "same-parent SetParent sends no callbacks");
+        var sibling = new GameObject("existing-sibling");
+        sibling.transform.SetParent(parent.transform, false);
+        owner.transform.SetParent(parent.transform, false);
+        Expect.That(ReferenceEquals(parent.transform.GetChild(0).gameObject, owner), "same-parent SetParent keeps sibling order");
+    }
+
+    private static void AlreadyDestroyedObject()
+    {
+        var owner = new GameObject("already-destroyed");
+        UnityEngine.Object.DestroyImmediate(owner);
+        var threw = false;
+        try { owner.transform.SetParent(null, false); }
+        catch (ObjectDisposedException) { threw = true; }
+        Expect.That(threw, "already-destroyed SetParent must preserve the old ParentHandle failure");
+    }
+
+    private static void NestedReparentKeepsRegistryAccurate()
+    {
+        RegistryProbe.Entries.Clear();
+        var first = NewCanvas("nested-first");
+        var requested = NewCanvas("nested-requested");
+        var intermediate = NewCanvas("nested-intermediate");
+        var owner = new GameObject("nested-owner");
+        owner.transform.SetParent(first, false);
+        var early = owner.AddComponent<RegistryProbe>();
+        var mutator = owner.AddComponent<MoveOnBefore>();
+        mutator.Destination = intermediate;
+        var late = owner.AddComponent<RegistryProbe>();
+        var child = new GameObject("nested-child");
+        child.transform.SetParent(owner.transform, false);
+        var descendant = child.AddComponent<RegistryProbe>();
+        owner.transform.SetParent(requested, false);
+        Expect.That(!Contains(first, early) && !Contains(first, late) && !Contains(first, descendant), "old canvas retains no scripts");
+        Expect.That(!Contains(intermediate, early) && !Contains(intermediate, late) && !Contains(intermediate, descendant), "intermediate canvas retains no scripts");
+        Expect.That(Contains(requested, early) && Contains(requested, late) && Contains(requested, descendant), "only requested canvas lists the moved subtree");
+    }
+
+    private static void ReparentingHandlersAreBounded()
+    {
+        var first = NewCanvas("loop-first");
+        var intermediate = NewCanvas("loop-intermediate");
+        var requested = NewCanvas("loop-requested");
+        var owner = new GameObject("loop-owner");
+        owner.transform.SetParent(first, false);
+        var firstMutator = owner.AddComponent<MoveOnBefore>();
+        firstMutator.Destination = intermediate;
+        var secondMutator = owner.AddComponent<MoveOnBefore>();
+        secondMutator.Destination = first;
+        owner.transform.SetParent(requested, false);
+        Expect.That(owner.transform.parent == requested, "reparenting before handlers cannot prevent the requested parent");
+    }
+
+    private static void DestroyedRequestedParent()
+    {
+        var oldParent = new GameObject("old-before-parent-destroy");
+        var requested = new GameObject("destroy-requested-parent");
+        var owner = new GameObject("keeps-old-parent");
+        owner.transform.SetParent(oldParent.transform, false);
+        var handler = owner.AddComponent<MoveOnBefore>();
+        handler.Destination = requested.transform;
+        handler.DestroyDestination = true;
+        var threw = false;
+        try { owner.transform.SetParent(requested.transform, false); }
+        catch (ObjectDisposedException) { threw = true; }
+        Expect.That(threw, "destroying the requested parent in before handler must refuse the move");
+        Expect.That(owner.transform.parent == oldParent.transform, "a destroyed requested parent leaves the old parent unchanged");
     }
 
     private static void HandlerMutations()
@@ -154,14 +276,22 @@ internal static class BeforeParentMessageTests
         var owner = new GameObject("registered");
         owner.transform.SetParent(first.transform, false);
         var probe = owner.AddComponent<RegistryProbe>();
-        Expect.That(RegistryProbe.Entries.Contains(probe), "initial canvas entry missing");
+        Expect.That(Contains(first, probe), "initial canvas entry missing");
         owner.transform.SetParent(second.transform, false);
-        Expect.That(RegistryProbe.Entries.Contains(probe), "move to second canvas lost registration");
-        owner.transform.SetParent(null, false);
-        Expect.That(!RegistryProbe.Entries.Contains(probe), "move out of canvas retained registration");
-        UnityEngine.Object.Destroy(owner);
-        Expect.That(!RegistryProbe.Entries.Contains(probe), "destroyed object remained in registry");
+        Expect.That(!Contains(first, probe) && Contains(second, probe), "move to second canvas left a stale first-canvas entry");
+        UnityEngine.Object.DestroyImmediate(owner);
+        Expect.That(RegistryProbe.Entries.Values.All(entries => !entries.Contains(probe)), "destroyed object remained in registry");
+
+        var detached = new GameObject("detached-registered");
+        detached.transform.SetParent(first.transform, false);
+        var detachedProbe = detached.AddComponent<RegistryProbe>();
+        detached.transform.SetParent(null, false);
+        UnityEngine.Object.DestroyImmediate(detached);
+        Expect.That(RegistryProbe.Entries.Values.All(entries => !entries.Contains(detachedProbe)), "destroy after leaving any canvas retains no entry");
     }
+
+    private static bool Contains(Transform canvas, RegistryProbe probe) =>
+        RegistryProbe.Entries.TryGetValue(canvas, out var entries) && entries.Contains(probe);
 
     private static Transform NewCanvas(string name)
     {

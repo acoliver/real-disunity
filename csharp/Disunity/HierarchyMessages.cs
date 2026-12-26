@@ -16,19 +16,32 @@ internal static class HierarchyMessages
     private const string ChildrenChanged = "OnTransformChildrenChanged";
     private const string ParentChanged = "OnTransformParentChanged";
     private const string BeforeParentChanged = "OnBeforeTransformParentChanged";
-    private static readonly HashSet<ulong> BeforeInProgress = new();
+    // Bound hostile reparenting handlers while still allowing ordinary nested moves to settle.
+    private const int MaximumBeforePasses = 8;
+    private static readonly HashSet<MonoBehaviour> BeforeInProgress = new();
 
     /// <summary>Notifies the listed subtree before its top object changes parent.</summary>
     internal static void BeforeMove(GameObject moved, GameObject? from, GameObject? to)
     {
         if (ReferenceEquals(from, to)) return;
-        var handle = moved.NativeHandle;
-        if (!BeforeInProgress.Add(handle)) return;
-        try
+        for (var pass = 0; pass < MaximumBeforePasses; pass++)
         {
-            foreach (var target in Below(moved).ToArray()) Send(target, BeforeParentChanged);
+            var notifiedParent = moved.transform.parent?.gameObject;
+            foreach (var target in Below(moved).ToArray()) SendBefore(target);
+            if (moved.IsDestroyed || ReferenceEquals(moved.transform.parent?.gameObject, notifiedParent)) return;
         }
-        finally { BeforeInProgress.Remove(handle); }
+    }
+
+    private static void SendBefore(GameObject target)
+    {
+        if (target.IsDestroyed) return;
+        foreach (var script in target.GetComponents<MonoBehaviour>())
+        {
+            if (script.Life != ComponentLife.Alive || script.Destroyed || !script.enabled
+                || !ScriptMessages.Defines(script.GetType(), BeforeParentChanged) || !BeforeInProgress.Add(script)) continue;
+            try { ScriptMessages.Invoke(script, BeforeParentChanged); }
+            finally { BeforeInProgress.Remove(script); }
+        }
     }
 
     /// <summary>Tells the hierarchy that <paramref name="moved"/> went from <paramref name="from"/> to its

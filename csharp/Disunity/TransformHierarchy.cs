@@ -51,11 +51,14 @@ public partial class Transform
             DisunityAdvance rejectedWork;
             DisunityHost.ThrowIfError(NativeParent(target, worldPositionStays, &rejectedWork));
         }
-        if (moved) HierarchyMessages.BeforeMove(gameObject, from, parent?.gameObject);
-        if (gameObject.IsDestroyed) return;
+        if (moved)
+        {
+            HierarchyMessages.BeforeMove(gameObject, from, parent?.gameObject);
+            if (gameObject.IsDestroyed) return;
+        }
+        target = parent?.gameObject.NativeHandle ?? 0;
         from = this.parent?.gameObject;
         moved = !ReferenceEquals(from, parent?.gameObject);
-        if (!moved) return;
         // A rectangle's place comes from its anchored position, so keeping its world position means placing it again.
         Vector3? keep = moved && worldPositionStays && this is RectTransform ? position : null;
         DisunityAdvance work;

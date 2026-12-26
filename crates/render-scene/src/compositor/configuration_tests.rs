@@ -165,6 +165,87 @@ fn initial_allocation_reports_loss_before_success_or_validation_failure() {
 }
 
 #[test]
+fn required_timing_preserves_marker_memory_refusal_and_releases_failed_inventory() {
+    use worldrunner_render_gpu::census::{MemoryRefusal, ResourceClass};
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context =
+        GpuContext::shared_for_test_with_features(wgpu::Features::TIMESTAMP_QUERY).unwrap();
+    let mut settings =
+        RendererConfiguration::new([5, 3], wgpu::TextureFormat::Rgba8UnormSrgb, ToneMap::Clamp);
+    settings.timing = TimingMode::Required;
+    let required = settings
+        .allocations()
+        .validate(&context.device().limits())
+        .unwrap();
+    let census = context.submission().census();
+    let baseline = census.snapshot();
+
+    assert_timing_preflight(&context, &settings, required);
+    census.set_capacity(required);
+    let mut competing = None;
+    let result = ConfiguredFrameRenderer::new_with(
+        &context,
+        settings.clone(),
+        AllocationBudget(required),
+        None,
+        |settings| {
+            // Admission has succeeded. Leave only the last marker one byte short.
+            competing = Some(census.reserve(ResourceClass::Staging, "peer", 1).unwrap());
+            allocate(&context, settings, Carried::default())
+        },
+    );
+    let expected = MemoryRefusal {
+        owner: "timestamp submission marker".into(),
+        class: ResourceClass::Staging,
+        bytes: wgpu::MAP_ALIGNMENT,
+        free: wgpu::MAP_ALIGNMENT - 1,
+        cause: None,
+    };
+    assert_eq!(
+        result.err(),
+        Some(ConfigurationError::Allocation(PostError::Memory(expected)))
+    );
+    assert_eq!(census.snapshot(), baseline);
+    assert_eq!(census.free(), Some(required - 1));
+    assert!(context.submission().is_idle());
+    drop(competing);
+    assert_eq!(census.free(), Some(required));
+
+    let renderer =
+        ConfiguredFrameRenderer::new(&context, settings, AllocationBudget(required)).unwrap();
+    assert_eq!(census.free(), Some(0));
+    assert_eq!(census.snapshot().total(), u128::from(required));
+    drop(renderer);
+    assert_eq!(census.snapshot(), baseline);
+    assert_eq!(census.free(), Some(required));
+    assert!(context.submission().is_idle());
+}
+
+fn assert_timing_preflight(context: &GpuContext, settings: &RendererConfiguration, required: u64) {
+    use worldrunner_render_gpu::census::{MemoryRefusal, ResourceClass};
+    let census = context.submission().census();
+    census.set_capacity(required - 1);
+    let result = ConfiguredFrameRenderer::new_with(
+        context,
+        settings.clone(),
+        AllocationBudget(required),
+        None,
+        |_| panic!("preflight must reject before allocation"),
+    );
+    assert_eq!(
+        result.err(),
+        Some(ConfigurationError::Memory(MemoryRefusal {
+            owner: "renderer generation".into(),
+            class: ResourceClass::RenderTarget,
+            bytes: required,
+            free: required - 1,
+            cause: None,
+        }))
+    );
+    assert!(context.submission().is_idle());
+}
+
+#[test]
 fn foreign_device_is_rejected_before_validation_or_allocation() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let owner = pollster::block_on(GpuContext::request_for_test()).unwrap();

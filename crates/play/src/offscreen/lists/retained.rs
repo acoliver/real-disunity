@@ -3,8 +3,7 @@
 
 use super::{
     Arc, Attachments, Culled, DrawList, DrawRaster, IMAGE_FRONT_FACE, ListDraw, MainLight, Mapper,
-    PropertyLayer, Record, RendererId, RendererListDesc, Vec3, candidate_indices, census_text,
-    main_key,
+    PropertyLayer, Record, RendererListDesc, Vec3, candidate_indices, census_text, main_key,
 };
 use crate::offscreen::record_set::RecordSet;
 
@@ -64,6 +63,45 @@ impl Mapper<'_> {
         let result = self.retained_hit_held(&held, inputs);
         self.storage.retained_lists[inputs.position] = Some(held);
         result
+    }
+
+    pub(super) fn retained_context_matches(
+        &self,
+        held: &super::super::frame::storage::RetainedList,
+        inputs: &RetainedInputs<'_>,
+    ) -> bool {
+        let RetainedInputs {
+            desc,
+            culled,
+            mask,
+            target,
+            raster,
+            values,
+            eye,
+            main,
+            ..
+        } = *inputs;
+        held.desc == *desc
+            && held.target == *target
+            && held.raster == *raster
+            && held.cull_mask == mask
+            && Arc::ptr_eq(&held.culled, culled)
+            && held.eye_bits == eye.to_array().map(f32::to_bits)
+            && held.main == main_key(main)
+            && held.override_material == self.override_material_key(desc)
+            && (Arc::ptr_eq(&held.values, values) || held.values.same_bits(values))
+    }
+
+    pub(super) fn retained_materials_match(
+        &self,
+        held: &super::super::frame::storage::RetainedList,
+    ) -> bool {
+        held.candidates.iter().all(|candidate| {
+            self.materials_match(
+                candidate.index,
+                &held.materials[candidate.materials.clone()],
+            )
+        })
     }
 
     pub(super) fn retained_hit_held(
@@ -152,7 +190,7 @@ impl Mapper<'_> {
             let usable = if candidate.usable {
                 self.list_renderer(index).is_ok()
             } else {
-                self.frame.renderers.contains_key(&RendererId(index as u64))
+                self.frame.renderers.contains_key(&self.renderer_id(index))
             };
             if usable != candidate.usable {
                 return false;
@@ -277,7 +315,7 @@ impl Mapper<'_> {
                 super::super::frame::storage::RetainedCandidate {
                     index,
                     revision: self.snapshot.renderer_revisions.get(index).copied(),
-                    usable: self.frame.renderers.contains_key(&RendererId(index as u64)),
+                    usable: self.frame.renderers.contains_key(&self.renderer_id(index)),
                     materials: start..materials.len(),
                 }
             })

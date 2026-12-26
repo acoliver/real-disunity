@@ -695,7 +695,12 @@ fn moved_renderer_that_changes_sorted_order_rebuilds_draw_list() {
     let mut world = world();
     let [lit, ..] = shaders(&mut world);
     for (number, z) in [(0, 1.0), (1, 2.0), (2, 3.0)] {
-        placed(&mut world, (number, 0, Vec3::new(0.0, 0.0, z)), &[lit], Some(2000));
+        placed(
+            &mut world,
+            (number, 0, Vec3::new(0.0, 0.0, z)),
+            &[lit],
+            Some(2000),
+        );
     }
     scene(&mut world, Mat4::IDENTITY, u32::MAX);
     let mut desc = drawing(&[FORWARD]);
@@ -769,16 +774,16 @@ fn shader_revision_change_rebuilds_list_equal_to_cold() {
     let first = adapt_with(&current, &mut storage);
     let held = draw_lists(&first)[0].clone();
     storage.recycle(first.frame, first.placements);
+    let shader = current.materials[&current.renderers[0].materials[0].unwrap()].shader;
     let changed = adapt_with_available(&current, &mut storage, |available| {
-        for revision in available.shader_revisions.values_mut() {
-            *revision += 1;
-        }
+        available.shader_revisions.insert(shader, 1);
     });
     assert!(!Arc::ptr_eq(&held, &draw_lists(&changed)[0]));
     let cold = adapt_with_available(&current, &mut FrameStorage::uncached(), |available| {
-        for revision in available.shader_revisions.values_mut() {
-            *revision += 1;
-        }
+        available.shader_revisions.insert(shader, 1);
     });
-    assert_eq!(super::canonical(&changed.frame), super::canonical(&cold.frame));
+    assert_eq!(
+        super::canonical(&changed.frame),
+        super::canonical(&cold.frame)
+    );
 }

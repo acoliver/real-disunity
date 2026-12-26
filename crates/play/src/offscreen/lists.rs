@@ -31,7 +31,6 @@ use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use glam::Vec3;
-use worldrunner_render_program::ids::RendererId;
 use worldrunner_render_program::layers::PropertyLayer;
 use worldrunner_render_program::unity::offscreen::frame::Attachments;
 use worldrunner_render_program::unity::offscreen::frame::DrawList;
@@ -207,6 +206,14 @@ impl<'a> Mapper<'a> {
             }
         }
         let kept = culled.kept.len();
+        let culled = self
+            .storage
+            .retained_culls
+            .get(&id)
+            .filter(|held| {
+                held.culled.kept == culled.kept && held.culled.outside_view == culled.outside_view
+            })
+            .map_or_else(|| Arc::new(culled), |held| Arc::clone(&held.culled));
         let report = &mut self.report.lists;
         report.culls += 1;
         report.kept += kept;
@@ -219,7 +226,7 @@ impl<'a> Mapper<'a> {
                 mask,
                 planes: planes.to_vec(),
                 candidates: candidate_inputs,
-                culled: Arc::new(culled),
+                culled,
                 kept,
                 out_by_planes: by_planes,
             },
@@ -313,6 +320,20 @@ impl<'a> Mapper<'a> {
         if let Some(hit) = self.retained_hit(&inputs) {
             return Ok(hit);
         }
+        let held_list = self
+            .storage
+            .retained_lists
+            .get(inputs.position)
+            .and_then(Option::as_ref)
+            .map(|held| Arc::clone(&held.list));
+        let can_reuse_list = self
+            .storage
+            .retained_lists
+            .get(inputs.position)
+            .and_then(Option::as_ref)
+            .is_some_and(|held| {
+                self.retained_context_matches(held, &inputs) && self.retained_materials_match(held)
+            });
         let counts_before = self.list_counts_snapshot();
         let draws = match &*desc {
             RendererListDesc::Draw { .. } => self.draw_items(&culled.kept, &desc, (eye, &main)),
@@ -329,7 +350,18 @@ impl<'a> Mapper<'a> {
             self.report.lists.drawn += 1;
             counts.drawn = true;
         }
+        let same_draws =
+            can_reuse_list && held_list.as_ref().is_some_and(|held| held.draws == draws);
         let list = self.retain_list(&inputs, counts, draws);
+        let list = if same_draws && !list.draws.is_empty() {
+            let held = held_list.expect("matching retained draw list");
+            if let Some(retained) = self.storage.retained_lists[inputs.position].as_mut() {
+                retained.list = Arc::clone(&held);
+            }
+            held
+        } else {
+            list
+        };
         if list.draws.is_empty() {
             Ok(RecordSet::None)
         } else {

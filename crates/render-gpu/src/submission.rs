@@ -223,25 +223,39 @@ impl Publications {
     pub fn authority(&self) -> &SubmissionAuthority {
         &self.authority
     }
-    /// Copies `bytes` into the authority's reusable upload staging and returns the buffer and
-    /// offset a copy recorded in this transaction's encoder reads them from. The staging stays
-    /// reserved until the transaction is submitted and the GPU has finished with it, or until it
-    /// is cancelled. `bytes` must be a nonzero multiple of four bytes long.
+    /// Copies nonempty, four-byte-aligned `bytes` into reusable upload staging at a returned
+    /// offset divisible by eight. The staging stays reserved until submission completes or the
+    /// transaction is cancelled.
     ///
     /// # Panics
     ///
-    /// After the transaction was submitted or cancelled, or when `bytes` is longer than the
-    /// device's `max_buffer_size`.
+    /// After the transaction was submitted or cancelled, or when the request exceeds the device's
+    /// `max_buffer_size`.
     pub fn stage_upload(&self, device: &wgpu::Device, bytes: &[u8]) -> (wgpu::Buffer, u64) {
+        self.stage_upload_aligned(device, bytes, 8)
+    }
+
+    /// Stages an upload as [`Self::stage_upload`] does, with the returned offset also divisible
+    /// by `alignment`, which must be a nonzero multiple of eight.
+    pub fn stage_upload_aligned(
+        &self,
+        device: &wgpu::Device,
+        bytes: &[u8],
+        alignment: u64,
+    ) -> (wgpu::Buffer, u64) {
         assert_eq!(
             self.status(),
             TransactionStatus::Preparing,
             "uploads are staged only while their frame records"
         );
         let authority = &self.authority.0;
-        authority
-            .staging
-            .stage(device, &authority.census, self.transaction, bytes)
+        authority.staging.stage(
+            device,
+            &authority.census,
+            self.transaction,
+            bytes,
+            alignment,
+        )
     }
     /// Submitted capture slots may be reused only after the lease's final ticket retires.
     pub fn capture_retired(&self) -> bool {

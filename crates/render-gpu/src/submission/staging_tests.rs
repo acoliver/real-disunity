@@ -21,7 +21,7 @@ impl Fixture {
     fn reserve(&mut self, transaction: u64, len: u64) -> Reservation<u32> {
         let created = &mut self.created;
         let limit = self.limit;
-        self.pool.reserve(
+        self.pool.reserve_aligned(
             transaction,
             len,
             || limit,
@@ -29,6 +29,7 @@ impl Fixture {
                 created.push(size);
                 u32::try_from(created.len()).unwrap()
             },
+            super::ALIGNMENT,
         )
     }
     fn submit(&mut self, transaction: u64) -> Vec<MapState> {
@@ -56,6 +57,34 @@ fn a_transaction_packs_uploads_into_one_aligned_chunk() {
     assert_eq!((statistics.chunks, statistics.chunks_created), (1, 1));
 }
 
+#[test]
+fn an_upload_can_align_after_a_four_byte_reservation_to_a_twelve_byte_texel() {
+    let mut fixture = Fixture::new();
+    let created = &mut fixture.created;
+    let limit = fixture.limit;
+    let first = fixture.pool.reserve_aligned(
+        1,
+        4,
+        || limit,
+        |size| {
+            created.push(size);
+            1
+        },
+        8,
+    );
+    let second = fixture.pool.reserve_aligned(
+        1,
+        24,
+        || limit,
+        |size| {
+            created.push(size);
+            2
+        },
+        24,
+    );
+    assert_eq!(first, at(1, 0));
+    assert_eq!(second, at(1, 24));
+}
 #[test]
 fn a_submitted_chunk_is_not_reused_before_its_mapping_completes() {
     let mut fixture = Fixture::new();
@@ -234,11 +263,12 @@ fn growth_stops_at_the_device_limit_and_an_upload_of_the_whole_limit_fits() {
 fn the_device_limit_is_read_only_when_a_chunk_is_created() {
     let mut fixture = Fixture::new();
     fixture.reserve(1, 16);
-    let created = fixture.pool.reserve(
+    let created = fixture.pool.reserve_aligned(
         1,
         16,
         || panic!("a chunk with room needs no limit"),
         |_| unreachable!("the recording chunk has room"),
+        super::ALIGNMENT,
     );
     assert_eq!(created, at(1, 16));
 }

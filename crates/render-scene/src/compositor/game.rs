@@ -155,6 +155,7 @@ pub use resources::GameResourceError;
 pub use resources::GameResources;
 pub use resources::GameSampler;
 pub use resources::GameTexture;
+pub use resources::GameTextureRegion;
 pub use resources::GameWindowDeclaration;
 pub use resources::GameWindowRead;
 pub use resources::GameWindowReadback;

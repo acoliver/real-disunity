@@ -8,7 +8,6 @@
 
 use std::sync::Arc;
 
-use worldrunner_render_gpu::census::{CensusEntry, ResourceClass};
 use worldrunner_render_gpu::configuration::{AllocationReservation, AllocationSet};
 use worldrunner_render_gpu::submission::{FrameLease, FrameOwner, Publications};
 
@@ -31,7 +30,6 @@ pub struct ProgramArena {
     owner: FrameOwner<Hold>,
     ledger: Ledger,
     id: u64,
-    _census: CensusEntry,
 }
 
 impl std::fmt::Debug for ProgramArena {
@@ -209,17 +207,12 @@ impl ProgramRuntime {
         if budget > arena {
             return Err(ProgramError::ArenaTooSmall { budget, arena });
         }
-        let census =
-            self.authority
-                .census()
-                .track_owned(ResourceClass::Uniform, "program arena", arena);
         let backing = Arc::new(reservation);
-        let id = self.ledger.open_arena(backing.clone(), arena)?;
+        let id = self.ledger.open_arena(backing.clone())?;
         Ok(ProgramArena {
             owner: FrameOwner::new(Hold { _backing: backing }, &self.authority),
             ledger: self.ledger.clone(),
             id,
-            _census: census,
         })
     }
 

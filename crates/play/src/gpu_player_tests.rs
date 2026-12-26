@@ -677,6 +677,7 @@ fn plan_with_a_run() -> worldrunner_world_simulation::ui::presentation::UiPresen
         sorting_layer: 0,
         sorting_order: 0,
         hierarchy_order: 0,
+        pop_of: None,
         clip_rect: [0, 0, 8, 4],
     };
     UiPresentation {

@@ -205,9 +205,25 @@ fn the_world_material_belongs_to_main_slot_zero_and_goes_with_the_count() {
             .world_material,
         None
     );
-    for (pop, index) in [(false, 1), (true, 0)] {
+    let pop = renderer
+        .clone()
+        .with_material(true, 0, 7, Some(id))
+        .unwrap();
+    assert_eq!(pop.pop_world_material, Some(id));
+    assert_eq!(
+        pop.clone()
+            .with_material(true, 0, 0, None)
+            .unwrap()
+            .pop_world_material,
+        None
+    );
+    for (pop_slot, index, count) in [(false, 1, 2), (true, 1, 2)] {
+        let counted = CanvasRenderer {
+            pop_material_count: count,
+            ..renderer.clone()
+        };
         assert_eq!(
-            renderer.clone().with_material(pop, index, 7, Some(id)),
+            counted.with_material(pop_slot, index, 7, Some(id)),
             Err(UiError::InvalidCanvasRenderer)
         );
     }
@@ -216,6 +232,11 @@ fn the_world_material_belongs_to_main_slot_zero_and_goes_with_the_count() {
         ..set
     };
     assert_eq!(emptied.clone().normalized().unwrap().world_material, None);
+    let emptied_pop = CanvasRenderer {
+        pop_material_count: 0,
+        ..pop
+    };
+    assert_eq!(emptied_pop.normalized().unwrap().pop_world_material, None);
     let (mut world, object) = world_with(CanvasRenderer::default());
     let handle = handle_of(&world, object).unwrap();
     assert_eq!(

@@ -43,6 +43,133 @@ fn material_index_tracks_renderer_owner_writes_only() {
 }
 
 #[test]
+fn material_index_finds_pop_slot_zero_and_deduplicates_both_slots() {
+    let mut world = world();
+    let shader = shader(&mut world, "pop-index");
+    let material = world.create_material(shader).unwrap();
+    let pop_owner = world.create_object(ObjectDesc::default()).unwrap();
+    let pop_renderer = CanvasRenderer {
+        pop_material_count: 1,
+        pop_world_material: Some(material),
+        ..CanvasRenderer::default()
+    };
+    world
+        .add_component(pop_owner, ComponentDesc::CanvasRenderer(pop_renderer))
+        .unwrap();
+    assert_eq!(world.material_renderer_owners(material), [pop_owner]);
+
+    let both_owner = world.create_object(ObjectDesc::default()).unwrap();
+    let both = CanvasRenderer {
+        material_count: 1,
+        pop_material_count: 1,
+        pop_world_material: Some(material),
+        ..CanvasRenderer::default()
+    }
+    .with_material(false, 0, 1, Some(material))
+    .unwrap();
+    world
+        .add_component(both_owner, ComponentDesc::CanvasRenderer(both))
+        .unwrap();
+    assert_eq!(
+        world.material_renderer_owners(material),
+        [pop_owner, both_owner]
+    );
+}
+
+#[test]
+fn replacing_one_slot_of_a_shared_material_keeps_the_renderer_indexed() {
+    let mut world = world();
+    let shader = shader(&mut world, "shared-slot");
+    let material = world.create_material(shader).unwrap();
+    let owner = world.create_object(ObjectDesc::default()).unwrap();
+    let handle = world
+        .add_component(
+            owner,
+            ComponentDesc::CanvasRenderer(CanvasRenderer {
+                material_count: 1,
+                pop_material_count: 1,
+                world_material: Some(material),
+                pop_world_material: Some(material),
+                ..CanvasRenderer::default()
+            }),
+        )
+        .unwrap();
+    assert_eq!(world.material_renderer_owners(material), [owner]);
+    world
+        .set_component(
+            handle,
+            ComponentDesc::CanvasRenderer(CanvasRenderer {
+                material_count: 1,
+                pop_material_count: 1,
+                world_material: Some(material),
+                pop_world_material: None,
+                ..CanvasRenderer::default()
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        world.material_renderer_owners(material),
+        [owner],
+        "clearing only the pop slot keeps the main slot indexed"
+    );
+    world
+        .set_component(
+            handle,
+            ComponentDesc::CanvasRenderer(CanvasRenderer {
+                material_count: 1,
+                pop_material_count: 1,
+                world_material: None,
+                pop_world_material: Some(material),
+                ..CanvasRenderer::default()
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        world.material_renderer_owners(material),
+        [owner],
+        "clearing only the main slot keeps the pop slot indexed"
+    );
+    world
+        .set_component(
+            handle,
+            ComponentDesc::CanvasRenderer(CanvasRenderer {
+                material_count: 1,
+                pop_material_count: 1,
+                ..CanvasRenderer::default()
+            }),
+        )
+        .unwrap();
+    assert!(
+        world.material_renderer_owners(material).is_empty(),
+        "clearing both slots removes the renderer from the material index"
+    );
+}
+
+#[test]
+fn moving_from_both_slots_to_the_pop_slot_keeps_the_renderer_indexed() {
+    let mut world = world();
+    let shader = shader(&mut world, "both-to-pop");
+    let material = world.create_material(shader).unwrap();
+    let owner = world.create_object(ObjectDesc::default()).unwrap();
+    let held = |main| {
+        ComponentDesc::CanvasRenderer(CanvasRenderer {
+            material_count: 1,
+            pop_material_count: 1,
+            world_material: main,
+            pop_world_material: Some(material),
+            ..CanvasRenderer::default()
+        })
+    };
+    let handle = world.add_component(owner, held(Some(material))).unwrap();
+    world.set_component(handle, held(None)).unwrap();
+    assert_eq!(
+        world.material_renderer_owners(material),
+        [owner],
+        "the pop slot still holds the material"
+    );
+}
+
+#[test]
 fn unchanged_material_write_does_not_publish_an_invalidation() {
     let mut world = world();
     let shader = shader(&mut world, "unchanged");

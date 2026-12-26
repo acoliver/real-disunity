@@ -16,6 +16,39 @@ use crate::{ComponentDesc, ComponentHandle, ComponentSnapshot, ObjectHandle, Wor
 use glam::Vec2;
 use std::collections::BTreeMap;
 
+pub(super) fn sort_key(
+    layer: i32,
+    order: i32,
+    hierarchy: usize,
+    is_text: bool,
+    pop_of: Option<usize>,
+) -> (i32, i32, usize, u8, std::cmp::Reverse<usize>) {
+    let rank = if pop_of.is_some() {
+        2
+    } else {
+        u8::from(is_text)
+    };
+    (
+        layer,
+        order,
+        hierarchy,
+        rank,
+        std::cmp::Reverse(pop_of.unwrap_or(usize::MAX)),
+    )
+}
+
+pub(super) fn graphic_sort_key(
+    row: &UiGraphicContribution,
+) -> (i32, i32, usize, u8, std::cmp::Reverse<usize>) {
+    sort_key(
+        row.graphic.sorting_layer,
+        row.graphic.sorting_order,
+        row.hierarchy_order,
+        false,
+        row.pop_of,
+    )
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiGlyphQuad {
     pub link: Option<crate::ui::UiLinkId>,
@@ -49,6 +82,8 @@ pub struct UiGraphicContribution {
     pub link: Option<crate::ui::UiLinkId>,
     pub graphic: crate::ui::UiGraphic,
     pub hierarchy_order: usize,
+    /// The mask's own hierarchy order when this graphic is a mask pop draw.
+    pub pop_of: Option<usize>,
     /// Lower-left pixel clip bounds: x, y, width, height.
     pub clip_rect: [u32; 4],
 }
@@ -116,14 +151,13 @@ pub(super) fn extract_ui_layout_in(
         camera,
     )?;
     let mut graphics = graphics(&layout, &clip_context, legacy.clone());
+    for component in world.published_components() {
+        if let Some(pop) = context.pop(component)? {
+            graphics.push(pop);
+        }
+    }
     graphics.extend(underlines);
-    graphics.sort_by_key(|c| {
-        (
-            c.graphic.sorting_layer,
-            c.graphic.sorting_order,
-            c.hierarchy_order,
-        )
-    });
+    graphics.sort_by_key(graphic_sort_key);
     Ok((
         UiRenderPlan {
             layout,
@@ -285,9 +319,51 @@ impl<'a> RowContext<'a> {
             link: None,
             graphic,
             hierarchy_order: rect.hierarchy_order,
+            pop_of: None,
             clip_rect: self.clip(rect),
         }))
     }
+
+    fn pop(
+        &self,
+        component: &ComponentSnapshot,
+    ) -> Result<Option<UiGraphicContribution>, WorldError> {
+        let Some(rect) = self.rects.get(&component.object) else {
+            return Ok(None);
+        };
+        let pop = super::graphics::extract_pop(
+            self.world,
+            component,
+            rect,
+            self.groups,
+            self.camera,
+            |canvas| self.rects.get(self.clips.roots().get(&canvas)?).copied(),
+        )?;
+        Ok(pop.map(|graphic| UiGraphicContribution {
+            link: None,
+            graphic,
+            hierarchy_order: last_descendant_order(self.world, &self.rects, component.object)
+                .unwrap_or(rect.hierarchy_order),
+            pop_of: Some(rect.hierarchy_order),
+            clip_rect: self.clip(rect),
+        }))
+    }
+}
+
+/// The hierarchy order of the last descendant with a resolved rectangle, or None when
+/// no descendant has one. A pop sorts after that descendant's draws.
+fn last_descendant_order(
+    world: &World,
+    rects: &BTreeMap<ObjectHandle, &RectLayout>,
+    object: ObjectHandle,
+) -> Option<usize> {
+    world
+        .subtree(object)
+        .ok()?
+        .into_iter()
+        .filter(|node| *node != object && rects.contains_key(node))
+        .map(|node| rects[&node].hierarchy_order)
+        .max()
 }
 
 pub(super) fn partition_rows(
@@ -312,6 +388,12 @@ pub(super) fn partition_rows(
             Ok(graphic) => rows
                 .graphics
                 .extend(graphic.map(|graphic| (component.handle, graphic))),
+            Err(error) => {
+                rows.graphic_error.get_or_insert(error);
+            }
+        }
+        match context.pop(component) {
+            Ok(pop) => rows.graphics.extend(pop.map(|pop| (component.handle, pop))),
             Err(error) => {
                 rows.graphic_error.get_or_insert(error);
             }
@@ -419,6 +501,7 @@ fn graphics(
             UiGraphicContribution {
                 link: None,
                 hierarchy_order: rect.draw_order().2,
+                pop_of: None,
                 clip_rect: clip::screen_clip(layout, rect, clip_context),
                 graphic,
             }

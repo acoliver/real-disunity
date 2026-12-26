@@ -96,6 +96,10 @@ fn camera_scratch_draw_and_copy_preserve_the_following_host_draw_state() {
             target: cleared,
             clear,
         },
+        Record::Clear {
+            target: scratch_cleared,
+            clear: scratch_clear,
+        },
         load,
         Record::Draws(scratch),
         store,
@@ -103,7 +107,7 @@ fn camera_scratch_draw_and_copy_preserve_the_following_host_draw_state() {
     ] = records.as_slice()
     else {
         panic!(
-            "expected atlas clear and scratch load, draw and store between host draws; skips: {:?}",
+            "expected atlas and scratch clears, then scratch load, draw and store between host draws; skips: {:?}",
             adapted.report.skipped
         );
     };
@@ -126,6 +130,16 @@ fn camera_scratch_draw_and_copy_preserve_the_following_host_draw_state() {
     let atlas_target = ids::render_texture(atlas_id());
     let scratch_target = ids::render_texture(scratch_id());
     assert_eq!(scratch.target.colors[0].texture, scratch_target);
+    assert_eq!(scratch_cleared.colors[0].texture, scratch_target);
+    assert_eq!(
+        (
+            scratch_clear.color,
+            scratch_clear.depth,
+            scratch_clear.stencil
+        ),
+        (None, Some(1.), Some(0)),
+        "the scratch clear leaves colour alone"
+    );
     assert_copy(load, (atlas_target, [0, 0]), (scratch_target, [3, 2]));
     assert_copy(store, (scratch_target, [3, 2]), (atlas_target, [0, 0]));
 }

@@ -162,6 +162,7 @@ fn decode(meta: native::DisunityUiDraw, quad: native::DisunityQuad) -> Result<Ui
         sorting_order: quad.sorting_order,
         hierarchy_order: usize::try_from(meta.hierarchy_order)
             .map_err(|_| HostError::Managed("UI hierarchy order overflow".into()))?,
+        pop_of: None,
         clip_rect: [meta.clip_x, meta.clip_y, meta.clip_width, meta.clip_height],
     };
     draw.validate()

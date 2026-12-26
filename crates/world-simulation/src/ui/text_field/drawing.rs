@@ -69,13 +69,7 @@ impl UiRouter {
         }
         plan.texts
             .sort_by_key(|t| (t.sorting_layer, t.sorting_order, t.hierarchy_order));
-        plan.graphics.sort_by_key(|g| {
-            (
-                g.graphic.sorting_layer,
-                g.graphic.sorting_order,
-                g.hierarchy_order,
-            )
-        });
+        plan.graphics.sort_by_key(contribution::graphic_sort_key);
         Ok(())
     }
 }
@@ -199,6 +193,7 @@ fn field_graphic(
 ) -> UiGraphicContribution {
     UiGraphicContribution {
         hierarchy_order: rect.hierarchy_order,
+        pop_of: None,
         clip_rect: clip,
         link: None,
         graphic: UiGraphic {

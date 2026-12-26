@@ -3,18 +3,33 @@ using UnityEngine;
 namespace Disunity.Hosting;
 
 /// <summary>
-/// Sends OnTransformChildrenChanged and OnTransformParentChanged to the scripts that define them when a script
-/// changes the hierarchy. A UI element that lays out its children (Old World's BaseUI, for one) marks its layout
-/// dirty on these messages; without them a panel keeps the size it had before its children arrived.
+/// Sends OnTransformChildrenChanged and transform-parent messages to scripts that define them when a script
+/// changes the hierarchy. Before messages run while the old parent is in place; changed messages run after the move.
+/// A UI element that lays out its children marks its layout dirty on these messages.
 /// The parent the object left and the parent it joined each hear that their children changed; the moved object
-/// and every object below it hear that their parent changed. Only enabled scripts on active objects are told,
-/// the engine's choice, as for <see cref="RectDimensionMessages"/>. A handler's exception is reported against its
+/// and every object below it hear before and after parent messages. Only enabled scripts are told; child-change
+/// handlers additionally require an active object. A handler's exception is reported against its
 /// script and the other scripts are still told.
 /// </summary>
 internal static class HierarchyMessages
 {
     private const string ChildrenChanged = "OnTransformChildrenChanged";
     private const string ParentChanged = "OnTransformParentChanged";
+    private const string BeforeParentChanged = "OnBeforeTransformParentChanged";
+    private static readonly HashSet<ulong> BeforeInProgress = new();
+
+    /// <summary>Notifies the listed subtree before its top object changes parent.</summary>
+    internal static void BeforeMove(GameObject moved, GameObject? from, GameObject? to)
+    {
+        if (ReferenceEquals(from, to)) return;
+        var handle = moved.NativeHandle;
+        if (!BeforeInProgress.Add(handle)) return;
+        try
+        {
+            foreach (var target in Below(moved).ToArray()) Send(target, BeforeParentChanged);
+        }
+        finally { BeforeInProgress.Remove(handle); }
+    }
 
     /// <summary>Tells the hierarchy that <paramref name="moved"/> went from <paramref name="from"/> to its
     /// current parent. Either parent may be null (the scene root), and nothing is sent when they are the same.</summary>

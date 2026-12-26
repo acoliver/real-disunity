@@ -44,8 +44,18 @@ public partial class Transform
     public unsafe void SetParent(Transform? parent, bool worldPositionStays)
     {
         var target = parent?.gameObject.NativeHandle ?? 0;
-        var moved = DisunityHost.ParentHandle(gameObject) != target;
-        var from = moved ? this.parent?.gameObject : null;
+        var from = this.parent?.gameObject;
+        var moved = !ReferenceEquals(from, parent?.gameObject);
+        if (moved && parent?.IsChildOf(this) == true)
+        {
+            DisunityAdvance rejectedWork;
+            DisunityHost.ThrowIfError(NativeParent(target, worldPositionStays, &rejectedWork));
+        }
+        if (moved) HierarchyMessages.BeforeMove(gameObject, from, parent?.gameObject);
+        if (gameObject.IsDestroyed) return;
+        from = this.parent?.gameObject;
+        moved = !ReferenceEquals(from, parent?.gameObject);
+        if (!moved) return;
         // A rectangle's place comes from its anchored position, so keeping its world position means placing it again.
         Vector3? keep = moved && worldPositionStays && this is RectTransform ? position : null;
         DisunityAdvance work;

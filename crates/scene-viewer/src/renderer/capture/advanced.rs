@@ -22,6 +22,7 @@ pub(in crate::renderer) struct Active {
     recipe: RetainedCaptureRecipe,
     sample: u32,
     accumulation: Accumulation,
+    record: Option<Box<dyn std::any::Any + Send>>,
     pending: Option<(Products, CompletionTicket, u64)>,
 }
 impl Active {
@@ -79,6 +80,7 @@ impl Active {
             sample,
             products,
         );
+        host.captures.set_last_record(self.record);
         Ok(())
     }
 }
@@ -160,6 +162,7 @@ impl Renderer {
             accumulation: Accumulation::new(size, &recipe),
             recipe,
             sample: 0,
+            record: None,
             pending: None,
         });
         Ok(())
@@ -228,10 +231,37 @@ impl Renderer {
         &mut self,
         host: &mut RenderHost,
         view: &SceneView,
-        mut ready: crate::renderer::execution::ReadyFrame,
+        ready: crate::renderer::execution::ReadyFrame,
         outputs: &[crate::CaptureOutput],
         misses: ViewMisses,
     ) -> Result<bool, ViewerError> {
+        host.game_facts.current = false;
+        let (mut image, ticket, frame, history_reset) =
+            self.encode_recipe_image(host, view, ready, outputs, misses)?;
+        self.record_recipe_submission(host, frame, history_reset)?;
+        // The capture's maps may only be asked for once its frame is on the queue.
+        ticket
+            .submission()
+            .map_err(|error| ViewerError::Gpu(error.to_string()))?;
+        image.begin()?;
+        host.captures.submitted_sample = Some(frame);
+        self.streaming
+            .captures
+            .active
+            .as_mut()
+            .ok_or_else(no_active_recipe)?
+            .pending = Some((image, ticket, frame));
+        Ok(true)
+    }
+
+    fn encode_recipe_image(
+        &mut self,
+        host: &mut RenderHost,
+        view: &SceneView,
+        mut ready: crate::renderer::execution::ReadyFrame,
+        outputs: &[crate::CaptureOutput],
+        misses: ViewMisses,
+    ) -> Result<(Products, CompletionTicket, u64, crate::TemporalHistoryReset), ViewerError> {
         let mut image = Products::new(
             &self.context,
             crate::renderer::execution::OutputShape::of(&ready.frame.texture),
@@ -263,8 +293,38 @@ impl Renderer {
         )?;
         self.game_screen.submitted(ticket.submitted().serial());
         self.submitted_camera_history(host);
-        let temporal_history_reset = self.temporal_history_reset();
-        let frame = self.streaming.captures.next_frame();
+        Ok((
+            image,
+            ticket,
+            self.streaming.captures.next_frame(),
+            self.temporal_history_reset(),
+        ))
+    }
+
+    fn record_recipe_submission(
+        &mut self,
+        host: &mut RenderHost,
+        frame: u64,
+        history_reset: crate::TemporalHistoryReset,
+    ) -> Result<(), ViewerError> {
+        let active = self
+            .streaming
+            .captures
+            .active
+            .as_ref()
+            .ok_or_else(no_active_recipe)?;
+        let (id, ordinal) = (active.id, active.sample);
+        let returns = self.presentation.scheduler.game_submitted(
+            worldrunner_render_scene::compositor::GameSubmission {
+                generation: host.readiness.published,
+                frame,
+                kind: worldrunner_render_scene::compositor::GameSubmissionKind::Sample {
+                    capture: id,
+                    ordinal,
+                },
+            },
+        );
+        let record = host.accept_game_returns(returns);
         self.streaming.captures.advance_frame();
         let scene = self.scene_statistics();
         let active = self
@@ -273,19 +333,13 @@ impl Renderer {
             .active
             .as_mut()
             .ok_or_else(no_active_recipe)?;
+        active.record = record;
         if active.sample == 0 {
             active.frame = frame;
             active.scene = Some(scene);
-            active.temporal_history_reset = temporal_history_reset;
+            active.temporal_history_reset = history_reset;
         }
-        // The capture's maps may only be asked for once its frame is on the queue.
-        ticket
-            .submission()
-            .map_err(|error| ViewerError::Gpu(error.to_string()))?;
-        image.begin()?;
-        host.captures.submitted_sample = Some(frame);
-        active.pending = Some((image, ticket, frame));
-        Ok(true)
+        Ok(())
     }
     fn warm_recipe_pages(
         &mut self,
@@ -294,6 +348,7 @@ impl Renderer {
         mut ready: crate::renderer::execution::ReadyFrame,
         misses: ViewMisses,
     ) -> Result<bool, ViewerError> {
+        host.game_facts.current = false;
         let output = ready
             .frame
             .texture
@@ -317,6 +372,15 @@ impl Renderer {
             .and_then(|prepared| self.execution.submit_capture(ready, prepared)),
         )?;
         self.game_screen.submitted(ticket.submitted().serial());
+        let frame = self.streaming.captures.next_frame();
+        let returns = self.presentation.scheduler.game_submitted(
+            worldrunner_render_scene::compositor::GameSubmission {
+                generation: host.readiness.published,
+                frame,
+                kind: worldrunner_render_scene::compositor::GameSubmissionKind::Warmup,
+            },
+        );
+        let _record = host.accept_game_returns(returns);
         self.streaming.captures.advance_frame();
         Ok(true)
     }

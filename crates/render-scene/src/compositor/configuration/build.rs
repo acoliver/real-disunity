@@ -1,6 +1,7 @@
 //! Allocation of a complete stock renderer generation.
 use super::{RendererConfiguration, install_jitter};
 use crate::compositor::FrameRenderer;
+use crate::compositor::game::SceneInstance;
 use crate::compositor::game::TargetStore;
 use crate::device::GpuContext;
 use worldrunner_render_post::{PostChain, PostError, Resources, ToneMapOutput};
@@ -15,6 +16,7 @@ pub(super) struct Carried<'a> {
     /// The route handle for the scene this generation serves, registered before the game
     /// inventory installs. `None` when the scene has no deferred route.
     pub route: Option<crate::compositor::RouteHandle>,
+    pub scene: Option<SceneInstance>,
 }
 
 pub(super) fn allocate(
@@ -139,6 +141,7 @@ fn finish_renderer(
     // The route registers first: the inventory borrows the route's targets only when the
     // handle is on the renderer before it installs.
     renderer.game.route.clone_from(&carried.route);
+    renderer.game.scene.clone_from(&carried.scene);
     // The inventory installs first: what its factories draw decides whether the stock water
     // registers.
     settings

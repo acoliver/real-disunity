@@ -521,6 +521,7 @@ fn paired_plain_cannot_reappear_after_cancel_or_event_delivery() {
         id: delivered,
         generation: 0,
         outcome: RetainedCaptureOutcome::Cancelled,
+        record: None,
     });
     host.take_capture_event().unwrap();
     host.render.captures.waiting.push_back(removed);

@@ -203,4 +203,41 @@ mod tests {
         assert_eq!(next.bytes(1), [3; 8]);
         assert_eq!(held.bytes(1), [2; 8]);
     }
+
+    #[test]
+    fn a_shared_segment_is_refused_when_its_earlier_block_moves_or_disappears() {
+        let mut original = ConstantsPlan::new(
+            4,
+            ConstantsLimits {
+                block: 64,
+                chunk: 1024,
+                total: 4096,
+            },
+        );
+        original.push(&[1; 8], None).unwrap();
+        let start = original.start_segment();
+        original.push(&[1; 8], None).unwrap();
+        let shared = original.finish_segment(start);
+
+        let mut moved = ConstantsPlan::new(
+            4,
+            ConstantsLimits {
+                block: 64,
+                chunk: 1024,
+                total: 4096,
+            },
+        );
+        moved.push(&[2; 8], None).unwrap();
+        assert!(!moved.replay(&shared));
+
+        let mut absent = ConstantsPlan::new(
+            4,
+            ConstantsLimits {
+                block: 64,
+                chunk: 1024,
+                total: 4096,
+            },
+        );
+        assert!(!absent.replay(&shared));
+    }
 }

@@ -673,3 +673,112 @@ fn material_moved_between_candidate_boundaries_refuses_the_retained_list() {
     );
     storage.recycle(adapted.frame, adapted.placements);
 }
+
+#[test]
+fn moved_renderer_with_unchanged_order_reuses_draw_list() {
+    let (current, _) = listed();
+    let mut storage = FrameStorage::default();
+    let first = adapt_with(&current, &mut storage);
+    let held = draw_lists(&first)[0].clone();
+    storage.recycle(first.frame, first.placements);
+
+    let mut moved = current.clone();
+    change_renderer(&mut moved, 1, |view| view.local_to_world[12] += 0.25);
+    let next = adapt_with(&moved, &mut storage);
+    assert!(Arc::ptr_eq(&held, &draw_lists(&next)[0]));
+    let cold = adapt_with(&moved, &mut FrameStorage::uncached());
+    assert_eq!(super::canonical(&next.frame), super::canonical(&cold.frame));
+}
+
+#[test]
+fn moved_renderer_that_changes_sorted_order_rebuilds_draw_list() {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    for (number, z) in [(0, 1.0), (1, 2.0), (2, 3.0)] {
+        placed(&mut world, (number, 0, Vec3::new(0.0, 0.0, z)), &[lit], Some(2000));
+    }
+    scene(&mut world, Mat4::IDENTITY, u32::MAX);
+    let mut desc = drawing(&[FORWARD]);
+    if let RendererListDesc::Draw { sorting, .. } = &mut desc {
+        *sorting = 4;
+    }
+    draw(&mut world, desc);
+    let current = snapshot(&mut world);
+    let mut storage = FrameStorage::default();
+    let first = adapt_with(&current, &mut storage);
+    let held = draw_lists(&first)[0].clone();
+    let original_order = meshes(&first, &held);
+    storage.recycle(first.frame, first.placements);
+
+    let mut moved = current.clone();
+    change_renderer(&mut moved, 0, |view| view.local_to_world[14] = 5.0);
+    let next = adapt_with(&moved, &mut storage);
+    let rebuilt = draw_lists(&next)[0].clone();
+    assert!(!Arc::ptr_eq(&held, &rebuilt));
+    assert_ne!(meshes(&next, &rebuilt), original_order);
+    let cold = adapt_with(&moved, &mut FrameStorage::uncached());
+    assert_eq!(super::canonical(&next.frame), super::canonical(&cold.frame));
+    storage.recycle(next.frame, next.placements);
+}
+
+#[test]
+fn renderer_rejected_by_one_list_does_not_depend_on_another_lists_mapping() {
+    let (current, _) = listed();
+    let mut filtered = current.clone();
+    let draw_position = filtered
+        .work
+        .iter()
+        .position(|work| matches!(work, OffscreenWork::DrawRendererList { .. }))
+        .unwrap();
+    let mut rejected = filtered.work[draw_position].clone();
+    if let OffscreenWork::DrawRendererList { list, .. } = &mut rejected {
+        *list += 1;
+    }
+    let create_position = filtered
+        .work
+        .iter()
+        .position(|work| matches!(work, OffscreenWork::CreateRendererList { .. }))
+        .unwrap();
+    let mut alternate = filtered.work[create_position].clone();
+    if let OffscreenWork::CreateRendererList { id, desc } = &mut alternate {
+        *id += 1;
+        if let RendererListDesc::Draw { layer_mask, .. } = desc {
+            *layer_mask = 0;
+        }
+    }
+    filtered.work.make_mut().insert(create_position, alternate);
+    filtered.work.make_mut().push(rejected);
+    let _ = adapt_with(&filtered, &mut FrameStorage::default());
+}
+
+#[test]
+fn retained_list_counts_account_for_every_result() {
+    let (current, _) = listed();
+    let mut storage = FrameStorage::default();
+    let first = adapt_with(&current, &mut storage);
+    storage.recycle(first.frame, first.placements);
+    let second = adapt_with(&current, &mut storage);
+    assert_eq!(second.report.lists.created, 1);
+    storage.recycle(second.frame, second.placements);
+}
+
+#[test]
+fn shader_revision_change_rebuilds_list_equal_to_cold() {
+    let (current, _) = listed();
+    let mut storage = FrameStorage::default();
+    let first = adapt_with(&current, &mut storage);
+    let held = draw_lists(&first)[0].clone();
+    storage.recycle(first.frame, first.placements);
+    let changed = adapt_with_available(&current, &mut storage, |available| {
+        for revision in available.shader_revisions.values_mut() {
+            *revision += 1;
+        }
+    });
+    assert!(!Arc::ptr_eq(&held, &draw_lists(&changed)[0]));
+    let cold = adapt_with_available(&current, &mut FrameStorage::uncached(), |available| {
+        for revision in available.shader_revisions.values_mut() {
+            *revision += 1;
+        }
+    });
+    assert_eq!(super::canonical(&changed.frame), super::canonical(&cold.frame));
+}

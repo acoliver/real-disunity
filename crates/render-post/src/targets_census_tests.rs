@@ -417,3 +417,73 @@ fn temporal_zero_mask_counts_while_its_stages_live() {
     drop(set);
     assert_eq!(held(), 0);
 }
+
+#[test]
+fn frame_and_timer_share_capacity_and_release_partial_allocations() {
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
+        required_features: wgpu::Features::TIMESTAMP_QUERY,
+        ..wgpu::DeviceDescriptor::default()
+    });
+    let authority = crate::test_authority(&queue);
+    let census = authority.census();
+    let frame = || velocity_frame(&device, census);
+    let timer = || crate::PassTimer::new(&device, &authority, crate::TimingMode::Required);
+    let frame_bytes = 8 * 8 * (8 + 4 + 4);
+    let queries = u64::from(crate::timing::MAX_PASSES) * 2 * 8;
+    let buffers = 2 * crate::timing::BUFFER_BYTES + wgpu::MAP_ALIGNMENT;
+    let ring = u64::try_from(crate::TIMING_RING_SIZE).unwrap() * (queries + buffers);
+    census.set_capacity(frame_bytes + ring);
+    let targets = frame().unwrap();
+    let before = census.snapshot();
+    assert_eq!(before.get(ResourceClass::RenderTarget), frame_bytes);
+    // Leave the final slot one byte short of its query set after the earlier slots.
+    let hold = |bytes| census.reserve(ResourceClass::Mesh, "peer", bytes).unwrap();
+    let peer = hold(buffers + 1);
+    let Err(crate::TimingError::Memory(error)) = timer() else {
+        panic!("expected a query-set capacity refusal");
+    };
+    assert_eq!(error.owner, "frame timestamps");
+    assert_eq!(error.class, ResourceClass::Staging);
+    assert_eq!((error.bytes, error.free), (queries, queries - 1));
+    assert!(error.cause.is_none());
+    assert_eq!(census.snapshot(), before);
+    assert_eq!(census.free(), Some(ring - buffers - 1));
+    drop(peer);
+    let timing = timer().unwrap();
+    assert_eq!(census.free(), Some(0));
+    drop(targets);
+    let before = census.snapshot();
+    assert_eq!(before.get(ResourceClass::Staging), ring);
+    let peer = hold(1);
+    let Err(crate::PostError::Memory(error)) = frame() else {
+        panic!("expected a velocity capacity refusal");
+    };
+    assert_eq!(error.owner, "frame velocity");
+    assert_eq!(error.class, ResourceClass::RenderTarget);
+    assert_eq!((error.bytes, error.free), (256, 255));
+    assert!(error.cause.is_none());
+    assert_eq!(census.snapshot(), before);
+    assert_eq!(census.free(), Some(frame_bytes - 1));
+    drop(peer);
+    let replacement = frame().unwrap();
+    assert_eq!(census.free(), Some(0));
+    drop((replacement, timing));
+    assert_eq!(census.snapshot().total(), 0);
+    assert_eq!(census.free(), Some(frame_bytes + ring));
+}
+
+fn velocity_frame(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+) -> Result<crate::FrameTargets, crate::PostError> {
+    crate::FrameTargets::new(
+        device,
+        census,
+        crate::FrameConfig::new([8, 8], wgpu::TextureFormat::Rgba16Float, 1),
+        crate::TargetOptions {
+            velocity: true,
+            temporal_mask: false,
+        },
+        crate::SceneDepth::Independent,
+    )
+}

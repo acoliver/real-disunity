@@ -7,7 +7,7 @@ fn admitted_buffer_creation_holds_charge_through_device_handoff() {
     let census = MemoryCensus::new();
     census.set_capacity(64);
     let buffer = census
-        .create_admitted_buffer(&gpu.device, "admitted", ResourceClass::Mesh, 64, || {
+        .create_admitted(&gpu.device, "admitted", ResourceClass::Mesh, 64, || {
             let refused = census
                 .reserve(ResourceClass::Texture, "peer", 1)
                 .unwrap_err();
@@ -16,12 +16,14 @@ fn admitted_buffer_creation_holds_charge_through_device_handoff() {
             assert_eq!(refused.class, ResourceClass::Texture);
             assert!(refused.cause.is_none());
             assert_eq!(census.snapshot().total(), 0);
-            gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("admitted"),
                 size: 64,
                 usage: wgpu::BufferUsages::VERTEX,
                 mapped_at_creation: false,
-            })
+            });
+            let bytes = buffer.size();
+            (buffer, bytes)
         })
         .unwrap();
     let entry = buffer.entry();
@@ -30,6 +32,84 @@ fn admitted_buffer_creation_holds_charge_through_device_handoff() {
     assert_eq!(census.snapshot().owners(), &[("admitted".to_owned(), 64)]);
     drop(buffer);
     assert_eq!(census.free(), Some(64));
+}
+
+#[test]
+fn admitted_texture_and_query_creation_hold_exact_fit_until_publication() {
+    let gpu = crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
+        .unwrap();
+    let census = MemoryCensus::new();
+    census.set_capacity(64);
+    let texture_descriptor = descriptor(
+        [4, 4, 1],
+        wgpu::TextureFormat::Rgba8Unorm,
+        1,
+        wgpu::TextureDimension::D2,
+    );
+    let texture = census
+        .create_admitted(&gpu.device, "texture", ResourceClass::Texture, 64, || {
+            let refused = census.reserve(ResourceClass::Mesh, "peer", 1).unwrap_err();
+            assert_eq!((refused.bytes, refused.free), (1, 0));
+            assert_eq!(census.snapshot().total(), 0);
+            let texture = gpu.device.create_texture(&texture_descriptor);
+            (texture, 64)
+        })
+        .unwrap();
+    assert_eq!(texture.entry().bytes(), 64);
+    let clone = texture.clone();
+    drop(texture);
+    assert_eq!(census.free(), Some(0));
+    drop(clone);
+    assert_eq!(census.free(), Some(64));
+    let queries = census
+        .create_admitted(&gpu.device, "queries", ResourceClass::Staging, 64, || {
+            let refused = census
+                .reserve(ResourceClass::Texture, "peer", 1)
+                .unwrap_err();
+            assert_eq!((refused.bytes, refused.free), (1, 0));
+            assert_eq!(census.snapshot().total(), 0);
+            let queries = gpu.device.create_query_set(&wgpu::QuerySetDescriptor {
+                label: Some("queries"),
+                ty: wgpu::QueryType::Occlusion,
+                count: 8,
+            });
+            (queries, 64)
+        })
+        .unwrap();
+    assert_eq!(queries.entry().bytes(), 64);
+    assert_eq!(census.free(), Some(0));
+}
+
+#[test]
+fn texture_validation_releases_nonzero_admission_for_exact_retry() {
+    let gpu = crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
+        .unwrap();
+    let census = MemoryCensus::new();
+    census.set_capacity(64);
+    let mut invalid = descriptor(
+        [4, 4, 1],
+        wgpu::TextureFormat::Rgba8Unorm,
+        1,
+        wgpu::TextureDimension::D2,
+    );
+    invalid.usage = wgpu::TextureUsages::empty();
+    let refused = census
+        .create_texture(&gpu.device, "texture", ResourceClass::Texture, &invalid)
+        .unwrap_err();
+    assert!(matches!(
+        refused.cause,
+        Some(crate::configuration::DriverAllocationError::Validation(_))
+    ));
+    assert_eq!(refused.bytes, 64);
+    assert_eq!(census.free(), Some(64));
+    assert_eq!(census.snapshot(), CensusSnapshot::default());
+    let mut valid = invalid;
+    valid.usage = wgpu::TextureUsages::TEXTURE_BINDING;
+    let texture = census
+        .create_texture(&gpu.device, "texture", ResourceClass::Texture, &valid)
+        .unwrap();
+    assert_eq!(texture.entry().bytes(), 64);
+    assert_eq!(census.free(), Some(0));
 }
 
 #[test]
@@ -142,6 +222,41 @@ fn descriptor(
         usage: wgpu::TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
     }
+}
+
+#[test]
+fn query_validation_releases_nonzero_admission_for_exact_retry() {
+    let gpu = crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
+        .unwrap();
+    let census = MemoryCensus::new();
+    let mut descriptor = wgpu::QuerySetDescriptor {
+        label: Some("queries"),
+        ty: wgpu::QueryType::Occlusion,
+        count: wgpu::QUERY_SET_MAX_QUERIES + 1,
+    };
+    let bytes = u64::from(descriptor.count) * 8;
+    census.set_capacity(bytes);
+    let refused = census
+        .create_query_set(&gpu.device, "queries", &descriptor)
+        .unwrap_err();
+    assert!(matches!(
+        refused.cause,
+        Some(crate::configuration::DriverAllocationError::Validation(_))
+    ));
+    assert_eq!(
+        (refused.bytes, refused.class),
+        (bytes, ResourceClass::Staging)
+    );
+    assert_eq!(census.snapshot(), CensusSnapshot::default());
+    assert_eq!(census.free(), Some(bytes));
+    descriptor.count = 8;
+    census.set_capacity(64);
+    let queries = census
+        .create_query_set(&gpu.device, "queries", &descriptor)
+        .unwrap();
+    assert_eq!(census.free(), Some(0));
+    drop(queries);
+    assert_eq!(census.free(), Some(64));
 }
 
 #[test]

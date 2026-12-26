@@ -169,7 +169,10 @@ fn restore_timing(
     } else {
         renderer
             .configure_timing(context.device(), context.submission(), mode)
-            .map_err(|error| PostError::Allocation(error.to_string()))?;
+            .map_err(|error| match error {
+                worldrunner_render_post::TimingError::Memory(refusal) => PostError::Memory(refusal),
+                error => PostError::Allocation(error.to_string()),
+            })?;
     }
     Ok(())
 }

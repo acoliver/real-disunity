@@ -249,7 +249,7 @@ fn both_new_materials_fade_from_unfaded_to_blank_behind_scene_depth() {
                 (
                     180.0 / 255.0 * 4.0 * (glow_alpha * (1.0 - line) + line),
                     line,
-                    0.0,
+                    1.0,
                 )
             }
             Material::EdgeGlow {

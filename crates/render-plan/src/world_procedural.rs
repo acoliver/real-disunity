@@ -43,7 +43,7 @@ pub enum WorldProceduralMaterial {
         line_thickness_m: f32,
         /// Positive world-space distance between grid lines, in metres.
         spacing_m: f32,
-        /// Grid line coordinate offset, in metres, in the interval [0, spacing_m).
+        /// Grid line coordinate offset, in metres: at least 0 and less than `spacing_m`.
         line_offset_m: f32,
     },
     /// Cubic UV-edge glow with a partially white mixed edge line.

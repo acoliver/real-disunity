@@ -300,9 +300,11 @@ fn term_replays_prepare_before_the_pass_build_nothing_in_steady_state_and_leave_
     };
     let capture = TermCapture::new(
         device,
+        context.submission().census(),
         [crate::dynamic::capture_tests::SIZE; 2],
         CaptureTerm::Albedo,
-    );
+    )
+    .unwrap();
     let pipelines = pipelines_for(device, CaptureTerm::Albedo, None, None);
     let before = pipelines.terrain_runtime_stats();
     replay(&capture, &pipelines);

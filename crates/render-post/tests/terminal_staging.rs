@@ -44,7 +44,13 @@ impl Rig {
     }
 
     fn slot(&self) -> Readback {
-        Readback::new(&self.device, FrameConfig::new(SIZE, FORMAT, 1), 1 << 20).unwrap()
+        Readback::new(
+            &self.device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            FrameConfig::new(SIZE, FORMAT, 1),
+            1 << 20,
+        )
+        .unwrap()
     }
 
     fn clear(&self, encoder: &mut wgpu::CommandEncoder, color: wgpu::Color) {

@@ -657,3 +657,47 @@ mod content_writer_test;
 
 #[path = "replay_metrics_test.rs"]
 mod replay_metrics_test;
+
+#[test]
+fn admitted_upload_staging_counts_in_the_authority_census_until_its_frame_ends() {
+    use worldrunner_render_post::{StageId, contracts::ResourceLifetime};
+    let mut rig = Rig::new();
+    let mut frame = rig.authority.begin(&rig.device).expect("admission frame");
+    let mut pending = rig.build_clear_packet(1);
+    let buffer = rig.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("upload destination"),
+        size: 4,
+        usage: wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let key = pending
+        .registry
+        .import_buffer(&buffer, ResourceLifetime::FrameLocal, None)
+        .unwrap();
+    let destination = pending.registry.buffer_view(key, 0..4, 1).unwrap();
+    pending.operations.push(TypedOperation::new(
+        RasterId::new(StageId::new("counted upload", 0), 0),
+        TypedWork::Upload {
+            destination,
+            bytes: vec![0; 4],
+        },
+    ));
+    let census = rig.authority.census().clone();
+    let staged = || {
+        let snapshot = census.snapshot();
+        let mut owners = snapshot.owners().iter();
+        owners
+            .find(|(owner, _)| owner == "ordered upload staging")
+            .map_or(0, |(_, bytes)| *bytes)
+    };
+    let registry = pending.registry.clone();
+    let admitted = pending.admit(&frame).expect("valid packet admitted");
+    admitted
+        .compiled()
+        .encode(&registry, &mut frame, None, |_, _| {})
+        .expect("packet encodes");
+    drop(admitted);
+    let recorded = staged();
+    frame.finish().cancel();
+    assert_eq!([recorded, staged()], [4, 0], "recorded, cancelled");
+}

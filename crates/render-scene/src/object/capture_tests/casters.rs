@@ -103,10 +103,12 @@ fn object_casters_write_the_depth_of_the_cascades_that_cover_cards() {
         };
         let buffer = worldrunner_render_gpu::resource::upload_buffer(
             device,
+            context.submission().census(),
             "capture caster frame",
             wgpu::BufferUsages::UNIFORM,
             &crate::shadows::light_frame(&rig.frame, matrix).to_bytes(),
-        );
+        )
+        .unwrap();
         let group = crate::draw::decals::empty_group(device, pipelines.frame_layout(), &buffer);
         let Maps { drawn, untouched } = capture(&mut rig, &live, cascade, &group);
         if covers {
@@ -161,10 +163,12 @@ fn ribbon_map(
     let matrix = ribbon_light();
     let buffer = worldrunner_render_gpu::resource::upload_buffer(
         device,
+        context.submission().census(),
         "skinned caster frame",
         wgpu::BufferUsages::UNIFORM,
         &crate::shadows::light_frame(&rig.frame, matrix).to_bytes(),
-    );
+    )
+    .unwrap();
     let group = crate::draw::decals::empty_group(device, pipelines.frame_layout(), &buffer);
     capture(
         &mut rig,

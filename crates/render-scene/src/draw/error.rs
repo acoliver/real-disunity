@@ -58,6 +58,8 @@ pub enum DrawError {
     /// The upload would not fit the device's free memory beside what is resident.
     #[error("the scene upload does not fit the device: {0}")]
     Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
+    #[error(transparent)]
+    TexturePreparation(#[from] crate::texture::TextureError),
     /// The scene's skin palettes need more entries than the shader indexes with 32 bits.
     #[error("skin palettes need {entries} entries, beyond the 32-bit palette index")]
     SkinPalette {

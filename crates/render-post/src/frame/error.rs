@@ -31,6 +31,8 @@ pub enum FrameError {
     DuplicatePass(PassEntry),
     #[error(transparent)]
     ResourceContract(#[from] crate::contracts::ContractError),
+    #[error(transparent)]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
     #[error("feature requests an undeclared pass entry {0}")]
     MissingPass(PassEntry),
     #[error("resource has no preceding producer: {0:?}")]
@@ -95,4 +97,18 @@ pub enum FrameError {
         label: &'static str,
         entry: PassEntry,
     },
+}
+
+impl FrameError {
+    /// A frame can run out of space while validating its resource contracts.
+    #[must_use]
+    pub fn memory_refusal(&self) -> Option<&worldrunner_render_gpu::census::MemoryRefusal> {
+        match self {
+            Self::Memory(refusal)
+            | Self::ResourceContract(crate::contracts::ContractError::Memory(refusal)) => {
+                Some(refusal)
+            }
+            _ => None,
+        }
+    }
 }

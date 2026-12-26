@@ -510,7 +510,7 @@ impl PreparedObjects {
                     &material.program,
                     textures,
                     material.frame_constants.as_ref(),
-                    self.palette.as_ref(),
+                    self.palette.as_deref(),
                 )?,
             );
             resolutions.extend(declared_imports_of(

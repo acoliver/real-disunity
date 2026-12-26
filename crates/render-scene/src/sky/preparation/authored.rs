@@ -1,7 +1,7 @@
 //! Authored reflection cubes use the existing environment installation path.
 use super::{EnvironmentPreparation, Integration, PreparationError, PreparedEnvironmentMaps};
-use wgpu::util::DeviceExt;
 use worldrunner_render_gpu::{
+    census::{MemoryCensus, ResourceClass},
     configuration::{AllocationBudget, AllocationSet},
     submission::Publications,
 };
@@ -55,7 +55,7 @@ pub fn encode(
     settings: EnvironmentPreparation,
     budget: AllocationBudget,
 ) -> Result<PreparedEnvironmentMaps, PreparationError> {
-    let transaction = Publications::for_encoder(encoder)?;
+    Publications::for_encoder(encoder)?;
     let required = allocations(cube, settings)?
         .validate(&device.limits())
         .map_err(|_| PreparationError::Budget)?;
@@ -68,28 +68,36 @@ pub fn encode(
     {
         return Err(PreparationError::Source);
     }
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("authored reflections"),
-        size: wgpu::Extent3d {
-            width: cube.size(),
-            height: cube.size(),
-            depth_or_array_layers: 6,
+    let texture = super::counted_texture(
+        (device, census),
+        "authored reflections",
+        &wgpu::TextureDescriptor {
+            label: Some("authored reflections"),
+            size: wgpu::Extent3d {
+                width: cube.size(),
+                height: cube.size(),
+                depth_or_array_layers: 6,
+            },
+            mip_level_count: cube.mip_count(),
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Bc6hRgbUfloat,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_DST
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
         },
-        mip_level_count: cube.mip_count(),
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Bc6hRgbUfloat,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_DST
-            | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
-    upload(device, encoder, &texture, cube);
+    )?;
+    upload((device, census), encoder, &texture, cube)?;
     let view = texture.create_view(&wgpu::TextureViewDescriptor {
         dimension: Some(wgpu::TextureViewDimension::Cube),
         ..Default::default()
     });
-    let lut = super::texture(device, settings.lut_size, 1, 1);
+    let lut = super::counted_texture(
+        (device, census),
+        "integrated BRDF",
+        &super::descriptor(settings.lut_size, 1, 1),
+    )?;
     let parameters = Integration::new(device, &view, settings.specular_intensity_micro).dispatch(
         census,
         encoder,
@@ -97,16 +105,7 @@ pub fn encode(
         settings,
         settings.mip_count,
     )?;
-    Ok(PreparedEnvironmentMaps {
-        cube: texture,
-        lut,
-        transaction: Some(transaction),
-        convention: settings.convention,
-        authored_brdf: None,
-        baked_specular_intensity_micro: settings.specular_intensity_micro,
-        specular_intensity_micro: 1_000_000,
-        _integration_parameters: vec![parameters],
-    })
+    super::recorded_maps(encoder, [texture, lut], settings, vec![parameters])
 }
 
 /// Install authored reflection mips and authored BRDF coefficients in the same transaction.
@@ -127,12 +126,17 @@ pub fn encode_with_authored_brdf(
     super::authored_brdf::install(device, encoder, maps, table)
 }
 
-fn upload(
-    device: &wgpu::Device,
-    encoder: &mut wgpu::CommandEncoder,
-    texture: &wgpu::Texture,
-    cube: &SceneSpecularCube,
-) {
+/// Where one face and mip sits in the staging bytes.
+struct StagedCopy {
+    face: u32,
+    mip: u32,
+    side: u32,
+    stride: u32,
+    offset: u64,
+}
+
+/// The cube's subresources with every row padded to the copy alignment.
+fn staged_rows(cube: &SceneSpecularCube) -> (Vec<u8>, Vec<StagedCopy>) {
     let mut bytes = vec![];
     let mut copies = vec![];
     for face in 0..6 {
@@ -149,15 +153,43 @@ fn upload(
                 bytes.extend_from_slice(row);
                 bytes.resize(bytes.len() + (stride - row_bytes) as usize, 0);
             }
-            copies.push((face, mip, side, stride, offset));
+            copies.push(StagedCopy {
+                face,
+                mip,
+                side,
+                stride,
+                offset,
+            });
         }
     }
-    let staging = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("authored reflection upload"),
-        contents: &bytes,
-        usage: wgpu::BufferUsages::COPY_SRC,
-    });
-    for (face, mip, side, stride, offset) in copies {
+    (bytes, copies)
+}
+
+fn upload(
+    (device, census): (&wgpu::Device, &MemoryCensus),
+    encoder: &mut wgpu::CommandEncoder,
+    texture: &wgpu::Texture,
+    cube: &SceneSpecularCube,
+) -> Result<(), PreparationError> {
+    let (bytes, copies) = staged_rows(cube);
+    let staging = census.create_buffer_init(
+        device,
+        "authored reflection staging",
+        ResourceClass::Staging,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some("authored reflection upload"),
+            contents: &bytes,
+            usage: wgpu::BufferUsages::COPY_SRC,
+        },
+    )?;
+    for StagedCopy {
+        face,
+        mip,
+        side,
+        stride,
+        offset,
+    } in copies
+    {
         encoder.copy_buffer_to_texture(
             wgpu::TexelCopyBufferInfo {
                 buffer: &staging,
@@ -184,6 +216,8 @@ fn upload(
             },
         );
     }
+    crate::frame_hold::hold_for_frame(encoder, staging.entry().clone())?;
+    Ok(())
 }
 
 #[cfg(test)]

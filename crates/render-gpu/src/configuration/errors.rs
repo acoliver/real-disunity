@@ -9,6 +9,13 @@ pub enum DriverAllocationError {
     Internal(String),
 }
 
+impl DriverAllocationError {
+    /// Whether the failure was a device allocation failure or a validation rejection.
+    pub const fn is_out_of_memory(&self) -> bool {
+        matches!(self, Self::OutOfMemory(_))
+    }
+}
+
 pub struct AllocationScope {
     // Fields drop in declaration order, and wgpu pops error scopes last-pushed first, so a
     // scope dropped without `finish` (an early `?`) must list them in reverse push order.
@@ -35,16 +42,22 @@ impl AllocationScope {
     }
 }
 fn resolve(errors: [Option<wgpu::Error>; 3]) -> Result<(), DriverAllocationError> {
-    match errors.into_iter().flatten().next() {
-        Some(wgpu::Error::OutOfMemory { source }) => {
-            Err(DriverAllocationError::OutOfMemory(source.to_string()))
+    let mut first = None;
+    for error in errors.into_iter().flatten() {
+        match error {
+            wgpu::Error::OutOfMemory { source } => {
+                return Err(DriverAllocationError::OutOfMemory(source.to_string()));
+            }
+            wgpu::Error::Validation { description, .. } => {
+                first.get_or_insert(DriverAllocationError::Validation(description));
+            }
+            wgpu::Error::Internal { description, .. } => {
+                first.get_or_insert(DriverAllocationError::Internal(description));
+            }
         }
-        Some(wgpu::Error::Validation { description, .. }) => {
-            Err(DriverAllocationError::Validation(description))
-        }
-        Some(wgpu::Error::Internal { description, .. }) => {
-            Err(DriverAllocationError::Internal(description))
-        }
+    }
+    match first {
+        Some(error) => Err(error),
         None => Ok(()),
     }
 }

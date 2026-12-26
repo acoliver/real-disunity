@@ -85,7 +85,17 @@ fn frame(renderer: &mut Renderer, host: &mut RetainedHost, time: Duration, cut: 
     let texture = ready.frame.texture.clone();
     let output = texture.create_view(&wgpu::TextureViewDescriptor::default());
     let prepared = renderer
-        .encode_frame(&view, None, &output, None, ViewMisses::default())
+        .encode_frame(
+            &view,
+            None,
+            super::super::target::FrameTarget {
+                view: &output,
+                lease: None,
+                presents: false,
+            },
+            None,
+            ViewMisses::default(),
+        )
         .unwrap();
     renderer
         .execution
@@ -106,6 +116,7 @@ fn frame(renderer: &mut Renderer, host: &mut RetainedHost, time: Duration, cut: 
     }
     Readback::new(
         renderer.context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([64, 64], texture.format(), 1),
         64 * 64 * 4,
     )

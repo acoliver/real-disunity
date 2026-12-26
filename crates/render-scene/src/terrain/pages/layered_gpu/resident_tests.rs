@@ -14,10 +14,10 @@ fn uploads_only_positions_and_reuses_all_source_allocations() {
     let source = LayeredGpuSource::new(&terrain, &resources).unwrap();
     let device = context.device();
     let mut registry = ResourceRegistry::default();
-    let (_, first) = source
+    let (_, first, _) = source
         .operations(device, context.submission(), &mut registry, &[[0.0; 2]])
         .unwrap();
-    let (_, second) = source
+    let (_, second, _) = source
         .operations(device, context.submission(), &mut registry, &[[1.0; 2]])
         .unwrap();
     for operations in [&first, &second] {

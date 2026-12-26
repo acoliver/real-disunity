@@ -88,6 +88,7 @@ fn compile_transfer_entries(
         views,
         features,
         &mut registry.clone(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
     )
 }
 
@@ -169,10 +170,8 @@ fn transfer_reads_the_declared_writer_at_its_position_and_feeds_a_declared_reade
         AuthoredEntry::Feature(&last),
         entry,
     ];
-    let compiled =
-        compile_transfer_entries(&device, &registry, &views, &features, &correct).unwrap();
     assert_transfer_results(
-        &compiled,
+        &compile_transfer_entries(&device, &registry, &views, &features, &correct).unwrap(),
         &destination_copy,
         compile_transfer_entries(&device, &registry, &views, &features, &early_copy),
         &transfer,
@@ -222,6 +221,7 @@ fn authored_packet_upload_stages_once_for_both_recording_surfaces() {
         &views,
         &[],
         &mut joined,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
     )
     .unwrap();
     let [_, StockPass::Program(program_index)] = raster.passes.as_slice() else {
@@ -234,7 +234,14 @@ fn authored_packet_upload_stages_once_for_both_recording_surfaces() {
     );
     assert_eq!(
         program.upload_staging().unwrap(),
-        packet.staged_uploads().next().unwrap().1,
+        &packet
+            .staged_uploads()
+            .unwrap()
+            .next()
+            .unwrap()
+            .1
+            .buffer
+            .resource(),
         "authored and standalone recording should share the packet upload buffer"
     );
 }
@@ -299,6 +306,7 @@ fn compiled_packet_schedules_retain_one_access_table_owner_each() {
             &[],
             &[],
             &mut registry.clone(),
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
         )
         .unwrap()
     };
@@ -355,6 +363,7 @@ fn stock_program_storage_does_not_allocate_once_per_admitted_compute_operation()
             &[],
             &[],
             &mut registry,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
         )
         .unwrap()
     };
@@ -373,7 +382,7 @@ fn stock_program_storage_does_not_allocate_once_per_admitted_compute_operation()
 
 #[test]
 fn authored_program_schedule_accepts_checked_compute_entries() {
-    let (device, _) = crate::gpu_tests::gpu();
+    let (device, queue) = crate::gpu_tests::gpu();
     let operation = compute_operation(&device, 0, [1, 1, 1]);
     let entries = [AuthoredEntry::Program {
         entry: PassEntry::new(PassSlot::GameProgram),
@@ -389,9 +398,10 @@ fn authored_program_schedule_accepts_checked_compute_entries() {
         },
     )
     .unwrap();
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let authority = crate::test_authority(&queue);
+    let mut encoder = authority.begin(&device).unwrap();
     crate::encode_program_segment(&device, &mut encoder, segment).unwrap();
-    let _commands = encoder.finish();
+    encoder.finish().cancel();
 }
 
 #[test]
@@ -519,6 +529,7 @@ fn frozen_stock_alpha_guards_against_native_reflection_composition() {
     ];
     let mut chain = crate::PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         crate::FrameConfig::new([4, 4], FORMAT, 1),
         crate::Resources::default(),
         crate::CopyOutput::new(&device, FORMAT),
@@ -726,6 +737,7 @@ fn frozen_stock_alpha_allows_later_native_writer_of_a_reflection_trace_input() {
         &views,
         &features,
         &mut registry.clone(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
     )
     .unwrap();
 }
@@ -781,6 +793,7 @@ impl RetainedResolve {
                 passes: vec![resolve],
             }],
             &mut registry.clone(),
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
         )
     }
 }

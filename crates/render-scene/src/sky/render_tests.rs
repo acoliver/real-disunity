@@ -193,7 +193,7 @@ pub(super) fn render_frame(
         usage: wgpu::BufferUsages::UNIFORM,
     });
     let frame = crate::draw::decals::empty_group(device, &frame_layout, &uniform);
-    let white = crate::upload::placeholder_texture(device, context.submission());
+    let white = crate::upload::placeholder_texture(device, context.submission()).unwrap();
     let sky = Sky::new(
         device,
         &frame_layout,

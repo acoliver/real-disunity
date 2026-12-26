@@ -110,6 +110,7 @@ fn mixed_schedule_reserves_stamps_only_for_an_active_frame_and_skips_the_prefix(
     };
     let mut chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([4, 4], FORMAT, 1),
         Resources::default(),
         CopyOutput::new(&device, FORMAT),
@@ -238,6 +239,7 @@ fn mixed_schedule_reserves_through_overflow_before_an_early_recording_refusal() 
         &[prefix_view, suffix_view],
         &[],
         &mut registry.clone(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
     )
     .unwrap();
     let mut timer = PassTimer::new(&device, &authority, TimingMode::Required).unwrap();
@@ -379,6 +381,7 @@ mod replayed_lists {
         let authority = crate::test_authority(&queue);
         let mut chain = PostChain::new(
             &rig.device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new([4, 4], FORMAT, 1),
             Resources::default(),
             CopyOutput::new(&rig.device, FORMAT),
@@ -467,6 +470,7 @@ mod replayed_lists {
                 &[],
                 &[],
                 &mut rig.registry.clone(),
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
             )
             .unwrap();
             let compile = started.elapsed();
@@ -549,6 +553,7 @@ fn failed_second_feature_draw_returns_its_error_before_finish_draws() {
     ];
     let mut chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([4, 4], FORMAT, 1),
         Resources::default(),
         CopyOutput::new(&device, FORMAT),

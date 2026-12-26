@@ -17,7 +17,10 @@ struct ShadowFrameResources<'a> {
     pipelines: &'a ScenePipelines,
     object_caster: &'a crate::object::program::Context,
     terrain_caster: &'a terrain_caster::TerrainCaster,
-    depth_frames: &'a [(wgpu::Buffer, wgpu::BindGroup)],
+    depth_frames: &'a [(
+        worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+        crate::draw::decals::EmptyGroup,
+    )],
     effects: &'a SceneEffects,
     settings: DirectionalShadowSettings,
     shadows_enabled: bool,
@@ -388,6 +391,7 @@ impl ShadowWork {
                 encoder: &*encoder,
             },
         )?;
+        gpu.hold_celestial(encoder)?;
         let contour = scheduler.plan_contours(
             crate::compositor::ContourEncoding {
                 device: context.device(),
@@ -419,7 +423,10 @@ struct ShadowFeature<'a> {
     pipelines: ScenePipelines,
     object_caster: &'a crate::object::program::Context,
     terrain_caster: &'a terrain_caster::TerrainCaster,
-    depth_frames: &'a [(wgpu::Buffer, wgpu::BindGroup)],
+    depth_frames: &'a [(
+        worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+        crate::draw::decals::EmptyGroup,
+    )],
     shadow_groups: &'a crate::scene_metadata::receiver::SetTwo,
     alpha_shadow: &'a wgpu::BindGroup,
     cascades: cascades::CascadeViews,
@@ -588,7 +595,7 @@ impl ShadowFeature<'_> {
             return Ok(None);
         }
         let matrix = self.cascades.matrices[index as usize];
-        let group = &self.depth_frames[index as usize].1;
+        let group = &self.depth_frames[index as usize].1.group;
         let drawn = self.gpu.draw_casters_prepared(
             pass,
             group,

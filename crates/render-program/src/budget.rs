@@ -26,9 +26,6 @@ enum Arena {
     Open {
         id: u64,
         backing: Backing,
-        /// The arena's reservation, which the census counts as the arena, not beside the
-        /// runtime: it is the room the runtime's own allocations are made in.
-        bytes: u64,
     },
     /// The arena retired or was dropped. What it admitted keeps its share, and nothing new is
     /// admitted, since it would hold storage nobody reserved.
@@ -66,8 +63,6 @@ impl Note {
 /// One live allocation set: the descriptor bytes it alone accounts for and its note.
 struct Live {
     own: u64,
-    /// The part of `own` the shared memory census counts too.
-    counted: u64,
     note: Note,
     /// Keeps this set in the shared census until its reservation is dropped.
     _census: Option<CensusEntry>,
@@ -80,8 +75,6 @@ struct Held {
     arenas: u64,
     sets: HashMap<u64, Live>,
     bytes: u64,
-    /// The part of `bytes` the shared memory census counts too.
-    counted: u64,
     /// The most bytes held at once since the ledger was made.
     peak: u64,
 }
@@ -118,9 +111,9 @@ impl Ledger {
         note: Note,
     ) -> Result<Reservation, ProgramError> {
         let mut held = lock(&self.0);
-        let (backing, arena) = match &held.arena {
-            Arena::None => (None, 0),
-            Arena::Open { backing, bytes, .. } => (Some(backing.clone()), *bytes),
+        let backing = match &held.arena {
+            Arena::None => None,
+            Arena::Open { backing, .. } => Some(backing.clone()),
             Arena::Closed => return Err(LeaseError::Expired.into()),
         };
         // The runtime's sets share no storage with one another, so their bytes add.
@@ -131,24 +124,16 @@ impl Ledger {
             .bytes
             .checked_add(own)
             .ok_or(ProgramError::InvalidAllocation("allocation byte overflow"))?;
-        let own_in_census = held.counted.saturating_add(arena);
-        let budget = budget
-            .0
-            .saturating_sub(census.saturating_sub(own_in_census));
+        let budget = budget.0.saturating_sub(census.saturating_sub(held.bytes));
         if total > budget {
             return Err(refusal(ConfigurationError::Budget {
                 required: total,
                 budget,
             }));
         }
-        // Inside an arena the census counts the arena whole, so a set it holds is counted only
-        // when its owner counts it as well.
-        let counted = if backing.is_some() && !note.in_census {
-            0
-        } else {
-            own
-        };
-        let census_entry = (!note.in_census && backing.is_none()).then(|| {
+        // The renderer holds the arena against its budget. Only live resources occupy the
+        // device, and resources tracked by their owners already have a census entry.
+        let census_entry = (!note.in_census).then(|| {
             let class = if note.detail.is_empty() {
                 ResourceClass::Uniform
             } else {
@@ -162,13 +147,11 @@ impl Ledger {
             id,
             Live {
                 own,
-                counted,
                 note,
                 _census: census_entry,
             },
         );
         held.bytes = total;
-        held.counted += counted;
         held.peak = held.peak.max(total);
         Ok(Reservation {
             ledger: self.clone(),
@@ -183,14 +166,14 @@ impl Ledger {
     /// # Errors
     /// Fails when allocations made before any arena are still held, since the reservation could
     /// not cover them and would be given back while they are live.
-    pub(crate) fn open_arena(&self, backing: Backing, bytes: u64) -> Result<u64, ProgramError> {
+    pub(crate) fn open_arena(&self, backing: Backing) -> Result<u64, ProgramError> {
         let mut held = lock(&self.0);
         if matches!(held.arena, Arena::None) && !held.sets.is_empty() {
             return Err(ProgramError::ArenaAfterAllocations { live: held.bytes });
         }
         held.arenas += 1;
         let id = held.arenas;
-        held.arena = Arena::Open { id, backing, bytes };
+        held.arena = Arena::Open { id, backing };
         Ok(id)
     }
 
@@ -213,12 +196,7 @@ impl Ledger {
 
     /// The bytes of `census` that are not this ledger's own.
     pub(crate) fn outside_bytes(&self, census: u64) -> u64 {
-        let held = lock(&self.0);
-        let arena = match &held.arena {
-            Arena::Open { bytes, .. } => *bytes,
-            Arena::None | Arena::Closed => 0,
-        };
-        census.saturating_sub(held.counted.saturating_add(arena))
+        census.saturating_sub(self.live_bytes())
     }
 
     pub(crate) fn peak_bytes(&self) -> u64 {
@@ -272,7 +250,6 @@ impl Drop for Reservation {
         let mut held = lock(&self.ledger.0);
         if let Some(live) = held.sets.remove(&self.id) {
             held.bytes = held.bytes.saturating_sub(live.own);
-            held.counted = held.counted.saturating_sub(live.counted);
         }
     }
 }

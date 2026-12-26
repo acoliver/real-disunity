@@ -39,6 +39,7 @@ fn source(reflections: bool, velocity: bool) -> RenderScene {
 fn read(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
     Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([9, 3], texture.format(), 1),
         1_000_000,
     )

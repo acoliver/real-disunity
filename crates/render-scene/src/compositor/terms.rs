@@ -47,14 +47,27 @@ pub struct TermCapture {
     pub texture: wgpu::Texture,
     depth: wgpu::Texture,
     term: CaptureTerm,
+    _counted: [worldrunner_render_gpu::census::CensusEntry; 2],
 }
 impl TermCapture {
-    pub fn new(device: &wgpu::Device, size: [u32; 2], term: CaptureTerm) -> Self {
-        Self {
-            texture: crate::ssao::passes::texture(device, size, wgpu::TextureFormat::Rgba16Float),
-            depth: crate::ssao::passes::texture(device, size, wgpu::TextureFormat::Depth32Float),
+    /// Creates the colour and depth targets and counts both while the capture lives.
+    ///
+    /// # Errors
+    /// When the census refuses a target.
+    pub fn new(
+        device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
+        size: [u32; 2],
+        term: CaptureTerm,
+    ) -> Result<Self, worldrunner_render_gpu::census::MemoryRefusal> {
+        let color = replay_target(device, census, size, wgpu::TextureFormat::Rgba16Float)?;
+        let depth = replay_target(device, census, size, wgpu::TextureFormat::Depth32Float)?;
+        Ok(Self {
+            texture: color.resource(),
+            depth: depth.resource(),
             term,
-        }
+            _counted: [color.entry().clone(), depth.entry().clone()],
+        })
     }
     pub fn allocations(size: [u32; 2]) -> worldrunner_render_gpu::configuration::AllocationSet {
         let mut set = worldrunner_render_gpu::configuration::AllocationSet::default();
@@ -175,6 +188,39 @@ impl TermCapture {
         draw(&mut pass)
     }
 }
+fn replay_target(
+    device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+    [width, height]: [u32; 2],
+    format: wgpu::TextureFormat,
+) -> Result<
+    worldrunner_render_gpu::census::Tracked<wgpu::Texture>,
+    worldrunner_render_gpu::census::MemoryRefusal,
+> {
+    census.create_texture(
+        device,
+        "opaque term replay",
+        worldrunner_render_gpu::census::ResourceClass::RenderTarget,
+        &wgpu::TextureDescriptor {
+            label: Some("opaque term replay"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        },
+    )
+}
+
 fn pipelines(
     device: &wgpu::Device,
     term: CaptureTerm,

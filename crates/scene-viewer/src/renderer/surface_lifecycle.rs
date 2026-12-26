@@ -61,7 +61,7 @@ impl Renderer {
             self.presentation
                 .resize(&self.context, Viewport { width, height }, extents.surface)?;
         }
-        self.execution.resize(self.context.device(), size)?;
+        self.execution.resize(&self.context, size)?;
         self.viewport = extents.map(|extents| extents.surface);
         Ok(())
     }

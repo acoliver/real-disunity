@@ -196,8 +196,13 @@ impl<'a> Harness<'a> {
             scene,
             renderer,
             output: target(device, cell.1, OUTPUT),
-            readback: Readback::new(device, FrameConfig::new(cell.1, OUTPUT, 1), max_bytes)
-                .unwrap(),
+            readback: Readback::new(
+                device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                FrameConfig::new(cell.1, OUTPUT, 1),
+                max_bytes,
+            )
+            .unwrap(),
             render,
             envelope: FrameEnvelope::new(context),
             submitted: 0,

@@ -57,12 +57,19 @@ pub use statistics::{
 };
 mod decals;
 pub use decals::DecalUpdate;
+mod first_drawable;
+pub use first_drawable::{
+    FirstPresentedDrawableFailure, FirstPresentedDrawableOutcome,
+    FirstPresentedDrawableRequestError,
+};
 mod event_host;
 mod objects;
 pub(crate) mod resource_edits;
 pub use event_host::RetainedEventHost;
 mod windowless;
 pub use windowless::WindowlessRetained;
+#[cfg(test)]
+pub(crate) use windowless::tests::environment::prepared_scene;
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) mod windowed_tests;
 #[cfg(test)]
@@ -190,7 +197,7 @@ pub enum RetainedUpdate {
     /// Adds textures, materials and meshes after the resident ones without rebuilding the scene.
     /// The new items take the next handles in each table, and the new materials and later
     /// objects may use old and new items alike. Validation covers only the new items; only
-    /// their bytes are prepared, admitted against the presentation budget and uploaded.
+    /// their bytes are prepared, admitted against the memory census and uploaded.
     /// Items that depend on state shared by the whole scene (impostors, fade thresholds, terrain
     /// contact, specular cubes) fail with `DrawError::NeedsRebuild` and change nothing.
     AppendResources(worldrunner_render_plan::SceneAppend),
@@ -291,12 +298,12 @@ pub enum RetainedEvent {
         generation: u64,
         outcome: RetainedCaptureOutcome,
     },
-    /// The presentation peak exceeded the budget (both in bytes). This settings generation
-    /// and its queued dependents were discarded. The published scene remains available.
+    /// This settings generation exceeds the available device memory. It and its queued
+    /// dependents were discarded, and the published scene remains available.
     SettingsRefused {
         generation: u64,
         required: u64,
-        budget: u64,
+        available: u64,
     },
     /// Outcome of a previously accepted whole-scene update.
     SceneReplacement {
@@ -343,44 +350,6 @@ pub trait RetainedDriver {
     ) -> Result<(), String> {
         Ok(())
     }
-}
-
-/// Why a queued-generation first drawable request was rejected.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum FirstPresentedDrawableRequestError {
-    #[error("generation {generation} has not been accepted")]
-    UnknownGeneration { generation: u64 },
-    #[error("generation {generation} is older than published generation {published}")]
-    StaleGeneration { generation: u64, published: u64 },
-    #[error("generation {generation} has already been submitted")]
-    AlreadyPresented { generation: u64 },
-    #[error("generation {generation} was superseded by queued generation {by}")]
-    Superseded { generation: u64, by: u64 },
-    #[error("a first drawable request is already outstanding")]
-    AlreadyPending,
-    #[error("the host is exiting")]
-    Exiting,
-}
-
-/// Terminal reason when a requested generation did not produce a drawable readback.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FirstPresentedDrawableFailure {
-    Offscreen,
-    UnsupportedTexture,
-    Superseded,
-    Submission,
-    Mapping,
-    Shutdown,
-}
-
-/// Pixels from the first actual native drawable submitted for a queued scene generation.
-#[derive(Clone, Debug, PartialEq)]
-pub enum FirstPresentedDrawableOutcome {
-    Completed {
-        frame: u64,
-        image: worldrunner_render_scene::offscreen::RgbaImage,
-    },
-    Failed(FirstPresentedDrawableFailure),
 }
 
 /// CPU state is available without starting a display or GPU. Edits become visible
@@ -469,9 +438,12 @@ pub struct RetainedHost {
     pub(crate) occluded: bool,
     pub(crate) keep_drawing_while_occluded: bool,
     window_level: winit::window::WindowLevel,
-    /// Test census capacity for texture tiers, set on the context before the first resident.
+    /// Test census capacity, set on the context before the first resident.
     #[cfg(test)]
     pub(crate) texture_tier_memory_override: Option<u64>,
+    /// Test census capacity for admission tests, set on the context before the first resident.
+    #[cfg(test)]
+    pub(crate) census_capacity_override: Option<u64>,
 }
 
 impl RetainedHost {

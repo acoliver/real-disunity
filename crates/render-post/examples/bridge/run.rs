@@ -220,7 +220,8 @@ pub(super) fn run_order(cancel: bool, reverse: bool) -> BridgeResult<()> {
             .is_err()
     );
     let prefix_ids: Vec<_> = prefix.iter().map(|op| op.id).collect();
-    let capture = registry.compile_capture(&device, prefix, suffix, &[owned])?;
+    let capture =
+        registry.compile_capture(&device, authority.census(), prefix, suffix, &[owned])?;
     assert_eq!(capture.prefix().ids().collect::<Vec<_>>(), prefix_ids);
     if cancel {
         cancel_prefix(&device, &authority, &registry, &capture, &output)?;
@@ -286,6 +287,7 @@ fn read(
 ) -> BridgeResult<Vec<u8>> {
     let mut readback = Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([2, 2], wgpu::TextureFormat::Rgba8Unorm, 1),
         512,
     )?;

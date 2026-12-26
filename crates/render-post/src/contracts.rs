@@ -150,6 +150,7 @@ pub struct CheckedView {
     format: wgpu::TextureFormat,
     usage: wgpu::TextureUsages,
     lease: Option<worldrunner_render_gpu::submission::FrameLease>,
+    _owned: Option<worldrunner_render_gpu::census::Tracked<wgpu::Texture>>,
 }
 impl CheckedView {
     pub const fn allocation(&self) -> AllocationKey {
@@ -231,6 +232,8 @@ impl ResourceUse {
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ContractError {
+    #[error(transparent)]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
     #[error(transparent)]
     Lease(worldrunner_render_gpu::submission::LeaseError),
     #[error(transparent)]

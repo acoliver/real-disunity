@@ -799,11 +799,11 @@ impl PlayerGpu {
             AllocationBudget(budget.0.saturating_mul(4)),
         )
         .map_err(|error| format!("no renderer configuration: {error}"))?;
+        // The arena bounds future work. The runtime checks device capacity as it allocates.
         let reservation = renderer
-            .reserve::<()>(
+            .reserve_within_budget::<()>(
                 &limits,
                 ProgramRuntime::arena_allocations_within(budget.0, &limits),
-                None,
             )
             .map_err(|error| format!("no arena reservation: {error:?}"))?;
         let arena = runtime

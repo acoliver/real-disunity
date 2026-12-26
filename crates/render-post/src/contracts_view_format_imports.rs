@@ -81,6 +81,7 @@ fn creation_and_validated_foreign_import_capture_the_descriptor_declaration() {
     let created = registry
         .create(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             &descriptor,
             ResourceLifetime::FrameLocal,
             Semantic::SrgbColor,

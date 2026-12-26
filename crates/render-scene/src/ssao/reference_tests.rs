@@ -189,6 +189,7 @@ fn gpu_average_normals_coverage_and_both_odd_edges_are_exact_half_float() {
     draw(&context, &pipeline, &group, &output);
     let bytes = Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([3, 2], output.format(), 1),
         1024,
     )

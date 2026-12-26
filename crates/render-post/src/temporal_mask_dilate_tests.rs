@@ -57,7 +57,12 @@ struct Slot {
 impl Slot {
     fn new(device: &wgpu::Device) -> Self {
         let targets = build::masked_targets(device, RENDER, OUTPUT);
-        let post = HdrPost::new(device, &build::settings()).unwrap();
+        let post = HdrPost::new(
+            device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            &build::settings(),
+        )
+        .unwrap();
         let set = build::slots(&post, device, &targets).remove(0);
         Self { targets, set }
     }

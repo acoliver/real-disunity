@@ -23,6 +23,8 @@ pub(super) fn append(
             target: output.1,
         },
     });
+    set.resources.buffers.push(contour.styles.clone());
+    set.resources.buffers.push(contour.frame.clone());
     Ok(())
 }
 

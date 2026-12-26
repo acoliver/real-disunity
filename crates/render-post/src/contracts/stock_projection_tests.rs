@@ -35,6 +35,7 @@ impl crate::PreparedFeature for ProjectionObserver<'_> {
 fn projection_chain(device: &wgpu::Device) -> crate::PostChain<crate::CopyOutput> {
     crate::PostChain::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         crate::FrameConfig::new([4, 4], FORMAT, 1),
         crate::Resources::default(),
         crate::CopyOutput::new(device, FORMAT),
@@ -76,6 +77,16 @@ fn feature_projection_borrows_the_declared_slice_through_preparation() {
         .unwrap();
     assert_eq!(FrameEntries::mixed_projection_count(), before);
     encoder.finish().cancel();
+}
+
+fn projection_readback(device: &wgpu::Device) -> crate::Readback {
+    crate::Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        crate::FrameConfig::new([4, 4], FORMAT, 1),
+        4096,
+    )
+    .unwrap()
 }
 
 struct ProjectionRuns<'a> {
@@ -199,8 +210,7 @@ fn feature_projection_is_built_once_per_mixed_encode_in_authored_order() {
         ),
     };
     let mut chain = projection_chain(&device);
-    let mut readback =
-        crate::Readback::new(&device, crate::FrameConfig::new([4, 4], FORMAT, 1), 4096).unwrap();
+    let mut readback = projection_readback(&device);
     let mut run = ProjectionRuns {
         device: &device,
         authority: &authority,

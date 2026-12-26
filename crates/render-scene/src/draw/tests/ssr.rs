@@ -105,6 +105,7 @@ fn capture(context: &GpuContext, request: Option<SceneSsr>, samples: u32) -> Vec
     encoder.finish().submit().unwrap().index().unwrap();
     Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([65, 49], wgpu::TextureFormat::Rgba16Float, 1),
         1_000_000,
     )

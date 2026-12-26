@@ -20,10 +20,10 @@ fn hdr_without_recipes_has_only_ordinary_capture_inventory() {
         },
         None,
         &PresentationPolicy {
+            presentation_cap_bytes: None,
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-            budget: crate::PresentationBudget::default().into(),
             capture_pool: crate::CapturePoolPolicy::default(),
             recipes: false,
         },
@@ -49,7 +49,7 @@ fn hdr_without_recipes_has_only_ordinary_capture_inventory() {
 use super::*;
 
 #[test]
-fn near_budget_hdr_msaa_inventory_admits_without_recipes() {
+fn hdr_msaa_inventory_validates_without_recipes() {
     let size = Viewport {
         width: 4096,
         height: 2400,
@@ -68,13 +68,7 @@ fn near_budget_hdr_msaa_inventory_admits_without_recipes() {
     );
     settings.additional = capture_allocations(size);
     assert_eq!(settings.additional.validate(&limits).unwrap(), 275_251_200);
-    settings
-        .allocations()
-        .validate_budget::<std::convert::Infallible>(
-            &limits,
-            AllocationBudget(crate::PresentationBudget::default().0),
-        )
-        .unwrap();
+    assert!(settings.allocations().validate(&limits).is_ok());
 }
 
 #[test]
@@ -101,7 +95,7 @@ fn native_capture_inventory_includes_staging_padded_read_and_three_images() {
 }
 
 #[test]
-fn native_only_resize_refreshes_inventory_and_rejects_over_budget_before_allocation() {
+fn native_only_resize_refreshes_inventory_without_reallocating_render_targets() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let context = worldrunner_render_scene::device::GpuContext::shared_for_test().unwrap();
     let first = tiny_extents([16, 16]);
@@ -114,10 +108,11 @@ fn native_only_resize_refreshes_inventory_and_rejects_over_budget_before_allocat
         crate::tests::CLAMP,
         None,
         &PresentationPolicy {
+            // 8192x8192 native capture inventory exceeds 1 GiB before render targets.
+            presentation_cap_bytes: Some(2 * 1024 * 1024 * 1024),
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-            budget: crate::PresentationBudget::default().into(),
             capture_pool: crate::CapturePoolPolicy::default(),
             recipes: false,
         },
@@ -140,22 +135,27 @@ fn native_only_resize_refreshes_inventory_and_rejects_over_budget_before_allocat
             .validate(&context.device().limits())
             .unwrap()
     );
+    assert_resize_census_refusal(&mut presentation, &context, next, after);
+}
+
+fn assert_resize_census_refusal(
+    presentation: &mut Presentation,
+    context: &worldrunner_render_scene::device::GpuContext,
+    previous: Extents,
+    previous_bytes: u64,
+) {
     let too_large = Extents::new([8192, 8192], 8192).unwrap().unwrap();
+    context.submission().census().set_capacity(50_000);
+    let result = presentation.resize(context, too_large.render, too_large.surface);
     assert!(
-        presentation
-            .resize(&context, too_large.render, too_large.surface)
-            .is_err()
+        matches!(&result,
+            Err(crate::ViewerError::Configuration(
+                worldrunner_render_gpu::configuration::ConfigurationError::Memory(refusal)
+            )) if refusal.bytes > 50_000 && refusal.free <= 50_000),
+        "resize was not a census refusal"
     );
-    assert_eq!(presentation.capture_size, next.surface);
-    assert_eq!(
-        presentation
-            .scheduler
-            .configuration()
-            .additional
-            .validate(&context.device().limits())
-            .unwrap(),
-        after
-    );
+    assert_eq!(presentation.capture_size, previous.surface);
+    assert_eq!(additional_bytes(presentation, context), previous_bytes);
 }
 
 fn tiny_extents([width, height]: [u32; 2]) -> Extents {

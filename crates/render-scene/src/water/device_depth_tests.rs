@@ -162,6 +162,7 @@ fn verify_nearest_device_snapshot(context: &GpuContext, samples: u32, depth: &wg
     encoder.finish().submit().unwrap().index().unwrap();
     let mut readback = Readback::new(
         device,
+        context.submission().census(),
         FrameConfig::new(SIZE, wgpu::TextureFormat::R32Float, 1),
         1 << 16,
     )

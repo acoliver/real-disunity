@@ -293,8 +293,10 @@ pub(crate) fn run(
         stages: Vec::new(),
         resources: Resources::default(),
     };
+    let census = worldrunner_render_gpu::census::MemoryCensus::new();
     let outputs = taa_reconstruct_gpu::append(
         device,
+        &census,
         &mut set,
         &Inputs {
             depth: &depth_view,
@@ -302,7 +304,8 @@ pub(crate) fn run(
             camera: &block,
             size,
         },
-    );
+    )
+    .unwrap();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     draw_scene(
         &mut encoder,

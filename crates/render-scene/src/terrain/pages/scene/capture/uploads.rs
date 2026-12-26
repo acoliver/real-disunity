@@ -1,9 +1,13 @@
 use crate::terrain::pages::{
     composition::MaterialImage,
-    mip_gpu::{PageInput, PageWriter},
+    mip_gpu::{PageInput, PageWriter, hold_input},
     residency::{PendingPage, ResidentPages},
 };
-use worldrunner_render_gpu::{configuration::AllocationScope, submission::capture::WriteKey};
+use worldrunner_render_gpu::{
+    census::{ResourceClass, Tracked},
+    configuration::AllocationScope,
+    submission::capture::WriteKey,
+};
 use worldrunner_render_post::{
     FrameError, StageId,
     contracts::{
@@ -22,7 +26,7 @@ pub(in crate::terrain::pages) struct ComposedPage<'a> {
 /// the suffix reuses these budgeted scratch buffers.
 pub(in crate::terrain::pages) struct CaptureUploads {
     registry: ResourceRegistry,
-    buffers: Vec<(wgpu::Buffer, AllocationKey)>,
+    buffers: Vec<(Tracked<wgpu::Buffer>, AllocationKey)>,
     keys: Vec<WriteKey>,
     layered: Vec<crate::terrain::pages::layered_gpu::LayeredScratch>,
     next: usize,
@@ -52,16 +56,21 @@ impl CaptureUploads {
             if let Some(source) = source {
                 let scratch =
                     crate::terrain::pages::layered_gpu::LayeredScratch::new(device, source, cache)
-                        .map_err(super::super::preparation_error)?;
+                        .map_err(|error| super::super::page_error(error.into()))?;
                 keys.extend(scratch.keys());
                 layered.push(scratch);
             } else {
-                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("terrain page capture input"),
-                    size: u64::from(w) * u64::from(h) * 8,
-                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::STORAGE,
-                    mapped_at_creation: false,
-                });
+                let buffer = cache.authority().census().create_buffer(
+                    device,
+                    "terrain page capture input",
+                    ResourceClass::Staging,
+                    &wgpu::BufferDescriptor {
+                        label: Some("terrain page capture input"),
+                        size: u64::from(w) * u64::from(h) * 8,
+                        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::STORAGE,
+                        mapped_at_creation: false,
+                    },
+                )?;
                 let allocation =
                     registry.import_buffer(&buffer, ResourceLifetime::FrameLocal, None)?;
                 keys.push(key(allocation));
@@ -96,7 +105,7 @@ impl CaptureUploads {
         self.next += 1;
         scratch
             .encode(source, device, encoder, cache, pending)
-            .map_err(super::super::preparation_error)
+            .map_err(super::super::page_error)
     }
 
     pub fn encode(
@@ -125,6 +134,7 @@ impl CaptureUploads {
                 bytes,
             },
         );
+        hold_input(encoder, buffer.entry().clone()).map_err(super::super::page_error)?;
         writer
             .encode_prepared(
                 device,
@@ -137,7 +147,7 @@ impl CaptureUploads {
                     producers: vec![upload],
                 },
             )
-            .map_err(super::super::preparation_error)
+            .map_err(super::super::page_error)
     }
 }
 fn key(allocation: AllocationKey) -> WriteKey {

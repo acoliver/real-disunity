@@ -94,3 +94,38 @@ fn a_set_already_declared_in_the_census_is_not_counted_twice() {
     drop((held, declared));
     assert_eq!(census.snapshot().get(ResourceClass::Texture), before);
 }
+
+#[test]
+fn a_runtime_buffer_is_counted_in_the_census_until_it_is_released() {
+    let gpu = Gpu::new();
+    let mut runtime = gpu.runtime_with(AllocationBudget(1 << 20));
+    let census = gpu.authority.census();
+    let before = census.snapshot().get(ResourceClass::Uniform);
+    let handle = runtime.create_buffer("census buffer", &[0u8; 64]).unwrap();
+    assert_eq!(census.snapshot().get(ResourceClass::Uniform), before + 64);
+    assert!(
+        census
+            .snapshot()
+            .owners()
+            .iter()
+            .any(|(owner, held)| owner == "census buffer" && *held == 64)
+    );
+    runtime.release_buffer(handle).unwrap();
+    runtime.collect();
+    assert_eq!(census.snapshot().get(ResourceClass::Uniform), before);
+}
+
+#[test]
+fn a_census_below_the_request_refuses_a_runtime_buffer_without_panicking() {
+    let gpu = Gpu::new();
+    let census = gpu.authority.census();
+    census.set_capacity(4);
+    let mut runtime = gpu.runtime_with(AllocationBudget(1 << 20));
+    runtime.count_viewer();
+    let refused = runtime.create_buffer("too big", &[0u8; 64]);
+    assert!(matches!(
+        refused,
+        Err(ProgramError::OverBudget { required: 64, .. })
+    ));
+    assert_eq!(census.snapshot().total(), 0);
+}

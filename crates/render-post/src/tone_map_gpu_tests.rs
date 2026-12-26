@@ -3,6 +3,7 @@ use crate::*;
 fn read_texture(device: &wgpu::Device, queue: &wgpu::Queue, texture: &wgpu::Texture) -> Vec<u8> {
     Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([texture.width(), texture.height()], texture.format(), 1),
         8192,
     )
@@ -89,6 +90,7 @@ fn nonfinite_output(device: &wgpu::Device, queue: &wgpu::Queue, samples: u32, ex
     let config = FrameConfig::new([3, 1], wgpu::TextureFormat::Rgba16Float, samples);
     let chain = PostChain::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         ToneMapOutput::new(
@@ -284,6 +286,7 @@ fn hdr_edge_resolve_fixed_exposure_and_single_srgb_transfer() {
         let config = FrameConfig::new([17, 17], wgpu::TextureFormat::Rgba16Float, samples);
         let chain = PostChain::new(
             &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             config,
             Resources::default(),
             ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 0.5, ToneMap::Reinhard)
@@ -332,6 +335,7 @@ fn clamp_output_shows_radiance_below_one_unchanged() {
     let config = FrameConfig::new([17, 17], wgpu::TextureFormat::Rgba16Float, 1);
     let chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Clamp).unwrap(),
@@ -389,6 +393,7 @@ fn hdr_resize_failure_preserves_targets_depth_and_output_bindings() {
     let config = FrameConfig::new([5, 3], wgpu::TextureFormat::Rgba16Float, 4);
     let mut chain = PostChain::new(
         &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         Resources::default(),
         ToneMapOutput::new(wgpu::TextureFormat::Rgba8UnormSrgb, 1.0, ToneMap::Reinhard).unwrap(),
@@ -435,10 +440,15 @@ fn hdr_resize_failure_preserves_targets_depth_and_output_bindings() {
         &output.create_view(&wgpu::TextureViewDescriptor::default()),
     );
     queue.submit([encoder.finish()]);
-    let pixels = Readback::new(&device, FrameConfig::new([7, 9], output.format(), 1), 8192)
-        .unwrap()
-        .read(&device, &crate::test_authority(&queue), &output)
-        .unwrap();
+    let pixels = Readback::new(
+        &device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        FrameConfig::new([7, 9], output.format(), 1),
+        8192,
+    )
+    .unwrap()
+    .read(&device, &crate::test_authority(&queue), &output)
+    .unwrap();
     assert_resized_output(&pixels, radiance);
 }
 

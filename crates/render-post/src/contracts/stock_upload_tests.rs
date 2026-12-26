@@ -40,7 +40,12 @@ fn staged_upload_packet(
 fn program_then_features_stages_128_uploads_by_packet_position() {
     let (device, _) = crate::gpu_tests::gpu();
     let (registry, packet, screen) = staged_upload_packet(&device);
-    let staging = packet.upload_buffers();
+    let staging: Vec<Option<wgpu::Buffer>> = packet
+        .upload_buffers()
+        .unwrap()
+        .iter()
+        .map(|staged| staged.as_ref().map(|staged| staged.buffer.resource()))
+        .collect();
     assert_eq!(staging.len(), packet.operations().len());
     assert_eq!(staging.iter().flatten().count(), 128);
 
@@ -71,9 +76,10 @@ fn program_then_features_stages_128_uploads_by_packet_position() {
         &views,
         &features,
         &mut joined,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
     )
     .unwrap();
-    assert_operation_staging(&raster, staging);
+    assert_operation_staging(&raster, &staging);
     let generated_pointer_entries =
         crate::contracts::CompiledOperations::take_staged_pointer_entries();
 
@@ -88,7 +94,6 @@ fn program_then_features_stages_128_uploads_by_packet_position() {
         "the Mixed path keeps pointer association for packet uploads"
     );
 }
-
 fn assert_operation_staging(raster: &StockRaster, expected: &[Option<wgpu::Buffer>]) {
     assert_eq!(raster.passes.len(), expected.len() + 1);
     for (pass, expected) in raster.passes.iter().zip(expected) {
@@ -107,6 +112,24 @@ fn assert_operation_staging(raster: &StockRaster, expected: &[Option<wgpu::Buffe
     }
 }
 
+fn mixed_entries<'a>(
+    packet: &'a crate::contracts::CompiledOperations,
+    pass: &'a PassDeclaration,
+) -> Vec<AuthoredEntry<'a>> {
+    let count = packet.operations().len();
+    let mut entries = Vec::with_capacity(count + 1);
+    for index in (0..count).rev() {
+        entries.push(AuthoredEntry::Program {
+            entry: PassEntry::nth(
+                PassSlot::GameProgram,
+                u32::try_from(count - index - 1).expect("test entry count fits u32"),
+            ),
+            operation: &packet.operations()[index],
+        });
+    }
+    entries.push(AuthoredEntry::Feature(pass));
+    entries
+}
 fn assert_mixed_upload_staging(
     device: &wgpu::Device,
     registry: &ResourceRegistry,
@@ -115,18 +138,7 @@ fn assert_mixed_upload_staging(
     features: &[FeatureDeclaration],
     pass: &PassDeclaration,
 ) {
-    let count = packet.operations().len();
-    let mut explicit = Vec::with_capacity(count + 1);
-    for index in (0..count).rev() {
-        explicit.push(AuthoredEntry::Program {
-            entry: PassEntry::nth(
-                PassSlot::GameProgram,
-                u32::try_from(count - index - 1).expect("test entry count fits u32"),
-            ),
-            operation: &packet.operations()[index],
-        });
-    }
-    explicit.push(AuthoredEntry::Feature(pass));
+    let explicit = mixed_entries(packet, pass);
     let mixed = FrameEntries::Mixed {
         entries: &explicit,
         imports: ProgramImports::from_packet(registry, packet),
@@ -140,14 +152,16 @@ fn assert_mixed_upload_staging(
         views,
         features,
         &mut joined,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
     )
     .unwrap();
-    let expected = packet
+    let expected: Vec<Option<wgpu::Buffer>> = packet
         .upload_buffers()
+        .unwrap()
         .iter()
         .rev()
-        .cloned()
-        .collect::<Vec<_>>();
+        .map(|staged| staged.as_ref().map(|staged| staged.buffer.resource()))
+        .collect();
     assert_operation_staging(&raster, &expected);
 }
 
@@ -172,6 +186,7 @@ fn admitted_uploads_share_access_storage_across_the_frame() {
             })
             .collect();
         let packet = registry.compile_operations(&device, operations).unwrap();
+        let _staging = packet.upload_buffers().unwrap();
         let entries = FrameEntries::ProgramThenFeatures {
             packet: &packet,
             registry: &registry,
@@ -185,6 +200,7 @@ fn admitted_uploads_share_access_storage_across_the_frame() {
                 &[],
                 &[],
                 &mut registry.clone(),
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
             )
             .unwrap()
         };
@@ -223,6 +239,7 @@ fn admitted_copies_recheck_the_first_conflicting_prepared_write() {
             views,
             &[],
             &mut registry.clone(),
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
         )
     };
     compile(&[]).unwrap();
@@ -266,7 +283,7 @@ fn packet_without_uploads_keeps_staging_empty_and_encodes() {
     let packet = registry.compile_operations(&device, operations).unwrap();
     for _ in 0..2 {
         let measured = allocation_counter::measure(|| {
-            assert!(packet.upload_buffers().is_empty());
+            assert!(packet.upload_buffers().unwrap().is_empty());
         });
         assert_eq!(measured.count_total, 0, "staging lookup must not allocate");
     }
@@ -309,6 +326,7 @@ fn sparse_staging_preserves_ordinals_and_trace_without_uploads() {
             &[],
             &[],
             &mut registry.clone(),
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
         )
         .unwrap();
         let mut encoder = authority.begin(&device).unwrap();
@@ -330,4 +348,171 @@ fn sparse_staging_preserves_ordinals_and_trace_without_uploads() {
             );
         }
     }
+}
+
+#[test]
+fn census_ordered_upload_staging_counts_once_and_releases_on_packet_drop() {
+    use worldrunner_render_gpu::census::ResourceClass;
+    let (device, queue) = crate::gpu_tests::gpu();
+    let authority = crate::test_authority(&queue);
+    let census = authority.census().clone();
+    let baseline = census.snapshot().get(ResourceClass::Staging);
+    let mut registry = ResourceRegistry::default();
+    let destination = buffer(
+        &device,
+        8,
+        wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+    );
+    let key = registry
+        .import_buffer(&destination, ResourceLifetime::FrameLocal, None)
+        .unwrap();
+    let mut second =
+        crate::operations_tests::upload(registry.buffer_view(key, 4..8, 2).unwrap(), &[5, 6, 7, 8]);
+    second.id.occurrence = 1;
+    let operations = vec![
+        crate::operations_tests::upload(registry.buffer_view(key, 0..4, 1).unwrap(), &[1, 2, 3, 4]),
+        second,
+    ];
+    let prepared = authority
+        .prepare(&device, |_, publications| {
+            let packet = registry
+                .compile_operations_with_census(
+                    &device,
+                    publications.authority().census(),
+                    operations.clone(),
+                )
+                .unwrap();
+            assert_eq!(packet.upload_buffers().unwrap().len(), 2);
+            assert_eq!(census.snapshot().get(ResourceClass::Staging), baseline + 8);
+            assert_eq!(
+                census
+                    .snapshot()
+                    .owners()
+                    .iter()
+                    .filter(|(owner, _)| owner == "ordered upload staging")
+                    .map(|(_, bytes)| *bytes)
+                    .sum::<u64>(),
+                8
+            );
+            drop(packet);
+            assert_eq!(census.snapshot().get(ResourceClass::Staging), baseline);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    prepared.cancel();
+    assert_eq!(census.snapshot().get(ResourceClass::Staging), baseline);
+}
+
+#[test]
+fn ordered_upload_staging_counts_while_the_packet_lives() {
+    use worldrunner_render_gpu::census::ResourceClass;
+    let (device, queue) = crate::gpu_tests::gpu();
+    let authority = crate::test_authority(&queue);
+    let census = authority.census().clone();
+    assert_eq!(census.snapshot().get(ResourceClass::Staging), 0);
+    let mut registry = ResourceRegistry::default();
+    let destination = buffer(
+        &device,
+        4,
+        wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+    );
+    let key = registry
+        .import_buffer(&destination, ResourceLifetime::FrameLocal, None)
+        .unwrap();
+    let operations = vec![crate::operations_tests::upload(
+        registry.buffer_view(key, 0..4, 1).unwrap(),
+        &[1, 2, 3, 4],
+    )];
+    let prepared = authority
+        .prepare(&device, |_, publications| {
+            let packet = registry
+                .compile_operations_with_census(
+                    &device,
+                    publications.authority().census(),
+                    operations,
+                )
+                .unwrap();
+            let staging = packet.upload_buffers().unwrap();
+            assert_eq!(staging.len(), 1);
+            assert!(staging[0].is_some());
+            assert_eq!(
+                census.snapshot().get(ResourceClass::Staging),
+                4,
+                "staged upload bytes count while the packet holds them"
+            );
+            assert_eq!(
+                census.snapshot().owners(),
+                &[("ordered upload staging".to_owned(), 4)]
+            );
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    prepared.cancel();
+    assert_eq!(
+        census.snapshot().get(ResourceClass::Staging),
+        0,
+        "dropping the packet releases the staging count"
+    );
+}
+
+/// Records one four byte upload with `record`, which drops the packet, and returns the staging
+/// bytes counted before the frame ends and after it is cancelled.
+fn staging_after_packet_drop(
+    record: impl FnOnce(
+        &wgpu::Device,
+        &ResourceRegistry,
+        crate::contracts::CompiledOperations,
+        &mut wgpu::CommandEncoder,
+    ),
+) -> [u64; 2] {
+    use worldrunner_render_gpu::census::ResourceClass;
+    let (device, queue) = crate::gpu_tests::gpu();
+    let authority = crate::test_authority(&queue);
+    let census = authority.census().clone();
+    let mut registry = ResourceRegistry::default();
+    let destination = buffer(&device, 4, wgpu::BufferUsages::COPY_DST);
+    let key = registry
+        .import_buffer(&destination, ResourceLifetime::FrameLocal, None)
+        .unwrap();
+    let upload =
+        crate::operations_tests::upload(registry.buffer_view(key, 0..4, 1).unwrap(), &[1, 2, 3, 4]);
+    let packet = registry
+        .compile_operations_with_census(&device, &census, vec![upload])
+        .unwrap();
+    let mut frame = authority.begin(&device).unwrap();
+    record(&device, &registry, packet, &mut frame);
+    let recorded = census.snapshot().get(ResourceClass::Staging);
+    frame.finish().cancel();
+    [recorded, census.snapshot().get(ResourceClass::Staging)]
+}
+
+#[test]
+fn encoded_upload_staging_counts_until_its_frame_ends() {
+    let counted = staging_after_packet_drop(|_, registry, packet, encoder| {
+        packet.encode(registry, encoder, None, |_, _| {}).unwrap();
+    });
+    assert_eq!(counted, [4, 0], "recorded, cancelled");
+}
+
+#[test]
+fn scheduled_upload_staging_counts_until_its_frame_ends() {
+    let counted = staging_after_packet_drop(|device, registry, packet, encoder| {
+        let entries = FrameEntries::ProgramThenFeatures {
+            packet: &packet,
+            registry,
+            passes: &[],
+        };
+        let raster = compile_entries(
+            device,
+            Checks::Contract,
+            &entries.project(),
+            &[],
+            &[],
+            &mut registry.clone(),
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+        )
+        .unwrap();
+        raster.preflight_programs(entries, encoder).unwrap();
+    });
+    assert_eq!(counted, [4, 0], "recorded, cancelled");
 }

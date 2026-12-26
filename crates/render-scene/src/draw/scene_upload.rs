@@ -3,33 +3,43 @@ use super::{
     MeshArena, MeshSelection, PreparedScene, RenderScene, Retained, Sampler, SceneGpu,
     ScenePipelines, SubmissionAuthority, Texture, TextureView, admission, blend_summary,
     caster_edits, celestial, compaction, contact, decals, local_lights, mesh_arena, object_runtime,
-    overlay, pass_statistics, prepared_objects, programs, resources, selection_reuse, statistics,
-    upload_buffer, upload_textures, water_bodies,
+    overlay, pass_statistics, prepared_objects, programs, resources, retired, selection_reuse,
+    source_environment, statistics, upload_buffer, upload_textures, water_bodies,
 };
 use crate::object::prepared::declared::DeclaredUnpack;
 use crate::upload::placeholder_with_view;
 
-fn upload_skin_palette(device: &Device, palette: &crate::skinning::ScenePalette) -> Option<Buffer> {
+fn upload_skin_palette(
+    device: &Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+    palette: &crate::skinning::ScenePalette,
+) -> Result<Option<worldrunner_render_gpu::census::Tracked<Buffer>>, DrawError> {
     // Written in place when the host updates a pose.
-    (!palette.is_empty()).then(|| {
-        upload_buffer(
-            device,
-            "scene skin palette",
-            BufferUsages::STORAGE | BufferUsages::COPY_DST,
-            palette.bytes(),
-        )
-    })
+    (!palette.is_empty())
+        .then(|| {
+            upload_buffer(
+                device,
+                census,
+                "scene skin palette",
+                BufferUsages::STORAGE | BufferUsages::COPY_DST,
+                palette.bytes(),
+            )
+        })
+        .transpose()
+        .map_err(DrawError::from)
 }
 
 fn upload_scene_materials(
     device: &Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     scene: &RenderScene,
     views: &[TextureView],
     placeholder: &TextureView,
-    heights: &Buffer,
-) -> resources::MaterialUpload {
+    heights: &worldrunner_render_gpu::census::Tracked<Buffer>,
+) -> Result<resources::MaterialUpload, DrawError> {
     resources::upload_materials(
         device,
+        census,
         scene,
         &resources::MaterialBindings {
             views,
@@ -53,23 +63,19 @@ fn upload_sky(
     views: &[TextureView],
     white: &TextureView,
 ) -> Result<Option<crate::sky::Sky>, DrawError> {
-    crate::sky::Sky::upload(device, scene, pipelines, views, white, authority).map_err(|error| {
-        match error {
-            crate::sky::preparation::PreparationError::Memory(memory) => DrawError::Memory(memory),
-            error => DrawError::Atmosphere(error),
-        }
-    })
+    crate::sky::Sky::upload(device, scene, pipelines, views, white, authority)
+        .map_err(source_environment::refusal)
 }
 
 struct UploadBase {
     prepared: PreparedScene,
-    contact_heights: Buffer,
+    contact_heights: worldrunner_render_gpu::census::Tracked<Buffer>,
     textures: Vec<worldrunner_render_gpu::census::Tracked<Texture>>,
-    placeholder: Texture,
+    placeholder: worldrunner_render_gpu::census::Tracked<Texture>,
     placeholder_view: TextureView,
     views: Vec<TextureView>,
     sampler: Sampler,
-    material_uniforms: Vec<Buffer>,
+    material_uniforms: Vec<worldrunner_render_gpu::census::Tracked<Buffer>>,
     arena: MeshArena,
     meshes: Vec<GpuMesh>,
     objects: crate::object::prepared::PreparedObjects,
@@ -85,8 +91,8 @@ struct UploadParts {
     objects: crate::object::prepared::PreparedObjects,
     terrain: Option<GpuTerrain>,
     decals: decals::Decals,
-    frame_slots: Vec<(Buffer, BindGroup)>,
-    frame_buffer: Buffer,
+    frame_slots: Vec<resources::FrameSlot>,
+    frame_buffer: worldrunner_render_gpu::census::Tracked<Buffer>,
     frame_group: BindGroup,
     instances: Instances,
     celestial: Option<crate::sky::meshes::Meshes>,
@@ -115,17 +121,18 @@ fn prepare_upload_base(
     prepared.validate_device(device, pipelines)?;
     let storage = prepared.resident_allocations().merged();
     admission::admit(device, authority.census(), &storage)?;
-    let contact_heights = contact::height_buffer(device, &prepared.contact)?;
+    let contact_heights = contact::height_buffer(device, authority.census(), &prepared.contact)?;
     let (textures, views) = upload_textures(device, authority, &prepared.textures)?;
-    let (placeholder, placeholder_view) = placeholder_with_view(device, authority);
+    let (placeholder, placeholder_view) = placeholder_with_view(device, authority)?;
     let sampler = material_sampler(device);
     let (material_uniforms, material_imports) = upload_scene_materials(
         device,
+        authority.census(),
         &prepared.scene,
         &views,
         &placeholder_view,
         &contact_heights,
-    );
+    )?;
     let arena = MeshArena::new(mesh_arena::MAX_CHUNK_BYTES.min(device.limits().max_buffer_size));
     let unpack = DeclaredUnpack::new(device, authority.census(), &prepared.scene)?;
     let meshes = arena.upload(
@@ -134,7 +141,7 @@ fn prepare_upload_base(
         &prepared.meshes,
         |mesh, level| unpack.slot(mesh, level).map(|(offset, _)| offset),
     )?;
-    let palette = upload_skin_palette(device, &prepared.palette);
+    let palette = upload_skin_palette(device, authority.census(), &prepared.palette)?;
     let objects = prepared_objects(
         unpack,
         authority,
@@ -182,7 +189,7 @@ fn finish_upload_parts(
         base.material_uniforms,
     );
     let frame_buffer = frame_slots[0].0.clone();
-    let frame_group = frame_slots[0].1.clone();
+    let frame_group = frame_slots[0].1.group.clone();
     let resource_counters = statistics::ResourceCounters::new(&base.prepared);
     let mesh_selection = std::mem::take(&mut base.prepared.selection);
     let scene = base.prepared.scene;
@@ -235,11 +242,11 @@ fn upload_celestial_and_sky(
 }
 
 fn retained_upload(
-    contact_heights: Buffer,
+    contact_heights: worldrunner_render_gpu::census::Tracked<Buffer>,
     textures: Vec<worldrunner_render_gpu::census::Tracked<Texture>>,
-    placeholder: Texture,
+    placeholder: worldrunner_render_gpu::census::Tracked<Texture>,
     sampler: Sampler,
-    material_uniforms: Vec<Buffer>,
+    material_uniforms: Vec<worldrunner_render_gpu::census::Tracked<Buffer>>,
 ) -> Retained {
     Retained {
         contact_heights,
@@ -344,5 +351,6 @@ fn build_scene_gpu(
         player: programs::PlayerWork::default(),
         unlit: crate::dynamic::UnlitRuntime::default(),
         retained: parts.retained,
+        retired: retired::RetiredResources::new(authority.clone()),
     }
 }

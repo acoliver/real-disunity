@@ -27,11 +27,18 @@ pub fn upload(
             || TextureUpload::new(&layers, 0, TextureKind::D2),
         )
         .unwrap()
+        .resource()
 }
 
 pub fn read(context: &GpuContext, texture: &wgpu::Texture) -> [u8; 4] {
     let config = post::FrameConfig::new([1, 1], texture.format(), 1);
-    let mut readback = post::Readback::new(context.device(), config, 256).unwrap();
+    let mut readback = post::Readback::new(
+        context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config,
+        256,
+    )
+    .unwrap();
     readback
         .read(context.device(), context.submission(), texture)
         .unwrap()

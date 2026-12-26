@@ -119,15 +119,17 @@ impl RendererConfiguration {
         screen_allocations(self, &mut set);
         if self.contour_ids {
             set.extend(worldrunner_render_post::allocation::contour_allocations(
-                self.frame,
+                self.frame, self.post,
             ));
-            set.texture(
+            let mut ids = AllocationSet::default();
+            ids.texture(
                 "contour IDs",
                 [self.frame.size[0], self.frame.size[1], 1],
                 crate::contours::FORMAT,
                 [1, self.frame.samples],
                 3,
             );
+            set.extend(ids.counted_at_creation());
         }
         snapshots::allocations(self, &mut set);
         if self.timing != TimingMode::Disabled {
@@ -153,7 +155,9 @@ impl RendererConfiguration {
         let mut allocations = self.allocations_after(previous, borrowed);
         if retained_effect_history && !self.post.enabled() {
             allocations.extend(worldrunner_render_post::allocation::exposure_allocations());
-            allocations.buffer("exposure staging", 16, 3);
+            let mut staging = AllocationSet::default();
+            staging.buffer("exposure staging", 16, 3);
+            allocations.extend(staging.counted_at_creation());
         }
         allocations
     }
@@ -266,13 +270,16 @@ fn screen_allocations(settings: &RendererConfiguration, set: &mut AllocationSet)
                 set.extend(receiver.allocations(settings.frame.size));
             }
             // Combined scene depth costs two float planes; relief also retains its own prepass.
-            set.texture(
+            // The frame depth's creation charges both planes.
+            let mut ownership = AllocationSet::default();
+            ownership.texture(
                 "scene depth ownership reserve",
                 [w, h, 1],
                 wgpu::TextureFormat::Depth32Float,
                 [1, 1],
                 1,
             );
+            set.extend(ownership.counted_at_creation());
         }
         // Depth-only frames keep every stage for features that declare reads of them, and
         // add the constant occlusion texel their receivers bind.
@@ -570,6 +577,15 @@ impl ConfiguredFrameRenderer {
             .map_err(ConfigurationError::Invalid)?;
         budget.resolve::<PostError>(required)?;
         let _guard = context.submission().try_replacement()?;
+        context
+            .submission()
+            .census()
+            .admits(
+                worldrunner_render_gpu::census::ResourceClass::RenderTarget,
+                "renderer generation",
+                required,
+            )
+            .map_err(ConfigurationError::Memory)?;
         let renderer = allocate(&settings);
         context.submission().check_device()?;
         let renderer = renderer.map_err(ConfigurationError::Allocation)?;
@@ -631,8 +647,23 @@ impl ConfiguredFrameRenderer {
         self.state
             .reserve(&context.device().limits(), allocations, pending_policy)
     }
-    /// Admits a scene upload or resource edit as [`Self::reserve`] does, with a reservation for
-    /// each part that can be released on its own.
+    /// Admits a resource edit against the budget only; its upload checks the device's capacity.
+    pub fn reserve_within_budget(
+        &mut self,
+        context: &GpuContext,
+        allocations: AllocationSet,
+    ) -> Result<
+        worldrunner_render_gpu::configuration::AllocationReservation,
+        ConfigurationError<PostError>,
+    > {
+        if !self.state.uses_authority(context.submission()) {
+            return Err(ConfigurationError::ForeignDevice);
+        }
+        self.state
+            .reserve_within_budget(&context.device().limits(), allocations)
+    }
+    /// Admits a complete scene upload as one budget request and keeps independently releasable
+    /// reservations for the scene, meshes and textures.
     pub fn reserve_resources(
         &mut self,
         context: &GpuContext,
@@ -647,10 +678,27 @@ impl ConfiguredFrameRenderer {
             .reserve_each(&limits, resources.into_sets(), pending_policy)
             .map(crate::draw::ResourceReservations::new)
     }
+
+    /// Admits an edit against the budget only; the upload checks device capacity itself.
+    pub fn reserve_resources_within_budget(
+        &mut self,
+        context: &GpuContext,
+        resources: crate::draw::ResourceAllocations,
+    ) -> Result<crate::draw::ResourceReservations, ConfigurationError<PostError>> {
+        if !self.state.uses_authority(context.submission()) {
+            return Err(ConfigurationError::ForeignDevice);
+        }
+        let limits = context.device().limits();
+        self.state
+            .reserve_each_within_budget(&limits, resources.into_sets())
+            .map(crate::draw::ResourceReservations::new)
+    }
+
     /// Drops frame snapshots that may retain replaced scene resources.
     pub fn empty_scene_lends(&self) {
         self.state.current().empty_replaced_scene_lends();
     }
+
     /// Complete live target and independently reserved storage.
     pub fn resident_bytes(&self, limits: &wgpu::Limits) -> Result<u64, &'static str> {
         self.state.resident_bytes(limits)

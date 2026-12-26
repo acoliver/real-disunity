@@ -28,9 +28,7 @@ mod camera;
 mod capture_pool;
 mod navigation;
 mod presentation;
-mod presentation_budget;
 pub use capture_pool::CapturePoolPolicy;
-pub use presentation_budget::{PresentationBudget, PresentationBudgetPolicy};
 mod window_size;
 pub use presentation::planning::{PresentationCapture, PresentationPlanning, plan_presentation};
 pub use window_size::{DisplayInfo, WindowMode, WindowSizeUnit};
@@ -78,15 +76,22 @@ pub use worldrunner_render_scene::draw::DeferredRoute;
 use worldrunner_render_scene::{CameraPose, shadows::DirectionalShadowSettings};
 pub use worldrunner_render_scene::{GameMaterialProgram, GameMaterialPrograms};
 
+/// The presentation cap of a host that sets none: 1 GiB.
+pub const DEFAULT_PRESENTATION_CAP_BYTES: u64 = 1 << 30;
+
 /// Explicit caller-owned desktop presentation settings.
 #[derive(Clone, Debug)]
 pub struct ViewerOptions {
     /// Platform activity reason for retained runs; defaults to "Retained scene execution".
     pub activity_reason: ActivityReason,
-    /// Presentation descriptor-byte limit, including replacement overlap. Default: 1 GiB.
-    pub presentation_budget: PresentationBudgetPolicy,
     /// Retained recipe storage policy, shared by desktop and windowless hosts.
     pub capture_pool: CapturePoolPolicy,
+    /// The most bytes the viewer may hold for presentation, or [`DEFAULT_PRESENTATION_CAP_BYTES`]
+    /// when `None`. It counts frame targets, capture storage, the scene's textures, meshes, skin
+    /// palette and specular cubes, environment preparation, resource edits, and generations that
+    /// are still retiring. Shadow maps and other users of the device are outside it. The device's
+    /// own capacity is checked separately. Zero is refused.
+    pub presentation_cap_bytes: Option<u64>,
     /// Raster camera convention; use the shared right-handed default unless selected explicitly.
     pub camera_convention: worldrunner_camera::ViewConvention,
     /// Optional startup SSR override. Requires authored scene effects and HDR.
@@ -300,6 +305,33 @@ pub enum ViewerError {
     Shadow(#[from] worldrunner_render_scene::shadows::ShadowError),
 }
 
+impl ViewerError {
+    /// Returns required and available bytes for a capacity refusal.
+    #[must_use]
+    pub fn capacity_refusal(&self) -> Option<(u64, u64)> {
+        use worldrunner_render_gpu::configuration::ConfigurationError;
+        fn memory(refusal: &worldrunner_render_gpu::census::MemoryRefusal) -> Option<(u64, u64)> {
+            refusal
+                .cause
+                .is_none()
+                .then_some((refusal.bytes, refusal.free))
+        }
+        match self {
+            Self::Configuration(ConfigurationError::Budget { required, budget }) => {
+                Some((*required, *budget))
+            }
+            Self::Configuration(ConfigurationError::Memory(refusal)) => memory(refusal),
+            Self::Draw(error) => error.memory_refusal().and_then(memory),
+            Self::Schedule(error) => error.memory_refusal().and_then(memory),
+            Self::Configuration(ConfigurationError::Allocation(error))
+            | Self::Readback(worldrunner_render_post::ReadbackError::Config(error))
+            | Self::Post(error) => error.memory_refusal().and_then(memory),
+            Self::Shadow(error) => error.memory_refusal().and_then(memory),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -321,3 +353,6 @@ pub use retained::{
     LocalLightDiagnosticsError, LocalLightFrameStatistics, LocalLightHistogram,
     LocalLightHistogramSummary, MAX_UNTAKEN_LIGHT_DIAGNOSTICS, UnmeasuredFrame,
 };
+
+#[cfg(test)]
+mod capacity_refusal_tests;

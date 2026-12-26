@@ -124,7 +124,7 @@ pub(super) fn plan_objects(
         &mut base.passes,
         &mut base.views,
         &mut base.declaration,
-    );
+    )?;
     gpu.plan_route(
         device,
         frame,

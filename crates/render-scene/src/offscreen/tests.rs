@@ -109,6 +109,64 @@ fn required_context() -> GpuContext {
 }
 
 #[test]
+fn census_offscreen_target_counts_color_and_readbacks_until_drop() {
+    use worldrunner_render_gpu::census::ResourceClass;
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = required_context();
+    let census = context.submission().census().clone();
+    let before = census.snapshot().get(ResourceClass::RenderTarget);
+    let target = OffscreenTarget::with_max_readback_bytes(
+        context.device(),
+        &census,
+        viewport(8, 4),
+        1 << 20,
+    )
+    .unwrap();
+    let color_and_depth = worldrunner_render_gpu::census::texture_bytes(&target.color)
+        + worldrunner_render_gpu::census::texture_bytes(target.depth_view().texture());
+    assert_eq!(
+        census.snapshot().get(ResourceClass::RenderTarget),
+        before + color_and_depth,
+        "color and depth targets count their extents"
+    );
+    assert_eq!(
+        census
+            .snapshot()
+            .owners()
+            .iter()
+            .filter(|(owner, _)| owner == "offscreen RGBA target")
+            .map(|(_, bytes)| *bytes)
+            .sum::<u64>(),
+        8 * 4 * 4
+    );
+    drop(target);
+    assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), before);
+}
+
+#[test]
+fn capture_scene_counts_its_target_in_the_context_census() {
+    use worldrunner_render_gpu::census::ResourceClass;
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = required_context();
+    context.submission().census().set_capacity(1);
+    let scene = fixture::scene(false);
+    let view = fixture::view(&scene, viewport(8, 4));
+
+    let result = capture_scene(&context, &scene, &view);
+
+    let refusal = result.as_ref().err().and_then(|error| match error {
+        OffscreenError::Post(worldrunner_render_post::PostError::Memory(refusal)) => Some(refusal),
+        _ => None,
+    });
+    assert!(
+        refusal.is_some_and(|refusal| {
+            refusal.owner == "offscreen RGBA target" && refusal.class == ResourceClass::RenderTarget
+        }),
+        "capture result {result:?} must refuse through the context census"
+    );
+}
+
+#[test]
 fn required_gpu_odd_width_custom_pass_and_repeated_readback() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = required_context();
@@ -157,7 +215,12 @@ fn required_gpu_odd_width_custom_pass_and_repeated_readback() {
         Err(OffscreenError::EmptyViewport(_))
     ));
     assert!(matches!(
-        OffscreenTarget::with_max_readback_bytes(context.device(), viewport(65, 3), 1),
+        OffscreenTarget::with_max_readback_bytes(
+            context.device(),
+            context.submission().census(),
+            viewport(65, 3),
+            1,
+        ),
         Err(OffscreenError::ReadbackLimit { .. })
     ));
 }

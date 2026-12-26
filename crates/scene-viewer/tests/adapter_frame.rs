@@ -2,16 +2,15 @@ use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
-use worldrunner_render_gpu::configuration::ConfigurationError;
 use worldrunner_render_plan::post::{RenderScale, UpscaleMode, UpscaleSettings};
 use worldrunner_render_plan::{
     RenderScene, SceneCamera, SceneGeometry, SceneParts, SceneResources,
 };
 use worldrunner_render_scene::CameraPose;
 use worldrunner_scene_viewer::{
-    AdapterCallback, FrameProfile, FrameSettings, OrbitLimits, PresentationBudget, RetainedDriver,
-    RetainedEvent, RetainedEventHost, RetainedHost, RetainedTick, SceneContent, SceneStartCamera,
-    ToneMap, ViewerError, ViewerOptions, ViewerStart,
+    AdapterCallback, FrameProfile, FrameSettings, OrbitLimits, RetainedDriver, RetainedEvent,
+    RetainedEventHost, RetainedHost, RetainedTick, SceneContent, SceneStartCamera, ToneMap,
+    ViewerOptions, ViewerStart,
 };
 
 fn selected_frame() -> FrameSettings {
@@ -26,7 +25,6 @@ fn selected_frame() -> FrameSettings {
                 sharpness: None,
             },
         },
-        presentation_budget: PresentationBudget(300 * 1024 * 1024).into(),
     }
 }
 
@@ -42,10 +40,6 @@ impl RetainedDriver for Driver {
         eprintln!("adapter frame update {}", tick.frame);
         assert!(!self.presented, "an update after the presented frame");
         assert_eq!(host.options().frame_profile, selected_frame().frame_profile);
-        assert_eq!(
-            host.options().presentation_budget,
-            selected_frame().presentation_budget
-        );
         Ok(())
     }
     fn event(
@@ -55,8 +49,7 @@ impl RetainedDriver for Driver {
     ) -> Result<(), String> {
         eprintln!("adapter frame event {event:?}");
         if let RetainedEvent::Presented { .. } = event {
-            let statistics = host.statistics().unwrap();
-            assert_eq!(statistics.presentation_budget_bytes, 300 * 1024 * 1024);
+            assert!(host.statistics().unwrap().resident_bytes.total() > 0);
             self.presented = true;
             host.request_exit();
         }
@@ -73,7 +66,6 @@ fn main() {
     });
     let mode = std::env::args().nth(1).unwrap_or_else(|| "desktop".into());
     let calls = Arc::new(AtomicUsize::new(0));
-    let reject = mode.ends_with("reject");
     let host = startup_host(&mode, calls.clone());
     let mut driver = Driver::default();
     if mode.ends_with("windowless") {
@@ -87,32 +79,19 @@ fn main() {
             std::thread::yield_now();
         }
         run.shutdown().unwrap();
-    } else if reject {
-        assert!(matches!(
-            host.run(ViewerStart::new().unwrap(), &mut driver),
-            Err(ViewerError::Configuration(ConfigurationError::Budget {
-                budget: 1,
-                ..
-            }))
-        ));
     } else {
         host.run(ViewerStart::new().unwrap(), &mut driver).unwrap();
     }
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert_eq!(driver.presented, !reject);
+    assert!(driver.presented);
 }
 
 fn startup_host(mode: &str, calls: Arc<AtomicUsize>) -> RetainedHost {
-    let reject = mode.ends_with("reject");
     let decide = move |identity: &worldrunner_scene_viewer::AdapterIdentity| {
         eprintln!("adapter frame selected {identity:?}");
         assert!(!identity.name.is_empty());
         calls.fetch_add(1, Ordering::SeqCst);
-        let mut frame = selected_frame();
-        if reject {
-            frame.presentation_budget = PresentationBudget(1).into();
-        }
-        Ok(Some(frame))
+        Ok(Some(selected_frame()))
     };
     let mut options = options();
     if mode.starts_with("supplier") {
@@ -149,8 +128,8 @@ fn scene() -> RenderScene {
 
 fn options() -> ViewerOptions {
     ViewerOptions {
+        presentation_cap_bytes: None,
         activity_reason: worldrunner_scene_viewer::ActivityReason::default(),
-        presentation_budget: PresentationBudget::default().into(),
         capture_pool: worldrunner_scene_viewer::CapturePoolPolicy::default(),
         window_size_unit: worldrunner_scene_viewer::WindowSizeUnit::Physical,
         window_mode: worldrunner_scene_viewer::WindowMode::default(),

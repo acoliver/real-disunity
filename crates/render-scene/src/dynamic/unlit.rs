@@ -54,16 +54,16 @@ const FRAME_BYTES: u64 = crate::frame::FRAME_UNIFORM_BYTES as u64;
 /// owner of what they borrowed, so it lives until every frame that records them has completed.
 #[derive(Debug)]
 pub(super) struct QuadResources {
-    pub(super) vertices: Buffer,
-    pub(super) instance: Buffer,
-    pub(super) tint: Buffer,
+    pub(super) vertices: worldrunner_render_gpu::census::Tracked<Buffer>,
+    pub(super) instance: worldrunner_render_gpu::census::Tracked<Buffer>,
+    pub(super) tint: worldrunner_render_gpu::census::Tracked<Buffer>,
     /// Allocated only for the retained overlay; scene draws never bind this stream.
-    pub(super) corner_colors: Option<Buffer>,
-    pub(super) material: Buffer,
+    pub(super) corner_colors: Option<worldrunner_render_gpu::census::Tracked<Buffer>>,
+    pub(super) material: worldrunner_render_gpu::census::Tracked<Buffer>,
     pub(super) albedo: Texture,
     pub(super) albedo_view: TextureView,
     pub(super) sampler: Sampler,
-    pub(super) indices: Buffer,
+    pub(super) indices: worldrunner_render_gpu::census::Tracked<Buffer>,
     /// Six indices over a quad's four corners, or three over a triangle's first three.
     pub(super) index_count: u32,
 }
@@ -257,19 +257,19 @@ fn inputs(resources: &QuadResources) -> [ImportedVertexInput; 3] {
     }];
     [
         ImportedVertexInput {
-            buffer: resources.vertices.clone(),
+            buffer: resources.vertices.resource(),
             stride: VERTEX_STRIDE,
             step: wgpu::VertexStepMode::Vertex,
             attributes: vertex_attributes().to_vec(),
         },
         ImportedVertexInput {
-            buffer: resources.instance.clone(),
+            buffer: resources.instance.resource(),
             stride: DRAW_INSTANCE_STRIDE,
             step: wgpu::VertexStepMode::Instance,
             attributes: draw_instance_attributes().to_vec(),
         },
         ImportedVertexInput {
-            buffer: resources.tint.clone(),
+            buffer: resources.tint.resource(),
             stride: 16,
             step: wgpu::VertexStepMode::Instance,
             attributes: tint.to_vec(),
@@ -286,7 +286,7 @@ pub(super) fn prepare_quads(
     runtime: &mut ProgramRuntime,
     program: &GraphicsProgram,
     signature: TargetSignature,
-    frames: &[Buffer],
+    frames: &[worldrunner_render_gpu::census::Tracked<Buffer>],
     resources: &Arc<QuadResources>,
     instances: u32,
 ) -> Result<Vec<PreparedProgramDraw>, ProgramError> {
@@ -297,10 +297,10 @@ pub(super) fn prepare_quads(
         .iter()
         .map(|frame| {
             let imports = [
-                Import::buffer(EngineSemantic::named(semantic::FRAME), frame.clone()),
+                Import::buffer(EngineSemantic::named(semantic::FRAME), frame.resource()),
                 Import::buffer(
                     EngineSemantic::named(semantic::MATERIAL),
-                    resources.material.clone(),
+                    resources.material.resource(),
                 ),
                 Import::texture(
                     EngineSemantic::named(semantic::ALBEDO),
@@ -322,7 +322,7 @@ pub(super) fn prepare_quads(
                     sets: &[],
                     topology: wgpu::PrimitiveTopology::TriangleList,
                     geometry: &ImportedGeometry::Indexed(ImportedIndices {
-                        buffer: resources.indices.clone(),
+                        buffer: resources.indices.resource(),
                         format: wgpu::IndexFormat::Uint32,
                         first: 0,
                         count: resources.index_count,

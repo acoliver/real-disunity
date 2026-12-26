@@ -8,8 +8,8 @@ use super::{WindowlessRetained, host};
 use crate::render_thread::gate::Gate;
 use crate::renderer::retained_tests::resource_budget::reflection_source_with_unused_blend;
 use crate::{
-    PresentationBudget, PresentationBudgetPolicy, RetainedCaptureOutcome, RetainedDriver,
-    RetainedEvent, RetainedHost, RetainedTick, RetainedUpdate, SharedGpu, ViewerError,
+    RetainedCaptureOutcome, RetainedDriver, RetainedEvent, RetainedHost, RetainedTick,
+    RetainedUpdate, SharedGpu, ViewerError,
 };
 use std::{cell::RefCell, rc::Rc, sync::mpsc};
 use worldrunner_render_gpu::configuration::ConfigurationError;
@@ -82,32 +82,25 @@ impl Drop for Held {
     }
 }
 
-pub(super) fn budgeted_host(policy: PresentationBudgetPolicy) -> RetainedHost {
+pub(super) fn budgeted_host(cap: Option<u64>) -> RetainedHost {
     let mut host = host(reflection_source_with_unused_blend());
-    host.options.presentation_budget = policy;
+    host.options.presentation_cap_bytes = cap;
     host
 }
 
-/// The presentation bytes startup needs, measured with a budget that follows the requirement.
+/// The bytes that count towards the cap once the first frame is drawn.
 fn startup_bytes() -> u64 {
     let mut driver = Recorder::default();
-    let mut run = budgeted_host(PresentationBudgetPolicy::Derived {
-        headroom_bytes: 0,
-        granularity_bytes: 1,
-        cap_bytes: None,
-    })
-    .windowless(&mut driver, None)
-    .unwrap();
+    let mut run = budgeted_host(None).windowless(&mut driver, None).unwrap();
     assert!(run.frame_settled().unwrap());
-    let bytes = run.host().statistics().unwrap().presentation_budget_bytes;
+    let bytes = run.with_renderer(|renderer| renderer.cap_bytes_for_test());
     run.shutdown().unwrap();
     bytes
 }
 
 /// A run that has drawn its first frame under the fixed budget.
 pub(super) fn start(driver: &mut Recorder, gpu: Option<SharedGpu>) -> WindowlessRetained<'_> {
-    let budget = PresentationBudget(startup_bytes() + HEADROOM);
-    let mut run = budgeted_host(budget.into())
+    let mut run = budgeted_host(Some(startup_bytes() + HEADROOM))
         .windowless(driver, gpu)
         .unwrap();
     assert!(run.frame_settled().unwrap(), "startup fits the budget");

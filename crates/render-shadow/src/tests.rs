@@ -12,12 +12,6 @@ fn descriptor(layers: u32, dimension: ReceiverDimension) -> DepthMapDescriptor<'
         layers,
         receiver_dimension: dimension,
         readback: true,
-        budget: DepthMapBudget {
-            max_resolution: 64,
-            max_layers: 4,
-            max_texture_bytes: 64 * 64 * 4 * 4,
-            max_readback_bytes: 256 * 64,
-        },
     }
 }
 
@@ -230,52 +224,10 @@ fn gpu_requests_reject_invalid_allocation_layer_and_disabled_readback() {
 }
 
 #[test]
-fn copies_enforce_retained_budget_and_accept_exact_padded_boundary() {
-    let (device, queue) = device();
-    for resolution in [17, 64] {
-        let copy_bytes = 256 * u64::from(resolution);
-        for budget in [0, copy_bytes - 1, copy_bytes] {
-            let mut desc = descriptor(1, ReceiverDimension::D2);
-            desc.resolution = resolution;
-            desc.budget.max_readback_bytes = budget;
-            assert_eq!(desc.validate(&device.limits()), Ok(()));
-            let map = DepthMap::new(&device, &census(), desc).unwrap();
-            let mut encoder =
-                device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-            clear_layers(&map, &mut encoder);
-            let copy = map.copy_layer_to_readback(&device, &census(), &mut encoder, 0);
-            if budget < copy_bytes {
-                assert_eq!(
-                    desc.validate_readback(&device.limits()),
-                    Err(DepthMapError::ReadbackBudget {
-                        required: copy_bytes,
-                        limit: budget,
-                    })
-                );
-                assert!(
-                    matches!(copy, Err(DepthMapError::ReadbackBudget { required, limit })
-                    if required == copy_bytes && limit == budget)
-                );
-                queue.submit([encoder.finish()]);
-            } else {
-                assert_eq!(desc.validate_readback(&device.limits()), Ok(()));
-                let copy = copy.unwrap();
-                assert_eq!(copy.bytes_per_row, 256);
-                assert_eq!(copy.buffer.size(), copy_bytes);
-                queue.submit([encoder.finish()]);
-                let values = depths(&device, &copy);
-                assert_eq!(values.len(), resolution as usize * resolution as usize);
-                assert!(values.into_iter().all(is_far));
-            }
-        }
-    }
-}
-
-#[test]
 fn a_map_past_the_census_free_memory_is_refused_by_owner() {
     let (device, _queue) = device();
     let census = census();
-    census.set_device_local(worldrunner_render_gpu::census::HEADROOM_BYTES + 64);
+    census.set_capacity(64);
     let refused = DepthMap::new(&device, &census, descriptor(1, ReceiverDimension::D2));
     assert!(matches!(refused, Err(DepthMapError::Memory(_))));
     assert_eq!(census.snapshot().total(), 0, "nothing was created");
@@ -294,7 +246,7 @@ fn readback_limits_do_not_prevent_texture_allocation_or_rendering() {
     clear_layers(&map, &mut encoder);
     assert!(matches!(
         map.copy_layer_to_readback(&device, &census(), &mut encoder, 0),
-        Err(DepthMapError::ReadbackBudget { required, limit })
+        Err(DepthMapError::BufferLimit { required, limit })
             if required == copy_bytes && limit == copy_bytes - 1
     ));
     queue.submit([encoder.finish()]);
@@ -304,4 +256,77 @@ fn readback_limits_do_not_prevent_texture_allocation_or_rendering() {
             timeout: Some(std::time::Duration::from_secs(30)),
         })
         .unwrap();
+}
+
+#[test]
+fn a_shadow_map_counts_in_the_census_until_it_drops() {
+    let (device, _queue) = device();
+    let census = census();
+    let map = DepthMap::new(&device, &census, descriptor(1, ReceiverDimension::D2)).unwrap();
+    // Depth32Float backing is 4 bytes per texel for a 17x17 single layer.
+    assert_eq!(
+        census
+            .snapshot()
+            .get(worldrunner_render_gpu::census::ResourceClass::ShadowMap),
+        17 * 17 * 4
+    );
+    drop(map);
+    assert_eq!(census.snapshot().total(), 0);
+}
+
+#[test]
+fn a_shadow_readback_counts_in_the_census_until_it_drops() {
+    let (device, _queue) = device();
+    let census = census();
+    let map = DepthMap::new(&device, &census, descriptor(1, ReceiverDimension::D2)).unwrap();
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let copy = map
+        .copy_layer_to_readback(&device, &census, &mut encoder, 0)
+        .unwrap();
+    assert_eq!(
+        census
+            .snapshot()
+            .get(worldrunner_render_gpu::census::ResourceClass::Staging),
+        256 * 17
+    );
+    drop(copy);
+    assert_eq!(
+        census
+            .snapshot()
+            .get(worldrunner_render_gpu::census::ResourceClass::Staging),
+        0
+    );
+}
+
+#[test]
+fn a_readback_whose_rows_need_no_padding_is_tightly_packed() {
+    let (device, queue) = device();
+    let pipeline = triangle_pipeline(&device);
+    let map = DepthMap::new(
+        &device,
+        &census(),
+        DepthMapDescriptor {
+            resolution: 64,
+            ..descriptor(1, ReceiverDimension::D2)
+        },
+    )
+    .unwrap();
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    {
+        let mut pass = map.begin_layer_pass(&mut encoder, 0, None).unwrap();
+        pass.set_pipeline(&pipeline);
+        pass.draw(0..3, 0..1);
+    }
+    let copy = map
+        .copy_layer_to_readback(&device, &census(), &mut encoder, 0)
+        .unwrap();
+    queue.submit([encoder.finish()]);
+    assert_eq!(copy.bytes_per_row, 256);
+    assert_eq!(copy.buffer.size(), 256 * 64);
+    let values = depths(&device, &copy);
+    assert_eq!(values.len(), 64 * 64);
+    assert!((values[32 * 64 + 32] - 0.25).abs() < 0.00001);
+    for corner in [0, 63, 63 * 64, 63 * 64 + 63] {
+        assert!(is_far(values[corner]), "corner texel {corner} was drawn");
+    }
 }

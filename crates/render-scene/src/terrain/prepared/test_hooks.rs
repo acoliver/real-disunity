@@ -15,7 +15,7 @@ impl ChunkGeometry {
         self.chunks
             .read()
             .values()
-            .map(|(vertices, _)| vertices.clone())
+            .map(|(vertices, _)| vertices.resource())
             .collect()
     }
 }

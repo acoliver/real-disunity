@@ -1,8 +1,7 @@
 use super::assembly::configured_presentation;
 use crate::presentation::PresentationPolicy;
 use crate::{
-    GameRendering, PresentationBudget, PresentationCapture, PresentationPlanning, ViewerError,
-    plan_presentation,
+    GameRendering, PresentationCapture, PresentationPlanning, ViewerError, plan_presentation,
 };
 use std::sync::Arc;
 use worldrunner_render_post::{FrameError, FrameFeature};
@@ -69,7 +68,7 @@ fn budget(target: &'static str) -> u64 {
 fn policy(target: &'static str, budget: u64) -> PresentationPolicy {
     PresentationPolicy {
         receiver_gradients: crate::presentation::receiver_reservation(None),
-        budget: PresentationBudget(budget).into(),
+        presentation_cap_bytes: Some(budget),
         capture_pool: crate::CapturePoolPolicy::default(),
         recipes: false,
         game: game(target),

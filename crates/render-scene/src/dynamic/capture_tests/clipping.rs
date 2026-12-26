@@ -178,7 +178,7 @@ struct Overlaid {
 fn overlay(context: &GpuContext, textures: &[SceneTexture], quads: &[DynamicQuad]) -> Overlaid {
     let device = context.device();
     let (queue, format) = (context.submission(), OffscreenTarget::COLOR_FORMAT);
-    let (placeholder, _) = placeholder_with_view(device, queue);
+    let (placeholder, _) = placeholder_with_view(device, queue).unwrap();
     let sampler = device.create_sampler(&crate::upload::material_sampler_descriptor(
         worldrunner_render_plan::TextureAnisotropy::default(),
     ));

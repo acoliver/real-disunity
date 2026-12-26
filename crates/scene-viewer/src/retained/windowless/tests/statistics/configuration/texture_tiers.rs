@@ -150,11 +150,38 @@ fn assert_tier_generation(
         }
     );
     assert_eq!(choice.saved_bytes(), 20_480);
-    // No decal names a material here, so the scene also holds the 1x1 Rgba8 empty decal palette.
-    let empty_decal_palette = 4;
+    let empty_texture_bytes =
+        worldrunner_render_gpu::census::texture_backing_bytes(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
     assert_eq!(
         statistics.resident_bytes.get(ResourceClass::Texture),
-        1_364 + empty_decal_palette
+        worldrunner_render_gpu::census::texture_backing_bytes(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 16,
+                height: 16,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 5,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        }) + empty_texture_bytes * 2,
+        "the reduced texture, placeholder and empty decal palette"
     );
     assert_eq!(
         statistics.resident_bytes.total(),

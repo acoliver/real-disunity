@@ -1,5 +1,5 @@
-//! Presentations for tests that do not exercise the policy: default budget, capture pool and
-//! game rendering, with receiver gradients reserved for opposing normal bias.
+//! Presentations for tests that do not exercise capture-pool or game-rendering policy, with
+//! receiver gradients reserved for opposing normal bias.
 
 use super::{Presentation, PresentationPolicy};
 use crate::{FrameProfile, ViewerError};
@@ -7,9 +7,9 @@ use worldrunner_render_scene::{Viewport, device::GpuContext};
 
 pub(crate) fn default_policy() -> PresentationPolicy {
     PresentationPolicy {
+        presentation_cap_bytes: None,
         receiver_gradients:
             worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-        budget: crate::PresentationBudget::default().into(),
         capture_pool: crate::CapturePoolPolicy::default(),
         recipes: true,
         game: crate::GameRendering::default(),
@@ -31,6 +31,7 @@ pub(crate) fn presentation_with_profile(
     profile: FrameProfile,
     effects: Option<&worldrunner_render_plan::SceneEffects>,
 ) -> Result<Presentation, ViewerError> {
+    context.submission().census().set_capacity(u64::MAX);
     Presentation::new(
         context,
         format,

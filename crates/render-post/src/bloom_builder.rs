@@ -13,6 +13,7 @@ impl BloomPyramid {
     pub fn append(
         self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         set: &mut StageSet,
         source: &wgpu::TextureView,
         exposure: Option<&wgpu::Buffer>,
@@ -39,7 +40,7 @@ impl BloomPyramid {
                 "bloom requires caller exposure storage",
             ));
         }
-        crate::gaussian_gpu::GaussianPyramid::new(device, set).build(
+        crate::gaussian_gpu::GaussianPyramid::new(device, census, set).build(
             &crate::scene_color::SceneColor::single(source.clone()),
             self.bloom,
             &self.levels,

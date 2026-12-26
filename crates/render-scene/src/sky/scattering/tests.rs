@@ -389,3 +389,43 @@ fn gpu_unchanged_inputs_reuse_the_submitted_columns_and_cancelled_uploads_are_re
     );
     assert_eq!(read_lookup(&lookup), pixels(settings(), zenith, 250.0));
 }
+
+#[test]
+fn scattering_column_staging_stays_counted_until_its_frame_completes() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = crate::device::GpuContext::shared_for_test().unwrap();
+    let census = context.submission().census().clone();
+    let settings = settings();
+    let lookup = Lookup::new(context.device(), &census, settings).unwrap();
+    let expected = u64::from(settings.lookup_rows) * 256 * 3;
+    let observer = Observer {
+        sun_direction: Vec3::Z,
+        camera_altitude: 0.0,
+    };
+    let prepared = context
+        .submission()
+        .prepare(context.device(), |encoder, _| {
+            lookup.encode(
+                context.device(),
+                encoder,
+                observer,
+                AllocationBudget(1_000_000),
+            )?;
+            Ok::<_, PreparationError>(())
+        })
+        .unwrap();
+    assert_eq!(
+        crate::frame_hold::owned(&census, "atmospheric column upload"),
+        expected,
+        "recorded"
+    );
+    prepared.submit().unwrap().index().unwrap();
+    let in_flight = crate::frame_hold::while_in_flight(&context, || {
+        crate::frame_hold::owned(&census, "atmospheric column upload")
+    });
+    assert_eq!(in_flight, expected, "while the frame is in flight");
+    assert_eq!(
+        crate::frame_hold::owned(&census, "atmospheric column upload"),
+        0
+    );
+}

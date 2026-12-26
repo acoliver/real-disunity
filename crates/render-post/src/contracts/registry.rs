@@ -23,6 +23,7 @@ pub(super) struct Allocation {
     pub initial: Option<u32>,
     pub view_formats: Vec<wgpu::TextureFormat>,
     pub lease: Option<worldrunner_render_gpu::submission::FrameLease>,
+    pub owned: Option<worldrunner_render_gpu::census::Tracked<wgpu::Texture>>,
 }
 
 /// Keys include the generation, and the slot is unchanged by replacement.
@@ -311,6 +312,7 @@ impl ResourceRegistry {
             initial,
             view_formats: view_formats.to_vec(),
             lease: None,
+            owned: None,
         });
         Ok(key)
     }
@@ -376,6 +378,10 @@ impl ResourceRegistry {
         self.texture_index.replace(key, entry.key, slot);
         Ok(entry.key)
     }
+    pub(super) fn allocation_slot(&self, key: AllocationKey) -> Result<usize, ContractError> {
+        self.texture_index.slot(key)
+    }
+
     pub(super) fn allocation(&self, key: AllocationKey) -> Result<&Allocation, ContractError> {
         let entry = &self.allocations[self.texture_index.slot(key)?];
         if let Some(lease) = &entry.lease {
@@ -488,6 +494,7 @@ impl ResourceRegistry {
             format: request.format,
             usage,
             lease: entry.lease.clone(),
+            _owned: entry.owned.clone(),
         })
     }
 

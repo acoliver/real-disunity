@@ -26,6 +26,7 @@ Minimal copy-only presentation:
 ```rust,ignore
 let mut output = PostChain::new(
     device,
+    census,
     FrameConfig::new([width, height], scene_format, samples),
     Resources::default(),
     CopyOutput::new(device, surface_format),

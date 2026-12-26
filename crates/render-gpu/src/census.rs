@@ -118,7 +118,7 @@ impl MemoryCensus {
             owners: Arc::clone(&self.owners),
             holds: Arc::new(AtomicU64::new(1)),
             class,
-            owner: owner.to_owned(),
+            owner: Arc::from(owner),
             bytes,
         }
     }
@@ -166,12 +166,15 @@ impl MemoryCensus {
         let scope = crate::configuration::AllocationScope::new(device);
         let buffer = device.create_buffer(descriptor);
         let entry = self.count_named(class, owner, buffer.size());
-        scope.finish().map_err(|_| crate::census::MemoryRefusal {
-            owner: owner.to_owned(),
-            class,
-            bytes: descriptor.size,
-            free: self.free().unwrap_or(0),
-        })?;
+        scope
+            .finish()
+            .map_err(|error| crate::census::MemoryRefusal {
+                owner: owner.to_owned(),
+                class,
+                bytes: descriptor.size,
+                free: self.free().unwrap_or(0),
+                cause: Some(error),
+            })?;
         Ok(Tracked::new(buffer, entry))
     }
 
@@ -192,12 +195,44 @@ impl MemoryCensus {
         let scope = crate::configuration::AllocationScope::new(device);
         let buffer = device.create_buffer_init(descriptor);
         let entry = self.count_named(class, owner, buffer.size());
-        scope.finish().map_err(|_| crate::census::MemoryRefusal {
-            owner: owner.to_owned(),
-            class,
-            bytes: descriptor.contents.len() as u64,
-            free: self.free().unwrap_or(0),
-        })?;
+        scope
+            .finish()
+            .map_err(|error| crate::census::MemoryRefusal {
+                owner: owner.to_owned(),
+                class,
+                bytes: descriptor.contents.len() as u64,
+                free: self.free().unwrap_or(0),
+                cause: Some(error),
+            })?;
+        Ok(Tracked::new(buffer, entry))
+    }
+
+    /// Creates an initialised buffer for `owner` without admission, for storage a counted
+    /// configuration's `AllocationSet` already admitted, and counts it under `class`.
+    ///
+    /// # Errors
+    /// [`MemoryRefusal`](crate::census::MemoryRefusal) when the device reports a failed
+    /// allocation inside the scope.
+    pub fn create_buffer_init_reserved(
+        &self,
+        device: &wgpu::Device,
+        owner: &str,
+        class: ResourceClass,
+        descriptor: &wgpu::util::BufferInitDescriptor<'_>,
+    ) -> Result<Tracked<wgpu::Buffer>, crate::census::MemoryRefusal> {
+        use wgpu::util::DeviceExt;
+        let scope = crate::configuration::AllocationScope::new(device);
+        let buffer = device.create_buffer_init(descriptor);
+        let entry = self.count_named(class, owner, buffer.size());
+        scope
+            .finish()
+            .map_err(|error| crate::census::MemoryRefusal {
+                owner: owner.to_owned(),
+                class,
+                bytes: descriptor.contents.len() as u64,
+                free: self.free().unwrap_or(0),
+                cause: Some(error),
+            })?;
         Ok(Tracked::new(buffer, entry))
     }
 
@@ -217,13 +252,30 @@ impl MemoryCensus {
         let scope = crate::configuration::AllocationScope::new(device);
         let buffer = device.create_buffer(descriptor);
         let entry = self.count_named(class, owner, buffer.size());
-        scope.finish().map_err(|_| crate::census::MemoryRefusal {
-            owner: owner.to_owned(),
-            class,
-            bytes: descriptor.size,
-            free: self.free().unwrap_or(0),
-        })?;
+        scope
+            .finish()
+            .map_err(|error| crate::census::MemoryRefusal {
+                owner: owner.to_owned(),
+                class,
+                bytes: descriptor.size,
+                free: self.free().unwrap_or(0),
+                cause: Some(error),
+            })?;
         Ok(Tracked::new(buffer, entry))
+    }
+
+    /// Creates a reusable staging buffer for `owner` without admission, for the frame upload
+    /// pool the census funds from headroom below device-local capacity, and counts it under
+    /// `Staging`. The caller must keep the returned [`Tracked`] alive for the buffer's use.
+    pub fn create_staging_buffer(
+        &self,
+        device: &wgpu::Device,
+        owner: &str,
+        descriptor: &wgpu::BufferDescriptor<'_>,
+    ) -> Tracked<wgpu::Buffer> {
+        let buffer = device.create_buffer(descriptor);
+        let entry = self.count_named(ResourceClass::Staging, owner, buffer.size());
+        Tracked::new(buffer, entry)
     }
 
     /// Counts an already created texture's backing bytes under `class` and `owner`, for textures
@@ -255,12 +307,15 @@ impl MemoryCensus {
         let scope = crate::configuration::AllocationScope::new(device);
         let texture = device.create_texture(descriptor);
         let entry = self.count_named(class, owner, texture_backing_bytes(descriptor));
-        scope.finish().map_err(|_| crate::census::MemoryRefusal {
-            owner: owner.to_owned(),
-            class,
-            bytes: texture_backing_bytes(descriptor),
-            free: self.free().unwrap_or(0),
-        })?;
+        scope
+            .finish()
+            .map_err(|error| crate::census::MemoryRefusal {
+                owner: owner.to_owned(),
+                class,
+                bytes: texture_backing_bytes(descriptor),
+                free: self.free().unwrap_or(0),
+                cause: Some(error),
+            })?;
         Ok(Tracked::new(texture, entry))
     }
 
@@ -280,13 +335,45 @@ impl MemoryCensus {
         let scope = crate::configuration::AllocationScope::new(device);
         let texture = device.create_texture(descriptor);
         let entry = self.count_named(class, owner, texture_backing_bytes(descriptor));
-        scope.finish().map_err(|_| crate::census::MemoryRefusal {
-            owner: owner.to_owned(),
-            class,
-            bytes: texture_backing_bytes(descriptor),
-            free: self.free().unwrap_or(0),
-        })?;
+        scope
+            .finish()
+            .map_err(|error| crate::census::MemoryRefusal {
+                owner: owner.to_owned(),
+                class,
+                bytes: texture_backing_bytes(descriptor),
+                free: self.free().unwrap_or(0),
+                cause: Some(error),
+            })?;
         Ok(Tracked::new(texture, entry))
+    }
+
+    /// Creates a query set for `owner` once its counter storage is admitted, and counts it under
+    /// `class`. Timestamp queries use eight bytes per query.
+    ///
+    /// # Errors
+    /// [`MemoryRefusal`](crate::census::MemoryRefusal) when it does not fit; nothing is created.
+    pub fn create_query_set(
+        &self,
+        device: &wgpu::Device,
+        owner: &str,
+        descriptor: &wgpu::QuerySetDescriptor<'_>,
+    ) -> Result<Tracked<wgpu::QuerySet>, crate::census::MemoryRefusal> {
+        let bytes = u64::from(descriptor.count).saturating_mul(8);
+        let class = ResourceClass::Staging;
+        self.admit_bytes(class, owner, bytes)?;
+        let scope = crate::configuration::AllocationScope::new(device);
+        let query_set = device.create_query_set(descriptor);
+        let entry = self.count_named(class, owner, bytes);
+        scope
+            .finish()
+            .map_err(|error| crate::census::MemoryRefusal {
+                owner: owner.to_owned(),
+                class,
+                bytes,
+                free: self.free().unwrap_or(0),
+                cause: Some(error),
+            })?;
+        Ok(Tracked::new(query_set, entry))
     }
 
     /// Creates a texture for `owner` without admission, for storage a counted configuration's
@@ -305,12 +392,15 @@ impl MemoryCensus {
         let scope = crate::configuration::AllocationScope::new(device);
         let texture = device.create_texture(descriptor);
         let entry = self.count_named(class, owner, texture_backing_bytes(descriptor));
-        scope.finish().map_err(|_| crate::census::MemoryRefusal {
-            owner: owner.to_owned(),
-            class,
-            bytes: texture_backing_bytes(descriptor),
-            free: self.free().unwrap_or(0),
-        })?;
+        scope
+            .finish()
+            .map_err(|error| crate::census::MemoryRefusal {
+                owner: owner.to_owned(),
+                class,
+                bytes: texture_backing_bytes(descriptor),
+                free: self.free().unwrap_or(0),
+                cause: Some(error),
+            })?;
         Ok(Tracked::new(texture, entry))
     }
 }
@@ -407,7 +497,7 @@ pub struct CensusEntry {
     /// Live clones of this entry, including itself.
     holds: Arc<AtomicU64>,
     class: ResourceClass,
-    owner: String,
+    owner: Arc<str>,
     bytes: u64,
 }
 
@@ -419,7 +509,7 @@ impl Clone for CensusEntry {
             owners: Arc::clone(&self.owners),
             holds: Arc::clone(&self.holds),
             class: self.class,
-            owner: self.owner.clone(),
+            owner: Arc::clone(&self.owner),
             bytes: self.bytes,
         }
     }
@@ -457,7 +547,10 @@ impl Drop for CensusEntry {
                 .owners
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(at) = owners.iter().position(|(name, _)| *name == self.owner) {
+            if let Some(at) = owners
+                .iter()
+                .position(|(name, _)| name.as_str() == self.owner.as_ref())
+            {
                 let held = owners[at].1.saturating_sub(self.bytes);
                 if held == 0 {
                     owners.remove(at);
@@ -516,354 +609,5 @@ impl<T> std::ops::Deref for Tracked<T> {
 mod ledger_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn descriptor(
-        size: [u32; 3],
-        format: wgpu::TextureFormat,
-        mips: u32,
-        dimension: wgpu::TextureDimension,
-    ) -> wgpu::TextureDescriptor<'static> {
-        wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d {
-                width: size[0],
-                height: size[1],
-                depth_or_array_layers: size[2],
-            },
-            mip_level_count: mips,
-            sample_count: 1,
-            dimension,
-            format,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        }
-    }
-
-    #[test]
-    fn entries_count_until_they_drop() {
-        let census = MemoryCensus::new();
-        let mesh = census.track_owned(ResourceClass::Mesh, "mesh", 96);
-        let page = census.track_owned(ResourceClass::TerrainPage, "page", 4096);
-        let second = census.clone().track_owned(ResourceClass::Mesh, "mesh", 32);
-        let snapshot = census.snapshot();
-        assert_eq!(snapshot.get(ResourceClass::Mesh), 128);
-        assert_eq!(snapshot.get(ResourceClass::TerrainPage), 4096);
-        assert_eq!(snapshot.total(), 4224);
-        drop((mesh, page));
-        assert_eq!(census.snapshot().get(ResourceClass::Mesh), 32);
-        drop(second);
-        assert_eq!(census.snapshot(), CensusSnapshot::default());
-    }
-
-    #[test]
-    fn exact_u64_max_census_total_displays_without_overflow() {
-        let census = MemoryCensus::new();
-        let _texture = census.track_owned(ResourceClass::Texture, "texture", u64::MAX);
-        assert_eq!(
-            census.snapshot().to_string(),
-            "total=18446744073709551615 texture=18446744073709551615 mesh=0 instance=0 terrain_page=0 shadow_map=0 render_target=0 uniform=0 staging=0 owners=texture=18446744073709551615"
-        );
-        assert_eq!(
-            census.snapshot().owners(),
-            &[("texture".to_owned(), u64::MAX)]
-        );
-    }
-
-    #[test]
-    fn cross_class_u64_max_plus_one_total_displays_without_overflow() {
-        let census = MemoryCensus::new();
-        let _texture = census.track_owned(ResourceClass::Texture, "texture", u64::MAX);
-        let _mesh = census.track_owned(ResourceClass::Mesh, "mesh", 1);
-        assert_eq!(
-            census.snapshot().to_string(),
-            "total=18446744073709551616 texture=18446744073709551615 mesh=1 instance=0 terrain_page=0 shadow_map=0 render_target=0 uniform=0 staging=0 owners=texture=18446744073709551615,mesh=1"
-        );
-    }
-
-    #[test]
-    fn clones_of_one_authority_share_its_census() {
-        let gpu =
-            crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
-                .unwrap();
-        let authority = crate::submission::SubmissionAuthority::new(gpu.queue.clone());
-        let clone = authority.clone();
-        let entry = clone
-            .census()
-            .track_owned(ResourceClass::Instance, "test", 48);
-        assert_eq!(
-            authority.census().snapshot().get(ResourceClass::Instance),
-            48
-        );
-        let other = crate::submission::SubmissionAuthority::new(gpu.queue);
-        assert_eq!(other.census().snapshot().total(), 0);
-        drop(entry);
-        assert_eq!(authority.census().snapshot().total(), 0);
-    }
-
-    #[test]
-    fn the_report_line_names_every_class_in_order() {
-        let census = MemoryCensus::new();
-        let _shadow = census.track_owned(ResourceClass::ShadowMap, "shadow", 7);
-        assert_eq!(
-            census.snapshot().to_string(),
-            "total=7 texture=0 mesh=0 instance=0 terrain_page=0 shadow_map=7 \
-             render_target=0 uniform=0 staging=0 owners=shadow=7"
-        );
-    }
-
-    #[test]
-    fn texture_bytes_cover_mips_layers_volumes_blocks_and_depth_backing() {
-        use wgpu::TextureDimension::{D2, D3};
-        use wgpu::TextureFormat::{Bc1RgbaUnorm, Depth24PlusStencil8, Rgba8Unorm};
-        // 8x4 with 3 mips: 32 + 8 + 2 texels, two layers, four bytes.
-        assert_eq!(
-            texture_backing_bytes(&descriptor([8, 4, 2], Rgba8Unorm, 3, D2)),
-            42 * 2 * 4
-        );
-        // A volume halves its depth per mip: 4x4x4 + 2x2x2 + 1x1x1 texels.
-        assert_eq!(
-            texture_backing_bytes(&descriptor([4, 4, 4], Rgba8Unorm, 3, D3)),
-            (64 + 8 + 1) * 4
-        );
-        // BC1 packs 4x4 texels into 8 bytes; an 8x8 base is four blocks, its 4x4 mip one.
-        assert_eq!(
-            texture_backing_bytes(&descriptor([8, 8, 1], Bc1RgbaUnorm, 2, D2)),
-            (4 + 1) * 8
-        );
-        // Depth/stencil counts the promoted 8-byte backing, as admission does.
-        let mut msaa = descriptor([4, 4, 1], Depth24PlusStencil8, 1, D2);
-        msaa.sample_count = 4;
-        assert_eq!(texture_backing_bytes(&msaa), 16 * 8 * 4);
-    }
-
-    #[test]
-    fn created_resources_count_until_their_handles_drop() {
-        let gpu =
-            crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
-                .unwrap();
-        let census = MemoryCensus::new();
-        let vertices = census
-            .create_buffer(
-                &gpu.device,
-                "mesh arena vertices",
-                ResourceClass::Mesh,
-                &wgpu::BufferDescriptor {
-                    label: Some("census vertices"),
-                    size: 256,
-                    usage: wgpu::BufferUsages::VERTEX,
-                    mapped_at_creation: false,
-                },
-            )
-            .unwrap();
-        let uniform = census
-            .create_buffer_init(
-                &gpu.device,
-                "census uniform",
-                ResourceClass::Uniform,
-                &wgpu::util::BufferInitDescriptor {
-                    label: Some("census uniform"),
-                    contents: &[0; 64],
-                    usage: wgpu::BufferUsages::UNIFORM,
-                },
-            )
-            .unwrap();
-        let target = descriptor(
-            [16, 16, 1],
-            wgpu::TextureFormat::Rgba8Unorm,
-            1,
-            wgpu::TextureDimension::D2,
-        );
-        let target = census
-            .create_texture(
-                &gpu.device,
-                "hdr post target",
-                ResourceClass::RenderTarget,
-                &target,
-            )
-            .unwrap();
-        let snapshot = census.snapshot();
-        assert_eq!(snapshot.get(ResourceClass::Mesh), vertices.size());
-        assert_eq!(snapshot.get(ResourceClass::Uniform), 64);
-        assert_eq!(snapshot.get(ResourceClass::RenderTarget), 16 * 16 * 4);
-        assert_eq!(target.entry().bytes(), 1024);
-        drop((vertices, uniform, target));
-        assert_eq!(census.snapshot(), CensusSnapshot::default());
-    }
-
-    #[test]
-    fn a_refused_create_makes_nothing_and_counts_nothing() {
-        let gpu =
-            crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
-                .unwrap();
-        let census = MemoryCensus::new();
-        census.set_device_local(crate::census::HEADROOM_BYTES + 1024);
-        let target = descriptor(
-            [64, 64, 1],
-            wgpu::TextureFormat::Rgba8Unorm,
-            1,
-            wgpu::TextureDimension::D2,
-        );
-        let refused = census
-            .create_texture(
-                &gpu.device,
-                "hdr post target",
-                ResourceClass::RenderTarget,
-                &target,
-            )
-            .unwrap_err();
-        assert_eq!(refused.owner, "hdr post target");
-        assert_eq!(refused.class, ResourceClass::RenderTarget);
-        assert_eq!(refused.bytes, 64 * 64 * 4);
-        let refused = census
-            .create_buffer(
-                &gpu.device,
-                "mesh arena vertices",
-                ResourceClass::Mesh,
-                &wgpu::BufferDescriptor {
-                    label: Some("vertices"),
-                    size: 2048,
-                    usage: wgpu::BufferUsages::VERTEX,
-                    mapped_at_creation: false,
-                },
-            )
-            .unwrap_err();
-        assert_eq!(refused.owner, "mesh arena vertices");
-        let refused = census
-            .create_buffer_init(
-                &gpu.device,
-                "post uniform",
-                ResourceClass::Uniform,
-                &wgpu::util::BufferInitDescriptor {
-                    label: Some("uniform"),
-                    contents: &[0; 2048],
-                    usage: wgpu::BufferUsages::UNIFORM,
-                },
-            )
-            .unwrap_err();
-        assert_eq!(refused.owner, "post uniform");
-        assert_eq!(census.snapshot(), CensusSnapshot::default());
-        assert_eq!(census.free(), Some(1024), "refusals hold nothing");
-    }
-
-    #[test]
-    fn created_resources_count_under_their_class_and_owner_until_they_drop() {
-        let gpu =
-            crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
-                .unwrap();
-        let census = MemoryCensus::new();
-        let vertices = census
-            .create_buffer(
-                &gpu.device,
-                "mesh arena vertices",
-                ResourceClass::Mesh,
-                &wgpu::BufferDescriptor {
-                    label: Some("vertices"),
-                    size: 256,
-                    usage: wgpu::BufferUsages::VERTEX,
-                    mapped_at_creation: false,
-                },
-            )
-            .unwrap();
-        let target = descriptor(
-            [16, 16, 1],
-            wgpu::TextureFormat::Rgba8Unorm,
-            1,
-            wgpu::TextureDimension::D2,
-        );
-        let target = census
-            .create_texture(
-                &gpu.device,
-                "hdr post target",
-                ResourceClass::RenderTarget,
-                &target,
-            )
-            .unwrap();
-        let snapshot = census.snapshot();
-        assert_eq!(snapshot.get(ResourceClass::Mesh), 256);
-        assert_eq!(snapshot.get(ResourceClass::RenderTarget), 1024);
-        assert_eq!(
-            snapshot.owners(),
-            &[
-                ("hdr post target".to_owned(), 1024),
-                ("mesh arena vertices".to_owned(), 256),
-            ]
-        );
-        assert!(snapshot.to_string().contains("owners="));
-        drop(target);
-        assert_eq!(
-            census.snapshot().owners(),
-            &[("mesh arena vertices".to_owned(), 256)]
-        );
-        drop(vertices);
-        assert_eq!(census.snapshot(), CensusSnapshot::default());
-    }
-
-    #[test]
-    fn reserved_creates_skip_admission_and_count() {
-        let gpu =
-            crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
-                .unwrap();
-        let census = MemoryCensus::new();
-        census.set_device_local(crate::census::HEADROOM_BYTES);
-        assert_eq!(census.free(), Some(0));
-        let target = descriptor(
-            [16, 16, 1],
-            wgpu::TextureFormat::Rgba8Unorm,
-            1,
-            wgpu::TextureDimension::D2,
-        );
-        let made = census
-            .create_texture_reserved(
-                &gpu.device,
-                "renderer generation",
-                ResourceClass::RenderTarget,
-                &target,
-            )
-            .unwrap();
-        assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), 1024);
-        let buffer = census
-            .create_buffer_reserved(
-                &gpu.device,
-                "renderer generation",
-                ResourceClass::Uniform,
-                &wgpu::BufferDescriptor {
-                    label: Some("uniform"),
-                    size: 64,
-                    usage: wgpu::BufferUsages::UNIFORM,
-                    mapped_at_creation: false,
-                },
-            )
-            .unwrap();
-        assert_eq!(census.snapshot().get(ResourceClass::Uniform), 64);
-        drop((made, buffer));
-        assert_eq!(census.snapshot(), CensusSnapshot::default());
-    }
-
-    /// A texture created elsewhere counts the same bytes its descriptor would, mips included.
-    #[test]
-    fn a_tracked_texture_counts_what_its_descriptor_would() {
-        let gpu =
-            crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
-                .unwrap();
-        let census = MemoryCensus::new();
-        let descriptor = descriptor(
-            [32, 8, 3],
-            wgpu::TextureFormat::Rgba16Float,
-            4,
-            wgpu::TextureDimension::D2,
-        );
-        let texture = gpu.device.create_texture(&descriptor);
-        assert_eq!(texture_bytes(&texture), texture_backing_bytes(&descriptor));
-        let tracked = census.track_texture(ResourceClass::Texture, "materials", texture);
-        // Mips 32x8, 16x4, 8x2 and 4x1, three layers, 8 bytes a texel.
-        assert_eq!(tracked.entry().bytes(), (256 + 64 + 16 + 4) * 3 * 8);
-        assert_eq!(
-            census.snapshot().get(ResourceClass::Texture),
-            tracked.entry().bytes()
-        );
-        drop(tracked);
-        assert_eq!(census.snapshot(), CensusSnapshot::default());
-    }
-}
+#[path = "census/tests.rs"]
+mod tests;

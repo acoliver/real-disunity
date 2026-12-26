@@ -3,6 +3,7 @@
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
+use worldrunner_render_gpu::census::{ResourceClass, Tracked};
 use worldrunner_render_gpu::configuration::AllocationSet;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_post::contracts::AsyncReadback;
@@ -44,7 +45,7 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// dropped or completed on the GPU.
 pub(crate) struct Staged {
     phase_reporter: Option<PhaseReporter>,
-    pub(crate) buffer: wgpu::Buffer,
+    pub(crate) buffer: Tracked<wgpu::Buffer>,
     device: wgpu::Device,
     authority: SubmissionAuthority,
     pub(crate) reservation: Arc<Reservation>,
@@ -328,7 +329,7 @@ impl PendingTargetRead {
     /// # Errors
     /// Fails when the map cannot be asked for.
     pub fn begin(self) -> Result<MappingTargetRead, ProgramError> {
-        let mapping = AsyncReadback::begin(&self.staged.buffer)
+        let mapping = AsyncReadback::begin(&self.staged.buffer, None)
             .map_err(|error| ProgramError::Readback(error.to_string()))?;
         Ok(MappingTargetRead {
             staged: self.staged,
@@ -543,14 +544,22 @@ impl ProgramRuntime {
     }
 
     fn staging(&self, size: u64, allocations: &AllocationSet) -> Result<Staged, ProgramError> {
-        let reservation = self.admit(allocations, Note::new("readback staging", ""))?;
+        let reservation = self.admit(
+            allocations,
+            Note::new("readback staging", "").also_in_census(),
+        )?;
         let buffer = self.guarded_allocation(&reservation, || {
-            self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("render-program readback"),
-                size,
-                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
+            self.authority.census().create_buffer_reserved(
+                &self.device,
+                "render-program readback",
+                ResourceClass::Staging,
+                &wgpu::BufferDescriptor {
+                    label: Some("render-program readback"),
+                    size,
+                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                },
+            )
         })?;
         Ok(Staged {
             phase_reporter: self.phase_reporter,

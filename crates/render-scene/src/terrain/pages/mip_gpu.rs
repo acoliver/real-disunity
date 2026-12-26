@@ -5,6 +5,7 @@ use super::{
     composition::MaterialImage,
     residency::{PageCacheError, PendingPage, ResidentPages},
 };
+use worldrunner_render_gpu::census::ResourceClass;
 use worldrunner_render_post::{
     StageId,
     contracts::{
@@ -21,6 +22,8 @@ pub enum PageEncodeError {
     Contract(#[from] ContractError),
     #[error(transparent)]
     Cache(#[from] PageCacheError),
+    #[error(transparent)]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
     #[error("page input dimensions or reservation do not match the cache")]
     Input,
 }
@@ -66,12 +69,17 @@ impl PageWriter {
             .iter()
             .flat_map(|texel| texel.color.into_iter().chain(texel.normal_roughness))
             .collect();
-        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("terrain page packed input"),
-            size: bytes.len() as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::STORAGE,
-            mapped_at_creation: false,
-        });
+        let buffer = cache.authority().census().create_buffer(
+            device,
+            "terrain page packed input",
+            ResourceClass::Staging,
+            &wgpu::BufferDescriptor {
+                label: Some("terrain page packed input"),
+                size: bytes.len() as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            },
+        )?;
         let mut registry = ResourceRegistry::default();
         let key = registry.import_buffer(&buffer, ResourceLifetime::FrameLocal, None)?;
         let source = registry.buffer_view(key, 0..buffer.size(), 1)?;
@@ -82,6 +90,7 @@ impl PageWriter {
                 bytes,
             },
         );
+        hold_input(encoder, buffer.entry().clone())?;
         self.encode_prepared(
             device,
             encoder,
@@ -123,11 +132,24 @@ impl PageWriter {
         producers.extend(operations::build(
             self, device, registry, cache, &pending, &source,
         )?);
-        let compiled = registry.compile_operations(device, producers)?;
+        let compiled = registry.compile_operations_with_census(
+            device,
+            cache.authority().census(),
+            producers,
+        )?;
         compiled.encode(registry, encoder, None, |_, _| {})?;
         pending.stage(encoder)?;
         Ok(())
     }
+}
+
+/// Keeps a page input counted until the frame of `encoder`, which reads it, completes.
+pub(super) fn hold_input(
+    encoder: &wgpu::CommandEncoder,
+    counted: impl Send + 'static,
+) -> Result<(), PageEncodeError> {
+    crate::frame_hold::hold_for_frame(encoder, counted).map_err(PageCacheError::from)?;
+    Ok(())
 }
 
 pub struct PageInput<'a> {

@@ -356,7 +356,7 @@ pub(super) fn execute_shader(
 ) -> Vec<u8> {
     let device = context.device();
     let mut registry = ResourceRegistry::default();
-    let (output, mut operations) = source
+    let (output, mut operations, _counted) = source
         .operations_for(
             device,
             context.submission(),

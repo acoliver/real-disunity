@@ -105,7 +105,7 @@ pub(super) fn new_resident(
 ) -> Result<Resident, ViewerError> {
     let mut prepared = worldrunner_render_scene::draw::PreparedScene::new(scene)?;
     let chosen = tiers.apply(context, &mut prepared, shadows, 0);
-    let reservation = presentation.prepare_scene(context, &prepared, None)?;
+    let reservation = presentation.prepare_scene(context, &prepared)?;
     let mut resident = Resident::from_prepared(context, prepared, shadows, profile, None)?;
     resident
         .scene_mut()

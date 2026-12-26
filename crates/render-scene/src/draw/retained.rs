@@ -126,7 +126,7 @@ impl SceneGpu {
             pages.write().frame_slot = slot;
         }
         self.frame_buffer = buffer.clone();
-        self.frame_group = group.clone();
+        self.frame_group = group.group.clone();
     }
 
     fn validate_relief_placement(&self, object: SceneObject) -> Result<(), InstanceError> {

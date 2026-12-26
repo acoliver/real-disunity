@@ -5,7 +5,8 @@ pub(super) mod table;
 mod test_hooks;
 use super::{
     composition::{LayerSample, compose_page},
-    mip_gpu::PageWriter,
+    layered_gpu::LayeredGpuError,
+    mip_gpu::{PageEncodeError, PageWriter},
     residency::{PageCacheError, ResidentPages},
     selection::{PageKey, PageSelection},
     view,
@@ -265,7 +266,7 @@ impl ScenePages {
             } else {
                 self.writer
                     .encode(device, encoder, &self.cache, pending, &image)
-                    .map_err(preparation_error)?;
+                    .map_err(page_error)?;
             }
         }
         self.prepare_draw(device, encoder, &protected)?;
@@ -285,7 +286,7 @@ impl ScenePages {
         } else {
             source
                 .encode_page(device, encoder, &self.writer, &self.cache, pending)
-                .map_err(preparation_error)
+                .map_err(page_error)
         }
     }
 
@@ -399,6 +400,18 @@ impl ScenePages {
         self.selection
             .as_ref()
             .is_some_and(|selection| self.cache.ready(selection))
+    }
+}
+
+/// A page failure as the frame's error, keeping a refused allocation typed.
+fn page_error(error: PageEncodeError) -> FrameError {
+    match error {
+        PageEncodeError::Memory(refusal)
+        | PageEncodeError::Contract(worldrunner_render_post::contracts::ContractError::Memory(
+            refusal,
+        ))
+        | PageEncodeError::Layered(LayeredGpuError::Memory(refusal)) => FrameError::Memory(refusal),
+        other => preparation_error(other),
     }
 }
 

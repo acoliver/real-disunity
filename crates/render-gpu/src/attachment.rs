@@ -12,19 +12,23 @@ pub enum AttachmentError {
         format: wgpu::TextureFormat,
         samples: u32,
     },
+    /// The device's free memory cannot hold the attachment.
+    #[error(transparent)]
+    Memory(#[from] crate::census::MemoryRefusal),
 }
 
 /// Owns exactly one multisampled color attachment; the caller supplies the resolve target.
 /// It never allocates a single-sample image or enables sampling/copy usage.
 #[derive(Debug)]
 pub struct MsaaAttachment {
-    texture: wgpu::Texture,
+    texture: crate::census::Tracked<wgpu::Texture>,
     view: wgpu::TextureView,
 }
 
 impl MsaaAttachment {
     pub fn new(
         device: &wgpu::Device,
+        census: &crate::census::MemoryCensus,
         label: &str,
         size: [u32; 2],
         format: wgpu::TextureFormat,
@@ -51,25 +55,30 @@ impl MsaaAttachment {
         {
             return Err(AttachmentError::Format { format, samples });
         }
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some(label),
-            size: wgpu::Extent3d {
-                width: size[0],
-                height: size[1],
-                depth_or_array_layers: 1,
+        let texture = census.create_texture(
+            device,
+            label,
+            crate::census::ResourceClass::RenderTarget,
+            &wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: samples,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
             },
-            mip_level_count: 1,
-            sample_count: samples,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
+        )?;
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         Ok(Self { texture, view })
     }
 
-    pub const fn texture(&self) -> &wgpu::Texture {
+    pub const fn texture(&self) -> &crate::census::Tracked<wgpu::Texture> {
         &self.texture
     }
 
@@ -88,6 +97,7 @@ mod tests {
             crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
                 .unwrap();
         let (device, _) = (gpu.device, gpu.queue);
+        let census = crate::census::MemoryCensus::new();
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
         for size in [
@@ -96,36 +106,82 @@ mod tests {
             [device.limits().max_texture_dimension_2d + 1, 1],
         ] {
             assert_eq!(
-                MsaaAttachment::new(&device, "invalid extent", size, format, 4).unwrap_err(),
+                MsaaAttachment::new(&device, &census, "invalid extent", size, format, 4)
+                    .unwrap_err(),
                 AttachmentError::Extent
             );
         }
         for samples in [0, 1, 3] {
             assert_eq!(
-                MsaaAttachment::new(&device, "invalid samples", [1, 1], format, samples)
+                MsaaAttachment::new(&device, &census, "invalid samples", [1, 1], format, samples)
                     .unwrap_err(),
                 AttachmentError::Samples(samples)
             );
         }
         let format = wgpu::TextureFormat::Rgba8Uint;
         assert_eq!(
-            MsaaAttachment::new(&device, "invalid format", [1, 1], format, 4).unwrap_err(),
+            MsaaAttachment::new(&device, &census, "invalid format", [1, 1], format, 4).unwrap_err(),
             AttachmentError::Format { format, samples: 4 }
         );
         let target = MsaaAttachment::new(
             &device,
+            &census,
             "valid",
             [7, 3],
             wgpu::TextureFormat::Rgba8UnormSrgb,
             4,
         )
         .unwrap();
-        assert_eq!(target.texture(), target.view().texture());
+        assert_eq!(&**target.texture(), target.view().texture());
         assert_eq!(target.texture().sample_count(), 4);
         assert_eq!(
             target.texture().usage(),
             wgpu::TextureUsages::RENDER_ATTACHMENT
         );
         assert!(pollster::block_on(scope.pop()).is_none());
+    }
+
+    #[test]
+    fn attachment_counts_in_the_census_until_it_drops() {
+        let gpu =
+            crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
+                .unwrap();
+        let census = crate::census::MemoryCensus::new();
+        let attachment = MsaaAttachment::new(
+            &gpu.device,
+            &census,
+            "census attachment",
+            [7, 3],
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            4,
+        )
+        .unwrap();
+        assert_eq!(
+            census
+                .snapshot()
+                .get(crate::census::ResourceClass::RenderTarget),
+            7 * 3 * 4 * 4
+        );
+        drop(attachment);
+        assert_eq!(census.snapshot().total(), 0);
+    }
+
+    #[test]
+    fn attachment_refuses_when_the_census_has_no_room() {
+        let gpu =
+            crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
+                .unwrap();
+        let census = crate::census::MemoryCensus::new();
+        census.set_device_local(crate::census::HEADROOM_BYTES + 64);
+        let refused = MsaaAttachment::new(
+            &gpu.device,
+            &census,
+            "census attachment",
+            [7, 3],
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            4,
+        );
+        assert!(matches!(refused, Err(AttachmentError::Memory(_))));
+        assert_eq!(census.snapshot().total(), 0);
     }
 }

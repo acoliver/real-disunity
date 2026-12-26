@@ -10,6 +10,7 @@
 pub mod compositor;
 mod contours;
 mod foliage_bend;
+mod frame_hold;
 pub use contours::ContourStatistics;
 pub use post::settings as post_settings;
 pub mod device;

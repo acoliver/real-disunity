@@ -62,11 +62,7 @@ pub(super) fn allocate(
             )
         })
         .collect::<Result<_, _>>()
-        .map_err(|refusal| {
-            worldrunner_render_gpu::configuration::DriverAllocationError::OutOfMemory(
-                refusal.to_string(),
-            )
-        })?;
+        .map_err(worldrunner_render_gpu::census::MemoryRefusal::into_driver_error)?;
     scope.finish()?;
 
     Ok(tables)

@@ -220,6 +220,7 @@ fn render(
         .target;
     let bytes = worldrunner_render_post::Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         worldrunner_render_post::FrameConfig::new([769, 769], raw.format(), 1),
         3_000_000,
     )

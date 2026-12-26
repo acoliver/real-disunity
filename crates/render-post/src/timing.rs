@@ -4,6 +4,7 @@
 //! authority, made once the sampled submission has completed. Metal resolves incomplete or stale
 //! samples when the resolve shares the sampled submission (issue 9f99236ea41c).
 use std::sync::mpsc;
+use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 
 /// Timing slots, one per frame whose timestamps are not yet read back. A sampled frame holds its
@@ -104,17 +105,19 @@ pub enum TimingError {
     Callback,
     #[error("timestamp resolve was not submitted: {0}")]
     Submit(worldrunner_render_gpu::submission::SubmitError),
+    #[error(transparent)]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
 }
 
 type PendingMap = mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>;
 
 struct Slot {
-    queries: wgpu::QuerySet,
-    resolve: wgpu::Buffer,
-    readback: wgpu::Buffer,
+    queries: Tracked<wgpu::QuerySet>,
+    resolve: Tracked<wgpu::Buffer>,
+    readback: Tracked<wgpu::Buffer>,
     /// Mapped on the submission of a frame recorded outside a transaction, so its resolve waits
     /// for that frame's own submission to complete.
-    marker: wgpu::Buffer,
+    marker: Tracked<wgpu::Buffer>,
     transaction: Option<worldrunner_render_gpu::submission::Publications>,
     /// Timestamps the sampled frame wrote that are not yet resolved.
     sampled: Option<Sampled>,
@@ -124,42 +127,52 @@ struct Slot {
     passes: Vec<PassId>,
 }
 impl Slot {
-    fn new(device: &wgpu::Device) -> Self {
-        let buffer = |label, usage| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: BUFFER_BYTES,
-                usage,
-                mapped_at_creation: false,
-            })
+    fn new(device: &wgpu::Device, census: &MemoryCensus) -> Result<Self, TimingError> {
+        let buffer = |label, usage, size| {
+            census.create_buffer(
+                device,
+                label,
+                ResourceClass::Staging,
+                &wgpu::BufferDescriptor {
+                    label: Some(label),
+                    size,
+                    usage,
+                    mapped_at_creation: false,
+                },
+            )
         };
-        Self {
-            queries: device.create_query_set(&wgpu::QuerySetDescriptor {
-                label: Some("frame timestamps"),
-                ty: wgpu::QueryType::Timestamp,
-                count: MAX_PASSES * 2,
-            }),
+        Ok(Self {
+            queries: census.create_query_set(
+                device,
+                "frame timestamps",
+                &wgpu::QuerySetDescriptor {
+                    label: Some("frame timestamps"),
+                    ty: wgpu::QueryType::Timestamp,
+                    count: MAX_PASSES * 2,
+                },
+            )?,
             resolve: buffer(
                 "timestamp resolve",
                 wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
-            ),
+                BUFFER_BYTES,
+            )?,
             readback: buffer(
                 "timestamp readback",
                 wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            ),
-            marker: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("timestamp submission marker"),
-                size: wgpu::MAP_ALIGNMENT,
-                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
+                BUFFER_BYTES,
+            )?,
+            marker: buffer(
+                "timestamp submission marker",
+                wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                wgpu::MAP_ALIGNMENT,
+            )?,
             transaction: None,
             sampled: None,
             pending: None,
             frame_id: 0,
             sequence: 0,
             passes: Vec::new(),
-        }
+        })
     }
 }
 
@@ -251,7 +264,9 @@ impl PassTimer {
             untransacted: writer.clone(),
             support,
             slots: if support == TimingSupport::Supported {
-                (0..TIMING_RING_SIZE).map(|_| Slot::new(device)).collect()
+                (0..TIMING_RING_SIZE)
+                    .map(|_| Slot::new(device, writer.census()))
+                    .collect::<Result<_, _>>()?
             } else {
                 Vec::new()
             },
@@ -331,7 +346,7 @@ impl PassTimer {
         slot.passes.push(pass_id);
         self.next_query += 2;
         Some(Stamp {
-            queries: slot.queries.clone(),
+            queries: slot.queries.resource(),
             begin,
         })
     }

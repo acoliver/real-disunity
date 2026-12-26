@@ -369,6 +369,46 @@ fn a_screen_taken_away_after_a_flush_wrote_it_gives_the_next_frame_no_number() {
 }
 
 #[test]
+fn a_shared_player_charges_the_device_only_for_live_arena_storage() {
+    use worldrunner_render_program::error::ProgramError;
+
+    let setup = VulkanSetup::acquire();
+    let shared =
+        worldrunner_render_gpu::test_support::TestGpu::shared(&DeviceRequirements::default())
+            .unwrap();
+    drop(setup);
+    let authority = SubmissionAuthority::new(shared.queue.clone());
+    let census = authority.census();
+    census.set_capacity(64);
+    let directory = tempfile::tempdir().unwrap();
+    let budget = AllocationBudget(storage_budget::DEFAULT_BYTES);
+    let gpu = PlayerGpu::on(
+        shared.device.clone(),
+        authority.clone(),
+        budget,
+        directory.path(),
+    )
+    .unwrap();
+    assert_eq!(gpu.storage_budget(), budget.0);
+    assert_eq!(census.free(), Some(64));
+    let mut host = gpu.host();
+    let runtime = host.runtime_mut();
+    let buffer = runtime.create_buffer("exact fit", &[0; 64]).unwrap();
+    assert_eq!(census.free(), Some(0));
+    assert_eq!(runtime.viewer_bytes(), 0);
+    assert!(matches!(
+        runtime.create_buffer("over capacity", &[0; 16]),
+        Err(ProgramError::OverBudget {
+            required: 80,
+            budget: 64,
+        })
+    ));
+    runtime.release_buffer(buffer).unwrap();
+    runtime.collect();
+    assert_eq!(census.free(), Some(64));
+}
+
+#[test]
 fn a_player_on_a_callers_device_submits_through_the_callers_authority() {
     let setup = VulkanSetup::acquire();
     let shared =

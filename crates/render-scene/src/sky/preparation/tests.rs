@@ -1,5 +1,7 @@
 #[path = "base_arithmetic_tests.rs"]
 mod base_arithmetic_tests;
+#[path = "census_tests.rs"]
+mod census_tests;
 
 #[test]
 fn specular_intensity_matches_closed_form_single_sample_without_changing_cube() {
@@ -532,6 +534,9 @@ fn environment_integration_parameters_count_while_the_job_lives() {
         })
         .unwrap();
     prepared.submit().unwrap().index().unwrap();
+    // The frame holds the maps' counts until it completes.
+    context.submission().wait_submitted().unwrap();
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     let maps = maps.unwrap();
     let snapshot = census.snapshot();
     let jobs = settings().mip_count + 1;

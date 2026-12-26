@@ -7,6 +7,8 @@
 
 #[cfg(test)]
 mod blocking_tests;
+#[cfg(test)]
+mod census_tests;
 pub mod composition;
 pub mod gpu;
 #[cfg(test)]

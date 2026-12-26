@@ -328,7 +328,13 @@ fn capture(context: &GpuContext, renderer: &mut ConfiguredFrameRenderer) -> (Vec
         frame.size,
         output_config.format,
     );
-    let mut image = Readback::new(device, output_config, 100_000).unwrap();
+    let mut image = Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        output_config,
+        100_000,
+    )
+    .unwrap();
     let mut exposure = BufferReadback::new(device, 16, 16).unwrap();
     renderer.set_frame_delta(0.25).unwrap();
     let prepared = context
@@ -557,7 +563,6 @@ fn frame_targets_count_as_render_targets_through_a_resize_until_the_renderer_dro
     // Each test context has its own authority, so only this renderer counts here.
     let context = GpuContext::shared_for_test().unwrap();
     let census = context.submission().census().clone();
-    let limits = context.device().limits();
     let mut settings = RendererConfiguration::new(
         [64, 32],
         wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -567,9 +572,7 @@ fn frame_targets_count_as_render_targets_through_a_resize_until_the_renderer_dro
         ConfiguredFrameRenderer::new(&context, settings.clone(), AllocationBudget(64 << 20))
             .unwrap();
     let small = census.snapshot().get(ResourceClass::RenderTarget);
-    assert!(small > 0);
-    // Admission counts CPU-side entries too; the census counts GPU bytes only.
-    assert!(small <= renderer.resident_bytes(&limits).unwrap());
+    assert!(small > 0, "the census should report live render targets");
     settings.frame.size = [128, 64];
     renderer.reconfigure(&context, settings).unwrap();
     context.submission().wait_submitted().unwrap();
@@ -627,4 +630,30 @@ fn lent_environment_is_the_installed_reflection_cube_else_water() {
     }
     renderer.clear_environment(context.device());
     assert!(renderer.state.current().lend_environment().is_none());
+}
+
+#[test]
+fn frame_targets_count_once_and_a_replacement_needs_room_for_one_more_set() {
+    use worldrunner_render_gpu::census::ResourceClass;
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let census = context.submission().census().clone();
+    let mut settings = RendererConfiguration::new(
+        [64, 32],
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        ToneMap::Reinhard,
+    );
+    let mut renderer =
+        ConfiguredFrameRenderer::new(&context, settings.clone(), AllocationBudget(64 << 20))
+            .unwrap();
+    // One Rgba16Float colour target and one Depth32Float target.
+    let targets = 64 * 32 * (8 + 4);
+    assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), targets);
+    // Room for the second set and its small buffers, but not for a third set.
+    let held = u64::try_from(census.snapshot().total()).unwrap();
+    census.set_capacity(held + targets + 4096);
+    settings.frame.size = [32, 64];
+    renderer.reconfigure(&context, settings).unwrap();
+    renderer.collect();
+    assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), targets);
 }

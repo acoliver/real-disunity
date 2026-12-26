@@ -1,6 +1,5 @@
-//! The terrain material arrays the engine lends are charged to the runtime ledger of each
-//! factory that asks, and the charge is returned when the array is dropped. The census bounds
-//! every declaration, so a capacity below an array's bytes refuses it by name.
+//! The terrain material arrays and declared resources are tracked by the device census.
+//! A capacity below an array's physical bytes refuses it by name without creating storage.
 use super::fixture::{Rig, SIZE};
 use super::lent_terrain_game::{
     Ask, CHANNELS, Clear, Factory, KEPT, OUT, Run, Script, Seen, layered_scene, run,
@@ -43,9 +42,10 @@ fn memory_error(bytes: u64, free: u64) -> TerrainMaterialArrayError {
     TerrainMaterialArrayError::Budget(GameResourceError::Memory(
         worldrunner_render_gpu::census::MemoryRefusal {
             owner: LABEL.to_owned(),
-            class: worldrunner_render_gpu::census::ResourceClass::Uniform,
+            class: worldrunner_render_gpu::census::ResourceClass::Texture,
             bytes,
             free,
+            cause: None,
         },
     ))
 }
@@ -92,18 +92,23 @@ fn building_an_array_holds_exactly_its_physical_bytes() {
     let (ledger, census) = (held(0), run.texture_bytes());
 
     assert_eq!(ask(&mut run, ALBEDO, &[0, 1, 2, 3]), Ok(()));
-    assert_eq!(held(0), ledger + ALBEDO_BYTES);
+    assert_eq!(held(0), ledger);
     assert_eq!(run.texture_bytes(), census + ALBEDO_BYTES, "as the census");
 
     assert_eq!(ask(&mut run, ALBEDO, &[0, 1, 2, 3]), Ok(()));
     assert_eq!(
         held(0),
-        ledger + ALBEDO_BYTES,
-        "a cached array is held once"
+        ledger,
+        "a cached array is tracked only in the device census"
     );
 
     assert_eq!(ask(&mut run, HEIGHT, &[0, 1, 2, 3]), Ok(()));
-    assert_eq!(held(0), ledger + ALBEDO_BYTES + HEIGHT_BYTES);
+    assert_eq!(held(0), ledger, "the census tracks the array");
+    assert_eq!(
+        run.texture_bytes(),
+        census + ALBEDO_BYTES + HEIGHT_BYTES,
+        "each physical array is counted once"
+    );
 }
 
 #[test]
@@ -112,16 +117,22 @@ fn dropping_an_array_returns_its_bytes() {
     let _clear = Clear;
     let mut run = run(&layered_scene(0), Ask::Refusals);
     let ledger = held(0);
+    let census = run.texture_bytes();
     assert_eq!(ask(&mut run, ALBEDO, &[0, 1, 2, 3]), Ok(()));
     assert_eq!(ask(&mut run, HEIGHT, &[0, 1, 2, 3]), Ok(()));
-    assert_eq!(held(0), ledger + ALBEDO_BYTES + HEIGHT_BYTES);
+    let with_arrays = run.texture_bytes();
+    assert_eq!(with_arrays, census + ALBEDO_BYTES + HEIGHT_BYTES);
+    assert_eq!(held(0), ledger, "the census tracks the array");
 
     run.append_texture();
     run.rig.render().unwrap();
-    assert_eq!(held(0), ledger, "an appended texture drops the arrays");
+    assert!(
+        run.texture_bytes() < with_arrays,
+        "appending drops the arrays"
+    );
 
     assert_eq!(ask(&mut run, ALBEDO, &[0, 1, 2, 3]), Ok(()));
-    assert_eq!(held(0), ledger + ALBEDO_BYTES);
+    assert!(run.texture_bytes() > census, "a new array is counted again");
     run.replace_scene(&layered_scene(2));
     run.rig.render().unwrap();
     assert_eq!(held(0), ledger, "another scene drops the arrays");
@@ -146,7 +157,7 @@ fn declared_resources_and_arrays_share_the_census() {
             })
             .unwrap();
     });
-    assert_eq!(held(0), ledger + fill);
+    assert_eq!(held(0), ledger, "the census owns buffer accounting");
 
     let free = run.rig.context.submission().census().free().unwrap();
     assert_eq!(
@@ -155,7 +166,11 @@ fn declared_resources_and_arrays_share_the_census() {
         "the declared resource leaves too little for the array"
     );
     assert_eq!(ask(&mut run, HEIGHT, &[0, 1, 2, 3]), Ok(()));
-    assert_eq!(held(0), ledger + fill + HEIGHT_BYTES);
+    assert_eq!(
+        held(0),
+        ledger,
+        "the census owns buffer and texture accounting"
+    );
 
     let refused = KEPT.with_borrow(|kept| {
         kept.resources[0].declare_buffer(&GameBufferDeclaration {
@@ -228,7 +243,7 @@ impl Pair {
 }
 
 #[test]
-fn a_factory_that_asks_for_an_array_another_made_is_charged_in_its_own_ledger() {
+fn factories_sharing_an_array_count_its_physical_bytes_once() {
     let _session = SceneTestSession::acquire();
     let _clear = Clear;
     let mut pair = two_factories(&layered_scene(0));
@@ -236,8 +251,8 @@ fn a_factory_that_asks_for_an_array_another_made_is_charged_in_its_own_ledger() 
     let census = pair.run.texture_bytes();
 
     assert_eq!(pair.both_ask(), Ok(()));
-    assert_eq!(held(0), ledgers[0] + ALBEDO_BYTES);
-    assert_eq!(held(1), ledgers[1] + ALBEDO_BYTES);
+    assert_eq!(held(0), ledgers[0]);
+    assert_eq!(held(1), ledgers[1]);
     assert_eq!(pair.run.texture_bytes(), census + ALBEDO_BYTES, "one array");
 
     pair.run.replace_scene(&layered_scene(1));

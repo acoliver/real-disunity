@@ -73,7 +73,7 @@ fn timing_counts_every_ring_slot_at_its_creation_sizes() {
 }
 
 #[test]
-fn contour_display_input_uses_the_output_extent_for_a_non_temporal_upscale() {
+fn contour_display_input_uses_the_post_extent_for_a_non_temporal_upscale() {
     let output = [64, 32];
     let render = [32, 16];
     let frame =
@@ -87,13 +87,15 @@ fn contour_display_input_uses_the_output_extent_for_a_non_temporal_upscale() {
     };
     assert_eq!(settings.post_extent(frame), render);
     assert_eq!(frame.output_extent(), output);
-    let expected = 16 * u64::from(output[0]) * u64::from(output[1]) * SLOTS;
-    let set = contour_allocations(frame);
-    let actual = bytes(&set) - (96 * 256 + 32 + 32 + 16) * SLOTS;
-    assert_eq!(actual, expected);
+    let buffers = (96 * 256 + 32 + 32 + 16) * SLOTS;
+    let expected = 16 * u64::from(render[0]) * u64::from(render[1]) * SLOTS;
+    assert_eq!(
+        bytes(&contour_allocations(frame, settings)) - buffers,
+        expected
+    );
     let plain = FrameConfig::new(render, wgpu::TextureFormat::Rgba16Float, 1);
     assert_eq!(
-        bytes(&contour_allocations(plain)),
-        expected / 4 + (96 * 256 + 32 + 32 + 16) * SLOTS
+        bytes(&contour_allocations(plain, HdrPostSettings::default())),
+        expected + buffers
     );
 }

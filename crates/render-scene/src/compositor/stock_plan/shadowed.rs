@@ -43,7 +43,7 @@ impl ShadowSchedule {
             &mut self.passes,
             &mut self.views,
             &mut self.declaration,
-        );
+        )?;
         gpu.plan_route(
             device,
             frame,

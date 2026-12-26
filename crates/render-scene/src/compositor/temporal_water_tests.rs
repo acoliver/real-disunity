@@ -177,6 +177,7 @@ pub(super) fn scene_bytes(context: &GpuContext, renderer: &FrameRenderer) -> Vec
     let texture = renderer.targets().scene().texture().clone();
     Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(renderer.targets().config().size, texture.format(), 1),
         1 << 20,
     )

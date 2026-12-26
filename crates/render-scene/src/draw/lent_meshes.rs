@@ -49,7 +49,7 @@ impl SceneGpu {
     pub(crate) fn game_meshes(&self) -> crate::compositor::FrameSceneMeshes {
         crate::compositor::FrameSceneMeshes::new(
             self.lent_meshes(),
-            self.objects.skin_palette().cloned(),
+            self.objects.skin_palette(),
             self.instances.skin.pose_ranges(),
         )
     }

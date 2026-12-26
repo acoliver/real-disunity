@@ -10,6 +10,7 @@ mod geometry_prefix;
 mod resources;
 
 use crate::{FrameConfig, FrameTargets, PostError};
+use worldrunner_render_gpu::census::MemoryCensus;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 
 #[derive(Clone, Copy)]
@@ -98,17 +99,19 @@ pub trait StageFactory {
     fn build_for_slot(
         &self,
         device: &wgpu::Device,
+        census: &MemoryCensus,
         targets: &FrameTargets,
         persistent: &Resources,
         _slot: usize,
     ) -> Result<StageSet, PostError> {
-        self.build(device, targets, persistent)
+        self.build(device, census, targets, persistent)
     }
 
     /// Builds the same schedule with a display-space contour between grading and display filters.
     fn build_contours(
         &self,
         _device: &wgpu::Device,
+        _census: &MemoryCensus,
         _targets: &FrameTargets,
         _persistent: &Resources,
         _slot: usize,
@@ -122,6 +125,7 @@ pub trait StageFactory {
     fn build(
         &self,
         device: &wgpu::Device,
+        census: &MemoryCensus,
         targets: &FrameTargets,
         persistent: &Resources,
     ) -> Result<StageSet, PostError>;
@@ -144,6 +148,7 @@ pub struct TimingState(std::rc::Rc<std::cell::RefCell<Option<crate::PassTimer>>>
 
 /// Owns scene/MSAA resolve, fixed history, sized resources and stage execution order.
 pub struct PostChain<F> {
+    census: MemoryCensus,
     targets: FrameTargets,
     persistent: Resources,
     factory: F,
@@ -192,18 +197,27 @@ impl TimingState {
 }
 
 impl<F: StageFactory> PostChain<F> {
-    /// Creates frame targets with the depth ownership representation `depth` selects.
+    /// Creates frame targets with the depth ownership representation `depth` selects, counted
+    /// against the caller's `census` from the submission authority.
     pub fn new(
         device: &wgpu::Device,
+        census: &MemoryCensus,
         config: FrameConfig,
         persistent: Resources,
         factory: F,
         depth: crate::SceneDepth,
     ) -> Result<Self, PostError> {
         factory.validate_config(device, config)?;
-        let targets = FrameTargets::new(device, config, target_options(&factory, config), depth)?;
-        let configured = build_slots(&factory, device, &targets, &persistent)?;
+        let targets = FrameTargets::new(
+            device,
+            census,
+            config,
+            target_options(&factory, config),
+            depth,
+        )?;
+        let configured = build_slots(&factory, device, census, &targets, &persistent)?;
         Ok(Self {
+            census: census.clone(),
             targets,
             persistent,
             factory,
@@ -307,11 +321,18 @@ impl<F: StageFactory> PostChain<F> {
         self.factory.validate_config(device, config)?;
         let targets = FrameTargets::new(
             device,
+            &self.census,
             config,
             target_options(&self.factory, config),
             self.targets.scene_depth(),
         )?;
-        let configured = build_slots(&self.factory, device, &targets, &self.persistent)?;
+        let configured = build_slots(
+            &self.factory,
+            device,
+            &self.census,
+            &targets,
+            &self.persistent,
+        )?;
         for feature in &mut self.features {
             feature.prepared = None;
         }
@@ -446,7 +467,13 @@ impl<F: StageFactory> PostChain<F> {
     /// Reconfigure shaders/options and all dependent bindings without resetting fixed history.
     pub fn reconfigure(&mut self, device: &wgpu::Device, factory: F) -> Result<(), PostError> {
         factory.validate_config(device, self.targets.config())?;
-        let configured = build_slots(&factory, device, &self.targets, &self.persistent)?;
+        let configured = build_slots(
+            &factory,
+            device,
+            &self.census,
+            &self.targets,
+            &self.persistent,
+        )?;
         self.geometry_prefix = None;
         self.factory = factory;
         self.configured = configured;
@@ -799,6 +826,7 @@ pub struct PostChainDestinationClose {
 fn build_slots<F: StageFactory>(
     factory: &F,
     device: &wgpu::Device,
+    census: &MemoryCensus,
     targets: &FrameTargets,
     persistent: &Resources,
 ) -> Result<Vec<StageSet>, PostError> {
@@ -807,7 +835,7 @@ fn build_slots<F: StageFactory>(
     }
     let built = (0..factory.frame_slots())
         .map(|slot| {
-            let mut set = factory.build_for_slot(device, targets, persistent, slot)?;
+            let mut set = factory.build_for_slot(device, census, targets, persistent, slot)?;
             set.validate(device)?;
             for stage in &mut set.stages {
                 stage.label = stage.id.diagnostic_label();

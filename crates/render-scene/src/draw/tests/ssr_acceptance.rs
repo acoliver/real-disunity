@@ -388,6 +388,7 @@ fn channel_view(context: &GpuContext, view: &wgpu::TextureView, source: &str) ->
     encoder.finish().submit().unwrap().index().unwrap();
     Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([32, 32], TextureFormat::R32Float, 1),
         100_000,
     )

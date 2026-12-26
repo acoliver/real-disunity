@@ -1,25 +1,60 @@
 //! Retained binding resources with caller-owned shader contracts.
-use wgpu::util::DeviceExt;
+use crate::census::{MemoryCensus, MemoryRefusal, ResourceClass, Tracked};
 
 /// Uploads encoded bytes without an unsafe host-structure cast. Empty buffers remain valid.
+/// The buffer is counted in `census` under `label` until the returned handle drops.
+///
+/// # Errors
+/// [`MemoryRefusal`] when the census refuses the buffer's bytes.
 pub fn upload_buffer(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     label: &str,
     usage: wgpu::BufferUsages,
     bytes: &[u8],
-) -> wgpu::Buffer {
-    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some(label),
-        contents: bytes,
-        usage: usage | wgpu::BufferUsages::COPY_DST,
-    })
+) -> Result<Tracked<wgpu::Buffer>, MemoryRefusal> {
+    census.create_buffer_init(
+        device,
+        label,
+        ResourceClass::Uniform,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents: bytes,
+            usage: usage | wgpu::BufferUsages::COPY_DST,
+        },
+    )
+}
+
+/// Uploads encoded bytes for a caller whose admission already counted them, for example a
+/// runtime ledger that admitted the set before creating it. The buffer is counted in `census`
+/// under `label` until the returned handle drops.
+///
+/// # Errors
+/// [`MemoryRefusal`] when the device reports a failed allocation.
+pub fn upload_buffer_reserved(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    label: &str,
+    usage: wgpu::BufferUsages,
+    bytes: &[u8],
+) -> Result<Tracked<wgpu::Buffer>, MemoryRefusal> {
+    census.create_buffer_init_reserved(
+        device,
+        label,
+        ResourceClass::Uniform,
+        &wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents: bytes,
+            usage: usage | wgpu::BufferUsages::COPY_DST,
+        },
+    )
 }
 
 /// A prepared uniform, texture bindings and sampler.
 /// The supplied layout remains authoritative for visibility, dimensions and sample types.
 #[derive(Debug)]
 pub struct PreparedMaterial {
-    pub uniform: wgpu::Buffer,
+    pub uniform: Tracked<wgpu::Buffer>,
     pub bind_group: wgpu::BindGroup,
 }
 
@@ -46,7 +81,14 @@ impl PreparedMaterial {
     /// # Panics
     /// An explicit binding map must supply one number per texture. Layout compatibility and
     /// duplicate binding numbers remain wgpu validation errors under the caller's error policy.
-    pub fn new(device: &wgpu::Device, descriptor: MaterialDescriptor<'_>) -> Self {
+    ///
+    /// # Errors
+    /// The census refusal when the uniform does not fit the device's free memory.
+    pub fn new(
+        device: &wgpu::Device,
+        census: &MemoryCensus,
+        descriptor: MaterialDescriptor<'_>,
+    ) -> Result<Self, crate::census::MemoryRefusal> {
         let MaterialDescriptor {
             label,
             layout,
@@ -62,7 +104,13 @@ impl PreparedMaterial {
                 "one binding number per texture is required"
             );
         }
-        let uniform = upload_buffer(device, label, wgpu::BufferUsages::UNIFORM, uniform_bytes);
+        let uniform = upload_buffer(
+            device,
+            census,
+            label,
+            wgpu::BufferUsages::UNIFORM,
+            uniform_bytes,
+        )?;
         let mut entries = Vec::with_capacity(textures.len() + 2);
         entries.push(wgpu::BindGroupEntry {
             binding: bindings.map_or(0, |bindings| bindings.uniform),
@@ -89,9 +137,53 @@ impl PreparedMaterial {
             layout,
             entries: &entries,
         });
-        Self {
+        Ok(Self {
             uniform,
             bind_group,
-        }
+        })
+    }
+}
+
+#[cfg(test)]
+mod census_tests {
+    use super::*;
+    use crate::census::{MemoryCensus, MemoryRefusal, ResourceClass};
+
+    #[test]
+    fn upload_buffer_counts_in_the_census_until_it_drops() {
+        let gpu =
+            crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
+                .unwrap();
+        let census = MemoryCensus::new();
+        let buffer = upload_buffer(
+            &gpu.device,
+            &census,
+            "census resource",
+            wgpu::BufferUsages::UNIFORM,
+            &[0u8; 32],
+        )
+        .unwrap();
+        assert_eq!(buffer.size(), 32);
+        assert_eq!(census.snapshot().get(ResourceClass::Uniform), 32);
+        drop(buffer);
+        assert_eq!(census.snapshot().total(), 0);
+    }
+
+    #[test]
+    fn upload_buffer_refuses_when_the_census_has_no_room() {
+        let gpu =
+            crate::test_support::TestGpu::shared(&crate::device::DeviceRequirements::default())
+                .unwrap();
+        let census = MemoryCensus::new();
+        census.set_device_local(crate::census::HEADROOM_BYTES + 4);
+        let refused = upload_buffer(
+            &gpu.device,
+            &census,
+            "census resource",
+            wgpu::BufferUsages::UNIFORM,
+            &[0u8; 32],
+        );
+        assert!(matches!(refused, Err(MemoryRefusal { .. })));
+        assert_eq!(census.snapshot().total(), 0);
     }
 }

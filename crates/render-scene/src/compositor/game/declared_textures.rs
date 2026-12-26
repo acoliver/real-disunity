@@ -267,7 +267,10 @@ pub(super) fn upload_plan<'a>(
     texels: &'a [u8],
 ) -> Result<UploadPlan<'a>, GameResourceError> {
     let label = declaration.label;
-    let upload_error = |error: UploadError| refuse(label, &error.to_string());
+    let upload_error = |error: UploadError| match error {
+        UploadError::Memory(refusal) => GameResourceError::Memory(refusal),
+        other => refuse(label, &other.to_string()),
+    };
     let [width, height, depth] = declaration.size;
     if declaration.dimension == wgpu::TextureViewDimension::D3 {
         // `packed_levels` admits texels for a volume one slice deep only.

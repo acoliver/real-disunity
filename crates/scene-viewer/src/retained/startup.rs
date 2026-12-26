@@ -96,6 +96,8 @@ impl RetainedHost {
             window_level: winit::window::WindowLevel::Normal,
             #[cfg(test)]
             texture_tier_memory_override: None,
+            #[cfg(test)]
+            census_capacity_override: None,
         };
         if let Some(scene) = host.scene.clone() {
             host.derive_maps(&scene);

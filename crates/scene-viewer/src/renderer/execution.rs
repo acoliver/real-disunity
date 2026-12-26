@@ -24,9 +24,19 @@ pub(super) struct ReadyFrame {
 /// surface's output ring; the drawable is acquired only at submit, which copies the ring
 /// texture into it, so encoding never touches the surface.
 pub(super) struct OutputFrame {
-    pub texture: wgpu::Texture,
+    pub texture: worldrunner_render_gpu::census::Tracked<wgpu::Texture>,
+    pub lease: worldrunner_render_gpu::submission::FrameLease,
+    pub owner: Option<super::target::OutputTexture>,
     /// Whether submit should present this output in the surface's next drawable.
     pub presents: bool,
+}
+
+impl OutputFrame {
+    pub(super) fn detach_owner(&mut self) {
+        if let Some(owner) = self.owner.take() {
+            owner.detach();
+        }
+    }
 }
 
 /// An admitted frame and what it will draw its output into.
@@ -77,9 +87,9 @@ pub(super) struct SurfaceExecution {
     presenting: Option<Submitted>,
     /// Set once the surface is lost, until main hands over a replacement.
     replacement_needed: bool,
-    offscreen: Option<wgpu::Texture>,
+    offscreen: Option<super::target::OutputTexture>,
     /// Each admission slot's output texture for frames that present.
-    ring: Vec<Option<wgpu::Texture>>,
+    ring: Vec<Option<super::target::OutputTexture>>,
     /// The copy into a drawable that cannot be a copy destination.
     blit: Option<super::drawable_blit::DrawableBlit>,
     #[cfg(all(test, target_os = "linux"))]
@@ -324,30 +334,24 @@ struct NativeSurface<'a> {
 }
 
 impl NativeSurface<'_> {
-    fn offscreen_frame(&mut self) -> OutputFrame {
+    fn offscreen_frame(&mut self) -> Result<OutputFrame, ViewerError> {
         let config = self.execution.presenter.configuration();
-        let size = [config.width, config.height];
-        let target = &mut self.execution.offscreen;
-        if target.as_ref().is_none_or(|texture| {
-            [texture.width(), texture.height()] != size || texture.format() != config.format
-        }) {
-            *target = Some(super::target::texture(
-                self.context.device(),
-                size,
-                config.format,
-            ));
-        }
-        let texture = target.get_or_insert_with(|| {
-            super::target::texture(self.context.device(), size, config.format)
-        });
-        OutputFrame {
-            texture: texture.clone(),
-            presents: false,
-        }
+        ensure_output(
+            &mut self.execution.offscreen,
+            &self.execution.authority,
+            self.context.device(),
+            [config.width, config.height],
+            config.format,
+        )?;
+        self.execution
+            .offscreen
+            .as_ref()
+            .map(|target| target.frame(false))
+            .ok_or_else(|| ViewerError::Gpu("offscreen output was not allocated".into()))
     }
 
     /// The output ring's texture for admission `slot`, in the surface's current shape.
-    fn ring_frame(&mut self, slot: usize) -> OutputFrame {
+    fn ring_frame(&mut self, slot: usize) -> Result<OutputFrame, ViewerError> {
         let config = self.execution.presenter.configuration();
         let size = [config.width, config.height];
         let format = config.format;
@@ -356,19 +360,41 @@ impl NativeSurface<'_> {
             ring.resize_with(slot + 1, || None);
         }
         let texture = &mut ring[slot];
-        if texture.as_ref().is_none_or(|texture| {
-            [texture.width(), texture.height()] != size || texture.format() != format
-        }) {
-            *texture = Some(super::target::texture(self.context.device(), size, format));
-        }
-        let texture = texture
-            .get_or_insert_with(|| super::target::texture(self.context.device(), size, format));
-        OutputFrame {
-            texture: texture.clone(),
-            presents: true,
-        }
+        ensure_output(
+            texture,
+            &self.execution.authority,
+            self.context.device(),
+            size,
+            format,
+        )?;
+        texture
+            .as_ref()
+            .map(|target| target.frame(true))
+            .ok_or_else(|| ViewerError::Gpu("ring output was not allocated".into()))
     }
 }
+
+pub(super) fn ensure_output(
+    slot: &mut Option<super::target::OutputTexture>,
+    authority: &SubmissionAuthority,
+    device: &wgpu::Device,
+    size: [u32; 2],
+    format: wgpu::TextureFormat,
+) -> Result<(), ViewerError> {
+    if slot.as_ref().is_some_and(|target| {
+        [target.texture.width(), target.texture.height()] == size
+            && target.texture.format() == format
+    }) {
+        return Ok(());
+    }
+    let texture = super::target::texture(authority.census(), device, size, format)?;
+    let replacement = super::target::OutputTexture::new(texture, authority);
+    if let Some(previous) = slot.replace(replacement) {
+        previous.detach();
+    }
+    Ok(())
+}
+
 impl SurfaceOps for NativeSurface<'_> {
     type Frame = OutputFrame;
     fn suspended(&self) -> bool {
@@ -396,8 +422,8 @@ impl SurfaceOps for NativeSurface<'_> {
     }
     fn acquire(&mut self, slot: usize) -> Result<Option<Self::Frame>, ViewerError> {
         Ok(Some(match self.output {
-            SurfaceOutput::Offscreen => self.offscreen_frame(),
-            SurfaceOutput::Drawable => self.ring_frame(slot),
+            SurfaceOutput::Offscreen => self.offscreen_frame()?,
+            SurfaceOutput::Drawable => self.ring_frame(slot)?,
         }))
     }
 }

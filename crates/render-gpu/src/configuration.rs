@@ -66,6 +66,8 @@ struct Allocation {
     shared: bool,
     /// Tells apart the retained backings that one name describes; zero for every other entry.
     backing: u64,
+    /// Whether creating the storage charges the census, so the generation must not.
+    counted_at_creation: bool,
 }
 /// Each entry is one physical allocation family. Cloned views are not entries.
 /// Shared GPU entries must describe the same retained storage in every generation.
@@ -93,7 +95,18 @@ impl AllocationSet {
             count,
             shared: true,
             backing,
+            counted_at_creation: false,
         }
+    }
+    fn push(&mut self, name: &'static str, storage: Storage, count: u32, shared: bool) {
+        self.0.push(Allocation {
+            name,
+            storage,
+            count,
+            shared,
+            backing: 0,
+            counted_at_creation: false,
+        });
     }
     pub fn texture(
         &mut self,
@@ -115,17 +128,16 @@ impl AllocationSet {
         format: wgpu::TextureFormat,
         mips: u32,
     ) {
-        self.0.push(Allocation {
+        self.push(
             name,
-            storage: Storage::Volume {
+            Storage::Volume {
                 extent,
                 format,
                 mips,
             },
-            count: 1,
-            shared: false,
-            backing: 0,
-        });
+            1,
+            false,
+        );
     }
     /// Declares retained texture storage, rather than cloned views or new backing.
     pub fn shared_texture(
@@ -146,13 +158,7 @@ impl AllocationSet {
         ));
     }
     pub fn buffer(&mut self, name: &'static str, bytes: u64, count: u32) {
-        self.0.push(Allocation {
-            name,
-            storage: Storage::Buffer(bytes),
-            count,
-            shared: false,
-            backing: 0,
-        });
+        self.push(name, Storage::Buffer(bytes), count, false);
     }
     /// Declares one physical texture that every generation which keeps it describes the same
     /// way. `backing` identifies the physical texture among those `name` describes over time:
@@ -177,55 +183,35 @@ impl AllocationSet {
         ));
     }
     pub fn shared_buffer(&mut self, name: &'static str, bytes: u64, count: u32) {
-        self.0.push(Allocation {
-            name,
-            storage: Storage::Buffer(bytes),
-            count,
-            shared: true,
-            backing: 0,
-        });
+        self.push(name, Storage::Buffer(bytes), count, true);
     }
     pub fn readback(&mut self, name: &'static str, size: [u32; 2], texel_bytes: u32, count: u32) {
-        self.0.push(Allocation {
-            name,
-            storage: Storage::Readback { size, texel_bytes },
-            count,
-            shared: false,
-            backing: 0,
-        });
+        self.push(name, Storage::Readback { size, texel_bytes }, count, false);
     }
     pub fn cpu(&mut self, name: &'static str, bytes: u64) {
-        self.0.push(Allocation {
-            name,
-            storage: Storage::Cpu(bytes),
-            count: 1,
-            shared: false,
-            backing: 0,
-        });
+        self.push(name, Storage::Cpu(bytes), 1, false);
     }
     /// Declares one host-owned CPU reservation retained across generations, charged at the
     /// largest capacity until any larger retired generation has completed.
     pub fn shared_cpu(&mut self, name: &'static str, bytes: u64) {
-        self.0.push(Allocation {
-            name,
-            storage: Storage::Cpu(bytes),
-            count: 1,
-            shared: true,
-            backing: 0,
-        });
+        self.push(name, Storage::Cpu(bytes), 1, true);
     }
     /// Declares `bytes` of GPU storage that its owner creates outside the set's rules (a
     /// texture of any extent or format, for example) and has already checked against the
     /// device. It counts against the budget like any GPU entry, but no buffer or texture rule
     /// applies to it.
     pub fn external(&mut self, name: &'static str, bytes: u64) {
-        self.0.push(Allocation {
-            name,
-            storage: Storage::External(bytes),
-            count: 1,
-            shared: false,
-            backing: 0,
-        });
+        self.push(name, Storage::External(bytes), 1, false);
+    }
+    /// Marks every entry as storage whose creation charges the census itself. The entries still
+    /// count against budgets and in the check that a new generation fits the device, but a
+    /// counted [`Configuration`] neither counts nor reserves them a second time.
+    #[must_use]
+    pub fn counted_at_creation(mut self) -> Self {
+        for entry in &mut self.0 {
+            entry.counted_at_creation = true;
+        }
+        self
     }
     pub fn extend(&mut self, other: Self) {
         self.0.extend(other.0);
@@ -412,6 +398,15 @@ fn gpu_total<'a>(
         !matches!(entry.storage, Storage::Cpu(_))
     })
 }
+/// [`gpu_total`] of the entries whose creation does not charge the census.
+fn uncharged_total<'a>(
+    sets: impl IntoIterator<Item = &'a AllocationSet>,
+    limits: &wgpu::Limits,
+) -> Result<u64, &'static str> {
+    total_where(sets, limits, |entry| {
+        !entry.counted_at_creation && !matches!(entry.storage, Storage::Cpu(_))
+    })
+}
 fn total_where<'a>(
     sets: impl IntoIterator<Item = &'a AllocationSet>,
     limits: &wgpu::Limits,
@@ -510,7 +505,8 @@ impl<T> Configuration<T> {
     }
     /// Counts the GPU bytes of the current and retired generations' admitted allocation sets
     /// in the authority's census under `class`, until each generation retires. Reservations
-    /// are not counted: what they reserve is counted where it is created.
+    /// and entries marked [`AllocationSet::counted_at_creation`] are not counted: both are
+    /// counted where they are created.
     #[must_use]
     pub fn counted(mut self, class: crate::census::ResourceClass, limits: &wgpu::Limits) -> Self {
         self.census = Some(Counted {
@@ -522,24 +518,26 @@ impl<T> Configuration<T> {
     }
     /// Holds the device memory of a generation about to be built, while it is built, for a
     /// counted configuration; an uncounted one only checks that it fits.
-    fn reserve_generation(
+    fn reserve_generation<'a>(
         &self,
-        allocations: &AllocationSet,
+        allocations: impl IntoIterator<Item = &'a AllocationSet> + Clone,
         limits: &wgpu::Limits,
     ) -> Result<Option<crate::census::Reservation>, crate::census::MemoryRefusal> {
-        let bytes = gpu_total([allocations], limits).unwrap_or(u64::MAX);
+        let bytes = gpu_total(allocations.clone(), limits).unwrap_or(u64::MAX);
         let census = self.authority.census();
-        let Some(counted) = &self.census else {
-            census.admits(
-                crate::census::ResourceClass::RenderTarget,
-                self.owner,
-                bytes,
-            )?;
+        let class = self
+            .census
+            .as_ref()
+            .map_or(crate::census::ResourceClass::RenderTarget, |counted| {
+                counted.entry.class()
+            });
+        census.admits(class, self.owner, bytes)?;
+        if self.census.is_none() {
             return Ok(None);
-        };
-        census
-            .reserve(counted.entry.class(), self.owner, bytes)
-            .map(Some)
+        }
+        // Storage that is counted at creation takes its own room while the generation is built.
+        let uncharged = uncharged_total(allocations, limits).unwrap_or(u64::MAX);
+        census.reserve(class, self.owner, uncharged).map(Some)
     }
     fn recount(&mut self) {
         let Some(counted) = &self.census else {
@@ -548,7 +546,7 @@ impl<T> Configuration<T> {
         let sets = std::iter::once(&self.allocations)
             .chain(self.retired.iter().map(|old| &old.allocations));
         // Admission already validated every set, so a size error cannot occur here.
-        let bytes = gpu_total(sets, &counted.limits).unwrap_or(0);
+        let bytes = uncharged_total(sets, &counted.limits).unwrap_or(0);
         let entry = self
             .authority
             .census()
@@ -575,14 +573,23 @@ impl<T> Configuration<T> {
     pub fn budget(&self) -> AllocationBudget {
         self.budget
     }
+    /// Releases every retired generation whose last submission has completed. Cheap enough for
+    /// every frame: the census is recounted only when a generation was released.
     pub fn collect(&mut self) {
+        if self.release_completed() {
+            self.recount();
+        }
+    }
+    /// Returns whether a retired generation was released.
+    fn release_completed(&mut self) -> bool {
         self.reservations.retain(|entry| entry.strong_count() != 0);
         let complete = self.authority.completed_serial();
+        let held = self.retired.len();
         self.retired.retain(|old| {
             let _ = &old.value;
             old.last_submission > complete
         });
-        self.recount();
+        self.retired.len() != held
     }
     /// [`Self::collect`] after the completion bookkeeping of every retired generation's last
     /// submission has run, so a caller that waited for them is not charged for memory that is
@@ -656,7 +663,9 @@ impl<T> Configuration<T> {
         let policy = policy.unwrap_or(self.policy);
         let budget = policy.resolve(required)?;
         // Built while the live generation still holds its storage, so the device must hold both.
-        let _reserved = self.reserve_generation(&allocations, limits)?;
+        let _reserved = self
+            .reserve_generation([&allocations], limits)
+            .map_err(ConfigurationError::Memory)?;
         let replacement = allocate();
         self.authority.check_device()?;
         let replacement = replacement.map_err(ConfigurationError::Allocation)?;
@@ -669,7 +678,8 @@ impl<T> Configuration<T> {
         self.budget = budget;
         self.retired.push(old);
         self.generation += 1;
-        self.collect();
+        self.release_completed();
+        self.recount();
         Ok(())
     }
 }

@@ -242,6 +242,7 @@ impl PreparedFeature for Nothing {
 fn schedule(rig: &Rig, planned: &Planned) -> Result<(), FrameError> {
     let mut chain = PostChain::new(
         &rig.device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new(SIZE, COLOR, 1),
         Resources::default(),
         CopyOutput::new(&rig.device, COLOR),

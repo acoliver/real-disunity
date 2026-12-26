@@ -42,14 +42,14 @@ pub struct SceneMeshSlot {
 #[derive(Clone, Debug)]
 pub struct FrameSceneMeshes(
     Arc<[LentMesh]>,
-    Option<wgpu::Buffer>,
+    Option<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
     Arc<[crate::skinning::PoseRange]>,
 );
 
 impl FrameSceneMeshes {
     pub(crate) fn new(
         meshes: Arc<[LentMesh]>,
-        palette: Option<wgpu::Buffer>,
+        palette: Option<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
         ranges: Arc<[crate::skinning::PoseRange]>,
     ) -> Self {
         Self(meshes, palette, ranges)
@@ -59,7 +59,7 @@ impl FrameSceneMeshes {
     /// consecutive `vec4<f32>` rows of a mesh-local affine transform (pose times inverse
     /// bind, in metres). Returns `None` for a scene without poses.
     pub fn import_skin_palette(&self, semantic: EngineSemantic) -> Option<Import> {
-        Some(Import::buffer(semantic, self.1.clone()?))
+        Some(Import::buffer(semantic, self.1.as_ref()?.resource()))
     }
 
     /// First joint entry of the pose's current palette. Multiply by three to index the
@@ -215,7 +215,9 @@ impl FrameSceneMeshes {
     /// Whether `other` lends the same meshes, palette buffer and pose offsets.
     /// A palette content update in the same buffer does not invalidate bindings.
     pub fn same_snapshot(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0) && self.1 == other.1 && Arc::ptr_eq(&self.2, &other.2)
+        Arc::ptr_eq(&self.0, &other.0)
+            && self.1.as_deref() == other.1.as_deref()
+            && Arc::ptr_eq(&self.2, &other.2)
     }
 }
 

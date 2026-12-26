@@ -82,6 +82,18 @@ pub struct ReplayMetrics {
     pub stamp_list_draws: usize,
     /// Shape and draws agree and values differ that more than constants read.
     pub stamp_list_values: usize,
+    /// A global value or binding the list reads differs.
+    pub stamp_globals_reads: usize,
+    /// Only constants differ, and a later validation check refused the list.
+    pub stamp_globals_rest: usize,
+    /// The list has no plan for repacking its constants.
+    pub stamp_globals_no_plan: usize,
+    /// A block refused its planned repack.
+    pub stamp_globals_repack: usize,
+    /// The repacked list's effects could not be applied.
+    pub stamp_globals_effects: usize,
+    /// Global-state diffs computed while validating this build's retained lists.
+    pub global_diffs: usize,
     pub stamp_globals: usize,
     pub stamp_state_names: usize,
     pub stamp_record: usize,

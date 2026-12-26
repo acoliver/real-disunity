@@ -72,6 +72,14 @@ fn measure(rig: &mut Rig, frame: &OffscreenFrame, kind: BuildKind) -> ReplayMetr
         counts.stamp_list_shape + counts.stamp_list_draws + counts.stamp_list_values
     );
     assert_eq!(
+        counts.stamp_globals,
+        counts.stamp_globals_reads
+            + counts.stamp_globals_rest
+            + counts.stamp_globals_no_plan
+            + counts.stamp_globals_repack
+            + counts.stamp_globals_effects
+    );
+    assert_eq!(
         (counts.disabled
             + counts.missing_none
             + counts.missing_ordinary

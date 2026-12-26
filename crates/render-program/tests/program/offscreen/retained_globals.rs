@@ -84,6 +84,16 @@ fn verdict(eligible: usize, stamp_globals: usize) -> ReplayMetrics {
     }
 }
 
+fn replay_counts(rig: &mut Rig, frame: &OffscreenFrame) -> ReplayMetrics {
+    let metrics = BuildMetrics::default();
+    drop(
+        rig.state
+            .build_measured(&mut rig.runtime, &rig.arena, frame, Some(&metrics))
+            .unwrap(),
+    );
+    metrics.replay.get()
+}
+
 fn fresh(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<Vec<u8>> {
     let first = measured(rig, frame);
     assert_eq!(first.outcome.replayed, 0);
@@ -607,4 +617,29 @@ fn a_global_the_draws_light_hides_replays_without_a_repack() {
     unread(state(&mut frame));
     let unrelated = check(&mut rig, &frame, (0, 1, verdict(1, 0)), upload_bytes);
     assert_eq!(unrelated, cold);
+}
+
+#[test]
+fn exact_lists_adopt_globals_after_a_sibling_repack() {
+    let mut rig = noop();
+    let mut frame = named_tint_frame(&mut rig, "PGlobalsRetained");
+    fresh(&mut rig, &frame);
+    tint(&mut state(&mut frame).values, 0.25);
+    assert_eq!(replay_counts(&mut rig, &frame).global_diffs, 1);
+    tint(&mut state(&mut frame).values, 0.5);
+    assert_eq!(replay_counts(&mut rig, &frame).global_diffs, 1);
+}
+
+#[test]
+fn exact_adoption_keeps_a_later_read_change_equal_to_a_cold_build() {
+    let mut rig = noop();
+    let mut frame = named_tint_frame(&mut rig, "PGlobalsRetained");
+    fresh(&mut rig, &frame);
+    unread(state(&mut frame));
+    measured(&mut rig, &frame);
+    tint(&mut state(&mut frame).values, 0.25);
+    let warm = measured(&mut rig, &frame);
+    let mut cold = noop();
+    let cold_frame = named_tint_frame(&mut cold, "PGlobalsRetained");
+    assert_eq!(warm.uploads, fresh(&mut cold, &cold_frame));
 }

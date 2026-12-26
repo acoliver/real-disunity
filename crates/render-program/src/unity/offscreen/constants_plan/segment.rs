@@ -160,9 +160,9 @@ impl ConstantsPlan {
         }
         match event.kind {
             BlockKind::Shared => self.shared.get(&event.hash).is_some_and(|same| {
-                same.at == event.at
-                    && same.len == event.bytes.len()
-                    && self.bytes_at(same.at, same.len) == Some(&*event.bytes)
+                // The shared map is keyed by the block's blake3 hash, so equal hash and length
+                // identify the held bytes without repeating the byte comparison on replay.
+                same.at == event.at && same.len == event.bytes.len()
             }),
             BlockKind::New => {
                 !self.shared.contains_key(&event.hash)
@@ -228,7 +228,9 @@ mod tests {
             },
         );
         moved.push(&[2; 8], None).unwrap();
+        moved.push(&[1; 8], None).unwrap();
         assert!(!moved.replay(&shared));
+        assert!(original.replay(&shared));
 
         let mut absent = ConstantsPlan::new(
             4,

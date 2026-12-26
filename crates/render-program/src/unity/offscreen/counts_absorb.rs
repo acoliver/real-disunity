@@ -11,7 +11,11 @@ use super::counts::DrawCounts;
 /// Adds the counts of `other` to `into`, key by key.
 fn add_all<K: Ord + Clone>(into: &mut BTreeMap<K, usize>, other: &BTreeMap<K, usize>) {
     for (key, count) in other {
-        *into.entry(key.clone()).or_default() += count;
+        if let Some(held) = into.get_mut(key) {
+            *held += count;
+        } else {
+            into.insert(key.clone(), *count);
+        }
     }
 }
 

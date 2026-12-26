@@ -7,7 +7,7 @@
 //! allocation key it returned, every allocation the list touched is at the versions it was at, and
 //! every block lands where it landed. Nothing of the list is applied unless all of it holds.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use worldrunner_render_post::contracts::AllocationKey;
 
@@ -106,6 +106,83 @@ impl Journal {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::super::tracker::Tracker;
+    use super::{Event, Keys, retain_first_imports};
+    use crate::ids::TextureId;
+    use worldrunner_render_gpu::submission::{FrameOwner, SubmissionAuthority};
+
+    #[test]
+    fn capture_retains_first_texture_import_and_every_write_in_order() {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let authority = SubmissionAuthority::new(queue);
+        let owner = FrameOwner::new((), &authority);
+        let mut tracker = Tracker::new(owner.lease());
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let key = tracker.import_backing(&texture).unwrap();
+        let held = Keys {
+            primary: key,
+            color: None,
+            depth: None,
+        };
+        let events = retain_first_imports(vec![
+            Event::Texture {
+                id: TextureId(1),
+                keys: held,
+            },
+            Event::Write {
+                key,
+                cell: (0, 0),
+                before: 0,
+            },
+            Event::Texture {
+                id: TextureId(1),
+                keys: held,
+            },
+            Event::Write {
+                key,
+                cell: (1, 0),
+                before: 0,
+            },
+            Event::Texture {
+                id: TextureId(2),
+                keys: held,
+            },
+        ]);
+        assert_eq!(events.len(), 4);
+        assert!(matches!(
+            events[0],
+            Event::Texture {
+                id: TextureId(1),
+                ..
+            }
+        ));
+        assert!(matches!(events[1], Event::Write { cell: (0, 0), .. }));
+        assert!(matches!(events[2], Event::Write { cell: (1, 0), .. }));
+        assert!(matches!(
+            events[3],
+            Event::Texture {
+                id: TextureId(2),
+                ..
+            }
+        ));
+    }
+}
+
 /// What a list left behind when it was planned, taken from the scope it was planned in.
 pub(super) struct Closed {
     pub(super) counts: DrawCounts,
@@ -153,9 +230,10 @@ pub(super) struct Effects {
 impl Effects {
     /// The effects of the list just planned, whose `closed` scope held them.
     pub(super) fn capture(svc: &Services<'_>, closed: Closed) -> Self {
+        let events = retain_first_imports(closed.events);
         let mut keys = BTreeSet::new();
         let mut buffers = BTreeSet::new();
-        for event in &closed.events {
+        for event in &events {
             match event {
                 Event::Texture { keys: held, .. } => keys.extend(held.all()),
                 Event::Buffer { key, .. } => {
@@ -168,7 +246,7 @@ impl Effects {
         }
         let entry = keys
             .into_iter()
-            .map(|key| (key, entry_state(svc, key, &closed.events)))
+            .map(|key| (key, entry_state(svc, key, &events)))
             .collect();
         let mut counts = closed.counts;
         counts.programs_built = 0;
@@ -178,7 +256,7 @@ impl Effects {
                 .into_iter()
                 .map(|key| (key, svc.tracker.buffer_version(key)))
                 .collect(),
-            events: closed.events,
+            events,
             entry,
             segment: closed.segment,
             counts,
@@ -214,7 +292,11 @@ impl Effects {
             }
         }
         svc.counts.absorb(&self.counts);
-        svc.missing.extend(self.missing.iter().cloned());
+        for name in &self.missing {
+            if !svc.missing.contains(name) {
+                svc.missing.insert(name.clone());
+            }
+        }
         Ok(())
     }
 
@@ -245,12 +327,25 @@ impl Effects {
     fn tracker_agrees(&self, svc: &Services<'_>) -> bool {
         self.entry
             .iter()
-            .all(|(key, state)| svc.tracker.written_state(*key) == *state)
+            .all(|(key, state)| svc.tracker.agrees_with(*key, state))
             && self
                 .buffers
                 .iter()
                 .all(|(key, version)| svc.tracker.buffer_version(*key) == *version)
     }
+}
+
+fn retain_first_imports(events: Vec<Event>) -> Vec<Event> {
+    let mut textures = HashSet::new();
+    let mut buffers = HashSet::new();
+    events
+        .into_iter()
+        .filter(|event| match event {
+            Event::Texture { id, .. } => textures.insert(*id),
+            Event::Buffer { handle, .. } => buffers.insert(*handle),
+            Event::Write { .. } => true,
+        })
+        .collect()
 }
 
 /// What the build had written to `key` before the list: what it has now, less the list's writes.

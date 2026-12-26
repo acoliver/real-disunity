@@ -179,12 +179,8 @@ impl RasterPass {
         let opened = DrawsOpenedRaster::new(self, &descriptor);
         super::encode_stats::add(super::encode_stats::Count::PassesBegun, 1);
         let mut pass = encoder.begin_render_pass(&descriptor);
-        for (index, bindings) in self.bindings.iter().enumerate() {
-            pass.set_bind_group(
-                u32::try_from(index).expect("validated bind group count"),
-                bindings.group(),
-                bindings.dynamic_offsets(),
-            );
+        for (index, bindings) in (0_u32..).zip(&self.bindings) {
+            pass.set_bind_group(index, bindings.group(), bindings.dynamic_offsets());
         }
         let mut state = super::pass_state::PassState::new();
         draw(&mut DrawsLivePass::new(&mut pass, &opened, &mut state));
@@ -214,12 +210,8 @@ impl RasterPass {
         };
         let opened = paired_stock::OpenedRaster::new(self, &descriptor, encoder);
         let mut pass = encoder.begin_render_pass(&descriptor);
-        for (index, bindings) in self.bindings.iter().enumerate() {
-            pass.set_bind_group(
-                u32::try_from(index).expect("validated bind group count"),
-                bindings.group(),
-                bindings.dynamic_offsets(),
-            );
+        for (index, bindings) in (0_u32..).zip(&self.bindings) {
+            pass.set_bind_group(index, bindings.group(), bindings.dynamic_offsets());
         }
         draw(StockDraw::new(&mut pass, &opened, entry));
     }
@@ -391,7 +383,7 @@ pub(crate) struct StockRaster {
     pub(super) programs: Vec<super::operations::ProgramEntry>,
     pub(super) program_accesses: Option<std::sync::Arc<Vec<super::operation_validation::Accesses>>>,
     pub(super) passes: Vec<StockPass>,
-    /// The copy writes the frame's preparation makes before the first pass.
+    /// The copy and storage writes the frame's preparation makes before the first pass.
     pub(super) prepared: Vec<ResourceUse>,
     /// What each pass samples, at the pass's index, with the subresource each read declares.
     pub(super) reads: Vec<Vec<crate::SampledRead>>,
@@ -424,20 +416,27 @@ impl StockRaster {
         encoder: &mut wgpu::CommandEncoder,
         stamp: Option<&crate::timing::Stamp>,
         #[cfg(feature = "test-support")] trace: Option<&mut super::ProgramTrace<'_>>,
-    ) {
-        let StockPass::Program(program_index) = &self.passes[index] else {
-            unreachable!("declared feature")
+    ) -> Result<(), ContractError> {
+        let Some(StockPass::Program(program_index)) = self.passes.get(index) else {
+            return Err(ContractError::Pipeline);
         };
-        self.programs[*program_index].encode(
-            operation,
-            context,
+        let program = &self.programs[*program_index];
+        #[cfg(feature = "test-support")]
+        let trace = match trace {
+            Some(trace) => {
+                let rows = self.program_accesses.as_deref().map(Vec::as_slice);
+                Some((program.traced_accesses(rows)?, trace))
+            }
+            None => None,
+        };
+        program.encode(
+            (operation, context),
             encoder,
             stamp,
             #[cfg(feature = "test-support")]
-            self.program_accesses.as_deref().map(Vec::as_slice),
-            #[cfg(feature = "test-support")]
             trace,
         );
+        Ok(())
     }
 
     /// What each pass samples, at the pass's index in the frame's passes.

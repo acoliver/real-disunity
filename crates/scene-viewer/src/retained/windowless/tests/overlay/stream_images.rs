@@ -70,9 +70,8 @@ fn frame_at(video: &mut VideoPlayer, index: u64) -> UiStreamFrame {
     )
 }
 
-#[test]
-fn decoded_stream_capture_survives_queued_frame_resize_and_clear() {
-    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+/// The player is returned so that it stays open while its frames are drawn.
+fn decoded_frames() -> (VideoPlayer, UiStreamFrame, UiStreamFrame) {
     let mut video = VideoPlayer::open(
         File::open(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -82,8 +81,15 @@ fn decoded_stream_capture_survives_queued_frame_resize_and_clear() {
     )
     .unwrap();
     video.play().unwrap();
-    let a = frame_at(&mut video, 0);
-    let b = frame_at(&mut video, 40);
+    let first = frame_at(&mut video, 0);
+    let later = frame_at(&mut video, 40);
+    (video, first, later)
+}
+
+#[test]
+fn decoded_stream_capture_survives_queued_frame_resize_and_clear() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let (_video, a, b) = decoded_frames();
     assert_ne!(a.key().revision, b.key().revision);
 
     let mut driver = Driver::default();

@@ -28,13 +28,10 @@ pub(crate) const DEPTH_B: f64 = -FAR * NEAR / (FAR - NEAR);
 pub(crate) fn value(p: [f64; 2], advance: f64) -> f64 {
     let n = [2.0 * p[0] / CANVAS[0] - 1.0, 1.0 - 2.0 * p[1] / CANVAS[1]];
     let d = (DISTANCE - advance) / (1.0 - SLOPE * n[0]);
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "cell indices of this scene are tiny"
-    )]
-    let cell = |v: f64| (v / CELL).floor() as i64;
-    let parity = (cell(n[0] * d) + cell(n[1] * d)).rem_euclid(2);
-    VALUES[usize::from(parity == 1)]
+    let x_cell = (n[0] * d / CELL).floor();
+    let y_cell = (n[1] * d / CELL).floor();
+    let parity = (x_cell + y_cell).rem_euclid(2.0);
+    VALUES[usize::from(parity > 0.5)]
 }
 
 /// WGSL that rasterises the scene at the internal extent and the jittered sample position of each

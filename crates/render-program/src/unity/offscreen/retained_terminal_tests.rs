@@ -652,5 +652,8 @@ fn diagnostic_external_keys_stay_unavailable_after_taking_the_terminal_image() {
 #[path = "terminal_writer_tests.rs"]
 mod terminal_writer_tests;
 
+#[path = "content_writer_test.rs"]
+mod content_writer_test;
+
 #[path = "replay_metrics_test.rs"]
 mod replay_metrics_test;

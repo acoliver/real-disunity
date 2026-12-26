@@ -182,7 +182,9 @@ fn shares_placement(first: &UiDraw, next: &UiDraw) -> bool {
 fn spans(draws: &[UiDraw], run: &Range<usize>) -> Vec<UiSpan> {
     let mut spans: Vec<UiSpan> = vec![];
     for index in run.clone() {
-        let material = draws[index].material.expect("a run holds material draws");
+        let Some(material) = draws[index].material else {
+            continue;
+        };
         let texture = draws[index].texture;
         match spans.last_mut() {
             Some(span) if span.material == material && span.texture == texture => {

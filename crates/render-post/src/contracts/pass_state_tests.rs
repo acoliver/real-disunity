@@ -195,89 +195,94 @@ fn a_new_pass_sets_everything_again() {
     assert_eq!(pixel(&skipping.0, 1, 1), GREEN);
 }
 
+fn depth_stencil_view(rig: &mut Rig) -> crate::contracts::CheckedView {
+    let texture = rig.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("pass state depth"),
+        size: wgpu::Extent3d {
+            width: 4,
+            height: 4,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth24PlusStencil8,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let key = rig
+        .registry
+        .import(
+            &texture,
+            ResourceLifetime::FrameLocal,
+            Semantic::Unspecified,
+            None,
+            &[],
+        )
+        .unwrap();
+    rig.registry
+        .view(key, TextureRange::single(0, 0, wgpu::TextureAspect::All), 1)
+        .unwrap()
+}
+
+fn stencil_bundle_operations(rig: &mut Rig) -> Vec<TypedOperation> {
+    let (all, left, right) = two_quads(rig);
+    let blue = rig.fill([0.0, 0.0, 1.0, 1.0], wgpu::ShaderStages::FRAGMENT);
+    let red = rig.fill([1.0, 0.0, 0.0, 1.0], wgpu::ShaderStages::FRAGMENT);
+    let depth_view = depth_stencil_view(rig);
+    let state = |stencil: wgpu::StencilState| wgpu::DepthStencilState {
+        format: wgpu::TextureFormat::Depth24PlusStencil8,
+        depth_write_enabled: Some(false),
+        depth_compare: Some(wgpu::CompareFunction::Always),
+        stencil,
+        bias: wgpu::DepthBiasState::default(),
+    };
+    // Passes where the reference differs from the cleared 0, so a reference lost with the
+    // bundle would draw nothing.
+    let face = wgpu::StencilFaceState {
+        compare: wgpu::CompareFunction::NotEqual,
+        ..wgpu::StencilFaceState::IGNORE
+    };
+    let draw = |stencil: wgpu::StencilState,
+                group: &crate::operations_draw_test_support::Group,
+                view: &BufferView| {
+        let mut descriptor = rig.pipeline("fs", None);
+        descriptor.depth_stencil = Some(state(stencil));
+        CheckedDraw::with_geometry(
+            &rig.device,
+            &descriptor,
+            vec![group.bindings.clone()],
+            geometry(view.clone()),
+        )
+        .unwrap()
+    };
+    let tested = wgpu::StencilState {
+        front: face,
+        back: face,
+        read_mask: 0xff,
+        write_mask: 0,
+    };
+    let stenciled = draw(tested, &blue, &left).with_stencil_reference(1);
+    let bundled = draw(wgpu::StencilState::default(), &red, &right);
+    let mut pass = rig.pass("pass state bundle");
+    pass.depth = Some(DepthAttachment {
+        view: depth_view,
+        before: None,
+        load: AttachmentLoad::ClearDepth(1.0),
+        store: wgpu::StoreOp::Store,
+        read_only: false,
+    });
+    let draws = vec![stenciled.clone(), bundled.clone(), bundled, stenciled];
+    let mut operation = TypedOperation::new(pass.id, TypedWork::Draws { pass, draws });
+    operation.buffers = reads(&[&blue.view, &red.view], &[&all]);
+    vec![operation]
+}
+
 #[test]
 fn a_direct_draw_after_a_bundle_sets_what_the_bundle_cleared() {
     // Encoded twice, so the second encode replays: the stencil draws are recorded directly and
     // the draws between them run in a bundle, which clears the pipeline, groups and buffers.
-    let (skipping, full) = both(2, |rig| {
-        let (all, left, right) = two_quads(rig);
-        let blue = rig.fill([0.0, 0.0, 1.0, 1.0], wgpu::ShaderStages::FRAGMENT);
-        let red = rig.fill([1.0, 0.0, 0.0, 1.0], wgpu::ShaderStages::FRAGMENT);
-        let depth_texture = rig.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("pass state depth"),
-            size: wgpu::Extent3d {
-                width: 4,
-                height: 4,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Depth24PlusStencil8,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let key = rig
-            .registry
-            .import(
-                &depth_texture,
-                ResourceLifetime::FrameLocal,
-                Semantic::Unspecified,
-                None,
-                &[],
-            )
-            .unwrap();
-        let depth_view = rig
-            .registry
-            .view(key, TextureRange::single(0, 0, wgpu::TextureAspect::All), 1)
-            .unwrap();
-        let state = |stencil: wgpu::StencilState| wgpu::DepthStencilState {
-            format: wgpu::TextureFormat::Depth24PlusStencil8,
-            depth_write_enabled: Some(false),
-            depth_compare: Some(wgpu::CompareFunction::Always),
-            stencil,
-            bias: wgpu::DepthBiasState::default(),
-        };
-        // Passes where the reference differs from the cleared 0, so a reference lost with the
-        // bundle would draw nothing.
-        let face = wgpu::StencilFaceState {
-            compare: wgpu::CompareFunction::NotEqual,
-            ..wgpu::StencilFaceState::IGNORE
-        };
-        let draw = |stencil: wgpu::StencilState,
-                    group: &crate::operations_draw_test_support::Group,
-                    view: &BufferView| {
-            let mut descriptor = rig.pipeline("fs", None);
-            descriptor.depth_stencil = Some(state(stencil));
-            CheckedDraw::with_geometry(
-                &rig.device,
-                &descriptor,
-                vec![group.bindings.clone()],
-                geometry(view.clone()),
-            )
-            .unwrap()
-        };
-        let tested = wgpu::StencilState {
-            front: face,
-            back: face,
-            read_mask: 0xff,
-            write_mask: 0,
-        };
-        let stenciled = draw(tested, &blue, &left).with_stencil_reference(1);
-        let bundled = draw(wgpu::StencilState::default(), &red, &right);
-        let mut pass = rig.pass("pass state bundle");
-        pass.depth = Some(DepthAttachment {
-            view: depth_view,
-            before: None,
-            load: AttachmentLoad::ClearDepth(1.0),
-            store: wgpu::StoreOp::Store,
-            read_only: false,
-        });
-        let draws = vec![stenciled.clone(), bundled.clone(), bundled, stenciled];
-        let mut operation = TypedOperation::new(pass.id, TypedWork::Draws { pass, draws });
-        operation.buffers = reads(&[&blue.view, &red.view], &[&all]);
-        vec![operation]
-    });
+    let (skipping, full) = both(2, stencil_bundle_operations);
     assert_eq!(pixel(&skipping.0, 0, 0), BLUE);
     assert_eq!(pixel(&skipping.0, 3, 0), RED);
     // The last encode replays. The first stencil draw sets its pipeline, reference, group and

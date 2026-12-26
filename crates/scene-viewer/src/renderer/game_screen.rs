@@ -299,6 +299,13 @@ impl Frames {
         } else {
             None
         };
+        let pass = if show.is_some() {
+            Some(self.pass.as_mut().ok_or_else(|| {
+                ViewerError::Driver("game screen pass missing after preparation".into())
+            })?)
+        } else {
+            None
+        };
         let pending_writer = work.admit(
             resident,
             encoder,
@@ -306,11 +313,10 @@ impl Frames {
             #[cfg(all(test, feature = "test-support", target_os = "linux"))]
             paired,
         )?;
-        let Some((show, color)) = show.zip(color) else {
+        let Some(((show, color), pass)) = show.zip(color).zip(pass) else {
             return scene.render_stock(resident, encoder, scheduler);
         };
         let _encode = crate::cpu_profile::CpuProfile::span("viewer_scene_encode");
-        let pass = self.pass.as_mut().expect("the pass was built above");
         scheduler.encode_game_screen(
             scene.context.device(),
             encoder,

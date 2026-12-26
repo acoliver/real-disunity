@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 
 use super::{AnimationClip, AnimationDiagnostic, Playback, sample};
-use crate::{ComponentDesc, ComponentHandle, LocalTransform, ObjectHandle, World, WorldError};
+use crate::{
+    ComponentDesc, ComponentError, ComponentHandle, LocalTransform, ObjectHandle, World, WorldError,
+};
 
 /// The local transforms one animator writes, by object, and what it could not write.
 struct Pose {
@@ -23,9 +25,9 @@ impl World {
                 self.animation.playback.remove(&animator);
                 continue;
             };
-            let (object, ComponentDesc::Animator { enabled }) = (component.object, &component.desc)
-            else {
-                unreachable!("playback is kept only for animators");
+            let object = component.object;
+            let ComponentDesc::Animator { enabled } = &component.desc else {
+                return Err(WorldError::InvalidComponent(ComponentError::KindMismatch));
             };
             if !*enabled
                 || self.lifetime.components.contains(&animator)
@@ -44,7 +46,13 @@ impl World {
         object: ObjectHandle,
         delta: f64,
     ) -> Result<(), WorldError> {
-        let playback = &self.animation.playback[&animator];
+        let playback =
+            self.animation
+                .playback
+                .get(&animator)
+                .ok_or(WorldError::InvalidComponent(
+                    ComponentError::InvalidAnimation("the animator has no playback"),
+                ))?;
         let Some(controller) = playback.controller else {
             return Ok(());
         };
@@ -55,17 +63,19 @@ impl World {
             playback.time + delta * f64::from(playback.speed) * f64::from(state.speed)
         };
         let pose = match state.clip {
-            Some(clip) => self.pose(object, &self.animation.clips[clip.0 as usize], time),
+            Some(clip) => self.pose(object, &self.animation.clips[clip.0 as usize], time)?,
             None => Pose {
                 writes: BTreeMap::new(),
                 diagnostics: vec![AnimationDiagnostic::NoClip],
             },
         };
-        let playback: &mut Playback = self
-            .animation
-            .playback
-            .get_mut(&animator)
-            .expect("listed playback");
+        let playback: &mut Playback =
+            self.animation
+                .playback
+                .get_mut(&animator)
+                .ok_or(WorldError::InvalidComponent(
+                    ComponentError::InvalidAnimation("the animator has no playback"),
+                ))?;
         playback.time = time;
         playback.hold = false;
         playback.diagnostics = pose.diagnostics;
@@ -76,7 +86,12 @@ impl World {
     }
 
     /// The pose `clip` gives the objects below `root` at state time `time`.
-    fn pose(&self, root: ObjectHandle, clip: &AnimationClip, time: f64) -> Pose {
+    fn pose(
+        &self,
+        root: ObjectHandle,
+        clip: &AnimationClip,
+        time: f64,
+    ) -> Result<Pose, WorldError> {
         let local = clip.local_time(time);
         let mut pose = Pose {
             writes: BTreeMap::new(),
@@ -92,16 +107,18 @@ impl World {
                 }
                 continue;
             };
-            let value = pose.writes.entry(target).or_insert_with(|| {
-                self.local_transform(target)
-                    .expect("a found object is live")
-            });
+            let value = if let Some(value) = pose.writes.get_mut(&target) {
+                value
+            } else {
+                let value = self.local_transform(target)?;
+                pose.writes.entry(target).or_insert(value)
+            };
             if !sample::apply(&curve.target, local, value) {
                 let flat = AnimationDiagnostic::DegenerateRotation(curve.path.clone());
                 pose.diagnostics.push(flat);
             }
         }
-        pose
+        Ok(pose)
     }
 
     /// The object at `path` below `root`: each `/`-separated name is the first child, in child

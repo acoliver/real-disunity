@@ -22,7 +22,7 @@ pub(crate) fn font_range(
 ) -> Result<FontRange, PlayerError> {
     let open = files.open_path(file)?;
     let font: Font = open.decode(path_id)?;
-    let object = *open.file.object(path_id).expect("decoded objects exist");
+    let object = open.object(path_id)?;
     Ok(FontRange {
         name: font.name,
         file: std::path::absolute(file).map_err(|error| PlayerError::Io {

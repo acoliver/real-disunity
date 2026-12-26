@@ -178,6 +178,7 @@
     {"entry":"RenderTextureTests.Run","arguments":""},
     {"entry":"ShaderMaterialTests.Run","arguments":""},
     {"entry":"ColorSpacePropertyTests.Run","arguments":""},
+    {"entry":"MaterialHdrColorTests.Run","arguments":""},
     {"entry":"MaterialCrcTests.Run","arguments":""},
     {"entry":"ProfilingTests.Run","arguments":""},
     {"entry":"GeometryUtilityTests.Run","arguments":""},

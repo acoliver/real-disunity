@@ -27,28 +27,30 @@ impl FieldMetrics {
             offset: Cell::new(0.),
         })
     }
-    pub fn positions(&self, text: &str) -> Vec<f32> {
+    pub fn positions(&self, text: &str) -> Result<Vec<f32>, UiError> {
         let mut cached = self.cached.borrow_mut();
         if cached.0 != text {
             let font = &self.font.font;
-            let scale =
-                crate::ui::text::scale(font, self.font_size).expect("validated field scale");
+            let scale = crate::ui::text::scale(font, self.font_size)?;
             let scaled = font.as_scaled(scale);
-            let face = ttf_parser::Face::parse(font.font_data(), 0).expect("registered field font");
+            let face =
+                ttf_parser::Face::parse(font.font_data(), 0).map_err(|_| UiError::InvalidFont)?;
             let pairs = self.font.positioning.scaled(&face, self.font_size);
             let mut positions = vec![0.];
-            let mut previous = None;
+            let mut previous: Option<ab_glyph::GlyphId> = None;
             let mut x = 0.;
             for c in text.chars() {
                 let id = scaled.glyph_id(c);
-                x += previous.map_or(0., |p: ab_glyph::GlyphId| pairs.x_advance(p.0, id.0));
+                if let Some(previous) = previous {
+                    x += pairs.x_advance(previous.0, id.0)?;
+                }
                 x += scaled.h_advance(id);
                 positions.push(x);
                 previous = Some(id);
             }
             *cached = (text.into(), positions);
         }
-        cached.1.clone()
+        Ok(cached.1.clone())
     }
     pub fn reveal(&self, positions: &[f32], cursor: usize, width: f32) -> f32 {
         let width = width.max(1.);

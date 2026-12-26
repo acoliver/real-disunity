@@ -27,6 +27,7 @@ pub struct PresentationPlanning<'a> {
 /// Plans one generation without a device or backing allocations. `size` is the
 /// actual physical surface extent; ordinary attachments keep the 4096 bound.
 /// Pass effective scene effects and the selected device's features and limits.
+/// It has no route, so it also counts game targets that would borrow a deferred route target.
 /// The returned inventory excludes other live generations; replacement admission
 /// adds those and deduplicates shared storage before deriving the budget.
 pub fn plan_presentation(
@@ -96,8 +97,9 @@ fn recipe_settings(
     let size = recipe
         .render_size(size)
         .map_err(|error| ViewerError::Driver(error.to_string()))?;
-    let extents = Extents::new(size, limits.max_texture_dimension_2d)?
-        .expect("validated nonzero recipe extent");
+    let extents = Extents::new(size, limits.max_texture_dimension_2d)?.ok_or(
+        ViewerError::InvalidOptions("cannot plan an empty recipe extent"),
+    )?;
     settings.frame.size = size;
     settings.frame.output_size = None;
     settings.post.native_rcas = recipe.native_rcas().or(settings.post.native_rcas);

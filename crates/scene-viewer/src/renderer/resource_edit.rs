@@ -46,7 +46,21 @@ pub(super) fn publish_admitted(
     update: &RetainedUpdate,
     reservation: ResourceReservations,
 ) -> Result<Vec<Arc<AllocationReservation>>, ViewerError> {
-    let edit = pending.take().expect("admitted resource edit");
+    let Some(edit) = pending.as_ref() else {
+        return Err(ViewerError::Driver(
+            "admitted resource edit is missing".into(),
+        ));
+    };
+    if !context
+        .device()
+        .features()
+        .contains(edit.required_features())
+    {
+        return Err(ViewerError::UnsupportedScene(
+            "streamed textures require unavailable device features",
+        ));
+    }
+    let edit = pending.take().expect("checked pending resource edit");
     let (gpu, pipelines) = resident.scene_and_pipelines_mut();
     let (device, authority) = (context.device(), context.submission());
     match (edit, update) {

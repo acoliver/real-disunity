@@ -1,10 +1,11 @@
 //! The render pipeline assets a player's `GraphicsSettings` and `QualitySettings` name are
 //! planned as script assets, with their fields and references to each other.
 
-#[path = "support/player_file.rs"]
-#[allow(dead_code)] // Other player integration tests use the remaining fixture helpers.
-mod player_file;
-use player_file::{object, write_file};
+#[path = "support/player_object.rs"]
+mod player_object;
+#[path = "support/player_write.rs"]
+mod player_write;
+use self::{player_object::object, player_write::write_file};
 
 #[path = "support/shader_bytes/pipeline.rs"]
 mod shader_bytes;

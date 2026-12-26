@@ -202,8 +202,49 @@ fn layouts_ab() -> ScriptLayouts {
     ])
 }
 
-#[test]
-fn admission_keeps_the_serial_order_indexes_and_differences() {
+fn admission_a() -> Vec<u8> {
+    let mut w = ObjectWriter::new(false);
+    w.pptr(ptr(0, 0))
+        .u8(1)
+        .align()
+        .pptr(ptr(0, 6))
+        .string("a")
+        .unwrap()
+        .pptr(ptr(0, 20))
+        .pptr(ptr(0, 30))
+        .pptr(ptr(0, 40));
+    w.finish()
+}
+
+fn admission_b() -> Vec<u8> {
+    let mut w = ObjectWriter::new(false);
+    w.pptr(ptr(0, 0))
+        .u8(1)
+        .align()
+        .pptr(ptr(0, 6))
+        .string("b")
+        .unwrap()
+        .pptr(ptr(0, 30))
+        .pptr(ptr(0, 30))
+        .pptr(ptr(0, 40));
+    w.finish()
+}
+
+fn admission_c() -> Vec<u8> {
+    let mut w = ObjectWriter::new(false);
+    w.pptr(ptr(0, 0))
+        .u8(1)
+        .align()
+        .pptr(ptr(0, 5))
+        .string("c")
+        .unwrap()
+        .i32(9)
+        .pptr(ptr(0, 0))
+        .pptr(ptr(0, 0));
+    w.finish()
+}
+
+fn admission_plan() -> (tempfile::TempDir, ResourcesPlan) {
     // Asset A (path 10) references B (path 20) and C (path 30); B references C and D
     // (path 40). C is a script asset whose fields decode; D is a light, which the plan
     // does not hold. The serial walk admits B, then C (via A), then D's refusal via B,
@@ -223,48 +264,9 @@ fn admission_keeps_the_serial_order_indexes_and_differences() {
         )],
         &["resources.assets"],
     );
-    // A: MonoBehaviour with Pair fields ref_b -> 20, ref_c -> 30, ref_light -> 40.
-    let a = {
-        let mut w = ObjectWriter::new(false);
-        w.pptr(ptr(0, 0))
-            .u8(1)
-            .align()
-            .pptr(ptr(0, 6))
-            .string("a")
-            .unwrap()
-            .pptr(ptr(0, 20))
-            .pptr(ptr(0, 30))
-            .pptr(ptr(0, 40));
-        w.finish()
-    };
-    // B: MonoBehaviour with Pair fields ref_b -> 30, ref_c -> 30, ref_light -> 40.
-    let b = {
-        let mut w = ObjectWriter::new(false);
-        w.pptr(ptr(0, 0))
-            .u8(1)
-            .align()
-            .pptr(ptr(0, 6))
-            .string("b")
-            .unwrap()
-            .pptr(ptr(0, 30))
-            .pptr(ptr(0, 30))
-            .pptr(ptr(0, 40));
-        w.finish()
-    };
-    // C: MonoBehaviour, a Config asset: level 9, notes null, light null.
-    let c = {
-        let mut w = ObjectWriter::new(false);
-        w.pptr(ptr(0, 0))
-            .u8(1)
-            .align()
-            .pptr(ptr(0, 5))
-            .string("c")
-            .unwrap()
-            .i32(9)
-            .pptr(ptr(0, 0))
-            .pptr(ptr(0, 0));
-        w.finish()
-    };
+    let a = admission_a();
+    let b = admission_b();
+    let c = admission_c();
     write_file(
         dir.path(),
         "resources.assets",
@@ -282,6 +284,12 @@ fn admission_keeps_the_serial_order_indexes_and_differences() {
     );
     let layouts = layouts_ab();
     let plan = plan_player_resources(dir.path(), &layouts, &dir.path().join("out")).unwrap();
+    (dir, plan)
+}
+
+#[test]
+fn admission_preserves_serial_asset_order_and_indexes() {
+    let (_, plan) = admission_plan();
     // Entries: a -> 0, b -> 1. The queue then admits C at index 2 via A's ref_c
     // (before B's own references are planned), and D is refused.
     assert_eq!(
@@ -292,6 +300,11 @@ fn admission_keeps_the_serial_order_indexes_and_differences() {
         [("a", Some(0)), ("b", Some(1))]
     );
     assert_eq!(plan.assets.len(), 3);
+}
+
+#[test]
+fn admission_writes_references_and_differences_in_discovery_order() {
+    let (dir, plan) = admission_plan();
     let read =
         |i: usize| std::fs::read(dir.path().join(format!("out/resources/{i}.json"))).unwrap();
     // A references B at index 1 and C at index 2; its light reference is null.
@@ -318,7 +331,6 @@ fn admission_keeps_the_serial_order_indexes_and_differences() {
         ]
     );
 }
-
 #[test]
 fn plans_text_by_its_bytes_and_scripts_by_their_fields() {
     let (dir, plan) = planned();
@@ -421,28 +433,27 @@ fn build_settings(version: &str) -> Vec<u8> {
     w.finish()
 }
 
-#[test]
-fn reads_the_identity_a_player_reports() {
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path().join("Demo_Data");
-    std::fs::create_dir(&data).unwrap();
-    std::fs::write(dir.path().join("UnityPlayer.dll"), b"").unwrap();
+fn write_identity_settings(data: &Path, release: &str, settings: Vec<u8>) {
     write_file(
-        &data,
+        data,
         "globalgamemanagers",
         &TYPES,
         Some([7; 16]),
         vec![
-            object(
-                &TYPES,
-                1,
-                ClassId::BUILD_SETTINGS,
-                build_settings("6000.3.15f1"),
-            ),
-            object(&TYPES, 2, ClassId::PLAYER_SETTINGS, player_settings()),
+            object(&TYPES, 1, ClassId::BUILD_SETTINGS, build_settings(release)),
+            object(&TYPES, 2, ClassId::PLAYER_SETTINGS, settings),
         ],
         &[],
     );
+}
+
+#[test]
+fn reads_identity_fields_from_player_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("Demo_Data");
+    std::fs::create_dir(&data).unwrap();
+    std::fs::write(dir.path().join("UnityPlayer.dll"), b"").unwrap();
+    write_identity_settings(&data, "6000.3.15f1", player_settings());
     let identity = player_identity(&data).unwrap();
     assert_eq!(
         (
@@ -454,25 +465,15 @@ fn reads_the_identity_a_player_reports() {
         ),
         ("Studio", "Demo", "2.0.1", "6000.3.15f1", "WindowsPlayer")
     );
-    // Another release's settings layout is not read; the names come from app.info.
-    std::fs::remove_file(dir.path().join("UnityPlayer.dll")).unwrap();
+}
+
+#[test]
+fn app_info_supplies_names_when_player_settings_layout_is_unknown() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("Demo_Data");
+    std::fs::create_dir(&data).unwrap();
     std::fs::write(data.join("app.info"), "Other Studio\nOther Demo").unwrap();
-    write_file(
-        &data,
-        "globalgamemanagers",
-        &TYPES,
-        Some([7; 16]),
-        vec![
-            object(
-                &TYPES,
-                1,
-                ClassId::BUILD_SETTINGS,
-                build_settings("2022.3.1f1"),
-            ),
-            object(&TYPES, 2, ClassId::PLAYER_SETTINGS, vec![0; 4]),
-        ],
-        &[],
-    );
+    write_identity_settings(&data, "2022.3.1f1", vec![0; 4]);
     let identity = player_identity(&data).unwrap();
     assert_eq!(
         (

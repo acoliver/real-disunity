@@ -102,9 +102,8 @@ impl<F: super::StageFactory> super::PostChain<F> {
 
 /// The retained features a geometry prefix does not run, and where each one sat.
 pub(super) struct Parked {
-    /// For each registered feature in order, whether it was parked.
-    order: Vec<bool>,
-    features: Vec<crate::frame::RegisteredFeature>,
+    /// The parked features with their registration indices, in ascending order.
+    features: Vec<(usize, crate::frame::RegisteredFeature)>,
 }
 
 impl<F: super::StageFactory> super::PostChain<F> {
@@ -180,38 +179,25 @@ impl<F: super::StageFactory> super::PostChain<F> {
     /// which keep the declarations they were planned with.
     pub(super) fn park_non_prefix_features(&mut self) -> Parked {
         let planned = self.planned_prefix.take().unwrap_or_default();
-        let mut order = Vec::new();
         let mut kept = Vec::new();
         let mut features = Vec::new();
         for (index, mut feature) in std::mem::take(&mut self.features).into_iter().enumerate() {
             if let Some((_, declaration)) = planned.iter().find(|(planned, _)| *planned == index) {
                 feature.declaration = declaration.clone();
                 kept.push(feature);
-                order.push(false);
             } else {
-                features.push(feature);
-                order.push(true);
+                features.push((index, feature));
             }
         }
         self.features = kept;
-        Parked { order, features }
+        Parked { features }
     }
 
     pub(super) fn restore_parked_features(&mut self, parked: Parked) {
-        let mut kept = std::mem::take(&mut self.features).into_iter();
-        let mut features = parked.features.into_iter();
-        self.features = parked
-            .order
-            .into_iter()
-            .map(|was_parked| {
-                if was_parked {
-                    features.next()
-                } else {
-                    kept.next()
-                }
-                .expect("one feature per registration")
-            })
-            .collect();
+        // Ascending, so every feature registered before `index` is already back in place.
+        for (index, feature) in parked.features {
+            self.features.insert(index, feature);
+        }
     }
 
     /// The retained features a frame prepares and draws: every one but the prefix participants

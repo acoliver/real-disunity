@@ -31,8 +31,7 @@ impl NativeDepth {
         &self,
         preceding: usize,
         pass: PassEntry,
-        key: AllocationKey,
-        range: &TextureRange,
+        (key, range): (AllocationKey, &TextureRange),
         kind: UseKind,
         access: AccessMode,
     ) -> Result<(), FrameError> {

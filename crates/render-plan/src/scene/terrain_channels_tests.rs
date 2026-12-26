@@ -60,7 +60,7 @@ fn textures() -> Vec<SceneTexture> {
         width: 1,
         height: 1,
         mips: 1,
-        bytes: vec![128; usize::try_from(format.bytes_per_texel()).unwrap()].into_boxed_slice(),
+        bytes: vec![128; usize::try_from(format.bytes_per_texel()).unwrap()].into(),
     })
     .collect()
 }
@@ -118,7 +118,7 @@ fn dds_channel_map_rejects_container_color_space_disagreement() {
     textures[0] = SceneTexture::Encoded {
         encoding: TextureEncoding::DdsContainer,
         color_space: TextureColorSpace::Srgb,
-        bytes: bytes.into_boxed_slice(),
+        bytes: bytes.into(),
     };
     assert!(matches!(
         map().validate(layer(), &textures),

@@ -19,13 +19,13 @@ pub fn majority(samples: &[u8]) -> u8 {
     for &id in samples {
         counts[usize::from(id)] += 1;
     }
-    let mut best = 0;
-    for id in 1..256 {
-        if counts[id] > counts[best] {
+    let mut best = 0_u8;
+    for id in 1..=u8::MAX {
+        if counts[usize::from(id)] > counts[usize::from(best)] {
             best = id;
         }
     }
-    u8::try_from(best).expect("ID table index")
+    best
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -20,8 +20,10 @@ pub mod geometry;
 mod instances;
 mod object;
 pub use object::{
-    GameImportSource, GameMaterialImports, GameMaterialProgram, GameMaterialProgramError,
-    GameMaterialPrograms, GameStageSources,
+    FrameConstantBlock, GameCullMode, GameImportSource, GameMaterialImports,
+    GameMaterialInputUpdate, GameMaterialProgram, GameMaterialProgramError, GameMaterialPrograms,
+    GameStageSources, GroupDraw, GroupId, InstanceGroup, InstanceStreams, RecordField,
+    RecordStream,
 };
 pub mod offscreen;
 pub mod pipeline;

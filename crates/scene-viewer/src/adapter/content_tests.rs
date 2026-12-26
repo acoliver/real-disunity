@@ -425,8 +425,34 @@ fn unsupported_decal_scene() -> worldrunner_render_plan::RenderScene {
         .unwrap()
 }
 
-fn check_candidate_capture_pool() {
+fn candidate_capture_scenes() -> (
+    worldrunner_render_plan::RenderScene,
+    worldrunner_render_plan::RenderScene,
+) {
     use worldrunner_render_plan::*;
+    let scene = crate::tests::scene(false);
+    let ao_effects = SceneEffects::new(SceneEffectsParts {
+        ssao: Some(SceneSsao {
+            receiver: SceneSsaoReceiver::DepthAwareGather,
+            depth_footprint: SceneSsaoDepthFootprint::default(),
+            kernel: SceneSsaoKernel::Hemisphere,
+            filter: SceneSsaoFilter::DepthAwareBox,
+            sample_count: 4,
+            bias_millimeters: 1,
+            radius_millimeters: 100,
+            intensity_micro: 1_000_000,
+            horizon_angle_millidegrees: 90_000,
+        }),
+        ..crate::tests::effects_parts(false)
+    })
+    .unwrap();
+    let gathered = scene
+        .with_objects_and_effects(vec![], Some(ao_effects))
+        .unwrap();
+    (scene, gathered)
+}
+
+fn check_candidate_capture_pool() {
     let mut options = crate::tests::options();
     let extent = [64, 32];
     let mut recipe = RetainedCaptureRecipe::new(
@@ -448,25 +474,7 @@ fn check_candidate_capture_pool() {
         granularity_bytes: 1,
         cap_bytes: None,
     };
-    let scene = crate::tests::scene(false);
-    let ao_effects = SceneEffects::new(SceneEffectsParts {
-        ssao: Some(SceneSsao {
-            receiver: SceneSsaoReceiver::DepthAwareGather,
-            depth_footprint: SceneSsaoDepthFootprint::default(),
-            kernel: SceneSsaoKernel::Hemisphere,
-            filter: SceneSsaoFilter::DepthAwareBox,
-            sample_count: 4,
-            bias_millimeters: 1,
-            radius_millimeters: 100,
-            intensity_micro: 1_000_000,
-            horizon_angle_millidegrees: 90_000,
-        }),
-        ..crate::tests::effects_parts(false)
-    })
-    .unwrap();
-    let gathered = scene
-        .with_objects_and_effects(vec![], Some(ao_effects))
-        .unwrap();
+    let (scene, gathered) = candidate_capture_scenes();
     let mut camera = crate::tests::START_CAMERA;
     camera.pose.eye_millimeters[0] = 1000;
     camera.lens.vertical_fov_millidegrees = 45_000;

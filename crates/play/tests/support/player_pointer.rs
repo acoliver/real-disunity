@@ -97,6 +97,7 @@ fn assert_update_report(log: &str) {
 
 fn assert_startup(log: &str, frames: u64) {
     let stages = [
+        "vulkan_shader_check",
         "layout_build",
         "layout_run",
         "scene_read",

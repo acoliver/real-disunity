@@ -41,13 +41,13 @@ impl<F: StageFactory> PostChain<F> {
         borrowed: &mut [crate::BorrowedFeature<'_>],
     ) -> Result<(), crate::FrameError> {
         let declarations = self.declarations(borrowed);
-        self.encode_entries(
+        self.encode_entries(super::entries::EntryEncoding {
             device,
             encoder,
             plan,
             borrowed,
-            &declarations,
-            super::admitted::Checks::StockOrder,
-        )
+            declarations: &declarations,
+            checks: super::admitted::Checks::StockOrder,
+        })
     }
 }

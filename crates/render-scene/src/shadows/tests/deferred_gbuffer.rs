@@ -1,11 +1,23 @@
 //! The engine G-buffer pass of a deferred route draws the game-declared meshes with the game's
 //! G-buffer entry into the route's targets, and a scene without a route plans no such pass.
-use super::declared_casters::{declared_scene, declared_scene_with_scale, programs};
+use super::declared_casters::{declared_scene, declared_scene_with_scale, game_program, programs};
 use super::deferred_lighting::lit_route;
 use super::fixture::{settings, view};
 use super::*;
 use crate::draw::DeferredRoute;
+use crate::object::{GameMaterialPrograms, GameStageSources};
 use crate::shadows::sdsm::{AdoptionPolicy, HostFrame, SdsmSettings};
+use std::sync::Arc;
+use worldrunner_render_program::module::{StageKind, StageModule, StageSource};
+
+mod group_behavior;
+mod group_frames;
+mod group_refusals;
+mod group_retained_edits;
+mod group_updates;
+mod groups;
+mod refusal;
+mod texture_replacements;
 
 /// A deferred-route scene in the offscreen colour format, as the depth-fitted
 /// history tests draw it: the fitted host installs its own depth prefix.
@@ -119,8 +131,8 @@ fn deferred_route_lights_the_first_depth_fitted_frame() {
         }
     }
 }
-/// The 0.25, 0.5, 0.75 albedo the test program's G-buffer entry writes, in `Rgba8Unorm`.
-pub(super) const ALBEDO: [u8; 4] = [64, 128, 191, 255];
+/// The 0.25, 0.6, 0.75 albedo the test program's G-buffer entry writes, in `Rgba8Unorm`.
+pub(super) const ALBEDO: [u8; 4] = [64, 153, 191, 255];
 
 pub(super) fn read_rgba8(context: &GpuContext, texture: &wgpu::Texture) -> Vec<[u8; 4]> {
     let [width, height] = [texture.width(), texture.height()];
@@ -190,7 +202,7 @@ fn shadowed_route_game_target_uses_one_texture() {
     assert_eq!(game, route);
 }
 
-fn frame(renderer: &mut ShadowedScene, context: &GpuContext) {
+pub(super) fn frame(renderer: &mut ShadowedScene, context: &GpuContext) {
     let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
     let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
     render_target(renderer, &mut scheduler, context, &view(), &target).unwrap();
@@ -273,9 +285,11 @@ fn declared_meshes_draw_into_the_engine_gbuffer_with_the_game_entry() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = context();
     let mut renderer = shadowed(&context, &declared_scene(), settings()).unwrap();
-    let gpu = renderer.scene_mut();
-    gpu.set_game_material_programs(&programs(0)).unwrap();
-    gpu.set_deferred_route(Some(route()));
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&programs(0))
+        .unwrap();
+    renderer.scene_mut().set_deferred_route(Some(route()));
     frame(&mut renderer, &context);
     let albedo = renderer
         .scene_mut()
@@ -288,11 +302,248 @@ fn declared_meshes_draw_into_the_engine_gbuffer_with_the_game_entry() {
     let texels = read_rgba8(&context, &albedo);
     let drawn = texels.iter().filter(|&&texel| texel == ALBEDO).count();
     assert!(drawn > 16, "the declared quad covers {drawn} texels");
-    // The engine-format ground plane draws nothing into the G-buffer.
     assert_eq!(texels[0], [0; 4]);
     assert_eq!(
-        drawn + texels.iter().filter(|&&t| t == [0; 4]).count(),
+        drawn + texels.iter().filter(|&&texel| texel == [0; 4]).count(),
         texels.len()
+    );
+}
+
+#[test]
+fn declared_slot_variant_uses_its_independent_fragment_module() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let mut base = game_program(0);
+    let alternate = StageModule {
+        source: StageSource::Wgsl(Arc::from(
+            "@fragment fn fs_alt() -> @location(0) vec4<f32> { return vec4<f32>(0.1, 0.9, 0.2, 1.0); }",
+        )),
+        entry_point: "fs_alt".into(),
+        kind: StageKind::Fragment,
+    };
+    let vertex = base.stages.vertex.clone();
+    base = base.with_slot_variant(1, GameStageSources::new(vertex, alternate, None));
+    let mut registrations = GameMaterialPrograms::default();
+    registrations.register(base);
+
+    let mut renderer = shadowed(&context, &declared_scene(), settings()).unwrap();
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&registrations)
+        .unwrap();
+    renderer.scene_mut().set_deferred_route(Some(route()));
+    frame(&mut renderer, &context);
+    let albedo = renderer.scene_mut().gbuffer_texture(0).unwrap();
+    let texels = read_rgba8(&context, &albedo);
+    let alternate = [25, 229, 51, 255];
+    assert!(
+        texels.iter().filter(|&&texel| texel == alternate).count() > 16,
+        "selected material slot did not use its fragment module: {:?}",
+        texels
+            .iter()
+            .filter(|&&texel| texel != [0; 4])
+            .take(8)
+            .collect::<Vec<_>>()
+    );
+}
+
+fn two_block_frame_program() -> crate::object::GameMaterialProgram {
+    use crate::object::game_material::FrameConstantBlock;
+    use crate::object::{GameImportSource, GameMaterialImports};
+    let semantic =
+        worldrunner_render_program::binding::EngineSemantic::named("game.frame_constants");
+    let mut program = game_program(0);
+    program.frame_constants = vec![
+        FrameConstantBlock {
+            index: 0,
+            bytes: 16,
+        },
+        FrameConstantBlock {
+            index: 1,
+            bytes: 16,
+        },
+    ];
+    let mut imports = GameMaterialImports::default();
+    imports.insert(semantic.clone(), GameImportSource::FrameConstants(1));
+    program = program.with_imports(1, imports);
+    program.material_layout = worldrunner_render_program::binding::ResourceLayout::new(vec![
+        worldrunner_render_program::binding::ResourceBinding {
+            at: worldrunner_render_program::binding::BindingAddress { set: 1, binding: 0 },
+            source: worldrunner_render_program::binding::BindingSource::Engine(semantic),
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            kind: worldrunner_render_program::binding::ResourceKind::Uniform { min_size: 16 },
+        },
+    ]);
+    let fragment = StageModule {
+        source: StageSource::Wgsl(Arc::from(
+            "@group(1) @binding(0) var<uniform> frame: vec4<f32>; @fragment fn fs_game() -> @location(0) vec4<f32> { return frame; }",
+        )),
+        entry_point: "fs_game".into(),
+        kind: StageKind::Fragment,
+    };
+    let vertex = program.stages.vertex.clone();
+    program.with_slot_variant(1, GameStageSources::new(vertex, fragment, None))
+}
+
+#[test]
+fn rendered_fragment_reads_only_the_second_declared_frame_block() {
+    use crate::object::GameMaterialInputUpdate;
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let mut registrations = GameMaterialPrograms::default();
+    registrations.register(two_block_frame_program());
+    let mut renderer = shadowed(&context, &declared_scene(), settings()).unwrap();
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&registrations)
+        .unwrap();
+    renderer.scene_mut().set_deferred_route(Some(route()));
+    frame(&mut renderer, &context);
+    let texture = renderer.scene_mut().gbuffer_texture(0).unwrap();
+    let initial = read_rgba8(&context, &texture);
+    renderer
+        .scene_mut()
+        .update_game_material_inputs(
+            0,
+            &[GameMaterialInputUpdate::FrameConstants {
+                block: 1,
+                bytes: Arc::from(
+                    [0.0_f32, 1.0, 0.0, 1.0]
+                        .into_iter()
+                        .flat_map(f32::to_le_bytes)
+                        .collect::<Vec<_>>(),
+                ),
+            }],
+        )
+        .unwrap();
+    frame(&mut renderer, &context);
+    let green = [0, 255, 0, 255];
+    let second = read_rgba8(&context, &texture);
+    assert_ne!(initial, second, "block one changes the fragment output");
+    assert!(second.iter().filter(|&&pixel| pixel == green).count() > 16);
+    renderer
+        .scene_mut()
+        .update_game_material_inputs(
+            0,
+            &[GameMaterialInputUpdate::FrameConstants {
+                block: 0,
+                bytes: Arc::from(
+                    [1.0_f32, 0.0, 0.0, 1.0]
+                        .into_iter()
+                        .flat_map(f32::to_le_bytes)
+                        .collect::<Vec<_>>(),
+                ),
+            }],
+        )
+        .unwrap();
+    frame(&mut renderer, &context);
+    assert_eq!(
+        second,
+        read_rgba8(&context, &texture),
+        "block zero is not read by the fragment"
+    );
+}
+
+fn three_declared_slots_scene() -> RenderScene {
+    let source = declared_scene();
+    let geometry = SceneGeometry::new(
+        source.geometry().meshes().to_vec(),
+        vec![
+            super::fixture::object([-600, 0, 1_000], 1, 1),
+            super::fixture::object([0, 0, 1_000], 1, 2),
+            super::fixture::object([600, 0, 1_000], 1, 3),
+        ],
+    )
+    .and_then(|geometry| {
+        geometry.with_declared_formats(source.geometry().declared_formats().to_vec())
+    })
+    .unwrap();
+    let resources = SceneResources::new(
+        source.resources().textures().to_vec(),
+        vec![
+            source.resources().materials()[0],
+            source.resources().materials()[1],
+            source.resources().materials()[1],
+            source.resources().materials()[1],
+        ],
+    )
+    .unwrap();
+    RenderScene::new(SceneParts {
+        resources,
+        geometry,
+        terrain: None,
+        effects: source.effects().cloned(),
+    })
+    .unwrap()
+}
+
+fn three_declared_slot_program() -> crate::object::GameMaterialProgram {
+    let mut program = game_program(0);
+    let vertex = program.stages.vertex.clone();
+    let fragment_a = "struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) colour: vec4<f32>, } @fragment fn fs_a(input: VertexOutput) -> @location(0) vec4<f32> { return vec4<f32>(0.9, 0.1, 0.2, 1.0); }";
+    let fragment_b = "struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) colour: vec4<f32>, } @fragment fn fs_b(input: VertexOutput) -> @location(0) vec4<f32> { return vec4<f32>(0.1, 0.2, 0.9, 1.0); }";
+    for (slot, source, entry) in [
+        (1, fragment_a, "fs_a"),
+        (2, fragment_b, "fs_b"),
+        (3, fragment_a, "fs_a"),
+    ] {
+        program = program.with_slot_variant(
+            slot,
+            GameStageSources::new(
+                vertex.clone(),
+                StageModule {
+                    source: StageSource::Wgsl(Arc::from(source.to_owned())),
+                    entry_point: entry.into(),
+                    kind: StageKind::Fragment,
+                },
+                None,
+            ),
+        );
+    }
+    program
+}
+
+#[test]
+fn declared_slots_share_a_program_only_when_their_stage_content_matches() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let mut registrations = GameMaterialPrograms::default();
+    registrations.register(three_declared_slot_program());
+    let mut renderer = shadowed(&context, &three_declared_slots_scene(), settings()).unwrap();
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&registrations)
+        .unwrap();
+    renderer.scene_mut().set_deferred_route(Some(route()));
+    frame(&mut renderer, &context);
+    let albedo = renderer.scene_mut().gbuffer_texture(0).unwrap();
+    let texels = read_rgba8(&context, &albedo);
+    let colour_a = [229, 25, 51, 255];
+    let colour_b = [25, 51, 229, 255];
+    let width = albedo.width() as usize;
+    assert!(texels.iter().filter(|&&pixel| pixel == colour_a).count() > 32);
+    assert!(texels.iter().filter(|&&pixel| pixel == colour_b).count() > 16);
+    assert!(
+        texels
+            .iter()
+            .enumerate()
+            .any(|(i, pixel)| i % width < width / 2 && *pixel == colour_a)
+    );
+    assert!(
+        texels
+            .iter()
+            .enumerate()
+            .any(|(i, pixel)| i % width > width / 2 && *pixel == colour_a)
+    );
+    assert!(texels.iter().enumerate().any(|(i, pixel)| {
+        let x = i % width;
+        (width / 3..2 * width / 3).contains(&x) && *pixel == colour_b
+    }));
+    let counts = renderer.scene_mut().declared_program_counts(0);
+    assert!(!counts.is_empty());
+    assert!(
+        counts.iter().all(|&count| count == 2),
+        "program counts: {counts:?}"
     );
 }
 
@@ -395,4 +646,81 @@ fn deferred_gbuffer_targets_refuse_when_the_census_has_no_room() {
         resident_targets,
         "a refused route leaves no G-buffer target resident"
     );
+}
+
+fn resident_texture_program(texture: u32) -> crate::object::GameMaterialProgram {
+    use crate::object::{GameImportSource, GameMaterialImports};
+    use worldrunner_render_program::binding::{
+        BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind,
+        ResourceLayout,
+    };
+    let semantic = EngineSemantic::named("game.resident_albedo");
+    let mut imports = GameMaterialImports::default();
+    imports.insert(
+        semantic.clone(),
+        GameImportSource::ResidentTexture(TextureHandle::from_raw(texture)),
+    );
+    let mut program = game_program(0).with_imports(1, imports);
+    program.material_layout = ResourceLayout::new(vec![ResourceBinding {
+        at: BindingAddress { set: 1, binding: 0 },
+        source: BindingSource::Engine(semantic),
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        kind: ResourceKind::Texture {
+            dimension: wgpu::TextureViewDimension::D2,
+            sample: wgpu::TextureSampleType::Float { filterable: false },
+            multisampled: false,
+        },
+    }]);
+    program.stages.fragment = StageModule {
+        source: StageSource::Wgsl(Arc::from(
+            "@group(1) @binding(0) var albedo: texture_2d<f32>; @fragment fn fs_game() -> @location(0) vec4<f32> { return textureLoad(albedo, vec2<i32>(0, 0), 0); }",
+        )),
+        entry_point: "fs_game".into(),
+        kind: StageKind::Fragment,
+    };
+    program
+}
+
+fn register_texture_program(texture: u32) -> GameMaterialPrograms {
+    let mut registrations = GameMaterialPrograms::default();
+    registrations.register(resident_texture_program(texture));
+    registrations
+}
+
+fn assert_drawn_colour(texels: &[[u8; 4]], colour: [u8; 4]) {
+    let drawn = texels.iter().filter(|&&pixel| pixel == colour).count();
+    let samples = texels
+        .iter()
+        .copied()
+        .filter(|&pixel| pixel != [0; 4])
+        .take(8)
+        .collect::<Vec<_>>();
+    assert!(
+        drawn > 16,
+        "expected colour {colour:?}, drew {drawn} texels; samples {samples:?}"
+    );
+}
+
+#[test]
+fn import_only_material_draws_its_declared_object_record() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let mut program = super::declared_casters::import_only_program(0);
+    program.instance_data = [[0.0_f32; 4], [1.0, 0.0, 0.0, 1.0], [0.0; 4]]
+        .into_iter()
+        .flatten()
+        .flat_map(f32::to_le_bytes)
+        .collect::<Vec<_>>()
+        .into();
+    let mut registrations = GameMaterialPrograms::default();
+    registrations.register(program);
+    let mut renderer = shadowed(&context, &declared_scene(), settings()).unwrap();
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&registrations)
+        .unwrap();
+    renderer.scene_mut().set_deferred_route(Some(route()));
+    frame(&mut renderer, &context);
+    let albedo = renderer.scene_mut().gbuffer_texture(0).unwrap();
+    assert_drawn_colour(&read_rgba8(&context, &albedo), [255, 0, 0, 255]);
 }

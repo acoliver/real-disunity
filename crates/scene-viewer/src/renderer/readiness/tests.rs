@@ -317,7 +317,7 @@ fn enqueue_replacement(
         width: 1,
         height: 1,
         mips: 1,
-        bytes: vec![255, 0, 0, 255].into_boxed_slice(),
+        bytes: vec![255, 0, 0, 255].into(),
     };
     let (send, receive) = std::sync::mpsc::sync_channel(1);
     host.preparation_hook = Some(Box::new(move || receive.recv().unwrap()));

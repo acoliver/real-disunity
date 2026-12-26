@@ -83,6 +83,33 @@ impl PreparedFeature for Fill {
     }
 }
 
+fn targets(
+    device: &wgpu::Device,
+    resources: &[ResourceRef],
+) -> (Vec<wgpu::Texture>, Vec<AttachmentView>) {
+    let textures: Vec<_> = resources
+        .iter()
+        .map(|resource| color_texture(device, resource.name, SIZE, FORMAT))
+        .collect();
+    let views = resources
+        .iter()
+        .zip(&textures)
+        .map(|(resource, texture)| AttachmentView::new(*resource, texture).unwrap())
+        .collect();
+    (textures, views)
+}
+
+fn post_chain(device: &wgpu::Device) -> PostChain<CopyOutput> {
+    PostChain::new(
+        device,
+        FrameConfig::new(SIZE, FORMAT, 1),
+        Resources::default(),
+        CopyOutput::new(device, FORMAT),
+        SceneDepth::Independent,
+    )
+    .unwrap()
+}
+
 fn clearing(entry: PassEntry, resource: ResourceRef) -> PassDeclaration {
     let mut pass = PassDeclaration::nth(entry.slot(), entry.occurrence());
     pass.color = Some(AttachmentDeclaration {
@@ -97,45 +124,60 @@ fn clearing(entry: PassEntry, resource: ResourceRef) -> PassDeclaration {
     pass
 }
 
+fn authored_targets(
+    device: &wgpu::Device,
+) -> (
+    [PassEntry; 3],
+    Vec<wgpu::Texture>,
+    Vec<AttachmentView>,
+    Vec<PassDeclaration>,
+) {
+    let entries = [
+        PassEntry::new(PassSlot::Opaque),
+        PassEntry::new(PassSlot::DepthNormalPrepass),
+        PassEntry::nth(PassSlot::Opaque, 1),
+    ];
+    let resources = [
+        ResourceRef::new("first target"),
+        ResourceRef::new("middle target"),
+        ResourceRef::new("last target"),
+    ];
+    let (textures, views) = targets(device, &resources);
+    let passes = entries
+        .iter()
+        .zip(resources)
+        .map(|(entry, resource)| clearing(*entry, resource))
+        .collect();
+    (entries, textures, views, passes)
+}
+
+fn assert_authored_pixels(
+    device: &wgpu::Device,
+    readbacks: &mut [Readback],
+    submission: &worldrunner_render_gpu::submission::Submitted,
+) {
+    for (readback, expected) in
+        readbacks
+            .iter_mut()
+            .zip([[255, 0, 0, 255], [0, 0, 255, 255], [0, 255, 0, 255]])
+    {
+        let pixels = readback
+            .read_encoded(device, Some(submission.index().unwrap()))
+            .unwrap();
+        assert!(pixels.chunks_exact(4).all(|pixel| pixel == expected));
+    }
+}
+
 #[test]
 fn passes_run_in_authored_order_and_a_role_can_run_twice() {
     let gpu = TestGpu::shared(&DeviceRequirements::default()).unwrap();
     let (device, queue) = (gpu.device, gpu.queue);
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let config = FrameConfig::new(SIZE, FORMAT, 1);
-    let mut chain = PostChain::new(
-        &device,
-        config,
-        Resources::default(),
-        CopyOutput::new(&device, FORMAT),
-        SceneDepth::Independent,
-    )
-    .unwrap();
+    let mut chain = post_chain(&device);
     // The enum orders DepthNormalPrepass before Opaque. The author lists Opaque twice and
     // puts the prepass between the two, so only the authored list can produce this order.
-    let first = PassEntry::new(PassSlot::Opaque);
-    let middle = PassEntry::new(PassSlot::DepthNormalPrepass);
-    let last = PassEntry::nth(PassSlot::Opaque, 1);
-    let entries = [first, middle, last];
-    let resources = [
-        ResourceRef::new("first target"),
-        ResourceRef::new("middle target"),
-        ResourceRef::new("last target"),
-    ];
-    let textures: Vec<_> = resources
-        .iter()
-        .map(|resource| color_texture(&device, resource.name, SIZE, FORMAT))
-        .collect();
-    let views: Vec<_> = resources
-        .iter()
-        .zip(&textures)
-        .map(|(resource, texture)| AttachmentView::new(*resource, texture).unwrap())
-        .collect();
-    let passes: Vec<_> = entries
-        .iter()
-        .zip(resources)
-        .map(|(entry, resource)| clearing(*entry, resource))
-        .collect();
+    let ([first, middle, last], textures, views, passes) = authored_targets(&device);
 
     let draws = Arc::new(parking_lot::RwLock::new(Vec::new()));
     let mut red = Fill::new(&device, "first", [1.0, 0.0, 0.0], &draws);
@@ -190,16 +232,7 @@ fn passes_run_in_authored_order_and_a_role_can_run_twice() {
         ],
         "each feature drew once, in the authored position of the entry it names"
     );
-    for (readback, expected) in
-        readbacks
-            .iter_mut()
-            .zip([[255, 0, 0, 255], [0, 0, 255, 255], [0, 255, 0, 255]])
-    {
-        let pixels = readback
-            .read_encoded(&device, Some(submission.clone().index().unwrap()))
-            .unwrap();
-        assert!(pixels.chunks_exact(4).all(|pixel| pixel == expected));
-    }
+    assert_authored_pixels(&device, &mut readbacks, &submission);
     assert!(pollster::block_on(scope.pop()).is_none());
 }
 
@@ -207,26 +240,10 @@ fn passes_run_in_authored_order_and_a_role_can_run_twice() {
 fn a_repeated_entry_is_refused_before_any_feature_prepares_or_draws() {
     let gpu = TestGpu::shared(&DeviceRequirements::default()).unwrap();
     let (device, queue) = (gpu.device, gpu.queue);
-    let config = FrameConfig::new(SIZE, FORMAT, 1);
-    let mut chain = PostChain::new(
-        &device,
-        config,
-        Resources::default(),
-        CopyOutput::new(&device, FORMAT),
-        SceneDepth::Independent,
-    )
-    .unwrap();
+    let mut chain = post_chain(&device);
     let entry = PassEntry::nth(PassSlot::Opaque, 1);
     let resources = [ResourceRef::new("a"), ResourceRef::new("b")];
-    let textures: Vec<_> = resources
-        .iter()
-        .map(|resource| color_texture(&device, resource.name, SIZE, FORMAT))
-        .collect();
-    let views: Vec<_> = resources
-        .iter()
-        .zip(&textures)
-        .map(|(resource, texture)| AttachmentView::new(*resource, texture).unwrap())
-        .collect();
+    let (_textures, views) = targets(&device, &resources);
     let passes = [clearing(entry, resources[0]), clearing(entry, resources[1])];
     let draws = Arc::new(parking_lot::RwLock::new(Vec::new()));
     let mut fill = Fill::new(&device, "never", [1.0, 0.0, 0.0], &draws);
@@ -256,27 +273,11 @@ fn a_repeated_entry_is_refused_before_any_feature_prepares_or_draws() {
 fn a_prefix_that_encoded_one_entry_of_a_role_does_not_skip_the_next_entry_of_that_role() {
     let gpu = TestGpu::shared(&DeviceRequirements::default()).unwrap();
     let (device, queue) = (gpu.device, gpu.queue);
-    let config = FrameConfig::new(SIZE, FORMAT, 1);
-    let mut chain = PostChain::new(
-        &device,
-        config,
-        Resources::default(),
-        CopyOutput::new(&device, FORMAT),
-        SceneDepth::Independent,
-    )
-    .unwrap();
+    let mut chain = post_chain(&device);
     let first = PassEntry::new(PassSlot::Opaque);
     let second = PassEntry::nth(PassSlot::Opaque, 1);
     let resources = [ResourceRef::new("a"), ResourceRef::new("b")];
-    let textures: Vec<_> = resources
-        .iter()
-        .map(|resource| color_texture(&device, resource.name, SIZE, FORMAT))
-        .collect();
-    let views: Vec<_> = resources
-        .iter()
-        .zip(&textures)
-        .map(|(resource, texture)| AttachmentView::new(*resource, texture).unwrap())
-        .collect();
+    let (_textures, views) = targets(&device, &resources);
     let passes = [
         clearing(first, resources[0]),
         clearing(second, resources[1]),
@@ -353,27 +354,11 @@ impl PreparedFeature for Spy {
 fn a_feature_declared_in_two_entries_of_one_role_tells_them_apart() {
     let gpu = TestGpu::shared(&DeviceRequirements::default()).unwrap();
     let (device, queue) = (gpu.device, gpu.queue);
-    let config = FrameConfig::new(SIZE, FORMAT, 1);
-    let mut chain = PostChain::new(
-        &device,
-        config,
-        Resources::default(),
-        CopyOutput::new(&device, FORMAT),
-        SceneDepth::Independent,
-    )
-    .unwrap();
+    let mut chain = post_chain(&device);
     let first = PassEntry::new(PassSlot::Opaque);
     let second = PassEntry::nth(PassSlot::Opaque, 1);
     let resources = [ResourceRef::new("a"), ResourceRef::new("b")];
-    let textures: Vec<_> = resources
-        .iter()
-        .map(|resource| color_texture(&device, resource.name, SIZE, FORMAT))
-        .collect();
-    let views: Vec<_> = resources
-        .iter()
-        .zip(&textures)
-        .map(|(resource, texture)| AttachmentView::new(*resource, texture).unwrap())
-        .collect();
+    let (_textures, views) = targets(&device, &resources);
     let passes = [
         clearing(first, resources[0]),
         clearing(second, resources[1]),

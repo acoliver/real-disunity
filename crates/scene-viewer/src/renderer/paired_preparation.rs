@@ -114,7 +114,8 @@ impl OriginalGuard {
     }
 }
 
-fn authored_published_cohort_matches(
+#[derive(Clone, Copy)]
+struct PublishedCohortState {
     accepted: u64,
     ready: u64,
     published: u64,
@@ -122,26 +123,34 @@ fn authored_published_cohort_matches(
     queue_empty: bool,
     world_view_matches: bool,
     capture_clean: bool,
-) -> bool {
-    accepted == generation
-        && ready == generation
-        && published == generation
-        && generation == 2
-        && queue_empty
-        && world_view_matches
-        && capture_clean
+}
+
+fn authored_published_cohort_matches(state: PublishedCohortState) -> bool {
+    state.accepted == state.generation
+        && state.ready == state.generation
+        && state.published == state.generation
+        && state.generation == 2
+        && state.queue_empty
+        && state.world_view_matches
+        && state.capture_clean
 }
 
 #[cfg(test)]
 mod authored_cohort_predicate_tests {
-    use super::authored_published_cohort_matches;
+    use super::{PublishedCohortState, authored_published_cohort_matches};
 
     #[test]
     fn exact_published_authored_cohort_is_a_true_positive_and_rejects_each_divergence() {
-        let exact = (2, 2, 2, 2, true, true, true);
-        assert!(authored_published_cohort_matches(
-            exact.0, exact.1, exact.2, exact.3, exact.4, exact.5, exact.6
-        ));
+        let exact = PublishedCohortState {
+            accepted: 2,
+            ready: 2,
+            published: 2,
+            generation: 2,
+            queue_empty: true,
+            world_view_matches: true,
+            capture_clean: true,
+        };
+        assert!(authored_published_cohort_matches(exact));
         let wrong = [
             (1, 2, 2, 2, true, true, true),
             (2, 1, 2, 2, true, true, true),
@@ -152,9 +161,15 @@ mod authored_cohort_predicate_tests {
             (2, 2, 2, 2, true, true, false),
         ];
         assert!(wrong.into_iter().all(|state| {
-            !authored_published_cohort_matches(
-                state.0, state.1, state.2, state.3, state.4, state.5, state.6,
-            )
+            !authored_published_cohort_matches(PublishedCohortState {
+                accepted: state.0,
+                ready: state.1,
+                published: state.2,
+                generation: state.3,
+                queue_empty: state.4,
+                world_view_matches: state.5,
+                capture_clean: state.6,
+            })
         }));
     }
 }
@@ -406,9 +421,7 @@ impl Renderer {
         guarded: &'a dyn GuardedCapture,
     ) -> Result<PreTake<'a>, ViewerError> {
         let expected = guarded.expectation();
-        let original = guarded.original().ok_or_else(|| {
-            ViewerError::Driver("paired delivery lock has no original preparation guard".into())
-        })?;
+        let original = guarded_original(guarded)?;
         original.check_deadline()?;
         if self.resident.depth_fitting_enabled() {
             return Err(ViewerError::UnsupportedScene(
@@ -424,27 +437,11 @@ impl Renderer {
             self.context.device(),
             self.context.submission(),
         )?;
-        if let Some((capture_id, generation)) = original.authored_cohort {
-            let readiness = &host.readiness;
-            if !authored_published_cohort_matches(
-                readiness.accepted,
-                readiness.ready,
-                readiness.published,
-                generation,
-                readiness.queue.is_empty(),
-                readiness.world_view == Some(original.expected_view),
-                host.captures.paired_plain_waiting(capture_id, generation),
-            ) {
-                return Err(ViewerError::Driver(
-                    "paired authored baseline cohort refusal".into(),
-                ));
-            }
-        }
-        if !super::paired_pre_take_matches(
-            (expected.id, expected.generation),
-            selected.map(|(id, _)| *id),
-            host.captures
-                .paired_plain_waiting(expected.id, expected.generation),
+        validate_authored_cohort(original, host)?;
+        if !paired_host_capture_matches(
+            expected,
+            selected,
+            host,
             self.streaming.captures.is_pending(),
         ) {
             return Err(ViewerError::Driver("paired host capture refusal".into()));
@@ -458,33 +455,116 @@ impl Renderer {
             .frame
             .output_extent();
         let backing = &frame.texture;
-        let terminal_staging = products
-            .pre_take_display(
-                backing,
-                output,
-                Viewport { width, height },
-                super::capture::DisplayRoute {
-                    extent: expected.viewport,
-                    format: crate::presentation::COLOR,
-                },
-                self.execution.owns_offscreen_texture(backing),
-                frame.presents,
-            )
-            .map_err(|reason| {
-                ViewerError::Driver(format!("paired ordinary display: {reason:?}"))
-            })?;
-        Ok(PreTake {
+        let terminal_staging = prepare_paired_display(
+            products,
+            super::capture::OrdinaryBacking {
+                texture: backing,
+                render_extent: Viewport { width, height },
+                owned_by_execution: self.execution.owns_offscreen_texture(backing),
+                presents: frame.presents,
+            },
+            output,
+            super::capture::DisplayRoute {
+                extent: expected.viewport,
+                format: crate::presentation::COLOR,
+            },
+        )?;
+        Ok(make_pre_take(
             backing,
             output,
             terminal_staging,
-            size: [expected.viewport.width, expected.viewport.height],
-            identity,
-            deadline: original.deadline,
-            original,
-            screen_route: &original.screen_route,
-            offered_layers: host.ui_layers.clone(),
-        })
+            PreTakeContext {
+                expected,
+                identity,
+                original,
+                offered_layers: host.ui_layers.clone(),
+            },
+        ))
     }
+}
+
+struct PreTakeContext<'a> {
+    expected: &'a ExpectedPending,
+    identity: Option<&'a PendingOffscreenIdentity>,
+    original: &'a OriginalGuard,
+    offered_layers: Option<wgpu::Texture>,
+}
+
+fn make_pre_take<'a>(
+    backing: &'a wgpu::Texture,
+    output: &'a wgpu::TextureView,
+    terminal_staging: TerminalStagingClaim,
+    context: PreTakeContext<'a>,
+) -> PreTake<'a> {
+    PreTake {
+        backing,
+        output,
+        terminal_staging,
+        size: [
+            context.expected.viewport.width,
+            context.expected.viewport.height,
+        ],
+        identity: context.identity,
+        deadline: context.original.deadline,
+        original: context.original,
+        screen_route: &context.original.screen_route,
+        offered_layers: context.offered_layers,
+    }
+}
+
+fn prepare_paired_display(
+    products: &Products,
+    backing: super::capture::OrdinaryBacking<'_>,
+    output: &wgpu::TextureView,
+    route: super::capture::DisplayRoute,
+) -> Result<TerminalStagingClaim, ViewerError> {
+    products
+        .pre_take_display(backing, output, route)
+        .map_err(|reason| ViewerError::Driver(format!("paired ordinary display: {reason:?}")))
+}
+
+fn guarded_original(guarded: &dyn GuardedCapture) -> Result<&OriginalGuard, ViewerError> {
+    guarded.original().ok_or_else(|| {
+        ViewerError::Driver("paired delivery lock has no original preparation guard".into())
+    })
+}
+
+fn paired_host_capture_matches(
+    expected: &ExpectedPending,
+    selected: Option<&(u64, Products)>,
+    host: &crate::RenderHost,
+    streaming_capture_pending: bool,
+) -> bool {
+    super::paired_pre_take_matches(
+        (expected.id, expected.generation),
+        selected.map(|(id, _)| *id),
+        host.captures
+            .paired_plain_waiting(expected.id, expected.generation),
+        streaming_capture_pending,
+    )
+}
+
+fn validate_authored_cohort(
+    original: &OriginalGuard,
+    host: &crate::RenderHost,
+) -> Result<(), ViewerError> {
+    if let Some((capture_id, generation)) = original.authored_cohort {
+        let readiness = &host.readiness;
+        if !authored_published_cohort_matches(PublishedCohortState {
+            accepted: readiness.accepted,
+            ready: readiness.ready,
+            published: readiness.published,
+            generation,
+            queue_empty: readiness.queue.is_empty(),
+            world_view_matches: readiness.world_view == Some(original.expected_view),
+            capture_clean: host.captures.paired_plain_waiting(capture_id, generation),
+        }) {
+            return Err(ViewerError::Driver(
+                "paired authored baseline cohort refusal".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -520,6 +600,11 @@ pub(super) fn refuse_unverified(recorded: Recorded) -> ViewerError {
     )
 }
 
+struct PresentationActors {
+    native: OriginalNative,
+    owner: Option<OwnerSnapshot>,
+}
+
 impl Claim<'_> {
     pub(super) fn encode_output(
         self,
@@ -538,9 +623,13 @@ impl Claim<'_> {
                 "paired original output view mismatch".into(),
             ));
         }
-        let pre = self.record_present(capture.device, root, output, native, owner, || {
-            capture.presentation.present(encoder, output)
-        })?;
+        let pre = self.record_present(
+            capture.device,
+            root,
+            output,
+            PresentationActors { native, owner },
+            || capture.presentation.present(encoder, output),
+        )?;
         let terminal = self.arm_terminal(capture.device, root, selected.as_deref(), pre)?;
         capture.encode(encoder, output, selected.as_deref_mut(), false)?;
         terminal(selected.as_deref())
@@ -551,8 +640,7 @@ impl Claim<'_> {
         device: &wgpu::Device,
         root: &Publications,
         output: &wgpu::TextureView,
-        native: OriginalNative,
-        owner: Option<OwnerSnapshot>,
+        actors: PresentationActors,
         present: impl FnOnce() -> Result<(), ViewerError>,
     ) -> Result<PresentationObservation, ViewerError> {
         let (((), overlay), pre) = paired_pre::record(
@@ -569,8 +657,8 @@ impl Claim<'_> {
         Ok(PresentationObservation {
             pre,
             overlay,
-            native,
-            owner,
+            native: actors.native,
+            owner: actors.owner,
         })
     }
 

@@ -256,7 +256,7 @@ fn a_globals_record_that_sets_a_texture_to_none_replaces_the_texture_the_globals
         0,
         Record::Globals(Arc::new(GlobalState {
             values: none_g(),
-            keywords: Vec::new(),
+            ..GlobalState::default()
         })),
     );
     assert_eq!(center(&mut rig, &frame), WHITE);

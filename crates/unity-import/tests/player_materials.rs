@@ -16,7 +16,7 @@ use worldrunner_unity_serialized::{
     ClassId,
     object::PPtr,
     script_data::{FieldType, ScriptField, ScriptLayouts, ScriptType},
-    write::ObjectWriter,
+    write::{ObjectData, ObjectWriter},
 };
 
 #[path = "support/renderer_bytes.rs"]
@@ -162,6 +162,66 @@ fn resource_manager() -> Vec<u8> {
 /// A player whose container lists a material, a material that does not decode, a script asset
 /// that references both and a prefab whose renderers reference the first, one the container
 /// does not list (without a shader, with a texture the player does not hold) and the broken one.
+fn planned_resource_objects(
+    slots: &[(&str, PPtr)],
+    renderer_materials: &[PPtr],
+) -> Vec<ObjectData> {
+    vec![
+        object(&TYPES, 2, ClassId::SHADER, lit()),
+        object(&TYPES, 3, ClassId::TEXTURE_2D, texture()),
+        object(
+            &TYPES,
+            4,
+            ClassId::MONO_BEHAVIOUR,
+            behaviour(&[ptr(0, 10), ptr(0, 10), ptr(0, 11)]),
+        ),
+        object(&TYPES, 6, ClassId::MONO_SCRIPT, script()),
+        object(
+            &TYPES,
+            10,
+            ClassId::MATERIAL,
+            material("Lit", ptr(0, 2), slots),
+        ),
+        object(&TYPES, 11, ClassId::MATERIAL, broken()),
+        object(
+            &TYPES,
+            12,
+            ClassId::MATERIAL,
+            material("Bare", ptr(0, 0), &[("_Detail", ptr(0, 77))]),
+        ),
+        object(
+            &TYPES,
+            20,
+            ClassId::GAME_OBJECT,
+            game_object("Rock", &[ptr(0, 21), ptr(0, 23), ptr(0, 22), ptr(0, 24)]),
+        ),
+        object(
+            &TYPES,
+            21,
+            ClassId::TRANSFORM,
+            transform(20, ptr(0, 0), &[]),
+        ),
+        object(
+            &TYPES,
+            22,
+            ClassId::MESH_RENDERER,
+            mesh_renderer_bytes(20, &distinct(), renderer_materials),
+        ),
+        object(
+            &TYPES,
+            23,
+            ClassId::MESH_FILTER,
+            filter_bytes(20, ptr(0, 0)),
+        ),
+        object(
+            &TYPES,
+            24,
+            ClassId::SKINNED_MESH_RENDERER,
+            skinned_bytes(20, &distinct(), ptr(0, 0), &[ptr(0, 11)], &Rig::default()),
+        ),
+    ]
+}
+
 fn planned_resources() -> (tempfile::TempDir, ResourcesPlan) {
     let dir = tempfile::tempdir().unwrap();
     write_file(
@@ -184,60 +244,7 @@ fn planned_resources() -> (tempfile::TempDir, ResourcesPlan) {
         "resources.assets",
         &TYPES,
         Some([7; 16]),
-        vec![
-            object(&TYPES, 2, ClassId::SHADER, lit()),
-            object(&TYPES, 3, ClassId::TEXTURE_2D, texture()),
-            object(
-                &TYPES,
-                4,
-                ClassId::MONO_BEHAVIOUR,
-                behaviour(&[ptr(0, 10), ptr(0, 10), ptr(0, 11)]),
-            ),
-            object(&TYPES, 6, ClassId::MONO_SCRIPT, script()),
-            object(
-                &TYPES,
-                10,
-                ClassId::MATERIAL,
-                material("Lit", ptr(0, 2), &slots),
-            ),
-            object(&TYPES, 11, ClassId::MATERIAL, broken()),
-            object(
-                &TYPES,
-                12,
-                ClassId::MATERIAL,
-                material("Bare", ptr(0, 0), &[("_Detail", ptr(0, 77))]),
-            ),
-            object(
-                &TYPES,
-                20,
-                ClassId::GAME_OBJECT,
-                game_object("Rock", &[ptr(0, 21), ptr(0, 23), ptr(0, 22), ptr(0, 24)]),
-            ),
-            object(
-                &TYPES,
-                21,
-                ClassId::TRANSFORM,
-                transform(20, ptr(0, 0), &[]),
-            ),
-            object(
-                &TYPES,
-                22,
-                ClassId::MESH_RENDERER,
-                mesh_renderer_bytes(20, &distinct(), &renderer_materials),
-            ),
-            object(
-                &TYPES,
-                23,
-                ClassId::MESH_FILTER,
-                filter_bytes(20, ptr(0, 0)),
-            ),
-            object(
-                &TYPES,
-                24,
-                ClassId::SKINNED_MESH_RENDERER,
-                skinned_bytes(20, &distinct(), ptr(0, 0), &[ptr(0, 11)], &Rig::default()),
-            ),
-        ],
+        planned_resource_objects(&slots, &renderer_materials),
         &[],
     );
     let plan = plan_player_resources(dir.path(), &layouts(), &dir.path().join("out")).unwrap();
@@ -661,6 +668,41 @@ fn an_infinite_saved_value_is_planned_as_text_the_loader_reads() {
         material["colors"],
         json!([["_Tint", [0.5, "-Infinity", 0.25, 1.0]]])
     );
+}
+
+#[test]
+fn a_shader_plans_only_its_flagged_color_names_and_keeps_the_saved_value() {
+    let saved = [
+        ("_FogColor2", [0.1703, 0.2712, 0.4057, 1.0]),
+        ("_UnselectedColor", [1.0, 0.9256, 0.8512, 1.0]),
+    ];
+    let plan = planned_single(&saved, &[("_FogColor2", 0x1000), ("_UnselectedColor", 0)]);
+    let shader_index = plan
+        .assets
+        .iter()
+        .position(|asset| matches!(asset, ResourceAsset::Shader { .. }))
+        .unwrap();
+    let shader = as_json(&plan, shader_index);
+    let material = as_json(&plan, material_named(&plan, "Tinted"));
+    assert_eq!(shader["hdr_colors"], json!(["_FogColor2"]));
+    assert_eq!(material["colors"], json!(saved));
+}
+
+#[test]
+fn shaders_with_different_flags_for_one_color_plan_different_hdr_names() {
+    let saved = [("_FogColor2", [0.1703, 0.2712, 0.4057, 1.0])];
+    let flagged = planned_single(&saved, &[("_FogColor2", 0x1000)]);
+    let unflagged = planned_single(&saved, &[("_FogColor2", 0)]);
+    let shader_json = |plan: &ResourcesPlan| {
+        let index = plan
+            .assets
+            .iter()
+            .position(|asset| matches!(asset, ResourceAsset::Shader { .. }))
+            .unwrap();
+        as_json(plan, index)
+    };
+    assert_eq!(shader_json(&flagged)["hdr_colors"], json!(["_FogColor2"]));
+    assert!(shader_json(&unflagged).get("hdr_colors").is_none());
 }
 
 #[test]

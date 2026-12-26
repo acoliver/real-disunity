@@ -275,6 +275,7 @@ impl SpriteStampPass {
             return Err(Integer2dError::TooManySprites { limit: MAX_SPRITES });
         }
         let mut records = Vec::with_capacity(sprites.len() * SPRITE_WORDS);
+        let mut record_count = 0u32;
         let mut work = 0u64;
         for (index, sprite) in sprites.iter().enumerate() {
             validate_sprite(index, sprite, source.size() / 4)?;
@@ -287,24 +288,8 @@ impl SpriteStampPass {
                     limit: MAX_SPRITE_WORK,
                 });
             }
-            let (kind, key, palette) = match sprite.mode {
-                SpriteMode::Opaque => (0, 0, 0),
-                SpriteMode::ColourKey(k) => (1, k, 0),
-                SpriteMode::Palette { key, first } => (2, key.map_or(256, u32::from), first),
-            };
-            records.extend_from_slice(&[
-                sprite.first,
-                sprite.stride,
-                kind,
-                key,
-                palette,
-                x0,
-                y0,
-                x1,
-                y1,
-                sx,
-                sy,
-            ]);
+            records.extend_from_slice(&sprite_record(sprite, (x0, y0, x1, y1, sx, sy)));
+            record_count += 1;
         }
         if records.is_empty() {
             return Ok(());
@@ -312,12 +297,7 @@ impl SpriteStampPass {
         let params = storage_words(
             device,
             "integer 2d sprite records",
-            &[
-                extent[0],
-                extent[1],
-                u32::try_from(records.len() / SPRITE_WORDS).expect("sprite count fits u32"),
-                0,
-            ],
+            &[extent[0], extent[1], record_count, 0],
             &records,
         );
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -342,6 +322,28 @@ impl SpriteStampPass {
         );
         Ok(())
     }
+}
+
+fn sprite_record(sprite: &Sprite, visible: (u32, u32, u32, u32, u32, u32)) -> [u32; SPRITE_WORDS] {
+    let (kind, key, palette) = match sprite.mode {
+        SpriteMode::Opaque => (0, 0, 0),
+        SpriteMode::ColourKey(key) => (1, key, 0),
+        SpriteMode::Palette { key, first } => (2, key.map_or(256, u32::from), first),
+    };
+    let (x0, y0, x1, y1, sx, sy) = visible;
+    [
+        sprite.first,
+        sprite.stride,
+        kind,
+        key,
+        palette,
+        x0,
+        y0,
+        x1,
+        y1,
+        sx,
+        sy,
+    ]
 }
 
 fn validate_buffers(
@@ -420,26 +422,26 @@ fn validate_sprite(index: usize, s: &Sprite, words: u64) -> Result<(), Integer2d
 }
 
 fn visible(s: &Sprite, extent: [u32; 2]) -> Option<(u32, u32, u32, u32, u32, u32)> {
-    let left = i64::from(s.origin[0]).max(i64::from(s.clip[0])).max(0);
-    let top = i64::from(s.origin[1]).max(i64::from(s.clip[1])).max(0);
-    let right = (i64::from(s.origin[0]) + i64::from(s.size[0]))
-        .min(i64::from(s.clip[2]))
-        .min(i64::from(extent[0]));
-    let bottom = (i64::from(s.origin[1]) + i64::from(s.size[1]))
-        .min(i64::from(s.clip[3]))
-        .min(i64::from(extent[1]));
-    if right <= left || bottom <= top {
+    let start = |axis: usize| s.origin[axis].max(s.clip[axis]).max(0);
+    // Saturation only moves an edge that the extent or an empty result already covers.
+    let end = |axis: usize| {
+        s.size[axis]
+            .saturating_add_signed(s.origin[axis])
+            .min(s.clip[axis + 2].max(0).unsigned_abs())
+            .min(extent[axis])
+    };
+    let (left, top) = (start(0), start(1));
+    let (x0, y0, x1, y1) = (left.unsigned_abs(), top.unsigned_abs(), end(0), end(1));
+    if x1 <= x0 || y1 <= y0 {
         return None;
     }
-    // Edges lie inside the extent and offsets inside the sprite, both u32.
-    let word = |value: i64| u32::try_from(value).expect("visible bounds fit u32");
     Some((
-        word(left),
-        word(top),
-        word(right),
-        word(bottom),
-        word(left - i64::from(s.origin[0])),
-        word(top - i64::from(s.origin[1])),
+        x0,
+        y0,
+        x1,
+        y1,
+        left.abs_diff(s.origin[0]),
+        top.abs_diff(s.origin[1]),
     ))
 }
 
@@ -482,36 +484,7 @@ impl LayerCompositePass {
         layers: &[Layer],
         flip: bool,
     ) -> Result<(), Integer2dError> {
-        let extent = [destination.width(), destination.height()];
-        if extent.contains(&0) {
-            return Err(Integer2dError::EmptyExtent { extent });
-        }
-        let limit = device.limits().max_texture_dimension_2d;
-        if extent[0] > limit || extent[1] > limit {
-            return Err(Integer2dError::ExtentLimit { extent, limit });
-        }
-        if destination.format() != wgpu::TextureFormat::Rgba8Unorm {
-            return Err(Integer2dError::DestinationFormat {
-                actual: destination.format(),
-            });
-        }
-        if !destination
-            .usage()
-            .contains(wgpu::TextureUsages::STORAGE_BINDING)
-        {
-            return Err(Integer2dError::DestinationTextureUsage);
-        }
-        let dispatch_limit = device.limits().max_compute_workgroups_per_dimension;
-        let groups = extent[0]
-            .div_ceil(WORKGROUP)
-            .max(extent[1].div_ceil(WORKGROUP));
-        if groups > dispatch_limit {
-            return Err(Integer2dError::DispatchLimit {
-                extent,
-                groups,
-                limit: dispatch_limit,
-            });
-        }
+        let extent = validate_destination(device, destination)?;
         if !pixels.usage().contains(wgpu::BufferUsages::STORAGE) {
             return Err(Integer2dError::PixelUsage);
         }
@@ -533,7 +506,8 @@ impl LayerCompositePass {
         let header = [
             extent[0],
             extent[1],
-            u32::try_from(layers.len()).expect("layer count fits u32"),
+            u32::try_from(layers.len())
+                .map_err(|_| Integer2dError::TooManyLayers { limit: MAX_LAYERS })?,
             u32::from(flip),
         ];
         let params = storage_words(device, "integer 2d layer records", &header, &records);
@@ -563,6 +537,43 @@ impl LayerCompositePass {
         );
         Ok(())
     }
+}
+
+fn validate_destination(
+    device: &wgpu::Device,
+    destination: &wgpu::Texture,
+) -> Result<[u32; 2], Integer2dError> {
+    let extent = [destination.width(), destination.height()];
+    if extent.contains(&0) {
+        return Err(Integer2dError::EmptyExtent { extent });
+    }
+    let limit = device.limits().max_texture_dimension_2d;
+    if extent[0] > limit || extent[1] > limit {
+        return Err(Integer2dError::ExtentLimit { extent, limit });
+    }
+    if destination.format() != wgpu::TextureFormat::Rgba8Unorm {
+        return Err(Integer2dError::DestinationFormat {
+            actual: destination.format(),
+        });
+    }
+    if !destination
+        .usage()
+        .contains(wgpu::TextureUsages::STORAGE_BINDING)
+    {
+        return Err(Integer2dError::DestinationTextureUsage);
+    }
+    let limit = device.limits().max_compute_workgroups_per_dimension;
+    let groups = extent[0]
+        .div_ceil(WORKGROUP)
+        .max(extent[1].div_ceil(WORKGROUP));
+    if groups > limit {
+        return Err(Integer2dError::DispatchLimit {
+            extent,
+            groups,
+            limit,
+        });
+    }
+    Ok(extent)
 }
 
 fn validate_layers(layers: &[Layer], words: u64) -> Result<(), Integer2dError> {

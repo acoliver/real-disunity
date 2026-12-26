@@ -32,13 +32,11 @@ impl Session<'_> {
         &mut self,
         result: Result<Option<FrameOutput>, ViewerError>,
     ) -> Result<Option<FrameOutput>, ViewerError> {
-        use worldrunner_render_gpu::configuration::ConfigurationError;
-
         match (self.host.refused_settings.take(), result) {
-            (
-                Some(refused),
-                Err(ViewerError::Configuration(ConfigurationError::Budget { required, budget })),
-            ) => {
+            (Some(refused), Err(error)) => {
+                let Some((required, available)) = error.capacity_refusal() else {
+                    return Err(error);
+                };
                 // No frame was submitted. Let the next tick offer a replacement rather than
                 // retrying the discarded update or counting the previous image as new.
                 self.pending = false;
@@ -48,7 +46,7 @@ impl Session<'_> {
                 let delivered = self.notify(&RetainedEvent::SettingsRefused {
                     generation,
                     required,
-                    budget,
+                    available,
                 });
                 self.host.refusal_shown = None;
                 delivered.map_err(ViewerError::Driver)?;

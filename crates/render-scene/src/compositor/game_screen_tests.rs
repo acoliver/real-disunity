@@ -204,6 +204,7 @@ fn output_texture(device: &wgpu::Device) -> wgpu::Texture {
 fn pixels(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
     Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([SIZE, SIZE], texture.format(), 1),
         1 << 20,
     )

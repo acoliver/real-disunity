@@ -406,7 +406,12 @@ impl StockRaster {
                 )?;
             }
         }
-        Ok(())
+        super::leases::hold_staged(
+            encoder,
+            self.programs
+                .iter()
+                .filter_map(super::operations::ProgramEntry::staged),
+        )
     }
 
     pub(crate) fn encode_program(

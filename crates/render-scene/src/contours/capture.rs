@@ -19,7 +19,7 @@ pub(crate) fn encode(
     device: &wgpu::Device,
     encoder: &mut wgpu::CommandEncoder,
     source: &wgpu::Texture,
-) -> Result<wgpu::Texture, FrameError> {
+) -> Result<worldrunner_render_gpu::census::Tracked<wgpu::Texture>, FrameError> {
     let width = source
         .width()
         .checked_mul(source.sample_count())
@@ -28,20 +28,37 @@ pub(crate) fn encode(
             feature: "contour capture",
             reason: "sample-lane width exceeds device limits".into(),
         })?;
-    let target = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("contour ID sample capture"),
-        size: wgpu::Extent3d {
-            width,
-            height: source.height(),
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: super::FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-    });
+    let publication = worldrunner_render_gpu::submission::Publications::for_encoder(encoder)
+        .map_err(|error| FrameError::FeaturePreparation {
+            feature: "contour capture",
+            reason: error.to_string(),
+        })?;
+    let target = publication
+        .authority()
+        .census()
+        .create_texture(
+            device,
+            "contour ID sample capture",
+            worldrunner_render_gpu::census::ResourceClass::RenderTarget,
+            &wgpu::TextureDescriptor {
+                label: Some("contour ID sample capture"),
+                size: wgpu::Extent3d {
+                    width,
+                    height: source.height(),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: super::FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            },
+        )
+        .map_err(|error| FrameError::FeaturePreparation {
+            feature: "contour capture",
+            reason: error.to_string(),
+        })?;
     let (pipeline, group) = pipeline(device, source);
     fullscreen_pass(
         encoder,
@@ -133,4 +150,44 @@ fn contour_capture_shaders_validate_single_and_multisampled_uint_loads() {
         .validate(&module)
         .unwrap();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn contour_capture_target_counts_while_it_lives() {
+    use worldrunner_render_gpu::census::{ResourceClass, texture_bytes};
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = crate::device::GpuContext::shared_for_test().unwrap();
+    let census = context.submission().census().clone();
+    let before = census.snapshot();
+    let device = context.device();
+    let source = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("contour capture source"),
+        size: wgpu::Extent3d {
+            width: 8,
+            height: 4,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 4,
+        dimension: wgpu::TextureDimension::D2,
+        format: super::FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    });
+    let mut encoder = context.submission().begin(device).unwrap();
+    let target = encode(device, &mut encoder, &source).unwrap();
+    let snapshot = census.snapshot();
+    assert_eq!(
+        snapshot.get(ResourceClass::RenderTarget) - before.get(ResourceClass::RenderTarget),
+        texture_bytes(&target),
+        "the capture target counts as a render target"
+    );
+    assert!(snapshot.owners().contains(&(
+        "contour ID sample capture".to_owned(),
+        texture_bytes(&target)
+    )));
+    drop(target);
+    drop(encoder);
+    assert_eq!(census.snapshot(), before);
 }

@@ -38,7 +38,7 @@ worldrunner-world-simulation = { path = "../world-simulation" }
 [dev-dependencies]
 allocation-counter = "0.8.1"
 wgpu = { workspace = true, features = ["noop"] }
-worldrunner-disunity-ffi = { path = "../disunity-ffi" }
+worldrunner-disunity-ffi = { path = "../disunity-ffi", features = ["test-support"] }
 worldrunner-render-gpu = { path = "../render-gpu", features = ["test-support"] }
 worldrunner-render-post = { path = "../render-post", features = ["test-support"] }
 worldrunner-render-program = { path = "../render-program", features = ["unity", "test-support"] }

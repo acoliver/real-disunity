@@ -51,7 +51,11 @@ fn allocate_hdr(request: &HdrRequest<'_>) -> Result<HdrSetup, PostError> {
         f64::from(effects.grading().exposure_micro) / 1_000_000.0
     });
     let factory = ToneMapOutput::new(request.output_format, exposure, request.tone_map)?
-        .with_effects(request.context.device(), post)?;
+        .with_effects(
+            request.context.device(),
+            request.context.submission().census(),
+            post,
+        )?;
     let ssao_requested = request.effects.and_then(|effects| effects.ssao()).copied();
     let ssr_requested = request.effects.and_then(|effects| effects.ssr()).copied();
     let metadata = depth_reuse::prepass_metadata(
@@ -100,6 +104,7 @@ fn construct_renderer(
     let mut renderer = FrameRenderer::assemble(
         device,
         Assembly {
+            census: request.context.submission().census().clone(),
             contour_format: request
                 .context
                 .adapter()

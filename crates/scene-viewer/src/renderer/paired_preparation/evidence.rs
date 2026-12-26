@@ -7,8 +7,8 @@ impl<P, T> Evidence<P, T> {
     pub fn join<B: Eq>(
         pre: P,
         terminal: T,
-        pre_buffer: impl FnOnce(&P) -> &B,
-        terminal_buffer: impl FnOnce(&T) -> &B,
+        pre_buffer: impl FnOnce(&P) -> B,
+        terminal_buffer: impl FnOnce(&T) -> B,
     ) -> Option<Self> {
         (pre_buffer(&pre) != terminal_buffer(&terminal)).then_some(Self { pre, terminal })
     }
@@ -53,7 +53,7 @@ fn publish(
 ) -> Result<u32, &'static str> {
     let provisional = pre
         .zip(terminal)
-        .and_then(|(pre, terminal)| Evidence::join(pre, terminal, |pre| pre, |term| term));
+        .and_then(|(pre, terminal)| Evidence::join(pre, terminal, |pre| *pre, |term| *term));
     let mut evidence = None;
     let result = finish(prepared, provisional, &mut evidence, "missing pair");
     *published = evidence.map(|pair| (pair.pre, Some(pair.terminal)));

@@ -3,12 +3,13 @@
 use crate::{FrameConfig, HdrPostSettings};
 use worldrunner_render_gpu::configuration::AllocationSet;
 
-/// Worst-case reservation for three dynamically active contour slots. The display input is
-/// created at the frame's output extent by `CopyOutput::build_contours`; the remaining buffers
-/// are per slot. No resources are allocated here; inactive slots retain none of this storage.
-pub fn contour_allocations(config: FrameConfig) -> AllocationSet {
+/// Worst-case reservation for three dynamically active contour slots. The scene compositor builds
+/// contours through `ToneMapOutput`, whose tone pass writes the display input on the post grid
+/// (`HdrPostSettings::post_extent`); the remaining buffers are per slot. No resources are
+/// allocated here; inactive slots retain none of this storage.
+pub fn contour_allocations(config: FrameConfig, settings: HdrPostSettings) -> AllocationSet {
     let mut set = AllocationSet::default();
-    let [w, h] = config.output_extent();
+    let [w, h] = settings.post_extent(config);
     set.texture(
         "contour display input",
         [w, h, 1],
@@ -20,7 +21,7 @@ pub fn contour_allocations(config: FrameConfig) -> AllocationSet {
     set.buffer("contour frame", 32, 3);
     set.buffer("contour frame staging", 32, 3);
     set.buffer("fixed contour output exposure binding", 16, 3);
-    set
+    set.counted_at_creation()
 }
 
 pub fn target_allocations(config: FrameConfig, velocity: bool) -> AllocationSet {
@@ -52,7 +53,7 @@ pub fn target_allocations(config: FrameConfig, velocity: bool) -> AllocationSet 
             1,
         );
     }
-    set
+    set.counted_at_creation()
 }
 pub fn post_allocations(config: FrameConfig, settings: HdrPostSettings) -> AllocationSet {
     let mut set = AllocationSet::default();
@@ -99,7 +100,7 @@ pub fn post_allocations(config: FrameConfig, settings: HdrPostSettings) -> Alloc
             3,
         );
     }
-    set
+    set.counted_at_creation()
 }
 
 /// The SMAA lookups and intermediates, which each slot's stage set makes for itself.
@@ -417,7 +418,7 @@ pub fn timing_allocations() -> AllocationSet {
     set.shared_buffer("timestamp resolve", crate::timing::BUFFER_BYTES, slots);
     set.shared_buffer("timestamp readback", crate::timing::BUFFER_BYTES, slots);
     set.buffer("timestamp submission marker", wgpu::MAP_ALIGNMENT, slots);
-    set
+    set.counted_at_creation()
 }
 
 pub fn exposure_allocations() -> AllocationSet {
@@ -425,7 +426,7 @@ pub fn exposure_allocations() -> AllocationSet {
     set.shared_buffer("exposure carry", 16, 1);
     set.shared_buffer("slot exposure", 16, 3);
     set.shared_buffer("slot exposure step", 16, 3);
-    set
+    set.counted_at_creation()
 }
 
 #[cfg(test)]

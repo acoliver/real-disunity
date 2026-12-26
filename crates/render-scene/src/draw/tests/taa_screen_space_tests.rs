@@ -195,6 +195,7 @@ fn render(
     let view = output.create_view(&TextureViewDescriptor::default());
     let mut readback = Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([TARGET, TARGET], COLOR_FORMAT, 1),
         1 << 20,
     )

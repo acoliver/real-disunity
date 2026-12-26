@@ -296,6 +296,8 @@ fn a_changed_renderer_block_is_walked_again_and_its_new_texture_is_named() {
         .set(texture("_Changed", TextureRef::Asset(91)))
         .unwrap();
     second.renderers.make_mut()[0].property_block = Some(properties);
+    second.renderer_revisions.make_mut()[0] += 1;
+    second.renderer_content_revisions.make_mut()[0] += 1;
     let mut sections = SectionReferences::default();
 
     let before = walked(&mut sections, &first);

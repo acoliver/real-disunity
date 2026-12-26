@@ -309,6 +309,7 @@ fn submit(device: &wgpu::Device, authority: &SubmissionAuthority, scene: &Scene)
     execute(device, authority, &scene.registry, &scene.operations);
     Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([SIZE, SIZE], wgpu::TextureFormat::Rgba8Unorm, 1),
         1 << 16,
     )

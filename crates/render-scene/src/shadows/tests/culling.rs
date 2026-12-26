@@ -305,3 +305,55 @@ fn gpu_masked_casters_keep_identical_cascade_depth_texels() {
         cascade_depth(&context, &source, true),
     );
 }
+
+#[test]
+fn gpu_cascade_culling_parameters_stay_one_buffer_a_cascade_across_dispatches() {
+    const PARAMETERS: &str = "cascade culling parameters";
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let census = context.submission().census().clone();
+    let source = scene(&[[0, 0, 1_000], [1_500, 0, 1_000]], 600_000, None);
+    let mut renderer = shadowed(&context, &source, settings()).unwrap();
+    renderer.scene_mut().set_indirect_draws_for_test(true);
+    crate::draw::SceneGpu::set_cascade_culling_for_test(true);
+    let caster = renderer.scene_mut().instance_handles().nth(1).unwrap();
+    let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    let observed: Vec<_> = [true, false, true]
+        .map(|visible| {
+            renderer
+                .scene_mut()
+                .set_instance_visible(caster, visible)
+                .unwrap();
+            render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
+            (
+                crate::frame_hold::owned(&census, PARAMETERS),
+                renderer.scene_mut().cascade_cull_dispatches_for_test(1),
+            )
+        })
+        .into();
+    // The fixture has one cascade, so one 80 byte uniform serves every dispatch.
+    assert_eq!(observed, [(80, 1), (80, 2), (80, 3)]);
+    drop(renderer);
+    assert_eq!(crate::frame_hold::owned(&census, PARAMETERS), 0);
+}
+
+#[test]
+fn gpu_cascade_whose_culling_parameters_are_refused_draws_its_casters_unculled() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let source = scene(&[[0, 0, 1_000], [1_500, 0, 1_000]], 600_000, None);
+    let mut renderer = shadowed(&context, &source, settings()).unwrap();
+    renderer.scene_mut().set_indirect_draws_for_test(true);
+    crate::draw::SceneGpu::set_cascade_culling_for_test(true);
+    renderer.scene_mut().refuse_cull_parameters_for_test();
+    let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
+    assert_eq!(renderer.scene_mut().cascade_cull_dispatches_for_test(1), 0);
+    let refused = refresh::depth_layers(&context, &renderer);
+    assert!(
+        refused == cascade_depth(&context, &source, false),
+        "the casters of the refused cascade are missing or wrong in its depth"
+    );
+}

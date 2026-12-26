@@ -46,6 +46,20 @@ impl Cache {
         self.adapter.epoch += 1;
         self.adapter
             .stamp(&named.into_iter().collect(), &BTreeSet::new());
+        self.release_unnamed_mesh_versions();
+    }
+
+    fn stamp_without_release(&mut self, named: impl IntoIterator<Item = u64>) {
+        self.adapter.epoch += 1;
+        self.adapter
+            .stamp(&named.into_iter().collect(), &BTreeSet::new());
+    }
+
+    fn release_unnamed_mesh_versions(&mut self) {
+        self.adapter.release_unnamed_mesh_versions(&mut Gpu {
+            state: &mut self.state,
+            runtime: &mut self.runtime,
+        });
     }
 
     fn note(&mut self, id: u64, generation: u64, upload: MeshUpload) {
@@ -85,6 +99,74 @@ impl Cache {
             .by_component
             .get(&component)
             .copied()
+    }
+}
+
+#[test]
+fn unnamed_mesh_version_is_released_without_eviction_history() {
+    let mut cache = Cache::new();
+    let version = 7;
+    cache.stamp([version]);
+    cache.hold(version, 1);
+    cache.stamp([]);
+
+    assert_eq!(
+        cache
+            .state
+            .release_mesh(&mut cache.runtime, ids::mesh(version)),
+        None
+    );
+    assert!(!cache.adapter.residency.meshes.contains_key(&version));
+    assert_eq!(cache.adapter.residency.evicted_meshes.len(), 0);
+}
+
+#[test]
+fn unnamed_ordinary_mesh_stays_resident() {
+    let mut cache = Cache::new();
+    let ordinary = 1 << 41;
+    cache.stamp([ordinary]);
+    cache.hold(ordinary, 1);
+    cache.stamp([]);
+
+    assert!(cache.adapter.residency.meshes.contains_key(&ordinary));
+    assert!(
+        cache
+            .state
+            .release_mesh(&mut cache.runtime, ids::mesh(ordinary))
+            .is_some()
+    );
+}
+
+#[test]
+fn reclaim_tracks_ordinary_meshes_but_not_mesh_versions() {
+    let mut cache = Cache::new();
+    let version = 8;
+    let ordinary = 1 << 41;
+    cache.stamp([version, ordinary]);
+    cache.hold(version, 1);
+    cache.hold(ordinary, 1);
+    cache.stamp_without_release([]);
+    assert!(cache.adapter.residency.meshes.contains_key(&version));
+    assert!(cache.adapter.residency.meshes.contains_key(&ordinary));
+
+    let needed = cache.runtime.budget().0;
+    cache
+        .adapter
+        .make_room_for(&mut cache.state, &mut cache.runtime, needed, Settling::Wait);
+    assert!(!cache.adapter.residency.meshes.contains_key(&version));
+    assert!(!cache.adapter.residency.meshes.contains_key(&ordinary));
+    assert_eq!(cache.adapter.residency.evicted_meshes.len(), 1);
+    assert_eq!(cache.adapter.residency.evicted_meshes.take(version), None);
+}
+
+#[test]
+fn new_version_per_frame_does_not_accumulate_resident_meshes() {
+    let mut cache = Cache::new();
+    for version in 1..65 {
+        cache.stamp([version]);
+        cache.hold(version, 1);
+        cache.stamp([]);
+        assert_eq!(cache.adapter.residency.meshes.len(), 0);
     }
 }
 

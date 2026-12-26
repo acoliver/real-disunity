@@ -234,6 +234,7 @@ fn raw_hdr(renderer: &Renderer) -> Vec<u8> {
     let texture = renderer.presentation.scheduler.targets().texture();
     let mut readback = worldrunner_render_post::Readback::new(
         renderer.context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         worldrunner_render_post::FrameConfig::new(
             [texture.width(), texture.height()],
             texture.format(),

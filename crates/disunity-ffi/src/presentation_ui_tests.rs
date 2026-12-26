@@ -127,6 +127,7 @@ fn triangle_copy_out(depth_test: bool) {
         sorting_layer: 2,
         sorting_order: 3,
         hierarchy_order: 4,
+        pop_of: None,
         clip_rect: [5, 6, 7, 8],
     };
     crate::lock_store()
@@ -236,6 +237,7 @@ fn snapshot_draw(order: i32, hierarchy: usize) -> UiDraw {
         sorting_layer: 0,
         sorting_order: order,
         hierarchy_order: hierarchy,
+        pop_of: None,
         clip_rect: [0, 0, 64, 64],
     }
 }

@@ -142,7 +142,10 @@ fn input_callback_error_is_available_without_a_redraw() {
 
 #[test]
 fn refused_settings_report_once_without_submitting_or_stalling_the_next_tick() {
-    use worldrunner_render_gpu::configuration::ConfigurationError;
+    use worldrunner_render_gpu::{
+        census::{MemoryRefusal, ResourceClass},
+        configuration::ConfigurationError,
+    };
 
     let events = Rc::new(RefCell::new(Vec::new()));
     let mut driver = Consumer(events.clone());
@@ -151,10 +154,13 @@ fn refused_settings_report_once_without_submitting_or_stalling_the_next_tick() {
     let mut session = Session::new(host, &mut driver);
     session.tick().unwrap();
     let refused = || {
-        ViewerError::Configuration(ConfigurationError::Budget {
-            required: 269_247_480,
-            budget: 268_615_936,
-        })
+        ViewerError::Configuration(ConfigurationError::Memory(MemoryRefusal {
+            owner: "settings test".into(),
+            class: ResourceClass::RenderTarget,
+            bytes: 269_247_480,
+            free: 268_615_936,
+            cause: None,
+        }))
     };
     session.host.refused_settings = Some(RefusedSettings::of(&session.host, 7));
     assert!(session.frame_output(Err(refused())).unwrap().is_none());
@@ -166,10 +172,7 @@ fn refused_settings_report_once_without_submitting_or_stalling_the_next_tick() {
     assert!(session.pending);
     assert!(matches!(
         session.frame_output(Err(refused())),
-        Err(ViewerError::Configuration(ConfigurationError::Budget {
-            required: 269_247_480,
-            budget: 268_615_936,
-        }))
+        Err(ViewerError::Configuration(ConfigurationError::Memory(_)))
     ));
     assert!(matches!(
         session.frame_output(Ok(Some(FrameOutput::Offscreen))),
@@ -180,7 +183,7 @@ fn refused_settings_report_once_without_submitting_or_stalling_the_next_tick() {
         [RetainedEvent::SettingsRefused {
             generation: 7,
             required: 269_247_480,
-            budget: 268_615_936,
+            available: 268_615_936,
         }]
     );
 }

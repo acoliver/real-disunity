@@ -17,6 +17,7 @@ impl Resident {
     }
 }
 
+/// Reserves edit resources against the presentation budget only. Upload admission checks device capacity.
 pub(super) fn admit(
     context: &GpuContext,
     presentation: &mut Presentation,
@@ -33,7 +34,7 @@ pub(super) fn admit(
     }
     Ok(presentation
         .scheduler
-        .reserve_resources(context, edit.allocations(), None)?)
+        .reserve_resources_within_budget(context, edit.allocations())?)
 }
 
 /// Uploads an edit after its storage has been admitted. Admission may be retried before this call,
@@ -46,35 +47,25 @@ pub(super) fn publish_admitted(
     update: &RetainedUpdate,
     reservation: ResourceReservations,
 ) -> Result<Vec<Arc<AllocationReservation>>, ViewerError> {
-    let Some(edit) = pending.as_ref() else {
-        return Err(ViewerError::Driver(
-            "admitted resource edit is missing".into(),
-        ));
-    };
-    if !context
-        .device()
-        .features()
-        .contains(edit.required_features())
-    {
-        return Err(ViewerError::UnsupportedScene(
-            "streamed textures require unavailable device features",
-        ));
-    }
-    let edit = pending.take().expect("checked pending resource edit");
+    let edit = pending.as_ref().expect("admitted resource edit");
     let (gpu, pipelines) = resident.scene_and_pipelines_mut();
     let (device, authority) = (context.device(), context.submission());
-    match (edit, update) {
+    let replaced = match (edit, update) {
         (PreparedEdit::Append(prepared), RetainedUpdate::AppendResources(source)) => {
             gpu.append_prepared(device, authority, pipelines, prepared, source)?;
             gpu.retain_append_reservation(reservation);
-            Ok(Vec::new())
+            Vec::new()
         }
         (PreparedEdit::Replace(replacements), RetainedUpdate::ReplaceResources(_)) => {
-            gpu.replace_resources_prepared(device, authority, pipelines, &replacements)?;
-            Ok(gpu.exchange_replaced_reservations(&replacements, reservation))
+            gpu.replace_resources_prepared(device, authority, pipelines, replacements)?;
+            gpu.exchange_replaced_reservations(replacements, reservation)
         }
-        _ => Err(ViewerError::Driver(
-            "a prepared resource edit lost its update".into(),
-        )),
-    }
+        _ => {
+            return Err(ViewerError::Driver(
+                "a prepared resource edit lost its update".into(),
+            ));
+        }
+    };
+    *pending = None;
+    Ok(replaced)
 }

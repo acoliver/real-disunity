@@ -368,9 +368,9 @@ impl Game {
         }
         Ok(DrawInputs {
             imports: vec![
-                engine.placeholder(semantic("lent.white"), EnginePlaceholder::White),
-                engine.placeholder(semantic("lent.black"), EnginePlaceholder::Black),
-                engine.placeholder(semantic("lent.flat_normal"), EnginePlaceholder::FlatNormal),
+                engine.placeholder(semantic("lent.white"), EnginePlaceholder::White)?,
+                engine.placeholder(semantic("lent.black"), EnginePlaceholder::Black)?,
+                engine.placeholder(semantic("lent.flat_normal"), EnginePlaceholder::FlatNormal)?,
                 brdf,
                 parts
                     .resources
@@ -381,16 +381,16 @@ impl Game {
         })
     }
 
-    fn zeros_inputs(&self) -> DrawInputs {
+    fn zeros_inputs(&self) -> Result<DrawInputs, FrameError> {
         let engine = &self.0.engine;
         let imports = vec![
-            engine.placeholder(semantic("lent.zero_half"), EnginePlaceholder::ZeroR16Float),
-            engine.placeholder(semantic("lent.zero_mask"), EnginePlaceholder::ZeroR8),
-            engine.placeholder(semantic("lent.zero_pair"), EnginePlaceholder::ZeroRg8),
+            engine.placeholder(semantic("lent.zero_half"), EnginePlaceholder::ZeroR16Float)?,
+            engine.placeholder(semantic("lent.zero_mask"), EnginePlaceholder::ZeroR8)?,
+            engine.placeholder(semantic("lent.zero_pair"), EnginePlaceholder::ZeroRg8)?,
             engine.placeholder(
                 semantic("lent.zero_volume"),
                 EnginePlaceholder::ZeroRg8Volume,
-            ),
+            )?,
         ];
         let textures = imports.iter().map(|import| match &import.resource {
             ImportedResource::Texture(texture) => texture.texture.clone(),
@@ -398,11 +398,11 @@ impl Game {
         });
         let textures: [wgpu::Texture; 4] = textures.collect::<Vec<_>>().try_into().unwrap();
         KEPT.with_borrow_mut(|kept| kept.zeros.push(textures));
-        DrawInputs {
+        Ok(DrawInputs {
             imports,
             vertex_inputs: Vec::new(),
             geometry: EngineConstants::fullscreen_triangle(),
-        }
+        })
     }
 
     fn record_water(&self) -> Result<(), FrameError> {
@@ -481,7 +481,7 @@ impl PreparedFeature for Game {
         let inputs = match self.0.scenario {
             Scenario::Mesh | Scenario::Chunk => self.mesh_inputs()?,
             Scenario::Constants => self.constants_inputs(context)?,
-            Scenario::Zeros => self.zeros_inputs(),
+            Scenario::Zeros => self.zeros_inputs()?,
             Scenario::Water => return self.record_water(),
         };
         let draw = self.prepare_draw(context, &inputs)?;

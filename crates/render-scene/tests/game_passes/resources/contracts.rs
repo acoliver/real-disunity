@@ -9,6 +9,7 @@ use super::{
 };
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use worldrunner_render_gpu::census::ResourceClass;
 use worldrunner_render_plan::TextureHandle;
 use worldrunner_render_scene::{
     compositor::{
@@ -304,14 +305,22 @@ fn a_texture_the_device_cannot_create_is_refused_by_name_rather_than_by_a_wgpu_p
 }
 
 #[test]
-fn a_texture_of_any_byte_count_is_declared_and_held_in_the_runtimes_ledger() {
+fn a_texture_of_any_byte_count_is_declared_and_counted_once_by_the_census() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     KEPT.with_borrow_mut(Vec::clear);
     let _clear = ClearKept;
     let (mut rig, _inventory, _controls, _seen) = single_game();
     rig.render().unwrap();
     let resources = first_resources();
-    let held = (resources.bytes(), resources.runtime().live_bytes());
+    let counted = || {
+        let census = resources.authority().census().snapshot();
+        (
+            resources.bytes(),
+            census.get(ResourceClass::Texture),
+            resources.runtime().live_bytes(),
+        )
+    };
+    let held = counted();
     // Three one-byte texels: no buffer rule (a multiple of four bytes) applies to a texture.
     let declared = resources.declare_texture(&GameTextureDeclaration {
         label: "ledger.odd",
@@ -323,9 +332,9 @@ fn a_texture_of_any_byte_count_is_declared_and_held_in_the_runtimes_ledger() {
     });
     assert!(declared.is_ok(), "{declared:?}");
     assert_eq!(
-        (resources.bytes(), resources.runtime().live_bytes()),
-        (held.0 + 3, held.1 + 3),
-        "the store and the runtime's ledger both count the three bytes"
+        counted(),
+        (held.0 + 3, held.1 + 3, held.2),
+        "the store and the census count the three bytes, the runtime's ledger does not"
     );
 }
 

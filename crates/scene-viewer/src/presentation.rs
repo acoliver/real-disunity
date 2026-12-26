@@ -34,19 +34,26 @@ use crate::ViewerError;
 pub(crate) mod planning;
 mod setup;
 
-#[cfg(test)]
-use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_post::{AttachmentView, FrameConfig, ResourceRef};
 use worldrunner_render_scene::Viewport;
 use worldrunner_render_scene::compositor::{ConfiguredFrameRenderer, RendererConfiguration};
 
 #[derive(Clone)]
 pub(crate) struct PresentationPolicy {
-    pub budget: crate::PresentationBudgetPolicy,
     pub recipes: bool,
+    pub presentation_cap_bytes: Option<u64>,
     pub capture_pool: crate::CapturePoolPolicy,
     pub receiver_gradients: worldrunner_render_scene::compositor::ReceiverGradientReservation,
     pub game: crate::GameRendering,
+}
+
+/// The scheduler budget for a host's cap, or for the default when the host sets none.
+pub(crate) fn cap_budget(
+    cap_bytes: Option<u64>,
+) -> worldrunner_render_gpu::configuration::AllocationBudget {
+    worldrunner_render_gpu::configuration::AllocationBudget(
+        cap_bytes.unwrap_or(crate::DEFAULT_PRESENTATION_CAP_BYTES),
+    )
 }
 
 pub(crate) fn receiver_reservation(
@@ -82,13 +89,12 @@ impl PresentationPolicy {
         settings.game_passes = self.game.passes.clone();
         let pool = self.pool_bytes(&settings)?;
         settings.additional = planning::additional(capture_size, pool);
-        let required = settings
+        settings
             .allocations_with_route(route)?
-            .validate(limits)
-            .map_err(worldrunner_render_gpu::configuration::ConfigurationError::Invalid)?;
-        self.budget
-            .allocation_policy()
-            .resolve::<worldrunner_render_post::PostError>(required)?;
+            .validate_budget::<worldrunner_render_post::PostError>(
+                limits,
+                cap_budget(self.presentation_cap_bytes),
+            )?;
         Ok((settings, pool))
     }
 }
@@ -98,6 +104,7 @@ pub(super) const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrg
 
 pub(super) struct Presentation {
     pub scheduler: ConfiguredFrameRenderer,
+    pub cap_bytes: Option<u64>,
     pub targets: Targets,
     scale: Option<worldrunner_render_plan::post::RenderScale>,
     capture_size: Viewport,
@@ -186,12 +193,13 @@ impl Presentation {
         let scheduler = ConfiguredFrameRenderer::new_with_route(
             context,
             plan.settings,
-            policy.budget.allocation_policy(),
+            cap_budget(policy.presentation_cap_bytes),
             route,
         )?;
         let targets = Targets::new(context.device(), &scheduler, size);
         Ok(Self {
             scheduler,
+            cap_bytes: policy.presentation_cap_bytes,
             targets,
             scale: plan.scale,
             capture_size: plan.capture_size,
@@ -223,17 +231,16 @@ impl Presentation {
         &mut self,
         context: &worldrunner_render_scene::device::GpuContext,
         prepared: &worldrunner_render_scene::draw::PreparedScene,
-        budget: Option<worldrunner_render_gpu::configuration::AllocationBudgetPolicy>,
     ) -> Result<SceneReservations, ViewerError> {
         use worldrunner_render_scene::draw::source_environment;
         let transient = self.scheduler.reserve(
             context,
             source_environment::transient_allocations(prepared.scene())?,
-            budget,
+            None,
         )?;
         let resident =
             self.scheduler
-                .reserve_resources(context, prepared.resident_allocations(), budget)?;
+                .reserve_resources(context, prepared.resident_allocations(), None)?;
         Ok(SceneReservations {
             transient,
             resident,
@@ -338,7 +345,7 @@ fn capture_allocations(size: Viewport) -> worldrunner_render_gpu::configuration:
         "capture completed images",
         u64::from(size.width) * u64::from(size.height) * 4 * 3,
     );
-    allocations
+    allocations.counted_at_creation()
 }
 
 impl Targets {

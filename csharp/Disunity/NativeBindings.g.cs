@@ -404,7 +404,8 @@ namespace Disunity.Native
         /// <summary>
         ///  Writes one material identity (0 for none); `pop` and `index` are as for the read.
         ///  `world_material` is the world material of the slot (0 for none), which the presentation draws
-        ///  a graphic with. Only main slot 0 holds one: a non-zero value for any other slot is rejected.
+        ///  a graphic or pop with. Only slot 0 of each list holds one: a non-zero value for any other
+        ///  slot is rejected.
         ///  A world material that is destroyed later is no material when the frame is prepared.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_canvas_renderer_material_write", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -479,12 +480,13 @@ namespace Disunity.Native
         [DllImport(__DllName, EntryPoint = "disunity_mesh_filter_drawn_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_mesh_filter_drawn_read(ulong world, ulong handle, ulong* output);
         /// <summary>
-        ///  Names the mesh a skinned renderer draws and the root bone that places it. `drawn_mesh` is 0 for
+        ///  Names the mesh a skinned or particle renderer draws and a skinned one's root bone. `drawn_mesh` is 0 for
         ///  none or a player mesh identity. `root_bone` is the object id of the root bone, a live object of
         ///  this world, with `root_bind_pose` the root bone's bind pose as 16 finite column-major floats.
         ///  A renderer whose skeleton is not in the world passes 0 and a null pose and is left out of
         ///  frames. A bone without a pose, or a pose without a bone, is refused. The renderer must be a
-        ///  skinned one. A rejected call changes nothing.
+        ///  skinned one or a particle one; a particle renderer names the mesh of its particles and takes no
+        ///  root bone. A rejected call changes nothing.
         ///
         ///  # Safety
         ///  `root_bind_pose` is null or readable for 16 floats.

@@ -38,7 +38,7 @@ fn receiver_inventory_reserves_only_the_configured_shadow_bias_domain() {
         let policy = PresentationPolicy {
             game: crate::GameRendering::default(),
             receiver_gradients: reservation,
-            budget: crate::PresentationBudget::default().into(),
+            presentation_cap_bytes: None,
             capture_pool: crate::CapturePoolPolicy::default(),
             recipes: false,
         };
@@ -64,13 +64,7 @@ fn receiver_inventory_reserves_only_the_configured_shadow_bias_domain() {
 }
 
 #[test]
-fn default_budget_preserves_ordinary_scene_admission() {
-    let options = crate::tests::options();
-    assert_eq!(
-        options.presentation_budget,
-        crate::PresentationBudget::default().into()
-    );
-    assert_eq!(fixed_budget(&options), 1024 * 1024 * 1024);
+fn inventory_validates_descriptor_bytes_without_a_byte_admission() {
     let mut settings =
         RendererConfiguration::new([800, 600], COLOR, worldrunner_render_post::ToneMap::Clamp);
     settings.additional = capture_allocations(Viewport {
@@ -80,39 +74,12 @@ fn default_budget_preserves_ordinary_scene_admission() {
     settings
         .additional
         .extend(recipe_allocations(256 * 1024 * 1024));
-    settings
-        .allocations()
-        .validate_budget::<std::convert::Infallible>(
-            &wgpu::Limits::default(),
-            AllocationBudget(fixed_budget(&options)),
-        )
-        .unwrap();
-}
-
-#[test]
-fn invalid_budget_fails_before_host_startup() {
-    let mut options = crate::tests::options();
-    options.presentation_budget = crate::PresentationBudget(0).into();
-    assert!(matches!(
-        crate::RetainedHost::new(crate::tests::scene(false), options),
-        Err(ViewerError::InvalidOptions(_))
-    ));
-}
-
-#[test]
-fn raised_viewer_budget_admits_above_default_inventory() {
-    let mut options = crate::tests::options();
-    let size = Viewport {
-        width: 2400,
-        height: 1600,
-    };
-    let required = expected_water_inventory(size);
-    assert!(required > fixed_budget(&options));
-    assert!(matches!(synthetic_inventory(size, &options),
-        Err(ViewerError::Configuration(ConfigurationError::Budget { required: bytes, budget }))
-            if bytes == required && budget == 1024 * 1024 * 1024));
-    options.presentation_budget = crate::PresentationBudget(2 * 1024 * 1024 * 1024).into();
-    assert_eq!(synthetic_inventory(size, &options).unwrap(), required);
+    assert!(
+        settings
+            .allocations()
+            .validate(&wgpu::Limits::default())
+            .is_ok()
+    );
 }
 
 #[test]
@@ -121,17 +88,45 @@ fn retained_recipe_reservation_fits_issue_sized_water_msaa_inventory() {
         width: 1360,
         height: 768,
     };
-    let options = crate::tests::options();
-    let reserved = synthetic_inventory(size, &options).unwrap();
+    let reserved = synthetic_inventory(size, None).unwrap();
     assert_eq!(reserved, expected_water_inventory(size));
     // Texture, capture, snapshot and recipe storage, plus layout-dependent water frames.
     assert_eq!(reserved, 707_708_496 + water_frame_storage());
     let ordinary = reserved - 256 * 1024 * 1024;
-    assert!(ordinary + reserved > fixed_budget(&options));
-    assert!(reserved < fixed_budget(&options));
+    assert!(ordinary + reserved > 1024 * 1024 * 1024);
+    assert!(reserved < 1024 * 1024 * 1024);
 }
 
-fn synthetic_inventory(size: Viewport, options: &crate::ViewerOptions) -> Result<u64, ViewerError> {
+#[test]
+fn default_cap_admits_an_ordinary_scene() {
+    let options = crate::tests::options();
+    assert_eq!(options.presentation_cap_bytes, None);
+    assert_eq!(cap_budget(None).0, 1024 * 1024 * 1024);
+    let size = Viewport {
+        width: 800,
+        height: 600,
+    };
+    assert_eq!(
+        synthetic_inventory(size, None).unwrap(),
+        expected_water_inventory(size)
+    );
+}
+
+#[test]
+fn raised_cap_admits_an_inventory_above_the_default() {
+    let size = Viewport {
+        width: 2400,
+        height: 1600,
+    };
+    let required = expected_water_inventory(size);
+    assert!(required > crate::DEFAULT_PRESENTATION_CAP_BYTES);
+    assert!(matches!(synthetic_inventory(size, None),
+        Err(ViewerError::Configuration(ConfigurationError::Budget { required: bytes, budget }))
+            if bytes == required && budget == crate::DEFAULT_PRESENTATION_CAP_BYTES));
+    assert_eq!(synthetic_inventory(size, Some(2 << 30)).unwrap(), required);
+}
+
+fn synthetic_inventory(size: Viewport, cap: Option<u64>) -> Result<u64, ViewerError> {
     let scene = crate::tests::scene(true);
     let (settings, _) = setup::configuration(
         wgpu::Features::empty(),
@@ -143,12 +138,11 @@ fn synthetic_inventory(size: Viewport, options: &crate::ViewerOptions) -> Result
         },
         scene.effects(),
     )?;
-    let startup = crate::renderer::Startup::from(options);
     let policy = PresentationPolicy {
         game: crate::GameRendering::default(),
         receiver_gradients:
             worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-        budget: startup.presentation_budget,
+        presentation_cap_bytes: cap,
         capture_pool: crate::CapturePoolPolicy::default(),
         recipes: true,
     };
@@ -189,10 +183,10 @@ fn retained_startup_and_resize_keep_recipe_reservation() {
         crate::tests::CLAMP,
         None,
         &PresentationPolicy {
+            presentation_cap_bytes: None,
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-            budget: crate::PresentationBudget(300 * 1024 * 1024).into(),
             capture_pool: crate::CapturePoolPolicy::default(),
             recipes: true,
         },
@@ -219,9 +213,11 @@ fn retained_startup_and_resize_keep_recipe_reservation() {
 }
 
 #[test]
-fn presentation_creation_and_resize_preserve_typed_budget_errors() {
+fn presentation_creation_and_resize_refuse_above_census_capacity() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let context = worldrunner_render_scene::device::GpuContext::shared_for_test().unwrap();
+    let census = context.submission().census().clone();
+    census.set_capacity(1);
     let size = Viewport {
         width: 8,
         height: 8,
@@ -230,45 +226,46 @@ fn presentation_creation_and_resize_preserve_typed_budget_errors() {
         game: crate::GameRendering::default(),
         receiver_gradients:
             worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-        budget: crate::PresentationBudget(1).into(),
+        presentation_cap_bytes: None,
         capture_pool: crate::CapturePoolPolicy::default(),
         recipes: false,
     };
-    assert!(matches!(Presentation::new(&context, COLOR, [size, size],
-        crate::tests::CLAMP, None, &policy),
-        Err(ViewerError::Configuration(ConfigurationError::Budget { required, budget: 1 }))
-            if required > 1));
+    let result = Presentation::new(
+        &context,
+        COLOR,
+        [size, size],
+        crate::tests::CLAMP,
+        None,
+        &policy,
+    );
+    assert!(
+        matches!(&result,
+            Err(ViewerError::Configuration(ConfigurationError::Memory(refusal)))
+                if refusal.bytes > 1 && refusal.free <= 1),
+        "creation was not a census refusal"
+    );
+    census.set_capacity(50_000);
     let mut presentation = Presentation::new(
         &context,
         COLOR,
         [size, size],
         crate::tests::CLAMP,
         None,
-        &PresentationPolicy {
-            game: crate::GameRendering::default(),
-            receiver_gradients:
-                worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-            budget: crate::PresentationBudget(50_000).into(),
-            capture_pool: crate::CapturePoolPolicy::default(),
-            recipes: false,
-        },
+        &policy,
     )
     .unwrap();
     let large = Viewport {
         width: 128,
         height: 128,
     };
-    assert!(matches!(presentation.resize(&context, large, large),
-        Err(ViewerError::Configuration(ConfigurationError::Budget { required, budget: 50_000 }))
-            if required > 50_000));
+    let result = presentation.resize(&context, large, large);
+    assert!(
+        matches!(&result,
+            Err(ViewerError::Configuration(ConfigurationError::Memory(refusal)))
+                if refusal.bytes > 50_000 && refusal.free <= 50_000),
+        "resize was not a census refusal"
+    );
     assert_eq!(presentation.capture_size, size);
-}
-
-fn fixed_budget(options: &crate::ViewerOptions) -> u64 {
-    let crate::PresentationBudgetPolicy::Fixed(budget) = options.presentation_budget else {
-        panic!("expected fixed presentation budget");
-    };
-    budget.0
 }
 
 /// Shadow depth fitting draws the depth and normal prepass, so an HDR frame that fits shadows

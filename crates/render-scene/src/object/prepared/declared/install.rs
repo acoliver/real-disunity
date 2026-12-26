@@ -80,7 +80,7 @@ fn build_materials(
             program,
             textures,
             frame_constants.as_ref(),
-            prepared.skin_palette(),
+            prepared.skin_palette().as_deref(),
         )?;
         materials.insert(
             id,

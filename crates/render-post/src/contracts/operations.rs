@@ -173,8 +173,6 @@ mod live_draw_tests {
     }
 }
 
-use wgpu::util::DeviceExt;
-
 use super::operation_validation::Accesses;
 
 use super::{
@@ -295,7 +293,8 @@ pub struct CompiledOperations {
     pub(super) accesses: std::sync::Arc<Vec<Accesses>>,
     pub(super) reads: Vec<ResourceUse>,
     pub(super) device: wgpu::Device,
-    pub(super) staging: std::sync::OnceLock<Vec<Option<wgpu::Buffer>>>,
+    pub(super) census: worldrunner_render_gpu::census::MemoryCensus,
+    pub(super) staging: std::sync::OnceLock<Result<Vec<Option<StagedUpload>>, ContractError>>,
     /// The packet's net effect on a stock timeline, once a stock schedule has asked for it.
     pub(super) run: std::sync::OnceLock<Option<super::run_summary::RunSummary>>,
 }
@@ -343,24 +342,28 @@ impl CompiledOperations {
     }
 
     /// Empty for upload-free packets; otherwise indexed by original operation position.
-    pub(super) fn upload_buffers(&self) -> &[Option<wgpu::Buffer>] {
+    pub(super) fn upload_buffers(&self) -> Result<&[Option<StagedUpload>], ContractError> {
         self.staging
-            .get_or_init(|| stage_uploads(&self.device, &self.operations))
+            .get_or_init(|| stage_uploads(&self.device, &self.census, &self.operations))
+            .as_ref()
+            .map(Vec::as_slice)
+            .map_err(std::clone::Clone::clone)
     }
 
     /// Stage the packet once for either authored or standalone recording.
     pub(super) fn staged_uploads(
         &self,
-    ) -> impl Iterator<Item = (*const TypedOperation, &wgpu::Buffer)> {
-        self.operations
+    ) -> Result<impl Iterator<Item = (*const TypedOperation, &StagedUpload)>, ContractError> {
+        Ok(self
+            .operations
             .iter()
-            .zip(self.upload_buffers())
+            .zip(self.upload_buffers()?)
             .filter_map(|(op, staging)| {
                 let staging = staging.as_ref()?;
                 #[cfg(test)]
                 STAGED_POINTER_ENTRIES.set(STAGED_POINTER_ENTRIES.get() + 1);
                 Some((std::ptr::from_ref(op), staging))
-            })
+            }))
     }
 
     #[cfg(test)]
@@ -410,7 +413,8 @@ impl CompiledOperations {
             #[cfg(feature = "test-support")]
             native_trace::refusal();
         })?;
-        let staging = self.upload_buffers();
+        let staging = self.upload_buffers()?;
+        super::leases::hold_staged(encoder, staging.iter().flatten())?;
         let labels = self.labels.get_or_init(|| {
             self.operations
                 .iter()
@@ -427,7 +431,10 @@ impl CompiledOperations {
             let emission = trace
                 .as_ref()
                 .and_then(|trace| trace.begin_emission(encoder));
-            let upload = staging.get(index).and_then(Option::as_ref);
+            let upload = staging
+                .get(index)
+                .and_then(Option::as_ref)
+                .map(|staged| &*staged.buffer);
             operation.encode(
                 encoder,
                 OperationEncoding {
@@ -673,35 +680,48 @@ fn timestamp_boundary(
 }
 fn stage_uploads(
     device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     operations: &[TypedOperation],
-) -> Vec<Option<wgpu::Buffer>> {
+) -> Result<Vec<Option<StagedUpload>>, super::ContractError> {
     let Some(first_upload) = operations
         .iter()
         .position(|operation| matches!(operation.work, TypedWork::Upload { .. }))
     else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    let mut staging = Vec::with_capacity(operations.len());
-    staging.resize_with(first_upload, || None);
-    staging.extend(
-        operations[first_upload..]
-            .iter()
-            .map(|op| stage_upload(device, op)),
-    );
-    staging
+    let mut buffers = Vec::with_capacity(operations.len());
+    buffers.resize_with(first_upload, || None);
+    for operation in &operations[first_upload..] {
+        buffers.push(stage_upload(device, census, operation)?);
+    }
+    Ok(buffers)
 }
 
-fn stage_upload(device: &wgpu::Device, operation: &TypedOperation) -> Option<wgpu::Buffer> {
+/// One staged upload buffer, counted in the census while the tracked owner lives.
+#[derive(Clone)]
+pub(super) struct StagedUpload {
+    pub(super) buffer: worldrunner_render_gpu::census::Tracked<wgpu::Buffer>,
+}
+
+fn stage_upload(
+    device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+    operation: &TypedOperation,
+) -> Result<Option<StagedUpload>, super::ContractError> {
     let TypedWork::Upload { bytes, .. } = &operation.work else {
-        return None;
+        return Ok(None);
     };
-    Some(
-        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    let buffer = census.create_buffer_init(
+        device,
+        "ordered upload staging",
+        worldrunner_render_gpu::census::ResourceClass::Staging,
+        &wgpu::util::BufferInitDescriptor {
             label: Some("ordered upload staging"),
             contents: bytes,
             usage: wgpu::BufferUsages::COPY_SRC,
-        }),
-    )
+        },
+    )?;
+    Ok(Some(StagedUpload { buffer }))
 }
 
 /// Records one compute dispatch under `label`, binding each checked group in order.

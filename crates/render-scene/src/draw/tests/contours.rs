@@ -215,7 +215,10 @@ impl Rig {
         &mut self,
         context: &GpuContext,
         encoder: &mut CommandEncoder,
-    ) -> (Option<Texture>, Texture) {
+    ) -> (
+        Option<worldrunner_render_gpu::census::Tracked<Texture>>,
+        Texture,
+    ) {
         let device = context.device();
         let color = AttachmentView::new(
             ResourceRef::new("scene color"),

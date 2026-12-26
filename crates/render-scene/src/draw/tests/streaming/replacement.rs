@@ -104,7 +104,7 @@ fn check_replacement(edits: &[(usize, i32)], expected: usize) {
         .filter(|(_, next)| {
             !old_buffers
                 .iter()
-                .any(|(_, old)| old.vertices == next.vertices)
+                .any(|(_, old)| old.vertices.resource() == next.vertices.resource())
         })
         .count();
     assert_eq!(changed, expected);

@@ -248,6 +248,7 @@ impl Rig {
         self.queue.submit([encoder.finish()]);
         crate::Readback::new(
             &self.device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             crate::FrameConfig::new([4, 4], wgpu::TextureFormat::Rgba8Unorm, 1),
             4096,
         )

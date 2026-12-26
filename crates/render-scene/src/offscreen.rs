@@ -13,7 +13,7 @@ pub(crate) mod scheduler;
 pub use linear::{LinearRgbaImage, Rgba16FloatImage};
 use thiserror::Error;
 use worldrunner_render_plan::RenderScene;
-use worldrunner_render_post::{FrameConfig, Readback, ReadbackError, color_texture};
+use worldrunner_render_post::{FrameConfig, Readback, ReadbackError, color_texture_with_census};
 
 use crate::device::GpuContext;
 use crate::draw::{DrawError, SceneGpu};
@@ -175,8 +175,9 @@ impl ReadbackLayout {
 /// The convenience methods use slot zero. Explicit slots retain unread captures independently.
 #[derive(Debug)]
 pub struct OffscreenTarget {
-    color: wgpu::Texture,
+    color: worldrunner_render_gpu::census::Tracked<wgpu::Texture>,
     color_view: wgpu::TextureView,
+    _depth: worldrunner_render_gpu::census::Tracked<wgpu::Texture>,
     depth_view: wgpu::TextureView,
     readback: [Readback; 3],
     layout: ReadbackLayout,
@@ -194,7 +195,12 @@ impl OffscreenTarget {
 
     /// Creates a target after checking dimensions, device limits and the default byte cap.
     pub fn new(device: &wgpu::Device, viewport: Viewport) -> Result<Self, OffscreenError> {
-        Self::with_max_readback_bytes(device, viewport, DEFAULT_MAX_READBACK_BYTES)
+        Self::with_max_readback_bytes(
+            device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            viewport,
+            DEFAULT_MAX_READBACK_BYTES,
+        )
     }
 
     /// Creates a target with an explicit per-slot padded staging byte cap, still device-bounded.
@@ -204,27 +210,36 @@ impl OffscreenTarget {
     /// abandoning it does not cancel the unread capture.
     pub fn with_max_readback_bytes(
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         viewport: Viewport,
         max_bytes: u64,
     ) -> Result<Self, OffscreenError> {
         let layout = ReadbackLayout::new(viewport, &device.limits(), max_bytes)?;
         let config = FrameConfig::new([viewport.width, viewport.height], Self::COLOR_FORMAT, 1);
-        let color = color_texture(device, "offscreen RGBA target", config.size, config.format);
+        let color = color_texture_with_census(
+            device,
+            census,
+            "offscreen RGBA target",
+            config.size,
+            config.format,
+        )?;
         let color_view = color.create_view(&wgpu::TextureViewDescriptor::default());
-        let depth_view =
-            depth_texture(device, viewport).create_view(&wgpu::TextureViewDescriptor::default());
+        let depth = depth_texture(device, census, viewport)
+            .map_err(|refusal| OffscreenError::Draw(DrawError::Memory(refusal)))?;
+        let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
         debug_assert_eq!(
             u64::from(layout.bytes_per_row) * u64::from(viewport.height),
             layout.padded_bytes as u64
         );
         let readback = [
-            Readback::new(device, config, max_bytes).map_err(OffscreenError::Output)?,
-            Readback::new(device, config, max_bytes).map_err(OffscreenError::Output)?,
-            Readback::new(device, config, max_bytes).map_err(OffscreenError::Output)?,
+            Readback::new(device, census, config, max_bytes).map_err(OffscreenError::Output)?,
+            Readback::new(device, census, config, max_bytes).map_err(OffscreenError::Output)?,
+            Readback::new(device, census, config, max_bytes).map_err(OffscreenError::Output)?,
         ];
         Ok(Self {
             color,
             color_view,
+            _depth: depth,
             depth_view,
             readback,
             layout,
@@ -476,7 +491,12 @@ pub fn capture_scene(
     view: &SceneView,
 ) -> Result<RgbaImage, OffscreenError> {
     // Reject oversized targets before uploading any scene resources.
-    let mut target = OffscreenTarget::new(context.device(), view.viewport())?;
+    let mut target = OffscreenTarget::with_max_readback_bytes(
+        context.device(),
+        context.submission().census(),
+        view.viewport(),
+        DEFAULT_MAX_READBACK_BYTES,
+    )?;
     let frame = FrameUniform::new(view, scene.effects())?;
     let pipelines = ScenePipelines::new(
         context.device(),

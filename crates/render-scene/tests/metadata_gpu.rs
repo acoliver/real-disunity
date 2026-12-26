@@ -115,6 +115,7 @@ fn gpu_metadata_coverage_clear_resolve_and_cancellation_at_1x_and_4x() {
             .unwrap();
         let mut readback = Readback::new(
             context.device(),
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new([3, 5], wgpu::TextureFormat::Rgba16Float, 1),
             100_000,
         )

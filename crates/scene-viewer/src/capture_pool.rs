@@ -1,5 +1,4 @@
 use crate::{CaptureRequestError, RetainedCaptureRecipe, ViewerError};
-use worldrunner_render_gpu::configuration::{AllocationBudgetPolicy, ConfigurationError};
 
 /// Retained recipe storage policy, fixed for the host. The effective capacity can
 /// change with the published scene's sample count or ambient occlusion format.
@@ -71,7 +70,7 @@ impl CapturePoolPolicy {
         samples: u32,
         ao_format: wgpu::TextureFormat,
     ) -> Result<u64, CaptureRequestError> {
-        let (recipes, size, policy) = match self {
+        let (recipes, size, headroom_bytes, granularity_bytes, cap_bytes) = match self {
             Self::Fixed(bytes) => return Ok(*bytes),
             Self::Derived {
                 recipes,
@@ -82,11 +81,9 @@ impl CapturePoolPolicy {
             } => (
                 recipes,
                 *max_extent,
-                AllocationBudgetPolicy::Derived {
-                    headroom_bytes: *headroom_bytes,
-                    granularity_bytes: *granularity_bytes,
-                    cap_bytes: *cap_bytes,
-                },
+                *headroom_bytes,
+                *granularity_bytes,
+                *cap_bytes,
             ),
         };
         let mut required = 0;
@@ -96,10 +93,13 @@ impl CapturePoolPolicy {
             recipe.ao_format = ao_format;
             required = required.max(recipe.storage_bytes(size)?);
         }
-        match policy.resolve::<std::convert::Infallible>(required) {
-            Ok(budget) => Ok(budget.0),
-            Err(ConfigurationError::Budget { budget, .. }) => Ok(budget),
-            Err(_) => Err(CaptureRequestError::InvalidRecipe),
+        if granularity_bytes == 0 {
+            return Err(CaptureRequestError::InvalidRecipe);
         }
+        let rounded = required
+            .checked_add(headroom_bytes)
+            .and_then(|bytes| bytes.checked_next_multiple_of(granularity_bytes))
+            .ok_or(CaptureRequestError::InvalidRecipe)?;
+        Ok(cap_bytes.map_or(rounded, |cap| rounded.min(cap)))
     }
 }

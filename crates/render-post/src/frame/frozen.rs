@@ -24,8 +24,9 @@ pub(crate) const LATE_ALPHA_REFLECTION: FrameError =
 /// after stock mesh alpha, [`FrameError::StockOrder`] for a role listed before a role it must follow, and
 /// [`FrameError::IncompleteDepth`] for a read of the opaque depth before it is complete.
 ///
-/// The depth prefix is the depth/normal prepass and the game's passes after it
-/// ([`GamePlace::AfterDepthPrepass`]); the last of them that writes a depth completes it.
+/// The depth prefix is the depth/normal prepass, the shared deferred G-buffer when present,
+/// and the game's passes at [`GamePlace::AfterDepthPrepass`] and
+/// [`GamePlace::AfterDeferredGbuffer`]; the last depth writer completes it.
 pub(crate) fn validate_stock_order(
     passes: &[PassDeclaration],
     features: &[FeatureDeclaration],
@@ -56,6 +57,12 @@ const fn must_follow(slot: PassSlot, earlier: PassSlot) -> bool {
         PassSlot::Game(GamePlace::AfterDepthPrepass) => {
             matches!(earlier, PassSlot::DepthNormalPrepass)
         }
+        PassSlot::Game(GamePlace::AfterDeferredGbuffer) => matches!(
+            earlier,
+            PassSlot::DepthNormalPrepass
+                | PassSlot::Game(GamePlace::AfterDepthPrepass)
+                | PassSlot::DeferredGbuffer
+        ),
         PassSlot::DeferredGbuffer => matches!(
             earlier,
             PassSlot::DepthNormalPrepass | PassSlot::Game(GamePlace::AfterDepthPrepass)
@@ -66,14 +73,15 @@ const fn must_follow(slot: PassSlot, earlier: PassSlot) -> bool {
         | PassSlot::SsaoBlurHorizontal
         | PassSlot::SsaoBlur => matches!(
             earlier,
-            PassSlot::Game(GamePlace::AfterDepthPrepass) | PassSlot::DeferredGbuffer
+            PassSlot::Game(GamePlace::AfterDepthPrepass | GamePlace::AfterDeferredGbuffer)
+                | PassSlot::DeferredGbuffer
         ),
         PassSlot::DeferredLighting => matches!(earlier, PassSlot::DeferredGbuffer),
         // Opaque loads the colour the deferred lighting wrote; validation of reads alone would
         // accept the lighting drawing over it afterwards.
         PassSlot::Opaque => matches!(
             earlier,
-            PassSlot::Game(GamePlace::AfterDepthPrepass)
+            PassSlot::Game(GamePlace::AfterDepthPrepass | GamePlace::AfterDeferredGbuffer)
                 | PassSlot::DeferredGbuffer
                 | PassSlot::DeferredLighting
         ),
@@ -92,7 +100,7 @@ const fn completes_depth_prefix(slot: PassSlot) -> bool {
     matches!(
         slot,
         PassSlot::DepthNormalPrepass
-            | PassSlot::Game(GamePlace::AfterDepthPrepass)
+            | PassSlot::Game(GamePlace::AfterDepthPrepass | GamePlace::AfterDeferredGbuffer)
             | PassSlot::DeferredGbuffer
     )
 }

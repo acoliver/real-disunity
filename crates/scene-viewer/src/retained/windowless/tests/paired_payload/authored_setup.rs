@@ -133,6 +133,7 @@ fn draw(material: Option<UiMaterial>, rect: [f32; 4], order: i32, color: [f32; 4
         sorting_layer: 0,
         sorting_order: order,
         hierarchy_order: 0,
+        pop_of: None,
         clip_rect: [0, 0, EXTENT[0], EXTENT[1]],
     }
 }

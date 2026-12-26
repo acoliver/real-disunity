@@ -171,7 +171,7 @@ fn drawn_slots(
     world: &World,
     renderer: &MeshRenderer,
 ) -> (Vec<Option<MaterialId>>, std::sync::Arc<[DrawnMaterial]>) {
-    let materials: Vec<_> = (0..renderer.material_count as usize)
+    let materials: Vec<_> = (0..renderer.drawn_slot_count())
         .map(|slot| live_material(world, renderer.slot_materials.get(slot).copied().flatten()))
         .collect();
     let slots = materials

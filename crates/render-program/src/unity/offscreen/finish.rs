@@ -67,9 +67,9 @@ impl Finish<'_> {
         let mut scratch = BindingScratch::default();
         for step in steps {
             operations.push(match step {
-                Step::Ready(operation) => operation,
+                Step::Ready(operation) => *operation,
                 Step::Camera { id, pass, draws } => {
-                    self.camera(id, pass, frame, &frame.camera[draws], &mut scratch)?
+                    self.camera(id, *pass, frame, &frame.camera[draws], &mut scratch)?
                 }
                 Step::Blit(blit) => self.blit(blit, frame, &mut scratch)?,
                 Step::Resample(resample) => self.resample(&resample, &mut scratch.group_key)?,

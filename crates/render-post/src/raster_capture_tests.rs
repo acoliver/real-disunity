@@ -159,6 +159,7 @@ fn checked_raster_capture_requires_suffix_ownership_even_if_error_is_ignored() {
         assert_eq!(published.load(Ordering::SeqCst), usize::from(owned));
         let mut readback = Readback::new(
             &f.device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             FrameConfig::new([1, 1], wgpu::TextureFormat::Rgba8Unorm, 1),
             256,
         )
@@ -219,6 +220,7 @@ fn stock_geometry_capture_latches_unowned_attachment_write() {
     let config = FrameConfig::new([1, 1], wgpu::TextureFormat::Rgba8Unorm, 1);
     let mut chain = crate::PostChain::new(
         &f.device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         config,
         crate::Resources::default(),
         crate::CopyOutput::new(&f.device, config.format),
@@ -264,9 +266,14 @@ fn stock_geometry_capture_latches_unowned_attachment_write() {
     f.authority.drain_captures(&f.device).unwrap();
     assert_eq!(f.authority.submitted_serial(), 1);
     assert_eq!(published.load(Ordering::SeqCst), 0);
-    let bytes = Readback::new(&f.device, config, 256)
-        .unwrap()
-        .read(&f.device, &f.authority, &f.texture)
-        .unwrap();
+    let bytes = Readback::new(
+        &f.device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        config,
+        256,
+    )
+    .unwrap()
+    .read(&f.device, &f.authority, &f.texture)
+    .unwrap();
     assert_eq!(bytes, [0, 255, 0, 255]);
 }

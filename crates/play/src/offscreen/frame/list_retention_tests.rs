@@ -300,6 +300,7 @@ fn renderer_leaving_set_returns_new_list_equal_to_cold() {
     let mut removed = current.clone();
     removed.renderers.make_mut().remove(2);
     removed.renderer_revisions.make_mut().remove(2);
+    removed.renderer_content_revisions.make_mut().remove(2);
     // Fix the set indices: renderer_sets refer to the removed index; rebuild by
     // dropping that index from each set.
     for set in removed.renderer_sets.make_mut() {
@@ -430,6 +431,39 @@ fn a_second_camera_setup_with_another_projection_returns_new_list_equal_to_cold(
     assert_eq!(adapted.frame, cold.frame);
 }
 
+#[test]
+fn moving_only_group_origin_reorders_list_without_remapping_renderer() {
+    let (mut current, _) = listed();
+    if let Some(OffscreenWork::CreateRendererList {
+        desc: RendererListDesc::Draw { sorting, .. },
+        ..
+    }) = current
+        .work
+        .make_mut()
+        .iter_mut()
+        .find(|work| matches!(work, OffscreenWork::CreateRendererList { .. }))
+    {
+        *sorting = 1 | 4;
+    }
+    let views = current.renderers.make_mut();
+    for view in views.iter_mut().take(2) {
+        view.sort_key = worldrunner_world_simulation::DrawSortKey::ungrouped(0, 0);
+    }
+    views[0].group_origin = Some([0.0, 0.0, 1.0]);
+    views[1].group_origin = Some([0.0, 0.0, 2.0]);
+    let mut storage = FrameStorage::default();
+    let first = adapt_with(&current, &mut storage);
+    let first_list = draw_lists(&first).into_iter().next().unwrap();
+    let first_order = meshes(&first, &first_list);
+    storage.recycle(first.frame, first.placements);
+
+    current.renderers.make_mut()[0].group_origin = Some([0.0, 0.0, 5.0]);
+    current.renderer_revisions.make_mut()[0] += 1;
+    let moved = adapt_with(&current, &mut storage);
+    let moved_list = draw_lists(&moved).into_iter().next().unwrap();
+    assert_ne!(meshes(&moved, &moved_list), first_order);
+    assert_eq!(moved.report.renderer_remaps, 0);
+}
 #[test]
 fn shrinking_drawn_passes_trim_positions_after_the_previous_pass_grace() {
     let (mut crowded, _) = listed();
@@ -626,6 +660,9 @@ fn material_moved_between_candidate_boundaries_refuses_the_retained_list() {
     storage.recycle(refused.frame, refused.placements);
 
     for revision in moved.renderer_revisions.make_mut() {
+        *revision += 2;
+    }
+    for revision in moved.renderer_content_revisions.make_mut() {
         *revision += 2;
     }
     let adapted = adapt_with(&moved, &mut storage);

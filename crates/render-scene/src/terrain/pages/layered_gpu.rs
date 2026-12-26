@@ -13,6 +13,8 @@ mod cached_tests;
 #[cfg(test)]
 mod candidate_tests;
 #[cfg(test)]
+mod census_tests;
+#[cfg(test)]
 mod channel_tests;
 #[cfg(test)]
 mod finite_footprint_tests;
@@ -39,11 +41,14 @@ pub(crate) use scratch::LayeredScratch;
 mod tests;
 use super::{
     layered::LayeredError,
-    mip_gpu::{PageEncodeError, PageInput, PageWriter},
+    mip_gpu::{PageEncodeError, PageInput, PageWriter, hold_input},
     residency::{PendingPage, ResidentPages},
     selection::PageKey,
 };
-use worldrunner_render_gpu::submission::SubmissionAuthority;
+use worldrunner_render_gpu::{
+    census::{CensusEntry, MemoryCensus, ResourceClass},
+    submission::SubmissionAuthority,
+};
 use worldrunner_render_plan::{SceneResources, SceneTerrain, TerrainPageSettings};
 use worldrunner_render_post::{
     StageId,
@@ -70,6 +75,10 @@ struct PageSamples<'a> {
     /// The world extent one sample covers along each axis; zero evaluates points.
     footprint: [f32; 2],
 }
+
+/// The buffer holding the composed products, the operations that fill it and the census counts
+/// of its position and product buffers.
+pub type ComposedOperations = (BufferView, Vec<TypedOperation>, [CensusEntry; 2]);
 
 /// Immutable texture texels and authored parameters, never precomposed samples.
 /// Images retain independent extents and their declared transfer function.
@@ -130,7 +139,7 @@ impl LayeredGpuSource {
         }
         let positions = self.page_positions(cache.settings(), pending.key());
         let mut registry = ResourceRegistry::default();
-        let (output, producers) = self.operations_for(
+        let (output, producers, counted) = self.operations_for(
             device,
             cache.authority(),
             &mut registry,
@@ -139,6 +148,7 @@ impl LayeredGpuSource {
                 footprint: positions.1,
             },
         )?;
+        hold_input(encoder, counted)?;
         writer.encode_prepared(
             device,
             encoder,
@@ -181,13 +191,18 @@ impl LayeredGpuSource {
         (positions, footprint)
     }
 
+    /// The caller keeps the returned counts until the submission that runs the operations
+    /// completes.
+    ///
+    /// # Errors
+    /// Fails when the device cannot hold the source or the census refuses an input buffer.
     pub fn operations(
         &self,
         device: &wgpu::Device,
         authority: &SubmissionAuthority,
         registry: &mut ResourceRegistry,
         positions: &[[f32; 2]],
-    ) -> Result<(BufferView, Vec<TypedOperation>), LayeredGpuError> {
+    ) -> Result<ComposedOperations, LayeredGpuError> {
         self.operations_for(
             device,
             authority,
@@ -205,15 +220,31 @@ impl LayeredGpuSource {
         authority: &SubmissionAuthority,
         registry: &mut ResourceRegistry,
         samples: PageSamples<'_>,
-    ) -> Result<(BufferView, Vec<TypedOperation>), LayeredGpuError> {
+    ) -> Result<ComposedOperations, LayeredGpuError> {
         let positions = samples.positions;
         self.validate_positions(device, positions.len() as u64)?;
         assert!(!positions.is_empty() && positions.iter().flatten().all(|v| v.is_finite()));
         let mut views = self.import_source(device, authority, registry)?;
-        for size in Self::buffer_sizes(positions.len() as u64) {
-            views.push(allocate(device, registry, size)?);
-        }
-        Ok(self.operations_in(device, registry, samples, &views)?)
+        let (inputs, counted) = Self::allocate_inputs(
+            (device, authority.census()),
+            registry,
+            positions.len() as u64,
+        )?;
+        views.extend(inputs);
+        let (output, operations) = self.operations_in(device, registry, samples, &views)?;
+        Ok((output, operations, counted))
+    }
+
+    /// The position and product buffers of `count` samples, with their census counts.
+    fn allocate_inputs(
+        (device, census): (&wgpu::Device, &MemoryCensus),
+        registry: &mut ResourceRegistry,
+        count: u64,
+    ) -> Result<([BufferView; 2], [CensusEntry; 2]), LayeredGpuError> {
+        let [positions, products] = Self::buffer_sizes(count);
+        let (positions, held_positions) = allocate((device, census), registry, positions)?;
+        let (products, held_products) = allocate((device, census), registry, products)?;
+        Ok(([positions, products], [held_positions, held_products]))
     }
 
     fn buffer_sizes(count: u64) -> [u64; 2] {
@@ -304,20 +335,28 @@ impl LayeredGpuSource {
     }
 }
 fn allocate(
-    device: &wgpu::Device,
+    (device, census): (&wgpu::Device, &MemoryCensus),
     registry: &mut ResourceRegistry,
     size: u64,
-) -> Result<BufferView, ContractError> {
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("layered terrain input"),
-        size,
-        usage: wgpu::BufferUsages::STORAGE
-            | wgpu::BufferUsages::COPY_DST
-            | wgpu::BufferUsages::COPY_SRC,
-        mapped_at_creation: false,
-    });
+) -> Result<(BufferView, CensusEntry), LayeredGpuError> {
+    let buffer = census.create_buffer(
+        device,
+        "layered terrain input",
+        ResourceClass::Staging,
+        &wgpu::BufferDescriptor {
+            label: Some("layered terrain input"),
+            size,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        },
+    )?;
     let key = registry.import_buffer(&buffer, ResourceLifetime::FrameLocal, None)?;
-    registry.buffer_view(key, 0..size, 1)
+    Ok((
+        registry.buffer_view(key, 0..size, 1)?,
+        buffer.entry().clone(),
+    ))
 }
 fn id(name: &'static str) -> RasterId {
     RasterId::new(StageId::new(name, 0), 1)

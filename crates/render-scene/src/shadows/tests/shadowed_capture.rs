@@ -5,9 +5,10 @@ use crate::compositor::ColorDepth;
 use crate::compositor::{FeatureTarget, FrameRenderer, StockReplacement, declaring_stock};
 use worldrunner_render_post::{FrameConfig, Readback, ToneMap};
 
-fn read(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
+pub(super) fn read(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
     Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([texture.width(), texture.height()], texture.format(), 1),
         2_000_000,
     )

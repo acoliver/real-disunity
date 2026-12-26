@@ -1,6 +1,10 @@
 use std::{sync::mpsc, time::Duration};
 use worldrunner_render_gpu::{
-    device::DeviceRequirements, resource::*, submission::SubmissionAuthority, texture::*,
+    census::{MemoryCensus, MemoryRefusal, ResourceClass},
+    device::DeviceRequirements,
+    resource::*,
+    submission::SubmissionAuthority,
+    texture::*,
 };
 
 #[test]
@@ -61,6 +65,63 @@ fn explicit_material_bindings_reach_shader_without_renumbering() {
     assert!(pollster::block_on(scope.pop()).is_none());
 }
 
+#[test]
+fn a_material_uniform_refusal_reaches_the_caller_with_its_request() {
+    let gpu = worldrunner_render_gpu::test_support::TestGpu::shared(&DeviceRequirements::default())
+        .unwrap();
+    let census = MemoryCensus::new();
+    census.set_capacity(15);
+    let layout = gpu
+        .device
+        .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("refused material"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+    let sampler = gpu
+        .device
+        .create_sampler(&wgpu::SamplerDescriptor::default());
+    let refused = PreparedMaterial::new(
+        &gpu.device,
+        &census,
+        MaterialDescriptor {
+            label: "census material uniform",
+            layout: &layout,
+            uniform_bytes: &[0; 16],
+            textures: &[],
+            sampler: &sampler,
+            bindings: None,
+        },
+    );
+    assert!(matches!(
+        refused,
+        Err(MemoryRefusal {
+            owner,
+            class: ResourceClass::Uniform,
+            bytes: 16,
+            free: 15,
+            cause: None,
+        }) if owner == "census material uniform"
+    ));
+    assert_eq!(census.snapshot().total(), 0);
+}
+
 fn prepare_material(
     device: &wgpu::Device,
     authority: &SubmissionAuthority,
@@ -96,6 +157,7 @@ fn prepare_material(
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
     PreparedMaterial::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         MaterialDescriptor {
             label: "explicit material",
             layout,
@@ -109,6 +171,7 @@ fn prepare_material(
             }),
         },
     )
+    .unwrap()
 }
 
 fn read_values(device: &wgpu::Device, readback: &wgpu::Buffer) -> Vec<u32> {

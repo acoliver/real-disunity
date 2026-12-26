@@ -41,7 +41,7 @@ pub(crate) enum DrawInput {
     /// A mesh renderer of the mesh kind that is enabled and not forced off.
     ShownRenderer,
     /// A skinned mesh renderer that is enabled, not forced off and names a drawn mesh.
-    ShownSkinned,
+    ShownOwnMesh,
     ShownSprite,
     /// A mesh filter that has a drawn mesh. Which mesh it is does not matter to a set: the mesh
     /// is read when the snapshot is taken.
@@ -85,8 +85,9 @@ impl ComponentDesc {
             Self::MeshRenderer(renderer) if !renderer.shows() => None,
             Self::MeshRenderer(renderer) => match renderer.kind {
                 RendererKind::Mesh => Some(DrawInput::ShownRenderer),
-                RendererKind::Skinned => renderer.own_mesh().map(|_| DrawInput::ShownSkinned),
-                RendererKind::Particle => None,
+                RendererKind::Skinned | RendererKind::Particle => {
+                    renderer.own_mesh().map(|_| DrawInput::ShownOwnMesh)
+                }
             },
             Self::Sprite(renderer) if renderer.shows_in_lists() => Some(DrawInput::ShownSprite),
             Self::MeshFilter(filter) => filter_draws(filter).map(|_| DrawInput::MeshedFilter),
@@ -603,8 +604,8 @@ impl World {
     }
 
     /// The identity of the mesh `renderer` on `object` names, whatever its switches say: a mesh
-    /// renderer's is its object's mesh filter's, a skinned renderer's its own, and a particle
-    /// renderer has none. Every list of drawn renderers asks here, so they agree.
+    /// renderer's is its object's mesh filter's, and a skinned or particle renderer's its own.
+    /// Every list of drawn renderers asks here, so they agree.
     pub(crate) fn renderer_mesh(
         &self,
         object: ObjectHandle,
@@ -612,8 +613,7 @@ impl World {
     ) -> Option<u64> {
         match renderer.kind {
             RendererKind::Mesh => self.filter_mesh(object),
-            RendererKind::Skinned => renderer.own_mesh(),
-            RendererKind::Particle => None,
+            RendererKind::Skinned | RendererKind::Particle => renderer.own_mesh(),
         }
     }
 

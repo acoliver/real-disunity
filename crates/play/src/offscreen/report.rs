@@ -95,8 +95,8 @@ pub struct Report {
     pub(crate) remap_slots: usize,
     /// Remapped because the textures its blocks name read differently.
     pub(crate) remap_readings: usize,
-    /// 1 when the renderer cache was dropped because the snapshot's renderer count changed, and
-    /// the counts it was kept for and was asked for.
+    /// 1 when a held mapping was dropped because its renderer left the snapshot, and the
+    /// renderer counts the cache was kept for and was asked for.
     pub(crate) renderer_cache_dropped: usize,
     pub(crate) renderer_cache_prev: usize,
     pub(crate) renderer_cache_now: usize,

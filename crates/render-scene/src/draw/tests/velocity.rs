@@ -543,6 +543,7 @@ fn output_after(
     }
     Readback::new(
         device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([TARGET, TARGET], COLOR_FORMAT, 1),
         1 << 20,
     )

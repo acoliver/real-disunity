@@ -4,10 +4,10 @@ use std::collections::BTreeSet;
 use worldrunner_disunity_runtime::DisunityHost;
 use worldrunner_render_scene::simulation::UiTarget;
 use worldrunner_world_simulation::graphics::{RenderTextureId, WorldSampler};
-use worldrunner_world_simulation::ui::{UiTexture, presentation::UiPresentation};
+use worldrunner_world_simulation::ui::presentation::UiPresentation;
 
 use super::PlayerGpu;
-use crate::offscreen::sampler_of_world_plan;
+use crate::{offscreen::sampler_of_world_plan, player_ui::target_textures};
 
 /// What the host holds of a render texture a UI draw reads.
 #[derive(Clone, Debug)]
@@ -23,26 +23,18 @@ pub(crate) enum UiOffer {
     Unavailable(&'static str),
 }
 
-/// The render textures the UI's draws read.
-fn target_ids(plan: &UiPresentation) -> BTreeSet<RenderTextureId> {
-    plan.draws
-        .iter()
-        .filter_map(|draw| match draw.texture {
-            Some(UiTexture::Target(id)) => Some(id),
-            _ => None,
-        })
-        .collect()
-}
-
 impl PlayerGpu {
-    /// Answers for each render texture the draws of `plan` read, with the sampler `host`'s world
-    /// holds for it.
+    /// Answers for each render texture the draws of `plan` read and each of `gone`, whose draws
+    /// were left out of `plan`, with the sampler `host`'s world holds for it.
     pub(crate) fn ui_offers(
         &self,
         host: &DisunityHost,
         plan: &UiPresentation,
+        gone: &BTreeSet<RenderTextureId>,
     ) -> Vec<(RenderTextureId, UiOffer)> {
-        self.ui_textures(target_ids(plan), |id| {
+        let mut ids: BTreeSet<_> = target_textures(plan).collect();
+        ids.extend(gone);
+        self.ui_textures(ids, |id| {
             host.render_texture(id.to_bits())
                 .ok()
                 .map(|held| WorldSampler {

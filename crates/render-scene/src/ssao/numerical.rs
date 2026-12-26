@@ -119,6 +119,7 @@ fn gpu_pack_preserves_metre_depth_and_sky_coverage() {
     draw(&context, &pipeline, &group, &output);
     let bytes = Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([2, 1], output.format(), 1),
         1024,
     )

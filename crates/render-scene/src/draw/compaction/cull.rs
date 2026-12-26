@@ -11,13 +11,74 @@ pub(super) fn enabled() -> bool {
     CULLING_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+use std::sync::Arc;
 use wgpu::{Buffer, ComputePipeline};
+use worldrunner_render_gpu::census::{MemoryCensus, MemoryRefusal, ResourceClass, Tracked};
 use worldrunner_render_post::PrepareContext;
 
 const SOURCE: &str = include_str!("../../shader/cascade_cull.wgsl");
 const WORKGROUP_SIZE: u32 = 64;
 
+const PARAMETER_BYTES: u64 = 80;
+
+/// The uniform one view's cascade culling reads: made by the view's first gather that needs it
+/// and shared with every later one. Each dispatch stages its own bytes into it.
+#[derive(Debug, Default)]
+pub(super) struct Parameters {
+    kept: parking_lot::Mutex<Option<Arc<Tracked<Buffer>>>>,
+    /// Refuses the next creation, as a full device would.
+    #[cfg(test)]
+    pub(super) refused: crossbeam_utils::atomic::AtomicCell<bool>,
+}
+
+impl Parameters {
+    pub(super) fn buffer(
+        &self,
+        device: &wgpu::Device,
+        census: &MemoryCensus,
+    ) -> Result<Arc<Tracked<Buffer>>, MemoryRefusal> {
+        let mut kept = self.kept.lock();
+        if let Some(buffer) = kept.as_ref() {
+            return Ok(buffer.clone());
+        }
+        #[cfg(test)]
+        let census = &self.admitting(census);
+        let buffer = Arc::new(census.create_buffer(
+            device,
+            "cascade culling parameters",
+            ResourceClass::Uniform,
+            &wgpu::BufferDescriptor {
+                label: Some("cascade culling parameters"),
+                size: PARAMETER_BYTES,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            },
+        )?);
+        Ok(kept.insert(buffer).clone())
+    }
+
+    /// `census`, or a full one while creation is refused.
+    #[cfg(test)]
+    fn admitting(&self, census: &MemoryCensus) -> MemoryCensus {
+        if !self.refused.load() {
+            return census.clone();
+        }
+        let full = MemoryCensus::new();
+        full.set_capacity(1);
+        full
+    }
+}
+
+/// The buffers one gather culls a cascade with.
+#[derive(Clone, Debug)]
+pub(super) struct Culling {
+    pub groups: Arc<Tracked<Buffer>>,
+    pub output: Arc<Tracked<Buffer>>,
+    pub parameters: Arc<Tracked<Buffer>>,
+}
+
 pub(super) struct CullingBuffers<'a> {
+    pub parameters: &'a Buffer,
     pub instances: &'a Buffer,
     pub bounds: &'a Buffer,
     pub groups: &'a Buffer,
@@ -92,18 +153,12 @@ pub(super) fn dispatch(context: &mut PrepareContext<'_>, buffers: &CullingBuffer
     for count in [buffers.instance_count, buffers.group_count, 0, 0] {
         parameter_bytes.extend_from_slice(&count.to_le_bytes());
     }
-    let parameters = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("cascade culling parameters"),
-        size: 80,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    context.upload_buffer(&parameters, 0, &parameter_bytes);
+    context.upload_buffer(buffers.parameters, 0, &parameter_bytes);
     let entries = [
         binding(0, buffers.instances),
         binding(1, buffers.bounds),
         binding(2, buffers.groups),
-        binding(3, &parameters),
+        binding(3, buffers.parameters),
         binding(4, buffers.arguments),
         binding(5, buffers.output),
     ];

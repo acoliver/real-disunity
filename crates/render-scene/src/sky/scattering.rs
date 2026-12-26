@@ -2,6 +2,7 @@
 use super::preparation::PreparationError;
 use glam::Vec3;
 use worldrunner_render_gpu::{
+    census::{MemoryCensus, MemoryRefusal, ResourceClass, Tracked},
     configuration::{AllocationBudget, AllocationSet},
     submission::Publications,
 };
@@ -143,6 +144,7 @@ impl Lookup {
             self.view.texture().as_image_copy(),
             self.view.texture().size(),
         );
+        crate::frame_hold::hold_for_frame(encoder, staging.entry().clone())?;
         Ok(Some(inputs))
     }
 }
@@ -236,12 +238,21 @@ fn quantize(value: f32) -> u16 {
     rounded.to_bits() - u16::from(rounded.to_f32() > bounded)
 }
 
-pub(super) fn columns(device: &wgpu::Device, lookup: Option<&Lookup>) -> wgpu::TextureView {
+/// The columns a sky samples: the lookup's, or a placeholder that the caller keeps with the
+/// sky so that it stays counted.
+pub(super) fn columns(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    lookup: Option<&Lookup>,
+) -> Result<(wgpu::TextureView, Option<Tracked<wgpu::Texture>>), MemoryRefusal> {
     if let Some(lookup) = lookup {
-        return lookup.view.clone();
+        return Ok((lookup.view.clone(), None));
     }
-    device
-        .create_texture(&wgpu::TextureDescriptor {
+    let placeholder = census.create_texture(
+        device,
+        "unused atmospheric columns",
+        ResourceClass::Texture,
+        &wgpu::TextureDescriptor {
             label: Some("unused atmospheric columns"),
             size: wgpu::Extent3d {
                 width: 1,
@@ -254,11 +265,13 @@ pub(super) fn columns(device: &wgpu::Device, lookup: Option<&Lookup>) -> wgpu::T
             format: wgpu::TextureFormat::Rgba16Float,
             usage: wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
-        })
-        .create_view(&wgpu::TextureViewDescriptor {
-            dimension: Some(wgpu::TextureViewDimension::D2Array),
-            ..Default::default()
-        })
+        },
+    )?;
+    let view = placeholder.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    Ok((view, Some(placeholder)))
 }
 #[expect(clippy::cast_precision_loss, reason = "bounded lookup rows")]
 pub(super) fn parameters(settings: Option<SceneScattering>, lanes: &mut [[f32; 4]]) {

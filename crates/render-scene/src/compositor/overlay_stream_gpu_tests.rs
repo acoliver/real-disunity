@@ -188,6 +188,7 @@ fn material_draw(material: Option<UiMaterial>, color: [f32; 4], sorting_order: i
         sorting_layer: 0,
         sorting_order,
         hierarchy_order: 0,
+        pop_of: None,
         clip_rect: [0, 0, 10, 10],
     }
 }

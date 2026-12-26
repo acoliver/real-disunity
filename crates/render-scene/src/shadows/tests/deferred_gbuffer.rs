@@ -15,7 +15,7 @@ mod group_frames;
 mod group_refusals;
 mod group_retained_edits;
 mod group_updates;
-mod groups;
+pub(super) mod groups;
 mod refusal;
 mod texture_replacements;
 
@@ -316,7 +316,7 @@ fn declared_slot_variant_uses_its_independent_fragment_module() {
     let mut base = game_program(0);
     let alternate = StageModule {
         source: StageSource::Wgsl(Arc::from(
-            "@fragment fn fs_alt() -> @location(0) vec4<f32> { return vec4<f32>(0.1, 0.9, 0.2, 1.0); }",
+            "@fragment fn fs_alt() -> @location(0) vec4<f32> { return vec4<f32>(25.0 / 255.0, 229.0 / 255.0, 0.2, 1.0); }",
         )),
         entry_point: "fs_alt".into(),
         kind: StageKind::Fragment,
@@ -480,8 +480,8 @@ fn three_declared_slots_scene() -> RenderScene {
 fn three_declared_slot_program() -> crate::object::GameMaterialProgram {
     let mut program = game_program(0);
     let vertex = program.stages.vertex.clone();
-    let fragment_a = "struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) colour: vec4<f32>, } @fragment fn fs_a(input: VertexOutput) -> @location(0) vec4<f32> { return vec4<f32>(0.9, 0.1, 0.2, 1.0); }";
-    let fragment_b = "struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) colour: vec4<f32>, } @fragment fn fs_b(input: VertexOutput) -> @location(0) vec4<f32> { return vec4<f32>(0.1, 0.2, 0.9, 1.0); }";
+    let fragment_a = "struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) colour: vec4<f32>, } @fragment fn fs_a(input: VertexOutput) -> @location(0) vec4<f32> { return vec4<f32>(229.0 / 255.0, 25.0 / 255.0, 0.2, 1.0); }";
+    let fragment_b = "struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) colour: vec4<f32>, } @fragment fn fs_b(input: VertexOutput) -> @location(0) vec4<f32> { return vec4<f32>(25.0 / 255.0, 0.2, 229.0 / 255.0, 1.0); }";
     for (slot, source, entry) in [
         (1, fragment_a, "fs_a"),
         (2, fragment_b, "fs_b"),

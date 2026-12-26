@@ -224,7 +224,7 @@ fn record_witness(
             viewport_extent: viewport,
             authored_clip: draw.clip_rect,
             scissor: effective_scissor,
-            index_buffer: resources.indices.clone(),
+            index_buffer: (*resources.indices).clone(),
             index_format: wgpu::IndexFormat::Uint32,
             indices: 0..resources.index_count,
             base_vertex: 0,
@@ -239,14 +239,14 @@ fn record_witness(
             texture_view: resources.albedo_view.clone(),
             sampler: resources.sampler.clone(),
             streams: [
-                resources.vertices.clone(),
-                resources.instance.clone(),
-                resources.tint.clone(),
+                resources.vertices.resource(),
+                resources.instance.resource(),
+                resources.tint.resource(),
                 resources
                     .corner_colors
                     .as_ref()
                     .expect("overlay corner colours")
-                    .clone(),
+                    .resource(),
             ],
             vertex_uv_bytes: draw.vertex_uv_bytes.clone(),
             distance_uniform_bytes: distance.bytes.clone(),

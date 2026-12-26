@@ -5,7 +5,7 @@ mod celestial;
 mod convention;
 mod declared_route;
 mod encode_counters;
-mod environment;
+pub(crate) mod environment;
 mod errors;
 #[cfg(feature = "test-support")]
 mod frame_records;

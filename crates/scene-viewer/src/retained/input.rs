@@ -220,7 +220,7 @@ impl RetainedHost {
 
     /// Requests a window placement immediately; the window system can constrain it.
     /// The resulting surface arrives as `RetainedInput::Resized`, through the same
-    /// reconfiguration and presentation budget as a user resize.
+    /// reconfiguration and census admission as a user resize.
     pub fn set_window_mode(&mut self, mode: crate::WindowMode) -> Result<(), WindowControlError> {
         self.input_state.window.native()?.set_window_mode(mode);
         Ok(())

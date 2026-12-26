@@ -84,14 +84,16 @@ use super::*;
 const LINEAR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SRGB: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
-fn target(
+fn census_target(
     device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     samples: u32,
     format: wgpu::TextureFormat,
     declared: bool,
 ) -> DeclaredTexture {
     DeclaredTexture::new(
         device,
+        census,
         &wgpu::TextureDescriptor {
             label: Some("checked view format fixture"),
             size: wgpu::Extent3d {
@@ -117,6 +119,22 @@ fn target(
                 },
             view_formats: if declared { &[SRGB] } else { &[] },
         },
+    )
+    .unwrap()
+}
+
+fn target(
+    device: &wgpu::Device,
+    samples: u32,
+    format: wgpu::TextureFormat,
+    declared: bool,
+) -> DeclaredTexture {
+    census_target(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        samples,
+        format,
+        declared,
     )
 }
 
@@ -278,10 +296,15 @@ fn declared_srgb_views_render_exact_cpu_derived_bytes_and_preserve_ids() {
             .unwrap()
             .index()
             .unwrap();
-        let bytes = crate::Readback::new(&device, crate::FrameConfig::new([4, 4], LINEAR, 1), 4096)
-            .unwrap()
-            .read(&device, &authority, output.texture())
-            .unwrap();
+        let bytes = crate::Readback::new(
+            &device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
+            crate::FrameConfig::new([4, 4], LINEAR, 1),
+            4096,
+        )
+        .unwrap()
+        .read(&device, &authority, output.texture())
+        .unwrap();
         assert!(
             bytes
                 .chunks_exact(4)

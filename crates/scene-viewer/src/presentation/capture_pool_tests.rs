@@ -332,14 +332,10 @@ fn recipe_raster_override_preserves_declared_surface_pool() {
         crate::tests::CLAMP,
         None,
         &PresentationPolicy {
+            presentation_cap_bytes: None,
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-            budget: crate::PresentationBudgetPolicy::Derived {
-                headroom_bytes: 0,
-                granularity_bytes: 1,
-                cap_bytes: None,
-            },
             recipes: true,
             capture_pool: derived(None),
         },
@@ -366,13 +362,7 @@ fn derived_capture_pool_keeps_initial_effect_format_on_configuration() {
     };
     let initial = storage(None);
     assert_ne!(initial, storage(Some(gather())));
-    let pool = CapturePoolPolicy::Derived {
-        recipes: vec![recipe],
-        max_extent: [33, 2],
-        headroom_bytes: 0,
-        granularity_bytes: 1,
-        cap_bytes: None,
-    };
+    let pool = effect_format_pool(recipe);
     let context = GpuContext::shared_for_test().unwrap();
     let size = Viewport {
         width: 33,
@@ -388,14 +378,10 @@ fn derived_capture_pool_keeps_initial_effect_format_on_configuration() {
         },
         None,
         &PresentationPolicy {
+            presentation_cap_bytes: None,
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
-            budget: crate::PresentationBudgetPolicy::Derived {
-                headroom_bytes: 0,
-                granularity_bytes: 1,
-                cap_bytes: None,
-            },
             recipes: true,
             capture_pool: pool,
         },
@@ -421,6 +407,16 @@ fn ao_capture_recipe() -> RetainedCaptureRecipe {
         u64::MAX,
     )
     .unwrap()
+}
+
+fn effect_format_pool(recipe: RetainedCaptureRecipe) -> CapturePoolPolicy {
+    CapturePoolPolicy::Derived {
+        recipes: vec![recipe],
+        max_extent: [33, 2],
+        headroom_bytes: 0,
+        granularity_bytes: 1,
+        cap_bytes: None,
+    }
 }
 
 fn gather() -> worldrunner_render_plan::SceneSsao {

@@ -22,14 +22,19 @@ pub(super) fn prepare(scene: &RenderScene) -> Result<Vec<u8>, DrawError> {
     Ok(bytes)
 }
 
-pub(super) fn height_buffer(device: &Device, bytes: &[u8]) -> Result<Buffer, DrawError> {
+pub(super) fn height_buffer(
+    device: &Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+    bytes: &[u8],
+) -> Result<worldrunner_render_gpu::census::Tracked<Buffer>, DrawError> {
     validate_size(bytes.len() as u64, &device.limits())?;
     Ok(worldrunner_render_gpu::resource::upload_buffer(
         device,
+        census,
         "contact heights",
         BufferUsages::STORAGE,
         bytes,
-    ))
+    )?)
 }
 
 fn stride(terrain: &SceneTerrain) -> u32 {

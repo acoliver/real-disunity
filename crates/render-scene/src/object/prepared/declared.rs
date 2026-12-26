@@ -510,7 +510,7 @@ impl PreparedObjects {
                     &material.program,
                     textures,
                     material.frame_constants.as_ref(),
-                    self.palette.as_ref(),
+                    self.palette.as_deref(),
                 )?,
             );
             resolutions.extend(declared_imports_of(
@@ -541,6 +541,19 @@ impl PreparedObjects {
     #[must_use]
     pub(crate) fn declared_import_resolutions(&self) -> &[ResolvedImport] {
         &self.declared.import_resolutions
+    }
+
+    /// The depth modes of the G-buffer contexts that hold declared pipelines.
+    #[cfg(test)]
+    pub(crate) fn gbuffer_depth_modes(
+        &self,
+    ) -> std::collections::BTreeSet<crate::renderer::depth::DepthMode> {
+        self.declared
+            .pipelines
+            .read()
+            .values()
+            .filter_map(|(context, _)| context.gbuffer_depth())
+            .collect()
     }
 
     /// The identities of programs installed for each declared format, for refusal tests.

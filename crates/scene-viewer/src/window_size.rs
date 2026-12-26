@@ -18,7 +18,7 @@ impl WindowSizeUnit {
 
 /// Desktop window placement. `size` and `window_size_unit` remain the restore size in every
 /// mode. The platform reports the resulting surface through ordinary resize events, so the
-/// presentation budget always follows the actual physical size. Windowless hosts accept only
+/// census admission always follows the actual physical size. Windowless hosts accept only
 /// `Windowed`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WindowMode {

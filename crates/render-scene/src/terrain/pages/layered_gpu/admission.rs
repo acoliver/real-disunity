@@ -14,9 +14,9 @@ pub enum LayeredGpuError {
     #[error(transparent)]
     Upload(#[from] worldrunner_render_gpu::texture::UploadError),
     #[error(transparent)]
-    Contract(#[from] ContractError),
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
     #[error(transparent)]
-    Refused(#[from] worldrunner_render_gpu::census::MemoryRefusal),
+    Contract(#[from] ContractError),
 }
 
 pub(crate) fn supported(limits: &wgpu::Limits) -> bool {

@@ -217,6 +217,7 @@ impl PixelTarget {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let readback = worldrunner_render_post::Readback::new(
             device,
+            &worldrunner_render_gpu::census::MemoryCensus::new(),
             worldrunner_render_post::FrameConfig::new([1, 1], wgpu::TextureFormat::Rgba8Unorm, 1),
             1 << 20,
         )

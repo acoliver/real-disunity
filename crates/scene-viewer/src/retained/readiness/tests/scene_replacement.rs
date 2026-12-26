@@ -44,7 +44,6 @@ fn replacement() -> SceneContent {
                 tone_map: crate::ToneMap::Reinhard,
             },
             shadows: Some(crate::renderer::retained_tests::shadow_settings()),
-            presentation_budget: crate::PresentationBudget(512 * 1024 * 1024).into(),
         }),
     }
 }
@@ -139,10 +138,6 @@ fn assert_committed(host: &mut RetainedHost, content: &SceneContent, overlay: &A
         content.settings.unwrap().frame_profile
     );
     assert_eq!(host.options.shadows, content.settings.unwrap().shadows);
-    assert_eq!(
-        host.options.presentation_budget,
-        content.settings.unwrap().presentation_budget
-    );
     assert_eq!(
         host.options.render_clock,
         crate::RenderClock::Fixed(Duration::from_secs(3))

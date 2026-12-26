@@ -250,7 +250,7 @@ fn game_with_albedo_only() -> GamePasses {
     GamePasses::new().with(Arc::new(factory))
 }
 
-fn read_depth(context: &GpuContext, texture: &wgpu::Texture) -> Vec<f32> {
+pub(super) fn read_depth(context: &GpuContext, texture: &wgpu::Texture) -> Vec<f32> {
     let [width, height] = [texture.width(), texture.height()];
     let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let buffer = context.device().create_buffer(&wgpu::BufferDescriptor {
@@ -261,7 +261,10 @@ fn read_depth(context: &GpuContext, texture: &wgpu::Texture) -> Vec<f32> {
     });
     let mut encoder = context.submission().begin(context.device()).unwrap();
     encoder.copy_texture_to_buffer(
-        texture.as_image_copy(),
+        wgpu::TexelCopyTextureInfo {
+            aspect: wgpu::TextureAspect::DepthOnly,
+            ..texture.as_image_copy()
+        },
         wgpu::TexelCopyBufferInfo {
             buffer: &buffer,
             layout: wgpu::TexelCopyBufferLayout {

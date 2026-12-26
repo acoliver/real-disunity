@@ -102,6 +102,7 @@ fn absorption_increases_with_distance_and_invalid_settings_are_rejected() {
 fn read(context: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
     Readback::new(
         context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         FrameConfig::new([32, 32], texture.format(), 1),
         100_000,
     )

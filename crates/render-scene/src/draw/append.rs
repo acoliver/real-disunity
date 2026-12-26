@@ -149,8 +149,8 @@ impl PreparedAppend {
 
 impl PreparedScene {
     /// The device storage the whole scene keeps resident: every plain texture and mesh, counted
-    /// as an append counts them, and the specular cubes. The presentation budget reserves this
-    /// when the scene is built and again for a full rebuild, so appended resources stay counted.
+    /// as an append counts them, and the specular cubes. The presentation cap and the census
+    /// check this set on scene build and full rebuild; an append is admitted as its own upload.
     #[must_use]
     pub fn resident_allocations(&self) -> ResourceAllocations {
         let sources = self.scene.resources().textures();
@@ -333,7 +333,14 @@ impl SceneGpu {
 
     /// Refuses an append whose meshes name a skeleton or joint the resident tables lack, which
     /// would leave placements of the mesh that cannot be admitted.
-    fn admit_skins(&self, prepared: &PreparedAppend) -> Result<(), DrawError> {
+    fn validate_append(&self, prepared: &PreparedAppend) -> Result<(), DrawError> {
+        if prepared.base != self.resource_base() {
+            return Err(needs_rebuild(
+                "append",
+                prepared.base.textures,
+                "it was prepared against other resident tables",
+            ));
+        }
         for (offset, needs) in prepared.needs.iter().enumerate() {
             self.instances
                 .skin
@@ -360,19 +367,12 @@ impl SceneGpu {
         device: &Device,
         authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
         pipelines: &ScenePipelines,
-        prepared: PreparedAppend,
+        prepared: impl std::borrow::Borrow<PreparedAppend>,
         source: &SceneAppend,
     ) -> Result<(), DrawError> {
-        if prepared.base != self.resource_base() {
-            return Err(needs_rebuild(
-                "append",
-                prepared.base.textures,
-                "it was prepared against other resident tables",
-            ));
-        }
-        self.admit_skins(&prepared)?;
-        let storage = prepared.allocations().merged();
-        super::admission::admit(device, authority.census(), &storage)?;
+        let prepared = prepared.borrow();
+        self.validate_append(prepared)?;
+        self.admit_resource_edit(device, &prepared.allocations().merged())?;
         let (textures, new_views) = upload_textures(device, authority, &prepared.textures)?;
         let old_count = self.retained.textures.len();
         let (uniforms, tables) = {
@@ -393,7 +393,7 @@ impl SceneGpu {
                 heights: &self.retained.contact_heights,
                 view: &lookup,
             };
-            new_material_uploads(device, &inputs, &prepared.materials)
+            new_material_uploads(device, authority.census(), &inputs, &prepared.materials)?
         };
         let meshes = self
             .arena
@@ -412,10 +412,12 @@ impl SceneGpu {
         self.objects.warm(pipelines.object_context());
         self.meshes.extend(meshes);
         self.retained.lent_meshes.get_mut().take();
-        self.mesh_selection.extend(prepared.selection);
+        self.mesh_selection.extend_from_slice(&prepared.selection);
         self.instances
             .extend_resources(&prepared.materials, self.meshes.len());
-        self.instances.skin.extend_meshes(prepared.skeletons);
+        self.instances
+            .skin
+            .extend_meshes(prepared.skeletons.clone());
         Ok(())
     }
 }
@@ -423,15 +425,22 @@ impl SceneGpu {
 /// One uniform buffer and one table of imports for each new material.
 fn new_material_uploads(
     device: &Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
     inputs: &GroupInputs<'_>,
     materials: &[worldrunner_render_plan::SceneMaterial],
-) -> (Vec<wgpu::Buffer>, Vec<LentMaterial>) {
+) -> Result<
+    (
+        Vec<worldrunner_render_gpu::census::Tracked<wgpu::Buffer>>,
+        Vec<LentMaterial>,
+    ),
+    DrawError,
+> {
     let mut samplers = crate::sampling::MaterialSamplers::default();
     let mut uniforms = Vec::with_capacity(materials.len());
     let mut tables = Vec::with_capacity(materials.len());
     for material in materials {
         let bytes = crate::pipeline::MaterialUniform::from_material(material).to_bytes();
-        let uniform = upload_buffer(device, "material", BufferUsages::UNIFORM, &bytes);
+        let uniform = upload_buffer(device, census, "material", BufferUsages::UNIFORM, &bytes)?;
         let sampler = samplers.get(device, material);
         tables.push(LentMaterial {
             table: material_imports(inputs, material, &uniform, sampler),
@@ -440,5 +449,34 @@ fn new_material_uploads(
         });
         uniforms.push(uniform);
     }
-    (uniforms, tables)
+    Ok((uniforms, tables))
+}
+
+impl SceneGpu {
+    pub(super) fn admit_resource_edit(
+        &mut self,
+        device: &Device,
+        allocations: &AllocationSet,
+    ) -> Result<(), DrawError> {
+        let authority = self.retired.authority().clone();
+        self.retired.collect(authority.completed_serial());
+        let refused = match super::admission::admit(device, authority.census(), allocations) {
+            Err(error) if matches!(&error, DrawError::Memory(refusal) if refusal.cause.is_none()) => {
+                error
+            }
+            admitted => return admitted,
+        };
+        let Some(serial) = self.retired.newest_serial() else {
+            return Err(refused);
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        if authority
+            .await_completion_record(device, serial, deadline)
+            .is_err()
+        {
+            return Err(refused);
+        }
+        self.retired.collect(authority.completed_serial());
+        super::admission::admit(device, authority.census(), allocations)
+    }
 }

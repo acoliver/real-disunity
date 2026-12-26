@@ -151,7 +151,7 @@ fn replace_rows(rows: &mut ExtractionRows, handles: &[ComponentHandle], fresh: E
     for entry in fresh.graphics {
         let at = rows
             .graphics
-            .partition_point(|(handle, _)| *handle < entry.0);
+            .partition_point(|(handle, _)| *handle <= entry.0);
         rows.graphics.insert(at, entry);
     }
 }

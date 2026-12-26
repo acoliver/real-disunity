@@ -1,3 +1,5 @@
+use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
+
 use crate::PostError;
 
 /// Scene attachment contract. Exposure and display transforms are deliberately not implicit.
@@ -177,12 +179,12 @@ impl SceneDepth {
 pub struct FrameTargets {
     config: FrameConfig,
     scene_depth: SceneDepth,
-    texture: wgpu::Texture,
+    texture: Tracked<wgpu::Texture>,
     resolved: wgpu::TextureView,
-    multisampled: Option<(wgpu::Texture, wgpu::TextureView)>,
-    depth: wgpu::TextureView,
-    velocity: Option<(wgpu::Texture, wgpu::TextureView)>,
-    temporal_mask: Option<(wgpu::Texture, wgpu::TextureView)>,
+    multisampled: Option<(Tracked<wgpu::Texture>, wgpu::TextureView)>,
+    depth: (Tracked<wgpu::Texture>, wgpu::TextureView),
+    velocity: Option<(Tracked<wgpu::Texture>, wgpu::TextureView)>,
+    temporal_mask: Option<(Tracked<wgpu::Texture>, wgpu::TextureView)>,
 }
 
 /// Optional attachments beside the resolved colour and depth.
@@ -204,21 +206,29 @@ pub const VELOCITY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 /// A one-level attachment of the scene's extent and sample count.
 fn scene_attachment(
     device: &wgpu::Device,
+    census: &MemoryCensus,
     config: FrameConfig,
     label: &str,
     format: wgpu::TextureFormat,
     usage: wgpu::TextureUsages,
-) -> wgpu::Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
-        label: Some(label),
-        size: extent(config.size),
-        mip_level_count: 1,
-        sample_count: config.samples,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage,
-        view_formats: &[],
-    })
+) -> Result<Tracked<wgpu::Texture>, PostError> {
+    census
+        .create_texture(
+            device,
+            label,
+            ResourceClass::RenderTarget,
+            &wgpu::TextureDescriptor {
+                label: Some(label),
+                size: extent(config.size),
+                mip_level_count: 1,
+                sample_count: config.samples,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            },
+        )
+        .map_err(Into::into)
 }
 
 impl FrameTargets {
@@ -228,50 +238,65 @@ impl FrameTargets {
     /// The velocity attachment sits beside the depth: same extent and sample count, never
     /// resolved (averaging the residuals of two objects has no meaning), and the TAA resolve
     /// reads it per sample. A host clears it to zero, which means "camera reprojection only".
+    /// Allocates the targets through `census`, holding the tracked textures until drop. The census
+    /// comes from the caller's submission authority, so the targets count against shared memory.
     pub fn new(
         device: &wgpu::Device,
+        census: &MemoryCensus,
         config: FrameConfig,
         options: TargetOptions,
         scene_depth: SceneDepth,
     ) -> Result<Self, PostError> {
         config.validate_device(device)?;
         scene_depth.validate(config.samples, device.features())?;
-        let texture = color_texture(device, "post resolved scene", config.size, config.format);
+        let texture = color_texture_with_census(
+            device,
+            census,
+            "post resolved scene",
+            config.size,
+            config.format,
+        )?;
         let resolved = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let multisampled = (config.samples > 1).then(|| {
-            let usage =
-                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
-            let texture = scene_attachment(
-                device,
-                config,
-                "post multisampled scene",
-                config.format,
-                usage,
-            );
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            (texture, view)
-        });
-        let copied = wgpu::TextureUsages::RENDER_ATTACHMENT
-            | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_SRC;
-        let depth = scene_attachment(device, config, "frame depth", scene_depth.format(), copied)
-            .create_view(&wgpu::TextureViewDescriptor {
-                aspect: if scene_depth == SceneDepth::Ownership {
-                    wgpu::TextureAspect::DepthOnly
-                } else {
-                    wgpu::TextureAspect::All
-                },
-                ..Default::default()
+        let multisampled = (config.samples > 1)
+            .then(|| {
+                scene_attachment(
+                    device,
+                    census,
+                    config,
+                    "post multisampled scene",
+                    config.format,
+                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                )
+            })
+            .transpose()?
+            .map(|texture| {
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                (texture, view)
             });
-        let velocity = options.velocity.then(|| {
-            let texture =
-                scene_attachment(device, config, "frame velocity", VELOCITY_FORMAT, copied);
-            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-            (texture, view)
-        });
+        let depth = depth_target(device, census, config, scene_depth)?;
+        let velocity = options
+            .velocity
+            .then(|| {
+                scene_attachment(
+                    device,
+                    census,
+                    config,
+                    "frame velocity",
+                    VELOCITY_FORMAT,
+                    wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC,
+                )
+            })
+            .transpose()?
+            .map(|texture| {
+                let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+                (texture, view)
+            });
         let temporal_mask = options
             .temporal_mask
-            .then(|| mask_texture(device, config.size));
+            .then(|| mask_texture_with_census(device, census, config.size))
+            .transpose()?;
         Ok(Self {
             config,
             scene_depth,
@@ -291,7 +316,7 @@ impl FrameTargets {
 
     /// The texture behind [`Self::temporal_mask`].
     pub fn temporal_mask_texture(&self) -> Option<&wgpu::Texture> {
-        self.temporal_mask.as_ref().map(|(texture, _)| texture)
+        self.temporal_mask.as_ref().map(|(texture, _)| &**texture)
     }
 
     /// Zero the temporal mask. A host calls this first in the frame, in the frame's own encoder and
@@ -344,7 +369,7 @@ impl FrameTargets {
 
     /// The texture behind [`Self::velocity`].
     pub fn velocity_texture(&self) -> Option<&wgpu::Texture> {
-        self.velocity.as_ref().map(|(texture, _)| texture)
+        self.velocity.as_ref().map(|(texture, _)| &**texture)
     }
 
     pub const fn scene_depth(&self) -> SceneDepth {
@@ -354,7 +379,7 @@ impl FrameTargets {
     /// Sampleable depth view. Ownership allocations select only the depth aspect;
     /// construct an all-aspect attachment from its texture to write stencil ownership.
     pub const fn depth(&self) -> &wgpu::TextureView {
-        &self.depth
+        &self.depth.1
     }
 
     /// Resolve retained scene samples without altering their values.
@@ -384,7 +409,7 @@ impl FrameTargets {
     pub const fn config(&self) -> FrameConfig {
         self.config
     }
-    pub const fn texture(&self) -> &wgpu::Texture {
+    pub fn texture(&self) -> &wgpu::Texture {
         &self.texture
     }
     pub const fn resolved(&self) -> &wgpu::TextureView {
@@ -404,23 +429,66 @@ impl FrameTargets {
     }
 }
 
-fn mask_texture(device: &wgpu::Device, size: [u32; 2]) -> (wgpu::Texture, wgpu::TextureView) {
-    // COPY_DST lets a host seed the mask by copy as well as by drawing into it.
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("frame temporal mask"),
-        size: extent(size),
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: TEMPORAL_MASK_FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-            | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_SRC
-            | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
+fn depth_target(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    config: FrameConfig,
+    scene_depth: SceneDepth,
+) -> Result<(Tracked<wgpu::Texture>, wgpu::TextureView), PostError> {
+    let texture = census.create_texture(
+        device,
+        "frame depth",
+        ResourceClass::RenderTarget,
+        &wgpu::TextureDescriptor {
+            label: Some("frame depth"),
+            size: extent(config.size),
+            mip_level_count: 1,
+            sample_count: config.samples,
+            dimension: wgpu::TextureDimension::D2,
+            format: scene_depth.format(),
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        },
+    )?;
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        aspect: if scene_depth == SceneDepth::Ownership {
+            wgpu::TextureAspect::DepthOnly
+        } else {
+            wgpu::TextureAspect::All
+        },
+        ..Default::default()
     });
+    Ok((texture, view))
+}
+
+fn mask_texture_with_census(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    size: [u32; 2],
+) -> Result<(Tracked<wgpu::Texture>, wgpu::TextureView), PostError> {
+    // COPY_DST lets a host seed the mask by copy as well as by drawing into it.
+    let texture = census.create_texture(
+        device,
+        "frame temporal mask",
+        ResourceClass::RenderTarget,
+        &wgpu::TextureDescriptor {
+            label: Some("frame temporal mask"),
+            size: extent(size),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: TEMPORAL_MASK_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC
+                | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        },
+    )?;
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    (texture, view)
+    Ok((texture, view))
 }
 
 /// Common single-sample color allocation for authored intermediate and output resources.
@@ -443,6 +511,35 @@ pub fn color_texture(
             | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     })
+}
+
+/// Creates a common color texture through `census`, counted under `label` as a render target.
+pub fn color_texture_with_census(
+    device: &wgpu::Device,
+    census: &MemoryCensus,
+    label: &str,
+    size: [u32; 2],
+    format: wgpu::TextureFormat,
+) -> Result<Tracked<wgpu::Texture>, PostError> {
+    census
+        .create_texture(
+            device,
+            label,
+            ResourceClass::RenderTarget,
+            &wgpu::TextureDescriptor {
+                label: Some(label),
+                size: extent(size),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            },
+        )
+        .map_err(PostError::from)
 }
 
 pub(crate) const fn extent(size: [u32; 2]) -> wgpu::Extent3d {

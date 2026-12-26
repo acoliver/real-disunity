@@ -70,8 +70,13 @@ impl<'a> Rig<'a> {
             renderer,
             scene: Scene::new(device, 1),
             output: texture(device, SIZE, OUTPUT),
-            readback: Readback::new(device, FrameConfig::new(OUTPUT_EXTENT, OUTPUT, 1), 1 << 20)
-                .unwrap(),
+            readback: Readback::new(
+                device,
+                &worldrunner_render_gpu::census::MemoryCensus::new(),
+                FrameConfig::new(OUTPUT_EXTENT, OUTPUT, 1),
+                1 << 20,
+            )
+            .unwrap(),
             render,
             expected: ProjectionJitter::for_extents(render, OUTPUT_EXTENT).unwrap(),
             submitted: 0,

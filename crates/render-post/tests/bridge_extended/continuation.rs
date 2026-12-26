@@ -20,6 +20,7 @@ fn continuation_upload_drives_dynamic_mesh_binding() {
     let capture = registry
         .compile_capture(
             &device,
+            authority.census(),
             vec![prefix],
             vec![upload(vec![0; 16]), draw_op.clone()],
             &[effective.allocation()],

@@ -67,7 +67,13 @@ fn first_frame(context: &GpuContext, renderer: &mut ConfiguredFrameRenderer) -> 
     let size = renderer.configuration().frame.size;
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
     let output = worldrunner_render_post::color_texture(device, "rejection output", size, format);
-    let mut image = Readback::new(device, FrameConfig::new(size, format, 1), 100_000).unwrap();
+    let mut image = Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        FrameConfig::new(size, format, 1),
+        100_000,
+    )
+    .unwrap();
     renderer.set_frame_delta(0.25).unwrap();
     let prepared = context
         .submission()

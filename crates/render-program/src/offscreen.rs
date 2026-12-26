@@ -128,8 +128,9 @@ impl PendingOffscreen {
     ) -> Result<AdmittedOffscreen, AdmissionError> {
         #[cfg(feature = "unity")]
         let operation_storage = self.operations.storage();
-        let compiled = self.registry.compile_operations_with_reads(
+        let compiled = self.registry.compile_operations_with_reads_and_census(
             &self.device,
+            self.authority.census(),
             std::mem::take(&mut *self.operations),
             self.reads,
         )?;

@@ -450,7 +450,7 @@ mod presentation_ui;
 mod textures;
 
 pub use mesh_channels::{MeshChannel, MeshChannels, MeshRange};
-pub use meshes::{MeshObjectView, MeshRun, MeshSlot, PlayerMesh};
+pub use meshes::{MeshObjectView, MeshRun, MeshSlot, PlayerMesh, is_mesh_version_identity};
 pub use presentation::{
     PrepareProfile, PreparedPresentation, PresentationBase, PresentationExport,
 };

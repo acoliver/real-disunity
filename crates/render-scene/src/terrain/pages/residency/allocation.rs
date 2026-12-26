@@ -115,7 +115,7 @@ pub(super) fn create(
                 view_formats: &[],
             },
         )
-        .map_err(|refusal| DriverAllocationError::OutOfMemory(refusal.to_string()))?;
+        .map_err(worldrunner_render_gpu::census::MemoryRefusal::into_driver_error)?;
     scope.finish()?;
     Ok(Storage {
         texture,

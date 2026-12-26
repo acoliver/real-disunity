@@ -436,6 +436,7 @@ fn collecting_settled_frees_a_generation_whose_bookkeeping_a_held_poller_holds()
     config
         .replace(&device.limits(), bytes(16), || Ok::<_, ()>(2))
         .unwrap();
+    authority.wait_submitted().unwrap();
     let held = crate::test_support::HeldPoller::start(&device);
     assert!(
         matches!(
@@ -547,16 +548,151 @@ fn a_replacement_the_device_cannot_hold_is_refused_before_it_is_allocated() {
 /// refusing it: the capacity's headroom is what it draws on.
 #[test]
 fn upload_staging_is_counted_but_never_refused() {
-    use crate::census::ResourceClass;
+    use crate::census::{HEADROOM_BYTES, ResourceClass};
     let (device, authority) = fresh_context();
     let census = authority.census().clone();
-    census.set_capacity(1);
+    census.set_device_local(HEADROOM_BYTES);
+    assert_eq!(census.free(), Some(0));
     let frame = authority
         .prepare(&device, |_, transaction| {
             transaction.stage_upload(&device, &[7; 256]);
             Ok::<_, ()>(())
         })
         .unwrap();
-    assert!(census.snapshot().get(ResourceClass::Staging) >= 256);
+    assert_eq!(census.snapshot().get(ResourceClass::Staging), 256 * 1024);
+    assert_eq!(
+        census.snapshot().owners(),
+        &[("frame upload staging".to_owned(), 256 * 1024)]
+    );
     frame.cancel();
+    let frame = authority
+        .prepare(&device, |_, transaction| {
+            transaction.stage_upload(&device, &[7; 256]);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+    assert_eq!(authority.upload_staging().chunks_created, 1);
+    frame.cancel();
+}
+
+#[test]
+fn a_budget_refuses_while_the_device_memory_is_unknown() {
+    let (device, authority) = fresh_context();
+    assert_eq!(authority.census().capacity(), None);
+    let limits = device.limits();
+    let mut config =
+        Configuration::new(&authority, 1_u32, bytes(16), &limits, AllocationBudget(64)).unwrap();
+    let whole = config.reserve::<()>(&limits, bytes(64), None);
+    let edit = config.reserve_within_budget::<()>(&limits, bytes(64));
+    for refused in [whole, edit] {
+        assert!(
+            matches!(
+                refused,
+                Err(ConfigurationError::Budget {
+                    required: 80,
+                    budget: 64
+                })
+            ),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(config.resident_bytes(&limits), Ok(16));
+}
+
+#[test]
+fn only_a_full_reservation_checks_a_device_smaller_than_the_budget() {
+    let (device, authority) = fresh_context();
+    let limits = device.limits();
+    let mut config = Configuration::new(
+        &authority,
+        1_u32,
+        bytes(16),
+        &limits,
+        AllocationBudget(4096),
+    )
+    .unwrap();
+    authority.census().set_capacity(32);
+    let refused = config.reserve::<()>(&limits, bytes(64), None);
+    assert!(
+        matches!(&refused, Err(ConfigurationError::Memory(refusal)) if refusal.bytes == 64),
+        "{refused:?}"
+    );
+    assert_eq!(config.resident_bytes(&limits), Ok(16));
+    // An edit's upload checks the device itself.
+    let held = config
+        .reserve_within_budget::<()>(&limits, bytes(64))
+        .unwrap();
+    assert_eq!(config.resident_bytes(&limits), Ok(80));
+    drop(held);
+    assert_eq!(config.resident_bytes(&limits), Ok(16));
+}
+
+#[test]
+fn device_admits_the_whole_upload_but_edit_reservations_only_check_the_cap() {
+    let (device, authority) = fresh_context();
+    let limits = device.limits();
+    let mut config =
+        Configuration::new(&authority, 1, bytes(16), &limits, AllocationBudget(128)).unwrap();
+    authority.census().set_capacity(48);
+    let sets = || vec![bytes(32), bytes(32)];
+    assert!(matches!(config.reserve_each::<()>(&limits, sets(), None),
+        Err(ConfigurationError::Memory(refusal)) if refusal.bytes == 64));
+    assert_eq!(config.resident_bytes(&limits), Ok(16));
+    let held = config
+        .reserve_each_within_budget::<()>(&limits, sets())
+        .unwrap();
+    assert_eq!(config.resident_bytes(&limits), Ok(80));
+    assert!(matches!(
+        config.reserve_each_within_budget::<()>(&limits, sets()),
+        Err(ConfigurationError::Budget {
+            required: 144,
+            budget: 128
+        })
+    ));
+    drop(held);
+    assert_eq!(config.resident_bytes(&limits), Ok(16));
+}
+
+#[test]
+fn storage_counted_at_creation_is_admitted_with_its_generation_but_counted_once() {
+    use crate::census::ResourceClass;
+    let (device, authority) = fresh_context();
+    let limits = device.limits();
+    let census = authority.census().clone();
+    let inventory = || {
+        let mut set = bytes(16);
+        set.extend(bytes(32).counted_at_creation());
+        set
+    };
+    let target = || census.track_owned(ResourceClass::RenderTarget, "target", 32);
+    let mut config = Configuration::new(
+        &authority,
+        target(),
+        inventory(),
+        &limits,
+        AllocationBudget(1 << 20),
+    )
+    .unwrap()
+    .counted(ResourceClass::RenderTarget, &limits);
+    assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), 48);
+    assert_eq!(config.resident_bytes(&limits), Ok(48));
+    census.set_capacity(48 + 47);
+    let refused = config.replace(&limits, inventory(), || -> Result<_, ()> {
+        panic!("must not allocate")
+    });
+    assert!(
+        matches!(&refused, Err(ConfigurationError::Memory(refusal))
+            if (refusal.bytes, refusal.free) == (48, 47)),
+        "{refused:?}"
+    );
+    census.set_capacity(48 + 48);
+    let mut free = None;
+    config
+        .replace(&limits, inventory(), || {
+            free = census.free();
+            Ok::<_, ()>(target())
+        })
+        .unwrap();
+    assert_eq!(free, Some(32), "room for what the allocator charges itself");
+    assert_eq!(census.snapshot().get(ResourceClass::RenderTarget), 48);
 }

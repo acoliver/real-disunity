@@ -1,6 +1,6 @@
 use super::{Partition, PreparedUi};
 use crate::ui::UiLimits;
-use crate::ui::contribution::{FrameBudget, TextRow, UiGraphicContribution};
+use crate::ui::contribution::{FrameBudget, TextRow, UiGraphicContribution, graphic_sort_key};
 use crate::ui::{UiLayout, contribution::UiRenderPlan, presentation::UiPresentation};
 use crate::{ComponentHandle, ObjectHandle, WorldError};
 use std::{collections::BTreeMap, sync::Arc};
@@ -73,9 +73,15 @@ fn merge_partitions<'a>(
         for (_, graphic) in &partition.rows.graphics {
             let mut row = graphic.clone();
             row.hierarchy_order += offset;
+            if let Some(mask) = row.pop_of {
+                row.pop_of = Some(mask + offset);
+            }
             plan.graphics.push(row);
         }
         for (handle, row) in &partition.rows.graphics {
+            if row.pop_of.is_some() {
+                continue;
+            }
             let order = partition.legacy_order.then(|| {
                 (
                     partition.path.as_slice(),
@@ -102,13 +108,7 @@ fn check_graphic_errors(ordered: &[&Partition]) -> Result<(), WorldError> {
 }
 
 fn sort_plan(plan: &mut UiRenderPlan) {
-    plan.graphics.sort_by_key(|row| {
-        (
-            row.graphic.sorting_layer,
-            row.graphic.sorting_order,
-            row.hierarchy_order,
-        )
-    });
+    plan.graphics.sort_by_key(graphic_sort_key);
     plan.texts
         .sort_by_key(|row| (row.sorting_layer, row.sorting_order, row.hierarchy_order));
 }

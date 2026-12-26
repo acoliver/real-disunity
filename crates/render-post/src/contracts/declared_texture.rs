@@ -5,14 +5,30 @@ use super::{AllocationKey, ContractError, ResourceLifetime, ResourceRegistry, Se
 pub struct DeclaredTexture {
     texture: wgpu::Texture,
     view_formats: Vec<wgpu::TextureFormat>,
+    owned: Option<worldrunner_render_gpu::census::Tracked<wgpu::Texture>>,
 }
 
 impl DeclaredTexture {
-    pub fn new(device: &wgpu::Device, descriptor: &wgpu::TextureDescriptor<'_>) -> Self {
-        Self {
-            texture: device.create_texture(descriptor),
+    pub fn new(
+        device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
+        descriptor: &wgpu::TextureDescriptor<'_>,
+    ) -> Result<Self, ContractError> {
+        let label = descriptor
+            .label
+            .filter(|label| !label.is_empty())
+            .unwrap_or("post declared texture");
+        let tracked = census.create_texture(
+            device,
+            label,
+            worldrunner_render_gpu::census::ResourceClass::RenderTarget,
+            descriptor,
+        )?;
+        Ok(Self {
+            texture: tracked.resource(),
             view_formats: descriptor.view_formats.to_vec(),
-        }
+            owned: Some(tracked),
+        })
     }
 
     /// Validates a foreign texture against the descriptor used to create it.
@@ -48,6 +64,7 @@ impl DeclaredTexture {
         Ok(Self {
             texture: texture.clone(),
             view_formats: descriptor.view_formats.to_vec(),
+            owned: None,
         })
     }
 
@@ -61,13 +78,14 @@ impl ResourceRegistry {
     pub fn create(
         &mut self,
         device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
         descriptor: &wgpu::TextureDescriptor<'_>,
         lifetime: ResourceLifetime,
         semantic: Semantic,
         initial: Option<u32>,
     ) -> Result<AllocationKey, ContractError> {
         self.import_declared(
-            &DeclaredTexture::new(device, descriptor),
+            &DeclaredTexture::new(device, census, descriptor)?,
             lifetime,
             semantic,
             initial,
@@ -81,13 +99,18 @@ impl ResourceRegistry {
         semantic: Semantic,
         initial: Option<u32>,
     ) -> Result<AllocationKey, ContractError> {
-        self.import(
+        let key = self.import(
             &texture.texture,
             lifetime,
             semantic,
             initial,
             &texture.view_formats,
-        )
+        )?;
+        if let Some(owned) = &texture.owned {
+            let slot = self.allocation_slot(key)?;
+            self.allocations[slot].owned = Some(owned.clone());
+        }
+        Ok(key)
     }
 }
 

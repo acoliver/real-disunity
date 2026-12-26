@@ -88,6 +88,85 @@ fn check_abandonment(depth_test: bool, clip_rect: Option<[u32; 4]>) {
         }
     );
 }
+#[test]
+fn overlay_back_buffer_textures_are_counted_by_the_scene_census() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let device = context.device();
+    let pipelines = ScenePipelines::new(
+        device,
+        ScenePipelineOptions::new(OffscreenTarget::COLOR_FORMAT, 1),
+    )
+    .unwrap();
+    let scene = filtered_overlay_scene(device, &context, &pipelines);
+    let census = context.submission().census().clone();
+    let before = census.snapshot();
+    let mut renderer = FrameRenderer::new(device);
+    renderer.prepare_scene_inputs(device, &scene).unwrap();
+    assert!(
+        census.snapshot().total() > before.total(),
+        "overlay back-buffer textures belong to the scene census"
+    );
+}
+
+#[test]
+fn overlay_back_buffer_refusal_names_its_owner_and_releases_partial_counts() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = GpuContext::shared_for_test().unwrap();
+    let device = context.device();
+    let pipelines = ScenePipelines::new(
+        device,
+        ScenePipelineOptions::new(OffscreenTarget::COLOR_FORMAT, 1),
+    )
+    .unwrap();
+    let scene = filtered_overlay_scene(device, &context, &pipelines);
+    let census = context.submission().census().clone();
+    let before = census.snapshot();
+    census.set_capacity(u64::try_from(before.total()).unwrap() + 1);
+    let mut renderer = FrameRenderer::new(device);
+    let refusal = renderer.prepare_scene_inputs(device, &scene).unwrap_err();
+    let refused = refusal
+        .memory_refusal()
+        .expect("a full device is a memory refusal");
+    assert_eq!(refused.owner, "UI back buffer");
+    assert_eq!(census.snapshot(), before);
+}
+
+fn filtered_overlay_scene(
+    device: &wgpu::Device,
+    context: &GpuContext,
+    pipelines: &ScenePipelines,
+) -> SceneGpu {
+    let mut scene = SceneGpu::empty(device, context.submission(), pipelines).unwrap();
+    scene
+        .set_ui_overlay(
+            device,
+            context.submission(),
+            &std::sync::Arc::new(UiOverlay {
+                textures: vec![],
+                texture_indices: std::collections::BTreeMap::new(),
+                streams: vec![],
+                quads: vec![DynamicQuad {
+                    overlay: true,
+                    back_buffer: Some(
+                        worldrunner_world_simulation::ui::presentation::UiDrawKind::BackBuffer(
+                            worldrunner_world_simulation::ui::presentation::UiBlur {
+                                radius_px: 16.,
+                                scale: glam::Vec2::ONE,
+                            },
+                        ),
+                    ),
+                    corners: Some([[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]]),
+                    ..DynamicQuad::default()
+                }],
+                targets: vec![],
+                layer: None,
+            }),
+            &[],
+        )
+        .unwrap();
+    scene
+}
 
 fn overlay_scene(context: &GpuContext, depth_test: bool, clip_rect: Option<[u32; 4]>) -> SceneGpu {
     let device = context.device();
@@ -120,7 +199,6 @@ fn overlay_scene(context: &GpuContext, depth_test: bool, clip_rect: Option<[u32;
         .unwrap();
     scene
 }
-
 fn assert_submission(
     context: &GpuContext,
     renderer: &FrameRenderer,

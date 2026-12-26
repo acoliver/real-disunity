@@ -174,7 +174,9 @@ pub fn install_fail_fast_handlers(device: &Device) {
 /// A second thread polling `device` that is held inside a mapping callback. wgpu-core fires a
 /// poll's mapping callbacks before the submission callbacks it collected in the same poll, so
 /// work submitted before [`HeldPoller::start`] is complete on the GPU while its completion
-/// bookkeeping has not run. The device must not be polled elsewhere before `start` returns.
+/// bookkeeping has not run. The device must not be polled elsewhere before `start` returns, and
+/// no submission may be queued on the lane: a submit also fires ready mapping callbacks, which
+/// would hold the lane. Call `SubmissionAuthority::wait_submitted` first.
 pub struct HeldPoller {
     release: std::sync::mpsc::Sender<()>,
     poller: std::thread::JoinHandle<()>,

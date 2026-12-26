@@ -1,9 +1,10 @@
 use crate::scene_color::{self, Read, SceneColor};
-use crate::{Bloom, GaussianLevel, StageId, StageSet, StageTarget};
-use wgpu::util::DeviceExt;
+use crate::{Bloom, GaussianLevel, PostError, StageId, StageSet, StageTarget};
+use worldrunner_render_gpu::census::{MemoryCensus, ResourceClass, Tracked};
 
 pub(crate) struct GaussianPyramid<'a> {
     device: &'a wgpu::Device,
+    census: &'a MemoryCensus,
     set: &'a mut StageSet,
     module: wgpu::ShaderModule,
     sampler: wgpu::Sampler,
@@ -33,9 +34,10 @@ struct Pass<'a> {
 }
 
 impl<'a> GaussianPyramid<'a> {
-    pub fn new(device: &'a wgpu::Device, set: &'a mut StageSet) -> Self {
+    pub fn new(device: &'a wgpu::Device, census: &'a MemoryCensus, set: &'a mut StageSet) -> Self {
         Self {
             device,
+            census,
             set,
             module: device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("separable Gaussian pyramid"),
@@ -69,7 +71,7 @@ impl<'a> GaussianPyramid<'a> {
         )?;
         let mut pyramid = Vec::new();
         for (index, size) in (0_u32..).zip(extents) {
-            let target = self.texture(size);
+            let target = self.texture(size)?;
             let read = pyramid.last().map_or(Read::Scene(source), Read::View);
             self.reduce_level(index, read, &target, bloom, exposure);
             pyramid.push(target);
@@ -81,7 +83,7 @@ impl<'a> GaussianPyramid<'a> {
             .rev()
             .take((bloom.levels - bloom.policies.selection.first_blurred) as usize)
         {
-            let scratch = self.texture([target.texture().width(), target.texture().height()]);
+            let scratch = self.texture([target.texture().width(), target.texture().height()])?;
             self.blur_level(BlurLevel {
                 index,
                 level: levels[index as usize],
@@ -92,7 +94,13 @@ impl<'a> GaussianPyramid<'a> {
             })?;
             lower = Some(target.clone());
         }
-        Ok(pyramid[bloom.policies.selection.output as usize].clone())
+        usize::try_from(bloom.policies.selection.output)
+            .ok()
+            .and_then(|output| pyramid.get(output))
+            .cloned()
+            .ok_or(crate::PostError::UnsupportedProfile(
+                "Gaussian bloom output level",
+            ))
     }
 
     fn reduce_level(
@@ -137,7 +145,7 @@ impl<'a> GaussianPyramid<'a> {
         });
     }
 
-    fn blur_level(&mut self, blur: BlurLevel<'_>) -> Result<(), crate::PostError> {
+    fn blur_level(&mut self, blur: BlurLevel<'_>) -> Result<(), PostError> {
         let BlurLevel {
             index,
             level,
@@ -147,11 +155,13 @@ impl<'a> GaussianPyramid<'a> {
             lower,
         } = blur;
         let weights_for = |extent| policies.kernel.weights(level.radius, extent);
-        let horizontal = self.weight_buffer(&weights_for(target.texture().width())?);
+        let horizontal = self.weight_buffer(&weights_for(target.texture().width())?)?;
         let vertical = (policies.kernel != crate::GaussianKernelRule::RadiusThird)
-            .then(|| weights_for(target.texture().height()))
-            .transpose()?
-            .map(|weights| self.weight_buffer(&weights));
+            .then(|| {
+                weights_for(target.texture().height())
+                    .and_then(|weights| self.weight_buffer(&weights))
+            })
+            .transpose()?;
         for (entry, extent, source, destination) in [
             (
                 "gaussian_horizontal",
@@ -196,24 +206,34 @@ impl<'a> GaussianPyramid<'a> {
         Ok(())
     }
 
-    fn weight_buffer(&self, weights: &crate::GaussianWeights) -> wgpu::Buffer {
+    fn weight_buffer(
+        &self,
+        weights: &crate::GaussianWeights,
+    ) -> Result<Tracked<wgpu::Buffer>, PostError> {
         let mut data = vec![0.0_f32; crate::gaussian::GAUSSIAN_TAP_CAPACITY * 2];
         data[1] = weights.center;
         for (pair, tap) in data[2..].chunks_exact_mut(2).zip(&weights.taps) {
             pair.copy_from_slice(&[tap.offset, tap.weight]);
         }
         let bytes: Vec<_> = data.into_iter().flat_map(f32::to_le_bytes).collect();
-        self.device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Gaussian folded weights"),
-                contents: &bytes,
-                usage: wgpu::BufferUsages::STORAGE,
-            })
+        self.census
+            .create_buffer_init(
+                self.device,
+                "Gaussian folded weights",
+                ResourceClass::Uniform,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("Gaussian folded weights"),
+                    contents: &bytes,
+                    usage: wgpu::BufferUsages::STORAGE,
+                },
+            )
+            .map_err(PostError::from)
     }
 
-    fn texture(&mut self, size: [u32; 2]) -> wgpu::TextureView {
+    fn texture(&mut self, size: [u32; 2]) -> Result<wgpu::TextureView, crate::PostError> {
         self.set.resources.texture_view(
             self.device,
+            self.census,
             "Gaussian level",
             size,
             wgpu::TextureFormat::Rgba16Float,

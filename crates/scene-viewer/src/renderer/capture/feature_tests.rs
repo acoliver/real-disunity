@@ -75,6 +75,7 @@ fn direct(
     let format = texture.format();
     let mut readback = worldrunner_render_post::Readback::new(
         renderer.context.device(),
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
         worldrunner_render_post::FrameConfig::new([viewport.width, viewport.height], format, 1),
         1024 * 1024,
     )
@@ -244,14 +245,16 @@ fn ssr_feature_readbacks_preserve_contiguous_sample_lanes() {
         let scene = scheduler.targets().texture();
         let outputs = &[CaptureOutput::SsrConfidence];
         let mut readback = Products::new(
-            device,
+            &renderer.context,
             crate::renderer::execution::OutputShape::of(scene),
             scene,
             outputs,
             None,
         )
         .unwrap();
-        readback.features(device, scheduler, outputs).unwrap();
+        readback
+            .features(&renderer.context, scheduler, outputs)
+            .unwrap();
         let mut encoder = renderer.context.submission().begin(device).unwrap();
         readback.encode(&mut encoder, scene, scene).unwrap();
         encoder.finish().submit().unwrap().index().unwrap();

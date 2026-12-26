@@ -648,12 +648,19 @@ fn prepare_declared_import_refresh_preserves_skin_palette_import() {
     let _session = crate::test_support::SceneTestSession::acquire();
     let context = GpuContext::shared_for_test().expect("test device");
     let census = context.submission().census().clone();
-    let palette = context.device().create_buffer(&wgpu::BufferDescriptor {
-        label: Some("refresh skin palette"),
-        size: 48,
-        usage: wgpu::BufferUsages::STORAGE,
-        mapped_at_creation: false,
-    });
+    let palette = census
+        .create_buffer(
+            context.device(),
+            "refresh skin palette",
+            worldrunner_render_gpu::census::ResourceClass::Instance,
+            &wgpu::BufferDescriptor {
+                label: Some("refresh skin palette"),
+                size: 48,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            },
+        )
+        .unwrap();
     let empty = worldrunner_render_plan::RenderScene::new(worldrunner_render_plan::SceneParts {
         resources: worldrunner_render_plan::SceneResources::new(Vec::new(), Vec::new()).unwrap(),
         geometry: worldrunner_render_plan::SceneGeometry::new(Vec::new(), Vec::new()).unwrap(),

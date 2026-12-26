@@ -5,6 +5,7 @@ use crate::{ObjectId, RenderHost, RetainedUpdate, SceneObjectEdit, ViewerError};
 use std::collections::BTreeMap;
 use worldrunner_render_gpu::flight::CompletionTicket;
 use worldrunner_render_plan::SceneEffects;
+use worldrunner_render_post::{PostError, ReadbackError};
 use worldrunner_render_scene::{
     SceneView,
     draw::{InstanceHandle, SceneGpu},
@@ -179,11 +180,17 @@ impl Renderer {
             self.fail_first_drawable(host, FirstPresentedDrawableFailure::Offscreen);
             return None;
         }
-        if let Ok(capture) = super::readback::Capture::for_output(self.context.device(), shape) {
-            self.first_drawable_capture = Some(capture);
-            return Some(generation);
-        }
-        self.fail_first_drawable(host, FirstPresentedDrawableFailure::UnsupportedTexture);
+        let failure = match super::readback::Capture::for_output(&self.context, shape) {
+            Ok(capture) => {
+                self.first_drawable_capture = Some(capture);
+                return Some(generation);
+            }
+            Err(ViewerError::Readback(ReadbackError::Config(PostError::Memory(_)))) => {
+                FirstPresentedDrawableFailure::Capacity
+            }
+            Err(_) => FirstPresentedDrawableFailure::UnsupportedTexture,
+        };
+        self.fail_first_drawable(host, failure);
         None
     }
 
@@ -286,10 +293,6 @@ impl Renderer {
 
     pub(crate) fn capture_pool_bytes(&self) -> u64 {
         self.presentation.capture_pool_bytes()
-    }
-
-    pub(crate) fn presentation_budget_bytes(&self) -> u64 {
-        self.presentation.scheduler.budget().0
     }
 
     /// The texture tier chosen for the resident scene, when the host set a policy.
@@ -432,6 +435,7 @@ impl Renderer {
         self.collect_light_diagnostics(host);
         self.streaming
             .collect(self.context.submission().completed_serial());
+        self.presentation.scheduler.collect();
         self.streaming.captures.collect(host)?;
         let drawable_pending = self.collect_first_drawable(host);
         self.resident
@@ -505,6 +509,9 @@ impl Renderer {
             self.poll()?;
             self.collect_render_host(host)?;
         }
+        #[cfg(test)]
+        self.test_hooks
+            .start_before_recipe_submit(self.context.device());
         #[cfg(all(test, feature = "test-support", target_os = "linux"))]
         if matches!(dispatch, HostDispatch::Refuse) {
             return Err(ViewerError::Driver(

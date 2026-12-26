@@ -5,15 +5,15 @@ use worldrunner_render_plan::{
 };
 use worldrunner_render_scene::CameraPose;
 use worldrunner_scene_viewer::{
-    FrameProfile, OrbitLimits, PresentationBudget, RenderClock, RetainedDriver, RetainedHost,
-    RetainedTick, ViewerError, ViewerOptions, ViewerStart,
+    FrameProfile, OrbitLimits, RenderClock, RetainedDriver, RetainedHost, RetainedTick,
+    ViewerError, ViewerOptions, ViewerStart,
 };
 
 struct Driver(bool);
 impl RetainedDriver for Driver {
     fn update(&mut self, _: &mut RetainedHost, _: &RetainedTick) -> Result<(), String> {
         self.0 = true;
-        Err("presentation budget startup reached".into())
+        Err("presentation cap startup reached".into())
     }
 }
 
@@ -21,7 +21,7 @@ impl RetainedDriver for Driver {
 fn main() {
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(30));
-        eprintln!("presentation budget desktop test exceeded its deadline");
+        eprintln!("presentation cap desktop test exceeded its deadline");
         std::process::exit(1);
     });
     let reject = std::env::args().any(|arg| arg == "--reject");
@@ -43,8 +43,7 @@ fn main() {
     .unwrap();
     let mut driver = Driver(false);
     let mut options = options();
-    options.presentation_budget =
-        PresentationBudget(if reject { 256 } else { 300 } * 1024 * 1024).into();
+    options.presentation_cap_bytes = Some(if reject { 256 } else { 300 } * 1024 * 1024);
     let result = RetainedHost::new(scene, options)
         .unwrap()
         .run(ViewerStart::new().unwrap(), &mut driver);
@@ -56,14 +55,14 @@ fn main() {
     } else {
         assert!(driver.0);
         assert!(matches!(result, Err(ViewerError::Driver(message))
-            if message == "presentation budget startup reached"));
+            if message == "presentation cap startup reached"));
     }
 }
 
 fn options() -> ViewerOptions {
     ViewerOptions {
         activity_reason: worldrunner_scene_viewer::ActivityReason::default(),
-        presentation_budget: PresentationBudget::default().into(),
+        presentation_cap_bytes: None,
         capture_pool: worldrunner_scene_viewer::CapturePoolPolicy::default(),
         window_size_unit: worldrunner_scene_viewer::WindowSizeUnit::default(),
         window_mode: worldrunner_scene_viewer::WindowMode::default(),
@@ -81,7 +80,7 @@ fn options() -> ViewerOptions {
         ssr: None,
         render_clock: RenderClock::default(),
         game: worldrunner_scene_viewer::GameRendering::default(),
-        title: "Presentation budget regression".into(),
+        title: "Presentation cap regression".into(),
         size: [8, 8],
         camera: SceneCamera {
             vertical_fov_millidegrees: 60_000,

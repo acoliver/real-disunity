@@ -146,30 +146,7 @@ fn deferred_capture_admission_preserves_generation_and_capacity_checks() {
 }
 
 #[test]
-fn selected_invalid_options_and_page_dependencies_fail_startup() {
-    let mut host = RetainedHost::with_initial_content(crate::tests::options(), |_| {
-        let settings = FrameSettings {
-            presentation_budget: crate::PresentationBudget(0).into(),
-            ..super::tests::settings()
-        };
-        Ok(SceneContent {
-            camera: crate::tests::START_CAMERA,
-            game: crate::GameRendering::default(),
-            scene: crate::tests::scene(false),
-            settings: Some(settings),
-        })
-    })
-    .unwrap();
-    assert!(matches!(
-        host.resolve_initial_content(InitialContext {
-            adapter: &identity(),
-            surface_extent: [64, 32],
-            display: None,
-            presentable_backends: None,
-        }),
-        Err(ViewerError::InvalidOptions(_))
-    ));
-    assert!(host.initial_scene.is_none());
+fn page_dependencies_fail_startup() {
     let mut host = RetainedHost::with_initial_content(crate::tests::options(), |_| {
         Ok(SceneContent {
             camera: crate::tests::START_CAMERA,

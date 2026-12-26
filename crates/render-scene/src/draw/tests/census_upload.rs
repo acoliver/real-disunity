@@ -79,3 +79,160 @@ fn scene_upload_census_counts_sky_scattering_decals_and_local_lights() {
         );
     }
 }
+
+/// The bytes the census counts under `owner`.
+fn owner_bytes(census: &worldrunner_render_gpu::census::MemoryCensus, owner: &str) -> u64 {
+    census
+        .snapshot()
+        .owners()
+        .iter()
+        .filter(|(name, _)| name == owner)
+        .map(|(_, bytes)| bytes)
+        .sum()
+}
+
+fn posed_gpu(context: &crate::device::GpuContext) -> SceneGpu {
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(crate::offscreen::OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
+    upload_scene(
+        context.device(),
+        context.submission(),
+        &skinning::posed(0),
+        &pipelines,
+    )
+    .unwrap()
+}
+
+#[test]
+fn the_skin_palette_is_counted_until_the_scene_drops() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let census = context.submission().census();
+    let before = owner_bytes(census, "scene skin palette");
+    let gpu = posed_gpu(&context);
+    let bytes = gpu.objects.skin_palette().unwrap().size();
+    assert_eq!(owner_bytes(census, "scene skin palette") - before, bytes);
+    drop(gpu);
+    assert_eq!(owner_bytes(census, "scene skin palette"), before);
+}
+
+#[test]
+fn a_lent_skin_palette_is_counted_until_the_last_holder_drops() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let census = context.submission().census();
+    let before = owner_bytes(census, "scene skin palette");
+    let gpu = posed_gpu(&context);
+    let bytes = gpu.objects.skin_palette().unwrap().size();
+    let lent = gpu.game_meshes();
+    drop(gpu);
+    assert_eq!(owner_bytes(census, "scene skin palette") - before, bytes);
+    drop(lent);
+    assert_eq!(owner_bytes(census, "scene skin palette"), before);
+}
+
+fn decal_gpu(context: &crate::device::GpuContext) -> SceneGpu {
+    gpu_with_decals(context, vec![decals::decal()])
+}
+
+fn gpu_with_decals(
+    context: &crate::device::GpuContext,
+    placements: Vec<worldrunner_render_plan::SceneDecal>,
+) -> SceneGpu {
+    let scene = decals::source(false, false)
+        .with_decals(placements)
+        .unwrap();
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(crate::offscreen::OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
+    upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap()
+}
+
+#[test]
+fn decal_channel_arrays_are_counted_until_the_scene_drops() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let census = context.submission().census();
+    let arrays =
+        || ["decal shape array", "empty decal array"].map(|owner| owner_bytes(census, owner));
+    let before = arrays();
+    // The array every frame slot binds until its first draw with a decal.
+    let undecorated = gpu_with_decals(&context, Vec::new());
+    let startup = arrays();
+    drop(undecorated);
+    assert_eq!(arrays(), before);
+
+    let gpu = decal_gpu(&context);
+    let uploaded = arrays();
+    let expected: u64 = gpu
+        .decals
+        .palette_textures()
+        .iter()
+        .map(worldrunner_render_gpu::census::texture_bytes)
+        .sum();
+    assert!(
+        uploaded[0] > startup[0],
+        "the decal's shape array is counted at upload"
+    );
+    assert_eq!(
+        uploaded.iter().sum::<u64>() - startup.iter().sum::<u64>(),
+        expected
+    );
+    gpu.decals.prepare(&frame_from(pose()), &gpu.frame_buffer);
+    assert_eq!(arrays(), uploaded, "drawing a decal allocates no array");
+    drop(gpu);
+    assert_eq!(arrays(), before);
+}
+
+#[test]
+fn the_buffers_of_the_empty_decal_groups_are_counted_until_the_scene_drops() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let census = context.submission().census();
+    let before = owner_bytes(census, "previous frame");
+    let gpu = decal_gpu(&context);
+    // Each frame slot has one previous-frame block for its decals and one in its empty group.
+    let expected = 2 * gpu.frame_slots.len() * crate::frame::temporal::PREVIOUS_FRAME_BYTES;
+    assert_eq!(
+        owner_bytes(census, "previous frame") - before,
+        expected as u64
+    );
+    drop(gpu);
+    assert_eq!(owner_bytes(census, "previous frame"), before);
+}
+
+#[test]
+fn refusing_decal_shape_array_replacement_preserves_the_previous_state() {
+    use worldrunner_render_gpu::{census::ResourceClass, texture::UploadError};
+
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let scene = decals::source(false, false);
+    let pipelines = ScenePipelines::new(
+        context.device(),
+        ScenePipelineOptions::new(crate::offscreen::OffscreenTarget::SCENE_FORMAT, 1),
+    )
+    .unwrap();
+    let mut gpu = upload_scene(context.device(), context.submission(), &scene, &pipelines).unwrap();
+    let census = context.submission().census();
+    let before = census.snapshot();
+    let previous = gpu.decals.placements();
+    census.set_capacity(u64::try_from(before.total()).unwrap());
+
+    let refused = gpu.decals.replace(vec![(77, decals::decal())]);
+    assert!(matches!(
+        refused,
+        Err(DrawError::Upload(UploadError::Memory(refusal)))
+            if refusal.owner == "decal shape array"
+                && refusal.class == ResourceClass::Texture
+                && refusal.bytes == 4
+                && refusal.free == 0
+    ));
+    assert_eq!(gpu.decals.placements(), previous);
+    assert_eq!(census.snapshot(), before);
+}

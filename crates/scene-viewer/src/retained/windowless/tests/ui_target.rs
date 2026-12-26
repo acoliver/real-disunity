@@ -52,6 +52,7 @@ fn overlay() -> UiOverlay {
         sorting_layer: 0,
         sorting_order: 0,
         hierarchy_order: 0,
+        pop_of: None,
         clip_rect: [0, 0, 64, 64],
     };
     let presentation = UiPresentation {

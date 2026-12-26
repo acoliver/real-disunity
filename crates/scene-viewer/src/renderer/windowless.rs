@@ -5,6 +5,11 @@ mod test_hooks;
 use test_hooks::windowless_instance;
 
 impl Renderer {
+    #[cfg(test)]
+    pub(crate) fn set_census_capacity_for_test(&self, capacity: u64) {
+        self.context.submission().census().set_capacity(capacity);
+    }
+
     #[cfg(all(test, feature = "test-support", target_os = "linux"))]
     pub(crate) fn windowless_startup_untouched(
         &self,
@@ -61,46 +66,36 @@ impl Renderer {
 
     /// Builds the renderer from what main resolved. Everything here may run on the render thread.
     pub(crate) fn build_windowless(start: WindowlessStart) -> Result<Self, ViewerError> {
-        let WindowlessStart {
-            instance,
-            context,
-            scene,
-            options,
-            shadow_policy,
-            capture_pool,
-            #[cfg(test)]
-            memory_override,
-            format,
-        } = start;
-        let scene = &scene;
-        let options = &options;
-        super::shared::validate_scene_device(&context, scene, options.shadows)?;
-        let errors = device_errors(context.device(), context.submission());
+        let scene = &start.scene;
+        let options = &start.options;
+        super::shared::validate_scene_device(&start.context, scene, options.shadows)?;
+        let errors = device_errors(start.context.device(), start.context.submission());
         let Some(extents) = Extents::new(
             options.size,
-            context.device().limits().max_texture_dimension_2d,
+            start.context.device().limits().max_texture_dimension_2d,
         )?
         else {
             return Err(ViewerError::InvalidOptions(
                 "windowless renderer requires a nonzero extent",
             ));
         };
-        let (declared, route) = super::environment::Declared::register(&context, &options.game)?;
-        let mut presentation = configured_windowless_presentation(
-            &context,
-            format,
-            extents,
+        #[cfg(test)]
+        if let Some(capacity) = start.census_capacity_override {
+            start.context.submission().census().set_capacity(capacity);
+        }
+        let (declared, route) =
+            super::environment::Declared::register(&start.context, &start.options.game)?;
+        let mut presentation = start.presentation(extents, route)?;
+        let mut streaming = start.streaming();
+        let WindowlessStart {
+            instance,
+            context,
             scene,
             options,
-            capture_pool,
-            route,
-        )?;
-        let mut streaming = windowless_streaming(
-            options,
-            shadow_policy,
-            #[cfg(test)]
-            memory_override,
-        );
+            ..
+        } = start;
+        let scene = &scene;
+        let options = &options;
         let resident = build_windowless_resident(
             &context,
             scene,
@@ -157,24 +152,6 @@ pub(super) async fn windowless_context(
     Ok((instance, context))
 }
 
-fn windowless_streaming(
-    options: &crate::ViewerOptions,
-    shadow_policy: Option<crate::CameraShadowPolicy>,
-    #[cfg(test)] memory_override: Option<u64>,
-) -> readiness::Streaming {
-    let mut streaming = readiness::Streaming::with_shadow_policy(
-        options.shadows,
-        options.frame_profile,
-        shadow_policy,
-    );
-    streaming.tiers.policy = options.texture_tiers;
-    #[cfg(test)]
-    {
-        streaming.tiers.memory_override = memory_override;
-    }
-    streaming
-}
-
 fn build_windowless_resident(
     context: &super::GpuContext,
     scene: &worldrunner_render_plan::RenderScene,
@@ -191,34 +168,6 @@ fn build_windowless_resident(
         presentation,
         &mut streaming.tiers,
         declared,
-    )
-}
-
-fn configured_windowless_presentation(
-    context: &super::GpuContext,
-    format: wgpu::TextureFormat,
-    extents: Extents,
-    scene: &worldrunner_render_plan::RenderScene,
-    options: &crate::ViewerOptions,
-    capture_pool: u64,
-    route: Option<worldrunner_render_scene::compositor::RouteHandle>,
-) -> Result<super::Presentation, ViewerError> {
-    super::assembly::configured_presentation(
-        context,
-        format,
-        [extents.render, extents.surface],
-        options.frame_profile,
-        scene.effects(),
-        (
-            &crate::presentation::PresentationPolicy {
-                receiver_gradients: crate::presentation::receiver_reservation(options.shadows),
-                budget: options.presentation_budget,
-                capture_pool: crate::CapturePoolPolicy::Fixed(capture_pool),
-                recipes: true,
-                game: options.game.clone(),
-            },
-            route,
-        ),
     )
 }
 
@@ -252,6 +201,8 @@ pub(crate) struct WindowlessStart {
     shadow_policy: Option<crate::CameraShadowPolicy>,
     capture_pool: u64,
     #[cfg(test)]
+    census_capacity_override: Option<u64>,
+    #[cfg(test)]
     memory_override: Option<u64>,
     format: wgpu::TextureFormat,
 }
@@ -273,9 +224,51 @@ impl WindowlessStart {
             shadow_policy: host.render.readiness.shadow_policy,
             capture_pool: host.capture_pool_bytes(),
             #[cfg(test)]
+            census_capacity_override: host.census_capacity_override,
+            #[cfg(test)]
             memory_override: host.texture_tier_memory_override,
             format,
         })
+    }
+
+    fn streaming(&self) -> readiness::Streaming {
+        let mut streaming = readiness::Streaming::with_shadow_policy(
+            self.options.shadows,
+            self.options.frame_profile,
+            self.shadow_policy,
+        );
+        streaming.tiers.policy = self.options.texture_tiers;
+        #[cfg(test)]
+        {
+            streaming.tiers.memory_override = self.memory_override;
+        }
+        streaming
+    }
+
+    fn presentation(
+        &self,
+        extents: Extents,
+        route: Option<worldrunner_render_scene::compositor::RouteHandle>,
+    ) -> Result<super::Presentation, ViewerError> {
+        super::assembly::configured_presentation(
+            &self.context,
+            self.format,
+            [extents.render, extents.surface],
+            self.options.frame_profile,
+            self.scene.effects(),
+            (
+                &crate::presentation::PresentationPolicy {
+                    receiver_gradients: crate::presentation::receiver_reservation(
+                        self.options.shadows,
+                    ),
+                    presentation_cap_bytes: self.options.presentation_cap_bytes,
+                    capture_pool: crate::CapturePoolPolicy::Fixed(self.capture_pool),
+                    recipes: true,
+                    game: self.options.game.clone(),
+                },
+                route,
+            ),
+        )
     }
 }
 

@@ -67,6 +67,30 @@ pub extern "C" fn disunity_profile_graphics_report(world: u64) -> crate::Disunit
     crate::DisunityResult::ok()
 }
 
+/// Keeps versions named by this take and drops versions of work taken previously.
+fn retire_mesh_versions(session: &mut crate::store::Session, snapshot: &GraphicsSnapshot) {
+    let previous = std::mem::take(&mut session.mesh_versions);
+    let current: std::collections::BTreeSet<_> = snapshot
+        .work
+        .iter()
+        .filter_map(|work| match work {
+            worldrunner_world_simulation::graphics::OffscreenWork::DrawMesh { mesh, .. }
+            | worldrunner_world_simulation::graphics::OffscreenWork::DrawMeshIndirect {
+                mesh,
+                ..
+            }
+            | worldrunner_world_simulation::graphics::OffscreenWork::DrawMeshBatch {
+                mesh, ..
+            } => previous.contains(mesh).then_some(*mesh),
+            _ => None,
+        })
+        .collect();
+    for version in previous.difference(&current) {
+        session.meshes.remove(version);
+    }
+    session.mesh_versions = current;
+}
+
 /// Takes the frame's pending graphics work and resource tables, including resources named by UI
 /// draws. The store lock is released before the host draws. Drop the snapshot before advancing
 /// the world so the world can mutate its tables in place.
@@ -81,6 +105,7 @@ pub fn take_graphics_snapshot(world: u64) -> Result<GraphicsSnapshot, AbiError> 
     let materials = ui_materials(session.ui_presentation.as_deref());
     let taken =
         measure_take(|| GraphicsSnapshot::take_with_materials(&mut session.native, materials))?;
+    retire_mesh_versions(session, &taken);
     report_take_metrics(&mut session.native);
     check_renderer_sets(&taken).map_err(|error| AbiError::Message(error.to_string()))?;
     Ok(taken)

@@ -143,10 +143,15 @@ fn render_edge(context: &GpuContext, frame: &FrameRenderer) -> Vec<f32> {
     let mut encoder = context.submission().begin(device).unwrap();
     encode_edge(device, &mut encoder, frame, wgpu::Color::BLACK);
     encoder.finish().submit().unwrap().index().unwrap();
-    let bytes = Readback::new(device, FrameConfig::new([SIZE, SIZE], HDR, 1), 1_000_000)
-        .unwrap()
-        .read(device, context.submission(), targets.texture())
-        .unwrap();
+    let bytes = Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        FrameConfig::new([SIZE, SIZE], HDR, 1),
+        1_000_000,
+    )
+    .unwrap()
+    .read(device, context.submission(), targets.texture())
+    .unwrap();
     bytes
         .chunks_exact(8)
         .map(|texel| half_to_f32(u16::from_le_bytes([texel[0], texel[1]])))
@@ -449,13 +454,18 @@ fn output_codes(context: &GpuContext, frame: &FrameRenderer) -> Vec<u8> {
     encode_edge(device, &mut encoder, frame, gray);
     frame.encode_output(&mut encoder, &view).unwrap();
     encoder.finish().submit().unwrap().index().unwrap();
-    Readback::new(device, FrameConfig::new([SIZE, SIZE], OUTPUT, 1), 1 << 20)
-        .unwrap()
-        .read(device, context.submission(), &output)
-        .unwrap()
-        .chunks_exact(4)
-        .map(|texel| texel[0])
-        .collect()
+    Readback::new(
+        device,
+        &worldrunner_render_gpu::census::MemoryCensus::new(),
+        FrameConfig::new([SIZE, SIZE], OUTPUT, 1),
+        1 << 20,
+    )
+    .unwrap()
+    .read(device, context.submission(), &output)
+    .unwrap()
+    .chunks_exact(4)
+    .map(|texel| texel[0])
+    .collect()
 }
 
 #[test]

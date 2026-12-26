@@ -22,7 +22,7 @@ use worldrunner_render_gpu::census::{ResourceClass, Tracked};
 use worldrunner_render_gpu::configuration::AllocationBudget;
 use worldrunner_render_gpu::submission::SubmissionAuthority;
 use worldrunner_render_post::{FrameError, PrepareContext};
-use worldrunner_render_program::runtime::{ExternalHold, ProgramRuntime};
+use worldrunner_render_program::runtime::ProgramRuntime;
 
 #[cfg(feature = "test-support")]
 #[path = "resources_readback.rs"]
@@ -152,8 +152,6 @@ struct DeclaredBuffer {
     label: String,
     usage: GameBufferUsage,
     buffer: Tracked<wgpu::Buffer>,
-    /// Keeps the buffer's bytes counted in the program runtime's budget while it lives.
-    _hold: ExternalHold,
 }
 
 /// A declared texture; a shared one is held by every store that declared it.
@@ -173,10 +171,6 @@ struct Store {
     samplers: Vec<wgpu::Sampler>,
     /// The index in `textures` of each shared texture this store declared, by label.
     shared: HashMap<String, u32>,
-    /// Keeps the bytes of each texture in `textures` counted in this factory's runtime ledger
-    /// while the store lives. A shared texture is held once by every store that declared it,
-    /// since each factory counts it against the device budget.
-    texture_holds: Vec<ExternalHold>,
     /// Bytes of the declared buffers and textures.
     bytes: u64,
     /// The transfers and readbacks the game asked for and the frames that recorded them.
@@ -296,28 +290,6 @@ impl GameResources {
         self.store.read().bytes
     }
 
-    /// Admits `bytes` more against the device budget, which the program runtime counts too:
-    /// what the declared resources hold is in its ledger, so one budget bounds both. The hold
-    /// keeps the bytes counted while the resource lives. Every caller also counts them in the
-    /// census, which the hold says, so a runtime that shares its budget with the census takes
-    /// them off it once.
-    pub(super) fn admit(&self, label: &str, bytes: u64) -> Result<ExternalHold, GameResourceError> {
-        self.fits(label, bytes)?;
-        self.runtime
-            .read()
-            .hold_counted_external(label, bytes)
-            .map_err(|error| refuse(label, &error.to_string()))
-    }
-
-    /// Whether `bytes` more fit the device budget beside what the census counts, live and
-    /// reserved, naming the declaration in a refusal.
-    fn fits(&self, label: &str, bytes: u64) -> Result<(), GameResourceError> {
-        self.authority
-            .census()
-            .admits(ResourceClass::Uniform, label, bytes)
-            .map_err(GameResourceError::from)
-    }
-
     /// Creates the buffer `declaration` describes, holding its contents.
     ///
     /// # Errors
@@ -339,7 +311,6 @@ impl GameResources {
             GameBufferUsage::Vertex => (wgpu::BufferUsages::VERTEX, ResourceClass::Mesh),
             GameBufferUsage::Index => (wgpu::BufferUsages::INDEX, ResourceClass::Mesh),
         };
-        let hold = self.admit(label, bytes)?;
         let census = self.authority.census().clone();
         let device = self.device.clone();
         let create = || {
@@ -355,21 +326,24 @@ impl GameResources {
                         mapped_at_creation: true,
                     },
                 )
-                .map_err(|refusal| refusal.to_string())
+                .map_err(|refusal| {
+                    if refusal.cause.is_some() {
+                        GameResourceError::Allocation {
+                            label: label.to_owned(),
+                            reason: refusal.describe(),
+                        }
+                    } else {
+                        GameResourceError::Memory(refusal)
+                    }
+                })
         };
-        let buffer = filled(&self.device, create, declaration.contents).map_err(|reason| {
-            GameResourceError::Allocation {
-                label: label.to_owned(),
-                reason,
-            }
-        })?;
+        let buffer = filled(&self.device, label, create, declaration.contents)?;
         let mut store = self.store.write();
         store.bytes += buffer.size();
         store.buffers.push(DeclaredBuffer {
             label: label.to_owned(),
             usage: declaration.usage,
             buffer,
-            _hold: hold,
         });
         Ok(GameBuffer {
             store: self.id,
@@ -390,15 +364,14 @@ impl GameResources {
         &self,
         declaration: &GameTextureDeclaration<'_>,
     ) -> Result<GameTexture, GameResourceError> {
-        let (declared, hold) = self.create_texture(declaration)?;
-        Ok(self.hold_texture(declared, hold))
+        let declared = self.create_texture(declaration)?;
+        Ok(self.hold_texture(declared))
     }
 
     /// Declares a texture the generation's other factories may declare too, under the same
     /// label: the first declaration creates it, a later one, from this factory or another, gets
-    /// the same texture as a handle of its own store. Every factory that declares it counts it
-    /// against the device budget, as it would hold it alone, and holds it once in its runtime's
-    /// ledger however often it declares it; the memory census counts it once.
+    /// the same texture as a handle of its own store. The memory census counts it once. Each
+    /// declaring factory's [`Self::bytes`] includes it once, however often it declares it.
     ///
     /// # Errors
     /// As [`Self::declare_texture`], and [`GameResourceError::Declaration`] when the
@@ -418,12 +391,12 @@ impl GameResources {
         };
         let existing = self.shared.0.read().get(label).cloned();
         let Some((first, declared)) = existing else {
-            let (declared, hold) = self.create_texture(declaration)?;
+            let declared = self.create_texture(declaration)?;
             self.shared
                 .0
                 .write()
                 .insert(label.to_owned(), (identity, declared.clone()));
-            let texture = self.hold_texture(declared, hold);
+            let texture = self.hold_texture(declared);
             self.store
                 .write()
                 .shared
@@ -439,8 +412,7 @@ impl GameResources {
                 index,
             });
         }
-        let hold = self.admit(label, declared.bytes)?;
-        let texture = self.hold_texture(declared, hold);
+        let texture = self.hold_texture(declared);
         self.store
             .write()
             .shared
@@ -448,25 +420,23 @@ impl GameResources {
         Ok(texture)
     }
 
-    /// Creates a declared texture, admitted against the census, with the hold that keeps its
-    /// bytes counted, but not yet held by a store.
+    /// Creates a declared texture admitted and counted by the memory census.
     fn create_texture(
         &self,
         declaration: &GameTextureDeclaration<'_>,
-    ) -> Result<(DeclaredTexture, ExternalHold), GameResourceError> {
+    ) -> Result<DeclaredTexture, GameResourceError> {
         let descriptor = declaration.descriptor()?;
         beyond_limits(&self.device.limits(), &descriptor)?;
         if let Some(reason) = unsampleable(declaration.format, self.device.features()) {
             return Err(refuse(declaration.label, &reason));
         }
         let bytes = worldrunner_render_gpu::census::texture_backing_bytes(&descriptor);
-        let hold = self.admit(declaration.label, bytes)?;
         let census = self.authority.census();
         let texture = match declaration.texels {
             Some(texels) => {
                 let plan = upload_plan(declaration, texels)?;
                 let tracked = census
-                    .create_texture_unadmitted(
+                    .create_texture(
                         &self.device,
                         declaration.label,
                         ResourceClass::Texture,
@@ -474,7 +444,12 @@ impl GameResources {
                     )
                     .map_err(GameResourceError::from)?;
                 plan.write(&self.authority, &tracked)
-                    .map_err(|error| refuse(declaration.label, &error.to_string()))?;
+                    .map_err(|error| match error {
+                        worldrunner_render_gpu::texture::UploadError::Memory(refusal) => {
+                            GameResourceError::Memory(refusal)
+                        }
+                        other => refuse(declaration.label, &other.to_string()),
+                    })?;
                 tracked
             }
             None => census
@@ -497,16 +472,14 @@ impl GameResources {
             dimension: declaration.dimension,
             bytes,
         };
-        Ok((declared, hold))
+        Ok(declared)
     }
 
-    /// Holds an admitted texture in this store, counting its bytes, with the hold that keeps
-    /// them in the runtime's ledger.
-    fn hold_texture(&self, declared: DeclaredTexture, hold: ExternalHold) -> GameTexture {
+    /// Holds a census-counted texture in this store.
+    fn hold_texture(&self, declared: DeclaredTexture) -> GameTexture {
         let mut store = self.store.write();
         store.bytes += declared.bytes;
         store.textures.push(declared);
-        store.texture_holds.push(hold);
         GameTexture {
             store: self.id,
             index: index(store.textures.len()),
@@ -618,16 +591,28 @@ pub use work::{
     GameWindowReadback, GameWindowRequest, MAX_WINDOW_SLOTS, WINDOW_FORMATS, WindowReadbackError,
 };
 
-/// The buffer `create` makes, mapped, holding `contents`. A device that cannot make it, almost always for
-/// lack of memory, hands back an invalid buffer with no mapped range; the error scope and the
-/// mapping failure are the reason, so the declaration is refused instead of panicking.
+/// The buffer `create` makes, mapped, holding `contents`. Census refusals stay distinct from
+/// device allocation failures; the error scope and mapping failure report allocation failures
+/// instead of allowing an invalid buffer to panic.
 fn filled(
     device: &wgpu::Device,
-    create: impl FnOnce() -> Result<Tracked<wgpu::Buffer>, String>,
+    label: &str,
+    create: impl FnOnce() -> Result<Tracked<wgpu::Buffer>, GameResourceError>,
     contents: &[u8],
-) -> Result<Tracked<wgpu::Buffer>, String> {
+) -> Result<Tracked<wgpu::Buffer>, GameResourceError> {
     let scope = worldrunner_render_gpu::configuration::AllocationScope::new(device);
-    let buffer = create()?;
+    let buffer = match create() {
+        Ok(buffer) => buffer,
+        Err(error) => {
+            scope
+                .finish()
+                .map_err(|scope_error| GameResourceError::Allocation {
+                    label: label.to_owned(),
+                    reason: scope_error.to_string(),
+                })?;
+            return Err(error);
+        }
+    };
     let written = buffer
         .get_mapped_range_mut(..)
         .map(|mut view| view.slice(..contents.len()).copy_from_slice(contents))
@@ -635,8 +620,18 @@ fn filled(
     if written.is_ok() {
         buffer.unmap();
     }
-    scope.finish().map_err(|error| error.to_string())?;
-    written.map(|()| buffer)
+    scope
+        .finish()
+        .map_err(|error| GameResourceError::Allocation {
+            label: label.to_owned(),
+            reason: error.to_string(),
+        })?;
+    written
+        .map(|()| buffer)
+        .map_err(|reason| GameResourceError::Allocation {
+            label: label.to_owned(),
+            reason,
+        })
 }
 
 /// The index of the entry just pushed into a list of `len`.
@@ -650,5 +645,20 @@ impl std::fmt::Debug for GameResources {
             .debug_struct("GameResources")
             .field("id", &self.id)
             .finish_non_exhaustive()
+    }
+}
+
+/// Keeps census refusals distinct from device allocation failures at resource boundaries.
+fn memory_error(
+    label: &str,
+    refusal: worldrunner_render_gpu::census::MemoryRefusal,
+) -> GameResourceError {
+    if refusal.cause.is_some() {
+        GameResourceError::Allocation {
+            label: label.to_owned(),
+            reason: refusal.describe(),
+        }
+    } else {
+        GameResourceError::Memory(refusal)
     }
 }

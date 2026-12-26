@@ -1,7 +1,8 @@
 #[cfg(feature = "test-support")]
 use super::native_trace;
-use super::{Accesses, ContractError, OperationEncoding, TypedOperation, stage_upload};
+use super::{Accesses, ContractError, OperationEncoding, TypedOperation};
 use crate::contracts::{AccessMode, capture, validation::TextureAccess};
+use worldrunner_render_gpu::census::MemoryCensus;
 
 pub(in crate::contracts) enum ProgramAccesses {
     Packet(usize),
@@ -19,27 +20,36 @@ impl ProgramAccesses {
 
 pub(in crate::contracts) struct ProgramEntry {
     device: wgpu::Device,
-    staging: Option<wgpu::Buffer>,
+    staging: Option<super::StagedUpload>,
     accesses: ProgramAccesses,
 }
 
 impl ProgramEntry {
     #[cfg(test)]
     pub(in crate::contracts) fn upload_staging(&self) -> Option<&wgpu::Buffer> {
+        self.staging.as_ref().map(|staged| &*staged.buffer)
+    }
+
+    pub(in crate::contracts) fn staged(&self) -> Option<&super::StagedUpload> {
         self.staging.as_ref()
     }
 
     pub(in crate::contracts) fn new(
         device: &wgpu::Device,
+        census: &MemoryCensus,
         operation: &TypedOperation,
         accesses: ProgramAccesses,
-        staged: Option<&wgpu::Buffer>,
-    ) -> Self {
-        Self {
+        staged: Option<&super::StagedUpload>,
+    ) -> Result<Self, ContractError> {
+        let staging = match staged {
+            Some(staged) => Some(staged.clone()),
+            None => super::stage_upload(device, census, operation)?,
+        };
+        Ok(Self {
             device: device.clone(),
-            staging: staged.cloned().or_else(|| stage_upload(device, operation)),
+            staging,
             accesses,
-        }
+        })
     }
 
     pub(in crate::contracts) fn texture_reads<'a>(
@@ -112,11 +122,12 @@ impl ProgramEntry {
         crate::entry_observation::record(crate::entry_observation::Recording::Entry(context.entry));
         #[cfg(feature = "test-support")]
         let emission = trace.as_ref().and_then(|(_, trace)| trace.before(encoder));
+        let staging = self.staging.as_ref().map(|staged| &*staged.buffer);
         operation.encode(
             encoder,
             OperationEncoding {
                 device: &self.device,
-                staging: self.staging.as_ref(),
+                staging,
                 stamp,
                 label: label.as_ref(),
                 context: Some(context),
@@ -128,7 +139,7 @@ impl ProgramEntry {
             trace.after(
                 operation,
                 accesses.observed(operation),
-                self.staging.as_ref(),
+                staging,
                 emission,
                 encoder,
             );

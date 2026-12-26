@@ -1,4 +1,5 @@
 mod preparation;
+pub(crate) use preparation::prepared_scene;
 
 #[test]
 fn ssr_misses_use_uploaded_environment_radiance() {

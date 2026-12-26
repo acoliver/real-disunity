@@ -94,28 +94,29 @@ impl ChannelPlan {
         Ok(())
     }
 
-    pub fn view(&self, decals: &super::Decals, array: usize) -> wgpu::TextureView {
-        let texture = if let Some(handles) = self.layers.get(array) {
-            let layers: Vec<_> = handles
-                .iter()
-                .map(|handle| {
-                    crate::texture::prepare_texture(
-                        &decals.scene.resources().textures()[handle.raw() as usize],
-                    )
-                    .expect("validated decal channel")
-                })
-                .collect();
-            crate::upload::upload_palette_array(
-                &decals.device,
-                &decals.authority,
-                "decal shape array",
-                &layers,
-            )
-            .expect("validated bounded decal array")
-        } else {
-            empty_texture(&decals.device)
+    /// The channel's texture array, which the caller keeps for as long as it binds a view of it.
+    pub fn texture(
+        &self,
+        device: &wgpu::Device,
+        authority: &worldrunner_render_gpu::submission::SubmissionAuthority,
+        scene: &RenderScene,
+        array: usize,
+    ) -> Result<worldrunner_render_gpu::census::Tracked<wgpu::Texture>, DrawError> {
+        let Some(handles) = self.layers.get(array) else {
+            return empty_texture(device, authority.census());
         };
-        super::array_view(&texture)
+        let mut layers = Vec::with_capacity(handles.len());
+        for handle in handles {
+            layers.push(crate::texture::prepare_texture(
+                &scene.resources().textures()[handle.raw() as usize],
+            )?);
+        }
+        Ok(crate::upload::upload_palette_array(
+            device,
+            authority,
+            "decal shape array",
+            &layers,
+        )?)
     }
 }
 

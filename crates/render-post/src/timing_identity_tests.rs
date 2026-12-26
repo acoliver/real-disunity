@@ -70,6 +70,7 @@ fn unread_post_ids_survive_resize_and_reconfiguration() {
                 .unwrap()
                 .with_effects(
                     &device,
+                    &worldrunner_render_gpu::census::MemoryCensus::new(),
                     HdrPostSettings {
                         adaptive: Some(adaptive()),
                         resolve: crate::PostResolve::fxaa(1.0, crate::FxaaQuality::default()),

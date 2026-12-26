@@ -142,6 +142,9 @@ pub enum DynamicError {
     /// Shared validated upload failure.
     #[error(transparent)]
     Upload(#[from] worldrunner_render_gpu::texture::UploadError),
+    /// The census refused a buffer or texture the contribution uploads.
+    #[error(transparent)]
+    Memory(#[from] worldrunner_render_gpu::census::MemoryRefusal),
     /// One quad contains a nonfinite or otherwise invalid field.
     #[error("dynamic quad {index} has invalid {field}")]
     InvalidQuad {

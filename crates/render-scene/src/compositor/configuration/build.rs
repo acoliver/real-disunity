@@ -47,7 +47,12 @@ fn output(
     history: Option<&ToneMapOutput>,
 ) -> Result<ToneMapOutput, PostError> {
     ToneMapOutput::new(settings.output_format, settings.exposure, settings.tone_map)?
-        .with_retained_effects(context.device(), settings.post, history)
+        .with_retained_effects(
+            context.device(),
+            context.submission().census(),
+            settings.post,
+            history,
+        )
 }
 
 fn new_renderer(
@@ -109,6 +114,7 @@ fn scene_chain(
     let device = context.device();
     PostChain::new(
         device,
+        context.submission().census(),
         settings.frame,
         Resources::default(),
         factory,
@@ -166,7 +172,10 @@ fn restore_timing(
     } else {
         renderer
             .configure_timing(context.device(), context.submission(), mode)
-            .map_err(|error| PostError::Allocation(error.to_string()))?;
+            .map_err(|error| match error {
+                worldrunner_render_post::TimingError::Memory(refusal) => PostError::Memory(refusal),
+                error => PostError::Allocation(error.to_string()),
+            })?;
     }
     Ok(())
 }

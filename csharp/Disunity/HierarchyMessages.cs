@@ -54,8 +54,8 @@ internal static class HierarchyMessages
         if (to is not null) Send(to, ChildrenChanged);
     }
 
-    /// <summary>Re-registers the still-parented subtree after a requested move was refused.</summary>
-    internal static void RefusedMove(GameObject moved)
+    /// <summary>Notifies the still-parented subtree when a requested move changes no parent.</summary>
+    internal static void ParentUnchanged(GameObject moved)
     {
         foreach (var target in Below(moved)) Send(target, ParentChanged);
     }

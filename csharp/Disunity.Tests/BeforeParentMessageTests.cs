@@ -74,6 +74,7 @@ internal static class BeforeParentMessageTests
             RunCase(nameof(HandlerMutations), HandlerMutations, failures);
             RunCase(nameof(DestroyedRequestedParent), DestroyedRequestedParent, failures);
             RunCase(nameof(NestedReparentKeepsRegistryAccurate), NestedReparentKeepsRegistryAccurate, failures);
+            RunCase(nameof(HandlerMovesToRequestedCanvas), HandlerMovesToRequestedCanvas, failures);
             RunCase(nameof(ReparentingHandlersAreBounded), ReparentingHandlersAreBounded, failures);
             RunCase(nameof(DestroyedParentRestoresCanvasRegistry), DestroyedParentRestoresCanvasRegistry, failures);
             RunCase(nameof(CyclicParentRestoresCanvasRegistry), CyclicParentRestoresCanvasRegistry, failures);
@@ -91,7 +92,6 @@ internal static class BeforeParentMessageTests
         try { scenario(); Console.WriteLine($"CASE PASS: {name}"); }
         catch (Exception error) { failures.Add($"{name}: {error.Message}"); Console.WriteLine($"CASE FAIL: {name}: {error}"); }
     }
-
 
     private static void BasicOrderAndEligibility()
     {
@@ -187,6 +187,33 @@ internal static class BeforeParentMessageTests
         Expect.That(Contains(requested, early) && Contains(requested, late) && Contains(requested, descendant), "only requested canvas lists the moved subtree");
     }
 
+    private static void HandlerMovesToRequestedCanvas()
+    {
+        RegistryProbe.Entries.Clear();
+        var first = NewCanvas("handler-first");
+        var requested = NewCanvas("handler-requested");
+        var owner = new GameObject("handler-owner");
+        owner.transform.SetParent(first, false);
+        var early = owner.AddComponent<RegistryProbe>();
+        var mutator = owner.AddComponent<MoveOnBefore>();
+        mutator.Destination = requested;
+        var late = owner.AddComponent<RegistryProbe>();
+        var child = new GameObject("handler-child");
+        child.transform.SetParent(owner.transform, false);
+        var descendant = child.AddComponent<RegistryProbe>();
+
+        owner.transform.SetParent(requested, false);
+
+        Expect.That(owner.transform.parent == requested, "before handler left owner under the requested canvas");
+        Expect.That(!Contains(first, early) && !Contains(first, late) && !Contains(first, descendant),
+            "old canvas retains no scripts after handler moves to requested canvas");
+        Expect.That(Contains(requested, early) && Contains(requested, late) && Contains(requested, descendant),
+            "only requested canvas lists every script that heard the before message");
+        Expect.That(RegistryProbe.Entries.Where(entry => entry.Value.Contains(early) || entry.Value.Contains(late)
+            || entry.Value.Contains(descendant)).All(entry => ReferenceEquals(entry.Key, requested)),
+            "no other canvas lists the moved scripts");
+    }
+
     private static void ReparentingHandlersAreBounded()
     {
         var first = NewCanvas("loop-first");
@@ -255,6 +282,7 @@ internal static class BeforeParentMessageTests
         RegistryProbe.Entries.Clear();
         var canvas = NewCanvas(name + "-canvas");
         var requestedOwner = new GameObject(name + "-requested");
+        requestedOwner.AddComponent<Canvas>();
         var requested = requestedOwner.transform;
         var owner = new GameObject(name + "-owner");
         owner.transform.SetParent(canvas, false);
@@ -269,8 +297,9 @@ internal static class BeforeParentMessageTests
         Expect.That(caught is not null && isExpected(caught), name + " preserves the native refusal");
         Expect.That(owner.transform.parent == canvas, name + " leaves moved object under its original parent");
         Expect.That(Contains(canvas, top) && Contains(canvas, descendant), name + " restores every notified script to its current canvas");
-        Expect.That(RegistryProbe.Entries.Where(entry => entry.Value.Contains(top) || entry.Value.Contains(descendant))
-            .All(entry => ReferenceEquals(entry.Key, canvas)), name + " has no stale registration under another canvas");
+        Expect.That(RegistryProbe.Entries.Where(entry => !ReferenceEquals(entry.Key, canvas))
+            .All(entry => !entry.Value.Contains(top) && !entry.Value.Contains(descendant)),
+            name + " has no registration under a different canvas");
     }
 
     private static void HandlerMutations()

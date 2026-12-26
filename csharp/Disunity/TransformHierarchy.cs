@@ -46,6 +46,7 @@ public partial class Transform
         var target = parent?.gameObject.NativeHandle ?? 0;
         var from = this.parent?.gameObject;
         var moved = !ReferenceEquals(from, parent?.gameObject);
+        var beforeSent = false;
         if (moved && parent?.IsChildOf(this) == true)
         {
             DisunityAdvance rejectedWork;
@@ -54,6 +55,7 @@ public partial class Transform
         if (moved)
         {
             HierarchyMessages.BeforeMove(gameObject, from, parent?.gameObject);
+            beforeSent = true;
             if (gameObject.IsDestroyed) return;
         }
         DisunityAdvance work;
@@ -75,7 +77,7 @@ public partial class Transform
         }
         catch
         {
-            if (moved && !gameObject.IsDestroyed) HierarchyMessages.RefusedMove(gameObject);
+            if (beforeSent && !gameObject.IsDestroyed) HierarchyMessages.ParentUnchanged(gameObject);
             throw;
         }
         if (keep is { } world && parent is RectTransform) position = world;
@@ -89,6 +91,7 @@ public partial class Transform
             // The canvas and group messages follow the transform messages, which keep their exact order.
             Disunity.Hosting.CanvasMessages.Moved(gameObject, from, parent?.gameObject);
         }
+        else if (beforeSent) HierarchyMessages.ParentUnchanged(gameObject);
     }
 
     private unsafe DisunityResult NativeParent(ulong target, bool keepWorld, DisunityAdvance* work) =>

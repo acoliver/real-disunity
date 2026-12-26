@@ -194,24 +194,38 @@ fn capture_remote_frame(
     let generation = run.host().ready_generation();
     let request = run.host_mut().request_capture(generation).unwrap();
     assert!(run.frame_settled().unwrap());
-    for _ in 0..1000 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        run.with_renderer(|renderer| renderer.drain()).unwrap();
         run.poll_settled().unwrap();
         let capture = events.borrow().iter().find_map(|event| match event {
             RetainedEvent::Capture {
                 id,
                 generation: actual_generation,
-                outcome: RetainedCaptureOutcome::Completed { image, .. },
-                ..
-            } if *id == request => Some((*actual_generation, image.clone())),
+                outcome,
+            } if *id == request => {
+                assert_eq!(*actual_generation, generation);
+                match outcome {
+                    RetainedCaptureOutcome::Completed { image, .. } => Some(image.clone()),
+                    RetainedCaptureOutcome::Cancelled => {
+                        panic!("capture request {request} was cancelled")
+                    }
+                    RetainedCaptureOutcome::RecipeCompleted { .. } => {
+                        panic!("capture request {request} returned recipe output")
+                    }
+                }
+            }
             _ => None,
         });
-        if let Some((actual_generation, image)) = capture {
-            assert_eq!(actual_generation, generation);
+        if let Some(image) = capture {
             return image;
         }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "capture request {request} did not complete"
+        );
         std::thread::yield_now();
     }
-    panic!("capture did not complete");
 }
 
 #[cfg(target_os = "linux")]

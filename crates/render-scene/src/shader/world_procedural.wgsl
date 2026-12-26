@@ -17,6 +17,7 @@ struct Varyings {
     @location(1) uv: vec2<f32>,
     @location(2) world: vec2<f32>,
     @location(3) @interpolate(flat) draw_index: u32,
+    @location(4) linear_rgb: vec3<f32>,
 }
 
 fn srgb_to_linear(rgb: vec3<f32>) -> vec3<f32> {
@@ -40,6 +41,7 @@ fn vs(
         uv,
         world.xy,
         draw_index,
+        color.rgb,
     );
 }
 
@@ -65,6 +67,10 @@ fn stripe(position: f32, width: f32, thickness: f32, scale: f32) -> f32 {
     let uv_width = fwidth(input.uv);
     let world_width = max(fwidth(input.world), vec2<f32>(0.000005));
     var rgb = input.color.rgb;
+    // The grid and ring materials take their vertex colour bytes as linear values.
+    if kind == MATERIAL_CELL_GRID || kind == MATERIAL_EDGE_GLOW {
+        rgb = input.linear_rgb;
+    }
     var fade = 1.0;
     if fade_distance > 0.0 {
         let depth = textureLoad(scene_depth, vec2<i32>(input.position.xy), SAMPLE_ARG);
@@ -111,5 +117,5 @@ fn stripe(position: f32, width: f32, thickness: f32, scale: f32) -> f32 {
         );
         rgb = mix(rgb, vec3<f32>(1.0), line * 0.5);
     }
-    return vec4<f32>(rgb, alpha * fade);
+    return vec4<f32>(rgb, clamp(alpha * fade, 0.0, 1.0));
 }

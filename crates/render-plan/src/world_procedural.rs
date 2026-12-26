@@ -6,7 +6,7 @@ use std::ops::Range;
 pub struct WorldProceduralVertex {
     /// World position in metres, in the renderer's right-handed Z-up scene space.
     pub position_m: [f32; 3],
-    /// Straight-alpha colour. RGB is sRGB; alpha is linear.
+    /// Straight-alpha colour bytes; RGB interpretation depends on the material and alpha is linear.
     pub srgb_rgba: [u8; 4],
     /// Unsigned normalized UV.
     pub uv: [u16; 2],

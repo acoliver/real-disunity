@@ -21,6 +21,7 @@ pub(crate) mod draw_placement;
 pub mod environment;
 mod material;
 mod material_versions;
+mod mesh_versions;
 mod offscreen;
 mod ordered_globals;
 mod properties;
@@ -252,6 +253,8 @@ pub(crate) struct GraphicsState {
     direct_writes: ordered_globals::DirectWrites,
     /// The states of materials that the frame's draws named, apart from the materials' own.
     versions: material_versions::MaterialVersions,
+    /// Draw indices still naming each mesh's own identity.
+    mesh_versions: mesh_versions::MeshVersions,
     /// The scene's ambient light and default reflection.
     environment: Environment,
     offscreen: Vec<OffscreenWork>,
@@ -295,6 +298,7 @@ impl GraphicsState {
         self.direct_writes.clear();
         self.global_start = None;
         self.versions.clear();
+        self.mesh_versions.clear();
         self.handles.clear();
         self.lists.clear();
         self.readbacks.clear();
@@ -328,6 +332,7 @@ impl GraphicsState {
             global_start: None,
             direct_writes: ordered_globals::DirectWrites::new(),
             versions: material_versions::MaterialVersions::new(),
+            mesh_versions: mesh_versions::MeshVersions::new(),
             environment: Environment::new(),
             offscreen: Vec::new(),
             handles: std::collections::BTreeSet::new(),

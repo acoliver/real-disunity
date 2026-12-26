@@ -35,6 +35,10 @@ fn material(world: u64) -> u64 {
 }
 
 fn store_mesh(world: u64, identity: u64) {
+    store_mesh_x(world, identity, 0.0);
+}
+
+fn store_mesh_x(world: u64, identity: u64, x: f32) {
     let info = DisunityMeshInfo {
         identity,
         vertex_count: 3,
@@ -42,13 +46,17 @@ fn store_mesh(world: u64, identity: u64) {
         submesh_count: 1,
         ..Default::default()
     };
-    let vertices = [DisunityMeshVertex::default(); 3];
+    let vertices = [DisunityMeshVertex {
+        x,
+        ..Default::default()
+    }; 3];
     let indices = [0_u32, 1, 2];
     let submeshes = [DisunityMeshSubMesh {
         slot: 0,
         first_index: 0,
         index_count: 3,
     }];
+    // SAFETY: input pointers refer to live records and arrays with the declared counts.
     unsafe {
         let stored = disunity_mesh_store(
             world,
@@ -60,6 +68,34 @@ fn store_mesh(world: u64, identity: u64) {
         );
         assert_eq!(stored.code, 0);
     }
+}
+
+fn read_mesh_x(world: u64, identity: u64) -> f32 {
+    let mut info = DisunityMeshInfo {
+        vertex_count: 3,
+        index_count: 3,
+        submesh_count: 1,
+        ..Default::default()
+    };
+    let mut vertices = [DisunityMeshVertex::default(); 3];
+    let mut indices = [0; 3];
+    let mut submeshes = [DisunityMeshSubMesh::default(); 1];
+    // SAFETY: output buffers match the one-triangle mesh stored by this test.
+    unsafe {
+        assert_eq!(
+            disunity_mesh_read(
+                world,
+                identity,
+                &mut info,
+                vertices.as_mut_ptr(),
+                indices.as_mut_ptr(),
+                submeshes.as_mut_ptr()
+            )
+            .code,
+            0
+        );
+    }
+    vertices[0].x
 }
 
 /// A buffer of 64 bytes.
@@ -220,5 +256,30 @@ fn a_refused_indirect_draw_consumes_the_staged_block_and_a_good_one_carries_it()
         vec![false, true],
         "the refused draw took the first block"
     );
+    unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
+}
+
+#[test]
+fn indirect_draws_redirect_to_the_contents_seen_before_store() {
+    let world = new_world();
+    let material = material(world);
+    store_mesh(world, FIRST_PLAYER_MESH);
+    let args = buffer(world);
+    assert_eq!(draw_indirect(world, material, args, 0), 0);
+    store_mesh_x(world, FIRST_PLAYER_MESH, 8.0);
+    assert_eq!(draw_indirect(world, material, args, 0), 0);
+    let ids: Vec<_> = snapshot(world)
+        .work
+        .iter()
+        .filter_map(|work| match work {
+            OffscreenWork::DrawMeshIndirect { mesh, .. } => Some(*mesh),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(read_mesh_x(world, ids[0]), 0.0);
+    assert_eq!(read_mesh_x(world, ids[1]), 8.0);
+    // SAFETY: `world` was created by this test and is destroyed once.
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }

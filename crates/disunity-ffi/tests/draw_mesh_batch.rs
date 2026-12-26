@@ -33,6 +33,10 @@ fn material(world: u64) -> u64 {
 }
 
 fn store_mesh(world: u64, identity: u64) {
+    store_mesh_x(world, identity, 0.0);
+}
+
+fn store_mesh_x(world: u64, identity: u64, x: f32) {
     let info = DisunityMeshInfo {
         identity,
         vertex_count: 3,
@@ -40,7 +44,10 @@ fn store_mesh(world: u64, identity: u64) {
         submesh_count: 1,
         ..Default::default()
     };
-    let vertices = [DisunityMeshVertex::default(); 3];
+    let vertices = [DisunityMeshVertex {
+        x,
+        ..Default::default()
+    }; 3];
     let indices = [0_u32, 1, 2];
     let submeshes = [DisunityMeshSubMesh {
         slot: 0,
@@ -58,6 +65,34 @@ fn store_mesh(world: u64, identity: u64) {
         );
         assert_eq!(stored.code, 0);
     }
+}
+
+fn read_mesh_x(world: u64, identity: u64) -> f32 {
+    let mut info = DisunityMeshInfo {
+        vertex_count: 3,
+        index_count: 3,
+        submesh_count: 1,
+        ..Default::default()
+    };
+    let mut vertices = [DisunityMeshVertex::default(); 3];
+    let mut indices = [0; 3];
+    let mut submeshes = [DisunityMeshSubMesh::default(); 1];
+    unsafe {
+        // SAFETY: output buffers match the one-triangle mesh stored by this test.
+        assert_eq!(
+            disunity_mesh_read(
+                world,
+                identity,
+                &mut info,
+                vertices.as_mut_ptr(),
+                indices.as_mut_ptr(),
+                submeshes.as_mut_ptr()
+            )
+            .code,
+            0
+        );
+    }
+    vertices[0].x
 }
 
 /// A buffer of 64 bytes.
@@ -342,5 +377,30 @@ fn repeated_calls_share_one_metadata_list_and_one_tag_list() {
         ],
         "other words keep their own values"
     );
+    unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
+}
+
+#[test]
+fn batch_draws_redirect_to_the_contents_seen_before_store() {
+    let world = new_world();
+    let material = material(world);
+    let buffer = buffer(world);
+    store_mesh(world, FIRST_PLAYER_MESH);
+    let desc = description(buffer, material);
+    assert_eq!(call(&desc, world), 0);
+    store_mesh_x(world, FIRST_PLAYER_MESH, 8.0);
+    assert_eq!(call(&desc, world), 0);
+    let ids: Vec<_> = snapshot(world)
+        .work
+        .iter()
+        .filter_map(|work| match work {
+            OffscreenWork::DrawMeshBatch { mesh, .. } => Some(*mesh),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(read_mesh_x(world, ids[0]), 0.0);
+    assert_eq!(read_mesh_x(world, ids[1]), 8.0);
     unsafe { assert_eq!(disunity_world_destroy(world).code, 0) };
 }

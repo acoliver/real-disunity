@@ -28,6 +28,7 @@ pub struct PlayerMesh {
     pub left_out: u32,
 }
 
+pub use crate::ffi::meshes::is_mesh_version_identity;
 pub use crate::ffi::presentation::{MeshObjectView, MeshSlot};
 
 type Read = unsafe extern "C" fn(

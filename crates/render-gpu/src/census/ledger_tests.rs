@@ -180,3 +180,74 @@ fn a_refusal_passes_on_its_device_cause() {
     assert_eq!(full.describe(), full.to_string());
     assert!(full.into_driver_error().is_out_of_memory());
 }
+
+#[test]
+fn concurrent_reservations_do_not_overcommit_capacity() {
+    let census = MemoryCensus::new();
+    census.set_capacity(1024);
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+    let mut handles = Vec::new();
+    for index in 0..8 {
+        let census = census.clone();
+        let barrier = std::sync::Arc::clone(&barrier);
+        handles.push((
+            index,
+            std::thread::spawn(move || {
+                barrier.wait();
+                census.reserve(ResourceClass::Mesh, &format!("worker-{index}"), 256)
+            }),
+        ));
+    }
+    let mut admitted = Vec::new();
+    let mut refused = 0usize;
+    for (index, handle) in handles {
+        match handle.join().unwrap() {
+            Ok(reservation) => admitted.push(reservation),
+            Err(error) => {
+                assert_eq!(error.class, ResourceClass::Mesh);
+                assert_eq!(error.owner, format!("worker-{index}"));
+                assert_eq!(error.bytes, 256);
+                assert_eq!(error.free, 0);
+                assert!(error.cause.is_none());
+                refused += 1;
+            }
+        }
+    }
+    assert_eq!(admitted.len(), 4);
+    assert_eq!(refused, 4);
+    assert_eq!(census.free(), Some(0));
+    drop(admitted);
+    assert_eq!(census.free(), Some(1024));
+}
+
+#[test]
+fn failed_device_creation_restores_the_reservation_and_releases_excess() {
+    use crate::configuration::DriverAllocationError;
+    let device = device();
+    let census = MemoryCensus::new();
+    census.set_capacity(64);
+    let reserved = census.reserve(ResourceClass::Mesh, "draw", 16).unwrap();
+    let mut descriptor = wgpu::BufferDescriptor {
+        label: Some("reserved buffer"),
+        size: 64,
+        usage: wgpu::BufferUsages::empty(),
+        mapped_at_creation: false,
+    };
+    let refusal = reserved.create_buffer(&device, &descriptor).unwrap_err();
+    assert!(matches!(
+        refusal.cause,
+        Some(DriverAllocationError::Validation(_))
+    ));
+    assert_eq!(refusal.owner, "draw");
+    assert_eq!((refusal.class, refusal.bytes), (ResourceClass::Mesh, 64));
+    assert_eq!(reserved.bytes(), 16);
+    assert_eq!(census.snapshot().total(), 0);
+    assert_eq!(census.free(), Some(48));
+    descriptor.usage = wgpu::BufferUsages::VERTEX;
+    let buffer = reserved.create_buffer(&device, &descriptor).unwrap();
+    assert_eq!(reserved.bytes(), 0);
+    assert_eq!(census.free(), Some(0));
+    assert_eq!(census.snapshot().get(ResourceClass::Mesh), 64);
+    drop(buffer);
+    assert_eq!(census.free(), Some(64));
+}

@@ -129,3 +129,58 @@ fn a_census_below_the_request_refuses_a_runtime_buffer_without_panicking() {
     ));
     assert_eq!(census.snapshot().total(), 0);
 }
+
+#[test]
+fn retiring_arena_preserves_live_storage_beside_viewer_until_release() {
+    use worldrunner_render_gpu::configuration::{AllocationSet, Configuration};
+    use worldrunner_render_gpu::submission::LeaseError;
+    use worldrunner_render_program::unity::runtime::ProgramRuntime;
+
+    const ARENA: u64 = 4096;
+    let gpu = Gpu::new();
+    let limits = gpu.device.limits();
+    let mut renderer = Configuration::new(
+        &gpu.authority,
+        (),
+        AllocationSet::default(),
+        &limits,
+        AllocationBudget(1 << 20),
+    )
+    .unwrap();
+    let mut runtime = gpu.runtime_with(AllocationBudget(ARENA));
+    runtime.count_viewer();
+    let census = gpu.authority.census();
+    census.set_capacity(64);
+    let viewer = census.track_owned(ResourceClass::Texture, "viewer", 48);
+    let open = |renderer: &mut Configuration<()>, runtime: &ProgramRuntime| {
+        let reservation = renderer
+            .reserve_within_budget::<()>(&limits, ProgramRuntime::arena_allocations(ARENA))
+            .unwrap();
+        runtime.open_arena(reservation).unwrap()
+    };
+
+    let mut arena = open(&mut renderer, &runtime);
+    let buffer = runtime.create_buffer("live", &[0; 16]).unwrap();
+    arena.retire().unwrap();
+    assert_eq!(renderer.resident_bytes(&limits).unwrap(), ARENA);
+    assert_eq!(census.free(), Some(0));
+    assert_eq!(runtime.viewer_bytes(), 48);
+    assert_eq!(
+        runtime.create_buffer("closed", &[0; 16]).unwrap_err(),
+        ProgramError::Lease(LeaseError::Expired),
+    );
+    assert!(runtime.release_buffer(buffer).unwrap());
+    runtime.collect();
+    assert_eq!(renderer.resident_bytes(&limits).unwrap(), 0);
+    assert_eq!(census.free(), Some(16));
+
+    let mut next = open(&mut renderer, &runtime);
+    let retry = runtime.create_buffer("retry", &[0; 16]).unwrap();
+    assert_eq!(census.free(), Some(0));
+    assert!(runtime.release_buffer(retry).unwrap());
+    runtime.collect();
+    next.retire().unwrap();
+    drop(viewer);
+    assert_eq!(renderer.resident_bytes(&limits).unwrap(), 0);
+    assert_eq!(census.free(), Some(64));
+}

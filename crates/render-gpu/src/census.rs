@@ -77,8 +77,8 @@ pub struct MemoryCensus {
     device_local: Arc<AtomicU64>,
     /// What the host states the device can hold, or zero to derive it from `device_local`.
     stated: Arc<AtomicU64>,
-    /// Bytes reserved for resources planned but not yet created.
-    reserved: Arc<AtomicU64>,
+    /// Holds planned and in-flight bytes. The lock also guards their transfer to live counts.
+    reserved: Arc<std::sync::Mutex<u128>>,
 }
 
 impl fmt::Debug for MemoryCensus {
@@ -249,18 +249,10 @@ impl MemoryCensus {
         class: ResourceClass,
         descriptor: &wgpu::BufferDescriptor<'_>,
     ) -> Result<Tracked<wgpu::Buffer>, crate::census::MemoryRefusal> {
-        let scope = crate::configuration::AllocationScope::new(device);
-        let buffer = device.create_buffer(descriptor);
+        let buffer = scoped_create(self, device, owner, class, descriptor.size, || {
+            device.create_buffer(descriptor)
+        })?;
         let entry = self.count_named(class, owner, buffer.size());
-        scope
-            .finish()
-            .map_err(|error| crate::census::MemoryRefusal {
-                owner: owner.to_owned(),
-                class,
-                bytes: descriptor.size,
-                free: self.free().unwrap_or(0),
-                cause: Some(error),
-            })?;
         Ok(Tracked::new(buffer, entry))
     }
 
@@ -389,20 +381,35 @@ impl MemoryCensus {
         class: ResourceClass,
         descriptor: &wgpu::TextureDescriptor<'_>,
     ) -> Result<Tracked<wgpu::Texture>, crate::census::MemoryRefusal> {
-        let scope = crate::configuration::AllocationScope::new(device);
-        let texture = device.create_texture(descriptor);
-        let entry = self.count_named(class, owner, texture_backing_bytes(descriptor));
-        scope
-            .finish()
-            .map_err(|error| crate::census::MemoryRefusal {
-                owner: owner.to_owned(),
-                class,
-                bytes: texture_backing_bytes(descriptor),
-                free: self.free().unwrap_or(0),
-                cause: Some(error),
-            })?;
+        let bytes = texture_backing_bytes(descriptor);
+        let texture = scoped_create(self, device, owner, class, bytes, || {
+            device.create_texture(descriptor)
+        })?;
+        let entry = self.count_named(class, owner, bytes);
         Ok(Tracked::new(texture, entry))
     }
+}
+
+fn scoped_create<T>(
+    census: &MemoryCensus,
+    device: &wgpu::Device,
+    owner: &str,
+    class: ResourceClass,
+    bytes: u64,
+    create: impl FnOnce() -> T,
+) -> Result<T, crate::census::MemoryRefusal> {
+    let scope = crate::configuration::AllocationScope::new(device);
+    let resource = create();
+    scope
+        .finish()
+        .map_err(|cause| crate::census::MemoryRefusal {
+            owner: owner.to_owned(),
+            class,
+            bytes,
+            free: census.free().unwrap_or(0),
+            cause: Some(cause),
+        })?;
+    Ok(resource)
 }
 
 /// Bytes a texture with `descriptor` occupies: every mip level and layer, times the sample

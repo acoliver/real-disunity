@@ -4,6 +4,7 @@
 //! and gets an [`AdmittedOffscreen`] to encode in that frame.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(feature = "unity")]
 pub(crate) trait PendingProducer: Send + Sync {
@@ -49,6 +50,7 @@ pub struct PendingOffscreen {
     pub(crate) lease: FrameLease,
     pub(crate) registry: ResourceRegistry,
     pub(crate) operations: OperationList,
+    pub(crate) mesh_writes: Vec<(AllocationKey, Arc<AtomicBool>)>,
     pub(crate) reads: Vec<ResourceUse>,
     pub(crate) exports: Vec<Export>,
     pub(crate) shares: Vec<Arc<Reservation>>,
@@ -156,6 +158,7 @@ impl PendingOffscreen {
             pins: Pins::new(&self.authority, self.shares),
             #[cfg(feature = "unity")]
             operation_storage,
+            mesh_writes: self.mesh_writes,
             #[cfg(feature = "test-support")]
             paired_identity: self.paired_identity,
             #[cfg(feature = "test-support")]
@@ -188,6 +191,7 @@ pub struct AdmittedOffscreen {
     pins: Pins,
     #[cfg(feature = "unity")]
     operation_storage: Option<OperationStorage>,
+    mesh_writes: Vec<(AllocationKey, Arc<AtomicBool>)>,
 
     #[cfg(feature = "test-support")]
     paired_identity: Option<paired_identity::IdentityToken>,
@@ -303,6 +307,22 @@ impl AdmittedOffscreen {
     ) -> Result<(), worldrunner_render_post::FrameError> {
         let entries: Vec<_> = self.entries().collect();
         let segment = ProgramSegment::new(&entries, self.imports())?;
+        if !self.mesh_writes.is_empty() {
+            let mut publications = Publications::for_encoder(encoder)
+                .map_err(worldrunner_render_post::FrameError::from)?;
+            for (key, submitted) in &self.mesh_writes {
+                let flag = Arc::clone(submitted);
+                publications
+                    .stage_write(
+                        worldrunner_render_gpu::submission::capture::WriteKey::Resource {
+                            id: key.id(),
+                            generation: key.generation(),
+                        },
+                        move || flag.store(true, Ordering::Release),
+                    )
+                    .map_err(ContractError::CaptureWrite)?;
+            }
+        }
         encode_program_segment(&self.device, encoder, segment)
     }
 

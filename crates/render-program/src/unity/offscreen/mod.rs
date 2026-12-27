@@ -39,6 +39,7 @@ mod list_replay;
 mod list_stamp;
 mod list_steps;
 mod list_values;
+mod mesh_upload;
 mod meshes;
 mod mips;
 mod operations;
@@ -178,6 +179,10 @@ struct AssemblyStorage<'a> {
     missing: BTreeSet<String>,
     counts: DrawCounts,
     shares: Vec<Arc<Reservation>>,
+    mesh_uploads: Vec<(
+        worldrunner_render_post::contracts::AllocationKey,
+        mesh_upload::PendingWrite,
+    )>,
     lists: list_replay::ListBuild,
 }
 

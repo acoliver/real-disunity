@@ -3,6 +3,7 @@
 
 use rustc_hash::FxHashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use crate::error::ProgramError;
 use crate::ids::MeshId;
@@ -11,6 +12,7 @@ use crate::runtime::ProgramRuntime;
 
 use super::error::OffscreenError;
 use super::frame::{ChannelFormat, Mesh, MeshIndices, SubMesh};
+use super::mesh_upload::PendingWrite;
 
 /// Where one channel's bytes are in the mesh's buffer.
 pub(super) struct ChannelInfo {
@@ -40,6 +42,7 @@ pub(super) struct MeshInfo {
     pub(super) channels: Vec<ChannelInfo>,
     pub(super) index: Option<IndexInfo>,
     pub(super) sub_meshes: Vec<SubMesh>,
+    pub(super) pending: Option<PendingWrite>,
 }
 
 impl MeshInfo {
@@ -110,7 +113,15 @@ impl MeshTable {
             MeshIndices::U32(values) => Some(values.clone()),
         };
         let index = write_indices(&mut bytes, &mesh.indices);
-        let buffer = runtime.create_buffer("offscreen mesh", &bytes)?;
+        let previous = self.meshes.get(&id);
+        let keep =
+            previous.is_some_and(|old| same_layout(old, mesh, &channels, &index, bytes.len()));
+        let buffer = if keep {
+            previous.expect("layout match requires a held mesh").buffer
+        } else {
+            runtime.create_buffer("offscreen mesh", &bytes)?
+        };
+        let pending = keep.then(|| PendingWrite::new(padded(bytes)));
         let info = MeshInfo {
             buffer,
             vertex_count: mesh.vertex_count,
@@ -120,6 +131,7 @@ impl MeshTable {
             channels,
             index,
             sub_meshes: mesh.sub_meshes.clone(),
+            pending,
         };
         if let Some(old) = self.meshes.insert(id, info) {
             self.retired.push(old.buffer);
@@ -128,6 +140,54 @@ impl MeshTable {
             .retain(|buffer| matches!(runtime.release_buffer(*buffer), Err(ProgramError::Busy)));
         Ok(())
     }
+    pub(super) fn pending_writes(&mut self) -> Vec<(BufferHandle, PendingWrite)> {
+        let mut pending = Vec::new();
+        for info in self.meshes.values_mut() {
+            if info
+                .pending
+                .as_ref()
+                .is_some_and(PendingWrite::is_submitted)
+            {
+                info.pending = None;
+            }
+            if let Some(write) = &info.pending {
+                pending.push((info.buffer, write.clone()));
+            }
+        }
+        pending
+    }
+}
+
+fn same_layout(
+    old: &MeshInfo,
+    mesh: &Mesh,
+    channels: &[ChannelInfo],
+    index: &Option<IndexInfo>,
+    size: usize,
+) -> bool {
+    let same_index = match (&old.index, index) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.format == b.format && a.range == b.range,
+        _ => false,
+    };
+    old.vertex_count == mesh.vertex_count
+        && old.bytes == size.next_multiple_of(4) as u64
+        && old.channels.len() == channels.len()
+        && old
+            .channels
+            .iter()
+            .zip(channels)
+            .all(|(a, b)| a.source == b.source && a.format == b.format && a.range == b.range)
+        && same_index
+        && old.sub_meshes.len() == mesh.sub_meshes.len()
+        && old.sub_meshes.iter().zip(&mesh.sub_meshes).all(|(a, b)| {
+            a.first == b.first && a.count == b.count && a.base_vertex == b.base_vertex
+        })
+}
+
+fn padded(mut bytes: Vec<u8>) -> Arc<[u8]> {
+    bytes.resize(bytes.len().next_multiple_of(4), 0);
+    bytes.into()
 }
 
 /// Pads `bytes` to a multiple of four and returns the length, where the next piece starts.

@@ -32,6 +32,10 @@ pub struct OffscreenOperations {
     pub(super) lease: FrameLease,
     pub(super) tracker: Tracker,
     pub(super) operations: OperationList,
+    pub(super) mesh_writes: Vec<(
+        worldrunner_render_post::contracts::AllocationKey,
+        Arc<std::sync::atomic::AtomicBool>,
+    )>,
     pub(super) reads: Vec<ResourceUse>,
     pub(super) exports: Vec<Export>,
     pub(super) shares: Vec<Arc<Reservation>>,
@@ -498,6 +502,7 @@ impl OffscreenOperations {
             lease: self.lease,
             registry: self.tracker.registry,
             operations: self.operations,
+            mesh_writes: self.mesh_writes,
             reads: self.reads,
             exports: self.exports,
             shares: self.shares,

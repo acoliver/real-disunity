@@ -8,6 +8,8 @@ use worldrunner_render_program::binding::{
     BindingAddress, BindingSource, EngineSemantic, ResourceBinding, ResourceKind, ResourceLayout,
 };
 
+mod foliage;
+
 pub(super) const SEMANTIC: &str = "test.selected_uniform";
 pub(super) const RED: [u8; 4] = [255, 0, 0, 255];
 pub(super) const GREEN: [u8; 4] = [0, 255, 0, 255];

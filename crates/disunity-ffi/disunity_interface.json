@@ -1241,6 +1241,11 @@
       "rets": "DisunityResult"
     },
     {
+      "name": "disunity_script_active_and_enabled",
+      "since": "36.0.0",
+      "rets": "DisunityResult"
+    },
+    {
       "name": "disunity_script_enabled",
       "since": "2.0.0",
       "rets": "DisunityResult"

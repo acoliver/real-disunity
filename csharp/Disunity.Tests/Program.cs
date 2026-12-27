@@ -173,6 +173,7 @@ var rectSizeChange = AbiType("DisunityRectSizeChange");
 CheckImport("disunity_ui_take_rect_size_changes", u64, u32, u32, rectSizeChange.MakePointerType(), u32, u32.MakePointerType());
 CheckLayout(rectSizeChange, 16, ("owner", u64, 0), ("width", f32, 8), ("height", f32, 12));
 CheckImport("disunity_script_enabled", u64, u64, u32.MakePointerType());
+CheckImport("disunity_script_active_and_enabled", u64, u64, u32.MakePointerType());
 CheckImport("disunity_script_set_enabled", u64, u64, u32, advance.MakePointerType());
 CheckImport("disunity_coroutine_ready", u64, u64);
 CheckImport("disunity_transform_read", u64, u64, AbiType("DisunityTransform").MakePointerType());

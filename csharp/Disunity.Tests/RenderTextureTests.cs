@@ -267,7 +267,17 @@ internal static class RenderTextureTests
         Throws<ArgumentNullException>(() => RenderTexture.ReleaseTemporary(null!), "releasing null");
         RenderTexture.ReleaseTemporary(b);
         RenderTexture.ReleaseTemporary(other);
-        Ensure(ReferenceEquals(RenderTexture.GetTemporary(descriptor), a) && ReferenceEquals(RenderTexture.GetTemporary(descriptor), b), "pooled textures come back for their descriptor, oldest first");
+        Ensure(ReferenceEquals(RenderTexture.GetTemporary(descriptor), b) && ReferenceEquals(RenderTexture.GetTemporary(descriptor), a), "pooled textures come back for their descriptor, most recently released first");
+        RenderTexture.ReleaseTemporary(a);
+        RenderTexture.ReleaseTemporary(b);
+        for (var pass = 0; pass < 3; pass++)
+        {
+            var drawn = RenderTexture.GetTemporary(descriptor);
+            RenderTexture.ReleaseTemporary(drawn);
+            var next = RenderTexture.GetTemporary(descriptor);
+            Ensure(ReferenceEquals(next, drawn), "the texture released last comes back while older ones wait in the pool");
+            RenderTexture.ReleaseTemporary(next);
+        }
 
         var active = RenderTexture.GetTemporary(32, 32);
         RenderTexture.active = active;

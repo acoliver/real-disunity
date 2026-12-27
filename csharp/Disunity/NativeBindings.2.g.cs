@@ -124,6 +124,12 @@ namespace Disunity.Native
         internal static extern DisunityResult disunity_transform_children(ulong world, ulong @object, ulong* buffer, uint capacity, uint* written);
         /// <summary>
         ///  # Safety
+        ///  `output` is writable for one flag.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_script_active_and_enabled", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_script_active_and_enabled(ulong world, ulong identity, uint* output);
+        /// <summary>
+        ///  # Safety
         ///  `output` is writable for one callback record.
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_callback_read", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
@@ -739,10 +745,5 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_compute_buffer_create", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_compute_buffer_create(ulong world, DisunityComputeBufferDesc* desc, ulong* output);
-        /// <summary>
-        ///  Removes a compute buffer and frees its contents.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_compute_buffer_destroy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_compute_buffer_destroy(ulong world, ulong buffer);
     }
 }

@@ -24,6 +24,19 @@ public abstract class MonoBehaviour : Behaviour
         }
     }
 
+    internal unsafe bool IsActiveAndEnabled
+    {
+        get
+        {
+            uint value;
+            var identity = Disunity.Hosting.DisunityHost.ScriptIdentity(this);
+            PresentationReadInstrumentation.Record(PresentationReadKind.ScriptEnabled);
+            Disunity.Hosting.DisunityHost.ThrowIfError(Disunity.Native.NativeBindings.disunity_script_active_and_enabled(
+                Disunity.Hosting.DisunityHost.WorldHandle, identity, &value));
+            return value == 1;
+        }
+    }
+
     private unsafe bool ReadEnabled(ulong identity)
     {
         uint value;

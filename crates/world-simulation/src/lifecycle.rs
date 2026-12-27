@@ -297,6 +297,18 @@ impl World {
         self.state_ready(script, state)
     }
 
+    /// Whether an enabled script is currently in its active lifecycle state.
+    /// Unlike object activity alone, this becomes false before `OnDisable` runs
+    /// and while destruction cleanup is pending.
+    pub fn script_active_and_enabled(&self, script: ComponentHandle) -> Result<bool, WorldError> {
+        self.component(script)?;
+        self.lifecycle
+            .scripts
+            .get(&script)
+            .map(|state| state.active)
+            .ok_or(WorldError::NotScript)
+    }
+
     /// `script_ready` for a script whose state the caller already holds.
     pub(crate) fn state_ready(
         &self,

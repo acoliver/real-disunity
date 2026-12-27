@@ -5,8 +5,9 @@ using UnityEngine.Rendering;
 namespace UnityEngine;
 
 /// <summary>
-/// Temporary render textures. GetTemporary hands out a released texture with an identical descriptor when
-/// there is one and creates a texture otherwise; ReleaseTemporary puts a texture back. The pool keeps the
+/// Temporary render textures. GetTemporary hands out the most recently released texture with an identical
+/// descriptor when there is one, with its contents intact, and creates a texture otherwise. Old World's portrait
+/// sharpening reads the picture it just released this way. ReleaseTemporary puts a texture back. The pool keeps the
 /// 64 most recently released textures and destroys older ones. The pool and the active texture are main-thread
 /// state, as in Unity, and fail on other threads.
 /// </summary>
@@ -23,7 +24,7 @@ public partial class RenderTexture
         using var timing = Disunity.Hosting.UpdateTiming.Api("RenderTexture.GetTemporary");
         DisunityHost.RequireMainThread("RenderTexture.GetTemporary");
         Validate(desc);
-        for (var i = 0; i < Pool.Count; i++)
+        for (var i = Pool.Count - 1; i >= 0; i--)
         {
             if (!Pool[i] || !RenderTextureDescriptor.Same(Pool[i]._desc, desc)) continue;
             var reused = Pool[i];

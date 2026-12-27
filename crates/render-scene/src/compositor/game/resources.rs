@@ -12,6 +12,8 @@
 //! device, the queue or a resource of its own. Everything is released with the generation.
 #[path = "resources_import.rs"]
 mod import;
+#[path = "resource_texture_write.rs"]
+mod texture_write;
 use super::declared_textures::{
     GameTextureDeclaration, TextureIdentity, beyond_limits, refuse, unsampleable, upload_plan,
 };
@@ -92,6 +94,17 @@ handle!(
     "game sampler"
 );
 
+/// A rectangular region of one mip level of a declared game texture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GameTextureRegion {
+    /// The mip level to write.
+    pub mip: u32,
+    /// The origin in texels, including the layer or depth slice.
+    pub origin: [u32; 3],
+    /// The width, height and depth or array-layer count in texels.
+    pub size: [u32; 3],
+}
+
 /// Why a game resource cannot be made, bound or written.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum GameResourceError {
@@ -122,6 +135,9 @@ pub enum GameResourceError {
     /// A block transfer into the texture `label` that cannot be made.
     #[error("block transfer into {label}: {reason}")]
     Transfer { label: String, reason: String },
+    /// A per-frame write into the texture `label` that cannot be made.
+    #[error("write to game texture {label}: {reason}")]
+    TextureWrite { label: String, reason: String },
     /// A readback of the texture or target `label` that cannot be made or delivered.
     #[error("readback of {label}: {reason}")]
     Readback { label: String, reason: String },
@@ -582,6 +598,9 @@ impl GameResources {
 #[cfg(test)]
 #[path = "allocation_tests.rs"]
 mod allocation_tests;
+#[cfg(test)]
+#[path = "resource_texture_write_tests.rs"]
+mod texture_write_tests;
 #[path = "uniforms.rs"]
 mod uniforms;
 #[path = "resource_work.rs"]

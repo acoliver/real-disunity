@@ -6,7 +6,7 @@ use worldrunner_world_simulation::graphics::{
     ShaderProperties, TargetRef, TextureRef, WorldRenderTexture, WorldSampler,
 };
 use worldrunner_world_simulation::presentation::Camera;
-use worldrunner_world_simulation::{MeshRenderer, World};
+use worldrunner_world_simulation::{MeshRenderer, ObjectDesc, World};
 
 use super::reclaim::texture_references;
 use super::texture_refs::SectionReferences;
@@ -384,8 +384,8 @@ fn moving_a_renderer_reuses_texture_names() {
     let second = take_with_cull(&mut world, camera);
     assert_eq!(second.renderers.len(), 1);
     assert_ne!(
-        first.renderers[0].local_to_world,
-        second.renderers[0].local_to_world
+        first.renderers[0].local_to_world[12].to_bits(),
+        second.renderers[0].local_to_world[12].to_bits()
     );
     let mut sections = SectionReferences::default();
     let before = walked(&mut sections, &first);
@@ -433,7 +433,10 @@ fn walking_then_moving_does_not_hold_the_renderer_table() {
         .unwrap();
     let moved = take_with_cull(&mut world, camera);
     assert_eq!(moved.renderers.len(), 1);
-    assert_ne!(moved.renderers[0].local_to_world, warm_transform);
+    assert_ne!(
+        moved.renderers[0].local_to_world[12].to_bits(),
+        warm_transform[12].to_bits()
+    );
     assert_eq!(moved.renderers.as_ptr(), warmed_table);
     assert_eq!(sections.walks(), 1);
 }
@@ -446,9 +449,10 @@ fn a_world_property_block_change_is_walked_again() {
     let camera = camera(&mut world, Camera::default(), Vec3::ZERO, Quat::IDENTITY);
     let first = take_with_cull(&mut world, camera);
     assert_eq!(first.renderers.len(), 1);
-    let mut changed = match world.component(component).unwrap().desc.clone() {
-        worldrunner_world_simulation::ComponentDesc::MeshRenderer(renderer) => renderer,
-        _ => panic!("expected mesh renderer"),
+    let worldrunner_world_simulation::ComponentDesc::MeshRenderer(mut changed) =
+        world.component(component).unwrap().desc.clone()
+    else {
+        panic!("expected mesh renderer");
     };
     changed.property_block = Some(properties_with_texture(
         "_Changed",
@@ -522,7 +526,7 @@ fn renderer_with_property_block(
     worldrunner_world_simulation::ObjectHandle,
     worldrunner_world_simulation::ComponentHandle,
 ) {
-    let object = world.create_object(Default::default()).unwrap();
+    let object = world.create_object(ObjectDesc::default()).unwrap();
     world
         .add_component(
             object,

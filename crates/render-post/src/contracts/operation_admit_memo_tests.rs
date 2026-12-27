@@ -32,6 +32,38 @@ fn admit(rig: &Rig, operations: Vec<TypedOperation>) -> (Result<(), ContractErro
     admit_in(&rig.registry, &rig.device, operations)
 }
 
+#[test]
+fn cloning_draw_work_shares_its_four_lists_and_edits_are_copy_on_write() {
+    let mut rig = noop_rig();
+    let original = rig.chain(1, 2).remove(0);
+    let mut cloned = original.clone();
+    let TypedWork::Draws { pass: original_pass, draws: original_draws } = &original.work else {
+        unreachable!();
+    };
+    let TypedWork::Draws { pass: cloned_pass, draws: cloned_draws } = &cloned.work else {
+        unreachable!();
+    };
+    assert_eq!(original.textures.as_ptr(), cloned.textures.as_ptr());
+    assert_eq!(original.buffers.as_ptr(), cloned.buffers.as_ptr());
+    assert_eq!(original_pass.uses.as_ptr(), cloned_pass.uses.as_ptr());
+    assert_eq!(original_draws.as_ptr(), cloned_draws.as_ptr());
+
+    cloned.textures.clear();
+    cloned.buffers.clear();
+    let TypedWork::Draws { pass, draws } = &mut cloned.work else {
+        unreachable!();
+    };
+    pass.uses.clear();
+    draws.clear();
+    assert!(!original.textures.is_empty());
+    assert!(!original.buffers.is_empty());
+    let TypedWork::Draws { pass, draws } = &original.work else {
+        unreachable!();
+    };
+    assert!(!pass.uses.is_empty());
+    assert!(!draws.is_empty());
+}
+
 fn fresh_recording(operation: &TypedOperation) -> TypedOperation {
     let mut fresh = TypedOperation::new(operation.id, operation.work.clone());
     fresh.textures.clone_from(&operation.textures);

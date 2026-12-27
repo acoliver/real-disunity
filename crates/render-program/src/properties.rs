@@ -1,7 +1,7 @@
 //! Material and global property values, looked up by name.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::resources::Resource;
@@ -120,7 +120,7 @@ static NEXT_STAMP: AtomicU64 = AtomicU64::new(1);
 /// Named property values, such as a material's or the globals'.
 #[derive(Clone)]
 pub struct PropertySet {
-    values: BTreeMap<Cow<'static, str>, PropertyValue>,
+    chunks: Vec<Arc<Vec<(Cow<'static, str>, PropertyValue)>>>,
     filter: NameFilter,
     /// 0 for an empty set, otherwise a number no other content shares: set on every change and
     /// kept by a clone, which holds the same values.
@@ -132,30 +132,39 @@ pub struct PropertySet {
 impl std::fmt::Debug for PropertySet {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PropertySet")
-            .field("values", &self.values)
+            .field("values", &ValuesDebug(self))
             .finish_non_exhaustive()
+    }
+}
+
+struct ValuesDebug<'a>(&'a PropertySet);
+
+impl std::fmt::Debug for ValuesDebug<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_map().entries(self.0.iter()).finish()
     }
 }
 
 impl PartialEq for PropertySet {
     fn eq(&self, other: &Self) -> bool {
-        self.values == other.values
+        self.iter().eq(other.iter())
     }
 }
+
+const CHUNK_CAPACITY: usize = 32;
 
 impl PropertySet {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            values: BTreeMap::new(),
+            chunks: Vec::new(),
             filter: NameFilter([0; FILTER_WORDS]),
             stamp: 0,
         }
     }
 
     pub fn set(&mut self, name: &str, value: PropertyValue) {
-        self.changed(hash_name(name));
-        self.values.insert(Cow::Owned(name.to_owned()), value);
+        self.set_value(Cow::Owned(name.to_owned()), value);
     }
 
     /// Records a change under a name with this hash.
@@ -167,13 +176,43 @@ impl PropertySet {
     /// [`Self::set`] for a name that lives for the whole program, such as a builtin's: the set
     /// keeps the name as it is and does not copy it.
     pub fn set_static(&mut self, name: &'static str, value: PropertyValue) {
-        self.changed(hash_name(name));
-        self.values.insert(Cow::Borrowed(name), value);
+        self.set_value(Cow::Borrowed(name), value);
+    }
+
+    fn set_value(&mut self, name: Cow<'static, str>, value: PropertyValue) {
+        self.changed(hash_name(&name));
+        let index = self.chunk_index(&name);
+        if index == self.chunks.len() {
+            self.chunks.push(Arc::new(vec![(name, value)]));
+            return;
+        }
+        let chunk = Arc::make_mut(&mut self.chunks[index]);
+        match chunk.binary_search_by(|(held, _)| held.as_ref().cmp(name.as_ref())) {
+            Ok(position) => chunk[position].1 = value,
+            Err(position) => {
+                chunk.insert(position, (name, value));
+                if chunk.len() > CHUNK_CAPACITY {
+                    let right = chunk.split_off(CHUNK_CAPACITY / 2);
+                    self.chunks.insert(index + 1, Arc::new(right));
+                }
+            }
+        }
+    }
+
+    fn chunk_index(&self, name: &str) -> usize {
+        self.chunks
+            .partition_point(|chunk| chunk.last().is_some_and(|(last, _)| last.as_ref() < name))
     }
 
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&PropertyValue> {
-        self.values.get(name)
+        let index = self.chunk_index(name);
+        self.chunks.get(index).and_then(|chunk| {
+            chunk
+                .binary_search_by(|(held, _)| held.as_ref().cmp(name))
+                .ok()
+                .map(|position| &chunk[position].1)
+        })
     }
 
     /// Equal stamps mean equal values: every change gives the set a stamp no other content has,
@@ -187,7 +226,7 @@ impl PropertySet {
     /// answers without searching.
     pub(crate) fn get_keyed(&self, key: NameKey<'_>) -> Option<&PropertyValue> {
         if self.filter.may_contain(key.hash) {
-            self.values.get(key.name)
+            self.get(key.name)
         } else {
             None
         }
@@ -195,7 +234,7 @@ impl PropertySet {
 
     #[cfg(feature = "unity")]
     pub(crate) fn is_empty(&self) -> bool {
-        self.values.is_empty()
+        self.chunks.is_empty()
     }
 
     /// Equality for retained work: the same names with values that agree by
@@ -205,17 +244,43 @@ impl PropertySet {
         if self.stamp != 0 && self.stamp == other.stamp {
             return true;
         }
-        self.values.len() == other.values.len()
+        self.iter().count() == other.iter().count()
             && self
-                .values
                 .iter()
-                .zip(&other.values)
+                .zip(other.iter())
                 .all(|((a_name, a), (b_name, b))| a_name == b_name && a.same_bits(b))
     }
 
     /// The values in name order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &PropertyValue)> {
-        self.values.iter().map(|(name, value)| (&**name, value))
+        self.chunks
+            .iter()
+            .flat_map(|chunk| chunk.iter().map(|(name, value)| (name.as_ref(), value)))
+    }
+
+    #[cfg(test)]
+    fn rechunk_for_test(&mut self, size: usize) {
+        let values: Vec<_> = self
+            .iter()
+            .map(|(name, value)| (Cow::Owned(name.to_owned()), value.clone()))
+            .collect();
+        self.chunks = values
+            .chunks(size)
+            .map(|chunk| Arc::new(chunk.to_vec()))
+            .collect();
+    }
+
+    #[cfg(test)]
+    fn chunk_identity(&self, name: &str) -> Option<usize> {
+        self.chunks
+            .iter()
+            .find(|chunk| {
+                chunk
+                    .first()
+                    .is_some_and(|(first, _)| first.as_ref() <= name)
+                    && chunk.last().is_some_and(|(last, _)| last.as_ref() >= name)
+            })
+            .map(|chunk| Arc::as_ptr(chunk) as usize)
     }
 }
 
@@ -242,6 +307,7 @@ pub(crate) fn lookup_keyed<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     const BUILTINS: [&str; 4] = [
         "unity_ObjectToWorld",
@@ -255,13 +321,8 @@ mod tests {
     }
 
     #[cfg(test)]
-    fn chunk_identity(set: &PropertySet, _name: &str) -> Option<usize> {
-        Some(set as *const PropertySet as usize)
-    }
-
-    #[cfg(test)]
-    impl PropertySet {
-        fn rechunk_for_test(&mut self, _size: usize) {}
+    fn chunk_identity(set: &PropertySet, name: &str) -> Option<usize> {
+        set.chunk_identity(name)
     }
 
     #[test]

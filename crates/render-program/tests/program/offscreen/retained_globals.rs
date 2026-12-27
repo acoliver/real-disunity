@@ -394,7 +394,7 @@ fn storage(operations: &OffscreenOperations) -> AllocationKey {
         .operations()
         .iter()
         .filter(|op| matches!(op.work, TypedWork::Draws { .. }))
-        .flat_map(|op| &op.buffers)
+        .flat_map(|op| op.buffers.iter())
         .find(|usage| usage.kind == BufferUseKind::Storage)
         .expect("draw declares the global buffer")
         .view

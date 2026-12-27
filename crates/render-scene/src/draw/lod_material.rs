@@ -22,9 +22,15 @@ use super::{
 #[cfg(test)]
 use crate::upload::MATERIAL_GROUP;
 
-/// A pipeline index, the vertex layout of its geometry, and the format and selector of a declared
-/// draw.
-type BoundPipeline = (usize, GeometryLayout, Option<(u16, DeclaredSelector)>);
+/// What identifies the pipeline a draw binds.
+#[derive(Debug, PartialEq)]
+struct BoundPipeline {
+    index: usize,
+    /// The vertex layout of the geometry it draws.
+    geometry: GeometryLayout,
+    /// The format and selector of a declared draw.
+    declared: Option<(u16, DeclaredSelector)>,
+}
 
 /// Render state the current selection's draws have already set. wgpu validates and encodes
 /// every state call again, including a pipeline change to the pipeline already bound, so
@@ -59,7 +65,11 @@ impl BoundState {
         declared: Option<(u16, DeclaredSelector)>,
         material: usize,
     ) -> (bool, bool) {
-        let bound = Some((pipeline, geometry, declared));
+        let bound = Some(BoundPipeline {
+            index: pipeline,
+            geometry,
+            declared,
+        });
         let set_pipeline = self.pipeline != bound;
         if set_pipeline {
             self.pipeline = bound;

@@ -318,3 +318,7 @@ pub(super) fn member_names(buffer: &BufferLayout) -> impl Iterator<Item = Option
         .chain(buffer.structs.iter().flat_map(|s| &s.members))
         .map(|member| member.name.resolve(&[]).ok())
 }
+
+#[cfg(test)]
+#[path = "packed_layout_hold_tests.rs"]
+mod packed_layout_hold_tests;

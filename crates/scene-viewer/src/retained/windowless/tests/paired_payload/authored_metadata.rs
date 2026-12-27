@@ -66,6 +66,10 @@ const AUTHORED_COMMON: SceneStatistics = SceneStatistics {
             },
             recording: ObjectRecording::Compacted,
         },
+        gbuffer_groups: DrawCount {
+            calls: 0,
+            instances: 0,
+        },
     },
     effects: EffectStatistics {
         shadows: ShadowStatistics {

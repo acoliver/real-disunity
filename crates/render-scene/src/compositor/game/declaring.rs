@@ -195,6 +195,7 @@ fn route_target_is_excluded_from_construction_inventory() {
         settings.clone(),
         budget,
         Some(inventory_route()),
+        None,
     )
     .unwrap();
     let control = ConfiguredFrameRenderer::new(&context, settings, budget).unwrap();
@@ -215,6 +216,7 @@ fn route_target_stays_excluded_after_reconfigure() {
         initial.clone(),
         budget,
         Some(inventory_route()),
+        None,
     )
     .unwrap();
     let mut control = ConfiguredFrameRenderer::new(&context, initial, budget).unwrap();
@@ -245,6 +247,7 @@ fn route_target_is_excluded_when_replacing_scene() {
                 budget: budget.into(),
                 environment: None,
                 route: Some(inventory_route()),
+                scene: None,
             },
         )
         .unwrap();
@@ -256,6 +259,7 @@ fn route_target_is_excluded_when_replacing_scene() {
                 budget: budget.into(),
                 environment: None,
                 route: None,
+                scene: None,
             },
         )
         .unwrap();
@@ -279,6 +283,7 @@ fn unrelated_game_target_remains_counted_with_or_without_route() {
         settings,
         budget,
         Some(inventory_route()),
+        None,
     )
     .unwrap();
     assert_eq!(

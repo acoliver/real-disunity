@@ -165,7 +165,7 @@ impl Presentation {
             (policy, None),
             false,
         )?;
-        Self::from_plan(context, plan, size, None)
+        Self::from_plan(context, plan, size, None, None)
     }
 
     /// Builds the first renderer generation. `route` lends it the deferred route's targets of the
@@ -175,6 +175,7 @@ impl Presentation {
         plan: PresentationPlan,
         size: Viewport,
         route: Option<worldrunner_render_scene::compositor::RouteHandle>,
+        scene: Option<worldrunner_render_scene::compositor::GameSceneInstance>,
     ) -> Result<Self, ViewerError> {
         let native_rcas = plan.settings.post.native_rcas;
         let scheduler = ConfiguredFrameRenderer::new_with_route(
@@ -182,6 +183,7 @@ impl Presentation {
             plan.settings,
             worldrunner_render_gpu::configuration::AllocationBudget(u64::MAX),
             route,
+            scene,
         )?;
         let targets = Targets::new(context.device(), &scheduler, size);
         Ok(Self {

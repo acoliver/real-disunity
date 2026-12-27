@@ -83,9 +83,10 @@ impl Renderer {
         if let Some(capacity) = start.census_capacity_override {
             start.context.submission().census().set_capacity(capacity);
         }
-        let (declared, route) =
+        let registered =
             super::environment::Declared::register(&start.context, &start.options.game)?;
-        let mut presentation = start.presentation(extents, route)?;
+        let declared = registered.declared;
+        let mut presentation = start.presentation(extents, registered.route, registered.scene)?;
         let mut streaming = start.streaming();
         let WindowlessStart {
             instance,
@@ -250,6 +251,7 @@ impl WindowlessStart {
         &self,
         extents: Extents,
         route: Option<worldrunner_render_scene::compositor::RouteHandle>,
+        scene: Option<worldrunner_render_scene::compositor::GameSceneInstance>,
     ) -> Result<super::Presentation, ViewerError> {
         super::assembly::configured_presentation(
             &self.context,
@@ -268,6 +270,7 @@ impl WindowlessStart {
                 },
                 route,
             ),
+            scene,
         )
     }
 }

@@ -293,7 +293,8 @@ impl LayeredGpuSource {
                     worldrunner_render_post::contracts::UseKind::Sampled,
                 )
             })
-            .collect();
+            .collect::<Vec<_>>()
+            .into();
         operation.buffers = views
             .iter()
             .enumerate()
@@ -304,7 +305,8 @@ impl LayeredGpuSource {
                     BufferUse::read(view.clone(), BufferUseKind::Storage)
                 }
             })
-            .collect();
+            .collect::<Vec<_>>()
+            .into();
         operations.push(operation);
         Ok((views[4].clone(), operations))
     }

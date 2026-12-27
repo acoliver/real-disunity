@@ -923,6 +923,7 @@ fn scene_replacement_counts_one_optional_ring_in_the_derived_budget() {
             budget: policy(Some(cap)),
             environment: None,
             route: None,
+            scene: None,
         };
         settings.frame.size = [7, 4];
         assert_eq!(

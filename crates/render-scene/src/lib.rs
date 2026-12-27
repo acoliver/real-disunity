@@ -22,10 +22,10 @@ mod instances;
 pub mod light_clusters;
 mod object;
 pub use object::{
-    FrameConstantBlock, GameCullMode, GameImportSource, GameMaterialImports,
+    FrameConstantBlock, GameConstantsFault, GameCullMode, GameImportSource, GameMaterialImports,
     GameMaterialInputUpdate, GameMaterialProgram, GameMaterialProgramError, GameMaterialPrograms,
-    GameStageSources, GroupDraw, GroupId, InstanceGroup, InstanceStreams, RecordField,
-    RecordStream,
+    GameStageSources, GroupData, GroupDraw, GroupId, InstanceGroup, InstanceStreams, RecordField,
+    RecordStream, Winding,
 };
 pub mod offscreen;
 pub mod pipeline;

@@ -120,7 +120,7 @@ fn unknown_global_reads_replay_only_when_every_global_is_equal() {
         edit(&mut changed);
         assert_eq!(
             stamp.validate(&env, &mut Interned::default(), (&record, &changed)),
-            Err(StampMismatch::Globals),
+            Err(StampMismatch::Globals(super::GlobalsMismatch::Reads)),
             "edit {index}"
         );
     }

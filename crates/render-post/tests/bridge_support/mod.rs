@@ -76,7 +76,7 @@ pub fn pass(name: &'static str, target: CheckedView) -> RasterPass {
             resolve: None,
         })],
         depth: None,
-        uses: vec![],
+        uses: vec![].into(),
         bindings: vec![],
     }
 }

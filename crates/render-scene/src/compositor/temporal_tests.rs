@@ -111,7 +111,7 @@ fn jitter_is_off_by_default_and_the_prepared_frame_is_untouched() {
     assert_eq!(prepared.temporal, None);
     assert_eq!(prepared.to_bytes(), input.to_bytes());
     assert_eq!(prepared.selection_view_projection(), input.view_projection);
-    let camera = FrameCamera::of(&prepared, 0, None);
+    let camera = FrameCamera::of(&prepared, 0);
     assert_eq!(camera.scene_view, view(0));
     assert_eq!(camera.view_projection, view(0).view_projection_matrix());
     assert_eq!(
@@ -191,11 +191,11 @@ fn preparing_twice_does_not_jitter_twice() {
     assert_eq!(twice.to_bytes(), once.to_bytes());
     assert_eq!(twice.temporal, once.temporal);
     assert_eq!(
-        FrameCamera::of(&twice, 0, None).scene_view,
-        FrameCamera::of(&once, 0, None).scene_view
+        FrameCamera::of(&twice, 0).scene_view,
+        FrameCamera::of(&once, 0).scene_view
     );
     assert_eq!(
-        FrameCamera::of(&twice, 0, None).view_projection,
+        FrameCamera::of(&twice, 0).view_projection,
         once.view_projection
     );
 }

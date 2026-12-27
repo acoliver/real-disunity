@@ -58,8 +58,14 @@ fn two_quads(rig: &mut Rig) -> (BufferView, BufferView, BufferView) {
 
 fn list(rig: &Rig, buffers: Vec<BufferUse>, draws: Vec<CheckedDraw>) -> TypedOperation {
     let pass = rig.pass("pass state");
-    let mut operation = TypedOperation::new(pass.id, TypedWork::Draws { pass, draws });
-    operation.buffers = buffers;
+    let mut operation = TypedOperation::new(
+        pass.id,
+        TypedWork::Draws {
+            pass,
+            draws: draws.into(),
+        },
+    );
+    operation.buffers = buffers.into();
     operation
 }
 
@@ -273,8 +279,14 @@ fn stencil_bundle_operations(rig: &mut Rig) -> Vec<TypedOperation> {
         read_only: false,
     });
     let draws = vec![stenciled.clone(), bundled.clone(), bundled, stenciled];
-    let mut operation = TypedOperation::new(pass.id, TypedWork::Draws { pass, draws });
-    operation.buffers = reads(&[&blue.view, &red.view], &[&all]);
+    let mut operation = TypedOperation::new(
+        pass.id,
+        TypedWork::Draws {
+            pass,
+            draws: draws.into(),
+        },
+    );
+    operation.buffers = reads(&[&blue.view, &red.view], &[&all]).into();
     vec![operation]
 }
 

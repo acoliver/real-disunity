@@ -45,8 +45,8 @@ impl OffscreenOperations {
             .extend(runtime.binding_shares(request.bindings)?);
         self.append_tail(TypedOperation {
             id: RasterId::new(StageId::new("flush dispatch", 0), ordinal),
-            textures: lowered.textures,
-            buffers: lowered.buffers,
+            textures: lowered.textures.into(),
+            buffers: lowered.buffers.into(),
             work: TypedWork::Compute {
                 pipeline,
                 bindings,

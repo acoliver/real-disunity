@@ -85,6 +85,7 @@ fn assert_replacement_refused(
             budget: AllocationBudgetPolicy::Fixed(AllocationBudget(replacement_peak - 1)),
             environment: None,
             route: None,
+            scene: None,
         },
     );
     match refused {
@@ -142,6 +143,7 @@ fn one_configured_renderer_replaces_ssr_and_retires_its_generation() {
                 budget: AllocationBudgetPolicy::Fixed(AllocationBudget(replacement_peak)),
                 environment: None,
                 route: None,
+                scene: None,
             },
         )
         .unwrap();

@@ -84,7 +84,7 @@ fn the_first_scene_lends_its_route_targets_to_the_game() {
     };
     host.options.game = crate::GameRendering {
         passes: GamePasses::new().with(Arc::new(RouteReader)),
-        declared: Some(crate::DeclaredRegistration::new(|_, _| {
+        declared: Some(crate::DeclaredRegistration::new(|_context| {
             Ok(crate::DeclaredGameRegistration {
                 programs: crate::GameMaterialPrograms::default(),
                 route: Some(crate::DeferredRoute::new(vec![(ROUTE, FORMAT)])),
@@ -109,7 +109,7 @@ fn a_replacement_registers_its_declared_route_once() {
         camera: crate::tests::START_CAMERA,
         game: crate::GameRendering {
             passes: GamePasses::new().with(Arc::new(RouteReader)),
-            declared: Some(crate::DeclaredRegistration::new(move |_, _| {
+            declared: Some(crate::DeclaredRegistration::new(move |_context| {
                 calls.fetch_add(1, Ordering::SeqCst);
                 Ok(crate::DeclaredGameRegistration {
                     programs: crate::GameMaterialPrograms::default(),

@@ -126,6 +126,24 @@ fn publish_to<S: GameScene>(
     Ok(())
 }
 
+/// An opaque renderer-owned game scene prepared for registration and generation construction.
+#[derive(Clone)]
+pub struct GameSceneInstance(pub(crate) SceneInstance);
+
+impl GameSceneInstance {
+    /// Returns the registered receiver when its concrete type is `S`.
+    pub fn scene<S: GameScene>(&self) -> Result<Arc<S>, FrameError> {
+        scene_receiver(&self.0.receiver)
+    }
+}
+
+fn scene_receiver<S: GameScene>(
+    receiver: &Arc<dyn Any + Send + Sync>,
+) -> Result<Arc<S>, FrameError> {
+    Arc::downcast::<S>(Arc::clone(receiver))
+        .map_err(|_| FrameError::UnsupportedEffect("game scene receiver has another type"))
+}
+
 impl GameBuild<'_> {
     /// Returns this generation's instance of the registered game scene.
     pub fn scene<S: GameScene>(&self) -> Result<Arc<S>, FrameError> {
@@ -134,8 +152,7 @@ impl GameBuild<'_> {
                 "no game scene receiver registered",
             ));
         };
-        Arc::downcast::<S>(scene.clone())
-            .map_err(|_| FrameError::UnsupportedEffect("game scene receiver has another type"))
+        scene_receiver(scene)
     }
 }
 
@@ -283,6 +300,17 @@ impl GamePasses {
         self
     }
 
+    /// Creates this inventory's renderer-owned scene, if it registered one.
+    pub fn scene_instance(&self) -> Option<GameSceneInstance> {
+        let make = self.scene_factory.as_ref()?;
+        Some(GameSceneInstance(SceneInstance {
+            receiver: make(),
+            edit_type: self.scene_edit_type?,
+            publish: self.scene_publisher?,
+            submitted: self.scene_submitter?,
+        }))
+    }
+
     /// Whether this inventory registered a receiver of `S`.
     pub fn registers_scene<S: GameScene>(&self) -> bool {
         self.scene_type == Some(TypeId::of::<S>())
@@ -417,20 +445,8 @@ impl GamePasses {
         context: &GpuContext,
         previous: Option<&TargetStore>,
     ) -> Result<(), PostError> {
-        if renderer.game.scene.is_none()
-            && let (Some(make), Some(edit_type), Some(publish), Some(submitted)) = (
-                &self.scene_factory,
-                self.scene_edit_type,
-                self.scene_publisher,
-                self.scene_submitter,
-            )
-        {
-            renderer.game.scene = Some(SceneInstance {
-                receiver: make(),
-                edit_type,
-                publish,
-                submitted,
-            });
+        if renderer.game.scene.is_none() {
+            renderer.game.scene = self.scene_instance().map(|instance| instance.0);
         }
         if self.factories.is_empty() {
             return Ok(());

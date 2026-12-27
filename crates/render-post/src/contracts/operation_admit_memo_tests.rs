@@ -28,7 +28,10 @@ pub(super) fn admit_in(
     (result, encode_stats::take())
 }
 
-fn admit(rig: &Rig, operations: Vec<TypedOperation>) -> (Result<(), ContractError>, EncodeStats) {
+pub(super) fn admit(
+    rig: &Rig,
+    operations: Vec<TypedOperation>,
+) -> (Result<(), ContractError>, EncodeStats) {
     admit_in(&rig.registry, &rig.device, operations)
 }
 
@@ -61,7 +64,7 @@ fn draws_of(operation: &mut TypedOperation) -> &mut Vec<crate::contracts::Checke
     let TypedWork::Draws { draws, .. } = &mut operation.work else {
         unreachable!();
     };
-    draws
+    std::sync::Arc::make_mut(draws)
 }
 
 fn pass_of(operation: &mut TypedOperation) -> &mut RasterPass {
@@ -171,7 +174,7 @@ fn a_changed_buffer_allocation_key_checks_the_operation_in_full() {
         .unwrap();
     let mut regrown = operations[0].clone();
     *draws_of(&mut regrown) = vec![draw; 2];
-    regrown.buffers = reads(&[], &[&grown]);
+    regrown.buffers = reads(&[], &[&grown]).into();
     let (result, stats) = admit(&rig, vec![regrown]);
     result.unwrap();
     assert_eq!(stats.operations_validated, 1);
@@ -194,7 +197,7 @@ fn an_edit_that_would_hazard_is_not_memoized_because_the_declared_uses_changed()
             1,
         )
         .unwrap();
-    pass_of(&mut hazard).uses.push(ResourceUse::read(
+    std::sync::Arc::make_mut(&mut pass_of(&mut hazard).uses).push(ResourceUse::read(
         sampled,
         crate::contracts::UseKind::Sampled,
     ));
@@ -205,7 +208,7 @@ fn an_edit_that_would_hazard_is_not_memoized_because_the_declared_uses_changed()
 
     let mut write = operations[0].clone();
     let view = write.buffers[0].view.clone();
-    write.buffers.push(BufferUse::write(
+    std::sync::Arc::make_mut(&mut write.buffers).push(BufferUse::write(
         view,
         crate::contracts::BufferUseKind::Vertex,
     ));
@@ -366,10 +369,10 @@ fn bound_packet(rig: &mut Rig) -> (TypedOperation, BufferView, BufferView) {
         rig.pass("bound packet").id,
         TypedWork::Draws {
             pass: rig.pass("bound packet"),
-            draws: vec![draw],
+            draws: vec![draw].into(),
         },
     );
-    operation.buffers = reads(&[&group.view], &[&vertex]);
+    operation.buffers = reads(&[&group.view], &[&vertex]).into();
     (operation, vertex, group.view)
 }
 
@@ -409,7 +412,7 @@ fn a_reused_operation_rechecks_a_draw_whose_pass_state_changed() {
     let TypedWork::Draws { draws, .. } = &mut operation.work else {
         unreachable!()
     };
-    draws[0] = draws[0].clone().with_scissor([0, 0, 2, 2]);
+    std::sync::Arc::make_mut(draws)[0] = draws[0].clone().with_scissor([0, 0, 2, 2]);
     let (result, stats) = admit(&rig, vec![operation.clone()]);
     result.unwrap();
     assert_eq!(stats.operations_validated, 1, "pass state is packet-local");
@@ -430,7 +433,7 @@ fn a_reused_operation_rechecks_a_draw_whose_geometry_backing_changed() {
         rig.draw("fs_plain", Vec::new(), geometry(replacement.clone()))
             .unwrap(),
     ];
-    changed.buffers = reads(&[], &[&replacement]);
+    changed.buffers = reads(&[], &[&replacement]).into();
     let (result, stats) = admit(&rig, vec![changed]);
     result.unwrap();
     assert_eq!(stats.operations_validated, 1, "geometry is packet-local");
@@ -481,7 +484,13 @@ fn whole(
 
 fn draws_nothing(pass: crate::contracts::RasterPass) -> TypedOperation {
     let draws = Vec::new();
-    TypedOperation::new(pass.id, TypedWork::Draws { pass, draws })
+    TypedOperation::new(
+        pass.id,
+        TypedWork::Draws {
+            pass,
+            draws: draws.into(),
+        },
+    )
 }
 
 #[test]
@@ -494,7 +503,7 @@ fn a_reused_draw_rechecks_resolve_semantics_after_import_metadata_changes() {
     let target_key = import_as(&mut rig.registry, &target, Semantic::LinearColor);
     let stale_key = import_as(&mut rig.registry, &stale, Semantic::Unspecified);
     let mut pass = rig.pass("resolve semantic memo");
-    pass.uses.push(ResourceUse::read(
+    std::sync::Arc::make_mut(&mut pass.uses).push(ResourceUse::read(
         whole(&rig.registry, stale_key, 0),
         crate::contracts::UseKind::Sampled,
     ));
@@ -541,7 +550,7 @@ fn a_reused_operation_rechecks_a_draw_when_only_its_binding_changes() {
     let TypedWork::Draws { draws, .. } = &mut changed.work else {
         unreachable!()
     };
-    draws[0] = rig
+    std::sync::Arc::make_mut(draws)[0] = rig
         .draw("fs", vec![other.bindings.clone()], geometry(vertex.clone()))
         .unwrap();
     let (result, stats) = admit(&rig, vec![changed]);
@@ -567,10 +576,10 @@ fn a_reused_operation_rechecks_a_draw_whose_uniform_backing_changed() {
     let TypedWork::Draws { draws, .. } = &mut changed.work else {
         unreachable!()
     };
-    draws[0] = rig
+    std::sync::Arc::make_mut(draws)[0] = rig
         .draw("fs", vec![other.bindings.clone()], geometry(vertex.clone()))
         .unwrap();
-    changed.buffers = reads(&[&other.view], &[&vertex]);
+    changed.buffers = reads(&[&other.view], &[&vertex]).into();
     let (result, stats) = admit(&rig, vec![changed]);
     result.unwrap();
     assert_eq!(stats.operations_validated, 1, "bindings are packet-local");
@@ -606,7 +615,10 @@ fn a_reused_draw_still_refuses_when_the_registry_replaces_its_geometry_backing()
     rig.registry.replace_buffer(key, &replacement).unwrap();
 
     let (result, stats) = admit(&rig, vec![operation]);
-    assert!(result.is_err(), "stale geometry backing must refuse");
+    assert!(
+        matches!(result, Err(ContractError::Pass { source, .. }) if matches!(*source, ContractError::StaleAllocation(stale) if stale == key)),
+        "stale geometry backing must refuse with its allocation error"
+    );
     assert_eq!(
         stats.draws_packet_reused, 0,
         "freshness is checked on every reuse"
@@ -640,7 +652,10 @@ fn a_reused_draw_still_refuses_when_a_uniform_backing_is_replaced_under_its_key(
     rig.registry.replace_buffer(key, &replacement).unwrap();
 
     let (result, stats) = admit(&rig, vec![operation]);
-    assert!(result.is_err(), "stale uniform backing must refuse");
+    assert!(
+        matches!(result, Err(ContractError::Pass { source, .. }) if matches!(*source, ContractError::StaleAllocation(stale) if stale == key)),
+        "stale uniform backing must refuse with its allocation error"
+    );
     assert_eq!(
         stats.draws_packet_reused, 0,
         "freshness is checked on every reuse"
@@ -690,7 +705,7 @@ fn a_reused_operation_rechecks_when_a_bound_texture_version_changes() {
         .unwrap();
 
     let (mut operation, vertex, _group) = bound_packet(&mut rig);
-    pass_of(&mut operation).uses.push(ResourceUse::read(
+    std::sync::Arc::make_mut(&mut pass_of(&mut operation).uses).push(ResourceUse::read(
         sampled,
         crate::contracts::UseKind::Sampled,
     ));
@@ -719,11 +734,12 @@ fn a_reused_operation_rechecks_when_a_bound_texture_version_changes() {
             draws: vec![
                 rig.draw("fs_plain", Vec::new(), geometry(vertex.clone()))
                     .unwrap(),
-            ],
+            ]
+            .into(),
         },
     );
     let mut writer = writer;
-    writer.buffers = reads(&[], &[&vertex]);
+    writer.buffers = reads(&[], &[&vertex]).into();
 
     let (result, stats) = admit(&rig, vec![writer, operation]);
     assert!(

@@ -27,11 +27,14 @@ use worldrunner_render_gpu::resource::upload_buffer;
 mod replace;
 pub use replace::PreparedReplacements;
 
-pub(super) fn declared_material_indices(
+/// The materials whose placements need object ids: those bound by a program that reads the engine
+/// instance stream. An id replaces a placement's foliage wind there; group-only programs read none.
+pub(super) fn placement_material_indices(
     programs: &crate::object::GameMaterialPrograms,
 ) -> std::collections::BTreeSet<usize> {
     programs
         .iter()
+        .filter(|(_, program)| !program.streams.groups_only())
         .flat_map(|(_, program)| program.bound_material_indices())
         .collect()
 }

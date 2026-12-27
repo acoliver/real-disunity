@@ -25,6 +25,9 @@ mod program_tests;
 pub use game_material::{
     FrameConstantBlock, GameCullMode, GameImportSource, GameMaterialImports,
     GameMaterialInputUpdate, GameMaterialProgram, GameMaterialPrograms, GameStageSources,
-    GroupDraw, GroupId, InstanceGroup, InstanceStreams, RecordField, RecordStream,
+    GroupData, GroupDraw, GroupId, InstanceGroup, InstanceStreams, RecordField, RecordStream,
+    Winding,
 };
-pub use prepared::GameProgramError as GameMaterialProgramError;
+pub use prepared::{
+    ConstantsFault as GameConstantsFault, GameProgramError as GameMaterialProgramError,
+};

@@ -36,7 +36,7 @@ fn uploads_only_positions_and_reuses_all_source_allocations() {
             second[1].buffers[index].view.allocation()
         );
     }
-    for (a, b) in first[1].textures.iter().zip(&second[1].textures) {
+    for (a, b) in first[1].textures.iter().zip(second[1].textures.iter()) {
         assert_eq!(a.view.allocation(), b.view.allocation());
     }
 }

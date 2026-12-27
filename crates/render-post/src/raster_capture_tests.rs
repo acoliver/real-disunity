@@ -68,7 +68,7 @@ impl Fixture {
                 resolve: None,
             })],
             depth: None,
-            uses: vec![],
+            uses: vec![].into(),
             bindings: vec![],
         };
         self.registry.compile(&self.device, &[pass]).unwrap()

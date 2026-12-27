@@ -42,7 +42,6 @@ pub(super) struct Interned {
     verdicts: FxHashMap<(usize, usize), bool>,
     diffs: FxHashMap<(usize, usize), Arc<GlobalDiff>>,
     /// How many global diffs this build computed.
-    #[cfg(test)]
     pub(super) diff_computes: usize,
 }
 
@@ -86,10 +85,7 @@ impl Interned {
         if let Some(diff) = self.diffs.get(&key) {
             return Arc::clone(diff);
         }
-        #[cfg(test)]
-        {
-            self.diff_computes += 1;
-        }
+        self.diff_computes += 1;
         let diff = Arc::new(super::global_diff::of(held, current));
         self.diffs.insert(key, Arc::clone(&diff));
         diff
@@ -306,11 +302,21 @@ pub(super) enum ListMismatch {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StampMismatch {
     List(ListMismatch),
-    Globals,
+    Globals(GlobalsMismatch),
     StateNames,
     Record,
     Draws,
     World,
+}
+
+/// Why validation rejected the globals read by a retained list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GlobalsMismatch {
+    Reads,
+    Rest,
+    NoPlan,
+    Repack,
+    Effects,
 }
 
 /// What a list that passed validation needs of the build before it is replayed.
@@ -416,6 +422,11 @@ impl ListStamp {
         })
     }
 
+    /// Whether publication should replace this stamp's globals with the current build's copy.
+    pub(super) fn needs_globals(&self, globals: &GlobalState) -> bool {
+        self.globals.revision == 0 || self.globals.revision != globals.revision
+    }
+
     /// Takes the globals the list was repacked under as those it was built with.
     pub(super) fn adopt_globals(&mut self, globals: Arc<GlobalState>) {
         self.globals = globals;
@@ -474,12 +485,12 @@ impl ListStamp {
             self.global_reads.compare(memo, &self.globals, globals)
         };
         if change == ReadChange::Differs {
-            return Err(StampMismatch::Globals);
+            return Err(StampMismatch::Globals(GlobalsMismatch::Reads));
         }
         self.validate_rest(env, (record, list), &mut changed, &moves)
             .map_err(|why| {
                 if change == ReadChange::Constants {
-                    StampMismatch::Globals
+                    StampMismatch::Globals(GlobalsMismatch::Rest)
                 } else {
                     why
                 }

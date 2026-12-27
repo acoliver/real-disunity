@@ -530,11 +530,8 @@ impl FrameRenderer {
         if !self.chain.has_prefix_features() {
             return Ok(());
         }
-        self.game_camera.set(&super::FrameCamera::of(
-            frame,
-            self.frame_slot,
-            self.selected_time,
-        ));
+        self.game_camera
+            .set(&super::FrameCamera::of(frame, self.frame_slot));
         let stock = passes.len();
         self.chain.plan_prefix_features(passes, views)?;
         super::game::place_after_prepass(passes, stock)

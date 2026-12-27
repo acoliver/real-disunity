@@ -136,7 +136,7 @@ fn srgb_storage_bindings_and_usage_are_rejected_before_native_creation() {
     )
     .unwrap();
     let mut raster = pass("restricted storage view", &[native]);
-    raster.uses.push(ResourceUse::write(srgb, UseKind::Storage));
+    std::sync::Arc::make_mut(&mut raster.uses).push(ResourceUse::write(srgb, UseKind::Storage));
     assert!(matches!(
         registry.compile(&device, &[raster]),
         Err(ContractError::Pass { source, .. }) if *source == ContractError::Binding(key)

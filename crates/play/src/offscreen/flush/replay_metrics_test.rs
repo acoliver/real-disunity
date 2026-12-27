@@ -176,7 +176,7 @@ fn replay_key(row: &str) -> Vec<&str> {
         .split_whitespace()
         .filter(|s| s.starts_with("replay_"))
         .collect();
-    assert_eq!(fields.len(), 20);
+    assert_eq!(fields.len(), 26);
     fields
 }
 

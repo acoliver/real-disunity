@@ -84,11 +84,11 @@ pub(super) fn operation_list(
                 workgroups: [1; 3],
             },
         );
-        operation.textures.push(ResourceUse::read(
+        std::sync::Arc::make_mut(&mut operation.textures).push(ResourceUse::read(
             group.0.entries[0].view.clone(),
             UseKind::Sampled,
         ));
-        operation.buffers.push(group.0.buffers[0].clone());
+        std::sync::Arc::make_mut(&mut operation.buffers).push(group.0.buffers[0].clone());
         operation
     })
 }

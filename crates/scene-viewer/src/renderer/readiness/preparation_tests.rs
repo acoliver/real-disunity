@@ -1,3 +1,4 @@
+mod callback_retry;
 mod offscreen;
 
 use super::*;
@@ -99,7 +100,7 @@ fn declared_store_charge_lasts_until_the_retired_resident_is_collected() {
         &mut crate::renderer::texture_tiers::TextureTiers::default(),
         super::super::environment::Declared::register(&context, &old_game())
             .unwrap()
-            .0,
+            .declared,
     )
     .unwrap();
     let mut target = worldrunner_render_scene::offscreen::OffscreenTarget::new(
@@ -209,9 +210,18 @@ fn wait_for_retired(
     }
 }
 
+struct RetryReceiver;
+
+impl worldrunner_render_scene::compositor::GameScene for RetryReceiver {
+    type Edit = ();
+
+    fn publish(&self, _: u64, _: Self::Edit) {}
+}
+
 fn old_game() -> crate::GameRendering {
     crate::GameRendering {
-        declared: Some(crate::DeclaredRegistration::new(|_, resources| {
+        declared: Some(crate::DeclaredRegistration::new(|context| {
+            let resources = context.resources;
             resources
                 .declare_buffer(
                     &worldrunner_render_scene::compositor::GameBufferDeclaration {
@@ -235,7 +245,8 @@ fn old_game() -> crate::GameRendering {
 
 fn new_game() -> crate::GameRendering {
     crate::GameRendering {
-        declared: Some(crate::DeclaredRegistration::new(|_, resources| {
+        declared: Some(crate::DeclaredRegistration::new(|context| {
+            let resources = context.resources;
             resources
                 .declare_buffer(
                     &worldrunner_render_scene::compositor::GameBufferDeclaration {
@@ -277,7 +288,8 @@ fn first_resident_registers_declared_programs_and_deferred_route() {
     let calls = std::sync::Arc::new(AtomicUsize::new(0));
     let registration_calls = calls.clone();
     let game = crate::GameRendering {
-        declared: Some(crate::DeclaredRegistration::new(move |_, resources| {
+        declared: Some(crate::DeclaredRegistration::new(move |context| {
+            let resources = context.resources;
             resources
                 .declare_buffer(
                     &worldrunner_render_scene::compositor::GameBufferDeclaration {
@@ -329,7 +341,7 @@ fn first_resident_registers_declared_programs_and_deferred_route() {
         &mut crate::renderer::texture_tiers::TextureTiers::default(),
         super::super::environment::Declared::register(&context, &game)
             .unwrap()
-            .0,
+            .declared,
     )
     .unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -386,10 +398,10 @@ fn check_deferred(check_presentation: bool) {
     let old = source(128, false);
     let next = source(4, true);
     let (mut resident, mut presentation, mut host, profile) = setup(&context, &old, &next);
-    let (game, registrations) = declared_game();
+    let (game, registrations, scene_calls, scene_creations) = declared_game();
     if let Some(declared) = super::super::environment::Declared::register(&context, &game)
         .unwrap()
-        .0
+        .declared
     {
         declared.install(&mut resident).unwrap();
     }
@@ -441,6 +453,9 @@ fn check_deferred(check_presentation: bool) {
     assert_eq!(host.ready_generation(), 1);
     assert!(resident.scene_mut().has_deferred_route());
     assert_eq!(registrations.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(scene_creations.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let callback_scenes = scene_calls.lock().unwrap();
+    assert_eq!(callback_scenes.len(), 1);
     assert_eq!(
         resident.scene_mut().declared_resources().unwrap().bytes(),
         16
@@ -477,11 +492,27 @@ fn assert_retirement_bytes(
 fn declared_game() -> (
     crate::GameRendering,
     std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    std::sync::Arc<std::sync::Mutex<Vec<std::sync::Arc<RetryReceiver>>>>,
+    std::sync::Arc<std::sync::atomic::AtomicUsize>,
 ) {
     let registrations = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let calls = registrations.clone();
+    let scene_calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let callback_scenes = scene_calls.clone();
+    let scene_creations = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let factory_calls = scene_creations.clone();
     let game = crate::GameRendering {
-        declared: Some(crate::DeclaredRegistration::new(move |_, resources| {
+        passes: worldrunner_render_scene::compositor::GamePasses::new().with_scene(move || {
+            factory_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            RetryReceiver
+        }),
+        declared: Some(crate::DeclaredRegistration::new(move |context| {
+            callback_scenes.lock().unwrap().push(
+                context
+                    .scene::<RetryReceiver>()
+                    .map_err(|error| error.to_string())?,
+            );
+            let resources = context.resources;
             resources
                 .declare_buffer(
                     &worldrunner_render_scene::compositor::GameBufferDeclaration {
@@ -502,7 +533,7 @@ fn declared_game() -> (
         })),
         ..crate::GameRendering::default()
     };
-    (game, registrations)
+    (game, registrations, scene_calls, scene_creations)
 }
 
 fn assert_pending_bytes(

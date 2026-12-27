@@ -471,7 +471,53 @@ fn a_world_property_block_change_is_walked_again() {
     let after = walked(&mut sections, &second);
     assert_eq!(sections.walks(), 2);
     assert!(before.targets.contains(&ids::render_texture(old_target)));
+    assert!(!after.targets.contains(&ids::render_texture(old_target)));
     assert!(after.targets.contains(&ids::render_texture(new_target)));
+}
+
+#[test]
+fn a_world_slot_block_change_is_walked_again() {
+    let mut world = world();
+    let [block_target, old_target, new_target] =
+        std::array::from_fn(|_| render_texture(&mut world, [4, 4]));
+    let (_, component) = renderer_with_property_block(&mut world, block_target);
+    let camera = camera(&mut world, Camera::default(), Vec3::ZERO, Quat::IDENTITY);
+    set_slot_block(&mut world, component, old_target);
+    let first = take_with_cull(&mut world, camera);
+    assert_eq!(first.renderers.len(), 1);
+    set_slot_block(&mut world, component, new_target);
+    let second = take_with_cull(&mut world, camera);
+    assert_eq!(second.renderers.len(), 1);
+    let mut sections = SectionReferences::default();
+    let before = walked(&mut sections, &first);
+    let after = walked(&mut sections, &second);
+    assert_eq!(sections.walks(), 2);
+    assert!(before.targets.contains(&ids::render_texture(old_target)));
+    assert!(!after.targets.contains(&ids::render_texture(old_target)));
+    assert!(after.targets.contains(&ids::render_texture(new_target)));
+    assert!(after.targets.contains(&ids::render_texture(block_target)));
+}
+
+fn set_slot_block(
+    world: &mut World,
+    component: worldrunner_world_simulation::ComponentHandle,
+    target: RenderTextureId,
+) {
+    let worldrunner_world_simulation::ComponentDesc::MeshRenderer(mut renderer) =
+        world.component(component).unwrap().desc.clone()
+    else {
+        panic!("expected mesh renderer");
+    };
+    renderer.slot_blocks = BTreeMap::from([(
+        0,
+        properties_with_texture("_Slot", TextureRef::Render(target)),
+    )]);
+    world
+        .set_component(
+            component,
+            worldrunner_world_simulation::ComponentDesc::MeshRenderer(renderer),
+        )
+        .unwrap();
 }
 
 #[test]

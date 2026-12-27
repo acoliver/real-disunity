@@ -18,7 +18,9 @@ use worldrunner_render_program::unity::shader::PassSelector;
 use super::super::camera::{CAMERA, TARGET, alpha};
 use super::super::lists::whole;
 use super::super::rig::{Rig, layer};
-use super::{OTHER, SEPARATE_MESH, noop, put_albedo, set_separate_mesh, with_state_read};
+use super::{
+    OTHER, SEPARATE_MESH, noop, put_albedo, set_separate_mesh_with_new_layout, with_state_read,
+};
 
 #[path = "retained_shift.rs"]
 mod shift;
@@ -284,11 +286,11 @@ fn a_third_build_replays_again_after_a_second_that_replayed() {
 }
 
 #[test]
-fn a_replaced_mesh_rebuilds_only_the_list_that_draws_it() {
+fn a_mesh_layout_change_rebuilds_only_the_list_that_draws_it() {
     changes(
-        |rig, _| set_separate_mesh(rig, 0.25),
+        |rig, _| set_separate_mesh_with_new_layout(rig, 0.25),
         1,
-        |cold| set_separate_mesh(cold, 0.25),
+        |cold| set_separate_mesh_with_new_layout(cold, 0.25),
     );
 }
 

@@ -254,6 +254,126 @@ mod tests {
         PropertyValue::Vector([f32::from(i), 0.0, 1.0, 0.0])
     }
 
+    #[cfg(test)]
+    fn chunk_identity(set: &PropertySet, _name: &str) -> Option<usize> {
+        Some(set as *const PropertySet as usize)
+    }
+
+    #[cfg(test)]
+    impl PropertySet {
+        fn rechunk_for_test(&mut self, _size: usize) {}
+    }
+
+    #[test]
+    fn editing_a_copy_keeps_untouched_chunks_shared() {
+        let mut original = PropertySet::new();
+        for i in 0..70 {
+            original.set(&format!("name-{i:03}"), value(i));
+        }
+        let mut copy = original.clone();
+        copy.set("name-035", value(99));
+        for (name, n) in [("name-000", 0), ("name-060", 60)] {
+            assert_eq!(chunk_identity(&original, name), chunk_identity(&copy, name));
+            assert_eq!(original.get(name), Some(&value(n)));
+        }
+        assert_eq!(original.get("name-035"), Some(&value(35)));
+        assert_eq!(copy.get("name-035"), Some(&value(99)));
+    }
+
+    #[test]
+    fn mixed_updates_match_a_name_ordered_map() {
+        let mut set = PropertySet::new();
+        let mut expected = BTreeMap::new();
+        for i in (0..240_u16).rev() {
+            let name = format!("name-{i:03}");
+            let n = u8::try_from(i % 200).unwrap();
+            if i % 2 == 0 {
+                set.set(&name, value(n));
+            } else {
+                set.set_static(Box::leak(name.clone().into_boxed_str()), value(n));
+            }
+            expected.insert(name, value(n));
+        }
+        for i in (0..240_u16).step_by(3) {
+            let name = format!("name-{i:03}");
+            let n = u8::try_from((i + 1) % 200).unwrap();
+            if i % 2 == 0 {
+                set.set(&name, value(n));
+            } else {
+                set.set_static(Box::leak(name.clone().into_boxed_str()), value(n));
+            }
+            expected.insert(name, value(n));
+        }
+        assert_eq!(set.iter().count(), expected.len());
+        for (name, expected_value) in &expected {
+            assert_eq!(set.get(name), Some(expected_value), "{name}");
+            assert_eq!(
+                set.get_keyed(NameKey::new(name)),
+                Some(expected_value),
+                "{name}"
+            );
+        }
+        let actual: Vec<_> = set
+            .iter()
+            .map(|(name, value)| (name.to_owned(), value.clone()))
+            .collect();
+        assert_eq!(actual, expected.into_iter().collect::<Vec<_>>());
+    }
+
+    #[cfg(feature = "unity")]
+    #[test]
+    fn equality_does_not_depend_on_chunk_boundaries() {
+        let mut first = PropertySet::new();
+        for i in 0..70 {
+            first.set(&format!("name-{i:03}"), value(i));
+        }
+        let mut second = first.clone();
+        second.rechunk_for_test(17);
+        assert_eq!(first, second);
+        assert!(first.same_bits(&second));
+        second.set("name-035", value(99));
+        assert_ne!(first, second);
+        assert!(!first.same_bits(&second));
+    }
+
+    #[cfg(feature = "unity")]
+    #[test]
+    fn equality_and_same_bits_keep_float_semantics() {
+        let mut nan = PropertySet::new();
+        nan.set("_A", PropertyValue::Float(f32::NAN));
+        let copy = nan.clone();
+        assert!(nan.same_bits(&copy));
+        assert_ne!(nan, copy);
+        let mut positive_zero = PropertySet::new();
+        positive_zero.set("_A", PropertyValue::Float(0.0));
+        let mut negative_zero = PropertySet::new();
+        negative_zero.set("_A", PropertyValue::Float(-0.0));
+        assert_eq!(positive_zero, negative_zero);
+        assert!(!positive_zero.same_bits(&negative_zero));
+    }
+
+    #[test]
+    fn small_sets_iter_in_name_order_and_get_each_value() {
+        for count in 1..=4_u8 {
+            let mut set = PropertySet::new();
+            for i in (0..count).rev() {
+                let name = format!("name-{i}");
+                set.set(&name, value(i));
+            }
+            let actual: Vec<_> = set
+                .iter()
+                .map(|(name, value)| (name.to_owned(), value.clone()))
+                .collect();
+            let expected: Vec<_> = (0..count)
+                .map(|i| (format!("name-{i}"), value(i)))
+                .collect();
+            assert_eq!(actual, expected);
+            for i in 0..count {
+                assert_eq!(set.get(&format!("name-{i}")), Some(&value(i)));
+            }
+        }
+    }
+
     #[test]
     fn a_static_name_gives_the_set_the_owned_name_gives() {
         let mut owned = PropertySet::new();

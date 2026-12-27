@@ -152,7 +152,16 @@ pub fn pack_layout(
     min_len: usize,
 ) -> Result<PackedConstants, ConstantError> {
     let neutral = neutral_layout(layout, names, min_len)?;
-    let converted = same_number(&neutral, layers);
+    pack_neutral_layout(&neutral, layers, min_len)
+}
+
+/// Packs layers against a neutral layout whose declaration checks already succeeded.
+pub(super) fn pack_neutral_layout(
+    neutral: &ConstantLayout,
+    layers: &[&PropertySet],
+    min_len: usize,
+) -> Result<PackedConstants, ConstantError> {
+    let converted = same_number(neutral, layers);
     let layers: Vec<&PropertySet> = std::iter::once(&converted)
         .chain(layers.iter().copied())
         .collect();
@@ -270,7 +279,7 @@ fn same_number(layout: &ConstantLayout, layers: &[&PropertySet]) -> PropertySet 
 /// The neutral layout of `layout`, whose size is a whole number of registers. Every member is
 /// checked against the buffer here, in member order, so the first member Unity cannot write or
 /// place is the error named, whichever way it fails.
-fn neutral_layout(
+pub(super) fn neutral_layout(
     layout: &BufferLayout,
     names: &[(String, i32)],
     min_len: usize,

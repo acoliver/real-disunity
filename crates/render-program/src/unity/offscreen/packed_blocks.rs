@@ -6,9 +6,11 @@ use std::sync::Arc;
 use crate::properties::{PropertySet, same_reading};
 use crate::stats::Counters;
 use crate::unity::buffers::BufferLayout;
-use crate::unity::constants::{ConstantError, PackedConstants, pack_layout};
+use crate::unity::constants::{
+    ConstantError, PackedConstants, neutral_layout, pack_neutral_layout,
+};
 
-use super::block_sources::Sources;
+use super::block_sources::{MemberKeys, Sources};
 use super::build_metrics::BuildMetrics;
 use super::constants_plan::{BlockIdentity, hash_bytes};
 use super::plan::ProgramEntry;
@@ -252,7 +254,24 @@ impl Block {
     ) -> Result<Self, ConstantError> {
         let buffer = &entry.constants[index].buffer;
         counters.blocks_packed();
-        let packed = pack_layout(buffer, &[], layers, min_len)?;
+        let slot = &entry.block_layouts[index];
+        let neutral = {
+            let held = slot
+                .neutral
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            held.as_ref()
+                .filter(|(held_min, _)| *held_min == min_len)
+                .map(|(_, layout)| Arc::clone(layout))
+        }
+        .map(Ok)
+        .unwrap_or_else(|| neutral_layout(buffer, &[], min_len).map(Arc::new))?;
+        if let Ok(mut held) = slot.neutral.lock() {
+            if held.is_none() {
+                *held = Some((min_len, Arc::clone(&neutral)));
+            }
+        }
+        let packed = pack_neutral_layout(&neutral, layers, min_len)?;
         if let Some(metrics) = metrics {
             metrics
                 .uniform_blocks_packed
@@ -261,7 +280,11 @@ impl Block {
                 .bytes_packed
                 .set(metrics.bytes_packed.get() + packed.bytes.len());
         }
-        let sources = Sources::capture(buffer, layers);
+        let keys = slot
+            .keys
+            .get_or_init(|| Arc::new(MemberKeys::new(buffer)))
+            .clone();
+        let sources = Sources::capture_keys(keys, layers);
         Ok(Self {
             identity: Arc::new(()),
             hash: hash_bytes(&packed.bytes, metrics),

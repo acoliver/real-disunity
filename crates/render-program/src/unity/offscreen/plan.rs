@@ -5,7 +5,7 @@
 
 use rustc_hash::FxHashMap;
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::budget::Reservation;
 use crate::error::ProgramError;
@@ -28,6 +28,7 @@ use crate::unity::targets::ConstantBufferTarget;
 use crate::unity::targets::TextureTarget;
 use worldrunner_unity_serialized::shader_parameters::ResourceKind;
 
+use super::block_sources::MemberKeys;
 use super::build_metrics::BuildMetrics;
 use super::constants_plan::{ConstantsMark, ConstantsPlan};
 use super::counts::DrawCounts;
@@ -68,6 +69,7 @@ pub(super) struct ProgramEntry {
     /// The pass of the first sub-shader the program is.
     pub(super) pass: usize,
     pub(super) constants: Vec<ConstantBufferTarget>,
+    pub(super) block_layouts: Vec<BlockLayout>,
     /// Sampler slot index paired with each texture slot.
     pub(super) sampler_indices: Vec<Option<usize>>,
     pub(super) textures: Vec<TextureTarget>,
@@ -501,6 +503,13 @@ impl Services<'_> {
             program,
             variant: variant.clone(),
             pass,
+            block_layouts: constants
+                .iter()
+                .map(|_| BlockLayout {
+                    neutral: Mutex::new(None),
+                    keys: OnceLock::new(),
+                })
+                .collect(),
             constants,
             sampler_indices,
             textures,

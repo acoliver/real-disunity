@@ -372,9 +372,12 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
             let mut draw = held_first.draw.clone();
             let instances = &names.instances[held_first.instances as usize].0;
             // Draws of one mesh level whose instances follow one another in the same buffers are
-            // one draw of all their instances.
+            // one draw of all their instances. An indirect draw takes its instances from its own
+            // argument record, so it joins no other.
             next = order.next();
             while let Some(position) = next
+                && held_first.indirect.is_none()
+                && held[position as usize].indirect.is_none()
                 && keys[position as usize].continues(&keys[first as usize], draw.instances.end)
                 && names.instances[held[position as usize].instances as usize]
                     .0

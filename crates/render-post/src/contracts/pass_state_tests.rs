@@ -65,7 +65,7 @@ fn list(rig: &Rig, buffers: Vec<BufferUse>, draws: Vec<CheckedDraw>) -> TypedOpe
             draws: draws.into(),
         },
     );
-    operation.buffers = buffers;
+    operation.buffers = buffers.into();
     operation
 }
 

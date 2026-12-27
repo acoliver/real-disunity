@@ -320,7 +320,6 @@ mod tests {
         PropertyValue::Vector([f32::from(i), 0.0, 1.0, 0.0])
     }
 
-    #[cfg(test)]
     fn chunk_identity(set: &PropertySet, name: &str) -> Option<usize> {
         set.chunk_identity(name)
     }
@@ -331,12 +330,18 @@ mod tests {
         for i in 0..70 {
             original.set(&format!("name-{i:03}"), value(i));
         }
+        assert!(original.chunks.len() > 1);
+        assert!(original.chunks.iter().any(|chunk| chunk.len() > 1));
         let mut copy = original.clone();
         copy.set("name-035", value(99));
         for (name, n) in [("name-000", 0), ("name-060", 60)] {
             assert_eq!(chunk_identity(&original, name), chunk_identity(&copy, name));
             assert_eq!(original.get(name), Some(&value(n)));
         }
+        assert_ne!(
+            chunk_identity(&original, "name-035"),
+            chunk_identity(&copy, "name-035")
+        );
         assert_eq!(original.get("name-035"), Some(&value(35)));
         assert_eq!(copy.get("name-035"), Some(&value(99)));
     }
@@ -345,7 +350,7 @@ mod tests {
     fn mixed_updates_match_a_name_ordered_map() {
         let mut set = PropertySet::new();
         let mut expected = BTreeMap::new();
-        for i in (0..240_u16).rev() {
+        for i in (0..240_u16).map(|i| (i * 97) % 240) {
             let name = format!("name-{i:03}");
             let n = u8::try_from(i % 200).unwrap();
             if i % 2 == 0 {
@@ -390,6 +395,9 @@ mod tests {
         }
         let mut second = first.clone();
         second.rechunk_for_test(17);
+        let first_lengths: Vec<_> = first.chunks.iter().map(|chunk| chunk.len()).collect();
+        let second_lengths: Vec<_> = second.chunks.iter().map(|chunk| chunk.len()).collect();
+        assert_ne!(first_lengths, second_lengths);
         assert_eq!(first, second);
         assert!(first.same_bits(&second));
         second.set("name-035", value(99));
@@ -432,6 +440,92 @@ mod tests {
             for i in 0..count {
                 assert_eq!(set.get(&format!("name-{i}")), Some(&value(i)));
             }
+        }
+    }
+
+    fn assert_chunk_shape(set: &PropertySet, expected_count: usize) {
+        assert_eq!(set.chunks.len(), expected_count);
+        assert!(
+            set.chunks
+                .iter()
+                .all(|chunk| (1..=CHUNK_CAPACITY).contains(&chunk.len()))
+        );
+    }
+
+    fn insertion_indices(order: usize, count: usize) -> Vec<usize> {
+        match order {
+            0 => (0..count).collect(),
+            1 => (0..count).rev().collect(),
+            _ => (0..count).map(|i| (i * 97) % count).collect(),
+        }
+    }
+
+    fn assert_insertion_order_chunks(order: usize) {
+        for count in 1..=4 {
+            let mut set = PropertySet::new();
+            for index in insertion_indices(order, count) {
+                set.set(
+                    &format!("name-{index:03}"),
+                    value(u8::try_from(index).unwrap()),
+                );
+            }
+            assert_chunk_shape(&set, 1);
+        }
+        let mut thirty_two = PropertySet::new();
+        for index in insertion_indices(order, 32) {
+            thirty_two.set(
+                &format!("name-{index:03}"),
+                value(u8::try_from(index).unwrap()),
+            );
+        }
+        assert_chunk_shape(&thirty_two, 1);
+        let mut two_forty = PropertySet::new();
+        for index in insertion_indices(order, 240) {
+            two_forty.set(
+                &format!("name-{index:03}"),
+                value(u8::try_from(index).unwrap()),
+            );
+        }
+        assert!(
+            two_forty.chunks.len() <= 15,
+            "order {order} has {} chunks",
+            two_forty.chunks.len()
+        );
+        assert!(
+            two_forty
+                .chunks
+                .iter()
+                .all(|chunk| (1..=CHUNK_CAPACITY).contains(&chunk.len()))
+        );
+    }
+
+    #[test]
+    fn ascending_insertions_use_bounded_chunks() {
+        assert_insertion_order_chunks(0);
+    }
+
+    #[test]
+    fn descending_insertions_use_bounded_chunks() {
+        assert_insertion_order_chunks(1);
+    }
+
+    #[test]
+    fn mixed_insertions_use_bounded_chunks() {
+        assert_insertion_order_chunks(2);
+    }
+
+    #[test]
+    fn overwriting_a_name_keeps_the_held_name() {
+        let mut set = PropertySet::new();
+        set.set_static("held-name", value(1));
+        let held_ptr = match &set.chunks[0][0].0 {
+            Cow::Borrowed(name) => name.as_ptr(),
+            Cow::Owned(_) => panic!("static name was not held as borrowed"),
+        };
+        set.set("held-name", value(2));
+        match &set.chunks[0][0].0 {
+            Cow::Borrowed(name) => assert_eq!(name.as_ptr(), held_ptr),
+            Cow::Owned(_) => panic!("overwrite replaced the held name"),
         }
     }
 

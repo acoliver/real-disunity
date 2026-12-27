@@ -131,7 +131,37 @@ fn an_older_packet_submitted_after_a_newer_one_does_not_restore_the_old_mesh() {
 
     submit_packet(&mut rig, newer);
     submit_packet(&mut rig, held);
-    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.4));
+    let before = rig.runtime.stats();
+    let pixels = image(&mut rig, &frame);
+    let after = rig.runtime.stats();
+    assert_eq!(pixels, cold(&frame, 0.4));
+    assert_eq!(
+        (
+            after.lists_replayed - before.lists_replayed,
+            after.lists_built - before.lists_built
+        ),
+        (3, 0),
+        "the repeated write must not rebuild a list"
+    );
+}
+
+#[test]
+fn a_packet_held_across_two_mesh_changes_does_not_restore_the_old_mesh() {
+    let mut rig = Rig::new();
+    let mut frame = lists_frame(&mut rig);
+    image(&mut rig, &frame);
+    frame.records = cleared(frame.records.clone());
+    upload(&mut rig, 0.2);
+    let held = rig.build(&frame).unwrap();
+    for depth in [0.4, 0.6] {
+        upload(&mut rig, depth);
+        let newer = rig.build(&frame).unwrap();
+        submit_packet(&mut rig, newer);
+    }
+
+    submit_packet(&mut rig, held);
+    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.6));
+    assert!(mesh_uploads(&mut rig, &frame).is_empty());
 }
 
 #[test]
@@ -141,7 +171,7 @@ fn a_packet_built_while_an_older_one_is_held_carries_the_newest_write() {
     image(&mut rig, &frame);
     frame.records = cleared(frame.records.clone());
     upload(&mut rig, 0.2);
-    let mut held = rig.build(&frame).unwrap();
+    let held = rig.build(&frame).unwrap();
     upload(&mut rig, 0.4);
     let newer = rig.build(&frame).unwrap();
     submit_packet(&mut rig, newer);
@@ -381,6 +411,13 @@ fn cancelled_and_refused_frames_keep_mesh_writes_pending() {
     let pending = mesh_uploads(&mut rig, &frame);
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].1, expected_bytes(&quad(0.4)));
+
+    let good = rig.build(&frame).unwrap();
+    submit_packet(&mut rig, good);
+    assert!(
+        mesh_uploads(&mut rig, &frame).is_empty(),
+        "cancelled and refused builds no longer hold a write"
+    );
 }
 
 #[test]

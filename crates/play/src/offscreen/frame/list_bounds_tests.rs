@@ -169,6 +169,20 @@ fn shadow_box_change_refuses_held_list_with_mesh_bounds_reason() {
 }
 
 #[test]
+fn caster_box_moving_into_split_refuses_held_shadow_list() {
+    let current = shadow_frame();
+    let old = [(MESH, box_at(20.0)), (MESH + 1, box_at(1.0))];
+    let moved = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0))];
+    let mut storage = FrameStorage::default();
+    let first = adapt(&current, &mut storage, &old);
+    storage.recycle(first.frame, first.placements);
+    let next = adapt(&current, &mut storage, &moved);
+    assert_eq!(next.report.lists.retained_misses.mesh_bounds, 1);
+    assert_eq!(next.report.lists.retained_misses.total(), 1);
+    cold_equal(&next, &current, &moved);
+}
+
+#[test]
 fn resident_box_counter_tracks_bitwise_changes_and_removal() {
     use super::super::residency::{Residency, Stored};
 

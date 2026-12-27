@@ -92,13 +92,7 @@ impl Mapper<'_> {
                 .mesh_bounds
                 .iter()
                 .zip(candidates)
-                .all(|(bounds, (index, _))| {
-                    let view = &self.snapshot.renderers[*index];
-                    self.available
-                        .mesh_identity(view)
-                        .and_then(|mesh| self.meshes.bounds_bits(mesh))
-                        == *bounds
-                })
+                .all(|(bounds, (index, _))| self.renderer_bounds_bits(*index) == *bounds)
     }
 
     pub(super) fn retained_hit(&mut self, inputs: &RetainedInputs<'_>) -> Option<RecordSet> {
@@ -386,5 +380,35 @@ impl Mapper<'_> {
             })
             .collect();
         (candidates, materials)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use worldrunner_render_program::ids::RendererId;
+    use worldrunner_render_program::layers::PropertyLayer;
+    use worldrunner_render_program::properties::PropertyValue;
+    use worldrunner_render_program::unity::offscreen::frame::{Instances, ListDraw};
+    use worldrunner_render_program::unity::shader::PassSelector;
+
+    use super::same_draws;
+
+    #[test]
+    fn same_draws_detects_signed_zero_in_per_draw_values() {
+        let mut positive = PropertyLayer::default();
+        positive.values.set("_signed", PropertyValue::Float(0.0));
+        let mut negative = PropertyLayer::default();
+        negative.values.set("_signed", PropertyValue::Float(-0.0));
+        let draw = |per_draw| ListDraw {
+            renderer: RendererId(0),
+            slot: 0,
+            material: None,
+            pass: Arc::new(PassSelector::Index(0)),
+            instances: Instances::Count(1),
+            per_draw: Arc::new(per_draw),
+        };
+        assert!(!same_draws(&[draw(positive)], &[draw(negative)]));
     }
 }

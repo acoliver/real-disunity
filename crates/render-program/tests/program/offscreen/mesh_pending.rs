@@ -83,6 +83,8 @@ fn same_layout_content_changes_replay_lists_and_match_cold_pixels() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
     frame.records = cleared(frame.records.clone());
+    // The first submitted image changes the target's never-written stamp; settle that transition.
+    image(&mut rig, &frame);
     image(&mut rig, &frame);
     for depth in [0.2, 0.3, 0.4] {
         upload(&mut rig, depth);
@@ -295,6 +297,7 @@ fn synchronous_segment_observes_changed_mesh() {
 fn cancelled_and_refused_frames_keep_mesh_writes_pending() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
+    let valid_frame = frame.clone();
     upload(&mut rig, 0.2);
     let operations = rig.build(&frame).unwrap();
     let authority = rig.gpu.authority.clone();
@@ -317,7 +320,7 @@ fn cancelled_and_refused_frames_keep_mesh_writes_pending() {
             .build(&mut rig.runtime, &rig.arena, &frame)
             .is_err()
     );
-    frame = lists_frame(&mut rig);
+    frame = valid_frame;
     let pending = mesh_uploads(&mut rig, &frame);
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].1, expected_bytes(&quad(0.4)));

@@ -119,7 +119,7 @@ impl Finish<'_> {
                 draws: checked,
             },
         );
-        operation.buffers = reads.finish(self.tracker)?;
+        operation.buffers = reads.finish(self.tracker)?.into();
         scratch.reads = reads;
         operation.recording = self.cache.recording(id);
         Ok(operation)
@@ -544,7 +544,7 @@ impl Finish<'_> {
                 }),
             },
         );
-        operation.buffers = buffers;
+        operation.buffers = buffers.into();
         Ok(operation)
     }
 }

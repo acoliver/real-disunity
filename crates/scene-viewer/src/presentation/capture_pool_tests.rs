@@ -332,7 +332,6 @@ fn recipe_raster_override_preserves_declared_surface_pool() {
         crate::tests::CLAMP,
         None,
         &PresentationPolicy {
-            presentation_cap_bytes: None,
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
@@ -378,7 +377,6 @@ fn derived_capture_pool_keeps_initial_effect_format_on_configuration() {
         },
         None,
         &PresentationPolicy {
-            presentation_cap_bytes: None,
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,

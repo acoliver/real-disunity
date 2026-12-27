@@ -84,7 +84,7 @@ fn source_preparation_admission_preserves_presentation() {
 }
 
 #[test]
-fn environment_preparation_transient_storage_is_inside_the_presentation_cap() {
+fn environment_preparation_peak_uses_shared_census_capacity() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let context = worldrunner_render_scene::device::GpuContext::shared_for_test().unwrap();
     let scene = source(128);
@@ -97,36 +97,52 @@ fn environment_preparation_transient_storage_is_inside_the_presentation_cap() {
             .unwrap();
     assert!(transient > 0);
     let baseline = fixed(&context).scheduler.resident_bytes(&limits).unwrap();
-    let resident = prepared
+    let mut presentation = fixed(&context);
+    let census = context.submission().census();
+    let before = census.snapshot();
+    let transient_gpu =
+        worldrunner_render_scene::draw::source_environment::transient_allocations(prepared.scene())
+            .unwrap()
+            .gpu_bytes(&limits)
+            .unwrap();
+    let resident_gpu = prepared
         .resident_allocations()
         .merged()
-        .validate(&limits)
+        .gpu_bytes(&limits)
         .unwrap();
-    let peak = baseline + transient + resident;
-    let cap = peak - 1;
-    let mut presentation = fixed_with_cap(&context, cap);
+    let peak = u64::try_from(before.total()).unwrap() + transient_gpu + resident_gpu;
+    census.set_capacity(peak - 1);
 
     let result = presentation.prepare_scene(&context, &prepared);
 
     assert!(matches!(
         result,
-        Err(ViewerError::Configuration(ConfigurationError::Budget { required, budget }))
-            if required == peak && budget == cap
+        Err(ViewerError::Configuration(ConfigurationError::Memory(refusal)))
+            if refusal.bytes == transient_gpu + resident_gpu
+                && refusal.free == transient_gpu + resident_gpu - 1
     ));
     assert_eq!(presentation.scheduler.resident_bytes(&limits), Ok(baseline));
-    fixed_with_cap(&context, peak)
-        .prepare_scene(&context, &prepared)
+    assert_eq!(census.snapshot(), before);
+    census.set_capacity(peak);
+    let admitted = presentation.prepare_scene(&context, &prepared).unwrap();
+    let resident = prepared
+        .resident_allocations()
+        .merged()
+        .validate(&limits)
         .unwrap();
+    let reserved = || presentation.scheduler.resident_bytes(&limits).unwrap();
+    // The scheduler holds descriptors. The upload charges actual resources at creation.
+    assert_eq!(reserved(), baseline + transient + resident);
+    assert_eq!(census.free(), Some(transient_gpu + resident_gpu));
+    drop(admitted.transient);
+    assert_eq!(reserved(), baseline + resident);
+    drop(admitted.resident);
+    assert_eq!(reserved(), baseline);
+    assert_eq!(census.free(), Some(transient_gpu + resident_gpu));
+    assert_eq!(census.snapshot(), before);
 }
 
 pub(crate) fn fixed(context: &worldrunner_render_scene::device::GpuContext) -> Presentation {
-    fixed_with_cap(context, crate::DEFAULT_PRESENTATION_CAP_BYTES)
-}
-
-fn fixed_with_cap(
-    context: &worldrunner_render_scene::device::GpuContext,
-    cap: u64,
-) -> Presentation {
     let size = Viewport {
         width: 8,
         height: 8,
@@ -139,7 +155,6 @@ fn fixed_with_cap(
         crate::tests::CLAMP,
         None,
         &PresentationPolicy {
-            presentation_cap_bytes: Some(cap),
             game: crate::GameRendering::default(),
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
@@ -150,32 +165,41 @@ fn fixed_with_cap(
     .unwrap()
 }
 
-fn replacement_peak(
+/// Leaves exactly the room `replace` asks for beside the resident scene, then replaces.
+/// The request must be the new generation alone: the resident cube is already counted.
+fn replace_in_exact_room(
     context: &worldrunner_render_scene::device::GpuContext,
-    scene: &RenderScene,
-) -> Presentation {
-    let size = Viewport {
-        width: 8,
-        height: 8,
+    presentation: &mut Presentation,
+    replace: impl Fn(&mut Presentation) -> Result<(), ViewerError>,
+) {
+    let authority = context.submission();
+    authority
+        .await_completion_record(
+            context.device(),
+            authority.submitted_serial(),
+            std::time::Instant::now() + std::time::Duration::from_secs(30),
+        )
+        .unwrap();
+    presentation.scheduler.collect();
+    let census = authority.census();
+    let live = u64::try_from(census.snapshot().total()).unwrap();
+    census.set_capacity(live);
+    let bytes = match replace(presentation) {
+        Err(ViewerError::Configuration(ConfigurationError::Memory(refusal))) => {
+            assert_eq!(refusal.free, 0);
+            refusal.bytes
+        }
+        other => panic!("expected a census refusal, got {other:?}"),
     };
-    let settings =
-        RendererConfiguration::new([8, 8], COLOR, worldrunner_render_post::ToneMap::Clamp);
-    let mut peak = settings.allocations();
-    peak.extend(settings.allocations());
-    peak.extend(planning::additional(size, None));
-    peak.extend(planning::additional(size, None));
-    peak.extend(worldrunner_render_scene::draw::source_environment::allocations(scene).unwrap());
-    let limits = context.device().limits();
-    let cubes = worldrunner_render_scene::draw::source_environment::resident_allocations(scene);
-    let stored = prepared(scene)
-        .resident_allocations()
-        .merged()
-        .validate(&limits)
-        .unwrap()
-        - cubes.validate(&limits).unwrap();
-    peak.buffer("scene textures and meshes", stored, 1);
-    let bytes = peak.validate(&context.device().limits()).unwrap();
-    fixed_with_cap(context, bytes)
+    assert_eq!(presentation.scheduler.generation(), 0);
+    census.set_capacity(live + bytes - 1);
+    assert!(replace(presentation).is_err());
+    assert_eq!(presentation.scheduler.generation(), 0);
+    census.set_capacity(live + bytes);
+    replace(presentation).unwrap();
+    assert_eq!(presentation.scheduler.generation(), 1);
+    let generation = presentation.scheduler.configuration().allocations();
+    assert_eq!(generation.gpu_bytes(&context.device().limits()), Ok(bytes));
 }
 
 #[test]
@@ -183,22 +207,19 @@ fn source_resident_resize_counts_cube_once() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let context = worldrunner_render_scene::device::GpuContext::shared_for_test().unwrap();
     let scene = source(128);
-    let mut presentation = replacement_peak(&context, &scene);
+    let mut presentation = fixed(&context);
     let _resident = resident(&context, &scene, &mut presentation);
-    presentation
-        .resize(
-            &context,
-            Viewport {
-                width: 8,
-                height: 8,
-            },
-            Viewport {
-                width: 9,
-                height: 8,
-            },
-        )
-        .unwrap();
-    assert_eq!(presentation.scheduler.generation(), 1);
+    let size = Viewport {
+        width: 8,
+        height: 8,
+    };
+    let capture_size = Viewport {
+        width: 9,
+        height: 8,
+    };
+    replace_in_exact_room(&context, &mut presentation, |presentation| {
+        presentation.resize(&context, size, capture_size)
+    });
 }
 
 #[test]
@@ -206,15 +227,15 @@ fn source_resident_settings_replacement_counts_cube_once() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let context = worldrunner_render_scene::device::GpuContext::shared_for_test().unwrap();
     let scene = source(128);
-    let mut presentation = replacement_peak(&context, &scene);
+    let mut presentation = fixed(&context);
     let _resident = resident(&context, &scene, &mut presentation);
     let mut settings = presentation.scheduler.configuration().clone();
     settings.clear_color = wgpu::Color::WHITE;
-    presentation
-        .scheduler
-        .reconfigure(&context, settings)
-        .unwrap();
-    assert_eq!(presentation.scheduler.generation(), 1);
+    replace_in_exact_room(&context, &mut presentation, |presentation| {
+        Ok(presentation
+            .scheduler
+            .reconfigure(&context, settings.clone())?)
+    });
 }
 
 fn resident(

@@ -23,7 +23,7 @@ fn resident_bytes(context: &GpuContext, scene: &RenderScene) -> u64 {
         .unwrap()
         .resident_allocations()
         .merged()
-        .validate(&context.device().limits())
+        .gpu_bytes(&context.device().limits())
         .unwrap()
 }
 
@@ -48,11 +48,12 @@ fn assert_large_refusal(
     let transient =
         worldrunner_render_scene::draw::source_environment::transient_allocations(large)
             .unwrap()
-            .validate(&context.device().limits())
+            .gpu_bytes(&context.device().limits())
             .unwrap();
-    // The preparation storage is admitted first and fits; the resident scene is then refused.
-    assert!(transient < large_bytes);
-    let capacity = u64::try_from(before.census.total()).unwrap() + large_bytes - 1;
+    assert!(transient > 0 && transient < large_bytes);
+    // The resident scene alone would fit; it is refused with the storage its preparation needs.
+    let required = large_bytes + transient;
+    let capacity = u64::try_from(before.census.total()).unwrap() + required - 1;
     census.set_capacity(capacity);
     let result = environment::new_resident(
         context,
@@ -71,8 +72,8 @@ fn assert_large_refusal(
         Ok(_) => panic!("the large filtered cube was admitted"),
     };
     assert_eq!(refusal.class, ResourceClass::RenderTarget);
-    assert_eq!(refusal.bytes, large_bytes);
-    assert_eq!(refusal.free, large_bytes - 1);
+    assert_eq!(refusal.bytes, required);
+    assert_eq!(refusal.free, required - 1);
     assert_unchanged(context, presentation, &before);
     assert_eq!(census.capacity(), Some(capacity));
 }
@@ -97,7 +98,6 @@ fn presentation(
             receiver_gradients:
                 worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
             recipes: false,
-            presentation_cap_bytes: None,
             capture_pool: crate::CapturePoolPolicy::default(),
         },
     )

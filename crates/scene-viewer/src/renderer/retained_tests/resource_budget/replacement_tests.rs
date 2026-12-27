@@ -10,11 +10,10 @@ const LARGE: u64 = 1024 * 1024 * 4;
 const SMALL: u64 = 4;
 const MARGIN: u64 = 1024 * 1024;
 /// Longer than an append that does not wait for the completion record takes to be refused.
-const RELEASE_DELAY: Duration = Duration::from_millis(500);
-const ROOMY_CAP: u64 = 256 * 1024 * 1024;
+pub(super) const RELEASE_DELAY: Duration = Duration::from_millis(500);
 
 fn capped_fixture(headroom: u64) -> Budgeted {
-    Budgeted::with_cap(source(), headroom, Some(ROOMY_CAP))
+    Budgeted::new(headroom)
 }
 
 impl Budgeted {
@@ -34,17 +33,17 @@ impl Budgeted {
     }
 
     /// Bytes the census holds or has reserved.
-    fn held(&self) -> u64 {
+    pub(super) fn held(&self) -> u64 {
         let census = self.context.submission().census();
         census.capacity().unwrap() - census.free().unwrap()
     }
 
-    fn set_capacity(&self, bytes: u64) {
+    pub(super) fn set_capacity(&self, bytes: u64) {
         self.context.submission().census().set_capacity(bytes);
     }
 
     /// Submits work and holds its completion record, although the GPU is done with it.
-    fn hold_submitted_work(&self) -> HeldPoller {
+    pub(super) fn hold_submitted_work(&self) -> HeldPoller {
         let authority = self.context.submission();
         let recording = authority.begin(self.context.device()).unwrap();
         recording.finish().submit().unwrap().index().unwrap();
@@ -60,7 +59,7 @@ impl Budgeted {
 
 /// Runs `body` while `held` keeps the completion record, which arrives `delay` after `body`
 /// starts, or after it ends when there is no delay.
-fn while_held(held: HeldPoller, delay: Option<Duration>, body: impl FnOnce()) {
+pub(super) fn while_held(held: HeldPoller, delay: Option<Duration>, body: impl FnOnce()) {
     let early = delay.map(|delay| held.release_after(delay));
     let result = catch_unwind(AssertUnwindSafe(body));
     early
@@ -343,7 +342,7 @@ fn an_append_that_never_fits_is_refused_after_the_wait() {
         let replacement_bytes = 4;
         let post_retirement_held = full - retiring + replacement_bytes;
         let expected_free = capacity - post_retirement_held;
-        let append_bytes = LARGE;
+        let append_bytes = LARGE + MATERIAL_UNIFORM_BYTES as u64;
         let before = fixture.resident.scene_mut().statistics();
         let base = fixture.resident.scene_mut().resource_base();
         let (next, _) = next_handles(&fixture);

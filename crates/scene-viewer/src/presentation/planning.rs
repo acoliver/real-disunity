@@ -52,7 +52,6 @@ pub fn plan_presentation(
     let policy = super::PresentationPolicy {
         receiver_gradients: crate::presentation::receiver_reservation(options.shadows),
         recipes: !matches!(capture, PresentationCapture::Ordinary),
-        presentation_cap_bytes: options.presentation_cap_bytes,
         capture_pool: options.capture_pool.clone(),
         game: options.game.clone(),
     };

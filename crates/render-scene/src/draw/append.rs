@@ -19,6 +19,7 @@ use super::visibility::MeshSelection;
 use super::{DrawError, PreparedScene, ResourceAllocations, SceneGpu, descriptors, prepared};
 use crate::instances::skin::{SkinNeed, skin_needs};
 use crate::object::prepared::LentMaterial;
+use crate::pipeline::MATERIAL_UNIFORM_BYTES;
 use crate::renderer::ScenePipelines;
 use crate::texture::{OwnedPreparedTexture, prepare_texture};
 use worldrunner_render_gpu::resource::upload_buffer;
@@ -123,6 +124,16 @@ impl PreparedAppend {
         }
     }
 
+    /// The complete device census request for this append, including each material uniform.
+    #[must_use]
+    pub fn upload_allocations(&self) -> AllocationSet {
+        let mut allocations = self.allocations().merged();
+        for _ in &self.materials {
+            allocations.buffer("material", MATERIAL_UNIFORM_BYTES as u64, 1);
+        }
+        allocations
+    }
+
     /// The device features the prepared textures need.
     #[must_use]
     pub fn required_features(&self) -> wgpu::Features {
@@ -149,8 +160,8 @@ impl PreparedAppend {
 
 impl PreparedScene {
     /// The device storage the whole scene keeps resident: every plain texture and mesh, counted
-    /// as an append counts them, and the specular cubes. The presentation cap and the census
-    /// check this set on scene build and full rebuild; an append is admitted as its own upload.
+    /// as an append counts them, and the specular cubes. The census
+    /// checks this set on scene build and full rebuild; an append is admitted as its own upload.
     #[must_use]
     pub fn resident_allocations(&self) -> ResourceAllocations {
         let sources = self.scene.resources().textures();
@@ -372,7 +383,7 @@ impl SceneGpu {
     ) -> Result<(), DrawError> {
         let prepared = prepared.borrow();
         self.validate_append(prepared)?;
-        self.admit_resource_edit(device, &prepared.allocations().merged())?;
+        self.admit_resource_edit(device, &prepared.upload_allocations())?;
         let (textures, new_views) = upload_textures(device, authority, &prepared.textures)?;
         let old_count = self.retained.textures.len();
         let (uniforms, tables) = {

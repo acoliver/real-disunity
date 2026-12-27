@@ -7,7 +7,6 @@ use worldrunner_render_scene::{Viewport, device::GpuContext};
 
 pub(crate) fn default_policy() -> PresentationPolicy {
     PresentationPolicy {
-        presentation_cap_bytes: None,
         receiver_gradients:
             worldrunner_render_scene::compositor::ReceiverGradientReservation::Opposing,
         capture_pool: crate::CapturePoolPolicy::default(),

@@ -8,8 +8,9 @@ use crate::retained::readiness::Preparation;
 use crate::retained::readiness::QueuedUpdate;
 use std::sync::Arc;
 use std::task::Poll;
-use worldrunner_render_gpu::configuration::{
-    AllocationReservation, AllocationScope, ConfigurationError,
+use worldrunner_render_gpu::{
+    census::ResourceClass,
+    configuration::{AllocationReservation, AllocationScope, ConfigurationError},
 };
 
 /// The longest a refused edit waits for the device to finish with retired storage.
@@ -344,29 +345,34 @@ impl Streaming {
         Ok(())
     }
 
-    /// Admits an edit's storage. Storage that retired in an earlier frame still counts until the
-    /// device finishes that frame, so a refusal waits for it and checks the budget once more.
+    /// Waits for viewer-owned retired storage when the shared census cannot fit an edit.
     fn admit_edit(
         &mut self,
         context: &super::GpuContext,
         presentation: &mut Presentation,
         edit: &crate::retained::resource_edits::PreparedEdit,
     ) -> Result<worldrunner_render_scene::draw::ResourceReservations, ViewerError> {
-        let refused = match super::resource_edit::admit(context, presentation, edit) {
-            Err(error @ ViewerError::Configuration(ConfigurationError::Budget { .. })) => error,
-            admitted => return admitted,
-        };
-        let resident = self.retired.back().map(|old| old.0);
-        let reserved = self.retired_reservations.back().map(|old| old.0);
-        let Some(last) = resident.max(reserved) else {
-            return Err(refused);
-        };
-        let deadline = std::time::Instant::now() + RETIRE_TIMEOUT;
-        context
+        let bytes = edit
+            .census_allocations()
+            .validate(&context.device().limits())
+            .map_err(ConfigurationError::Invalid)?;
+        if context
             .submission()
-            .await_completion_record(context.device(), last, deadline)
-            .map_err(|error| ViewerError::Gpu(error.to_string()))?;
-        self.collect(context.submission().completed_serial());
+            .census()
+            .admits(ResourceClass::Mesh, "scene upload", bytes)
+            .is_err()
+        {
+            let resident = self.retired.back().map(|old| old.0);
+            let reserved = self.retired_reservations.back().map(|old| old.0);
+            if let Some(last) = resident.max(reserved) {
+                let deadline = std::time::Instant::now() + RETIRE_TIMEOUT;
+                context
+                    .submission()
+                    .await_completion_record(context.device(), last, deadline)
+                    .map_err(|error| ViewerError::Gpu(error.to_string()))?;
+                self.collect(context.submission().completed_serial());
+            }
+        }
         super::resource_edit::admit(context, presentation, edit)
     }
 

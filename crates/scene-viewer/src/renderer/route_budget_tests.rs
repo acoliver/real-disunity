@@ -48,7 +48,7 @@ fn budget(target: &'static str) -> u64 {
     let mut options = crate::tests::options();
     options.game = game(target);
     let limits = wgpu::Limits::default();
-    let counted = plan_presentation(
+    let allocations = plan_presentation(
         [SIZE.width, SIZE.height],
         &options,
         None,
@@ -59,16 +59,13 @@ fn budget(target: &'static str) -> u64 {
             retained_effect_history: false,
         },
     )
-    .unwrap()
-    .validate(&limits)
     .unwrap();
-    counted - u64::from(SIZE.width) * u64::from(SIZE.height) * 4
+    allocations.gpu_bytes(&limits).unwrap() - u64::from(SIZE.width) * u64::from(SIZE.height) * 4
 }
 
-fn policy(target: &'static str, budget: u64) -> PresentationPolicy {
+fn policy(target: &'static str) -> PresentationPolicy {
     PresentationPolicy {
         receiver_gradients: crate::presentation::receiver_reservation(None),
-        presentation_cap_bytes: Some(budget),
         capture_pool: crate::CapturePoolPolicy::default(),
         recipes: false,
         game: game(target),
@@ -80,6 +77,8 @@ fn a_borrowed_route_target_does_not_count_against_the_startup_budget() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let context = worldrunner_render_scene::device::GpuContext::shared_for_test().unwrap();
     let budget = budget(BORROWED);
+    let census = context.submission().census();
+    census.set_capacity(u64::try_from(census.snapshot().total()).unwrap() + budget);
     let (slot, route) =
         DeferredRoute::new(vec![(BORROWED, wgpu::TextureFormat::Rgba8Unorm)]).shared_slot();
     let _slot = slot;
@@ -89,7 +88,7 @@ fn a_borrowed_route_target_does_not_count_against_the_startup_budget() {
         [SIZE, SIZE],
         crate::tests::CLAMP,
         None,
-        (&policy(BORROWED, budget), Some(route)),
+        (&policy(BORROWED), Some(route)),
     );
     assert!(
         result.is_ok(),
@@ -102,6 +101,8 @@ fn a_game_target_outside_the_route_still_counts_against_the_startup_budget() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
     let context = worldrunner_render_scene::device::GpuContext::shared_for_test().unwrap();
     let budget = budget(BORROWED);
+    let census = context.submission().census();
+    census.set_capacity(u64::try_from(census.snapshot().total()).unwrap() + budget);
     let (slot, route) =
         DeferredRoute::new(vec![(BORROWED, wgpu::TextureFormat::Rgba8Unorm)]).shared_slot();
     let _slot = slot;
@@ -111,12 +112,12 @@ fn a_game_target_outside_the_route_still_counts_against_the_startup_budget() {
         [SIZE, SIZE],
         crate::tests::CLAMP,
         None,
-        (&policy("unborrowed game target", budget), Some(route)),
+        (&policy("unborrowed game target"), Some(route)),
     );
     assert!(matches!(
         result,
         Err(ViewerError::Configuration(
-            worldrunner_render_gpu::configuration::ConfigurationError::Budget { .. }
-        ))
+            worldrunner_render_gpu::configuration::ConfigurationError::Memory(refusal)
+        )) if refusal.bytes > refusal.free
     ));
 }

@@ -687,6 +687,38 @@ impl ConfiguredFrameRenderer {
             .map(crate::draw::ResourceReservations::new)
     }
 
+    /// Admits a scene's resident storage together with the `transient` storage its upload needs
+    /// beside it. The scheduler retains the descriptors. The census checks the peak here and
+    /// counts the actual resources when the upload creates them.
+    ///
+    /// # Errors
+    /// Fails when the allocations are invalid or the device cannot hold all of them at once.
+    pub fn reserve_scene(
+        &mut self,
+        context: &GpuContext,
+        transient: AllocationSet,
+        resources: crate::draw::ResourceAllocations,
+    ) -> Result<
+        (
+            worldrunner_render_gpu::configuration::AllocationReservation,
+            crate::draw::ResourceReservations,
+        ),
+        ConfigurationError<PostError>,
+    > {
+        if !self.state.uses_authority(context.submission()) {
+            return Err(ConfigurationError::ForeignDevice);
+        }
+        let mut sets = resources.into_sets();
+        sets.push(transient);
+        let mut admitted = self
+            .state
+            .reserve_each(&context.device().limits(), sets, None)?;
+        let transient = admitted.pop().ok_or(ConfigurationError::Invalid(
+            "missing scene upload reservation",
+        ))?;
+        Ok((transient, crate::draw::ResourceReservations::new(admitted)))
+    }
+
     /// Admits an edit against the budget only; the upload checks device capacity itself.
     pub fn reserve_resources_within_budget(
         &mut self,

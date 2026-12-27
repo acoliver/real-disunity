@@ -1,3 +1,5 @@
+//! Which revision of a mesh buffer the GPU has, and which revisions unsubmitted packets still carry.
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -16,6 +18,7 @@ pub(crate) struct Hold {
 }
 
 impl Record {
+    #[cfg(feature = "unity")]
     pub(crate) fn hold(&self, revision: u64) -> Hold {
         let mut state = self
             .0
@@ -28,6 +31,9 @@ impl Record {
         }
     }
 
+    /// A packet that holds an older revision may still be submitted, which would put its bytes
+    /// back. Until it is submitted or dropped, every build repeats the newest write.
+    #[cfg(feature = "unity")]
     pub(crate) fn needs_write(&self, newest: u64) -> bool {
         let state = self
             .0
@@ -36,7 +42,7 @@ impl Record {
         state.on_gpu != newest || state.held.keys().any(|revision| *revision < newest)
     }
 
-    pub(crate) fn submitted(&self, revision: u64) {
+    fn submitted(&self, revision: u64) {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -45,12 +51,8 @@ impl Record {
 }
 
 impl Hold {
-    pub(crate) fn revision(&self) -> u64 {
-        self.revision
-    }
-
-    pub(crate) fn submit(self, revision: u64) {
-        self.record.submitted(revision);
+    pub(crate) fn submit(self) {
+        self.record.submitted(self.revision);
     }
 }
 

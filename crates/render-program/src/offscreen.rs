@@ -3,9 +3,7 @@
 //! A producer builds a [`PendingOffscreen`] packet. The consumer admits it on its own recording
 //! and gets an [`AdmittedOffscreen`] to encode in that frame.
 
-use std::sync::Arc;
-#[cfg(feature = "unity")]
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 #[cfg(feature = "unity")]
 pub(crate) trait PendingProducer: Send + Sync {
@@ -26,7 +24,6 @@ use crate::budget::Reservation;
 use crate::error::ProgramError;
 use crate::resources::Pins;
 
-#[cfg(feature = "unity")]
 pub(crate) mod mesh_hold;
 #[cfg(feature = "unity")]
 mod terminal;
@@ -53,7 +50,6 @@ pub struct PendingOffscreen {
     pub(crate) lease: FrameLease,
     pub(crate) registry: ResourceRegistry,
     pub(crate) operations: OperationList,
-    #[cfg(feature = "unity")]
     pub(crate) mesh_writes: Vec<(AllocationKey, mesh_hold::Hold)>,
     pub(crate) reads: Vec<ResourceUse>,
     pub(crate) exports: Vec<Export>,
@@ -162,7 +158,6 @@ impl PendingOffscreen {
             pins: Pins::new(&self.authority, self.shares),
             #[cfg(feature = "unity")]
             operation_storage,
-            #[cfg(feature = "unity")]
             mesh_writes: Mutex::new(Some(self.mesh_writes)),
             #[cfg(feature = "test-support")]
             paired_identity: self.paired_identity,
@@ -196,7 +191,6 @@ pub struct AdmittedOffscreen {
     pins: Pins,
     #[cfg(feature = "unity")]
     operation_storage: Option<OperationStorage>,
-    #[cfg(feature = "unity")]
     mesh_writes: Mutex<Option<Vec<(AllocationKey, mesh_hold::Hold)>>>,
 
     #[cfg(feature = "test-support")]
@@ -307,37 +301,34 @@ impl AdmittedOffscreen {
     }
 
     /// Publishes this packet's mesh writes only if the recording frame is submitted.
-    #[cfg(feature = "unity")]
     pub fn stage_mesh_writes(
         &self,
         encoder: &wgpu::CommandEncoder,
     ) -> Result<(), worldrunner_render_post::FrameError> {
-        let mut publications = Publications::for_encoder(encoder)
-            .map_err(worldrunner_render_post::FrameError::from)?;
         let mut writes = self
             .mesh_writes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(mesh_writes) = writes.as_ref() else {
+        if writes.as_ref().is_some_and(Vec::is_empty) {
+            return Ok(());
+        }
+        let mut publications = Publications::for_encoder(encoder)
+            .map_err(worldrunner_render_post::FrameError::from)?;
+        let Some(mesh_writes) = writes.take() else {
             return Err(worldrunner_render_post::FrameError::FeaturePreparation {
                 feature: "offscreen mesh upload",
                 reason: "mesh writes were already staged from this packet".into(),
             });
         };
-        if mesh_writes.is_empty() {
-            return Ok(());
-        }
-        let mesh_writes = writes.take().expect("mesh writes were checked above");
         drop(writes);
         for (key, hold) in mesh_writes {
-            let revision = hold.revision();
             publications
                 .stage_write(
                     worldrunner_render_gpu::submission::capture::WriteKey::Resource {
                         id: key.id(),
                         generation: key.generation(),
                     },
-                    move || hold.submit(revision),
+                    move || hold.submit(),
                 )
                 .map_err(ContractError::CaptureWrite)?;
         }

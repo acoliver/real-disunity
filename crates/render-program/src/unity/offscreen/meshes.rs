@@ -7,13 +7,12 @@ use std::sync::Arc;
 
 use crate::error::ProgramError;
 use crate::ids::MeshId;
+use crate::offscreen::mesh_hold::Record;
 use crate::resources::BufferHandle;
 use crate::runtime::ProgramRuntime;
 
 use super::error::OffscreenError;
 use super::frame::{ChannelFormat, Mesh, MeshIndices, SubMesh};
-use crate::offscreen::mesh_hold::Record;
-
 use super::mesh_upload::PendingWrite;
 
 /// Where one channel's bytes are in the mesh's buffer.

@@ -34,19 +34,9 @@ fn draw_pass(operation: &mut TypedOperation) -> &mut RasterPass {
 
 #[test]
 fn changed_use_misses_the_operation_memo() {
-    changed_operation(|rig, operation| {
-        let use_ = &operation.buffers[0];
-        let changed = rig
-            .registry
-            .buffer_view(
-                use_.view.allocation(),
-                use_.view.range().clone(),
-                use_.view.version() + 1,
-            )
-            .unwrap();
-        let mut use_ = use_.clone();
-        use_.view = changed;
-        std::sync::Arc::make_mut(&mut operation.buffers).push(use_);
+    changed_operation(|_, operation| {
+        let repeated = operation.buffers[0].clone();
+        std::sync::Arc::make_mut(&mut operation.buffers).push(repeated);
     });
 }
 

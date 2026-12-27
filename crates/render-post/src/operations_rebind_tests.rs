@@ -135,7 +135,7 @@ fn rebinding_refuses_bindings_and_geometry_the_pipeline_was_not_made_for() {
 fn a_rebound_draw_is_checked_like_any_other_when_the_list_is_compiled() {
     let mut rig = Rig::new();
     let (mut operations, _) = two_halves(&mut rig);
-    operations[0].buffers.clear();
+    std::sync::Arc::make_mut(&mut operations[0].buffers).clear();
     assert!(matches!(
         underlying(
             rig.registry

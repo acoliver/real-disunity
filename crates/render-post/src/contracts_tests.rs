@@ -511,7 +511,7 @@ fn missing_producers_stale_versions_and_aliases_fail() {
         .unwrap();
     let first = view(&registry, key, 1);
     let mut read = reader(&device, &mut registry, "reader");
-    read.uses
+    std::sync::Arc::make_mut(&mut read.uses)
         .push(ResourceUse::read(first.clone(), UseKind::Sampled));
     assert!(registry.compile(&device, &[read.clone()]).is_err());
     let producer = pass("producer", std::slice::from_ref(&first));
@@ -527,7 +527,7 @@ fn missing_producers_stale_versions_and_aliases_fail() {
             .is_err()
     );
     let mut alias = pass("alias", std::slice::from_ref(&first));
-    alias.uses.push(ResourceUse::read(
+    std::sync::Arc::make_mut(&mut alias.uses).push(ResourceUse::read(
         view(&registry, key, 99),
         UseKind::Sampled,
     ));

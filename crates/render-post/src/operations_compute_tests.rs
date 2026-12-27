@@ -189,7 +189,7 @@ fn compute_rejects_missing_declarations_producers_hazards_and_dispatch() {
         &[0; 16],
     );
     let mut missing = operation.clone();
-    missing.buffers.pop();
+    std::sync::Arc::make_mut(&mut missing.buffers).pop();
     assert!(matches!(
         underlying(
             f.registry
@@ -200,7 +200,7 @@ fn compute_rejects_missing_declarations_producers_hazards_and_dispatch() {
         ContractError::Binding(_)
     ));
     let mut hazard = operation.clone();
-    hazard.buffers.push(hazard.buffers[1].clone());
+    std::sync::Arc::make_mut(&mut hazard.buffers).push(hazard.buffers[1].clone());
     assert!(matches!(
         underlying(
             f.registry
@@ -234,7 +234,7 @@ fn disjoint_buffer_ranges_are_allowed_but_overlaps_fail() {
         &[0; 16],
     );
     let mut dispatch = compute(&device, &f, 1);
-    dispatch.buffers.push(BufferUse::read(
+    std::sync::Arc::make_mut(&mut dispatch.buffers).push(BufferUse::read(
         f.registry.buffer_view(f.output, 8..16, 0).unwrap(),
         BufferUseKind::Storage,
     ));
@@ -243,7 +243,10 @@ fn disjoint_buffer_ranges_are_allowed_but_overlaps_fail() {
             .compile_operations(&device, vec![write.clone(), dispatch.clone()])
             .is_ok()
     );
-    dispatch.buffers.last_mut().unwrap().view = f.registry.buffer_view(f.output, 4..12, 0).unwrap();
+    std::sync::Arc::make_mut(&mut dispatch.buffers)
+        .last_mut()
+        .unwrap()
+        .view = f.registry.buffer_view(f.output, 4..12, 0).unwrap();
     assert!(matches!(
         underlying(
             f.registry

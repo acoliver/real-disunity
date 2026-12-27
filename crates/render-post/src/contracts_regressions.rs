@@ -62,7 +62,7 @@ fn storage_views_and_declared_access_are_checked() {
         checked.validate(&registry, &consumer),
         Err(ContractError::Binding(key))
     );
-    consumer.uses[0] = ResourceUse::read(selected, UseKind::Storage);
+    std::sync::Arc::make_mut(&mut consumer.uses)[0] = ResourceUse::read(selected, UseKind::Storage);
     consumer.bindings.push(checked);
     registry.compile(&device, &[consumer]).unwrap();
     let entry = binding(
@@ -335,7 +335,7 @@ fn read_only_replacement_is_rejected_without_mutating_identity_or_validity() {
     );
     registry.check_view(&old).unwrap();
     let mut consumer = reader(&device, &mut registry, "read only");
-    consumer.uses.push(ResourceUse::read(old, UseKind::Sampled));
+    std::sync::Arc::make_mut(&mut consumer.uses).push(ResourceUse::read(old, UseKind::Sampled));
     consumer.bindings.push(checked);
     registry.compile(&device, &[consumer.clone()]).unwrap();
     let next = registry
@@ -348,7 +348,8 @@ fn read_only_replacement_is_rejected_without_mutating_identity_or_validity() {
         )
         .unwrap();
     consumer.bindings.clear();
-    consumer.uses[0] = ResourceUse::read(view(&registry, next, 7), UseKind::Sampled);
+    std::sync::Arc::make_mut(&mut consumer.uses)[0] =
+        ResourceUse::read(view(&registry, next, 7), UseKind::Sampled);
     registry.compile(&device, &[consumer]).unwrap();
     assert!(
         registry
@@ -379,7 +380,7 @@ fn mutable_replacement_still_invalidates_checked_bindings() {
     )
     .unwrap();
     let mut consumer = reader(&device, &mut registry, "mutable read");
-    consumer.uses.push(ResourceUse::read(old, UseKind::Sampled));
+    std::sync::Arc::make_mut(&mut consumer.uses).push(ResourceUse::read(old, UseKind::Sampled));
     checked.validate(&registry, &consumer).unwrap();
     let next = registry.replace(key, &texture(&device, 1)).unwrap();
     assert_eq!(next.generation(), key.generation() + 1);
@@ -435,7 +436,8 @@ fn writable_depth_feedback_and_storage_writes_remain_hazards() {
     ]
     .into();
     assert_hazard(&device, &registry, storage.clone(), key);
-    storage.uses[0] = ResourceUse::write(view(&registry, key, 2), UseKind::Storage);
+    std::sync::Arc::make_mut(&mut storage.uses)[0] =
+        ResourceUse::write(view(&registry, key, 2), UseKind::Storage);
     assert_hazard(&device, &registry, storage, key);
     let mut color = pass("color feedback", &[view(&registry, key, 1)]);
     color

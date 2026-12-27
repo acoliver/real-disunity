@@ -300,6 +300,31 @@ impl AdmittedOffscreen {
         self.pins.retain(encoder)
     }
 
+    /// Publishes this packet's mesh writes only if the recording frame is submitted.
+    pub fn stage_mesh_writes(
+        &self,
+        encoder: &wgpu::CommandEncoder,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        if self.mesh_writes.is_empty() {
+            return Ok(());
+        }
+        let mut publications = Publications::for_encoder(encoder)
+            .map_err(worldrunner_render_post::FrameError::from)?;
+        for (key, submitted) in &self.mesh_writes {
+            let flag = Arc::clone(submitted);
+            publications
+                .stage_write(
+                    worldrunner_render_gpu::submission::capture::WriteKey::Resource {
+                        id: key.id(),
+                        generation: key.generation(),
+                    },
+                    move || flag.store(true, Ordering::Release),
+                )
+                .map_err(ContractError::CaptureWrite)?;
+        }
+        Ok(())
+    }
+
     /// Records this admitted packet through the shared authored-entry compiler and loop.
     pub fn encode_authored(
         &self,
@@ -307,22 +332,7 @@ impl AdmittedOffscreen {
     ) -> Result<(), worldrunner_render_post::FrameError> {
         let entries: Vec<_> = self.entries().collect();
         let segment = ProgramSegment::new(&entries, self.imports())?;
-        if !self.mesh_writes.is_empty() {
-            let mut publications = Publications::for_encoder(encoder)
-                .map_err(worldrunner_render_post::FrameError::from)?;
-            for (key, submitted) in &self.mesh_writes {
-                let flag = Arc::clone(submitted);
-                publications
-                    .stage_write(
-                        worldrunner_render_gpu::submission::capture::WriteKey::Resource {
-                            id: key.id(),
-                            generation: key.generation(),
-                        },
-                        move || flag.store(true, Ordering::Release),
-                    )
-                    .map_err(ContractError::CaptureWrite)?;
-            }
-        }
+        self.stage_mesh_writes(encoder)?;
         encode_program_segment(&self.device, encoder, segment)
     }
 

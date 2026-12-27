@@ -467,6 +467,7 @@ impl OffscreenOperations {
             lease: arena.lease(),
             tracker: Tracker::new(arena.lease()),
             operations: OperationList::default(),
+            mesh_writes: Vec::new(),
             reads: Vec::new(),
             exports: Vec::new(),
             shares: Vec::new(),

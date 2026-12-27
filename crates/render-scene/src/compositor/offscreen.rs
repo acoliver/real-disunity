@@ -51,7 +51,8 @@ fn retain(offscreen: &AdmittedOffscreen, encoder: &wgpu::CommandEncoder) -> Resu
         .map_err(|error| FrameError::FeaturePreparation {
             feature: FEATURE,
             reason: error.to_string(),
-        })
+        })?;
+    offscreen.stage_mesh_writes(encoder)
 }
 
 /// Takes the player's work admitted to `gpu`. Returns the draws that join the opaque pass and the

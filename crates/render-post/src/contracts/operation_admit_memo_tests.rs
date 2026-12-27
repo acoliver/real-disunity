@@ -615,7 +615,10 @@ fn a_reused_draw_still_refuses_when_the_registry_replaces_its_geometry_backing()
     rig.registry.replace_buffer(key, &replacement).unwrap();
 
     let (result, stats) = admit(&rig, vec![operation]);
-    assert!(result.is_err(), "stale geometry backing must refuse");
+    assert!(
+        matches!(result, Err(ContractError::Pass { source, .. }) if matches!(*source, ContractError::StaleAllocation(stale) if stale == key)),
+        "stale geometry backing must refuse with its allocation error"
+    );
     assert_eq!(
         stats.draws_packet_reused, 0,
         "freshness is checked on every reuse"
@@ -649,7 +652,10 @@ fn a_reused_draw_still_refuses_when_a_uniform_backing_is_replaced_under_its_key(
     rig.registry.replace_buffer(key, &replacement).unwrap();
 
     let (result, stats) = admit(&rig, vec![operation]);
-    assert!(result.is_err(), "stale uniform backing must refuse");
+    assert!(
+        matches!(result, Err(ContractError::Pass { source, .. }) if matches!(*source, ContractError::StaleAllocation(stale) if stale == key)),
+        "stale uniform backing must refuse with its allocation error"
+    );
     assert_eq!(
         stats.draws_packet_reused, 0,
         "freshness is checked on every reuse"

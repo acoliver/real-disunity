@@ -9,7 +9,7 @@ cargo run -p worldrunner-play -- pong
 
 `play` takes the three test games below by name; its options for scripted keys, fixed frame times and captures are in the [play crate's README](../crates/play/README.md).
 
-Follow the [source-use policy](../CONTRIBUTING.md#permitted-references-and-inspection) when selecting input. Inspect game-specific code, serialized content, assets and compiled shaders only within that game's permissions. The commands below describe current tool functionality; they do not authorize inspection of Unity engine, library or package implementation. Runtime package loading and metadata or shader processing grant no such permission. Stop ambiguous manual inspection and ask Andrew.
+Follow the [source-use policy](../CONTRIBUTING.md#permitted-references-and-inspection) when selecting input. You may reverse engineer a game's own code, content and compiled shaders, but keep the details in that game's private repository. The commands below describe what the tools do. They do not permit reading the implementation of Unity's engine, libraries or packages.
 
 ## What the importer reads
 

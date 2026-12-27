@@ -32,34 +32,31 @@ world, host, Unity API, renderer, mode or profile for the same behavior.
 
 ## Source use: required boundaries
 
-Use original gameplay as the black-box behavioral reference. Derive the needed
-API surface from permitted game usage and observed behavior. Inspect game-specific
-code, data, assets, savegames, serialized content or compiled shaders only within
-that particular game's license, modding policy or explicit permission. A purchased
-copy gives no automatic right to redistribute its contents. Keep restricted
-material out of public commits and attachments.
+Use original gameplay as the behavioral reference. These rules apply to manual
+work and to every agent tool, including browsing, retrieval and autocomplete:
 
-The following prohibitions apply to manual work and every agent tool:
-
-- Do not consult Unity documentation or add links to it.
-- Do not inspect Unity implementation source, including Unity engine, library or
-  package implementation. Do not decompile Unity libraries, even bundled ones.
-- Do not broadly decompile, index or scan a game installation into agent context.
-  Select permitted game material deliberately and exclude Unity implementation.
-- Apply these boundaries to browsing, retrieval/RAG, tool output and autocomplete.
-  Do not send excluded material through any of them.
-- Stop uncertain inspection and ask Andrew before continuing that inspection.
+- **Games:** you may reverse engineer a game this project runs, including its code,
+  data, assets, savegames and compiled shaders, and you may scan its whole
+  installation. Leave out Unity's own files in that installation.
+- **Where game details go:** keep game files, shader text and other details about a
+  game in that game's private repository, such as `rd-stranded`. Never put them in
+  this public repository, its proposals, CI artifacts or attachments.
+- **No game behavior in the engine:** do not hard-code behavior for one game here.
+  Implement the general behavior, or keep it in the game's repository.
+- **Unity is clean room:** do not reverse engineer Unity. Do not consult or link to
+  Unity documentation, read Unity source, or decompile Unity libraries or packages,
+  including those shipped with a game.
+- **Allowed for Unity compatibility:** public third-party material about Unity, what
+  a model already knows from training, and the observed behavior of original games.
 
 Runtime loading may execute Unity packages. Existing tools read assembly metadata,
 serialized content and compiled shaders, as described in the
 [C# guide](docs/csharp-games.md#built-players) and [import guide](docs/unity-projects.md).
-This functionality grants no permission for agent inspection of Unity implementation.
-Game-specific content and shaders require the game's permissions; engine and
-library implementation remains excluded. Stop ambiguous manual inspection.
+Running or loading Unity's files this way does not permit reading their implementation.
 
-Summarize references and the permission basis briefly in the PR. Do not create
-provenance manifests, qualification receipts or legal clean-room claims. Do not
-claim absence of model training exposure.
+Summarize the references you used briefly in the PR, without game details. Do not
+create provenance manifests, qualification receipts or legal clean-room claims. Do
+not claim absence of model training exposure.
 
 ## Coordination and review authority
 

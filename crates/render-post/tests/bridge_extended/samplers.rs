@@ -80,7 +80,7 @@ fn initialize(source: CheckedView, comparison: bool) -> RasterPass {
         }
     } else {
         let mut init = pass("sampled input", source);
-        std::sync::Arc::make_mut(&mut init.colors)[0]
+        init.colors[0]
             .as_mut()
             .unwrap()
             .load = AttachmentLoad::ClearColor(wgpu::Color::GREEN);

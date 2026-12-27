@@ -101,7 +101,7 @@ fn a_read_of_a_version_the_run_did_not_write_is_refused_as_the_walk_refuses_it()
     let TypedWork::Draws { pass, .. } = &mut operations[2].work else {
         panic!("chained operations draw");
     };
-    std::sync::Arc::make_mut(&mut pass.colors)[0]
+    pass.colors[0]
         .as_mut()
         .unwrap()
         .before = Some(7);

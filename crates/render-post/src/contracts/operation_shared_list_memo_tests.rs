@@ -51,7 +51,7 @@ fn changed_draw_misses_the_operation_memo() {
 #[test]
 fn changed_color_misses_the_operation_memo() {
     changed_operation(|_, operation| {
-        std::sync::Arc::make_mut(&mut draw_pass(operation).colors)[0]
+        draw_pass(operation).colors[0]
             .as_mut()
             .unwrap()
             .load = AttachmentLoad::ClearColor(wgpu::Color::WHITE);

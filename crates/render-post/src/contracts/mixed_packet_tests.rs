@@ -102,7 +102,7 @@ fn a_mixed_recording_still_refuses_when_an_old_version_is_replayed() {
     let TypedWork::Draws { pass, .. } = &mut operation.work else {
         unreachable!()
     };
-    let color = std::sync::Arc::make_mut(&mut pass.colors)[0]
+    let color = pass.colors[0]
         .as_mut()
         .unwrap();
     color.before = Some(1);

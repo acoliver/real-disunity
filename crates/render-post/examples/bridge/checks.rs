@@ -165,7 +165,7 @@ fn check_packet_contracts(
     );
     let mut mismatch = prefix.to_vec();
     if let TypedWork::Draws { pass, .. } = &mut mismatch[1].work {
-        let Some(color) = std::sync::Arc::make_mut(&mut pass.colors)[0].as_mut() else {
+        let Some(color) = pass.colors[0].as_mut() else {
             panic!("the mixed pass has a color attachment");
         };
         let Some(resolved) = color.resolve.take() else {

@@ -56,7 +56,7 @@ fn mrt_rejects_mixed_samples_and_resolve_semantics() {
     );
     assert!(registry.compile(&device, &[mixed]).is_err());
     let mut raster = pass("semantic resolve", &[view(&registry, multi, 1)]);
-    std::sync::Arc::make_mut(&mut raster.colors)[0]
+    raster.colors[0]
         .as_mut()
         .unwrap()
         .resolve = Some(view(&registry, exposed, 1));
@@ -287,7 +287,7 @@ fn mip_layer_validity_is_local_and_discard_invalidates_loads() {
             .is_err()
     );
     std::sync::Arc::make_mut(&mut consumer.uses)[0].view = selected;
-    std::sync::Arc::make_mut(&mut producer.colors)[0]
+    producer.colors[0]
         .as_mut()
         .unwrap()
         .store = wgpu::StoreOp::Discard;
@@ -317,13 +317,13 @@ fn load_advances_versions_without_a_physical_replacement() {
         )
         .unwrap();
     let mut loaded = pass("load", &[view(&registry, key, 5)]);
-    let attachment = std::sync::Arc::make_mut(&mut loaded.colors)[0]
+    let attachment = loaded.colors[0]
         .as_mut()
         .unwrap();
     attachment.load = AttachmentLoad::Load;
     attachment.before = Some(4);
     assert!(registry.compile(&device, &[loaded.clone()]).is_ok());
-    std::sync::Arc::make_mut(&mut loaded.colors)[0]
+    loaded.colors[0]
         .as_mut()
         .unwrap()
         .before = Some(3);
@@ -673,7 +673,7 @@ fn execute_mrt_sample_count(device: &wgpu::Device, queue: &wgpu::Queue, samples:
         })
         .unwrap();
     assert_mrt_outputs(device, queue, outputs);
-    std::sync::Arc::make_mut(&mut raster.colors)[0]
+    raster.colors[0]
         .as_mut()
         .unwrap()
         .resolve = Some(render_views[0].clone());

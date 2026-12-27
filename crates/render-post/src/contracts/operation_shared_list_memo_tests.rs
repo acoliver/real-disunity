@@ -103,8 +103,10 @@ fn changed_depth_misses_the_operation_memo() {
     });
     // The draws have no depth state, so only a full check refuses the new attachment.
     let (result, stats) = admit(&rig, operations);
-    let Err(ContractError::Pass { source, .. }) = result else {
-        panic!("the changed pass was admitted");
+    let source = match result {
+        Err(ContractError::Pass { source, .. }) => source,
+        Ok(_) => panic!("the changed pass was admitted"),
+        Err(other) => panic!("the changed pass was refused for another reason: {other:?}"),
     };
     assert_eq!(*source, ContractError::Pipeline);
     assert_eq!(stats.operations_reused, 0);

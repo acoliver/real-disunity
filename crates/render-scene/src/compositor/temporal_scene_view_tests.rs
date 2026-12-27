@@ -27,7 +27,7 @@ fn game_camera_keeps_the_jittered_raster_view_and_its_clip_ranges() {
     let _ = submit(&context, renderer, 0);
     let input = FrameUniform::unlit(&source_view);
     let prepared = renderer.prepare_uniform(input).unwrap();
-    let camera = FrameCamera::of(&prepared, 0, None);
+    let camera = FrameCamera::of(&prepared, 0);
     let raster = camera.scene_view.resolved_view();
     let [x, y] = temporal(&prepared).jitter_pixels;
     assert!(x != 0.0 && y != 0.0);

@@ -561,6 +561,7 @@ impl ConfiguredFrameRenderer {
         settings: RendererConfiguration,
         budget: impl Into<AllocationBudgetPolicy>,
         handle: Option<crate::compositor::RouteHandle>,
+        scene: Option<crate::compositor::GameSceneInstance>,
     ) -> Result<Self, ConfigurationError<PostError>> {
         let route = handle.clone();
         Self::new_with(context, settings, budget, route.as_ref(), move |settings| {
@@ -569,6 +570,7 @@ impl ConfiguredFrameRenderer {
                 settings,
                 Carried {
                     route: handle,
+                    scene: scene.map(|scene| scene.0),
                     ..Carried::default()
                 },
             )
@@ -816,10 +818,10 @@ impl ConfiguredFrameRenderer {
             .keeps_scene()
             .then(|| previous.game.store.clone())
             .flatten();
-        let scene = replacement
-            .keeps_scene()
-            .then(|| previous.game.scene.clone())
-            .flatten();
+        let scene = match replacement {
+            Replacement::NewScene(scene) => scene.scene.clone().map(|scene| scene.0),
+            _ => previous.game.scene.clone(),
+        };
         // A retained scene keeps the previous generation's route handle, whose slot the
         // scene still plans into. A new scene carries its own handle, prepared before
         // this generation builds.

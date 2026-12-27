@@ -124,8 +124,8 @@ fn frame_source_changes_with_camera_and_poses_and_keeps_the_last_good_frame_on_f
     );
     assert!(replacement.selected_frame().is_none());
 }
-struct TestPoses {
-    start: u32,
+pub(super) struct TestPoses {
+    pub(super) start: u32,
 }
 
 impl DeclaredPoseLookup for TestPoses {
@@ -134,7 +134,7 @@ impl DeclaredPoseLookup for TestPoses {
     }
 }
 
-fn test_frame(camera_x: i64) -> crate::frame::FrameUniform {
+pub(super) fn test_frame(camera_x: i64) -> crate::frame::FrameUniform {
     let view = crate::view::SceneView::new(
         crate::view::CameraPose {
             eye_millimeters: [camera_x * 1_000, -1_000, 0],

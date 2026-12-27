@@ -3,6 +3,8 @@
 mod frame_depth;
 mod frame_source;
 #[cfg(test)]
+mod frame_source_animation_tests;
+#[cfg(test)]
 mod frame_source_tests;
 pub(crate) use frame_depth::GbufferFrame;
 pub use frame_source::{
@@ -358,7 +360,11 @@ impl Deferred {
         };
         source
             .0
-            .select(&DeclaredFrameView { camera, poses })
+            .select(&DeclaredFrameView {
+                camera,
+                animation_time: camera.animation_time(),
+                poses,
+            })
             .map(Some)
             .map_err(|error| frame_source::selection_error(&error))
     }

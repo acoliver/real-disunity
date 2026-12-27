@@ -35,6 +35,8 @@ pub trait DeclaredPoseLookup: Send + Sync {
 pub struct DeclaredFrameView<'a> {
     /// The exact active frame camera, including its unjittered selection projection.
     pub camera: &'a FrameUniform,
+    /// Exact animation time selected for this frame, before shader-millisecond quantization.
+    pub animation_time: std::time::Duration,
     /// Current resident pose lookup, indexed by scene pose handle.
     pub poses: &'a dyn DeclaredPoseLookup,
 }

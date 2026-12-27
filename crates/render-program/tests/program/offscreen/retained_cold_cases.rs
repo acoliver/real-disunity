@@ -113,8 +113,9 @@ fn vertex_allocations(
         .operations()
         .iter()
         .filter_map(|operation| match &operation.work {
-            TypedWork::Draws { pass, .. } => Some(
-                pass.uses
+            TypedWork::Draws { .. } => Some(
+                operation
+                    .buffers
                     .iter()
                     .filter(|usage| usage.kind == BufferUseKind::Vertex)
                     .map(|usage| usage.view.allocation())

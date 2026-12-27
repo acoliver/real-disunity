@@ -19,6 +19,8 @@ pub struct PassDrawStatistics {
     pub prepass_objects: ObjectDraws,
     /// Objects the main camera's colour pass recorded.
     pub opaque_objects: ObjectDraws,
+    /// Instance groups the deferred G-buffer pass drew with their game programs.
+    pub gbuffer_groups: DrawCount,
 }
 
 /// The indexed object draws one pass recorded: one call per material slot of each drawn
@@ -116,6 +118,7 @@ pub(crate) struct PassCounters {
     pub shadows: [PassCounter; 4],
     pub prepass_objects: PassCounter<ObjectDraws>,
     pub opaque_objects: PassCounter<ObjectDraws>,
+    pub gbuffer_groups: PassCounter,
 }
 impl PassCounters {
     pub fn write_keys(
@@ -127,6 +130,7 @@ impl PassCounters {
             &self.terrain,
             &self.water,
             &self.sky,
+            &self.gbuffer_groups,
         ]
         .into_iter()
         .chain(&self.shadows)
@@ -143,6 +147,7 @@ impl PassCounters {
             shadow_cascades: self.shadows.each_ref().map(PassCounter::get),
             prepass_objects: self.prepass_objects.get(),
             opaque_objects: self.opaque_objects.get(),
+            gbuffer_groups: self.gbuffer_groups.get(),
         }
     }
 }
@@ -223,6 +228,7 @@ mod tests {
         for counter in [&counters.prepass_objects, &counters.opaque_objects] {
             assert!(keys.contains(&counter.key()));
         }
+        assert!(keys.contains(&counters.gbuffer_groups.key()));
         let mut prepass = ObjectDraws::new(ObjectRecording::Ranged);
         prepass.draw(false, 4);
         let mut opaque = ObjectDraws::new(ObjectRecording::Compacted);

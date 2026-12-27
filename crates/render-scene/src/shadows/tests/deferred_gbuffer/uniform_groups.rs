@@ -162,6 +162,13 @@ fn adjacent_uniform_groups_bind_different_blocks() {
             .enumerate()
             .any(|(i, p)| i % width >= width / 2 && *p == GREEN)
     );
+    assert_eq!(
+        renderer.scene_mut().statistics().passes.gbuffer_groups,
+        crate::draw::DrawCount {
+            calls: 2,
+            instances: 2
+        }
+    );
 }
 
 #[test]
@@ -286,6 +293,14 @@ fn a_uniform_group_without_instances_takes_no_buffer_and_draws_nothing() {
     assert!(!image.contains(&GREEN), "the empty group draws nothing");
     assert_eq!(draws, 1);
     let scene = renderer.scene_mut();
+    assert_eq!(
+        scene.statistics().passes.gbuffer_groups,
+        crate::draw::DrawCount {
+            calls: 1,
+            instances: 1
+        },
+        "only the group with an instance is counted"
+    );
     assert!(scene.declared_group_buffer_for_test(209).is_none());
     assert!(scene.declared_group_buffer_for_test(210).is_some());
 }

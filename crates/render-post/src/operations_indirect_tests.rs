@@ -110,7 +110,8 @@ fn declared(
     operation.buffers = vec![
         BufferUse::read(scene.stream.clone(), BufferUseKind::Vertex),
         BufferUse::read(scene.indices.clone(), BufferUseKind::Index),
-    ].into();
+    ]
+    .into();
     operation
         .buffers
         .extend(indirect.map(|view| BufferUse::read(view, BufferUseKind::Indirect)));

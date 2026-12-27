@@ -2,7 +2,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::unity::buffers::{BufferLayout, Kind, Member, ParamName};
 
-use super::super::block_sources::{MemberKeys, member_key_builds};
+use super::super::block_sources::member_key_builds;
 use super::BlockLayout;
 
 fn layout(size: i32) -> BufferLayout {
@@ -47,19 +47,6 @@ fn neutral_layout_is_held_per_min_len_without_replacing_the_first_layout() {
 #[test]
 fn a_refused_layout_is_rebuilt_and_reports_the_same_error() {
     let block = slot();
-        let buffer = layout(16);
-        let before = member_key_builds();
-        let first = block
-            .keys
-            .get_or_init(|| Arc::new(MemberKeys::new(&buffer)));
-        let second = block
-            .keys
-            .get_or_init(|| Arc::new(MemberKeys::new(&buffer)));
-
-        assert!(Arc::ptr_eq(first, second));
-        assert_eq!(member_key_builds() - before, 1);
-    }
-    let block = slot();
     let invalid = layout(-1);
     let first = block.neutral(&invalid, 0).unwrap_err();
     let second = block.neutral(&invalid, 0).unwrap_err();
@@ -67,15 +54,14 @@ fn a_refused_layout_is_rebuilt_and_reports_the_same_error() {
     assert!(block.neutral.lock().unwrap().is_none());
 }
 
-
 #[test]
 fn member_keys_are_built_once_and_shared_by_two_packs() {
     let block = slot();
     let buffer = layout(16);
     let before = member_key_builds();
-    let first = block.keys.get_or_init(|| Arc::new(MemberKeys::new(&buffer))).clone();
-    let second = block.keys.get_or_init(|| Arc::new(MemberKeys::new(&buffer))).clone();
+    let first = block.member_keys(&buffer);
+    let second = block.member_keys(&buffer);
 
-    assert!(Arc::ptr_eq(&first, &second));
+    assert!(Arc::ptr_eq(first, second));
     assert_eq!(member_key_builds() - before, 1);
 }

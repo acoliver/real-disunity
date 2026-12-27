@@ -217,6 +217,10 @@ impl PackedBlocks {
 }
 
 impl BlockLayout {
+    fn member_keys(&self, buffer: &BufferLayout) -> &Arc<MemberKeys> {
+        self.keys.get_or_init(|| Arc::new(MemberKeys::new(buffer)))
+    }
+
     fn neutral(
         &self,
         buffer: &BufferLayout,
@@ -293,10 +297,7 @@ impl Block {
                 .bytes_packed
                 .set(metrics.bytes_packed.get() + packed.bytes.len());
         }
-        let keys = slot
-            .keys
-            .get_or_init(|| Arc::new(MemberKeys::new(buffer)))
-            .clone();
+        let keys = Arc::clone(slot.member_keys(buffer));
         let sources = Sources::capture_keys(keys, layers);
         Ok(Self {
             identity: Arc::new(()),

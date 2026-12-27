@@ -432,7 +432,8 @@ fn writable_depth_feedback_and_storage_writes_remain_hazards() {
     storage.uses = vec![
         ResourceUse::read(view(&registry, key, 0), UseKind::Sampled),
         ResourceUse::write(view(&registry, key, 1), UseKind::Storage),
-    ].into();
+    ]
+    .into();
     assert_hazard(&device, &registry, storage.clone(), key);
     storage.uses[0] = ResourceUse::write(view(&registry, key, 2), UseKind::Storage);
     assert_hazard(&device, &registry, storage, key);

@@ -9,7 +9,7 @@ use super::super::bounds::Bounds;
 use super::super::tests::support::{snapshot, world};
 use super::{Adapted, FrameStorage, Settings, adapt_retained};
 use crate::offscreen::tests::lists::{
-    FORWARD, MESH, draw, drawing, placed, scene, shaders, with_modes,
+    FORWARD, MESH, cull, draw, drawing, placed, scene, shaders, with_modes,
 };
 
 fn adapt(
@@ -433,48 +433,41 @@ fn resident_box_counter_tracks_bitwise_changes_and_removal() {
     assert_eq!(residency.box_changes, 5);
 }
 
-#[test]
-fn shadow_lists_track_bounds_independently_in_one_update() {
+/// Two shadow lists, each over a culling result that holds one of the two renderers.
+fn two_shadow_lists() -> GraphicsSnapshot {
     use worldrunner_world_simulation::graphics::RendererListDesc;
 
-    let mut current = shadow_frame();
-    current.renderers.make_mut()[0].layer = 1;
-    let create = current
-        .work
-        .iter()
-        .find_map(|work| match work {
-            OffscreenWork::CreateRendererList { id, desc } => Some((*id, desc.clone())),
-            _ => None,
-        })
-        .unwrap();
-    let mut second_desc = create.1;
-    if let RendererListDesc::Shadow { objects_filter, .. } = &mut second_desc {
-        *objects_filter = 2;
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    placed(&mut world, (0, 0, Vec3::ZERO), &[lit], None);
+    placed(&mut world, (1, 1, Vec3::X), &[lit], None);
+    scene(&mut world, Mat4::IDENTITY, 1);
+    cull(&mut world, 6, 2, Vec::new());
+    for id in [5, 6] {
+        draw(
+            &mut world,
+            RendererListDesc::Shadow {
+                cull: id,
+                light_index: 0,
+                planes: Vec::new(),
+                sphere: [0.0, 0.0, 0.0, 0.75],
+                objects_filter: 0,
+                projection: 2,
+                use_rendering_layer_mask_test: false,
+            },
+        );
     }
-    current
-        .work
-        .make_mut()
-        .push(OffscreenWork::CreateRendererList {
-            id: create.0 + 1,
-            desc: second_desc,
-        });
-    let mut second_draw = current
-        .work
-        .iter()
-        .find_map(|work| match work {
-            OffscreenWork::DrawRendererList { list, .. } if *list == create.0 => Some(work.clone()),
-            _ => None,
-        })
-        .unwrap();
-    if let OffscreenWork::DrawRendererList { list, .. } = &mut second_draw {
-        *list = create.0 + 1;
-    }
-    current.work.make_mut().push(second_draw);
+    snapshot(&mut world)
+}
 
-    let old = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0))];
-    let moved = [(MESH, box_at(20.0)), (MESH + 1, box_at(1.0))];
+#[test]
+fn shadow_lists_track_bounds_independently_in_one_update() {
+    let current = two_shadow_lists();
+    let old = [(MESH, box_at(0.0)), (MESH + 1, box_at(-1.0))];
+    let moved = [(MESH, box_at(20.0)), (MESH + 1, box_at(-1.0))];
     let mut storage = FrameStorage::default();
     let first = adapt(&current, &mut storage, &old);
+    assert_eq!(first.report.lists.shadow_drawn, 2);
     storage.recycle(first.frame, first.placements);
     let next = adapt(&current, &mut storage, &moved);
     assert_eq!(next.report.lists.retained_misses.mesh_bounds, 1);

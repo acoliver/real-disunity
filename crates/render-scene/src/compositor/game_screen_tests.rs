@@ -101,7 +101,7 @@ impl ScreenWrite {
                 id,
                 TypedWork::Draws {
                     pass,
-                    draws: Vec::new(),
+                    draws: Vec::new().into(),
                 },
             ),
         }

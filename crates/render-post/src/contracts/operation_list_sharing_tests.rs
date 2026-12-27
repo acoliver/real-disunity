@@ -4,7 +4,13 @@ use super::*;
 #[test]
 fn cloning_draw_operation_shares_four_lists_and_isolates_copy_on_write_edits() {
     let mut rig = noop_rig();
-    let original = rig.chain(1, 2).remove(0);
+    let mut original = rig.chain(1, 2).remove(0);
+    let usage = ResourceUse::read(rig.target_view.clone(), UseKind::Sampled);
+    std::sync::Arc::make_mut(&mut original.textures).push(usage.clone());
+    let TypedWork::Draws { pass, .. } = &mut original.work else {
+        unreachable!()
+    };
+    std::sync::Arc::make_mut(&mut pass.uses).push(usage);
     let mut clone = original.clone();
     let TypedWork::Draws {
         pass: kept,
@@ -44,7 +50,7 @@ fn cloning_draw_operation_shares_four_lists_and_isolates_copy_on_write_edits() {
 #[test]
 fn equal_lists_in_distinct_allocations_are_admitted_with_their_version_chain() {
     let mut rig = noop_rig();
-    let operations = rig.chain(1, 2);
+    let operations = rig.chain(2, 2);
     for _ in 0..2 {
         let (result, _) = admit(&rig, operations.clone());
         result.unwrap();

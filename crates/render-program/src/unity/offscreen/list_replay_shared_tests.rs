@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use worldrunner_render_post::StageId;
-use worldrunner_render_post::contracts::{RasterId, RasterPass, TypedOperation, TypedWork};
+use worldrunner_render_post::contracts::{
+    DrawRecording, RasterId, RasterPass, TypedOperation, TypedWork,
+};
 
 use super::replayed_operation;
 
@@ -23,7 +25,7 @@ fn replayed_list_at_another_record_index() {
             pass,
             draws: Arc::new(Vec::new()),
         },
-        recording: Default::default(),
+        recording: DrawRecording::default(),
     };
     let replayed = replayed_operation(&retained, 7);
     let TypedWork::Draws {

@@ -97,7 +97,7 @@ impl MeshTable {
                     old,
                     mesh,
                     &content.channels,
-                    &content.index,
+                    content.index.as_ref(),
                     content.bytes.len(),
                 ) =>
             {
@@ -121,10 +121,10 @@ impl MeshTable {
             sub_meshes: mesh.sub_meshes.clone(),
             pending,
         };
-        if let Some(old) = self.meshes.insert(id, info) {
-            if old.buffer != buffer {
-                self.retired.push(old.buffer);
-            }
+        if let Some(old) = self.meshes.insert(id, info)
+            && old.buffer != buffer
+        {
+            self.retired.push(old.buffer);
         }
         self.retired
             .retain(|buffer| matches!(runtime.release_buffer(*buffer), Err(ProgramError::Busy)));
@@ -194,10 +194,10 @@ fn same_layout(
     old: &MeshInfo,
     mesh: &Mesh,
     channels: &[ChannelInfo],
-    index: &Option<IndexInfo>,
+    index: Option<&IndexInfo>,
     size: usize,
 ) -> bool {
-    let same_index = match (&old.index, index) {
+    let same_index = match (old.index.as_ref(), index) {
         (None, None) => true,
         (Some(a), Some(b)) => a.format == b.format && a.range == b.range,
         _ => false,

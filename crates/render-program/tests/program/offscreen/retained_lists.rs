@@ -86,7 +86,7 @@ fn records(frame: &OffscreenFrame, mask: f32, second_view: [f32; 4]) -> Vec<Reco
 }
 
 /// The two-pass frame as lists, with a third renderer and a material of its own for each.
-pub(super) fn lists_frame(rig: &mut Rig) -> OffscreenFrame {
+pub(in crate::offscreen) fn lists_frame(rig: &mut Rig) -> OffscreenFrame {
     let mut frame = with_state_read(rig);
     let mut third = frame.renderers[&RendererId(1)].clone();
     third.per_draw = std::sync::Arc::new(layer(&[("_Place", PLACE)]));
@@ -397,7 +397,7 @@ fn lists_after_a_list_that_moves_their_constants_rebuild_and_match_a_cold_build(
 
 /// The frame's last list with `count` draws of renderer 3, each with a place of its own so that
 /// each packs constants of its own.
-pub(super) fn crowded(frame: &OffscreenFrame, count: u16) -> Vec<Record> {
+pub(in crate::offscreen) fn crowded(frame: &OffscreenFrame, count: u16) -> Vec<Record> {
     let mut records = records(frame, 15.0, VIEW_TINT);
     let Record::Draws(last) = &records[4] else {
         unreachable!("the last record is a list");
@@ -635,7 +635,7 @@ fn a_replayed_list_still_reads_the_mesh_another_list_registered_when_that_list_c
 /// The records with a clear of both targets first, so that each frame starts from the same
 /// texels and what it draws is the whole of its image. Without it a texel an earlier frame drew
 /// stays, which every build keeps, replayed or not.
-pub(super) fn cleared(records: Vec<Record>) -> Vec<Record> {
+pub(in crate::offscreen) fn cleared(records: Vec<Record>) -> Vec<Record> {
     let clear = |texture| Record::Clear {
         target: whole(texture),
         clear: Clear {
@@ -650,7 +650,7 @@ pub(super) fn cleared(records: Vec<Record>) -> Vec<Record> {
         .collect()
 }
 
-pub(super) fn image(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<Vec<u8>> {
+pub(in crate::offscreen) fn image(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<Vec<u8>> {
     rig.run(frame, &[(TARGET, 0, 0), (OTHER, 0, 0)]).unwrap()
 }
 

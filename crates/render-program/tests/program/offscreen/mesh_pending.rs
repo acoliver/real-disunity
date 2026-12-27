@@ -4,9 +4,9 @@ use worldrunner_render_program::unity::offscreen::frame::{
     ChannelFormat, Mesh, MeshChannel, MeshIndices, OffscreenFrame, Record, SubMesh,
 };
 
-use super::super::camera::TARGET;
+use super::camera::TARGET;
+use super::retained_planning::{cleared, image, lists_frame};
 use super::rig::{Rig, quad};
-use super::{cleared, image, lists_frame};
 
 const MESH: MeshId = MeshId(1);
 
@@ -342,7 +342,7 @@ fn mesh_write_is_included_when_constants_growth_retries_the_build() {
     let mut frame = lists_frame(&mut rig);
     image(&mut rig, &frame);
     upload(&mut rig, 0.3);
-    frame.records = cleared(super::retained_lists::crowded(&frame, 80));
+    frame.records = cleared(super::retained_planning::crowded(&frame, 80));
     let before = rig.runtime.stats();
     let found = mesh_uploads(&mut rig, &frame);
     assert_eq!(found.len(), 1);

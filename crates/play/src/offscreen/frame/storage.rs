@@ -89,7 +89,7 @@ pub(crate) type RetainedMaterial = (worldrunner_world_simulation::graphics::Mate
 pub(crate) struct RetainedCandidate {
     pub(crate) index: usize,
     pub(crate) revision: Option<u64>,
-    pub(crate) usable: bool,
+    pub(crate) usable: Option<bool>,
     /// The candidate's range in `RetainedList::materials`.
     pub(crate) materials: Range<usize>,
 }

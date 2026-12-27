@@ -1,6 +1,7 @@
 //! Lists kept across updates: a renderer list whose inputs are unchanged returns the records
 //! it made last time instead of being culled, sorted and built again.
 
+use super::super::report::RetainedMiss;
 use super::{
     Arc, Attachments, Culled, DrawList, DrawRaster, IMAGE_FRONT_FACE, ListDraw, MainLight, Mapper,
     PropertyLayer, Record, RendererListDesc, Vec3, candidate_indices, census_text, main_key,
@@ -18,6 +19,18 @@ pub(super) struct RetainedInputs<'a> {
     pub(super) values: &'a Arc<PropertyLayer>,
     pub(super) eye: Vec3,
     pub(super) main: &'a MainLight,
+}
+
+fn same_draws(held: &[ListDraw], current: &[ListDraw]) -> bool {
+    held.len() == current.len()
+        && held.iter().zip(current).all(|(held, current)| {
+            held.renderer == current.renderer
+                && held.slot == current.slot
+                && held.material == current.material
+                && held.pass == current.pass
+                && held.instances == current.instances
+                && held.per_draw.same_bits(&current.per_draw)
+        })
 }
 
 impl Mapper<'_> {
@@ -55,14 +68,30 @@ impl Mapper<'_> {
     }
 
     pub(super) fn retained_hit(&mut self, inputs: &RetainedInputs<'_>) -> Option<RecordSet> {
-        let held = self
+        let Some(held) = self
             .storage
             .retained_lists
-            .get_mut(inputs.position)?
-            .take()?;
+            .get_mut(inputs.position)
+            .and_then(Option::take)
+        else {
+            self.report
+                .lists
+                .retained_misses
+                .add(RetainedMiss::NoHeldList);
+            return None;
+        };
         let result = self.retained_hit_held(&held, inputs);
         self.storage.retained_lists[inputs.position] = Some(held);
-        result
+        match result {
+            Ok(hit) => {
+                self.report.lists.retained_hits += 1;
+                Some(hit)
+            }
+            Err(reason) => {
+                self.report.lists.retained_misses.add(reason);
+                None
+            }
+        }
     }
 
     pub(super) fn retained_context_matches(
@@ -108,40 +137,19 @@ impl Mapper<'_> {
         &mut self,
         held: &super::super::frame::storage::RetainedList,
         inputs: &RetainedInputs<'_>,
-    ) -> Option<RecordSet> {
-        let RetainedInputs {
-            desc,
-            culled,
-            mask,
-            target,
-            raster,
-            values,
-            eye,
-            main,
-            ..
-        } = *inputs;
-        if held.desc != *desc
-            || held.target != *target
-            || held.raster != *raster
-            || held.cull_mask != mask
-            || !Arc::ptr_eq(&held.culled, culled)
-            || held.eye_bits != eye.to_array().map(f32::to_bits)
-            || held.main != main_key(main)
-            || held.override_material != self.override_material_key(desc)
-            || !(Arc::ptr_eq(&held.values, values) || held.values.same_bits(values))
-        {
-            return None;
+    ) -> Result<RecordSet, RetainedMiss> {
+        let desc = inputs.desc;
+        if !self.retained_context_matches(held, inputs) {
+            return Err(RetainedMiss::Context);
         }
-        if !self.candidates_match(held, desc) {
-            return None;
-        }
+        self.candidates_match(held, desc)?;
         if let RendererListDesc::Draw {
             override_material: Some(id),
             ..
         } = desc
             && self.material(*id, None).is_err()
         {
-            return None;
+            return Err(RetainedMiss::OverrideMaterial);
         }
         for (key, count) in &held.counts.left_out {
             census_text::count(&mut self.report.lists.left_out, key, *count);
@@ -151,7 +159,7 @@ impl Mapper<'_> {
         }
         if held.counts.empty {
             self.report.lists.empty += 1;
-            return Some(RecordSet::None);
+            return Ok(RecordSet::None);
         }
         if held.counts.shadow_drawn {
             self.report.lists.shadow_drawn += 1;
@@ -159,14 +167,14 @@ impl Mapper<'_> {
             self.report.lists.drawn += 1;
         }
         self.report.lists.shadow_outside_view += held.counts.shadow_outside_view;
-        Some(RecordSet::One(Record::Draws(Arc::clone(&held.list))))
+        Ok(RecordSet::One(Record::Draws(Arc::clone(&held.list))))
     }
 
     pub(super) fn candidates_match(
         &mut self,
         held: &super::super::frame::storage::RetainedList,
         desc: &RendererListDesc,
-    ) -> bool {
+    ) -> Result<(), RetainedMiss> {
         let expected_len = match desc {
             RendererListDesc::Draw { .. } => held.culled.kept.len(),
             RendererListDesc::Shadow { .. } => {
@@ -174,32 +182,35 @@ impl Mapper<'_> {
             }
         };
         if expected_len != held.candidates.len() {
-            return false;
+            return Err(RetainedMiss::CandidateSet);
         }
         let mut expected = candidate_indices(&held.culled, desc);
         for candidate in &held.candidates {
             let Some(index) = expected.next() else {
-                return false;
+                return Err(RetainedMiss::CandidateSet);
             };
             if index != candidate.index {
-                return false;
+                return Err(RetainedMiss::CandidateSet);
             }
             if self.snapshot.renderer_revisions.get(index).copied() != candidate.revision {
-                return false;
+                return Err(RetainedMiss::CandidateRevision);
             }
-            let usable = if candidate.usable {
-                self.list_renderer(index).is_ok()
-            } else {
-                self.frame.renderers.contains_key(&self.renderer_id(index))
-            };
-            if usable != candidate.usable {
-                return false;
+            if let Some(expected) = candidate.usable {
+                let actual = self.list_renderer(index).is_ok();
+                self.record_list_resolution(index, actual);
+                if actual != expected {
+                    return Err(RetainedMiss::Usability);
+                }
             }
             if !self.materials_match(index, &held.materials[candidate.materials.clone()]) {
-                return false;
+                return Err(RetainedMiss::Materials);
             }
         }
-        expected.next().is_none()
+        if expected.next().is_some() {
+            Err(RetainedMiss::CandidateSet)
+        } else {
+            Ok(())
+        }
     }
 
     pub(super) fn materials_match(
@@ -238,6 +249,7 @@ impl Mapper<'_> {
         inputs: &RetainedInputs<'_>,
         counts: super::super::frame::storage::RetainedCounts,
         draws: Vec<ListDraw>,
+        reusable: Option<Arc<DrawList>>,
     ) -> Arc<DrawList> {
         let RetainedInputs {
             position,
@@ -251,14 +263,18 @@ impl Mapper<'_> {
             main,
         } = *inputs;
         let (candidates, materials) = self.retained_candidates(desc, culled);
-        let list = Arc::new(DrawList {
-            camera_ui: None,
-            raster: *raster,
-            target: target.clone(),
-            values: Arc::clone(values),
-            front_face: IMAGE_FRONT_FACE,
-            draws,
-        });
+        let list = reusable
+            .filter(|held| same_draws(&held.draws, &draws))
+            .unwrap_or_else(|| {
+                Arc::new(DrawList {
+                    camera_ui: None,
+                    raster: *raster,
+                    target: target.clone(),
+                    values: Arc::clone(values),
+                    front_face: IMAGE_FRONT_FACE,
+                    draws,
+                })
+            });
         if self.storage.cache_drain() {
             if self.storage.retained_lists.len() <= position {
                 self.storage
@@ -315,7 +331,7 @@ impl Mapper<'_> {
                 super::super::frame::storage::RetainedCandidate {
                     index,
                     revision: self.snapshot.renderer_revisions.get(index).copied(),
-                    usable: self.frame.renderers.contains_key(&self.renderer_id(index)),
+                    usable: self.list_resolution.get(index).copied().flatten(),
                     materials: start..materials.len(),
                 }
             })

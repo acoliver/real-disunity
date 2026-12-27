@@ -365,6 +365,24 @@ class UpdateWindow(unittest.TestCase):
         self.assertNotIn("draws_fresh_checked",
                          summarize(lines, 1, 5)["counters"])
 
+    def test_retained_list_counters_parse_as_fixed_numeric_fields(self):
+        line = (row(1, 0.1) + " list_hits=5 list_miss_no_held=1"
+                " list_miss_context=2 list_miss_candidate_set=3"
+                " list_miss_candidate_revision=4 list_miss_usability=5"
+                " list_miss_materials=6 list_miss_override_material=7")
+        result = summarize([line], 1, 1)
+        expected = {
+            "list_hits": 5,
+            "list_miss_no_held": 1,
+            "list_miss_context": 2,
+            "list_miss_candidate_set": 3,
+            "list_miss_candidate_revision": 4,
+            "list_miss_usability": 5,
+            "list_miss_materials": 6,
+            "list_miss_override_material": 7,
+        }
+        self.assertEqual({key: result["counters"][key] for key in expected}, expected)
+
     def test_packet_counters_sum_within_an_update_and_distinguish_absent_from_zero(self):
         absent = summarize([row(1, 0.1)], 1, 1)
         self.assertEqual(absent["encode_counters"], {})

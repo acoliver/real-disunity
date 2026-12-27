@@ -317,23 +317,19 @@ impl<'a> Mapper<'a> {
             main: &main,
         };
         self.storage.retained_list_position += 1;
+        self.clear_list_resolution();
         if let Some(hit) = self.retained_hit(&inputs) {
             return Ok(hit);
         }
-        let held_list = self
+        let reusable = self
             .storage
             .retained_lists
             .get(inputs.position)
             .and_then(Option::as_ref)
-            .map(|held| Arc::clone(&held.list));
-        let can_reuse_list = self
-            .storage
-            .retained_lists
-            .get(inputs.position)
-            .and_then(Option::as_ref)
-            .is_some_and(|held| {
+            .filter(|held| {
                 self.retained_context_matches(held, &inputs) && self.retained_materials_match(held)
-            });
+            })
+            .map(|held| Arc::clone(&held.list));
         let counts_before = self.list_counts_snapshot();
         let draws = match &*desc {
             RendererListDesc::Draw { .. } => self.draw_items(&culled.kept, &desc, (eye, &main)),
@@ -350,23 +346,25 @@ impl<'a> Mapper<'a> {
             self.report.lists.drawn += 1;
             counts.drawn = true;
         }
-        let same_draws =
-            can_reuse_list && held_list.as_ref().is_some_and(|held| held.draws == draws);
-        let list = self.retain_list(&inputs, counts, draws);
-        let list = if same_draws && !list.draws.is_empty() {
-            let held = held_list.expect("matching retained draw list");
-            if let Some(retained) = self.storage.retained_lists[inputs.position].as_mut() {
-                retained.list = Arc::clone(&held);
-            }
-            held
-        } else {
-            list
-        };
+        let list = self.retain_list(&inputs, counts, draws, reusable);
         if list.draws.is_empty() {
             Ok(RecordSet::None)
         } else {
             Ok(RecordSet::One(Record::Draws(list)))
         }
+    }
+
+    fn clear_list_resolution(&mut self) {
+        for index in self.list_resolution_touched.drain(..) {
+            self.list_resolution[index] = None;
+        }
+    }
+
+    fn record_list_resolution(&mut self, index: usize, result: bool) {
+        if self.list_resolution[index].is_none() {
+            self.list_resolution_touched.push(index);
+        }
+        self.list_resolution[index] = Some(result);
     }
 
     fn override_material_key(
@@ -702,13 +700,13 @@ impl<'a> Mapper<'a> {
     /// Whether renderer `index` is in the frame, making it there when no camera did. A renderer
     /// that cannot be made is counted by the reason.
     fn usable_renderer(&mut self, index: usize) -> bool {
-        match self.list_renderer(index) {
-            Ok(()) => true,
-            Err(skip) => {
-                self.left_out(census_text::renderer_left_out(skip), 1);
-                false
-            }
+        let result = self.list_renderer(index);
+        let usable = result.is_ok();
+        self.record_list_resolution(index, usable);
+        if let Err(skip) = result {
+            self.left_out(census_text::renderer_left_out(skip), 1);
         }
+        usable
     }
 
     /// The render queue a slot's material draws in and what its shader offers, or `None` when the

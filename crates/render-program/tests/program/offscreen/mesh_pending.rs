@@ -127,10 +127,10 @@ fn earlier_and_later_packets_keep_their_mesh_content() {
     image(&mut rig, &frame);
     upload(&mut rig, 0.2);
     frame.records = cleared(frame.records.clone());
-    let earlier = rig.build(&frame).unwrap();
+    let mut earlier = rig.build(&frame).unwrap();
     let earlier_read = earlier.read_back(TARGET, 0, 0).unwrap();
     upload(&mut rig, 0.4);
-    let later = rig.build(&frame).unwrap();
+    let mut later = rig.build(&frame).unwrap();
     let later_read = later.read_back(TARGET, 0, 0).unwrap();
 
     submit_packet(&mut rig, earlier);
@@ -183,7 +183,7 @@ fn dropped_build_keeps_the_write_for_the_next_submission() {
 #[test]
 fn two_changes_before_build_upload_the_last_content() {
     let mut rig = Rig::new();
-    let mut frame = lists_frame(&mut rig);
+    let frame = lists_frame(&mut rig);
     upload(&mut rig, 0.2);
     upload(&mut rig, 0.4);
     let writes = mesh_uploads(&mut rig, &frame);
@@ -278,7 +278,7 @@ fn synchronous_segment_observes_changed_mesh() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
     upload(&mut rig, 0.2);
-    let sync = rig
+    let mut sync = rig
         .state
         .build(&mut rig.runtime, &rig.arena, &frame)
         .unwrap();

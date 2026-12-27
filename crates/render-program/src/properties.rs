@@ -117,10 +117,13 @@ impl NameFilter {
 
 static NEXT_STAMP: AtomicU64 = AtomicU64::new(1);
 
+/// A run of named values in name order, shared between copies of a set until one is edited.
+type Chunk = Vec<(Cow<'static, str>, PropertyValue)>;
+
 /// Named property values, such as a material's or the globals'.
 #[derive(Clone)]
 pub struct PropertySet {
-    chunks: Vec<Arc<Vec<(Cow<'static, str>, PropertyValue)>>>,
+    chunks: Vec<Arc<Chunk>>,
     filter: NameFilter,
     /// 0 for an empty set, otherwise a number no other content shares: set on every change and
     /// kept by a clone, which holds the same values.

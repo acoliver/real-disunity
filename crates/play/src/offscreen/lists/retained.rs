@@ -205,13 +205,13 @@ impl Mapper<'_> {
     ) -> Result<(), RetainedMiss> {
         // The context check requires the culling result and the description the list was made from,
         // so the candidates are the same renderers in the same order.
-        for candidate in &held.candidates {
+        for (position, candidate) in held.candidates.iter().enumerate() {
             let index = candidate.index;
             if self.snapshot.renderer_revisions.get(index).copied() != candidate.revision {
                 return Err(RetainedMiss::CandidateRevision);
             }
             if matches!(desc, RendererListDesc::Shadow { .. })
-                && self.renderer_bounds_bits(candidate.index) != candidate.mesh_bounds
+                && held.mesh_bounds.get(position) != Some(&self.renderer_bounds_bits(index))
             {
                 return Err(RetainedMiss::MeshBounds);
             }
@@ -279,6 +279,12 @@ impl Mapper<'_> {
             main,
         } = *inputs;
         let (candidates, materials) = self.retained_candidates(desc, culled);
+        let mesh_bounds = match desc {
+            RendererListDesc::Draw { .. } => Vec::new(),
+            RendererListDesc::Shadow { .. } => candidate_indices(culled, desc)
+                .map(|index| self.renderer_bounds_bits(index))
+                .collect(),
+        };
         let list = reusable
             .filter(|held| same_draws(&held.draws, &draws))
             .unwrap_or_else(|| {
@@ -309,6 +315,7 @@ impl Mapper<'_> {
                     culled: Arc::clone(culled),
                     cull_mask: mask,
                     candidates,
+                    mesh_bounds,
                     materials,
                     list: Arc::clone(&list),
                     counts,
@@ -356,9 +363,6 @@ impl Mapper<'_> {
                     revision: self.snapshot.renderer_revisions.get(index).copied(),
                     usable: self.list_resolution.get(index).copied().flatten(),
                     materials: start..materials.len(),
-                    mesh_bounds: matches!(desc, RendererListDesc::Shadow { .. })
-                        .then(|| self.renderer_bounds_bits(index))
-                        .flatten(),
                 }
             })
             .collect();

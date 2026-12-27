@@ -76,6 +76,8 @@ pub(crate) struct RetainedList {
     pub(crate) culled: Arc<super::super::script::Culled>,
     pub(crate) cull_mask: u32,
     pub(crate) candidates: Vec<RetainedCandidate>,
+    /// The mesh box of each candidate of a shadow list; empty for a drawing list, which reads none.
+    pub(crate) mesh_bounds: Vec<Option<[u32; 6]>>,
     pub(crate) materials: Vec<RetainedMaterial>,
     pub(crate) list: Arc<DrawList>,
     pub(crate) counts: RetainedCounts,
@@ -92,7 +94,6 @@ pub(crate) struct RetainedCandidate {
     pub(crate) usable: Option<bool>,
     /// The candidate's range in `RetainedList::materials`.
     pub(crate) materials: Range<usize>,
-    pub(crate) mesh_bounds: Option<[u32; 6]>,
 }
 
 /// The report counts one resolution produced.

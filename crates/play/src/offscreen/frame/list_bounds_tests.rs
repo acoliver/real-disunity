@@ -479,3 +479,21 @@ fn shadow_lists_track_bounds_independently_in_one_update() {
     );
     cold_equal(&next, &current, &moved);
 }
+
+#[test]
+fn mesh_boxes_are_held_only_where_they_are_compared() {
+    let bounds = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0))];
+    let mut camera = FrameStorage::default();
+    adapt(&frame(&[[1.0, 0.0, 0.0, 10.0]]), &mut camera, &bounds);
+    assert_eq!(camera.retained_culls[&5].mesh_bounds.len(), 2);
+    let list = camera.retained_lists[0].as_ref().unwrap();
+    assert_eq!(list.candidates.len(), 2);
+    assert!(list.mesh_bounds.is_empty());
+
+    let mut shadow = FrameStorage::default();
+    adapt(&shadow_frame(), &mut shadow, &bounds);
+    assert!(shadow.retained_culls[&5].mesh_bounds.is_empty());
+    let list = shadow.retained_lists[0].as_ref().unwrap();
+    assert_eq!(list.mesh_bounds.len(), list.candidates.len());
+    assert!(list.mesh_bounds.iter().all(Option::is_some));
+}

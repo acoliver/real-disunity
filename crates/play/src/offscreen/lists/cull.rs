@@ -78,15 +78,12 @@ impl Mapper<'_> {
     }
 
     fn cull_mesh_bounds(&self, candidates: &[u32], planes: &[[f32; 4]]) -> Vec<Option<[u32; 6]>> {
+        if planes.is_empty() {
+            return Vec::new();
+        }
         candidates
             .iter()
-            .map(|&index| {
-                if planes.is_empty() {
-                    None
-                } else {
-                    self.renderer_bounds_bits(index as usize)
-                }
-            })
+            .map(|&index| self.renderer_bounds_bits(index as usize))
             .collect()
     }
 }

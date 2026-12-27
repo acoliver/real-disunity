@@ -474,7 +474,11 @@ fn prepare_scene_draw<'a, 'b>(
     if !gpu.uses_frame_depth() {
         gpu.select_declared_frame(&frame)?;
         gpu.retain_declared_groups(encoder)?;
-        gpu.prepare_gbuffer(pipelines, crate::renderer::depth::DepthMode::Independent)?;
+        gpu.prepare_gbuffer(
+            pipelines,
+            &frame,
+            crate::renderer::depth::DepthMode::Independent,
+        )?;
     }
     gpu.prepare_terrain_geometry(device, encoder, &frame, color.size())?;
     renderer.publish_game_terrain(gpu, &frame, color.size());

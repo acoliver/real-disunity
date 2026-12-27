@@ -190,8 +190,11 @@ impl ShadowFrameResources<'_> {
         if !self.gpu.uses_frame_depth() {
             self.gpu.select_declared_frame(&frame)?;
             self.gpu.retain_declared_groups(encoder)?;
-            self.gpu
-                .prepare_gbuffer(&selected, crate::renderer::depth::DepthMode::Independent)?;
+            self.gpu.prepare_gbuffer(
+                &selected,
+                &frame,
+                crate::renderer::depth::DepthMode::Independent,
+            )?;
         }
         self.gpu
             .prepare_frame_geometry(context.device(), encoder, &frame, color.size())?;

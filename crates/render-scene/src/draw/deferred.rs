@@ -662,19 +662,22 @@ impl super::SceneGpu {
         )
     }
 
-    /// Prepares the game pipelines the G-buffer pass draws with before the pass opens.
+    /// Prepares the game pipelines the G-buffer pass draws `frame` with, in the winding of its
+    /// camera, before the pass opens.
     ///
     /// # Errors
     /// Fails when the runtime refuses a game's program, set or pipeline.
     pub(crate) fn prepare_gbuffer(
         &self,
         pipelines: &crate::renderer::ScenePipelines,
+        frame: &crate::frame::FrameUniform,
         mode: crate::renderer::depth::DepthMode,
     ) -> Result<(), FrameError> {
         let Some(deferred) = &self.deferred else {
             return Ok(());
         };
-        let context = pipelines
+        let context = self
+            .selected_pipelines(pipelines, frame)
             .object_context()
             .gbuffer(&deferred.formats(), mode);
         let (objects, indices) = (&self.objects, &self.instances.pipelines);
@@ -699,7 +702,8 @@ impl super::SceneGpu {
                 reason: "G-buffer route is absent".to_owned(),
             }
         })?;
-        let context = pipelines
+        let context = self
+            .selected_pipelines(pipelines, &self.drawing_uniform())
             .object_context()
             .gbuffer(&deferred.formats(), mode);
         if mode == crate::renderer::depth::DepthMode::Prepass {

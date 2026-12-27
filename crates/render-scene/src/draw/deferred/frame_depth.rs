@@ -228,7 +228,7 @@ impl SceneGpu {
                     feature: "declared instance groups",
                     reason: error.to_string(),
                 })?;
-            self.prepare_gbuffer(pipelines, mode)?;
+            self.prepare_gbuffer(pipelines, frame, mode)?;
         }
         Ok(mode)
     }

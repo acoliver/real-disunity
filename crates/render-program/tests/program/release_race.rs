@@ -100,3 +100,28 @@ fn releasing_buffers_does_not_make_replacement_busy() {
         "try_replacement observed Busy {failures} times during buffer releases"
     );
 }
+
+#[test]
+fn begin_waits_for_release_closure_and_then_succeeds() {
+    let gpu = Gpu::new();
+    let authority = gpu.authority.clone();
+    let device = gpu.device.clone();
+    let (start, start_rx) = std::sync::mpsc::sync_channel(0);
+    let (attempted, attempted_rx) = std::sync::mpsc::sync_channel(0);
+
+    std::thread::scope(|scope| {
+        let begin = scope.spawn(move || {
+            start_rx.recv().unwrap();
+            attempted.send(()).unwrap();
+            authority.begin(&device).map(drop)
+        });
+        let result = gpu.authority.with_release(|_| {
+            start.send(()).unwrap();
+            attempted_rx
+                .recv()
+                .expect("begin thread started during release");
+        });
+        result.expect("release closure succeeds");
+        begin.join().unwrap().expect("begin succeeds after release");
+    });
+}

@@ -480,6 +480,19 @@ impl SubmissionAuthority {
         state.configuring = true;
         Ok(ConfigurationGuard(self.clone()))
     }
+    /// Removes a resource without reserving configuration exclusion. Admission waits for this
+    /// short operation on the state mutex instead of observing a temporary configuring state.
+    pub fn with_release<T>(&self, release: impl FnOnce(u64) -> T) -> Result<T, SubmitError> {
+        self.retire_capture();
+        let state = self.0.state.lock().unwrap();
+        if let Some(lost) = &*self.0.lost.lock().into_inner_or_poison() {
+            return Err(SubmitError::DeviceLost(lost.clone()));
+        }
+        if state.preparing || state.configuring {
+            return Err(SubmitError::Busy);
+        }
+        Ok(release(self.submitted_serial()))
+    }
     pub fn submitted_serial(&self) -> u64 {
         self.0.submitted.load(Ordering::Acquire)
     }

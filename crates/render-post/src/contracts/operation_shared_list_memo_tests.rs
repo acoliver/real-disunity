@@ -33,40 +33,39 @@ fn draw_pass(operation: &mut TypedOperation) -> &mut RasterPass {
 }
 
 #[test]
-fn changed_use_or_draw_misses_only_its_operation_memo() {
+fn changed_use_misses_the_operation_memo() {
     changed_operation(|rig, operation| {
         let use_ = &operation.buffers[0];
-        let changed = rig
-            .registry
-            .buffer_view(
-                use_.view.allocation(),
-                use_.view.range().clone(),
-                use_.view.version() + 1,
-            )
-            .unwrap();
+        let changed = rig.registry.buffer_view(
+            use_.view.allocation(),
+            use_.view.range().clone(),
+            use_.view.version() + 1,
+        ).unwrap();
         let mut use_ = use_.clone();
         use_.view = changed;
         std::sync::Arc::make_mut(&mut operation.buffers).push(use_);
     });
+}
+
+#[test]
+fn changed_draw_misses_the_operation_memo() {
+    changed_operation(|_, operation| { draw_list(operation).pop(); });
+}
+
+#[test]
+fn changed_color_misses_the_operation_memo() {
     changed_operation(|_, operation| {
-        draw_list(operation).pop();
+        draw_pass(operation).colors[0].as_mut().unwrap().load =
+            AttachmentLoad::ClearColor(wgpu::Color::WHITE);
     });
 }
 
 #[test]
-fn changed_color_or_depth_misses_only_its_operation_memo() {
-    changed_operation(|_, operation| {
-        let pass = draw_pass(operation);
-        pass.colors[0].as_mut().unwrap().load = AttachmentLoad::ClearColor(wgpu::Color::WHITE);
-    });
+fn changed_depth_misses_the_operation_memo() {
     changed_operation(|rig, operation| {
         let texture = rig.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("memo depth"),
-            size: wgpu::Extent3d {
-                width: 4,
-                height: 4,
-                depth_or_array_layers: 1,
-            },
+            size: wgpu::Extent3d { width: 4, height: 4, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -74,30 +73,15 @@ fn changed_color_or_depth_misses_only_its_operation_memo() {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
         });
-        let key = rig
-            .registry
-            .import(
-                &texture,
-                ResourceLifetime::ImportedReadOnly,
-                Semantic::Unspecified,
-                None,
-                &[],
-            )
-            .unwrap();
-        let view = rig
-            .registry
-            .view(
-                key,
-                TextureRange::single(0, 0, wgpu::TextureAspect::DepthOnly),
-                1,
-            )
-            .unwrap();
+        let key = rig.registry.import(
+            &texture, ResourceLifetime::ImportedReadOnly, Semantic::Unspecified, None, &[],
+        ).unwrap();
+        let view = rig.registry.view(
+            key, TextureRange::single(0, 0, wgpu::TextureAspect::DepthOnly), 1,
+        ).unwrap();
         draw_pass(operation).depth = Some(DepthAttachment {
-            view,
-            before: None,
-            load: AttachmentLoad::ClearDepth(1.0),
-            store: wgpu::StoreOp::Store,
-            read_only: false,
+            view, before: None, load: AttachmentLoad::ClearDepth(1.0),
+            store: wgpu::StoreOp::Store, read_only: false,
         });
     });
 }

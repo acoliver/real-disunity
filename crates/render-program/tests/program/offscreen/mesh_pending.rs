@@ -1,6 +1,8 @@
 use worldrunner_render_post::contracts::TypedWork;
 use worldrunner_render_program::ids::MeshId;
-use worldrunner_render_program::unity::offscreen::frame::{Mesh, MeshIndices, OffscreenFrame};
+use worldrunner_render_program::unity::offscreen::frame::{
+    Mesh, MeshIndices, OffscreenFrame, SubMesh,
+};
 
 use super::rig::{Rig, quad};
 use super::{cleared, image, lists_frame};

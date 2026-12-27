@@ -119,6 +119,60 @@ fn same_layout_content_changes_replay_lists_and_match_cold_pixels() {
 }
 
 #[test]
+fn an_older_packet_submitted_after_a_newer_one_does_not_restore_the_old_mesh() {
+    let mut rig = Rig::new();
+    let mut frame = lists_frame(&mut rig);
+    image(&mut rig, &frame);
+    frame.records = cleared(frame.records.clone());
+    upload(&mut rig, 0.2);
+    let held = rig.build(&frame).unwrap();
+    upload(&mut rig, 0.4);
+    let newer = rig.build(&frame).unwrap();
+
+    submit_packet(&mut rig, newer);
+    submit_packet(&mut rig, held);
+    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.4));
+}
+
+#[test]
+fn a_packet_built_while_an_older_one_is_held_carries_the_newest_write() {
+    let mut rig = Rig::new();
+    let mut frame = lists_frame(&mut rig);
+    image(&mut rig, &frame);
+    frame.records = cleared(frame.records.clone());
+    upload(&mut rig, 0.2);
+    let mut held = rig.build(&frame).unwrap();
+    upload(&mut rig, 0.4);
+    let newer = rig.build(&frame).unwrap();
+    submit_packet(&mut rig, newer);
+    let mut next = rig.build(&frame).unwrap();
+    let next_read = next.read_back(TARGET, 0, 0).unwrap();
+
+    submit_packet(&mut rig, held);
+    submit_packet(&mut rig, next);
+    assert_eq!(next_read.bytes(&rig.gpu.device), cold(&frame, 0.4)[0]);
+}
+
+#[test]
+fn dropping_a_held_packet_ends_the_repeats() {
+    let mut rig = Rig::new();
+    let mut frame = lists_frame(&mut rig);
+    image(&mut rig, &frame);
+    frame.records = cleared(frame.records.clone());
+    upload(&mut rig, 0.2);
+    let held = rig.build(&frame).unwrap();
+    upload(&mut rig, 0.4);
+    let newer = rig.build(&frame).unwrap();
+    submit_packet(&mut rig, newer);
+
+    let pending = mesh_uploads(&mut rig, &frame);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].1, expected_bytes(&quad(0.4)));
+    drop(held);
+    assert!(mesh_uploads(&mut rig, &frame).is_empty());
+}
+
+#[test]
 fn earlier_and_later_packets_keep_their_mesh_content() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);

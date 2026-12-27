@@ -397,7 +397,7 @@ fn lists_after_a_list_that_moves_their_constants_rebuild_and_match_a_cold_build(
 
 /// The frame's last list with `count` draws of renderer 3, each with a place of its own so that
 /// each packs constants of its own.
-fn crowded(frame: &OffscreenFrame, count: u16) -> Vec<Record> {
+pub(super) fn crowded(frame: &OffscreenFrame, count: u16) -> Vec<Record> {
     let mut records = records(frame, 15.0, VIEW_TINT);
     let Record::Draws(last) = &records[4] else {
         unreachable!("the last record is a list");

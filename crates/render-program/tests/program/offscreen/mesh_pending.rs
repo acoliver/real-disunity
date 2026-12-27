@@ -1,9 +1,10 @@
 use worldrunner_render_post::contracts::TypedWork;
-use worldrunner_render_program::ids::MeshId;
+use worldrunner_render_program::ids::{CameraId, MeshId};
 use worldrunner_render_program::unity::offscreen::frame::{
-    Mesh, MeshIndices, OffscreenFrame, SubMesh,
+    ChannelFormat, Mesh, MeshChannel, MeshIndices, OffscreenFrame, Record, SubMesh,
 };
 
+use super::super::camera::TARGET;
 use super::rig::{Rig, quad};
 use super::{cleared, image, lists_frame};
 
@@ -118,6 +119,7 @@ fn two_changes_before_build_upload_the_last_content() {
     let writes = mesh_uploads(&mut rig, &frame);
     assert_eq!(writes.len(), 1);
     assert_eq!(writes[0].0, 0);
+    assert_eq!(writes[0].1, expected_bytes(&quad(0.4)));
 }
 
 #[test]
@@ -137,6 +139,48 @@ fn incompatible_layout_changes_rebuild_the_list() {
 }
 
 #[test]
+fn vertex_count_channel_format_submesh_and_buffer_size_changes_replan_lists() {
+    let mut meshes = Vec::new();
+    let mut vertex_count = quad(0.3);
+    vertex_count.vertex_count = 5;
+    vertex_count.channels[0].bytes.extend_from_slice(&[0; 12]);
+    vertex_count.channels[1].bytes.extend_from_slice(&[0; 8]);
+    meshes.push(vertex_count);
+    let mut channel_format = quad(0.3);
+    channel_format.channels[1].format = ChannelFormat::Float32x4;
+    for _ in 0..8 {
+        channel_format.channels[1]
+            .bytes
+            .extend_from_slice(&0.0_f32.to_le_bytes());
+    }
+    meshes.push(channel_format);
+    let mut submesh = quad(0.3);
+    submesh.sub_meshes = vec![SubMesh {
+        first: 0,
+        count: 3,
+        base_vertex: 0,
+    }];
+    meshes.push(submesh);
+    let mut buffer_size = quad(0.3);
+    buffer_size.channels.push(MeshChannel {
+        source: 7,
+        format: ChannelFormat::Float32,
+        bytes: vec![0; 16],
+    });
+    meshes.push(buffer_size);
+    for mesh in meshes {
+        let mut rig = Rig::new();
+        let mut frame = lists_frame(&mut rig);
+        image(&mut rig, &frame);
+        let before = rig.runtime.stats();
+        rig.state.set_mesh(&mut rig.runtime, MESH, &mesh).unwrap();
+        frame.records = cleared(frame.records.clone());
+        rig.build(&frame).unwrap();
+        assert_eq!(rig.runtime.stats().lists_built - before.lists_built, 3);
+    }
+}
+
+#[test]
 fn synchronous_segment_observes_changed_mesh() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
@@ -149,6 +193,38 @@ fn synchronous_segment_observes_changed_mesh() {
     drop(sync);
     frame.records = cleared(frame.records.clone());
     assert_eq!(image(&mut rig, &frame), cold(&frame, 0.2));
+}
+
+#[test]
+fn cancelled_and_refused_frames_keep_mesh_writes_pending() {
+    let mut rig = Rig::new();
+    let mut frame = lists_frame(&mut rig);
+    upload(&mut rig, 0.2);
+    let operations = rig.build(&frame).unwrap();
+    let authority = rig.gpu.authority.clone();
+    let mut recording = authority.begin(&rig.gpu.device).unwrap();
+    let admitted = operations.admit(&recording).unwrap();
+    admitted.encode_authored(&mut recording).unwrap();
+    recording.finish().cancel();
+    frame.records = cleared(frame.records.clone());
+    let pending = mesh_uploads(&mut rig, &frame);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].1, expected_bytes(&quad(0.2)));
+
+    upload(&mut rig, 0.4);
+    frame.records = vec![Record::CameraRender {
+        camera: CameraId(999),
+        target: TARGET,
+    }];
+    assert!(
+        rig.state
+            .build(&mut rig.runtime, &rig.arena, &frame)
+            .is_err()
+    );
+    frame = lists_frame(&mut rig);
+    let pending = mesh_uploads(&mut rig, &frame);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].1, expected_bytes(&quad(0.4)));
 }
 
 #[test]
@@ -168,11 +244,19 @@ fn release_and_same_id_reuse_discard_the_old_write() {
 fn mesh_write_is_included_when_constants_growth_retries_the_build() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
+    image(&mut rig, &frame);
     upload(&mut rig, 0.3);
-    frame.records = cleared(frame.records.clone());
+    frame.records = cleared(super::retained_lists::crowded(&frame, 80));
+    let before = rig.runtime.stats();
     let found = mesh_uploads(&mut rig, &frame);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].0, 0);
+    assert_eq!(found[0].1, expected_bytes(&quad(0.3)));
+    assert_eq!(
+        rig.runtime.stats().lists_built - before.lists_built,
+        3,
+        "retry replans every list"
+    );
     assert_eq!(image(&mut rig, &frame), cold(&frame, 0.3));
 }
 
@@ -184,5 +268,11 @@ fn camera_and_probe_results_match_cold_mesh_content() {
     frame.records = cleared(frame.records.clone());
     assert_eq!(image(&mut rig, &frame), cold(&frame, 0.25));
     let operations = rig.build(&frame).unwrap();
-    assert!(!operations.camera_passes().is_empty());
+    let mut cold_rig = Rig::new();
+    let mut cold_frame = lists_frame(&mut cold_rig);
+    upload(&mut cold_rig, 0.25);
+    cold_frame.records = cleared(cold_frame.records.clone());
+    let cold_operations = cold_rig.build(&cold_frame).unwrap();
+    assert_eq!(operations.camera_passes(), cold_operations.camera_passes());
+    assert_eq!(operations.camera_draws(), cold_operations.camera_draws());
 }

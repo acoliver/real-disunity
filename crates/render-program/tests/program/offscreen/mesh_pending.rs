@@ -10,9 +10,22 @@ use super::rig::{Rig, quad};
 
 const MESH: MeshId = MeshId(1);
 
-fn upload(rig: &mut Rig, depth: f32) {
+/// A quad over the lower `height` of its place, in the layout of `quad`. The targets have eight
+/// rows and no depth buffer, so heights that differ by an eighth draw different texels, where a
+/// change of depth alone draws the same ones.
+fn raised(height: f32) -> Mesh {
+    let mut mesh = quad(0.5);
+    let top = (2.0 * height - 1.0).to_le_bytes();
+    for vertex in [2, 3] {
+        let y = vertex * 12 + 4;
+        mesh.channels[0].bytes[y..y + 4].copy_from_slice(&top);
+    }
+    mesh
+}
+
+fn upload(rig: &mut Rig, height: f32) {
     rig.state
-        .set_mesh(&mut rig.runtime, MESH, &quad(depth))
+        .set_mesh(&mut rig.runtime, MESH, &raised(height))
         .unwrap();
 }
 
@@ -71,11 +84,22 @@ fn expected_bytes(mesh: &Mesh) -> Vec<u8> {
     bytes
 }
 
-fn cold(frame: &OffscreenFrame, depth: f32) -> Vec<Vec<u8>> {
+fn cold(frame: &OffscreenFrame, height: f32) -> Vec<Vec<u8>> {
     let mut rig = Rig::new();
     lists_frame(&mut rig);
-    upload(&mut rig, depth);
+    upload(&mut rig, height);
     image(&mut rig, frame)
+}
+
+#[test]
+fn each_mesh_height_draws_different_pixels() {
+    let mut rig = Rig::new();
+    let mut frame = lists_frame(&mut rig);
+    frame.records = cleared(frame.records.clone());
+    let images = [0.25, 0.375, 0.5, 0.75].map(|height| cold(&frame, height).remove(0));
+    for (index, image) in images.iter().enumerate() {
+        assert!(!images[..index].contains(image), "image {index} repeats");
+    }
 }
 
 #[test]
@@ -84,14 +108,14 @@ fn same_layout_content_changes_replay_lists_and_match_cold_pixels() {
     let mut frame = lists_frame(&mut rig);
     frame.records = cleared(frame.records.clone());
     image(&mut rig, &frame);
-    for depth in [0.2, 0.3, 0.4] {
-        upload(&mut rig, depth);
+    for height in [0.25, 0.375, 0.5] {
+        upload(&mut rig, height);
         let before = rig.runtime.stats();
         let writes = mesh_uploads(&mut rig, &frame);
         let after = rig.runtime.stats();
         assert_eq!(writes.len(), 1);
         assert_eq!(writes[0].0, 0);
-        assert_eq!(writes[0].1, expected_bytes(&quad(depth)));
+        assert_eq!(writes[0].1, expected_bytes(&raised(height)));
         assert_eq!(
             (
                 after.lists_replayed - before.lists_replayed,
@@ -101,7 +125,7 @@ fn same_layout_content_changes_replay_lists_and_match_cold_pixels() {
             "the first build after a mesh change must replay every retained list"
         );
         let before = rig.runtime.stats();
-        assert_eq!(image(&mut rig, &frame), cold(&frame, depth));
+        assert_eq!(image(&mut rig, &frame), cold(&frame, height));
         let after = rig.runtime.stats();
         assert_eq!(
             (
@@ -124,9 +148,9 @@ fn an_older_packet_submitted_after_a_newer_one_does_not_restore_the_old_mesh() {
     let mut frame = lists_frame(&mut rig);
     image(&mut rig, &frame);
     frame.records = cleared(frame.records.clone());
-    upload(&mut rig, 0.2);
+    upload(&mut rig, 0.25);
     let held = rig.build(&frame).unwrap();
-    upload(&mut rig, 0.4);
+    upload(&mut rig, 0.5);
     let newer = rig.build(&frame).unwrap();
 
     submit_packet(&mut rig, newer);
@@ -134,7 +158,7 @@ fn an_older_packet_submitted_after_a_newer_one_does_not_restore_the_old_mesh() {
     let before = rig.runtime.stats();
     let pixels = image(&mut rig, &frame);
     let after = rig.runtime.stats();
-    assert_eq!(pixels, cold(&frame, 0.4));
+    assert_eq!(pixels, cold(&frame, 0.5));
     assert_eq!(
         (
             after.lists_replayed - before.lists_replayed,
@@ -151,16 +175,16 @@ fn a_packet_held_across_two_mesh_changes_does_not_restore_the_old_mesh() {
     let mut frame = lists_frame(&mut rig);
     image(&mut rig, &frame);
     frame.records = cleared(frame.records.clone());
-    upload(&mut rig, 0.2);
+    upload(&mut rig, 0.25);
     let held = rig.build(&frame).unwrap();
-    for depth in [0.4, 0.6] {
-        upload(&mut rig, depth);
+    for height in [0.5, 0.75] {
+        upload(&mut rig, height);
         let newer = rig.build(&frame).unwrap();
         submit_packet(&mut rig, newer);
     }
 
     submit_packet(&mut rig, held);
-    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.6));
+    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.75));
     assert!(mesh_uploads(&mut rig, &frame).is_empty());
 }
 
@@ -170,9 +194,9 @@ fn a_recorded_packet_counts_as_held_until_its_frame_is_submitted() {
     let mut frame = lists_frame(&mut rig);
     image(&mut rig, &frame);
     frame.records = cleared(frame.records.clone());
-    upload(&mut rig, 0.2);
+    upload(&mut rig, 0.25);
     let held = rig.build(&frame).unwrap();
-    upload(&mut rig, 0.4);
+    upload(&mut rig, 0.5);
     let newer = rig.build(&frame).unwrap();
     submit_packet(&mut rig, newer);
 
@@ -185,7 +209,7 @@ fn a_recorded_packet_counts_as_held_until_its_frame_is_submitted() {
         .unwrap();
     assert_eq!(mesh_uploads(&mut rig, &frame).len(), 1);
     prepared.submit().unwrap().index().unwrap();
-    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.4));
+    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.5));
     assert!(mesh_uploads(&mut rig, &frame).is_empty());
 }
 
@@ -195,9 +219,9 @@ fn a_packet_built_while_an_older_one_is_held_carries_the_newest_write() {
     let mut frame = lists_frame(&mut rig);
     image(&mut rig, &frame);
     frame.records = cleared(frame.records.clone());
-    upload(&mut rig, 0.2);
+    upload(&mut rig, 0.25);
     let held = rig.build(&frame).unwrap();
-    upload(&mut rig, 0.4);
+    upload(&mut rig, 0.5);
     let newer = rig.build(&frame).unwrap();
     submit_packet(&mut rig, newer);
     let mut next = rig.build(&frame).unwrap();
@@ -205,7 +229,7 @@ fn a_packet_built_while_an_older_one_is_held_carries_the_newest_write() {
 
     submit_packet(&mut rig, held);
     submit_packet(&mut rig, next);
-    assert_eq!(next_read.bytes(&rig.gpu.device), cold(&frame, 0.4)[0]);
+    assert_eq!(next_read.bytes(&rig.gpu.device), cold(&frame, 0.5)[0]);
 }
 
 #[test]
@@ -214,15 +238,15 @@ fn dropping_a_held_packet_ends_the_repeats() {
     let mut frame = lists_frame(&mut rig);
     image(&mut rig, &frame);
     frame.records = cleared(frame.records.clone());
-    upload(&mut rig, 0.2);
+    upload(&mut rig, 0.25);
     let held = rig.build(&frame).unwrap();
-    upload(&mut rig, 0.4);
+    upload(&mut rig, 0.5);
     let newer = rig.build(&frame).unwrap();
     submit_packet(&mut rig, newer);
 
     let pending = mesh_uploads(&mut rig, &frame);
     assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].1, expected_bytes(&quad(0.4)));
+    assert_eq!(pending[0].1, expected_bytes(&raised(0.5)));
     drop(held);
     assert!(mesh_uploads(&mut rig, &frame).is_empty());
 }
@@ -232,11 +256,11 @@ fn earlier_and_later_packets_keep_their_mesh_content() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
     image(&mut rig, &frame);
-    upload(&mut rig, 0.2);
+    upload(&mut rig, 0.25);
     frame.records = cleared(frame.records.clone());
     let mut earlier = rig.build(&frame).unwrap();
     let earlier_read = earlier.read_back(TARGET, 0, 0).unwrap();
-    upload(&mut rig, 0.4);
+    upload(&mut rig, 0.5);
     let mut later = rig.build(&frame).unwrap();
     let later_read = later.read_back(TARGET, 0, 0).unwrap();
 
@@ -246,12 +270,12 @@ fn earlier_and_later_packets_keep_their_mesh_content() {
     let later_pixels = later_read.bytes(&rig.gpu.device);
     assert_eq!(
         earlier_pixels,
-        cold(&frame, 0.2)[0],
+        cold(&frame, 0.25)[0],
         "packet A keeps old bytes"
     );
     assert_eq!(
         later_pixels,
-        cold(&frame, 0.4)[0],
+        cold(&frame, 0.5)[0],
         "packet B keeps new bytes"
     );
 }
@@ -261,10 +285,10 @@ fn submitting_an_older_packet_does_not_clear_the_newer_mesh_write() {
     let mut rig = Rig::new();
     let frame = lists_frame(&mut rig);
     image(&mut rig, &frame);
-    upload(&mut rig, 0.2);
+    upload(&mut rig, 0.25);
     let earlier = rig.build(&frame).unwrap();
     let earlier_bytes = mesh_uploads(&mut rig, &frame);
-    upload(&mut rig, 0.4);
+    upload(&mut rig, 0.5);
     let later = rig.build(&frame).unwrap();
     let later_bytes = mesh_uploads(&mut rig, &frame);
     assert_ne!(earlier_bytes, later_bytes);
@@ -272,7 +296,7 @@ fn submitting_an_older_packet_does_not_clear_the_newer_mesh_write() {
     submit_packet(&mut rig, earlier);
     let still_pending = mesh_uploads(&mut rig, &frame);
     assert_eq!(still_pending.len(), 1);
-    assert_eq!(still_pending[0].1, expected_bytes(&quad(0.4)));
+    assert_eq!(still_pending[0].1, expected_bytes(&raised(0.5)));
     submit_packet(&mut rig, later);
     assert!(mesh_uploads(&mut rig, &frame).is_empty());
 }
@@ -281,22 +305,22 @@ fn submitting_an_older_packet_does_not_clear_the_newer_mesh_write() {
 fn dropped_build_keeps_the_write_for_the_next_submission() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
-    upload(&mut rig, 0.2);
+    upload(&mut rig, 0.25);
     drop(rig.build(&frame).unwrap());
     frame.records = cleared(frame.records.clone());
-    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.2));
+    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.25));
 }
 
 #[test]
 fn two_changes_before_build_upload_the_last_content() {
     let mut rig = Rig::new();
     let frame = lists_frame(&mut rig);
-    upload(&mut rig, 0.2);
-    upload(&mut rig, 0.4);
+    upload(&mut rig, 0.25);
+    upload(&mut rig, 0.5);
     let writes = mesh_uploads(&mut rig, &frame);
     assert_eq!(writes.len(), 1);
     assert_eq!(writes[0].0, 0);
-    assert_eq!(writes[0].1, expected_bytes(&quad(0.4)));
+    assert_eq!(writes[0].1, expected_bytes(&raised(0.5)));
 }
 
 #[test]
@@ -359,7 +383,7 @@ fn vertex_count_channel_format_submesh_and_buffer_size_changes_replan_lists() {
         let mut rig = Rig::new();
         let mut frame = lists_frame(&mut rig);
         frame.records = cleared(frame.records.clone());
-        upload(&mut rig, 0.1);
+        upload(&mut rig, 0.125);
         image(&mut rig, &frame);
         let original_handle = rig.state.mesh_buffer_id(MESH).unwrap();
         let before = rig.runtime.stats();
@@ -381,9 +405,9 @@ fn vertex_count_channel_format_submesh_and_buffer_size_changes_replan_lists() {
 #[test]
 fn same_layout_content_changes_keep_the_buffer_handle() {
     let mut rig = Rig::new();
-    upload(&mut rig, 0.1);
+    upload(&mut rig, 0.125);
     let original_handle = rig.state.mesh_buffer_id(MESH).unwrap();
-    upload(&mut rig, 0.4);
+    upload(&mut rig, 0.5);
     assert_eq!(rig.state.mesh_buffer_id(MESH).unwrap(), original_handle);
 }
 
@@ -391,7 +415,7 @@ fn same_layout_content_changes_keep_the_buffer_handle() {
 fn synchronous_segment_observes_changed_mesh() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
-    upload(&mut rig, 0.2);
+    upload(&mut rig, 0.25);
     let mut sync = rig
         .state
         .build(&mut rig.runtime, &rig.arena, &frame)
@@ -399,7 +423,7 @@ fn synchronous_segment_observes_changed_mesh() {
     assert!(!sync.operations().is_empty());
     let synchronous = sync.read_back(TARGET, 0, 0).unwrap();
     submit_packet(&mut rig, sync);
-    let cold_pixels = cold(&frame, 0.2);
+    let cold_pixels = cold(&frame, 0.25);
     assert_eq!(synchronous.bytes(&rig.gpu.device), cold_pixels[0]);
     frame.records = cleared(frame.records.clone());
     assert_eq!(image(&mut rig, &frame), cold_pixels);
@@ -410,7 +434,7 @@ fn cancelled_and_refused_frames_keep_mesh_writes_pending() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
     let valid_frame = frame.clone();
-    upload(&mut rig, 0.2);
+    upload(&mut rig, 0.25);
     let operations = rig.build(&frame).unwrap();
     let authority = rig.gpu.authority.clone();
     let mut recording = authority.begin(&rig.gpu.device).unwrap();
@@ -420,9 +444,9 @@ fn cancelled_and_refused_frames_keep_mesh_writes_pending() {
     frame.records = cleared(frame.records.clone());
     let pending = mesh_uploads(&mut rig, &frame);
     assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].1, expected_bytes(&quad(0.2)));
+    assert_eq!(pending[0].1, expected_bytes(&raised(0.25)));
 
-    upload(&mut rig, 0.4);
+    upload(&mut rig, 0.5);
     frame.records = vec![Record::CameraRender {
         camera: CameraId(999),
         target: TARGET,
@@ -435,7 +459,7 @@ fn cancelled_and_refused_frames_keep_mesh_writes_pending() {
     frame = valid_frame;
     let pending = mesh_uploads(&mut rig, &frame);
     assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].1, expected_bytes(&quad(0.4)));
+    assert_eq!(pending[0].1, expected_bytes(&raised(0.5)));
 
     let good = rig.build(&frame).unwrap();
     submit_packet(&mut rig, good);
@@ -449,13 +473,13 @@ fn cancelled_and_refused_frames_keep_mesh_writes_pending() {
 fn release_and_same_id_reuse_discard_the_old_write() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
-    upload(&mut rig, 0.2);
+    upload(&mut rig, 0.25);
     rig.state.release_mesh(&mut rig.runtime, MESH).unwrap();
-    upload(&mut rig, 0.4);
+    upload(&mut rig, 0.5);
     frame.records = cleared(frame.records.clone());
     let writes = mesh_uploads(&mut rig, &frame);
     assert!(writes.is_empty());
-    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.4));
+    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.5));
 }
 
 #[test]
@@ -463,19 +487,19 @@ fn mesh_write_is_included_when_constants_growth_retries_the_build() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
     image(&mut rig, &frame);
-    upload(&mut rig, 0.3);
+    upload(&mut rig, 0.375);
     frame.records = cleared(super::retained_planning::crowded(&frame, 80));
     let before = rig.runtime.stats();
     let found = mesh_uploads(&mut rig, &frame);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].0, 0);
-    assert_eq!(found[0].1, expected_bytes(&quad(0.3)));
+    assert_eq!(found[0].1, expected_bytes(&raised(0.375)));
     assert_eq!(
         rig.runtime.stats().lists_built - before.lists_built,
         3,
         "retry replans every list"
     );
-    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.3));
+    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.375));
 }
 
 #[test]

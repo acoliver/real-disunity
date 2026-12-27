@@ -704,12 +704,11 @@ fn failed_build_does_not_adopt_exact_lists_globals() {
     failed.records.push(Record::GenerateMips {
         texture: worldrunner_render_program::ids::TextureId(999),
     });
-    let error = match rig
+    let Err(error) = rig
         .state
         .build_measured(&mut rig.runtime, &rig.arena, &failed, None)
-    {
-        Err(error) => error,
-        Ok(_) => panic!("unknown texture should fail after visiting the retained lists"),
+    else {
+        panic!("unknown texture should fail after visiting the retained lists");
     };
     assert_eq!(error.record, Some(failed.records.len() - 1));
     assert!(matches!(

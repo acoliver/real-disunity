@@ -27,6 +27,8 @@ mod keep;
 mod layers;
 mod lifetime;
 mod lists;
+#[path = "offscreen/mesh_pending.rs"]
+mod mesh_pending;
 mod mips;
 mod multiple_targets;
 mod plan_bench;
@@ -58,6 +60,3 @@ mod volume;
 fn packet_counts(stats: &EncodeStats) -> (usize, usize) {
     (stats.draws_fresh_checked, stats.draws_packet_reused)
 }
-
-#[path = "offscreen/mesh_pending.rs"]
-mod mesh_pending;

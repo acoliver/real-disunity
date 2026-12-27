@@ -24,6 +24,10 @@ impl SceneGpu {
         super::record::take_declared_draw_count_for_test()
     }
 
+    pub(crate) fn take_caster_draw_count_for_test() -> usize {
+        super::record::take_caster_draw_count_for_test()
+    }
+
     /// The group the object draws bind at set 0, for tests that record the objects into pass
     /// commands of their own.
     pub(crate) fn drawing_frame_group_for_test(&self) -> wgpu::BindGroup {

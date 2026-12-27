@@ -291,6 +291,66 @@ fn gpu_cascade_cull_counts_every_record_of_a_multi_submesh_group() {
     );
 }
 
+/// An unmasked caster reads both materials of the fixture alike, so the two batches of one mesh
+/// are recorded with one material and follow one another in the instance buffer.
+#[test]
+fn gpu_casters_of_one_mesh_with_two_alike_materials_all_write_cascade_depth() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let casters = |materials: &[u32]| {
+        let objects = materials
+            .iter()
+            .map(|&material| fixture::object([i64::from(material) * 1_500, 0, 1_000], 1, material))
+            .collect();
+        fixture::caster_scene(objects, fixture::quad(300), None, false)
+    };
+    let direct = |source: &RenderScene| {
+        let mut renderer = shadowed(&context, source, settings()).unwrap();
+        renderer.scene_mut().set_indirect_draws_for_test(false);
+        let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+        let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+        render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
+        refresh::depth_layers(&context, &renderer)
+    };
+    let both = casters(&[0, 1]);
+    let sets: [&[u32]; 4] = [&[], &[0], &[1], &[0, 1]];
+    let [none, first, second, expected] = sets.map(|materials| direct(&casters(materials)));
+    assert!(
+        first != none && second != none && first != second,
+        "each caster writes depth of its own"
+    );
+    assert!(
+        expected != first && expected != second,
+        "both casters write depth when drawn directly"
+    );
+    let caster_draws = crate::draw::SceneGpu::take_caster_draw_count_for_test;
+    caster_draws();
+    direct(&both);
+    println!("recorded caster draws, direct: {}", caster_draws());
+    let drawn = [false, true].map(|culling| {
+        let depth = cascade_depth(&context, &both, culling);
+        println!(
+            "recorded caster draws, indirect, culling {culling}: {}",
+            caster_draws()
+        );
+        if depth == expected {
+            "both casters"
+        } else if depth == first {
+            "second caster missing"
+        } else if depth == second {
+            "first caster missing"
+        } else if depth == none {
+            "both casters missing"
+        } else {
+            "other depth"
+        }
+    });
+    assert_eq!(
+        drawn, ["both casters"; 2],
+        "indirect cascade depth with culling off, then on"
+    );
+}
+
 #[test]
 fn gpu_masked_casters_keep_identical_cascade_depth_texels() {
     let _session = crate::test_support::SceneTestSession::acquire();

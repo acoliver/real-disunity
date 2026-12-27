@@ -87,8 +87,14 @@ fn changed_mesh_box_updates_cull_and_camera_list() {
     let held_cull = Arc::clone(&storage.retained_culls[&5].culled);
     storage.recycle(first.frame, first.placements);
     let next = adapt(&current, &mut storage, &moved);
-    assert!(!Arc::ptr_eq(&held, &list(&next)));
-    assert!(!Arc::ptr_eq(&held_cull, &storage.retained_culls[&5].culled));
+    assert!(
+        !Arc::ptr_eq(&held, &list(&next)),
+        "the camera list is rebuilt"
+    );
+    assert!(
+        !Arc::ptr_eq(&held_cull, &storage.retained_culls[&5].culled),
+        "the cull is recomputed"
+    );
     cold_equal(&next, &current, &moved);
 }
 
@@ -103,8 +109,14 @@ fn changed_box_same_plane_sides_recomputes_cull_and_reuses_camera_list() {
     let held_cull = Arc::clone(&storage.retained_culls[&5].culled);
     storage.recycle(first.frame, first.placements);
     let next = adapt(&current, &mut storage, &changed);
-    assert!(!Arc::ptr_eq(&held_cull, &storage.retained_culls[&5].culled));
-    assert!(Arc::ptr_eq(&held, &list(&next)));
+    assert!(
+        !Arc::ptr_eq(&held_cull, &storage.retained_culls[&5].culled),
+        "the cull is recomputed"
+    );
+    assert!(
+        Arc::ptr_eq(&held, &list(&next)),
+        "the camera list is reused"
+    );
     assert_eq!(next.report.lists.retained_hits, 1);
     cold_equal(&next, &current, &changed);
 }
@@ -219,4 +231,127 @@ fn resident_box_counter_tracks_bitwise_changes_and_removal() {
     assert_eq!(residency.box_changes, 4);
     residency.forget_mesh(3);
     assert_eq!(residency.box_changes, 5);
+}
+
+#[test]
+fn shadow_lists_track_bounds_independently_in_one_update() {
+    use worldrunner_world_simulation::graphics::RendererListDesc;
+
+    let mut current = shadow_frame();
+    current.renderers.make_mut()[0].layer = 1;
+    let create = current
+        .work
+        .iter()
+        .find_map(|work| match work {
+            OffscreenWork::CreateRendererList { id, desc } => Some((*id, desc.clone())),
+            _ => None,
+        })
+        .unwrap();
+    let mut second_desc = create.1;
+    if let RendererListDesc::Shadow { objects_filter, .. } = &mut second_desc {
+        *objects_filter = 2;
+    }
+    current
+        .work
+        .make_mut()
+        .push(OffscreenWork::CreateRendererList {
+            id: create.0 + 1,
+            desc: second_desc,
+        });
+    let mut second_draw = current
+        .work
+        .iter()
+        .find_map(|work| match work {
+            OffscreenWork::DrawRendererList { list, .. } if *list == create.0 => Some(work.clone()),
+            _ => None,
+        })
+        .unwrap();
+    if let OffscreenWork::DrawRendererList { list, .. } = &mut second_draw {
+        *list = create.0 + 1;
+    }
+    current.work.make_mut().push(second_draw);
+
+    let old = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0))];
+    let moved = [(MESH, box_at(20.0)), (MESH + 1, box_at(1.0))];
+    let mut storage = FrameStorage::default();
+    let first = adapt(&current, &mut storage, &old);
+    storage.recycle(first.frame, first.placements);
+    let next = adapt(&current, &mut storage, &moved);
+    assert_eq!(next.report.lists.retained_misses.mesh_bounds, 1);
+    assert_eq!(next.report.lists.retained_hits, 1);
+    assert_eq!(
+        next.report.lists.retained_hits + next.report.lists.retained_misses.total(),
+        2,
+        "each of the two shadow lists has one resolution result"
+    );
+    cold_equal(&next, &current, &moved);
+}
+
+fn assert_single_miss(reason: super::super::report::RetainedMiss) {
+    use super::super::report::{RetainedMiss, RetainedMisses};
+    let mut misses = RetainedMisses::default();
+    misses.add(reason);
+    let expected = match reason {
+        RetainedMiss::NoHeldList => [1, 0, 0, 0, 0, 0, 0, 0],
+        RetainedMiss::Context => [0, 1, 0, 0, 0, 0, 0, 0],
+        RetainedMiss::CandidateSet => [0, 0, 1, 0, 0, 0, 0, 0],
+        RetainedMiss::CandidateRevision => [0, 0, 0, 1, 0, 0, 0, 0],
+        RetainedMiss::Usability => [0, 0, 0, 0, 1, 0, 0, 0],
+        RetainedMiss::Materials => [0, 0, 0, 0, 0, 1, 0, 0],
+        RetainedMiss::OverrideMaterial => [0, 0, 0, 0, 0, 0, 1, 0],
+        RetainedMiss::MeshBounds => [0, 0, 0, 0, 0, 0, 0, 1],
+    };
+    assert_eq!(
+        [
+            misses.no_held,
+            misses.context,
+            misses.candidate_set,
+            misses.candidate_revision,
+            misses.usability,
+            misses.materials,
+            misses.override_material,
+            misses.mesh_bounds
+        ],
+        expected
+    );
+}
+
+#[test]
+fn no_held_list_counter_is_exclusive() {
+    assert_single_miss(super::super::report::RetainedMiss::NoHeldList);
+}
+
+#[test]
+fn context_counter_is_exclusive() {
+    assert_single_miss(super::super::report::RetainedMiss::Context);
+}
+
+#[test]
+fn candidate_set_counter_is_exclusive() {
+    assert_single_miss(super::super::report::RetainedMiss::CandidateSet);
+}
+
+#[test]
+fn candidate_revision_counter_is_exclusive() {
+    assert_single_miss(super::super::report::RetainedMiss::CandidateRevision);
+}
+
+#[test]
+fn usability_counter_is_exclusive() {
+    assert_single_miss(super::super::report::RetainedMiss::Usability);
+}
+
+#[test]
+fn materials_counter_is_exclusive() {
+    assert_single_miss(super::super::report::RetainedMiss::Materials);
+}
+
+#[test]
+fn override_material_counter_is_exclusive() {
+    assert_single_miss(super::super::report::RetainedMiss::OverrideMaterial);
+}
+
+#[test]
+fn mesh_bounds_counter_is_exclusive() {
+    assert_single_miss(super::super::report::RetainedMiss::MeshBounds);
 }

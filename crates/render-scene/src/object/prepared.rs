@@ -18,8 +18,8 @@ pub(crate) mod declared;
 #[cfg(test)]
 mod test_hooks;
 use crate::terrain::program::RuntimeTarget;
-pub use declared::GameProgramError;
 pub(crate) use declared::PreparedImportRefresh;
+pub use declared::{ConstantsFault, GameProgramError};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 

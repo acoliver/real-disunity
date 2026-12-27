@@ -84,8 +84,7 @@ fn refused_declared_import_keeps_rendering_the_installed_program() {
     frame(&mut renderer, &context);
     let albedo = renderer.scene_mut().gbuffer_texture(0).unwrap();
     let before = read_rgba8(&context, &albedo);
-    let colour = [182, 182, 182, 255];
-    assert_drawn_colour(&before, colour);
+    let colour = assert_fixture_grey(&before);
     assert_ne!(
         before[0], colour,
         "the clear texel is not the program colour"
@@ -117,11 +116,10 @@ fn refused_vertex_input_keeps_installed_program_and_census() {
     let programs = register_texture_program(0);
     let mut renderer = renderer_with_programs(&context, &programs);
     frame(&mut renderer, &context);
-    let colour = [182, 182, 182, 255];
     let before = read_rgba8(&context, &renderer.scene_mut().gbuffer_texture(0).unwrap());
-    assert_drawn_colour(&before, colour);
+    assert_fixture_grey(&before);
     let installed = renderer.scene_mut().installed_programs_for_test();
-    assert_eq!(installed.keys().copied().collect::<Vec<_>>(), vec![0]);
+    assert_eq!(installed.keys().copied().collect::<Vec<_>>(), vec![(0, 0)]);
     let census = context.submission().census().snapshot().total();
     let error = renderer
         .scene_mut()

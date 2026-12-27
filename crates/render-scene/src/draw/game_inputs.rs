@@ -134,7 +134,8 @@ impl SceneGpu {
 
     /// Applies `updates` to the installed declared program of `format_id`, ahead of the next
     /// dependent draw. Routine data updates never re-register the program or re-upload
-    /// instance data.
+    /// instance data. Frame constants sent while a frame source selects the groups are kept for
+    /// the registered groups and written when the route drops the source.
     ///
     /// # Errors
     /// [`DrawError::GameProgram`] for a format with no installed program, an unknown

@@ -1,3 +1,42 @@
+#[test]
+fn mirrored_group_pipeline_records_its_declared_triangle() {
+    use crate::object::{GameCullMode, Winding};
+
+    let mut programs = GameMaterialPrograms::default();
+    programs.register(group_program().with_gbuffer_cull(GameCullMode::None));
+    let mut mirrored = group(
+        22,
+        [0.8, 0.4, 0.2, 1.0],
+        0.0,
+        [glam::Vec3::splat(-0.3), glam::Vec3::splat(0.3)],
+    );
+    mirrored.draw.winding = Winding::Mirrored;
+    programs.register_group(mirrored).unwrap();
+
+    assert!(
+        rendered_group_pixels(&programs).contains(&[204, 102, 51, 255]),
+        "mirrored front-face pipeline preserves the declared group draw"
+    );
+}
+
+#[test]
+fn group_draw_declares_ordinary_mirrored_or_two_sided_winding() {
+    use crate::object::Winding;
+
+    let ordinary = group(1, [1.0; 4], 0.0, [glam::Vec3::ZERO, glam::Vec3::ONE]);
+    assert_eq!(ordinary.draw.winding, Winding::Ordinary);
+    let mirrored = GroupDraw {
+        winding: Winding::Mirrored,
+        ..ordinary.draw.clone()
+    };
+    let two_sided = GroupDraw {
+        winding: Winding::TwoSided,
+        ..ordinary.draw
+    };
+    assert_eq!(mirrored.winding, Winding::Mirrored);
+    assert_eq!(two_sided.winding, Winding::TwoSided);
+}
+
 use super::groups::{group_program, registered_group_program};
 use super::*;
 use crate::object::{GroupDraw, InstanceGroup};
@@ -16,14 +55,16 @@ pub(super) fn group(
     InstanceGroup {
         id,
         format: 0,
+        choice: 0,
         bounds,
         count: 1,
-        records: records.into(),
+        data: crate::object::GroupData::Records(records.into()),
         draw: GroupDraw {
             material: 1,
             mesh: 1,
             level: 0,
             indices: 0..6,
+            winding: crate::object::Winding::Ordinary,
         },
     }
 }
@@ -468,5 +509,60 @@ fn replacing_programs_releases_group_records_after_frame_resolution() {
         group_bytes(),
         0,
         "resolved frame releases old group records"
+    );
+}
+
+fn uniform_group_shadow_frame(with_caster: bool) -> (Vec<Vec<f32>>, Vec<[u8; 4]>) {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let scene = shadow_scene(with_caster);
+    let mut programs = super::uniform_groups::registrations();
+    programs.register(super::super::declared_casters::game_program(1));
+    let mut group = super::uniform_groups::group(31, 0, 0.0, [0.0, 1.0, 0.0, 1.0]);
+    group.draw.mesh = 2;
+    let source = Arc::new(super::uniform_groups::Selected(Arc::new(
+        parking_lot::Mutex::new(crate::draw::DeclaredFrame {
+            groups: vec![group],
+            constants: Vec::new(),
+        }),
+    )));
+    let mut renderer = shadowed(&context, &scene, settings()).unwrap();
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&programs)
+        .unwrap();
+    renderer
+        .scene_mut()
+        .set_deferred_route(Some(route().with_group_source(source)));
+    let target = OffscreenTarget::new(context.device(), view().viewport()).unwrap();
+    let mut scheduler = crate::compositor::FrameRenderer::new(context.device());
+    render_target(&mut renderer, &mut scheduler, &context, &view(), &target).unwrap();
+    let texture = renderer.scene_mut().gbuffer_texture(0).unwrap();
+    (
+        super::super::refresh::depth_layers(&context, &renderer),
+        read_rgba8(&context, &texture),
+    )
+}
+
+#[test]
+fn stock_shadow_caster_and_selected_uniform_gbuffer_group_draw_in_one_frame() {
+    let (control_depth, control_pixels) = uniform_group_shadow_frame(false);
+    let (caster_depth, caster_pixels) = uniform_group_shadow_frame(true);
+    let control = control_depth.first().expect("cascade depth is resident");
+    let caster = caster_depth.first().expect("cascade depth is resident");
+    assert!(
+        control
+            .iter()
+            .zip(caster)
+            .any(|(a, b)| (a - b).abs() > 1e-4),
+        "stock caster changes shadow depth"
+    );
+    assert!(
+        control_pixels.contains(&[0, 255, 0, 255]),
+        "selected uniform group draws in the G-buffer"
+    );
+    assert_eq!(
+        caster_pixels, control_pixels,
+        "shadow-only caster has no camera draw"
     );
 }

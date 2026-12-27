@@ -76,18 +76,22 @@ fn registered_programs(level: usize, mesh: usize, format: u16) -> GameMaterialPr
         .register_group(InstanceGroup {
             id: GROUP,
             format,
+            choice: 0,
             bounds: [glam::Vec3::splat(-2.0), glam::Vec3::splat(2.0)],
             count: 1,
-            records: vec![0.8, 0.4, 0.2, 1.0, -0.55, 0.0, 0.0, 0.0]
-                .into_iter()
-                .flat_map(f32::to_le_bytes)
-                .collect::<Vec<_>>()
-                .into(),
+            data: crate::object::GroupData::Records(
+                vec![0.8, 0.4, 0.2, 1.0, -0.55, 0.0, 0.0, 0.0]
+                    .into_iter()
+                    .flat_map(f32::to_le_bytes)
+                    .collect::<Vec<_>>()
+                    .into(),
+            ),
             draw: GroupDraw {
                 material: 1,
                 mesh,
                 level,
                 indices: 0..6,
+                winding: crate::object::Winding::Ordinary,
             },
         })
         .unwrap();
@@ -326,6 +330,7 @@ fn retained_select_draw_uses_geometry_refreshed_after_mesh_replacement() {
                 mesh: 1,
                 level: 0,
                 indices: 0..6,
+                winding: crate::object::Winding::Ordinary,
             },
         }],
     );
@@ -340,4 +345,87 @@ fn retained_select_draw_uses_geometry_refreshed_after_mesh_replacement() {
         ),
         "stale draw result: {result:?}"
     );
+}
+
+#[test]
+fn a_vertex_only_program_refuses_a_replacement_that_places_its_format() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let scene = super::super::declared_casters::declared_scene_with_engine_stream_placement();
+    // Mesh 2 belongs to the group. Mesh 1 is placed and already has an unpack slot.
+    let mut group = super::uniform_groups::group(301, 0, 0.0, [1.0, 0.0, 0.0, 1.0]);
+    group.draw.mesh = 2;
+    let mut renderer = super::uniform_groups::renderer_for_scene(&context, &scene, vec![group]);
+    let before = super::uniform_groups::pixels(&mut renderer, &context);
+    assert!(
+        before.contains(&super::uniform_groups::RED),
+        "group colour draws"
+    );
+    let objects = renderer.scene_mut().instance_handles().count();
+    let replacement = PreparedReplacements::new(
+        &scene,
+        &SceneReplacements {
+            textures: Vec::new(),
+            meshes: vec![(
+                MeshHandle::from_raw(1),
+                replacement(0, 0.0, vec![0, 1, 2, 0, 2, 3]),
+            )],
+        },
+    )
+    .unwrap();
+    let (gpu, pipelines) = renderer.scene_and_pipelines_mut();
+    let result = gpu.replace_resources_prepared(
+        context.device(),
+        context.submission(),
+        pipelines,
+        &replacement,
+    );
+    assert!(
+        matches!(
+            &result,
+            Err(crate::draw::DrawError::GameProgram(
+                GameProgramError::RecordsPlacement { format: 0, mesh: 1 }
+            ))
+        ),
+        "replacement error: {result:?}"
+    );
+    assert_eq!(renderer.scene_mut().instance_handles().count(), objects);
+    let after = super::uniform_groups::pixels(&mut renderer, &context);
+    assert!(after.contains(&super::uniform_groups::RED));
+    assert_eq!(after, before);
+}
+
+#[test]
+fn adding_a_vertex_only_scene_placement_is_refused_without_mutation() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let mut renderer = super::uniform_groups::renderer(
+        &context,
+        vec![super::uniform_groups::group(
+            302,
+            0,
+            0.0,
+            [1.0, 0.0, 0.0, 1.0],
+        )],
+    );
+    let before = super::uniform_groups::pixels(&mut renderer, &context);
+    assert!(
+        before.contains(&super::uniform_groups::RED),
+        "group colour draws"
+    );
+    let objects = renderer.scene_mut().instance_handles().count();
+    let result = renderer
+        .scene_mut()
+        .add_instance(super::super::fixture::object([0, 0, 0], 1, 1), true);
+    assert!(
+        matches!(
+            &result,
+            Err(crate::instances::InstanceError::RecordsPlacement { mesh: 1, format: 0 })
+        ),
+        "retained add error: {result:?}"
+    );
+    assert_eq!(renderer.scene_mut().instance_handles().count(), objects);
+    let after = super::uniform_groups::pixels(&mut renderer, &context);
+    assert!(after.contains(&super::uniform_groups::RED));
+    assert_eq!(after, before);
 }

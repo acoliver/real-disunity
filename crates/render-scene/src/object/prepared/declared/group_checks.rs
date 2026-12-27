@@ -5,19 +5,20 @@ use crate::object::{GameMaterialProgram, GameMaterialPrograms};
 use worldrunner_render_plan::DeclaredVertexFormat;
 use worldrunner_render_program::runtime::VertexLayoutSpec;
 
-/// Checks the groups and the placements against `geometry` and uploads the group records.
+/// Checks the groups against the resident geometry of `declared` and uploads the group data.
 /// Every check runs before the first allocation.
 pub(super) fn prepare_candidate(
     programs: &GameMaterialPrograms,
-    geometry: &super::groups::GroupGeometry,
-    unpack: Option<&super::DeclaredUnpack>,
+    blocks: &super::uniform::GroupBlocks,
+    pool: &std::sync::Arc<super::pool::BlockPool>,
+    declared: &super::Declared,
     device: &wgpu::Device,
     census: &worldrunner_render_gpu::census::MemoryCensus,
 ) -> Result<Vec<super::groups::PreparedGroup>, GameProgramError> {
-    super::groups::refuse_records_placements(programs, geometry)?;
-    super::groups::validate(programs, geometry)?;
-    validate_group_unpack(programs, unpack)?;
-    super::groups::prepare(programs, device, census)
+    let groups = programs.groups();
+    super::groups::validate_list(groups, programs, blocks, &declared.group_geometry)?;
+    validate_group_unpack(groups, declared.unpack.as_ref())?;
+    super::groups::prepare_list(groups, blocks, pool, device, census)
 }
 
 pub(super) fn validate_programs(
@@ -25,12 +26,16 @@ pub(super) fn validate_programs(
     formats: &[DeclaredVertexFormat],
     device: &wgpu::Device,
 ) -> Result<(), GameProgramError> {
-    for (&id, program) in programs.iter() {
+    for (&(id, _choice), program) in programs.iter() {
         super::inputs::validate_frame_constant_blocks(id, program)?;
         let format = formats
             .get(usize::from(id))
             .ok_or(GameProgramError::UnknownFormat(id))?;
-        let layout = declared_layout(format, &program.streams)
+        let mut view = format.clone();
+        if let Some(attributes) = &program.vertex_attributes {
+            view.attributes.clone_from(attributes);
+        }
+        let layout = declared_layout(&view, &program.streams)
             .map_err(|fault| stream_layout_error(id, program, fault))?;
         validate_device_layout(id, program, &layout, &device.limits())?;
         validate_selected_stages(id, program, &layout)?;
@@ -40,24 +45,20 @@ pub(super) fn validate_programs(
 }
 
 pub(super) fn validate_group_unpack(
-    programs: &GameMaterialPrograms,
+    groups: &[crate::object::InstanceGroup],
     unpack: Option<&super::DeclaredUnpack>,
 ) -> Result<(), GameProgramError> {
-    for group in programs.groups() {
-        let program = programs
-            .get(group.format)
-            .ok_or(GameProgramError::GroupWithoutProgram(group.format))?;
-        validate_unpack(group, program, unpack)?;
+    for group in groups {
+        validate_unpack(group, unpack)?;
     }
     Ok(())
 }
 
 pub(super) fn validate_unpack(
     group: &crate::object::InstanceGroup,
-    program: &GameMaterialProgram,
     unpack: Option<&super::DeclaredUnpack>,
 ) -> Result<(), GameProgramError> {
-    if super::install::program_reads_set_three(group.format, program)?
+    if group.count > 0
         && unpack
             .and_then(|data| data.slot(group.draw.mesh, group.draw.level))
             .is_none()
@@ -85,7 +86,9 @@ fn refuse_undrawable_streams(
 ) -> Result<(), GameProgramError> {
     if matches!(
         program.streams,
-        crate::object::InstanceStreams::Engine | crate::object::InstanceStreams::Records(_)
+        crate::object::InstanceStreams::Engine
+            | crate::object::InstanceStreams::Records(_)
+            | crate::object::InstanceStreams::VertexOnly
     ) {
         return Ok(());
     }

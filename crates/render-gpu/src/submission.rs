@@ -130,15 +130,24 @@ impl Publications {
         lease: &FrameLease,
     ) -> Result<(), SubmitError> {
         let current = Self::for_encoder(encoder)?;
-        if !current
+        current.retain(lease)
+    }
+
+    /// Keeps a resource lease alive until this transaction's GPU work has completed.
+    /// Repeated retention of the same owner is idempotent.
+    pub fn retain(&self, lease: &FrameLease) -> Result<(), SubmitError> {
+        if self.status() != TransactionStatus::Preparing {
+            return Err(TransactionError::Missing.into());
+        }
+        if !self
             .leases
             .lock()
             .into_inner_or_poison()
             .iter()
             .any(|usage| usage.same_owner(lease))
         {
-            let usage = lease.acquire(&current.authority)?;
-            current.leases.lock().into_inner_or_poison().push(usage);
+            let usage = lease.acquire(&self.authority)?;
+            self.leases.lock().into_inner_or_poison().push(usage);
         }
         Ok(())
     }

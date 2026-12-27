@@ -186,11 +186,13 @@ impl ShadowFrameResources<'_> {
             .receiver_pipelines(self.pipelines, depth_mode)
             .for_depth(depth_mode);
         self.gpu.prepare_dynamic(encoder, &selected)?;
+        let frame = scheduler.prepare_uniform(FrameUniform::new(view, Some(self.effects))?)?;
         if !self.gpu.uses_frame_depth() {
+            self.gpu.select_declared_frame(&frame)?;
+            self.gpu.retain_declared_groups(encoder)?;
             self.gpu
                 .prepare_gbuffer(&selected, crate::renderer::depth::DepthMode::Independent)?;
         }
-        let frame = scheduler.prepare_uniform(FrameUniform::new(view, Some(self.effects))?)?;
         self.gpu
             .prepare_frame_geometry(context.device(), encoder, &frame, color.size())?;
         scheduler.publish_game_terrain(self.gpu, &frame, color.size());
@@ -449,7 +451,9 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
         context: &mut worldrunner_render_post::PrepareContext<'_>,
     ) -> Result<(), worldrunner_render_post::FrameError> {
         self.gpu.refuse_multisampled_route(self.samples)?;
-        self.gbuffer_mode = self.gpu.prepare_frame_gbuffer(&self.pipelines, context)?;
+        self.gbuffer_mode =
+            self.gpu
+                .prepare_frame_gbuffer(&self.pipelines, context, &self.frame)?;
         if self.gpu.has_deferred_lighting() {
             self.gpu
                 .prepare_deferred_lighting(

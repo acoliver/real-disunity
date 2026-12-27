@@ -62,12 +62,20 @@ impl Named {
 
 /// The buffers of the instances the walk named: placements, previous placements and skin stream.
 struct Instances {
-    current: Buffer,
+    /// `None` for a group whose program reads only the vertex stream.
+    current: Option<Buffer>,
     previous: Option<Buffer>,
     skin: Option<Buffer>,
 }
 
 impl Instances {
+    /// The placements of a draw the walk named.
+    fn placements(&self) -> &Buffer {
+        self.current
+            .as_ref()
+            .expect("the walk names the instances of its draws")
+    }
+
     /// Whether `other` names the same previous-placement and skin streams, so that instances
     /// that follow one another in the current buffer are read alike from both.
     fn streams_equal(&self, other: &Self) -> bool {
@@ -284,6 +292,8 @@ struct Recorder<'a, P: ?Sized> {
     current: Option<Arc<PreparedPipeline>>,
     /// The set 3 binding of the declared pipeline in `current`.
     unpack: DeclaredUnpackBinding,
+    /// The instance group being recorded, whose own set 1 follows its pipeline.
+    group: Option<Arc<crate::object::prepared::declared::groups::PreparedGroup>>,
     failure: Option<worldrunner_render_program::error::ProgramError>,
     /// Sends pipeline index `i` to the pipeline of key `i ^ mask`, as the capture tests do for
     /// the keys no material reaches.
@@ -314,6 +324,7 @@ impl<'a, P: PassCommands + ?Sized> PreparedSink<'a, P> {
                 transparent: false,
                 current: None,
                 unpack: DeclaredUnpackBinding::NotRequired,
+                group: None,
                 failure: None,
                 #[cfg(test)]
                 mask: 0,
@@ -453,7 +464,7 @@ impl<P: PassCommands + ?Sized> DrawSink for PreparedSink<'_, P> {
         let current_buffer = names.current_buffers.number(current);
         names.instances.push((
             Instances {
-                current: current.clone(),
+                current: Some(current.clone()),
                 previous: previous.cloned(),
                 skin: skin.cloned(),
             },

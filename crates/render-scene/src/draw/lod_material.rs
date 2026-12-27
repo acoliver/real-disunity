@@ -12,6 +12,7 @@ use wgpu::{RenderPass, RenderPipeline};
 use worldrunner_render_program::runtime::PassCommands;
 
 use crate::object::layout::GeometryLayout;
+use crate::object::prepared::declared::DeclaredSelector;
 
 use super::{
     DrawnObjects, FRAME_GROUP, FrameUniform, ObjectDraws, SceneGpu, SelectionPublication,
@@ -21,6 +22,10 @@ use super::{
 #[cfg(test)]
 use crate::upload::MATERIAL_GROUP;
 
+/// A pipeline index, the vertex layout of its geometry, and the format and selector of a declared
+/// draw.
+type BoundPipeline = (usize, GeometryLayout, Option<(u16, DeclaredSelector)>);
+
 /// Render state the current selection's draws have already set. wgpu validates and encodes
 /// every state call again, including a pipeline change to the pipeline already bound, so
 /// repeats are skipped. A pipeline change can invalidate the bound material group, so a
@@ -29,7 +34,7 @@ use crate::upload::MATERIAL_GROUP;
 /// different pipeline for a rigid level and for a skinned one.
 #[derive(Debug, Default)]
 pub(super) struct BoundState {
-    pipeline: Option<(usize, GeometryLayout, Option<u16>)>,
+    pipeline: Option<BoundPipeline>,
     material: Option<usize>,
 }
 
@@ -42,7 +47,7 @@ impl BoundState {
         geometry: GeometryLayout,
         material: usize,
     ) -> (bool, bool) {
-        self.bind_declared(pipeline, (geometry, None), material)
+        self.bind_declared(pipeline, geometry, None, material)
     }
 
     /// [`Self::bind`] for a draw that may read a game-declared format, whose pipeline is the
@@ -50,10 +55,11 @@ impl BoundState {
     pub(super) fn bind_declared(
         &mut self,
         pipeline: usize,
-        geometry: (GeometryLayout, Option<u16>),
+        geometry: GeometryLayout,
+        declared: Option<(u16, DeclaredSelector)>,
         material: usize,
     ) -> (bool, bool) {
-        let bound = Some((pipeline, geometry.0, geometry.1));
+        let bound = Some((pipeline, geometry, declared));
         let set_pipeline = self.pipeline != bound;
         if set_pipeline {
             self.pipeline = bound;

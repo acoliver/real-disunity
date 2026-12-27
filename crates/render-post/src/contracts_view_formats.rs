@@ -229,7 +229,10 @@ fn output_pass(
     let multi = target(device, samples, LINEAR, true);
     let key = import(registry, &multi);
     let mut raster = pass("view format output", &[selected(registry, key, 1, SRGB)]);
-    raster.colors[0].as_mut().unwrap().resolve = Some(output);
+    std::sync::Arc::make_mut(&mut raster.colors)[0]
+        .as_mut()
+        .unwrap()
+        .resolve = Some(output);
     raster
 }
 
@@ -383,9 +386,15 @@ fn resolve_compatibility_uses_views_instead_of_storage() {
     let output = import(&mut registry, &target(&device, 1, LINEAR, true));
     let native_srgb = import(&mut registry, &target(&device, 1, SRGB, false));
     let mut raster = pass("view resolve", &[selected(&registry, multi, 1, SRGB)]);
-    raster.colors[0].as_mut().unwrap().resolve = Some(view(&registry, output, 1));
+    std::sync::Arc::make_mut(&mut raster.colors)[0]
+        .as_mut()
+        .unwrap()
+        .resolve = Some(view(&registry, output, 1));
     assert!(registry.compile(&device, &[raster.clone()]).is_err());
-    raster.colors[0].as_mut().unwrap().resolve = Some(view(&registry, native_srgb, 1));
+    std::sync::Arc::make_mut(&mut raster.colors)[0]
+        .as_mut()
+        .unwrap()
+        .resolve = Some(view(&registry, native_srgb, 1));
     assert!(registry.compile(&device, &[raster]).is_ok());
 }
 
@@ -428,7 +437,9 @@ fn explicit_formats_keep_generation_and_version_checks() {
     let old = selected(&registry, key, 1, SRGB);
     let producer = pass("first version", std::slice::from_ref(&old));
     let mut load = pass("next version", &[selected(&registry, key, 2, SRGB)]);
-    let attachment = load.colors[0].as_mut().unwrap();
+    let attachment = std::sync::Arc::make_mut(&mut load.colors)[0]
+        .as_mut()
+        .unwrap();
     attachment.load = AttachmentLoad::Load;
     attachment.before = Some(1);
     assert!(
@@ -436,12 +447,21 @@ fn explicit_formats_keep_generation_and_version_checks() {
             .compile(&device, &[producer.clone(), load.clone()])
             .is_ok()
     );
-    load.colors[0].as_mut().unwrap().before = Some(0);
+    std::sync::Arc::make_mut(&mut load.colors)[0]
+        .as_mut()
+        .unwrap()
+        .before = Some(0);
     assert!(
         matches!(registry.compile(&device, &[producer.clone(), load.clone()]), Err(ContractError::Pass { source, .. }) if *source == ContractError::Producer(key))
     );
-    load.colors[0].as_mut().unwrap().before = Some(1);
-    load.colors[0].as_mut().unwrap().view = selected(&registry, key, 1, SRGB);
+    std::sync::Arc::make_mut(&mut load.colors)[0]
+        .as_mut()
+        .unwrap()
+        .before = Some(1);
+    std::sync::Arc::make_mut(&mut load.colors)[0]
+        .as_mut()
+        .unwrap()
+        .view = selected(&registry, key, 1, SRGB);
     assert!(registry.compile(&device, &[producer, load]).is_err());
     registry
         .replace(key, target(&device, 1, LINEAR, true).texture())

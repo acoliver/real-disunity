@@ -102,7 +102,9 @@ fn a_mixed_recording_still_refuses_when_an_old_version_is_replayed() {
     let TypedWork::Draws { pass, .. } = &mut operation.work else {
         unreachable!()
     };
-    let color = pass.colors[0].as_mut().unwrap();
+    let color = std::sync::Arc::make_mut(&mut pass.colors)[0]
+        .as_mut()
+        .unwrap();
     color.before = Some(1);
     color.load = AttachmentLoad::Load;
     let (result, stats) = admit(&rig, vec![operation]);
@@ -189,7 +191,7 @@ fn a_mixed_recording_reorders_to_full_validation_when_draws_are_reordered() {
     let TypedWork::Draws { draws, .. } = &mut operation.work else {
         unreachable!()
     };
-    std::sync::Arc::make_mut(&mut draws).swap(0, 1);
+    std::sync::Arc::make_mut(draws).swap(0, 1);
     let (result, stats) = admit(&rig, vec![operation.clone()]);
     result.unwrap();
     assert_eq!(
@@ -226,12 +228,15 @@ fn a_mixed_recording_reorders_to_full_validation_when_a_draw_is_rebound() {
     let TypedWork::Draws { draws, .. } = &mut operation.work else {
         unreachable!()
     };
-    std::sync::Arc::make_mut(&mut draws)[0] = draws[0]
+    let rebound_a = draws[0]
         .rebind(vec![other.bindings.clone()], geometry(vertex.clone()))
         .unwrap();
-    std::sync::Arc::make_mut(&mut draws)[2] = draws[2]
+    let rebound_a_again = draws[2]
         .rebind(vec![other.bindings.clone()], geometry(vertex.clone()))
         .unwrap();
+    let list = std::sync::Arc::make_mut(draws);
+    list[0] = rebound_a;
+    list[2] = rebound_a_again;
     operation.buffers = reads(&[&other.view, &second], &[&vertex]).into();
     let (result, stats) = admit(&rig, vec![operation]);
     result.unwrap();

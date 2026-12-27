@@ -200,7 +200,8 @@ fn compute_rejects_missing_declarations_producers_hazards_and_dispatch() {
         ContractError::Binding(_)
     ));
     let mut hazard = operation.clone();
-    std::sync::Arc::make_mut(&mut hazard.buffers).push(hazard.buffers[1].clone());
+    let repeated = hazard.buffers[1].clone();
+    std::sync::Arc::make_mut(&mut hazard.buffers).push(repeated);
     assert!(matches!(
         underlying(
             f.registry

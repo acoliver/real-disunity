@@ -205,7 +205,9 @@ impl Rig {
                 let mut pass = self.pass("chained");
                 pass.id = RasterId::new(crate::StageId::new("chained", 0), index);
                 if index > 0 {
-                    let color = pass.colors[0].as_mut().unwrap();
+                    let color = std::sync::Arc::make_mut(&mut pass.colors)[0]
+                        .as_mut()
+                        .unwrap();
                     color.view = self
                         .registry
                         .view(

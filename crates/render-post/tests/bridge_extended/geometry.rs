@@ -129,8 +129,7 @@ fn indexed_instanced_mesh_dynamic_offset_and_stock_share_one_pass() {
     let output = texture(&device, wgpu::TextureFormat::Rgba8Unorm, 1, 1);
     let target = view(&mut registry, &output, 0, 1);
     let mut mixed = pass("geometry mixed providers", target);
-    mixed
-        .uses
+    std::sync::Arc::make_mut(&mut mixed.uses)
         .push(ResourceUse::read(source.clone(), UseKind::Sampled));
     let draws = vec![
         CopyOutput::checked_draw(&device, &registry, source, 1).unwrap(),

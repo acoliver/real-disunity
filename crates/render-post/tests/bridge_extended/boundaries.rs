@@ -73,9 +73,7 @@ fn depth_snapshot(
     );
     let packet = draw(device, &shader, vec![group], 1);
     let mut raster = pass(name, output);
-    raster
-        .uses
-        .push(ResourceUse::read(source, UseKind::Sampled));
+    std::sync::Arc::make_mut(&mut raster.uses).push(ResourceUse::read(source, UseKind::Sampled));
     TypedOperation::new(
         raster.id,
         TypedWork::Draws {
@@ -119,8 +117,7 @@ fn boundary(
                 ["first color a", "first color b", "first color c"][index]
             };
             let mut raster = pass(name, output);
-            raster
-                .uses
+            std::sync::Arc::make_mut(&mut raster.uses)
                 .push(ResourceUse::read(color.clone(), UseKind::Sampled));
             let packet = CopyOutput::checked_draw(device, registry, color, 1).unwrap();
             ops.push(TypedOperation::new(

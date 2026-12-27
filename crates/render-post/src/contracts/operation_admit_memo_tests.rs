@@ -507,7 +507,9 @@ fn a_reused_draw_rechecks_resolve_semantics_after_import_metadata_changes() {
         whole(&rig.registry, stale_key, 0),
         crate::contracts::UseKind::Sampled,
     ));
-    let color = pass.colors[0].as_mut().unwrap();
+    let color = std::sync::Arc::make_mut(&mut pass.colors)[0]
+        .as_mut()
+        .unwrap();
     color.view = whole(&rig.registry, source_key, 1);
     color.resolve = Some(whole(&rig.registry, target_key, 1));
     let operation = draws_nothing(pass);
@@ -525,7 +527,10 @@ fn a_reused_draw_rechecks_resolve_semantics_after_import_metadata_changes() {
     // The writer also makes the operation's sampled version stale, which a full admission
     // reports only after the resolve.
     let mut writer_pass = rig.pass("stale resolve memo use writer");
-    writer_pass.colors[0].as_mut().unwrap().view = whole(&next, stale_key, 1);
+    std::sync::Arc::make_mut(&mut writer_pass.colors)[0]
+        .as_mut()
+        .unwrap()
+        .view = whole(&next, stale_key, 1);
     let writer = draws_nothing(writer_pass);
     let (reused, stats) = admit_in(&next, &rig.device, vec![writer.clone(), operation.clone()]);
     let unremembered = fresh_recording(&operation);
@@ -719,7 +724,10 @@ fn a_reused_operation_rechecks_when_a_bound_texture_version_changes() {
 
     // The same operation, unchanged, after a writer advances the sampled texture to version 2.
     let mut writer_pass = rig.pass("memo writer");
-    writer_pass.colors[0].as_mut().unwrap().view = rig
+    std::sync::Arc::make_mut(&mut writer_pass.colors)[0]
+        .as_mut()
+        .unwrap()
+        .view = rig
         .registry
         .view(
             sampled_key,

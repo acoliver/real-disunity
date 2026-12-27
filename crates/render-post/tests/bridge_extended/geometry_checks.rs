@@ -92,7 +92,7 @@ fn actual_vertex_stream_participates_in_whole_buffer_storage_hazards() {
         },
     );
     op.buffers = fixture.declarations.into();
-    op.buffers
+    std::sync::Arc::make_mut(&mut op.buffers)
         .push(BufferUse::write(storage, BufferUseKind::Storage));
     assert!(
         matches!(registry.compile_operations(&device, vec![op]), Err(ContractError::Pass { source, .. }) if matches!(*source, ContractError::BufferUsage(_)))

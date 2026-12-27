@@ -56,7 +56,10 @@ fn mrt_rejects_mixed_samples_and_resolve_semantics() {
     );
     assert!(registry.compile(&device, &[mixed]).is_err());
     let mut raster = pass("semantic resolve", &[view(&registry, multi, 1)]);
-    raster.colors[0].as_mut().unwrap().resolve = Some(view(&registry, exposed, 1));
+    std::sync::Arc::make_mut(&mut raster.colors)[0]
+        .as_mut()
+        .unwrap()
+        .resolve = Some(view(&registry, exposed, 1));
     assert!(registry.compile(&device, &[raster]).is_err());
 }
 
@@ -270,22 +273,24 @@ fn mip_layer_validity_is_local_and_discard_invalidates_loads() {
         .unwrap();
     let mut producer = pass("mip producer", std::slice::from_ref(&selected));
     let mut consumer = reader(&device, &mut registry, "read mip");
-    consumer
-        .uses
+    std::sync::Arc::make_mut(&mut consumer.uses)
         .push(ResourceUse::read(selected.clone(), UseKind::Sampled));
     assert!(
         registry
             .compile(&device, &[producer.clone(), consumer.clone()])
             .is_ok()
     );
-    consumer.uses[0].view = view(&registry, key, 1);
+    std::sync::Arc::make_mut(&mut consumer.uses)[0].view = view(&registry, key, 1);
     assert!(
         registry
             .compile(&device, &[producer.clone(), consumer.clone()])
             .is_err()
     );
-    consumer.uses[0].view = selected;
-    producer.colors[0].as_mut().unwrap().store = wgpu::StoreOp::Discard;
+    std::sync::Arc::make_mut(&mut consumer.uses)[0].view = selected;
+    std::sync::Arc::make_mut(&mut producer.colors)[0]
+        .as_mut()
+        .unwrap()
+        .store = wgpu::StoreOp::Discard;
     assert!(registry.compile(&device, &[producer, consumer]).is_err());
     assert!(
         registry
@@ -312,11 +317,16 @@ fn load_advances_versions_without_a_physical_replacement() {
         )
         .unwrap();
     let mut loaded = pass("load", &[view(&registry, key, 5)]);
-    let attachment = loaded.colors[0].as_mut().unwrap();
+    let attachment = std::sync::Arc::make_mut(&mut loaded.colors)[0]
+        .as_mut()
+        .unwrap();
     attachment.load = AttachmentLoad::Load;
     attachment.before = Some(4);
     assert!(registry.compile(&device, &[loaded.clone()]).is_ok());
-    loaded.colors[0].as_mut().unwrap().before = Some(3);
+    std::sync::Arc::make_mut(&mut loaded.colors)[0]
+        .as_mut()
+        .unwrap()
+        .before = Some(3);
     assert!(registry.compile(&device, &[loaded]).is_err());
 }
 
@@ -564,9 +574,7 @@ fn checked_bindings_reject_sample_semantic_and_undeclared_access() {
     let checked = CheckedBindings::build(&device, &registry, &[binding]).unwrap();
     let mut consumer = pass("consumer", &[]);
     assert!(checked.validate(&registry, &consumer).is_err());
-    consumer
-        .uses
-        .push(ResourceUse::read(input, UseKind::Sampled));
+    std::sync::Arc::make_mut(&mut consumer.uses).push(ResourceUse::read(input, UseKind::Sampled));
     assert!(checked.validate(&registry, &consumer).is_ok());
     let write = pass("illegal write", &[view(&registry, key, 1)]);
     assert!(registry.compile(&device, &[write]).is_err());
@@ -665,7 +673,10 @@ fn execute_mrt_sample_count(device: &wgpu::Device, queue: &wgpu::Queue, samples:
         })
         .unwrap();
     assert_mrt_outputs(device, queue, outputs);
-    raster.colors[0].as_mut().unwrap().resolve = Some(render_views[0].clone());
+    std::sync::Arc::make_mut(&mut raster.colors)[0]
+        .as_mut()
+        .unwrap()
+        .resolve = Some(render_views[0].clone());
     assert!(registry.compile(device, &[raster]).is_err());
 }
 

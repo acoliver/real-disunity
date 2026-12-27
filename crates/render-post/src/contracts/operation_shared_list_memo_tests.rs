@@ -1,6 +1,7 @@
 use super::operation_admit_memo_tests::{admit, noop_rig};
 use super::*;
-use crate::contracts::{AttachmentLoad, DepthAttachment, ResourceLifetime, Semantic, TextureRange};
+use crate::AttachmentLoad;
+use crate::contracts::{DepthAttachment, ResourceLifetime, Semantic, TextureRange};
 
 fn changed_operation(
     mutate: impl FnOnce(&mut crate::operations_draw_test_support::Rig, &mut TypedOperation),
@@ -50,8 +51,10 @@ fn changed_draw_misses_the_operation_memo() {
 #[test]
 fn changed_color_misses_the_operation_memo() {
     changed_operation(|_, operation| {
-        draw_pass(operation).colors[0].as_mut().unwrap().load =
-            AttachmentLoad::ClearColor(wgpu::Color::WHITE);
+        std::sync::Arc::make_mut(&mut draw_pass(operation).colors)[0]
+            .as_mut()
+            .unwrap()
+            .load = AttachmentLoad::ClearColor(wgpu::Color::WHITE);
     });
 }
 

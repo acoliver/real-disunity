@@ -29,8 +29,7 @@ fn checked_material_and_comparison_samplers_render() {
         let output = texture(&device, wgpu::TextureFormat::Rgba8Unorm, 1, 1);
         let target = view(&mut registry, &output, 0, 1);
         let mut raster = pass("sampled material", target);
-        raster
-            .uses
+        std::sync::Arc::make_mut(&mut raster.uses)
             .push(ResourceUse::read(source, UseKind::Sampled));
         execute(
             &device,
@@ -81,7 +80,10 @@ fn initialize(source: CheckedView, comparison: bool) -> RasterPass {
         }
     } else {
         let mut init = pass("sampled input", source);
-        init.colors[0].as_mut().unwrap().load = AttachmentLoad::ClearColor(wgpu::Color::GREEN);
+        std::sync::Arc::make_mut(&mut init.colors)[0]
+            .as_mut()
+            .unwrap()
+            .load = AttachmentLoad::ClearColor(wgpu::Color::GREEN);
         init
     }
 }

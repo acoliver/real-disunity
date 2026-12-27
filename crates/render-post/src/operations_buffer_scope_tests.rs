@@ -51,7 +51,8 @@ fn operation(
                 BufferUse::read_write(entry.view.clone(), 0, BufferUseKind::Storage)
             }
         })
-        .collect();
+        .collect::<Vec<_>>()
+        .into();
     operation
 }
 #[test]

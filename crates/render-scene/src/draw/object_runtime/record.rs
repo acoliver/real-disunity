@@ -11,6 +11,7 @@ use crate::object::prepared::declared::{DeclaredSelector, DeclaredUnpackBinding}
 thread_local! {
     static DECLARED_INDIRECT_DRAW: Cell<bool> = const { Cell::new(false) };
     static DECLARED_DRAW_COUNT: Cell<usize> = const { Cell::new(0) };
+    static CASTER_DRAW_COUNT: Cell<usize> = const { Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -21,6 +22,12 @@ pub(crate) fn take_declared_indirect_draw_for_test() -> bool {
 #[cfg(test)]
 pub(crate) fn take_declared_draw_count_for_test() -> usize {
     DECLARED_DRAW_COUNT.with(|draws| draws.replace(0))
+}
+
+/// Engine caster draws recorded since the last call, after joining.
+#[cfg(test)]
+pub(crate) fn take_caster_draw_count_for_test() -> usize {
+    CASTER_DRAW_COUNT.with(|draws| draws.replace(0))
 }
 
 #[cfg(test)]
@@ -71,6 +78,10 @@ impl<P: PassCommands + ?Sized> Recorder<'_, P> {
                 self.failure = Some(error);
             }
             return;
+        }
+        #[cfg(test)]
+        if self.context.is_caster() {
+            CASTER_DRAW_COUNT.with(|draws| draws.set(draws.get() + 1));
         }
         let index = draw.pipeline;
         #[cfg(test)]

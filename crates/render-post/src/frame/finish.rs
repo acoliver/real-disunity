@@ -87,6 +87,12 @@ enum Work<'a> {
         destination: &'a wgpu::TexelCopyTextureInfoBase<wgpu::Texture>,
         size: wgpu::Extent3d,
     },
+    BufferToTexture {
+        source: &'a BufferRegion,
+        destination: &'a wgpu::TexelCopyTextureInfoBase<wgpu::Texture>,
+        layout: wgpu::TexelCopyBufferLayout,
+        size: wgpu::Extent3d,
+    },
     Compute(Compute<'a>),
     Prepared {
         label: &'static str,
@@ -113,6 +119,17 @@ impl<'a> Work<'a> {
             } => Self::TextureCopy {
                 source,
                 destination,
+                size: *size,
+            },
+            Staged::BufferToTexture {
+                source,
+                destination,
+                layout,
+                size,
+            } => Self::BufferToTexture {
+                source,
+                destination,
+                layout: *layout,
                 size: *size,
             },
             Staged::Dispatch {
@@ -169,6 +186,23 @@ fn record_boundary(
             super::prepare::borrowed(destination),
             size,
         ),
+        Work::BufferToTexture {
+            source,
+            destination,
+            mut layout,
+            size,
+        } => {
+            layout.offset = source.offset;
+            encoder.copy_buffer_to_texture(
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &source.buffer,
+                    layout,
+                },
+                super::prepare::borrowed(destination),
+                size,
+            );
+            retained.push(source.buffer.clone());
+        }
         Work::Prepared { label, commands } => prepared::record(encoder, label, commands)?,
         Work::Compute(_) => unreachable!("compute work stays in its pass"),
     }

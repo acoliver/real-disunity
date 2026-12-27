@@ -11,6 +11,11 @@ namespace Disunity.Native
     internal static unsafe partial class NativeBindings
     {
         /// <summary>
+        ///  Removes a compute buffer and frees its contents.
+        /// </summary>
+        [DllImport(__DllName, EntryPoint = "disunity_compute_buffer_destroy", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
+        internal static extern DisunityResult disunity_compute_buffer_destroy(ulong world, ulong buffer);
+        /// <summary>
         ///  # Safety
         ///  `output` is writable for one record.
         /// </summary>
@@ -735,13 +740,5 @@ namespace Disunity.Native
         /// </summary>
         [DllImport(__DllName, EntryPoint = "disunity_presentation_render_shadows", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
         internal static extern DisunityResult disunity_presentation_render_shadows(ulong world, uint* value);
-        /// <summary>
-        ///  Copies out the profile of the world's last prepare-from-base.
-        ///
-        ///  # Safety
-        ///  `output` is writable for one record.
-        /// </summary>
-        [DllImport(__DllName, EntryPoint = "disunity_presentation_prepare_profile", CallingConvention = CallingConvention.Cdecl, ExactSpelling = true)]
-        internal static extern DisunityResult disunity_presentation_prepare_profile(ulong world, DisunityPrepareProfile* output);
     }
 }

@@ -193,6 +193,7 @@ fn capture_remote_frame(
     use crate::RetainedCaptureOutcome;
     let generation = run.host().ready_generation();
     let request = run.host_mut().request_capture(generation).unwrap();
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
     assert!(run.frame_settled().unwrap());
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
@@ -269,12 +270,38 @@ fn accept_later_settings(
             .set_capacity(total + 64 * 1024 * 1024);
     });
     let accepted_effects = old_effects.with_mesh_alpha(true);
+    let previous_generation = run.host().ready_generation();
+    let (entered, wait_for_entry) = std::sync::mpsc::sync_channel(1);
+    let (release, wait_for_release) = std::sync::mpsc::sync_channel(1);
+    run.host_mut().preparation_hook = Some(Box::new(move || {
+        entered.send(()).unwrap();
+        wait_for_release
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("old frame did not draw while settings preparation was held");
+    }));
     run.host_mut()
         .apply(RetainedUpdate::Settings(Box::new(accepted_effects.clone())))
         .unwrap();
     let generation = run.host().accepted_generation();
+    wait_for_entry
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("settings preparation worker did not reach its hold");
+    assert_ne!(generation, previous_generation);
+    run.with_renderer(|renderer| renderer.drain()).unwrap();
     assert!(run.frame_settled().unwrap());
-    assert!(run.frame_settled().unwrap());
+    assert_eq!(run.host().ready_generation(), previous_generation);
+    release.send(()).unwrap();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while run.host().ready_generation() != generation {
+        run.with_renderer(|renderer| renderer.drain()).unwrap();
+        assert!(run.frame_settled().unwrap());
+        assert!(
+            std::time::Instant::now() < deadline,
+            "accepted settings generation {generation} did not become ready"
+        );
+        std::thread::yield_now();
+    }
     assert_eq!(run.host().ready_generation(), generation);
     let image = capture_remote_frame(run, events);
     assert_eq!((image.viewport.width, image.viewport.height), (64, 64));

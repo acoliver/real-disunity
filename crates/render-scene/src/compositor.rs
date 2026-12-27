@@ -133,6 +133,7 @@ pub use game::GameTargets;
 pub use game::GameTexture;
 pub use game::GameTextureDeclaration;
 pub use game::GameTextureLevel;
+pub use game::GameTextureRegion;
 pub use game::GameWindowDeclaration;
 pub use game::GameWindowRead;
 pub use game::GameWindowReadback;

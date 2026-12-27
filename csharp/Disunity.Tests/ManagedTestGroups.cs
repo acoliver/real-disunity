@@ -39,4 +39,15 @@ internal static class ManagedTestGroups
 
     [ManagedTest("render-object-roster", Library = LibraryUse.Before, Members = new string[] {"RenderObjectCallbackTests.Run"})]
     internal static void RenderObjectRoster() => RenderObjectCallbackTests.Run();
+
+    [ManagedTest("lifecycle-teardown", Library = LibraryUse.Before,
+        Members = new string[] {"UiDestroyLifecycleTests.Run", "ClipDestroyCanvasTests.Run", "CleanupDestroyCanvasTests.Run", "DestroyDisableOrderTests.Run", "UiTeardownRegistryTests.Run"})]
+    internal static void LifecycleTeardown()
+    {
+        UiDestroyLifecycleTests.Run();
+        ClipDestroyCanvasTests.Run();
+        CleanupDestroyCanvasTests.Run();
+        DestroyDisableOrderTests.Run();
+        UiTeardownRegistryTests.Run();
+    }
 }

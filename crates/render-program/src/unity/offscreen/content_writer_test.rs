@@ -83,7 +83,11 @@ fn a_masked_draw_takes_over_the_depth_it_writes_and_leaves_the_colour_writer() {
     attachment.load = AttachmentLoad::Load;
     attachment.before = Some(attachment.view.version() - 1);
     let depth = attachment.view.clone();
-    draws.push(depth_only_draw(&rig.device, color.format(), depth.format()));
+    std::sync::Arc::make_mut(draws).push(depth_only_draw(
+        &rig.device,
+        color.format(),
+        depth.format(),
+    ));
 
     let admitted = operations
         .into_pending()

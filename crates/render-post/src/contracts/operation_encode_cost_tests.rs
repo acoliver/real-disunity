@@ -19,8 +19,14 @@ fn plain(rig: &Rig, vertex: &BufferView) -> CheckedDraw {
 
 fn list(rig: &Rig, vertex: &BufferView, draws: Vec<CheckedDraw>) -> TypedOperation {
     let pass = rig.pass("encode cost");
-    let mut operation = TypedOperation::new(pass.id, TypedWork::Draws { pass, draws });
-    operation.buffers = reads(&[], &[vertex]);
+    let mut operation = TypedOperation::new(
+        pass.id,
+        TypedWork::Draws {
+            pass,
+            draws: draws.into(),
+        },
+    );
+    operation.buffers = reads(&[], &[vertex]).into();
     operation
 }
 
@@ -146,7 +152,7 @@ fn a_recorded_bundle_is_not_replayed_for_draws_that_changed() {
     let TypedWork::Draws { draws, .. } = &mut edited.work else {
         unreachable!();
     };
-    draws.push(plain(&rig, &vertex));
+    std::sync::Arc::make_mut(draws).push(plain(&rig, &vertex));
     let stats = encode(&rig, &edited);
     assert_eq!(stats.bundles_executed, 0);
     assert_eq!(stats.draws_recorded, 3);
@@ -155,7 +161,7 @@ fn a_recorded_bundle_is_not_replayed_for_draws_that_changed() {
     let TypedWork::Draws { draws, .. } = &mut restyled.work else {
         unreachable!();
     };
-    draws[1] = draws[1].clone().with_scissor([0, 0, 1, 1]);
+    std::sync::Arc::make_mut(draws)[1] = draws[1].clone().with_scissor([0, 0, 1, 1]);
     let stats = encode(&rig, &restyled);
     assert_eq!(stats.bundles_executed, 0);
     assert_eq!(stats.draws_recorded, 2);
@@ -168,7 +174,7 @@ fn with_extra_draw(rig: &Rig, vertex: &BufferView, operation: &TypedOperation) -
     let TypedWork::Draws { draws, .. } = &mut changed.work else {
         unreachable!();
     };
-    draws.push(plain(rig, vertex));
+    std::sync::Arc::make_mut(draws).push(plain(rig, vertex));
     changed
 }
 

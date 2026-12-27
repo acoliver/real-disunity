@@ -86,12 +86,13 @@ fn continuation_draw(
         raster.id,
         TypedWork::Draws {
             pass: raster,
-            draws: vec![mesh(device, fixture.geometry, bindings, false).unwrap()],
+            draws: vec![mesh(device, fixture.geometry, bindings, false).unwrap()].into(),
         },
     );
-    draw_op.buffers = fixture.declarations;
-    *draw_op.buffers.last_mut().unwrap() =
-        BufferUse::read(effective.clone(), BufferUseKind::Uniform);
+    draw_op.buffers = fixture.declarations.into();
+    *std::sync::Arc::make_mut(&mut draw_op.buffers)
+        .last_mut()
+        .unwrap() = BufferUse::read(effective.clone(), BufferUseKind::Uniform);
     (effective, draw_op, output)
 }
 

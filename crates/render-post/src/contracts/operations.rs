@@ -187,7 +187,7 @@ pub enum TypedWork {
     /// Checked provider packets share exactly one open render pass, in list order.
     Draws {
         pass: RasterPass,
-        draws: Vec<super::CheckedDraw>,
+        draws: std::sync::Arc<Vec<super::CheckedDraw>>,
     },
     /// A separately authored MSAA resolve boundary. The source remains valid.
     Resolve {
@@ -243,8 +243,8 @@ pub enum TypedWork {
 #[derive(Clone, Debug)]
 pub struct TypedOperation {
     pub id: RasterId,
-    pub textures: Vec<ResourceUse>,
-    pub buffers: Vec<BufferUse>,
+    pub textures: std::sync::Arc<Vec<ResourceUse>>,
+    pub buffers: std::sync::Arc<Vec<BufferUse>>,
     pub work: TypedWork,
     /// Bundles of the draw list, shared by clones. Draw work only.
     pub recording: super::DrawRecording,
@@ -253,8 +253,8 @@ impl TypedOperation {
     pub fn new(id: RasterId, work: TypedWork) -> Self {
         Self {
             id,
-            textures: Vec::new(),
-            buffers: Vec::new(),
+            textures: std::sync::Arc::new(Vec::new()),
+            buffers: std::sync::Arc::new(Vec::new()),
             work,
             recording: super::DrawRecording::default(),
         }
@@ -510,7 +510,7 @@ impl TypedOperation {
                         crate::entry_observation::draw(pass, context);
                     }),
                     None => {
-                        for draw in draws {
+                        for draw in draws.iter() {
                             draw.encode_witnessed(render);
                             #[cfg(feature = "test-support")]
                             crate::entry_observation::draw(pass, context);
@@ -651,7 +651,7 @@ fn resolve_pass(
             resolve: Some(destination.clone()),
         })],
         depth: None,
-        uses: Vec::new(),
+        uses: std::sync::Arc::new(Vec::new()),
         bindings: Vec::new(),
     }
 }

@@ -137,14 +137,20 @@ fn stencil_write(
             store: wgpu::StoreOp::Store,
             read_only: false,
         }),
-        uses: vec![],
+        uses: vec![].into(),
         bindings: vec![],
     };
     let draws = vec![
         write_stencil(1).with_scissor([0, 0, 4, 8]),
         write_stencil(2).with_scissor([4, 0, 4, 4]),
     ];
-    TypedOperation::new(first.id, TypedWork::Draws { pass: first, draws })
+    TypedOperation::new(
+        first.id,
+        TypedWork::Draws {
+            pass: first,
+            draws: draws.into(),
+        },
+    )
 }
 
 /// Pass two reads the stencil the first pass left, with the depth-stencil attachment read-only.
@@ -169,7 +175,7 @@ fn stencil_read_pass(
             store: wgpu::StoreOp::Store,
             read_only: true,
         }),
-        uses: vec![],
+        uses: vec![].into(),
         bindings: vec![],
     }
 }
@@ -294,10 +300,10 @@ fn scene(device: &wgpu::Device, samples: u32) -> Scene {
         second.id,
         TypedWork::Draws {
             pass: second,
-            draws,
+            draws: draws.into(),
         },
     );
-    reader.buffers = declarations;
+    reader.buffers = declarations.into();
     Scene {
         registry,
         operations: vec![write, reader],

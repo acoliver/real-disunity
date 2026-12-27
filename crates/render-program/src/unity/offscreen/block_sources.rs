@@ -4,7 +4,7 @@
 //! carry a content stamp, so a block that remembers the stamps of the layers it was last
 //! checked against accepts the same layers again without reading any member.
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::properties::{
     NameKey, PropertySet, PropertyValue, hash_name, lookup_keyed, same_reading,
@@ -14,6 +14,7 @@ use crate::unity::buffers::BufferLayout;
 #[cfg(test)]
 thread_local! {
     static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static KEY_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Members read through [`MemberKeys::readings`] on this thread, for tests of what a check reads.
@@ -22,12 +23,19 @@ pub(super) fn member_reads() -> usize {
     READS.with(std::cell::Cell::get)
 }
 
+#[cfg(test)]
+pub(super) fn member_key_builds() -> usize {
+    KEY_BUILDS.with(std::cell::Cell::get)
+}
+
 /// The names of a buffer's members (including struct members), each hashed once. A member whose
 /// name is an index has no name here and reads as missing.
 pub(super) struct MemberKeys(Vec<Option<(Box<str>, u64)>>);
 
 impl MemberKeys {
-    fn new(buffer: &BufferLayout) -> Self {
+    pub(super) fn new(buffer: &BufferLayout) -> Self {
+        #[cfg(test)]
+        KEY_BUILDS.with(|builds| builds.set(builds.get() + 1));
         let members = buffer
             .members
             .iter()
@@ -59,7 +67,7 @@ impl MemberKeys {
 
 /// The member readings a block was packed from.
 pub(super) struct Sources {
-    keys: MemberKeys,
+    keys: Arc<MemberKeys>,
     values: Vec<Option<PropertyValue>>,
     /// The stamp of each layer the readings were last found to hold for. A block is shared, and
     /// a check replaces the list as a whole, so no check sees a mix of two layer sets.
@@ -67,8 +75,12 @@ pub(super) struct Sources {
 }
 
 impl Sources {
+    #[cfg(test)]
     pub(super) fn capture(buffer: &BufferLayout, layers: &[&PropertySet]) -> Self {
-        let keys = MemberKeys::new(buffer);
+        Self::capture_keys(Arc::new(MemberKeys::new(buffer)), layers)
+    }
+
+    pub(super) fn capture_keys(keys: Arc<MemberKeys>, layers: &[&PropertySet]) -> Self {
         let values = keys
             .readings(layers)
             .map(Option::<&PropertyValue>::cloned)

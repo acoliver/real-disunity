@@ -1,13 +1,9 @@
-//! The global names one build's lists need to know about, computed once per pair of global
-//! states.
+//! The global names lists need to know about, computed once per pair of global states.
 //!
-//! A build compares each retained list against the globals it was built under. Exact equality
-//! usually fails, since every update's globals are a new state with a few values changed, and
-//! about seventy lists each walk every name they read to find whether that name is among the
-//! changed ones. The two global states of a build are the same pair for every list, so the walk
-//! happens once here instead: the names whose keyword membership, value bits, value presence,
-//! texture or stand-in, texel texture id, none texture membership or buffer differ between the
-//! pair, kept in separate small sets by kind. A list then tests its own names against those sets.
+//! Retained lists can hold global states from different builds. Each distinct current/held pair
+//! is diffed once per build, and each list tests its own names against the resulting sets. The
+//! sets separate keyword membership, value bits and presence, texture or stand-in, texel texture
+//! id, none-texture membership and buffer differences.
 
 use std::collections::BTreeSet;
 

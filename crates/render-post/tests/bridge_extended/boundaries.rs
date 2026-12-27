@@ -73,14 +73,12 @@ fn depth_snapshot(
     );
     let packet = draw(device, &shader, vec![group], 1);
     let mut raster = pass(name, output);
-    raster
-        .uses
-        .push(ResourceUse::read(source, UseKind::Sampled));
+    std::sync::Arc::make_mut(&mut raster.uses).push(ResourceUse::read(source, UseKind::Sampled));
     TypedOperation::new(
         raster.id,
         TypedWork::Draws {
             pass: raster,
-            draws: vec![packet],
+            draws: vec![packet].into(),
         },
     )
 }
@@ -108,7 +106,7 @@ fn boundary(
         raster.id,
         TypedWork::Draws {
             pass: raster,
-            draws: vec![provider(device, samples, second)],
+            draws: vec![provider(device, samples, second)].into(),
         },
     )];
     if samples == 1 {
@@ -119,15 +117,14 @@ fn boundary(
                 ["first color a", "first color b", "first color c"][index]
             };
             let mut raster = pass(name, output);
-            raster
-                .uses
+            std::sync::Arc::make_mut(&mut raster.uses)
                 .push(ResourceUse::read(color.clone(), UseKind::Sampled));
             let packet = CopyOutput::checked_draw(device, registry, color, 1).unwrap();
             ops.push(TypedOperation::new(
                 raster.id,
                 TypedWork::Draws {
                     pass: raster,
-                    draws: vec![packet],
+                    draws: vec![packet].into(),
                 },
             ));
         }
@@ -233,7 +230,7 @@ fn boundary_pass(
             store: wgpu::StoreOp::Store,
             read_only: false,
         }),
-        uses: vec![],
+        uses: vec![].into(),
         bindings: vec![],
     }
 }

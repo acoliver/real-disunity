@@ -313,7 +313,7 @@ pub(super) fn attachments_pass(
         id,
         colors,
         depth,
-        uses,
+        uses: uses.into(),
         bindings: Vec::new(),
     })
 }

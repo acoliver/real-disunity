@@ -49,8 +49,9 @@ def cli_command(log, last=1):
 REPLAY_FIELDS = ("eligible", "disabled", "missing_none", "missing_ordinary", "missing_sync",
                  "effects", "effects_imports", "effects_tracker", "effects_constants",
                  "stamp_list", "stamp_list_shape", "stamp_list_draws", "stamp_list_values",
-                 "stamp_globals", "stamp_state_names",
-                 "stamp_record", "stamp_draws", "stamp_world")
+                 "stamp_globals", "stamp_globals_reads", "stamp_globals_rest",
+                 "stamp_globals_no_plan", "stamp_globals_repack", "stamp_globals_effects",
+                 "global_diffs", "stamp_state_names", "stamp_record", "stamp_draws", "stamp_world")
 
 
 def plain_row(frame, total=0.1, dropped=0):

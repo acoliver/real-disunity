@@ -289,7 +289,7 @@ fn validate_draw_events(
     }
     events
         .into_iter()
-        .zip(draws)
+        .zip(draws.iter())
         .map(|((event_index, command), draw)| {
             (event_index == index && command.draw_identity == std::ptr::from_ref(draw).addr())
                 .then_some(command)

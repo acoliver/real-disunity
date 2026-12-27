@@ -27,7 +27,7 @@ fn negative_contracts() {
     check_packet_contracts(&device, &registry, &prefix, &suffix, owned);
     let mut undeclared = prefix.clone();
     if let TypedWork::Draws { pass, .. } = &mut undeclared[1].work {
-        pass.uses.clear();
+        std::sync::Arc::make_mut(&mut pass.uses).clear();
     }
     assert!(matches!(
         underlying(
@@ -47,12 +47,13 @@ fn negative_contracts() {
     let mut stale = suffix.clone();
     if let TypedWork::Draws { pass, .. } = &mut stale[0].work {
         let old = &pass.uses[0].view;
-        pass.uses[0] = worldrunner_render_post::contracts::ResourceUse::read(
-            registry
-                .view(old.allocation(), old.range().clone(), 0)
-                .unwrap(),
-            worldrunner_render_post::contracts::UseKind::Sampled,
-        );
+        std::sync::Arc::make_mut(&mut pass.uses)[0] =
+            worldrunner_render_post::contracts::ResourceUse::read(
+                registry
+                    .view(old.allocation(), old.range().clone(), 0)
+                    .unwrap(),
+                worldrunner_render_post::contracts::UseKind::Sampled,
+            );
     }
     assert!(
         registry
@@ -105,7 +106,7 @@ fn check_identity(
         id("read-only consumer target"),
         TypedWork::Draws {
             pass,
-            draws: vec![],
+            draws: vec![].into(),
         },
     );
     assert!(matches!(
@@ -148,7 +149,7 @@ fn check_packet_contracts(
     if let TypedWork::Draws { draws, .. } = &mut many[1].work {
         let stock = draws[0].clone();
         for _ in 0..8 {
-            draws.insert(0, stock.clone());
+            std::sync::Arc::make_mut(draws).insert(0, stock.clone());
         }
     }
     assert!(

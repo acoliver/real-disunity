@@ -280,7 +280,7 @@ fn declared_srgb_views_render_exact_cpu_derived_bytes_and_preserve_ids() {
                     id,
                     TypedWork::Draws {
                         pass: raster,
-                        draws: vec![draw(&device, SRGB, samples)],
+                        draws: vec![draw(&device, SRGB, samples)].into(),
                     },
                 )],
             )
@@ -364,7 +364,7 @@ fn pipeline_must_match_view_in_both_directions() {
                 id,
                 TypedWork::Draws {
                     pass: raster,
-                    draws: vec![draw(&device, pipeline_format, 1)],
+                    draws: vec![draw(&device, pipeline_format, 1)].into(),
                 },
             )],
         );

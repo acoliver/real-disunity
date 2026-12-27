@@ -11,6 +11,12 @@ mod operation_encode_cost_tests;
 #[path = "operation_lease_memo_tests.rs"]
 mod operation_lease_memo_tests;
 #[cfg(test)]
+#[path = "operation_list_sharing_tests.rs"]
+mod operation_list_sharing_tests;
+#[cfg(test)]
+#[path = "operation_shared_list_memo_tests.rs"]
+mod operation_shared_list_memo_tests;
+#[cfg(test)]
 #[path = "pass_state_tests.rs"]
 mod pass_state_tests;
 
@@ -332,7 +338,7 @@ impl ResourceRegistry {
                 id: operation.id,
                 colors: Vec::new(),
                 depth: None,
-                uses: Vec::new(),
+                uses: Vec::new().into(),
                 bindings: Vec::new(),
             };
             super::validation::validate_resolve(self, device, source, destination, &pass)?;
@@ -358,7 +364,7 @@ fn validate_packets(
             return Err(ContractError::Pipeline);
         }
         super::encode_stats::add(super::encode_stats::Count::DrawsValidated, draws.len());
-        for draw in draws {
+        for draw in draws.iter() {
             draw.validate(registry, pass, buffers)?;
         }
     }
@@ -525,7 +531,7 @@ fn validate_dynamic_limits(
     operation: &TypedOperation,
 ) -> Result<(), ContractError> {
     if let TypedWork::Draws { draws, .. } = &operation.work {
-        for draw in draws {
+        for draw in draws.iter() {
             super::layout_limits::validate(device, draw.bindings().iter())?;
         }
         return Ok(());

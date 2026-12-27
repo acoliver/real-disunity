@@ -257,7 +257,7 @@ impl<'a> Frame<'a> {
             id,
             colors,
             depth,
-            uses,
+            uses: uses.into(),
             bindings: Vec::new(),
         })
     }

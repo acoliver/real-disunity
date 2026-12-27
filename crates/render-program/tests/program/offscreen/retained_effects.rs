@@ -4,12 +4,17 @@
 
 use std::sync::Arc;
 
+use worldrunner_render_post::contracts::{AllocationKey, BufferUseKind, TypedWork};
 use worldrunner_render_program::ids::TextureId;
 use worldrunner_render_program::unity::offscreen::frame::OffscreenFrame;
-use worldrunner_render_program::unity::offscreen::{BuildMetrics, ReplayMetrics};
+use worldrunner_render_program::unity::offscreen::{
+    BuildMetrics, ConstantsUse, OffscreenOperations, ReplayMetrics,
+};
 
+use super::super::cold_equivalence_cases::{Operation, signature_of};
 use super::{
-    OTHER, Record, Rig, VIEW_TINT, alpha, item, lists_frame, noop, records, uploads, warmed, whole,
+    OTHER, PassSelector, PropertyLayer, Record, Rig, TARGET, VIEW_TINT, alpha, build_inspecting,
+    cleared, item, list, lists_frame, noop, records, uploads, warmed, whole,
 };
 
 fn replay_of(rig: &mut Rig, frame: &OffscreenFrame) -> ReplayMetrics {
@@ -111,4 +116,73 @@ fn lists_after_a_list_that_wrote_another_target_are_refused_by_the_tracker() {
     let mut cold = noop();
     lists_frame(&mut cold);
     assert_eq!(uploads(&mut rig, &frame), uploads(&mut cold, &frame));
+}
+
+/// What one build planned, replayed or not.
+#[derive(Debug, PartialEq, Eq)]
+struct Plan {
+    operations: Vec<Operation>,
+    constants: ConstantsUse,
+    draws: usize,
+    texture_lookups: Vec<String>,
+}
+
+/// The vertex buffers each draw pass reads.
+fn vertex_buffers(operations: &OffscreenOperations) -> Vec<Vec<AllocationKey>> {
+    operations
+        .operations()
+        .iter()
+        .filter(|operation| matches!(operation.work, TypedWork::Draws { .. }))
+        .map(|operation| {
+            operation
+                .buffers
+                .iter()
+                .filter(|usage| usage.kind == BufferUseKind::Vertex)
+                .map(|usage| usage.view.allocation())
+                .collect()
+        })
+        .collect()
+}
+
+/// A rig whose targets an earlier build cleared, and a frame of two lists that draw renderer 2
+/// alike, so that the second list reads the constants and the vertex buffer of the first.
+fn alike() -> (Rig, OffscreenFrame) {
+    let mut rig = noop();
+    let mut frame = lists_frame(&mut rig);
+    frame.records = cleared(Vec::new());
+    rig.build(&frame).unwrap();
+    let view = Arc::new(PropertyLayer::default());
+    let draw = |target| list(target, &view, vec![item(2, PassSelector::Index(1))]);
+    frame.records = cleared(vec![draw(TARGET), draw(OTHER)]);
+    (rig, frame)
+}
+
+/// Builds the frame, which must plan and replay these numbers of lists.
+fn plan(rig: &mut Rig, frame: &OffscreenFrame, lists: (u64, u64)) -> Plan {
+    let mut seen = None;
+    let outcome = build_inspecting(rig, frame, |operations| {
+        let vertices = vertex_buffers(operations);
+        assert_eq!(vertices.len(), 2);
+        assert!(vertices[0].iter().any(|key| vertices[1].contains(key)));
+        seen = Some(Plan {
+            operations: signature_of(operations),
+            constants: operations.constants_use(),
+            draws: operations.planned_draws(),
+            texture_lookups: operations.looked_up_textures().iter().cloned().collect(),
+        });
+    });
+    assert_eq!((outcome.built, outcome.replayed), lists, "{outcome:?}");
+    seen.unwrap()
+}
+
+#[test]
+fn replayed_list_effects_match_cold_operations_and_reported_counts() {
+    let (mut rig, frame) = alike();
+    plan(&mut rig, &frame, (2, 0));
+    let replayed = plan(&mut rig, &frame, (0, 2));
+    let (mut cold, cold_frame) = alike();
+    assert_eq!(replayed, plan(&mut cold, &cold_frame, (2, 0)));
+    assert!(replayed.constants.shared > 0, "{:?}", replayed.constants);
+    assert!(!replayed.texture_lookups.is_empty());
+    assert_eq!(replayed.draws, 2);
 }

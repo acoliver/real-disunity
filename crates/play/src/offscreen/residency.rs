@@ -72,6 +72,8 @@ pub(super) struct Residency {
     pub(super) evicted_meshes: Evicted,
     pub(super) evicted_textures: Evicted,
     pub(super) meshes: BTreeMap<u64, ResidentMesh>,
+    /// Changes to boxes returned by resident mesh lookups.
+    pub(super) box_changes: u64,
     /// Empty and malformed generations have no draw data and expire on their first unnamed frame.
     unusable_meshes: BTreeSet<u64>,
     pub(super) textures: BTreeMap<u64, Stored>,
@@ -88,6 +90,15 @@ impl Residency {
         bounds: Option<Bounds>,
         sub_meshes: Vec<u32>,
     ) {
+        let current = if stored.usable { bounds.as_ref() } else { None };
+        let old = self
+            .meshes
+            .get(&identity)
+            .and_then(|mesh| bounds_bits(mesh.bounds.as_ref()));
+        let changed = old != bounds_bits(current);
+        if changed {
+            self.box_changes = self.box_changes.saturating_add(1);
+        }
         let resident = if stored.usable {
             self.unusable_meshes.remove(&identity);
             ResidentMesh {
@@ -107,7 +118,13 @@ impl Residency {
     }
 
     pub(super) fn forget_mesh(&mut self, identity: u64) {
-        self.meshes.remove(&identity);
+        if self
+            .meshes
+            .remove(&identity)
+            .is_some_and(|mesh| mesh.bounds.is_some())
+        {
+            self.box_changes = self.box_changes.saturating_add(1);
+        }
         self.unusable_meshes.remove(&identity);
     }
 
@@ -120,10 +137,30 @@ impl Residency {
             .unusable_meshes
             .extract_if(.., |id| !named.contains(id))
         {
-            self.meshes.remove(&identity);
+            if self
+                .meshes
+                .remove(&identity)
+                .is_some_and(|mesh| mesh.bounds.is_some())
+            {
+                self.box_changes = self.box_changes.saturating_add(1);
+            }
             retire_id(identity);
         }
     }
+}
+
+pub(super) fn bounds_bits(bounds: Option<&Bounds>) -> Option<[u32; 6]> {
+    bounds.map(|bounds| {
+        [
+            bounds.min[0],
+            bounds.min[1],
+            bounds.min[2],
+            bounds.max[0],
+            bounds.max[1],
+            bounds.max[2],
+        ]
+        .map(f32::to_bits)
+    })
 }
 
 pub(super) struct FrameAssets<'a> {
@@ -203,6 +240,25 @@ impl<'a> MeshLookup<'a> {
             Self::Resident(assets) => Self::resident(assets, id)
                 .filter(|held| held.stored.usable)
                 .and_then(|held| held.bounds.as_ref()),
+        }
+    }
+
+    pub(super) fn box_changes(&self) -> Option<u64> {
+        match self {
+            Self::Supplied(_) => None,
+            Self::Resident(assets) => Some(assets.box_changes),
+        }
+    }
+
+    pub(super) fn bounds_bits(&self, id: u64) -> Option<[u32; 6]> {
+        match self {
+            Self::Supplied(available) => bounds_bits(available.bounds.get(&id)),
+            Self::Resident(assets) => {
+                let bounds = Self::resident(assets, id)
+                    .filter(|held| held.stored.usable)
+                    .and_then(|held| held.bounds.as_ref());
+                bounds_bits(bounds)
+            }
         }
     }
 

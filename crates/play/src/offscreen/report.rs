@@ -283,6 +283,7 @@ pub enum RetainedMiss {
     Usability,
     Materials,
     OverrideMaterial,
+    MeshBounds,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -294,9 +295,31 @@ pub struct RetainedMisses {
     pub usability: usize,
     pub materials: usize,
     pub override_material: usize,
+    pub mesh_bounds: usize,
 }
 
 impl RetainedMisses {
+    pub(crate) fn total(&self) -> usize {
+        let Self {
+            no_held,
+            context,
+            candidate_set,
+            candidate_revision,
+            usability,
+            materials,
+            override_material,
+            mesh_bounds,
+        } = self;
+        no_held
+            + context
+            + candidate_set
+            + candidate_revision
+            + usability
+            + materials
+            + override_material
+            + mesh_bounds
+    }
+
     pub(crate) fn add(&mut self, reason: RetainedMiss) {
         let count = match reason {
             RetainedMiss::NoHeldList => &mut self.no_held,
@@ -306,13 +329,14 @@ impl RetainedMisses {
             RetainedMiss::Usability => &mut self.usability,
             RetainedMiss::Materials => &mut self.materials,
             RetainedMiss::OverrideMaterial => &mut self.override_material,
+            RetainedMiss::MeshBounds => &mut self.mesh_bounds,
         };
         *count += 1;
     }
 
     pub(crate) fn counters(&self, hits: usize) -> String {
         format!(
-            "list_hits={} list_miss_no_held={} list_miss_context={} list_miss_candidate_set={} list_miss_candidate_revision={} list_miss_usability={} list_miss_materials={} list_miss_override_material={}",
+            "list_hits={} list_miss_no_held={} list_miss_context={} list_miss_candidate_set={} list_miss_candidate_revision={} list_miss_usability={} list_miss_materials={} list_miss_override_material={} list_miss_mesh_bounds={}",
             hits,
             self.no_held,
             self.context,
@@ -321,6 +345,7 @@ impl RetainedMisses {
             self.usability,
             self.materials,
             self.override_material,
+            self.mesh_bounds,
         )
     }
 }

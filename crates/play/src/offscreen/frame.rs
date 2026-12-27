@@ -46,9 +46,9 @@ mod kept;
 #[cfg(test)]
 mod light_tests;
 #[cfg(test)]
-mod list_retention_tests;
-#[cfg(test)]
 mod list_bounds_tests;
+#[cfg(test)]
+mod list_retention_tests;
 #[cfg(test)]
 mod material_tests;
 mod materials;

@@ -17,7 +17,7 @@ use crate::offscreen::tests::lists::{
 
 const RENDERERS: u8 = 4;
 
-fn listed() -> (
+pub(super) fn listed() -> (
     GraphicsSnapshot,
     worldrunner_world_simulation::graphics::MaterialId,
 ) {
@@ -123,6 +123,24 @@ fn assert_lists_match_cold(storage: &mut FrameStorage, current: &GraphicsSnapsho
     let lists = draw_lists(&adapted);
     assert_eq!(lists.len(), 1);
     assert_eq!(lists[0].draws.len(), usize::from(RENDERERS));
+}
+
+#[test]
+fn per_draw_signed_zero_change_rebuilds_list_equal_to_cold() {
+    let (current, _) = listed();
+    let mut storage = FrameStorage::default();
+    let first = adapt_with(&current, &mut storage);
+    let held = draw_lists(&first)[0].clone();
+    storage.recycle(first.frame, first.placements);
+    let mut changed = current.clone();
+    change_renderer(&mut changed, 0, |view| view.local_to_world[1] = -0.0);
+    let next = adapt_with(&changed, &mut storage);
+    let current_draw = &draw_lists(&next)[0].draws[0];
+    assert_eq!(held.draws[0].per_draw, current_draw.per_draw);
+    assert!(!held.draws[0].per_draw.same_bits(&current_draw.per_draw));
+    assert!(!Arc::ptr_eq(&held, &draw_lists(&next)[0]));
+    let cold = adapt_with(&changed, &mut FrameStorage::uncached());
+    assert_eq!(super::canonical(&next.frame), super::canonical(&cold.frame));
 }
 
 #[test]
@@ -290,6 +308,35 @@ fn camera_planes_changed_returns_new_list_equal_to_cold() {
     });
     assert_eq!(second.report.lists.kept, 2);
     storage.recycle(second.frame, second.placements);
+    let moved = adapt_with_available(&current, &mut storage, |available| {
+        for number in 0..3 {
+            available.bounds.insert(
+                MESH + number,
+                Bounds {
+                    min: [-30.0; 3],
+                    max: [-20.0; 3],
+                },
+            );
+        }
+    });
+    let cold = adapt_with_available(&current, &mut FrameStorage::uncached(), |available| {
+        for number in 0..3 {
+            available.bounds.insert(
+                MESH + number,
+                Bounds {
+                    min: [-30.0; 3],
+                    max: [-20.0; 3],
+                },
+            );
+        }
+    });
+    assert_eq!(
+        super::canonical(&moved.frame),
+        super::canonical(&cold.frame)
+    );
+    assert_eq!(moved.report.lists.kept, 0);
+    assert_eq!(moved.report.lists.retained_misses.context, 1);
+    storage.recycle(moved.frame, moved.placements);
 }
 
 #[test]
@@ -829,21 +876,6 @@ fn renderer_rejected_by_one_list_does_not_depend_on_another_lists_mapping() {
     assert!(meshes(&first, &first_lists[0]).is_empty());
     assert_eq!(meshes(&first, &held).len(), usize::from(RENDERERS - 1));
     storage.recycle(first.frame, first.placements);
-    #[test]
-    fn per_draw_signed_zero_change_rebuilds_list_equal_to_cold() {
-        let (current, _) = listed();
-        let mut storage = FrameStorage::default();
-        let first = adapt_with(&current, &mut storage);
-        let held = draw_lists(&first)[0].clone();
-        storage.recycle(first.frame, first.placements);
-        let mut changed = current.clone();
-        change_renderer(&mut changed, 0, |view| view.local_to_world[1] = -0.0);
-        let next = adapt_with(&changed, &mut storage);
-        assert!(!Arc::ptr_eq(&held, &draw_lists(&next)[0]));
-        let cold = adapt_with(&changed, &mut FrameStorage::uncached());
-        assert_eq!(super::canonical(&next.frame), super::canonical(&cold.frame));
-    }
-
     let second = adapt_with(&filtered, &mut storage);
     assert!(Arc::ptr_eq(&held, &draw_lists(&second)[1]));
     let cold = adapt_with(&filtered, &mut FrameStorage::uncached());
@@ -862,25 +894,9 @@ fn retained_list_counts_account_for_every_result() {
     let second = adapt_with(&current, &mut storage);
     assert_eq!(second.report.lists.created, 1);
     assert_eq!(second.report.lists.retained_hits, 1);
+    assert_eq!(second.report.lists.retained_misses.total(), 0);
     assert_eq!(
-        second.report.lists.retained_misses.no_held
-            + second.report.lists.retained_misses.context
-            + second.report.lists.retained_misses.candidate_set
-            + second.report.lists.retained_misses.candidate_revision
-            + second.report.lists.retained_misses.usability
-            + second.report.lists.retained_misses.materials
-            + second.report.lists.retained_misses.override_material,
-        0
-    );
-    assert_eq!(
-        second.report.lists.retained_hits
-            + second.report.lists.retained_misses.no_held
-            + second.report.lists.retained_misses.context
-            + second.report.lists.retained_misses.candidate_set
-            + second.report.lists.retained_misses.candidate_revision
-            + second.report.lists.retained_misses.usability
-            + second.report.lists.retained_misses.materials
-            + second.report.lists.retained_misses.override_material,
+        second.report.lists.retained_hits + second.report.lists.retained_misses.total(),
         second.report.lists.created
     );
     storage.recycle(second.frame, second.placements);

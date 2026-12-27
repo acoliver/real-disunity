@@ -8,9 +8,15 @@ use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
 use super::super::bounds::Bounds;
 use super::super::tests::support::{snapshot, world};
 use super::{Adapted, FrameStorage, Settings, adapt_retained};
-use crate::offscreen::tests::lists::{FORWARD, MESH, draw, drawing, placed, scene, shaders, with_modes};
+use crate::offscreen::tests::lists::{
+    FORWARD, MESH, draw, drawing, placed, scene, shaders, with_modes,
+};
 
-fn adapt(current: &GraphicsSnapshot, storage: &mut FrameStorage, bounds: &[(u64, Bounds)]) -> Adapted {
+fn adapt(
+    current: &GraphicsSnapshot,
+    storage: &mut FrameStorage,
+    bounds: &[(u64, Bounds)],
+) -> Adapted {
     let mut available = with_modes(current);
     for (id, bounds) in bounds {
         available.bounds.insert(*id, *bounds);
@@ -33,12 +39,17 @@ fn box_at(x: f32) -> Bounds {
 }
 
 fn list(adapted: &Adapted) -> Arc<worldrunner_render_program::unity::offscreen::frame::DrawList> {
-    adapted.frame.records.iter().find_map(|record| match record {
-        worldrunner_render_program::unity::offscreen::frame::Record::Draws(list) => {
-            Some(Arc::clone(list))
-        }
-        _ => None,
-    }).unwrap()
+    adapted
+        .frame
+        .records
+        .iter()
+        .find_map(|record| match record {
+            worldrunner_render_program::unity::offscreen::frame::Record::Draws(list) => {
+                Some(Arc::clone(list))
+            }
+            _ => None,
+        })
+        .unwrap()
 }
 
 fn frame(planes: Vec<[f32; 4]>) -> GraphicsSnapshot {
@@ -59,7 +70,10 @@ fn frame(planes: Vec<[f32; 4]>) -> GraphicsSnapshot {
 
 fn cold_equal(adapted: &Adapted, current: &GraphicsSnapshot, bounds: &[(u64, Bounds)]) {
     let cold = adapt(current, &mut FrameStorage::uncached(), bounds);
-    assert_eq!(super::canonical(&adapted.frame), super::canonical(&cold.frame));
+    assert_eq!(
+        super::canonical(&adapted.frame),
+        super::canonical(&cold.frame)
+    );
 }
 
 #[test]
@@ -98,8 +112,16 @@ fn changed_box_same_plane_sides_recomputes_cull_and_reuses_camera_list() {
 #[test]
 fn unused_mesh_box_change_keeps_cull_and_list_hits() {
     let current = frame(vec![]);
-    let old = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0)), (MESH + 99, box_at(0.0))];
-    let changed = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0)), (MESH + 99, box_at(99.0))];
+    let old = [
+        (MESH, box_at(0.0)),
+        (MESH + 1, box_at(1.0)),
+        (MESH + 99, box_at(0.0)),
+    ];
+    let changed = [
+        (MESH, box_at(0.0)),
+        (MESH + 1, box_at(1.0)),
+        (MESH + 99, box_at(99.0)),
+    ];
     let mut storage = FrameStorage::default();
     let first = adapt(&current, &mut storage, &old);
     let held = list(&first);

@@ -55,8 +55,8 @@ pub(in crate::offscreen) struct FrameStorage {
     previous_retained_list_count: usize,
     pub(crate) retained_culls: FxHashMap<u64, RetainedCull>,
     pub(crate) current_cull_ids: FxHashSet<u64>,
-    previous_cull_ids: FxHashSet<u64>,
     pub(crate) next_revision: u64,
+    previous_cull_ids: FxHashSet<u64>,
 }
 
 /// The inputs a retained list resolution was made from, and the list it made.
@@ -92,6 +92,7 @@ pub(crate) struct RetainedCandidate {
     pub(crate) usable: Option<bool>,
     /// The candidate's range in `RetainedList::materials`.
     pub(crate) materials: Range<usize>,
+    pub(crate) mesh_bounds: Option<[u32; 6]>,
 }
 
 /// The report counts one resolution produced.
@@ -115,6 +116,8 @@ pub(crate) struct RetainedCull {
     pub(crate) culled: Arc<super::super::script::Culled>,
     pub(crate) kept: usize,
     pub(crate) out_by_planes: usize,
+    pub(crate) box_changes: Option<u64>,
+    pub(crate) mesh_bounds: Vec<Option<[u32; 6]>>,
 }
 
 /// What taking the renderer cache did, for the report.

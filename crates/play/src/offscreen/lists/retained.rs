@@ -57,10 +57,35 @@ impl Mapper<'_> {
         {
             return false;
         }
+        if !planes.is_empty() && !self.cull_bounds_match(held, candidate_inputs) {
+            return false;
+        }
         self.storage.current_cull_ids.insert(id);
         let report = &mut self.report.lists;
         report.culls += 1;
         report.kept += held.kept;
+        fn cull_bounds_match(
+            &self,
+            held: &super::super::frame::storage::RetainedCull,
+            candidates: &[(usize, Option<u64>)],
+        ) -> bool {
+            if held.box_changes.is_some() && held.box_changes == self.meshes.box_changes() {
+                return true;
+            }
+            held.mesh_bounds.len() == candidates.len()
+                && held
+                    .mesh_bounds
+                    .iter()
+                    .zip(candidates)
+                    .all(|(bounds, (index, _))| {
+                        let view = &self.snapshot.renderers[*index];
+                        self.available
+                            .mesh_identity(view)
+                            .and_then(|mesh| self.meshes.bounds_bits(mesh))
+                            == *bounds
+                    })
+        }
+
         report.out_by_planes += held.out_by_planes;
         self.script.culls.insert(id, Arc::clone(&held.culled));
         self.script.cull_masks.insert(id, mask);
@@ -186,6 +211,11 @@ impl Mapper<'_> {
         }
         let mut expected = candidate_indices(&held.culled, desc);
         for candidate in &held.candidates {
+            if matches!(desc, RendererListDesc::Shadow { .. })
+                && self.renderer_bounds_bits(candidate.index) != candidate.mesh_bounds
+            {
+                return Err(RetainedMiss::MeshBounds);
+            }
             let Some(index) = expected.next() else {
                 return Err(RetainedMiss::CandidateSet);
             };
@@ -220,6 +250,13 @@ impl Mapper<'_> {
     ) -> bool {
         let view = &self.snapshot.renderers[index];
         let mut held = held_materials.iter();
+        fn renderer_bounds_bits(&self, index: usize) -> Option<[u32; 6]> {
+            let view = &self.snapshot.renderers[index];
+            self.available
+                .mesh_identity(view)
+                .and_then(|mesh| self.meshes.bounds_bits(mesh))
+        }
+
         for material in view.materials.iter().flatten() {
             let Some((id, generation, shader_revision)) = held.next() else {
                 return false;
@@ -333,6 +370,9 @@ impl Mapper<'_> {
                     revision: self.snapshot.renderer_revisions.get(index).copied(),
                     usable: self.list_resolution.get(index).copied().flatten(),
                     materials: start..materials.len(),
+                    mesh_bounds: matches!(desc, RendererListDesc::Shadow { .. })
+                        .then(|| self.renderer_bounds_bits(index))
+                        .flatten(),
                 }
             })
             .collect();

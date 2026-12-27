@@ -190,6 +190,7 @@ impl<'a> Mapper<'a> {
         if self.reuse_cull((record, id, mask), planes, &candidate_inputs) {
             return;
         }
+        let mesh_bounds = self.cull_mesh_bounds(candidates, planes);
         let mut by_planes = 0;
         let mut culled = Culled::default();
         for &index in candidates {
@@ -229,8 +230,29 @@ impl<'a> Mapper<'a> {
                 culled,
                 kept,
                 out_by_planes: by_planes,
+                box_changes: self.meshes.box_changes(),
+                mesh_bounds,
             },
         );
+        fn cull_mesh_bounds(
+            &self,
+            candidates: &[u32],
+            planes: &[[f32; 4]],
+        ) -> Vec<Option<[u32; 6]>> {
+            candidates
+                .iter()
+                .map(|&index| {
+                    if planes.is_empty() {
+                        return None;
+                    }
+                    let view = &self.snapshot.renderers[index as usize];
+                    self.available
+                        .mesh_identity(view)
+                        .and_then(|mesh| self.meshes.bounds_bits(mesh))
+                })
+                .collect()
+        }
+
         let culled = Arc::clone(&self.storage.retained_culls[&id].culled);
         self.script.culls.insert(id, culled);
         self.script.cull_masks.insert(id, mask);

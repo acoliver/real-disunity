@@ -23,10 +23,10 @@ fn nonindexed_vertex_stream_checks_ranges_alignment_and_instances() {
         raster.id,
         TypedWork::Draws {
             pass: raster,
-            draws: vec![packet],
+            draws: vec![packet].into(),
         },
     );
-    op.buffers = fixture.declarations;
+    op.buffers = fixture.declarations.into();
     execute(&device, &authority, &registry, &[op]);
     assert_eq!(read(&device, &authority, &output), [255, 0, 0, 255]);
     let mut invalid = fixture.geometry.clone();
@@ -88,10 +88,10 @@ fn actual_vertex_stream_participates_in_whole_buffer_storage_hazards() {
         raster.id,
         TypedWork::Draws {
             pass: raster,
-            draws: vec![packet],
+            draws: vec![packet].into(),
         },
     );
-    op.buffers = fixture.declarations;
+    op.buffers = fixture.declarations.into();
     op.buffers
         .push(BufferUse::write(storage, BufferUseKind::Storage));
     assert!(

@@ -25,7 +25,7 @@ fn external_owner_rejects_expired_exports_and_tracks_prepared_and_submitted_use(
         raster.id,
         TypedWork::Draws {
             pass: raster,
-            draws: vec![],
+            draws: vec![].into(),
         },
     );
     let plan = registry
@@ -86,7 +86,7 @@ fn dropping_external_owner_invalidates_prepared_work_before_submission() {
                 raster.id,
                 TypedWork::Draws {
                     pass: raster,
-                    draws: vec![],
+                    draws: vec![].into(),
                 },
             )],
         )

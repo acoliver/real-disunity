@@ -82,8 +82,7 @@ fn producer(
             workgroups: [2, 2, 1],
         },
     );
-    operation
-        .textures
+    std::sync::Arc::make_mut(&mut operation.textures)
         .push(ResourceUse::write(view, UseKind::Storage));
     operation
 }

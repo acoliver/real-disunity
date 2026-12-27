@@ -112,8 +112,7 @@ fn declared(
         BufferUse::read(scene.indices.clone(), BufferUseKind::Index),
     ]
     .into();
-    operation
-        .buffers
+    std::sync::Arc::make_mut(&mut operation.buffers)
         .extend(indirect.map(|view| BufferUse::read(view, BufferUseKind::Indirect)));
     operation
 }

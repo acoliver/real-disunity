@@ -163,10 +163,16 @@ fn recipe(
             init.id,
             TypedWork::Draws {
                 pass: init,
-                draws: vec![],
+                draws: vec![].into(),
             },
         ),
-        TypedOperation::new(mixed.id, TypedWork::Draws { pass: mixed, draws }),
+        TypedOperation::new(
+            mixed.id,
+            TypedWork::Draws {
+                pass: mixed,
+                draws: draws.into(),
+            },
+        ),
         TypedOperation::new(
             id("explicit resolve"),
             TypedWork::Resolve {
@@ -181,7 +187,7 @@ fn recipe(
         initialize.id,
         TypedWork::Draws {
             pass: initialize,
-            draws: vec![],
+            draws: vec![].into(),
         },
     ));
     let mut consumer_pass = pass("consumer exported target", target.clone(), None);
@@ -193,7 +199,7 @@ fn recipe(
         consumer_pass.id,
         TypedWork::Draws {
             pass: consumer_pass,
-            draws: vec![copy],
+            draws: vec![copy].into(),
         },
     )];
     Ok((prefix, suffix, target.allocation()))

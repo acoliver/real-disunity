@@ -75,8 +75,9 @@ fn actual_disjoint_bindings_reject_incompatible_whole_buffer_usages() {
     ] {
         let mut operation = operation(&device, &registry, key, first);
         // Read declarations use version 1; writable storage must publish version 2.
-        operation.buffers[1].before = Some(1);
-        operation.buffers[1].view = registry.buffer_view(key, 256..272, 2).unwrap();
+        std::sync::Arc::make_mut(&mut operation.buffers)[1].before = Some(1);
+        std::sync::Arc::make_mut(&mut operation.buffers)[1].view =
+            registry.buffer_view(key, 256..272, 2).unwrap();
         if let TypedWork::Compute { bindings, .. } = &mut operation.work {
             bindings[1].1 = CheckedBindings::build_with_buffers(
                 &device,

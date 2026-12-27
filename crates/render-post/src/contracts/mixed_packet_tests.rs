@@ -189,7 +189,7 @@ fn a_mixed_recording_reorders_to_full_validation_when_draws_are_reordered() {
     let TypedWork::Draws { draws, .. } = &mut operation.work else {
         unreachable!()
     };
-    draws.swap(0, 1);
+    std::sync::Arc::make_mut(&mut draws).swap(0, 1);
     let (result, stats) = admit(&rig, vec![operation.clone()]);
     result.unwrap();
     assert_eq!(
@@ -226,10 +226,10 @@ fn a_mixed_recording_reorders_to_full_validation_when_a_draw_is_rebound() {
     let TypedWork::Draws { draws, .. } = &mut operation.work else {
         unreachable!()
     };
-    draws[0] = draws[0]
+    std::sync::Arc::make_mut(&mut draws)[0] = draws[0]
         .rebind(vec![other.bindings.clone()], geometry(vertex.clone()))
         .unwrap();
-    draws[2] = draws[2]
+    std::sync::Arc::make_mut(&mut draws)[2] = draws[2]
         .rebind(vec![other.bindings.clone()], geometry(vertex.clone()))
         .unwrap();
     operation.buffers = reads(&[&other.view, &second], &[&vertex]).into();

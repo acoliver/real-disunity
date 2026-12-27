@@ -28,7 +28,10 @@ pub(super) fn admit_in(
     (result, encode_stats::take())
 }
 
-fn admit(rig: &Rig, operations: Vec<TypedOperation>) -> (Result<(), ContractError>, EncodeStats) {
+pub(super) fn admit(
+    rig: &Rig,
+    operations: Vec<TypedOperation>,
+) -> (Result<(), ContractError>, EncodeStats) {
     admit_in(&rig.registry, &rig.device, operations)
 }
 
@@ -409,7 +412,7 @@ fn a_reused_operation_rechecks_a_draw_whose_pass_state_changed() {
     let TypedWork::Draws { draws, .. } = &mut operation.work else {
         unreachable!()
     };
-    draws[0] = draws[0].clone().with_scissor([0, 0, 2, 2]);
+    std::sync::Arc::make_mut(draws)[0] = draws[0].clone().with_scissor([0, 0, 2, 2]);
     let (result, stats) = admit(&rig, vec![operation.clone()]);
     result.unwrap();
     assert_eq!(stats.operations_validated, 1, "pass state is packet-local");
@@ -547,7 +550,7 @@ fn a_reused_operation_rechecks_a_draw_when_only_its_binding_changes() {
     let TypedWork::Draws { draws, .. } = &mut changed.work else {
         unreachable!()
     };
-    draws[0] = rig
+    std::sync::Arc::make_mut(draws)[0] = rig
         .draw("fs", vec![other.bindings.clone()], geometry(vertex.clone()))
         .unwrap();
     let (result, stats) = admit(&rig, vec![changed]);
@@ -573,7 +576,7 @@ fn a_reused_operation_rechecks_a_draw_whose_uniform_backing_changed() {
     let TypedWork::Draws { draws, .. } = &mut changed.work else {
         unreachable!()
     };
-    draws[0] = rig
+    std::sync::Arc::make_mut(draws)[0] = rig
         .draw("fs", vec![other.bindings.clone()], geometry(vertex.clone()))
         .unwrap();
     changed.buffers = reads(&[&other.view], &[&vertex]).into();

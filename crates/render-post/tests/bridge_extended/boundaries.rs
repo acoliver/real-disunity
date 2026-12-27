@@ -80,7 +80,7 @@ fn depth_snapshot(
         raster.id,
         TypedWork::Draws {
             pass: raster,
-            draws: vec![packet],
+            draws: vec![packet].into(),
         },
     )
 }
@@ -108,7 +108,7 @@ fn boundary(
         raster.id,
         TypedWork::Draws {
             pass: raster,
-            draws: vec![provider(device, samples, second)],
+            draws: vec![provider(device, samples, second)].into(),
         },
     )];
     if samples == 1 {
@@ -127,7 +127,7 @@ fn boundary(
                 raster.id,
                 TypedWork::Draws {
                     pass: raster,
-                    draws: vec![packet],
+                    draws: vec![packet].into(),
                 },
             ));
         }

@@ -41,14 +41,14 @@ fn checked_material_and_comparison_samplers_render() {
                     init.id,
                     TypedWork::Draws {
                         pass: init,
-                        draws: vec![],
+                        draws: vec![].into(),
                     },
                 ),
                 TypedOperation::new(
                     raster.id,
                     TypedWork::Draws {
                         pass: raster,
-                        draws: vec![packet],
+                        draws: vec![packet].into(),
                     },
                 ),
             ],

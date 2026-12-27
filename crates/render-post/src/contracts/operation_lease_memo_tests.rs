@@ -166,8 +166,7 @@ fn scenario_owning<T: Send + 'static>(
         sampled_r0
     };
     let mut pass = rig.pass("lease memo");
-    pass.uses
-        .push(ResourceUse::read(declared, UseKind::Sampled));
+    std::sync::Arc::make_mut(&mut pass.uses).push(ResourceUse::read(declared, UseKind::Sampled));
     let mut operation = TypedOperation::new(
         pass.id,
         TypedWork::Draws {

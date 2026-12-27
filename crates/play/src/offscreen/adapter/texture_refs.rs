@@ -1,10 +1,11 @@
 //! The texture identities that the slow-changing sections of a snapshot name.
 //!
-//! The materials, renderers, global state and environment of consecutive snapshots are usually
-//! the same shared sections, because the world copies a section only when it edits it. Walking
-//! them names every texture of every material and of every renderer's property blocks, which is
-//! the largest part of the per-frame reference scan in a scene with tens of thousands of
-//! renderers, so the result is kept for as long as the sections are the same ones.
+//! The materials, renderer content revisions, global state and environment of consecutive
+//! snapshots are usually the same shared sections, because the world copies a section only when
+//! it edits that content. Walking them names every texture of every material and of every
+//! renderer's property blocks, which is the largest part of the per-frame reference scan in a
+//! scene with tens of thousands of renderers, so the result is kept for as long as the sections
+//! are the same ones.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -26,7 +27,7 @@ pub(super) struct SectionNames {
 /// by a later section cannot pass for it in the pointer comparison.
 struct Sections {
     materials: SharedSection<BTreeMap<MaterialId, Arc<WorldMaterial>>>,
-    renderers: SharedSection<Vec<RendererView>>,
+    renderer_content_revisions: SharedSection<Vec<u64>>,
     global: SharedSection<Option<GlobalShaderState>>,
     environment: SharedSection<Environment>,
 }
@@ -35,7 +36,7 @@ impl Sections {
     fn of(snapshot: &GraphicsSnapshot) -> Self {
         Self {
             materials: snapshot.materials.clone(),
-            renderers: snapshot.renderers.clone(),
+            renderer_content_revisions: snapshot.renderer_content_revisions.clone(),
             global: snapshot.global.clone(),
             environment: snapshot.environment.clone(),
         }
@@ -43,7 +44,9 @@ impl Sections {
 
     fn are_those_of(&self, snapshot: &GraphicsSnapshot) -> bool {
         self.materials.ptr_eq(&snapshot.materials)
-            && self.renderers.ptr_eq(&snapshot.renderers)
+            && self
+                .renderer_content_revisions
+                .ptr_eq(&snapshot.renderer_content_revisions)
             && self.global.ptr_eq(&snapshot.global)
             && self.environment.ptr_eq(&snapshot.environment)
     }

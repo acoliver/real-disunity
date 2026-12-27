@@ -384,6 +384,27 @@ impl OffscreenState {
         finished
     }
 
+    /// Imports each mesh buffer with an unsubmitted write as mutable, before any list reads it.
+    fn import_pending_meshes(
+        &mut self,
+        runtime: &ProgramRuntime,
+        storage: &mut AssemblyStorage<'_>,
+    ) -> Result<(), OffscreenError> {
+        for (buffer, write) in self.meshes.pending_writes() {
+            let gpu_buffer = runtime.gpu_buffer(buffer)?;
+            let key = storage.tracker.import_buffer(
+                &gpu_buffer,
+                worldrunner_render_post::contracts::ResourceLifetime::PersistentMutable,
+                None,
+            )?;
+            storage
+                .shares
+                .push(runtime.store.buffer_reservation(buffer)?);
+            storage.mesh_uploads.push((key, write));
+        }
+        Ok(())
+    }
+
     fn plan_assembly<'a>(
         &mut self,
         runtime: &mut ProgramRuntime,
@@ -415,18 +436,7 @@ impl OffscreenState {
             mesh_uploads: Vec::new(),
             lists: ListBuild::for_frame(attempt.mode, attempt.offer, frame),
         };
-        for (buffer, write) in self.meshes.pending_writes() {
-            let gpu_buffer = runtime.gpu_buffer(buffer)?;
-            let key = storage.tracker.import_buffer(
-                &gpu_buffer,
-                worldrunner_render_post::contracts::ResourceLifetime::PersistentMutable,
-                None,
-            )?;
-            storage
-                .shares
-                .push(runtime.store.buffer_reservation(buffer)?);
-            storage.mesh_uploads.push((key, write));
-        }
+        self.import_pending_meshes(runtime, &mut storage)?;
         let records = self.plan_records(
             runtime,
             frame,

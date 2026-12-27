@@ -115,9 +115,7 @@ fn draw_operation_admission_allocations_stay_flat() {
                 let mut pass = rig.pass("probe");
                 pass.id = RasterId::new(StageId::new("probe", 0), i);
                 if i > 0 {
-                    let color = pass.colors[0]
-                        .as_mut()
-                        .unwrap();
+                    let color = pass.colors[0].as_mut().unwrap();
                     color.view = rig
                         .registry
                         .view(

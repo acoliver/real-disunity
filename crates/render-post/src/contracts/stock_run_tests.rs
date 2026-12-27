@@ -101,10 +101,7 @@ fn a_read_of_a_version_the_run_did_not_write_is_refused_as_the_walk_refuses_it()
     let TypedWork::Draws { pass, .. } = &mut operations[2].work else {
         panic!("chained operations draw");
     };
-    pass.colors[0]
-        .as_mut()
-        .unwrap()
-        .before = Some(7);
+    pass.colors[0].as_mut().unwrap().before = Some(7);
     let packet = unadmitted(&rig.device, operations);
     let refused = assert_same_as_walk(&rig, &packet).unwrap_err();
     assert!(refused.contains("Producer"), "{refused}");

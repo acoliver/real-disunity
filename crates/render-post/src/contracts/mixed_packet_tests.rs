@@ -102,9 +102,7 @@ fn a_mixed_recording_still_refuses_when_an_old_version_is_replayed() {
     let TypedWork::Draws { pass, .. } = &mut operation.work else {
         unreachable!()
     };
-    let color = pass.colors[0]
-        .as_mut()
-        .unwrap();
+    let color = pass.colors[0].as_mut().unwrap();
     color.before = Some(1);
     color.load = AttachmentLoad::Load;
     let (result, stats) = admit(&rig, vec![operation]);

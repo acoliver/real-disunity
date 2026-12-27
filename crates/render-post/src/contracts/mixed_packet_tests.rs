@@ -253,13 +253,13 @@ fn a_wide_replayed_list_checks_each_distinct_packet_once_then_reuses_all_of_them
     let draws = draws_of(&mut operation);
     let first = draws[0].clone();
     for _ in 1..32 {
-        std::sync::Arc::make_mut(draws).push(
+        draws.push(
             first
                 .rebind(first.bindings().to_vec(), geometry(vertex.clone()))
                 .unwrap(),
         );
     }
-    std::sync::Arc::make_mut(draws).extend_from_within(..);
+    draws.extend_from_within(..);
     settle(&rig, std::slice::from_ref(&operation));
     for expected in [(32, 0), (0, 32), (0, 32)] {
         let (result, stats) = admit(&rig, vec![operation.clone()]);

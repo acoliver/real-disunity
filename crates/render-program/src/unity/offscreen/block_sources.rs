@@ -75,6 +75,7 @@ pub(super) struct Sources {
 }
 
 impl Sources {
+    #[cfg(test)]
     pub(super) fn capture(buffer: &BufferLayout, layers: &[&PropertySet]) -> Self {
         Self::capture_keys(Arc::new(MemberKeys::new(buffer)), layers)
     }

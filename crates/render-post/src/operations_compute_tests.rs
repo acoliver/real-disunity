@@ -122,7 +122,7 @@ fn compute(device: &wgpu::Device, f: &Fixture, version: u32) -> TypedOperation {
             version - 1,
             BufferUseKind::Storage,
         ),
-    ];
+    ].into();
     operation
 }
 #[test]

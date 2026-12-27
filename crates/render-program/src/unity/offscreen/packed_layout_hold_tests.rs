@@ -46,9 +46,7 @@ fn neutral_layout_is_held_per_min_len_without_replacing_the_first_layout() {
 
 #[test]
 fn a_refused_layout_is_rebuilt_and_reports_the_same_error() {
-    #[test]
-    fn member_keys_are_built_once_and_shared_by_two_packs() {
-        let block = slot();
+    let block = slot();
         let buffer = layout(16);
         let before = member_key_builds();
         let first = block
@@ -67,4 +65,17 @@ fn a_refused_layout_is_rebuilt_and_reports_the_same_error() {
     let second = block.neutral(&invalid, 0).unwrap_err();
     assert_eq!(first, second);
     assert!(block.neutral.lock().unwrap().is_none());
+}
+
+
+#[test]
+fn member_keys_are_built_once_and_shared_by_two_packs() {
+    let block = slot();
+    let buffer = layout(16);
+    let before = member_key_builds();
+    let first = block.keys.get_or_init(|| Arc::new(MemberKeys::new(&buffer))).clone();
+    let second = block.keys.get_or_init(|| Arc::new(MemberKeys::new(&buffer))).clone();
+
+    assert!(Arc::ptr_eq(&first, &second));
+    assert_eq!(member_key_builds() - before, 1);
 }

@@ -142,7 +142,7 @@ fn draw_operation_admission_allocations_stay_flat() {
                     TypedOperation::new(pass.id, TypedWork::Raster(pass))
                 };
                 if draws {
-                    op.buffers = reads(&[], &[&vertex]);
+                    op.buffers = reads(&[], &[&vertex]).into();
                 }
                 op
             })

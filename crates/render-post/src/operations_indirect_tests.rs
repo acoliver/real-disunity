@@ -110,7 +110,7 @@ fn declared(
     operation.buffers = vec![
         BufferUse::read(scene.stream.clone(), BufferUseKind::Vertex),
         BufferUse::read(scene.indices.clone(), BufferUseKind::Index),
-    ];
+    ].into();
     operation
         .buffers
         .extend(indirect.map(|view| BufferUse::read(view, BufferUseKind::Indirect)));
@@ -163,7 +163,7 @@ fn writer(rig: &Rig, scene: &Scene) -> TypedOperation {
             workgroups: [1, 1, 1],
         },
     );
-    operation.buffers = vec![BufferUse::read_write(whole, 0, BufferUseKind::Storage)];
+    operation.buffers = vec![BufferUse::read_write(whole, 0, BufferUseKind::Storage)].into();
     operation
 }
 

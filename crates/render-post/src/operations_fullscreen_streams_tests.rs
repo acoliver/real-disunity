@@ -69,11 +69,11 @@ fn streams_past_their_buffer_or_undeclared_or_not_vertex_buffers_are_named_error
     let stream = rig.vertices(&quad([0.0, 1.0]));
 
     let mut long = blit(&mut rig, &stream, 7);
-    long.buffers = reads(&[], &[&stream]);
+    long.buffers = reads(&[], &[&stream]).into();
     assert!(matches!(refusal(&rig, long), ContractError::Range(_)));
 
     let mut empty = blit(&mut rig, &stream, 0);
-    empty.buffers = reads(&[], &[&stream]);
+    empty.buffers = reads(&[], &[&stream]).into();
     assert_eq!(refusal(&rig, empty), ContractError::Pipeline);
 
     let undeclared = blit(&mut rig, &stream, 6);
@@ -85,6 +85,6 @@ fn streams_past_their_buffer_or_undeclared_or_not_vertex_buffers_are_named_error
     let plain = buffer(&rig.device, 48, wgpu::BufferUsages::COPY_DST);
     let not_vertex = rig.import(&plain);
     let mut wrong = blit(&mut rig, &not_vertex, 6);
-    wrong.buffers = reads(&[], &[&not_vertex]);
+    wrong.buffers = reads(&[], &[&not_vertex]).into();
     assert!(matches!(refusal(&rig, wrong), ContractError::Binding(_)));
 }

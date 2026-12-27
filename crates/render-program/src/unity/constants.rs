@@ -166,7 +166,7 @@ pub(super) fn pack_neutral_layout(
         .chain(layers.iter().copied())
         .collect();
     Ok(pack_constants(
-        &neutral,
+        neutral,
         &layers,
         min_len.next_multiple_of(REGISTER),
     )?)

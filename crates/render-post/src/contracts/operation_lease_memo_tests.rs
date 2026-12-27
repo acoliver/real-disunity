@@ -414,7 +414,7 @@ fn a_replaced_snapshot_frees_its_frame_owner_after_the_lock_is_released() {
             draws: vec![draw].into(),
         },
     );
-    replacement.buffers = reads(&[], &[&built.vertex]);
+    replacement.buffers = reads(&[], &[&built.vertex]).into();
     replacement.recording = built.operation.recording.clone();
     drop(built);
     assert_eq!(

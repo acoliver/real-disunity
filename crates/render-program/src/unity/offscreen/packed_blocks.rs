@@ -226,10 +226,10 @@ impl BlockLayout {
             .neutral
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((held_min, layout)) = held.as_ref() {
-            if *held_min == min_len {
-                return Ok(Arc::clone(layout));
-            }
+        if let Some((held_min, layout)) = held.as_ref()
+            && *held_min == min_len
+        {
+            return Ok(Arc::clone(layout));
         }
         drop(held);
         let layout = Arc::new(neutral_layout(buffer, &[], min_len)?);

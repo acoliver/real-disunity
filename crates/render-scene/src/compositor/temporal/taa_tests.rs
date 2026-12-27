@@ -21,6 +21,7 @@ fn projection() -> Mat4 {
 
 fn view_of(current: Mat4, previous: Mat4, valid: bool) -> TemporalView {
     TemporalView {
+        scene_view: crate::test_support::scene_view(SIZE),
         unjittered_view_projection: current,
         previous_view_projection: previous,
         jitter_pixels: [0.25, -0.5],

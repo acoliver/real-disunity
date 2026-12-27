@@ -130,20 +130,30 @@ impl FrameRenderer {
 
     /// Applies the jitter of the next frame to the camera matrix and attaches the history.
     ///
-    /// The jitter always starts from the unjittered matrix, so preparing a frame twice does not
-    /// offset it twice. Without jitter the camera is unchanged. The material mip bias follows the
-    /// configuration, not the jitter, so it is set on every frame.
-    pub(crate) fn jitter_frame(&self, mut frame: FrameUniform) -> FrameUniform {
-        frame.raster_viewport = self.targets().config().size;
-        frame.material_mip_bias = self
-            .post_requested
-            .material_mip_bias(self.targets().config());
+    /// The jitter always starts from the source view, so preparing a frame twice does not offset
+    /// it twice. Without jitter and without a raster resize the view stays untouched. The material
+    /// mip bias follows the configuration, not the jitter, so it is set on every frame.
+    pub(crate) fn jitter_frame(&self, mut frame: FrameUniform) -> Result<FrameUniform, FrameError> {
+        let source_view = frame
+            .temporal
+            .map_or(frame.scene_view, |temporal| temporal.scene_view);
+        let config = self.targets().config();
+        let raster_viewport = crate::view::Viewport {
+            width: config.size[0],
+            height: config.size[1],
+        };
+        let mut raster_view = retarget_view(&source_view, raster_viewport, [0.0, 0.0])?;
+        frame.raster_viewport = config.size;
+        frame.material_mip_bias = self.post_requested.material_mip_bias(config);
         #[cfg(test)]
         if let Some(forced) = self.temporal.read().mip_bias_override {
             frame.material_mip_bias = forced;
         }
         if self.temporal.read().jitter.is_none() {
-            return frame;
+            frame.scene_view = raster_view;
+            frame.view_projection = frame.selection_view_projection();
+            frame.temporal = None;
+            return Ok(frame);
         }
         let rewound = self
             .temporal
@@ -154,29 +164,29 @@ impl FrameRenderer {
         }
         let history = self.temporal.read();
         let Some(jitter) = history.jitter else {
-            return frame;
+            frame.scene_view = raster_view;
+            frame.view_projection = frame.selection_view_projection();
+            frame.temporal = None;
+            return Ok(frame);
         };
-        let config = self.targets().config();
-        let (size, samples) = (config.size, config.samples);
-        let extents = block::extents_key(config);
         let unjittered = frame.selection_view_projection();
-        let jitter_pixels = jitter.offset_pixels_for(history.frame_index, samples);
-        let [x, y] = jitter.clip_offset_for(history.frame_index, size, samples);
+        let jitter_pixels = jitter.offset_pixels_for(history.frame_index, config.samples);
+        if config.samples == 1 {
+            raster_view = retarget_view(&raster_view, raster_viewport, jitter_pixels)?;
+        }
         let previous = history
             .previous
-            .filter(|previous| previous.extents == extents);
+            .filter(|previous| previous.extents == block::extents_key(config));
+        let [x, y] = jitter.clip_offset_for(history.frame_index, config.size, config.samples);
         frame.view_projection = Mat4::from_translation(Vec3::new(x, y, 0.0)) * unjittered;
-        frame.temporal = Some(TemporalView {
-            unjittered_view_projection: unjittered,
-            previous_view_projection: previous.map_or(unjittered, |p| p.view_projection),
+        Ok(temporal_frame(
+            frame,
+            &source_view,
+            &raster_view,
+            unjittered,
             jitter_pixels,
-            previous_jitter_pixels: previous.map_or(jitter_pixels, |p| p.jitter_pixels),
-            history_valid: previous.is_some(),
-            previous_animation_time_ms: previous
-                .map_or(frame.animation_time_milliseconds, |p| p.animation_time_ms),
-            previous_camera_position: previous.map_or(frame.camera_position, |p| p.camera_position),
-        });
-        frame
+            previous,
+        ))
     }
 
     /// Stages the publication of this frame's camera for submission of the transaction.
@@ -210,6 +220,44 @@ impl FrameRenderer {
         })?;
         Ok(())
     }
+}
+
+fn retarget_view(
+    view: &crate::view::SceneView,
+    viewport: crate::view::Viewport,
+    offset_pixels: [f32; 2],
+) -> Result<crate::view::SceneView, FrameError> {
+    if view.viewport() == viewport && offset_pixels == [0.0, 0.0] {
+        return Ok(*view);
+    }
+    view.with_raster_sample(viewport, offset_pixels)
+        .map_err(|error| FrameError::FeaturePreparation {
+            feature: "scene raster view",
+            reason: error.to_string(),
+        })
+}
+
+fn temporal_frame(
+    mut frame: FrameUniform,
+    source_view: &crate::view::SceneView,
+    raster_view: &crate::view::SceneView,
+    unjittered: Mat4,
+    jitter_pixels: [f32; 2],
+    previous: Option<Published>,
+) -> FrameUniform {
+    frame.scene_view = *raster_view;
+    frame.temporal = Some(TemporalView {
+        scene_view: *source_view,
+        unjittered_view_projection: unjittered,
+        previous_view_projection: previous.map_or(unjittered, |p| p.view_projection),
+        jitter_pixels,
+        previous_jitter_pixels: previous.map_or(jitter_pixels, |p| p.jitter_pixels),
+        history_valid: previous.is_some(),
+        previous_animation_time_ms: previous
+            .map_or(frame.animation_time_milliseconds, |p| p.animation_time_ms),
+        previous_camera_position: previous.map_or(frame.camera_position, |p| p.camera_position),
+    });
+    frame
 }
 
 #[cfg(test)]

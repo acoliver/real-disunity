@@ -13,6 +13,7 @@ fn config(render: [u32; 2], output: [u32; 2]) -> FrameConfig {
 
 fn view(valid: bool) -> TemporalView {
     TemporalView {
+        scene_view: crate::test_support::scene_view(RENDER),
         unjittered_view_projection: Mat4::IDENTITY,
         previous_view_projection: Mat4::IDENTITY,
         jitter_pixels: [0.25, -0.375],

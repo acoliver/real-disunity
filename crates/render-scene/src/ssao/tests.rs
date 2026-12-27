@@ -183,6 +183,7 @@ fn gpu_bilateral_blur_preserves_depth_edges() {
         height_fog: None,
         view: projection,
         view_projection: projection,
+        scene_view: crate::test_support::scene_view([6, 1]),
         camera_position: glam::Vec3::ZERO,
         camera_position_millimeters: [0; 3],
         sun_direction: glam::Vec3::Z,

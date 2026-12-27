@@ -75,6 +75,7 @@ fn frame() -> FrameUniform {
         height_fog: None,
         view: glam::Mat4::IDENTITY,
         view_projection: glam::camera::rh::proj::directx::perspective(1.0, 1.0, 0.1, 200.0),
+        scene_view: crate::test_support::scene_view([65, 65]),
         camera_position: glam::Vec3::ZERO,
         camera_position_millimeters: [0; 3],
         sun_direction: glam::Vec3::Z,

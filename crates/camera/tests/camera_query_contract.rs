@@ -229,10 +229,11 @@ fn shifted_offscreen_ray_follows_far_minus_near_across_opposite_w_signs() {
         .unwrap()
         .with_raster_sample(state.viewport, [13.25, -7.5])
         .unwrap();
-    let pixel = Vec2::new(2_379_432_700.0, 100.0);
-
-    // The shifted raster VP puts this fixed pixel across the homogeneous pole.
+    // Rounding alone gives the inverse a pole in X, so its side follows the matrix's last bits.
+    // Take the pixel where the near and far divisors are equal and opposite.
     let inverse = view.view_projection_matrix().as_dmat4().inverse();
+    let pole_x = (-0.5 * inverse.z_axis.w - inverse.w_axis.w) / inverse.x_axis.w;
+    let pixel = glam::DVec2::new((pole_x + 1.0) * 200.0, 100.0).as_vec2();
     let ndc_x = f64::from(pixel.x) / 200.0 - 1.0;
     let near_h = inverse * DVec3::new(ndc_x, 0.0, 0.0).extend(1.0);
     let far_h = inverse * DVec3::new(ndc_x, 0.0, 1.0).extend(1.0);

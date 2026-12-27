@@ -19,6 +19,7 @@ pub mod dynamic;
 pub mod frame;
 pub mod geometry;
 mod instances;
+pub mod light_clusters;
 mod object;
 pub use object::{
     FrameConstantBlock, GameCullMode, GameImportSource, GameMaterialImports,
@@ -51,6 +52,8 @@ pub use wgpu;
 
 pub use view::{CameraPose, OrthographicLens, SceneView, ViewError, Viewport};
 
+#[cfg(test)]
+mod light_clusters_tests;
 #[cfg(test)]
 mod lit_model_tests;
 #[cfg(test)]

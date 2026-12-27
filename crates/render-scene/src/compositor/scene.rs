@@ -86,8 +86,8 @@ impl PreparedFeature for SceneFeature<'_> {
                 && matches!(drawn, crate::draw::SceneDrawn::Colour { .. })
             {
                 opaque_drawn = true;
-                let keep_prepass = self.publications.prepass_ran();
-                self.gpu.reset_pass_statistics(&mut frame, keep_prepass);
+                let earlier = self.publications.earlier_passes();
+                self.gpu.reset_pass_statistics(&mut frame, earlier);
             }
             self.publications.stage(&mut frame, self.gpu, drawn);
         }
@@ -115,9 +115,7 @@ impl PreparedFeature for SceneFeature<'_> {
         if context.slot == PassSlot::DeferredGbuffer {
             return self
                 .gpu
-                .draw_gbuffer(pass, &self.pipelines, self.gbuffer_mode)
-                .map(drop)
-                .into();
+                .record_gbuffer(pass, &self.pipelines, self.gbuffer_mode);
         }
         if context.slot == PassSlot::DeferredLighting {
             return self.gpu.draw_deferred_lighting(pass).into();

@@ -686,13 +686,13 @@ impl super::SceneGpu {
     }
 
     /// Draws the game-declared meshes into the G-buffer pass, with the G-buffer context of the
-    /// camera's object pipelines.
+    /// camera's object pipelines. Returns the instance groups it drew.
     pub(crate) fn draw_gbuffer(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         pipelines: &crate::renderer::ScenePipelines,
         mode: crate::renderer::depth::DepthMode,
-    ) -> Result<super::DrawnObjects, worldrunner_render_post::FrameError> {
+    ) -> Result<super::DrawCount, worldrunner_render_post::FrameError> {
         let deferred = self.deferred.as_ref().ok_or_else(|| {
             worldrunner_render_post::FrameError::FeaturePreparation {
                 feature: "deferred G-buffer",
@@ -706,6 +706,7 @@ impl super::SceneGpu {
             pass.set_stencil_reference(crate::renderer::depth::DEFERRED_STENCIL);
         }
         self.draw_objects_prepared(pass, &self.drawing_frame_group(), &context)
+            .map(|drawn| drawn.groups)
     }
 
     /// The texture of G-buffer target `index`, once a frame planned it.

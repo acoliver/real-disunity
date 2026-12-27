@@ -151,10 +151,16 @@ impl PassCounters {
         }
     }
 }
+/// The passes that already ran in this frame or in its submitted geometry prefix.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct EarlierPasses {
+    pub prepass: bool,
+    pub gbuffer: bool,
+}
+
 impl SceneGpu {
-    /// Clears the frame's pass counters, keeping prepass counts when that pass already ran
-    /// in this frame or a submitted geometry prefix.
-    pub(crate) fn reset_pass_statistics(&self, frame: &mut Publications, keep_prepass: bool) {
+    /// Clears the frame's pass counters, keeping those of the passes in `earlier`.
+    pub(crate) fn reset_pass_statistics(&self, frame: &mut Publications, earlier: EarlierPasses) {
         for counter in [
             &self.pass_counters.ui,
             &self.pass_counters.ui_depth_tested,
@@ -167,10 +173,15 @@ impl SceneGpu {
         {
             counter.stage(frame, DrawCount::default());
         }
-        if !keep_prepass {
+        if !earlier.prepass {
             self.pass_counters
                 .prepass_objects
                 .stage(frame, ObjectDraws::default());
+        }
+        if !earlier.gbuffer {
+            self.pass_counters
+                .gbuffer_groups
+                .stage(frame, DrawCount::default());
         }
         self.pass_counters
             .opaque_objects

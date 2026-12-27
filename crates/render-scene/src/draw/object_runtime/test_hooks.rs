@@ -157,7 +157,7 @@ impl SceneGpu {
         let result = sink.finish();
         self.sink_scratch.give(scratch);
         result
-            .map(|()| view.drawn(objects))
+            .map(|groups| view.drawn(objects, groups))
             .map_err(super::recording_error("scene objects"))
     }
 }

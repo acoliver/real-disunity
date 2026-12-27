@@ -473,17 +473,15 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
     }
 
     fn commit(&mut self, context: &mut worldrunner_render_post::PrepareContext<'_>) {
-        self.gpu.reset_pass_statistics(
-            &mut context.publications(),
-            context.completed_in_prefix(worldrunner_render_post::PassEntry::new(
-                worldrunner_render_post::PassSlot::DepthNormalPrepass,
-            )),
-        );
         self.publications.install(
             context,
             crate::draw::PassInstallation::Installed,
             self.screen.is_some(),
             self.gpu.ssao,
+        );
+        self.gpu.reset_pass_statistics(
+            &mut context.publications(),
+            self.publications.earlier_passes(),
         );
         self.gpu.prepare_instances(context);
         self.gpu.commit_frame(context, self.frame);
@@ -533,9 +531,7 @@ impl worldrunner_render_post::PreparedFeature for ShadowFeature<'_> {
         if context.slot == worldrunner_render_post::PassSlot::DeferredGbuffer {
             return self
                 .gpu
-                .draw_gbuffer(pass, &self.pipelines, self.gbuffer_mode)
-                .map(drop)
-                .into();
+                .record_gbuffer(pass, &self.pipelines, self.gbuffer_mode);
         }
         if context.slot == worldrunner_render_post::PassSlot::DeferredLighting {
             return self.gpu.draw_deferred_lighting(pass).into();

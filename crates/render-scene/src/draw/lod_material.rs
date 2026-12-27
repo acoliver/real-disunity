@@ -142,13 +142,14 @@ pub(super) struct ObjectView {
 impl ObjectView {
     /// The recorded draws and the selection to publish with them, which go to the caller: it
     /// knows the pass.
-    pub(super) fn drawn(self, objects: ObjectDraws) -> DrawnObjects {
+    pub(super) fn drawn(self, objects: ObjectDraws, groups: super::DrawCount) -> DrawnObjects {
         DrawnObjects {
             selection: SelectionPublication {
                 destination: self.published,
                 selection: self.selection,
             },
             objects,
+            groups,
         }
     }
 }

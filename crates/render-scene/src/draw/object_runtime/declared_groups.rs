@@ -2,6 +2,7 @@ use glam::Mat4;
 use wgpu::Buffer;
 use worldrunner_render_program::runtime::PassCommands;
 
+use super::super::DrawCount;
 use super::super::lod_material::Draw;
 use super::super::mesh_arena::GpuMesh;
 use super::super::visibility::{Bounds, Frustum};
@@ -64,12 +65,14 @@ fn group_preparation_error(reason: String) -> worldrunner_render_post::FrameErro
     }
 }
 
+/// Records the active groups and counts those whose draw was recorded.
 pub(super) fn record_registered_groups<P: PassCommands + ?Sized>(
     recorder: &mut Recorder<'_, P>,
     meshes: &[GpuMesh],
     view_projection: Mat4,
     pipeline_indices: &[usize],
-) {
+) -> DrawCount {
+    let mut drawn = DrawCount::default();
     let frustum = Frustum::new(view_projection);
     let active = recorder.objects.registered_groups();
     for prepared in &active.groups {
@@ -95,8 +98,10 @@ pub(super) fn record_registered_groups<P: PassCommands + ?Sized>(
         if recorder.failure.is_some() {
             break;
         }
+        drawn.draw(u64::from(prepared.group.count));
     }
     recorder.group = None;
+    drawn
 }
 
 fn group_draw(

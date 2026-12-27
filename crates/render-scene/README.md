@@ -1138,10 +1138,11 @@ updates decal counts with its CPU frame state.
 `passes` counts CPU-encoded calls and instances for main terrain, transparent
 water, background sky (including discs), native screen-space text (`passes.ui`),
 the main camera's objects in the depth/normal prepass (`passes.prepass_objects`)
-and the colour pass (`passes.opaque_objects`), and each of four directional
-shadow cascades. Counts are recorded by the code that issues the draw commands
-and published only on submission. A skipped cascade reports zero draws, even when
-its cached map is reused. Water masks, capture-term replays and separate celestial
+and the colour pass (`passes.opaque_objects`), the instance groups of the deferred
+G-buffer pass (`passes.gbuffer_groups`), and each of four directional shadow
+cascades. Counts are recorded by the code that issues the draw commands and
+published only on submission. A skipped cascade reports zero draws, even when its
+cached map is reused. Water masks, capture-term replays and separate celestial
 mesh passes are excluded.
 
 Object counts are the indexed draws the recorder issued: one per material slot of

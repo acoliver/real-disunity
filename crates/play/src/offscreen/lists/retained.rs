@@ -64,32 +64,32 @@ impl Mapper<'_> {
         let report = &mut self.report.lists;
         report.culls += 1;
         report.kept += held.kept;
-        fn cull_bounds_match(
-            &self,
-            held: &super::super::frame::storage::RetainedCull,
-            candidates: &[(usize, Option<u64>)],
-        ) -> bool {
-            if held.box_changes.is_some() && held.box_changes == self.meshes.box_changes() {
-                return true;
-            }
-            held.mesh_bounds.len() == candidates.len()
-                && held
-                    .mesh_bounds
-                    .iter()
-                    .zip(candidates)
-                    .all(|(bounds, (index, _))| {
-                        let view = &self.snapshot.renderers[*index];
-                        self.available
-                            .mesh_identity(view)
-                            .and_then(|mesh| self.meshes.bounds_bits(mesh))
-                            == *bounds
-                    })
-        }
-
         report.out_by_planes += held.out_by_planes;
         self.script.culls.insert(id, Arc::clone(&held.culled));
         self.script.cull_masks.insert(id, mask);
         true
+    }
+
+    fn cull_bounds_match(
+        &self,
+        held: &super::super::frame::storage::RetainedCull,
+        candidates: &[(usize, Option<u64>)],
+    ) -> bool {
+        if held.box_changes.is_some() && held.box_changes == self.meshes.box_changes() {
+            return true;
+        }
+        held.mesh_bounds.len() == candidates.len()
+            && held
+                .mesh_bounds
+                .iter()
+                .zip(candidates)
+                .all(|(bounds, (index, _))| {
+                    let view = &self.snapshot.renderers[*index];
+                    self.available
+                        .mesh_identity(view)
+                        .and_then(|mesh| self.meshes.bounds_bits(mesh))
+                        == *bounds
+                })
     }
 
     pub(super) fn retained_hit(&mut self, inputs: &RetainedInputs<'_>) -> Option<RecordSet> {
@@ -250,13 +250,6 @@ impl Mapper<'_> {
     ) -> bool {
         let view = &self.snapshot.renderers[index];
         let mut held = held_materials.iter();
-        fn renderer_bounds_bits(&self, index: usize) -> Option<[u32; 6]> {
-            let view = &self.snapshot.renderers[index];
-            self.available
-                .mesh_identity(view)
-                .and_then(|mesh| self.meshes.bounds_bits(mesh))
-        }
-
         for material in view.materials.iter().flatten() {
             let Some((id, generation, shader_revision)) = held.next() else {
                 return false;
@@ -336,6 +329,13 @@ impl Mapper<'_> {
                 });
         }
         list
+    }
+
+    fn renderer_bounds_bits(&self, index: usize) -> Option<[u32; 6]> {
+        let view = &self.snapshot.renderers[index];
+        self.available
+            .mesh_identity(view)
+            .and_then(|mesh| self.meshes.bounds_bits(mesh))
     }
 
     pub(super) fn retained_candidates(

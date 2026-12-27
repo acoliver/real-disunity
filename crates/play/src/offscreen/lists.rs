@@ -234,28 +234,24 @@ impl<'a> Mapper<'a> {
                 mesh_bounds,
             },
         );
-        fn cull_mesh_bounds(
-            &self,
-            candidates: &[u32],
-            planes: &[[f32; 4]],
-        ) -> Vec<Option<[u32; 6]>> {
-            candidates
-                .iter()
-                .map(|&index| {
-                    if planes.is_empty() {
-                        return None;
-                    }
-                    let view = &self.snapshot.renderers[index as usize];
-                    self.available
-                        .mesh_identity(view)
-                        .and_then(|mesh| self.meshes.bounds_bits(mesh))
-                })
-                .collect()
-        }
-
         let culled = Arc::clone(&self.storage.retained_culls[&id].culled);
         self.script.culls.insert(id, culled);
         self.script.cull_masks.insert(id, mask);
+    }
+
+    fn cull_mesh_bounds(&self, candidates: &[u32], planes: &[[f32; 4]]) -> Vec<Option<[u32; 6]>> {
+        candidates
+            .iter()
+            .map(|&index| {
+                if planes.is_empty() {
+                    return None;
+                }
+                let view = &self.snapshot.renderers[index as usize];
+                self.available
+                    .mesh_identity(view)
+                    .and_then(|mesh| self.meshes.bounds_bits(mesh))
+            })
+            .collect()
     }
 
     /// The corners of the box of the renderer's mesh in the world, or the point its matrix places

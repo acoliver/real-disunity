@@ -133,3 +133,42 @@ fn unused_mesh_box_change_keeps_cull_and_list_hits() {
     assert_eq!(next.report.lists.retained_hits, 1);
     cold_equal(&next, &current, &changed);
 }
+
+#[test]
+fn resident_box_counter_tracks_bitwise_changes_and_removal() {
+    use super::super::residency::{Residency, Stored};
+
+    let mut residency = Residency::default();
+    let stored = Stored {
+        generation: 1,
+        sampler_generation: 0,
+        usable: true,
+        empty: false,
+        last_named: 1,
+    };
+    let first = Bounds {
+        min: [0.0; 3],
+        max: [1.0; 3],
+    };
+    residency.store_mesh(3, stored, Some(first), vec![3]);
+    assert_eq!(residency.box_changes, 1);
+    residency.store_mesh(3, stored, Some(first), vec![3]);
+    assert_eq!(residency.box_changes, 1);
+
+    let signed_zero = Bounds {
+        min: [-0.0, 0.0, 0.0],
+        max: [1.0; 3],
+    };
+    residency.store_mesh(3, stored, Some(signed_zero), vec![3]);
+    assert_eq!(residency.box_changes, 2);
+    let unusable = Stored {
+        usable: false,
+        ..stored
+    };
+    residency.store_mesh(3, unusable, None, Vec::new());
+    assert_eq!(residency.box_changes, 3);
+    residency.store_mesh(3, stored, Some(first), vec![3]);
+    assert_eq!(residency.box_changes, 4);
+    residency.forget_mesh(3);
+    assert_eq!(residency.box_changes, 5);
+}

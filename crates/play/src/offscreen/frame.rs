@@ -46,6 +46,8 @@ mod kept;
 #[cfg(test)]
 mod light_tests;
 #[cfg(test)]
+mod list_bounds_tests;
+#[cfg(test)]
 mod list_retention_tests;
 #[cfg(test)]
 mod material_tests;
@@ -361,6 +363,9 @@ pub(super) struct Mapper<'a> {
     /// The previous update's mapping of each renderer, by snapshot index, for the renderers the
     /// lists and the cameras map. `renderers` puts it back in the storage.
     pub(super) renderer_cache: Vec<Option<reuse::Cached>>,
+    /// Renderer mapping results requested by the list currently being resolved.
+    pub(super) list_resolution: Vec<Option<bool>>,
+    pub(super) list_resolution_touched: Vec<usize>,
 }
 
 impl<'a> Mapper<'a> {
@@ -430,6 +435,8 @@ impl<'a> Mapper<'a> {
             auto_mips: AutoMips::default(),
             light_memo,
             renderer_cache,
+            list_resolution: vec![None; snapshot.renderers.len()],
+            list_resolution_touched: Vec::new(),
         }
     }
 

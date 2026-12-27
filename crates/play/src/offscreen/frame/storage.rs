@@ -89,9 +89,10 @@ pub(crate) type RetainedMaterial = (worldrunner_world_simulation::graphics::Mate
 pub(crate) struct RetainedCandidate {
     pub(crate) index: usize,
     pub(crate) revision: Option<u64>,
-    pub(crate) usable: bool,
+    pub(crate) usable: Option<bool>,
     /// The candidate's range in `RetainedList::materials`.
     pub(crate) materials: Range<usize>,
+    pub(crate) mesh_bounds: Option<[u32; 6]>,
 }
 
 /// The report counts one resolution produced.
@@ -115,6 +116,8 @@ pub(crate) struct RetainedCull {
     pub(crate) culled: Arc<super::super::script::Culled>,
     pub(crate) kept: usize,
     pub(crate) out_by_planes: usize,
+    pub(crate) box_changes: Option<u64>,
+    pub(crate) mesh_bounds: Vec<Option<[u32; 6]>>,
 }
 
 /// What taking the renderer cache did, for the report.

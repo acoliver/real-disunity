@@ -597,6 +597,7 @@ impl ProgramRuntime {
     /// # Errors
     /// Fails while a frame is being recorded, since that frame may use the buffer, and when
     /// the device is lost.
+    #[track_caller]
     pub fn release_buffer(&mut self, handle: BufferHandle) -> Result<bool, ProgramError> {
         let authority = self.authority.clone();
         Ok(authority.with_release(|last| self.store.remove_buffer(handle, last))?)
@@ -606,6 +607,7 @@ impl ProgramRuntime {
     ///
     /// # Errors
     /// Fails while a frame is being recorded and when the device is lost.
+    #[track_caller]
     pub fn release_texture(&mut self, handle: TextureHandle) -> Result<bool, ProgramError> {
         let authority = self.authority.clone();
         Ok(authority.with_release(|last| self.store.remove_texture(handle, last))?)
@@ -615,6 +617,7 @@ impl ProgramRuntime {
     ///
     /// # Errors
     /// Fails while a frame is being recorded and when the device is lost.
+    #[track_caller]
     pub fn release_target(&mut self, handle: TargetHandle) -> Result<bool, ProgramError> {
         let authority = self.authority.clone();
         Ok(authority.with_release(|last| self.store.remove_target(handle, last))?)

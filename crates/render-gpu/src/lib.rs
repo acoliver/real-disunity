@@ -14,6 +14,8 @@ pub mod flight;
 pub mod resource;
 pub mod submission;
 #[cfg(test)]
+mod submission_busy_tests;
+#[cfg(test)]
 mod submission_tests;
 pub mod surface;
 #[cfg(any(test, feature = "test-support"))]

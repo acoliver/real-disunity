@@ -274,7 +274,7 @@ impl SurfaceExecution {
         let _configuration = if self.presenter.has_pending_transition() {
             match context.submission().try_configuration() {
                 Ok(guard) => Some(guard),
-                Err(worldrunner_render_gpu::submission::SubmitError::Busy) => return Ok(None),
+                Err(worldrunner_render_gpu::submission::SubmitError::Busy(_)) => return Ok(None),
                 Err(error) => return Err(ViewerError::Gpu(error.to_string())),
             }
         } else {

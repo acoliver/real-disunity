@@ -14,7 +14,7 @@ fn release_buffer_until_done(runtime: &mut ProgramRuntime, handle: BufferHandle)
     loop {
         match runtime.release_buffer(handle) {
             Ok(_) => return,
-            Err(ProgramError::Busy) => std::hint::spin_loop(),
+            Err(ProgramError::Busy(_)) => std::hint::spin_loop(),
             Err(error) => panic!("buffer release failed: {error}"),
         }
     }
@@ -45,7 +45,7 @@ fn releasing_buffers_does_not_make_begin_busy() {
             for _ in 0..ITERATIONS {
                 match authority.begin(&device) {
                     Ok(frame) => drop(frame),
-                    Err(SubmitError::Busy) => {
+                    Err(SubmitError::Busy(_)) => {
                         begin_failures.fetch_add(1, Ordering::Relaxed);
                     }
                     Err(error) => panic!("frame begin failed: {error}"),
@@ -85,7 +85,7 @@ fn releasing_buffers_does_not_make_replacement_busy() {
             for _ in 0..ITERATIONS {
                 match authority.try_replacement() {
                     Ok(guard) => drop(guard),
-                    Err(SubmitError::Busy) => {
+                    Err(SubmitError::Busy(_)) => {
                         replacement_failures.fetch_add(1, Ordering::Relaxed);
                     }
                     Err(error) => panic!("replacement failed: {error}"),

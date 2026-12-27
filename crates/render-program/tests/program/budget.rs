@@ -259,9 +259,15 @@ fn releasing_while_a_frame_is_being_recorded_is_busy() {
     let mut runtime = gpu.runtime();
     let buffer = runtime.create_buffer("held", &[0; 4]).unwrap();
     let frame = gpu.authority.begin(&gpu.device).unwrap();
-    assert_eq!(
-        runtime.release_buffer(buffer).unwrap_err(),
-        ProgramError::Busy
+    let refusal = runtime.release_buffer(buffer).unwrap_err();
+    assert!(
+        matches!(
+            refusal,
+            ProgramError::Busy(refusal)
+                if refusal.call() == "with_release"
+                    && refusal.location().file().ends_with("budget.rs")
+        ),
+        "release_buffer should report a busy refusal at this call site"
     );
     drop(frame);
     assert!(runtime.release_buffer(buffer).unwrap());

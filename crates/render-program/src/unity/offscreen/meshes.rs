@@ -66,7 +66,7 @@ impl MeshTable {
         let old = self.meshes.remove(&id)?;
         self.retired.push(old.buffer);
         self.retired
-            .retain(|buffer| matches!(runtime.release_buffer(*buffer), Err(ProgramError::Busy)));
+            .retain(|buffer| matches!(runtime.release_buffer(*buffer), Err(ProgramError::Busy(_))));
         Some(old.bytes)
     }
 
@@ -125,7 +125,7 @@ impl MeshTable {
             self.retired.push(old.buffer);
         }
         self.retired
-            .retain(|buffer| matches!(runtime.release_buffer(*buffer), Err(ProgramError::Busy)));
+            .retain(|buffer| matches!(runtime.release_buffer(*buffer), Err(ProgramError::Busy(_))));
         Ok(())
     }
 }

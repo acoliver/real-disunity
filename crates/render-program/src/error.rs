@@ -1,7 +1,7 @@
 //! Errors of the GPU-facing operations.
 
 use worldrunner_render_gpu::census::MemoryRefusal;
-use worldrunner_render_gpu::submission::{LeaseError, SubmitError, TransactionError};
+use worldrunner_render_gpu::submission::{LeaseError, Refusal, SubmitError, TransactionError};
 use worldrunner_render_gpu::texture::UploadError;
 
 use crate::constants::ConstantError;
@@ -241,8 +241,8 @@ pub enum ProgramError {
     Transaction(#[from] TransactionError),
     #[error(transparent)]
     Lease(#[from] LeaseError),
-    #[error("an unsubmitted frame is already prepared")]
-    Busy,
+    #[error("{0}")]
+    Busy(Box<Refusal>),
     #[error("device lost: {0}")]
     DeviceLost(String),
     #[error("the GPU rejected the operation: {0}")]
@@ -390,7 +390,7 @@ impl From<SubmitError> for ProgramError {
         match error {
             SubmitError::Lease(error) => Self::Lease(error),
             SubmitError::Transaction(error) => Self::Transaction(error),
-            SubmitError::Busy => Self::Busy,
+            SubmitError::Busy(refusal) => Self::Busy(refusal),
             SubmitError::DeviceLost(message) => Self::DeviceLost(message),
         }
     }

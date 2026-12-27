@@ -203,23 +203,10 @@ impl Mapper<'_> {
         held: &super::super::frame::storage::RetainedList,
         desc: &RendererListDesc,
     ) -> Result<(), RetainedMiss> {
-        let expected_len = match desc {
-            RendererListDesc::Draw { .. } => held.culled.kept.len(),
-            RendererListDesc::Shadow { .. } => {
-                held.culled.kept.len() + held.culled.outside_view.len()
-            }
-        };
-        if expected_len != held.candidates.len() {
-            return Err(RetainedMiss::CandidateSet);
-        }
-        let mut expected = candidate_indices(&held.culled, desc);
+        // The context check requires the culling result and the description the list was made from,
+        // so the candidates are the same renderers in the same order.
         for candidate in &held.candidates {
-            let Some(index) = expected.next() else {
-                return Err(RetainedMiss::CandidateSet);
-            };
-            if index != candidate.index {
-                return Err(RetainedMiss::CandidateSet);
-            }
+            let index = candidate.index;
             if self.snapshot.renderer_revisions.get(index).copied() != candidate.revision {
                 return Err(RetainedMiss::CandidateRevision);
             }
@@ -239,11 +226,7 @@ impl Mapper<'_> {
                 return Err(RetainedMiss::Materials);
             }
         }
-        if expected.next().is_some() {
-            Err(RetainedMiss::CandidateSet)
-        } else {
-            Ok(())
-        }
+        Ok(())
     }
 
     pub(super) fn materials_match(

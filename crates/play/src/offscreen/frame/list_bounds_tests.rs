@@ -95,7 +95,17 @@ fn frame(planes: Vec<[f32; 4]>) -> GraphicsSnapshot {
 }
 
 fn cold_equal(adapted: &Adapted, current: &GraphicsSnapshot, bounds: &[(u64, Bounds)]) {
-    let cold = adapt(current, &mut FrameStorage::uncached(), bounds);
+    let mut available = with_modes(current);
+    available.bounds.extend(bounds.iter().copied());
+    cold_equal_available(adapted, current, &available);
+}
+
+fn cold_equal_available(
+    adapted: &Adapted,
+    current: &GraphicsSnapshot,
+    available: &super::Available,
+) {
+    let cold = adapt_available(current, &mut FrameStorage::uncached(), available);
     assert_eq!(
         super::canonical(&adapted.frame),
         super::canonical(&cold.frame)
@@ -269,11 +279,71 @@ fn unavailable_candidate_counts_one_usability_miss() {
     let first = adapt(&current, &mut storage, &bounds);
     storage.recycle(first.frame, first.placements);
     let mut available = with_modes(&current);
+    available.bounds.extend(bounds);
     available.meshes.remove(&MESH);
     let next = adapt_available(&current, &mut storage, &available);
     assert_eq!(next.report.lists.retained_misses.usability, 1);
     assert_eq!(next.report.lists.retained_misses.total(), 1);
+    cold_equal_available(&next, &current, &available);
+}
+
+#[test]
+fn material_generation_change_counts_one_materials_miss() {
+    let mut current = frame(vec![[1.0, 0.0, 0.0, 10.0]]);
+    let bounds = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0))];
+    let mut storage = FrameStorage::default();
+    let first = adapt(&current, &mut storage, &bounds);
+    storage.recycle(first.frame, first.placements);
+    let lit = current.renderers[0].materials[0].unwrap();
+    let entry = current.materials.make_mut().get_mut(&lit).unwrap();
+    let mut updated = (**entry).clone();
+    updated.generation += 1;
+    *entry = Arc::new(updated);
+    let next = adapt(&current, &mut storage, &bounds);
+    assert_eq!(next.report.lists.retained_misses.materials, 1);
+    assert_eq!(next.report.lists.retained_misses.total(), 1);
     cold_equal(&next, &current, &bounds);
+}
+
+#[test]
+fn unavailable_override_shader_counts_a_miss_until_it_arrives() {
+    use worldrunner_world_simulation::graphics::RendererListDesc;
+
+    let mut world = world();
+    let [lit, _, over] = shaders(&mut world);
+    placed(&mut world, (0, 0, Vec3::ZERO), &[lit], None);
+    // The snapshot holds the materials of renderers, so one outside the list's queues names it.
+    placed(&mut world, (1, 0, Vec3::X), &[over], Some(4000));
+    scene(&mut world, Mat4::IDENTITY, u32::MAX);
+    let mut desc = drawing(&[FORWARD]);
+    if let RendererListDesc::Draw {
+        override_material, ..
+    } = &mut desc
+    {
+        *override_material = Some(over);
+    }
+    draw(&mut world, desc);
+    let current = snapshot(&mut world);
+    let shader = current.materials[&over].shader;
+    let mut missing = with_modes(&current);
+    missing.shaders.remove(&shader).unwrap();
+
+    let mut storage = FrameStorage::default();
+    let first = adapt_available(&current, &mut storage, &missing);
+    storage.recycle(first.frame, first.placements);
+    let refused = adapt_available(&current, &mut storage, &missing);
+    assert_eq!(refused.report.lists.retained_misses.override_material, 1);
+    assert_eq!(refused.report.lists.retained_misses.total(), 1);
+    cold_equal_available(&refused, &current, &missing);
+    storage.recycle(refused.frame, refused.placements);
+
+    let mut arrived = with_modes(&current);
+    arrived.shader_revisions.insert(shader, 1);
+    let drawn = adapt_available(&current, &mut storage, &arrived);
+    assert_eq!(drawn.report.lists.retained_misses.context, 1);
+    assert_eq!(drawn.report.lists.retained_misses.total(), 1);
+    assert_eq!(list(&drawn).draws.len(), 1);
+    cold_equal_available(&drawn, &current, &arrived);
 }
 
 fn shadow_frame() -> GraphicsSnapshot {

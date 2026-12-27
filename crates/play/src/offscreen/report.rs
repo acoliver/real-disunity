@@ -278,7 +278,6 @@ pub enum RetainedMiss {
     #[default]
     NoHeldList,
     Context,
-    CandidateSet,
     CandidateRevision,
     Usability,
     Materials,
@@ -290,7 +289,6 @@ pub enum RetainedMiss {
 pub struct RetainedMisses {
     pub no_held: usize,
     pub context: usize,
-    pub candidate_set: usize,
     pub candidate_revision: usize,
     pub usability: usize,
     pub materials: usize,
@@ -303,7 +301,6 @@ impl RetainedMisses {
         let Self {
             no_held,
             context,
-            candidate_set,
             candidate_revision,
             usability,
             materials,
@@ -312,7 +309,6 @@ impl RetainedMisses {
         } = self;
         no_held
             + context
-            + candidate_set
             + candidate_revision
             + usability
             + materials
@@ -324,7 +320,6 @@ impl RetainedMisses {
         let count = match reason {
             RetainedMiss::NoHeldList => &mut self.no_held,
             RetainedMiss::Context => &mut self.context,
-            RetainedMiss::CandidateSet => &mut self.candidate_set,
             RetainedMiss::CandidateRevision => &mut self.candidate_revision,
             RetainedMiss::Usability => &mut self.usability,
             RetainedMiss::Materials => &mut self.materials,
@@ -336,11 +331,10 @@ impl RetainedMisses {
 
     pub(crate) fn counters(&self, hits: usize) -> String {
         format!(
-            "list_hits={} list_miss_no_held={} list_miss_context={} list_miss_candidate_set={} list_miss_candidate_revision={} list_miss_usability={} list_miss_materials={} list_miss_override_material={} list_miss_mesh_bounds={}",
+            "list_hits={} list_miss_no_held={} list_miss_context={} list_miss_candidate_revision={} list_miss_usability={} list_miss_materials={} list_miss_override_material={} list_miss_mesh_bounds={}",
             hits,
             self.no_held,
             self.context,
-            self.candidate_set,
             self.candidate_revision,
             self.usability,
             self.materials,

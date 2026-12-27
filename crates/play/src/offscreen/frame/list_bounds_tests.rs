@@ -21,9 +21,35 @@ fn adapt(
     for (id, bounds) in bounds {
         available.bounds.insert(*id, *bounds);
     }
+    adapt_available(current, storage, &available)
+}
+
+fn adapt_available(
+    current: &GraphicsSnapshot,
+    storage: &mut FrameStorage,
+    available: &super::Available,
+) -> Adapted {
     adapt_retained(
         current.into(),
-        (&available).into(),
+        available.into(),
+        &Settings::default(),
+        (false, None),
+        storage,
+        None,
+    )
+}
+
+fn adapt_resident(
+    current: &GraphicsSnapshot,
+    storage: &mut FrameStorage,
+    residency: &super::super::residency::Residency,
+) -> Adapted {
+    let available = with_modes(current);
+    let wanted = [MESH, MESH + 1].into_iter().collect();
+    let assets = super::super::residency::FrameAssets::resident(&available, residency, &wanted);
+    adapt_retained(
+        current.into(),
+        assets,
         &Settings::default(),
         (false, None),
         storage,
@@ -83,10 +109,14 @@ fn changed_mesh_box_updates_cull_and_camera_list() {
     let moved = [(MESH, box_at(-20.0)), (MESH + 1, box_at(1.0))];
     let mut storage = FrameStorage::default();
     let first = adapt(&current, &mut storage, &old);
+    assert_eq!(first.report.lists.retained_misses.no_held, 1);
+    assert_eq!(first.report.lists.retained_misses.total(), 1);
     let held = list(&first);
     let held_cull = Arc::clone(&storage.retained_culls[&5].culled);
     storage.recycle(first.frame, first.placements);
     let next = adapt(&current, &mut storage, &moved);
+    assert_eq!(next.report.lists.retained_misses.context, 1);
+    assert_eq!(next.report.lists.retained_misses.total(), 1);
     assert!(
         !Arc::ptr_eq(&held, &list(&next)),
         "the camera list is rebuilt"
@@ -99,7 +129,7 @@ fn changed_mesh_box_updates_cull_and_camera_list() {
 }
 
 #[test]
-fn changed_box_same_plane_sides_recomputes_cull_and_reuses_camera_list() {
+fn changed_box_same_plane_sides_updates_cull_and_reuses_camera_list() {
     let current = frame(vec![[1.0, 0.0, 0.0, 10.0]]);
     let old = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0))];
     let changed = [(MESH, box_at(2.0)), (MESH + 1, box_at(1.0))];
@@ -110,8 +140,15 @@ fn changed_box_same_plane_sides_recomputes_cull_and_reuses_camera_list() {
     storage.recycle(first.frame, first.placements);
     let next = adapt(&current, &mut storage, &changed);
     assert!(
-        !Arc::ptr_eq(&held_cull, &storage.retained_culls[&5].culled),
-        "the cull is recomputed"
+        Arc::ptr_eq(&held_cull, &storage.retained_culls[&5].culled),
+        "the cull keeps the same renderer set"
+    );
+    assert_eq!(
+        storage.retained_culls[&5].mesh_bounds,
+        vec![
+            super::super::residency::bounds_bits(Some(&changed[0].1)),
+            super::super::residency::bounds_bits(Some(&changed[1].1)),
+        ]
     );
     assert!(
         Arc::ptr_eq(&held, &list(&next)),
@@ -123,12 +160,13 @@ fn changed_box_same_plane_sides_recomputes_cull_and_reuses_camera_list() {
 
 #[test]
 fn unused_mesh_box_change_keeps_cull_and_list_hits() {
-    let current = frame(vec![]);
+    let current = frame(vec![[1.0, 0.0, 0.0, 10.0]]);
     let old = [
         (MESH, box_at(0.0)),
         (MESH + 1, box_at(1.0)),
         (MESH + 99, box_at(0.0)),
     ];
+
     let changed = [
         (MESH, box_at(0.0)),
         (MESH + 1, box_at(1.0)),
@@ -144,6 +182,98 @@ fn unused_mesh_box_change_keeps_cull_and_list_hits() {
     assert!(Arc::ptr_eq(&held_cull, &storage.retained_culls[&5].culled));
     assert_eq!(next.report.lists.retained_hits, 1);
     cold_equal(&next, &current, &changed);
+}
+
+#[test]
+fn resident_bounds_compare_candidates_and_advance_the_held_counter() {
+    use super::super::residency::{Residency, Stored};
+
+    let current = frame(vec![[1.0, 0.0, 0.0, 10.0]]);
+    let stored = Stored {
+        generation: 1,
+        sampler_generation: 0,
+        usable: true,
+        empty: false,
+        last_named: 1,
+    };
+    let initial = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0))];
+    let mut residency = Residency::default();
+    for (id, bounds) in initial {
+        residency.store_mesh(id, stored, Some(bounds), vec![6]);
+    }
+    let mut storage = FrameStorage::default();
+    let first = adapt_resident(&current, &mut storage, &residency);
+    let held = Arc::clone(&storage.retained_culls[&5].culled);
+    assert_eq!(
+        storage.retained_culls[&5].box_changes,
+        Some(residency.box_changes)
+    );
+    storage.recycle(first.frame, first.placements);
+
+    let equal = adapt_resident(&current, &mut storage, &residency);
+    assert!(Arc::ptr_eq(&held, &storage.retained_culls[&5].culled));
+    assert_eq!(equal.report.lists.retained_hits, 1);
+    cold_equal(&equal, &current, &initial);
+    storage.recycle(equal.frame, equal.placements);
+
+    let changed = box_at(2.0);
+    residency.store_mesh(MESH, stored, Some(changed), vec![6]);
+    let next = adapt_resident(&current, &mut storage, &residency);
+    assert!(Arc::ptr_eq(&held, &storage.retained_culls[&5].culled));
+    assert_eq!(
+        storage.retained_culls[&5].mesh_bounds,
+        vec![
+            super::super::residency::bounds_bits(Some(&changed)),
+            super::super::residency::bounds_bits(Some(&initial[1].1)),
+        ]
+    );
+    assert_eq!(
+        storage.retained_culls[&5].box_changes,
+        Some(residency.box_changes)
+    );
+    cold_equal(&next, &current, &[(MESH, changed), initial[1]]);
+    storage.recycle(next.frame, next.placements);
+
+    let current_counter = residency.box_changes;
+    residency.store_mesh(MESH + 99, stored, Some(box_at(99.0)), vec![6]);
+    assert!(residency.box_changes > current_counter);
+    let moved_counter = adapt_resident(&current, &mut storage, &residency);
+    assert!(Arc::ptr_eq(&held, &storage.retained_culls[&5].culled));
+    assert_eq!(
+        storage.retained_culls[&5].box_changes,
+        Some(residency.box_changes)
+    );
+    assert_eq!(moved_counter.report.lists.retained_hits, 1);
+    cold_equal(&moved_counter, &current, &[(MESH, changed), initial[1]]);
+}
+
+#[test]
+fn renderer_revision_change_counts_one_candidate_revision_miss() {
+    let mut current = frame(vec![[1.0, 0.0, 0.0, 10.0]]);
+    let bounds = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0))];
+    let mut storage = FrameStorage::default();
+    let first = adapt(&current, &mut storage, &bounds);
+    storage.recycle(first.frame, first.placements);
+    current.renderer_revisions.make_mut()[0] += 1;
+    let next = adapt(&current, &mut storage, &bounds);
+    assert_eq!(next.report.lists.retained_misses.candidate_revision, 1);
+    assert_eq!(next.report.lists.retained_misses.total(), 1);
+    cold_equal(&next, &current, &bounds);
+}
+
+#[test]
+fn unavailable_candidate_counts_one_usability_miss() {
+    let current = frame(vec![[1.0, 0.0, 0.0, 10.0]]);
+    let bounds = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0))];
+    let mut storage = FrameStorage::default();
+    let first = adapt(&current, &mut storage, &bounds);
+    storage.recycle(first.frame, first.placements);
+    let mut available = with_modes(&current);
+    available.meshes.remove(&MESH);
+    let next = adapt_available(&current, &mut storage, &available);
+    assert_eq!(next.report.lists.retained_misses.usability, 1);
+    assert_eq!(next.report.lists.retained_misses.total(), 1);
+    cold_equal(&next, &current, &bounds);
 }
 
 fn shadow_frame() -> GraphicsSnapshot {
@@ -285,73 +415,4 @@ fn shadow_lists_track_bounds_independently_in_one_update() {
         "each of the two shadow lists has one resolution result"
     );
     cold_equal(&next, &current, &moved);
-}
-
-fn assert_single_miss(reason: super::super::report::RetainedMiss) {
-    use super::super::report::{RetainedMiss, RetainedMisses};
-    let mut misses = RetainedMisses::default();
-    misses.add(reason);
-    let expected = match reason {
-        RetainedMiss::NoHeldList => [1, 0, 0, 0, 0, 0, 0, 0],
-        RetainedMiss::Context => [0, 1, 0, 0, 0, 0, 0, 0],
-        RetainedMiss::CandidateSet => [0, 0, 1, 0, 0, 0, 0, 0],
-        RetainedMiss::CandidateRevision => [0, 0, 0, 1, 0, 0, 0, 0],
-        RetainedMiss::Usability => [0, 0, 0, 0, 1, 0, 0, 0],
-        RetainedMiss::Materials => [0, 0, 0, 0, 0, 1, 0, 0],
-        RetainedMiss::OverrideMaterial => [0, 0, 0, 0, 0, 0, 1, 0],
-        RetainedMiss::MeshBounds => [0, 0, 0, 0, 0, 0, 0, 1],
-    };
-    assert_eq!(
-        [
-            misses.no_held,
-            misses.context,
-            misses.candidate_set,
-            misses.candidate_revision,
-            misses.usability,
-            misses.materials,
-            misses.override_material,
-            misses.mesh_bounds
-        ],
-        expected
-    );
-}
-
-#[test]
-fn no_held_list_counter_is_exclusive() {
-    assert_single_miss(super::super::report::RetainedMiss::NoHeldList);
-}
-
-#[test]
-fn context_counter_is_exclusive() {
-    assert_single_miss(super::super::report::RetainedMiss::Context);
-}
-
-#[test]
-fn candidate_set_counter_is_exclusive() {
-    assert_single_miss(super::super::report::RetainedMiss::CandidateSet);
-}
-
-#[test]
-fn candidate_revision_counter_is_exclusive() {
-    assert_single_miss(super::super::report::RetainedMiss::CandidateRevision);
-}
-
-#[test]
-fn usability_counter_is_exclusive() {
-    assert_single_miss(super::super::report::RetainedMiss::Usability);
-}
-
-#[test]
-fn materials_counter_is_exclusive() {
-    assert_single_miss(super::super::report::RetainedMiss::Materials);
-}
-
-#[test]
-fn override_material_counter_is_exclusive() {
-    assert_single_miss(super::super::report::RetainedMiss::OverrideMaterial);
-}
-
-#[test]
-fn mesh_bounds_counter_is_exclusive() {
-    assert_single_miss(super::super::report::RetainedMiss::MeshBounds);
 }

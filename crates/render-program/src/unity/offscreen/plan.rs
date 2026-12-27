@@ -84,6 +84,11 @@ pub(super) struct ProgramEntry {
     pub(super) binding_actions: Vec<BindingAction>,
 }
 
+pub(super) struct BlockLayout {
+    pub(super) neutral: Mutex<Option<(usize, Arc<crate::constants::ConstantLayout>)>>,
+    pub(super) keys: OnceLock<Arc<MemberKeys>>,
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum BindingAction {
     Uniform {

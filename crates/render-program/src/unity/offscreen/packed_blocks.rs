@@ -13,7 +13,7 @@ use crate::unity::constants::{
 use super::block_sources::{MemberKeys, Sources};
 use super::build_metrics::BuildMetrics;
 use super::constants_plan::{BlockIdentity, hash_bytes};
-use super::plan::ProgramEntry;
+use super::plan::{BlockLayout, ProgramEntry};
 
 #[derive(Clone, Copy)]
 pub(super) struct BlockTarget<'a> {
@@ -216,6 +216,32 @@ impl PackedBlocks {
     }
 }
 
+impl BlockLayout {
+    fn neutral(
+        &self,
+        buffer: &BufferLayout,
+        min_len: usize,
+    ) -> Result<Arc<crate::constants::ConstantLayout>, ConstantError> {
+        if let Some((held_min, layout)) = self
+            .neutral
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .filter(|(held_min, _)| *held_min == min_len)
+        {
+            let _ = held_min;
+            return Ok(Arc::clone(layout));
+        }
+        let layout = Arc::new(neutral_layout(buffer, &[], min_len)?);
+        *self
+            .neutral
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some((min_len, Arc::clone(&layout)));
+        Ok(layout)
+    }
+}
+
 impl Block {
     pub(super) fn identity(&self) -> BlockIdentity {
         BlockIdentity {
@@ -255,22 +281,7 @@ impl Block {
         let buffer = &entry.constants[index].buffer;
         counters.blocks_packed();
         let slot = &entry.block_layouts[index];
-        let neutral = {
-            let held = slot
-                .neutral
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            held.as_ref()
-                .filter(|(held_min, _)| *held_min == min_len)
-                .map(|(_, layout)| Arc::clone(layout))
-        }
-        .map(Ok)
-        .unwrap_or_else(|| neutral_layout(buffer, &[], min_len).map(Arc::new))?;
-        if let Ok(mut held) = slot.neutral.lock() {
-            if held.is_none() {
-                *held = Some((min_len, Arc::clone(&neutral)));
-            }
-        }
+        let neutral = slot.neutral(buffer, min_len)?;
         let packed = pack_neutral_layout(&neutral, layers, min_len)?;
         if let Some(metrics) = metrics {
             metrics

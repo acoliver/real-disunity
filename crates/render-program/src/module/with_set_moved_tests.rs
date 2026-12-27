@@ -9,14 +9,14 @@ fn module(source: StageSource) -> StageModule {
 }
 
 fn spirv() -> Vec<u32> {
-    let source = r#"
+    let source = r"
         @group(0) @binding(2) var<storage, read> first: array<u32>;
         @group(0) @binding(5) var<storage, read> second: array<u32>;
         @group(3) @binding(7) var<storage, read> third: array<u32>;
         @compute @workgroup_size(1) fn main() {
             let a = first[0]; let b = second[0]; let c = third[0];
         }
-    "#;
+    ";
     let module = naga::front::wgsl::parse_str(source).unwrap();
     let info = Validator::new(ValidationFlags::all(), Capabilities::all())
         .validate(&module)

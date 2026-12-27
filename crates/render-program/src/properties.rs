@@ -299,7 +299,7 @@ impl PropertySet {
             .flat_map(|chunk| chunk.iter().map(|(name, value)| (name.as_ref(), value)))
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "unity"))]
     fn rechunk_for_test(&mut self, size: usize) {
         let values: Vec<_> = self
             .iter()

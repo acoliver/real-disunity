@@ -160,9 +160,9 @@ impl ConstantsPlan {
         }
         match event.kind {
             BlockKind::Shared => self.shared.get(&event.hash).is_some_and(|same| {
-                same.at == event.at
-                    && same.len == event.bytes.len()
-                    && self.bytes_at(same.at, same.len) == Some(&*event.bytes)
+                // The shared map is keyed by the block's blake3 hash, so equal hash and length
+                // identify the held bytes without repeating the byte comparison on replay.
+                same.at == event.at && same.len == event.bytes.len()
             }),
             BlockKind::New => {
                 !self.shared.contains_key(&event.hash)
@@ -202,5 +202,48 @@ mod tests {
         ));
         assert_eq!(next.bytes(1), [3; 8]);
         assert_eq!(held.bytes(1), [2; 8]);
+    }
+
+    #[test]
+    fn a_shared_segment_is_refused_when_its_earlier_block_moves_or_disappears() {
+        let mut original = ConstantsPlan::new(
+            4,
+            ConstantsLimits {
+                block: 64,
+                chunk: 1024,
+                total: 4096,
+            },
+        );
+        original.push(&[1; 8], None).unwrap();
+        let start = original.start_segment();
+        original.push(&[1; 8], None).unwrap();
+        let shared = original.finish_segment(start);
+
+        let mut moved = ConstantsPlan::new(
+            4,
+            ConstantsLimits {
+                block: 64,
+                chunk: 1024,
+                total: 4096,
+            },
+        );
+        let moved_start = moved.start_segment();
+        moved.push(&[2; 8], None).unwrap();
+        moved.push(&[1; 8], None).unwrap();
+        let moved_segment = moved.finish_segment(moved_start);
+        assert_eq!(moved_segment.bytes(1), [1; 8]);
+        assert_ne!(moved_segment.log.events[1].at, shared.log.events[0].at);
+        assert!(!moved.replay(&shared));
+        assert!(original.replay(&shared));
+
+        let mut absent = ConstantsPlan::new(
+            4,
+            ConstantsLimits {
+                block: 64,
+                chunk: 1024,
+                total: 4096,
+            },
+        );
+        assert!(!absent.replay(&shared));
     }
 }

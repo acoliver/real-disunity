@@ -542,9 +542,12 @@ fn repack(
         return Err(refused());
     };
     let Some(plan) = entry.repack.as_ref() else {
-        return Err(ReplayMiss::Stamp(StampMismatch::Globals(
-            super::list_stamp::GlobalsMismatch::NoPlan,
-        )));
+        return Err(match reach {
+            Reach::Globals => ReplayMiss::Stamp(StampMismatch::Globals(
+                super::list_stamp::GlobalsMismatch::NoPlan,
+            )),
+            Reach::Draws => ReplayMiss::Stamp(StampMismatch::Draws),
+        });
     };
     let held = (entry.effects.segment(), reach);
     let segment = plan
@@ -723,3 +726,7 @@ mod replay_metrics_test {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "list_replay_globals_test.rs"]
+mod replay_metrics_globals_test;

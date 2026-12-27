@@ -172,6 +172,7 @@ fn replay_metrics_alternating_kinds_keep_one_book_each_and_never_grow() {
         measure(&mut rig, &ordinary, Ordinary),
         ReplayMetrics {
             eligible: 3,
+            global_diffs: 1,
             ..Default::default()
         }
     );
@@ -179,6 +180,7 @@ fn replay_metrics_alternating_kinds_keep_one_book_each_and_never_grow() {
         measure(&mut rig, &sync, Sync),
         ReplayMetrics {
             eligible: 1,
+            global_diffs: 1,
             ..Default::default()
         }
     );

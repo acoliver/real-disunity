@@ -44,6 +44,7 @@ fn lists_after_a_list_planned_again_with_more_constants_are_refused_by_the_const
             stamp_list_shape: 1,
             effects: 2,
             effects_constants: 2,
+            global_diffs: 1,
             ..ReplayMetrics::default()
         }
     );
@@ -75,6 +76,7 @@ fn lists_after_a_build_that_failed_find_other_allocations_and_are_refused_by_the
             eligible: 3,
             effects: 3,
             effects_imports: 3,
+            global_diffs: 2,
             ..ReplayMetrics::default()
         }
     );
@@ -105,6 +107,7 @@ fn lists_after_a_list_that_wrote_another_target_are_refused_by_the_tracker() {
             stamp_list_shape: 1,
             effects: 2,
             effects_tracker: 2,
+            global_diffs: 1,
             ..ReplayMetrics::default()
         }
     );

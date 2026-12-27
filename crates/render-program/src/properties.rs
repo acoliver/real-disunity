@@ -164,7 +164,22 @@ impl PropertySet {
     }
 
     pub fn set(&mut self, name: &str, value: PropertyValue) {
+        if let Some((chunk, position)) = self.value_position(name) {
+            Arc::make_mut(&mut self.chunks[chunk])[position].1 = value;
+            self.changed(hash_name(name));
+            return;
+        }
         self.set_value(Cow::Owned(name.to_owned()), value);
+    }
+
+    fn value_position(&self, name: &str) -> Option<(usize, usize)> {
+        let index = self.chunk_index(name);
+        self.chunks.get(index).and_then(|chunk| {
+            chunk
+                .binary_search_by(|(held, _)| held.as_ref().cmp(name))
+                .ok()
+                .map(|position| (index, position))
+        })
     }
 
     /// Records a change under a name with this hash.
@@ -176,16 +191,22 @@ impl PropertySet {
     /// [`Self::set`] for a name that lives for the whole program, such as a builtin's: the set
     /// keeps the name as it is and does not copy it.
     pub fn set_static(&mut self, name: &'static str, value: PropertyValue) {
+        if let Some((chunk, position)) = self.value_position(name) {
+            Arc::make_mut(&mut self.chunks[chunk])[position].1 = value;
+            self.changed(hash_name(name));
+            return;
+        }
         self.set_value(Cow::Borrowed(name), value);
     }
 
     fn set_value(&mut self, name: Cow<'static, str>, value: PropertyValue) {
         self.changed(hash_name(&name));
         let index = self.chunk_index(&name);
-        if index == self.chunks.len() {
+        if self.chunks.is_empty() {
             self.chunks.push(Arc::new(vec![(name, value)]));
             return;
         }
+        let index = index.min(self.chunks.len() - 1);
         let chunk = Arc::make_mut(&mut self.chunks[index]);
         match chunk.binary_search_by(|(held, _)| held.as_ref().cmp(name.as_ref())) {
             Ok(position) => chunk[position].1 = value,
@@ -244,11 +265,28 @@ impl PropertySet {
         if self.stamp != 0 && self.stamp == other.stamp {
             return true;
         }
-        self.iter().count() == other.iter().count()
+        let self_len: usize = self.chunks.iter().map(|chunk| chunk.len()).sum();
+        let other_len: usize = other.chunks.iter().map(|chunk| chunk.len()).sum();
+        if self_len != other_len {
+            return false;
+        }
+        if self.chunks.len() == other.chunks.len()
             && self
+                .chunks
                 .iter()
-                .zip(other.iter())
-                .all(|((a_name, a), (b_name, b))| a_name == b_name && a.same_bits(b))
+                .zip(&other.chunks)
+                .all(|(a, b)| a.len() == b.len())
+        {
+            return self.chunks.iter().zip(&other.chunks).all(|(a, b)| {
+                Arc::ptr_eq(a, b)
+                    || a.iter()
+                        .zip(b.iter())
+                        .all(|((a_name, a), (b_name, b))| a_name == b_name && a.same_bits(b))
+            });
+        }
+        self.iter()
+            .zip(other.iter())
+            .all(|((a_name, a), (b_name, b))| a_name == b_name && a.same_bits(b))
     }
 
     /// The values in name order.

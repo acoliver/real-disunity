@@ -9,7 +9,13 @@ impl Mapper<'_> {
     /// Keeps the renderers the culling record at `record` admits: those of its set, which the world
     /// fixed when the script culled on the layers of `mask`, that are not wholly outside one of
     /// `planes`. Renderers dropped by the planes remain available to shadow lists.
-    pub(super) fn cull(&mut self, record: usize, id: u64, mask: u32, planes: &[[f32; 4]]) {
+    pub(in crate::offscreen) fn cull(
+        &mut self,
+        record: usize,
+        id: u64,
+        mask: u32,
+        planes: &[[f32; 4]],
+    ) {
         let snapshot = self.snapshot;
         let candidates = snapshot.record_renderers(record).unwrap_or_default();
         let candidate_inputs: Vec<(usize, Option<u64>)> = candidates

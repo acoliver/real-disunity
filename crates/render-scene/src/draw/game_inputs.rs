@@ -81,7 +81,7 @@ impl SceneGpu {
         &mut self,
         programs: &crate::object::GameMaterialPrograms,
     ) -> Result<(), DrawError> {
-        let materials = append::declared_material_indices(programs);
+        let materials = append::placement_material_indices(programs);
         let textures = append::resident_texture_resources(&self.retained.textures);
         if self.instances.declared_materials_have_foliage(&materials) {
             return Err(crate::object::prepared::GameProgramError::EngineFoliage.into());

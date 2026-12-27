@@ -132,7 +132,8 @@ pub enum GameProgramError {
     /// A scene placement cannot use a records-only format.
     #[error("format {format} has an ordinary placement on mesh {mesh}")]
     RecordsPlacement { format: u16, mesh: usize },
-    /// Returned when a scene with engine foliage is offered declared game programs, because those programs cannot replace foliage materials safely.
+    /// A program that reads the engine instance stream binds a material with foliage placements,
+    /// whose wind values the program's object ids would replace.
     #[error("declared game material programs cannot be registered for a scene with engine foliage")]
     EngineFoliage,
     /// A declared import names a texture the resident scene does not hold.

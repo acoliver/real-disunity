@@ -105,7 +105,7 @@ fn changed_depth_misses_the_operation_memo() {
     let (result, stats) = admit(&rig, operations);
     let source = match result {
         Err(ContractError::Pass { source, .. }) => source,
-        Ok(_) => panic!("the changed pass was admitted"),
+        Ok(()) => panic!("the changed pass was admitted"),
         Err(other) => panic!("the changed pass was refused for another reason: {other:?}"),
     };
     assert_eq!(*source, ContractError::Pipeline);

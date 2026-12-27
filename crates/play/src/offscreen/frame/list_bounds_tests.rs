@@ -1,0 +1,113 @@
+//! Retained list invalidation when resident mesh boxes change.
+
+use std::sync::Arc;
+
+use glam::{Mat4, Vec3};
+use worldrunner_world_simulation::graphics::{GraphicsSnapshot, OffscreenWork};
+
+use super::super::bounds::Bounds;
+use super::super::tests::support::{snapshot, world};
+use super::{Adapted, FrameStorage, Settings, adapt_retained};
+use crate::offscreen::tests::lists::{FORWARD, MESH, draw, drawing, placed, scene, shaders, with_modes};
+
+fn adapt(current: &GraphicsSnapshot, storage: &mut FrameStorage, bounds: &[(u64, Bounds)]) -> Adapted {
+    let mut available = with_modes(current);
+    for (id, bounds) in bounds {
+        available.bounds.insert(*id, *bounds);
+    }
+    adapt_retained(
+        current.into(),
+        (&available).into(),
+        &Settings::default(),
+        (false, None),
+        storage,
+        None,
+    )
+}
+
+fn box_at(x: f32) -> Bounds {
+    Bounds {
+        min: [x - 0.5, -0.5, -0.5],
+        max: [x + 0.5, 0.5, 0.5],
+    }
+}
+
+fn list(adapted: &Adapted) -> Arc<worldrunner_render_program::unity::offscreen::frame::DrawList> {
+    adapted.frame.records.iter().find_map(|record| match record {
+        worldrunner_render_program::unity::offscreen::frame::Record::Draws(list) => {
+            Some(Arc::clone(list))
+        }
+        _ => None,
+    }).unwrap()
+}
+
+fn frame(planes: Vec<[f32; 4]>) -> GraphicsSnapshot {
+    let mut world = world();
+    let [lit, ..] = shaders(&mut world);
+    placed(&mut world, (0, 0, Vec3::ZERO), &[lit], None);
+    placed(&mut world, (1, 0, Vec3::X), &[lit], None);
+    scene(&mut world, Mat4::IDENTITY, u32::MAX);
+    draw(&mut world, drawing(&[FORWARD]));
+    let mut current = snapshot(&mut world);
+    for work in current.work.make_mut() {
+        if let OffscreenWork::Cull { planes: held, .. } = work {
+            *held = planes.clone();
+        }
+    }
+    current
+}
+
+fn cold_equal(adapted: &Adapted, current: &GraphicsSnapshot, bounds: &[(u64, Bounds)]) {
+    let cold = adapt(current, &mut FrameStorage::uncached(), bounds);
+    assert_eq!(super::canonical(&adapted.frame), super::canonical(&cold.frame));
+}
+
+#[test]
+fn changed_mesh_box_updates_cull_and_camera_list() {
+    let current = frame(vec![[1.0, 0.0, 0.0, 0.0]]);
+    let old = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0))];
+    let moved = [(MESH, box_at(-20.0)), (MESH + 1, box_at(1.0))];
+    let mut storage = FrameStorage::default();
+    let first = adapt(&current, &mut storage, &old);
+    let held = list(&first);
+    let held_cull = Arc::clone(&storage.retained_culls[&5].culled);
+    storage.recycle(first.frame, first.placements);
+    let next = adapt(&current, &mut storage, &moved);
+    assert!(!Arc::ptr_eq(&held, &list(&next)));
+    assert!(!Arc::ptr_eq(&held_cull, &storage.retained_culls[&5].culled));
+    cold_equal(&next, &current, &moved);
+}
+
+#[test]
+fn changed_box_same_plane_sides_recomputes_cull_and_reuses_camera_list() {
+    let current = frame(vec![[1.0, 0.0, 0.0, -10.0]]);
+    let old = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0))];
+    let changed = [(MESH, box_at(2.0)), (MESH + 1, box_at(1.0))];
+    let mut storage = FrameStorage::default();
+    let first = adapt(&current, &mut storage, &old);
+    let held = list(&first);
+    let held_cull = Arc::clone(&storage.retained_culls[&5].culled);
+    storage.recycle(first.frame, first.placements);
+    let next = adapt(&current, &mut storage, &changed);
+    assert!(!Arc::ptr_eq(&held_cull, &storage.retained_culls[&5].culled));
+    assert!(Arc::ptr_eq(&held, &list(&next)));
+    assert_eq!(next.report.lists.retained_hits, 1);
+    cold_equal(&next, &current, &changed);
+}
+
+#[test]
+fn unused_mesh_box_change_keeps_cull_and_list_hits() {
+    let current = frame(vec![]);
+    let old = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0)), (MESH + 99, box_at(0.0))];
+    let changed = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0)), (MESH + 99, box_at(99.0))];
+    let mut storage = FrameStorage::default();
+    let first = adapt(&current, &mut storage, &old);
+    let held = list(&first);
+    let held_cull = Arc::clone(&storage.retained_culls[&5].culled);
+    storage.recycle(first.frame, first.placements);
+    let next = adapt(&current, &mut storage, &changed);
+    assert!(Arc::ptr_eq(&held, &list(&next)));
+    assert!(Arc::ptr_eq(&held_cull, &storage.retained_culls[&5].culled));
+    assert_eq!(next.report.lists.retained_hits, 1);
+    cold_equal(&next, &current, &changed);
+}

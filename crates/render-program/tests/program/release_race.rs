@@ -35,7 +35,7 @@ fn releasing_buffers_does_not_make_begin_busy() {
         scope.spawn(move || {
             release_start.wait();
             for _ in 0..ITERATIONS {
-                runtime.release_buffer(handle).unwrap();
+                release_buffer_until_done(&mut runtime, handle);
             }
         });
         let begin_start = start.clone();

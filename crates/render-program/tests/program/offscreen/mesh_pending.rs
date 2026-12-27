@@ -1,11 +1,9 @@
-use std::sync::Arc;
-
 use worldrunner_render_post::contracts::TypedWork;
 use worldrunner_render_program::ids::MeshId;
 use worldrunner_render_program::unity::offscreen::frame::{Mesh, MeshIndices, OffscreenFrame};
 
 use super::rig::{quad, Rig};
-use super::{cleared, image, lists_frame, noop, TARGET};
+use super::{cleared, image, lists_frame};
 
 const MESH: MeshId = MeshId(1);
 
@@ -13,23 +11,24 @@ fn upload(rig: &mut Rig, depth: f32) {
     rig.state.set_mesh(&mut rig.runtime, MESH, &quad(depth)).unwrap();
 }
 
-fn operations(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<(usize, Vec<u8>)> {
-    rig.build(frame).unwrap().operations().iter().enumerate().filter_map(|(index, operation)| {
-        match &operation.work {
-            TypedWork::Upload { bytes, .. } => Some((index, bytes.clone())),
+fn mesh_uploads(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<(usize, Vec<u8>)> {
+    rig.build(frame).unwrap().operations().iter().enumerate().filter_map(|(index, op)| {
+        match &op.work {
+            TypedWork::Upload { bytes, .. } if bytes.len() > 128 => Some((index, bytes.clone())),
             _ => None,
         }
     }).collect()
 }
 
-fn cold(frame: &OffscreenFrame) -> Vec<Vec<u8>> {
+fn cold(frame: &OffscreenFrame, depth: f32) -> Vec<Vec<u8>> {
     let mut rig = Rig::new();
     lists_frame(&mut rig);
+    upload(&mut rig, depth);
     image(&mut rig, frame)
 }
 
 #[test]
-fn same_layout_mesh_bytes_keep_the_handle_and_replay_recorded_bundles() {
+fn same_layout_content_changes_replay_lists_and_match_cold_pixels() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
     frame.records = cleared(frame.records.clone());
@@ -38,107 +37,104 @@ fn same_layout_mesh_bytes_keep_the_handle_and_replay_recorded_bundles() {
     for depth in [0.2, 0.3, 0.4] {
         upload(&mut rig, depth);
         frame.records = cleared(frame.records.clone());
-        let actual = image(&mut rig, &frame);
-        assert_eq!(actual, cold(&frame));
+        assert_eq!(image(&mut rig, &frame), cold(&frame, depth));
         assert_eq!(rig.runtime.stats().lists_replayed - before.lists_replayed, 3);
     }
     frame.records = cleared(frame.records.clone());
-    let pending = operations(&mut rig, &frame);
-    assert!(pending.is_empty(), "submission cleared the write");
+    assert!(mesh_uploads(&mut rig, &frame).is_empty(), "submission clears pending writes");
 }
 
 #[test]
-fn packets_built_around_a_mesh_change_hold_their_own_bytes() {
+fn earlier_and_later_packets_keep_their_mesh_content() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
-    let old = operations(&mut rig, &frame);
+    let old = image(&mut rig, &frame);
     upload(&mut rig, 0.2);
-    let new = operations(&mut rig, &frame);
+    frame.records = cleared(frame.records.clone());
+    let new = image(&mut rig, &frame);
     assert_ne!(old, new);
+    assert_eq!(new, cold(&frame, 0.2));
 }
 
 #[test]
-fn dropping_a_built_frame_leaves_its_mesh_write_pending() {
+fn dropped_build_keeps_the_write_for_the_next_submission() {
     let mut rig = Rig::new();
-    let frame = lists_frame(&mut rig);
+    let mut frame = lists_frame(&mut rig);
     upload(&mut rig, 0.2);
-    assert!(!operations(&mut rig, &frame).is_empty());
+    drop(rig.build(&frame).unwrap());
+    frame.records = cleared(frame.records.clone());
+    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.2));
 }
 
 #[test]
-fn multiple_mesh_changes_before_build_keep_only_the_last_bytes() {
+fn two_changes_before_build_upload_the_last_content() {
     let mut rig = Rig::new();
-    let frame = lists_frame(&mut rig);
+    let mut frame = lists_frame(&mut rig);
     upload(&mut rig, 0.2);
-    let first = operations(&mut rig, &frame);
     upload(&mut rig, 0.4);
-    let last = operations(&mut rig, &frame);
-    assert_eq!(last.len(), 1);
-    assert_ne!(first, last);
+    let writes = mesh_uploads(&mut rig, &frame);
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].0, 0);
 }
 
 #[test]
-fn layout_changes_allocate_a_new_buffer_and_rebuild_the_list() {
+fn incompatible_layout_changes_rebuild_the_list() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
     image(&mut rig, &frame);
     let before = rig.runtime.stats();
-    let mut changed = quad(0.3);
-    changed.vertex_count += 1;
-    // Invalid channel lengths are rejected and leave the existing mesh intact.
-    assert!(rig.state.set_mesh(&mut rig.runtime, MESH, &changed).is_err());
+    let mut changed: Mesh = quad(0.3);
+    changed.indices = MeshIndices::U32(vec![0, 1, 2, 0, 2, 3]);
+    rig.state.set_mesh(&mut rig.runtime, MESH, &changed).unwrap();
     frame.records = cleared(frame.records.clone());
     image(&mut rig, &frame);
-    assert!(rig.runtime.stats().lists_replayed > before.lists_replayed);
+    assert_eq!(rig.runtime.stats().lists_built - before.lists_built, 3);
 }
 
 #[test]
-fn synchronous_and_ordinary_builds_both_observe_the_pending_mesh() {
+fn synchronous_segment_observes_changed_mesh() {
     let mut rig = Rig::new();
-    let frame = lists_frame(&mut rig);
+    let mut frame = lists_frame(&mut rig);
     upload(&mut rig, 0.2);
     let sync = rig.state.build(&mut rig.runtime, &rig.arena, &frame).unwrap();
-    assert!(operations(&mut rig, &frame).iter().all(|(index, _)| *index == 0));
+    assert!(!sync.operations().is_empty());
     drop(sync);
-    assert!(!operations(&mut rig, &frame).is_empty());
+    frame.records = cleared(frame.records.clone());
+    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.2));
 }
 
 #[test]
-fn release_then_reuse_of_an_id_does_not_retain_old_mesh_bytes() {
+fn release_and_same_id_reuse_discard_the_old_write() {
     let mut rig = Rig::new();
-    let frame = lists_frame(&mut rig);
+    let mut frame = lists_frame(&mut rig);
     upload(&mut rig, 0.2);
     rig.state.release_mesh(&mut rig.runtime, MESH).unwrap();
     upload(&mut rig, 0.4);
-    assert!(!operations(&mut rig, &frame).is_empty());
+    frame.records = cleared(frame.records.clone());
+    let writes = mesh_uploads(&mut rig, &frame);
+    assert!(writes.is_empty());
+    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.4));
 }
 
 #[test]
-fn mesh_upload_survives_a_constants_growth_retry() {
+fn mesh_write_is_included_when_constants_growth_retries_the_build() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
     upload(&mut rig, 0.3);
-    let found = operations(&mut rig, &frame);
+    frame.records = cleared(frame.records.clone());
+    let found = mesh_uploads(&mut rig, &frame);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].0, 0);
+    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.3));
 }
 
 #[test]
-fn camera_and_probe_reports_follow_the_current_cpu_mesh() {
+fn camera_and_probe_results_match_cold_mesh_content() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
     upload(&mut rig, 0.25);
     frame.records = cleared(frame.records.clone());
-    let actual = image(&mut rig, &frame);
-    assert_eq!(actual, cold(&frame));
+    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.25));
     let operations = rig.build(&frame).unwrap();
-    assert!(operations.camera_passes().is_empty());
-}
-
-#[test]
-fn no_indexed_mesh_case_changes_the_layout() {
-    let mut mesh: Mesh = quad(0.3);
-    mesh.indices = MeshIndices::None;
-    assert!(mesh.channels.iter().any(|channel| !channel.bytes.is_empty()));
-    let _ = (Arc::<()>::default(), TARGET);
+    assert!(!operations.camera_passes().is_empty());
 }

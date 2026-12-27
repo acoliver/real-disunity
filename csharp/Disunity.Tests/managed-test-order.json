@@ -1,5 +1,5 @@
 {
-  "prelude": ["AbiRevisionTests.Run"],
+  "prelude": ["AbiRevisionTests.Run", "NativeLibraryPathTests.Run"],
   "fullRun": [
     {"entry":"AbiRevisionTests.RunAgainstNative","arguments":""},
     {"entry":"MathTests.Run","arguments":""},
@@ -29,6 +29,7 @@
     {"entry":"RectDimensionQueueTests.Run","arguments":""},
     {"entry":"RectFlushWorkTests.Run","arguments":""},
     {"entry":"RectMatrixReadTests.Run","arguments":""},
+    {"entry":"BeforeParentMessageTests.Run","arguments":""},
     {"entry":"HierarchyMessageTests.Run","arguments":""},
     {"entry":"SteadyRectDimensionTests.SparseLayout","arguments":""},
     {"entry":"RectLayoutPositionTests.Run","arguments":""},
@@ -299,8 +300,8 @@
     {"entry":"TextInputTests.Run","arguments":""},
     {"entry":"KeyEventQueueTests.Run","arguments":""},
     {"entry":"DestroyDisableOrderTests.Run","arguments":""},
-    {"entry":"UiTeardownRegistryTests.Run","arguments":""},
     {"entry":"CameraCanvasWorldTests.Run","arguments":""},
+    {"entry":"UiTeardownRegistryTests.Run","arguments":""},
     {"entry":"PlayerSeedTests.Run","arguments":""},
     {"entry":"BatchCullRunTests.Run","arguments":""},
     {"entry":"MenuLabelDrawTests.Run","arguments":""},

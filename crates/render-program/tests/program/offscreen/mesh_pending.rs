@@ -83,12 +83,9 @@ fn same_layout_content_changes_replay_lists_and_match_cold_pixels() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
     frame.records = cleared(frame.records.clone());
-    // The first submitted image changes the target's never-written stamp; settle that transition.
-    image(&mut rig, &frame);
     image(&mut rig, &frame);
     for depth in [0.2, 0.3, 0.4] {
         upload(&mut rig, depth);
-        frame.records = cleared(frame.records.clone());
         let before = rig.runtime.stats();
         let writes = mesh_uploads(&mut rig, &frame);
         let after = rig.runtime.stats();
@@ -115,7 +112,6 @@ fn same_layout_content_changes_replay_lists_and_match_cold_pixels() {
             "the submitted build replays every retained list"
         );
     }
-    frame.records = cleared(frame.records.clone());
     assert!(
         mesh_uploads(&mut rig, &frame).is_empty(),
         "submission clears pending writes"
@@ -195,9 +191,10 @@ fn two_changes_before_build_upload_the_last_content() {
 }
 
 #[test]
-fn incompatible_layout_changes_rebuild_the_list() {
+fn incompatible_layout_changes_rebuild_only_the_lists_that_draw_the_mesh() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
+    frame.records = cleared(frame.records.clone());
     image(&mut rig, &frame);
     let before = rig.runtime.stats();
     let mut changed: Mesh = quad(0.3);
@@ -205,9 +202,15 @@ fn incompatible_layout_changes_rebuild_the_list() {
     rig.state
         .set_mesh(&mut rig.runtime, MESH, &changed)
         .unwrap();
-    frame.records = cleared(frame.records.clone());
     image(&mut rig, &frame);
-    assert_eq!(rig.runtime.stats().lists_built - before.lists_built, 3);
+    let after = rig.runtime.stats();
+    assert_eq!(
+        (
+            after.lists_built - before.lists_built,
+            after.lists_replayed - before.lists_replayed
+        ),
+        (2, 1)
+    );
 }
 
 #[test]
@@ -246,15 +249,15 @@ fn vertex_count_channel_format_submesh_and_buffer_size_changes_replan_lists() {
     for mesh in meshes {
         let mut rig = Rig::new();
         let mut frame = lists_frame(&mut rig);
+        frame.records = cleared(frame.records.clone());
         upload(&mut rig, 0.1);
         image(&mut rig, &frame);
         let original_handle = rig.state.mesh_buffer_id(MESH).unwrap();
         let before = rig.runtime.stats();
         rig.state.set_mesh(&mut rig.runtime, MESH, &mesh).unwrap();
         assert_ne!(rig.state.mesh_buffer_id(MESH).unwrap(), original_handle);
-        frame.records = cleared(frame.records.clone());
         let actual = image(&mut rig, &frame);
-        assert_eq!(rig.runtime.stats().lists_built - before.lists_built, 3);
+        assert_eq!(rig.runtime.stats().lists_built - before.lists_built, 2);
         let mut cold_rig = Rig::new();
         let mut cold_frame = lists_frame(&mut cold_rig);
         cold_rig

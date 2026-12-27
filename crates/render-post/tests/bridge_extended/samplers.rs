@@ -29,8 +29,7 @@ fn checked_material_and_comparison_samplers_render() {
         let output = texture(&device, wgpu::TextureFormat::Rgba8Unorm, 1, 1);
         let target = view(&mut registry, &output, 0, 1);
         let mut raster = pass("sampled material", target);
-        raster
-            .uses
+        std::sync::Arc::make_mut(&mut raster.uses)
             .push(ResourceUse::read(source, UseKind::Sampled));
         execute(
             &device,
@@ -41,14 +40,14 @@ fn checked_material_and_comparison_samplers_render() {
                     init.id,
                     TypedWork::Draws {
                         pass: init,
-                        draws: vec![],
+                        draws: vec![].into(),
                     },
                 ),
                 TypedOperation::new(
                     raster.id,
                     TypedWork::Draws {
                         pass: raster,
-                        draws: vec![packet],
+                        draws: vec![packet].into(),
                     },
                 ),
             ],
@@ -76,7 +75,7 @@ fn initialize(source: CheckedView, comparison: bool) -> RasterPass {
                 store: wgpu::StoreOp::Store,
                 read_only: false,
             }),
-            uses: vec![],
+            uses: vec![].into(),
             bindings: vec![],
         }
     } else {

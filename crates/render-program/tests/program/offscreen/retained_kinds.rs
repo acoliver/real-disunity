@@ -102,6 +102,7 @@ fn a_synchronous_segment_between_two_ordinary_builds_leaves_the_ordinary_lists_t
         after.replay,
         ReplayMetrics {
             eligible: 3,
+            global_diffs: 2,
             ..Default::default()
         }
     );
@@ -216,6 +217,7 @@ fn a_refused_segment_publishes_nothing_and_the_ordinary_lists_still_replay() {
         ReplayMetrics {
             eligible: 1,
             effects: 1,
+            global_diffs: 1,
             // The refused build left other allocations behind, so the first check, the imports,
             // already differs.
             effects_imports: 1,

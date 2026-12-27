@@ -6,12 +6,14 @@ use std::sync::Arc;
 use crate::properties::{PropertySet, same_reading};
 use crate::stats::Counters;
 use crate::unity::buffers::BufferLayout;
-use crate::unity::constants::{ConstantError, PackedConstants, pack_layout};
+use crate::unity::constants::{
+    ConstantError, PackedConstants, neutral_layout, pack_neutral_layout,
+};
 
-use super::block_sources::Sources;
+use super::block_sources::{MemberKeys, Sources};
 use super::build_metrics::BuildMetrics;
 use super::constants_plan::{BlockIdentity, hash_bytes};
-use super::plan::ProgramEntry;
+use super::plan::{BlockLayout, ProgramEntry};
 
 #[derive(Clone, Copy)]
 pub(super) struct BlockTarget<'a> {
@@ -214,6 +216,38 @@ impl PackedBlocks {
     }
 }
 
+impl BlockLayout {
+    fn member_keys(&self, buffer: &BufferLayout) -> &Arc<MemberKeys> {
+        self.keys.get_or_init(|| Arc::new(MemberKeys::new(buffer)))
+    }
+
+    fn neutral(
+        &self,
+        buffer: &BufferLayout,
+        min_len: usize,
+    ) -> Result<Arc<crate::constants::ConstantLayout>, ConstantError> {
+        let held = self
+            .neutral
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((held_min, layout)) = held.as_ref()
+            && *held_min == min_len
+        {
+            return Ok(Arc::clone(layout));
+        }
+        drop(held);
+        let layout = Arc::new(neutral_layout(buffer, &[], min_len)?);
+        let mut held = self
+            .neutral
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if held.is_none() {
+            *held = Some((min_len, Arc::clone(&layout)));
+        }
+        Ok(layout)
+    }
+}
+
 impl Block {
     pub(super) fn identity(&self) -> BlockIdentity {
         BlockIdentity {
@@ -252,7 +286,9 @@ impl Block {
     ) -> Result<Self, ConstantError> {
         let buffer = &entry.constants[index].buffer;
         counters.blocks_packed();
-        let packed = pack_layout(buffer, &[], layers, min_len)?;
+        let slot = &entry.block_layouts[index];
+        let neutral = slot.neutral(buffer, min_len)?;
+        let packed = pack_neutral_layout(&neutral, layers, min_len)?;
         if let Some(metrics) = metrics {
             metrics
                 .uniform_blocks_packed
@@ -261,7 +297,8 @@ impl Block {
                 .bytes_packed
                 .set(metrics.bytes_packed.get() + packed.bytes.len());
         }
-        let sources = Sources::capture(buffer, layers);
+        let keys = Arc::clone(slot.member_keys(buffer));
+        let sources = Sources::capture_keys(keys, layers);
         Ok(Self {
             identity: Arc::new(()),
             hash: hash_bytes(&packed.bytes, metrics),
@@ -282,3 +319,7 @@ pub(super) fn member_names(buffer: &BufferLayout) -> impl Iterator<Item = Option
         .chain(buffer.structs.iter().flat_map(|s| &s.members))
         .map(|member| member.name.resolve(&[]).ok())
 }
+
+#[cfg(test)]
+#[path = "packed_layout_hold_tests.rs"]
+mod packed_layout_hold_tests;

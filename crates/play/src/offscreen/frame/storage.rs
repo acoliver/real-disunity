@@ -76,6 +76,8 @@ pub(crate) struct RetainedList {
     pub(crate) culled: Arc<super::super::script::Culled>,
     pub(crate) cull_mask: u32,
     pub(crate) candidates: Vec<RetainedCandidate>,
+    /// The mesh box of each candidate of a shadow list; empty for a drawing list, which reads none.
+    pub(crate) mesh_bounds: Vec<Option<[u32; 6]>>,
     pub(crate) materials: Vec<RetainedMaterial>,
     pub(crate) list: Arc<DrawList>,
     pub(crate) counts: RetainedCounts,
@@ -89,7 +91,7 @@ pub(crate) type RetainedMaterial = (worldrunner_world_simulation::graphics::Mate
 pub(crate) struct RetainedCandidate {
     pub(crate) index: usize,
     pub(crate) revision: Option<u64>,
-    pub(crate) usable: bool,
+    pub(crate) usable: Option<bool>,
     /// The candidate's range in `RetainedList::materials`.
     pub(crate) materials: Range<usize>,
 }
@@ -115,6 +117,8 @@ pub(crate) struct RetainedCull {
     pub(crate) culled: Arc<super::super::script::Culled>,
     pub(crate) kept: usize,
     pub(crate) out_by_planes: usize,
+    pub(crate) box_changes: Option<u64>,
+    pub(crate) mesh_bounds: Vec<Option<[u32; 6]>>,
 }
 
 /// What taking the renderer cache did, for the report.

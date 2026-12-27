@@ -51,7 +51,7 @@ fn replay_fields(replay: ReplayMetrics, kind: BuildKind) -> impl std::fmt::Displ
             let Self(replay, kind) = self;
             write!(
                 out,
-                "replay_sync={} replay_eligible={} replay_disabled={} replay_missing_none={} replay_missing_ordinary={} replay_missing_sync={} replay_effects={} replay_effects_imports={} replay_effects_tracker={} replay_effects_constants={} replay_stamp_list={} replay_stamp_list_shape={} replay_stamp_list_draws={} replay_stamp_list_values={} replay_stamp_globals={} replay_stamp_state_names={} replay_stamp_record={} replay_stamp_draws={} replay_stamp_world={} replay_repacked={}",
+                "replay_sync={} replay_eligible={} replay_disabled={} replay_missing_none={} replay_missing_ordinary={} replay_missing_sync={} replay_effects={} replay_effects_imports={} replay_effects_tracker={} replay_effects_constants={} replay_stamp_list={} replay_stamp_list_shape={} replay_stamp_list_draws={} replay_stamp_list_values={} replay_stamp_globals={} replay_stamp_globals_reads={} replay_stamp_globals_rest={} replay_stamp_globals_no_plan={} replay_stamp_globals_repack={} replay_stamp_globals_effects={} replay_global_diffs={} replay_stamp_state_names={} replay_stamp_record={} replay_stamp_draws={} replay_stamp_world={} replay_repacked={}",
                 u8::from(*kind == BuildKind::Sync),
                 replay.eligible,
                 replay.disabled,
@@ -67,6 +67,12 @@ fn replay_fields(replay: ReplayMetrics, kind: BuildKind) -> impl std::fmt::Displ
                 replay.stamp_list_draws,
                 replay.stamp_list_values,
                 replay.stamp_globals,
+                replay.stamp_globals_reads,
+                replay.stamp_globals_rest,
+                replay.stamp_globals_no_plan,
+                replay.stamp_globals_repack,
+                replay.stamp_globals_effects,
+                replay.global_diffs,
                 replay.stamp_state_names,
                 replay.stamp_record,
                 replay.stamp_draws,
@@ -203,6 +209,6 @@ mod replay_metrics_test {
     fn replay_metrics_appends_unsigned_zero_fields_to_an_empty_ordinary_offer() {
         let stats = RuntimeStats::default();
         let row = offer_detail(&BuildMetrics::default(), stats, stats, BuildKind::Ordinary);
-        assert!(row.ends_with("replay_sync=0 replay_eligible=0 replay_disabled=0 replay_missing_none=0 replay_missing_ordinary=0 replay_missing_sync=0 replay_effects=0 replay_effects_imports=0 replay_effects_tracker=0 replay_effects_constants=0 replay_stamp_list=0 replay_stamp_list_shape=0 replay_stamp_list_draws=0 replay_stamp_list_values=0 replay_stamp_globals=0 replay_stamp_state_names=0 replay_stamp_record=0 replay_stamp_draws=0 replay_stamp_world=0 replay_repacked=0"), "{row}");
+        assert!(row.ends_with("replay_sync=0 replay_eligible=0 replay_disabled=0 replay_missing_none=0 replay_missing_ordinary=0 replay_missing_sync=0 replay_effects=0 replay_effects_imports=0 replay_effects_tracker=0 replay_effects_constants=0 replay_stamp_list=0 replay_stamp_list_shape=0 replay_stamp_list_draws=0 replay_stamp_list_values=0 replay_stamp_globals=0 replay_stamp_globals_reads=0 replay_stamp_globals_rest=0 replay_stamp_globals_no_plan=0 replay_stamp_globals_repack=0 replay_stamp_globals_effects=0 replay_global_diffs=0 replay_stamp_state_names=0 replay_stamp_record=0 replay_stamp_draws=0 replay_stamp_world=0 replay_repacked=0"), "{row}");
     }
 }

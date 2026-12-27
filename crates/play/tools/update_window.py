@@ -23,7 +23,9 @@ LIST_TIMINGS_NS = {
 }
 COUNTERS = ("drains", "lists_replayed", "lists_built", "draws_replayed", "draws_planned",
             "renderer_list_calls", "mesh_list_calls", "renderer_list_plan_calls",
-            "mesh_list_plan_calls")
+            "mesh_list_plan_calls", "list_hits", "list_miss_no_held", "list_miss_context",
+            "list_miss_candidate_revision", "list_miss_usability",
+            "list_miss_materials", "list_miss_override_material", "list_miss_mesh_bounds")
 # The renderer cache counters of `mapper_counters`, summed within an update. The window reports
 # each as a sum over its updates and as the spread of the per-update values.
 RENDERER_CACHE_COUNTERS = (
@@ -40,8 +42,9 @@ BUILD_COUNTS = ("lists_replayed", "lists_built")
 REPLAY_FIELDS = tuple(f"replay_{name}" for name in (
     "eligible", "disabled", "missing_none", "missing_ordinary", "missing_sync", "effects",
     "effects_imports", "effects_tracker", "effects_constants", "stamp_list", "stamp_list_shape",
-    "stamp_list_draws", "stamp_list_values", "stamp_globals", "stamp_state_names", "stamp_record",
-    "stamp_draws", "stamp_world"))
+    "stamp_list_draws", "stamp_list_values", "stamp_globals", "stamp_globals_reads",
+    "stamp_globals_rest", "stamp_globals_no_plan", "stamp_globals_repack", "stamp_globals_effects",
+    "global_diffs", "stamp_state_names", "stamp_record", "stamp_draws", "stamp_world"))
 BUILD_FIELDS = BUILD_COUNTS + REPLAY_FIELDS
 BUILD_KEYS = BUILD_FIELDS + ("replay_sync",)
 BUILD_START = "offscreen_offer_targets"

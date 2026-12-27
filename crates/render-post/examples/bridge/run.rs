@@ -87,7 +87,7 @@ fn cleared_pass(
             resolve,
         })],
         depth: None,
-        uses: vec![],
+        uses: vec![].into(),
         bindings: vec![],
     }
 }
@@ -150,8 +150,7 @@ fn recipe(
     let exported = view(registry, &texture(device, 1), ResourceLifetime::FrameLocal)?;
     let target = view(registry, output, ResourceLifetime::PersistentMutable)?;
     let mut mixed = pass("mixed providers", msaa.clone(), Some(resolved));
-    mixed
-        .uses
+    std::sync::Arc::make_mut(&mut mixed.uses)
         .push(ResourceUse::read(input.clone(), UseKind::Sampled));
     let stock = CopyOutput::checked_draw(device, registry, input, 4)?;
     let mut draws = vec![stock, consumer(device)?];
@@ -163,10 +162,16 @@ fn recipe(
             init.id,
             TypedWork::Draws {
                 pass: init,
-                draws: vec![],
+                draws: vec![].into(),
             },
         ),
-        TypedOperation::new(mixed.id, TypedWork::Draws { pass: mixed, draws }),
+        TypedOperation::new(
+            mixed.id,
+            TypedWork::Draws {
+                pass: mixed,
+                draws: draws.into(),
+            },
+        ),
         TypedOperation::new(
             id("explicit resolve"),
             TypedWork::Resolve {
@@ -181,19 +186,18 @@ fn recipe(
         initialize.id,
         TypedWork::Draws {
             pass: initialize,
-            draws: vec![],
+            draws: vec![].into(),
         },
     ));
     let mut consumer_pass = pass("consumer exported target", target.clone(), None);
-    consumer_pass
-        .uses
+    std::sync::Arc::make_mut(&mut consumer_pass.uses)
         .push(ResourceUse::read(exported.clone(), UseKind::Sampled));
     let copy = CopyOutput::checked_draw(device, registry, exported, 1)?;
     let suffix = vec![TypedOperation::new(
         consumer_pass.id,
         TypedWork::Draws {
             pass: consumer_pass,
-            draws: vec![copy],
+            draws: vec![copy].into(),
         },
     )];
     Ok((prefix, suffix, target.allocation()))

@@ -111,7 +111,8 @@ impl CompositionBatch {
                 access: AccessMode::Write,
                 kind: BufferUseKind::Storage,
             },
-        ];
+        ]
+        .into();
         Ok(operation)
     }
 

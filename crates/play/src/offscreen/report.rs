@@ -261,12 +261,88 @@ pub struct ListReport {
     /// list.
     pub shadow_outside_view: usize,
     pub empty: usize,
+    /// Renderer-list resolutions reused without rebuilding.
+    pub retained_hits: usize,
+    /// Renderer-list resolutions rebuilt, by their first mismatch.
+    pub retained_misses: RetainedMisses,
     /// The draws the lists planned, by the `LightMode` of the pass they draw (or `override pass
     /// N`).
     pub draws_by_tag: BTreeMap<String, usize>,
     /// The renderers and material slots the lists left out, by the reason. A reason about a
     /// renderer counts the renderer; one about a material counts the slot.
     pub left_out: BTreeMap<String, usize>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RetainedMiss {
+    #[default]
+    NoHeldList,
+    Context,
+    CandidateRevision,
+    Usability,
+    Materials,
+    OverrideMaterial,
+    MeshBounds,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RetainedMisses {
+    pub no_held: usize,
+    pub context: usize,
+    pub candidate_revision: usize,
+    pub usability: usize,
+    pub materials: usize,
+    pub override_material: usize,
+    pub mesh_bounds: usize,
+}
+
+impl RetainedMisses {
+    #[cfg(test)]
+    pub(crate) fn total(&self) -> usize {
+        let Self {
+            no_held,
+            context,
+            candidate_revision,
+            usability,
+            materials,
+            override_material,
+            mesh_bounds,
+        } = self;
+        no_held
+            + context
+            + candidate_revision
+            + usability
+            + materials
+            + override_material
+            + mesh_bounds
+    }
+
+    pub(crate) fn add(&mut self, reason: RetainedMiss) {
+        let count = match reason {
+            RetainedMiss::NoHeldList => &mut self.no_held,
+            RetainedMiss::Context => &mut self.context,
+            RetainedMiss::CandidateRevision => &mut self.candidate_revision,
+            RetainedMiss::Usability => &mut self.usability,
+            RetainedMiss::Materials => &mut self.materials,
+            RetainedMiss::OverrideMaterial => &mut self.override_material,
+            RetainedMiss::MeshBounds => &mut self.mesh_bounds,
+        };
+        *count += 1;
+    }
+
+    pub(crate) fn counters(&self, hits: usize) -> String {
+        format!(
+            "list_hits={} list_miss_no_held={} list_miss_context={} list_miss_candidate_revision={} list_miss_usability={} list_miss_materials={} list_miss_override_material={} list_miss_mesh_bounds={}",
+            hits,
+            self.no_held,
+            self.context,
+            self.candidate_revision,
+            self.usability,
+            self.materials,
+            self.override_material,
+            self.mesh_bounds,
+        )
+    }
 }
 
 impl Report {

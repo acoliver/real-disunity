@@ -118,8 +118,7 @@ fn invalid_copy_capacity_extents_and_phantom_declarations_are_typed() {
     let mut phantom = operations;
     if let TypedWork::CopyBufferToTexture { source, .. } = &phantom[1].work {
         let source = source.clone();
-        phantom[0]
-            .buffers
+        std::sync::Arc::make_mut(&mut phantom[0].buffers)
             .push(BufferUse::read(source, BufferUseKind::Storage));
     }
     assert!(matches!(

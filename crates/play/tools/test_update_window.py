@@ -369,7 +369,8 @@ class UpdateWindow(unittest.TestCase):
         line = (row(1, 0.1) + " list_hits=5 list_miss_no_held=1"
                 " list_miss_context=2 list_miss_candidate_set=3"
                 " list_miss_candidate_revision=4 list_miss_usability=5"
-                " list_miss_materials=6 list_miss_override_material=7")
+                " list_miss_materials=6 list_miss_override_material=7"
+                " list_miss_mesh_bounds=8")
         result = summarize([line], 1, 1)
         expected = {
             "list_hits": 5,
@@ -380,6 +381,7 @@ class UpdateWindow(unittest.TestCase):
             "list_miss_usability": 5,
             "list_miss_materials": 6,
             "list_miss_override_material": 7,
+            "list_miss_mesh_bounds": 8,
         }
         self.assertEqual({key: result["counters"][key] for key in expected}, expected)
 

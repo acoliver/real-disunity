@@ -63,6 +63,7 @@ use super::light_data::item_lit;
 use super::record_set::RecordSet;
 use super::script::Culled;
 
+mod cull;
 mod order;
 use order::{SORT_BY_LAYER, sort, sort_origin};
 
@@ -171,89 +172,6 @@ enum ItemLightFactor {
 }
 
 impl<'a> Mapper<'a> {
-    /// Keeps the renderers the culling record at `record` admits: those of its set, which the world
-    /// fixed when the script culled on the layers of `mask`, that are not wholly outside one of
-    /// `planes`. The world makes a set for every cull; a record without one keeps nothing. The
-    /// renderers of the mask that the planes drop are kept apart for the shadow lists, which cast
-    /// from outside the camera's view; they come from the same set, so a caster that was not
-    /// drawable when the record was made stays out.
-    pub(super) fn cull(&mut self, record: usize, id: u64, mask: u32, planes: &[[f32; 4]]) {
-        let snapshot = self.snapshot;
-        let candidates = snapshot.record_renderers(record).unwrap_or_default();
-        let candidate_inputs: Vec<(usize, Option<u64>)> = candidates
-            .iter()
-            .map(|&index| {
-                let index = index as usize;
-                (index, snapshot.renderer_revisions.get(index).copied())
-            })
-            .collect();
-        if self.reuse_cull((record, id, mask), planes, &candidate_inputs) {
-            return;
-        }
-        let mesh_bounds = self.cull_mesh_bounds(candidates, planes);
-        let mut by_planes = 0;
-        let mut culled = Culled::default();
-        for &index in candidates {
-            let index = index as usize;
-            let view = &snapshot.renderers[index];
-            if !planes.is_empty() && {
-                let (corners, held) = self.corners_of(view);
-                outside_planes(planes, &corners[..held])
-            } {
-                by_planes += 1;
-                culled.outside_view.push(index);
-            } else {
-                culled.kept.push(index);
-            }
-        }
-        let kept = culled.kept.len();
-        let culled = self
-            .storage
-            .retained_culls
-            .get(&id)
-            .filter(|held| {
-                held.culled.kept == culled.kept && held.culled.outside_view == culled.outside_view
-            })
-            .map_or_else(|| Arc::new(culled), |held| Arc::clone(&held.culled));
-        let report = &mut self.report.lists;
-        report.culls += 1;
-        report.kept += kept;
-        report.out_by_planes += by_planes;
-        self.storage.current_cull_ids.insert(id);
-        self.storage.retained_culls.insert(
-            id,
-            super::frame::storage::RetainedCull {
-                record,
-                mask,
-                planes: planes.to_vec(),
-                candidates: candidate_inputs,
-                culled,
-                kept,
-                out_by_planes: by_planes,
-                box_changes: self.meshes.box_changes(),
-                mesh_bounds,
-            },
-        );
-        let culled = Arc::clone(&self.storage.retained_culls[&id].culled);
-        self.script.culls.insert(id, culled);
-        self.script.cull_masks.insert(id, mask);
-    }
-
-    fn cull_mesh_bounds(&self, candidates: &[u32], planes: &[[f32; 4]]) -> Vec<Option<[u32; 6]>> {
-        candidates
-            .iter()
-            .map(|&index| {
-                if planes.is_empty() {
-                    return None;
-                }
-                let view = &self.snapshot.renderers[index as usize];
-                self.available
-                    .mesh_identity(view)
-                    .and_then(|mesh| self.meshes.bounds_bits(mesh))
-            })
-            .collect()
-    }
-
     /// The corners of the box of the renderer's mesh in the world, or the point its matrix places
     /// it at.
     fn corners_of(&self, view: &RendererView) -> ([Vec3; 8], usize) {

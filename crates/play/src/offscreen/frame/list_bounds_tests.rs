@@ -94,7 +94,7 @@ fn changed_mesh_box_updates_cull_and_camera_list() {
 
 #[test]
 fn changed_box_same_plane_sides_recomputes_cull_and_reuses_camera_list() {
-    let current = frame(vec![[1.0, 0.0, 0.0, -10.0]]);
+    let current = frame(vec![[1.0, 0.0, 0.0, 10.0]]);
     let old = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0))];
     let changed = [(MESH, box_at(2.0)), (MESH + 1, box_at(1.0))];
     let mut storage = FrameStorage::default();
@@ -132,40 +132,40 @@ fn unused_mesh_box_change_keeps_cull_and_list_hits() {
     assert!(Arc::ptr_eq(&held_cull, &storage.retained_culls[&5].culled));
     assert_eq!(next.report.lists.retained_hits, 1);
     cold_equal(&next, &current, &changed);
+}
 
-    fn shadow_frame() -> GraphicsSnapshot {
-        use worldrunner_world_simulation::graphics::RendererListDesc;
+fn shadow_frame() -> GraphicsSnapshot {
+    use worldrunner_world_simulation::graphics::RendererListDesc;
 
-        let mut current = frame(vec![]);
-        for work in current.work.make_mut() {
-            if let OffscreenWork::CreateRendererList { desc, .. } = work {
-                *desc = RendererListDesc::Shadow {
-                    cull: 5,
-                    light_index: 0,
-                    planes: Vec::new(),
-                    sphere: [0.0, 0.0, 0.0, 0.75],
-                    objects_filter: 0,
-                    projection: 2,
-                    use_rendering_layer_mask_test: false,
-                };
-            }
+    let mut current = frame(vec![]);
+    for work in current.work.make_mut() {
+        if let OffscreenWork::CreateRendererList { desc, .. } = work {
+            *desc = RendererListDesc::Shadow {
+                cull: 5,
+                light_index: 0,
+                planes: Vec::new(),
+                sphere: [0.0, 0.0, 0.0, 0.75],
+                objects_filter: 0,
+                projection: 2,
+                use_rendering_layer_mask_test: false,
+            };
         }
-        current
     }
+    current
+}
 
-    #[test]
-    fn shadow_box_change_refuses_held_list_with_mesh_bounds_reason() {
-        let current = shadow_frame();
-        let old = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0))];
-        let moved = [(MESH, box_at(20.0)), (MESH + 1, box_at(1.0))];
-        let mut storage = FrameStorage::default();
-        let first = adapt(&current, &mut storage, &old);
-        storage.recycle(first.frame, first.placements);
-        let next = adapt(&current, &mut storage, &moved);
-        assert_eq!(next.report.lists.retained_misses.mesh_bounds, 1);
-        assert_eq!(next.report.lists.retained_misses.total(), 1);
-        cold_equal(&next, &current, &moved);
-    }
+#[test]
+fn shadow_box_change_refuses_held_list_with_mesh_bounds_reason() {
+    let current = shadow_frame();
+    let old = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0))];
+    let moved = [(MESH, box_at(20.0)), (MESH + 1, box_at(1.0))];
+    let mut storage = FrameStorage::default();
+    let first = adapt(&current, &mut storage, &old);
+    storage.recycle(first.frame, first.placements);
+    let next = adapt(&current, &mut storage, &moved);
+    assert_eq!(next.report.lists.retained_misses.mesh_bounds, 1);
+    assert_eq!(next.report.lists.retained_misses.total(), 1);
+    cold_equal(&next, &current, &moved);
 }
 
 #[test]

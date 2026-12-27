@@ -137,13 +137,7 @@ impl Residency {
             .unusable_meshes
             .extract_if(.., |id| !named.contains(id))
         {
-            if self
-                .meshes
-                .remove(&identity)
-                .is_some_and(|mesh| mesh.bounds.is_some())
-            {
-                self.box_changes = self.box_changes.saturating_add(1);
-            }
+            self.meshes.remove(&identity);
             retire_id(identity);
         }
     }

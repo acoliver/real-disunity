@@ -55,8 +55,8 @@ pub(in crate::offscreen) struct FrameStorage {
     previous_retained_list_count: usize,
     pub(crate) retained_culls: FxHashMap<u64, RetainedCull>,
     pub(crate) current_cull_ids: FxHashSet<u64>,
-    pub(crate) next_revision: u64,
     previous_cull_ids: FxHashSet<u64>,
+    pub(crate) next_revision: u64,
 }
 
 /// The inputs a retained list resolution was made from, and the list it made.

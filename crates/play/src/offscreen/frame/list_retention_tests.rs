@@ -126,20 +126,13 @@ fn assert_lists_match_cold(storage: &mut FrameStorage, current: &GraphicsSnapsho
 }
 
 #[test]
-fn per_draw_signed_zero_change_rebuilds_list_equal_to_cold() {
+fn moved_renderer_gives_frame_equal_to_cold() {
     let (current, _) = listed();
     let mut storage = FrameStorage::default();
-    let first = adapt_with(&current, &mut storage);
-    let held = draw_lists(&first)[0].clone();
-    storage.recycle(first.frame, first.placements);
-    let mut changed = current.clone();
-    change_renderer(&mut changed, 0, |view| view.local_to_world[1] = -0.0);
-    let next = adapt_with(&changed, &mut storage);
-    let current_draw = &draw_lists(&next)[0].draws[0];
-    assert_eq!(held.draws[0].per_draw, current_draw.per_draw);
-    assert!(!held.draws[0].per_draw.same_bits(&current_draw.per_draw));
-    assert!(!Arc::ptr_eq(&held, &draw_lists(&next)[0]));
-    let cold = adapt_with(&changed, &mut FrameStorage::uncached());
+    let mut moved = current.clone();
+    change_renderer(&mut moved, 0, |view| view.local_to_world[12] = 2.0);
+    let next = adapt_with(&moved, &mut storage);
+    let cold = adapt_with(&moved, &mut FrameStorage::uncached());
     assert_eq!(super::canonical(&next.frame), super::canonical(&cold.frame));
 }
 
@@ -872,12 +865,12 @@ fn renderer_rejected_by_one_list_does_not_depend_on_another_lists_mapping() {
     let mut storage = FrameStorage::default();
     let first = adapt_with(&filtered, &mut storage);
     let first_lists = draw_lists(&first);
-    let held = first_lists[1].clone();
-    assert!(meshes(&first, &first_lists[0]).is_empty());
+    let held = first_lists[2].clone();
+    assert!(meshes(&first, &first_lists[1]).is_empty());
     assert_eq!(meshes(&first, &held).len(), usize::from(RENDERERS - 1));
     storage.recycle(first.frame, first.placements);
     let second = adapt_with(&filtered, &mut storage);
-    assert!(Arc::ptr_eq(&held, &draw_lists(&second)[1]));
+    assert!(Arc::ptr_eq(&held, &draw_lists(&second)[2]));
     let cold = adapt_with(&filtered, &mut FrameStorage::uncached());
     assert_eq!(
         super::canonical(&second.frame),

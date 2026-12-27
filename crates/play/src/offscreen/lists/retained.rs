@@ -57,6 +57,7 @@ impl Mapper<'_> {
         {
             return false;
         }
+        let counter_changed = held.box_changes != self.meshes.box_changes();
         if !planes.is_empty() && !self.cull_bounds_match(held, candidate_inputs) {
             return false;
         }
@@ -67,6 +68,14 @@ impl Mapper<'_> {
         report.out_by_planes += held.out_by_planes;
         self.script.culls.insert(id, Arc::clone(&held.culled));
         self.script.cull_masks.insert(id, mask);
+        if counter_changed {
+            // Retiring a generated mesh identity also changes the bounds counter.
+            self.storage
+                .retained_culls
+                .get_mut(&id)
+                .unwrap()
+                .box_changes = self.meshes.box_changes();
+        }
         true
     }
 
@@ -211,11 +220,6 @@ impl Mapper<'_> {
         }
         let mut expected = candidate_indices(&held.culled, desc);
         for candidate in &held.candidates {
-            if matches!(desc, RendererListDesc::Shadow { .. })
-                && self.renderer_bounds_bits(candidate.index) != candidate.mesh_bounds
-            {
-                return Err(RetainedMiss::MeshBounds);
-            }
             let Some(index) = expected.next() else {
                 return Err(RetainedMiss::CandidateSet);
             };
@@ -224,6 +228,11 @@ impl Mapper<'_> {
             }
             if self.snapshot.renderer_revisions.get(index).copied() != candidate.revision {
                 return Err(RetainedMiss::CandidateRevision);
+            }
+            if matches!(desc, RendererListDesc::Shadow { .. })
+                && self.renderer_bounds_bits(candidate.index) != candidate.mesh_bounds
+            {
+                return Err(RetainedMiss::MeshBounds);
             }
             if let Some(expected) = candidate.usable {
                 let actual = self.list_renderer(index).is_ok();
@@ -331,7 +340,7 @@ impl Mapper<'_> {
         list
     }
 
-    fn renderer_bounds_bits(&self, index: usize) -> Option<[u32; 6]> {
+    pub(super) fn renderer_bounds_bits(&self, index: usize) -> Option<[u32; 6]> {
         let view = &self.snapshot.renderers[index];
         self.available
             .mesh_identity(view)

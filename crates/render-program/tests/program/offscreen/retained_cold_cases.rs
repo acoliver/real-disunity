@@ -106,6 +106,39 @@ pub(super) fn signature_of(
         .collect()
 }
 
+fn vertex_allocations(
+    operations: &worldrunner_render_program::unity::offscreen::OffscreenOperations,
+) -> Vec<Vec<worldrunner_render_post::contracts::AllocationKey>> {
+    operations
+        .operations()
+        .iter()
+        .filter_map(|operation| match &operation.work {
+            TypedWork::Draws { pass, .. } => Some(
+                pass.uses
+                    .iter()
+                    .filter(|usage| usage.kind == BufferUseKind::Vertex)
+                    .map(|usage| usage.view.allocation())
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .collect()
+}
+
+fn assert_same_plan(
+    actual: &worldrunner_render_program::unity::offscreen::OffscreenOperations,
+    expected: &worldrunner_render_program::unity::offscreen::OffscreenOperations,
+) {
+    assert_eq!(signature_of(actual), signature_of(expected));
+    assert_eq!(actual.constants_use(), expected.constants_use());
+    assert_eq!(actual.planned_draws(), expected.planned_draws());
+    assert_eq!(actual.looked_up_textures(), expected.looked_up_textures());
+    assert_eq!(
+        actual.missing_texture_draws(),
+        expected.missing_texture_draws()
+    );
+}
+
 #[test]
 fn signed_zero_and_nan_payload_uniform_changes_match_cold_ordered_work() {
     let mut retained = noop();
@@ -397,4 +430,49 @@ fn a_sampled_binding_shared_with_an_earlier_record_still_refuses_feedback() {
         assert_eq!(refused.len(), 1);
         assert_eq!((refused[0].texture, refused[0].draws), (ALBEDO, 1));
     }
+}
+
+#[test]
+fn replayed_list_effects_match_cold_operations_and_reported_counts() {
+    let mut retained = noop();
+    let mut frame = two_passes(&mut retained);
+    signature(&mut retained, &frame);
+    let before = retained.runtime.stats();
+    let replayed = retained.build(&frame).unwrap();
+    let after = retained.runtime.stats();
+
+    let mut cold = noop();
+    two_passes(&mut cold);
+    let planned = cold.build(&frame).unwrap();
+
+    assert!(after.lists_replayed > before.lists_replayed);
+    assert_eq!(after.lists_built - before.lists_built, 0);
+    assert!(!replayed.looked_up_textures().is_empty());
+    assert!(replayed.constants_use().shared > 0);
+    let replayed_vertex_allocations = vertex_allocations(&replayed);
+    let cold_vertex_allocations = vertex_allocations(&planned);
+    for allocations in [&replayed_vertex_allocations, &cold_vertex_allocations] {
+        assert!(allocations.len() >= 2);
+        assert!(allocations.iter().all(|operation| !operation.is_empty()));
+        assert!(
+            allocations[0]
+                .iter()
+                .any(|allocation| allocations[1].contains(allocation))
+        );
+    }
+    assert_same_plan(&replayed, &planned);
+
+    frame
+        .materials
+        .get_mut(&MaterialId(2))
+        .unwrap()
+        .properties
+        .textures
+        .remove("_Albedo");
+    let missing = retained.build(&frame).unwrap();
+    let mut cold_missing = noop();
+    two_passes(&mut cold_missing);
+    let missing_planned = cold_missing.build(&frame).unwrap();
+    assert!(!missing.missing_texture_draws().is_empty());
+    assert_same_plan(&missing, &missing_planned);
 }

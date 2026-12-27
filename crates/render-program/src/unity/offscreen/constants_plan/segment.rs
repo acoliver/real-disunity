@@ -227,8 +227,12 @@ mod tests {
                 total: 4096,
             },
         );
+        let moved_start = moved.start_segment();
         moved.push(&[2; 8], None).unwrap();
         moved.push(&[1; 8], None).unwrap();
+        let moved_segment = moved.finish_segment(moved_start);
+        assert_eq!(moved_segment.bytes(1), [1; 8]);
+        assert_ne!(moved_segment.log.events[1].at, shared.log.events[0].at);
         assert!(!moved.replay(&shared));
         assert!(original.replay(&shared));
 

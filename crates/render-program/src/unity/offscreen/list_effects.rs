@@ -106,83 +106,6 @@ impl Journal {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::super::tracker::Tracker;
-    use super::{Event, Keys, retain_first_imports};
-    use crate::ids::TextureId;
-    use worldrunner_render_gpu::submission::{FrameOwner, SubmissionAuthority};
-
-    #[test]
-    fn capture_retains_first_texture_import_and_every_write_in_order() {
-        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
-        let authority = SubmissionAuthority::new(queue);
-        let owner = FrameOwner::new((), &authority);
-        let mut tracker = Tracker::new(owner.lease());
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let key = tracker.import_backing(&texture).unwrap();
-        let held = Keys {
-            primary: key,
-            color: None,
-            depth: None,
-        };
-        let events = retain_first_imports(vec![
-            Event::Texture {
-                id: TextureId(1),
-                keys: held,
-            },
-            Event::Write {
-                key,
-                cell: (0, 0),
-                before: 0,
-            },
-            Event::Texture {
-                id: TextureId(1),
-                keys: held,
-            },
-            Event::Write {
-                key,
-                cell: (1, 0),
-                before: 0,
-            },
-            Event::Texture {
-                id: TextureId(2),
-                keys: held,
-            },
-        ]);
-        assert_eq!(events.len(), 4);
-        assert!(matches!(
-            events[0],
-            Event::Texture {
-                id: TextureId(1),
-                ..
-            }
-        ));
-        assert!(matches!(events[1], Event::Write { cell: (0, 0), .. }));
-        assert!(matches!(events[2], Event::Write { cell: (1, 0), .. }));
-        assert!(matches!(
-            events[3],
-            Event::Texture {
-                id: TextureId(2),
-                ..
-            }
-        ));
-    }
-}
-
 /// What a list left behind when it was planned, taken from the scope it was planned in.
 pub(super) struct Closed {
     pub(super) counts: DrawCounts,
@@ -363,4 +286,81 @@ fn entry_state(svc: &Services<'_>, key: AllocationKey, events: &[Event]) -> Writ
         }
     }
     state
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tracker::Tracker;
+    use super::{Event, Keys, retain_first_imports};
+    use crate::ids::TextureId;
+    use worldrunner_render_gpu::submission::{FrameOwner, SubmissionAuthority};
+
+    #[test]
+    fn capture_retains_first_texture_import_and_every_write_in_order() {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let authority = SubmissionAuthority::new(queue);
+        let owner = FrameOwner::new((), &authority);
+        let mut tracker = Tracker::new(owner.lease());
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let key = tracker.import_backing(&texture).unwrap();
+        let held = Keys {
+            primary: key,
+            color: None,
+            depth: None,
+        };
+        let events = retain_first_imports(vec![
+            Event::Texture {
+                id: TextureId(1),
+                keys: held,
+            },
+            Event::Write {
+                key,
+                cell: (0, 0),
+                before: 0,
+            },
+            Event::Texture {
+                id: TextureId(1),
+                keys: held,
+            },
+            Event::Write {
+                key,
+                cell: (1, 0),
+                before: 0,
+            },
+            Event::Texture {
+                id: TextureId(2),
+                keys: held,
+            },
+        ]);
+        assert_eq!(events.len(), 4);
+        assert!(matches!(
+            events[0],
+            Event::Texture {
+                id: TextureId(1),
+                ..
+            }
+        ));
+        assert!(matches!(events[1], Event::Write { cell: (0, 0), .. }));
+        assert!(matches!(events[2], Event::Write { cell: (1, 0), .. }));
+        assert!(matches!(
+            events[3],
+            Event::Texture {
+                id: TextureId(2),
+                ..
+            }
+        ));
+    }
 }

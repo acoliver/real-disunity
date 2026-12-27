@@ -119,6 +119,10 @@ Its fixtures expose
 the raw fetched vec4 with a documented post-DXC edit, because HLSL otherwise
 reconstructs or discards the missing channels.
 
+## Moving a SPIR-V descriptor set
+
+`StageModule::with_set_moved(from, to)` returns a copy of a SPIR-V stage with the resources of set `from` in set `to`. Binding numbers and names stay the same. It refuses WGSL, malformed SPIR-V and a destination set that already holds a resource.
+
 ## SPIR-V non-finite constants
 
 Compilers write NaN and infinity as `OpConstant` bit patterns, alone and inside

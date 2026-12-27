@@ -361,6 +361,17 @@ Declared material programs use `GameMaterialProgram::with_gbuffer_cull` to selec
 - **Cost.** `src/object/cost_tests.rs` holds the claims. A frame of eight cards with eight keys records 35 commands (43 under velocity), six materials of one key record one pipeline and seven groups, and a level with two material slots records two draws, two pipelines and three groups (`draw/tests/lod_material.rs`). `SceneGpu::prepare_objects` prepares the pairs a frame draws before any pass opens (`encode_scene` and `ShadowedScene`, for the forward pass only), where a refusal is still an error; a raw `draw` prepares what it finds missing as it records. After the first frame `RuntimeStats` does not move, and a second scene drawn with the same pipelines compiles no pipeline and no module.
 - **Tests.** `src/object/capture_tests.rs` draws the object scenes in the twelve forward target sets, the gather receivers and the shadow receivers, and requires the objects to change the attachments they write and the draws the scene selected to use all 32 keys (`SceneGpu::pipeline_keys_drawn` reads the keys off the selection through the walk a pass records). The prepass and term replays require three keys. Those captures draw at 0 ms of the animation clock, where the fixture's periodic wind displaces nothing; `capture_tests/variants.rs` draws the foliage cards again at a quarter period and requires the depth plane to differ from the 0 ms one.
 
+### Instance groups a game selects per frame
+
+A game can draw G-buffer meshes as instance groups with its own programs.
+
+- **Programs:** `GameMaterialPrograms` holds one `GameMaterialProgram` per declared vertex format and choice. `with_choice` sets the choice, and `with_vertex_attributes` gives that choice its own view of the format's vertices.
+- **Groups:** an `InstanceGroup` names its format, choice, material, mesh level, index range and winding. `GroupData::Records` supplies packed instance records. `GroupData::Uniform` supplies the start of a uniform block, and the engine fills the rest of the block with zeros.
+- **Selection:** `DeferredRoute::with_group_source` takes a `DeclaredFrameSource`. Its `select` receives the frame's camera, animation time and resident skin poses, and returns the ordered groups with the scene and frame constants of each choice. An empty list draws no groups. A refused selection fails the frame with `FrameError`.
+- **Foliage:** programs whose `InstanceStreams` are `VertexOnly` or `Records` draw only groups, so a scene may place engine foliage with their materials. A program that reads the engine instance stream is refused there with `GameProgramError::EngineFoliage`, because its object ids would replace the foliage wind values.
+
+`passes.gbuffer_groups` counts the submitted group draws. The tests are in `src/shadows/tests/deferred_gbuffer`.
+
 ## Player offscreen operations
 
 `SceneGpu::offer_program_entries` carries an `AdmittedOffscreen` from

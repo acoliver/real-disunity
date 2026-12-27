@@ -86,7 +86,7 @@ fn records(frame: &OffscreenFrame, mask: f32, second_view: [f32; 4]) -> Vec<Reco
 }
 
 /// The two-pass frame as lists, with a third renderer and a material of its own for each.
-fn lists_frame(rig: &mut Rig) -> OffscreenFrame {
+pub(super) fn lists_frame(rig: &mut Rig) -> OffscreenFrame {
     let mut frame = with_state_read(rig);
     let mut third = frame.renderers[&RendererId(1)].clone();
     third.per_draw = std::sync::Arc::new(layer(&[("_Place", PLACE)]));
@@ -635,7 +635,7 @@ fn a_replayed_list_still_reads_the_mesh_another_list_registered_when_that_list_c
 /// The records with a clear of both targets first, so that each frame starts from the same
 /// texels and what it draws is the whole of its image. Without it a texel an earlier frame drew
 /// stays, which every build keeps, replayed or not.
-fn cleared(records: Vec<Record>) -> Vec<Record> {
+pub(super) fn cleared(records: Vec<Record>) -> Vec<Record> {
     let clear = |texture| Record::Clear {
         target: whole(texture),
         clear: Clear {
@@ -650,7 +650,7 @@ fn cleared(records: Vec<Record>) -> Vec<Record> {
         .collect()
 }
 
-fn image(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<Vec<u8>> {
+pub(super) fn image(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<Vec<u8>> {
     rig.run(frame, &[(TARGET, 0, 0), (OTHER, 0, 0)]).unwrap()
 }
 

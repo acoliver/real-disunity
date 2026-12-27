@@ -376,6 +376,7 @@ fn malformed_public_slot_mapping_refuses_before_clobbering_warm_retained_records
 #[path = "retained_lists.rs"]
 mod list_reuse;
 
+pub(super) use list_reuse::{cleared, image, lists_frame};
 #[path = "retained_shared_dependencies.rs"]
 mod shared_dependencies;
 

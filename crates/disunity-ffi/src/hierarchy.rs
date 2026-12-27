@@ -229,3 +229,30 @@ pub unsafe extern "C" fn disunity_transform_children(
         Err(error) => crate::abi::translate_error(Some(world), &error),
     }
 }
+
+/// # Safety
+/// `output` is writable for one flag.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn disunity_script_active_and_enabled(
+    world: u64,
+    identity: u64,
+    output: *mut u32,
+) -> crate::DisunityResult {
+    if output.is_null() {
+        return crate::DisunityResult::invalid_argument();
+    }
+    crate::callbacks::mutate(world, |session| {
+        let script = session
+            .dispatch
+            .scripts
+            .handle_of(identity)
+            .ok_or("script binding missing")?;
+        let active = session
+            .native
+            .script_active_and_enabled(script)
+            .map_err(crate::errors::AbiError::from)?;
+        // SAFETY: The caller guarantees `output` is writable for one u32, and the null check above rejects null.
+        unsafe { *output = u32::from(active) };
+        Ok(())
+    })
+}

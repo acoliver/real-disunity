@@ -292,6 +292,7 @@
     {"entry":"TextInputTests.Run","arguments":""},
     {"entry":"KeyEventQueueTests.Run","arguments":""},
     {"entry":"DestroyDisableOrderTests.Run","arguments":""},
+    {"entry":"UiTeardownRegistryTests.Run","arguments":""},
     {"entry":"CameraCanvasWorldTests.Run","arguments":""},
     {"entry":"PlayerSeedTests.Run","arguments":""},
     {"entry":"BatchCullRunTests.Run","arguments":""},
@@ -316,6 +317,7 @@
     {"arguments":["<library>","camera-registry"],"selects":["CameraRegistryTests.Run"],"library":"before","name":"camera-registry"},
     {"arguments":["<library>","render-object-roster"],"selects":["RenderObjectCallbackTests.Run"],"library":"before","name":"render-object-roster"},
     {"arguments":["<library>","canvas-raycast-inputs"],"selects":["CanvasRaycastInputTests.Run"],"library":"before","name":"canvas-raycast-inputs"},
-    {"arguments":["<library>","rect-flush-work"],"selects":["RectFlushWorkTests.Run"],"library":"before","name":"rect-flush-work"}
+    {"arguments":["<library>","rect-flush-work"],"selects":["RectFlushWorkTests.Run"],"library":"before","name":"rect-flush-work"},
+    {"arguments":["<library>","lifecycle-teardown"],"selects":["UiDestroyLifecycleTests.Run","ClipDestroyCanvasTests.Run","CleanupDestroyCanvasTests.Run","DestroyDisableOrderTests.Run","UiTeardownRegistryTests.Run"],"library":"before","name":"lifecycle-teardown"}
   ]
 }

@@ -367,7 +367,7 @@ class UpdateWindow(unittest.TestCase):
 
     def test_retained_list_counters_parse_as_fixed_numeric_fields(self):
         line = (row(1, 0.1) + " list_hits=5 list_miss_no_held=1"
-                " list_miss_context=2 list_miss_candidate_set=3"
+                " list_miss_context=2"
                 " list_miss_candidate_revision=4 list_miss_usability=5"
                 " list_miss_materials=6 list_miss_override_material=7"
                 " list_miss_mesh_bounds=8")
@@ -376,7 +376,6 @@ class UpdateWindow(unittest.TestCase):
             "list_hits": 5,
             "list_miss_no_held": 1,
             "list_miss_context": 2,
-            "list_miss_candidate_set": 3,
             "list_miss_candidate_revision": 4,
             "list_miss_usability": 5,
             "list_miss_materials": 6,

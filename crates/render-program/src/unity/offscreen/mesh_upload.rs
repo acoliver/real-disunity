@@ -1,31 +1,18 @@
 //! Pending writes for mesh buffers whose layout stays resident across content changes.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use worldrunner_render_post::StageId;
 use worldrunner_render_post::contracts::{AllocationKey, RasterId, TypedOperation, TypedWork};
 
+use crate::offscreen::mesh_hold::Hold;
+
 use super::error::OffscreenError;
 use super::tracker::Tracker;
 
-#[derive(Clone)]
 pub(super) struct PendingWrite {
     pub(super) bytes: Arc<[u8]>,
-    pub(super) submitted: Arc<AtomicBool>,
-}
-
-impl PendingWrite {
-    pub(super) fn new(bytes: Arc<[u8]>) -> Self {
-        Self {
-            bytes,
-            submitted: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    pub(super) fn is_submitted(&self) -> bool {
-        self.submitted.load(Ordering::Acquire)
-    }
+    pub(super) hold: Hold,
 }
 
 pub(super) fn operation(

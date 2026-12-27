@@ -12,6 +12,8 @@ use crate::runtime::ProgramRuntime;
 
 use super::error::OffscreenError;
 use super::frame::{ChannelFormat, Mesh, MeshIndices, SubMesh};
+use crate::offscreen::mesh_hold::Record;
+
 use super::mesh_upload::PendingWrite;
 
 /// Where one channel's bytes are in the mesh's buffer.
@@ -42,7 +44,9 @@ pub(super) struct MeshInfo {
     pub(super) channels: Vec<ChannelInfo>,
     pub(super) index: Option<IndexInfo>,
     pub(super) sub_meshes: Vec<SubMesh>,
-    pub(super) pending: Option<PendingWrite>,
+    pub(super) record: Record,
+    pub(super) newest: u64,
+    pub(super) pending: Option<Arc<[u8]>>,
 }
 
 impl MeshInfo {
@@ -91,25 +95,31 @@ impl MeshTable {
         let bad = |reason: String| OffscreenError::BadMesh { mesh: id, reason };
         check(mesh).map_err(bad)?;
         let content = mesh_content(mesh);
-        let (buffer, keep) = match self.meshes.get(&id) {
-            Some(old)
-                if same_layout(
-                    old,
-                    mesh,
-                    &content.channels,
-                    content.index.as_ref(),
-                    content.bytes.len(),
-                ) =>
-            {
-                (old.buffer, true)
-            }
-            _ => (
-                runtime.create_buffer("offscreen mesh", &content.bytes)?,
-                false,
-            ),
-        };
         let byte_len = content.bytes.len();
-        let pending = keep.then(|| PendingWrite::new(padded(content.bytes)));
+        let retained = self.meshes.get(&id).filter(|old| {
+            same_layout(
+                old,
+                mesh,
+                &content.channels,
+                content.index.as_ref(),
+                content.bytes.len(),
+            )
+        });
+        let (buffer, record, newest, pending) = if let Some(old) = retained {
+            (
+                old.buffer,
+                old.record.clone(),
+                old.newest + 1,
+                Some(padded(content.bytes)),
+            )
+        } else {
+            (
+                runtime.create_buffer("offscreen mesh", &content.bytes)?,
+                Record::default(),
+                0,
+                None,
+            )
+        };
         let info = MeshInfo {
             buffer,
             vertex_count: mesh.vertex_count,
@@ -119,6 +129,8 @@ impl MeshTable {
             channels: content.channels,
             index: content.index,
             sub_meshes: mesh.sub_meshes.clone(),
+            record,
+            newest,
             pending,
         };
         if let Some(old) = self.meshes.insert(id, info)
@@ -133,15 +145,18 @@ impl MeshTable {
     pub(super) fn pending_writes(&mut self) -> Vec<(BufferHandle, PendingWrite)> {
         let mut pending = Vec::new();
         for info in self.meshes.values_mut() {
-            if info
-                .pending
-                .as_ref()
-                .is_some_and(PendingWrite::is_submitted)
-            {
+            if info.record.needs_write(info.newest) {
+                if let Some(bytes) = &info.pending {
+                    pending.push((
+                        info.buffer,
+                        PendingWrite {
+                            bytes: Arc::clone(bytes),
+                            hold: info.record.hold(info.newest),
+                        },
+                    ));
+                }
+            } else {
                 info.pending = None;
-            }
-            if let Some(write) = &info.pending {
-                pending.push((info.buffer, write.clone()));
             }
         }
         pending

@@ -34,7 +34,7 @@ pub struct OffscreenOperations {
     pub(super) operations: OperationList,
     pub(super) mesh_writes: Vec<(
         worldrunner_render_post::contracts::AllocationKey,
-        Arc<std::sync::atomic::AtomicBool>,
+        crate::offscreen::mesh_hold::Hold,
     )>,
     pub(super) reads: Vec<ResourceUse>,
     pub(super) exports: Vec<Export>,

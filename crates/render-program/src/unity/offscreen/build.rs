@@ -510,7 +510,7 @@ impl OffscreenState {
             mesh_writes: finished
                 .mesh_writes
                 .into_iter()
-                .map(|(key, write)| (key, write.submitted))
+                .map(|(key, write)| (key, write.hold))
                 .collect(),
             reads: records.reads,
             exports: Vec::new(),

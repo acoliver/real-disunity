@@ -444,9 +444,11 @@ fn the_buffers_of_an_immediate_draw_cannot_be_released_while_its_frame_is_unsubm
     let draw = draw(&mut runtime);
     let target = new_target(&mut runtime);
     let frame = record_immediate(&gpu, &mut runtime, &draw, target);
-    assert_eq!(
-        runtime.release_buffer(draw.input.buffer).unwrap_err(),
-        ProgramError::Busy,
+    assert!(
+        matches!(
+            runtime.release_buffer(draw.input.buffer),
+            Err(ProgramError::Busy(_))
+        ),
         "an unsubmitted frame may use the buffer, so its serial is not known yet"
     );
 
@@ -642,9 +644,8 @@ fn resources_are_busy_until_the_frame_is_submitted(record: Record) {
     let gpu = Gpu::new();
     let (mut runtime, _arena) = arena_runtime(&gpu);
     let recorded = record(&gpu, &mut runtime);
-    assert_eq!(
-        (recorded.release)(&mut runtime).unwrap_err(),
-        ProgramError::Busy,
+    assert!(
+        matches!((recorded.release)(&mut runtime), Err(ProgramError::Busy(_))),
         "an unsubmitted frame may use the resource, so its serial is not known yet"
     );
     let before = gpu.authority.submitted_serial();

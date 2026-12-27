@@ -699,17 +699,17 @@ pub(super) fn apply_ui(
             targets,
         ) {
             Ok(()) => Ok(UiPublication::Applied),
-            Err(worldrunner_render_scene::dynamic::DynamicError::StreamImagesBusy) => {
-                Ok(UiPublication::Deferred)
-            }
+            Err(error) if error.is_busy() => Ok(UiPublication::Deferred),
             Err(error) => Err(ViewerError::Gpu(error.to_string())),
         };
     };
     match result {
         Ok(()) => Ok(UiPublication::Applied),
-        Err(worldrunner_render_scene::draw::OverlayInstallError::Stage(
-            worldrunner_render_scene::dynamic::DynamicError::StreamImagesBusy,
-        )) => Ok(UiPublication::Deferred),
+        Err(worldrunner_render_scene::draw::OverlayInstallError::Stage(error))
+            if error.is_busy() =>
+        {
+            Ok(UiPublication::Deferred)
+        }
         Err(worldrunner_render_scene::draw::OverlayInstallError::Stage(error)) => {
             Err(ViewerError::Gpu(error.to_string()))
         }

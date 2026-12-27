@@ -106,16 +106,16 @@ fn assert_busy(context: &GpuContext, gpu: &mut SceneGpu, pipelines: &ScenePipeli
         context
             .submission()
             .prepare(context.device(), |_, _| Ok::<_, ()>(())),
-        Err(PrepareError::Busy)
+        Err(PrepareError::Busy(_))
     ));
     assert!(matches!(
         gpu.flush_instances(context.device(), context.submission()),
-        Err(SubmitError::Busy)
+        Err(SubmitError::Busy(_))
     ));
     assert!(matches!(
         target_busy(context, gpu, pipelines),
         Err(crate::offscreen::OffscreenError::Submission(
-            SubmitError::Busy
+            SubmitError::Busy(_)
         ))
     ));
 }

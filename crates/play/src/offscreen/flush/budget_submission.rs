@@ -298,7 +298,7 @@ fn a_refused_second_segment_keeps_the_first_screen_writer() {
     let replacement = authority.try_replacement().unwrap();
     assert!(matches!(
         host.submit(Some(second), None, None, None),
-        Err(super::FlushError::Program(ProgramError::Busy))
+        Err(super::FlushError::Program(ProgramError::Busy(_)))
     ));
     drop(replacement);
     assert_eq!(authority.submitted_serial(), serial);

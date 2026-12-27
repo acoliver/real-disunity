@@ -478,7 +478,7 @@ fn submit_sampled_resolve(
     );
     match owner.submit_commands([encoder.finish()]) {
         Ok(_) => Ok(Some(receive)),
-        Err(worldrunner_render_gpu::submission::SubmitError::Busy) => Ok(None),
+        Err(worldrunner_render_gpu::submission::SubmitError::Busy(_)) => Ok(None),
         Err(error) => Err(error),
     }
 }

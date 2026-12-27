@@ -354,7 +354,13 @@ impl Harness {
         self.host.stage_render();
         self.streaming
             .captures
-            .submitted(&mut self.host.render, capture, ticket.clone(), &completion)
+            .submitted(
+                &mut self.host.render,
+                capture,
+                ticket.clone(),
+                &completion,
+                None,
+            )
             .unwrap();
         self.host.apply_render_effects();
         ticket

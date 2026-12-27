@@ -736,7 +736,7 @@ The offscreen list is a record: the engine draws nothing in C#, and the host tha
   The host also checks the draw range's `BatchFilterSettings.layer`: a drawing list requires that layer in both the camera culling mask and `FilteringSettings.layerMask`, and a shadow list requires it in the camera culling mask.
   A callback that throws, or a command that names what the group does not hold, is noted once and its batches are left out.
   IDs start at 1 for each group and 0 means none.
-  `RemoveBatch` of batch ID 0 (`BatchID.Null`) does nothing; any other ID the group does not hold throws `ArgumentException` naming it.
+  `RemoveBatch` of batch ID 0 (`BatchID.Null`) does nothing; removing an ID the group already removed also does nothing, while an ID the group never handed out throws `ArgumentException` naming it.
   A callback that throws leaves out the draws of that one culling pass and is asked again at the next `Cull`; each distinct failure message is logged once.
   Registering the same object again returns its ID and counts the registration, and each `Unregister` takes one off.
   `GetRegistered...` returns `null` for an unknown ID.

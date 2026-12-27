@@ -67,7 +67,21 @@ fn pending_subtree_is_readable_writable_and_searchable_until_frame_completion() 
         )
         .unwrap();
     let mutation = world.set_active(object, true).unwrap();
-    world.take_lifecycle_work(mutation).unwrap();
+    let mut lifecycle = world.next_lifecycle(mutation).unwrap();
+    loop {
+        match lifecycle {
+            Advance::Callback(callback) => {
+                lifecycle = world
+                    .resume(
+                        callback.ticket,
+                        worldrunner_world_simulation::CallbackOutcome::Returned,
+                    )
+                    .unwrap();
+            }
+            Advance::LifecycleComplete => break,
+            other => panic!("unexpected activation result: {other:?}"),
+        }
+    }
     assert!(world.script_active_and_enabled(script).unwrap());
     world.destroy(object, DestroyWhen::EndOfFrame).unwrap();
     world.destroy(object, DestroyWhen::EndOfFrame).unwrap();

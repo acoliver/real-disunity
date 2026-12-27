@@ -137,6 +137,8 @@ internal static unsafe class BatchRendererGroupDrawTests
             Console.WriteLine("PASS: each shadow batch callback receives its light's next split and draws only its own callback result");
             EachListTakesTheDrawsItsFilterAccepts();
             Console.WriteLine("PASS: each renderer list of a camera takes the batch draws whose material is in its queue range and whose range shares a rendering layer");
+            ASetCanReleaseAfterRemovingItsBatchTwice();
+            Console.WriteLine("PASS: a callback can release an empty set after removing its batch twice while another set keeps drawing");
             ACallbackMayRemoveTheEmptyBatchBeforeEmitting();
             Console.WriteLine("PASS: a callback that removes the empty batch ID and then emits draw commands has its draws recorded");
             AThrowingCallbackLeavesOutOnlyThatCull();
@@ -457,6 +459,56 @@ internal static unsafe class BatchRendererGroupDrawTests
         Expect.Sequence(new[] { group.Line(0, "8", "Opaque"), group.Line(1, "9,10", "Transparent"), group.Line(0, "8", "Shared"), group.Line(1, "9,10", "Shared") },
             DrawAll(context, opaque, transparent, otherLayer, sharedLayer), "the queue range and the rendering layer choose the draws of each list");
         Expect.Equal(1, group.Emitter.Calls, "the camera's lists share the one culling callback run");
+    }
+
+    private static void ASetCanReleaseAfterRemovingItsBatchTwice()
+    {
+        using var group = new Group(2000);
+        using var releasedBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Raw, 4, 4);
+        var releasedMesh = new Mesh();
+        var releasedMaterial = new Material(Material.SpriteLit);
+        var mesh = group.Brg.RegisterMesh(releasedMesh);
+        var material = group.Brg.RegisterMaterial(releasedMaterial);
+        using var metadata = new NativeArray<MetadataValue>(0, Allocator.Temp);
+        var emptyBatch = group.Brg.AddBatch(metadata, releasedBuffer.bufferHandle);
+        var dropped = false;
+        group.Emitter.Runs = [(0, 1)];
+        group.Emitter.Visible = [8];
+        group.Emitter.BeforeEmit = brg =>
+        {
+            if (dropped) return;
+            brg.RemoveBatch(emptyBatch);
+            brg.RemoveBatch(emptyBatch);
+            brg.UnregisterMesh(mesh);
+            brg.UnregisterMaterial(material);
+            releasedBuffer.Release();
+            dropped = true;
+        };
+        var failures = new List<string>();
+        Application.LogCallback onLog = (condition, _, _) =>
+        {
+            if (condition.Contains("BatchRendererGroup: the culling callback threw", StringComparison.Ordinal)) failures.Add(condition);
+        };
+        Application.logMessageReceived += onLog;
+        try
+        {
+            GraphicsProbe.Take();
+            var context = default(ScriptableRenderContext);
+            var parameters = CameraParameters();
+            var expected = new[] { group.Line(0, "8", "UniversalForward") };
+            var first = context.Cull(ref parameters);
+            Expect.Sequence(expected, DrawAll(context, DrawList(context, first, FilteringSettings.defaultValue, "UniversalForward")),
+                "the remaining set draws on the pass that releases the empty set");
+            var second = context.Cull(ref parameters);
+            Expect.Sequence(expected, DrawAll(context, DrawList(context, second, FilteringSettings.defaultValue, "UniversalForward")),
+                "the remaining set draws on the next pass after the empty set was dropped");
+        }
+        finally
+        {
+            Application.logMessageReceived -= onLog;
+        }
+        Expect.That(failures.Count == 0, $"the callback completed without batch failures: {string.Join(" | ", failures)}");
+        Expect.That(dropped && group.Emitter.Calls == 2, "the empty set was dropped once and both culling passes completed");
     }
 
     private static void ACallbackMayRemoveTheEmptyBatchBeforeEmitting()

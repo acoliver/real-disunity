@@ -15,6 +15,11 @@ macro_rules! handle {
         $(#[$doc])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub struct $name(u64);
+
+        #[cfg(feature = "test-support")]
+        impl $name {
+            pub(crate) const fn test_id(self) -> u64 { self.0 }
+        }
     };
 }
 

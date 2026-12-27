@@ -85,17 +85,32 @@ fn same_layout_content_changes_replay_lists_and_match_cold_pixels() {
     frame.records = cleared(frame.records.clone());
     image(&mut rig, &frame);
     for depth in [0.2, 0.3, 0.4] {
-        let before = rig.runtime.stats();
         upload(&mut rig, depth);
         frame.records = cleared(frame.records.clone());
+        let before = rig.runtime.stats();
         let writes = mesh_uploads(&mut rig, &frame);
+        let after = rig.runtime.stats();
         assert_eq!(writes.len(), 1);
         assert_eq!(writes[0].0, 0);
         assert_eq!(writes[0].1, expected_bytes(&quad(depth)));
-        assert_eq!(image(&mut rig, &frame), cold(&frame, depth));
         assert_eq!(
-            rig.runtime.stats().lists_replayed - before.lists_replayed,
-            3
+            (
+                after.lists_replayed - before.lists_replayed,
+                after.lists_built - before.lists_built
+            ),
+            (3, 0),
+            "the first build after a mesh change must replay every retained list"
+        );
+        let before = rig.runtime.stats();
+        assert_eq!(image(&mut rig, &frame), cold(&frame, depth));
+        let after = rig.runtime.stats();
+        assert_eq!(
+            (
+                after.lists_replayed - before.lists_replayed,
+                after.lists_built - before.lists_built
+            ),
+            (3, 0),
+            "the submitted build replays every retained list"
         );
     }
     frame.records = cleared(frame.records.clone());
@@ -109,13 +124,29 @@ fn same_layout_content_changes_replay_lists_and_match_cold_pixels() {
 fn earlier_and_later_packets_keep_their_mesh_content() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);
-    let old = image(&mut rig, &frame);
+    image(&mut rig, &frame);
     upload(&mut rig, 0.2);
     frame.records = cleared(frame.records.clone());
-    let new = image(&mut rig, &frame);
+    let earlier = rig.build(&frame).unwrap();
+    let earlier_read = earlier.read_back(TARGET, 0, 0).unwrap();
+    upload(&mut rig, 0.4);
+    let later = rig.build(&frame).unwrap();
+    let later_read = later.read_back(TARGET, 0, 0).unwrap();
 
-    assert_ne!(old, new);
-    assert_eq!(new, cold(&frame, 0.2));
+    submit_packet(&mut rig, earlier);
+    let earlier_pixels = earlier_read.bytes(&rig.gpu.device);
+    submit_packet(&mut rig, later);
+    let later_pixels = later_read.bytes(&rig.gpu.device);
+    assert_eq!(
+        earlier_pixels,
+        cold(&frame, 0.2)[0],
+        "packet A keeps old bytes"
+    );
+    assert_eq!(
+        later_pixels,
+        cold(&frame, 0.4)[0],
+        "packet B keeps new bytes"
+    );
 }
 
 #[test]
@@ -207,16 +238,39 @@ fn vertex_count_channel_format_submesh_and_buffer_size_changes_replan_lists() {
         bytes: vec![0; 16],
     });
     meshes.push(buffer_size);
+    let mut index_format = quad(0.3);
+    index_format.indices = MeshIndices::U32(vec![0, 1, 2, 0, 2, 3]);
+    meshes.push(index_format);
     for mesh in meshes {
         let mut rig = Rig::new();
         let mut frame = lists_frame(&mut rig);
+        upload(&mut rig, 0.1);
         image(&mut rig, &frame);
+        let original_handle = rig.state.mesh_buffer_id(MESH).unwrap();
         let before = rig.runtime.stats();
         rig.state.set_mesh(&mut rig.runtime, MESH, &mesh).unwrap();
+        assert_ne!(rig.state.mesh_buffer_id(MESH).unwrap(), original_handle);
         frame.records = cleared(frame.records.clone());
-        rig.build(&frame).unwrap();
+        let actual = image(&mut rig, &frame);
         assert_eq!(rig.runtime.stats().lists_built - before.lists_built, 3);
+        let mut cold_rig = Rig::new();
+        let mut cold_frame = lists_frame(&mut cold_rig);
+        cold_rig
+            .state
+            .set_mesh(&mut cold_rig.runtime, MESH, &mesh)
+            .unwrap();
+        cold_frame.records = cleared(cold_frame.records.clone());
+        assert_eq!(actual, image(&mut cold_rig, &cold_frame));
     }
+}
+
+#[test]
+fn same_layout_content_changes_keep_the_buffer_handle() {
+    let mut rig = Rig::new();
+    upload(&mut rig, 0.1);
+    let original_handle = rig.state.mesh_buffer_id(MESH).unwrap();
+    upload(&mut rig, 0.4);
+    assert_eq!(rig.state.mesh_buffer_id(MESH).unwrap(), original_handle);
 }
 
 #[test]
@@ -305,16 +359,22 @@ fn mesh_write_is_included_when_constants_growth_retries_the_build() {
 #[test]
 fn camera_and_probe_results_match_cold_mesh_content() {
     let mut rig = Rig::new();
-    let mut frame = lists_frame(&mut rig);
+    let mut frame = super::camera::halves(&mut rig, (1 << super::camera::LEFT) | 2);
     upload(&mut rig, 0.25);
-    frame.records = cleared(frame.records.clone());
-    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.25));
+    frame.probe.targets.insert(TARGET);
+    let pixels = super::camera::render(&mut rig, &frame);
     let operations = rig.build(&frame).unwrap();
     let mut cold_rig = Rig::new();
-    let mut cold_frame = lists_frame(&mut cold_rig);
+    let mut cold_frame = super::camera::halves(&mut cold_rig, (1 << super::camera::LEFT) | 2);
     upload(&mut cold_rig, 0.25);
-    cold_frame.records = cleared(cold_frame.records.clone());
+    cold_frame.probe.targets.insert(TARGET);
+    let cold_pixels = super::camera::render(&mut cold_rig, &cold_frame);
     let cold_operations = cold_rig.build(&cold_frame).unwrap();
-    assert_eq!(operations.camera_passes(), cold_operations.camera_passes());
-    assert_eq!(operations.camera_draws(), cold_operations.camera_draws());
+    assert_eq!(pixels, cold_pixels);
+    let reports = operations.camera_passes();
+    assert!(
+        !reports.is_empty(),
+        "the frame contains a probed camera render"
+    );
+    assert_eq!(reports, cold_operations.camera_passes());
 }

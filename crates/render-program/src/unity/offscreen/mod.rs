@@ -214,6 +214,12 @@ impl OffscreenState {
         }
     }
 
+    /// The held buffer identity for a registered mesh, for layout retention tests.
+    #[cfg(feature = "test-support")]
+    pub fn mesh_buffer_id(&self, id: MeshId) -> Option<u64> {
+        self.meshes.get(id).ok().map(|mesh| mesh.buffer.test_id())
+    }
+
     /// Sets the most bytes one constants buffer may hold, which the device's buffer size also
     /// limits. A frame whose constants are larger is uploaded in several buffers, each draw
     /// binding the buffer and offset that hold its bytes.

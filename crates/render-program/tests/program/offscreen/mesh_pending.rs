@@ -470,6 +470,74 @@ fn cancelled_and_refused_frames_keep_mesh_writes_pending() {
 }
 
 #[test]
+fn a_packet_with_mesh_writes_is_refused_when_staged_again() {
+    let mut rig = Rig::new();
+    let mut frame = lists_frame(&mut rig);
+    image(&mut rig, &frame);
+    frame.records = cleared(frame.records.clone());
+    upload(&mut rig, 0.25);
+    let operations = rig.build(&frame).unwrap();
+    let authority = rig.gpu.authority.clone();
+    let mut first = authority.begin(&rig.gpu.device).unwrap();
+    let admitted = operations.admit(&first).unwrap();
+    admitted.encode_authored(&mut first).unwrap();
+    first.finish().cancel();
+
+    let mut second = authority.begin(&rig.gpu.device).unwrap();
+    admitted.retain(&second).unwrap();
+    let error = admitted
+        .encode_authored(&mut second)
+        .expect_err("the packet no longer holds its mesh writes");
+    assert!(error.to_string().contains("mesh writes"), "{error}");
+    second.finish().cancel();
+    assert_eq!(mesh_uploads(&mut rig, &frame).len(), 1);
+}
+
+#[test]
+fn a_packet_without_mesh_writes_can_be_staged_again() {
+    let mut rig = Rig::new();
+    let frame = lists_frame(&mut rig);
+    image(&mut rig, &frame);
+    assert!(mesh_uploads(&mut rig, &frame).is_empty());
+    let operations = rig.build(&frame).unwrap();
+    let authority = rig.gpu.authority.clone();
+    let mut first = authority.begin(&rig.gpu.device).unwrap();
+    let admitted = operations.admit(&first).unwrap();
+    admitted.encode_authored(&mut first).unwrap();
+    first.finish().cancel();
+
+    let mut second = authority.begin(&rig.gpu.device).unwrap();
+    admitted.retain(&second).unwrap();
+    admitted.encode_authored(&mut second).unwrap();
+    second.finish().submit().unwrap().index().unwrap();
+}
+
+#[test]
+fn a_packet_without_a_mesh_write_submitted_late_draws_the_newer_mesh() {
+    let mut rig = Rig::new();
+    let mut frame = lists_frame(&mut rig);
+    frame.records = cleared(frame.records.clone());
+    upload(&mut rig, 0.25);
+    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.25));
+    assert!(mesh_uploads(&mut rig, &frame).is_empty());
+    let mut held = rig.build(&frame).unwrap();
+    let late = held.read_back(TARGET, 0, 0).unwrap();
+    upload(&mut rig, 0.5);
+    let newer = rig.build(&frame).unwrap();
+    submit_packet(&mut rig, newer);
+    submit_packet(&mut rig, held);
+
+    let expected = cold(&frame, 0.5);
+    assert_eq!(
+        late.bytes(&rig.gpu.device),
+        expected[0],
+        "the late packet reads the buffer as the newer one left it"
+    );
+    assert_eq!(image(&mut rig, &frame), expected);
+    assert!(mesh_uploads(&mut rig, &frame).is_empty());
+}
+
+#[test]
 fn release_and_same_id_reuse_discard_the_old_write() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);

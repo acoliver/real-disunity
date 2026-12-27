@@ -130,12 +130,12 @@ struct Plan {
     texture_lookups: Vec<String>,
 }
 
-/// The vertex buffers each draw pass reads.
+/// The vertex buffers each draw pass reads. An authored clear is a pass without draws, so it is left out.
 fn vertex_buffers(operations: &OffscreenOperations) -> Vec<Vec<AllocationKey>> {
     operations
         .operations()
         .iter()
-        .filter(|operation| matches!(operation.work, TypedWork::Draws { .. }))
+        .filter(|operation| matches!(&operation.work, TypedWork::Draws { draws, .. } if !draws.is_empty()))
         .map(|operation| {
             operation
                 .buffers

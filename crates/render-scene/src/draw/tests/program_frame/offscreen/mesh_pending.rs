@@ -44,26 +44,27 @@ fn submit(fixture: &mut Fixture, player: &mut Player, frame: &OffscreenFrame) {
     recording.finish().submit().unwrap().index().unwrap();
 }
 
-#[test]
-fn submitted_compositor_packet_clears_its_mesh_write() {
-    let mut fixture = timed();
-    let mut player = player(&mut fixture);
-    let changed = frame();
-    upload(&mut player, 0.2);
-    assert_eq!(mesh_uploads(&mut player, &changed).len(), 1);
-    submit(&mut fixture, &mut player, &changed);
-    assert!(mesh_uploads(&mut player, &changed).is_empty());
+fn mesh_bytes(
+    operations: &worldrunner_render_program::unity::offscreen::OffscreenOperations,
+) -> Vec<u8> {
+    operations
+        .operations()
+        .iter()
+        .find_map(|operation| match &operation.work {
+            TypedWork::Upload { bytes, .. }
+                if operation.id.stage.name == "offscreen mesh upload" =>
+            {
+                Some(bytes.clone())
+            }
+            _ => None,
+        })
+        .unwrap()
 }
 
-#[test]
-fn cancelled_and_replaced_compositor_packets_keep_the_latest_mesh_write() {
-    let mut fixture = timed();
-    let mut player = player(&mut fixture);
-    let changed = frame();
-    upload(&mut player, 0.2);
+fn cancel_offer(fixture: &mut Fixture, player: &mut Player, frame: &OffscreenFrame) {
     let operations = player
         .state
-        .build(&mut player.runtime, &player.arena, &changed)
+        .build(&mut player.runtime, &player.arena, frame)
         .unwrap();
     let mut recording = fixture
         .context
@@ -75,42 +76,24 @@ fn cancelled_and_replaced_compositor_packets_keep_the_latest_mesh_write() {
         .offer_program_entries(operations.admit(&recording).unwrap());
     fixture.encode(&mut recording).unwrap();
     recording.finish().cancel();
-    assert_eq!(mesh_uploads(&mut player, &changed).len(), 1);
+}
 
-    upload(&mut player, 0.3);
+fn replace_offers(
+    fixture: &mut Fixture,
+    player: &mut Player,
+    frame: &OffscreenFrame,
+) -> (Vec<u8>, Vec<u8>) {
     let replaced = player
         .state
-        .build(&mut player.runtime, &player.arena, &changed)
+        .build(&mut player.runtime, &player.arena, frame)
         .unwrap();
-    let replaced_bytes = replaced
-        .operations()
-        .iter()
-        .find_map(|operation| match &operation.work {
-            TypedWork::Upload { bytes, .. }
-                if operation.id.stage.name == "offscreen mesh upload" =>
-            {
-                Some(bytes.clone())
-            }
-            _ => None,
-        })
-        .unwrap();
-    upload(&mut player, 0.4);
+    let replaced_bytes = mesh_bytes(&replaced);
+    upload(player, 0.4);
     let latest = player
         .state
-        .build(&mut player.runtime, &player.arena, &changed)
+        .build(&mut player.runtime, &player.arena, frame)
         .unwrap();
-    let latest_bytes = latest
-        .operations()
-        .iter()
-        .find_map(|operation| match &operation.work {
-            TypedWork::Upload { bytes, .. }
-                if operation.id.stage.name == "offscreen mesh upload" =>
-            {
-                Some(bytes.clone())
-            }
-            _ => None,
-        })
-        .unwrap();
+    let latest_bytes = mesh_bytes(&latest);
     let mut recording = fixture
         .context
         .submission()
@@ -124,9 +107,34 @@ fn cancelled_and_replaced_compositor_packets_keep_the_latest_mesh_write() {
         .offer_program_entries(latest.admit(&recording).unwrap());
     fixture.encode(&mut recording).unwrap();
     recording.finish().submit().unwrap().index().unwrap();
-    assert!(mesh_uploads(&mut player, &changed).is_empty());
+    (replaced_bytes, latest_bytes)
+}
+
+#[test]
+fn cancelled_and_replaced_compositor_packets_keep_the_latest_mesh_write() {
+    let mut fixture = timed();
+    let mut player = player(&mut fixture);
+    let changed = frame();
+    upload(&mut player, 0.2);
+    cancel_offer(&mut fixture, &mut player, &changed);
+    assert_eq!(mesh_uploads(&mut player, &changed).len(), 1);
+
+    upload(&mut player, 0.3);
+    let (replaced_bytes, latest_bytes) = replace_offers(&mut fixture, &mut player, &changed);
     assert_ne!(
         replaced_bytes, latest_bytes,
-        "the replacement carries the last set bytes"
+        "replacement holds the last bytes"
     );
+    assert!(mesh_uploads(&mut player, &changed).is_empty());
+}
+
+#[test]
+fn submitted_compositor_packet_clears_its_mesh_write() {
+    let mut fixture = timed();
+    let mut player = player(&mut fixture);
+    let changed = frame();
+    upload(&mut player, 0.2);
+    assert_eq!(mesh_uploads(&mut player, &changed).len(), 1);
+    submit(&mut fixture, &mut player, &changed);
+    assert!(mesh_uploads(&mut player, &changed).is_empty());
 }

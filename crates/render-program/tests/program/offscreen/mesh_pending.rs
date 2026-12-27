@@ -34,6 +34,23 @@ fn mesh_uploads(rig: &mut Rig, frame: &OffscreenFrame) -> Vec<(usize, Vec<u8>)> 
         .collect()
 }
 
+fn submit_packet(
+    rig: &mut Rig,
+    operations: worldrunner_render_program::unity::offscreen::OffscreenOperations,
+) {
+    let authority = rig.gpu.authority.clone();
+    let recording = authority.begin(&rig.gpu.device).unwrap();
+    operations
+        .admit(&recording)
+        .unwrap()
+        .prepare_authored(recording)
+        .unwrap()
+        .submit()
+        .unwrap()
+        .index()
+        .unwrap();
+}
+
 fn expected_bytes(mesh: &Mesh) -> Vec<u8> {
     let mut bytes = Vec::new();
     for channel in &mesh.channels {
@@ -96,8 +113,30 @@ fn earlier_and_later_packets_keep_their_mesh_content() {
     upload(&mut rig, 0.2);
     frame.records = cleared(frame.records.clone());
     let new = image(&mut rig, &frame);
+
     assert_ne!(old, new);
     assert_eq!(new, cold(&frame, 0.2));
+}
+
+#[test]
+fn submitting_an_older_packet_does_not_clear_the_newer_mesh_write() {
+    let mut rig = Rig::new();
+    let frame = lists_frame(&mut rig);
+    image(&mut rig, &frame);
+    upload(&mut rig, 0.2);
+    let earlier = rig.build(&frame).unwrap();
+    let earlier_bytes = mesh_uploads(&mut rig, &frame);
+    upload(&mut rig, 0.4);
+    let later = rig.build(&frame).unwrap();
+    let later_bytes = mesh_uploads(&mut rig, &frame);
+    assert_ne!(earlier_bytes, later_bytes);
+
+    submit_packet(&mut rig, earlier);
+    let still_pending = mesh_uploads(&mut rig, &frame);
+    assert_eq!(still_pending.len(), 1);
+    assert_eq!(still_pending[0].1, expected_bytes(&quad(0.4)));
+    submit_packet(&mut rig, later);
+    assert!(mesh_uploads(&mut rig, &frame).is_empty());
 }
 
 #[test]

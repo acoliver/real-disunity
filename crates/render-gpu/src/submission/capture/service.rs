@@ -1,6 +1,6 @@
 use super::{
     Any, Arc, CaptureError, CaptureObserver, CaptureWrites, Lease, PreparedFrame, PreparedPrefix,
-    SubmissionAuthority, SubmitError, WriteKey, WriteScope,
+    SubmissionAuthority, WriteKey, WriteScope,
 };
 use crate::submission::Publications;
 use crate::submission::busy::{self, Hold, HoldKind};

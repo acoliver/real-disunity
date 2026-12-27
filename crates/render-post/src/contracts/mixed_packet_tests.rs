@@ -21,10 +21,10 @@ fn mixed_packet(rig: &mut Rig) -> (TypedOperation, BufferView, BufferView, Buffe
         rig.pass("mixed packet").id,
         TypedWork::Draws {
             pass: rig.pass("mixed packet"),
-            draws: vec![draw_a.clone(), draw_b.clone(), draw_a, draw_b],
+            draws: vec![draw_a.clone(), draw_b.clone(), draw_a, draw_b].into(),
         },
     );
-    operation.buffers = reads(&[&first.view, &second.view], &[&vertex]);
+    operation.buffers = reads(&[&first.view, &second.view], &[&vertex]).into();
     (operation, vertex, first.view, second.view)
 }
 
@@ -232,7 +232,7 @@ fn a_mixed_recording_reorders_to_full_validation_when_a_draw_is_rebound() {
     draws[2] = draws[2]
         .rebind(vec![other.bindings.clone()], geometry(vertex.clone()))
         .unwrap();
-    operation.buffers = reads(&[&other.view, &second], &[&vertex]);
+    operation.buffers = reads(&[&other.view, &second], &[&vertex]).into();
     let (result, stats) = admit(&rig, vec![operation]);
     result.unwrap();
     assert_eq!(

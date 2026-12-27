@@ -338,7 +338,7 @@ impl ResourceRegistry {
                 id: operation.id,
                 colors: Vec::new(),
                 depth: None,
-                uses: Vec::new(),
+                uses: Vec::new().into(),
                 bindings: Vec::new(),
             };
             super::validation::validate_resolve(self, device, source, destination, &pass)?;

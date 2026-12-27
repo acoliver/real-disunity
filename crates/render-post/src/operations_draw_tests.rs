@@ -124,7 +124,7 @@ fn consumer(
             resolve: None,
         })],
         depth: None,
-        uses: vec![ResourceUse::read(source, UseKind::Sampled)],
+        uses: vec![ResourceUse::read(source, UseKind::Sampled)].into(),
         bindings: vec![bindings],
     };
     TypedOperation::new(

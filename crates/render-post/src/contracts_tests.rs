@@ -376,7 +376,7 @@ fn pass(name: &'static str, views: &[CheckedView]) -> RasterPass {
             })
             .collect(),
         depth: None,
-        uses: Vec::new(),
+        uses: Vec::new().into(),
         bindings: Vec::new(),
     }
 }

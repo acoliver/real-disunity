@@ -180,7 +180,7 @@ fn attachments(views: &[worldrunner_render_post::contracts::CheckedView]) -> Ras
             store: wgpu::StoreOp::Store,
             read_only: false,
         }),
-        uses: vec![],
+        uses: vec![].into(),
         bindings: vec![],
     }
 }

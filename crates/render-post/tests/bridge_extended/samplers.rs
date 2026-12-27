@@ -76,7 +76,7 @@ fn initialize(source: CheckedView, comparison: bool) -> RasterPass {
                 store: wgpu::StoreOp::Store,
                 read_only: false,
             }),
-            uses: vec![],
+            uses: vec![].into(),
             bindings: vec![],
         }
     } else {

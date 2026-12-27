@@ -366,10 +366,10 @@ fn bound_packet(rig: &mut Rig) -> (TypedOperation, BufferView, BufferView) {
         rig.pass("bound packet").id,
         TypedWork::Draws {
             pass: rig.pass("bound packet"),
-            draws: vec![draw],
+            draws: vec![draw].into(),
         },
     );
-    operation.buffers = reads(&[&group.view], &[&vertex]);
+    operation.buffers = reads(&[&group.view], &[&vertex]).into();
     (operation, vertex, group.view)
 }
 

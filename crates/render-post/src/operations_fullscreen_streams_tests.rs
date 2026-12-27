@@ -42,7 +42,7 @@ fn a_fullscreen_operation_draws_the_count_of_vertices_it_names() {
     let mut rig = Rig::new();
     let stream = rig.vertices(&quad([0.0, 1.0]));
     let mut operation = blit(&mut rig, &stream, 6);
-    operation.buffers = reads(&[], &[&stream]);
+    operation.buffers = reads(&[], &[&stream]).into();
     let image = rig.run(vec![operation]);
     for row in 0..4 {
         assert_eq!(pixel(&image, 1, row), BLACK);
@@ -56,7 +56,7 @@ fn only_the_first_triangle_is_drawn_when_the_count_is_three() {
     let mut rig = Rig::new();
     let stream = rig.vertices(&quad([0.0, 1.0]));
     let mut operation = blit(&mut rig, &stream, 3);
-    operation.buffers = reads(&[], &[&stream]);
+    operation.buffers = reads(&[], &[&stream]).into();
     let image = rig.run(vec![operation]);
     // The first triangle covers the lower right half of the quad's columns.
     assert_eq!(pixel(&image, 3, 3), GREEN);

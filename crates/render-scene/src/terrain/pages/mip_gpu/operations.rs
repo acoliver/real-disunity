@@ -64,10 +64,9 @@ pub(super) fn build(
                 workgroups: [width.div_ceil(8), height.div_ceil(8), 1],
             },
         );
-        operation.textures = uses;
+        operation.textures = uses.into();
         if mip == 0 {
-            operation
-                .buffers
+            std::sync::Arc::make_mut(&mut operation.buffers)
                 .push(BufferUse::read(source.clone(), BufferUseKind::Storage));
         }
         result.push(operation);

@@ -87,7 +87,7 @@ fn cleared_pass(
             resolve,
         })],
         depth: None,
-        uses: vec![],
+        uses: vec![].into(),
         bindings: vec![],
     }
 }

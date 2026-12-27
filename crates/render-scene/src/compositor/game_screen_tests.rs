@@ -92,7 +92,7 @@ impl ScreenWrite {
                 resolve: None,
             })],
             depth: None,
-            uses: Vec::new(),
+            uses: Vec::new().into(),
             bindings: Vec::new(),
         };
         Self {

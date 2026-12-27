@@ -233,7 +233,7 @@ fn boundary_pass(
             store: wgpu::StoreOp::Store,
             read_only: false,
         }),
-        uses: vec![],
+        uses: vec![].into(),
         bindings: vec![],
     }
 }

@@ -137,7 +137,7 @@ fn stencil_write(
             store: wgpu::StoreOp::Store,
             read_only: false,
         }),
-        uses: vec![],
+        uses: vec![].into(),
         bindings: vec![],
     };
     let draws = vec![
@@ -169,7 +169,7 @@ fn stencil_read_pass(
             store: wgpu::StoreOp::Store,
             read_only: true,
         }),
-        uses: vec![],
+        uses: vec![].into(),
         bindings: vec![],
     }
 }

@@ -15,10 +15,10 @@ fn executor_cost_compile_preserves_operation_and_draw_storage() {
         pass.id,
         TypedWork::Draws {
             pass,
-            draws: vec![draw],
+            draws: vec![draw].into(),
         },
     );
-    operation.buffers = reads(&[], &[&vertex]);
+    operation.buffers = reads(&[], &[&vertex]).into();
     let operations = vec![operation];
     let before = storage(&operations);
     let compiled = rig
@@ -135,7 +135,7 @@ fn draw_operation_admission_allocations_stay_flat() {
                         pass.id,
                         TypedWork::Draws {
                             pass,
-                            draws: vec![draw],
+                            draws: vec![draw].into(),
                         },
                     )
                 } else {

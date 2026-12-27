@@ -104,7 +104,7 @@ fn declared(
         id("indirect draw"),
         TypedWork::Draws {
             pass: rig.pass("indirect draw"),
-            draws: vec![draw],
+            draws: vec![draw].into(),
         },
     );
     operation.buffers = vec![

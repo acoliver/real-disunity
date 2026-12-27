@@ -19,10 +19,10 @@ fn two_halves(rig: &mut Rig) -> (Vec<TypedOperation>, CheckedDraw) {
         id("rebind"),
         TypedWork::Draws {
             pass: rig.pass("rebind"),
-            draws: vec![first.clone(), second],
+            draws: vec![first.clone(), second].into(),
         },
     );
-    operation.buffers = reads(&[&red.view, &blue.view], &[&left, &right]);
+    operation.buffers = reads(&[&red.view, &blue.view], &[&left, &right]).into();
     (vec![operation], first)
 }
 
@@ -76,7 +76,7 @@ fn the_draw_that_was_rebound_keeps_its_own_bindings_and_geometry() {
     let alone = TypedOperation {
         work: TypedWork::Draws {
             pass: pass.clone(),
-            draws: vec![first],
+            draws: vec![first].into(),
         },
         ..operations[0].clone()
     };

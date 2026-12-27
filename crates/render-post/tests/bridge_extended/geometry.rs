@@ -235,7 +235,7 @@ fn depth_only_mesh_selects_array_layer() {
             store: wgpu::StoreOp::Store,
             read_only: false,
         }),
-        uses: vec![],
+        uses: vec![].into(),
         bindings: vec![],
     };
     let mut draw = TypedOperation::new(

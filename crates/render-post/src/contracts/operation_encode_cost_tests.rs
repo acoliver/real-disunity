@@ -19,8 +19,14 @@ fn plain(rig: &Rig, vertex: &BufferView) -> CheckedDraw {
 
 fn list(rig: &Rig, vertex: &BufferView, draws: Vec<CheckedDraw>) -> TypedOperation {
     let pass = rig.pass("encode cost");
-    let mut operation = TypedOperation::new(pass.id, TypedWork::Draws { pass, draws });
-    operation.buffers = reads(&[], &[vertex]);
+    let mut operation = TypedOperation::new(
+        pass.id,
+        TypedWork::Draws {
+            pass,
+            draws: draws.into(),
+        },
+    );
+    operation.buffers = reads(&[], &[vertex]).into();
     operation
 }
 

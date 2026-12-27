@@ -187,7 +187,7 @@ pub(super) fn sampled_draw(
         id,
         color,
         program,
-        uses: vec![ResourceUse::read(view.clone(), UseKind::Sampled)],
+        uses: vec![ResourceUse::read(view.clone(), UseKind::Sampled)].into(),
         texture: TextureBinding {
             binding: 0,
             visibility,

@@ -500,7 +500,7 @@ fn a_reused_draw_rechecks_resolve_semantics_after_import_metadata_changes() {
     let target_key = import_as(&mut rig.registry, &target, Semantic::LinearColor);
     let stale_key = import_as(&mut rig.registry, &stale, Semantic::Unspecified);
     let mut pass = rig.pass("resolve semantic memo");
-    pass.uses.push(ResourceUse::read(
+    std::sync::Arc::make_mut(&mut pass.uses).push(ResourceUse::read(
         whole(&rig.registry, stale_key, 0),
         crate::contracts::UseKind::Sampled,
     ));

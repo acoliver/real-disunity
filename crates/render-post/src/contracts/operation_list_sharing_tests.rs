@@ -42,19 +42,28 @@ fn cloning_draw_operation_shares_four_lists_and_isolates_copy_on_write_edits() {
 }
 
 #[test]
-fn equal_lists_in_distinct_allocations_still_validate_and_changed_lists_miss_memo() {
+fn equal_lists_in_distinct_allocations_are_admitted_with_their_version_chain() {
     let mut rig = noop_rig();
     let operations = rig.chain(1, 2);
-    let (result, _) = admit(&rig, operations.clone());
-    result.unwrap();
-    let (result, _) = admit(&rig, operations.clone());
-    result.unwrap();
+    for _ in 0..2 {
+        let (result, _) = admit(&rig, operations.clone());
+        result.unwrap();
+    }
 
-    let mut separate = operations[0].clone();
-    separate.textures = separate.textures.iter().cloned().collect::<Vec<_>>().into();
-    separate.buffers = separate.buffers.iter().cloned().collect::<Vec<_>>().into();
-    let (result, stats) = admit(&rig, vec![separate]);
+    let separate: Vec<_> = operations.iter().cloned().map(reallocate_lists).collect();
+    let (result, stats) = admit(&rig, separate);
     result.unwrap();
-    assert_eq!(stats.operations_validated, 1);
-    assert_eq!(stats.operations_reused, 0);
+    assert_eq!(stats.operations_validated, 0);
+    assert_eq!(stats.operations_reused, 2);
+}
+
+fn reallocate_lists(mut operation: TypedOperation) -> TypedOperation {
+    operation.textures = std::sync::Arc::new((*operation.textures).clone());
+    operation.buffers = std::sync::Arc::new((*operation.buffers).clone());
+    let TypedWork::Draws { pass, draws } = &mut operation.work else {
+        unreachable!();
+    };
+    pass.uses = std::sync::Arc::new((*pass.uses).clone());
+    *draws = std::sync::Arc::new((**draws).clone());
+    operation
 }

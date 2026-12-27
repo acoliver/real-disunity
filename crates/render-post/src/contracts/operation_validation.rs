@@ -14,6 +14,9 @@ mod operation_lease_memo_tests;
 #[path = "operation_list_sharing_tests.rs"]
 mod operation_list_sharing_tests;
 #[cfg(test)]
+#[path = "operation_shared_list_memo_tests.rs"]
+mod operation_shared_list_memo_tests;
+#[cfg(test)]
 #[path = "pass_state_tests.rs"]
 mod pass_state_tests;
 

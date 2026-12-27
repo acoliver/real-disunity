@@ -222,22 +222,24 @@ impl BlockLayout {
         buffer: &BufferLayout,
         min_len: usize,
     ) -> Result<Arc<crate::constants::ConstantLayout>, ConstantError> {
-        if let Some((held_min, layout)) = self
+        let held = self
             .neutral
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .filter(|(held_min, _)| *held_min == min_len)
-        {
-            let _ = held_min;
-            return Ok(Arc::clone(layout));
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((held_min, layout)) = held.as_ref() {
+            if *held_min == min_len {
+                return Ok(Arc::clone(layout));
+            }
         }
+        drop(held);
         let layout = Arc::new(neutral_layout(buffer, &[], min_len)?);
-        *self
+        let mut held = self
             .neutral
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-            Some((min_len, Arc::clone(&layout)));
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if held.is_none() {
+            *held = Some((min_len, Arc::clone(&layout)));
+        }
         Ok(layout)
     }
 }

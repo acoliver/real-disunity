@@ -165,6 +165,31 @@ fn a_packet_held_across_two_mesh_changes_does_not_restore_the_old_mesh() {
 }
 
 #[test]
+fn a_recorded_packet_counts_as_held_until_its_frame_is_submitted() {
+    let mut rig = Rig::new();
+    let mut frame = lists_frame(&mut rig);
+    image(&mut rig, &frame);
+    frame.records = cleared(frame.records.clone());
+    upload(&mut rig, 0.2);
+    let held = rig.build(&frame).unwrap();
+    upload(&mut rig, 0.4);
+    let newer = rig.build(&frame).unwrap();
+    submit_packet(&mut rig, newer);
+
+    let authority = rig.gpu.authority.clone();
+    let recording = authority.begin(&rig.gpu.device).unwrap();
+    let prepared = held
+        .admit(&recording)
+        .unwrap()
+        .prepare_authored(recording)
+        .unwrap();
+    assert_eq!(mesh_uploads(&mut rig, &frame).len(), 1);
+    prepared.submit().unwrap().index().unwrap();
+    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.4));
+    assert!(mesh_uploads(&mut rig, &frame).is_empty());
+}
+
+#[test]
 fn a_packet_built_while_an_older_one_is_held_carries_the_newest_write() {
     let mut rig = Rig::new();
     let mut frame = lists_frame(&mut rig);

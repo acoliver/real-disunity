@@ -733,3 +733,6 @@ fn parse_spirv(words: &[u32]) -> Result<naga::Module, ModuleError> {
 
 #[cfg(test)]
 mod vertex_input_tests;
+mod with_set_moved;
+#[cfg(test)]
+mod with_set_moved_tests;

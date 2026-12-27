@@ -297,6 +297,7 @@ pub struct RetainedMisses {
 }
 
 impl RetainedMisses {
+    #[cfg(test)]
     pub(crate) fn total(&self) -> usize {
         let Self {
             no_held,

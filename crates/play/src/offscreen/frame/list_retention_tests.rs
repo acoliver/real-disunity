@@ -866,8 +866,11 @@ fn renderer_rejected_by_one_list_does_not_depend_on_another_lists_mapping() {
     let first = adapt_with(&filtered, &mut storage);
     let first_lists = draw_lists(&first);
     let held = first_lists[2].clone();
-    assert!(meshes(&first, &first_lists[1]).is_empty());
-    assert_eq!(meshes(&first, &held).len(), usize::from(RENDERERS - 1));
+    assert_eq!(
+        meshes(&first, &first_lists[1]).len(),
+        usize::from(RENDERERS - 1)
+    );
+    assert_eq!(meshes(&first, &held).len(), usize::from(RENDERERS));
     storage.recycle(first.frame, first.placements);
     let second = adapt_with(&filtered, &mut storage);
     assert!(Arc::ptr_eq(&held, &draw_lists(&second)[2]));

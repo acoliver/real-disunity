@@ -78,7 +78,7 @@ fn list(adapted: &Adapted) -> Arc<worldrunner_render_program::unity::offscreen::
         .unwrap()
 }
 
-fn frame(planes: Vec<[f32; 4]>) -> GraphicsSnapshot {
+fn frame(planes: &[[f32; 4]]) -> GraphicsSnapshot {
     let mut world = world();
     let [lit, ..] = shaders(&mut world);
     placed(&mut world, (0, 0, Vec3::ZERO), &[lit], None);
@@ -88,7 +88,7 @@ fn frame(planes: Vec<[f32; 4]>) -> GraphicsSnapshot {
     let mut current = snapshot(&mut world);
     for work in current.work.make_mut() {
         if let OffscreenWork::Cull { planes: held, .. } = work {
-            *held = planes.clone();
+            *held = planes.to_vec();
         }
     }
     current
@@ -114,7 +114,7 @@ fn cold_equal_available(
 
 #[test]
 fn changed_mesh_box_updates_cull_and_camera_list() {
-    let current = frame(vec![[1.0, 0.0, 0.0, 0.0]]);
+    let current = frame(&[[1.0, 0.0, 0.0, 0.0]]);
     let old = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0))];
     let moved = [(MESH, box_at(-20.0)), (MESH + 1, box_at(1.0))];
     let mut storage = FrameStorage::default();
@@ -140,7 +140,7 @@ fn changed_mesh_box_updates_cull_and_camera_list() {
 
 #[test]
 fn changed_box_same_plane_sides_updates_cull_and_reuses_camera_list() {
-    let current = frame(vec![[1.0, 0.0, 0.0, 10.0]]);
+    let current = frame(&[[1.0, 0.0, 0.0, 10.0]]);
     let old = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0))];
     let changed = [(MESH, box_at(2.0)), (MESH + 1, box_at(1.0))];
     let mut storage = FrameStorage::default();
@@ -170,7 +170,7 @@ fn changed_box_same_plane_sides_updates_cull_and_reuses_camera_list() {
 
 #[test]
 fn unused_mesh_box_change_keeps_cull_and_list_hits() {
-    let current = frame(vec![[1.0, 0.0, 0.0, 10.0]]);
+    let current = frame(&[[1.0, 0.0, 0.0, 10.0]]);
     let old = [
         (MESH, box_at(0.0)),
         (MESH + 1, box_at(1.0)),
@@ -198,7 +198,7 @@ fn unused_mesh_box_change_keeps_cull_and_list_hits() {
 fn resident_bounds_compare_candidates_and_advance_the_held_counter() {
     use super::super::residency::{Residency, Stored};
 
-    let current = frame(vec![[1.0, 0.0, 0.0, 10.0]]);
+    let current = frame(&[[1.0, 0.0, 0.0, 10.0]]);
     let stored = Stored {
         generation: 1,
         sampler_generation: 0,
@@ -259,7 +259,7 @@ fn resident_bounds_compare_candidates_and_advance_the_held_counter() {
 
 #[test]
 fn renderer_revision_change_counts_one_candidate_revision_miss() {
-    let mut current = frame(vec![[1.0, 0.0, 0.0, 10.0]]);
+    let mut current = frame(&[[1.0, 0.0, 0.0, 10.0]]);
     let bounds = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0))];
     let mut storage = FrameStorage::default();
     let first = adapt(&current, &mut storage, &bounds);
@@ -273,7 +273,7 @@ fn renderer_revision_change_counts_one_candidate_revision_miss() {
 
 #[test]
 fn unavailable_candidate_counts_one_usability_miss() {
-    let current = frame(vec![[1.0, 0.0, 0.0, 10.0]]);
+    let current = frame(&[[1.0, 0.0, 0.0, 10.0]]);
     let bounds = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0))];
     let mut storage = FrameStorage::default();
     let first = adapt(&current, &mut storage, &bounds);
@@ -289,7 +289,7 @@ fn unavailable_candidate_counts_one_usability_miss() {
 
 #[test]
 fn material_generation_change_counts_one_materials_miss() {
-    let mut current = frame(vec![[1.0, 0.0, 0.0, 10.0]]);
+    let mut current = frame(&[[1.0, 0.0, 0.0, 10.0]]);
     let bounds = [(MESH, box_at(0.0)), (MESH + 1, box_at(1.0))];
     let mut storage = FrameStorage::default();
     let first = adapt(&current, &mut storage, &bounds);
@@ -349,7 +349,7 @@ fn unavailable_override_shader_counts_a_miss_until_it_arrives() {
 fn shadow_frame() -> GraphicsSnapshot {
     use worldrunner_world_simulation::graphics::RendererListDesc;
 
-    let mut current = frame(vec![]);
+    let mut current = frame(&[]);
     for work in current.work.make_mut() {
         if let OffscreenWork::CreateRendererList { desc, .. } = work {
             *desc = RendererListDesc::Shadow {

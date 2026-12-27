@@ -5,6 +5,9 @@ mod operation_admit_memo_tests;
 #[path = "operation_cost_tests.rs"]
 mod operation_cost_tests;
 #[cfg(test)]
+#[path = "operation_list_sharing_tests.rs"]
+mod operation_list_sharing_tests;
+#[cfg(test)]
 #[path = "operation_encode_cost_tests.rs"]
 mod operation_encode_cost_tests;
 #[cfg(test)]

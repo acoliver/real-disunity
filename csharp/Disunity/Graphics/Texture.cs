@@ -33,12 +33,11 @@ public abstract class Texture : Object
 
     /// <summary>The identity the renderer knows this texture by: allocated the first time something needs it (a sprite, a
     /// material slot or a property block), from <see cref="DisunityHost.FirstPlayerTextureIdentity"/> up, and kept for the
-    /// texture's lifetime. Taking it stores the texture's bytes with the host.</summary>
+    /// texture's lifetime. When a world is loaded, taking it stores the texture's bytes if that world does not hold them.</summary>
     private protected ulong TakeRendererIdentity()
     {
-        if (_identity != 0) return _identity;
-        _identity = DisunityHost.AllocatePlayerTextureIdentity(this);
-        StoreForRenderer();
+        if (_identity == 0) _identity = DisunityHost.AllocatePlayerTextureIdentity(this);
+        if (DisunityHost.IsLoaded && !_stored.IsCurrent) StoreForRenderer();
         return _identity;
     }
 

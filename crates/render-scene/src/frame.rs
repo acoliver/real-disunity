@@ -94,6 +94,9 @@ pub struct FrameUniform {
     pub height_fog: Option<worldrunner_render_lighting::atmosphere::HeightFog>,
     /// Clip-from-scene transform; the only field that leaves scene space.
     pub view_projection: Mat4,
+    /// The viewer's resolved scene view, including the raster extent and projection jitter.
+    /// Shadow frames replace `view_projection` with a light matrix and leave this viewer view intact.
+    pub scene_view: SceneView,
     /// Right-handed reconstruction view for screen-space geometry, outside the legacy ABI.
     pub view: Mat4,
     /// Eye position in scene space, metres, Z-up.
@@ -204,6 +207,7 @@ impl FrameUniform {
                 .map(crate::sky::height_fog),
             view_convention: view.resolved_view().convention(),
             view_projection: view.view_projection_matrix(),
+            scene_view: *view,
             view: view.resolved_view().reconstruction_view_matrix(),
             camera_position: view.eye_meters(),
             camera_position_millimeters: view.eye_millimeters(),
@@ -234,6 +238,7 @@ impl FrameUniform {
             height_fog: None,
             view_convention: view.resolved_view().convention(),
             view_projection: view.view_projection_matrix(),
+            scene_view: *view,
             view: view.resolved_view().reconstruction_view_matrix(),
             camera_position: view.eye_meters(),
             camera_position_millimeters: view.eye_millimeters(),

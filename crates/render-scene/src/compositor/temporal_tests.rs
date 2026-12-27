@@ -1,5 +1,6 @@
 //! Behavioural checks of projection jitter and previous-frame state on the compositor.
 use super::FrameRenderer;
+use crate::compositor::FrameCamera;
 use crate::{
     compositor::{ConfiguredFrameRenderer, RendererConfiguration},
     device::GpuContext,
@@ -110,6 +111,13 @@ fn jitter_is_off_by_default_and_the_prepared_frame_is_untouched() {
     assert_eq!(prepared.temporal, None);
     assert_eq!(prepared.to_bytes(), input.to_bytes());
     assert_eq!(prepared.selection_view_projection(), input.view_projection);
+    let camera = FrameCamera::of(&prepared, 0, None);
+    assert_eq!(camera.scene_view, view(0));
+    assert_eq!(camera.view_projection, view(0).view_projection_matrix());
+    assert_eq!(
+        camera.view,
+        view(0).resolved_view().reconstruction_view_matrix()
+    );
 }
 
 #[test]
@@ -182,6 +190,14 @@ fn preparing_twice_does_not_jitter_twice() {
     let twice = renderer.prepare_uniform(once).unwrap();
     assert_eq!(twice.to_bytes(), once.to_bytes());
     assert_eq!(twice.temporal, once.temporal);
+    assert_eq!(
+        FrameCamera::of(&twice, 0, None).scene_view,
+        FrameCamera::of(&once, 0, None).scene_view
+    );
+    assert_eq!(
+        FrameCamera::of(&twice, 0, None).view_projection,
+        once.view_projection
+    );
 }
 
 #[test]
@@ -699,3 +715,6 @@ fn a_jitter_sequence_shorter_than_the_derived_one_is_rejected_and_the_selection_
     low_level.set_projection_jitter(Some(longer)).unwrap();
     assert_eq!(renderer.projection_jitter(), Some(longer));
 }
+
+#[path = "temporal_scene_view_tests.rs"]
+mod scene_view_tests;

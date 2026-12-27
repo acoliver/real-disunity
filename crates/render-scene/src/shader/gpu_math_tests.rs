@@ -157,6 +157,7 @@ pub(crate) fn configured_frame(
         raster_viewport: [1, 1],
         view: glam::Mat4::IDENTITY,
         view_projection: Mat4::IDENTITY,
+        scene_view: crate::test_support::scene_view([1, 1]),
         camera_position: Vec3::Z,
         camera_position_millimeters: [0, 0, 1_000],
         sun_direction: environment.toward_light,

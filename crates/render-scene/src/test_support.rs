@@ -327,6 +327,30 @@ mod gpu_tests {
     }
 }
 
+/// A valid synthetic view for CPU-only frame fixtures.
+#[cfg(test)]
+pub(crate) fn scene_view(size: [u32; 2]) -> crate::view::SceneView {
+    use crate::view::{CameraPose, SceneView, Viewport};
+    use worldrunner_render_plan::SceneCamera;
+
+    SceneView::new(
+        CameraPose {
+            eye_millimeters: [0, 0, 0],
+            target_millimeters: [0, 10_000, 0],
+        },
+        SceneCamera {
+            vertical_fov_millidegrees: 60_000,
+            near_plane_millimeters: 100,
+            far_plane_millimeters: 1_000_000,
+        },
+        Viewport {
+            width: size[0],
+            height: size[1],
+        },
+    )
+    .expect("synthetic frame view is valid")
+}
+
 /// Uploads `scene` whole, with no previous retained generation, as most unit tests build their
 /// resident scene.
 #[cfg(test)]

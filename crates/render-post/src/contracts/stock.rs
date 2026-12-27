@@ -208,7 +208,7 @@ impl<'a> Frame<'a> {
             StockPass::Compute(StockCompute {
                 #[cfg(test)]
                 id,
-                uses,
+                uses: uses.into(),
             })
         } else {
             let raster = self.raster(timeline, pass, id, uses)?;
@@ -257,7 +257,7 @@ impl<'a> Frame<'a> {
             id,
             colors,
             depth,
-            uses,
+            uses: uses.into(),
             bindings: Vec::new(),
         })
     }

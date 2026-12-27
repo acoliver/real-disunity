@@ -510,7 +510,7 @@ impl TypedOperation {
                         crate::entry_observation::draw(pass, context);
                     }),
                     None => {
-                        for draw in draws {
+                        for draw in draws.iter() {
                             draw.encode_witnessed(render);
                             #[cfg(feature = "test-support")]
                             crate::entry_observation::draw(pass, context);

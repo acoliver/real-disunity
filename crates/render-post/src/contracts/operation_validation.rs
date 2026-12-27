@@ -364,7 +364,7 @@ fn validate_packets(
             return Err(ContractError::Pipeline);
         }
         super::encode_stats::add(super::encode_stats::Count::DrawsValidated, draws.len());
-        for draw in draws {
+        for draw in draws.iter() {
             draw.validate(registry, pass, buffers)?;
         }
     }
@@ -531,7 +531,7 @@ fn validate_dynamic_limits(
     operation: &TypedOperation,
 ) -> Result<(), ContractError> {
     if let TypedWork::Draws { draws, .. } = &operation.work {
-        for draw in draws {
+        for draw in draws.iter() {
             super::layout_limits::validate(device, draw.bindings().iter())?;
         }
         return Ok(());

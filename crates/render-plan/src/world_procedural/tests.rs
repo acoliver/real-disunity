@@ -26,15 +26,18 @@ fn submission_preserves_overlapping_mesh_order_and_ranges() {
         &[
             WorldProceduralDraw {
                 vertices: 0..3,
-                material: SOFT
+                material: SOFT,
+                topology: WorldProceduralTopology::TriangleList,
             },
             WorldProceduralDraw {
                 vertices: 3..9,
-                material: HARD
+                material: HARD,
+                topology: WorldProceduralTopology::TriangleList,
             },
             WorldProceduralDraw {
                 vertices: 9..12,
-                material: SOFT
+                material: SOFT,
+                topology: WorldProceduralTopology::TriangleList,
             },
         ]
     );
@@ -69,6 +72,112 @@ fn rejected_submissions_leave_the_previous_draws_unchanged() {
         );
     }
     assert_eq!(list, before);
+}
+
+#[test]
+fn line_pairs_and_mixed_material_draws_keep_insertion_order() {
+    let mut frame = WorldProceduralFrame::default();
+    let grid = WorldProceduralMaterial::CellGrid {
+        fade_distance_m: 2.0,
+        glow_opacity: 0.3,
+        glow_falloff: 20.0,
+        glow_feather: 10.0,
+        line_thickness_m: 0.01,
+        spacing_m: 1.2,
+        line_offset_m: 0.3,
+    };
+    let edge = WorldProceduralMaterial::EdgeGlow {
+        fade_distance_m: 2.0,
+        glow_opacity: 0.7,
+        line_thickness: 0.1,
+        line_opacity: 0.8,
+    };
+    frame.submit(&[VERTEX; 3], grid).unwrap();
+    frame.submit_lines(&[VERTEX; 2], false).unwrap();
+    frame.submit(&[VERTEX; 3], edge).unwrap();
+    frame.submit_lines(&[VERTEX; 4], true).unwrap();
+    assert_eq!(frame.draws().len(), 4);
+    assert_eq!(frame.draws()[0].vertices, 0..3);
+    assert_eq!(frame.draws()[1].vertices, 3..5);
+    assert_eq!(frame.draws()[2].vertices, 5..8);
+    assert_eq!(frame.draws()[3].vertices, 8..12);
+    assert_eq!(frame.draws()[1].topology, WorldProceduralTopology::LineList);
+    assert_eq!(
+        frame.draws()[1].material,
+        WorldProceduralMaterial::AlphaIgnoringDepth
+    );
+    assert_eq!(
+        frame.draws()[3].material,
+        WorldProceduralMaterial::AlphaDepthTested
+    );
+}
+
+#[test]
+fn rejected_lines_and_invalid_materials_leave_the_frame_unchanged() {
+    let mut frame = WorldProceduralFrame::default();
+    frame.submit(&[VERTEX; 3], SOFT).unwrap();
+    let before = frame.clone();
+    assert_eq!(
+        frame.submit_lines(&[VERTEX; 3], false),
+        Err(WorldProceduralError::LineList)
+    );
+    let invalid = [
+        WorldProceduralMaterial::CellGrid {
+            fade_distance_m: 0.0,
+            glow_opacity: 0.3,
+            glow_falloff: 20.0,
+            glow_feather: 10.0,
+            line_thickness_m: 0.01,
+            spacing_m: 1.2,
+            line_offset_m: 0.3,
+        },
+        WorldProceduralMaterial::CellGrid {
+            fade_distance_m: 2.0,
+            glow_opacity: f32::NAN,
+            glow_falloff: 20.0,
+            glow_feather: 10.0,
+            line_thickness_m: 0.01,
+            spacing_m: 1.2,
+            line_offset_m: 0.3,
+        },
+        WorldProceduralMaterial::CellGrid {
+            fade_distance_m: 2.0,
+            glow_opacity: 0.3,
+            glow_falloff: 20.0,
+            glow_feather: 10.0,
+            line_thickness_m: 1.2,
+            spacing_m: 1.2,
+            line_offset_m: 0.3,
+        },
+        WorldProceduralMaterial::CellGrid {
+            fade_distance_m: 2.0,
+            glow_opacity: 0.3,
+            glow_falloff: 20.0,
+            glow_feather: 10.0,
+            line_thickness_m: 0.01,
+            spacing_m: 1.2,
+            line_offset_m: f32::INFINITY,
+        },
+        WorldProceduralMaterial::EdgeGlow {
+            fade_distance_m: 2.0,
+            glow_opacity: 0.7,
+            line_thickness: 1.0,
+            line_opacity: 0.8,
+        },
+        WorldProceduralMaterial::EdgeGlow {
+            fade_distance_m: 2.0,
+            glow_opacity: 0.7,
+            line_thickness: 0.1,
+            line_opacity: f32::NAN,
+        },
+    ];
+    for material in invalid {
+        assert_eq!(
+            frame.submit(&[VERTEX; 3], material),
+            Err(WorldProceduralError::MaterialParameter)
+        );
+        assert_eq!(frame, before);
+    }
 }
 
 #[test]

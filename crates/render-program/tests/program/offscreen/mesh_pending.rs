@@ -229,9 +229,12 @@ fn synchronous_segment_observes_changed_mesh() {
         .build(&mut rig.runtime, &rig.arena, &frame)
         .unwrap();
     assert!(!sync.operations().is_empty());
-    drop(sync);
+    let synchronous = sync.read_back(TARGET, 0, 0).unwrap();
+    submit_packet(&mut rig, sync);
+    let cold_pixels = cold(&frame, 0.2);
+    assert_eq!(synchronous.bytes(&rig.gpu.device), cold_pixels[0]);
     frame.records = cleared(frame.records.clone());
-    assert_eq!(image(&mut rig, &frame), cold(&frame, 0.2));
+    assert_eq!(image(&mut rig, &frame), cold_pixels);
 }
 
 #[test]

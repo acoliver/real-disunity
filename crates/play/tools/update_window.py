@@ -14,7 +14,12 @@ DETAILS = ("gap", "advance", "sync_drain", "sync_drain_exclusive", "build", "sna
            "ui_update", "adapt", "adapter_mapping", "managed_render", "viewer_render",
            "viewer_acquire", "viewer_offscreen_admit", "viewer_scene_encode",
            "viewer_submit", "viewer_finish", "viewer_poll", "gpu_submit",
-           "surface_acquire", "present", "read_resolve")
+           "surface_acquire", "present", "read_resolve", "offscreen_offer", "offscreen_poll",
+           "play_scene", "viewer_scene", "game_loop", "host_advance", "driver_step",
+           "presentation_snapshot", "sync_snapshot", "material_uploads", "admission", "encode",
+           "apply_cpu_results", "reclaim_poll", "compute_read_resolve", "read_cpu_convert",
+           "settle", "presentation_export", "presentation_read", "lights_camera",
+           "sync_render_drain")
 ADDITIVE_DETAILS = ("offscreen_offer_targets", "offscreen_offer_plan",
                     "offscreen_offer_pack_constants", "offscreen_offer_upload",
                     "offscreen_offer_finish")
@@ -46,7 +51,7 @@ REPLAY_FIELDS = tuple(f"replay_{name}" for name in (
     "effects_imports", "effects_tracker", "effects_constants", "stamp_list", "stamp_list_shape",
     "stamp_list_draws", "stamp_list_values", "stamp_globals", "stamp_globals_reads",
     "stamp_globals_rest", "stamp_globals_no_plan", "stamp_globals_repack", "stamp_globals_effects",
-    "global_diffs", "stamp_state_names", "stamp_record", "stamp_draws", "stamp_world"))
+    "global_diffs", "stamp_state_names", "stamp_record", "stamp_draws", "stamp_world", "repacked"))
 BUILD_FIELDS = BUILD_COUNTS + REPLAY_FIELDS
 BUILD_KEYS = BUILD_FIELDS + ("replay_sync",)
 BUILD_START = "offscreen_offer_targets"

@@ -993,7 +993,11 @@ Like `[upd-summary]`, `update_ms` and the phase statistics exclude dropped updat
 An all-dropped range still reports elapsed time, with zero update samples and `null` for median, p90 and p95.
 Only the five entries in `phases_ms` partition `update_ms`, up to rounding in the log.
 The `game` phase includes host and script execution and cannot identify individual gameplay systems.
-In `details_ms`, `advance` and `sync_drain` are inclusive, and `sync_drain_exclusive` excludes nested spans and is already counted in `render`.
+In `details_ms`, `advance` measures the whole game loop. The `game_loop` field includes its own exclusive time plus `host_advance`.
+For example, a 12 ms advance can report 9 ms of `game_loop`, including 3 ms of `host_advance`.
+`sync_drain` is inclusive. Its `sync_drain_exclusive` time already counts toward `render`.
+Read `drains` for the call count. A drain can report zero `sync_render_drain` time when no render thread is attached.
+These CPU wall times can include waits. Adding them to phase totals double counts work.
 The `gap` is already part of `total`.
 `host_ms.total_inclusive` includes the five `[advance-phase]` stages plus `host_ms.remainder`, the time outside those stages.
 The host timings overlap the submission phases; do not add them to those phases or add the inclusive host total to its parts.
@@ -1001,6 +1005,7 @@ If any host record is present for a frame but a stage or the footer is missing, 
 Repeated build counters are summed within each update.
 `builds` splits the offscreen builds of the interval into `ordinary` and `synchronous` by each build's `replay_sync` flag, and sums `lists_replayed`, `lists_built` and the `replay_*` counts for each kind.
 Builds without a flag are `unclassified`, `total` covers all three, and `total.lists_built` equals `counters.lists_built`.
+`replay_repacked` is a subset of `lists_replayed`. An older build that omits the count contributes to `without_replay_detail`; an explicit zero counts as reported.
 Each build is read once from its group in the `[upd]` row; the `[drain-phase]` and `[list-runs]` rows repeat the same builds and are ignored.
 A field is `null` when no build of that kind reports it, and `without_replay_detail` counts builds that lack at least one `replay_*` field, so missing detail does not look like zero misses.
 Missing or duplicate updates invalidate the range.

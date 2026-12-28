@@ -90,6 +90,7 @@ mod resident_sampling;
 mod retained;
 mod scene_blend;
 mod selection_reuse;
+mod shared_geometry;
 pub(crate) mod skinning;
 mod skinning_bounds;
 mod skinning_compaction;

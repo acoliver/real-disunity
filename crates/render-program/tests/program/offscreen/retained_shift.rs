@@ -1,6 +1,6 @@
 use super::{
     Measured, OffscreenFrame, Record, Rig, TypedWork, build_inspecting, lists_frame, measured,
-    noop, put_albedo, set_separate_mesh, warmed,
+    noop, put_albedo, set_separate_mesh_with_new_layout, warmed,
 };
 use std::sync::Arc;
 
@@ -85,8 +85,8 @@ fn shifted_list_with_changed_front_face_rebuilds_alone() {
 }
 
 #[test]
-fn replacing_mesh_storage_under_the_same_id_invalidates_a_shifted_list() {
-    shifted_change(|rig, _| set_separate_mesh(rig, 0.25));
+fn changing_mesh_layout_under_the_same_id_invalidates_a_shifted_list() {
+    shifted_change(|rig, _| set_separate_mesh_with_new_layout(rig, 0.25));
 }
 
 #[test]

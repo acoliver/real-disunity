@@ -15,6 +15,7 @@ macro_rules! handle {
         $(#[$doc])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub struct $name(u64);
+
     };
 }
 
@@ -30,6 +31,13 @@ handle!(
     /// A render target: a color texture and an optional depth texture.
     TargetHandle
 );
+
+#[cfg(feature = "test-support")]
+impl BufferHandle {
+    pub(crate) const fn test_id(self) -> u64 {
+        self.0
+    }
+}
 
 /// A resource a binding takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

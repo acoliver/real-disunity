@@ -27,6 +27,8 @@ mod keep;
 mod layers;
 mod lifetime;
 mod lists;
+#[path = "offscreen/mesh_pending.rs"]
+mod mesh_pending;
 mod mips;
 mod multiple_targets;
 mod plan_bench;

@@ -15,7 +15,9 @@ DETAILS = ("gap", "advance", "sync_drain", "sync_drain_exclusive", "build", "sna
            "viewer_acquire", "viewer_offscreen_admit", "viewer_scene_encode",
            "viewer_submit", "viewer_finish", "viewer_poll", "gpu_submit",
            "surface_acquire", "present", "read_resolve")
-ADDITIVE_DETAILS = ("offscreen_offer_plan", "offscreen_offer_pack_constants")
+ADDITIVE_DETAILS = ("offscreen_offer_targets", "offscreen_offer_plan",
+                    "offscreen_offer_pack_constants", "offscreen_offer_upload",
+                    "offscreen_offer_finish")
 DETAILS += ADDITIVE_DETAILS
 LIST_TIMINGS_NS = {
     "renderer_list_ns": "renderer_list", "mesh_list_ns": "mesh_list",
@@ -97,6 +99,7 @@ def fields(line, frame=None):
     offers = []
     prefix = []
     timers = prefix
+    target_groups = []
     for token in line.split():
         key, _, value = token.partition("=")
         if key in COUNTERS or key in ENCODE_COUNTERS or key in LIST_TIMINGS_NS:
@@ -114,9 +117,15 @@ def fields(line, frame=None):
             if not math.isfinite(total):
                 raise ValueError(f"invalid {key}")
             values[key] = total
-            if key == "offscreen_offer_plan":
+            if key == BUILD_START:
                 timers = []
-                offers.append((number, timers))
+                target_groups.append(([], timers))
+            elif key == "offscreen_offer_plan":
+                if target_groups:
+                    target_groups[-1][0].append(number)
+                else:
+                    timers = []
+                    offers.append((number, timers))
         elif key in PHASES + DETAILS + ("total", "dropped"):
             number = int(value) if key == "dropped" else float(value) * 1000
             if key in values or not math.isfinite(number) or number < 0:
@@ -129,8 +138,8 @@ def fields(line, frame=None):
         if key not in values:
             raise ValueError(f"missing {key}")
     values["build_groups"] = build_groups(line)
-    if offers and not values["dropped"]:
-        add_unattributed_list_plan(values, frame, offers, prefix)
+    if (offers or target_groups) and not values["dropped"]:
+        add_unattributed_list_plan(values, frame, offers, prefix, target_groups)
     return values
 
 
@@ -197,14 +206,21 @@ def read_window(lines, first, last, adapter_lines=None):
     return updates, host
 
 
-def add_unattributed_list_plan(row, frame, offers, prefix):
-    # Play emits the plan before its timers. Only a single offer can own a prefix unambiguously.
-    if len(offers) == 1:
-        offers[0][1].extend(prefix)
-    complete = not prefix or len(offers) == 1
+def add_unattributed_list_plan(row, frame, offers, prefix, target_groups):
+    if target_groups:
+        # A target starts a build even when its plan is missing. Keep its ordinal
+        # so an invalid neighboring build still names the right offer.
+        complete = not offers and not prefix
+        offers = [(plans[0] if len(plans) == 1 else None, timers)
+                  for plans, timers in target_groups]
+    else:
+        # Without target markers only one plan can own leading timers unambiguously.
+        if len(offers) == 1:
+            offers[0][1].extend(prefix)
+        complete = not prefix or len(offers) == 1
     residual_ns = 0
     for index, (plan_ms, timers) in enumerate(offers):
-        if len(timers) != 2 or timers[0][0] == timers[1][0]:
+        if plan_ms is None or len(timers) != 2 or timers[0][0] == timers[1][0]:
             complete = False
             continue
         # The six-place seconds field rounds each offer independently to a microsecond.

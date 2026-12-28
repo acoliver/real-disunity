@@ -187,11 +187,12 @@ For example, one operation can draw A, B, A, B. Its first reused admission check
 The registry still checks declared accesses and versions. Replacing a backing invalidates cached freshness checks. These counts measure work, not elapsed time.
 
 The list planning timers are part of `offscreen_offer_plan`, which also covers other records in the initial offer.
-Read `offscreen_offer_pack_constants` separately for packing. Both fields use seconds on `[upd]`.
+Read `offscreen_offer_pack_constants` separately for packing. `offscreen_offer_targets`, `offscreen_offer_upload` and `offscreen_offer_finish` cover target preparation, upload planning and the final assembly steps.
+All five `offscreen_offer_*` timings use seconds on `[upd]`.
 The window report sums repeated fields within each update, converts times to milliseconds in `details_ms` and sums calls in `counters`.
 Adding these nested timings to `build` would double count them. They do not predict the savings from a cache change.
 For complete per-offer coverage, `details_ms.unattributed_list_plan` is `offscreen_offer_plan` minus both list-planning timers, summed per update and excluding dropped updates.
-The report emits this residual only when each producer timer covers every offer; old captures and incomplete groups leave it absent.
+Each `offscreen_offer_targets` starts a new build. The report emits this residual only when every build has one plan and both list timers. A timer from another build cannot fill a gap.
 A cache comparison requires all three terms to reconcile, and over-attribution beyond 500 ns of seconds-field rounding per offer is an error.
 
 Each offscreen build can append a group of counters to `[upd]`, including builds during synchronous drains.

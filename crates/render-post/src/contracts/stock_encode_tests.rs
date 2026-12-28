@@ -115,7 +115,7 @@ fn a_stale_version_read_in_a_packet_is_still_refused_when_the_stock_schedule_com
         .view(key, TextureRange::single(0, 0, wgpu::TextureAspect::All), 3)
         .unwrap();
     let mut reader = compute_operation(&device, 0, [1, 1, 1]);
-    reader.textures = vec![ResourceUse::read(view, UseKind::Sampled)];
+    reader.textures = vec![ResourceUse::read(view, UseKind::Sampled)].into();
     // Built without admission, as a packet that was valid against other versions.
     let packet = crate::contracts::CompiledOperations {
         operations: vec![reader.clone()],

@@ -270,21 +270,20 @@ fn mip_layer_validity_is_local_and_discard_invalidates_loads() {
         .unwrap();
     let mut producer = pass("mip producer", std::slice::from_ref(&selected));
     let mut consumer = reader(&device, &mut registry, "read mip");
-    consumer
-        .uses
+    std::sync::Arc::make_mut(&mut consumer.uses)
         .push(ResourceUse::read(selected.clone(), UseKind::Sampled));
     assert!(
         registry
             .compile(&device, &[producer.clone(), consumer.clone()])
             .is_ok()
     );
-    consumer.uses[0].view = view(&registry, key, 1);
+    std::sync::Arc::make_mut(&mut consumer.uses)[0].view = view(&registry, key, 1);
     assert!(
         registry
             .compile(&device, &[producer.clone(), consumer.clone()])
             .is_err()
     );
-    consumer.uses[0].view = selected;
+    std::sync::Arc::make_mut(&mut consumer.uses)[0].view = selected;
     producer.colors[0].as_mut().unwrap().store = wgpu::StoreOp::Discard;
     assert!(registry.compile(&device, &[producer, consumer]).is_err());
     assert!(
@@ -376,7 +375,7 @@ fn pass(name: &'static str, views: &[CheckedView]) -> RasterPass {
             })
             .collect(),
         depth: None,
-        uses: Vec::new(),
+        uses: Vec::new().into(),
         bindings: Vec::new(),
     }
 }
@@ -511,7 +510,7 @@ fn missing_producers_stale_versions_and_aliases_fail() {
         .unwrap();
     let first = view(&registry, key, 1);
     let mut read = reader(&device, &mut registry, "reader");
-    read.uses
+    std::sync::Arc::make_mut(&mut read.uses)
         .push(ResourceUse::read(first.clone(), UseKind::Sampled));
     assert!(registry.compile(&device, &[read.clone()]).is_err());
     let producer = pass("producer", std::slice::from_ref(&first));
@@ -527,7 +526,7 @@ fn missing_producers_stale_versions_and_aliases_fail() {
             .is_err()
     );
     let mut alias = pass("alias", std::slice::from_ref(&first));
-    alias.uses.push(ResourceUse::read(
+    std::sync::Arc::make_mut(&mut alias.uses).push(ResourceUse::read(
         view(&registry, key, 99),
         UseKind::Sampled,
     ));
@@ -564,9 +563,7 @@ fn checked_bindings_reject_sample_semantic_and_undeclared_access() {
     let checked = CheckedBindings::build(&device, &registry, &[binding]).unwrap();
     let mut consumer = pass("consumer", &[]);
     assert!(checked.validate(&registry, &consumer).is_err());
-    consumer
-        .uses
-        .push(ResourceUse::read(input, UseKind::Sampled));
+    std::sync::Arc::make_mut(&mut consumer.uses).push(ResourceUse::read(input, UseKind::Sampled));
     assert!(checked.validate(&registry, &consumer).is_ok());
     let write = pass("illegal write", &[view(&registry, key, 1)]);
     assert!(registry.compile(&device, &[write]).is_err());

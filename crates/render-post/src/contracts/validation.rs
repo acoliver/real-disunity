@@ -137,7 +137,7 @@ impl ResourceRegistry {
         versions: &mut Versions,
     ) -> Result<(), ContractError> {
         validate_attachments(self, device, pass)?;
-        for usage in &pass.uses {
+        for usage in pass.uses.iter() {
             if matches!(usage.kind, UseKind::Copy | UseKind::Attachment) {
                 return Err(ContractError::Binding(usage.view.allocation));
             }

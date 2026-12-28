@@ -252,7 +252,7 @@ impl OffscreenOperations {
         };
         validate_clear_backing(&self.tracker, texture, backing, color, imported.color)?;
         validate_clear_attachment(color)?;
-        draws.push(draw);
+        std::sync::Arc::make_mut(draws).push(draw);
         Ok(())
     }
 

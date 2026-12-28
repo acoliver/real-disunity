@@ -15,7 +15,7 @@ impl FrameRenderer {
             return Err(FrameError::FixedExposureMismatch);
         }
         frame.exposure = 1.0;
-        Ok(self.jitter_frame(frame))
+        self.jitter_frame(frame)
     }
 
     /// Supplies the admitted clock sample for the next prepared frame, without rounding timed

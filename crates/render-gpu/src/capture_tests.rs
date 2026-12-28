@@ -31,7 +31,7 @@ fn capture_waits_for_earlier_work_and_poll_retires_abandoned_prefix() {
     assert!(matches!(
         authority.begin_capture(&device, writes(), frozen(), |_, _, _| Ok::<_, ()>(())),
         Err(CaptureError::Submission(
-            crate::submission::SubmitError::Busy
+            crate::submission::SubmitError::Busy(_)
         ))
     ));
     // Dispatch completion explicitly; admission never depends on GPU speed.
@@ -49,7 +49,7 @@ fn capture_waits_for_earlier_work_and_poll_retires_abandoned_prefix() {
     assert!(matches!(
         authority.drain_captures(&device),
         Err(CaptureError::Submission(
-            crate::submission::SubmitError::Busy
+            crate::submission::SubmitError::Busy(_)
         ))
     ));
     drop(continuation);
@@ -199,7 +199,7 @@ fn frozen_identity_busy_and_segment_publication() {
     assert_eq!(prefix_value.load(Ordering::SeqCst), 1);
     assert!(matches!(
         authority.prepare(&device, |_, _| Ok::<_, ()>(())),
-        Err(PrepareError::Busy)
+        Err(PrepareError::Busy(_))
     ));
     assert!(authority.try_replacement().is_err());
     assert!(authority.submit_commands([]).is_err());
@@ -225,7 +225,7 @@ fn frozen_identity_busy_and_segment_publication() {
     assert_eq!(suffix_value.load(Ordering::SeqCst), 2);
     assert!(matches!(
         authority.prepare(&device, |_, _| Ok::<_, ()>(())),
-        Err(PrepareError::Busy)
+        Err(PrepareError::Busy(_))
     ));
     assert_eq!(
         submitted

@@ -450,12 +450,7 @@ pub(super) fn replay(
     };
     // Publication carries the original entry forward. Rebind its clone on every hit,
     // including the build immediately after a move.
-    let mut operation = entry.operation.clone();
-    let TypedWork::Draws { pass, .. } = &mut operation.work else {
-        unreachable!("only draw passes are retained")
-    };
-    operation.id.occurrence = u32::try_from(index).unwrap_or(u32::MAX);
-    pass.id = operation.id;
+    let operation = replayed_operation(&entry.operation, index);
     svc.lists.replayed.push((previous, index));
     if let Some(repacked) = repacked {
         svc.lists.repacked.push((index, repacked));
@@ -467,6 +462,16 @@ pub(super) fn replay(
         draws: entry.draws,
         constants: entry.constants.clone(),
     })))
+}
+
+fn replayed_operation(retained: &TypedOperation, index: usize) -> TypedOperation {
+    let mut operation = retained.clone();
+    let TypedWork::Draws { pass, .. } = &mut operation.work else {
+        unreachable!("only draw passes are retained")
+    };
+    operation.id.occurrence = u32::try_from(index).unwrap_or(u32::MAX);
+    pass.id = operation.id;
+    operation
 }
 
 fn replay_entry<'a>(
@@ -730,3 +735,7 @@ mod replay_metrics_test {
 #[cfg(test)]
 #[path = "list_replay_globals_test.rs"]
 mod replay_metrics_globals_test;
+
+#[cfg(test)]
+#[path = "list_replay_shared_tests.rs"]
+mod replay_shared_lists_tests;

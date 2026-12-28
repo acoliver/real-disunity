@@ -597,30 +597,30 @@ impl ProgramRuntime {
     /// # Errors
     /// Fails while a frame is being recorded, since that frame may use the buffer, and when
     /// the device is lost.
+    #[track_caller]
     pub fn release_buffer(&mut self, handle: BufferHandle) -> Result<bool, ProgramError> {
-        let _exclusive = self.authority.try_replacement()?;
-        let last = self.authority.submitted_serial();
-        Ok(self.store.remove_buffer(handle, last))
+        let authority = self.authority.clone();
+        Ok(authority.with_release(|last| self.store.remove_buffer(handle, last))?)
     }
 
     /// Releases a texture; see [`release_buffer`](Self::release_buffer).
     ///
     /// # Errors
     /// Fails while a frame is being recorded and when the device is lost.
+    #[track_caller]
     pub fn release_texture(&mut self, handle: TextureHandle) -> Result<bool, ProgramError> {
-        let _exclusive = self.authority.try_replacement()?;
-        let last = self.authority.submitted_serial();
-        Ok(self.store.remove_texture(handle, last))
+        let authority = self.authority.clone();
+        Ok(authority.with_release(|last| self.store.remove_texture(handle, last))?)
     }
 
     /// Releases a render target; see [`release_buffer`](Self::release_buffer).
     ///
     /// # Errors
     /// Fails while a frame is being recorded and when the device is lost.
+    #[track_caller]
     pub fn release_target(&mut self, handle: TargetHandle) -> Result<bool, ProgramError> {
-        let _exclusive = self.authority.try_replacement()?;
-        let last = self.authority.submitted_serial();
-        Ok(self.store.remove_target(handle, last))
+        let authority = self.authority.clone();
+        Ok(authority.with_release(|last| self.store.remove_target(handle, last))?)
     }
 
     fn new_texture(

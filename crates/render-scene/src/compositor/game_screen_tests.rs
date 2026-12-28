@@ -92,7 +92,7 @@ impl ScreenWrite {
                 resolve: None,
             })],
             depth: None,
-            uses: Vec::new(),
+            uses: Vec::new().into(),
             bindings: Vec::new(),
         };
         Self {
@@ -101,7 +101,7 @@ impl ScreenWrite {
                 id,
                 TypedWork::Draws {
                     pass,
-                    draws: Vec::new(),
+                    draws: Vec::new().into(),
                 },
             ),
         }

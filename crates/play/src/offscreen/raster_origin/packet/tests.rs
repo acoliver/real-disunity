@@ -78,7 +78,7 @@ impl Rig {
                 resolve: None,
             })],
             depth: None,
-            uses: Vec::new(),
+            uses: Vec::new().into(),
             bindings: Vec::new(),
         };
         TypedOperation::new(pass.id, TypedWork::Raster(pass))

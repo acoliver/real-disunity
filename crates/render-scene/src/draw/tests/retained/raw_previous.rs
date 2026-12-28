@@ -151,6 +151,7 @@ impl Fixture {
 fn temporal_frame() -> FrameUniform {
     let mut frame = frame_from(pose());
     frame.temporal = Some(crate::frame::temporal::TemporalView {
+        scene_view: frame.scene_view,
         unjittered_view_projection: frame.view_projection,
         previous_view_projection: frame.view_projection,
         jitter_pixels: [0.0; 2],

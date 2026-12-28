@@ -263,8 +263,9 @@ impl TextureTable {
     /// Releases replaced storage. A release the runtime refuses because a frame is being
     /// recorded is tried again by the next call.
     fn release_waiting(&mut self, runtime: &mut ProgramRuntime) {
-        self.retired
-            .retain(|handle| matches!(runtime.release_texture(*handle), Err(ProgramError::Busy)));
+        self.retired.retain(|handle| {
+            matches!(runtime.release_texture(*handle), Err(ProgramError::Busy(_)))
+        });
     }
 }
 

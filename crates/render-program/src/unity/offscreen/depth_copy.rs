@@ -110,7 +110,7 @@ impl Finish<'_> {
             id: copy.id,
             colors: Vec::new(),
             depth: Some(copy.target),
-            uses: vec![ResourceUse::read(copy.source.view, UseKind::Sampled)],
+            uses: vec![ResourceUse::read(copy.source.view, UseKind::Sampled)].into(),
             bindings,
         };
         Ok(TypedOperation::new(

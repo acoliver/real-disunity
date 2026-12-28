@@ -512,7 +512,7 @@ impl OffscreenState {
         OffscreenError,
     > {
         self.retired_constants
-            .retain(|buffer| matches!(runtime.release_buffer(*buffer), Err(ProgramError::Busy)));
+            .retain(|buffer| matches!(runtime.release_buffer(*buffer), Err(ProgramError::Busy(_))));
         // The first buffer stays for the next frame whatever it needs; the others, which only a
         // frame with more constants than one buffer holds uses, are given back.
         let kept = constants.chunks().len().max(1).min(self.constants.len());

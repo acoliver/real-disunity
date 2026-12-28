@@ -115,6 +115,7 @@ fn prepare(context: &crate::device::GpuContext, screen: &SceneMetadata) {
         height_fog: None,
         view: glam::Mat4::IDENTITY,
         view_projection: projection,
+        scene_view: crate::test_support::scene_view(screen.size),
         camera_position: glam::Vec3::ZERO,
         camera_position_millimeters: [0; 3],
         sun_direction: glam::Vec3::Z,

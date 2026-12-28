@@ -18,10 +18,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub(super) struct Admitted {
     device: wgpu::Device,
     operation: super::RasterId,
-    textures: Vec<ResourceUse>,
-    buffers: Vec<BufferUse>,
+    textures: Arc<Vec<ResourceUse>>,
+    buffers: Arc<Vec<BufferUse>>,
     pass: RasterPass,
-    draws: Vec<CheckedDraw>,
+    draws: Arc<Vec<CheckedDraw>>,
     distinct_draws: Vec<usize>,
     checked_revision: AtomicU64,
     uncovered_leases: Vec<super::CheckedView>,
@@ -44,10 +44,10 @@ impl Admitted {
         Some(Self {
             device: device.clone(),
             operation: operation.id,
-            textures: operation.textures.clone(),
-            buffers: operation.buffers.clone(),
+            textures: Arc::clone(&operation.textures),
+            buffers: Arc::clone(&operation.buffers),
             pass: pass.clone(),
-            draws: draws.clone(),
+            draws: Arc::clone(draws),
             distinct_draws,
             checked_revision: AtomicU64::new(u64::MAX),
             uncovered_leases,
@@ -105,10 +105,13 @@ impl Admitted {
         };
         self.device == *device
             && self.operation == *id
-            && all_same(&self.textures, textures, same_use)
-            && all_same(&self.buffers, buffers, same_buffer_use)
+            && (Arc::ptr_eq(&self.textures, textures)
+                || all_same(&self.textures, textures, same_use))
+            && (Arc::ptr_eq(&self.buffers, buffers)
+                || all_same(&self.buffers, buffers, same_buffer_use))
             && same_pass(&self.pass, pass)
-            && all_same(&self.draws, draws, CheckedDraw::same_packet)
+            && (Arc::ptr_eq(&self.draws, draws)
+                || all_same(&self.draws, draws, CheckedDraw::same_packet))
     }
 }
 
@@ -222,7 +225,7 @@ fn same_pass(a: &RasterPass, b: &RasterPass) -> bool {
             same_option(a.as_ref(), b.as_ref(), same_color)
         })
         && same_option(depth.as_ref(), b.depth.as_ref(), same_depth)
-        && all_same(uses, &b.uses, same_use)
+        && (Arc::ptr_eq(uses, &b.uses) || all_same(uses, &b.uses, same_use))
         && all_same(bindings, &b.bindings, |a: &CheckedBindings, b| {
             Arc::ptr_eq(&a.0, &b.0)
         })

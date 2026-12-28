@@ -121,7 +121,7 @@ impl Drop for Lease {
         } else {
             self.active
                 .store(false, std::sync::atomic::Ordering::Release);
-            state.preparing = false;
+            state.hold = None;
         }
     }
 }

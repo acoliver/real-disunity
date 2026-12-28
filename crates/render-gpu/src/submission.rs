@@ -3,6 +3,7 @@
 //! Submissions run on the authority's submission lane ([`lane`]): the recording thread pushes a
 //! prepared frame's unfinished encoder and continues, and the lane finishes, submits and
 //! presents it, interleaved with queue writes in push order.
+mod busy;
 pub mod capture;
 #[cfg(any(test, feature = "test-support"))]
 pub mod chronology;
@@ -11,6 +12,8 @@ mod lease;
 mod pass;
 mod staging;
 use crate::PoisonedMutexGuard;
+use busy::Hold;
+pub use busy::{HoldKind, Holder, Refusal};
 pub use lease::FrameLease;
 pub use lease::FrameOwner;
 pub use lease::LeaseError;
@@ -28,8 +31,8 @@ use std::sync::atomic::Ordering;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PrepareError<E> {
-    #[error("an unsubmitted frame is already prepared")]
-    Busy,
+    #[error("{0}")]
+    Busy(Box<Refusal>),
     #[error("device lost: {0}")]
     DeviceLost(String),
     #[error("frame preparation failed: {0}")]
@@ -42,8 +45,8 @@ pub enum SubmitError {
     Lease(#[from] LeaseError),
     #[error(transparent)]
     Transaction(#[from] TransactionError),
-    #[error("an unsubmitted frame is already prepared")]
-    Busy,
+    #[error("{0}")]
+    Busy(Box<Refusal>),
     #[error("device lost: {0}")]
     DeviceLost(String),
 }
@@ -115,7 +118,7 @@ impl<E> PrepareError<E> {
         E: From<SubmitError>,
     {
         match self {
-            Self::Busy => SubmitError::Busy.into(),
+            Self::Busy(refusal) => SubmitError::Busy(refusal).into(),
             Self::DeviceLost(message) => SubmitError::DeviceLost(message).into(),
             Self::Preparation(error) => error,
         }
@@ -283,8 +286,7 @@ impl Publications {
 
 #[derive(Debug, Default)]
 struct State {
-    preparing: bool,
-    configuring: bool,
+    hold: Option<Hold>,
     capture_cleanup: Option<capture::Cleanup>,
 }
 #[derive(Debug)]
@@ -454,31 +456,45 @@ impl SubmissionAuthority {
     pub fn is_idle(&self) -> bool {
         self.retire_capture();
         let state = self.0.state.lock().unwrap();
-        !state.preparing && !state.configuring && self.0.in_flight.load(Ordering::Acquire) == 0
+        state.hold.is_none() && self.0.in_flight.load(Ordering::Acquire) == 0
     }
     /// Reserves queue-wide idle exclusion until the guard is dropped.
+    #[track_caller]
     pub fn try_configuration(&self) -> Result<ConfigurationGuard, SubmitError> {
+        let at = std::panic::Location::caller();
         self.retire_capture();
         self.check_device()?;
         let mut state = self.0.state.lock().unwrap();
-        if state.preparing || state.configuring || self.0.in_flight.load(Ordering::Acquire) != 0 {
-            return Err(SubmitError::Busy);
-        }
-        state.configuring = true;
+        let in_flight = self.0.in_flight.load(Ordering::Acquire);
+        busy::admit(state.hold.as_ref(), in_flight, "try_configuration", at)?;
+        state.hold = Some(Hold::new(HoldKind::Configuration, at));
         Ok(ConfigurationGuard(self.clone()))
     }
     /// Replacements exclude unsubmitted work but permit older generations in flight.
+    #[track_caller]
     pub fn try_replacement(&self) -> Result<ConfigurationGuard, SubmitError> {
+        let at = std::panic::Location::caller();
         self.retire_capture();
         let mut state = self.0.state.lock().unwrap();
         if let Some(lost) = &*self.0.lost.lock().into_inner_or_poison() {
             return Err(SubmitError::DeviceLost(lost.clone()));
         }
-        if state.preparing || state.configuring {
-            return Err(SubmitError::Busy);
-        }
-        state.configuring = true;
+        busy::admit(state.hold.as_ref(), 0, "try_replacement", at)?;
+        state.hold = Some(Hold::new(HoldKind::Replacement, at));
         Ok(ConfigurationGuard(self.clone()))
+    }
+    /// Removes a resource without reserving configuration exclusion. Admission waits for this
+    /// short operation on the state mutex instead of observing a temporary configuring state.
+    #[track_caller]
+    pub fn with_release<T>(&self, release: impl FnOnce(u64) -> T) -> Result<T, SubmitError> {
+        let at = std::panic::Location::caller();
+        self.retire_capture();
+        let state = self.0.state.lock().unwrap();
+        if let Some(lost) = &*self.0.lost.lock().into_inner_or_poison() {
+            return Err(SubmitError::DeviceLost(lost.clone()));
+        }
+        busy::admit(state.hold.as_ref(), 0, "with_release", at)?;
+        Ok(release(self.submitted_serial()))
     }
     pub fn submitted_serial(&self) -> u64 {
         self.0.submitted.load(Ordering::Acquire)
@@ -497,17 +513,17 @@ impl SubmissionAuthority {
             .first()
             .is_none_or(|&first| first > serial)
     }
+    #[track_caller]
     pub fn begin(&self, device: &wgpu::Device) -> Result<RecordingFrame, SubmitError> {
+        let at = std::panic::Location::caller();
         self.retire_capture();
         {
             let mut state = self.0.state.lock().unwrap();
             if let Some(lost) = &*self.0.lost.lock().into_inner_or_poison() {
                 return Err(SubmitError::DeviceLost(lost.clone()));
             }
-            if state.preparing || state.configuring {
-                return Err(SubmitError::Busy);
-            }
-            state.preparing = true;
+            busy::admit(state.hold.as_ref(), 0, "begin", at)?;
+            state.hold = Some(Hold::new(HoldKind::Frame, at));
         }
         Ok(self.record(device, None, true))
     }
@@ -550,13 +566,14 @@ impl SubmissionAuthority {
             _restore: PreparationRestore { previous },
         }
     }
+    #[track_caller]
     pub fn prepare<E>(
         &self,
         device: &wgpu::Device,
         prepare: impl FnOnce(&mut wgpu::CommandEncoder, &mut Publications) -> Result<(), E>,
     ) -> Result<PreparedFrame, PrepareError<E>> {
         let mut recording = self.begin(device).map_err(|error| match error {
-            SubmitError::Busy => PrepareError::Busy,
+            SubmitError::Busy(refusal) => PrepareError::Busy(refusal),
             SubmitError::DeviceLost(message) => PrepareError::DeviceLost(message),
             SubmitError::Transaction(_) | SubmitError::Lease(_) => {
                 unreachable!("begin does not accept an encoder or lease")
@@ -568,6 +585,7 @@ impl SubmissionAuthority {
     }
     /// Convenience work shares exclusion with prepared frames, including load and capture work.
     /// Pushes finished command buffers to the lane without waiting for their submission.
+    #[track_caller]
     pub fn submit_commands(
         &self,
         commands: impl IntoIterator<Item = wgpu::CommandBuffer>,
@@ -576,17 +594,17 @@ impl SubmissionAuthority {
     }
     /// [`Self::submit_commands`] with a drawable the lane presents right after the submit and a
     /// completion that runs after the authority's own completion bookkeeping.
+    #[track_caller]
     pub(crate) fn push_commands(
         &self,
         commands: impl IntoIterator<Item = wgpu::CommandBuffer>,
         present: Option<wgpu::SurfaceTexture>,
         completion: Option<Completion>,
     ) -> Result<Submitted, SubmitError> {
+        let at = std::panic::Location::caller();
         self.retire_capture();
         let mut state = self.0.state.lock().unwrap();
-        if state.preparing || state.configuring {
-            return Err(SubmitError::Busy);
-        }
+        busy::admit(state.hold.as_ref(), 0, "submit_commands", at)?;
         let commands = lane::Commands {
             encoder: None,
             buffers: commands.into_iter().collect(),
@@ -707,7 +725,7 @@ impl PreparedFrame {
     ) -> Result<Submitted, SubmitError> {
         let submitted = self.push(present, completion)?;
         self.commit();
-        self.authority.0.state.lock().unwrap().preparing = false;
+        self.authority.0.state.lock().unwrap().hold = None;
         self.reserved = false;
         Ok(submitted)
     }
@@ -771,12 +789,7 @@ impl Drop for PreparedFrame {
                 .cancel(self.publications.transaction);
         }
         if self.reserved {
-            self.authority
-                .0
-                .state
-                .lock()
-                .into_inner_or_poison()
-                .preparing = false;
+            self.authority.0.state.lock().into_inner_or_poison().hold = None;
         }
     }
 }
@@ -796,7 +809,7 @@ impl ConfigurationGuard {
 }
 impl Drop for ConfigurationGuard {
     fn drop(&mut self) {
-        self.0.0.state.lock().into_inner_or_poison().configuring = false;
+        self.0.0.state.lock().into_inner_or_poison().hold = None;
     }
 }
 

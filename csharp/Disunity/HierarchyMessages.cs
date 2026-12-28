@@ -3,18 +3,46 @@ using UnityEngine;
 namespace Disunity.Hosting;
 
 /// <summary>
-/// Sends OnTransformChildrenChanged and OnTransformParentChanged to the scripts that define them when a script
-/// changes the hierarchy. A UI element that lays out its children (Old World's BaseUI, for one) marks its layout
-/// dirty on these messages; without them a panel keeps the size it had before its children arrived.
+/// Sends OnTransformChildrenChanged and transform-parent messages to scripts that define them when a script
+/// changes the hierarchy. Before messages run while the old parent is in place; changed messages run after the move.
+/// A UI element that lays out its children marks its layout dirty on these messages.
 /// The parent the object left and the parent it joined each hear that their children changed; the moved object
-/// and every object below it hear that their parent changed. Only enabled scripts on active objects are told,
-/// the engine's choice, as for <see cref="RectDimensionMessages"/>. A handler's exception is reported against its
+/// and every object below it hear before and after parent messages. Only enabled scripts are told; child-change
+/// handlers additionally require an active object. A handler's exception is reported against its
 /// script and the other scripts are still told.
 /// </summary>
 internal static class HierarchyMessages
 {
     private const string ChildrenChanged = "OnTransformChildrenChanged";
     private const string ParentChanged = "OnTransformParentChanged";
+    private const string BeforeParentChanged = "OnBeforeTransformParentChanged";
+    // Bound hostile reparenting handlers while still allowing ordinary nested moves to settle.
+    private const int MaximumBeforePasses = 8;
+    private static readonly HashSet<MonoBehaviour> BeforeInProgress = new();
+
+    /// <summary>Notifies the listed subtree before its top object changes parent.</summary>
+    internal static void BeforeMove(GameObject moved, GameObject? from, GameObject? to)
+    {
+        if (ReferenceEquals(from, to)) return;
+        for (var pass = 0; pass < MaximumBeforePasses; pass++)
+        {
+            var notifiedParent = moved.transform.parent?.gameObject;
+            foreach (var target in Below(moved).ToArray()) SendBefore(target);
+            if (moved.IsDestroyed || ReferenceEquals(moved.transform.parent?.gameObject, notifiedParent)) return;
+        }
+    }
+
+    private static void SendBefore(GameObject target)
+    {
+        if (target.IsDestroyed) return;
+        foreach (var script in target.GetComponents<MonoBehaviour>())
+        {
+            if (script.Life != ComponentLife.Alive || script.Destroyed || !script.enabled
+                || !ScriptMessages.Defines(script.GetType(), BeforeParentChanged) || !BeforeInProgress.Add(script)) continue;
+            try { ScriptMessages.Invoke(script, BeforeParentChanged); }
+            finally { BeforeInProgress.Remove(script); }
+        }
+    }
 
     /// <summary>Tells the hierarchy that <paramref name="moved"/> went from <paramref name="from"/> to its
     /// current parent. Either parent may be null (the scene root), and nothing is sent when they are the same.</summary>
@@ -24,6 +52,12 @@ internal static class HierarchyMessages
         foreach (var target in Below(moved)) Send(target, ParentChanged);
         if (from is not null) Send(from, ChildrenChanged);
         if (to is not null) Send(to, ChildrenChanged);
+    }
+
+    /// <summary>Notifies the still-parented subtree when a requested move changes no parent.</summary>
+    internal static void ParentUnchanged(GameObject moved)
+    {
+        foreach (var target in Below(moved)) Send(target, ParentChanged);
     }
 
     /// <summary>Tells <paramref name="parent"/> that a child arrived under it or left it.</summary>

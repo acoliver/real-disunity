@@ -179,7 +179,9 @@ impl ResolvedView {
         let shift = Mat4::from_translation(offset.extend(0.0));
         self.projection = shift * self.projection;
         self.reconstruction_projection = shift * self.reconstruction_projection;
-        self.view_projection = self.projection * self.view;
+        // The resolved product was rounded once from f64. Multiplying the rounded factors again
+        // would change its last bits even for a zero offset.
+        self.view_projection = shift * self.view_projection;
         self.inverse_view_projection = self.view_projection.inverse();
         self.query_inverse = self.view_projection.as_dmat4().inverse();
         if !self.view_projection.is_finite()

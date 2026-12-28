@@ -117,8 +117,7 @@ impl SceneGpu {
             Arc::ptr_eq(&gpu.source, overlay) && gpu.targets == targets && gpu.layers == layers
         }) {
             if let Some(before_commit) = before_commit {
-                let guard = replacement_guard(authority, true, true)?
-                    .ok_or(DynamicError::StreamImagesBusy)?;
+                let guard = authority.try_replacement().map_err(DynamicError::from)?;
                 before_commit(&guard).map_err(OverlayInstallError::BeforeCommit)?;
             }
             return Ok(());
@@ -151,7 +150,7 @@ impl SceneGpu {
             && Arc::strong_count(&self.overlay_lineage) == 1;
         let guard = replacement_guard(
             authority,
-            plan.writes_planes,
+            plan.writes_planes || before_commit.is_some(),
             may_write_geometry || stream_geometry,
         )?;
         if let Some(before_commit) = before_commit {
@@ -227,7 +226,7 @@ pub(super) fn lineage(
 
 fn replacement_guard(
     authority: &SubmissionAuthority,
-    writes_planes: bool,
+    required: bool,
     useful: bool,
 ) -> Result<Option<ConfigurationGuard>, DynamicError> {
     if !useful {
@@ -235,8 +234,7 @@ fn replacement_guard(
     }
     match authority.try_replacement() {
         Ok(guard) => Ok(Some(guard)),
-        Err(SubmitError::Busy) if writes_planes => Err(DynamicError::StreamImagesBusy),
-        Err(SubmitError::Busy) => Ok(None),
+        Err(SubmitError::Busy(_)) if !required => Ok(None),
         Err(error) => Err(error.into()),
     }
 }

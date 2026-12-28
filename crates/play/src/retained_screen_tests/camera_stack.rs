@@ -240,6 +240,9 @@ const UI_SCRATCH: ColorTarget = ColorTarget {
     levels: 1,
 };
 const MARKER_ENTRY: PassEntry = PassEntry::nth(PassSlot::GameProgram, 2);
+/// The UI run's vertices are screen pixels, so a new screen width moves the overlay's. Their upload into the buffer
+/// the run already has comes before the marker.
+const RESIZED_MARKER_ENTRY: PassEntry = PassEntry::nth(PassSlot::GameProgram, 3);
 const OPAQUE: PassEntry = PassEntry::new(PassSlot::Opaque);
 
 fn camera_fixture(stock: bool) -> (tempfile::TempDir, PathBuf) {
@@ -309,7 +312,7 @@ enum CameraRouteError {
     WrongOrder,
 }
 
-fn camera_route(recordings: &[Recording]) -> Result<(), CameraRouteError> {
+fn camera_route(recordings: &[Recording], expected: PassEntry) -> Result<(), CameraRouteError> {
     if recordings.iter().any(|event| {
         matches!(event, Recording::Draw { color_targets, entry: None, .. }
             if color_targets.contains(&INTERMEDIATE))
@@ -331,7 +334,7 @@ fn camera_route(recordings: &[Recording]) -> Result<(), CameraRouteError> {
     if marker.next().is_some() {
         return Err(CameraRouteError::RepeatedMarker);
     }
-    if entry != Some(MARKER_ENTRY) {
+    if entry != Some(expected) {
         return Err(CameraRouteError::WrongEntry);
     }
     let consumer = recordings
@@ -344,7 +347,11 @@ fn camera_route(recordings: &[Recording]) -> Result<(), CameraRouteError> {
 }
 
 fn assert_camera_route(recordings: &[Recording]) {
-    assert_eq!(camera_route(recordings), Ok(()), "{recordings:?}");
+    assert_marker_at(recordings, MARKER_ENTRY);
+}
+
+fn assert_marker_at(recordings: &[Recording], expected: PassEntry) {
+    assert_eq!(camera_route(recordings, expected), Ok(()), "{recordings:?}");
 }
 
 fn draw_count(recordings: &[Recording]) -> usize {
@@ -675,7 +682,7 @@ fn retained_camera_stack_replaces_the_screen_after_resize() {
     assert_eq!((first.width, replacement.width), (SIZE, SIZE * 2));
     assert_pixels(first, RED);
     assert_pixels(replacement, BLUE);
-    assert_camera_route(&recordings(&trace, 1));
+    assert_marker_at(&recordings(&trace, 1), RESIZED_MARKER_ENTRY);
 }
 
 #[test]

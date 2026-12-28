@@ -1,4 +1,4 @@
-//! Each ready draw keeps its own group, even when the same GameDraw prepares both.
+//! Each ready draw keeps its own group, even when the same `GameDraw` prepares both.
 use super::draw_admission as shared;
 use std::sync::{Arc, Mutex};
 use worldrunner_render_post::{

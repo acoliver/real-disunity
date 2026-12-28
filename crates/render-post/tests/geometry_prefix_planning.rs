@@ -47,6 +47,8 @@ impl FrameFeature for Planner {
         views: &mut PlanningViews<'_>,
     ) -> Result<FeatureDeclaration, FrameError> {
         if self.fail.as_ref().is_some_and(|fail| fail.get()) {
+            views.extend_checked(vec![self.temporary.clone()])?;
+            passes.push(PassDeclaration::nth(PassSlot::Opaque, 7));
             return Err(FrameError::UnsupportedEffect("planner failure"));
         }
         if let Some(entry) = self.pass {
@@ -77,6 +79,8 @@ impl FrameFeature for Planner {
         views.extend_checked(vec![self.temporary.clone()])?;
         views.mark_prepared(self.original.clone());
         views.push(self.owned.clone());
+        // Listed without being declared, so the participant still counts as passless.
+        passes.push(PassDeclaration::nth(PassSlot::Opaque, 7));
         Ok(self.declare())
     }
 
@@ -195,7 +199,14 @@ fn passless_prefix_views_are_rolled_back_before_the_next_participant() {
             .collect::<Vec<_>>(),
         [false, true, false, false]
     );
-    assert_eq!(passes.len(), 1);
+    assert_eq!(
+        passes
+            .iter()
+            .map(PassDeclaration::entry)
+            .collect::<Vec<_>>(),
+        [PassEntry::new(PassSlot::Opaque)],
+        "the passless participant's listed pass is removed"
+    );
     assert!(chain.has_prefix_plan());
 }
 
@@ -226,10 +237,28 @@ fn planning_error_clears_the_retained_prefix() {
     assert!(chain.has_prefix_plan());
 
     fail.set(true);
+    let mut table = vec![views.original.clone()];
+    let mut passes = vec![PassDeclaration::nth(PassSlot::Opaque, 3)];
     assert_eq!(
-        chain.plan_prefix_features(&mut Vec::new(), &mut vec![views.original.clone()]),
+        chain.plan_prefix_features(&mut passes, &mut table),
         Err(FrameError::UnsupportedEffect("planner failure"))
     );
+    assert_eq!(
+        passes
+            .iter()
+            .map(PassDeclaration::entry)
+            .collect::<Vec<_>>(),
+        [PassEntry::nth(PassSlot::Opaque, 3)],
+        "only the caller's own pass is left"
+    );
+    assert_eq!(
+        table
+            .iter()
+            .map(AttachmentView::resource)
+            .collect::<Vec<_>>(),
+        [views.original.resource()]
+    );
+    assert!(!table[0].prepared_contents());
     assert!(!chain.has_prefix_plan());
 }
 
@@ -458,19 +487,33 @@ fn encode_prefix_write(
 }
 
 fn complete_with_probe(
-    chain: &mut PostChain<CopyOutput>,
-    encoder: &mut wgpu::CommandEncoder,
-    passes: &[PassDeclaration],
-    views: &[AttachmentView],
-    fixture: &PrefixFixture<'_>,
     behavior: InheritedWrite,
-) -> (Result<(), FrameError>, std::sync::Arc<AtomicUsize>) {
+    completing_view: impl FnOnce(&PrefixFixture<'_>) -> AttachmentView,
+) -> (Result<(), FrameError>, usize, ResourceRef) {
+    let gpu = TestGpu::shared(&DeviceRequirements::default()).unwrap();
+    let mut chain = make_chain(&gpu.device);
+    let fixture = prefix_fixture(&gpu.device);
+    let (suffix, suffix_target) = color_pass(
+        &gpu.device,
+        "suffix attachment",
+        PassEntry::nth(PassSlot::Opaque, 1),
+    );
+    let mut encoder =
+        worldrunner_render_gpu::submission::SubmissionAuthority::new(gpu.queue.clone())
+            .begin(&gpu.device)
+            .unwrap();
+    encode_prefix_write(&mut chain, &mut encoder, &fixture);
+    let view = completing_view(&fixture);
+    // The probe must write under the completing view's name, including when it is an alias.
+    let resource = view.resource();
+    let passes = [fixture.prefix.clone(), suffix];
+    let views = [fixture.target.clone(), suffix_target, view];
     // Zero means prepare ran and saw no prior write. A skipped probe must fail that control.
     let observed = std::sync::Arc::new(AtomicUsize::new(usize::MAX));
     let writes = std::sync::Arc::new(AtomicUsize::new(0));
     let draws = std::sync::Arc::new(AtomicUsize::new(0));
     let mut feature = probe(
-        fixture.resource,
+        resource,
         &fixture.texture,
         behavior,
         &observed,
@@ -480,10 +523,10 @@ fn complete_with_probe(
     let entry = passes.last().unwrap().entry();
     let result = chain.encode_geometry(
         fixture.device,
-        encoder,
+        &mut encoder,
         &FramePlan {
-            entries: FrameEntries::Declared(passes),
-            views,
+            entries: FrameEntries::Declared(&passes),
+            views: &views,
             requested: &[],
         },
         &mut [BorrowedFeature {
@@ -494,105 +537,46 @@ fn complete_with_probe(
             prepared: &mut feature,
         }],
     );
-    (result, observed)
+    (result, observed.load(Ordering::SeqCst), resource)
 }
 
 #[test]
 fn completing_feature_sees_the_prefix_prepared_write() {
-    let gpu = TestGpu::shared(&DeviceRequirements::default()).unwrap();
-    let mut chain = make_chain(&gpu.device);
-    let fixture = prefix_fixture(&gpu.device);
-    let (suffix, suffix_target) = color_pass(
-        &gpu.device,
-        "suffix attachment",
-        PassEntry::nth(PassSlot::Opaque, 1),
-    );
-    let mut encoder =
-        worldrunner_render_gpu::submission::SubmissionAuthority::new(gpu.queue.clone())
-            .begin(&gpu.device)
-            .unwrap();
-    encode_prefix_write(&mut chain, &mut encoder, &fixture);
-    let passes = [fixture.prefix.clone(), suffix];
-    let views = [
-        fixture.target.clone(),
-        suffix_target,
-        fixture.prepared.clone(),
-    ];
-    let (result, observed) = complete_with_probe(
-        &mut chain,
-        &mut encoder,
-        &passes,
-        &views,
-        &fixture,
-        InheritedWrite::Observe,
-    );
+    let (result, observed, _) =
+        complete_with_probe(InheritedWrite::Observe, |f| f.prepared.clone());
     assert_eq!(result, Ok(()));
-    assert_eq!(observed.load(Ordering::SeqCst), 1);
+    assert_eq!(observed, 1);
 }
 
 #[test]
 fn completing_feature_cannot_repeat_a_prefix_prepared_write() {
-    let gpu = TestGpu::shared(&DeviceRequirements::default()).unwrap();
-    let mut chain = make_chain(&gpu.device);
-    let fixture = prefix_fixture(&gpu.device);
-    let (suffix, suffix_target) = color_pass(
-        &gpu.device,
-        "suffix attachment",
-        PassEntry::nth(PassSlot::Opaque, 1),
-    );
-    let mut encoder =
-        worldrunner_render_gpu::submission::SubmissionAuthority::new(gpu.queue.clone())
-            .begin(&gpu.device)
-            .unwrap();
-    encode_prefix_write(&mut chain, &mut encoder, &fixture);
-    let passes = [fixture.prefix.clone(), suffix];
-    let views = [
-        fixture.target.clone(),
-        suffix_target,
-        fixture.prepared.clone(),
-    ];
-    let (result, _) = complete_with_probe(
-        &mut chain,
-        &mut encoder,
-        &passes,
-        &views,
-        &fixture,
-        InheritedWrite::Repeat,
-    );
+    let (result, _, resource) = complete_with_probe(InheritedWrite::Repeat, |f| f.prepared.clone());
+    assert_eq!(result, Err(FrameError::RepeatedPreparedWrite(resource)));
+}
+
+#[test]
+fn same_subresource_under_another_resource_name_is_refused() {
+    let alias = ResourceRef::new("prepared prefix alias");
+    let (result, observed, resource) = complete_with_probe(InheritedWrite::Repeat, |f| {
+        assert_ne!(f.resource, alias);
+        f.prepared.with_resource(alias).unwrap()
+    });
+    assert_eq!(resource, alias);
+    assert_eq!(result, Err(FrameError::AttachmentHazard(alias)));
     assert_eq!(
-        result,
-        Err(FrameError::RepeatedPreparedWrite(fixture.resource))
+        observed,
+        usize::MAX,
+        "refuse before preparing the second writer"
     );
 }
 
 #[test]
 fn plain_view_of_a_prefix_written_resource_inherits_nothing() {
-    let gpu = TestGpu::shared(&DeviceRequirements::default()).unwrap();
-    let mut chain = make_chain(&gpu.device);
-    let fixture = prefix_fixture(&gpu.device);
-    let (suffix, suffix_target) = color_pass(
-        &gpu.device,
-        "suffix attachment",
-        PassEntry::nth(PassSlot::Opaque, 1),
-    );
-    let mut encoder =
-        worldrunner_render_gpu::submission::SubmissionAuthority::new(gpu.queue.clone())
-            .begin(&gpu.device)
-            .unwrap();
-    encode_prefix_write(&mut chain, &mut encoder, &fixture);
-    let plain = AttachmentView::new(fixture.resource, &fixture.texture).unwrap();
-    let passes = [fixture.prefix.clone(), suffix];
-    let views = [fixture.target.clone(), suffix_target, plain];
-    let (result, observed) = complete_with_probe(
-        &mut chain,
-        &mut encoder,
-        &passes,
-        &views,
-        &fixture,
-        InheritedWrite::Ignore,
-    );
+    let (result, observed, _) = complete_with_probe(InheritedWrite::Ignore, |f| {
+        AttachmentView::new(f.resource, &f.texture).unwrap()
+    });
     assert_eq!(result, Ok(()));
-    assert_eq!(observed.load(Ordering::SeqCst), 0);
+    assert_eq!(observed, 0);
 }
 
 struct SplitWriter {

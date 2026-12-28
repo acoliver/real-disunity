@@ -11,7 +11,7 @@ use worldrunner_render_program::binding::{
 use worldrunner_render_program::module::{
     StageDeclarations, StageKind, StageModule, StageProgram, StageSource,
 };
-use worldrunner_render_program::runtime::GraphicsProgram;
+use worldrunner_render_program::runtime::{GraphicsProgram, Import};
 use worldrunner_render_program::state::RasterState;
 use worldrunner_render_scene::compositor::{
     ColorOutput, GameBufferDeclaration, GameBufferUsage, GameBuild, GameDraw, GameFeatureFactory,
@@ -24,6 +24,7 @@ use worldrunner_render_scene::wgpu;
 const FEATURE: &str = "source geometry";
 const IMAGE: &str = "source.geometry.mips";
 const SEMANTIC: &str = "source.geometry.texture";
+const COLOUR: &str = "source.geometry.colour";
 const ENTRY: PassEntry = PassEntry::nth(PassSlot::Game(GamePlace::BeforePost), 0);
 const VERTEX: &str = "@vertex fn vs(@location(0) p: vec2<f32>) -> @builtin(position) vec4<f32> { return vec4<f32>(p, 0.0, 1.0); }";
 
@@ -128,15 +129,15 @@ fn geometry_draw(build: &GameBuild<'_>, strip: bool) -> Result<GameDraw, FrameEr
     let (vertex, fragment) = if strip {
         (
             "struct Out { @builtin(position) position: vec4<f32>, @location(0) color: vec4<f32> }; @vertex fn vs(@location(0) p: vec2<f32>, @location(1) color: vec4<f32>, @location(2) offset: vec2<f32>) -> Out { var out: Out; out.position = vec4<f32>(p + offset, 0.0, 1.0); out.color = color; return out; }",
-            "@fragment fn fs(@location(0) color: vec4<f32>) -> @location(0) vec4<f32> { return color; }",
+            "@group(0) @binding(0) var<uniform> multiplier: vec4<f32>; @fragment fn fs(@location(0) color: vec4<f32>) -> @location(0) vec4<f32> { return color * multiplier; }",
         )
     } else {
         (
             VERTEX,
-            "@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(0.0, 1.0, 0.0, 1.0); }",
+            "@group(0) @binding(0) var<uniform> multiplier: vec4<f32>; @fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(0.0, 1.0, 0.0, 1.0) * multiplier; }",
         )
     };
-    let (program, layout) = program(build, vertex, fragment, ResourceLayout::new(Vec::new()));
+    let (program, layout) = program(build, vertex, fragment, colour_layout());
     let (vertices, topology, vertex_count, instances) = if strip {
         (
             strip_inputs(build)?,
@@ -152,6 +153,7 @@ fn geometry_draw(build: &GameBuild<'_>, strip: bool) -> Result<GameDraw, FrameEr
             0..1,
         )
     };
+    let colour = uniform_import(build)?;
     GameDraw::vertex_buffer(
         FEATURE,
         build.resources.clone(),
@@ -163,7 +165,7 @@ fn geometry_draw(build: &GameBuild<'_>, strip: bool) -> Result<GameDraw, FrameEr
             instances,
         },
         layout,
-        Vec::new(),
+        vec![colour],
     )
     .map_err(|error| FrameError::FeaturePreparation {
         feature: FEATURE,
@@ -338,16 +340,41 @@ fn fill_draw(build: &GameBuild<'_>) -> Result<GameDraw, FrameError> {
     let (program, layout) = program(
         build,
         FULLSCREEN_VERTEX,
-        "@fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(0.2,0.4,0.6,1.0); }",
-        ResourceLayout::new(Vec::new()),
+        "@group(0) @binding(0) var<uniform> multiplier: vec4<f32>; @fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(0.2,0.4,0.6,1.0) * multiplier; }",
+        colour_layout(),
     );
+    let colour = uniform_import(build)?;
     GameDraw::fullscreen(
         FEATURE,
         build.resources.clone(),
         program,
         layout,
-        Vec::new(),
+        vec![colour],
     )
+}
+
+fn colour_layout() -> ResourceLayout {
+    ResourceLayout::new(vec![ResourceBinding {
+        at: BindingAddress { set: 0, binding: 0 },
+        source: BindingSource::Engine(EngineSemantic::named(COLOUR)),
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        kind: ResourceKind::Uniform { min_size: 16 },
+    }])
+}
+
+fn uniform_import(build: &GameBuild<'_>) -> Result<Import, FrameError> {
+    let bytes = [1.0_f32, 1.0, 1.0, 1.0]
+        .into_iter()
+        .flat_map(f32::to_le_bytes)
+        .collect::<Vec<_>>();
+    let buffer =
+        build
+            .resources
+            .declare_uniforms("unit geometry multiplier", &[16], Some(&[&bytes]))?[0];
+    build
+        .resources
+        .import_buffer(EngineSemantic::named(COLOUR), buffer)
+        .map_err(FrameError::from)
 }
 
 fn texture_draw(build: &GameBuild<'_>, fragment: &str, mip: u32) -> Result<GameDraw, FrameError> {

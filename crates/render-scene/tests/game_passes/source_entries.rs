@@ -41,7 +41,7 @@ impl GameFeatureFactory for Factory {
 struct Source(Arc<Mutex<Seen>>, &'static str);
 impl GamePassSource for Source {
     fn plan(&mut self, _: &GamePlanView<'_>) -> Result<GameFramePlan, FrameError> {
-        let mut seen = self.0.lock().unwrap();
+        let seen = self.0.lock().unwrap();
         if let Some(calls) = &seen.calls {
             calls.lock().unwrap().push(self.1);
         }

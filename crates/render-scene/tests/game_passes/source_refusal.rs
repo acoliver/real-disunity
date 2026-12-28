@@ -18,6 +18,7 @@ struct Seen {
     prepares: usize,
     finishes: usize,
     published: usize,
+    staged: usize,
     refuse: bool,
 }
 struct Factory(Arc<Mutex<Seen>>);
@@ -42,13 +43,23 @@ impl GamePassSource for Source {
         self.0.lock().unwrap().plans += 1;
         Ok(GameFramePlan::default())
     }
-    fn prepare(&mut self, _: &mut PrepareContext<'_>) -> Result<Vec<ReadyDraw>, FrameError> {
-        self.0.lock().unwrap().prepares += 1;
+    fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<Vec<ReadyDraw>, FrameError> {
+        {
+            let mut state = self.0.lock().unwrap();
+            state.prepares += 1;
+            state.staged += 1;
+        }
+        let shared = self.0.clone();
+        context.publish(move || shared.lock().unwrap().published += 1);
         Ok(Vec::new())
     }
     fn finish(&mut self, context: &mut PrepareContext<'_>, _: &[RecordedPass]) {
+        {
+            let mut state = self.0.lock().unwrap();
+            state.finishes += 1;
+            state.staged += 1;
+        }
         let shared = self.0.clone();
-        self.0.lock().unwrap().finishes += 1;
         context.publish(move || shared.lock().unwrap().published += 1);
     }
 }
@@ -122,15 +133,27 @@ fn later_refusal_discards_source_publication_and_next_frame_plans_again() {
     {
         let mut state = seen.lock().unwrap();
         assert_eq!(
-            (state.plans, state.prepares, state.finishes, state.published),
-            (1, 1, 0, 0)
+            (
+                state.plans,
+                state.prepares,
+                state.finishes,
+                state.staged,
+                state.published
+            ),
+            (1, 1, 0, 1, 0)
         );
         state.refuse = false;
     }
     rig.render().unwrap();
     let state = seen.lock().unwrap();
     assert_eq!(
-        (state.plans, state.prepares, state.finishes, state.published),
-        (2, 2, 1, 1)
+        (
+            state.plans,
+            state.prepares,
+            state.finishes,
+            state.staged,
+            state.published
+        ),
+        (2, 2, 1, 3, 2)
     );
 }

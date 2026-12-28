@@ -38,8 +38,8 @@ impl GameFeatureFactory for RefusalFactory {
 
     fn build(&self, build: &GameBuild<'_>) -> Result<Box<dyn FrameFeature>, FrameError> {
         let result = match self.mode {
-            Refusal::AttributeBoundary => self.attribute_boundary(build),
-            Refusal::ReadingSemantic => self.reading_semantic(build),
+            Refusal::AttributeBoundary => Self::attribute_boundary(build),
+            Refusal::ReadingSemantic => Self::reading_semantic(build),
         };
         *self.error.lock().unwrap() = result.err();
         Ok(build.game_pass_source(EmptySource))
@@ -47,14 +47,19 @@ impl GameFeatureFactory for RefusalFactory {
 }
 
 impl RefusalFactory {
-    fn attribute_boundary(&self, build: &GameBuild<'_>) -> Result<(), FrameError> {
+    fn attribute_boundary(build: &GameBuild<'_>) -> Result<(), FrameError> {
         let accepted = attribute(VERTEX_STRIDE - 8);
-        draws::chunk_draw(&build.resources, vec![accepted])?;
+        if let Err(error) = draws::chunk_draw(&build.resources, vec![accepted]) {
+            return Err(FrameError::FeaturePreparation {
+                feature: draws::NAME,
+                reason: format!("exact attribute boundary was refused: {error}"),
+            });
+        }
         let refused = attribute(VERTEX_STRIDE - 7);
         draws::chunk_draw(&build.resources, vec![refused]).map(|_| ())
     }
 
-    fn reading_semantic(&self, build: &GameBuild<'_>) -> Result<(), FrameError> {
+    fn reading_semantic(build: &GameBuild<'_>) -> Result<(), FrameError> {
         let chunk = draws::chunk_draw(&build.resources, vec![draws::position_attribute()])?;
         let (program, layout) = draws::test_program_and_layout(&build.resources);
         let ordinary = GameDraw::fullscreen(
@@ -151,26 +156,28 @@ fn an_attribute_ending_on_the_vertex_stride_is_accepted_and_one_past_it_is_refus
 #[test]
 fn wrong_imports_are_refused_and_the_kept_draws_stay_usable() {
     let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
-    let steps = vec![
-        Step {
-            blue: false,
-            chunks: ChunkSelection::Full,
-            wrong_import: false,
-            front_face: draws::CCW,
-        },
-        Step {
-            blue: false,
-            chunks: ChunkSelection::Full,
-            wrong_import: true,
-            front_face: draws::CCW,
-        },
-        Step {
-            blue: false,
-            chunks: ChunkSelection::Full,
-            wrong_import: false,
-            front_face: draws::CCW,
-        },
-    ];
+    check_import_refusal(draws::CCW);
+}
+
+#[test]
+fn wrong_state_and_import_refusal_preserve_the_last_good_chunk_cache() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    check_import_refusal(wgpu::FrontFace::Cw);
+}
+
+fn check_import_refusal(front_face: wgpu::FrontFace) {
+    let valid = Step {
+        blue: false,
+        chunks: ChunkSelection::Full,
+        wrong_import: false,
+        front_face: draws::CCW,
+    };
+    let refused_step = Step {
+        wrong_import: true,
+        front_face,
+        ..valid
+    };
+    let steps = vec![valid, refused_step, valid];
     let (mut rig, calls) = draws::rig_for_steps(steps);
     let first = rig.render().expect("the valid initial imports draw");
     assert!(calls.lock().unwrap().counts[0].0 > 0);
@@ -181,6 +188,7 @@ fn wrong_imports_are_refused_and_the_kept_draws_stay_usable() {
     ));
     let third = rig.render().expect("a valid import after refusal draws");
     let observed = calls.lock().unwrap();
+    assert_eq!(observed.counts.len(), 2);
     assert_eq!(
         observed.counts[1].0, 0,
         "kept geometry survives import refusal"

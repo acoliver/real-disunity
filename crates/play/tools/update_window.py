@@ -51,8 +51,7 @@ BUILD_START = "offscreen_offer_targets"
 BUILD_KINDS = {"0": "ordinary", "1": "synchronous", None: "unclassified"}
 HOST_STAGES = ("scheduler", "dispatch", "check", "resume", "render_frame")
 HOST_FIELDS = HOST_STAGES + ("total_inclusive", "remainder")
-UPDATE = re.compile(r"\[upd\] F(\d+) (.*)")
-ADVANCE = re.compile(r"\[advance-phase\] f(\d+)\b(.*)")
+TIMER_HEADER = re.compile(r"\[upd\] F(?P<update>\d+) |\[advance-phase\] f(?P<host>\d+)\b")
 ADVANCE_STAGE = re.compile(r"(\w+) calls=\d+ ns=(\d+)")
 ADVANCE_FOOTER = re.compile(r"total ns=(\d+) remainder_ns=(\d+)")
 
@@ -160,18 +159,20 @@ def read_window(lines, first, last, adapter_lines=None):
             if adapter_lines is not None and len(adapter_lines) < 2:
                 adapter_lines.append(line)
             continue
-        match = UPDATE.search(line) or ADVANCE.search(line)
-        if not match:
-            continue
-        frame = int(match[1])
-        if not first <= frame <= last:
-            continue
-        if match.re is ADVANCE:
-            record_host(host.setdefault(frame, {}), frame, match[2])
-        else:
-            if frame in updates:
+        headers = list(TIMER_HEADER.finditer(line))
+        for header in headers:
+            frame = int(header[header.lastgroup])
+            if not first <= frame <= last:
+                continue
+            if len(headers) != 1:
+                raise ValueError(f"multiple timer headers on one line at F{frame}")
+            body = line[header.end():]
+            if header.lastgroup == "host":
+                record_host(host.setdefault(frame, {}), frame, body)
+            elif frame in updates:
                 raise ValueError(f"duplicate update F{frame}")
-            updates[frame] = fields(match[2], frame)
+            else:
+                updates[frame] = fields(body, frame)
     return updates, host
 
 

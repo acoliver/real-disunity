@@ -136,7 +136,7 @@ class UpdateWindow(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)["selected_adapter"]["status"], "missing")
 
     def test_adapter_timing_tokens_are_not_updates_in_text_or_binary_streams(self):
-        name = "[upd] F1 fake"
+        name = "[upd] F1 fake [advance-phase] f1"
         adapter = adapter_line(name)
         for lines in ([adapter, row(1, 0.1)],
                       [adapter.encode("utf-8"), row(1, 0.1).encode("utf-8")]):
@@ -216,6 +216,51 @@ class UpdateWindow(unittest.TestCase):
         for entry in (block[0], block[-1]):
             with self.subTest(entry=entry), self.assertRaisesRegex(ValueError, "duplicate host"):
                 summarize([*block, entry, row(1, 0.1)], 1, 1)
+
+    def test_joined_selected_host_and_update_headers_fail_closed_in_either_order(self):
+        host = host_block(1)[0]
+        update = row(1, 0.1)
+        for joined in (f"{host} {update}", f"{update} {host}"):
+            with self.subTest(joined=joined[:40]), self.assertRaisesRegex(
+                    ValueError, "multiple timer headers"):
+                summarize([joined], 1, 1)
+
+    def test_joined_selected_updates_and_truncated_update_headers_fail_closed(self):
+        valid = row(1, 0.1)
+        joined_rows = (f"{row(1, 0.1)} {row(1, 0.2)}",
+                       f"[upd] F1 truncated {valid}",
+                       f"[upd] F1 truncated {host_block(1)[0]}")
+        for joined in joined_rows:
+            with self.subTest(joined=joined[:40]), self.assertRaisesRegex(
+                    ValueError, "multiple timer headers"):
+                summarize([joined], 1, 1)
+
+    def test_joined_host_records_cannot_hide_a_stage_from_a_complete_window(self):
+        host = host_block(1)
+        lines = [row(1, 0.1), host[0] + host[1], *host[2:]]
+        with self.assertRaisesRegex(ValueError, "multiple timer headers"):
+            summarize(lines, 1, 1)
+
+    def test_joined_outside_and_selected_records_fail_in_either_order(self):
+        selected = host_block(1)[0]
+        outside = row(2, 0.2)
+        for joined in (outside + selected, selected + outside):
+            with self.subTest(joined=joined[:40]), self.assertRaisesRegex(
+                    ValueError, "multiple timer headers"):
+                summarize([row(1, 0.1), joined], 1, 1)
+
+    def test_joined_outside_records_do_not_change_prefixed_selected_update(self):
+        expected = summarize([row(1, 0.1)], 1, 1)
+        lines = [row(2, 0.2) + host_block(3)[0], "unrelated text [upd] fake F1",
+                 "prefix" + row(1, 0.1)]
+        self.assertEqual(summarize(lines, 1, 1), expected)
+
+    def test_cli_joined_records_fail_without_json(self):
+        payload = (f"{host_block(1)[0]} {row(1, 0.1)}\n").encode()
+        result = subprocess.run(cli_command("-"), input=payload, capture_output=True, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(b"multiple timer headers", result.stderr)
 
     def test_repeated_mapper_counters_sum_per_update_and_exclude_dropped_updates(self):
         measured = (" renderer_list_ns=1200000 renderer_list_calls=2"

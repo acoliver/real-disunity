@@ -255,6 +255,36 @@ class UpdateWindow(unittest.TestCase):
                  "prefix" + row(1, 0.1)]
         self.assertEqual(summarize(lines, 1, 1), expected)
 
+    def test_auxiliary_records_cannot_share_a_line_with_a_selected_timer(self):
+        host = host_block(1)
+        update = plain_row(1) + offer(True, built=2)
+        repeats = ("[drain-phase] f1 drain=1 offscreen_build_metrics ns=0" + offer(True, built=2),
+                   "[list-runs] F1 offer0=0 records_planned=1 records_reused=0 "
+                   "draws_planned=7 replay_sync=1 list_runs=-")
+        for timer, rest in ((update, host), (host[0], [update, *host[1:]])):
+            for repeat in repeats:
+                for joined in (timer + repeat, repeat + timer):
+                    with self.subTest(joined=joined[:42]), self.assertRaisesRegex(
+                            ValueError, "multiple timer headers"):
+                        summarize([joined, *rest], 1, 1)
+
+    def test_auxiliary_frames_do_not_select_unrelated_timers(self):
+        selected = row(1, 0.1)
+        drain = "[drain-phase] f1 drain=1 offscreen_build_metrics ns=0" + offer(True, built=2)
+        runs = ("[list-runs] F1 offer0=0 records_planned=1 records_reused=0 "
+                "draws_planned=7 replay_sync=1 list_runs=-")
+        lines = [drain + runs, row(2, 0.1) + drain, runs + host_block(2)[0], selected]
+        self.assertEqual(summarize(lines, 1, 1), summarize([selected], 1, 1))
+
+    def test_cli_rejects_a_repeated_drain_instead_of_counting_the_build_twice(self):
+        build = offer(True, built=2)
+        drain = "[drain-phase] f1 drain=1 offscreen_build_metrics ns=0" + build
+        line = plain_row(1) + build + " " + drain
+        result = subprocess.run(cli_command("-"), input=line.encode(), capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(b"multiple timer headers", result.stderr)
+
     def test_cli_joined_records_fail_without_json(self):
         payload = (f"{host_block(1)[0]} {row(1, 0.1)}\n").encode()
         result = subprocess.run(cli_command("-"), input=payload, capture_output=True, check=False)

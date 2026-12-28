@@ -51,7 +51,9 @@ BUILD_START = "offscreen_offer_targets"
 BUILD_KINDS = {"0": "ordinary", "1": "synchronous", None: "unclassified"}
 HOST_STAGES = ("scheduler", "dispatch", "check", "resume", "render_frame")
 HOST_FIELDS = HOST_STAGES + ("total_inclusive", "remainder")
-TIMER_HEADER = re.compile(r"\[upd\] F(?P<update>\d+) |\[advance-phase\] f(?P<host>\d+)\b")
+TIMER_HEADER = re.compile(r"\[upd\] F(?P<update>\d+) |\[advance-phase\] f(?P<host>\d+)\b|"
+                          r"\[drain-phase\] f(?P<drain>\d+)\b|"
+                          r"\[list-runs\] F(?P<runs>\d+)\b")
 ADVANCE_STAGE = re.compile(r"(\w+) calls=\d+ ns=(\d+)")
 ADVANCE_FOOTER = re.compile(r"total ns=(\d+) remainder_ns=(\d+)")
 
@@ -161,6 +163,8 @@ def read_window(lines, first, last, adapter_lines=None):
             continue
         headers = list(TIMER_HEADER.finditer(line))
         for header in headers:
+            if header.lastgroup not in ("update", "host"):
+                continue
             frame = int(header[header.lastgroup])
             if not first <= frame <= last:
                 continue

@@ -12,7 +12,7 @@ struct RetryReceiver;
 impl GameScene for RetryReceiver {
     type Edit = ();
 
-    fn publish(&self, _: u64, _: Self::Edit) {}
+    fn publish(&self, _: u64, (): Self::Edit) {}
 }
 
 struct RetryFactory {

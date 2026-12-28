@@ -15,14 +15,14 @@ struct Receiver {
 }
 impl GameScene for Receiver {
     type Edit = ();
-    fn publish(&self, _: u64, _: Self::Edit) {
+    fn publish(&self, _: u64, (): Self::Edit) {
         self.edits.fetch_add(1, Ordering::SeqCst);
     }
 }
 struct WrongReceiver;
 impl GameScene for WrongReceiver {
     type Edit = ();
-    fn publish(&self, _: u64, _: Self::Edit) {}
+    fn publish(&self, _: u64, (): Self::Edit) {}
 }
 
 #[derive(Default)]
@@ -72,12 +72,12 @@ impl PreparedFeature for Feature {
     }
 }
 
-fn game(observed: Arc<Observed>, marker: usize) -> crate::GameRendering {
-    let made = Arc::clone(&observed);
-    let callback = Arc::clone(&observed);
+fn game(observed: &Arc<Observed>, marker: usize) -> crate::GameRendering {
+    let made = Arc::clone(observed);
+    let callback = Arc::clone(observed);
     crate::GameRendering {
         passes: GamePasses::new()
-            .with(Arc::new(SceneFactory(Arc::clone(&observed))))
+            .with(Arc::new(SceneFactory(Arc::clone(observed))))
             .with_scene(move || {
                 made.created.fetch_add(1, Ordering::SeqCst);
                 Receiver {
@@ -92,7 +92,7 @@ fn game(observed: Arc<Observed>, marker: usize) -> crate::GameRendering {
                     .map_err(|error| error.to_string())?,
             );
             Ok(crate::DeclaredGameRegistration {
-                programs: Default::default(),
+                programs: crate::GameMaterialPrograms::default(),
                 route: None,
             })
         })),
@@ -103,7 +103,7 @@ fn game(observed: Arc<Observed>, marker: usize) -> crate::GameRendering {
 fn declared_scene_startup_callback_and_feature_share_one_instance() {
     let observed = Arc::new(Observed::default());
     let mut options = host(crate::renderer::retained_tests::source());
-    options.options.game = game(Arc::clone(&observed), 7);
+    options.options.game = game(&observed, 7);
     let mut driver = Driver::default();
     let mut run = options.windowless(&mut driver, None).unwrap();
     assert!(run.frame_settled().unwrap());
@@ -121,7 +121,7 @@ fn declared_scene_replacement_makes_one_new_instance_and_keeps_its_identity() {
     let old = Arc::new(Observed::default());
     let next = Arc::new(Observed::default());
     let mut options = host(crate::renderer::retained_tests::source());
-    options.options.game = game(Arc::clone(&old), 1);
+    options.options.game = game(&old, 1);
     let mut driver = Driver::default();
     let mut run = options.windowless(&mut driver, None).unwrap();
     assert!(run.frame_settled().unwrap());
@@ -134,7 +134,7 @@ fn declared_scene_replacement_makes_one_new_instance_and_keeps_its_identity() {
     let replacement = crate::SceneContent {
         scene: crate::renderer::retained_tests::source(),
         camera: crate::tests::START_CAMERA,
-        game: game(Arc::clone(&next), 2),
+        game: game(&next, 2),
         settings: None,
     };
     run.host_mut()
@@ -174,7 +174,7 @@ fn declared_route_sends_edits_only_to_the_installed_scene_instance() {
     let old = Arc::new(Observed::default());
     let next = Arc::new(Observed::default());
     let mut options = host(crate::renderer::retained_tests::source());
-    options.options.game = game(Arc::clone(&old), 1);
+    options.options.game = game(&old, 1);
     let mut driver = Driver::default();
     let mut run = options.windowless(&mut driver, None).unwrap();
     assert!(run.frame_settled().unwrap());
@@ -188,7 +188,7 @@ fn declared_route_sends_edits_only_to_the_installed_scene_instance() {
     let replacement = crate::SceneContent {
         scene: crate::renderer::retained_tests::source(),
         camera: crate::tests::START_CAMERA,
-        game: game(Arc::clone(&next), 2),
+        game: game(&next, 2),
         settings: None,
     };
     run.host_mut()
@@ -224,7 +224,7 @@ fn declared_route_sends_edits_only_to_the_installed_scene_instance() {
 fn declared_scene_resize_and_retained_edit_reuse_the_startup_instance() {
     let observed = Arc::new(Observed::default());
     let mut options = host(crate::renderer::retained_tests::source());
-    options.options.game = game(Arc::clone(&observed), 7);
+    options.options.game = game(&observed, 7);
     let mut driver = Driver::default();
     let mut run = options.windowless(&mut driver, None).unwrap();
     assert!(run.frame_settled().unwrap());
@@ -267,7 +267,7 @@ fn declared_scene_registration_refusal_drops_pending_instance_and_keeps_live_rou
     let pending = Arc::new(Mutex::new(None));
     let pending_scene = Arc::clone(&pending);
     let mut options = host(crate::renderer::retained_tests::source());
-    options.options.game = game(Arc::clone(&old), 1);
+    options.options.game = game(&old, 1);
     let mut driver = Driver::default();
     let mut run = options.windowless(&mut driver, None).unwrap();
     assert!(run.frame_settled().unwrap());
@@ -327,7 +327,7 @@ fn declared_scene_context_reports_missing_and_wrong_types() {
             .scene::<Receiver>()
             .map_err(|error| error.to_string())?;
         Ok(crate::DeclaredGameRegistration {
-            programs: Default::default(),
+            programs: crate::GameMaterialPrograms::default(),
             route: None,
         })
     }));
@@ -337,13 +337,13 @@ fn declared_scene_context_reports_missing_and_wrong_types() {
     );
 
     let mut wrong = host(crate::renderer::retained_tests::source());
-    wrong.options.game = game(Arc::new(Observed::default()), 1);
+    wrong.options.game = game(&Arc::new(Observed::default()), 1);
     wrong.options.game.declared = Some(crate::DeclaredRegistration::new(|context| {
         context
             .scene::<WrongReceiver>()
             .map_err(|error| error.to_string())?;
         Ok(crate::DeclaredGameRegistration {
-            programs: Default::default(),
+            programs: crate::GameMaterialPrograms::default(),
             route: None,
         })
     }));

@@ -38,7 +38,9 @@ impl PreparedFeature for SceneFeature<'_> {
         context: &mut worldrunner_render_post::PrepareContext<'_>,
     ) -> Result<(), FrameError> {
         self.gpu.refuse_multisampled_route(self.pipelines.samples)?;
-        self.gbuffer_mode = self.gpu.prepare_frame_gbuffer(&self.pipelines, context)?;
+        self.gbuffer_mode =
+            self.gpu
+                .prepare_frame_gbuffer(&self.pipelines, context, &self.frame)?;
         if let Some(lighting_inputs) = &self.lighting_inputs
             && self.gpu.has_deferred_lighting()
         {
@@ -84,8 +86,8 @@ impl PreparedFeature for SceneFeature<'_> {
                 && matches!(drawn, crate::draw::SceneDrawn::Colour { .. })
             {
                 opaque_drawn = true;
-                let keep_prepass = self.publications.prepass_ran();
-                self.gpu.reset_pass_statistics(&mut frame, keep_prepass);
+                let earlier = self.publications.earlier_passes();
+                self.gpu.reset_pass_statistics(&mut frame, earlier);
             }
             self.publications.stage(&mut frame, self.gpu, drawn);
         }
@@ -113,9 +115,7 @@ impl PreparedFeature for SceneFeature<'_> {
         if context.slot == PassSlot::DeferredGbuffer {
             return self
                 .gpu
-                .draw_gbuffer(pass, &self.pipelines, self.gbuffer_mode)
-                .map(drop)
-                .into();
+                .record_gbuffer(pass, &self.pipelines, self.gbuffer_mode);
         }
         if context.slot == PassSlot::DeferredLighting {
             return self.gpu.draw_deferred_lighting(pass).into();
@@ -470,10 +470,16 @@ fn prepare_scene_draw<'a, 'b>(
         offscreen,
     } = encode_player_work(gpu, encoder, renderer, pipelines, velocity.is_some())?;
     gpu.prepare_dynamic(encoder, pipelines)?;
-    if !gpu.uses_frame_depth() {
-        gpu.prepare_gbuffer(pipelines, crate::renderer::depth::DepthMode::Independent)?;
-    }
     let frame = renderer.prepare_uniform(*frame)?;
+    if !gpu.uses_frame_depth() {
+        gpu.select_declared_frame(&frame)?;
+        gpu.retain_declared_groups(encoder)?;
+        gpu.prepare_gbuffer(
+            pipelines,
+            &frame,
+            crate::renderer::depth::DepthMode::Independent,
+        )?;
+    }
     gpu.prepare_terrain_geometry(device, encoder, &frame, color.size())?;
     renderer.publish_game_terrain(gpu, &frame, color.size());
     gpu.prepare_sky(device, encoder, &frame)?;

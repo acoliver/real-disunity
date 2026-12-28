@@ -411,6 +411,44 @@ impl PreparedPipeline {
 }
 
 impl ProgramRuntime {
+    /// Builds the pipeline that [`prepare_pipeline`](Self::prepare_pipeline) would use for
+    /// `program`, `state` and `layout`, so that preparing it later builds none. It makes no bind
+    /// group and needs no resource of the program's sets.
+    ///
+    /// # Errors
+    /// Fails on a state that does not describe the signature's attachments, a lost device or a GPU
+    /// validation error such as a layout that does not match the shader's inputs.
+    pub fn build_pipeline(
+        &mut self,
+        program: &GraphicsProgram,
+        state: &RenderState,
+        layout: &VertexLayoutSpec,
+        signature: TargetSignature,
+    ) -> Result<(), ProgramError> {
+        self.triangle_pipeline(program, state, layout, signature)
+            .map(|_| ())
+    }
+
+    fn triangle_pipeline(
+        &mut self,
+        program: &GraphicsProgram,
+        state: &RenderState,
+        layout: &VertexLayoutSpec,
+        signature: TargetSignature,
+    ) -> Result<wgpu::RenderPipeline, ProgramError> {
+        self.authority.check_device()?;
+        let colors = state.check_targets(signature.color_count(), signature.samples())?;
+        let layouts = layout.views();
+        self.render_pipeline(&PipelineRequest {
+            program,
+            state,
+            layouts: &layouts,
+            signature,
+            colors: &colors,
+            primitive: Primitive::TRIANGLE_LIST,
+        })
+    }
+
     /// Prepares the pipeline of `draw` for passes with the attachments of `signature`, building
     /// the groups of the program's sets that `draw` does not give prepared and that the pass
     /// owner does not bind.
@@ -428,19 +466,7 @@ impl ProgramRuntime {
         draw: &PipelineDraw<'_>,
         signature: TargetSignature,
     ) -> Result<PreparedPipeline, ProgramError> {
-        self.authority.check_device()?;
-        let colors = draw
-            .state
-            .check_targets(signature.color_count(), signature.samples())?;
-        let layouts = draw.layout.views();
-        let pipeline = self.render_pipeline(&PipelineRequest {
-            program: draw.program,
-            state: draw.state,
-            layouts: &layouts,
-            signature,
-            colors: &colors,
-            primitive: Primitive::TRIANGLE_LIST,
-        })?;
+        let pipeline = self.triangle_pipeline(draw.program, draw.state, draw.layout, signature)?;
         let groups = self.bind_groups_sharing(
             &draw.program.gpu,
             (draw.bindings, &[], draw.imports),

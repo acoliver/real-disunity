@@ -200,9 +200,10 @@ impl SceneGpu {
     }
 
     pub(crate) fn prepare_frame_gbuffer(
-        &self,
+        &mut self,
         pipelines: &crate::renderer::ScenePipelines,
         context: &worldrunner_render_post::PrepareContext<'_>,
+        frame: &crate::frame::FrameUniform,
     ) -> Result<crate::renderer::depth::DepthMode, FrameError> {
         use crate::renderer::depth::DepthMode;
         if !self.uses_frame_depth() {
@@ -220,7 +221,14 @@ impl SceneGpu {
             _ => return Err(FrameError::AttachmentContract(entry)),
         };
         if !context.completed_in_prefix(entry) {
-            self.prepare_gbuffer(pipelines, mode)?;
+            self.select_declared_frame(frame)?;
+            self.objects
+                .retain_declared_groups_in(&context.publications())
+                .map_err(|error| FrameError::FeaturePreparation {
+                    feature: "declared instance groups",
+                    reason: error.to_string(),
+                })?;
+            self.prepare_gbuffer(pipelines, frame, mode)?;
         }
         Ok(mode)
     }

@@ -64,6 +64,11 @@ impl PreparedSet {
     pub fn set(&self) -> u32 {
         self.set
     }
+
+    /// Binds this prepared set to a render pass.
+    pub fn bind<P: crate::batch::PassCommands + ?Sized>(&self, pass: &mut P) {
+        pass.set_bind_group(self.set, &self.group, &[]);
+    }
 }
 
 impl ProgramRuntime {

@@ -71,17 +71,19 @@ pub(crate) fn registered_group_program() -> GameMaterialPrograms {
         .register_group(InstanceGroup {
             id: 17,
             format: 0,
+            choice: 0,
             bounds: [
                 glam::Vec3::new(-0.85, -0.3, 0.0),
                 glam::Vec3::new(0.85, 0.3, 0.0),
             ],
             count: 2,
-            records: records.into(),
+            data: crate::object::GroupData::Records(records.into()),
             draw: GroupDraw {
                 material: 1,
                 mesh: 1,
                 level: 0,
                 indices: 0..6,
+                winding: crate::object::Winding::Ordinary,
             },
         })
         .unwrap();

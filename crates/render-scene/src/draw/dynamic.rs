@@ -114,10 +114,22 @@ impl SceneGpu {
         Ok(())
     }
 
-    /// Prepares the resident quads for the pass `pipelines` describe, when staging did not, and
-    /// makes the frame `encoder` records hold their draws until the GPU has completed it. A
-    /// frame that draws the quads calls this before it opens its pass, where a failure is still
-    /// an error rather than a lost draw.
+    /// Makes the frame hold resident declared-group buffers through GPU completion.
+    pub(crate) fn retain_declared_groups(
+        &self,
+        encoder: &wgpu::CommandEncoder,
+    ) -> Result<(), worldrunner_render_post::FrameError> {
+        self.objects
+            .retain_declared_groups(encoder)
+            .map_err(
+                |error| worldrunner_render_post::FrameError::FeaturePreparation {
+                    feature: "declared instance groups",
+                    reason: error.to_string(),
+                },
+            )
+    }
+
+    /// Prepares resident quads and leases dynamic contributions before opening their pass.
     pub(crate) fn prepare_dynamic(
         &mut self,
         encoder: &wgpu::CommandEncoder,
@@ -127,14 +139,7 @@ impl SceneGpu {
             .prepare_for(&mut self.unlit, pipelines)
             .map_err(|error| dynamic_refused(&error))?;
         self.retain_dynamic(encoder, pipelines)?;
-        self.objects
-            .retain_declared_groups(encoder)
-            .map_err(
-                |error| worldrunner_render_post::FrameError::FeaturePreparation {
-                    feature: "declared instance groups",
-                    reason: error.to_string(),
-                },
-            )
+        self.retain_declared_groups(encoder)
     }
 
     /// Makes the frame `encoder` records hold the resident quads' draws for the pass `pipelines`

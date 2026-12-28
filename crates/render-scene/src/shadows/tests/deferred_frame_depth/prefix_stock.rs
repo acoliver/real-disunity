@@ -32,10 +32,20 @@ struct Stock {
 
 impl Stock {
     fn new(shared: bool) -> Self {
-        let context = super::super::context();
-        let source = super::super::shadowed_capture::with_prepass(
+        Self::drawing(
             &super::super::declared_casters::declared_scene(),
-        );
+            &super::super::declared_casters::programs(0),
+            route(shared),
+        )
+    }
+
+    fn drawing(
+        scene: &RenderScene,
+        programs: &crate::object::GameMaterialPrograms,
+        route: crate::draw::DeferredRoute,
+    ) -> Self {
+        let context = super::super::context();
+        let source = super::super::shadowed_capture::with_prepass(scene);
         let pipelines = crate::renderer::ScenePipelines::new(
             context.device(),
             crate::renderer::ScenePipelineOptions {
@@ -51,9 +61,8 @@ impl Stock {
             &pipelines,
         )
         .unwrap();
-        gpu.set_game_material_programs(&super::super::declared_casters::programs(0))
-            .unwrap();
-        gpu.set_deferred_route(Some(route(shared)));
+        gpu.set_game_material_programs(programs).unwrap();
+        gpu.set_deferred_route(Some(route));
         let view = super::super::view();
         let mut scheduler = super::super::shadowed_capture::frame(&context, &source, &view);
         gpu.register_deferred_route(&mut scheduler);
@@ -313,6 +322,34 @@ fn frame_depth_stock_prefix_then_whole_frame() {
     let whole = stock.draw(None);
     assert!(whole.is_ok(), "whole frame must draw: {whole:?}");
     stock.assert_drawn(false, "whole frame after a split frame");
+}
+
+#[test]
+fn frame_depth_stock_prefix_keeps_its_group_count_through_the_colour_pass() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let mut stock = Stock::drawing(
+        &super::super::declared_casters::declared_scene_without_declared_placements(),
+        &super::super::deferred_gbuffer::groups::registered_group_program(),
+        route(true),
+    );
+    let prefix = stock.prefix().expect("shared stock prefix must be planned");
+    for (prefix, label) in [(Some(&prefix), "split"), (None, "whole")] {
+        let drawn = stock.draw(prefix);
+        assert!(drawn.is_ok(), "{label} frame must draw: {drawn:?}");
+        assert_eq!(
+            plan_trace::take().iter().any(|plan| plan.prefix),
+            prefix.is_some(),
+            "{label}: only a split frame submits a prefix plan"
+        );
+        assert_eq!(
+            stock.gpu.statistics().passes.gbuffer_groups,
+            crate::draw::DrawCount {
+                calls: 1,
+                instances: 2
+            },
+            "{label}"
+        );
+    }
 }
 
 #[test]

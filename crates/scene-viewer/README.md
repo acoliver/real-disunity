@@ -399,8 +399,11 @@ have no surface.
 let mut options = ViewerOptions::default();
 options.game = GameRendering {
     passes: GamePasses::new().with(Arc::new(MyGame::new())),
+    declared: None,
 };
 ```
+
+`GameRendering::declared` registers the game's own material programs and, if it has one, its deferred route. `DeclaredRegistration::new` wraps a callback, which the viewer runs for each resident scene it prepares. The callback receives a `DeclaredRegistrationContext`: `gpu` is the renderer's device, `resources` holds what the callback declares for that scene, and `scene::<S>()` returns the receiver registered with `GamePasses::with_scene`. It returns a `DeclaredGameRegistration`. An error from the callback is reported as `ViewerError::DeclaredRegistration`. The `render-scene` README describes the programs and instance groups.
 
 Tests: `presentation::game_tests` in this crate and `tests/game_passes.rs` in `render-scene`.
 

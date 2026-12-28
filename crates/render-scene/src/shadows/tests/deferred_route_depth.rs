@@ -568,6 +568,7 @@ fn configured_game_borrows_named_route_depth_through_resize() {
         settings.clone(),
         worldrunner_render_gpu::configuration::AllocationBudget(64 << 20),
         Some(handle),
+        None,
     )
     .unwrap();
     settings.frame.size = [64, 48];
@@ -739,6 +740,7 @@ fn configuration_bytes(
         settings,
         worldrunner_render_gpu::configuration::AllocationBudget(64 << 20),
         route,
+        None,
     )
     .unwrap()
     .resident_bytes(&context.device().limits())

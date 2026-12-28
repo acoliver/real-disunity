@@ -25,6 +25,64 @@ fn frame_depth_draws_registered_groups_on_combined_format() {
     assert_groups_draw(&context, DepthMode::Prepass);
 }
 
+#[test]
+fn frame_depth_shadowed_prefix_keeps_its_group_count() {
+    let _session = crate::test_support::SceneTestSession::acquire();
+    let context = context();
+    let scene = mixed_scene_at(Members::BACKGROUND, [-457, 0, 2000]);
+    let view = camera();
+    let mut renderer = make_renderer(&context, &scene);
+    renderer
+        .scene_mut()
+        .set_game_material_programs(&registered_group_program())
+        .unwrap();
+    renderer
+        .scene_mut()
+        .set_deferred_route(Some(route().with_frame_depth()));
+    let mut frame = super::super::shadowed_capture::frame(&context, &scene, &view);
+    renderer.scene_mut().register_deferred_route(&mut frame);
+    let targets = frame.targets();
+    let color =
+        AttachmentView::new(ResourceRef::new("scene color"), targets.scene().texture()).unwrap();
+    let depth =
+        AttachmentView::new(ResourceRef::new("scene depth"), targets.depth().texture()).unwrap();
+    let _ = crate::compositor::plan_trace::take();
+    frame
+        .encoding()
+        .render_depth_fitted(
+            &context,
+            &view,
+            ColorDepth {
+                color: &color,
+                depth: &depth,
+            },
+            crate::shadows::sdsm::HostFrame {
+                source_frame: None,
+                same_frame_capture: true,
+                terms: &[],
+            },
+            &mut renderer,
+        )
+        .unwrap();
+    assert!(
+        crate::compositor::plan_trace::take().iter().any(|plan| {
+            plan.prefix
+                && plan
+                    .passes
+                    .iter()
+                    .any(|pass| pass.starts_with("DeferredGbuffer#0 "))
+        }),
+        "the frame must draw its G-buffer in a separate prefix"
+    );
+    assert_eq!(
+        renderer.scene_mut().statistics().passes.gbuffer_groups,
+        crate::draw::DrawCount {
+            calls: 1,
+            instances: 2
+        }
+    );
+}
+
 /// The scene has no stock geometry, so nothing in the prepass depth can hide the groups.
 fn assert_groups_draw(context: &GpuContext, mode: DepthMode) {
     let scene = mixed_scene_at(Members::BACKGROUND, [-457, 0, 2000]);

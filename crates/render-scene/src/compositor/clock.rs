@@ -11,6 +11,7 @@ impl FrameRenderer {
         if let Some(time) = self.animation_time {
             frame.animation_time_milliseconds = time;
         }
+        frame.selected_animation_time = self.selected_time;
         if !self.chain.factory().matches_exposure(frame.exposure) {
             return Err(FrameError::FixedExposureMismatch);
         }

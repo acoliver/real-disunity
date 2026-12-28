@@ -81,7 +81,7 @@ impl SceneGpu {
         &mut self,
         programs: &crate::object::GameMaterialPrograms,
     ) -> Result<(), DrawError> {
-        let materials = append::declared_material_indices(programs);
+        let materials = append::placement_material_indices(programs);
         let textures = append::resident_texture_resources(&self.retained.textures);
         if self.instances.declared_materials_have_foliage(&materials) {
             return Err(crate::object::prepared::GameProgramError::EngineFoliage.into());
@@ -134,7 +134,8 @@ impl SceneGpu {
 
     /// Applies `updates` to the installed declared program of `format_id`, ahead of the next
     /// dependent draw. Routine data updates never re-register the program or re-upload
-    /// instance data.
+    /// instance data. Frame constants sent while a frame source selects the groups are kept for
+    /// the registered groups and written when the route drops the source.
     ///
     /// # Errors
     /// [`DrawError::GameProgram`] for a format with no installed program, an unknown

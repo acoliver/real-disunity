@@ -16,7 +16,7 @@ pub(super) fn declared_layout(
     format: &DeclaredVertexFormat,
     streams: &InstanceStreams,
 ) -> Result<VertexLayoutSpec, StreamLayoutFault> {
-    if format.skinned && matches!(streams, InstanceStreams::Records(_)) {
+    if format.skinned && streams.groups_only() {
         return Err(StreamLayoutFault {
             field: "instance streams".into(),
             reason: "skinned declared formats require engine instance streams for skin descriptors"
@@ -165,6 +165,7 @@ pub(crate) fn vertex_format(format: AttributeFormat) -> wgpu::VertexFormat {
     match format {
         AttributeFormat::Sint16x2 => wgpu::VertexFormat::Sint16x2,
         AttributeFormat::Sint16x4 => wgpu::VertexFormat::Sint16x4,
+        AttributeFormat::Unorm8x2 => wgpu::VertexFormat::Unorm8x2,
         AttributeFormat::Unorm8x4 => wgpu::VertexFormat::Unorm8x4,
         AttributeFormat::Snorm8x4 => wgpu::VertexFormat::Snorm8x4,
         AttributeFormat::Uint8x4 => wgpu::VertexFormat::Uint8x4,
@@ -221,5 +222,39 @@ mod tests {
     }
 }
 
+#[test]
+fn packed_rg_attribute_maps_to_two_channel_normalized_vertex_format() {
+    use worldrunner_render_plan::DeclaredAttribute;
+
+    let format = DeclaredVertexFormat {
+        name: "packed-colour".into(),
+        skinned: false,
+        stride: 24,
+        attributes: vec![
+            DeclaredAttribute {
+                location: 0,
+                offset: 0,
+                format: AttributeFormat::Float32x3,
+            },
+            DeclaredAttribute {
+                location: 2,
+                offset: 20,
+                format: AttributeFormat::Unorm8x2,
+            },
+        ],
+    };
+    let layout = declared_layout(
+        &format,
+        &InstanceStreams::Records(RecordStream {
+            stride: 4,
+            fields: Vec::new(),
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        layout.buffers()[0].attributes[1].format,
+        wgpu::VertexFormat::Unorm8x2
+    );
+}
 #[cfg(test)]
 mod streams;

@@ -67,6 +67,7 @@ pub(super) fn surface_presentation(
     sizes: [Viewport; 2],
     resolved: &Resolved<'_>,
     route: Option<RouteHandle>,
+    scene: Option<worldrunner_render_scene::compositor::GameSceneInstance>,
 ) -> Result<Presentation, ViewerError> {
     configured_presentation(
         context,
@@ -84,6 +85,7 @@ pub(super) fn surface_presentation(
             },
             route,
         ),
+        scene,
     )
 }
 
@@ -97,6 +99,7 @@ pub(super) fn configured_presentation(
         &crate::presentation::PresentationPolicy,
         Option<RouteHandle>,
     ),
+    scene: Option<worldrunner_render_scene::compositor::GameSceneInstance>,
 ) -> Result<Presentation, ViewerError> {
     let plan = crate::presentation::PresentationPlan::new(
         context,
@@ -107,5 +110,5 @@ pub(super) fn configured_presentation(
         (policy, route.as_ref()),
         false,
     )?;
-    Presentation::from_plan(context, plan, sizes[0], policy, route)
+    Presentation::from_plan(context, plan, sizes[0], policy, route, scene)
 }

@@ -150,36 +150,51 @@ pub struct DeclaredGameRegistration {
 #[derive(Clone)]
 pub struct DeclaredRegistration(std::sync::Arc<dyn RegistrationCallback + Send + Sync>);
 
+/// Inputs available while a game's declared programs and route are registered.
+pub struct DeclaredRegistrationContext<'a> {
+    /// The GPU device and submission authority used by the renderer.
+    pub gpu: &'a worldrunner_render_scene::device::GpuContext,
+    /// Resources declared for the callback's renderer generation.
+    pub resources: &'a worldrunner_render_scene::compositor::GameResources,
+    scene: Option<worldrunner_render_scene::compositor::GameSceneInstance>,
+}
+
+impl DeclaredRegistrationContext<'_> {
+    /// Returns this renderer's scene receiver.
+    pub fn scene<S: worldrunner_render_scene::compositor::GameScene>(
+        &self,
+    ) -> Result<std::sync::Arc<S>, worldrunner_render_post::FrameError> {
+        self.scene
+            .as_ref()
+            .ok_or(worldrunner_render_post::FrameError::UnsupportedEffect(
+                "no game scene receiver registered",
+            ))?
+            .scene::<S>()
+    }
+}
+
 trait RegistrationCallback {
     fn register(
         &self,
-        context: &worldrunner_render_scene::device::GpuContext,
-        resources: &worldrunner_render_scene::compositor::GameResources,
+        context: &DeclaredRegistrationContext<'_>,
     ) -> Result<DeclaredGameRegistration, String>;
 }
 
 impl<F> RegistrationCallback for F
 where
-    F: Fn(
-        &worldrunner_render_scene::device::GpuContext,
-        &worldrunner_render_scene::compositor::GameResources,
-    ) -> Result<DeclaredGameRegistration, String>,
+    F: Fn(&DeclaredRegistrationContext<'_>) -> Result<DeclaredGameRegistration, String>,
 {
     fn register(
         &self,
-        context: &worldrunner_render_scene::device::GpuContext,
-        resources: &worldrunner_render_scene::compositor::GameResources,
+        context: &DeclaredRegistrationContext<'_>,
     ) -> Result<DeclaredGameRegistration, String> {
-        self(context, resources)
+        self(context)
     }
 }
 
 impl DeclaredRegistration {
     pub fn new(
-        register: impl Fn(
-            &worldrunner_render_scene::device::GpuContext,
-            &worldrunner_render_scene::compositor::GameResources,
-        ) -> Result<DeclaredGameRegistration, String>
+        register: impl Fn(&DeclaredRegistrationContext<'_>) -> Result<DeclaredGameRegistration, String>
         + Send
         + Sync
         + 'static,
@@ -189,10 +204,9 @@ impl DeclaredRegistration {
 
     pub fn register(
         &self,
-        context: &worldrunner_render_scene::device::GpuContext,
-        resources: &worldrunner_render_scene::compositor::GameResources,
+        context: &DeclaredRegistrationContext<'_>,
     ) -> Result<DeclaredGameRegistration, String> {
-        self.0.register(context, resources)
+        self.0.register(context)
     }
 }
 

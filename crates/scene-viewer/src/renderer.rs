@@ -203,13 +203,15 @@ impl Renderer {
         let extents = Extents::for_device(policy.size, context.device())?;
         let initial = extents.unwrap_or_else(Extents::placeholder);
         let viewport = extents.map(|extents| extents.surface);
-        let (declared, route) = environment::Declared::register(&context, &resolved.startup.game)?;
+        let registered = environment::Declared::register(&context, &resolved.startup.game)?;
+        let declared = registered.declared;
         let mut presentation = assembly::surface_presentation(
             &context,
             policy,
             [initial.render, initial.surface],
             &resolved,
-            route,
+            registered.route,
+            registered.scene,
         )?;
         let Resolved {
             scene,

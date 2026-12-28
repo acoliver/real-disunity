@@ -1,9 +1,14 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use worldrunner_render_gpu::census::ResourceClass;
+use worldrunner_render_program::binding::BindingSource;
+
 use super::GameProgramError;
+use super::pool::{BlockPool, GroupBlock};
+use super::uniform::{GroupBlocks, GroupSets, filled_block};
 use crate::object::{
-    GameMaterialInputUpdate, GameMaterialProgram, GameMaterialPrograms, InstanceGroup,
+    GameMaterialInputUpdate, GameMaterialProgram, GameMaterialPrograms, GroupData, InstanceGroup,
     InstanceStreams,
 };
 
@@ -25,72 +30,147 @@ pub(crate) struct LevelShape {
     pub(crate) indices: u32,
 }
 
+/// The buffer of a group: its instance records or its uniform block.
+#[derive(Clone)]
 pub(crate) enum PreparedGroupRecords {
     Empty,
     Resident(worldrunner_render_gpu::census::Tracked<wgpu::Buffer>),
+    Block(Arc<GroupBlock>),
 }
 
+#[derive(Clone)]
 pub(crate) struct PreparedGroup {
     pub(crate) group: InstanceGroup,
     pub(crate) records: PreparedGroupRecords,
     /// The record bytes that the last submitted frame left in the buffer.
     uploaded: Arc<parking_lot::RwLock<Arc<[u8]>>>,
+    /// The set 1 of a uniform group in each context that draws it.
+    pub(super) sets: Arc<GroupSets>,
 }
 
-pub(super) fn validate(
+impl PreparedGroup {
+    /// Whether these buffers serve `group` as it is now. A block that is still owed is staged
+    /// with the next frame; records of a selected group are not.
+    fn still_holds(&self, group: &InstanceGroup) -> bool {
+        same_group(&self.group, group)
+            && (!matches!(self.records, PreparedGroupRecords::Resident(_))
+                || *self.uploaded.read() == group_record_arc(group))
+    }
+}
+
+pub(super) fn validate_list(
+    groups: &[InstanceGroup],
     programs: &GameMaterialPrograms,
+    blocks: &GroupBlocks,
     geometry: &GroupGeometry,
 ) -> Result<(), GameProgramError> {
-    for group in programs.groups() {
-        check_group(group, programs, geometry)?;
+    let mut ids = BTreeSet::new();
+    for group in groups {
+        if !ids.insert(group.id) {
+            return Err(GameProgramError::DuplicateGroup(group.id));
+        }
+        check_group(group, programs, blocks, geometry)?;
     }
     Ok(())
 }
 
-pub(super) fn prepare(
-    programs: &GameMaterialPrograms,
+/// Whether both lists hold the same prepared groups in the same order.
+fn same_prepared(left: &[Arc<PreparedGroup>], right: &[Arc<PreparedGroup>]) -> bool {
+    left.len() == right.len() && left.iter().zip(right).all(|(a, b)| Arc::ptr_eq(a, b))
+}
+
+fn same_group(left: &InstanceGroup, right: &InstanceGroup) -> bool {
+    if left.id != right.id
+        || left.format != right.format
+        || left.choice != right.choice
+        || left.bounds != right.bounds
+        || left.count != right.count
+        || left.draw != right.draw
+    {
+        return false;
+    }
+    match (&left.data, &right.data) {
+        (GroupData::Records(a), GroupData::Records(b)) => Arc::ptr_eq(a, b) || a == b,
+        (
+            GroupData::Uniform {
+                semantic: a_semantic,
+                prefix: a,
+            },
+            GroupData::Uniform {
+                semantic: b_semantic,
+                prefix: b,
+            },
+        ) => a_semantic == b_semantic && (Arc::ptr_eq(a, b) || a == b),
+        _ => false,
+    }
+}
+
+pub(super) fn prepare_list(
+    groups: &[InstanceGroup],
+    blocks: &GroupBlocks,
+    pool: &Arc<BlockPool>,
     device: &wgpu::Device,
     census: &worldrunner_render_gpu::census::MemoryCensus,
 ) -> Result<Vec<PreparedGroup>, GameProgramError> {
-    programs
-        .groups()
+    groups
         .iter()
-        .map(|group| {
-            let records = if group.count == 0 {
-                PreparedGroupRecords::Empty
-            } else {
-                PreparedGroupRecords::Resident(census.create_buffer_init(
-                    device,
-                    "declared instance group records",
-                    worldrunner_render_gpu::census::ResourceClass::Instance,
-                    &wgpu::util::BufferInitDescriptor {
-                        label: Some("declared instance group records"),
-                        contents: &group.records,
-                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                    },
-                )?)
-            };
-            Ok(PreparedGroup {
-                group: group.clone(),
-                records,
-                uploaded: Arc::new(parking_lot::RwLock::new(group.records.clone())),
-            })
-        })
+        .map(|group| prepare_group(group, blocks, pool, device, census))
         .collect()
+}
+
+fn prepare_group(
+    group: &InstanceGroup,
+    blocks: &GroupBlocks,
+    pool: &Arc<BlockPool>,
+    device: &wgpu::Device,
+    census: &worldrunner_render_gpu::census::MemoryCensus,
+) -> Result<PreparedGroup, GameProgramError> {
+    let records = match &group.data {
+        _ if group.count == 0 => PreparedGroupRecords::Empty,
+        GroupData::Records(records) => {
+            let label = "declared instance group records";
+            PreparedGroupRecords::Resident(census.create_buffer_init(
+                device,
+                label,
+                ResourceClass::Instance,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some(label),
+                    contents: records,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                },
+            )?)
+        }
+        GroupData::Uniform { semantic, prefix } => {
+            let size = blocks.block_of(group, semantic, prefix)?;
+            let contents = filled_block(prefix, size.next_multiple_of(4));
+            PreparedGroupRecords::Block(pool.block(contents, device, census)?)
+        }
+    };
+    Ok(PreparedGroup {
+        group: group.clone(),
+        records,
+        uploaded: Arc::new(parking_lot::RwLock::new(group_record_arc(group))),
+        sets: Arc::default(),
+    })
 }
 
 fn check_group(
     group: &InstanceGroup,
     programs: &GameMaterialPrograms,
+    blocks: &GroupBlocks,
     geometry: &GroupGeometry,
 ) -> Result<(), GameProgramError> {
-    let program = programs
-        .get(group.format)
-        .ok_or(GameProgramError::GroupWithoutProgram(group.format))?;
+    let program = programs.get_choice(group.format, group.choice).ok_or(
+        GameProgramError::GroupWithoutChoice {
+            group: group.id,
+            format: group.format,
+            choice: group.choice,
+        },
+    )?;
     check_program(group, program)?;
     check_material(group, program, geometry.materials)?;
     check_level(group, geometry)?;
-    check_records(group, program)?;
+    check_data(group, program, blocks)?;
     check_bounds(group)
 }
 
@@ -98,12 +178,16 @@ fn check_program(
     group: &InstanceGroup,
     program: &GameMaterialProgram,
 ) -> Result<(), GameProgramError> {
-    if !matches!(program.streams, InstanceStreams::Records(_)) {
-        return Err(GameProgramError::GroupProgramStreams {
+    match (&group.data, &program.streams) {
+        (GroupData::Records(_), InstanceStreams::Records(_))
+        | (GroupData::Uniform { .. }, InstanceStreams::VertexOnly) => Ok(()),
+        (_, streams) if streams.groups_only() => {
+            Err(GameProgramError::GroupDataStreams { group: group.id })
+        }
+        _ => Err(GameProgramError::GroupProgramStreams {
             format: group.format,
-        });
+        }),
     }
-    Ok(())
 }
 
 fn check_material(
@@ -117,7 +201,7 @@ fn check_material(
             material: group.draw.material,
         });
     }
-    if !program.material_layout.bindings.is_empty()
+    if reads_material_imports(group, program)
         && !program.materials.contains_key(&group.draw.material)
         && !program.imports.contains_key(&group.draw.material)
     {
@@ -127,6 +211,17 @@ fn check_material(
         });
     }
     Ok(())
+}
+
+/// Whether set 1 of `program` has a binding that the group's own block does not fill.
+fn reads_material_imports(group: &InstanceGroup, program: &GameMaterialProgram) -> bool {
+    let own = match &group.data {
+        GroupData::Records(_) => None,
+        GroupData::Uniform { semantic, .. } => Some(semantic),
+    };
+    program.material_layout.bindings.iter().any(|binding| {
+        !matches!(&binding.source, BindingSource::Engine(semantic) if Some(semantic) == own)
+    })
 }
 
 fn check_level(group: &InstanceGroup, geometry: &GroupGeometry) -> Result<(), GameProgramError> {
@@ -161,10 +256,18 @@ fn check_level(group: &InstanceGroup, geometry: &GroupGeometry) -> Result<(), Ga
     Ok(())
 }
 
-fn check_records(
+/// Checks the byte length of the group's data. `check_program` has matched its kind.
+fn check_data(
     group: &InstanceGroup,
     program: &GameMaterialProgram,
+    blocks: &GroupBlocks,
 ) -> Result<(), GameProgramError> {
+    let records = match &group.data {
+        GroupData::Records(records) => records,
+        GroupData::Uniform { semantic, prefix } => {
+            return blocks.block_of(group, semantic, prefix).map(|_| ());
+        }
+    };
     let InstanceStreams::Records(stream) = &program.streams else {
         return Ok(());
     };
@@ -174,14 +277,21 @@ fn check_records(
     else {
         return Err(GameProgramError::GroupRecordSizeOverflow { group: group.id });
     };
-    if expected != group.records.len() {
+    if expected != records.len() {
         return Err(GameProgramError::GroupRecordLength {
             group: group.id,
             expected,
-            actual: group.records.len(),
+            actual: records.len(),
         });
     }
     Ok(())
+}
+
+fn group_record_arc(group: &InstanceGroup) -> Arc<[u8]> {
+    match &group.data {
+        GroupData::Records(records) => records.clone(),
+        GroupData::Uniform { prefix, .. } => prefix.clone(),
+    }
 }
 
 fn check_bounds(group: &InstanceGroup) -> Result<(), GameProgramError> {
@@ -208,7 +318,7 @@ pub(super) fn validate_replacement(
     Ok(())
 }
 
-/// Refuses a replacement that turns any level of a placed mesh into a records format.
+/// Refuses a replacement that turns any level of a placed mesh into a format only groups draw.
 pub(super) fn refuse_replacement_placements(
     programs: &GameMaterialPrograms,
     mesh: usize,
@@ -217,8 +327,8 @@ pub(super) fn refuse_replacement_placements(
     if !geometry.placed.contains(&mesh) {
         return Ok(());
     }
-    for (&format, program) in programs.iter() {
-        if !matches!(program.streams, InstanceStreams::Records(_)) {
+    for (&(format, _choice), program) in programs.iter() {
+        if !program.streams.groups_only() {
             continue;
         }
         if geometry
@@ -236,8 +346,8 @@ pub(super) fn refuse_records_placements(
     programs: &GameMaterialPrograms,
     geometry: &GroupGeometry,
 ) -> Result<(), GameProgramError> {
-    for (&format, program) in programs.iter() {
-        if !matches!(program.streams, InstanceStreams::Records(_)) {
+    for (&(format, _choice), program) in programs.iter() {
+        if !program.streams.groups_only() {
             continue;
         }
         let drawn = geometry.placed.iter().copied().find(|&mesh| {
@@ -254,6 +364,25 @@ pub(super) fn refuse_records_placements(
 }
 
 impl crate::object::prepared::PreparedObjects {
+    /// Refuses a group update while a frame source owns the active groups.
+    pub(super) fn refuse_sourced_updates(
+        &self,
+        updates: &[GameMaterialInputUpdate],
+    ) -> Result<(), GameProgramError> {
+        if !self.registered_groups().sourced {
+            return Ok(());
+        }
+        let group = updates.iter().find_map(|update| match update {
+            GameMaterialInputUpdate::GroupRecords { group, .. }
+            | GameMaterialInputUpdate::SelectDraw { group, .. } => Some(*group),
+            GameMaterialInputUpdate::FrameConstants { .. }
+            | GameMaterialInputUpdate::InstanceRecords { .. } => None,
+        });
+        group.map_or(Ok(()), |group| {
+            Err(GameProgramError::SourcedGroupUpdate { group })
+        })
+    }
+
     /// The groups that `updates` change, as they are after the whole batch. Nothing changes here.
     pub(crate) fn updated_groups(
         &self,
@@ -261,6 +390,7 @@ impl crate::object::prepared::PreparedObjects {
         updates: &[GameMaterialInputUpdate],
         programs: &GameMaterialPrograms,
     ) -> Result<Vec<InstanceGroup>, GameProgramError> {
+        self.refuse_sourced_updates(updates)?;
         let mut changed: Vec<InstanceGroup> = Vec::new();
         for update in updates {
             let (GameMaterialInputUpdate::GroupRecords { group: id, .. }
@@ -271,7 +401,7 @@ impl crate::object::prepared::PreparedObjects {
             let at = if let Some(at) = changed.iter().position(|group| group.id == *id) {
                 at
             } else {
-                changed.push(self.registered_group(*id, format)?.clone());
+                changed.push(self.registered_group(*id, format)?);
                 changed.len() - 1
             };
             self.update_group(&mut changed[at], update, programs)?;
@@ -279,13 +409,13 @@ impl crate::object::prepared::PreparedObjects {
         Ok(changed)
     }
 
-    fn registered_group(&self, id: u64, format: u16) -> Result<&InstanceGroup, GameProgramError> {
-        let group = self
-            .declared
+    fn registered_group(&self, id: u64, format: u16) -> Result<InstanceGroup, GameProgramError> {
+        let active = self.registered_groups();
+        let group = active
             .groups
             .iter()
-            .map(|prepared| &prepared.group)
-            .find(|group| group.id == id)
+            .find(|prepared| prepared.group.id == id)
+            .map(|prepared| prepared.group.clone())
             .ok_or(GameProgramError::UnknownGroup { group: id })?;
         if group.format != format {
             return Err(GameProgramError::GroupFormat {
@@ -303,47 +433,128 @@ impl crate::object::prepared::PreparedObjects {
         update: &GameMaterialInputUpdate,
         programs: &GameMaterialPrograms,
     ) -> Result<(), GameProgramError> {
-        let program = programs
-            .get(group.format)
-            .ok_or(GameProgramError::GroupWithoutProgram(group.format))?;
+        let program = programs.get_choice(group.format, group.choice).ok_or(
+            GameProgramError::GroupWithoutChoice {
+                group: group.id,
+                format: group.format,
+                choice: group.choice,
+            },
+        )?;
         match update {
             GameMaterialInputUpdate::GroupRecords { bytes, .. } => {
-                group.records = bytes.clone();
-                check_records(group, program)
+                group.data = GroupData::Records(bytes.clone());
+                check_program(group, program)?;
+                check_data(group, program, &self.declared.group_blocks)
             }
             GameMaterialInputUpdate::SelectDraw { draw, .. } => {
                 group.draw = draw.clone();
                 let geometry = &self.declared.group_geometry;
                 check_material(group, program, geometry.materials)?;
                 check_level(group, geometry)?;
-                super::group_checks::validate_unpack(group, program, self.declared.unpack.as_ref())
+                super::group_checks::validate_unpack(group, self.declared.unpack.as_ref())
             }
             GameMaterialInputUpdate::FrameConstants { .. }
             | GameMaterialInputUpdate::InstanceRecords { .. } => Ok(()),
         }
     }
 
+    /// The owner that keeps the buffers of `groups` alive for the frames that draw them.
+    fn group_owner(
+        &self,
+        groups: &[Arc<PreparedGroup>],
+    ) -> worldrunner_render_gpu::submission::FrameOwner<Vec<PreparedGroupRecords>> {
+        let entries = groups.iter().map(|group| group.records.clone()).collect();
+        worldrunner_render_gpu::submission::FrameOwner::new(entries, self.authority())
+    }
+
     /// Installs groups that `updated_groups` returned. The next frame draws them.
     pub(crate) fn accept_groups(&mut self, changed: Vec<InstanceGroup>) {
+        if changed.is_empty() {
+            return;
+        }
+        let current = self.registered_groups();
+        let mut groups = current.groups.clone();
         for group in changed {
-            let held = &mut self.declared.groups;
-            if let Some(prepared) = held.iter_mut().find(|held| held.group.id == group.id) {
-                prepared.group = group;
+            if let Some(prepared) = groups.iter_mut().find(|held| held.group.id == group.id) {
+                Arc::make_mut(prepared).group = group;
             }
+        }
+        let owner = current.owner.as_ref().map(|_| self.group_owner(&groups));
+        *self.declared.active.write() = Arc::new(super::ActiveGroups {
+            groups,
+            sourced: current.sourced,
+            owner,
+        });
+    }
+
+    /// Validates and replaces the selected group list as one update.
+    pub(crate) fn install_selected_groups(
+        &self,
+        programs: &GameMaterialPrograms,
+        groups: &[InstanceGroup],
+        device: &wgpu::Device,
+        census: &worldrunner_render_gpu::census::MemoryCensus,
+    ) -> Result<(), GameProgramError> {
+        let blocks = &self.declared.group_blocks;
+        super::groups::validate_list(groups, programs, blocks, &self.declared.group_geometry)?;
+        super::group_checks::validate_group_unpack(groups, self.declared.unpack.as_ref())?;
+        let previous = self.registered_groups();
+        let old_by_id: BTreeMap<_, _> = previous
+            .groups
+            .iter()
+            .map(|prepared| (prepared.group.id, prepared))
+            .collect();
+        let pool = &self.declared.block_pool;
+        let groups = groups
+            .iter()
+            .map(|group| match old_by_id.get(&group.id) {
+                Some(old) if old.still_holds(group) => Ok(Arc::clone(old)),
+                _ => prepare_group(group, blocks, pool, device, census).map(Arc::new),
+            })
+            .collect::<Result<Vec<_>, GameProgramError>>()?;
+        if previous.sourced && same_prepared(&previous.groups, &groups) {
+            return Ok(());
+        }
+        let owner = (!groups.is_empty()).then(|| self.group_owner(&groups));
+        if !previous.sourced {
+            *self.declared.registered.write() = Some(previous);
+        }
+        *self.declared.active.write() = Arc::new(super::ActiveGroups {
+            groups,
+            sourced: true,
+            owner,
+        });
+        Ok(())
+    }
+
+    /// Restores the registered groups after the selected source stops owning the active list.
+    pub(crate) fn restore_registered_groups(&self) {
+        let active = self.registered_groups();
+        if !active.sourced {
+            return;
+        }
+        if let Some(registered) = self.declared.registered.write().take() {
+            *self.declared.active.write() = registered;
         }
     }
 
     /// Uploads the records that no submitted frame has uploaded yet. A cancelled frame leaves
     /// them owed.
-    pub(crate) fn stage_group_records(
+    pub(super) fn stage_group_records(
         &self,
         context: &mut worldrunner_render_post::PrepareContext<'_>,
     ) {
-        for prepared in &self.declared.groups {
-            let PreparedGroupRecords::Resident(buffer) = &prepared.records else {
+        let active = self.registered_groups();
+        if active.sourced {
+            return;
+        }
+        for prepared in &active.groups {
+            let (PreparedGroupRecords::Resident(buffer), GroupData::Records(records)) =
+                (&prepared.records, &prepared.group.data)
+            else {
                 continue;
             };
-            let records = prepared.group.records.clone();
+            let records = records.clone();
             if Arc::ptr_eq(&prepared.uploaded.read(), &records) {
                 continue;
             }
@@ -355,12 +566,24 @@ impl crate::object::prepared::PreparedObjects {
         }
     }
 
+    /// The keys of everything `stage_declared_inputs` can publish, whichever groups are selected.
     pub(crate) fn group_write_keys(
         &self,
-    ) -> impl Iterator<Item = worldrunner_render_gpu::submission::capture::WriteKey> + '_ {
-        self.declared
+    ) -> Vec<worldrunner_render_gpu::submission::capture::WriteKey> {
+        let mut keys = vec![crate::compositor::publication::key(
+            &self.declared.block_pool,
+        )];
+        keys.extend(self.constant_write_keys());
+        let active = self.registered_groups();
+        if active.sourced {
+            return keys;
+        }
+        let records = active
             .groups
             .iter()
-            .map(|prepared| crate::compositor::publication::key(&prepared.uploaded))
+            .filter(|prepared| matches!(prepared.group.data, GroupData::Records(_)))
+            .map(|prepared| crate::compositor::publication::key(&prepared.uploaded));
+        keys.extend(records);
+        keys
     }
 }

@@ -11,13 +11,28 @@ use std::sync::Arc;
 use worldrunner_render_program::module::{StageKind, StageModule, StageSource};
 
 mod group_behavior;
+mod group_faces;
 mod group_frames;
 mod group_refusals;
 mod group_retained_edits;
 mod group_updates;
 pub(super) mod groups;
 mod refusal;
+mod selected_constants;
+mod selected_constants_leaving;
+mod selected_constants_refusals;
+mod selected_constants_routes;
+mod selected_constants_uploads;
+mod selected_groups;
+mod selected_pipelines;
+mod selected_pipelines_routes;
+mod selected_records;
+mod selected_records_active;
+mod selected_records_inputs;
+mod selected_records_shared;
 mod texture_replacements;
+mod uniform_group_contracts;
+mod uniform_groups;
 
 /// A deferred-route scene in the offscreen colour format, as the depth-fitted
 /// history tests draw it: the fitted host installs its own depth prefix.
@@ -685,6 +700,15 @@ fn register_texture_program(texture: u32) -> GameMaterialPrograms {
     let mut registrations = GameMaterialPrograms::default();
     registrations.register(resident_texture_program(texture));
     registrations
+}
+
+/// Checks that the fixture's grey texture was drawn and returns the colour it was stored as. Its
+/// sRGB 220 texels decode to 182.502 of 255, which a GPU may store as 182 or 183.
+fn assert_fixture_grey(texels: &[[u8; 4]]) -> [u8; 4] {
+    let [low, high] = [182, 183].map(|grey| [grey, grey, grey, 255]);
+    let colour = if texels.contains(&low) { low } else { high };
+    assert_drawn_colour(texels, colour);
+    colour
 }
 
 fn assert_drawn_colour(texels: &[[u8; 4]], colour: [u8; 4]) {

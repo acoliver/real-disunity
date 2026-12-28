@@ -20,7 +20,11 @@ fn bounds() -> [glam::Vec3; 2] {
 
 /// The left group's records in the new colour, at its old place.
 fn new_records() -> std::sync::Arc<[u8]> {
-    group(LEFT, [0.2, 0.4, 0.8, 1.0], -0.55, bounds()).records
+    let selected = group(LEFT, [0.2, 0.4, 0.8, 1.0], -0.55, bounds());
+    let crate::object::GroupData::Records(bytes) = selected.data else {
+        unreachable!();
+    };
+    bytes
 }
 
 fn records(group: u64) -> GameMaterialInputUpdate {
@@ -37,6 +41,7 @@ fn half_draw() -> GroupDraw {
         mesh: 1,
         level: 0,
         indices: 0..3,
+        winding: crate::object::Winding::Ordinary,
     }
 }
 
@@ -172,6 +177,7 @@ fn the_last_member_for_a_group_wins() {
     let old = drawn(&mut renderer, &context);
     let whole = GroupDraw {
         indices: 0..6,
+        winding: crate::object::Winding::Ordinary,
         ..half_draw()
     };
     update(
@@ -300,6 +306,7 @@ fn a_selected_draw_with_a_missing_part_is_refused() {
     assert_update_refused(
         select(GroupDraw {
             indices: 0..99,
+            winding: crate::object::Winding::Ordinary,
             ..draw()
         }),
         |error| {
@@ -397,7 +404,7 @@ fn an_empty_group_takes_empty_records_and_uploads_nothing() {
     let context = context();
     let mut empty = group(LEFT, [0.8, 0.4, 0.2, 1.0], -0.55, bounds());
     empty.count = 0;
-    empty.records = Vec::new().into();
+    empty.data = crate::object::GroupData::Records(Vec::new().into());
     let mut programs = GameMaterialPrograms::default();
     programs.register(group_program());
     programs.register_group(empty).unwrap();

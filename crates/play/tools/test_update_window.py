@@ -29,11 +29,11 @@ def host_block(frame):
 
 
 def adapter_line(name="AMD"):
-    return (f'[gpu] selected_adapter={{"name":"{name}",'
-            '"device_type":"DiscreteGpu","backend":"Vulkan",'
-            '"pid":42,"vendor":4098,"device":29772,'
-            '"device_pci_bus_id":"0000:03:00.0",'
-            '"driver":"AMD RADV","driver_info":"Mesa 24.1.0"}')
+    return ("[gpu] selected_adapter=" + json.dumps({
+            "name": name, "device_type": "DiscreteGpu", "backend": "Vulkan",
+            "pid": 42, "vendor": 4098, "device": 29772,
+            "device_pci_bus_id": "0000:03:00.0", "driver": "AMD RADV",
+            "driver_info": "Mesa 24.1.0"}, separators=(",", ":")))
 
 
 def packet(fresh, reused, validated=0):
@@ -144,6 +144,42 @@ class UpdateWindow(unittest.TestCase):
                 result = summarize(lines, 1, 1)
                 self.assertEqual(result["included"], 1)
                 self.assertEqual(result["selected_adapter"]["name"], name)
+
+    def test_cli_rejects_selected_timer_joined_to_adapter_in_either_order(self):
+        for timer in (row(1, 0.1), host_block(1)[0]):
+            for joined in (timer + " " + adapter_line(), adapter_line() + timer):
+                with self.subTest(joined=joined[:42]):
+                    payload = (joined + "\n" + row(1, 0.1) + "\n").encode()
+                    result = subprocess.run(cli_command("-"), input=payload, capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, b"")
+                    self.assertIn(b"multiple timer headers", result.stderr)
+
+    def test_adapter_tokens_never_supply_or_select_a_timer(self):
+        name = '"} [gpu] selected_adapter={ [upd] F1 fake [advance-phase] f1'
+        good = adapter_line(name)
+        selected = row(1, 0.1)
+        outside = row(2, 0.2)
+        cases = ((good, "hardware"), (good + outside, "malformed"),
+                 (outside + good, "missing"), (good + good, "malformed"),
+                 (good + "[up{}d] F1 fake", "malformed"),
+                 ('[gpu] selected_adapter="[upd] F1 fake"', "malformed"),
+                 ('[gpu] selected_adapter={"name":"bad [upd] F1 ', "malformed"))
+        for line, status in cases:
+            for lines in ([line, selected], [line.encode(), selected.encode()]):
+                with self.subTest(line=line[:42], kind=type(lines[0])):
+                    result = summarize(lines, 1, 1)
+                    self.assertEqual(result["selected_adapter"]["status"], status)
+                    self.assertEqual(result["elapsed_ms"], 100)
+
+    def test_bad_adapter_records_stay_bounded(self):
+        marker = b"[gpu] selected_adapter="
+        deep = marker + b"[" * 1500 + b'"[upd] F1 fake"' + b"]" * 1500
+        selected = row(1, 0.1).encode()
+        self.assertEqual(summarize([deep, selected], 1, 1)["selected_adapter"]["status"],
+                         "malformed")
+        duplicate = [adapter_line().encode(), adapter_line().encode(), marker + b"\xff", selected]
+        self.assertEqual(summarize(duplicate, 1, 1)["selected_adapter"]["status"], "duplicate")
 
     def test_inclusive_window_elapsed_keeps_dropped_updates(self):
         lines = [row(9, 1), row(10, 0.1), row(11, 0.9, 1), row(12, 0.2), row(13, 1)]

@@ -145,30 +145,44 @@ def record_host(row, frame, line):
         row[stage] = int(match[2]) / 1_000_000
 
 
+def timer_headers(line):
+    """Search between adapter records without treating JSON string data as timers."""
+    start = 0
+    while (marker := line.find(MARKER, start)) >= 0:
+        yield from TIMER_HEADER.finditer(line, start, marker)
+        try:
+            _, start = json.JSONDecoder().raw_decode(line, marker + len(MARKER))
+        except (ValueError, RecursionError):
+            # A malformed record has no reliable end. Leave its status to parse_adapter.
+            return
+    yield from TIMER_HEADER.finditer(line, start)
+
+
 def read_window(lines, first, last, adapter_lines=None):
     updates, host = {}, {}
     marker = MARKER.encode("ascii")
     for line in lines:
-        if isinstance(line, bytes):
-            if line.startswith(marker):
-                if adapter_lines is not None and len(adapter_lines) < 2:
-                    adapter_lines.append(line)
-                continue
+        binary = isinstance(line, bytes)
+        adapter = line.startswith(marker if binary else MARKER)
+        if adapter and adapter_lines is not None and len(adapter_lines) < 2:
+            adapter_lines.append(line)
+        if binary:
             if b"[upd]" not in line and b"[advance-phase]" not in line:
                 continue
-            line = line.decode("utf-8")
-        elif line.startswith(MARKER):
-            if adapter_lines is not None and len(adapter_lines) < 2:
-                adapter_lines.append(line)
-            continue
-        headers = list(TIMER_HEADER.finditer(line))
+            try:
+                line = line.decode("utf-8")
+            except UnicodeDecodeError:
+                if adapter:
+                    continue
+                raise
+        headers = list(timer_headers(line))
         for header in headers:
             if header.lastgroup not in ("update", "host"):
                 continue
             frame = int(header[header.lastgroup])
             if not first <= frame <= last:
                 continue
-            if len(headers) != 1:
+            if len(headers) != 1 or MARKER in line:
                 raise ValueError(f"multiple timer headers on one line at F{frame}")
             body = line[header.end():]
             if header.lastgroup == "host":

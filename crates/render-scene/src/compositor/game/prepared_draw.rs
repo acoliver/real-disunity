@@ -1,15 +1,10 @@
 //! Prepared game draws own the exact external group selected for their frame.
 use super::external::GameExternalSet;
 use super::pass_target::PassTarget;
-use super::plan::GamePassSpec;
-use super::registry::GameBuild;
 use super::resources::GameResources;
 use std::ops::Range;
-use std::sync::{Arc, Mutex};
-use worldrunner_render_post::{
-    BuildContext, DrawContext, FeatureDeclaration, FrameError, FrameFeature, PassDeclaration,
-    PassEntry, PlanningViews, PrepareContext, PreparedFeature,
-};
+use std::sync::Arc;
+use worldrunner_render_post::{FrameError, PassEntry, PrepareContext};
 use worldrunner_render_program::record::{DrawOffsets, ProgramPass};
 use worldrunner_render_program::runtime::{
     ExternalGroup, GraphicsProgram, Import, ImportedDraw, ImportedGeometry, ImportedResource,
@@ -20,13 +15,11 @@ use worldrunner_render_program::state::RenderState;
 /// A prepared frame's draw and its own selected group. A draw that binds no
 /// external group carries no group and records plain.
 pub struct ReadyDraw {
-    entry: PassEntry,
-    /// The transaction the draw was prepared for, so a result prepared for one
-    /// frame refuses on another.
-    frame: u64,
-    store: u64,
-    draw: Arc<PreparedProgramDraw>,
-    group: Option<ExternalGroup>,
+    pub(super) entry: PassEntry,
+    pub(super) frame: u64,
+    pub(super) store: u64,
+    pub(super) draw: Arc<PreparedProgramDraw>,
+    pub(super) group: ExternalGroup,
 }
 
 impl ReadyDraw {
@@ -35,11 +28,9 @@ impl ReadyDraw {
         self.entry
     }
 
-    fn record(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(super) fn record(&self, pass: &mut wgpu::RenderPass<'_>) {
         let mut recorder = ProgramPass::new(pass);
-        if let Some(group) = &self.group {
-            recorder.bind_external(group);
-        }
+        recorder.bind_external(&self.group);
         recorder.record(&self.draw, &DrawOffsets::NONE);
     }
 }
@@ -68,6 +59,13 @@ pub struct IndexDeclaration {
 }
 
 /// Geometry and instance range held by a generation-owned draw.
+pub struct VertexGeometry {
+    pub vertices: Vec<VertexInputDeclaration>,
+    pub topology: wgpu::PrimitiveTopology,
+    pub vertex_count: u32,
+    pub instances: Range<u32>,
+}
+
 pub struct GameDrawGeometry {
     pub vertices: Vec<ImportedVertexInput>,
     pub topology: wgpu::PrimitiveTopology,
@@ -241,6 +239,46 @@ impl GameDraw {
         ))
     }
 
+    /// A non-indexed draw with vertex buffers declared through `resources`.
+    pub fn vertex_buffer(
+        name: &'static str,
+        resources: GameResources,
+        program: GraphicsProgram,
+        geometry: VertexGeometry,
+        layout: worldrunner_render_program::runtime::ExternalSet,
+        base: Vec<Import>,
+    ) -> Result<Self, super::resources::GameResourceError> {
+        check_external_layout(name, &program, &layout).map_err(|error| {
+            super::resources::GameResourceError::Declaration {
+                label: name.to_owned(),
+                reason: error.to_string(),
+            }
+        })?;
+        let vertices = geometry
+            .vertices
+            .into_iter()
+            .map(|input| {
+                resources.vertex_input(input.buffer, input.stride, input.step, input.attributes)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self::new(
+            name,
+            resources,
+            program,
+            GameDrawGeometry {
+                vertices,
+                topology: geometry.topology,
+                geometry: ImportedGeometry::Vertices {
+                    first: 0,
+                    count: geometry.vertex_count,
+                },
+                instances: geometry.instances,
+            },
+            layout,
+            base,
+        ))
+    }
+
     /// Prepares this draw for the exact target and state of `entry`.
     pub fn prepare(
         &mut self,
@@ -273,7 +311,7 @@ impl GameDraw {
             frame: context.frame_id(),
             store: self.resources.id(),
             draw,
-            group: Some(group),
+            group,
         })
     }
 
@@ -313,147 +351,6 @@ impl GameDraw {
         let draw = Arc::new(draw);
         self.cached = Some((target.clone(), state.clone(), draw.clone()));
         Ok(draw)
-    }
-}
-
-/// Builds a feature around one generation-owned callback and declared pass list.
-impl GameBuild<'_> {
-    /// Plans `specs` and prepares exactly one draw per declared entry, in entry order.
-    pub fn draw_feature<F>(
-        &self,
-        specs: Vec<GamePassSpec>,
-        prepare_frame: F,
-    ) -> Box<dyn FrameFeature>
-    where
-        F: FnMut(&mut PrepareContext<'_>) -> Result<Vec<ReadyDraw>, FrameError>
-            + Send
-            + Sync
-            + 'static,
-    {
-        Box::new(DrawFeature {
-            targets: self.targets.clone(),
-            store: self.resources.id(),
-            specs,
-            prepare_frame: Arc::new(Mutex::new(prepare_frame)),
-        })
-    }
-}
-
-struct DrawFeature<F> {
-    targets: super::targets::GameTargets,
-    store: u64,
-    specs: Vec<GamePassSpec>,
-    prepare_frame: Arc<Mutex<F>>,
-}
-
-impl<F> FrameFeature for DrawFeature<F>
-where
-    F: FnMut(&mut PrepareContext<'_>) -> Result<Vec<ReadyDraw>, FrameError> + Send + Sync + 'static,
-{
-    fn declare(&self) -> FeatureDeclaration {
-        self.specs.first().map_or_else(
-            || FeatureDeclaration {
-                passes: Vec::new(),
-                effects: Vec::new(),
-            },
-            |spec| FeatureDeclaration::new(spec.entry().slot()),
-        )
-    }
-
-    fn plan(
-        &self,
-        passes: &mut Vec<PassDeclaration>,
-        views: &mut PlanningViews<'_>,
-    ) -> Result<FeatureDeclaration, FrameError> {
-        let mut declaration = FeatureDeclaration {
-            passes: Vec::with_capacity(self.specs.len()),
-            effects: Vec::new(),
-        };
-        for spec in &self.specs {
-            declaration
-                .passes
-                .push(self.targets.plan_pass(spec, passes, views)?);
-        }
-        Ok(declaration)
-    }
-
-    fn build(&self, _context: &BuildContext<'_>) -> Result<Box<dyn PreparedFeature>, FrameError> {
-        Ok(Box::new(DrawPrepared {
-            entries: self.specs.iter().map(GamePassSpec::entry).collect(),
-            store: self.store,
-            prepare_frame: self.prepare_frame.clone(),
-            ready: Vec::new(),
-        }))
-    }
-}
-
-struct DrawPrepared<F> {
-    entries: Vec<PassEntry>,
-    store: u64,
-    prepare_frame: Arc<Mutex<F>>,
-    ready: Vec<ReadyDraw>,
-}
-
-impl<F> PreparedFeature for DrawPrepared<F>
-where
-    F: FnMut(&mut PrepareContext<'_>) -> Result<Vec<ReadyDraw>, FrameError> + Send + Sync + 'static,
-{
-    fn prepare(&mut self, context: &mut PrepareContext<'_>) -> Result<(), FrameError> {
-        self.ready.clear();
-        if self.entries.is_empty() {
-            return Err(FrameError::FeaturePreparation {
-                feature: "game draw feature",
-                reason: "a draw feature declared no passes".to_owned(),
-            });
-        }
-        let mut callback = self
-            .prepare_frame
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let ready = callback(context)?;
-        drop(callback);
-        let frame = context.frame_id();
-        for draw in &ready {
-            if draw.frame != frame {
-                return Err(refusal(
-                    "game draw feature",
-                    draw.entry,
-                    "the draw was prepared for a different frame",
-                ));
-            }
-            if draw.store != self.store {
-                return Err(refusal(
-                    "game draw feature",
-                    draw.entry,
-                    "the draw was prepared by a different resource store",
-                ));
-            }
-        }
-        let actual: Vec<_> = ready.iter().map(ReadyDraw::entry).collect();
-        if self.entries != actual {
-            return Err(refusal(
-                "game draw feature",
-                self.entries.first().copied().unwrap_or_else(|| {
-                    PassEntry::new(worldrunner_render_post::PassSlot::Game(
-                        worldrunner_render_post::GamePlace::BeforeOpaque,
-                    ))
-                }),
-                "prepared entries differ from declared entries",
-            ));
-        }
-        self.ready = ready;
-        Ok(())
-    }
-
-    fn draw(
-        &self,
-        context: &DrawContext,
-        pass: &mut wgpu::RenderPass<'_>,
-    ) -> worldrunner_render_post::DrawRecord {
-        if let Some(draw) = self.ready.iter().find(|draw| draw.entry == context.entry) {
-            draw.record(pass);
-        }
-        worldrunner_render_post::DrawRecord::none()
     }
 }
 

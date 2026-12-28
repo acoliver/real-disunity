@@ -216,7 +216,7 @@ struct RetryReceiver;
 impl worldrunner_render_scene::compositor::GameScene for RetryReceiver {
     type Edit = ();
 
-    fn publish(&self, _: u64, _: Self::Edit) {}
+    fn publish(&self, _: u64, (): Self::Edit) {}
 }
 
 fn old_game() -> crate::GameRendering {
@@ -491,12 +491,10 @@ fn assert_retirement_bytes(
     assert_eq!(before - after, old_bytes);
 }
 
-fn declared_game() -> (
-    crate::GameRendering,
-    std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    std::sync::Arc<std::sync::Mutex<Vec<std::sync::Arc<RetryReceiver>>>>,
-    std::sync::Arc<std::sync::atomic::AtomicUsize>,
-) {
+type CallCount = std::sync::Arc<std::sync::atomic::AtomicUsize>;
+type SeenReceivers = std::sync::Arc<std::sync::Mutex<Vec<std::sync::Arc<RetryReceiver>>>>;
+
+fn declared_game() -> (crate::GameRendering, CallCount, SeenReceivers, CallCount) {
     let registrations = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let calls = registrations.clone();
     let scene_calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -533,7 +531,6 @@ fn declared_game() -> (
                 )])),
             })
         })),
-        ..crate::GameRendering::default()
     };
     (game, registrations, scene_calls, scene_creations)
 }

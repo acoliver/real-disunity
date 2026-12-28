@@ -1,45 +1,234 @@
-//! Placeholder surface for test-first streamed chunk draw coverage.
+//! Cached draws of streamed terrain chunks owned by the current frame's scene.
+use super::external::GameExternalSet;
+use super::pass_target::PassTarget;
+use super::prepared_draw::{
+    ExternalTextureCheck, ReadyDraw, check_depth_write, check_external_layout,
+    check_external_textures, refusal, validate_reading,
+};
 use super::resources::GameResources;
-use crate::draw::TerrainChunkDraw;
+use crate::draw::{TerrainChunkBuffers, TerrainChunkDraw};
 use crate::wgpu;
-use worldrunner_render_post::{FrameError, PassEntry, PrepareContext};
+use std::collections::HashMap;
+use std::sync::Arc;
+use worldrunner_render_post::{FrameError, PassEntry, PrepareContext, ResourceRef};
 use worldrunner_render_program::binding::EngineSemantic;
-use worldrunner_render_program::runtime::{ExternalSet, GraphicsProgram, Import};
+use worldrunner_render_program::runtime::{
+    ExternalSet, GraphicsProgram, Import, ImportedDraw, ImportedGeometry, ImportedIndices,
+    ImportedVertexInput, PreparedProgramDraw,
+};
 use worldrunner_render_program::state::RenderState;
 
-/// Placeholder API for cached streamed terrain chunk draws.
-pub struct GameChunkDraws;
+/// Prepared draws for the chunks lent to one frame, retaining geometry while inputs change.
+pub struct GameChunkDraws {
+    name: &'static str,
+    resources: GameResources,
+    program: GraphicsProgram,
+    attributes: Vec<wgpu::VertexAttribute>,
+    external: GameExternalSet,
+    reads: Vec<(EngineSemantic, ResourceRef)>,
+    cached_target: Option<(PassTarget, RenderState)>,
+    kept: ChunkCache,
+}
+
+/// Prepared draws by the chunk buffers they bind. Buffers hash by identity, which mapping them
+/// does not change.
+#[derive(Default)]
+struct ChunkCache {
+    draws: HashMap<TerrainChunkBuffers, Arc<PreparedProgramDraw>>,
+}
+
+struct ChunkPrepare<'a, 'context> {
+    context: &'a PrepareContext<'context>,
+    entry: PassEntry,
+    state: &'a RenderState,
+    target: &'a PassTarget,
+    group: &'a worldrunner_render_program::runtime::ExternalGroup,
+    chunks: &'a [TerrainChunkDraw],
+}
 
 impl GameChunkDraws {
-    /// Constructs the public chunk draw API surface.
+    /// Creates chunk draws with one external set and the attributes read from each chunk vertex.
+    ///
+    /// # Errors
+    /// Refuses an external layout that differs from the program and attributes outside the
+    /// renderer's fixed terrain vertex stride.
     pub fn new(
-        _: &'static str,
-        _: GameResources,
-        _: GraphicsProgram,
-        _: Vec<wgpu::VertexAttribute>,
-        _: ExternalSet,
-        _: Vec<Import>,
+        name: &'static str,
+        resources: GameResources,
+        program: GraphicsProgram,
+        attributes: Vec<wgpu::VertexAttribute>,
+        layout: ExternalSet,
+        base_imports: Vec<Import>,
     ) -> Result<Self, FrameError> {
-        Ok(Self)
+        check_external_layout(name, &program, &layout)?;
+        if attributes.iter().any(|attribute| {
+            attribute
+                .offset
+                .checked_add(attribute.format.size())
+                .is_none_or(|end| end > crate::geometry::VERTEX_STRIDE)
+        }) {
+            return Err(FrameError::FeaturePreparation {
+                feature: name,
+                reason: "a chunk vertex attribute extends past the terrain vertex stride".into(),
+            });
+        }
+        Ok(Self {
+            name,
+            resources,
+            program,
+            attributes,
+            external: GameExternalSet::new(layout, base_imports),
+            reads: Vec::new(),
+            cached_target: None,
+            kept: ChunkCache::default(),
+        })
     }
 
-    /// Declares textures sampled by the draw.
+    /// Maps sampled frame or target textures to the resources the pass declares.
+    ///
+    /// # Errors
+    /// Refuses a missing semantic, a non-texture binding, or a repeated read layer.
     pub fn reading(
-        self,
-        _: Vec<(EngineSemantic, worldrunner_render_post::ResourceRef)>,
+        mut self,
+        reads: Vec<(EngineSemantic, ResourceRef)>,
     ) -> Result<Self, FrameError> {
+        validate_reading(self.name, &self.external, &reads)?;
+        self.reads = reads;
         Ok(self)
     }
 
-    /// Placeholder preparation returns no draws until the test-first run is complete.
+    /// Prepares one draw per lent chunk in order, retaining matching geometry for this target/state.
+    /// Empty input clears retained draws without inspecting imports.
+    ///
+    /// # Errors
+    /// Invalid targets, imports or geometry leave the last successful draws intact.
     pub fn prepare(
         &mut self,
-        _: &PrepareContext<'_>,
-        _: PassEntry,
-        _: &RenderState,
-        _: &[Import],
-        _: &[TerrainChunkDraw],
-    ) -> Result<Vec<super::prepared_draw::ReadyDraw>, FrameError> {
-        Ok(Vec::new())
+        context: &PrepareContext<'_>,
+        entry: PassEntry,
+        state: &RenderState,
+        imports: &[Import],
+        chunks: &[TerrainChunkDraw],
+    ) -> Result<Vec<ReadyDraw>, FrameError> {
+        if chunks.is_empty() {
+            self.kept.draws.clear();
+            self.cached_target = None;
+            return Ok(Vec::new());
+        }
+        let target = PassTarget::of(context, entry)?;
+        check_depth_write(self.name, &target, state)?;
+        check_external_textures(
+            &ExternalTextureCheck {
+                name: self.name,
+                context,
+                entry,
+                binds: &self.reads,
+                external: &self.external,
+                resources: &self.resources,
+                writes_depth: target.writes_depth(),
+            },
+            imports,
+        )?;
+        let group = self
+            .external
+            .resolve(&self.resources, imports)
+            .map_err(|error| refusal(self.name, entry, &error.to_string()))?;
+        self.prepare_chunks(ChunkPrepare {
+            context,
+            entry,
+            state,
+            target: &target,
+            group: &group,
+            chunks,
+        })
+    }
+
+    fn prepare_chunks(
+        &mut self,
+        input: ChunkPrepare<'_, '_>,
+    ) -> Result<Vec<ReadyDraw>, FrameError> {
+        let ChunkPrepare {
+            context,
+            entry,
+            state,
+            target,
+            group,
+            chunks,
+        } = input;
+        let mut ready = Vec::with_capacity(chunks.len());
+        let retained = self
+            .cached_target
+            .as_ref()
+            .filter(|(known, known_state)| known == target && known_state == state)
+            .map(|_| &self.kept.draws);
+        let mut next = ChunkCache::default();
+        for chunk in chunks {
+            let buffers = chunk.buffers().clone();
+            let draw = if let Some(draw) = next
+                .draws
+                .get(&buffers)
+                .or_else(|| retained.and_then(|draws| draws.get(&buffers)))
+            {
+                Arc::clone(draw)
+            } else {
+                Arc::new(self.prepare_chunk(target, state, &buffers)?)
+            };
+            ready.push(ReadyDraw {
+                entry,
+                frame: context.frame_id(),
+                store: self.resources.id(),
+                draw: Arc::clone(&draw),
+                group: group.clone(),
+            });
+            next.draws.insert(buffers, draw);
+        }
+        if retained.is_none() {
+            self.cached_target = Some((target.clone(), state.clone()));
+        }
+        self.kept = next;
+        Ok(ready)
+    }
+
+    fn prepare_chunk(
+        &self,
+        target: &PassTarget,
+        state: &RenderState,
+        buffers: &TerrainChunkBuffers,
+    ) -> Result<PreparedProgramDraw, FrameError> {
+        let vertices = ImportedVertexInput {
+            buffer: buffers.vertices.clone(),
+            stride: crate::geometry::VERTEX_STRIDE,
+            step: wgpu::VertexStepMode::Vertex,
+            attributes: self.attributes.clone(),
+        };
+        let draw = self
+            .resources
+            .runtime()
+            .prepare_imported_draw(
+                &ImportedDraw {
+                    program: &self.program,
+                    state,
+                    vertex_inputs: std::slice::from_ref(&vertices),
+                    bindings: &[],
+                    imports: &[],
+                    sets: &[],
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    geometry: &ImportedGeometry::Indexed(ImportedIndices {
+                        buffer: buffers.indices.clone(),
+                        format: wgpu::IndexFormat::Uint32,
+                        first: 0,
+                        count: buffers.index_count,
+                        base_vertex: 0,
+                    }),
+                    instances: 0..1,
+                    owners: &[],
+                },
+                target
+                    .signature()
+                    .map_err(|error| refusal(self.name, target.entry(), &error.to_string()))?,
+            )
+            .map_err(|error| refusal(self.name, target.entry(), &error.to_string()))?;
+        target.admit(self.name, &draw)?;
+        Ok(draw)
     }
 }

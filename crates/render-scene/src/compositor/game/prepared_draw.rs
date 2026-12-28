@@ -12,10 +12,11 @@ use worldrunner_render_program::runtime::{
 };
 use worldrunner_render_program::state::RenderState;
 
-/// A prepared frame's draw and its own selected group. A draw that binds no
-/// external group carries no group and records plain.
+/// A prepared frame's draw and its own selected external group. The frame id rejects
+/// recording a draw prepared for another frame.
 pub struct ReadyDraw {
     pub(super) entry: PassEntry,
+    /// Rejects carrying a draw prepared in an earlier frame.
     pub(super) frame: u64,
     pub(super) store: u64,
     pub(super) draw: Arc<PreparedProgramDraw>,
@@ -58,18 +59,28 @@ pub struct IndexDeclaration {
     pub range: Range<u32>,
 }
 
-/// Geometry and instance range held by a generation-owned draw.
+/// The geometry [`GameDraw::vertex_buffer`] declares through `GameResources`: vertex buffers
+/// drawn without an index buffer, and the instance range.
 pub struct VertexGeometry {
+    /// The vertex buffers, in slot order.
     pub vertices: Vec<VertexInputDeclaration>,
+    /// How the vertices form primitives.
     pub topology: wgpu::PrimitiveTopology,
+    /// How many vertices each instance draws, starting at vertex zero.
     pub vertex_count: u32,
+    /// The instances to draw.
     pub instances: Range<u32>,
 }
 
+/// Geometry and instance range held by a generation-owned draw.
 pub struct GameDrawGeometry {
+    /// The borrowed vertex buffers, in slot order.
     pub vertices: Vec<ImportedVertexInput>,
+    /// How the vertices form primitives.
     pub topology: wgpu::PrimitiveTopology,
+    /// The vertices or indices each instance draws.
     pub geometry: ImportedGeometry,
+    /// The instances to draw.
     pub instances: Range<u32>,
 }
 
@@ -129,32 +140,7 @@ impl GameDraw {
             worldrunner_render_post::ResourceRef,
         )>,
     ) -> Result<Self, FrameError> {
-        for (index, (semantic, resource)) in reads.iter().enumerate() {
-            let binding = self.external.layout().bindings.bindings.iter().find(|binding| {
-                matches!(&binding.source, worldrunner_render_program::binding::BindingSource::Engine(name) if name == semantic)
-            });
-            let Some(binding) = binding else {
-                return Err(FrameError::FeaturePreparation {
-                    feature: self.name,
-                    reason: format!("external layout has no binding for {semantic}"),
-                });
-            };
-            if !matches!(
-                binding.kind,
-                worldrunner_render_program::binding::ResourceKind::Texture { .. }
-            ) {
-                return Err(FrameError::FeaturePreparation {
-                    feature: self.name,
-                    reason: format!("external binding {semantic} is not a texture"),
-                });
-            }
-            if reads[..index].contains(&(semantic.clone(), *resource)) {
-                return Err(FrameError::FeaturePreparation {
-                    feature: self.name,
-                    reason: format!("external binding {semantic} repeats a read layer"),
-                });
-            }
-        }
+        validate_reading(self.name, &self.external, &reads)?;
         self.reads = reads;
         Ok(self)
     }
@@ -354,20 +340,57 @@ impl GameDraw {
     }
 }
 
-struct ExternalTextureCheck<'a> {
-    name: &'static str,
-    context: &'a PrepareContext<'a>,
-    entry: PassEntry,
-    binds: &'a [(
+pub(super) struct ExternalTextureCheck<'a> {
+    pub(super) name: &'static str,
+    pub(super) context: &'a PrepareContext<'a>,
+    pub(super) entry: PassEntry,
+    pub(super) binds: &'a [(
         worldrunner_render_program::binding::EngineSemantic,
         worldrunner_render_post::ResourceRef,
     )],
-    external: &'a GameExternalSet,
-    resources: &'a GameResources,
-    writes_depth: bool,
+    pub(super) external: &'a GameExternalSet,
+    pub(super) resources: &'a GameResources,
+    pub(super) writes_depth: bool,
 }
 
-fn check_external_textures(
+pub(super) fn validate_reading(
+    name: &'static str,
+    external: &GameExternalSet,
+    reads: &[(
+        worldrunner_render_program::binding::EngineSemantic,
+        worldrunner_render_post::ResourceRef,
+    )],
+) -> Result<(), FrameError> {
+    for (index, (semantic, resource)) in reads.iter().enumerate() {
+        let binding = external.layout().bindings.bindings.iter().find(|binding| {
+            matches!(&binding.source, worldrunner_render_program::binding::BindingSource::Engine(name) if name == semantic)
+        });
+        let Some(binding) = binding else {
+            return Err(FrameError::FeaturePreparation {
+                feature: name,
+                reason: format!("external layout has no binding for {semantic}"),
+            });
+        };
+        if !matches!(
+            binding.kind,
+            worldrunner_render_program::binding::ResourceKind::Texture { .. }
+        ) {
+            return Err(FrameError::FeaturePreparation {
+                feature: name,
+                reason: format!("external binding {semantic} is not a texture"),
+            });
+        }
+        if reads[..index].contains(&(semantic.clone(), *resource)) {
+            return Err(FrameError::FeaturePreparation {
+                feature: name,
+                reason: format!("external binding {semantic} repeats a read layer"),
+            });
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn check_external_textures(
     check: &ExternalTextureCheck<'_>,
     imports: &[Import],
 ) -> Result<(), FrameError> {
@@ -559,7 +582,7 @@ fn attachment_aliases(
                 .is_some_and(|depth| overlaps(depth.resource))
 }
 
-fn refusal(name: &'static str, entry: PassEntry, reason: &str) -> FrameError {
+pub(super) fn refusal(name: &'static str, entry: PassEntry, reason: &str) -> FrameError {
     FrameError::FeaturePreparation {
         feature: name,
         reason: format!("pass {entry}: {reason}"),
@@ -568,7 +591,7 @@ fn refusal(name: &'static str, entry: PassEntry, reason: &str) -> FrameError {
 
 /// Refuses a state that writes depth or stencil the live pass attaches read-only, or
 /// that writes depth the pass attaches no depth for.
-fn check_depth_write(
+pub(super) fn check_depth_write(
     name: &'static str,
     target: &PassTarget,
     state: &RenderState,
@@ -609,7 +632,7 @@ fn check_depth_write(
 /// The program must declare exactly the one external set `layout` names, with the
 /// layout the draw lends. A program that declares no set, a different set, or two
 /// sets cannot take the group this draw binds.
-fn check_external_layout(
+pub(super) fn check_external_layout(
     name: &'static str,
     program: &GraphicsProgram,
     layout: &worldrunner_render_program::runtime::ExternalSet,

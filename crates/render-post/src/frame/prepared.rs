@@ -211,7 +211,8 @@ impl<'a> PrepareContext<'a> {
         self.views.iter().filter(|view| view.prepared)
     }
 
-    /// Whether an earlier prepared command in this preparation already declared `resource` written.
+    /// Whether an earlier command in this preparation or the completed prefix wrote `resource`.
+    /// The frame inherits only prepared views with the same name, texture, mip and layer.
     pub fn prepared_contains(&self, resource: ResourceRef) -> bool {
         self.prepared_written.contains(&resource)
     }
@@ -325,6 +326,11 @@ impl<'a> PrepareContext<'a> {
         self.sampled = raster.sampled_reads().to_vec();
         self.set_completed_prefix(completed);
         self.open_preparation();
+    }
+
+    /// Counts prepared writes the completed geometry prefix staged as this frame's own.
+    pub(crate) fn inherit_prepared(&mut self, resources: &[ResourceRef]) {
+        self.prepared_written.extend_from_slice(resources);
     }
 
     /// Closes the features' preparation: every write the plan declared prepared, and every write

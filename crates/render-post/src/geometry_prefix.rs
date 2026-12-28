@@ -6,6 +6,15 @@ pub(crate) struct GeometryPrefix {
     passes: Vec<PassDeclaration>,
     views: Vec<AttachmentView>,
 }
+
+/// What a geometry prefix already did for the frame that completes it.
+#[derive(Default)]
+pub(crate) struct CompletedPrefix {
+    /// The listed entries the prefix recorded.
+    pub(crate) entries: Vec<PassEntry>,
+    /// Resources whose prepared writes the prefix staged into matching textures.
+    pub(crate) prepared: Vec<crate::ResourceRef>,
+}
 impl GeometryPrefix {
     pub(crate) fn new(
         frame: Publications,
@@ -19,15 +28,40 @@ impl GeometryPrefix {
         }
     }
 
+    // A prepared write belongs to one physical mip and layer. Only the same name may
+    // inherit it. A second name would let preparation stage the same write twice.
+    fn inherited_writes(
+        &self,
+        views: &[AttachmentView],
+    ) -> Result<Vec<crate::ResourceRef>, FrameError> {
+        let mut prepared = Vec::new();
+        for old in self.views.iter().filter(|view| view.prepared_contents()) {
+            let resource = old.resource();
+            if let Some(new) = views.iter().find(|view| {
+                view.prepared_contents()
+                    && view.texture() == old.texture()
+                    && view.resource().mip == resource.mip
+                    && view.resource().layer == resource.layer
+            }) {
+                if new.resource() != resource {
+                    return Err(FrameError::AttachmentHazard(new.resource()));
+                }
+                prepared.push(resource);
+            }
+        }
+        Ok(prepared)
+    }
+
     pub(crate) fn completed_entries(
         self,
         frame: &Publications,
         passes: &[PassDeclaration],
         views: &[AttachmentView],
-    ) -> Result<Vec<PassEntry>, FrameError> {
+    ) -> Result<CompletedPrefix, FrameError> {
         if !self.frame.same_frame(frame) {
-            return Ok(Vec::new());
+            return Ok(CompletedPrefix::default());
         }
+        let prepared = self.inherited_writes(views)?;
         let mut entries = Vec::new();
         for produced in self.passes {
             // A depth-only consumer need not include metadata in its suffix plan.
@@ -59,7 +93,7 @@ impl GeometryPrefix {
             }
             entries.push(pass.entry());
         }
-        Ok(entries)
+        Ok(CompletedPrefix { entries, prepared })
     }
 }
 
@@ -69,7 +103,7 @@ impl<F: super::StageFactory> super::PostChain<F> {
         encoder: &wgpu::CommandEncoder,
         passes: &[PassDeclaration],
         views: &[AttachmentView],
-    ) -> Result<Vec<PassEntry>, FrameError> {
+    ) -> Result<CompletedPrefix, FrameError> {
         let frame = Publications::for_encoder(encoder)?;
         self.geometry_prefix
             .take()
@@ -139,10 +173,13 @@ impl<F: super::StageFactory> super::PostChain<F> {
     /// Plans the prefix participants into the pass list of the next geometry prefix, after the
     /// prefix's own passes, and keeps the declarations of those that planned a pass for
     /// [`Self::encode_geometry_prefix`]. The caller orders the list, and discards the plan with
-    /// [`Self::discard_prefix_plan`] when it cannot.
+    /// [`Self::discard_prefix_plan`] when it cannot. For each participant that declares no
+    /// passes, the chain removes its appended passes and views and restores prepared marks
+    /// before planning the next participant.
     ///
     /// # Errors
-    /// The first participant's planning error, which keeps no plan.
+    /// The first participant's planning error, which keeps no plan and rolls back its pass and
+    /// view changes.
     pub fn plan_prefix_features(
         &mut self,
         passes: &mut Vec<PassDeclaration>,
@@ -153,8 +190,20 @@ impl<F: super::StageFactory> super::PostChain<F> {
         let mut planned = Vec::new();
         for (index, feature) in self.features.iter().enumerate() {
             if feature.prefix {
-                let declaration = feature.source.plan(passes, &mut views)?;
-                if !declaration.passes.is_empty() {
+                let checkpoint = views.checkpoint();
+                let pass_checkpoint = passes.len();
+                let declaration = match feature.source.plan(passes, &mut views) {
+                    Ok(declaration) => declaration,
+                    Err(error) => {
+                        views.rollback(checkpoint);
+                        passes.truncate(pass_checkpoint);
+                        return Err(error);
+                    }
+                };
+                if declaration.passes.is_empty() {
+                    views.rollback(checkpoint);
+                    passes.truncate(pass_checkpoint);
+                } else {
                     planned.push((index, declaration));
                 }
             }

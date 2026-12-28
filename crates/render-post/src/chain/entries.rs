@@ -224,9 +224,9 @@ impl<F: StageFactory> PostChain<F> {
             raster: &raster,
             compute: &compute,
             borrowed,
-            completed: &completed,
+            completed: &completed.entries,
         })?;
-        self.finish_feature_draws(device, encoder, borrowed, &completed, drawn)
+        self.finish_feature_draws(device, encoder, borrowed, &completed.entries, drawn)
     }
 
     /// Checks `plan` in full and compiles it, taking the geometry prefix it completes after the
@@ -234,7 +234,13 @@ impl<F: StageFactory> PostChain<F> {
     fn admit_entries(
         &mut self,
         input: Admission<'_, '_>,
-    ) -> Result<(crate::contracts::StockRaster, Vec<crate::PassEntry>), crate::FrameError> {
+    ) -> Result<
+        (
+            crate::contracts::StockRaster,
+            super::geometry_prefix::CompletedPrefix,
+        ),
+        crate::FrameError,
+    > {
         let Admission {
             device,
             encoder,

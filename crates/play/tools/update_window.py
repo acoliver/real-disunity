@@ -58,11 +58,14 @@ ADVANCE_STAGE = re.compile(r"(\w+) calls=\d+ ns=(\d+)")
 ADVANCE_FOOTER = re.compile(r"total ns=(\d+) remainder_ns=(\d+)")
 
 
-def stats(values):
+def stats(values, include_p95=False):
     ordered = sorted(values)
-    return {"samples": len(ordered), "sum": math.fsum(ordered),
-            "median": median(ordered) if ordered else None,
-            "p90": ordered[-1 - len(ordered) // 10] if ordered else None}
+    result = {"samples": len(ordered), "sum": math.fsum(ordered),
+              "median": median(ordered) if ordered else None,
+              "p90": ordered[-1 - len(ordered) // 10] if ordered else None}
+    if include_p95:
+        result["p95"] = ordered[-1 - len(ordered) // 20] if ordered else None
+    return result
 
 
 def build_value(key, value):
@@ -255,7 +258,7 @@ def summarize(lines, first, last):
         "first": first, "last": last, "included": len(kept), "dropped_frames": dropped,
         "selected_adapter": selected_adapter,
         "elapsed_ms": math.fsum(row["total"] for row in updates.values()),
-        "update_ms": stats(row["total"] for row in kept.values()),
+        "update_ms": stats((row["total"] for row in kept.values()), include_p95=True),
         "phases_ms": group(kept.values(), PHASES),
         "details_ms": group(kept.values(), DETAILS + tuple(LIST_TIMINGS_NS.values()) +
                              ("unattributed_list_plan",)),

@@ -199,9 +199,34 @@ class UpdateWindow(unittest.TestCase):
         self.assertEqual(result["elapsed_ms"], 1000)
         self.assertEqual(result["dropped_frames"], [10, 11])
         self.assertEqual(result["included"], 0)
-        self.assertEqual(result["update_ms"], {"samples": 0, "sum": 0, "median": None, "p90": None})
+        self.assertEqual(result["update_ms"],
+                         {"samples": 0, "sum": 0, "median": None, "p90": None, "p95": None})
         for key in ("phases_ms", "details_ms", "host_ms", "counters"):
             self.assertEqual(result[key], {})
+
+    def test_update_p95_uses_nearest_rank_at_distribution_boundaries(self):
+        for count, p90, p95 in ((19, 118, 119), (20, 118, 119),
+                                (21, 119, 120), (40, 136, 138)):
+            with self.subTest(samples=count):
+                lines = [plain_row(i, (100 + i) / 1000) for i in range(1, count + 1)]
+                lines = lines[::2] + lines[1::2]
+                result = summarize(lines, 1, count)["update_ms"]
+                self.assertEqual((result["samples"], result["p90"], result["p95"]),
+                                 (count, p90, p95))
+
+    def test_cli_emits_update_p95_only_for_included_window_updates(self):
+        lines = [plain_row(frame, (999 if frame == 10 else 100 + frame) / 1000,
+                           int(frame == 10)) for frame in range(1, 21)]
+        lines.append(plain_row(21, 9.999))
+        result = subprocess.run(cli_command("-", 20), input=("\n".join(lines) + "\n").encode(),
+                                capture_output=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = json.loads(result.stdout)
+        self.assertNotIn("p95", summary["phases_ms"]["game"])
+        update = summary["update_ms"]
+        self.assertEqual((update["samples"], update["p90"], update["p95"]), (19, 119, 120))
+        self.assertEqual((update["sum"], summary["elapsed_ms"], summary["dropped_frames"]),
+                         (2100, 3099, [10]))
 
     def test_exclusive_phases_partition_update_and_drains_stay_separate(self):
         result = summarize([row(12, 0.2)], 12, 12)

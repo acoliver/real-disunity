@@ -983,12 +983,13 @@ The other statuses are `software`, `unknown`, `missing`, `malformed` and `duplic
 For a hardware comparison, verify each PID against the process presenting to the measured window.
 Match the device, driver, API, save, route, effective settings, sync and focus across uncontended runs.
 Use the same external presentation events and clock for both runs. The update intervals below
-describe work inside Play and cannot establish the rate of presentation.
+measure wall time between submissions. They cannot establish GPU time or presentation rate.
+`update_ms` reports the median and nearest-rank p90 and p95 for included updates.
 Repeat for a steady interval and compare the phase sums, medians and nearest-rank p90 values in milliseconds.
 `elapsed_ms` sums every `[upd] total` in the range, including dropped updates, from the submission before the first selected update to the last selected submission.
 For the first submission of a run, the interval starts at window-loop startup.
 Like `[upd-summary]`, `update_ms` and the phase statistics exclude dropped updates; detail and host statistics and counters also exclude them.
-An all-dropped range still reports elapsed time, with zero update samples and `null` for median and p90.
+An all-dropped range still reports elapsed time, with zero update samples and `null` for median, p90 and p95.
 Only the five entries in `phases_ms` partition `update_ms`, up to rounding in the log.
 The `game` phase includes host and script execution and cannot identify individual gameplay systems.
 In `details_ms`, `advance` and `sync_drain` are inclusive, and `sync_drain_exclusive` excludes nested spans and is already counted in `render`.

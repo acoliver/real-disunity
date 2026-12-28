@@ -1,5 +1,7 @@
 //! Submitted pass draws, terrain page readiness and authored resource payload sizes.
 use super::SceneGpu;
+use super::mesh_arena::{MeshStreams, mesh_streams};
+use std::sync::Arc;
 
 /// Instances count each indexed draw, including material slots and LOD complements.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,7 +41,10 @@ pub struct ResourceStatistics {
 /// `passes` holds the draws each owning pass recorded, including the main camera's
 /// object passes. Decals shade receivers inline and issue no draws.
 /// Texture bytes cover the authored texture table; mesh bytes cover vertex,
-/// index and transition buffers, excluding instances and internal resources.
+/// index and transition buffers, excluding instances and internal resources. Declared streams
+/// that meshes of one upload share count once, and stay resident until the last mesh that reads
+/// them is replaced. The memory census can be higher, because a replaced mesh leaves a hole in a
+/// chunk other meshes still read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SceneStatistics {
     pub passes: super::PassDrawStatistics,
@@ -59,9 +64,11 @@ pub(super) struct ResourceCounters {
     pub reservations: super::resource_storage::ResidentReservations,
     pub textures: u64,
     pub meshes: u64,
-    /// Payload bytes of each texture and mesh, so a replacement adjusts the totals.
+    /// Payload bytes of each texture, so a replacement adjusts the total.
     pub texture_sizes: Vec<u64>,
-    pub mesh_sizes: Vec<u64>,
+    /// The streams each mesh reads. Only these lists hold the `Arc`s, so the last one dropped
+    /// marks a stream no resident mesh reads.
+    pub mesh_streams: Vec<Vec<Arc<u64>>>,
     /// Bytes uploaded by appends and replacements since the previous `take_statistics`.
     pub fresh_textures: u64,
     pub fresh_meshes: u64,
@@ -75,30 +82,16 @@ impl ResourceCounters {
             .iter()
             .map(|texture| texture.as_prepared().payload_bytes())
             .collect();
-        let mesh_sizes: Vec<u64> = prepared
-            .meshes
-            .iter()
-            .map(|mesh| {
-                mesh.lods
-                    .iter()
-                    .map(|lod| {
-                        (lod.vertices.len()
-                            + lod.indices.len()
-                            + lod.transition.as_ref().map_or(0, Vec::len))
-                            as u64
-                    })
-                    .sum()
-            })
-            .collect();
+        let streams = mesh_streams(&prepared.meshes);
         Self {
             reservations: super::resource_storage::ResidentReservations::new(
                 texture_sizes.len(),
-                mesh_sizes.len(),
+                streams.meshes.len(),
             ),
             textures: texture_sizes.iter().sum(),
-            meshes: mesh_sizes.iter().sum(),
+            meshes: streams.stored,
             texture_sizes,
-            mesh_sizes,
+            mesh_streams: streams.meshes,
             fresh_textures: 0,
             fresh_meshes: 0,
             uploaded: true,
@@ -158,13 +151,13 @@ fn resource(bytes: u64, uploaded: bool, fresh: u64) -> ResourceStatistics {
 }
 
 impl ResourceCounters {
-    pub fn append(&mut self, textures: &[u64], meshes: &[u64]) {
+    pub fn append(&mut self, textures: &[u64], meshes: MeshStreams) {
         self.texture_sizes.extend_from_slice(textures);
-        self.mesh_sizes.extend_from_slice(meshes);
+        self.mesh_streams.extend(meshes.meshes);
         self.textures += textures.iter().sum::<u64>();
-        self.meshes += meshes.iter().sum::<u64>();
+        self.meshes += meshes.stored;
         self.fresh_textures += textures.iter().sum::<u64>();
-        self.fresh_meshes += meshes.iter().sum::<u64>();
+        self.fresh_meshes += meshes.stored;
     }
 
     pub fn replace_texture(&mut self, index: usize, bytes: u64) {
@@ -173,9 +166,14 @@ impl ResourceCounters {
         self.fresh_textures += bytes;
     }
 
-    pub fn replace_mesh(&mut self, index: usize, bytes: u64) {
-        let old = std::mem::replace(&mut self.mesh_sizes[index], bytes);
-        self.meshes = self.meshes - old + bytes;
-        self.fresh_meshes += bytes;
+    /// Counts the streams of one batch of replacements, and takes away each old stream that no
+    /// mesh reads any more.
+    pub fn replace_meshes(&mut self, indices: impl Iterator<Item = usize>, streams: MeshStreams) {
+        self.meshes += streams.stored;
+        self.fresh_meshes += streams.stored;
+        for (index, next) in indices.zip(streams.meshes) {
+            let old = std::mem::replace(&mut self.mesh_streams[index], next);
+            self.meshes -= old.into_iter().filter_map(Arc::into_inner).sum::<u64>();
+        }
     }
 }

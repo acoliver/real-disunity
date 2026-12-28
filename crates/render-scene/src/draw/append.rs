@@ -14,6 +14,7 @@ use worldrunner_render_plan::{
     TextureHandle,
 };
 
+use super::mesh_arena::{mesh_streams, stored_streams};
 use super::resources::{GroupInputs, material_imports, table_index, upload_textures};
 use super::visibility::MeshSelection;
 use super::{DrawError, PreparedScene, ResourceAllocations, SceneGpu, descriptors, prepared};
@@ -144,10 +145,6 @@ impl PreparedAppend {
             .map(|texture| texture.as_prepared().payload_bytes())
             .collect()
     }
-
-    fn mesh_bytes(&self) -> Vec<u64> {
-        self.meshes.iter().map(mesh_payload_bytes).collect()
-    }
 }
 
 impl PreparedScene {
@@ -234,29 +231,12 @@ fn texture_storage(texture: &OwnedPreparedTexture) -> AllocationSet {
 
 fn mesh_storage(meshes: &[prepared::PreparedMesh]) -> AllocationSet {
     let mut set = AllocationSet::default();
-    for lod in meshes.iter().flat_map(|mesh| &mesh.lods) {
-        let buffers = [
-            ("scene mesh vertices", Some(&lod.vertices)),
-            ("scene mesh indices", Some(&lod.indices)),
-            ("scene mesh card complement", lod.transition.as_ref()),
-        ];
-        for (name, bytes) in buffers {
-            if let Some(bytes) = bytes.filter(|bytes| !bytes.is_empty()) {
-                set.buffer(name, (bytes.len() as u64).next_multiple_of(4), 1);
-            }
+    for (name, bytes) in stored_streams(meshes) {
+        if bytes > 0 {
+            set.buffer(name, bytes.next_multiple_of(4), 1);
         }
     }
     set
-}
-
-fn mesh_payload_bytes(mesh: &prepared::PreparedMesh) -> u64 {
-    mesh.lods
-        .iter()
-        .map(|lod| {
-            (lod.vertices.len() + lod.indices.len() + lod.transition.as_ref().map_or(0, Vec::len))
-                as u64
-        })
-        .sum()
 }
 
 fn prepare_plain_texture(
@@ -403,7 +383,7 @@ impl SceneGpu {
             .upload(device, authority.census(), &prepared.meshes, |_, _| None)?;
         self.decals.append(source)?;
         self.resource_counters
-            .append(&prepared.texture_bytes(), &prepared.mesh_bytes());
+            .append(&prepared.texture_bytes(), mesh_streams(&prepared.meshes));
         self.resource_counters
             .impostors
             .extend(prepared.materials.iter().map(|m| m.impostor().is_some()));

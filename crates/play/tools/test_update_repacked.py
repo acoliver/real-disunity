@@ -3,6 +3,7 @@ import subprocess
 import unittest
 
 from test_update_window import builds_of, cli_command, offer, plain_row
+from update_window import fields
 
 
 class RepackedLists(unittest.TestCase):
@@ -49,3 +50,36 @@ class RepackedLists(unittest.TestCase):
                 result = subprocess.run(cli_command("-"), input=line, text=True, capture_output=True)
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, "")
+
+    def test_duplicate_repacked_in_marked_build_is_rejected(self):
+        details = "offscreen_offer_targets=0.001 replay_repacked=0 replay_repacked=0"
+        result = subprocess.run(cli_command("-"), input=plain_row(1) + " " + details,
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+
+    def test_repacked_bounds_are_checked_per_build_before_aggregation(self):
+        base = "gap=0 total=0.1 game=0 scene=0 render=0 wait=0 other=0.1 dropped=0 "
+        following = " offscreen_offer_targets=0 lists_replayed=10 replay_eligible=10 replay_repacked=0"
+        for bound in ("lists_replayed", "replay_eligible"):
+            oversized = f"offscreen_offer_targets=0 replay_repacked=4 {bound}=3"
+            for details in (oversized, oversized + following):
+                with self.subTest(details=details), self.assertRaisesRegex(
+                        ValueError, f"replay_repacked exceeds {bound}"):
+                    fields(base + details)
+
+    def test_repacked_zero_and_missing_bounds_remain_valid(self):
+        base = "gap=0 total=0.1 game=0 scene=0 render=0 wait=0 other=0.1 dropped=0 "
+        cases = ("replay_repacked=0 lists_replayed=0 replay_eligible=0",
+                 "replay_repacked=3", "replay_repacked=3 lists_replayed=3",
+                 "replay_repacked=3 replay_eligible=3")
+        for detail in cases:
+            with self.subTest(detail=detail):
+                group = fields(base + "offscreen_offer_targets=0.001 " + detail)[
+                    "build_groups"][0]
+                self.assertIn("replay_repacked", group)
+
+    def test_repeated_unmarked_build_counters_keep_legacy_grouping(self):
+        base = "gap=0 total=0.1 game=0 scene=0 render=0 wait=0 other=0.1 dropped=0 "
+        groups = fields(base + "replay_repacked=1 replay_repacked=2")["build_groups"]
+        self.assertEqual([group["replay_repacked"] for group in groups], [1, 2])

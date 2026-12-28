@@ -63,6 +63,20 @@ TIMER_HEADER = re.compile(r"\[upd\] F(?P<update>\d+) |\[advance-phase\] f(?P<hos
                           r"\[list-runs\] F(?P<runs>\d+)\b")
 ADVANCE_STAGE = re.compile(r"(\w+) calls=\d+ ns=(\d+)")
 ADVANCE_FOOTER = re.compile(r"total ns=(\d+) remainder_ns=(\d+)")
+INTEGER_TOKEN = re.compile(r"[+-]?[0-9]+\Z")
+FLOAT_TOKEN = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\Z")
+
+
+def integer_value(key, value):
+    if not INTEGER_TOKEN.fullmatch(value):
+        raise ValueError(f"invalid {key}")
+    return int(value)
+
+
+def float_value(key, value):
+    if not FLOAT_TOKEN.fullmatch(value):
+        raise ValueError(f"invalid {key}")
+    return float(value)
 
 
 def stats(values, include_p95=False):
@@ -80,7 +94,7 @@ def build_value(key, value):
         if value not in ("0", "1"):
             raise ValueError(f"invalid {key}")
         return value
-    count = int(value)
+    count = integer_value(key, value)
     if count < 0:
         raise ValueError(f"negative {key}")
     return count
@@ -90,9 +104,17 @@ def build_groups(line):
     """Split one update row into the build detail groups Play writes, one per offer."""
     groups = []
     current = None
+    explicit = False
     for token in line.split():
         key, _, value = token.partition("=")
-        if key == BUILD_START or (key in BUILD_KEYS and (current is None or key in current)):
+        if key == BUILD_START:
+            groups.append(current := {})
+            explicit = True
+        elif key in BUILD_KEYS and current is None:
+            groups.append(current := {})
+        elif key in BUILD_KEYS and key in current:
+            if explicit:
+                raise ValueError(f"repeated {key} within marked build")
             groups.append(current := {})
         if key in BUILD_KEYS:
             current[key] = build_value(key, value)
@@ -108,14 +130,14 @@ def fields(line, frame=None):
     for token in line.split():
         key, _, value = token.partition("=")
         if key in COUNTERS or key in ENCODE_COUNTERS or key in LIST_TIMINGS_NS:
-            count = int(value)
+            count = integer_value(key, value)
             if count < 0:
                 raise ValueError(f"negative {key}")
             values[key] = values.get(key, 0) + count
             if key in ("renderer_list_plan_ns", "mesh_list_plan_ns"):
                 timers.append((key, count))
         elif key in ADDITIVE_DETAILS:
-            number = float(value) * 1000
+            number = float_value(key, value) * 1000
             if not math.isfinite(number) or number < 0:
                 raise ValueError(f"invalid {key}")
             total = values.get(key, 0) + number
@@ -132,7 +154,8 @@ def fields(line, frame=None):
                     timers = []
                     offers.append((number, timers))
         elif key in PHASES + DETAILS + ("total", "dropped"):
-            number = int(value) if key == "dropped" else float(value) * 1000
+            number = (integer_value(key, value) if key == "dropped"
+                      else float_value(key, value) * 1000)
             if key in values or not math.isfinite(number) or number < 0:
                 raise ValueError(f"invalid or repeated {key}")
             values[key] = number
@@ -143,9 +166,20 @@ def fields(line, frame=None):
         if key not in values:
             raise ValueError(f"missing {key}")
     values["build_groups"] = build_groups(line)
+    validate_repacked(values["build_groups"])
     if (offers or target_groups) and not values["dropped"]:
         add_unattributed_list_plan(values, frame, offers, prefix, target_groups)
     return values
+
+
+def validate_repacked(groups):
+    for group in groups:
+        repacked = group.get("replay_repacked")
+        if repacked is None:
+            continue
+        for bound in ("lists_replayed", "replay_eligible"):
+            if bound in group and repacked > group[bound]:
+                raise ValueError(f"replay_repacked exceeds {bound}")
 
 
 def record_host(row, frame, line):
@@ -212,24 +246,26 @@ def read_window(lines, first, last, adapter_lines=None):
 
 
 def add_unattributed_list_plan(row, frame, offers, prefix, target_groups):
+    # Only a single unmarked plan can own leading timers. Validate it even
+    # when later builds have explicit markers and coverage is mixed.
+    if len(offers) == 1:
+        offers[0][1].extend(prefix)
+    complete = not prefix or len(offers) == 1
     if target_groups:
-        # A target starts a build even when its plan is missing. Keep its ordinal
-        # so an invalid neighboring build still names the right offer.
         complete = not offers and not prefix
-        offers = [(plans[0] if len(plans) == 1 else None, timers)
-                  for plans, timers in target_groups]
-    else:
-        # Without target markers only one plan can own leading timers unambiguously.
-        if len(offers) == 1:
-            offers[0][1].extend(prefix)
-        complete = not prefix or len(offers) == 1
+        # Preserve the ordinal of each build, including those missing a plan.
+        offers.extend((plans[0] if len(plans) == 1 else None, timers)
+                      for plans, timers in target_groups)
     residual_ns = 0
     for index, (plan_ms, timers) in enumerate(offers):
         if plan_ms is None or len(timers) != 2 or timers[0][0] == timers[1][0]:
             complete = False
             continue
         # The six-place seconds field rounds each offer independently to a microsecond.
-        remaining = round(plan_ms * 1_000_000) - sum(ns for _, ns in timers)
+        scaled_plan = plan_ms * 1_000_000
+        if not math.isfinite(scaled_plan):
+            raise ValueError(f"invalid list plan at F{frame} offer0={index}")
+        remaining = round(scaled_plan) - sum(ns for _, ns in timers)
         if remaining < -500:
             raise ValueError(f"list planning exceeds offer time at F{frame} offer0={index}")
         residual_ns += max(0, remaining)

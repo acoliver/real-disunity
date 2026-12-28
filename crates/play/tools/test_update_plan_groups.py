@@ -80,6 +80,19 @@ class UpdatePlanGroups(unittest.TestCase):
             "renderer_list_plan_ns=500000 mesh_list_plan_ns=1500000"))
         self.assertEqual(value["unattributed_list_plan"], 4)
 
+    def test_unmarked_complete_offer_before_target_is_still_validated(self):
+        plan = "offscreen_offer_plan=0.001 "
+        timers = "renderer_list_plan_ns=1000501 mesh_list_plan_ns=0 "
+        for leading in (plan + timers, timers + plan):
+            with self.subTest(leading=leading), self.assertRaisesRegex(ValueError, "F27 offer0=0"):
+                fields(update(leading + "offscreen_offer_targets=0"), frame=27)
+
+    def test_unmarked_complete_offer_before_target_does_not_add_residual(self):
+        details = ("offscreen_offer_plan=0.005 renderer_list_plan_ns=1000000 "
+                   "mesh_list_plan_ns=2000000 offscreen_offer_targets=0.001")
+        value = fields(update(details), frame=27)
+        self.assertNotIn("unattributed_list_plan", value)
+
 
 if __name__ == "__main__":
     unittest.main()

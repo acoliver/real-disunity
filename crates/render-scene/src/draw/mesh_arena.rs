@@ -11,10 +11,11 @@
 //!   counts whole vertices of one stride. A level's card complement repacks the level before it
 //!   and is stored in the pool of that level's format. Every index is a `u32`, so one index
 //!   pool serves every level and a chunk has one index format.
-//! * **Chunks.** An upload packs each level's complement, then its vertices, then its indices,
-//!   level by level, so a chunk holds consecutive levels, and splits to a new chunk when the next
-//!   level would pass the arena's chunk size, which is [`MAX_CHUNK_BYTES`] or the device's buffer
-//!   limit when that is smaller. The last chunk of a pool is exactly as large as what it holds,
+//! * **Chunks.** An upload packs the streams it stores in level order: each level's complement,
+//!   then its vertices, then its indices. A level that shares a stream reads the earlier copy and
+//!   adds nothing. A pool starts a new chunk when the next stream would pass the arena's chunk
+//!   size, which is [`MAX_CHUNK_BYTES`] or the device's buffer limit when that is smaller. The
+//!   last chunk of a pool is exactly as large as what it holds,
 //!   so a scene's chunks add up to the bytes of its stored streams, which the budget admission
 //!   already counts. A level larger than a chunk gets a chunk of its own.
 //! * **Shared streams.** Declared levels of one upload whose vertices have one format and equal

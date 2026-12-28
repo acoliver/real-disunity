@@ -52,7 +52,12 @@ fn assert_large_refusal(
             .unwrap();
     assert!(transient > 0 && transient < large_bytes);
     // The resident scene alone would fit; it is refused with the storage its preparation needs.
-    let required = large_bytes + transient;
+    let uniforms = u64::try_from(
+        large.resources().materials().len()
+            * worldrunner_render_scene::pipeline::MATERIAL_UNIFORM_BYTES,
+    )
+    .unwrap();
+    let required = large_bytes + transient + uniforms;
     let capacity = u64::try_from(before.census.total()).unwrap() + required - 1;
     census.set_capacity(capacity);
     let result = environment::new_resident(

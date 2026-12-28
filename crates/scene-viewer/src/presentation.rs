@@ -224,7 +224,7 @@ impl Presentation {
         let (transient, resident) = self.scheduler.reserve_scene(
             context,
             source_environment::transient_allocations(prepared.scene())?,
-            prepared.resident_allocations(),
+            prepared,
         )?;
         Ok(SceneReservations {
             transient,

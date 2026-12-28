@@ -699,7 +699,7 @@ impl ConfiguredFrameRenderer {
         &mut self,
         context: &GpuContext,
         transient: AllocationSet,
-        resources: crate::draw::ResourceAllocations,
+        prepared: &crate::draw::PreparedScene,
     ) -> Result<
         (
             worldrunner_render_gpu::configuration::AllocationReservation,
@@ -710,11 +710,13 @@ impl ConfiguredFrameRenderer {
         if !self.state.uses_authority(context.submission()) {
             return Err(ConfigurationError::ForeignDevice);
         }
-        let mut sets = resources.into_sets();
+        let mut sets = prepared.resident_allocations().into_sets();
         sets.push(transient);
-        let mut admitted = self
-            .state
-            .reserve_each(&context.device().limits(), sets, None)?;
+        let mut admitted = self.state.reserve_each_beside(
+            &context.device().limits(),
+            sets,
+            &prepared.material_uniforms(),
+        )?;
         let transient = admitted.pop().ok_or(ConfigurationError::Invalid(
             "missing scene upload reservation",
         ))?;

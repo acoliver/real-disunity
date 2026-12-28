@@ -110,7 +110,13 @@ fn environment_preparation_peak_uses_shared_census_capacity() {
         .merged()
         .gpu_bytes(&limits)
         .unwrap();
-    let peak = u64::try_from(before.total()).unwrap() + transient_gpu + resident_gpu;
+    let uniforms = u64::try_from(
+        scene.resources().materials().len()
+            * worldrunner_render_scene::pipeline::MATERIAL_UNIFORM_BYTES,
+    )
+    .unwrap();
+    let requested = transient_gpu + resident_gpu + uniforms;
+    let peak = u64::try_from(before.total()).unwrap() + requested;
     census.set_capacity(peak - 1);
 
     let result = presentation.prepare_scene(&context, &prepared);
@@ -118,8 +124,7 @@ fn environment_preparation_peak_uses_shared_census_capacity() {
     assert!(matches!(
         result,
         Err(ViewerError::Configuration(ConfigurationError::Memory(refusal)))
-            if refusal.bytes == transient_gpu + resident_gpu
-                && refusal.free == transient_gpu + resident_gpu - 1
+            if refusal.bytes == requested && refusal.free == requested - 1
     ));
     assert_eq!(presentation.scheduler.resident_bytes(&limits), Ok(baseline));
     assert_eq!(census.snapshot(), before);
@@ -133,12 +138,64 @@ fn environment_preparation_peak_uses_shared_census_capacity() {
     let reserved = || presentation.scheduler.resident_bytes(&limits).unwrap();
     // The scheduler holds descriptors. The upload charges actual resources at creation.
     assert_eq!(reserved(), baseline + transient + resident);
-    assert_eq!(census.free(), Some(transient_gpu + resident_gpu));
+    assert_eq!(census.free(), Some(requested));
     drop(admitted.transient);
     assert_eq!(reserved(), baseline + resident);
     drop(admitted.resident);
     assert_eq!(reserved(), baseline);
-    assert_eq!(census.free(), Some(transient_gpu + resident_gpu));
+    assert_eq!(census.free(), Some(requested));
+    assert_eq!(census.snapshot(), before);
+}
+
+#[test]
+fn full_scene_material_uniforms_are_in_census_preflight_only() {
+    let _session = worldrunner_render_scene::test_support::SceneTestSession::acquire();
+    let context = worldrunner_render_scene::device::GpuContext::shared_for_test().unwrap();
+    let scene = source(4);
+    let prepared = prepared(&scene);
+    let limits = context.device().limits();
+    let transient =
+        worldrunner_render_scene::draw::source_environment::transient_allocations(prepared.scene())
+            .unwrap();
+    let resident = prepared.resident_allocations().merged();
+    let materials = u64::try_from(scene.resources().materials().len()).unwrap();
+    assert!(materials > 0);
+    let uniforms = materials
+        * u64::try_from(worldrunner_render_scene::pipeline::MATERIAL_UNIFORM_BYTES).unwrap();
+    let requested =
+        transient.gpu_bytes(&limits).unwrap() + resident.gpu_bytes(&limits).unwrap() + uniforms;
+    let descriptors = transient.validate(&limits).unwrap() + resident.validate(&limits).unwrap();
+    let mut presentation = fixed(&context);
+    let census = context.submission().census();
+    let before = census.snapshot();
+    let live = u64::try_from(before.total()).unwrap();
+    let baseline = presentation.scheduler.resident_bytes(&limits).unwrap();
+    let generation = presentation.scheduler.generation();
+    census.set_capacity(live + requested - 1);
+
+    let refusal = match presentation.prepare_scene(&context, &prepared) {
+        Err(ViewerError::Configuration(ConfigurationError::Memory(refusal))) => refusal,
+        Err(error) => panic!("expected a memory refusal, got {error:?}"),
+        Ok(_) => panic!("a scene one byte over the free room was admitted"),
+    };
+
+    assert_eq!((refusal.bytes, refusal.free), (requested, requested - 1));
+    assert_eq!(presentation.scheduler.resident_bytes(&limits), Ok(baseline));
+    assert_eq!(presentation.scheduler.generation(), generation);
+    assert_eq!(census.snapshot(), before);
+
+    census.set_capacity(live + requested);
+    let admitted = presentation.prepare_scene(&context, &prepared).unwrap();
+    assert_eq!(presentation.scheduler.generation(), generation);
+    // The scheduler holds texture and mesh descriptors only, and the upload charges the census.
+    assert_eq!(
+        presentation.scheduler.resident_bytes(&limits),
+        Ok(baseline + descriptors)
+    );
+    assert_eq!(census.free(), Some(requested));
+    drop(admitted.transient);
+    drop(admitted.resident);
+    assert_eq!(presentation.scheduler.resident_bytes(&limits), Ok(baseline));
     assert_eq!(census.snapshot(), before);
 }
 

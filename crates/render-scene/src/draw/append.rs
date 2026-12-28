@@ -131,9 +131,7 @@ impl PreparedAppend {
     #[must_use]
     pub fn upload_allocations(&self) -> AllocationSet {
         let mut allocations = self.allocations().merged();
-        for _ in &self.materials {
-            allocations.buffer("material", MATERIAL_UNIFORM_BYTES as u64, 1);
-        }
+        allocations.extend(uniform_storage(&self.materials));
         allocations
     }
 
@@ -185,10 +183,24 @@ impl PreparedScene {
         }
     }
 
+    /// The device request a full upload checks before it creates anything: the resident storage
+    /// and each material uniform.
+    #[must_use]
+    pub fn upload_allocations(&self) -> AllocationSet {
+        let mut allocations = self.resident_allocations().merged();
+        allocations.extend(self.material_uniforms());
+        allocations
+    }
+
+    /// The uniform buffer of each material, which the scheduler's descriptors leave out.
+    pub(crate) fn material_uniforms(&self) -> AllocationSet {
+        uniform_storage(self.scene.resources().materials())
+    }
+
     /// Device bytes the scene keeps, or holds during its upload, besides its material
-    /// textures: meshes, the skin palette, environment storage and its preparation, terrain
-    /// layer sources, the material page pool its terrain asks for, and what the game's own
-    /// render programs declare. A texture tier counts them before it chooses.
+    /// textures: meshes, material uniforms, the skin palette, environment storage and its
+    /// preparation, terrain layer sources, the material page pool its terrain asks for, and what
+    /// the game's own render programs declare. A texture tier counts them before it chooses.
     ///
     /// # Errors
     /// Fails when an allocation exceeds the device limits.
@@ -200,6 +212,7 @@ impl PreparedScene {
             .map_err(|_| "environment preparation allocations")?;
         set.extend(self.scene_allocations());
         set.extend(mesh_storage(&self.meshes));
+        set.extend(self.material_uniforms());
         if let Some(source) = self.terrain.as_ref().and_then(|t| t.layered.as_ref()) {
             set.extend(source.allocations());
         }
@@ -240,6 +253,14 @@ fn texture_storage(texture: &OwnedPreparedTexture) -> AllocationSet {
         [mips, 1],
         1,
     );
+    set
+}
+
+fn uniform_storage(materials: &[SceneMaterial]) -> AllocationSet {
+    let mut set = AllocationSet::default();
+    for _ in materials {
+        set.buffer("material", MATERIAL_UNIFORM_BYTES as u64, 1);
+    }
     set
 }
 

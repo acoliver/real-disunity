@@ -83,6 +83,32 @@ fn a_replacement_generation_and_shadow_maps_are_planned_before_upload() {
     );
 }
 
+#[test]
+fn each_material_uniform_is_planned_before_the_tier_is_chosen() {
+    let limits = wgpu::Limits::default();
+    let source = prepared(&[0]);
+    let scene = source.scene();
+    let mut materials = scene.resources().materials().to_vec();
+    materials.push(materials[0]);
+    let resources = worldrunner_render_plan::SceneResources::new(
+        scene.resources().textures().to_vec(),
+        materials,
+    )
+    .unwrap();
+    let more = scene
+        .with_resources(
+            resources,
+            scene.geometry().clone(),
+            scene.effects().cloned(),
+        )
+        .unwrap();
+    let more = PreparedScene::new(&more).unwrap();
+    assert_eq!(
+        planned_bytes(&more, &limits, None, 0) - planned_bytes(&source, &limits, None, 0),
+        u64::try_from(worldrunner_render_scene::pipeline::MATERIAL_UNIFORM_BYTES).unwrap()
+    );
+}
+
 const GIB: u64 = 1 << 30;
 
 /// A 5 GiB device whose census already holds bytes, beside a scene whose fixed and reducible

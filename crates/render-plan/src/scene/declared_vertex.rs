@@ -81,6 +81,7 @@ pub struct DeclaredAttribute {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeclaredVertexFormat {
     pub name: String,
+    /// Bytes per vertex, a positive multiple of four.
     pub stride: u32,
     /// Selects the skinned vertex stream and skinning shader contract.
     pub skinned: bool,
@@ -89,7 +90,7 @@ pub struct DeclaredVertexFormat {
 
 impl DeclaredVertexFormat {
     pub fn validate(&self) -> Result<(), SceneValidationError> {
-        if self.stride == 0 {
+        if self.stride == 0 || !self.stride.is_multiple_of(4) {
             return Err(SceneValidationError::DeclaredVertexStride);
         }
         for (index, attribute) in self.attributes.iter().enumerate() {

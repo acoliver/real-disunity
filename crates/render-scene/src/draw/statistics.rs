@@ -69,10 +69,9 @@ pub(super) struct ResourceCounters {
     /// The streams each mesh reads. Only these lists hold the `Arc`s, so the last one dropped
     /// marks a stream no resident mesh reads.
     pub mesh_streams: Vec<Vec<Arc<u64>>>,
-    /// Bytes uploaded by appends and replacements since the previous `take_statistics`.
+    /// Bytes uploaded since the previous `take_statistics`, the initial upload included.
     pub fresh_textures: u64,
     pub fresh_meshes: u64,
-    pub uploaded: bool,
     pub impostors: Vec<bool>,
 }
 impl ResourceCounters {
@@ -82,19 +81,19 @@ impl ResourceCounters {
             .iter()
             .map(|texture| texture.as_prepared().payload_bytes())
             .collect();
+        let textures = texture_sizes.iter().sum();
         let streams = mesh_streams(&prepared.meshes);
         Self {
             reservations: super::resource_storage::ResidentReservations::new(
                 texture_sizes.len(),
                 streams.meshes.len(),
             ),
-            textures: texture_sizes.iter().sum(),
+            textures,
             meshes: streams.stored,
             texture_sizes,
             mesh_streams: streams.meshes,
-            fresh_textures: 0,
-            fresh_meshes: 0,
-            uploaded: true,
+            fresh_textures: textures,
+            fresh_meshes: streams.stored,
             impostors: prepared
                 .scene
                 .resources()
@@ -114,12 +113,10 @@ impl SceneGpu {
             terrain_geometry: self.pass_counters.geometry.load(),
             textures: resource(
                 self.resource_counters.textures,
-                self.resource_counters.uploaded,
                 self.resource_counters.fresh_textures,
             ),
             mesh_buffers: resource(
                 self.resource_counters.meshes,
-                self.resource_counters.uploaded,
                 self.resource_counters.fresh_meshes,
             ),
             terrain_pages: self
@@ -137,16 +134,15 @@ impl SceneGpu {
     /// Acknowledges authored resource uploads. Repeated reads never consume draw counts.
     pub fn take_statistics(&mut self) -> SceneStatistics {
         let stats = self.statistics();
-        self.resource_counters.uploaded = false;
         self.resource_counters.fresh_textures = 0;
         self.resource_counters.fresh_meshes = 0;
         stats
     }
 }
-fn resource(bytes: u64, uploaded: bool, fresh: u64) -> ResourceStatistics {
+fn resource(resident_bytes: u64, uploaded_bytes: u64) -> ResourceStatistics {
     ResourceStatistics {
-        resident_bytes: bytes,
-        uploaded_bytes: if uploaded { bytes } else { fresh },
+        resident_bytes,
+        uploaded_bytes,
     }
 }
 

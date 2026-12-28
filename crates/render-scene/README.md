@@ -1184,9 +1184,10 @@ does not replace the submitted snapshot.
 
 Resource counters describe logical authored texture payloads and mesh vertex,
 index and transition bytes. They exclude internal resources, terrain, instances,
-driver overhead and staging alignment. `take_statistics()` acknowledges initial
-resource uploads for this resident generation; later calls retain residency and
-draw counts but report zero new resource uploads. Both APIs return owned values.
+driver overhead and staging alignment. `uploaded_bytes` adds up the initial
+upload and every append and replacement since the previous `take_statistics()`,
+which resets it and keeps residency and draw counts. `statistics()` reads the
+same values without resetting them. Both return owned values.
 
 `SceneSpecularCube::with_preparation(SceneSpecularPreparation)` marks the owned
 cube bytes as a source for GGX filtering. The request lives on the texture because
